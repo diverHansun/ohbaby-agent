@@ -64,8 +64,21 @@
   padding: 4px 8px 6px;
 }
 
+/* Settings answers hover with its text, not a filled row: muted at rest,
+   full ink on hover. */
 .ohb-sidebar-footer .ohb-sidebar-settings {
+  color: var(--text-muted);
   min-height: 30px;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.ohb-sidebar-footer .ohb-sidebar-settings:not(:disabled):hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.ohb-sidebar-footer .ohb-sidebar-settings:not(:disabled):hover svg {
+  color: var(--text);
 }
 
 /* Pinned, Workspaces and Recents: one heading, so they line up.
