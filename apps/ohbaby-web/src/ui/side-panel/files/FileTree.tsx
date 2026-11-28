@@ -4,7 +4,6 @@ import {
   Folder,
   FolderOpen,
   Link2Off,
-  MoreHorizontal,
 } from "lucide-react";
 import type { DirectoryEntry, FileRoot } from "ohbaby-sdk";
 import { FILE_LIST_MAX_ENTRIES } from "ohbaby-sdk";
@@ -14,7 +13,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { IconButton } from "../../shared/IconButton.js";
 import { type MenuAnchor, anchorBelow } from "../../shared/Menu.js";
 import { Spinner } from "../../shared/Spinner.js";
 import { useDelayed } from "../../shared/use-delayed.js";
@@ -193,19 +191,6 @@ function EntryRow(props: {
             <ArrowUpRight aria-hidden="true" size={12} />
           )}
         </span>
-      ) : null}
-      {props.onMenu ? (
-        <IconButton
-          label={`More actions for ${entry.name}`}
-          className="ohb-tree-more"
-          tabIndex={-1}
-          onClick={(event) => {
-            event.stopPropagation();
-            props.onMenu?.(anchorBelow(event.currentTarget));
-          }}
-        >
-          <MoreHorizontal aria-hidden="true" size={14} />
-        </IconButton>
       ) : null}
     </div>
   );

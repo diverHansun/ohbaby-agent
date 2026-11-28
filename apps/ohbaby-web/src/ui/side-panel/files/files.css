@@ -145,7 +145,7 @@ button.ohb-root-picker:hover,
   gap: 4px;
   height: 28px;
   margin: 0 6px;
-  padding-right: 2px;
+  padding-right: 8px;
   position: relative;
   user-select: none;
 }
@@ -203,19 +203,6 @@ button.ohb-root-picker:hover,
   color: var(--text-dim);
   display: inline-flex;
   flex: none;
-}
-
-/* The ⋯ button appears on hover or focus and keeps the row's height. */
-.ohb-tree-more.ohb-icon-button {
-  height: 22px;
-  opacity: 0;
-  width: 24px;
-}
-
-.ohb-tree-row:hover .ohb-tree-more,
-.ohb-tree-row:focus-visible .ohb-tree-more,
-.ohb-tree-more:focus-visible {
-  opacity: 1;
 }
 
 .ohb-tree-note {
