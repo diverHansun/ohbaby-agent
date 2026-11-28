@@ -108,20 +108,7 @@ export class SandboxManager implements SandboxManagerPort {
       });
       const workdir = await canonicalizePathTarget(handle.workdir);
       const capabilities = freezeCapabilities(adapter.getCapabilities(handle));
-      let trustedRoots = await TrustedRootRegistry.create(workdir);
-      try {
-        for (const root of (await this.options.initialTrustedRoots?.(scope)) ??
-          []) {
-          await trustedRoots.add(root);
-        }
-      } catch (error) {
-        trustedRoots = await TrustedRootRegistry.create(workdir);
-        try {
-          this.options.onInitialTrustedRootsError?.(error);
-        } catch {
-          /* Diagnostics must not stop the conversation. */
-        }
-      }
+      const trustedRoots = await TrustedRootRegistry.create(workdir);
       const context: InternalSandboxContext = {
         adapter,
         adapterId,
@@ -165,28 +152,38 @@ export class SandboxManager implements SandboxManagerPort {
     return this.createContext(scope, options);
   }
 
-  acquire(input: SandboxAcquireTarget): Promise<SandboxLease> {
-    if (this.disposed) {
-      return Promise.reject(new Error("Sandbox manager is disposed"));
-    }
+  async acquire(input: SandboxAcquireTarget): Promise<SandboxLease> {
+    if (this.disposed) throw new Error("Sandbox manager is disposed");
     const scope = normalizeSandboxScope(input);
     const context = this.contexts.get(scope.scopeKey);
     if (context?.status !== "active") {
-      return Promise.reject(new SandboxContextNotFoundError(scope.scopeKey));
+      throw new SandboxContextNotFoundError(scope.scopeKey);
     }
 
     context.leaseCount += 1;
     const leaseId = this.createLeaseId();
     this.leases.set(leaseId, context);
 
-    return Promise.resolve(
-      createSandboxLease({
-        context,
-        leaseId,
-        release: (releasedLeaseId) => this.releaseById(releasedLeaseId),
-        retain: () => this.retainOperation(context),
-      }),
-    );
+    let trustedRoots = context.trustedRoots;
+    if (this.options.initialTrustedRoots) {
+      try {
+        const initial = await this.options.initialTrustedRoots(scope);
+        trustedRoots = await trustedRoots.withInitialRoots(initial);
+      } catch (error) {
+        try {
+          this.options.onInitialTrustedRootsError?.(error);
+        } catch {
+          /* Diagnostics must not stop the conversation. */
+        }
+      }
+    }
+    return createSandboxLease({
+      context,
+      trustedRoots,
+      leaseId,
+      release: (releasedLeaseId) => this.releaseById(releasedLeaseId),
+      retain: () => this.retainOperation(context),
+    });
   }
 
   async release(lease: SandboxLease): Promise<void> {

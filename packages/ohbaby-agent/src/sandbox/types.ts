@@ -178,6 +178,7 @@ export interface SandboxManagerPort {
 
 export interface SandboxManagerOptions {
   readonly onInitialTrustedRootsError?: (error: unknown) => void;
+  /** Resolved once for each lease, so a new turn checks current storage availability. */
   readonly initialTrustedRoots?: (
     scope: NormalizedSandboxScope,
   ) => Promise<readonly TrustPathInput[]>;

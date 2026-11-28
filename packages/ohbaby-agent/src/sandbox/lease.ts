@@ -6,7 +6,7 @@ import {
 } from "../utils/path-canonicalize.js";
 import { SandboxBoundaryError } from "./errors.js";
 import type { InternalSandboxContext } from "./context.js";
-import { isShellTrustedRootKind } from "./trusted-roots.js";
+import { isShellTrustedRootKind, type TrustedRootRegistry } from "./trusted-roots.js";
 import { preflightSandboxCommand } from "./preflight.js";
 import type {
   CommandContext,
@@ -15,26 +15,22 @@ import type {
   SandboxLease,
 } from "./types.js";
 
-function assertTrusted(
-  context: InternalSandboxContext,
-  inputPath: string,
-  resolvedPath: string,
-): string {
-  if (!context.trustedRoots.contains(resolvedPath)) {
-    throw new SandboxBoundaryError(inputPath, context.workdir, resolvedPath);
-  }
-  return resolvedPath;
-}
-
 export function createSandboxLease(input: {
   readonly context: InternalSandboxContext;
+  readonly trustedRoots: TrustedRootRegistry;
   readonly leaseId: string;
   readonly release: (leaseId: string) => Promise<void>;
   readonly retain?: () => () => Promise<void>;
 }): SandboxLease {
   let released = false;
   let references = 1;
-  const { context } = input;
+  const { context, trustedRoots } = input;
+  function assertTrusted(inputPath: string, resolvedPath: string): string {
+    if (!trustedRoots.contains(resolvedPath))
+      throw new SandboxBoundaryError(inputPath, context.workdir, resolvedPath);
+    return resolvedPath;
+  }
+
   async function releaseReference(): Promise<void> {
     references -= 1;
     if (references === 0) await input.release(input.leaseId);
@@ -51,24 +47,24 @@ export function createSandboxLease(input: {
     workdir: context.workdir,
 
     containsTrustedPath(absolutePath: string): boolean {
-      return context.trustedRoots.contains(path.resolve(absolutePath));
+      return trustedRoots.contains(path.resolve(absolutePath));
     },
 
     resolvePath(inputPath: string): string {
       const resolvedPath = resolveToolPath(context.workdir, inputPath);
-      return assertTrusted(context, inputPath, resolvedPath);
+      return assertTrusted(inputPath, resolvedPath);
     },
 
     async resolvePathForExisting(inputPath: string): Promise<string> {
       const target = resolveToolPath(context.workdir, inputPath);
       const resolvedPath = await fs.realpath(target);
-      return assertTrusted(context, inputPath, resolvedPath);
+      return assertTrusted(inputPath, resolvedPath);
     },
 
     async resolvePathForWrite(inputPath: string): Promise<string> {
       const target = resolveToolPath(context.workdir, inputPath);
       const resolvedPath = await canonicalizePathTarget(target);
-      return assertTrusted(context, inputPath, resolvedPath);
+      return assertTrusted(inputPath, resolvedPath);
     },
 
     resolveCommandContext(options?: CommandContextOptions): CommandContext {
@@ -84,8 +80,8 @@ export function createSandboxLease(input: {
       return preflightSandboxCommand({
         command,
         shellKind,
-        sessionRoots: context.trustedRoots.snapshot(),
-        trustedRoots: context.trustedRoots
+        sessionRoots: trustedRoots.snapshot(),
+        trustedRoots: trustedRoots
           .snapshot()
           .filter((root) => isShellTrustedRootKind(root.kind))
           .map((root) => root.path),
@@ -98,7 +94,7 @@ export function createSandboxLease(input: {
     },
 
     trustedRoots(): ReturnType<SandboxLease["trustedRoots"]> {
-      return context.trustedRoots.snapshot();
+      return trustedRoots.snapshot();
     },
 
     retain(): () => Promise<void> {

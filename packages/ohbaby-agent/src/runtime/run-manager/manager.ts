@@ -479,6 +479,14 @@ export class RunManager {
         workdir: record.options.directory,
       });
       record.sandboxLease = sandboxLease;
+      if (
+        record.options.scratchIsWorkingDirectory &&
+        !sandboxLease
+          .trustedRoots()
+          .some((root) => root.kind === "session-scratch")
+      ) {
+        throw new Error("Session scratch working directory is unavailable");
+      }
       await this.deps.restoreSkillTrust?.(
         sandboxLease,
         record.options.configScope,

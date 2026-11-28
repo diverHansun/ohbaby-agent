@@ -84,6 +84,41 @@ function createManager(options: { readonly drainTimeoutMs?: number } = {}): {
 }
 
 describe("SandboxManager", () => {
+  it("rechecks a child turn's initial roots without losing its existing approvals", async () => {
+    const adapters = new AdapterRegistry();
+    adapters.register(new FakeAdapter());
+    let available = false;
+    const scratch = path.resolve("scratch");
+    const external = path.resolve("approved");
+    const manager = new SandboxManager({
+      adapterRegistry: adapters,
+      initialTrustedRoots: (): Promise<
+        { kind: "session-scratch"; path: string }[]
+      > =>
+        available
+          ? Promise.resolve([{ kind: "session-scratch", path: scratch }])
+          : Promise.reject(new Error("storage unavailable")),
+    });
+    const child = { sessionId: "session", contextScopeId: "child" };
+    await manager.createContext(child, {
+      adapterId: "fake",
+      workdir: "project",
+    });
+    const first = await manager.acquire(child);
+    await first.trustPath({ kind: "external-read-approved", path: external });
+    available = true;
+    const next = await manager.acquire(child);
+    try {
+      expect(first.containsTrustedPath(scratch)).toBe(false);
+      expect(next.containsTrustedPath(scratch)).toBe(true);
+      expect(next.containsTrustedPath(external)).toBe(true);
+    } finally {
+      await first.release();
+      await next.release();
+      await manager.dispose();
+    }
+  });
+
   it("creates contexts, rejects duplicates, and exposes context state", async () => {
     const { adapter, manager } = createManager();
 

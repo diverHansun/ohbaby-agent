@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { rm, access } from "node:fs/promises";
+import { rm, access, rename, writeFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { createFormalCacheSession } from "../smoke/formal-cache-session.js";
 
@@ -157,6 +157,128 @@ it("uses the production prompt, read tool, persistence and public status while e
   }
 }, 30000);
 
+function readyReply(): Response {
+  return new Response(
+    `data: ${JSON.stringify({
+      id: "chat_fixture",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "openai/gpt-5.6-luna",
+      choices: [
+        { index: 0, delta: { content: "Ready" }, finish_reason: "stop" },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 },
+    })}\n\ndata: [DONE]\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+it("preserves the provider request prefix and appends one environment reminder per date or scratch change", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 27, 12));
+  vi.stubEnv("ZENMUX_API_KEY", "formal-fixture-key");
+  interface WireMessage {
+    role: string;
+    content: unknown;
+  }
+  const requests: WireMessage[][] = [];
+  vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
+    if (init?.method === "GET")
+      return Promise.resolve(
+        Response.json({
+          data: [{ id: "openai/gpt-5.6-luna", context_length: 128000 }],
+        }),
+      );
+    if (typeof init?.body !== "string")
+      throw new Error("Expected a provider request");
+    const body = JSON.parse(init.body) as {
+      tools?: unknown[];
+      messages: WireMessage[];
+    };
+    if (body.tools?.length) requests.push(body.messages);
+    return Promise.resolve(readyReply());
+  });
+  let session: Awaited<ReturnType<typeof createFormalCacheSession>> | undefined;
+  try {
+    session = await createFormalCacheSession("zenmux-gpt56-luna-chat-native");
+    const { result } = await session.submit("First turn.");
+    expect(result.prompt.status).toBe("succeeded");
+    expect(requests).toHaveLength(1);
+    const scratch = await realpath(
+      join(
+        session.root,
+        "config",
+        "sessions",
+        result.prompt.sessionId,
+        "scratch",
+      ),
+    );
+    const initial = requests[0];
+    const initialSystem = initial.filter(({ role }) => role === "system");
+    expect(initialSystem.length).toBeGreaterThan(0);
+    expect(JSON.stringify(initial)).toContain("Date: 2026-11-27");
+    expect(JSON.stringify(initial)).toContain(
+      JSON.stringify("Session scratch directory: " + scratch).slice(1, -1),
+    );
+    let prior = initial;
+    const active = session;
+    async function turn(
+      day: number,
+      hour: number,
+      expectedScratch?: string,
+    ): Promise<void> {
+      vi.setSystemTime(new Date(2026, 10, day, hour));
+      const count = requests.length;
+      const { result } = await active.submit("Next turn " + String(count));
+      expect(result.prompt.status).toBe("succeeded");
+      expect(requests).toHaveLength(count + 1);
+      const current = requests[count];
+      expect(
+        JSON.stringify(current.filter(({ role }) => role === "system")),
+      ).toBe(JSON.stringify(initialSystem));
+      expect(JSON.stringify(current.slice(0, prior.length))).toBe(
+        JSON.stringify(prior),
+      );
+      const added = JSON.stringify(current.slice(prior.length));
+      expect(added.match(/Session scratch directory: /g) ?? []).toHaveLength(
+        expectedScratch === undefined ? 0 : 1,
+      );
+      if (expectedScratch !== undefined) {
+        expect(added).toContain("Date: 2026-11-" + String(day));
+        expect(added).toContain(
+          JSON.stringify("Session scratch directory: " + expectedScratch).slice(
+            1,
+            -1,
+          ),
+        );
+      }
+      prior = current;
+    }
+    await turn(27, 13);
+    await turn(28, 12, scratch);
+    await turn(28, 13);
+    await rename(scratch, scratch + ".saved");
+    await writeFile(scratch, "Temporarily occupied by a file.");
+    await turn(28, 14, "unavailable");
+    await turn(28, 15);
+    await rm(scratch);
+    await rename(scratch + ".saved", scratch);
+    await turn(28, 16, scratch);
+    await turn(28, 17);
+  } finally {
+    try {
+      if (session) {
+        await session.close();
+        await rm(session.root, { recursive: true, force: true });
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  }
+}, 30000);
+
 it("refuses to save evidence while a real provider operation is active", async () => {
   vi.stubEnv("ZENMUX_API_KEY", "formal-fixture-key");
   let notifyStarted!: () => void;
@@ -170,19 +292,7 @@ it("refuses to save evidence while a real provider operation is active", async (
   vi.stubGlobal("fetch", async () => {
     notifyStarted();
     await release;
-    return new Response(
-      `data: ${JSON.stringify({
-        id: "chat_fixture",
-        object: "chat.completion.chunk",
-        created: 1,
-        model: "openai/gpt-5.6-luna",
-        choices: [
-          { index: 0, delta: { content: "Ready" }, finish_reason: "stop" },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 },
-      })}\n\ndata: [DONE]\n\n`,
-      { headers: { "content-type": "text/event-stream" } },
-    );
+    return readyReply();
   });
   let session: Awaited<ReturnType<typeof createFormalCacheSession>> | undefined;
   let submission:

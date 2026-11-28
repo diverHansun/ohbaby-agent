@@ -26,15 +26,21 @@ function rootKey(rootPath: string, kind: TrustedRootKind): string {
 export class TrustedRootRegistry {
   private readonly roots = new Map<string, TrustedRoot>();
 
-  private constructor(workspaceRoot: string) {
-    this.addCanonicalRoot({
-      kind: "workspace",
-      path: workspaceRoot,
-    });
-  }
+  private constructor(private readonly parent?: TrustedRootRegistry) {}
 
   static async create(workspaceRoot: string): Promise<TrustedRootRegistry> {
-    return new TrustedRootRegistry(await canonicalizePathTarget(workspaceRoot));
+    const roots = new TrustedRootRegistry();
+    await roots.add({ kind: "workspace", path: workspaceRoot });
+    return roots;
+  }
+
+  /** Hold this turn's verified storage paths separately from the context's remembered approvals. */
+  async withInitialRoots(
+    initial: readonly TrustedRoot[],
+  ): Promise<TrustedRootRegistry> {
+    const lease = new TrustedRootRegistry(this);
+    for (const root of initial) await lease.add(root);
+    return lease;
   }
 
   async add(input: {
@@ -63,7 +69,7 @@ export class TrustedRootRegistry {
   }
 
   snapshot(): readonly TrustedRoot[] {
-    return [...this.roots.values()];
+    return [...(this.parent?.snapshot() ?? []), ...this.roots.values()];
   }
 
   private addCanonicalRoot(root: TrustedRoot): TrustedRoot {
