@@ -1027,8 +1027,10 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
           session.pendingWorkingDirectory,
         ])) {
           if (!directory) continue;
+          // An instance that failed to start cannot own a live run.
           const backend = this.instanceStore
-            ? (await this.instanceStore.get(directory))?.backend
+            ? (await this.instanceStore.get(directory)?.catch(() => undefined))
+                ?.backend
             : this.options.backend;
           const runId = await backend?.getLocalActiveRunId?.(id);
           if (runId) {

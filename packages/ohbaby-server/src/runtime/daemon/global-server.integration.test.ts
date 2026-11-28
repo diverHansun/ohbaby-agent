@@ -769,6 +769,71 @@ describe("global daemon session routes", () => {
     }
   });
 
+  it("recovers the file scope when the next workspace fails to start", async () => {
+    const { repoA, repoB } = await createRepos();
+    const session = coreSession({
+      workingDirectory: repoA,
+      pendingWorkingDirectory: repoB,
+      workspaceDirectory: repoB,
+    });
+    let failStart!: (reason: Error) => void;
+    const starting = new Promise<WorkspaceBackend>((_resolve, reject) => {
+      failStart = reject;
+    });
+    let notifyStarted!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    const server = createDaemonHttpServer({
+      authToken: "owner-test",
+      port: 0,
+      scopeRoot: repoA,
+      backend: {
+        ...createBackend(),
+        getLocalActiveRunId: () => {
+          setImmediate(() => {
+            failStart(new Error("workspace failed"));
+          });
+          return Promise.resolve(undefined);
+        },
+      },
+      createWorkspaceBackend: () => {
+        notifyStarted();
+        return starting;
+      },
+      sessionCatalog: {
+        get: () => session,
+        list: vi.fn(),
+        search: vi.fn(),
+        delete: vi.fn(),
+        restore: vi.fn(),
+        planMove: vi.fn(),
+        commitMove: vi.fn(),
+      },
+    });
+    await server.start();
+    try {
+      const loading = expect(
+        server.loadWorkspaceScopes?.([repoB]),
+      ).rejects.toThrow("workspace failed");
+      await entered;
+      const reading = fetch(server.url + "/v1/sessions/s1/active-owner", {
+        headers: { authorization: "Bearer owner-test" },
+      });
+      await loading;
+      const response = await reading;
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        workspaceDirectory: repoB,
+        fileGeneration: expect.any(String) as unknown,
+        activeRun: null,
+      });
+    } finally {
+      failStart(new Error("workspace failed"));
+      await server.stop();
+    }
+  });
+
   it("rechecks the active owner if a queued Move finishes during the old instance lookup", async () => {
     const { repoA, repoB } = await createRepos();
     let session = coreSession({
