@@ -1,4 +1,6 @@
 import {
+  type ExternalOpenAppId,
+  type ExternalOpenCapabilities,
   FILE_ERROR_CODES,
   type FileRef,
   type FileRoot,
@@ -8,6 +10,7 @@ import {
   createContext,
   useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -16,6 +19,7 @@ import {
   FileBindingChangedError,
   type SessionFilesApi,
 } from "../../../api/daemon/session-files.js";
+import { writeClipboard } from "../../shared/clipboard.js";
 import { downloadBlob } from "../../shared/download-file.js";
 import type { SidePanelControls } from "../use-side-panel.js";
 import { refKey } from "./file-paths.js";
@@ -30,6 +34,48 @@ import {
 
 /** Switching back to the window re-reads at most this often (06 §2.3 item 3). */
 const REFOCUS_COOLDOWN_MS = 2000;
+/** How long the list of external apps is trusted (06 §1). */
+const OPEN_TARGETS_TTL_MS = 60_000;
+
+const FILE_MANAGERS = {
+  darwin: "Finder",
+  win32: "Explorer",
+  linux: "File Manager",
+} as const;
+
+/**
+ * The file manager's name while “Open in” offers it. Named by platform, not
+ * by `revealLabel`, which is a menu sentence like “Show in Finder” (06 §3).
+ */
+export function fileManagerName(
+  targets: ExternalOpenCapabilities | undefined,
+): string | undefined {
+  return targets && targets.revealLabel !== null
+    ? FILE_MANAGERS[targets.platform]
+    : undefined;
+}
+
+/** A moved binding, project or permission scope: the new view takes over. */
+function isQuiet(error: unknown): boolean {
+  if (error instanceof FileBindingChangedError) return true;
+  if (error instanceof DOMException && error.name === "AbortError") return true;
+  if (!isDaemonRequestError(error)) return false;
+  return (
+    error.code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED ||
+    error.code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND ||
+    error.code === "SESSION_SCOPE_CHANGED" ||
+    error.code === "PERMISSION_SCOPE_CHANGED"
+  );
+}
+
+/** The project moved or was unbound under this request. */
+function scopeMoved(error: unknown): boolean {
+  return (
+    isDaemonRequestError(error) &&
+    (error.code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED ||
+      error.code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND)
+  );
+}
 
 /**
  * `openFile(ref)` (06 §4): the one way for the rest of the app, such as a
@@ -47,16 +93,9 @@ export function downloadErrorText(
   error: unknown,
   fileManager: string | undefined,
 ): string | undefined {
-  if (error instanceof FileBindingChangedError) return undefined;
-  if (error instanceof DOMException && error.name === "AbortError")
-    return undefined;
+  if (isQuiet(error)) return undefined;
   if (!isDaemonRequestError(error)) return "Couldn't download this file.";
   switch (error.code) {
-    case FILE_ERROR_CODES.FILE_SCOPE_CHANGED:
-    case FILE_ERROR_CODES.WORKSPACE_NOT_BOUND:
-    case "SESSION_SCOPE_CHANGED":
-    case "PERMISSION_SCOPE_CHANGED":
-      return undefined;
     case FILE_ERROR_CODES.DOWNLOAD_TOO_LARGE:
       return fileManager
         ? `This file is larger than 200 MB. Open it in ${fileManager} instead.`
@@ -68,6 +107,11 @@ export function downloadErrorText(
     default:
       return "Couldn't download this file.";
   }
+}
+
+interface EntryRef {
+  readonly root: FileRoot;
+  readonly path: string;
 }
 
 const NO_SUBSCRIPTION = (): (() => void) => () => undefined;
@@ -83,20 +127,28 @@ export function useFilesPanel(input: {
   readonly client: UiBackendClient | null;
   readonly rootSessionId: string | undefined;
   readonly panel: SidePanelControls;
-  /** Finder / Explorer / File Manager while “Open in” is available. */
-  readonly fileManager?: string;
   readonly onError: (message: string) => void;
 }): {
   readonly store: FilesStore | undefined;
   readonly openFile: (ref: FileRef) => void;
-  readonly download: (ref: {
-    readonly root: FileRoot;
-    readonly path: string;
-  }) => void;
+  readonly download: (ref: EntryRef) => void;
+  /** External apps this machine offers; absent hides “Open in”. */
+  readonly targets: ExternalOpenCapabilities | undefined;
+  /** Checks the external apps again once the cached answer is old. */
+  readonly loadTargets: () => void;
+  readonly openIn: (
+    ref: EntryRef,
+    target: ExternalOpenAppId,
+    label: string,
+  ) => void;
+  readonly copy: (text: string) => void;
 } {
-  const { api, client, rootSessionId, panel, fileManager, onError } = input;
+  const { api, client, rootSessionId, panel, onError } = input;
   const { updateTabs, revealPage } = panel;
   const [store, setStore] = useState<FilesStore>();
+  const [targets, setTargets] = useState<ExternalOpenCapabilities>();
+  const probe = useRef({ checkedAt: 0, pending: false, remote: false });
+  const fileManager = fileManagerName(targets);
 
   // One store per connection and chat; the old one aborts everything it had.
   useEffect(() => {
@@ -184,7 +236,7 @@ export function useFilesPanel(input: {
 
   // The whole file arrives before the save starts, so a move mid-way saves nothing.
   const download = useCallback(
-    (ref: { readonly root: FileRoot; readonly path: string }): void => {
+    (ref: EntryRef): void => {
       const generation = store?.scope.fileGeneration;
       if (!store || !rootSessionId || generation === undefined) return;
       api
@@ -200,12 +252,7 @@ export function useFilesPanel(input: {
               downloadBlob(file.blob, file.filename);
           },
           (error: unknown) => {
-            if (
-              isDaemonRequestError(error) &&
-              (error.code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED ||
-                error.code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND)
-            )
-              store.refreshScope();
+            if (scopeMoved(error)) store.refreshScope();
             const text = downloadErrorText(error, fileManager);
             if (text) onError(text);
           },
@@ -214,5 +261,80 @@ export function useFilesPanel(input: {
     [api, store, rootSessionId, fileManager, onError],
   );
 
-  return { store, openFile, download };
+  // A remote browser is refused for good; any other failure hides “Open in”
+  // until the next menu asks again (06 §3).
+  const loadTargets = useCallback(
+    (force = false): void => {
+      const state = probe.current;
+      if (state.remote || state.pending) return;
+      if (!force && Date.now() - state.checkedAt < OPEN_TARGETS_TTL_MS) return;
+      state.pending = true;
+      api.openTargets().then(
+        (next) => {
+          state.pending = false;
+          state.checkedAt = Date.now();
+          setTargets(next);
+        },
+        (error: unknown) => {
+          state.pending = false;
+          state.checkedAt = 0;
+          state.remote =
+            isDaemonRequestError(error) &&
+            error.code === FILE_ERROR_CODES.EXTERNAL_OPEN_LOOPBACK_ONLY;
+          setTargets(undefined);
+        },
+      );
+    },
+    [api],
+  );
+  // Known before the first menu, so notes can name the file manager.
+  useEffect(() => {
+    if (client) loadTargets();
+  }, [client, loadTargets]);
+
+  const openIn = useCallback(
+    (ref: EntryRef, target: ExternalOpenAppId, label: string): void => {
+      const generation = store?.scope.fileGeneration;
+      if (!store || !rootSessionId || generation === undefined) return;
+      api
+        .open({
+          rootSessionId,
+          fileGeneration: generation,
+          root: ref.root,
+          path: ref.path,
+          target,
+        })
+        .catch((error: unknown) => {
+          if (scopeMoved(error)) store.refreshScope();
+          if (isQuiet(error)) return;
+          // The app was uninstalled since the last check: ask again.
+          if (
+            isDaemonRequestError(error) &&
+            error.code === FILE_ERROR_CODES.OPEN_TARGET_UNAVAILABLE
+          )
+            loadTargets(true);
+          onError(`Couldn't open in ${label}.`);
+        });
+    },
+    [api, store, rootSessionId, loadTargets, onError],
+  );
+
+  const copy = useCallback(
+    (text: string): void => {
+      void writeClipboard(text).then((copied) => {
+        if (!copied) onError("Couldn't copy to the clipboard.");
+      });
+    },
+    [onError],
+  );
+
+  return {
+    store,
+    openFile,
+    download,
+    targets,
+    loadTargets,
+    openIn,
+    copy,
+  };
 }

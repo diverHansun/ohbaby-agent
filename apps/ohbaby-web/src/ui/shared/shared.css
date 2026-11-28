@@ -765,3 +765,17 @@
   top: 0;
   z-index: 2;
 }
+
+/* A second menu level beside the first (shared/Menu.tsx `MenuSubmenu`). */
+.ohb-submenu-host {
+  display: contents;
+}
+
+.ohb-menu [role="menuitem"].is-open {
+  background: var(--bg-hover);
+}
+
+.ohb-submenu {
+  animation: none;
+  min-width: 152px;
+}

@@ -1,10 +1,18 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   ReactElement,
   ReactNode,
   RefObject,
 } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { isPhoneViewport } from "./viewport.js";
 
@@ -24,6 +32,31 @@ export interface MenuAnchor {
 const VIEWPORT_MARGIN = 8;
 const ITEM_SELECTOR = "[role='menuitem']";
 const ACTIVE_ITEM_SELECTOR = `${ITEM_SELECTOR}:not(:disabled):not([hidden])`;
+/** Hover waits this long before a submenu opens or closes, so passing over it does nothing. */
+const SUBMENU_DELAY_MS = 150;
+
+/** The enabled items of one menu level, leaving out those of nested levels. */
+function levelItems(level: HTMLElement): HTMLElement[] {
+  return Array.from(
+    level.querySelectorAll<HTMLElement>(ACTIVE_ITEM_SELECTOR),
+  ).filter((item) => item.parentElement?.closest("[role='menu']") === level);
+}
+
+/** Whether `target` is in this menu or one of its submenus (portaled to the body). */
+function inAnyMenu(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".ohb-menu") !== null;
+}
+
+interface MenuLevels {
+  readonly sheet: boolean;
+  /** Phone sheet: shows a submenu's items in place, with a way back. */
+  readonly enter: (label: string, content: ReactNode) => void;
+}
+
+const MenuLevelContext = createContext<MenuLevels>({
+  sheet: false,
+  enter: () => undefined,
+});
 
 /** Keeps a menu of `width`×`height` inside the viewport, flipping above or left when needed. */
 export function placeMenu(
@@ -75,8 +108,9 @@ export function menuItemMatches(label: string, query: string): boolean {
  * its anchor; below 640px it is a bottom sheet with a backdrop, a title and
  * Cancel (03 §5). It handles arrow-key navigation, Escape, Tab and outside
  * dismissal. Content is plain children: buttons with `role="menuitem"`. A
- * caller that needs a second level swaps the children in place (no nested
- * submenus) and passes a new `level` so focus moves to the first item again.
+ * second level is either swapped in place by the caller (with a new `level`,
+ * so focus moves to the first item again) or a `MenuSubmenu`, which opens
+ * beside the menu on hover or →, and in place on a phone.
  *
  * With `filterable`, a text field above the items hides the ones whose text
  * does not contain the query; callers turn it on for lists longer than 8.
@@ -104,6 +138,17 @@ export function Menu(props: {
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const [query, setQuery] = useState("");
   const [noMatches, setNoMatches] = useState(false);
+  // A phone sheet's open submenu, shown in place of the children.
+  const [nested, setNested] = useState<{
+    readonly label: string;
+    readonly content: ReactNode;
+  }>();
+  const [levels] = useState<MenuLevels>(() => ({
+    sheet,
+    enter: (label, content) => {
+      setNested({ label, content });
+    },
+  }));
   const onCloseRef = useRef(props.onClose);
   useLayoutEffect(() => {
     onCloseRef.current = props.onClose;
@@ -111,6 +156,7 @@ export function Menu(props: {
 
   useLayoutEffect(() => {
     setQuery("");
+    setNested(undefined);
   }, [props.level]);
 
   useLayoutEffect(() => {
@@ -134,7 +180,14 @@ export function Menu(props: {
         : null) ??
       menu.querySelector<HTMLElement>(ACTIVE_ITEM_SELECTOR);
     target?.focus({ preventScroll: true });
-  }, [props.anchor, props.level, props.focusSelector, props.filterable, sheet]);
+  }, [
+    props.anchor,
+    props.level,
+    props.focusSelector,
+    props.filterable,
+    sheet,
+    nested,
+  ]);
 
   // Filtering hides non-matching items in place, so callers keep plain children.
   useLayoutEffect(() => {
@@ -160,17 +213,13 @@ export function Menu(props: {
     const outside = (event: PointerEvent): void => {
       if (
         event.target instanceof Node &&
-        !menuRef.current?.contains(event.target) &&
+        !inAnyMenu(event.target) &&
         !props.triggerRef?.current?.contains(event.target)
       )
         close();
     };
     const scroll = (event: Event): void => {
-      if (
-        event.target instanceof Node &&
-        menuRef.current?.contains(event.target)
-      )
-        return;
+      if (inAnyMenu(event.target)) return;
       close();
     };
     document.addEventListener("pointerdown", outside, true);
@@ -192,6 +241,7 @@ export function Menu(props: {
       event.preventDefault();
       event.stopPropagation();
       if (query !== "") setQuery("");
+      else if (nested) setNested(undefined);
       else if (props.onEscape) props.onEscape();
       else props.onClose(true);
       return;
@@ -223,8 +273,16 @@ export function Menu(props: {
     if (inFilter && (event.key === "Home" || event.key === "End")) return;
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(ACTIVE_ITEM_SELECTOR),
+    // Arrows move within the level that has focus: this menu or a submenu.
+    const focused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement.closest<HTMLElement>("[role='menu']")
+        : null;
+    const items = levelItems(
+      focused && inAnyMenu(focused)
+        ? focused
+        : (event.currentTarget.querySelector<HTMLElement>("[role='menu']") ??
+            event.currentTarget),
     );
     if (items.length === 0) return;
     const index = inFilter
@@ -262,7 +320,27 @@ export function Menu(props: {
           }}
         />
       ) : null}
-      {props.children}
+      {nested ? (
+        <>
+          <button
+            role="menuitem"
+            type="button"
+            className="ohb-menu-back"
+            data-menu-filter="false"
+            onClick={() => {
+              setNested(undefined);
+            }}
+          >
+            <ChevronLeft aria-hidden="true" size={13} />
+            <span>{nested.label}</span>
+          </button>
+          {nested.content}
+        </>
+      ) : (
+        <MenuLevelContext.Provider value={levels}>
+          {props.children}
+        </MenuLevelContext.Provider>
+      )}
       {noMatches && props.filterable ? (
         <p className="ohb-menu-empty">No matches</p>
       ) : null}
@@ -320,5 +398,165 @@ export function Menu(props: {
       surface
     ),
     document.body,
+  );
+}
+
+/**
+ * A menu item that opens a second level (dual-workspace-files 03 §4.3). On a
+ * desktop it opens beside the menu after a short hover, on click, or with →
+ * / Enter; ← or Escape goes back to it. It flips to the left near the right
+ * edge. In a phone sheet it shows its items in place, with a way back.
+ */
+export function MenuSubmenu(props: {
+  readonly label: string;
+  readonly icon?: ReactNode;
+  readonly children: ReactNode;
+}): ReactElement {
+  const levels = useContext(MenuLevelContext);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const timer = useRef<number>(undefined);
+  const [open, setOpen] = useState(false);
+  const [focusFirst, setFocusFirst] = useState(false);
+  const [position, setPosition] = useState<{
+    readonly left: number;
+    readonly top: number;
+  }>();
+
+  useEffect(
+    () => (): void => {
+      window.clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    const panel = panelRef.current;
+    if (!open || !trigger || !panel) return;
+    const from = trigger.getBoundingClientRect();
+    const { width, height } = panel.getBoundingClientRect();
+    // Line the first item up with the trigger (the panel's padding plus border).
+    const top = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(from.top - 5, window.innerHeight - height - VIEWPORT_MARGIN),
+    );
+    const right = from.right + 4;
+    const left =
+      right + width > window.innerWidth - VIEWPORT_MARGIN
+        ? Math.max(VIEWPORT_MARGIN, from.left - 4 - width)
+        : right;
+    setPosition({ left, top });
+  }, [open]);
+
+  // A hidden panel can't take focus, so this waits until it is placed.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!focusFirst || !position || !panel) return;
+    levelItems(panel)[0]?.focus({ preventScroll: true });
+    setFocusFirst(false);
+  }, [focusFirst, position]);
+
+  const later = (next: boolean): void => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      setOpen(next);
+    }, SUBMENU_DELAY_MS);
+  };
+  const show = (focus: boolean): void => {
+    window.clearTimeout(timer.current);
+    setOpen(true);
+    setFocusFirst(focus);
+  };
+  const back = (): void => {
+    window.clearTimeout(timer.current);
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  const content = (
+    <>
+      {props.icon}
+      <span className="ohb-menu-item-text">{props.label}</span>
+      <ChevronRight className="ohb-menu-arrow" aria-hidden="true" size={13} />
+    </>
+  );
+
+  if (levels.sheet)
+    return (
+      <button
+        role="menuitem"
+        type="button"
+        aria-haspopup="menu"
+        onClick={() => {
+          levels.enter(props.label, props.children);
+        }}
+      >
+        {content}
+      </button>
+    );
+
+  return (
+    <div
+      role="none"
+      className="ohb-submenu-host"
+      onPointerEnter={(event) => {
+        if (event.pointerType !== "touch") later(true);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== "touch") later(false);
+      }}
+      onBlur={(event) => {
+        // Focus left both the item and its panel (e.g. ↓ to the next item).
+        if (
+          !triggerRef.current?.contains(event.relatedTarget) &&
+          !panelRef.current?.contains(event.relatedTarget)
+        )
+          setOpen(false);
+      }}
+    >
+      <button
+        ref={triggerRef}
+        role="menuitem"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={open ? "is-open" : undefined}
+        onClick={() => {
+          show(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowRight") return;
+          event.preventDefault();
+          event.stopPropagation();
+          show(true);
+        }}
+      >
+        {content}
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={panelRef}
+              className="ohb-menu ohb-submenu"
+              role="menu"
+              aria-label={props.label}
+              style={position ?? { left: 0, top: 0, visibility: "hidden" }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                back();
+              }}
+            >
+              {props.children}
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
   );
 }

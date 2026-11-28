@@ -1,9 +1,12 @@
-import type { DirectoryEntry, FileRoot, UiBackendClient } from "ohbaby-sdk";
+import type {
+  ExternalOpenAppId,
+  ExternalOpenCapabilities,
+  UiBackendClient,
+} from "ohbaby-sdk";
 import type { TerminalApi } from "../../api/daemon/terminals.js";
 import type { ReactElement } from "react";
 import type { SubagentReadingCache } from "../session/SubagentConversationBody.js";
 import type { SidePanelTab } from "./side-pages.js";
-import type { MenuAnchor } from "../shared/Menu.js";
 import type { ViewerAction } from "./files/FileViewer.js";
 import type { FilesStore } from "./files/files-store.js";
 import { FilesView } from "./files/FilesView.js";
@@ -23,14 +26,14 @@ import type { SidePanelControls } from "./use-side-panel.js";
 export interface FilesPageContext {
   /** The open chat's cache; absent until it is created for that chat. */
   readonly store?: FilesStore;
-  readonly fileManager?: string;
-  readonly onMenu?: (
-    entry: DirectoryEntry & {
-      readonly root: FileRoot;
-      readonly rootPath: string;
-    },
-    anchor: MenuAnchor,
+  readonly targets?: ExternalOpenCapabilities;
+  readonly onMenuOpen?: () => void;
+  readonly onOpenIn?: (
+    ref: ViewerAction,
+    target: ExternalOpenAppId,
+    label: string,
   ) => void;
+  readonly onCopy?: (text: string) => void;
   readonly onDownload: (ref: ViewerAction) => void;
 }
 
@@ -116,8 +119,10 @@ export function SidePanelPage(props: {
           onChange={(state) => {
             context.setTabState(tab.id, "files", state);
           }}
-          fileManager={context.files.fileManager}
-          onMenu={context.files.onMenu}
+          targets={context.files.targets}
+          onMenuOpen={context.files.onMenuOpen}
+          onOpenIn={context.files.onOpenIn}
+          onCopy={context.files.onCopy}
           onDownload={context.files.onDownload}
         />
       );

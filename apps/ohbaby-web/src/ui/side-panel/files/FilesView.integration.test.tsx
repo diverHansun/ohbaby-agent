@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   DirectoryEntry,
+  ExternalOpenCapabilities,
   FileRoot,
   UiBackendClient,
   UiSessionFileScope,
@@ -141,6 +142,13 @@ function Harness(props: {
   readonly initial: FilesTabState;
   readonly onState: (state: FilesTabState) => void;
   readonly onDownload: (ref: ViewerAction) => void;
+  readonly targets?: ExternalOpenCapabilities;
+  readonly onOpenIn?: (
+    ref: ViewerAction,
+    target: string,
+    label: string,
+  ) => void;
+  readonly onCopy?: (text: string) => void;
 }): ReactElement {
   const [store] = useState(() => new FilesStore(props.api, client, "root"));
   const [state, setState] = useState(props.initial);
@@ -159,6 +167,9 @@ function Harness(props: {
         setState(next);
       }}
       onDownload={props.onDownload}
+      targets={props.targets}
+      onOpenIn={props.onOpenIn}
+      onCopy={props.onCopy}
     />
   );
 }
@@ -172,6 +183,15 @@ async function settle(): Promise<void> {
 async function render(
   api: SessionFilesApi,
   initial: FilesTabState = {},
+  menu: {
+    readonly targets?: ExternalOpenCapabilities;
+    readonly onOpenIn?: (
+      ref: ViewerAction,
+      target: string,
+      label: string,
+    ) => void;
+    readonly onCopy?: (text: string) => void;
+  } = {},
 ): Promise<{
   readonly view: HTMLElement;
   readonly state: () => FilesTabState;
@@ -191,6 +211,7 @@ async function render(
           latest = next;
         }}
         onDownload={onDownload}
+        {...menu}
       />,
     );
     await Promise.resolve();
@@ -390,5 +411,97 @@ describe("Files view", () => {
       root: "workspace",
       path: "app.bin",
     });
+  });
+
+  it("copies an entry's paths and opens it in the apps this machine has", async () => {
+    const onCopy = vi.fn();
+    const onOpenIn = vi.fn();
+    const api = fakeApi({
+      tree: {
+        workspace: { "": [folder("docs")], docs: [file("docs/a.md")] },
+      },
+    });
+    const { view } = await render(
+      api,
+      { expandedByRoot: { workspace: ["docs"] } },
+      {
+        targets: {
+          platform: "darwin",
+          editors: [{ id: "cursor", label: "Cursor" }],
+          revealLabel: "Show in Finder",
+        },
+        onCopy,
+        onOpenIn,
+      },
+    );
+    const entry = row(view, "docs/a.md");
+    act(() => {
+      entry.focus();
+    });
+    await act(async () => {
+      entry.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+    });
+    const items = (): string[] =>
+      [...document.querySelectorAll("[role='menuitem']")].map((item) =>
+        item.textContent.trim(),
+      );
+    expect(items()).toEqual(["Open in", "Copy"]);
+
+    await click(button(document.body, "Copy"));
+    expect(items()).toEqual([
+      "Open in",
+      "Copy",
+      "Absolute path",
+      "Relative path",
+      "Filename",
+    ]);
+    await click(button(document.body, "Absolute path"));
+    expect(onCopy).toHaveBeenCalledWith("/work/repo/docs/a.md");
+    expect(document.querySelector(".ohb-menu")).toBeNull();
+    expect(document.activeElement).toBe(entry);
+
+    await act(async () => {
+      entry.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "F10",
+          shiftKey: true,
+          bubbles: true,
+        }),
+      );
+      await Promise.resolve();
+    });
+    await click(button(document.body, "Open in"));
+    expect(items().slice(2)).toEqual(["Finder", "Cursor"]);
+    await click(button(document.body, "Cursor"));
+    expect(onOpenIn).toHaveBeenCalledWith(
+      { root: "workspace", path: "docs/a.md" },
+      "cursor",
+      "Cursor",
+    );
+  });
+
+  it("leaves only Copy when no external app can be opened", async () => {
+    const api = fakeApi({ tree: { workspace: { "": [file("a.ts")] } } });
+    const { view } = await render(
+      api,
+      {},
+      {
+        targets: { platform: "linux", editors: [], revealLabel: null },
+      },
+    );
+    await act(async () => {
+      row(view, "a.ts").dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(
+      [...document.querySelectorAll("[role='menuitem']")].map((item) =>
+        item.textContent.trim(),
+      ),
+    ).toEqual(["Copy"]);
   });
 });

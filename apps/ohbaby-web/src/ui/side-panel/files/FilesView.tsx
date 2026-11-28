@@ -1,5 +1,10 @@
 import { ChevronsDownUp } from "lucide-react";
-import type { DirectoryEntry, FileRoot } from "ohbaby-sdk";
+import type {
+  DirectoryEntry,
+  ExternalOpenAppId,
+  ExternalOpenCapabilities,
+  FileRoot,
+} from "ohbaby-sdk";
 import {
   type ReactElement,
   useEffect,
@@ -10,6 +15,7 @@ import {
 } from "react";
 import { IconButton } from "../../shared/IconButton.js";
 import type { MenuAnchor } from "../../shared/Menu.js";
+import { FileMenu } from "./FileMenu.js";
 import { FileTree, TreeMessage, isDeadLink } from "./FileTree.js";
 import { FileViewer, ViewerEmpty, type ViewerAction } from "./FileViewer.js";
 import { RootPicker } from "./RootPicker.js";
@@ -22,6 +28,7 @@ import {
   withExpanded,
   withOpenedFile,
 } from "./files-tab.js";
+import { fileManagerName } from "./use-files-panel.js";
 
 /** Below this the page is one column (03 §5), measured on the page itself. */
 export const FILES_NARROW_WIDTH = 560;
@@ -70,18 +77,28 @@ export function FilesView(props: {
   readonly store: FilesStore;
   readonly state: FilesTabState;
   readonly onChange: (state: FilesTabState) => void;
-  /** Finder / Explorer / File Manager while “Open in” is available. */
-  readonly fileManager?: string;
-  readonly onMenu?: (
-    entry: DirectoryEntry & {
-      readonly root: FileRoot;
-      readonly rootPath: string;
-    },
-    anchor: MenuAnchor,
+  /** External apps for “Open in”; absent hides the group. */
+  readonly targets?: ExternalOpenCapabilities;
+  /** A menu opens: the list of external apps may be stale. */
+  readonly onMenuOpen?: () => void;
+  readonly onOpenIn?: (
+    ref: ViewerAction,
+    target: ExternalOpenAppId,
+    label: string,
   ) => void;
+  readonly onCopy?: (text: string) => void;
   readonly onDownload: (ref: ViewerAction) => void;
 }): ReactElement {
   const { store, state, onChange } = props;
+  const fileManager = fileManagerName(props.targets);
+  const [menu, setMenu] = useState<{
+    readonly entry: DirectoryEntry;
+    readonly root: FileRoot;
+    readonly rootPath: string;
+    readonly anchor: MenuAnchor;
+    /** The row to focus again when the menu closes. */
+    readonly row: HTMLElement | null;
+  }>();
   useSyncExternalStore(store.subscribe, store.getVersion);
   const scope = store.scope;
   const bound = scope.workspaceDirectory !== null;
@@ -196,7 +213,7 @@ export function FilesView(props: {
           root={root}
           expanded={expanded}
           selectedPath={preview?.root === root ? preview.path : undefined}
-          fileManager={props.fileManager}
+          fileManager={fileManager}
           onToggle={(dir, open) => {
             onChange(
               withExpanded(
@@ -215,15 +232,22 @@ export function FilesView(props: {
               narrowView: "preview",
             });
           }}
-          onMenu={
-            props.onMenu
-              ? (entry, anchor) => {
-                  const path = rootPath(root, parentDir(entry.path));
-                  if (path !== undefined)
-                    props.onMenu?.({ ...entry, root, rootPath: path }, anchor);
-                }
-              : undefined
-          }
+          onMenu={(entry, anchor) => {
+            const path = rootPath(root, parentDir(entry.path));
+            if (path === undefined) return;
+            const focused =
+              document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null;
+            props.onMenuOpen?.();
+            setMenu({
+              entry,
+              root,
+              rootPath: path,
+              anchor,
+              row: focused?.closest<HTMLElement>('[role="treeitem"]') ?? null,
+            });
+          }}
           onShowSession={() => {
             onChange({ ...state, root: "session" });
           }}
@@ -240,7 +264,7 @@ export function FilesView(props: {
       entry={previewEntry}
       narrow={view === "preview"}
       treeOpen={view === "both" ? treeShown : undefined}
-      fileManager={props.fileManager}
+      fileManager={fileManager}
       onToggleTree={() => {
         onChange({ ...state, treeOpen: !treeShown });
       }}
@@ -315,6 +339,28 @@ export function FilesView(props: {
         />
       ) : null}
       {treeShown ? tree : null}
+      {menu ? (
+        <FileMenu
+          anchor={menu.anchor}
+          entry={menu.entry}
+          rootPath={menu.rootPath}
+          targets={props.targets}
+          onOpenIn={(target, label) => {
+            props.onOpenIn?.(
+              { root: menu.root, path: menu.entry.path },
+              target,
+              label,
+            );
+          }}
+          onCopy={(text) => {
+            props.onCopy?.(text);
+          }}
+          onClose={(restoreFocus) => {
+            setMenu(undefined);
+            if (restoreFocus) menu.row?.focus({ preventScroll: true });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

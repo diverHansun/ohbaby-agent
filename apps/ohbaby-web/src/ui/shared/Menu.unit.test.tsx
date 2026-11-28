@@ -2,7 +2,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Menu, menuItemMatches, placeMenu, type MenuAnchor } from "./Menu.js";
+import {
+  Menu,
+  MenuSubmenu,
+  menuItemMatches,
+  placeMenu,
+  type MenuAnchor,
+} from "./Menu.js";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -254,5 +260,130 @@ describe("Menu on a phone", () => {
         ?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     });
     expect(onClose).toHaveBeenCalledWith(false);
+  });
+});
+
+function renderNested(onClose = vi.fn()): HTMLElement {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  act(() => {
+    root.render(
+      <Menu anchor={anchor} label="Actions" onClose={onClose}>
+        <MenuSubmenu label="Copy">
+          <button role="menuitem" type="button">
+            Absolute path
+          </button>
+          <button role="menuitem" type="button">
+            Filename
+          </button>
+        </MenuSubmenu>
+        <button role="menuitem" type="button">
+          Last
+        </button>
+      </Menu>,
+    );
+  });
+  const menu = document.querySelector<HTMLElement>("[role='menu']");
+  if (!menu) throw new Error("Menu did not render");
+  return menu;
+}
+
+const focusedText = (): string | null =>
+  document.activeElement?.textContent ?? null;
+
+describe("Menu submenu", () => {
+  it("opens beside the menu with → and goes back with ← and Escape, one level at a time", () => {
+    const onClose = vi.fn();
+    renderNested(onClose);
+    const trigger = document.activeElement;
+    expect(trigger?.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+
+    press(trigger ?? null, "ArrowRight");
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector(".ohb-submenu")).not.toBeNull();
+    expect(focusedText()).toBe("Absolute path");
+    // ↓ stays inside the second level.
+    press(document.activeElement, "ArrowDown");
+    expect(focusedText()).toBe("Filename");
+    press(document.activeElement, "ArrowDown");
+    expect(focusedText()).toBe("Absolute path");
+
+    press(document.activeElement, "ArrowLeft");
+    expect(document.querySelector(".ohb-submenu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    act(() => {
+      (trigger as HTMLElement | null)?.click();
+    });
+    expect(focusedText()).toBe("Absolute path");
+    press(document.activeElement, "Escape");
+    expect(document.querySelector(".ohb-submenu")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    press(document.activeElement, "Escape");
+    expect(onClose).toHaveBeenCalledWith(true);
+  });
+
+  it("opens after a short hover and is not an outside click", () => {
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      renderNested(onClose);
+      const host = document.querySelector(".ohb-submenu-host");
+      act(() => {
+        host?.dispatchEvent(new Event("pointerover", { bubbles: true }));
+        host?.dispatchEvent(
+          Object.assign(new Event("pointerenter"), { pointerType: "mouse" }),
+        );
+      });
+      expect(document.querySelector(".ohb-submenu")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      const panel = document.querySelector(".ohb-submenu");
+      expect(panel).not.toBeNull();
+      act(() => {
+        panel?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      });
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flips to the left near the right edge of the window", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains("ohb-submenu")
+          ? new DOMRect(0, 0, 160, 80)
+          : new DOMRect(window.innerWidth - 200, 100, 180, 30);
+      },
+    );
+    try {
+      renderNested();
+      press(document.activeElement, "ArrowRight");
+      const panel = document.querySelector<HTMLElement>(".ohb-submenu");
+      const left = Number.parseFloat(panel?.style.left ?? "");
+      expect(left + 160).toBeLessThanOrEqual(window.innerWidth - 200);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("shows its items in place on a phone, with a way back", () => {
+    stubPhone();
+    renderNested();
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.click();
+    });
+    expect(document.querySelector(".ohb-submenu")).toBeNull();
+    expect(document.querySelector(".ohb-menu-back")?.textContent).toBe("Copy");
+    expect(visibleItems()).toEqual(["Copy", "Absolute path", "Filename"]);
+    act(() => {
+      document.querySelector<HTMLButtonElement>(".ohb-menu-back")?.click();
+    });
+    expect(visibleItems()).toEqual(["Copy", "Last"]);
   });
 });
