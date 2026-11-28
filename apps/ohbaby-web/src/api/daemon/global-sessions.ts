@@ -2,6 +2,7 @@ import type {
   UiGlobalSession,
   UiGlobalSessionPage,
   UiGlobalSessionStatus,
+  UiSessionActiveOwner,
   UiSessionDeleteResult,
   UiSessionSearchPage,
 } from "ohbaby-sdk";
@@ -88,6 +89,11 @@ export class GlobalSessionsClient {
   ): Promise<number> {
     const impact = await this.http.getArchiveImpact(sessionId, { signal });
     return impact.scratchFileCount;
+  }
+
+  /** Which instance runs the chat's current turn, and where its next one goes. */
+  activeOwner(sessionId: string): Promise<UiSessionActiveOwner> {
+    return this.http.getActiveOwner(sessionId);
   }
 
   /** Permanently deletes an archived root session and its subagent sessions. */

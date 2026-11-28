@@ -6,7 +6,12 @@ import {
 import type { WebStartupIntent } from "../api/daemon/wire.js";
 import { createOhbabyWebRuntime, type OhbabyWebRuntime } from "./index.js";
 
-import { DEFAULT, fakeDaemon, session } from "./fake-daemon.test-support.js";
+import {
+  DEFAULT,
+  fakeDaemon,
+  session,
+  type WorldSession,
+} from "./fake-daemon.test-support.js";
 
 const runtimes: OhbabyWebRuntime[] = [];
 
@@ -583,5 +588,75 @@ describe("session-centric runtime", () => {
     expect(
       runtime.catalog.getSnapshot().sessions.map((value) => value.id),
     ).toEqual(["keep"]);
+  });
+});
+
+describe("reopening a chat that moves after its turn (F-12)", () => {
+  const moving = (): WorldSession => ({
+    ...session("s1", "/b", "/a"),
+    pendingWorkingDirectory: "/b",
+  });
+
+  it("reconnects a refreshed page to the turn's directory, then the next one's after it ends", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.running.add("s1");
+    const intent = { startupIntent: { resumeSessionId: "s1" } };
+    const runtime = start(daemon, intent);
+    await runtime.ready;
+    await waitForSession(runtime, "s1");
+    expect(instanceDirectory(runtime)).toBe("/a");
+    await vi.waitFor(() => {
+      expect(runtime.store.getSnapshot().sessionControl?.runId).toBe("run-1");
+    });
+    await runtime.dispose();
+
+    daemon.running.delete("s1");
+    const later = start(daemon, intent);
+    await later.ready;
+    await waitForSession(later, "s1");
+    expect(instanceDirectory(later)).toBe("/b");
+  });
+
+  it("opens the sidebar row in the turn's directory, not the row's request directory", async () => {
+    const daemon = fakeDaemon([moving(), session("s2", "/c", "/c")]);
+    daemon.running.add("s1");
+    const runtime = start(daemon);
+    await runtime.ready;
+    await runtime.openSession("s1", "/b");
+    await waitForSession(runtime, "s1");
+    expect(instanceDirectory(runtime)).toBe("/a");
+  });
+
+  it("keeps the later choice when the owner answer arrives after it", async () => {
+    const daemon = fakeDaemon([moving(), session("s2", "/c", "/c")]);
+    daemon.running.add("s1");
+    const runtime = start(daemon);
+    await runtime.ready;
+    const first = runtime.openSession("s1");
+    await runtime.openSession("s2");
+    await first;
+    await waitForSession(runtime, "s2");
+    expect(instanceDirectory(runtime)).toBe("/c");
+  });
+
+  it("falls back to the next turn's directory when the owner is unknown", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.failing.add("/v1/sessions/s1/active-owner");
+    const runtime = start(daemon);
+    await runtime.ready;
+    await runtime.openSession("s1");
+    await waitForSession(runtime, "s1");
+    expect(instanceDirectory(runtime)).toBe("/b");
+  });
+
+  it("asks for the owner only while a move is pending", async () => {
+    const daemon = fakeDaemon([session("s2", "/c", "/c")]);
+    const runtime = start(daemon);
+    await runtime.ready;
+    await runtime.openSession("s2");
+    await waitForSession(runtime, "s2");
+    expect(
+      daemon.requests.some((request) => request.path.endsWith("/active-owner")),
+    ).toBe(false);
   });
 });

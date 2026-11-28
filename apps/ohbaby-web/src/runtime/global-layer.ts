@@ -1,6 +1,7 @@
 import type {
   UiGlobalSession,
   UiGlobalSessionPage,
+  UiSessionActiveOwner,
   UiSessionSearchPage,
 } from "ohbaby-sdk";
 import { GlobalSessionsClient } from "../api/daemon/global-sessions.js";
@@ -212,6 +213,10 @@ export class GlobalLayer {
 
   archiveImpact(sessionId: string, signal?: AbortSignal): Promise<number> {
     return this.sessions.archiveImpact(sessionId, signal);
+  }
+
+  activeOwner(sessionId: string): Promise<UiSessionActiveOwner> {
+    return this.sessions.activeOwner(sessionId);
   }
 
   searchSessions(input: {

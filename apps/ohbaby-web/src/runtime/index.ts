@@ -173,6 +173,8 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   readonly store = createOhbabyWebStore();
   readonly draft = createDraftStore();
   readonly ready: Promise<void>;
+  /** The latest `openSession`, so a slower owner lookup never wins over it. */
+  private openTicket = 0;
   readonly settings: SettingsLayer;
   readonly terminals: TerminalApi;
   readonly sessionFiles: SessionFilesApi = {
@@ -346,8 +348,17 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   }
 
   async openSession(sessionId: string, directory?: string): Promise<void> {
+    const ticket = ++this.openTicket;
+    const selection = this.instance.selection;
+    const owner = await this.movingOwnerDirectory(sessionId);
+    // Another chat or a new draft was opened while the owner was looked up.
+    if (ticket !== this.openTicket || selection !== this.instance.selection)
+      return;
     const target =
-      directory ?? this.requestDirectory(sessionId) ?? this.instance.directory;
+      owner ??
+      directory ??
+      this.requestDirectory(sessionId) ??
+      this.instance.directory;
     if (target === null) throw new Error("No workspace is selected");
     await this.instance.openSession(sessionId, target);
   }
@@ -758,7 +769,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       this.draft.setWorkspace(null);
     if (resumeId !== undefined) {
       const directory =
-        this.requestDirectory(resumeId) ?? hinted ?? defaultDirectory;
+        (await this.ownerDirectory(resumeId)) ?? hinted ?? defaultDirectory;
       if (directory) await this.restoreOrDraft(directory, resumeId, true);
       return;
     }
@@ -787,7 +798,8 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     }
     const last = this.instance.lastSession;
     if (last && !fresh) {
-      const directory = this.requestDirectory(last.sessionId) ?? last.directory;
+      const directory =
+        (await this.ownerDirectory(last.sessionId)) ?? last.directory;
       if (!this.unavailable(directory)) {
         await this.restoreOrDraft(directory, last.sessionId, false);
         return;
@@ -937,6 +949,36 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       .getSnapshot()
       .sessions.find((session) => session.id === sessionId);
     return row ? globalSessionRequestDirectory(row) : undefined;
+  }
+
+  /**
+   * Where a reopened chat connects (06 §1, F-12). While a move waits for the
+   * current turn, that turn's approvals and Stop live in the old directory,
+   * so the server says which instance runs it; otherwise the next turn's.
+   */
+  private async ownerDirectory(sessionId: string): Promise<string | undefined> {
+    return (
+      (await this.movingOwnerDirectory(sessionId)) ??
+      this.requestDirectory(sessionId)
+    );
+  }
+
+  /** The owner of a chat with a pending move; `undefined` when none is pending. */
+  private async movingOwnerDirectory(
+    sessionId: string,
+  ): Promise<string | undefined> {
+    const row = this.catalog
+      .getSnapshot()
+      .sessions.find((session) => session.id === sessionId);
+    if (row?.pendingWorkingDirectory === undefined) return undefined;
+    try {
+      const owner = await this.global.activeOwner(sessionId);
+      return owner.activeRun?.directory ?? owner.nextDirectory;
+    } catch {
+      // Unknown owner: the next turn's directory has no approval to answer
+      // or turn to stop, so nothing is sent to the wrong instance.
+      return undefined;
+    }
   }
 
   /** Where archive and export go: the request directory, else the open instance. */

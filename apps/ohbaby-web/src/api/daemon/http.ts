@@ -3,6 +3,7 @@ import type {
   ExternalOpenAppId,
   ExternalOpenCapabilities,
   FileRoot,
+  UiSessionActiveOwner,
   UiSessionArchiveImpact,
   UiSessionFileScope,
   UiSubagentQuery,
@@ -439,6 +440,15 @@ export class DaemonHttpClient {
         includeDirectory: false,
         signal: options.signal,
       },
+    );
+  }
+  getActiveOwner(
+    sessionId: string,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<UiSessionActiveOwner> {
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/active-owner`,
+      { includeDirectory: false, signal: options.signal },
     );
   }
   getSessionView(

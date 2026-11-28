@@ -228,6 +228,24 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
         else value.pendingWorkingDirectory = workspace;
         return Response.json({ ok: true, session: global(value) });
       }
+      const activeOwner = /^\/v1\/sessions\/([^/]+)\/active-owner$/.exec(path);
+      if (activeOwner?.[1]) {
+        const value = sessions.get(decodeURIComponent(activeOwner[1]));
+        if (!value) throw new Error("Missing session");
+        return Response.json({
+          sessionId: value.id,
+          workingDirectory: value.workingDirectory,
+          ...(value.pendingWorkingDirectory === undefined
+            ? {}
+            : { pendingWorkingDirectory: value.pendingWorkingDirectory }),
+          nextDirectory: owner(value),
+          workspaceDirectory: value.workspaceDirectory,
+          fileGeneration: "g1",
+          activeRun: daemon.running.has(value.id)
+            ? { runId: "run-1", directory: value.workingDirectory }
+            : null,
+        });
+      }
       if (directory && daemon.unavailable.has(directory))
         return Response.json(
           {
@@ -270,7 +288,13 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
       const select = /^\/v1\/sessions\/([^/]+)\/select$/.exec(path);
       if (select?.[1] && client) {
         const session = sessions.get(select[1]);
-        if (!session || owner(session) !== client.directory)
+        // Viewing needs only membership: a moving chat finishes its turn in
+        // its working directory while the next one goes to the pending one.
+        if (
+          !session ||
+          (owner(session) !== client.directory &&
+            session.workingDirectory !== client.directory)
+        )
           return Response.json(
             {
               ok: false,
@@ -309,7 +333,11 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
         return Response.json({
           ok: true,
           sessions: [...sessions.values()]
-            .filter((session) => owner(session) === client.directory)
+            .filter(
+              (session) =>
+                owner(session) === client.directory ||
+                session.workingDirectory === client.directory,
+            )
             .map((session) => ({
               id: session.id,
               title: session.title,
