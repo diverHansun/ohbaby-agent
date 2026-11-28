@@ -210,19 +210,34 @@
   display: none;
 }
 
+/* The filter is part of the menu, not a field inside it: no box, just a
+   magnifier and a hairline above the items. */
+.ohb-menu-search {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+  display: flex;
+  gap: 7px;
+  margin: 0 -4px 4px;
+  padding: 0 13px;
+}
+
+.ohb-menu-search svg {
+  flex: none;
+}
+
 .ohb-menu-filter {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  background: none;
+  border: 0;
+  color: var(--text);
+  flex: 1;
   font-size: 13px;
-  margin: 0 0 4px;
-  min-height: 30px;
-  padding: 0 9px;
-  width: 100%;
+  min-height: 32px;
+  min-width: 0;
+  padding: 0;
 }
 
 .ohb-menu-filter:focus-visible {
-  border-color: var(--border-strong);
   outline: none;
 }
 
@@ -267,6 +282,8 @@
 .ohb-menu-sheet-title {
   border-bottom: 1px solid var(--border);
   color: var(--text-dim);
+  /* A long list scrolls the sheet; it must not squeeze the title. */
+  flex: none;
   font-size: 12px;
   overflow: hidden;
   padding: 10px 16px 9px;
@@ -292,11 +309,14 @@
   margin: 4px 0;
 }
 
+.ohb-menu.is-sheet .ohb-menu-search {
+  margin: 0 0 8px;
+  padding: 0 20px;
+}
+
 .ohb-menu.is-sheet .ohb-menu-filter {
   font-size: 16px;
-  margin: 4px 16px 8px;
   min-height: 44px;
-  width: calc(100% - 32px);
 }
 
 .ohb-menu-sheet-cancel {

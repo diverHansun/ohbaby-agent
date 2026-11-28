@@ -72,7 +72,7 @@
   - `label`（无障碍名称）、`title?`（手机底部面板的标题，默认用 `label`）
   - `level?`：调用方原地切换二级列表时换一个值，焦点回到第一项；`onEscape?` 让 Esc 先返回上一级
   - `focusSelector?`：打开或换层时要聚焦的条目
-  - `filterable?: boolean`（条目超过 8 个时由调用方打开）：顶部出现过滤框，按条目文字不区分大小写过滤，过滤时隐藏分隔线，没有结果时显示 `No matches`
+  - `filterable?: boolean`（条目超过 8 个时由调用方打开）：顶部出现过滤框（不做成带边框的输入框，只有一个小放大镜加占位文字，下面一条细线和条目隔开），按条目文字不区分大小写过滤，过滤时隐藏分隔线，没有结果时显示 `No matches`
   - `onClose(restoreFocus)`：Esc、Tab、Cancel 传 `true`，由调用方把焦点还给触发按钮；点外部传 `false`
 - **手机（< 640px）**：自动变成底部弹出面板，带遮罩、标题行和 Cancel；条目行高 48、字号 15。过滤框不自动获得焦点，避免键盘盖住面板。
 - **Accessibility**：`role="menu"` / `menuitem`（手机面板外层是 `role="dialog"`，里面是 `menu`）；↑↓、Home、End、Enter、Esc；有过滤文字时第一次 Esc 先清空；关闭后焦点回到触发元素。二级列表由调用方处理 Esc 返回，不能先触发整个菜单关闭。

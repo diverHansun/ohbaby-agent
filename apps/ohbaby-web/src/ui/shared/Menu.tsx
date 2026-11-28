@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   ReactElement,
@@ -308,17 +308,20 @@ export function Menu(props: {
   const body = (
     <>
       {props.filterable ? (
-        <input
-          ref={filterRef}
-          className="ohb-menu-filter"
-          type="text"
-          aria-label="Filter"
-          placeholder="Filter…"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-          }}
-        />
+        <label className="ohb-menu-search">
+          <Search aria-hidden="true" size={13} />
+          <input
+            ref={filterRef}
+            className="ohb-menu-filter"
+            type="text"
+            aria-label="Filter"
+            placeholder="Filter…"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+            }}
+          />
+        </label>
       ) : null}
       {nested ? (
         <>
