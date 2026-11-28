@@ -169,6 +169,15 @@ function createClientInvocationId(): string {
 }
 
 /** Façade over the global layer (workspaces, sessions) and the instance layer (connection). */
+/** A pending move's owner could not be looked up: retry rather than guess. */
+class ChatOwnerUnknownError extends Error {
+  constructor(cause: unknown) {
+    super("Couldn't find where this chat is running. Open it again to retry.", {
+      cause,
+    });
+  }
+}
+
 class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   readonly store = createOhbabyWebStore();
   readonly draft = createDraftStore();
@@ -351,17 +360,18 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   async openSession(sessionId: string, directory?: string): Promise<void> {
     const ticket = ++this.openTicket;
     const selection = this.instance.selection;
-    const owner = await this.movingOwnerDirectory(sessionId);
+    const owner = await this.movingOwner(sessionId);
     // Another chat or a new draft was opened while the owner was looked up.
     if (ticket !== this.openTicket || selection !== this.instance.selection)
       return;
     const target =
-      owner ??
+      owner?.directory ??
       directory ??
       this.requestDirectory(sessionId) ??
       this.instance.directory;
     if (target === null) throw new Error("No workspace is selected");
     await this.instance.openSession(sessionId, target);
+    if (owner?.running === true) await this.recheckOwner(sessionId, target);
   }
 
   async selectSession(sessionId: string): Promise<void> {
@@ -769,9 +779,15 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     )
       this.draft.setWorkspace(null);
     if (resumeId !== undefined) {
+      const owner = await this.movingOwner(resumeId);
       const directory =
-        (await this.ownerDirectory(resumeId)) ?? hinted ?? defaultDirectory;
-      if (directory) await this.restoreOrDraft(directory, resumeId, true);
+        owner?.directory ??
+        this.requestDirectory(resumeId) ??
+        hinted ??
+        defaultDirectory;
+      if (!directory) return;
+      await this.restoreOrDraft(directory, resumeId, true);
+      if (owner?.running === true) await this.recheckOwner(resumeId, directory);
       return;
     }
     if (hinted) {
@@ -799,10 +815,15 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     }
     const last = this.instance.lastSession;
     if (last && !fresh) {
+      const owner = await this.movingOwner(last.sessionId);
       const directory =
-        (await this.ownerDirectory(last.sessionId)) ?? last.directory;
+        owner?.directory ??
+        this.requestDirectory(last.sessionId) ??
+        last.directory;
       if (!this.unavailable(directory)) {
         await this.restoreOrDraft(directory, last.sessionId, false);
+        if (owner?.running === true)
+          await this.recheckOwner(last.sessionId, directory);
         return;
       }
       this.instance.forgetLastSession();
@@ -850,6 +871,9 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       if (directory === null || directory === failed) break;
       try {
         await this.instance.openDraft(directory);
+        // The chat is still in the sidebar: say why it isn't open (06 §1).
+        if (error instanceof ChatOwnerUnknownError)
+          this.store.setError(message);
         return;
       } catch {
         // With no workspace left to drop, the draft shows why.
@@ -953,33 +977,42 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   }
 
   /**
-   * Where a reopened chat connects (06 §1, F-12). While a move waits for the
-   * current turn, that turn's approvals and Stop live in the old directory,
-   * so the server says which instance runs it; otherwise the next turn's.
+   * Where a reopened chat connects while its move is pending (06 §1, F-12):
+   * the running turn's directory keeps its approvals and Stop, otherwise the
+   * next turn's. `undefined` when no move is pending. An unknown owner throws:
+   * guessing the next turn's directory could hide a turn still waiting in
+   * the old one, so the user retries instead.
    */
-  private async ownerDirectory(sessionId: string): Promise<string | undefined> {
-    return (
-      (await this.movingOwnerDirectory(sessionId)) ??
-      this.requestDirectory(sessionId)
-    );
-  }
-
-  /** The owner of a chat with a pending move; `undefined` when none is pending. */
-  private async movingOwnerDirectory(
+  private async movingOwner(
     sessionId: string,
-  ): Promise<string | undefined> {
+  ): Promise<{ directory: string; running: boolean } | undefined> {
     const row = this.catalog
       .getSnapshot()
       .sessions.find((session) => session.id === sessionId);
     if (row?.pendingWorkingDirectory === undefined) return undefined;
+    let owner: Awaited<ReturnType<GlobalLayer["activeOwner"]>>;
     try {
-      const owner = await this.global.activeOwner(sessionId);
-      return owner.activeRun?.directory ?? owner.nextDirectory;
-    } catch {
-      // Unknown owner: the next turn's directory has no approval to answer
-      // or turn to stop, so nothing is sent to the wrong instance.
-      return undefined;
+      owner = await this.global.activeOwner(sessionId);
+    } catch (error) {
+      throw new ChatOwnerUnknownError(error);
     }
+    return owner.activeRun
+      ? { directory: owner.activeRun.directory, running: true }
+      : { directory: owner.nextDirectory, running: false };
+  }
+
+  /**
+   * The turn found at `directory` may end before the page connects there:
+   * ask once more and follow the next turn's directory (06 §1).
+   */
+  private async recheckOwner(
+    sessionId: string,
+    directory: string,
+  ): Promise<void> {
+    const selection = this.instance.selection;
+    const owner = await this.movingOwner(sessionId).catch(() => undefined);
+    if (owner === undefined || owner.directory === directory) return;
+    await this.instance.followMove(sessionId, owner.directory, selection);
   }
 
   /** Where archive and export go: the request directory, else the open instance. */

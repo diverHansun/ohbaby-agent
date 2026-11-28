@@ -5,9 +5,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  LoaderCircle,
   Maximize2,
   Minus,
   ShieldQuestion,
+  Square,
   SquareTerminal,
 } from "lucide-react";
 import { IconButton } from "../shared/IconButton.js";
@@ -45,8 +47,9 @@ function ShellCommand(props: { readonly command: string }): ReactElement {
 
 /**
  * Tool approval in the composer's place (03 §4.6): the composer is hidden with
- * its draft kept, so nothing can be sent while a request waits. The card only
- * answers the request; stopping the run stays with the composer. Choices come
+ * its draft kept, so nothing can be sent while a request waits. Its header
+ * keeps the composer's Stop run, apart from Deny: Deny answers this one tool
+ * call, Stop ends the whole turn, even with the card collapsed. Choices come
  * from the backend; several pending requests page with previous/next. The
  * title takes focus so Enter never approves by accident; inside the card Esc
  * rejects and ⌘/Ctrl+Enter allows once, like Claude and Codex. Other allow
@@ -62,6 +65,12 @@ export function ApprovalPanel(props: {
     choice: UiPermissionChoice,
   ) => Promise<boolean>;
   readonly permissions: readonly UiPermissionRequest[];
+  /** The composer's Stop run while this card hides it; `label` while stopping. */
+  readonly stop?: {
+    readonly canStop: boolean;
+    readonly label?: string | undefined;
+    readonly onStop: () => void;
+  };
 }): ReactElement | null {
   const titleId = useId();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -194,6 +203,25 @@ export function ApprovalPanel(props: {
                 <ChevronRight aria-hidden="true" size={14} />
               </IconButton>
             </nav>
+          ) : null}
+          {props.stop ? (
+            <IconButton
+              aria-busy={props.stop.label !== undefined}
+              className="ohb-approval-stop"
+              disabled={props.stop.label !== undefined || !props.stop.canStop}
+              label={props.stop.label ?? "Stop run"}
+              onClick={props.stop.onStop}
+            >
+              {props.stop.label ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="ohb-stop-pending"
+                  size={13}
+                />
+              ) : (
+                <Square aria-hidden="true" size={9} fill="currentColor" />
+              )}
+            </IconButton>
           ) : null}
           <IconButton
             label={collapsed ? "Expand approval" : "Collapse approval"}

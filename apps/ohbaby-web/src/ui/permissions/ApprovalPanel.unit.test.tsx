@@ -363,3 +363,52 @@ it("names only whether the main agent or a subagent asks", () => {
     element.remove();
   }
 });
+
+it("stops the whole turn from its header, apart from answering, even collapsed", () => {
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  const onStop = vi.fn();
+  const onRespond = vi.fn(() => Promise.resolve(true));
+  const render = (label?: string): void => {
+    act(() => {
+      root.render(
+        <ApprovalPanel
+          disabled={false}
+          syncing={false}
+          permissions={[request]}
+          onRetry={() => undefined}
+          onRespond={onRespond}
+          stop={{ canStop: true, label, onStop }}
+        />,
+      );
+    });
+  };
+  try {
+    render();
+    act(() => {
+      element
+        .querySelector<HTMLButtonElement>('[aria-label="Collapse approval"]')
+        ?.click();
+    });
+    const stop = element.querySelector<HTMLButtonElement>(
+      '[aria-label="Stop run"]',
+    );
+    act(() => {
+      stop?.click();
+    });
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onRespond).not.toHaveBeenCalled();
+    render("Stopping…");
+    const stopping = element.querySelector<HTMLButtonElement>(
+      '[aria-label="Stopping…"]',
+    );
+    expect(stopping?.disabled).toBe(true);
+    expect(stopping?.getAttribute("aria-busy")).toBe("true");
+  } finally {
+    act(() => {
+      root.unmount();
+    });
+    element.remove();
+  }
+});

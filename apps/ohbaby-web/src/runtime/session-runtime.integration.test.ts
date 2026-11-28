@@ -639,14 +639,55 @@ describe("reopening a chat that moves after its turn (F-12)", () => {
     expect(instanceDirectory(runtime)).toBe("/c");
   });
 
-  it("falls back to the next turn's directory when the owner is unknown", async () => {
+  it("asks to retry instead of guessing when the owner is unknown", async () => {
     const daemon = fakeDaemon([moving()]);
     daemon.failing.add("/v1/sessions/s1/active-owner");
     const runtime = start(daemon);
     await runtime.ready;
+    const before = instanceDirectory(runtime);
+    await expect(runtime.openSession("s1")).rejects.toThrow(
+      "Couldn't find where this chat is running",
+    );
+    expect(instanceDirectory(runtime)).toBe(before);
+    expect(instanceDirectory(runtime)).not.toBe("/b");
+
+    // The retry finds the owner.
+    daemon.failing.delete("/v1/sessions/s1/active-owner");
+    daemon.running.add("s1");
     await runtime.openSession("s1");
     await waitForSession(runtime, "s1");
-    expect(instanceDirectory(runtime)).toBe("/b");
+    expect(instanceDirectory(runtime)).toBe("/a");
+  });
+
+  it("does not reopen a refreshed chat in the next directory when the owner is unknown", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.failing.add("/v1/sessions/s1/active-owner");
+    const runtime = start(daemon, { startupIntent: { resumeSessionId: "s1" } });
+    await runtime.ready;
+    const snapshot = runtime.store.getSnapshot();
+    expect(snapshot.permissionSync.binding?.rootSessionId ?? null).toBeNull();
+    expect(JSON.stringify(snapshot)).toContain(
+      "Couldn't find where this chat is running",
+    );
+    expect(
+      daemon.requests.some(
+        (request) =>
+          request.directory === "/b" && request.path === "/v1/clients",
+      ),
+    ).toBe(false);
+  });
+
+  it("asks again when the turn ends right after the owner answers", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.running.add("s1");
+    daemon.endRunOnLookup.add("s1");
+    const runtime = start(daemon);
+    await runtime.ready;
+    await runtime.openSession("s1");
+    await vi.waitFor(() => {
+      expect(instanceDirectory(runtime)).toBe("/b");
+    });
+    await waitForSession(runtime, "s1");
   });
 
   it("follows the chat once another page's next turn commits the move", async () => {

@@ -38,7 +38,11 @@ const TREE_KEYBOARD_STEP = 16;
 // Shared by every Files tab of this page load, like a column width in an IDE.
 let treeWidthPreference = 240;
 
-function useNarrow(): [(element: HTMLDivElement | null) => void, boolean] {
+function useNarrow(): [
+  (element: HTMLDivElement | null) => void,
+  boolean,
+  HTMLDivElement | null,
+] {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
@@ -54,7 +58,7 @@ function useNarrow(): [(element: HTMLDivElement | null) => void, boolean] {
       observer.disconnect();
     };
   }, [element]);
-  return [setElement, narrow];
+  return [setElement, narrow, element];
 }
 
 /** Folders the tree shows: the root and each open folder whose parents are open. */
@@ -98,6 +102,8 @@ export function FilesView(props: {
     readonly anchor: MenuAnchor;
     /** The row to focus again when the menu closes. */
     readonly row: HTMLElement | null;
+    /** A menu from another generation would copy or open the old project's file. */
+    readonly generation: string | undefined;
   }>();
   useSyncExternalStore(store.subscribe, store.getVersion);
   const scope = store.scope;
@@ -113,7 +119,27 @@ export function FilesView(props: {
         .directory(preview.root, parentDir(preview.path))
         ?.listing?.entries.find((entry) => entry.path === preview.path)
     : undefined;
-  const [pageRef, narrow] = useNarrow();
+  const [pageRef, narrow, page] = useNarrow();
+  // Back from a narrow preview: the keyboard lands on the file it left (04 §1).
+  const backToTree = useRef(false);
+  useLayoutEffect(() => {
+    if (!backToTree.current) return;
+    const row = page?.querySelector<HTMLElement>(
+      '[role="treeitem"][tabindex="0"]',
+    );
+    if (!row) return;
+    backToTree.current = false;
+    row.focus({ preventScroll: true });
+    if (typeof row.scrollIntoView === "function")
+      row.scrollIntoView({ block: "nearest" });
+  });
+  // The chat moved: the open menu names a file of the old project.
+  const generation = scope.fileGeneration;
+  useEffect(() => {
+    setMenu((current) =>
+      current && current.generation !== generation ? undefined : current,
+    );
+  }, [generation]);
   const [treeWidth, setTreeWidth] = useState(treeWidthPreference);
   const drag = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -226,6 +252,7 @@ export function FilesView(props: {
             );
           }}
           onOpen={(entry) => {
+            backToTree.current = false;
             onChange({
               ...state,
               preview: { root, path: entry.path },
@@ -246,6 +273,7 @@ export function FilesView(props: {
               rootPath: path,
               anchor,
               row: focused?.closest<HTMLElement>('[role="treeitem"]') ?? null,
+              generation,
             });
           }}
           onShowSession={() => {
@@ -269,6 +297,7 @@ export function FilesView(props: {
         onChange({ ...state, treeOpen: !treeShown });
       }}
       onBack={() => {
+        backToTree.current = true;
         onChange({ ...state, narrowView: "tree" });
       }}
       onClose={() => {
@@ -339,7 +368,7 @@ export function FilesView(props: {
         />
       ) : null}
       {treeShown ? tree : null}
-      {menu ? (
+      {menu && menu.generation === generation ? (
         <FileMenu
           anchor={menu.anchor}
           entry={menu.entry}

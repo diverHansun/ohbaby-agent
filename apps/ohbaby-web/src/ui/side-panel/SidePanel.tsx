@@ -253,7 +253,7 @@ export function SidePanel(props: {
         >
           {state.tabs.map((tab) => {
             const { icon: Icon } = SIDE_PAGES[tab.kind];
-            const label = sideTabLabel(tab);
+            const label = sideTabLabel(tab, state.tabs);
             const closing = tab.kind === "terminal" && tab.state.closing;
             const selected = tab.id === state.activeTabId;
             const dragging = tab.id === tabDrag.draggingId;

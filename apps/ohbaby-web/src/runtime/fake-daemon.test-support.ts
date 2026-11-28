@@ -50,6 +50,8 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
   readonly unavailable: Set<string>;
   /** Sessions with a run in progress. */
   readonly running: Set<string>;
+  /** Sessions whose run ends right after the next owner lookup answers. */
+  readonly endRunOnLookup: Set<string>;
   /** When set, the next list response is computed, then held until it resolves. */
   holdNextList: Promise<void> | null;
   /** Pushes a `ui.event` to every open event stream of `directory`. */
@@ -113,6 +115,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
     failing: new Set<string>(),
     unavailable: new Set<string>(),
     running: new Set<string>(),
+    endRunOnLookup: new Set<string>(),
     holdNextList: null as Promise<void> | null,
     settings: null,
     emit(directory: string, event: unknown, seqNum?: number): void {
@@ -232,6 +235,9 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
       if (activeOwner?.[1]) {
         const value = sessions.get(decodeURIComponent(activeOwner[1]));
         if (!value) throw new Error("Missing session");
+        const running = daemon.running.has(value.id);
+        if (daemon.endRunOnLookup.delete(value.id))
+          daemon.running.delete(value.id);
         return Response.json({
           sessionId: value.id,
           workingDirectory: value.workingDirectory,
@@ -241,7 +247,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
           nextDirectory: owner(value),
           workspaceDirectory: value.workspaceDirectory,
           fileGeneration: "g1",
-          activeRun: daemon.running.has(value.id)
+          activeRun: running
             ? { runId: "run-1", directory: value.workingDirectory }
             : null,
         });

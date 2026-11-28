@@ -289,3 +289,50 @@ describe("FilesStore", () => {
     expect(t.watches.at(-1)?.input.revision).toBe(42);
   });
 });
+
+describe("FilesStore retry on a lost project folder", () => {
+  it("reads the preview and watches again once the folder is back", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    t.store.retainPreviews(["workspace:README.md"]);
+    t.store.setWatches([{ root: "workspace", dir: "" }]);
+    t.watches[0]?.answer.resolve({
+      activeCount: 0,
+      skippedMissing: [],
+      rejected: [{ root: "workspace", dir: "", code: "FILE_NOT_FOUND" }],
+    });
+    await flush();
+    expect(t.store.directory("workspace", "")?.error).toBe("missing-root");
+    t.store.loadPreview("workspace", "README.md");
+    t.reads[0]?.answer.reject(daemonError(404, "FILE_NOT_FOUND"));
+    await flush();
+    expect(t.store.preview("workspace", "README.md")?.error).toBe("gone");
+
+    // The folder is back: Retry.
+    const lists = t.lists.length;
+    t.store.retryRoot("workspace");
+    expect(t.lists.slice(lists).map((entry) => entry.request.path)).toContain(
+      "",
+    );
+    expect(t.reads).toHaveLength(2);
+    expect(t.watches).toHaveLength(2);
+    for (const entry of t.lists.slice(lists))
+      entry.answer.resolve(listing("workspace", "", ["README.md"]));
+    t.reads[1]?.answer.resolve({
+      kind: "text",
+      fileGeneration: "g1",
+      path: "README.md",
+      size: 2,
+      modifiedAt: 0,
+      text: "hi",
+    });
+    await flush();
+    expect(t.store.directory("workspace", "")?.error).toBeUndefined();
+    expect(t.store.preview("workspace", "README.md")).toMatchObject({
+      loading: false,
+      content: { kind: "text", text: "hi" },
+    });
+    expect(t.store.preview("workspace", "README.md")?.error).toBeUndefined();
+  });
+});

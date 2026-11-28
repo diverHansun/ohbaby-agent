@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { TerminalInfo } from "ohbaby-sdk";
 import type { SideChatEntry } from "../../runtime/side-chat.js";
+import { baseName } from "./files/file-paths.js";
 import type { FilesTabState } from "./files/files-tab.js";
 
 /**
@@ -140,9 +141,22 @@ export const SIDE_PAGES: {
   },
 };
 
-/** The label of one tab: its page's own, else the page title. */
-export function sideTabLabel(tab: SidePanelTab): SideTabLabel {
+/**
+ * The label of one tab: its page's own, else the page title. Several Files
+ * tabs would all say "Files", so then each names the file it previews.
+ */
+export function sideTabLabel(
+  tab: SidePanelTab,
+  tabs: readonly SidePanelTab[] = [],
+): SideTabLabel {
   switch (tab.kind) {
+    case "files": {
+      const preview = tab.state.preview;
+      const several = tabs.filter((other) => other.kind === "files").length > 1;
+      return several && preview
+        ? { title: baseName(preview.path), detail: preview.path }
+        : { title: "Files" };
+    }
     case "terminal":
       return SIDE_PAGES.terminal.tabLabel?.(tab.state) ?? { title: "Terminal" };
     case "sideChat":

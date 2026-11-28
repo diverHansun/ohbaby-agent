@@ -390,6 +390,11 @@ export function SessionScreen({
           )
         }
         permissions={view.pendingPermissions}
+        stop={{
+          canStop: view.composer.canStop,
+          label: stopRequest.label,
+          onStop: stopRequest.stop,
+        }}
       />
       <div className="ohb-banner-stack">
         <SessionSyncNotice

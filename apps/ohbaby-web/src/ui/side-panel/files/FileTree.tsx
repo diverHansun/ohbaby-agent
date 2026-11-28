@@ -285,7 +285,7 @@ export function FileTree(props: {
           {
             label: "Retry",
             onClick: () => {
-              store.loadDirectory(root, "");
+              store.retryRoot(root);
             },
           },
           { label: "Show session files", onClick: props.onShowSession },

@@ -3,6 +3,7 @@ import { act, useEffect, useState, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  FilesSseEvent,
   DirectoryEntry,
   ExternalOpenCapabilities,
   FileRoot,
@@ -86,18 +87,33 @@ function fakeApi(input: {
 }): SessionFilesApi & {
   readonly list: ReturnType<typeof vi.fn>;
   readonly read: ReturnType<typeof vi.fn>;
+  /** Another page moved the chat: a new generation, announced over SSE. */
+  move(directory: string): void;
 } {
-  const workspaceDirectory =
+  let workspaceDirectory =
     input.workspaceDirectory === undefined
       ? "/work/repo"
       : input.workspaceDirectory;
+  let generation = GENERATION;
+  let handler: ((event: FilesSseEvent) => void) | undefined;
   return {
+    move: (directory) => {
+      workspaceDirectory = directory;
+      generation = `${generation}+`;
+      handler?.({
+        type: "files.scope-changed",
+        sessionId: "root",
+        fileGeneration: generation,
+        workspaceDirectory: directory,
+        timestamp: 0,
+      });
+    },
     scope: (sessionId) =>
       Promise.resolve({
         sessionId,
         workspaceBound: workspaceDirectory !== null,
         workspaceDirectory,
-        fileGeneration: GENERATION,
+        fileGeneration: generation,
         sessionRootPath: "/data/root/scratch",
       } satisfies UiSessionFileScope),
     list: vi.fn((request: FileRequest) => {
@@ -109,7 +125,7 @@ function fakeApi(input: {
         root: request.root,
         dir: request.path,
         workspaceBound: workspaceDirectory !== null,
-        fileGeneration: GENERATION,
+        fileGeneration: generation,
         rootLabel: "repo",
         rootPath:
           request.root === "workspace" ? "/work/repo" : "/data/root/scratch",
@@ -129,7 +145,12 @@ function fakeApi(input: {
     open: () => Promise.resolve(),
     openTargets: () =>
       Promise.resolve({ platform: "darwin", editors: [], revealLabel: null }),
-    subscribe: () => () => undefined,
+    subscribe: (next) => {
+      handler = next;
+      return () => {
+        handler = undefined;
+      };
+    },
   };
 }
 
@@ -387,6 +408,8 @@ describe("Files view", () => {
 
     await click(button(view, "Back to files"));
     expect(view.querySelector('[role="tree"]')).not.toBeNull();
+    // The keyboard lands on the file it left, ready for the arrow keys.
+    expect(document.activeElement).toBe(row(view, "a.ts"));
   });
 
   it("explains a file it can't preview and still offers the download", async () => {
@@ -481,6 +504,26 @@ describe("Files view", () => {
       "cursor",
       "Cursor",
     );
+  });
+
+  it("closes an open menu once the chat moves to another project", async () => {
+    const onCopy = vi.fn();
+    const api = fakeApi({ tree: { workspace: { "": [file("README.md")] } } });
+    const { view } = await render(api, {}, { onCopy });
+    await act(async () => {
+      row(view, "README.md").dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".ohb-menu")).not.toBeNull();
+
+    act(() => {
+      api.move("/work/other");
+    });
+    await settle();
+    expect(document.querySelector(".ohb-menu")).toBeNull();
+    expect(onCopy).not.toHaveBeenCalled();
   });
 
   it("leaves only Copy when no external app can be opened", async () => {

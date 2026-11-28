@@ -245,6 +245,11 @@ export function SideChatPage(props: {
           }
         }}
         permissions={view.pendingPermissions}
+        stop={{
+          canStop: view.composer.canStop,
+          label: stopRequest.label,
+          onStop: stopRequest.stop,
+        }}
       />
       <div
         className="ohb-composer ohb-side-chat-composer"

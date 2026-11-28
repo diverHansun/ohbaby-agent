@@ -548,6 +548,20 @@ export class FilesStore {
     this.resyncWatches();
   }
 
+  /**
+   * Retry on a lost project folder (04 §2): the folder may be back, so read
+   * it with the preview and folders the tab shows, and watch them again.
+   */
+  retryRoot(root: FileRoot): void {
+    if (
+      !this.desiredWatches.some(
+        (target) => target.root === root && target.dir === "",
+      )
+    )
+      this.loadDirectory(root, "");
+    this.refreshVisible();
+  }
+
   /** The SSE stream is back: the generation may have moved while it was down. */
   private reconnected(): void {
     this.refreshScope();
