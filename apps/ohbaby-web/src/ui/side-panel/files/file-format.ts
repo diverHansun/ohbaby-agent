@@ -6,17 +6,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/** `reports/summary.md` → `{ name: "summary.md", folder: "reports" }`. */
-export function splitFilePath(path: string): {
-  readonly name: string;
-  readonly folder: string;
-} {
-  const slash = path.lastIndexOf("/");
-  return slash < 0
-    ? { name: path, folder: "" }
-    : { name: path.slice(slash + 1), folder: path.slice(0, slash) };
-}
-
 /**
  * Sizes in 1,024-byte units, the units the server's preview limits use, so a
  * file shown as 1.0 MB is the most a text preview takes.
