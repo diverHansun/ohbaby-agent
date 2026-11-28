@@ -71,6 +71,55 @@ describe("SkillRegistry", () => {
     },
   );
 
+  it("waits for the current scan before returning a settings reload or its menu", async () => {
+    const skills = (name: string): Map<string, SkillInfo> =>
+      new Map([[name, { ...baseSkill, name }]]);
+    let resolveOld!: (value: Map<string, SkillInfo>) => void;
+    let resolveNew!: (value: Map<string, SkillInfo>) => void;
+    const scan = vi
+      .fn(() => Promise.resolve(skills("base")))
+      .mockImplementationOnce(() => Promise.resolve(skills("base")))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNew = resolve;
+          }),
+      );
+    const registry = new SkillRegistry({
+      loader: {
+        scan,
+        loadContent: (info): Promise<SkillContent> =>
+          Promise.resolve(makeContent(info)),
+      },
+    });
+    await registry.listNames();
+    const old = registry.reload();
+    const latest = registry.reload();
+    const list = registry.listNames();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    let resolved = false;
+    const settings = old.then(() => {
+      resolved = true;
+      return registry.listNames();
+    });
+    resolveOld(skills("old"));
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(resolved).toBe(false);
+    } finally {
+      resolveNew(skills("new"));
+      await Promise.all([settings, latest]);
+    }
+    expect(await list).toEqual(["new"]);
+    expect(await settings).toEqual(["new"]);
+  });
+
   it("caches scan results until invalidated and filters trigger paths independently", async () => {
     let scanCount = 0;
     const agentOnly = {

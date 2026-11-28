@@ -791,7 +791,7 @@ describe("MCP explicit reload completion", () => {
       loadConfig: (): Promise<McpServersConfig> =>
         Promise.resolve({ mcpServers: {} }),
     });
-    await manager.applySettingsVersion("v1");
+    await manager.applySettingsVersion(() => Promise.resolve("v1"));
     await manager.getAllTools();
     const reload = vi.spyOn(manager, "reload");
     const entered = createDeferred();
@@ -801,13 +801,13 @@ describe("MCP explicit reload completion", () => {
       await release.promise;
     });
     try {
-      const first = manager.applySettingsVersion("v2");
+      const first = manager.applySettingsVersion(() => Promise.resolve("v2"));
       await entered.promise;
-      const same = manager.applySettingsVersion("v2");
-      const next = manager.applySettingsVersion("v3");
+      const same = manager.applySettingsVersion(() => Promise.resolve("v2"));
+      const next = manager.applySettingsVersion(() => Promise.resolve("v3"));
       release.resolve();
       await Promise.all([first, same, next]);
-      await manager.applySettingsVersion("v3");
+      await manager.applySettingsVersion(() => Promise.resolve("v3"));
       expect(reload).toHaveBeenCalledTimes(2);
     } finally {
       release.resolve();
@@ -815,6 +815,47 @@ describe("MCP explicit reload completion", () => {
       await manager.dispose();
     }
   });
+
+  it.each([true, false])(
+    "applies the disk state after a queued settings observation (rollback retained: %s)",
+    async (keepRollback) => {
+      const manager = new McpManager("shared-settings", {
+        loadConfig: (): Promise<McpServersConfig> =>
+          Promise.resolve({ mcpServers: {} }),
+      });
+      let disk = "v1";
+      const apply = (): Promise<string> =>
+        manager.applySettingsVersion(() => Promise.resolve(disk));
+      await apply();
+      await manager.getAllTools();
+      const reload = vi.spyOn(manager, "reload");
+      const entered = createDeferred();
+      const release = createDeferred();
+      manager.onChange(async () => {
+        entered.resolve();
+        await release.promise;
+      });
+      try {
+        disk = "v2";
+        const applyingV2 = apply();
+        await entered.promise;
+        // A second workspace sees V1 while V2 finishes. The user can keep
+        // that rollback or change back to V2 before the next read.
+        disk = "v1";
+        const late = apply();
+        if (!keepRollback) disk = "v2";
+        release.resolve();
+        expect(await late).toBe(disk);
+        await applyingV2;
+        expect(reload).toHaveBeenCalledTimes(keepRollback ? 2 : 1);
+        await apply();
+        expect(reload).toHaveBeenCalledTimes(keepRollback ? 2 : 1);
+      } finally {
+        release.resolve();
+        await manager.dispose();
+      }
+    },
+  );
 
   it("disconnects the previous client, initializes the new config, and awaits tool consumers", async () => {
     let name = "old";

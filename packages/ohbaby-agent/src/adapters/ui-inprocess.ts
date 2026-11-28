@@ -1308,20 +1308,16 @@ export function createInProcessUiBackendClient(
       const baseProjectRoot = await resolveProjectRoot();
       const configProjectDirectory =
         resolveInstanceConfigProjectDirectory(baseProjectRoot);
-      const mcpVersion = (await settingsConfigVersion(configProjectDirectory))
-        .mcp;
-      const globalMcpVersion =
-        configProjectDirectory === null
-          ? mcpVersion
-          : (await settingsConfigVersion(null)).mcp;
       const globalMcpManager = McpManager.getGlobalInstance();
       const projectMcpManager =
         configProjectDirectory === null
           ? undefined
           : McpManager.getInstance(configProjectDirectory);
       await Promise.all([
-        globalMcpManager.applySettingsVersion(globalMcpVersion),
-        projectMcpManager?.applySettingsVersion(mcpVersion),
+        globalMcpManager.applySettingsVersion(() => mcpSettingsVersion(null)),
+        projectMcpManager?.applySettingsVersion(() =>
+          mcpSettingsVersion(configProjectDirectory),
+        ),
       ]);
       const skillRegistryWasLoaded = skillRegistryPromise !== undefined;
       const globalSkillRegistryWasLoaded =
@@ -3230,6 +3226,10 @@ export function createInProcessUiBackendClient(
     return options.workdir || options.projectDirectory
       ? path.resolve(directory)
       : project.rootPath;
+  }
+
+  async function mcpSettingsVersion(directory: string | null): Promise<string> {
+    return (await settingsConfigVersion(directory)).mcp;
   }
 
   async function resolveConfigProjectDirectory(): Promise<string | null> {
@@ -6071,17 +6071,13 @@ export function createInProcessUiBackendClient(
         ReturnType<InstanceSettingsReader["getSettingsMcpStatus"]>
       > = [];
       await runtimeController.reconnectMcp(async () => {
-        // Snapshot first: a later edit only leaves an older version recorded.
-        const version = (await settingsConfigVersion(configProjectDirectory))
-          .mcp;
-        const globalVersion =
-          configProjectDirectory === null
-            ? version
-            : (await settingsConfigVersion(null)).mcp;
-        await Promise.all([
-          manager.applySettingsVersion(version, true),
+        const [version] = await Promise.all([
+          manager.applySettingsVersion(
+            () => mcpSettingsVersion(configProjectDirectory),
+            "reconnect",
+          ),
           manager !== globalManager &&
-            globalManager.applySettingsVersion(globalVersion),
+            globalManager.applySettingsVersion(() => mcpSettingsVersion(null)),
         ]);
         status = await readSettingsMcpStatus(manager);
         return version;
@@ -6097,13 +6093,10 @@ export function createInProcessUiBackendClient(
         configProjectDirectory === null
           ? globalManager
           : McpManager.getInstance(configProjectDirectory);
-      // Claim the first initialization's version before waiting for connections.
-      // A concurrent runtime must not label these connections with a newer hash.
-      await coordinateModelConfig(undefined, async () => {
-        const version = (await settingsConfigVersion(configProjectDirectory))
-          .mcp;
-        if (!manager.hasStarted()) await manager.applySettingsVersion(version);
-      });
+      await manager.applySettingsVersion(
+        () => mcpSettingsVersion(configProjectDirectory),
+        "status",
+      );
       return readSettingsMcpStatus(manager);
     },
     getSettingsSkills(): ReturnType<

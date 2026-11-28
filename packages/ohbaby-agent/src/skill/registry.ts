@@ -24,6 +24,7 @@ export class SkillRegistry implements SkillRegistryPort {
   private loading: Promise<Map<string, SkillInfo>> | undefined;
   private signature: string | undefined;
   private refreshing: Promise<void> | undefined;
+  private latestReload?: Promise<void>;
   private readonly listeners = new Set<SkillRegistryChangeListener>();
 
   constructor(options: SkillRegistryOptions = {}) {
@@ -49,7 +50,8 @@ export class SkillRegistry implements SkillRegistryPort {
   }
 
   private async getCache(): Promise<Map<string, SkillInfo>> {
-    return this.cache ?? this.loading ?? this.scan();
+    while (this.loading || !this.cache) await (this.loading ?? this.scan());
+    return this.cache;
   }
 
   async all(): Promise<readonly SkillInfo[]> {
@@ -135,15 +137,25 @@ export class SkillRegistry implements SkillRegistryPort {
     return this.refreshing;
   }
 
-  async reload(directories?: readonly SkillSearchDirectory[]): Promise<void> {
+  reload(directories?: readonly SkillSearchDirectory[]): Promise<void> {
     if (directories) this.loader.setDirectories?.(directories);
     const previous = this.cache;
-    const next = await this.scan();
-    if (this.cache !== next) return;
-    const changed =
-      JSON.stringify([...next.values()].sort(byName)) !==
-      JSON.stringify([...(previous?.values() ?? [])].sort(byName));
-    if (changed) await this.notifyChanged();
+    const update: Promise<void> = this.scan()
+      .then(async (next) => {
+        if (this.cache !== next) {
+          // Settings readers await reload before publishing the catalog. Join
+          // the newer reload and its listeners if it superseded this scan.
+          if (this.latestReload !== update) await this.latestReload;
+          else await this.getCache();
+          return;
+        }
+        const changed =
+          JSON.stringify([...next.values()].sort(byName)) !==
+          JSON.stringify([...(previous?.values() ?? [])].sort(byName));
+        if (changed) await this.notifyChanged();
+      });
+    this.latestReload = update;
+    return update;
   }
 
   private async notifyChanged(): Promise<void> {

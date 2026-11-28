@@ -67,7 +67,7 @@ export class McpManager {
   private invalidationPromise: Promise<void> | null = null;
   private initialized = false;
   private settingsVersion?: string;
-  private pendingSettings?: { version: string; work: Promise<void> };
+  private pendingSettings?: Promise<string>;
   private generation = 0;
   private tools: readonly McpTool[] | null = null;
 
@@ -123,41 +123,37 @@ export class McpManager {
     return manager;
   }
 
-  hasStarted(): boolean {
-    return (
-      this.initialized ||
-      this.initPromise !== null ||
-      this.pendingSettings !== undefined
-    );
-  }
-
-  /** Keep an unused manager lazy. Reload live connections only when their own settings change. */
-  applySettingsVersion(version: string, force = false): Promise<void> {
-    const pending = this.pendingSettings;
-    if (pending?.version === version) return pending.work;
-    if (
-      !pending &&
-      !force &&
-      (!this.hasStarted() ||
-        this.settingsVersion === undefined ||
-        this.settingsVersion === version)
-    ) {
-      this.settingsVersion = version;
-      return Promise.resolve();
-    }
-    // One manager serves several workspaces. Order distinct edits locally and
-    // let callers observing the same edit wait for its connections and menus.
-    const previous = pending?.work.catch(() => undefined) ?? Promise.resolve();
+  /** Read the current settings after earlier work finishes. A hash does not encode edit order. */
+  applySettingsVersion(
+    readVersion: () => Promise<string>,
+    intent: "admit" | "status" | "reconnect" = "admit",
+  ): Promise<string> {
+    const previous =
+      this.pendingSettings?.catch(() => undefined) ?? Promise.resolve();
     const work = previous
       .then(async () => {
-        await this.reload();
+        const started = this.initialized || this.initPromise !== null;
+        if (
+          intent === "status" &&
+          started &&
+          this.settingsVersion !== undefined
+        )
+          return this.settingsVersion;
+        const version = await readVersion();
+        if (
+          intent === "reconnect" ||
+          (started &&
+            this.settingsVersion !== undefined &&
+            this.settingsVersion !== version)
+        )
+          await this.reload();
         this.settingsVersion = version;
+        return version;
       })
       .finally(() => {
-        if (this.pendingSettings?.work === work)
-          this.pendingSettings = undefined;
+        if (this.pendingSettings === work) this.pendingSettings = undefined;
       });
-    this.pendingSettings = { version, work };
+    this.pendingSettings = work;
     return work;
   }
 
@@ -361,7 +357,7 @@ export class McpManager {
   }
 
   async dispose(): Promise<void> {
-    await this.pendingSettings?.work.catch(this.onError);
+    await this.pendingSettings?.catch(this.onError);
     if (this.invalidationPromise) {
       await this.invalidationPromise;
     }
