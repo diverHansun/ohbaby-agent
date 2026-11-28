@@ -139,10 +139,27 @@ export const mathMarkdown = new Marked(options, {
   },
 });
 
+/** Everything that would fetch an image, video or sound when the HTML lands. */
+const MEDIA_TAGS = ["img", "picture", "source", "video", "audio", "track"];
+const MEDIA_ATTRS = ["style", "srcset", "poster", "background"];
+
+/**
+ * `media: false` drops images and other fetching elements, for documents
+ * whose relative or remote references must not load (Files preview, 04 §2.2).
+ */
 export function renderMarkdown(
   text: string,
-  { math = false }: { readonly math?: boolean } = {},
+  {
+    math = false,
+    media = true,
+  }: { readonly math?: boolean; readonly media?: boolean } = {},
 ): string {
   const parser = math ? mathMarkdown : markdown;
-  return DOMPurify.sanitize(parser.parse(text, { async: false }));
+  const html = parser.parse(text, { async: false });
+  return media
+    ? DOMPurify.sanitize(html)
+    : DOMPurify.sanitize(html, {
+        FORBID_TAGS: MEDIA_TAGS,
+        FORBID_ATTR: MEDIA_ATTRS,
+      });
 }

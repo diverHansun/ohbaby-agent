@@ -92,11 +92,16 @@ export function watchTargets(
 ): WatchTarget[] {
   const targets: WatchTarget[] = [{ root, dir: "" }];
   if (state.preview)
-    targets.push({ root: state.preview.root, dir: parentDir(state.preview.path) });
+    targets.push({
+      root: state.preview.root,
+      dir: parentDir(state.preview.path),
+    });
   const open = new Set(expandedDirs(state, root));
   const visible = [...open]
     .filter((dir) => ancestorDirs(dir).every((ancestor) => open.has(ancestor)))
-    .sort((left, right) => depth(left) - depth(right) || left.localeCompare(right));
+    .sort(
+      (left, right) => depth(left) - depth(right) || left.localeCompare(right),
+    );
   for (const dir of visible) targets.push({ root, dir });
   const seen = new Set<string>();
   return targets

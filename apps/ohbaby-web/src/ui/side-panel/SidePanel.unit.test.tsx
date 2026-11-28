@@ -10,7 +10,7 @@ import { type SidePanelControls, useSidePanel } from "./use-side-panel.js";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-const STORAGE_KEY = "ohbaby.web.side-panel.v1";
+const STORAGE_KEY = "ohbaby.web.side-panel.v2";
 const mounted: (() => void)[] = [];
 let controls: SidePanelControls | undefined;
 
@@ -409,14 +409,14 @@ it("remembers only whether the panel is open and its width", () => {
       new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
     );
   });
-  expect(controls?.state.width).toBe(444);
+  expect(controls?.state.width).toBe(624);
   act(() => {
     controls?.setWidth(10_000);
   });
-  expect(controls?.state.width).toBe(720);
+  expect(controls?.state.width).toBe(960);
   expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")).toEqual({
     open: true,
-    width: 720,
+    width: 960,
   });
 });
 

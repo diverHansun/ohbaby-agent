@@ -396,7 +396,9 @@ describe("Files page", () => {
       list: vi.fn((request: FileRequest) =>
         fail
           ? Promise.reject(new Error("Failed to fetch"))
-          : Promise.resolve(listingOf([entry("a.txt")], request.fileGeneration)),
+          : Promise.resolve(
+              listingOf([entry("a.txt")], request.fileGeneration),
+            ),
       ),
     };
     const view = await render(files, fakeClient().client);

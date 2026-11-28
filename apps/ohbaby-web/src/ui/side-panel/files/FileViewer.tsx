@@ -1,0 +1,388 @@
+import {
+  ChevronLeft,
+  Code,
+  Download,
+  Eye,
+  FileText,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
+import type { DirectoryEntry, FileRoot } from "ohbaby-sdk";
+import { FILE_DOWNLOAD_MAX_BYTES } from "ohbaby-sdk";
+import type { ThemedToken } from "shiki";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { CopyButton } from "../../shared/CopyButton.js";
+import { IconButton } from "../../shared/IconButton.js";
+import { MarkdownBlock } from "../../shared/MarkdownBlock.js";
+import { useDelayed } from "../../shared/use-delayed.js";
+import { fileIcon, formatFileSize, isMarkdown } from "./file-format.js";
+import { baseName, parentDir, resolveLink } from "./file-paths.js";
+import type { FilesStore } from "./files-store.js";
+import { canHighlight, codeLanguage, highlightLines } from "./highlight.js";
+import { isDeadLink } from "./FileTree.js";
+
+function splitLines(text: string): string[] {
+  return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+}
+
+/**
+ * Text with a CSS line-number gutter, so a selection copies only the text.
+ * Long lines wrap and their continuation has no number (03 §3.1). Colour
+ * arrives later without moving anything: same font, same line height.
+ */
+function CodeView(props: {
+  readonly text: string;
+  readonly path: string;
+  readonly size: number;
+  /** Highlight as this language instead of the one the name implies. */
+  readonly language?: "markdown";
+}): ReactElement {
+  const lang = props.language ?? codeLanguage(props.path);
+  const [colored, setColored] = useState<{
+    readonly text: string;
+    readonly lines: readonly (readonly ThemedToken[])[];
+  }>();
+  useEffect(() => {
+    if (!lang || !canHighlight(props.text, props.size)) return;
+    let live = true;
+    highlightLines(props.text, lang).then(
+      (lines) => {
+        if (live) setColored({ text: props.text, lines });
+      },
+      () => {
+        // No colour is fine: the plain text is already on screen.
+      },
+    );
+    return (): void => {
+      live = false;
+    };
+  }, [props.text, props.size, lang]);
+  if (props.text.length === 0)
+    return <p className="ohb-file-note">This file is empty.</p>;
+  const tokens = colored?.text === props.text ? colored.lines : undefined;
+  return (
+    <pre className="ohb-file-text">
+      <code>
+        {splitLines(props.text).map((line, index) => {
+          const lineTokens = tokens?.[index];
+          return (
+            <span key={index} className="ohb-file-line">
+              <span>
+                {lineTokens
+                  ? lineTokens.map((token, part) => (
+                      <span
+                        key={part}
+                        style={{
+                          color: token.color,
+                          fontStyle:
+                            (token.fontStyle ?? 0) & 1 ? "italic" : undefined,
+                          fontWeight:
+                            (token.fontStyle ?? 0) & 2 ? 600 : undefined,
+                        }}
+                      >
+                        {token.content}
+                      </span>
+                    ))
+                  : line}
+                {"\n"}
+              </span>
+            </span>
+          );
+        })}
+      </code>
+    </pre>
+  );
+}
+
+/** Why a file has nothing to show, with what to do next (04 §2.2). */
+function Explanation(props: {
+  readonly name: string;
+  readonly title: string;
+  readonly detail?: string;
+  readonly actions?: readonly {
+    readonly label: string;
+    readonly onClick: () => void;
+  }[];
+}): ReactElement {
+  const Icon = fileIcon(props.name);
+  return (
+    <div className="ohb-file-explain">
+      <Icon className="ohb-file-explain-icon" aria-hidden="true" size={22} />
+      <p className="ohb-file-explain-title">{props.title}</p>
+      {props.detail ? <p>{props.detail}</p> : null}
+      {props.actions && props.actions.length > 0 ? (
+        <div className="ohb-file-explain-actions">
+          {props.actions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              className="ohb-text-button"
+              onClick={action.onClick}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Relative links open in this tab; web links in a new one; nothing else navigates. */
+function useMarkdownLinks(
+  root: FileRoot,
+  path: string,
+  onOpenFile: (ref: { root: FileRoot; path: string }) => void,
+): (event: ReactMouseEvent<HTMLDivElement>) => void {
+  return (event) => {
+    if (!(event.target instanceof Element)) return;
+    const anchor = event.target.closest("a");
+    if (!anchor || !event.currentTarget.contains(anchor)) return;
+    const href = anchor.getAttribute("href");
+    if (href === null) return;
+    event.preventDefault();
+    if (/^(https?|mailto):/iu.test(href)) {
+      window.open(anchor.href, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const target = resolveLink(parentDir(path), href);
+    if (target !== undefined) onOpenFile({ root, path: target });
+  };
+}
+
+export interface ViewerAction {
+  readonly root: FileRoot;
+  readonly path: string;
+}
+
+/**
+ * The left column (03 §4.1): the file's path and a few icon actions above
+ * its content. Markdown renders by default, code is highlighted, images fit
+ * the column, and anything else explains itself.
+ */
+export function FileViewer(props: {
+  readonly store: FilesStore;
+  readonly preview: { readonly root: FileRoot; readonly path: string };
+  /** The file's row in its folder's listing, once that is loaded. */
+  readonly entry?: DirectoryEntry;
+  /** Single-column layout: a back button instead of the breadcrumb. */
+  readonly narrow: boolean;
+  /** Wide layout: whether the tree column shows; undefined hides the toggle. */
+  readonly treeOpen?: boolean;
+  /** Finder / Explorer / File Manager while “Open in” is available. */
+  readonly fileManager?: string;
+  readonly onToggleTree: () => void;
+  readonly onBack: () => void;
+  readonly onClose: () => void;
+  readonly onOpenFile: (ref: ViewerAction) => void;
+  readonly onDownload: (ref: ViewerAction) => void;
+}): ReactElement {
+  const { store, preview } = props;
+  const name = baseName(preview.path);
+  const state = store.preview(preview.root, preview.path);
+  const content = state?.content;
+  const markdown = isMarkdown(name);
+  const [source, setSource] = useState(false);
+  const loading = useDelayed(
+    state === undefined || (state.loading && !content && !state.error),
+    300,
+  );
+  const onMarkdownClick = useMarkdownLinks(
+    preview.root,
+    preview.path,
+    props.onOpenFile,
+  );
+  const heading = useRef<HTMLHeadingElement>(null);
+  const { narrow } = props;
+  // Only the single column moves focus here; the wide tree keeps it (04 §3).
+  useLayoutEffect(() => {
+    if (narrow) heading.current?.focus({ preventScroll: true });
+  }, [narrow, preview.root, preview.path]);
+
+  const download = (): void => {
+    props.onDownload(preview);
+  };
+  const size = content?.size ?? props.entry?.size;
+  const sizeText =
+    size === undefined ? name : `${name} · ${formatFileSize(size)}`;
+  const tooLargeToDownload =
+    size !== undefined && size > FILE_DOWNLOAD_MAX_BYTES;
+  const downloadAction = tooLargeToDownload
+    ? []
+    : [{ label: "Download", onClick: download }];
+  const largeText = `This file is larger than 200 MB.${props.fileManager ? ` Open it in ${props.fileManager} instead.` : ""}`;
+
+  let body: ReactElement | null = null;
+  if (props.entry && isDeadLink(props.entry))
+    body = (
+      <Explanation
+        name={name}
+        title={
+          props.entry.symlinkTargetKind === "broken"
+            ? "This link is broken."
+            : "This link points outside the folder, so it can't be previewed."
+        }
+      />
+    );
+  else if (state?.error === "gone")
+    body = (
+      <Explanation
+        name={name}
+        title="This file was moved or deleted."
+        actions={[{ label: "Close", onClick: props.onClose }]}
+      />
+    );
+  else if (state?.error === "denied")
+    body = (
+      <Explanation
+        name={name}
+        title="You don't have permission to open this file."
+      />
+    );
+  else if (state?.error === "failed")
+    body = (
+      <Explanation
+        name={name}
+        title="Couldn't load this file."
+        actions={[
+          {
+            label: "Retry",
+            onClick: () => {
+              store.loadPreview(preview.root, preview.path);
+            },
+          },
+        ]}
+      />
+    );
+  else if (content?.kind === "image")
+    body = (
+      <div className="ohb-file-image">
+        <img src={content.url} alt={name} />
+      </div>
+    );
+  else if (content?.kind === "text")
+    body =
+      markdown && !source && content.text.length > 0 ? (
+        <div className="ohb-file-markdown" onClick={onMarkdownClick}>
+          <MarkdownBlock text={content.text} media={false} />
+        </div>
+      ) : (
+        <CodeView
+          text={content.text}
+          path={preview.path}
+          size={content.size}
+          language={markdown ? "markdown" : undefined}
+        />
+      );
+  else if (content)
+    body = (
+      <Explanation
+        name={name}
+        title={
+          content.kind === "too-large"
+            ? "This file is too large to preview."
+            : "This file can't be previewed."
+        }
+        detail={tooLargeToDownload ? largeText : sizeText}
+        actions={downloadAction}
+      />
+    );
+  else if (loading)
+    body = (
+      <p className="ohb-file-loading" role="status">
+        Loading…
+      </p>
+    );
+
+  const segments = preview.path.split("/");
+  const canDownload = content !== undefined && !tooLargeToDownload;
+  return (
+    <section className="ohb-file-viewer" aria-label={name}>
+      <header className="ohb-file-viewer-header">
+        {narrow ? (
+          <IconButton label="Back to files" onClick={props.onBack}>
+            <ChevronLeft aria-hidden="true" size={16} />
+          </IconButton>
+        ) : null}
+        <h2
+          ref={heading}
+          tabIndex={-1}
+          className="ohb-file-crumbs"
+          title={preview.path}
+        >
+          {narrow ? (
+            <span className="ohb-file-crumb is-current">{name}</span>
+          ) : (
+            segments.map((segment, index) => (
+              <span
+                key={index}
+                className={`ohb-file-crumb${index === segments.length - 1 ? " is-current" : ""}`}
+              >
+                {segment}
+              </span>
+            ))
+          )}
+        </h2>
+        <div className="ohb-file-viewer-actions">
+          {markdown && content?.kind === "text" && content.text.length > 0 ? (
+            <IconButton
+              label={source ? "Show rendered" : "Show source"}
+              onClick={() => {
+                setSource((value) => !value);
+              }}
+            >
+              {source ? (
+                <Eye aria-hidden="true" size={14} />
+              ) : (
+                <Code aria-hidden="true" size={14} />
+              )}
+            </IconButton>
+          ) : null}
+          {content?.kind === "text" ? (
+            <CopyButton label="Copy contents" text={content.text} />
+          ) : null}
+          {canDownload ? (
+            <IconButton label="Download" onClick={download}>
+              <Download aria-hidden="true" size={14} />
+            </IconButton>
+          ) : null}
+          {props.treeOpen !== undefined ? (
+            <IconButton
+              label={props.treeOpen ? "Hide file tree" : "Show file tree"}
+              onClick={props.onToggleTree}
+            >
+              {props.treeOpen ? (
+                <PanelRightClose aria-hidden="true" size={15} />
+              ) : (
+                <PanelRightOpen aria-hidden="true" size={15} />
+              )}
+            </IconButton>
+          ) : null}
+        </div>
+      </header>
+      <div className="ohb-file-viewer-body">{body}</div>
+    </section>
+  );
+}
+
+/** Nothing picked yet (04 §2.2). */
+export function ViewerEmpty(): ReactElement {
+  return (
+    <div className="ohb-file-explain is-empty">
+      <FileText
+        className="ohb-file-explain-icon"
+        aria-hidden="true"
+        size={22}
+      />
+      <p className="ohb-file-explain-title">Open files appear here</p>
+      <p>Pick a file in the tree.</p>
+    </div>
+  );
+}

@@ -570,7 +570,10 @@ export class FilesStore {
       next.every(
         (target, index) =>
           refKey(target.root, target.dir) ===
-          refKey(this.desiredWatches[index].root, this.desiredWatches[index].dir),
+          refKey(
+            this.desiredWatches[index].root,
+            this.desiredWatches[index].dir,
+          ),
       )
     )
       return;

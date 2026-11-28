@@ -33,6 +33,10 @@ import { useSidePanel } from "../side-panel/use-side-panel.js";
 import type { SidePageKind } from "../side-panel/side-pages.js";
 import { useSideChats } from "../side-chat/use-side-chats.js";
 import { useTerminalTabs } from "../side-panel/terminal/use-terminal-tabs.js";
+import {
+  FileOpener,
+  useFilesPanel,
+} from "../side-panel/files/use-files-panel.js";
 import { ConfirmDialog } from "../shared/ConfirmDialog.js";
 import { Sidebar } from "../sidebar/Sidebar.js";
 import { latestTurnEnd } from "../sidebar/session-seen.js";
@@ -302,6 +306,19 @@ export function AppController(props: {
     started: mainStarted,
     onError: pushError,
   });
+  const pushText = useCallback(
+    (text: string): void => {
+      pushError(new Error(text));
+    },
+    [pushError],
+  );
+  const filesPanel = useFilesPanel({
+    api: runtime.sessionFiles,
+    client,
+    rootSessionId: activeId,
+    panel: sidePanel,
+    onError: pushText,
+  });
   const openSideChat = sideChats.open;
   const sideChatAvailable = sideChats.unavailable === undefined;
   useEffect(() => {
@@ -330,7 +347,7 @@ export function AppController(props: {
     subagentInstances,
     backgroundTaskProbe,
     setTabState: sidePanel.setTabState,
-    sessionFiles: runtime.sessionFiles,
+    files: { store: filesPanel.store, onDownload: filesPanel.download },
     terminals: runtime.terminals,
     onTerminalExit: terminalTabs.markExited,
     onTerminalMissing: terminalTabs.sync,
@@ -382,233 +399,235 @@ export function AppController(props: {
     <BackgroundTaskOpener.Provider
       value={client ? openBackgroundTask : undefined}
     >
-      <AppShell
-        onSearch={openSearch}
-        renderSidebar={(close, dismissDrawer) => (
-          <Sidebar
-            serverUrl={runtime.serverUrl}
-            searchOpen={searchOpen}
-            onSearchOpenChange={setSearchOpen}
-            searchSessions={searchSessions}
-            catalog={catalog}
-            activeSessionId={view.activeSession?.id ?? null}
-            activity={activity}
-            activeTurnEndedAt={activeTurnEndedAt}
-            disabled={view.composer.disabled}
-            onCollapse={close}
-            onNewChat={(workspaceDirectory) => {
-              dismissDrawer();
-              void runWorkspaceAction(() =>
-                runtime.openDraft(workspaceDirectory),
-              );
-            }}
-            onSelectSession={(session, search) => {
-              dismissDrawer();
-              const ticket = ++searchTicket.current;
-              const alreadyOpen =
-                search &&
-                openingSession.current === undefined &&
-                session.id === activeId &&
-                storeSnapshot.sessionSync.status === "ready";
-              const opening = alreadyOpen
-                ? undefined
-                : runtime.openSession(session.id, session.requestDirectory);
-              const generation = runtime.getSelectionGeneration();
-              setLocation(
-                search
-                  ? {
-                      sessionId: session.id,
-                      messageId: search.messageId,
-                      ticket,
-                      selection: generation,
-                    }
-                  : undefined,
-              );
-              if (!opening) return;
-              openingSession.current = ticket;
-              void opening
-                .catch((error: unknown) => {
-                  if (
-                    ticket === searchTicket.current &&
-                    generation === runtime.getSelectionGeneration()
-                  ) {
-                    clearLocation();
-                    pushError(sessionOpenError(error));
-                  }
-                })
-                .finally(() => {
-                  if (openingSession.current === ticket)
-                    openingSession.current = undefined;
-                });
-            }}
-            onArchiveSession={(session) =>
-              runAction(() =>
-                runtime.archiveSession(session.id, session.requestDirectory),
-              )
-            }
-            onRenameSession={(session, title) => {
-              void runAction(() =>
-                runtime.renameSession(
-                  session.id,
-                  title,
-                  session.requestDirectory,
-                ),
-              );
-            }}
-            onExportSession={exportSession}
-            onForkSession={(session) => {
-              void forkSession(session.id, {
-                directory: session.requestDirectory,
-              });
-            }}
-            onMoveSession={(session, directory) =>
-              runAction(() => runtime.moveSession(session.id, directory))
-            }
-            onHideWorkspace={(directory) => {
-              void runAction(() => runtime.hideWorkspace(directory));
-            }}
-            onOpenFolder={() => {
-              setDirectoryPickerOpen("sidebar");
-            }}
-            onRetry={() => {
-              void runtime.refreshCatalog();
-            }}
-            onOpenSettings={(trigger) => {
-              openSettings({ trigger });
-            }}
-            onLoadMore={(enough) => runtime.loadMoreSessions(enough)}
-          />
-        )}
-        renderHeader={(sidebarOpen, openSidebar) => (
-          <MainHeader
-            sidebarOpen={sidebarOpen}
-            onOpenSidebar={openSidebar}
-            title={view.activeSession?.title}
-            header={view.header}
-            hasClient={client !== null}
-            sessionId={view.activeSession?.id ?? null}
-            sidePanelOpen={sidePanel.state.open}
-            onOpenSidePanel={() => {
-              setPanelOpenedByUser(true);
-              sidePanel.setOpen(true);
-            }}
-          />
-        )}
-        main={
-          client ? (
-            <SessionScreen
-              location={location}
-              clearLocation={clearLocation}
-              client={client}
-              runtime={runtime}
-              draftPicker={draftPicker}
-              onOpenModelSettings={openModelSettings}
-              onError={pushError}
-              subagentInstances={subagentInstances.state}
-              onOpenSubagent={openSubagent}
-              onAskInSideChat={sideChats.quote}
-              onFork={
-                activeId === undefined
+      <FileOpener.Provider value={activeId ? filesPanel.openFile : undefined}>
+        <AppShell
+          onSearch={openSearch}
+          renderSidebar={(close, dismissDrawer) => (
+            <Sidebar
+              serverUrl={runtime.serverUrl}
+              searchOpen={searchOpen}
+              onSearchOpenChange={setSearchOpen}
+              searchSessions={searchSessions}
+              catalog={catalog}
+              activeSessionId={view.activeSession?.id ?? null}
+              activity={activity}
+              activeTurnEndedAt={activeTurnEndedAt}
+              disabled={view.composer.disabled}
+              onCollapse={close}
+              onNewChat={(workspaceDirectory) => {
+                dismissDrawer();
+                void runWorkspaceAction(() =>
+                  runtime.openDraft(workspaceDirectory),
+                );
+              }}
+              onSelectSession={(session, search) => {
+                dismissDrawer();
+                const ticket = ++searchTicket.current;
+                const alreadyOpen =
+                  search &&
+                  openingSession.current === undefined &&
+                  session.id === activeId &&
+                  storeSnapshot.sessionSync.status === "ready";
+                const opening = alreadyOpen
                   ? undefined
-                  : (runId): Promise<boolean> =>
-                      forkSession(activeId, { runId })
-              }
-            />
-          ) : (
-            <DraftFallback
-              picker={draftPicker}
-              reason={
-                workspaceActionCount > 0
-                  ? "Connecting…"
-                  : "The default directory is not available. Choose a workspace to start."
-              }
-            />
-          )
-        }
-        asideExpanded={sidePanel.state.expanded}
-        aside={
-          sidePanel.state.open ? (
-            <SidePanel
-              controls={sidePanel}
-              focusOnOpen={panelOpenedByUser}
-              onNewTerminal={terminalTabs.createTerminal}
-              onCloseTerminal={(tab, remove) => {
-                terminalTabs.closeTerminal(tab, false, remove);
+                  : runtime.openSession(session.id, session.requestDirectory);
+                const generation = runtime.getSelectionGeneration();
+                setLocation(
+                  search
+                    ? {
+                        sessionId: session.id,
+                        messageId: search.messageId,
+                        ticket,
+                        selection: generation,
+                      }
+                    : undefined,
+                );
+                if (!opening) return;
+                openingSession.current = ticket;
+                void opening
+                  .catch((error: unknown) => {
+                    if (
+                      ticket === searchTicket.current &&
+                      generation === runtime.getSelectionGeneration()
+                    ) {
+                      clearLocation();
+                      pushError(sessionOpenError(error));
+                    }
+                  })
+                  .finally(() => {
+                    if (openingSession.current === ticket)
+                      openingSession.current = undefined;
+                  });
               }}
-              onNewSideChat={openSideChat}
-              sideChatUnavailable={sideChats.unavailable}
-              onCloseSideChat={sideChats.close}
-              onClosed={() => {
-                setPanelOpenedByUser(false);
-                requestAnimationFrame(() => {
-                  document
-                    .querySelector<HTMLElement>("[data-side-panel-toggle]")
-                    ?.focus();
+              onArchiveSession={(session) =>
+                runAction(() =>
+                  runtime.archiveSession(session.id, session.requestDirectory),
+                )
+              }
+              onRenameSession={(session, title) => {
+                void runAction(() =>
+                  runtime.renameSession(
+                    session.id,
+                    title,
+                    session.requestDirectory,
+                  ),
+                );
+              }}
+              onExportSession={exportSession}
+              onForkSession={(session) => {
+                void forkSession(session.id, {
+                  directory: session.requestDirectory,
                 });
               }}
-              renderPage={(tab) => (
-                <SidePanelPage
-                  key={tab.id}
-                  tab={tab}
-                  context={sidePageContext}
-                />
-              )}
+              onMoveSession={(session, directory) =>
+                runAction(() => runtime.moveSession(session.id, directory))
+              }
+              onHideWorkspace={(directory) => {
+                void runAction(() => runtime.hideWorkspace(directory));
+              }}
+              onOpenFolder={() => {
+                setDirectoryPickerOpen("sidebar");
+              }}
+              onRetry={() => {
+                void runtime.refreshCatalog();
+              }}
+              onOpenSettings={(trigger) => {
+                openSettings({ trigger });
+              }}
+              onLoadMore={(enough) => runtime.loadMoreSessions(enough)}
             />
-          ) : undefined
-        }
-        blocking={
-          client && storeSnapshot.connectionNotice ? (
-            <ConnectionOverlay
-              notice={storeSnapshot.connectionNotice}
-              onReconnect={() => {
-                runtime.reconnectNow();
+          )}
+          renderHeader={(sidebarOpen, openSidebar) => (
+            <MainHeader
+              sidebarOpen={sidebarOpen}
+              onOpenSidebar={openSidebar}
+              title={view.activeSession?.title}
+              header={view.header}
+              hasClient={client !== null}
+              sessionId={view.activeSession?.id ?? null}
+              sidePanelOpen={sidePanel.state.open}
+              onOpenSidePanel={() => {
+                setPanelOpenedByUser(true);
+                sidePanel.setOpen(true);
               }}
             />
-          ) : null
-        }
-        overlays={
-          <>
-            <NoticeStack notices={notices} onDismiss={dismissNotice} />
-            {terminalTabs.confirmation ? (
-              <ConfirmDialog
-                title="Close terminal?"
-                description={`${terminalTabs.confirmation.process} is still running in this terminal. Closing it ends the program too.`}
-                confirmLabel="Close"
-                danger
-                onConfirm={() => {
-                  const pending = terminalTabs.confirmation;
-                  if (pending)
-                    terminalTabs.closeTerminal(
-                      pending.tab,
-                      true,
-                      pending.remove,
-                    );
+          )}
+          main={
+            client ? (
+              <SessionScreen
+                location={location}
+                clearLocation={clearLocation}
+                client={client}
+                runtime={runtime}
+                draftPicker={draftPicker}
+                onOpenModelSettings={openModelSettings}
+                onError={pushError}
+                subagentInstances={subagentInstances.state}
+                onOpenSubagent={openSubagent}
+                onAskInSideChat={sideChats.quote}
+                onFork={
+                  activeId === undefined
+                    ? undefined
+                    : (runId): Promise<boolean> =>
+                        forkSession(activeId, { runId })
+                }
+              />
+            ) : (
+              <DraftFallback
+                picker={draftPicker}
+                reason={
+                  workspaceActionCount > 0
+                    ? "Connecting…"
+                    : "The default directory is not available. Choose a workspace to start."
+                }
+              />
+            )
+          }
+          asideExpanded={sidePanel.state.expanded}
+          aside={
+            sidePanel.state.open ? (
+              <SidePanel
+                controls={sidePanel}
+                focusOnOpen={panelOpenedByUser}
+                onNewTerminal={terminalTabs.createTerminal}
+                onCloseTerminal={(tab, remove) => {
+                  terminalTabs.closeTerminal(tab, false, remove);
                 }}
-                onCancel={terminalTabs.dismissConfirmation}
-              />
-            ) : null}
-            {settingsDialog.state.mounted ? (
-              <SettingsDialog
-                settings={runtime.settings}
-                archive={runtime}
-                state={settingsDialog.state}
-                onClose={settingsDialog.close}
-                onSelectSection={settingsDialog.selectSection}
-                onShowNav={settingsDialog.showNav}
-              />
-            ) : null}
-            {directoryPickerOpen !== null ? (
-              <DirectoryPickerDialog
-                directoryPicker={runtime}
-                onClose={() => {
-                  setDirectoryPickerOpen(null);
+                onNewSideChat={openSideChat}
+                sideChatUnavailable={sideChats.unavailable}
+                onCloseSideChat={sideChats.close}
+                onClosed={() => {
+                  setPanelOpenedByUser(false);
+                  requestAnimationFrame(() => {
+                    document
+                      .querySelector<HTMLElement>("[data-side-panel-toggle]")
+                      ?.focus();
+                  });
                 }}
-                onSelect={selectDirectory}
+                renderPage={(tab) => (
+                  <SidePanelPage
+                    key={tab.id}
+                    tab={tab}
+                    context={sidePageContext}
+                  />
+                )}
               />
-            ) : null}
-          </>
-        }
-      />
+            ) : undefined
+          }
+          blocking={
+            client && storeSnapshot.connectionNotice ? (
+              <ConnectionOverlay
+                notice={storeSnapshot.connectionNotice}
+                onReconnect={() => {
+                  runtime.reconnectNow();
+                }}
+              />
+            ) : null
+          }
+          overlays={
+            <>
+              <NoticeStack notices={notices} onDismiss={dismissNotice} />
+              {terminalTabs.confirmation ? (
+                <ConfirmDialog
+                  title="Close terminal?"
+                  description={`${terminalTabs.confirmation.process} is still running in this terminal. Closing it ends the program too.`}
+                  confirmLabel="Close"
+                  danger
+                  onConfirm={() => {
+                    const pending = terminalTabs.confirmation;
+                    if (pending)
+                      terminalTabs.closeTerminal(
+                        pending.tab,
+                        true,
+                        pending.remove,
+                      );
+                  }}
+                  onCancel={terminalTabs.dismissConfirmation}
+                />
+              ) : null}
+              {settingsDialog.state.mounted ? (
+                <SettingsDialog
+                  settings={runtime.settings}
+                  archive={runtime}
+                  state={settingsDialog.state}
+                  onClose={settingsDialog.close}
+                  onSelectSection={settingsDialog.selectSection}
+                  onShowNav={settingsDialog.showNav}
+                />
+              ) : null}
+              {directoryPickerOpen !== null ? (
+                <DirectoryPickerDialog
+                  directoryPicker={runtime}
+                  onClose={() => {
+                    setDirectoryPickerOpen(null);
+                  }}
+                  onSelect={selectDirectory}
+                />
+              ) : null}
+            </>
+          }
+        />
+      </FileOpener.Provider>
     </BackgroundTaskOpener.Provider>
   );
 }

@@ -19,7 +19,9 @@ export function baseName(path: string): string {
 /** Every ancestor directory of `path`, outermost first, without `""`. */
 export function ancestorDirs(path: string): string[] {
   const parts = path.split("/");
-  return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+  return parts
+    .slice(0, -1)
+    .map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
 /** The folder name of an absolute directory, Windows or POSIX (06 §6.2). */

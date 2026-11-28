@@ -497,7 +497,9 @@ export class BrowserDaemonClient implements UiBackendClient {
     if (binding !== this.sync.permissionSync.getState().binding)
       throw new FileBindingChangedError("file open");
   }
-  async getOpenTargets(signal?: AbortSignal): Promise<ExternalOpenCapabilities> {
+  async getOpenTargets(
+    signal?: AbortSignal,
+  ): Promise<ExternalOpenCapabilities> {
     return stripOk(await this.http.getOpenTargets({ signal }));
   }
   subscribeFileEvents(handler: (event: FilesSseEvent) => void): () => void {

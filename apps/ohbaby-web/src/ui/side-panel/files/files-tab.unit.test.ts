@@ -61,7 +61,10 @@ describe("Files tab state", () => {
       { expandedByRoot: { workspace: ["docs"] } },
       { root: "workspace", path: "src/ui/App.tsx" },
     );
-    expect(state.preview).toEqual({ root: "workspace", path: "src/ui/App.tsx" });
+    expect(state.preview).toEqual({
+      root: "workspace",
+      path: "src/ui/App.tsx",
+    });
     expect(state.root).toBe("workspace");
     expect(state.narrowView).toBe("preview");
     expect(state.expandedByRoot?.workspace).toEqual(["docs", "src", "src/ui"]);
@@ -76,7 +79,9 @@ describe("Files tab state", () => {
     expect(state.preview).toBeUndefined();
     expect(state.narrowView).toBe("tree");
     expect(state.expandedByRoot).toEqual({ session: ["notes"] });
-    const session = withoutProject({ preview: { root: "session", path: "n.md" } });
+    const session = withoutProject({
+      preview: { root: "session", path: "n.md" },
+    });
     expect(session.preview).toEqual({ root: "session", path: "n.md" });
   });
 
@@ -84,7 +89,9 @@ describe("Files tab state", () => {
     const targets = watchTargets(
       {
         preview: { root: "workspace", path: "README.md" },
-        expandedByRoot: { workspace: ["src/ui", "src", "docs", "hidden/inner"] },
+        expandedByRoot: {
+          workspace: ["src/ui", "src", "docs", "hidden/inner"],
+        },
       },
       "workspace",
     );

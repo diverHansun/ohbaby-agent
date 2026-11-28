@@ -1,10 +1,12 @@
-import type { UiBackendClient } from "ohbaby-sdk";
-import type { SessionFilesApi } from "../../api/daemon/session-files.js";
+import type { DirectoryEntry, FileRoot, UiBackendClient } from "ohbaby-sdk";
 import type { TerminalApi } from "../../api/daemon/terminals.js";
 import type { ReactElement } from "react";
 import type { SubagentReadingCache } from "../session/SubagentConversationBody.js";
 import type { SidePanelTab } from "./side-pages.js";
-import { FilesPage } from "./files/FilesPage.js";
+import type { MenuAnchor } from "../shared/Menu.js";
+import type { ViewerAction } from "./files/FileViewer.js";
+import type { FilesStore } from "./files/files-store.js";
+import { FilesView } from "./files/FilesView.js";
 import { SubagentsPage } from "./subagents/SubagentsPage.js";
 import { TerminalPage } from "./terminal/TerminalPage.js";
 import type { SideChatConnection } from "../../runtime/side-chat.js";
@@ -17,6 +19,21 @@ import {
 import { BackgroundTasksPage } from "./background-tasks/BackgroundTasksPage.js";
 import type { SidePanelControls } from "./use-side-panel.js";
 
+/** What the Files pages share; the shell keeps it (dual-workspace-files 06 §2.2). */
+export interface FilesPageContext {
+  /** The open chat's cache; absent until it is created for that chat. */
+  readonly store?: FilesStore;
+  readonly fileManager?: string;
+  readonly onMenu?: (
+    entry: DirectoryEntry & {
+      readonly root: FileRoot;
+      readonly rootPath: string;
+    },
+    anchor: MenuAnchor,
+  ) => void;
+  readonly onDownload: (ref: ViewerAction) => void;
+}
+
 /** What pages may need from the app; each page takes only its part. */
 export interface SidePageContext {
   readonly client: UiBackendClient | null;
@@ -27,7 +44,7 @@ export interface SidePageContext {
   /** Whether and where the open chat has background tasks. */
   readonly backgroundTaskProbe: BackgroundTaskProbe;
   readonly setTabState: SidePanelControls["setTabState"];
-  readonly sessionFiles: SessionFilesApi;
+  readonly files: FilesPageContext;
   readonly terminals: TerminalApi;
   readonly onTerminalExit: (
     tab: Extract<SidePanelTab, { kind: "terminal" }>,
@@ -84,25 +101,27 @@ export function SidePanelPage(props: {
           Open a chat to see its background tasks.
         </p>
       );
-    case "files":
-      return context.client && context.rootSessionId ? (
-        <FilesPage
-          key={context.rootSessionId}
-          api={context.sessionFiles}
-          client={context.client}
-          rootSessionId={context.rootSessionId}
-          selectedPath={tab.state.path}
-          onSelect={(path) => {
-            context.setTabState(
-              tab.id,
-              "files",
-              path === undefined ? {} : { path },
-            );
+    case "files": {
+      if (!context.client || !context.rootSessionId)
+        return <p className="ohb-side-notice">Open a chat to view files.</p>;
+      const { store } = context.files;
+      // The store follows the chat one render later; show nothing meanwhile.
+      if (store?.rootSessionId !== context.rootSessionId)
+        return <div className="ohb-files-view" />;
+      return (
+        <FilesView
+          key={store.rootSessionId}
+          store={store}
+          state={tab.state}
+          onChange={(state) => {
+            context.setTabState(tab.id, "files", state);
           }}
+          fileManager={context.files.fileManager}
+          onMenu={context.files.onMenu}
+          onDownload={context.files.onDownload}
         />
-      ) : (
-        <p className="ohb-side-notice">Open a chat to see its files.</p>
       );
+    }
     case "terminal":
       return (
         <TerminalPage

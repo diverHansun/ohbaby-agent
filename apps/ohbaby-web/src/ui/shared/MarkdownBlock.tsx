@@ -62,12 +62,15 @@ export function MarkdownBlock(props: {
   readonly text: string;
   readonly diagrams?: boolean;
   readonly math?: boolean;
+  /** False keeps images and other media from loading. */
+  readonly media?: boolean;
 }): ReactElement {
   const container = useRef<HTMLDivElement>(null);
   const math = props.math === true;
+  const media = props.media !== false;
   const html = useMemo(
-    () => renderMarkdown(props.text, { math }),
-    [props.text, math],
+    () => renderMarkdown(props.text, { math, media }),
+    [props.text, math, media],
   );
   const diagrams = props.diagrams === true;
   // Layout effect: with KaTeX loaded the formulas replace their placeholders

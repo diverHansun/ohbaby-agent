@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { TerminalInfo } from "ohbaby-sdk";
 import type { SideChatEntry } from "../../runtime/side-chat.js";
+import type { FilesTabState } from "./files/files-tab.js";
 
 /**
  * Each page kind's own tab state. A new page (file preview, terminal, built-in
@@ -25,10 +26,7 @@ export interface SidePageStates {
     /** The task whose detail is open; absent shows the list. */
     readonly jobId?: string;
   };
-  readonly files: {
-    /** The file whose preview is open, relative to scratch; absent shows the list. */
-    readonly path?: string;
-  };
+  readonly files: FilesTabState;
   readonly terminal: {
     /** Always a real server terminal; tabs open only after it exists (D1). */
     readonly terminal: TerminalInfo;
@@ -114,7 +112,7 @@ export const SIDE_PAGES: {
   },
   files: {
     title: "Files",
-    description: "Open files this chat saved",
+    description: "Browse this chat's project and session files",
     icon: FolderOpen,
     initialState: {},
     sessionScoped: true,

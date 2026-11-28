@@ -135,7 +135,10 @@ describe("FilesStore", () => {
     const t = setup();
     t.scopes[0]?.resolve(t.scope("g1", "/repo"));
     await flush();
-    expect(t.store.scope).toMatchObject({ status: "ready", fileGeneration: "g1" });
+    expect(t.store.scope).toMatchObject({
+      status: "ready",
+      fileGeneration: "g1",
+    });
     t.store.loadDirectory("workspace", "");
     expect(t.lists[0]?.request).toMatchObject({
       rootSessionId: "root-1",
@@ -145,7 +148,9 @@ describe("FilesStore", () => {
     });
     t.lists[0]?.answer.resolve(listing("workspace", "", ["src", "a.ts"]));
     await flush();
-    expect(t.store.directory("workspace", "")?.listing?.entries).toHaveLength(2);
+    expect(t.store.directory("workspace", "")?.listing?.entries).toHaveLength(
+      2,
+    );
   });
 
   it("drops a late answer from the old generation after a move", async () => {
@@ -189,7 +194,10 @@ describe("FilesStore", () => {
     t.reads[0]?.answer.reject(daemonError(404, "FILE_NOT_FOUND"));
     await flush();
     expect(t.store.preview("workspace", "docs/a.md")?.error).toBe("gone");
-    expect(t.lists[0]?.request).toMatchObject({ root: "workspace", path: "docs" });
+    expect(t.lists[0]?.request).toMatchObject({
+      root: "workspace",
+      path: "docs",
+    });
     t.lists[0]?.answer.resolve(listing("workspace", "docs", []));
     await flush();
     // The editor wrote the file again: the folder changes and the preview returns.

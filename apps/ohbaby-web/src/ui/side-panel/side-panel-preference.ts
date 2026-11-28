@@ -1,9 +1,9 @@
 import { isNarrowViewport } from "../shared/viewport.js";
 
-const STORAGE_KEY = "ohbaby.web.side-panel.v1";
+const STORAGE_KEY = "ohbaby.web.side-panel.v2";
 export const SIDE_PANEL_MIN_WIDTH = 320;
-export const SIDE_PANEL_MAX_WIDTH = 720;
-export const SIDE_PANEL_DEFAULT_WIDTH = 420;
+export const SIDE_PANEL_MAX_WIDTH = 960;
+export const SIDE_PANEL_DEFAULT_WIDTH = 600;
 
 export interface SidePanelPreference {
   readonly open: boolean;
