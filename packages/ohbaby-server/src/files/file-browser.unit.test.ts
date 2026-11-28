@@ -1,0 +1,249 @@
+import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  FILE_DOWNLOAD_MAX_BYTES,
+  FILE_IMAGE_PREVIEW_MAX_BYTES,
+  FILE_LIST_MAX_ENTRIES,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+} from "ohbaby-sdk";
+import {
+  compareEntries,
+  listDirectory,
+  openDownload,
+  readPreview,
+} from "./file-browser.js";
+import {
+  parseRelativePath,
+  resolveScratchRoot,
+  resolveWorkspaceRoot,
+  type ResolvedRoot,
+} from "./path-guard.js";
+
+let root: ResolvedRoot;
+beforeEach(async () => {
+  root = await resolveWorkspaceRoot(
+    await fs.mkdtemp(path.join(tmpdir(), "ohbaby-browser-")),
+  );
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await fs.rm(root.path, { recursive: true, force: true });
+});
+
+it("lists one level, retaining the first 2,000 naturally sorted entries with directories first", async () => {
+  await fs.mkdir(path.join(root.path, "z-folder"));
+  for (let i = FILE_LIST_MAX_ENTRIES; i > 0; --i) {
+    await fs.writeFile(path.join(root.path, "report" + String(i)), "");
+  }
+  const result = await listDirectory(root, "");
+  expect(result.truncated).toBe(true);
+  expect(result.entries).toHaveLength(FILE_LIST_MAX_ENTRIES);
+  expect(result.entries.slice(0, 3).map(({ name }) => name)).toEqual([
+    "z-folder",
+    "report1",
+    "report2",
+  ]);
+  expect(result.entries.at(-1)?.name).toBe(
+    "report" + String(FILE_LIST_MAX_ENTRIES - 1),
+  );
+  expect(
+    compareEntries(
+      { name: "A", directory: false },
+      { name: "a", directory: false },
+    ),
+  ).toBeLessThan(0);
+});
+
+it("round trips nested names with literal percent escapes and leading dots", async () => {
+  const dir = "..notes";
+  const name = "progress%2F100%.txt";
+  await fs.mkdir(path.join(root.path, dir));
+  await fs.writeFile(path.join(root.path, dir, name), "进度 100%");
+  const relative = parseRelativePath(dir + "/" + name, false);
+  expect(await listDirectory(root, dir)).toMatchObject({
+    truncated: false,
+    entries: [{ name, path: relative, kind: "file" }],
+  });
+  expect(await readPreview(root, relative)).toMatchObject({
+    kind: "text",
+    text: "进度 100%",
+  });
+});
+
+it("leaves a fresh session untouched and locates its scratch after first use", async () => {
+  vi.stubEnv("OHBABY_HOME", root.path);
+  expect(await resolveScratchRoot("chat-a")).toBeUndefined();
+  expect(await fs.readdir(root.path)).toEqual([]);
+  const scratch = path.join(root.path, "sessions", "chat-a", "scratch");
+  await fs.mkdir(path.join(scratch, "reports"), { recursive: true });
+  await fs.writeFile(path.join(scratch, "reports", "result.csv"), "total\n3");
+  const session = await resolveScratchRoot("chat-a");
+  if (!session) throw new Error("Session scratch was not found");
+  expect(session).toMatchObject({
+    kind: "session",
+    followLinks: false,
+    path: scratch,
+  });
+  expect(await readPreview(session, "reports/result.csv")).toMatchObject({
+    kind: "text",
+    text: "total\n3",
+  });
+});
+
+it("renders HTML and SVG as text and classifies binary and raster files by bytes", async () => {
+  for (const [name, source] of [
+    ["figure.svg", "<svg/>"],
+    ["page.html", "<title>example</title>"],
+  ]) {
+    await fs.writeFile(path.join(root.path, name), source);
+    expect(await readPreview(root, name)).toMatchObject({
+      kind: "text",
+      text: source,
+    });
+  }
+  for (const bytes of [Buffer.from([116, 0, 120]), Buffer.from([0xff, 0xfe])]) {
+    await fs.writeFile(path.join(root.path, "data.png"), bytes);
+    expect(await readPreview(root, "data.png")).toMatchObject({
+      kind: "binary",
+    });
+  }
+  const images = [
+    ["image/png", Buffer.from("89504e470d0a1a0a", "hex")],
+    ["image/gif", Buffer.from("GIF89a")],
+    ["image/jpeg", Buffer.from([0xff, 0xd8, 0xff])],
+    ["image/webp", Buffer.from("RIFF0000WEBP")],
+  ] as const;
+  for (const [mimeType, bytes] of images) {
+    await fs.writeFile(path.join(root.path, "figure.dat"), bytes);
+    const result = await readPreview(root, "figure.dat");
+    expect(result).toMatchObject({
+      kind: "image",
+      mimeType,
+      size: bytes.length,
+    });
+    if (result.kind !== "image") throw new Error("Expected image preview");
+    expect(Buffer.from(result.bytes)).toEqual(bytes);
+  }
+});
+
+it("applies the text, image and download limits independently", async () => {
+  const name = "asset";
+  const file = path.join(root.path, name);
+  await fs.writeFile(file, Buffer.alloc(FILE_TEXT_PREVIEW_MAX_BYTES, 0x61));
+  const text = await readPreview(root, name);
+  expect(text.kind).toBe("text");
+  expect(text.size).toBe(FILE_TEXT_PREVIEW_MAX_BYTES);
+  await fs.appendFile(file, "b");
+  expect((await readPreview(root, name)).kind).toBe("too-large");
+  await fs.writeFile(file, Buffer.from("GIF87a"));
+  await fs.truncate(file, FILE_IMAGE_PREVIEW_MAX_BYTES);
+  expect((await readPreview(root, name)).kind).toBe("image");
+  await fs.truncate(file, FILE_IMAGE_PREVIEW_MAX_BYTES + 1);
+  expect((await readPreview(root, name)).kind).toBe("too-large");
+  await fs.truncate(file, FILE_DOWNLOAD_MAX_BYTES);
+  const download = await openDownload(root, name, () => undefined);
+  expect(download.size).toBe(FILE_DOWNLOAD_MAX_BYTES);
+  await download.stream.cancel();
+  await fs.truncate(file, FILE_DOWNLOAD_MAX_BYTES + 1);
+  await expect(openDownload(root, name, () => undefined)).rejects.toMatchObject(
+    {
+      status: 413,
+      code: "DOWNLOAD_TOO_LARGE",
+    },
+  );
+});
+
+it("sizes a tiny preview from the file and detects growth beyond the preview limit", async () => {
+  const name = "small";
+  const file = path.join(root.path, name);
+  await fs.writeFile(file, "ok");
+  const handle = await fs.open(file);
+  const reads = vi.spyOn(handle, "read");
+  const open = vi.spyOn(fs, "open").mockResolvedValueOnce(handle);
+  expect(await readPreview(root, name)).toMatchObject({
+    kind: "text",
+    text: "ok",
+  });
+  for (const [buffer] of reads.mock.calls) {
+    if (!ArrayBuffer.isView(buffer))
+      throw new Error("Expected a bounded read buffer");
+    expect(buffer.byteLength).toBeLessThan(1024);
+  }
+
+  const growing = await fs.open(file);
+  const initial = await growing.stat();
+  await fs.truncate(file, FILE_TEXT_PREVIEW_MAX_BYTES + 20);
+  // Model a writer appending just after the initial fstat of the opened handle.
+  vi.spyOn(growing, "stat").mockResolvedValueOnce(initial);
+  open.mockResolvedValueOnce(growing);
+  expect(await readPreview(root, name)).toMatchObject({
+    kind: "too-large",
+    size: FILE_TEXT_PREVIEW_MAX_BYTES + 20,
+  });
+});
+
+it("sends the opened length, closes on its last byte and releases cancelled or empty files", async () => {
+  const opened = vi.spyOn(fs, "open");
+  const name = "report";
+  const file = path.join(root.path, name);
+  await fs.writeFile(file, "one");
+  const handle = await fs.open(file);
+  opened.mockResolvedValueOnce(handle);
+  const download = await openDownload(root, name, () => undefined);
+  await fs.appendFile(file, "-two");
+  const reader = download.stream.getReader();
+  expect(Buffer.from((await reader.read()).value ?? []).toString()).toBe("one");
+  await vi.waitFor(() => {
+    expect(handle.fd).toBe(-1);
+  });
+  expect((await reader.read()).done).toBe(true);
+
+  const cancelledHandle = await fs.open(file);
+  opened.mockResolvedValueOnce(cancelledHandle);
+  const cancelled = await openDownload(root, name, () => undefined);
+  await cancelled.stream.cancel();
+  expect(cancelledHandle.fd).toBe(-1);
+  await fs.truncate(file, 0);
+  const emptyHandle = await fs.open(file);
+  opened.mockResolvedValueOnce(emptyHandle);
+  const empty = await openDownload(root, name, () => undefined);
+  await vi.waitFor(() => {
+    expect(emptyHandle.fd).toBe(-1);
+  });
+  expect((await empty.stream.getReader().read()).done).toBe(true);
+});
+
+it("checks scope when the consumer asks for bytes and reports an unexpected EOF", async () => {
+  const name = "pending.txt";
+  const file = path.join(root.path, name);
+  await fs.writeFile(file, "pending");
+  let valid = true;
+  const pending = await openDownload(root, name, () => {
+    if (!valid) throw new Error("scope changed");
+  });
+  await fs.stat(file);
+  valid = false;
+  await expect(pending.stream.getReader().read()).rejects.toThrow(
+    "scope changed",
+  );
+
+  const handle = await fs.open(file);
+  const reads = vi.spyOn(handle, "read");
+  vi.spyOn(fs, "open").mockResolvedValueOnce(handle);
+  const revokedDuringRead = await openDownload(root, name, () => {
+    if (reads.mock.calls.length > 0)
+      throw new Error("scope changed during read");
+  });
+  await expect(revokedDuringRead.stream.getReader().read()).rejects.toThrow(
+    "scope changed during read",
+  );
+
+  const shrinking = await openDownload(root, name, () => undefined);
+  await fs.truncate(file, 0);
+  await expect(shrinking.stream.getReader().read()).rejects.toThrow(
+    "ended before its opened size",
+  );
+});
