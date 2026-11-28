@@ -52,8 +52,8 @@ sequenceDiagram
   Note over Web,Route: 目录和预览可独立读取，监听失败时也可浏览
   Web->>Route: PUT /v1/sessions/:id/files/watch?fileGeneration=... (x-ohbaby-client-id) { revision, watches: [{root, dir}, ...] }
   Route->>Watch: syncClientWatches(clientId, bindingGen, fileGeneration, revision, sessionId, validatedWatches)
-  Watch->>OS: 校验绑定、在途票据与 revision 后新增缺口目录 fs.watch（缺失 scratch 跳过返 skippedMissing）
-  Watch->>OS: 复验通过后原子提交并关闭归零旧 watcher（失败回收暂存句柄）
+  Watch->>Watch: 解析清单中的物理目录，缺失的 scratch 记入 skippedMissing
+  Watch->>OS: 复核绑定、文件代次与当前请求后同步替换订阅，打开缺少的监听并关闭无人使用的旧监听
   Watch-->>Route: 返回当前订阅结果
   Route-->>Web: 确认本次 revision
   Web->>Route: 当前清单获确认后补读已展开目录与当前预览
@@ -69,8 +69,8 @@ sequenceDiagram
 
 1. 前端由长期挂载的 `AppController` 协调器将**当前侧栏打开且激活的那个 `Files` Tab** 的期望目录集合（最多 64 条，带正安全整数 `revision`）以全量声明形式同步给后端。
 2. 服务端先检查授权/绑定（失败走整批 401/409）与条目总数：超过 `64` 条**整批返回 `400 WATCH_LIMIT_EXCEEDED`** 且保留上次成功集合。未超限时逐条校验目录合法性：尚未物理创建的 `{ root: "session", dir: "" }` 不建目录、记录入 `skippedMissing`；单条条目级失效（如 `WORKSPACE_NOT_BOUND` / `FILE_NOT_FOUND`）记录入 `rejected`，不拖垮同批其余合法订阅。
-3. 先校验文件代次，再比较这次 PUT 在当前绑定、根会话和文件代次下的 `revision`。同一修订号和相同负载幂等；同一清单的重复提交不再创建句柄或安排另一轮退避。旧修订号或同号异内容返回 `409 WATCH_REVISION_CONFLICT` 并给出 `lastRevision`。保留上次成功清单，客户端只用更大的修订号提交当前清单。高修订号也不能使旧代次的请求生效。原子提交前再次校验，失败时回收暂存句柄。
-4. 对合法且物理目录存在的目标，临时资源不足、系统监听报错或目录身份变更时，`clientWatches` 保留这项订阅，`pathWatchers` 释放失效句柄。服务端只为仍有人订阅的目录做有限次数、逐步拉长间隔的重试。重试用尽后，已有父目录监听的变化或下一次客户端主动递增修订号重新同步时可触发重装。新建、从未存在的 scratch 根仍走 `skippedMissing`，永久无效的条目仍走 `rejected`。`activeCount` 计入已接纳且等待重装的目录，排除这两类未接纳项。
+3. 先校验文件代次，再比较这次 PUT 在当前绑定、根会话和文件代次下的 `revision`。同一修订号和相同负载幂等；同一清单的重复提交不再创建句柄或安排另一轮退避。旧修订号或同号异内容返回 `409 WATCH_REVISION_CONFLICT` 并给出 `lastRevision`。保留上次成功清单，客户端只用更大的修订号提交当前清单。高修订号也不能使旧代次的请求生效。解析完目录后再次校验，再同步替换订阅并打开缺少的监听。提交前校验失败不会占用新句柄。
+4. 对合法且物理目录存在的目标，临时资源不足、系统监听报错或目录身份变更时，`paths` 释放失效句柄，保留该目录的订阅与重试状态。服务端只为仍有人订阅的目录做有限次数、逐步拉长间隔的重试。重试用尽后，已有父目录监听的变化或下一次客户端主动递增修订号重新同步时可触发重装。新建、从未存在的 scratch 根仍走 `skippedMissing`，永久无效的条目仍走 `rejected`。`activeCount` 计入已接纳且等待重装的目录，排除这两类未接纳项。
 5. 正常变更按 150–250 ms 防抖（持续写入最长 1,000 ms）。后台自行重装就绪时，即使没有后续写入，也给每个仍订阅该目录的客户端补发一次对应文件代次的 `files.changed`，经当前连接的 SSE 送达。客户端补读该目录，命中预览的父目录时也补读预览。
 6. 首次展开、重连、切回窗口、`resync-required` 或更换客户端时，目录和预览均可直接读取，同时提交可见面板的监听清单。清单确认后自动补读一次。用户收起面板时提交空集合。订阅取消、文件换代、客户端最后一条连接完全过期或实例销毁时，清理相应重试、防抖与在途提交，共享句柄仅在引用归零后关闭。
 
@@ -94,14 +94,18 @@ sequenceDiagram
 
 | 接口 | 方法与路径 | 作用域 | 输入语义 | 输出语义 | 特性 |
 |---|---|---|---|---|---|
+| 嵌入服务的文件上下文 | `GET /v1/sessions/:id/files/scope` | 当前客户端选中的根会话 | 聊天绑定参数 | `{ ok: true, ...UiSessionFileScope }` | 不要求已有文件代次 |
 | 懒加载目录 | `GET /v1/sessions/:sessionId/files` | 会话作用域 | Query: `root=workspace\|session`（缺省 `session`），`dir`（相对路径，缺省 `""`）+ 会话绑定参数 | `DirectoryListing`（含 `workspaceBound`、单层条目 + `truncated`；Stage 2 与 Stage 3 同 PR 联合合入避免断点） | 同步 HTTP，只读 |
 | 读取/下载文件 | `GET /v1/sessions/:sessionId/files/content` | 会话作用域 | Query: `root=workspace\|session`（缺省 `session`），`path`（相对路径），可选 `download=1` + 会话绑定参数 | 预览模式：文本 JSON（含 SVG/HTML）/ 魔数栅格图原始流（有界读完复验再交付，附 `X-Ohbaby-File-Size`、`X-Ohbaby-File-Mtime`）/ 200 `binary` / 200 `too-large`；`download=1`：认证 `fetch` 返回 `application/octet-stream` + RFC 5987 `Content-Disposition: attachment`（硬上限 `200 MiB`，以初始句柄大小限长） | 同步 HTTP，只读，句柄化防 TOCTOU |
 | 同步监听集合 | `PUT /v1/sessions/:sessionId/files/watch` | 会话作用域 | Header: `x-ohbaby-client-id` + 会话绑定参数；Body: `{ revision, watches }`（空数组即全清） | `{ activeCount, skippedMissing, rejected }`（授权/绑定失败走 401/409；超 64 条整批 `400 WATCH_LIMIT_EXCEEDED` 保留旧集合） | 同步 HTTP，幂等声明式，严格只读不建目录 |
 | 实时失效事件 | `GET /v1/events`（既有 SSE 复用） | 工作区 SSE | 既有 SSE 订阅参数 | 新增顶层临时性 `DaemonSseEvent` 帧 `files.changed { sessionId, fileGeneration, root, dir, timestamp }`（无 SSE `id`） | 异步服务端定向推送（新增 `sendToClient`） |
+| 搬家通知 | 既有 `GET /v1/events` | 正在查看该会话的客户端 | 无须订阅目录 | `files.scope-changed { sessionId, workspaceDirectory, fileGeneration, timestamp }` | 无 SSE 序号，重连时读最新快照 |
 | 探测外部打开目标 | `GET /v1/files/open-targets` | **Daemon 全局** | Bearer 鉴权 + 本地回环门禁（非回环有效凭据返 `403`，无需 `x-ohbaby-directory`） | `ExternalOpenCapabilities`（含可空 `revealLabel: string \| null`） | 同步 HTTP，全局 60 秒缓存 |
 | 外部打开文件/目录 | `POST /v1/sessions/:sessionId/files/open` | 会话作用域 | Bearer + 本地回环门禁（非回环返 `403`）+ 会话绑定参数；Body: `{ root, path, target: "vscode" \| "cursor" \| "reveal" }` | `{ ok: true }` 或结构化错误 | 同步 HTTP，紧邻 `spawn` 前复验 |
 | 恢复会话 | `GET /v1/sessions/:id/active-owner` | Daemon 全局，Bearer 鉴权 | 只传会话 ID | 返回 `UiSessionActiveOwner`。有活跃回合时按 `activeRun.directory` 接回输出和审批，用 `activeRun.runId` 核对停止目标。回合结束后按 `nextDirectory` 接续。文件请求使用同一回执里的 `workspaceDirectory` 和 `fileGeneration` | 同步 HTTP，只读 |
 | 归档删前文件统计（Stage 1） | `GET /v1/sessions/:sessionId/archive-impact` | **Daemon 全局**（挂在单工作区提前返回之前） | Bearer 鉴权 + 路径参数 `sessionId`（**原始 ID 必须为已归档普通根会话**；缺 catalog 返 `501`） | `{ scratchFileCount: number }`（不跟软链、不建目录、扫描前后复验；无 `scratch/` 计 0，权限错误不吞成 0） | 同步 HTTP，只读 |
+
+Files 的 JSON 成功响应包含 `ok: true`；图片和下载按各自的媒体类型返回字节。全局查询 `active-owner` 和 `archive-impact` 直接返回表中所列对象。
 
 ### 标准错误码语义
 
@@ -112,10 +116,13 @@ sequenceDiagram
 | `FILE_SCOPE_CHANGED` | 409 | 文件代次过期。只更新 Files 的权威快照、丢弃旧结果并按当前可见内容重新读取或订阅；继续使用现有聊天连接。 |
 | `WATCH_REVISION_CONFLICT` | 409 | 当前文件代次下修订号已旧，或同号异内容。返回 `lastRevision`，只重提监听清单。 |
 | `INVALID_FILE_PATH` | 400 | 路径含 `..`、前导 `/`、反斜杠、`\0`、Windows 保留名/盘符/UNC/ADS 或非法字符 |
+| `FILE_ACCESS_DENIED` | 403 | 操作系统拒绝访问文件或目录。响应不包含本机绝对路径，监听清单按条目返回同一错误码。 |
 | `PATH_OUTSIDE_ROOT` | 403 | 规范化路径或工作区软链接目标逃逸根目录，或 `scratch` 内遇到软链接 |
 | `FILE_NOT_FOUND` | 404 | 文件或目录不存在 |
 | `SESSION_NOT_FOUND` | 404 | `archive-impact` 或 `POST /v1/terminals` 显式传入的 `sessionId` 不存在 |
 | `DOWNLOAD_TOO_LARGE` | 413 | `download=1` 目标文件超过 `200 MiB` 下载上限 |
+| `INVALID_WATCH_REQUEST` | 400 | 监听清单缺少正整数修订号，或条目结构不正确 |
+| `EXTERNAL_OPEN_LOOPBACK_ONLY` | 403 | 非回环监听器拒绝外部打开及应用探测 |
 | `WATCH_LIMIT_EXCEEDED` | 400 | 单客户端请求的监听目录数超过上限（64），整批拒绝并保留旧集合 |
 | `OPEN_TARGET_UNAVAILABLE` | 400 | 本机未安装/无可执行 `.exe` 的编辑器，或当前桌面环境不支持（非回环有效凭据统一返 `403`，不触发前端误清空编辑器缓存） |
 

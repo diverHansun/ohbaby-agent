@@ -6,10 +6,12 @@
 
 Files 的会话路由沿用当前 Web 连接的 `Authorization: Bearer`、`x-ohbaby-directory`、`x-ohbaby-client-id`、`runtimeEpoch` 和 `bindingGeneration`。其中 `x-ohbaby-directory` 将请求送到接入实例，`bindingGeneration` 校验这个客户端当前选中的会话。后台根据该会话的最新项目绑定决定实际文件目录。全局路由 `GET /v1/files/open-targets`、`GET /v1/sessions/:sessionId/archive-impact` 和 `POST /v1/terminals` 沿用各自的契约。
 
-每个会话 Files 请求（含 `watch`、`open`）还在 query 带上从权威会话元数据取得的 `fileGeneration`。它是 daemon 为根会话签发的不透明值，客户端只比较是否相等。文件响应回显 `X-Ohbaby-File-Generation`（包含下载、图片，CORS 暴露此头），目录与内容预览 JSON、`files.changed` 也带 `fileGeneration`。前端应用成功响应前，核对请求发起时的代次、响应回显的代次和当前代次。错误响应按请求发起时的代次处理，避免旧 404 清掉新预览。
+除首次获取代次的 `files/scope` 外，会话 Files 请求（含 `watch`、`open`）还在 query 带上从权威会话元数据取得的 `fileGeneration`。它是 daemon 为根会话签发的不透明值，客户端只比较是否相等。文件响应回显 `X-Ohbaby-File-Generation`（包含下载、图片，CORS 暴露此头），目录与内容预览 JSON、`files.changed` 也带 `fileGeneration`。前端应用成功响应前，核对请求发起时的代次、响应回显的代次和当前代次。错误响应按请求发起时的代次处理，避免旧 404 清掉新预览。
 
 | 前端动作 / 场景 | 调用接口 | 关键参数 / 负载 | 返回处理 |
 |---|---|---|---|
+| 首次打开、重连或收到搬家通知 | `GET /v1/sessions/:id/active-owner`（全局） | Bearer 和会话 ID | 读取文件代次，按 `activeRun` 恢复旧任务，按 `nextDirectory` 发起下一轮。单工作区嵌入服务使用已绑定客户端的 `GET /v1/sessions/:id/files/scope` 获取文件上下文。 |
+| 其他窗口移动了当前会话 | 既有 `GET /v1/events` | `files.scope-changed { sessionId, workspaceDirectory, fileGeneration, timestamp }` | 重读当前快照。该帧无序号，断线后也要主动重读。 |
 | 展开根目录或任意子目录 | `GET /v1/sessions/:sessionId/files` | `root: "workspace" \| "session"`，`dir: string` + 会话绑定参数 | 写入 `AppController` 共享目录缓存 `Map<sessionId+fileGeneration+root+dir, DirectoryState>`（带作用域票据防旧响应回写），读取 `workspaceBound` 控制开关显隐 |
 | 预览文件内容 | `GET /v1/sessions/:sessionId/files/content` | `root`，`path` + 会话绑定参数 | 按 `Content-Type` 解码：`application/json` 解析 `FileContentResult`（`text` 含 SVG/HTML、`binary`、`too-large`）；`image/*` 仅限魔数栅格图，认证 `fetch → Blob` 组装 `ObjectURL`（从响应头读 `X-Ohbaby-File-Size`/`X-Ohbaby-File-Mtime`），等新 Blob 到再替换并释放旧 `ObjectURL`；切换文件时 `abort` 旧请求 |
 | 下载文件 | `GET /v1/sessions/:sessionId/files/content` | `root`，`path`，`download=1` + 会话绑定参数 | 走认证 `fetch`，**仅在响应体完整、客户端绑定和文件代次仍有效时**创建 `Blob → ObjectURL → 编程触发 <a download>` 并及时 `revokeObjectURL`（绝不把 Bearer 放进 URL）；超过 `200 MiB` 时后端返回 `413 DOWNLOAD_TOO_LARGE`，若 `revealLabel != null` 引导定位本地，否则提示改用本地终端/文件管理器访问 |
@@ -96,6 +98,7 @@ A 的回合仍在执行或等待批准时，把会话移到 B。已有网页继�
 | `409 WORKSPACE_NOT_BOUND` | 失效旧工作区缓存并清空 `root=workspace` 预览与展开，自动回退 `Session` 视图并隐藏 `[ Workspace \| Session ]` 开关 |
 | `404 FILE_NOT_FOUND`（预览时） | 预览区显示柔和缺失卡片“This file was moved or removed.”，并触发其父目录重拉 |
 | `404 FILE_NOT_FOUND`（展开目录时） | 自动从父目录移除该节点并刷新父目录 |
+| `403 FILE_ACCESS_DENIED` | 提示当前系统用户没有访问权限，保留文件条目；监听失败不妨碍浏览其他目录。 |
 | `403 PATH_OUTSIDE_ROOT` / `400 INVALID_FILE_PATH` | 预览区显示安全受限提示卡片；外部打开时以 Toast 提示 |
 | `403`（非回环外部打开） | 仅提示“远程访问不支持在本机打开外部应用”，**不清空**本地编辑器能力缓存 |
 | `400 WATCH_LIMIT_EXCEEDED` | 轻提示“展开目录过多，仅实时监控前 64 个目录，其余目录切回窗口自动刷新”，前端按优先级裁至 64 重提 |

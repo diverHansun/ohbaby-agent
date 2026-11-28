@@ -65,21 +65,14 @@ export type FileContentResult = { readonly fileGeneration: string } & (
       readonly text: string;
     }
   | {
-      readonly kind: "image";
-      readonly path: string;
-      readonly size: number;
-      readonly modifiedAt: number; // epoch ms
-      /** 仅限按文件头魔数识别的白名单栅格图：image/png | image/jpeg | image/gif | image/webp */
-      readonly mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
-      // HTTP 响应返回原始图片二进制流 + Content-Type，并在响应头附带 X-Ohbaby-File-Size（字节十进制）与 X-Ohbaby-File-Mtime（epoch ms 十进制），客户端经认证 fetch 组装 Blob URL
-    }
-  | {
       readonly kind: "binary" | "too-large";
       readonly path: string;
       readonly size: number;
       readonly modifiedAt: number; // epoch ms
     });
 ```
+
+栅格图片直接返回字节，HTTP 头提供 MIME 类型、大小、修改时间和文件代次。上面的联合类型只描述 JSON 响应。
 
 > **下载模式约定**：`GET /v1/sessions/:sessionId/files/content?download=1` 始终走认证 `fetch` 直接返回 `application/octet-stream` 原始文件字节流，附带 RFC 5987 安全编码的 `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`，不包裹为 JSON `FileContentResult`。下载硬上限为 **`200 MiB`**（预检超限返回 `413 DOWNLOAD_TOO_LARGE`），并以打开句柄初始大小限定发送长度（绝不追读新增尾部；意外提前 EOF 或绑定撤销时中止流并关闭句柄）；前端仅在 body 完整且绑定仍有效时创建 Blob URL 触发保存，**绝不把长期 Bearer token 放入下载 URL**。
 
@@ -143,6 +136,16 @@ export interface FilesChangedEvent {
 }
 ```
 
+同一条 SSE 连接还承载 `files.scope-changed { sessionId, workspaceDirectory, fileGeneration, timestamp }`。它只发给正在查看该会话的客户端。收到通知后重新读会话元数据，再按新代次订阅目录。两种文件事件都没有 SSE 序号，断线后靠重读当前状态恢复。
+
+### 1.7 会话与文件的当前位置
+
+| SDK 类型 | 字段与用途 |
+|---|---|
+| `UiSessionActiveOwner` | `sessionId`、`workspaceDirectory` 和 `fileGeneration` 定位文件。`activeRun` 为 `null` 或 `{ runId, directory }`；`workingDirectory`、可选的 `pendingWorkingDirectory` 和 `nextDirectory` 供聊天恢复使用。 |
+| `UiSessionFileScope` | `sessionId`、`workspaceDirectory`、`workspaceBound`、`fileGeneration` 和展示用的 `sessionRootPath`。嵌入服务从已选中的根会话取得这些值。 |
+| `UiGlobalSession` | 会话列表、搜索、搬家和恢复回执里的普通根会话携带 `fileGeneration`。旁聊不提供独立的文件代次。 |
+
 ## 2. 文件代次与服务端内存状态
 
 既有会话元数据和 Move 回执提供一致的 `{ workspaceDirectory, fileGeneration }` 快照。`fileGeneration` 是根会话在当前 daemon 生命周期内的文件代次，对客户端是不可解析的字符串。客户端把它带到该会话的 Files 请求，并用请求捕获值、响应回显和当前快照三者比对后再显示结果。`FileRef` 只描述文件位置，每次发请求时另取代次。聊天的 `bindingGeneration` 仍用于校验当前客户端及其选中的会话。
@@ -150,12 +153,12 @@ export interface FilesChangedEvent {
 | 结构 | 归属与键 | 记录内容与生命周期 |
 |---|---|---|
 | 文件代次 | daemon，按根会话 | 工作区绑定提交时换代，所有实例读同一份值。新 daemon 启动时旧令牌全部失效。会话销毁时撤销其令牌并回收记录，之后的分配也不能复用已作废的令牌。 |
-| `clientWatches` | 当前实例，按 `clientId` | 保存当前聊天绑定、根会话、文件代次、`lastRevision`、对应的声明负载及已接纳的期望目录。有效的新版本原子替换清单；暂时无法打开句柄的目录继续计入期望清单。空清单仍记住最后的修订号，防止旧 PUT 重新装回订阅。搬家、更换绑定、最后一条连接完全过期或实例销毁时，作废相应旧订阅与在途提交。 |
-| `pathWatchers` | 当前实例，按规范物理路径 | 打开中的句柄、目录身份、使用它的订阅、防抖状态。临时故障时关闭旧句柄，按仍有效的期望目录合并有界退避重试。恢复后每个仍订阅该目录的客户端收到一次 `files.changed`。最后一个订阅撤走时释放句柄并取消相关定时任务。 |
+| `clients` | 当前实例，按 `clientId` | 保存当前聊天绑定、根会话、文件代次、`lastRevision`、对应的声明负载标识及上次提交结果。有效的新版本原子替换清单；暂时无法打开句柄的目录继续计入期望清单。空清单仍记住最后的修订号，防止旧 PUT 重新装回订阅。搬家、更换绑定、最后一条连接完全过期或实例销毁时，作废相应旧订阅与在途提交。 |
+| `paths` | 当前实例，按规范物理路径 | 已接纳的订阅、打开中的句柄、目录身份及防抖和重试状态。临时故障时关闭旧句柄，按仍有效的期望目录合并有界退避重试。恢复后每个仍订阅该目录的客户端收到一次 `files.changed`。最后一个订阅撤走时释放句柄并取消相关定时任务。 |
 
 ## 3. 不变量与约束
 
-1. **路径规范与一次解码不变量**：协议层 `path` / `dir` 仅做一次解码（保留合法字面 `%` 文件名），一律使用 `/` 分隔，严禁包含 `\0`、`..` 段、反斜杠、盘符相对路径、UNC/设备命名空间（`\\?\`）、Windows 保留名（`CON`/`NUL`/`COM1` 等）、备用数据流（`:`）、尾点/尾空格或前导 `/`；规范比较键与展示路径分离。
+1. **路径规范与一次解码不变量**：协议层 `path` / `dir` 仅做一次解码（保留合法字面 `%` 文件名），一律使用 `/` 分隔，严禁包含控制字符（U+0000 至 U+001F 及 U+007F）、`..` 段、反斜杠、盘符相对路径、UNC/设备命名空间（`\\?\`）、Windows 保留名（`CON`/`NUL`/`COM1` 等）、备用数据流（`:`）、尾点/尾空格或前导 `/`；规范比较键与展示路径分离。
 2. **无工作区不变量**：当会话 `workspaceDirectory == null`（包含新建无工作区与“从项目移出”会话）时，`root = "workspace"` 在解析阶段即返回明确错误 `WORKSPACE_NOT_BOUND`，绝不回落到 `default/` 或原 `workingDirectory`。
 3. **句柄上限不变量**：单个 `clientId` 允许同时监听的目录数设硬上限（默认 `64`），超出时**整批返回 `400 WATCH_LIMIT_EXCEEDED` 且不新增句柄、保留上次成功集合**，防止异常客户端耗尽系统 `inotify` 句柄。
 4. **Session 范围不变量**：`root = "session"` 永远锚定规范 `OHBABY_HOME` 下的 `~/.ohbaby/sessions/<ownerId>/scratch/`，从规范 home 以下逐级拒绝重定向，列表跳过软链条目、直接访问软链返回 403，无法越级访问 `subagents/` 或 `tool-results/`。
