@@ -52,7 +52,7 @@ type Relation = Pick<
 >;
 
 interface SourceResolution {
-  readonly pinnedRootId?: string;
+  pinnedRootId?: string;
   readonly startedGeneration: number;
   readonly nodes: Map<string, Relation>;
   resolving: boolean;
@@ -279,22 +279,7 @@ export function createPermissionSourcePort(
     consume: (source: PermissionSource) => T | Promise<T>,
   ): Promise<T | undefined> {
     if (disposal.signal.aborted || input.signal?.aborted) return undefined;
-    const location =
-      input.runId &&
-      options.getActiveRunLocation?.({
-        sessionId: input.sessionId,
-        contextScopeId: input.contextScopeId,
-        runId: input.runId,
-      });
     const current: SourceResolution = {
-      // A moved session and its reusable child container can record different
-      // directories. Authenticate a live run by its admitted workspace and owner.
-      pinnedRootId:
-        location &&
-        location.projectRoot &&
-        canonicalRoot(location.projectRoot) === workspace
-          ? location.rootSessionId
-          : undefined,
       startedGeneration: generation,
       nodes: new Map(),
       resolving: true,
@@ -313,6 +298,20 @@ export function createPermissionSourcePort(
     try {
       let source: PermissionSource | undefined;
       try {
+        const location =
+          input.runId &&
+          options.getActiveRunLocation?.({
+            sessionId: input.sessionId,
+            contextScopeId: input.contextScopeId,
+            runId: input.runId,
+          });
+        // A run keeps the workspace and owner it was admitted with across a Move.
+        if (
+          location &&
+          location.projectRoot &&
+          canonicalRoot(location.projectRoot) === workspace
+        )
+          current.pinnedRootId = location.rootSessionId;
         source = await Promise.race([
           resolveSource(input.sessionId, current, signal, input.contextScopeId),
           cancelled,

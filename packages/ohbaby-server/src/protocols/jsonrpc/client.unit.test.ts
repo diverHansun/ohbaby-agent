@@ -647,6 +647,21 @@ describe("createRemoteUiBackendClient", () => {
                 bindingGeneration: 1,
               }),
               sseFrame({ event: notice("notice_1"), type: "ui.event" }, 1),
+              sseFrame({
+                type: "files.changed",
+                sessionId: "root",
+                fileGeneration: "g1",
+                root: "session",
+                dir: "",
+                timestamp: 1,
+              }),
+              sseFrame({
+                type: "files.scope-changed",
+                sessionId: "root",
+                fileGeneration: "g2",
+                workspaceDirectory: null,
+                timestamp: 2,
+              }),
             ]),
           );
         }
@@ -666,12 +681,30 @@ describe("createRemoteUiBackendClient", () => {
     const events: UiEvent[] = [];
 
     client.subscribeEvents((event) => {
-      if (event.type === "notice.emitted") events.push(event);
+      if (event.type !== "session.resync-required") events.push(event);
     });
-    await vi.waitUntil(() => events.length === 2, { timeout: 2500 });
+    await vi.waitUntil(() => events.length === 4, { timeout: 2500 });
     await client.dispose();
 
-    expect(events).toEqual([notice("notice_1"), notice("notice_2")]);
+    expect(events).toEqual([
+      notice("notice_1"),
+      {
+        type: "files.changed",
+        sessionId: "root",
+        fileGeneration: "g1",
+        root: "session",
+        dir: "",
+        timestamp: 1,
+      },
+      {
+        type: "files.scope-changed",
+        sessionId: "root",
+        fileGeneration: "g2",
+        workspaceDirectory: null,
+        timestamp: 2,
+      },
+      notice("notice_2"),
+    ]);
     expect(eventRequestHeaders[0]?.get("last-event-id")).toBeNull();
     expect(eventRequestHeaders[0]?.get("x-ohbaby-directory")).toBe("%2Frepo-a");
     expect(eventRequestHeaders[0]?.get("x-ohbaby-directory-encoding")).toBe(

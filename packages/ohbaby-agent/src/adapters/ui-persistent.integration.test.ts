@@ -34,6 +34,8 @@ import type { HookExecutor } from "../runtime/run-manager/index.js";
 import type { SnapshotService } from "../snapshot/index.js";
 import {
   createTemporarySessionTitle,
+  commitSessionWorkspaceMove,
+  planSessionWorkspaceMove,
   searchGlobalSessions,
 } from "../services/session/index.js";
 import {
@@ -3607,6 +3609,59 @@ describe("persistent conversation rewind", () => {
     await rm(directory, { force: true, recursive: true });
   });
 
+  it("edits a queued prompt using its own session's slash skills while another session is selected", async () => {
+    const skill = join(directory, "workspace", ".ohbaby", "skill", "review");
+    await mkdir(skill, { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: review\ndescription: Project review\n---\nqueued-skill-body",
+    );
+    const release = createDeferred<undefined>();
+    const started: string[] = [];
+    model = createConcurrentBlockingLLMClient({
+      onStarted: (request) => {
+        started.push(lastPersistentRequestMessageText(request));
+      },
+      release: release.promise,
+    });
+    client = open();
+    try {
+      const first = await client.submitPromptAccepted("first");
+      await vi.waitFor(() => {
+        expect(started).toEqual(["first"]);
+      });
+      const second = await client.submitPromptAccepted("second", {
+        sessionId: first.sessionId,
+      });
+      const other = await client.createSession();
+      await commitSessionWorkspaceMove(
+        planSessionWorkspaceMove(other.id, null),
+      );
+      await client.selectSession(other.id);
+      // The unscoped legacy list now follows the detached selection.
+      expect(
+        (await client.listCommands({ surface: "tui" })).commands.map(
+          ({ id }) => id,
+        ),
+      ).not.toContain("skill.review");
+      const lease = await client.acquirePromptEditLease({
+        promptId: second.promptId,
+      });
+      await client.editQueuedPrompt({
+        promptId: second.promptId,
+        editLeaseId: lease.editLeaseId,
+        text: "/review queued",
+      });
+      release.resolve(undefined);
+      expect((await client.waitForPrompt(second.promptId)).prompt.status).toBe(
+        "succeeded",
+      );
+      expect(started.at(-1)).toContain("queued-skill-body");
+    } finally {
+      release.resolve(undefined);
+    }
+  });
+
   it("edits a prompt into a multiline skill, and refuses a missing original skill before cutting history", async () => {
     const dir = join(directory, "workspace", ".ohbaby", "skill", "review");
     await mkdir(dir, { recursive: true });
@@ -3619,6 +3674,10 @@ describe("persistent conversation rewind", () => {
     const { prompt: original } =
       await client.submitPromptAndWait("Original question");
     const sessionId = original.sessionId;
+    // Another tab is active on this instance and has since left the project.
+    const other = await client.createSession();
+    await commitSessionWorkspaceMove(planSessionWorkspaceMove(other.id, null));
+    await client.selectSession(other.id);
     const { prompt } = await client.rewindSession({
       sessionId,
       promptId: original.promptId,

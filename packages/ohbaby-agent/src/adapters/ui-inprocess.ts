@@ -222,6 +222,7 @@ import type {
 } from "../core/message/index.js";
 import type { Session as CoreSession } from "../services/session/index.js";
 import {
+  findSessionOwner,
   sessionExecutionTarget,
   prepareExecutionDirectory,
   resolveExecutionDirectory,
@@ -297,6 +298,7 @@ import {
 } from "./ui-state/index.js";
 import type { UiStateStore } from "./ui-state/index.js";
 import {
+  configScopeForWorkspace,
   resolveInstanceConfigProjectDirectory,
   resolveSessionConfigScope,
   type SessionConfigScope,
@@ -657,7 +659,7 @@ function toCorePermissionResponse(
   throw new InvalidPermissionChoiceError();
 }
 
-const appliedGlobalMcpVersions = new WeakMap<McpManager, string>();
+
 
 export function createInProcessUiBackendClient(
   optionsOrSnapshot: UiSnapshot | InProcessUiBackendOptions = EMPTY_SNAPSHOT,
@@ -1263,7 +1265,7 @@ export function createInProcessUiBackendClient(
     return entry;
   }
 
-  let appliedMcpVersion: string | undefined;
+
   let skillDirectoriesSignature: string | undefined;
   let globalSkillDirectoriesSignature: string | undefined;
 
@@ -1317,22 +1319,8 @@ export function createInProcessUiBackendClient(
         configProjectDirectory === null
           ? undefined
           : McpManager.getInstance(configProjectDirectory);
-      const mcpChanged =
-        changedDomains?.includes("mcp") ||
-        (appliedMcpVersion !== undefined && appliedMcpVersion !== mcpVersion);
-      const globalMcpChanged =
-        mcpChanged ||
-        (appliedGlobalMcpVersions.has(globalMcpManager) &&
-          appliedGlobalMcpVersions.get(globalMcpManager) !== globalMcpVersion);
-      if (projectMcpManager && mcpChanged && projectMcpManager.hasStarted()) {
-        await projectMcpManager.reload();
-      }
-      if (globalMcpChanged && globalMcpManager.hasStarted()) {
-        await globalMcpManager.reload();
-        appliedGlobalMcpVersions.set(globalMcpManager, globalMcpVersion);
-      } else if (!appliedGlobalMcpVersions.has(globalMcpManager)) {
-        appliedGlobalMcpVersions.set(globalMcpManager, globalMcpVersion);
-      }
+      await projectMcpManager?.applySettingsVersion(mcpVersion);
+      await globalMcpManager.applySettingsVersion(globalMcpVersion);
       const skillRegistryWasLoaded = skillRegistryPromise !== undefined;
       const globalSkillRegistryWasLoaded =
         globalSkillRegistryPromise !== undefined;
@@ -1389,7 +1377,7 @@ export function createInProcessUiBackendClient(
         resolveRunModel,
         resolveSubagentSetting: createSubagentModelResolver(
           (directory) => modelClients.resolveSubagent(directory),
-          baseProjectRoot,
+          configProjectDirectory,
           publishNotice,
         ),
         messageManager,
@@ -1443,7 +1431,6 @@ export function createInProcessUiBackendClient(
         subagentOwnerPid: options.subagentOwnerPid,
         workdir: baseProjectRoot,
       });
-      appliedMcpVersion = mcpVersion;
       runtime.goals.attachTurnRunner({
         runTurn: runGoalTurn,
         finishTurn: finishGoalTurn,
@@ -2199,7 +2186,8 @@ export function createInProcessUiBackendClient(
           id: id ?? sessionIds.next(),
           title: temporaryTitle,
           messages: [],
-          projectRoot: baseProjectRoot,
+          workingDirectory: baseProjectRoot,
+          workspaceDirectory: resolveInstanceConfigProjectDirectory(baseProjectRoot),
           createdAt,
           updatedAt: createdAt,
         };
@@ -2339,7 +2327,7 @@ export function createInProcessUiBackendClient(
             const selected =
               submitOptions?.modelEntryId ?? session.modelEntryId;
             const { config } = await modelClients.read(
-              await resolveProjectRoot(),
+              await modelConfigDirectory(sessionId),
               selected,
             );
             return filterReasoningPreference(
@@ -3210,6 +3198,8 @@ export function createInProcessUiBackendClient(
           id: sessionIds.next(),
           title: "New session",
           workingDirectory: projectRoot,
+          workspaceDirectory:
+            resolveInstanceConfigProjectDirectory(projectRoot),
           createdAt,
           updatedAt: createdAt,
           messages: [],
@@ -3246,10 +3236,23 @@ export function createInProcessUiBackendClient(
 
   async function resolveSessionScope(
     sessionId?: string,
+    instanceDirectory?: string | null,
   ): Promise<SessionConfigScope> {
     const sessions = options.sessionManager;
+    const projectDirectory =
+      instanceDirectory === undefined
+        ? await resolveConfigProjectDirectory()
+        : instanceDirectory;
+    if (!sessions && sessionId) {
+      const session = await stateStore.getSession(sessionId);
+      if (session?.workspaceDirectory !== undefined)
+        return configScopeForWorkspace(
+          projectDirectory,
+          session.workspaceDirectory,
+        );
+    }
     return resolveSessionConfigScope({
-      instanceProjectDirectory: await resolveConfigProjectDirectory(),
+      instanceProjectDirectory: projectDirectory,
       sessionId,
       lookupSession: sessions ? (id) => sessions.get(id) : undefined,
     });
@@ -3269,7 +3272,10 @@ export function createInProcessUiBackendClient(
           projectDirectory: null,
         }),
       });
-    })();
+    })().catch((error: unknown) => {
+      globalSkillRegistryPromise = undefined;
+      throw error;
+    });
     return globalSkillRegistryPromise;
   }
 
@@ -3293,7 +3299,10 @@ export function createInProcessUiBackendClient(
           projectDirectory: configProjectDirectory,
         }),
       });
-    })();
+    })().catch((error: unknown) => {
+      skillRegistryPromise = undefined;
+      throw error;
+    });
     return skillRegistryPromise;
   }
 
@@ -3346,13 +3355,25 @@ export function createInProcessUiBackendClient(
       : (await stateStore.getSession(sessionId))?.modelEntryId;
   }
 
+  async function modelConfigDirectory(
+    sessionId?: string,
+    scope?: SessionConfigScope,
+  ): Promise<string | null> {
+    if (scope === "global") return null;
+    const directory = await resolveConfigProjectDirectory();
+    if (scope === "project") return directory;
+    return (await resolveSessionScope(sessionId, directory)) === "global"
+      ? null
+      : directory;
+  }
+
   async function resolveSessionModel(
     sessionId?: string,
     modelEntryId?: string,
   ) {
     if (sessionId) await requireOwnedSession(sessionId);
     return modelClients.resolve(
-      await resolveProjectRoot(),
+      await modelConfigDirectory(sessionId),
       modelEntryId ??
         (sessionId ? await sessionModelEntryId(sessionId) : undefined),
     );
@@ -3362,12 +3383,13 @@ export function createInProcessUiBackendClient(
     sessionId: string;
     modelEntryId?: string;
     hasModelSnapshot?: boolean;
+    configScope?: SessionConfigScope;
   }): Promise<RunModel> {
     const selected = input.hasModelSnapshot
       ? input.modelEntryId
       : (input.modelEntryId ?? (await sessionModelEntryId(input.sessionId)));
     const resolved = await modelClients.resolve(
-      await resolveProjectRoot(),
+      await modelConfigDirectory(input.sessionId, input.configScope),
       selected,
     );
     if (resolved.removedEntryId) {
@@ -3434,7 +3456,7 @@ export function createInProcessUiBackendClient(
         ? await sessionModelEntryId(sessionId)
         : draftEntryId;
       const { config, entry, source } = await modelClients.read(
-        await resolveProjectRoot(),
+        await modelConfigDirectory(sessionId),
         selected,
       );
       const reasoning = reasoningCapabilityView(
@@ -3630,7 +3652,7 @@ export function createInProcessUiBackendClient(
     if (reasoning) {
       try {
         const resolved = await modelClients.resolve(
-          await resolveProjectRoot(),
+          await modelConfigDirectory(input.sessionId),
           input.modelEntryId ?? undefined,
         );
         if (!compatibleReasoning(reasoning, resolved.client.config))
@@ -3863,6 +3885,7 @@ export function createInProcessUiBackendClient(
           title,
           messages: [],
           workingDirectory: projectRoot,
+          workspaceDirectory: resolveInstanceConfigProjectDirectory(projectRoot),
           createdAt,
           updatedAt: createdAt,
         };
@@ -4457,7 +4480,10 @@ export function createInProcessUiBackendClient(
     }
     if ((await options.sessionManager?.get(prompt.sessionId))?.sideChat)
       return plain;
-    const catalog = await commandService.listCommands({ surface: "tui" });
+    const catalog = await commandService.listCommands({
+      surface: "tui",
+      sessionId: prompt.sessionId,
+    });
     const resolved = resolveSlashCommand(catalog, parsed);
     if (resolved.ok && resolved.command.source === "skill")
       return slashSubmission(
@@ -4939,6 +4965,7 @@ export function createInProcessUiBackendClient(
         sessionTitleIntent(text, submitOptions?.namingSource),
       );
       const snapshot = await stateStore.readSnapshot();
+      let createdCoreSession: CoreSession | undefined;
       const resolvedSession = await resolveSessionForNewPrompt({
         createSession: async (id) => {
           if (options.sessionManager) {
@@ -4950,13 +4977,16 @@ export function createInProcessUiBackendClient(
                 title: temporaryTitle,
               },
             );
+            createdCoreSession = created;
             return sessionMetadataToUiSession(created);
           }
           return {
             id: id ?? sessionIds.next(),
             title: temporaryTitle,
             messages: [],
-            projectRoot: baseProjectRoot,
+            workingDirectory: baseProjectRoot,
+            workspaceDirectory:
+              resolveInstanceConfigProjectDirectory(baseProjectRoot),
             createdAt,
             updatedAt: createdAt,
           };
@@ -4972,7 +5002,26 @@ export function createInProcessUiBackendClient(
         resolvedSession.session,
       );
       let session = resolvedSession.session;
-      const existingCoreSession = resolvedSession.coreSession;
+      const existingCoreSession =
+        resolvedSession.coreSession ?? createdCoreSession;
+      const ownerSession =
+        existingCoreSession &&
+        (await findSessionOwner(existingCoreSession, async (id) =>
+          options.sessionManager?.get(id),
+        ));
+      if (existingCoreSession && !ownerSession)
+        throw new Error("Session owner not found");
+      const instanceDirectory =
+        resolveInstanceConfigProjectDirectory(baseProjectRoot);
+      const workspaceDirectory = ownerSession
+        ? ownerSession.workspaceDirectory
+        : session.workspaceDirectory === undefined
+          ? instanceDirectory
+          : session.workspaceDirectory;
+      const sessionConfigScope = configScopeForWorkspace(
+        instanceDirectory,
+        workspaceDirectory,
+      );
       let shouldGenerateSessionTitle = false;
       const isNewSession = resolvedSession.isNewSession;
       if (isNewSession) {
@@ -4992,8 +5041,8 @@ export function createInProcessUiBackendClient(
         });
         shouldGenerateSessionTitle = session.title === temporaryTitle;
       }
-      const resolvedProjectRoot = existingCoreSession
-        ? sessionTargetWorkingDirectory(existingCoreSession)
+      const resolvedProjectRoot = ownerSession
+        ? sessionTargetWorkingDirectory(ownerSession)
         : (session.workingDirectory ?? baseProjectRoot);
       if (
         existingCoreSession &&
@@ -5041,7 +5090,10 @@ export function createInProcessUiBackendClient(
       }
       const initialUserParts = await expandSlashSkill(
         { text, namingSource: submitOptions?.namingSource },
-        () => getSkillRegistryForSession(session.id),
+        () =>
+          sessionConfigScope === "global"
+            ? getGlobalSkillRegistry()
+            : getSkillRegistry(),
       );
       const userMessage: UiMessage = {
         ...createTextMessage({
@@ -5078,6 +5130,7 @@ export function createInProcessUiBackendClient(
           sessionId: session.id,
           modelEntryId: submitOptions?.modelEntryId,
           hasModelSnapshot: submitOptions?.hasModelSnapshot,
+          configScope: sessionConfigScope,
         });
       } catch (error) {
         publishNotice({
@@ -5145,17 +5198,16 @@ export function createInProcessUiBackendClient(
         timestamp,
       });
 
-      const sessionConfigScope = await resolveSessionScope(session.id);
       const turnAgentName =
         runtime.getAgentManager?.(sessionConfigScope).getDefault() ??
         agentName;
       let startedRuntimeRunId: string | undefined;
       try {
         submitOptions?.signal?.throwIfAborted();
-        const target = await executionTarget(
-          session.id,
-          existingCoreSession,
+        const target = sessionExecutionTarget(
+          ownerSession?.id ?? session.id,
           resolvedProjectRoot,
+          workspaceDirectory,
         );
         const workdir = await prepareExecutionDirectory(target);
         const result = await runtime.startSession({
@@ -5715,9 +5767,10 @@ export function createInProcessUiBackendClient(
     },
     skills: {
       async listUserInvocable(sessionId) {
-        const effectiveSessionId =
-          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
-        const registry = await getSkillRegistryForSession(effectiveSessionId);
+        const target = sessionId === undefined
+          ? (await stateStore.readSnapshot()).activeSessionId
+          : sessionId;
+        const registry = await getSkillRegistryForSession(target ?? undefined);
         await registry.refresh();
         return registry.listUserInvocable();
       },
@@ -6023,15 +6076,10 @@ export function createInProcessUiBackendClient(
           configProjectDirectory === null
             ? version
             : (await settingsConfigVersion(null)).mcp;
-        await manager.reload();
-        if (manager !== globalManager && globalManager.hasStarted()) {
-          await globalManager.reload();
-        }
+        await manager.applySettingsVersion(version, true);
+        if (manager !== globalManager)
+          await globalManager.applySettingsVersion(globalVersion);
         status = await readSettingsMcpStatus(manager);
-        appliedMcpVersion = version;
-        if (manager === globalManager || globalManager.hasStarted()) {
-          appliedGlobalMcpVersions.set(globalManager, globalVersion);
-        }
         return version;
       });
       return status;
@@ -6050,13 +6098,7 @@ export function createInProcessUiBackendClient(
       await coordinateModelConfig(undefined, async () => {
         const version = (await settingsConfigVersion(configProjectDirectory))
           .mcp;
-        appliedMcpVersion ??= version;
-        if (
-          manager === globalManager &&
-          !appliedGlobalMcpVersions.has(globalManager)
-        ) {
-          appliedGlobalMcpVersions.set(globalManager, version);
-        }
+        if (!manager.hasStarted()) await manager.applySettingsVersion(version);
       });
       return readSettingsMcpStatus(manager);
     },

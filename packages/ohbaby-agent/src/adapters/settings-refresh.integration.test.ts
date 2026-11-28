@@ -1163,6 +1163,58 @@ describe("settings propagation through the shared production backend", () => {
     );
   });
 
+  it("keeps the latest skill description when an older tool menu finishes refreshing last", async () => {
+    const workdir = join(root, "overlapping-skill-menus");
+    const directory = join(workdir, ".ohbaby", "skills");
+    await skill(directory, "review", "Initial description");
+    const compose = compositionModule.createUiRuntimeComposition;
+    let registry: Parameters<typeof compose>[0]["skillRegistry"];
+    let runtime: Awaited<ReturnType<typeof compose>> | undefined;
+    vi.spyOn(
+      compositionModule,
+      "createUiRuntimeComposition",
+    ).mockImplementation(async (options) => {
+      registry = options.skillRegistry;
+      runtime = await compose(options);
+      return runtime;
+    });
+    const client = backend(workdir, []);
+    await client.submitPromptAndWait("Initial", { sessionId: "overlap" });
+    if (!registry || !runtime)
+      throw new Error("Expected a live skill registry");
+    const collect = registry.listModelInvocable.bind(registry);
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    vi.spyOn(registry, "listModelInvocable").mockImplementationOnce(
+      async () => {
+        const snapshot = await collect();
+        started();
+        await gate;
+        return snapshot;
+      },
+    );
+    await skill(directory, "review", "Older menu");
+    const old = registry.reload();
+    try {
+      await pending;
+      await skill(directory, "review", "Newer menu");
+      await registry.reload();
+    } finally {
+      release();
+      await old;
+    }
+    const tools = await runtime.listToolSummaries();
+    expect(tools.find((tool) => tool.name === "skill")?.description).toContain(
+      "Newer menu",
+    );
+  });
+
   it("does not reparse unchanged Skill frontmatter on repeated settings reads", async () => {
     const workdir = join(root, "unchanged-settings-skills");
     await skill(

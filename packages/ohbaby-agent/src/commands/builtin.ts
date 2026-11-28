@@ -29,14 +29,13 @@ import { handleConnectSearch } from "./connect-search.js";
 import { createGoalCommandHandler } from "./goal.js";
 
 interface BuiltinHandlerHelpers {
-  listCommands?(
-    surface?: UiCommandSurface,
-  ): Promise<UiCommandCatalog> | UiCommandCatalog;
+  listCommands?(query: {
+    readonly surface?: UiCommandSurface;
+    readonly sessionId?: string;
+  }): Promise<UiCommandCatalog> | UiCommandCatalog;
   listSlashInvocableSkills?(
     sessionId?: string,
-  ):
-    | Promise<readonly CommandSkillSummary[]>
-    | readonly CommandSkillSummary[];
+  ): Promise<readonly CommandSkillSummary[]> | readonly CommandSkillSummary[];
 }
 
 const HELP_COMMAND_ORDER = [
@@ -344,7 +343,10 @@ async function handleHelp(
   helpers: BuiltinHandlerHelpers,
   context: CommandRunContext,
 ): Promise<void> {
-  const catalog = await helpers.listCommands?.(context.surface);
+  const catalog = await helpers.listCommands?.({
+    surface: context.surface,
+    sessionId: context.sessionId,
+  });
   const commands = selectHelpCommands(catalog?.commands ?? []);
   context.emitOutput(
     dataOutput("help", {

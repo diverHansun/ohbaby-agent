@@ -38,6 +38,8 @@ export function registerCommandRoutes(
     const backendSurface = surface === "web" ? "tui" : surface;
     const backendCatalog = await ctx.options.backend.listCommands({
       surface: backendSurface,
+      sessionId: ctx.clientViews.binding(clientId, ctx.permissionEpoch)
+        .rootSessionId,
     });
     const catalog =
       surface === "web"
@@ -72,8 +74,10 @@ export function registerCommandRoutes(
     if (invocation === undefined) {
       return context.json(webErrorBody("command invocation is invalid"), 400);
     }
+    const binding = ctx.clientViews.binding(clientId, ctx.permissionEpoch);
     const catalog = await ctx.options.backend.listCommands({
       surface: invocation.surface,
+      sessionId: invocation.sessionId ?? binding.rootSessionId,
     });
     if (
       !supportsWebPassthroughCommandInvocation(catalog, invocation) &&
@@ -86,10 +90,7 @@ export function registerCommandRoutes(
       );
     }
 
-    const priorGeneration = ctx.clientViews.binding(
-      clientId,
-      ctx.permissionEpoch,
-    ).bindingGeneration;
+    ctx.clientViews.assertBinding(clientId, binding, ctx.permissionEpoch);
     try {
       const completion = await executeCommandForClient({
         backend: ctx.commandBackend("server-rest", { clientId }),
@@ -115,7 +116,7 @@ export function registerCommandRoutes(
       if (
         !ctx.clientViews.isPromptBindingProvisional(clientId) &&
         ctx.clientViews.binding(clientId, ctx.permissionEpoch)
-          .bindingGeneration !== priorGeneration
+          .bindingGeneration !== binding.bindingGeneration
       )
         ctx.notifyBinding(clientId);
     }

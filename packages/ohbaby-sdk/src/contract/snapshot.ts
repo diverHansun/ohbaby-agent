@@ -101,6 +101,8 @@ export interface UiUnconsumedSteer {
 }
 
 export interface UiSession {
+  /** Explicit project binding. A working directory alone does not imply one. */
+  readonly workspaceDirectory?: string | null;
   readonly isSideChat?: boolean;
   readonly modelEntryId?: string;
   readonly unconsumedSteers?: readonly UiUnconsumedSteer[];

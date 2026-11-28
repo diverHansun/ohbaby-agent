@@ -1683,58 +1683,37 @@ export async function createUiRuntimeComposition(
     scope === "global" || configProjectDirectory === null
       ? globalSkillRegistry
       : projectSkillRegistry;
+  const skillScopes: SessionConfigScope[] =
+    globalSkillRegistry === projectSkillRegistry
+      ? ["global"]
+      : ["global", "project"];
+  const skillRevisions = { global: 0, project: 0 };
   async function refreshSkillToolsFor(
     scope: SessionConfigScope,
   ): Promise<void> {
     const registry = skillRegistryFor(scope);
-    const tools: ScopedSkillTools = {
-      skill: await createSkillTool(registry),
-      skillResource: createSkillResourceTool(registry),
-    };
+    const revision = ++skillRevisions[scope];
+    const skill = await createSkillTool(registry);
+    if (revision !== skillRevisions[scope]) return;
+    const tools = { skill, skillResource: createSkillResourceTool(registry) };
     skillToolsByView[scope] = tools;
-    if (projectSkillRegistry === globalSkillRegistry) {
-      skillToolsByView.global = tools;
+    if (globalSkillRegistry === projectSkillRegistry)
       skillToolsByView.project = tools;
-    }
   }
-
-  const skillUnsubscribers: (() => void)[] = [];
-  if (projectSkillRegistry === globalSkillRegistry) {
-    await refreshSkillToolsFor("global");
-    skillUnsubscribers.push(
-      globalSkillRegistry.onChange(() => {
-        return refreshSkillToolsFor("global").catch((error: unknown) => {
-          options.onNotice?.({
-            key: `skill:tool-refresh:${formatUnknown(error)}`,
-            level: "warning",
-            message: formatUnknown(error),
-            title: "Skill tool refresh failed",
-          });
-          throw error;
+  await Promise.all(skillScopes.map(refreshSkillToolsFor));
+  const skillUnsubscribers = skillScopes.map((scope) =>
+    skillRegistryFor(scope).onChange(() =>
+      refreshSkillToolsFor(scope).catch((error: unknown) => {
+        options.onNotice?.({
+          key: `skill:tool-refresh:${formatUnknown(error)}`,
+          level: "warning",
+          message: formatUnknown(error),
+          title: "Skill tool refresh failed",
         });
+        throw error;
       }),
-    );
-  } else {
-    await Promise.all([
-      refreshSkillToolsFor("global"),
-      refreshSkillToolsFor("project"),
-    ]);
-    for (const scope of ["global", "project"] as const) {
-      skillUnsubscribers.push(
-        skillRegistryFor(scope).onChange(() => {
-          return refreshSkillToolsFor(scope).catch((error: unknown) => {
-            options.onNotice?.({
-              key: `skill:tool-refresh:${formatUnknown(error)}`,
-              level: "warning",
-              message: formatUnknown(error),
-              title: "Skill tool refresh failed",
-            });
-            throw error;
-          });
-        }),
-      );
-    }
-  }
+    ),
+  );
 
   const mcpViews =
     projectMcpView === globalMcpView

@@ -165,6 +165,8 @@ export interface UiPermissionUpdate {
 }
 
 export interface UiListCommandsQuery {
+  /** Omit for the local active session; null selects the current instance draft. */
+  readonly sessionId?: string | null;
   readonly surface: UiSlashCommandSurface;
 }
 

@@ -26,9 +26,15 @@ import type {
 import { daemonAuthHeader } from "../auth/token.js";
 import {
   createInProcessUiBackendClient,
+  closePersistentUiBackendDatabase,
+  createPersistentUiBackendClient,
+  planSessionWorkspaceMove,
+  commitSessionWorkspaceMove,
   SessionRunBusyError,
   type PersistentUiBackendOptions,
 } from "ohbaby-agent";
+import { createRemoteUiBackendClient } from "../protocols/jsonrpc/client.js";
+import { createDaemonHttpServer } from "../runtime/daemon/server.js";
 import { createDaemonServerApp } from "./create-app.js";
 
 const timestamp = "2026-06-12T00:00:00.000Z";
@@ -2020,6 +2026,125 @@ describe("createDaemonServerApp", () => {
     }
   });
 
+  it("lists and executes slash skills in each client's session on a shared instance", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ohbaby-session-skills-"));
+    const project = join(root, "project");
+    const home = join(root, "profile");
+    vi.stubEnv("OHBABY_HOME", home);
+    for (const [base, name, invocable] of [
+      [home, "global-review", true],
+      [join(project, ".ohbaby"), "global-review", false],
+      [join(project, ".ohbaby"), "project-review", true],
+    ] as const) {
+      const dir = join(base, "skills", name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        [
+          "---",
+          `name: ${name}`,
+          `description: ${name}`,
+          `user-invocable: ${String(invocable)}`,
+          "---",
+          "Review the text.",
+        ].join("\n"),
+      );
+    }
+    const backend = createPersistentUiBackendClient({
+      workdir: project,
+      dbPath: join(root, "agent.db"),
+      llmClient: createOneShotLlmClient("done"),
+    });
+    const server = createDaemonHttpServer({
+      backend,
+      host: "127.0.0.1",
+      port: 0,
+      authToken,
+    });
+    try {
+      await server.start();
+      const detached = await backend.createSession();
+      await commitSessionWorkspaceMove(
+        planSessionWorkspaceMove(detached.id, null),
+      );
+      const bound = await backend.createSession();
+      expect(detached.id).not.toBe(bound.id);
+      for (const [session, allowed, hidden] of [
+        [detached, "global-review", "project-review"],
+        [bound, "project-review", "global-review"],
+      ] as const) {
+        const clientId = "web-" + session.id;
+        const request = (route: string, body?: unknown): Promise<Response> =>
+          fetch(`http://127.0.0.1:${String(server.port)}${route}`, {
+            headers: {
+              ...authHeaders(),
+              "x-ohbaby-client-id": clientId,
+              "content-type": "application/json",
+            },
+            ...(body === undefined
+              ? {}
+              : { method: "POST", body: JSON.stringify(body) }),
+          });
+        const registered = await request("/v1/clients", {
+          clientId,
+          startupIntent: { resumeSessionId: session.id },
+        });
+        expect(await registered.json()).toMatchObject({
+          ok: true,
+          rootSessionId: session.id,
+        });
+        const response = await request("/v1/commands?surface=web");
+        const { catalog } = (await response.json()) as {
+          catalog: UiSlashCommandCatalog;
+        };
+        const ids = catalog.commands.map((command) => command.id);
+        expect(ids).toContain("skill." + allowed);
+        expect(ids).not.toContain("skill." + hidden);
+        const tui = createRemoteUiBackendClient({
+          port: server.port,
+          authToken,
+          startupIntent: { resumeSessionId: session.id },
+        });
+        try {
+          const tuiIds = (
+            await tui.listCommands({ surface: "tui" })
+          ).commands.map((command) => command.id);
+          expect(tuiIds).toContain("skill." + allowed);
+          expect(tuiIds).not.toContain("skill." + hidden);
+        } finally {
+          await tui.dispose();
+        }
+        const invoke = (name: string): Promise<Response> =>
+          request("/v1/commands", {
+            clientInvocationId: crypto.randomUUID(),
+            clientRequestId: crypto.randomUUID(),
+            surface: "tui",
+            path: [name],
+            argv: [],
+            raw: "/" + name,
+            rawArgs: "",
+            commandId: "skill." + name,
+          });
+        expect((await invoke(hidden)).status).toBe(400);
+        const result = await invoke(allowed);
+        expect(result.status).toBe(200);
+        const { promptReceipt } = (await result.json()) as {
+          promptReceipt: UiPromptSubmission;
+        };
+        expect(promptReceipt.sessionId).toBe(session.id);
+        expect(
+          (await backend.waitForPrompt(promptReceipt.promptId)).prompt.status,
+        ).toBe("succeeded");
+      }
+    } finally {
+      await server.stop();
+      await backend.dispose();
+      closePersistentUiBackendDatabase();
+      vi.unstubAllEnvs();
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it("lists slash commands for registered web clients", async () => {
     const backend = new FakeBackend();
     backend.commandCatalog = {
@@ -2091,7 +2216,9 @@ describe("createDaemonServerApp", () => {
         },
         ok: true,
       });
-      expect(backend.listCommandQueries).toEqual([{ surface: "tui" }]);
+      expect(backend.listCommandQueries).toEqual([
+        { surface: "tui", sessionId: null },
+      ]);
     } finally {
       await handle.dispose();
     }
@@ -2205,7 +2332,9 @@ describe("createDaemonServerApp", () => {
         },
         ok: true,
       });
-      expect(backend.listCommandQueries).toEqual([{ surface: "tui" }]);
+      expect(backend.listCommandQueries).toEqual([
+        { surface: "tui", sessionId: null },
+      ]);
     } finally {
       await handle.dispose();
     }

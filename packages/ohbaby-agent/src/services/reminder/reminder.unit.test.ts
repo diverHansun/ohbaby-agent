@@ -251,6 +251,41 @@ it("uses the run binding before comparing paths and keeps unavailable scratch ex
   );
 });
 
+it("reissues the environment once on a date change, scratch loss and recovery across consecutive turns", async () => {
+  const collect = createReminderCollector([
+    createEnvironmentReminderProvider(),
+  ]);
+  const history: MessageWithParts[] = [];
+  async function turn(date: string, scratch?: string): Promise<string[]> {
+    const drafts = await collect({
+      ...context,
+      history,
+      fullHistory: history,
+      environment: { cwd: "/work", platform: "linux", isGitRepo: false, date },
+      sessionScratchDirectory: scratch,
+      scratchIsWorkingDirectory: false,
+    });
+    const anchor = "turn-" + String(history.length);
+    for (const draft of drafts)
+      history.push(reminder(draft.key, anchor, "environment"));
+    history.push({ ...owner, info: { ...owner.info, id: anchor } });
+    return drafts.map((draft) => draft.text);
+  }
+  expect(await turn("2026-11-27", "/scratch")).toHaveLength(1);
+  expect(await turn("2026-11-27", "/scratch")).toEqual([]);
+  expect(await turn("2026-11-28", "/scratch")).toEqual([
+    expect.stringContaining("2026-11-28"),
+  ]);
+  expect(await turn("2026-11-28")).toEqual([
+    expect.stringContaining("unavailable"),
+  ]);
+  expect(await turn("2026-11-28")).toEqual([]);
+  expect(await turn("2026-11-28", "/scratch")).toEqual([
+    expect.stringContaining("/scratch"),
+  ]);
+  expect(await turn("2026-11-28", "/scratch")).toEqual([]);
+});
+
 it("recognizes an aliased scratch when a caller omits the binding", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ohbaby-reminder-"));
   const alias = join(directory, "alias");

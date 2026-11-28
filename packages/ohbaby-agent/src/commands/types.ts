@@ -83,9 +83,7 @@ export interface CommandSessionSummary {
 export interface CommandToolProvider {
   listTools(
     sessionId?: string,
-  ):
-    | Promise<readonly CommandToolSummary[]>
-    | readonly CommandToolSummary[];
+  ): Promise<readonly CommandToolSummary[]> | readonly CommandToolSummary[];
 }
 
 export interface CommandMcpProvider {
@@ -134,14 +132,9 @@ export interface CommandCompactProvider {
 
 export interface CommandSkillProvider {
   listUserInvocable(
-    sessionId?: string,
-  ):
-    | Promise<readonly CommandSkillSummary[]>
-    | readonly CommandSkillSummary[];
-  validateUserInvocable(
-    name: string,
-    sessionId?: string,
-  ): Promise<void> | void;
+    sessionId?: string | null,
+  ): Promise<readonly CommandSkillSummary[]> | readonly CommandSkillSummary[];
+  validateUserInvocable(name: string, sessionId?: string): Promise<void> | void;
 }
 
 export type CommandPermissionState = NonNullable<UiSnapshot["permission"]>;
@@ -243,6 +236,7 @@ export interface CommandServiceOptions {
 
 export interface CommandService {
   listCommands(query: {
+    readonly sessionId?: string | null;
     readonly surface?: UiCommandSurface;
   }): Promise<UiCommandCatalog>;
   executeCommand(

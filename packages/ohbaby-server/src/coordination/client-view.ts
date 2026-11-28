@@ -284,6 +284,9 @@ function commandInvocationForClient(
   invocation: ExecuteCommandInvocation,
   view: ClientView | undefined,
 ): ExecuteCommandInvocation {
+  if (view?.activeSessionId && invocation.sessionId === undefined) {
+    return { ...invocation, sessionId: view.activeSessionId };
+  }
   if (invocation.commandId !== "new" || view?.activeSessionId !== null) {
     return invocation;
   }

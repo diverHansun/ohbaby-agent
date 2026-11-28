@@ -23,6 +23,18 @@ type SessionScopeRecord = Pick<
   "id" | "sideChat" | "parentId" | "isSubagent" | "workspaceDirectory"
 >;
 
+export function configScopeForWorkspace(
+  projectDirectory: string | null,
+  workspaceDirectory: string | null | undefined,
+): SessionConfigScope {
+  return sameSessionDirectory(
+    workspaceDirectory ?? undefined,
+    projectDirectory ?? undefined,
+  )
+    ? "project"
+    : "global";
+}
+
 /**
  * Resolves the root session's configuration view within an instance whose project
  * configuration root is `instanceProjectDirectory` (`null` for the default instance).
@@ -45,11 +57,8 @@ export async function resolveSessionConfigScope(input: {
     return "project";
   }
   const owner = await findSessionOwner(current, input.lookupSession);
-  return owner?.workspaceDirectory !== undefined &&
-    sameSessionDirectory(
-      owner.workspaceDirectory,
-      input.instanceProjectDirectory,
-    )
-    ? "project"
-    : "global";
+  return configScopeForWorkspace(
+    input.instanceProjectDirectory,
+    owner?.workspaceDirectory,
+  );
 }

@@ -30,7 +30,7 @@ import {
 } from "./writer.js";
 
 export interface LLMConfigLoadOptions {
-  readonly projectDirectory?: string;
+  readonly projectDirectory?: string | null;
   readonly modelJsonPath?: string;
   readonly envPath?: string;
   readonly env?: NodeJS.ProcessEnv;
@@ -38,7 +38,7 @@ export interface LLMConfigLoadOptions {
 
 interface CachedLLMConfig {
   readonly config: LLMConfig;
-  readonly projectDirectory: string;
+  readonly projectDirectory: string | null;
   readonly modelJsonPath?: string;
   readonly envPath?: string;
   readonly env?: NodeJS.ProcessEnv;
@@ -98,7 +98,9 @@ class LLMConfigManager {
           ...options,
           envPath:
             options.envPath ??
-            join(options.projectDirectory ?? process.cwd(), ".env"),
+            (options.projectDirectory === null
+              ? undefined
+              : join(options.projectDirectory ?? process.cwd(), ".env")),
         }),
         entryId,
         false,
@@ -175,7 +177,10 @@ class LLMConfigManager {
   ): Required<Pick<LLMConfigLoadOptions, "projectDirectory" | "env">> &
     Pick<LLMConfigLoadOptions, "modelJsonPath" | "envPath"> {
     return {
-      projectDirectory: options.projectDirectory ?? process.cwd(),
+      projectDirectory:
+        options.projectDirectory === undefined
+          ? process.cwd()
+          : options.projectDirectory,
       env: options.env ?? process.env,
       ...(options.modelJsonPath === undefined
         ? {}

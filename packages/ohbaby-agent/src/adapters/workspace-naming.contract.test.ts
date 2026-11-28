@@ -34,6 +34,9 @@ describe.each(["memory", "persistent"] as const)(
         const created = await client.createSession();
         const snapshot = await client.getSnapshot();
         const index = await client.getSessionIndex();
+        expect(
+          index.find((entry) => entry.id === created.id)?.workspaceDirectory,
+        ).toBe(directory);
         const records = [
           created,
           snapshot.sessions.find((session) => session.id === created.id),

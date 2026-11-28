@@ -1,3 +1,4 @@
+import type { FilesSseEvent } from "./files.js";
 import type { UiShellJobsInvalidatedEvent } from "./shell-job.js";
 import type { UiPermissionEvent } from "./permission.js";
 import type { UiSubagentConversationEvent } from "./subagent.js";
@@ -241,6 +242,7 @@ export interface UiSettingsChangedEvent {
 }
 
 export type UiEvent =
+  | FilesSseEvent
   | UiShellJobsInvalidatedEvent
   | UiSubagentInstancesInvalidatedEvent
   | UiSettingsChangedEvent

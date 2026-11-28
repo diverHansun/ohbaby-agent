@@ -5,7 +5,6 @@ import {
   resolveToolPath,
 } from "../utils/path-canonicalize.js";
 import { SandboxBoundaryError } from "./errors.js";
-import { containsOrEqualPath } from "./boundary.js";
 import type { InternalSandboxContext } from "./context.js";
 import { isShellTrustedRootKind } from "./trusted-roots.js";
 import { preflightSandboxCommand } from "./preflight.js";
@@ -16,31 +15,12 @@ import type {
   SandboxLease,
 } from "./types.js";
 
-function trustedRootPaths(context: InternalSandboxContext): readonly string[] {
-  return context.trustedRoots.snapshot().map((root) => root.path);
-}
-
 function assertTrusted(
   context: InternalSandboxContext,
   inputPath: string,
   resolvedPath: string,
 ): string {
   if (!context.trustedRoots.contains(resolvedPath)) {
-    throw new SandboxBoundaryError(inputPath, context.workdir, resolvedPath);
-  }
-  return resolvedPath;
-}
-
-function assertTrustedLexical(
-  context: InternalSandboxContext,
-  inputPath: string,
-  resolvedPath: string,
-): string {
-  const trustedRoots = trustedRootPaths(context);
-  const isTrusted = trustedRoots.some((root) =>
-    containsOrEqualPath(root, resolvedPath),
-  );
-  if (!isTrusted) {
     throw new SandboxBoundaryError(inputPath, context.workdir, resolvedPath);
   }
   return resolvedPath;
@@ -76,7 +56,7 @@ export function createSandboxLease(input: {
 
     resolvePath(inputPath: string): string {
       const resolvedPath = resolveToolPath(context.workdir, inputPath);
-      return assertTrustedLexical(context, inputPath, resolvedPath);
+      return assertTrusted(context, inputPath, resolvedPath);
     },
 
     async resolvePathForExisting(inputPath: string): Promise<string> {

@@ -128,7 +128,7 @@ interface CommandProjection {
 async function buildCommandProjection(
   options: CommandServiceOptions,
   acceptedExtraCommands: readonly UiCommandSpec[],
-  sessionId?: string,
+  sessionId?: string | null,
 ): Promise<CommandProjection> {
   const builtinCatalog = buildCommandCatalog();
   const occupiedPathKeys = collectCommandPathKeys([
@@ -167,13 +167,6 @@ async function buildCommandProjection(
     }),
     slashInvocableSkills,
   };
-}
-
-async function buildCatalog(
-  options: CommandServiceOptions,
-  acceptedExtraCommands: readonly UiCommandSpec[],
-): Promise<UiCommandCatalog> {
-  return (await buildCommandProjection(options, acceptedExtraCommands)).catalog;
 }
 
 async function listSlashInvocableSkills(
@@ -224,17 +217,24 @@ export function createCommandService(
   const acceptedExtraCommandIds = new Set(
     acceptedExtraCommands.map((command) => command.id),
   );
+  const listCommands: CommandService["listCommands"] = async (query) => {
+    const { catalog } = await buildCommandProjection(
+      options,
+      acceptedExtraCommands,
+      query.sessionId,
+    );
+    return filterCommandCatalogBySurface(catalog, query.surface);
+  };
   const handlers = createBuiltinHandlers(options, {
-    async listCommands(surface): Promise<UiCommandCatalog> {
-      return filterCommandCatalogBySurface(
-        await buildCatalog(options, acceptedExtraCommands),
-        surface,
-      );
-    },
+    listCommands,
     listSlashInvocableSkills(
       sessionId?: string,
     ): Promise<readonly CommandSkillSummary[]> {
-      return listSlashInvocableSkills(options, acceptedExtraCommands, sessionId);
+      return listSlashInvocableSkills(
+        options,
+        acceptedExtraCommands,
+        sessionId,
+      );
     },
   });
   for (const handler of options.extraHandlers ?? []) {
@@ -247,12 +247,7 @@ export function createCommandService(
   const now = options.now ?? Date.now;
 
   return {
-    async listCommands(query): Promise<UiCommandCatalog> {
-      return filterCommandCatalogBySurface(
-        await buildCatalog(options, acceptedExtraCommands),
-        query.surface,
-      );
-    },
+    listCommands,
 
     async executeCommand(
       invocation: UiCommandInvocation,

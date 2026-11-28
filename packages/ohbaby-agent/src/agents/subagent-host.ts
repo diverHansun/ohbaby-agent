@@ -127,7 +127,9 @@ export interface SessionSubagentHostOptions {
     wake: () => void,
   ) => () => void;
   readonly onFatal?: (error: Error, rootRunId: string) => void;
-  readonly resolveSubagentSetting?: () => Promise<
+  readonly resolveSubagentSetting?: (
+    scope?: SessionConfigScope,
+  ) => Promise<
     | { readonly runModel: RunModel; readonly reasoning?: ReasoningIntent }
     | undefined
   >;
@@ -595,7 +597,8 @@ export class SessionSubagentHost {
         void Promise.resolve(inheritedModel).catch(() => undefined);
         const resolveSetting = this.options.resolveSubagentSetting;
         const configured =
-          resolveSetting && Promise.resolve().then(resolveSetting);
+          resolveSetting &&
+          Promise.resolve().then(() => resolveSetting(configScope));
         void configured?.catch(() => undefined);
         const job = Promise.resolve().then(async () => {
           await previousAdmission;
@@ -2080,6 +2083,7 @@ export class SessionSubagentHost {
       runModel: _runModel,
       reasoning: _reasoning,
       directories: _directories,
+      configScope: _configScope,
       environment: _environment,
       signal: _signal,
       ...item

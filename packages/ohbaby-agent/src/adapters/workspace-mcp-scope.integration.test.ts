@@ -188,6 +188,11 @@ it("selects and calls the right same-name MCP tool after one session leaves a sh
     await turn(detached, "global-v1");
     expect([...contacted]).toEqual(["global-v1"]);
     await turn(bound, "project-v1");
+    const globalReload = vi.spyOn(McpManager.getGlobalInstance(), "reload");
+    await configure(projectConfig, "project-only-change");
+    await turn(bound, "project-only-change");
+    await backend.reconnectSettingsMcp();
+    expect(globalReload).not.toHaveBeenCalled();
     await configure(globalConfig, "global-v2");
     await configure(projectConfig, "project-v2");
     await backend.reconnectSettingsMcp();

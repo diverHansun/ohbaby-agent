@@ -66,6 +66,7 @@ export class McpManager {
   private initPromise: Promise<void> | null = null;
   private invalidationPromise: Promise<void> | null = null;
   private initialized = false;
+  private settingsVersion?: string;
   private generation = 0;
   private tools: readonly McpTool[] | null = null;
 
@@ -123,6 +124,19 @@ export class McpManager {
 
   hasStarted(): boolean {
     return this.initialized || this.initPromise !== null;
+  }
+
+  /** Keep an unused manager lazy. Reload live connections only when their own settings change. */
+  async applySettingsVersion(version: string, force = false): Promise<void> {
+    if (
+      force ||
+      (this.hasStarted() &&
+        this.settingsVersion !== undefined &&
+        this.settingsVersion !== version)
+    ) {
+      await this.reload();
+    }
+    this.settingsVersion = version;
   }
 
   static resetInstancesForTest(): void {

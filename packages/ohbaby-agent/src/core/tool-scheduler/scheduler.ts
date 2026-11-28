@@ -201,6 +201,14 @@ function isOutsideTrustedEnvironment(
   environment: ToolExecutionEnvironment,
   resolvedPath: string,
 ): boolean {
+  const roots = environment.trustedRoots?.() ?? [];
+  if (isSessionSystemPath(roots, resolvedPath)) {
+    return !roots.some(
+      (root) =>
+        root.kind === "external-read-approved" &&
+        isSameOrInsidePath(resolvedPath, root.path),
+    );
+  }
   if (environment.containsTrustedPath?.(resolvedPath) === true) {
     return false;
   }
@@ -1873,7 +1881,7 @@ export function createToolScheduler(
       const admittedCategory = trustedToolAdmission(tool)?.category?.(params);
       if (admittedCategory) return admittedCategory;
     }
-    if (tool) return inferToolCategory(tool);
+    if (tool && tool !== registry.get(toolName)) return inferToolCategory(tool);
     return registry.getCategory(toolName) ?? "write";
   }
 
@@ -2610,7 +2618,7 @@ export function createToolScheduler(
 
     getCategory(toolName: string): ToolCategory | undefined {
       const scoped = options.resolveScopedTool?.(toolName);
-      if (scoped) return inferToolCategory(scoped);
+      if (scoped && scoped !== registry.get(toolName)) return inferToolCategory(scoped);
       return registry.getCategory(toolName);
     },
 
@@ -2623,26 +2631,6 @@ export function createToolScheduler(
       };
       const tools = await configuredToolsFor(input.agentName, resolutionScope);
       const scopedTools = options.listScopedTools?.(resolutionScope) ?? [];
-      if (scopedTools.length === 0) {
-        return registry
-          .getAvailableTools({ tools, isSubagent: input.isSubagent })
-          .map((definition) => {
-            const tool = registry.get(definition.name);
-            const bashBackground =
-              tool && trustedToolAdmission(tool)?.bashBackground;
-            if (!bashBackground) return definition;
-            return {
-              ...definition,
-              description: bashBackground.describe(
-                canManageBackgroundShellJobs(
-                  bashBackground.registry,
-                  tools,
-                  input.isSubagent,
-                ),
-              ),
-            };
-          });
-      }
       const scopedByName = new Map(scopedTools.map((tool) => [tool.name, tool]));
       const merged: ToolDefinition[] = [];
       const seen = new Set<string>();
@@ -2658,7 +2646,7 @@ export function createToolScheduler(
               name: override.name,
               description: override.description,
               parameters: override.parametersJsonSchema,
-              category: inferToolCategory(override),
+              category: categoryForTool(override.name, override),
               source: override.source,
             }
           : definition;

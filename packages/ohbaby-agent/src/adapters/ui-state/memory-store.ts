@@ -109,7 +109,17 @@ export function createInMemoryUiStateStore(
     getSessionIndex(): Promise<readonly Omit<UiSession, "messages">[]> {
       return Promise.resolve(
         snapshot.sessions.map(
-          ({ id, title, workingDirectory, createdAt, updatedAt }) => ({
+          ({
+            id,
+            title,
+            isSideChat,
+            workingDirectory,
+            workspaceDirectory,
+            createdAt,
+            updatedAt,
+          }) => ({
+            ...(isSideChat ? { isSideChat } : {}),
+            ...(workspaceDirectory === undefined ? {} : { workspaceDirectory }),
             id,
             title,
             ...(workingDirectory === undefined ? {} : { workingDirectory }),

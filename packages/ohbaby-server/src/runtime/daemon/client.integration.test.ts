@@ -1033,7 +1033,7 @@ describe("createRemoteUiBackendClient", () => {
     expect(backend.calls).toEqual([
       { args: [], method: "getSnapshot" },
       { args: [contextInput], method: "getContextWindowUsage" },
-      { args: [listQuery], method: "listCommands" },
+      { args: [{ ...listQuery, sessionId: null }], method: "listCommands" },
       {
         args: ["hello", { sessionId: "session_1" }],
         method: "submitPromptAccepted",

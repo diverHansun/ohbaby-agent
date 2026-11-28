@@ -7,11 +7,13 @@ import type { createModelClientPool } from "./model-client-pool.js";
 
 export function createSubagentModelResolver(
   resolveModel: ReturnType<typeof createModelClientPool>["resolveSubagent"],
-  projectDirectory: string,
+  projectDirectory: string | null,
   publishNotice: (notice: Omit<UiNotice, "id" | "createdAt">) => void,
 ): NonNullable<SessionSubagentHostOptions["resolveSubagentSetting"]> {
-  return async () => {
-    const model = await resolveModel(projectDirectory);
+  return async (scope) => {
+    const model = await resolveModel(
+      scope === "global" ? null : projectDirectory,
+    );
     if (!model) return undefined;
     if (model.status !== "configured") {
       publishNotice({

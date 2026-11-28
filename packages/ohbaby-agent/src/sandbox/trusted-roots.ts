@@ -50,8 +50,15 @@ export class TrustedRootRegistry {
   }
 
   contains(absolutePath: string): boolean {
-    return this.snapshot().some((root) =>
-      containsOrEqualPath(root.path, absolutePath),
+    const roots = this.snapshot();
+    const systemPath = isSessionSystemPath(roots, absolutePath);
+    return roots.some(
+      (root) =>
+        root.kind !== "session-storage" &&
+        (!systemPath ||
+          root.kind === "external-read-approved" ||
+          root.kind === "external-write-approved") &&
+        containsOrEqualPath(root.path, absolutePath),
     );
   }
 

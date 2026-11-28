@@ -1032,9 +1032,14 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
       this.emitSessionResync();
       return;
     }
-    if (event.type !== "ui.event") {
+    if (
+      event.type === "files.changed" ||
+      event.type === "files.scope-changed"
+    ) {
+      this.emitEvent(event);
       return;
     }
+    if (event.type !== "ui.event") return;
     if (
       event.event.type === "permission.requested" ||
       event.event.type === "permission.resolved" ||

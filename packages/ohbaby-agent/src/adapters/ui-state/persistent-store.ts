@@ -629,6 +629,7 @@ export function createPersistentUiStateStore(
         )
       ).filter(isLocalPrimarySession);
       return sessions.map((session) => ({
+        workspaceDirectory: session.workspaceDirectory ?? null,
         id: session.id,
         title: session.title,
         ...(session.sideChat ? { isSideChat: true } : {}),

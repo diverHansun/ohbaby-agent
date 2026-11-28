@@ -67,7 +67,7 @@ function approvals(): {
   };
 }
 
-it("lets a child tool persist into the registered owner root and read its generated output without approval", async () => {
+it("lets a child tool persist into the registered owner root and request read approval for its generated output", async () => {
   const workspace = path.join(root, "workspace");
   const storage = path.join(root, "owner");
   const scratch = path.join(storage, "scratch");
@@ -103,6 +103,7 @@ it("lets a child tool persist into the registered owner root and read its genera
     expect(listed.metadata?.outputFile).toMatchObject({ status: "full" });
     const file = (listed.metadata?.outputFile as { path: string }).path;
     expect(path.dirname(file)).toBe(path.join(storage, "tool-results"));
+    expect(policy.requests).toHaveLength(0);
     const read = await policy.scheduler.execute({
       sessionId: "child-session",
       runId: "run",
@@ -114,7 +115,9 @@ it("lets a child tool persist into the registered owner root and read its genera
     });
     expect(read.status).toBe("success");
     expect(read.output).toContain(names[179]);
-    expect(policy.requests).toEqual([]);
+    expect(policy.requests.map((request) => request.name)).toEqual([
+      "external_directory_read",
+    ]);
   } finally {
     await environment.release();
     await sandbox.dispose();
@@ -246,6 +249,7 @@ it.each(["home", "ohbaby", "workspace"])(
         environment,
       });
     try {
+      policy.respond("once");
       if (cwdKind === "workspace") {
         expect((await run("list", { path: home })).status).toBe("success");
         expect(policy.requests.at(-1)?.name).toBe("external_directory_read");
@@ -255,8 +259,9 @@ it.each(["home", "ohbaby", "workspace"])(
       for (const relative of ["subagents/x/y.output", "tool-results/x.txt"]) {
         const target = path.join(storage, relative);
         await fs.writeFile(target, "original");
+        policy.respond("reject");
         expect((await run("read", { file_path: target })).status).toBe(
-          "success",
+          "rejected",
         );
         expect(
           (
@@ -265,8 +270,11 @@ it.each(["home", "ohbaby", "workspace"])(
               pattern: "original",
             })
           ).status,
-        ).toBe("success");
-        expect(policy.requests).toHaveLength(0);
+        ).toBe("rejected");
+        expect(policy.requests.map((request) => request.name)).toEqual([
+          "external_directory_read",
+          "external_directory_read",
+        ]);
         const linked = path.join(scratch, `link_${String(next)}`);
         await fs.symlink(target, linked);
         for (const location of [target, linked]) {
@@ -346,7 +354,7 @@ it.each(["home", "ohbaby", "workspace"])(
             file_path: path.join(storage, "tool-results", "x.txt"),
           })
         ).status,
-      ).toBe("success");
+      ).toBe("rejected");
       expect(
         (
           await run("write", {

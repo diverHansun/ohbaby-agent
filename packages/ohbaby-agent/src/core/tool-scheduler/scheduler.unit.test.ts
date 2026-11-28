@@ -245,6 +245,33 @@ function createScheduler(
 }
 
 describe("ToolScheduler", () => {
+  it("enforces an explicit category override on a registered tool", async () => {
+    const bus = createBus();
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const scheduler = createToolScheduler({
+      bus,
+      permission: { ask },
+      permissionState: createPermissionState({ bus }),
+    });
+    scheduler.register(createTool({ name: "read", category: "readonly" }));
+    scheduler.registerCategory("read", "dangerous");
+    expect(scheduler.getCategory("read")).toBe("dangerous");
+    expect(
+      (
+        await scheduler.execute({
+          runId: "category-run",
+          callId: "category-call",
+          messageId: "message",
+          sessionId: "session",
+          toolName: "read",
+          params: { path: "fixture.txt" },
+        })
+      ).status,
+    ).toBe("rejected");
+    expect(ask).toHaveBeenCalledWith(
+      expect.objectContaining({ category: "dangerous" }),
+    );
+  });
   it("retains a cancelled run's cleanup until the original tool operation settles", async () => {
     const { scheduler } = createScheduler();
     const operation = deferred<ToolExecutionResult>();

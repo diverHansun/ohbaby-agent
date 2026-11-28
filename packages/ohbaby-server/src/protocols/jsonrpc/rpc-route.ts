@@ -472,10 +472,18 @@ export async function callDaemonBackend(input: {
           UiBackendClient["getContextWindowUsage"]
         >[0],
       );
-    case "listCommands":
-      return backend.listCommands(
-        request.params[0] as Parameters<UiBackendClient["listCommands"]>[0],
-      );
+    case "listCommands": {
+      const query = request.params[0] as Parameters<
+        UiBackendClient["listCommands"]
+      >[0];
+      return backend.listCommands({
+        surface: query.surface,
+        sessionId: clientViews.isRegistered(request.clientId)
+          ? clientViews.binding(request.clientId, input.permissionEpoch)
+              .rootSessionId
+          : query.sessionId,
+      });
+    }
     case "submitPromptAccepted": {
       const accepted = await acceptDaemonPrompt({
         backend,

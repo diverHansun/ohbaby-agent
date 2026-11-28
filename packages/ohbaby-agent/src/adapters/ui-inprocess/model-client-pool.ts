@@ -52,20 +52,20 @@ export function createModelClientPool(options: {
   readonly logger?: Logger;
 }): {
   resolve(
-    projectDirectory: string,
+    projectDirectory: string | null,
     modelEntryId?: string,
   ): Promise<ResolvedModelClient>;
   read(
-    projectDirectory: string,
+    projectDirectory: string | null,
     modelEntryId?: string,
   ): Promise<ResolvedModelConfig>;
   resolveSubagent(
-    projectDirectory: string,
+    projectDirectory: string | null,
   ): Promise<ConfiguredSubagentClient | undefined>;
 } {
   const clients = new Map<string, Promise<LLMClientInstance>>();
   async function configForEntry(
-    projectDirectory: string,
+    projectDirectory: string | null,
     document: ModelDocument,
     entryId: string,
   ): Promise<LLMConfig> {
@@ -81,7 +81,7 @@ export function createModelClientPool(options: {
   }
 
   async function read(
-    projectDirectory: string,
+    projectDirectory: string | null,
     modelEntryId?: string,
   ): Promise<ResolvedModelConfig> {
     return coordinateModelConfig(undefined, async () => {
@@ -113,7 +113,7 @@ export function createModelClientPool(options: {
     });
   }
   async function clientFor(
-    projectDirectory: string,
+    projectDirectory: string | null,
     config: LLMConfig,
   ): Promise<LLMClientInstance> {
     if (options.llmClient) return options.llmClient;

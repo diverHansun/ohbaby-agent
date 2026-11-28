@@ -8,6 +8,12 @@ import type {
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
 } from "ohbaby-llm";
+import { closeDatabase } from "../services/database/index.js";
+import {
+  commitSessionWorkspaceMove,
+  planSessionWorkspaceMove,
+} from "../services/session/index.js";
+import { createPersistentUiBackendClient } from "./ui-persistent.js";
 import { createInProcessUiBackendClient } from "./ui-inprocess.js";
 
 function entry(
@@ -36,6 +42,9 @@ function fake(
     config: LLMConfig,
     request: InterfaceProviderRequest,
   ) => Promise<void>,
+  reply?: (
+    request: InterfaceProviderRequest,
+  ) => InterfaceProviderStreamEvent | undefined,
 ): LLMClientInstance {
   return {
     config,
@@ -49,10 +58,12 @@ function fake(
         requests.push({ config, request });
         await beforeResponse(config, request);
         return (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
-          yield await Promise.resolve({
-            textDelta: "A useful response",
-            finishReason: "stop",
-          });
+          yield await Promise.resolve(
+            reply?.(request) ?? {
+              textDelta: "A useful response",
+              finishReason: "stop",
+            },
+          );
         })();
       },
       isAbortError: () => false,
@@ -131,6 +142,100 @@ describe("session model integration", () => {
         }
       ).activeProfileId,
     ).toBe("a");
+  });
+  it("keeps the admitted project model and instructions together when a session detaches during model preparation", async () => {
+    const envName = "OHBABY_SCOPE_FIXTURE_KEY";
+    vi.stubEnv(envName, undefined);
+    await writeFile(join(home, ".env"), envName + "=global-fixture");
+    await writeFile(join(directory, ".env"), envName + "=project-fixture");
+    await writeFile(join(directory, "AGENTS.md"), "PROJECT_INSTRUCTION_MARKER");
+    await writeFile(
+      join(home, "model.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        activeProfileId: "a",
+        models: ["a", "child"].map((id) => ({
+          ...entry(id),
+          apiKeyEnv: envName,
+        })),
+        subagentModel: { entryId: "child" },
+      }),
+    );
+    let delegate = false;
+    const persistent = createPersistentUiBackendClient({
+      dbPath: join(home, "sessions.sqlite"),
+      workdir: directory,
+      createLLMClient: async (config) => {
+        if (config.apiKey === "project-fixture")
+          await commitSessionWorkspaceMove(
+            planSessionWorkspaceMove(sessionId, null),
+          );
+        return fake(
+          config,
+          requests,
+          () => Promise.resolve(),
+          (request) => {
+            if (
+              !delegate ||
+              request.purpose !== "agent-step" ||
+              config.provider !== "a"
+            )
+              return;
+            delegate = false;
+            return {
+              finishReason: "tool_calls",
+              toolCallDeltas: [
+                {
+                  index: 0,
+                  id: "scope-child",
+                  name: "agent",
+                  argumentsDelta: JSON.stringify({
+                    action: "spawn",
+                    name: "scope-child",
+                    role: "generic",
+                    prompt: "Confirm.",
+                  }),
+                },
+              ],
+            };
+          },
+        );
+      },
+    });
+    const { id: sessionId } = await persistent.createSession();
+    try {
+      const run = async (text: string): Promise<void> => {
+        expect(
+          (await persistent.submitPromptAndWait(text, { sessionId })).prompt
+            .status,
+        ).toBe("succeeded");
+      };
+      await run("before detaching");
+      const first = requests.find(
+        ({ request }) => request.purpose === "agent-step",
+      );
+      expect(first?.config.apiKey).toBe("project-fixture");
+      expect(JSON.stringify(first?.request.messages)).toContain(
+        "PROJECT_INSTRUCTION_MARKER",
+      );
+      requests.length = 0;
+      await persistent.setPermission({ level: "full-access" });
+      delegate = true;
+      await run("after detaching");
+      const second = requests.find(
+        ({ request }) => request.purpose === "agent-step",
+      );
+      expect(second?.config.apiKey).toBe("global-fixture");
+      await vi.waitFor(() => {
+        expect(
+          requests.find(({ config }) => config.provider === "child")?.config
+            .apiKey,
+        ).toBe("global-fixture");
+      });
+    } finally {
+      await persistent.dispose();
+      closeDatabase();
+    }
   });
   it("switches one session without changing the default and can clear its explicit choice", async () => {
     const first = await client.submitPromptAndWait("one");

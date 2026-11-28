@@ -165,7 +165,7 @@ function approvals(): {
   };
 }
 
-it("shares an exported SQLite report with root and sibling readers while system edits and Bash require approval", async () => {
+it("requires read approval to share an exported SQLite report with root and sibling readers", async () => {
   const { file, output } = await report();
   const workspace = path.join(home, "workspace");
   await fs.mkdir(workspace);
@@ -187,6 +187,7 @@ it("shares an exported SQLite report with root and sibling readers while system 
   });
   const other = await sandbox.acquire("other");
   try {
+    policy.respond("once");
     for (const environment of [parent, sibling]) {
       expect(
         (await policy.run(environment, "read", { file_path: file })).output,
@@ -200,7 +201,9 @@ it("shares an exported SQLite report with root and sibling readers while system 
         ).status,
       ).toBe("success");
     }
-    expect(policy.requests).toHaveLength(0);
+    expect(policy.requests.map((request) => request.name)).toEqual(
+      Array(4).fill("external_directory_read"),
+    );
     for (const environment of [parent, sibling]) {
       // Reading wider directories or granting ordinary tool approval cannot grant system writes.
       await environment.trustPath({
