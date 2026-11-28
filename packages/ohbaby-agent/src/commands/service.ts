@@ -128,6 +128,7 @@ interface CommandProjection {
 async function buildCommandProjection(
   options: CommandServiceOptions,
   acceptedExtraCommands: readonly UiCommandSpec[],
+  sessionId?: string,
 ): Promise<CommandProjection> {
   const builtinCatalog = buildCommandCatalog();
   const occupiedPathKeys = collectCommandPathKeys([
@@ -139,7 +140,7 @@ async function buildCommandProjection(
       (command) => command.id,
     ),
   );
-  const rawSkills = await (options.skills?.listUserInvocable() ?? []);
+  const rawSkills = await (options.skills?.listUserInvocable(sessionId) ?? []);
   const sanitizedSkills = rawSkills
     .map(sanitizeCommandSkillSummary)
     .filter((skill): skill is CommandSkillSummary => skill !== null);
@@ -178,9 +179,11 @@ async function buildCatalog(
 async function listSlashInvocableSkills(
   options: CommandServiceOptions,
   acceptedExtraCommands: readonly UiCommandSpec[],
+  sessionId?: string,
 ): Promise<readonly CommandSkillSummary[]> {
-  return (await buildCommandProjection(options, acceptedExtraCommands))
-    .slashInvocableSkills;
+  return (
+    await buildCommandProjection(options, acceptedExtraCommands, sessionId)
+  ).slashInvocableSkills;
 }
 
 async function executeSkillCommand(
@@ -197,7 +200,7 @@ async function executeSkillCommand(
     return;
   }
   const skillName = skillNameFromCommandId(invocation.commandId);
-  await options.skills.validateUserInvocable(skillName);
+  await options.skills.validateUserInvocable(skillName, invocation.sessionId);
   const { text, namingSource } = slashSubmission(
     skillName,
     invocation.rawArgs,
@@ -228,8 +231,10 @@ export function createCommandService(
         surface,
       );
     },
-    listSlashInvocableSkills(): Promise<readonly CommandSkillSummary[]> {
-      return listSlashInvocableSkills(options, acceptedExtraCommands);
+    listSlashInvocableSkills(
+      sessionId?: string,
+    ): Promise<readonly CommandSkillSummary[]> {
+      return listSlashInvocableSkills(options, acceptedExtraCommands, sessionId);
     },
   });
   for (const handler of options.extraHandlers ?? []) {

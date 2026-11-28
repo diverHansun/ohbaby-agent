@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { TriggerSource } from "../../runtime/run-ledger/types.js";
 import type { RunModel } from "../run-model.js";
 import type { UserTextPartInput } from "../../skill/slash-expansion.js";
@@ -58,6 +59,7 @@ export interface AgentRunInput {
   readonly environment?: ToolExecutionEnvironment;
   readonly workdir?: string;
   readonly scratchIsWorkingDirectory?: boolean;
+  readonly configScope?: SessionConfigScope;
   readonly maxSteps?: number;
   readonly waitMode: "stream" | "waitForCompletion";
 }
@@ -113,6 +115,7 @@ export interface AgentRunCreateOptions {
   readonly directory: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly modelId: string;
   readonly tools?: ModelToolDefinition[];
 }
@@ -208,6 +211,7 @@ export interface AgentTurnInput {
   readonly runId?: string;
   readonly workdir?: string;
   readonly scratchIsWorkingDirectory?: boolean;
+  readonly configScope?: SessionConfigScope;
 }
 
 export interface AgentInstance {

@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../../config/session-scope.js";
 import type {
   ShutdownOptions,
   CleanupTaskResult,
@@ -72,10 +73,15 @@ export interface UiRuntimeComposition {
   }): Promise<
     ContextUsage & { readonly composition?: ContextOccupancyComposition }
   >;
-  listMcpServerSummaries(): Promise<readonly CommandMcpServerSummary[]>;
+  listMcpServerSummaries(input?: {
+    readonly configScope?: SessionConfigScope;
+  }): Promise<readonly CommandMcpServerSummary[]>;
   listToolSummaries(input?: {
     readonly agentName?: string;
+    readonly sessionId?: string;
+    readonly configScope?: SessionConfigScope;
   }): Promise<readonly CommandToolSummary[]>;
+  getAgentManager?(configScope?: SessionConfigScope): AgentManager;
   interruptRunTree(runId: string, reason?: string): Promise<void>;
   interruptSubagentsByRootRun(
     rootRunId: string,

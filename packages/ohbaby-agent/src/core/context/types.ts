@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { ContextModel } from "../run-model.js";
 import type { PreparedRequestSettings } from "ohbaby-llm";
 import type { SummaryRequestRecord } from "../message/types.js";
@@ -18,6 +19,7 @@ export interface SystemPromptProviderInput {
   readonly directory: string;
   /** Session project root for project instructions; defaults to directory. */
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly isSubagent: boolean;
   readonly agentName?: string;
   readonly toolNames: readonly string[];
@@ -94,6 +96,7 @@ export interface ContextAssemblyOptions {
   readonly contextScopeId?: string;
   /** Session project root for project instructions; defaults to directory. */
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly isSubagent: boolean;
   readonly toolNames: readonly string[];
   readonly promptSnapshot?: AgentRunPromptSnapshot;
@@ -181,6 +184,7 @@ export interface CompactOptions {
   readonly directory: string;
   /** Session project root for project instructions; defaults to directory. */
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly contextScopeId?: string;
   readonly force?: boolean;
   readonly isSubagent?: boolean;
@@ -214,6 +218,7 @@ export interface PrepareTurnInput {
   readonly directory: string;
   /** Session project root for project instructions; defaults to directory. */
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly modelId: string;
   readonly signal?: AbortSignal;
   /** Stable system prompt captured once for this lifecycle run. */

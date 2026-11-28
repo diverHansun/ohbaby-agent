@@ -49,6 +49,7 @@ class DefaultAgentInstance implements AgentInstance {
       waitMode: input.waitMode,
       workdir: input.workdir,
       scratchIsWorkingDirectory: input.scratchIsWorkingDirectory,
+      configScope: input.configScope,
     });
   }
 }

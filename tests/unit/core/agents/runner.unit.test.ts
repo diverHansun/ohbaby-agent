@@ -513,6 +513,8 @@ describe("runAgent", () => {
         contextScopeId: "subagent_1",
         isSubagent: true,
         parentSessionId: undefined,
+        runId: "run_1",
+        configScope: "global",
       }),
     );
 
@@ -532,6 +534,10 @@ describe("runAgent", () => {
     expect(toolScheduler.getAvailableTools).toHaveBeenCalledWith({
       agentName: "build",
       isSubagent: true,
+      sessionId: "session_child",
+      contextScopeId: "subagent_1",
+      runId: "run_1",
+      configScope: "global",
     });
     expect(messageManager.listBySession).not.toHaveBeenCalled();
   });

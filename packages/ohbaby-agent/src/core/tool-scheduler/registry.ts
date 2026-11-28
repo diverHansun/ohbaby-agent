@@ -9,7 +9,7 @@ import type {
   ToolRegistry,
 } from "./types.js";
 
-function inferCategory(tool: Tool): ToolCategory {
+export function inferToolCategory(tool: Tool): ToolCategory {
   if (tool.category) {
     return tool.category;
   }
@@ -59,7 +59,7 @@ export function createToolRegistry(): ToolRegistry {
   const categories = new Map<string, ToolCategory>();
 
   function toDefinition(tool: Tool): ToolDefinition {
-    const category = categories.get(tool.name) ?? inferCategory(tool);
+    const category = categories.get(tool.name) ?? inferToolCategory(tool);
     return {
       name: tool.name,
       description: tool.description,
@@ -72,7 +72,7 @@ export function createToolRegistry(): ToolRegistry {
   return {
     register(tool: Tool): void {
       tools.set(tool.name, tool);
-      categories.set(tool.name, inferCategory(tool));
+      categories.set(tool.name, inferToolCategory(tool));
     },
 
     unregister(toolName: string): void {

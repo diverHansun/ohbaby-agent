@@ -13,6 +13,7 @@ import type {
 interface SkillUsageSources {
   getSkill(
     name: string,
+    configScope: ReminderContext["configScope"],
   ): Promise<
     Pick<SkillInfo, "userInvocable" | "disableModelInvocation"> | undefined
   >;
@@ -123,7 +124,7 @@ export function createSkillUsageReminderProvider(
       const canInvoke = await sources.canInvokeSkill(context);
       const lines = await Promise.all(
         missing.slice(0, 20).map(async (name) => {
-          const info = await sources.getSkill(name);
+          const info = await sources.getSkill(name, context.configScope);
           const entries: string[] = [];
           if (info !== undefined && !info.disableModelInvocation && canInvoke)
             entries.push(

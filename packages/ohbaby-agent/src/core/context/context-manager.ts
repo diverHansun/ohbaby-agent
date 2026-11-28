@@ -617,6 +617,7 @@ function bindModel(
           sessionId,
           directory,
           projectRoot: input.projectRoot,
+          configScope: input.configScope,
           isSubagent: input.isSubagent,
           toolNames: input.toolNames,
         }),
@@ -1577,6 +1578,7 @@ function bindModel(
       modelOrigin: input.modelOrigin,
       contextScopeId: input.contextScopeId,
       projectRoot: input.projectRoot,
+      configScope: input.configScope,
       isSubagent,
       toolNames: input.toolNames,
     });
@@ -1618,6 +1620,7 @@ function bindModel(
     return options.collectReminders({
       directory: input.directory,
       projectRoot: input.projectRoot,
+      configScope: input.configScope,
       sessionScratchDirectory: input.sessionScratchDirectory,
       scratchIsWorkingDirectory: input.scratchIsWorkingDirectory,
       environment:
@@ -1719,6 +1722,7 @@ function bindModel(
       modelOrigin: input.modelOrigin,
       contextScopeId: input.contextScopeId,
       projectRoot: input.projectRoot,
+      configScope: input.configScope,
       isSubagent,
       promptSnapshot: input.promptSnapshot,
       toolNames: input.toolNames,

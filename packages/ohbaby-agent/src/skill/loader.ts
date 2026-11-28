@@ -57,7 +57,7 @@ export interface SkillLoaderOptions {
   readonly directories?: readonly SkillSearchDirectory[];
   readonly homeDirectory?: string;
   readonly environment?: Readonly<Record<string, string | undefined>>;
-  readonly projectDirectory?: string;
+  readonly projectDirectory?: string | null;
   readonly logger?: SkillLogger;
 }
 
@@ -73,7 +73,7 @@ export function getDefaultSkillDirectories(
   input: {
     readonly environment?: Readonly<Record<string, string | undefined>>;
     readonly homeDirectory?: string;
-    readonly projectDirectory?: string;
+    readonly projectDirectory?: string | null;
   } = {},
 ): readonly SkillSearchDirectory[] {
   return configuredDefaultSkillDirectories(input);

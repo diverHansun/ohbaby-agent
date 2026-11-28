@@ -37,7 +37,11 @@ import {
 } from "./resources.js";
 import { trustedToolAdmission } from "./tool-admission.js";
 import { ToolSchedulerEvent } from "./events.js";
-import { createToolRegistry, isToolAvailableToAgent } from "./registry.js";
+import {
+  createToolRegistry,
+  inferToolCategory,
+  isToolAvailableToAgent,
+} from "./registry.js";
 import type {
   AgentToolConfig,
   BatchToolCallRequest,
@@ -59,6 +63,7 @@ import type {
   ToolExecutionResult,
   ToolExecutionObservation,
   ToolRegistry,
+  ToolResolutionScope,
   ToolScheduler,
   ToolSchedulerConfig,
   ToolSchedulerOptions,
@@ -899,6 +904,9 @@ export function createToolScheduler(
         tool.execute(params, {
           callId: call.callId,
           runId: call.runId,
+          ...(prepared.request.configScope === undefined
+            ? {}
+            : { configScope: prepared.request.configScope }),
           contextScopeId: call.contextScopeId,
           environment,
           shellExecution: prepared.shellPreparation?.shellExecution,
@@ -1069,6 +1077,7 @@ export function createToolScheduler(
   async function evaluatePermissionOnly(
     call: ToolCall,
     context: ToolPermissionContext,
+    resolvedTool?: Tool,
   ): Promise<PermissionDecision | ToolCallResult> {
     transition(call, "checking_permission");
     const controller = controllers.get(identity(call));
@@ -1079,7 +1088,13 @@ export function createToolScheduler(
       return makeCancelledResult(call);
     }
     let decision: PermissionDecision;
-    const tool = registry.get(call.toolName);
+    const tool =
+      resolvedTool ??
+      lookupTool(call.toolName, {
+        runId: call.runId,
+        sessionId: call.sessionId,
+        contextScopeId: call.contextScopeId,
+      });
     try {
       decision = await waitForAbortable(
         () =>
@@ -1842,10 +1857,34 @@ export function createToolScheduler(
     return null;
   }
 
+  function lookupTool(
+    toolName: string,
+    scope?: ToolResolutionScope,
+  ): Tool | undefined {
+    return options.resolveScopedTool?.(toolName, scope) ?? registry.get(toolName);
+  }
+
+  function categoryForTool(
+    toolName: string,
+    tool: Tool | undefined,
+    params?: Record<string, unknown>,
+  ): ToolCategory {
+    if (tool && params) {
+      const admittedCategory = trustedToolAdmission(tool)?.category?.(params);
+      if (admittedCategory) return admittedCategory;
+    }
+    if (tool) return inferToolCategory(tool);
+    return registry.getCategory(toolName) ?? "write";
+  }
+
   async function configuredToolsFor(
     agentName: string | undefined,
+    scope?: ToolResolutionScope,
   ): Promise<Record<string, boolean> | undefined> {
-    const agentConfig = await options.agentTools?.getAgentConfig(agentName);
+    const agentConfig = await options.agentTools?.getAgentConfig(
+      agentName,
+      scope,
+    );
     return normalizeAgentToolsConfig(agentConfig?.tools);
   }
 
@@ -2009,11 +2048,14 @@ export function createToolScheduler(
     const basicError = validateBasicRequest(request);
     if (basicError)
       return { result: makeImmediateErrorResult(request, basicError) };
-    const tool = registry.get(request.toolName);
-    const category =
-      (tool && trustedToolAdmission(tool)?.category?.(request.params)) ??
-      registry.getCategory(request.toolName) ??
-      "write";
+    const resolutionScope: ToolResolutionScope = {
+      runId: request.runId,
+      sessionId: request.sessionId,
+      contextScopeId: request.contextScopeId,
+      configScope: request.configScope,
+    };
+    const tool = lookupTool(request.toolName, resolutionScope);
+    const category = categoryForTool(request.toolName, tool, request.params);
     // Register identity and cancellation before any asynchronous policy lookup.
     const call = createCall(request, category);
     const controller = new AbortController();
@@ -2055,7 +2097,7 @@ export function createToolScheduler(
         };
       }
       const configuredTools = await waitForAbortable(
-        () => configuredToolsFor(request.agentName),
+        () => configuredToolsFor(request.agentName, resolutionScope),
         controller.signal,
       );
       if (!isToolAvailableToAgent(tool, configuredTools, request.isSubagent)) {
@@ -2140,6 +2182,7 @@ export function createToolScheduler(
     const permissionDecision = await evaluatePermissionOnly(
       prepared.call,
       prepared.permissionContext,
+      prepared.tool,
     );
     if ("status" in permissionDecision) {
       return permissionDecision;
@@ -2451,7 +2494,14 @@ export function createToolScheduler(
     const preparations = batchCalls.map((call, index) =>
       prepareCall(call, index),
     );
-    const plannedTools = batchCalls.map((call) => registry.get(call.toolName));
+    const plannedTools = batchCalls.map((call) =>
+      lookupTool(call.toolName, {
+        runId: call.runId,
+        sessionId: call.sessionId,
+        contextScopeId: call.contextScopeId,
+        configScope: call.configScope,
+      }),
+    );
     const resolvedPlans: (
       | { tool?: Tool; resources?: readonly ResourceAccess[] }
       | undefined
@@ -2555,33 +2605,93 @@ export function createToolScheduler(
     },
 
     get(toolName: string): Tool | undefined {
-      return registry.get(toolName);
+      return lookupTool(toolName);
     },
 
     getCategory(toolName: string): ToolCategory | undefined {
+      const scoped = options.resolveScopedTool?.(toolName);
+      if (scoped) return inferToolCategory(scoped);
       return registry.getCategory(toolName);
     },
 
     async getAvailableTools(input = {}): Promise<ToolDefinition[]> {
-      const tools = await configuredToolsFor(input.agentName);
-      return registry
-        .getAvailableTools({ tools, isSubagent: input.isSubagent })
-        .map((definition) => {
-          const tool = registry.get(definition.name);
-          const bashBackground =
-            tool && trustedToolAdmission(tool)?.bashBackground;
-          if (!bashBackground) return definition;
-          return {
-            ...definition,
-            description: bashBackground.describe(
-              canManageBackgroundShellJobs(
-                bashBackground.registry,
-                tools,
-                input.isSubagent,
+      const resolutionScope: ToolResolutionScope = {
+        runId: input.runId,
+        sessionId: input.sessionId,
+        contextScopeId: input.contextScopeId,
+        configScope: input.configScope,
+      };
+      const tools = await configuredToolsFor(input.agentName, resolutionScope);
+      const scopedTools = options.listScopedTools?.(resolutionScope) ?? [];
+      if (scopedTools.length === 0) {
+        return registry
+          .getAvailableTools({ tools, isSubagent: input.isSubagent })
+          .map((definition) => {
+            const tool = registry.get(definition.name);
+            const bashBackground =
+              tool && trustedToolAdmission(tool)?.bashBackground;
+            if (!bashBackground) return definition;
+            return {
+              ...definition,
+              description: bashBackground.describe(
+                canManageBackgroundShellJobs(
+                  bashBackground.registry,
+                  tools,
+                  input.isSubagent,
+                ),
               ),
-            ),
-          };
+            };
+          });
+      }
+      const scopedByName = new Map(scopedTools.map((tool) => [tool.name, tool]));
+      const merged: ToolDefinition[] = [];
+      const seen = new Set<string>();
+      for (const definition of registry.getAvailableTools({
+        tools,
+        isSubagent: input.isSubagent,
+      })) {
+        seen.add(definition.name);
+        const override = scopedByName.get(definition.name);
+        const tool = override ?? registry.get(definition.name);
+        const nextDefinition: ToolDefinition = override
+          ? {
+              name: override.name,
+              description: override.description,
+              parameters: override.parametersJsonSchema,
+              category: inferToolCategory(override),
+              source: override.source,
+            }
+          : definition;
+        const bashBackground =
+          tool && trustedToolAdmission(tool)?.bashBackground;
+        merged.push(
+          bashBackground
+            ? {
+                ...nextDefinition,
+                description: bashBackground.describe(
+                  canManageBackgroundShellJobs(
+                    bashBackground.registry,
+                    tools,
+                    input.isSubagent,
+                  ),
+                ),
+              }
+            : nextDefinition,
+        );
+      }
+      for (const tool of scopedTools) {
+        if (seen.has(tool.name)) continue;
+        if (!isToolAvailableToAgent(tool, tools, input.isSubagent)) continue;
+        seen.add(tool.name);
+        merged.push({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parametersJsonSchema,
+          category: inferToolCategory(tool),
+          source: tool.source,
         });
+      }
+      return merged;
     },
 
     execute,

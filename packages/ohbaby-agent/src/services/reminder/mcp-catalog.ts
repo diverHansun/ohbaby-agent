@@ -8,7 +8,7 @@ import type {
 
 type McpMenuScope = Pick<
   ReminderContext,
-  "agentName" | "contextScopeId" | "isSubagent" | "sessionId"
+  "agentName" | "configScope" | "contextScopeId" | "isSubagent" | "sessionId"
 >;
 
 export function createMcpCatalogReminderProvider(

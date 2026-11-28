@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { RunModel } from "../run-model.js";
 import type { Logger } from "../../observability/logger.js";
 import type { AgentStepRequestRecord } from "../message/types.js";
@@ -49,6 +50,8 @@ export interface ResolvedStepTools {
 }
 
 export interface LifecycleToolResolutionInput {
+  readonly runId?: string;
+  readonly configScope?: SessionConfigScope;
   readonly sessionId: string;
   readonly contextScopeId?: string;
   readonly agentName?: string;
@@ -75,6 +78,7 @@ export interface LifecycleSessionParams {
   readonly scratchIsWorkingDirectory?: boolean;
   /** Session project root for project instructions; defaults to directory. */
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly modelId: string;
   readonly agent?: string;
   /** User message created for this run; absent for resume/continuation runs. */

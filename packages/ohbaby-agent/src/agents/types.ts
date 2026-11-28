@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../config/session-scope.js";
 import type { TriggerSource } from "../runtime/run-ledger/types.js";
 import type { RunModel } from "../core/run-model.js";
 import type { UserTextPartInput } from "../skill/slash-expansion.js";
@@ -93,6 +94,7 @@ export interface StartSessionParams {
   /** Prepared execution cwd; projectRoot remains the admitted routing scope. */
   readonly workdir?: string;
   readonly scratchIsWorkingDirectory?: boolean;
+  readonly configScope?: SessionConfigScope;
   readonly prompt: string;
   readonly runId?: string;
   readonly title?: string;

@@ -1,4 +1,5 @@
 import { mergeReasoningIntent } from "ohbaby-llm";
+import type { SessionConfigScope } from "../config/session-scope.js";
 import type { AgentInstanceFactory } from "../core/agents/index.js";
 import {
   sessionTargetWorkingDirectory,
@@ -19,6 +20,10 @@ import {
 
 export interface AgentServiceOptions {
   readonly agentManager: AgentManager;
+  readonly getAgentManager?: (configScope?: SessionConfigScope) => AgentManager;
+  readonly resolveConfigScope?: (
+    sessionId: string,
+  ) => Promise<SessionConfigScope>;
   readonly instanceFactory: AgentInstanceFactory;
   readonly sessionManager: Pick<SessionManager, "create" | "get">;
 }
@@ -34,10 +39,15 @@ export class AgentService {
       params.runModel.client.config.reasoning,
       params.reasoning,
     );
-    const runtimeAgent = await this.options.agentManager.getRuntimeAgent(
-      params.agentName,
-      { isSubagent: false },
-    );
+    const configScope =
+      params.configScope ??
+      (await this.options.resolveConfigScope?.(params.sessionId));
+    params.preparationSignal?.throwIfAborted();
+    const agentManager =
+      this.options.getAgentManager?.(configScope) ?? this.options.agentManager;
+    const runtimeAgent = await agentManager.getRuntimeAgent(params.agentName, {
+      isSubagent: false,
+    });
     params.preparationSignal?.throwIfAborted();
     assertNoStaticModelConfig(runtimeAgent.config, "AgentService");
     if (runtimeAgent.config.mode === "subagent") {
@@ -81,6 +91,7 @@ export class AgentService {
       environment: params.environment,
       workdir,
       scratchIsWorkingDirectory: params.scratchIsWorkingDirectory,
+      configScope,
       initialUserMessageId: params.initialUserMessageId,
       displayUserText: params.displayUserText,
       initialUserParts: params.initialUserParts,

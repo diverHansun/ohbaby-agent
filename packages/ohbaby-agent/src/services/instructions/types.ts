@@ -24,7 +24,7 @@ export interface InstructionWarning {
 }
 
 export interface LoadInstructionsOptions {
-  readonly projectDirectory?: string;
+  readonly projectDirectory?: string | null;
   readonly homeDirectory?: string;
   readonly maxFileBytes?: number;
   readonly maxTotalBytes?: number;

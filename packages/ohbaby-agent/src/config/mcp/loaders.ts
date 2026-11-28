@@ -22,9 +22,9 @@ const UTF8_BOM = "\uFEFF";
 
 export interface LoadMcpConfigOptions {
   readonly globalPath?: string;
-  readonly projectPath?: string;
+  readonly projectPath?: string | null;
   readonly homeDirectory?: string;
-  readonly projectDirectory?: string;
+  readonly projectDirectory?: string | null;
 }
 
 export function getGlobalMcpConfigPath(homeDirectory?: string): string {
@@ -112,10 +112,16 @@ export async function loadMcpConfigWithOrigins(
   const globalPath =
     options.globalPath ?? getGlobalMcpConfigPath(options.homeDirectory);
   const projectPath =
-    options.projectPath ?? getProjectMcpConfigPath(options.projectDirectory);
+    options.projectPath === null ||
+    (options.projectPath === undefined && options.projectDirectory === null)
+      ? null
+      : (options.projectPath ??
+        getProjectMcpConfigPath(options.projectDirectory ?? undefined));
   const [globalConfig, projectConfig] = await Promise.all([
     loadMcpConfigFromPath(globalPath),
-    loadMcpConfigFromPath(projectPath),
+    projectPath === null
+      ? Promise.resolve(EMPTY_CONFIG)
+      : loadMcpConfigFromPath(projectPath),
   ]);
 
   return {

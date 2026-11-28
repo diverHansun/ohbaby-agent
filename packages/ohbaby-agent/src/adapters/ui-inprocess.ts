@@ -297,6 +297,11 @@ import {
 } from "./ui-state/index.js";
 import type { UiStateStore } from "./ui-state/index.js";
 import {
+  resolveInstanceConfigProjectDirectory,
+  resolveSessionConfigScope,
+  type SessionConfigScope,
+} from "../config/session-scope.js";
+import {
   createUiRuntimeComposition,
   loadConfiguredSkillDirectories,
 } from "./ui-runtime/composition.js";
@@ -652,6 +657,8 @@ function toCorePermissionResponse(
   throw new InvalidPermissionChoiceError();
 }
 
+const appliedGlobalMcpVersions = new WeakMap<McpManager, string>();
+
 export function createInProcessUiBackendClient(
   optionsOrSnapshot: UiSnapshot | InProcessUiBackendOptions = EMPTY_SNAPSHOT,
 ): InProcessUiBackendClient {
@@ -828,6 +835,7 @@ export function createInProcessUiBackendClient(
   const promptRunReadyWaiters = new Map<string, Set<() => void>>();
   let configSaveQueue: Promise<void> = Promise.resolve();
   let skillRegistryPromise: Promise<SkillRegistry> | undefined;
+  let globalSkillRegistryPromise: Promise<SkillRegistry> | undefined;
 
   const sessionMetadataById = new Map(
     initialSnapshot.sessions.map((session) => [session.id, session]),
@@ -1257,11 +1265,12 @@ export function createInProcessUiBackendClient(
 
   let appliedMcpVersion: string | undefined;
   let skillDirectoriesSignature: string | undefined;
+  let globalSkillDirectoriesSignature: string | undefined;
 
   const runtimeController = new InProcessRuntimeController({
     clearPendingPermissionsForRun,
     getConfigVersion: async (): Promise<SettingsConfigVersions> =>
-      settingsConfigVersion(await resolveProjectRoot()),
+      settingsConfigVersion(await resolveConfigProjectDirectory()),
     coordinateAdmission: <T>(work: () => Promise<T>): Promise<T> =>
       coordinateModelConfig(undefined, work),
     onRuntimeReplaced: (): void => {
@@ -1295,24 +1304,68 @@ export function createInProcessUiBackendClient(
     },
     createRuntime: async (changedDomains): Promise<UiRuntimeComposition> => {
       const baseProjectRoot = await resolveProjectRoot();
-      const mcpVersion = (await settingsConfigVersion(baseProjectRoot)).mcp;
-      if (
+      const configProjectDirectory =
+        resolveInstanceConfigProjectDirectory(baseProjectRoot);
+      const mcpVersion = (await settingsConfigVersion(configProjectDirectory))
+        .mcp;
+      const globalMcpVersion =
+        configProjectDirectory === null
+          ? mcpVersion
+          : (await settingsConfigVersion(null)).mcp;
+      const globalMcpManager = McpManager.getGlobalInstance();
+      const projectMcpManager =
+        configProjectDirectory === null
+          ? undefined
+          : McpManager.getInstance(configProjectDirectory);
+      const mcpChanged =
         changedDomains?.includes("mcp") ||
-        (appliedMcpVersion !== undefined && appliedMcpVersion !== mcpVersion)
-      )
-        await McpManager.getInstance(baseProjectRoot).reload();
+        (appliedMcpVersion !== undefined && appliedMcpVersion !== mcpVersion);
+      const globalMcpChanged =
+        mcpChanged ||
+        (appliedGlobalMcpVersions.has(globalMcpManager) &&
+          appliedGlobalMcpVersions.get(globalMcpManager) !== globalMcpVersion);
+      if (projectMcpManager && mcpChanged && projectMcpManager.hasStarted()) {
+        await projectMcpManager.reload();
+      }
+      if (globalMcpChanged && globalMcpManager.hasStarted()) {
+        await globalMcpManager.reload();
+        appliedGlobalMcpVersions.set(globalMcpManager, globalMcpVersion);
+      } else if (!appliedGlobalMcpVersions.has(globalMcpManager)) {
+        appliedGlobalMcpVersions.set(globalMcpManager, globalMcpVersion);
+      }
       const skillRegistryWasLoaded = skillRegistryPromise !== undefined;
+      const globalSkillRegistryWasLoaded =
+        globalSkillRegistryPromise !== undefined;
       const skillRegistry = await getSkillRegistry();
+      const globalSkillRegistry =
+        configProjectDirectory === null
+          ? skillRegistry
+          : await getGlobalSkillRegistry();
       if (
         changedDomains?.includes("skills") ||
         (changedDomains === undefined && skillRegistryWasLoaded)
       ) {
         const directories = await loadConfiguredSkillDirectories({
-          projectDirectory: baseProjectRoot,
+          projectDirectory: configProjectDirectory,
           onNotice: publishNotice,
         });
         await skillRegistry.reload(directories);
         skillDirectoriesSignature = JSON.stringify(directories);
+        if (configProjectDirectory === null) {
+          globalSkillDirectoriesSignature = skillDirectoriesSignature;
+        }
+      }
+      if (
+        configProjectDirectory !== null &&
+        (changedDomains?.includes("skills") ||
+          (changedDomains === undefined && globalSkillRegistryWasLoaded))
+      ) {
+        const directories = await loadConfiguredSkillDirectories({
+          projectDirectory: null,
+          onNotice: publishNotice,
+        });
+        await globalSkillRegistry.reload(directories);
+        globalSkillDirectoriesSignature = JSON.stringify(directories);
       }
       const runtimeRunIdFactory =
         options.createRunId ??
@@ -1321,6 +1374,7 @@ export function createInProcessUiBackendClient(
       const runtime: UiRuntimeComposition = await createUiRuntimeComposition({
         logger: options.logger,
         agentManager: options.agentManager,
+        configProjectDirectory,
         bus,
         ...(options.createSubagentId
           ? { createSubagentId: options.createSubagentId }
@@ -1365,6 +1419,10 @@ export function createInProcessUiBackendClient(
         sandboxManager: options.sandboxManager,
         sessionManager: options.sessionManager,
         skillRegistry,
+        globalSkillRegistry,
+        mcpManager: projectMcpManager ?? globalMcpManager,
+        globalMcpManager,
+        lazyMcpLoading: true,
         streamBridge: options.streamBridge,
         subagentInstanceStore,
         subagentExecutionStore,
@@ -1491,7 +1549,10 @@ export function createInProcessUiBackendClient(
       executionGate: sessionExecution,
       isClaimPaused: (id) => rewindingSessions.has(id),
       currentRunInputs: currentRunInputStore,
-      expandUserParts: (record) => expandSlashSkill(record, getSkillRegistry),
+      expandUserParts: (record) =>
+        expandSlashSkill(record, () =>
+          getSkillRegistryForSession(record.sessionId),
+        ),
       resolveSteerTarget: getActiveGoalRunForSteer,
       now: () => now().getTime(),
       isExecutionPersistenceError: (error) =>
@@ -3179,11 +3240,49 @@ export function createInProcessUiBackendClient(
       : project.rootPath;
   }
 
+  async function resolveConfigProjectDirectory(): Promise<string | null> {
+    return resolveInstanceConfigProjectDirectory(await resolveProjectRoot());
+  }
+
+  async function resolveSessionScope(
+    sessionId?: string,
+  ): Promise<SessionConfigScope> {
+    const sessions = options.sessionManager;
+    return resolveSessionConfigScope({
+      instanceProjectDirectory: await resolveConfigProjectDirectory(),
+      sessionId,
+      lookupSession: sessions ? (id) => sessions.get(id) : undefined,
+    });
+  }
+
+  function getGlobalSkillRegistry(): Promise<SkillRegistry> {
+    globalSkillRegistryPromise ??= (async (): Promise<SkillRegistry> => {
+      const directories = await loadConfiguredSkillDirectories({
+        projectDirectory: null,
+        onNotice: publishNotice,
+      });
+      globalSkillDirectoriesSignature = JSON.stringify(directories);
+      return new SkillRegistry({
+        loader: new SkillLoader({
+          directories,
+          logger: createSkillLogger(),
+          projectDirectory: null,
+        }),
+      });
+    })();
+    return globalSkillRegistryPromise;
+  }
+
   function getSkillRegistry(): Promise<SkillRegistry> {
     skillRegistryPromise ??= (async (): Promise<SkillRegistry> => {
-      const projectRoot = await resolveProjectRoot();
+      const configProjectDirectory = await resolveConfigProjectDirectory();
+      if (configProjectDirectory === null) {
+        const globalRegistry = await getGlobalSkillRegistry();
+        skillDirectoriesSignature = globalSkillDirectoriesSignature;
+        return globalRegistry;
+      }
       const directories = await loadConfiguredSkillDirectories({
-        projectDirectory: projectRoot,
+        projectDirectory: configProjectDirectory,
         onNotice: publishNotice,
       });
       skillDirectoriesSignature = JSON.stringify(directories);
@@ -3191,11 +3290,18 @@ export function createInProcessUiBackendClient(
         loader: new SkillLoader({
           directories,
           logger: createSkillLogger(),
-          projectDirectory: projectRoot,
+          projectDirectory: configProjectDirectory,
         }),
       });
     })();
     return skillRegistryPromise;
+  }
+
+  async function getSkillRegistryForSession(
+    sessionId?: string,
+  ): Promise<SkillRegistry> {
+    const scope = await resolveSessionScope(sessionId);
+    return scope === "global" ? getGlobalSkillRegistry() : getSkillRegistry();
   }
 
   const modelClients = createModelClientPool(options);
@@ -4935,7 +5041,7 @@ export function createInProcessUiBackendClient(
       }
       const initialUserParts = await expandSlashSkill(
         { text, namingSource: submitOptions?.namingSource },
-        getSkillRegistry,
+        () => getSkillRegistryForSession(session.id),
       );
       const userMessage: UiMessage = {
         ...createTextMessage({
@@ -5039,6 +5145,10 @@ export function createInProcessUiBackendClient(
         timestamp,
       });
 
+      const sessionConfigScope = await resolveSessionScope(session.id);
+      const turnAgentName =
+        runtime.getAgentManager?.(sessionConfigScope).getDefault() ??
+        agentName;
       let startedRuntimeRunId: string | undefined;
       try {
         submitOptions?.signal?.throwIfAborted();
@@ -5051,6 +5161,7 @@ export function createInProcessUiBackendClient(
         const result = await runtime.startSession({
           workdir,
           scratchIsWorkingDirectory: target.useScratch,
+          configScope: sessionConfigScope,
           triggerSource:
             submitOptions?.runtimeInput?.kind === "subagent-status"
               ? "subagent"
@@ -5064,7 +5175,7 @@ export function createInProcessUiBackendClient(
               : []),
             ...(submitOptions?.signal ? [submitOptions.signal] : []),
           ]),
-          agentName,
+          agentName: turnAgentName,
           reasoning,
           runModel,
           initialUserMessageId: userMessage.id,
@@ -5564,10 +5675,17 @@ export function createInProcessUiBackendClient(
     goals: goalCommandBackend,
     interactionBroker,
     tools: {
-      async listTools() {
+      async listTools(sessionId) {
         const runtime = await runtimeController.getRuntime();
+        const effectiveSessionId =
+          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+        const scope = await resolveSessionScope(effectiveSessionId);
         return runtime.listToolSummaries({
-          agentName: runtime.agentManager.getDefault(),
+          agentName:
+            runtime.getAgentManager?.(scope).getDefault() ??
+            runtime.agentManager.getDefault(),
+          sessionId: effectiveSessionId,
+          configScope: scope,
         });
       },
     },
@@ -5596,21 +5714,28 @@ export function createInProcessUiBackendClient(
       compactSession: compactSessionInternal,
     },
     skills: {
-      async listUserInvocable() {
-        const registry = await getSkillRegistry();
+      async listUserInvocable(sessionId) {
+        const effectiveSessionId =
+          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+        const registry = await getSkillRegistryForSession(effectiveSessionId);
         await registry.refresh();
         return registry.listUserInvocable();
       },
-      async validateUserInvocable(name: string): Promise<void> {
-        const registry = await getSkillRegistry();
+      async validateUserInvocable(name: string, sessionId): Promise<void> {
+        const effectiveSessionId =
+          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+        const registry = await getSkillRegistryForSession(effectiveSessionId);
         if (!(await registry.get(name))?.userInvocable)
           throw new Error(`Skill "${name}" is not available`);
       },
     },
     mcps: {
-      async listServers() {
+      async listServers(sessionId) {
         const runtime = await runtimeController.getRuntime();
-        return runtime.listMcpServerSummaries();
+        const effectiveSessionId =
+          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+        const scope = await resolveSessionScope(effectiveSessionId);
+        return runtime.listMcpServerSummaries({ configScope: scope });
       },
     },
     submitPromptAccepted: submitPromptAcceptedInternal,
@@ -5881,17 +6006,32 @@ export function createInProcessUiBackendClient(
     async reconnectSettingsMcp(): ReturnType<
       InstanceSettingsReader["getSettingsMcpStatus"]
     > {
-      const projectRoot = await resolveProjectRoot();
-      const manager = McpManager.getInstance(projectRoot);
+      const configProjectDirectory = await resolveConfigProjectDirectory();
+      const globalManager = McpManager.getGlobalInstance();
+      const manager =
+        configProjectDirectory === null
+          ? globalManager
+          : McpManager.getInstance(configProjectDirectory);
       let status: Awaited<
         ReturnType<InstanceSettingsReader["getSettingsMcpStatus"]>
       > = [];
       await runtimeController.reconnectMcp(async () => {
         // Snapshot first: a later edit only leaves an older version recorded.
-        const version = (await settingsConfigVersion(projectRoot)).mcp;
+        const version = (await settingsConfigVersion(configProjectDirectory))
+          .mcp;
+        const globalVersion =
+          configProjectDirectory === null
+            ? version
+            : (await settingsConfigVersion(null)).mcp;
         await manager.reload();
+        if (manager !== globalManager && globalManager.hasStarted()) {
+          await globalManager.reload();
+        }
         status = await readSettingsMcpStatus(manager);
         appliedMcpVersion = version;
+        if (manager === globalManager || globalManager.hasStarted()) {
+          appliedGlobalMcpVersions.set(globalManager, globalVersion);
+        }
         return version;
       });
       return status;
@@ -5899,27 +6039,59 @@ export function createInProcessUiBackendClient(
     async getSettingsMcpStatus(): ReturnType<
       InstanceSettingsReader["getSettingsMcpStatus"]
     > {
-      const projectRoot = await resolveProjectRoot();
+      const configProjectDirectory = await resolveConfigProjectDirectory();
+      const globalManager = McpManager.getGlobalInstance();
+      const manager =
+        configProjectDirectory === null
+          ? globalManager
+          : McpManager.getInstance(configProjectDirectory);
       // Claim the first initialization's version before waiting for connections.
       // A concurrent runtime must not label these connections with a newer hash.
       await coordinateModelConfig(undefined, async () => {
-        appliedMcpVersion ??= (await settingsConfigVersion(projectRoot)).mcp;
+        const version = (await settingsConfigVersion(configProjectDirectory))
+          .mcp;
+        appliedMcpVersion ??= version;
+        if (
+          manager === globalManager &&
+          !appliedGlobalMcpVersions.has(globalManager)
+        ) {
+          appliedGlobalMcpVersions.set(globalManager, version);
+        }
       });
-      return readSettingsMcpStatus(McpManager.getInstance(projectRoot));
+      return readSettingsMcpStatus(manager);
     },
     getSettingsSkills(): ReturnType<
       InstanceSettingsReader["getSettingsSkills"]
     > {
       return coordinateModelConfig(undefined, async () => {
+        const configProjectDirectory = await resolveConfigProjectDirectory();
         const registry = await getSkillRegistry();
         const directories = await loadConfiguredSkillDirectories({
-          projectDirectory: await resolveProjectRoot(),
+          projectDirectory: configProjectDirectory,
           onNotice: publishNotice,
         });
         const signature = JSON.stringify(directories);
         if (signature !== skillDirectoriesSignature) {
           await registry.reload(directories);
           skillDirectoriesSignature = signature;
+          if (configProjectDirectory === null) {
+            globalSkillDirectoriesSignature = signature;
+          }
+        }
+        if (
+          configProjectDirectory !== null &&
+          globalSkillRegistryPromise !== undefined
+        ) {
+          const globalRegistry = await getGlobalSkillRegistry();
+          const globalDirectories = await loadConfiguredSkillDirectories({
+            projectDirectory: null,
+            onNotice: publishNotice,
+          });
+          const globalSignature = JSON.stringify(globalDirectories);
+          if (globalSignature !== globalSkillDirectoriesSignature) {
+            await globalRegistry.reload(globalDirectories);
+            globalSkillDirectoriesSignature = globalSignature;
+          }
         }
         return readSettingsSkills(registry);
       });
@@ -5928,13 +6100,15 @@ export function createInProcessUiBackendClient(
       InstanceSettingsReader["getSettingsAgents"]
     > {
       return coordinateModelConfig(undefined, async () => {
-        const projectDirectory = await resolveProjectRoot();
+        const configProjectDirectory = await resolveConfigProjectDirectory();
         const manager =
           options.agentManager ??
           new AgentManager({
             registry: new AgentRegistry({
               configLoader: (): ReturnType<typeof loadAgentConfigWithOrigins> =>
-                loadAgentConfigWithOrigins({ projectDirectory }),
+                loadAgentConfigWithOrigins({
+                  projectDirectory: configProjectDirectory,
+                }),
             }),
           });
         if (!options.agentManager || !runtimeController.getRuntimeIfStarted())

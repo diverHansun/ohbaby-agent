@@ -4,6 +4,10 @@ import {
   type McpConfigWithOrigins,
   type McpConfigOrigin,
 } from "../../config/mcp/loaders.js";
+import {
+  isDefaultDirectory,
+  resolveOhbabyHome,
+} from "../../paths/index.js";
 import { McpClient } from "./client.js";
 import { adaptMcpTool } from "../integration/tool-adapter.js";
 import type {
@@ -72,7 +76,11 @@ export class McpManager {
     this.loadConfig =
       options.loadConfig ??
       ((projectDirectory: string): Promise<McpConfigWithOrigins> =>
-        loadMcpConfigWithOrigins({ projectDirectory }));
+        loadMcpConfigWithOrigins({
+          projectDirectory: isDefaultDirectory(projectDirectory)
+            ? null
+            : projectDirectory,
+        }));
     this.createClient =
       options.createClient ??
       ((serverName: string, config: McpServerConfig): McpClientLike =>
@@ -80,10 +88,30 @@ export class McpManager {
     this.onError = options.onError ?? ((): void => undefined);
   }
 
+  static getGlobalInstance(options: McpManagerOptions = {}): McpManager {
+    const key = `global:${resolveOhbabyHome()}`;
+    const existing = this.instances.get(key);
+    if (existing) {
+      return existing;
+    }
+    const manager = new McpManager(key, {
+      ...options,
+      loadConfig:
+        options.loadConfig ??
+        ((): Promise<McpConfigWithOrigins> =>
+          loadMcpConfigWithOrigins({ projectDirectory: null })),
+    });
+    this.instances.set(key, manager);
+    return manager;
+  }
+
   static getInstance(
     workspaceId: string,
     options: McpManagerOptions = {},
   ): McpManager {
+    if (isDefaultDirectory(workspaceId) && !options.loadConfig) {
+      return this.getGlobalInstance(options);
+    }
     const existing = this.instances.get(workspaceId);
     if (existing) {
       return existing;
@@ -91,6 +119,10 @@ export class McpManager {
     const manager = new McpManager(workspaceId, options);
     this.instances.set(workspaceId, manager);
     return manager;
+  }
+
+  hasStarted(): boolean {
+    return this.initialized || this.initPromise !== null;
   }
 
   static resetInstancesForTest(): void {

@@ -93,6 +93,7 @@ interface ModelStepParams {
   readonly runModel: LifecycleSessionParams["runModel"];
   readonly currentRunInputs?: LifecycleSessionParams["currentRunInputs"];
   readonly runId?: string;
+  readonly configScope?: LifecycleSessionParams["configScope"];
   readonly modelId: string;
   readonly reasoning?: LifecycleSessionParams["reasoning"];
   readonly sessionId: string;
@@ -635,6 +636,8 @@ export class Lifecycle {
         );
         const resolvedStepTools =
           (await this.deps.resolveTools?.({
+            runId: params.runId,
+            configScope: params.configScope,
             agentName: params.agent,
             contextScopeId: params.contextScopeId,
             isSubagent: params.isSubagent,
@@ -659,6 +662,7 @@ export class Lifecycle {
           ...(params.projectRoot === undefined
             ? {}
             : { projectRoot: params.projectRoot }),
+          configScope: params.configScope,
           isSubagent: params.isSubagent ?? false,
           sessionId: params.sessionId,
           toolNames,
@@ -672,6 +676,7 @@ export class Lifecycle {
           : undefined;
         stepInput = {
           projectRoot: params.projectRoot,
+          configScope: params.configScope,
           promptCacheSessionId: params.promptCacheSessionId,
           runModel: params.runModel,
           reminderAnchorId: assistantMessageId,
@@ -760,6 +765,7 @@ export class Lifecycle {
         runModel: params.runModel,
         currentRunInputs: params.currentRunInputs,
         runId: params.runId,
+        configScope: params.configScope,
         modelId: params.modelId,
         reasoning: params.reasoning,
         agent: params.agent,
@@ -2012,6 +2018,7 @@ export class Lifecycle {
     const requests: ToolCallRequest[] = input.toolCalls.map((toolCall) => ({
       callId: toolCall.id,
       runId: input.params.runId,
+      configScope: input.params.configScope,
       contextScopeId: input.params.contextScopeId,
       environment: input.params.environment,
       agentName: input.params.agent,

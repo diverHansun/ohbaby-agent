@@ -384,6 +384,22 @@ export class RunManager {
       : mergeReasoningIntent(reasoning);
   }
 
+  getRunConfigScope(
+    runId: string,
+  ): import("../../config/session-scope.js").SessionConfigScope | undefined {
+    return this.recordsById.get(runId)?.options.configScope;
+  }
+
+  getActiveConfigScope(
+    sessionId: string,
+    contextScopeId?: string,
+  ): import("../../config/session-scope.js").SessionConfigScope | undefined {
+    const runId = this.activeRunIds({ sessionId, contextScopeId }).at(0);
+    return runId === undefined
+      ? undefined
+      : this.recordsById.get(runId)?.options.configScope;
+  }
+
   get(runId: string): RunRecord | undefined {
     const record = this.recordsById.get(runId);
     return record ? cloneRunRecord(record) : undefined;
@@ -463,7 +479,10 @@ export class RunManager {
         workdir: record.options.directory,
       });
       record.sandboxLease = sandboxLease;
-      await this.deps.restoreSkillTrust?.(sandboxLease);
+      await this.deps.restoreSkillTrust?.(
+        sandboxLease,
+        record.options.configScope,
+      );
       record.abortController.signal.throwIfAborted();
       const context: RunContext = {
         agentInstanceId: record.options.agentInstanceId,
@@ -477,6 +496,7 @@ export class RunManager {
         agent: record.options.agent,
         directory: record.options.directory,
         scratchIsWorkingDirectory: record.options.scratchIsWorkingDirectory,
+        configScope: record.options.configScope,
         ...(record.options.projectRoot === undefined
           ? {}
           : { projectRoot: record.options.projectRoot }),

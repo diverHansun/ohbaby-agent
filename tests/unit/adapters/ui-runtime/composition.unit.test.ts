@@ -975,18 +975,22 @@ describe("createUiRuntimeComposition skill tools", () => {
       skillRegistry: createMutableSkillRegistry([]),
       workdir: await tempWorkdir(),
     });
+    const workdir = "D:/sessions/session_1/scratch";
     await composition.getContextUsage({
       projectRoot: "D:/repo",
       sessionId: "session_1",
+      workdir,
     });
     await composition.compactSession({
       force: true,
       projectRoot: "D:/repo",
       sessionId: "session_1",
+      workdir,
     });
     const definitions = await composition.toolScheduler.getAvailableTools({
       agentName: "plan",
       isSubagent: false,
+      configScope: "global",
     });
     const toolNames = definitions.map((tool) => tool.name);
     const tools = definitions.map((tool) => ({
@@ -996,7 +1000,9 @@ describe("createUiRuntimeComposition skill tools", () => {
     }));
     expect(toolNames.length).toBeGreaterThan(0);
 
-    expect(assemble).toHaveBeenCalledWith("session_1", "D:/repo", {
+    expect(assemble).toHaveBeenCalledWith("session_1", workdir, {
+      projectRoot: "D:/repo",
+      configScope: "global",
       runModel: expect.objectContaining({ entryId: "fixture" }) as RunModel,
       modelOrigin: {
         provider: "fake",
@@ -1037,7 +1043,9 @@ describe("createUiRuntimeComposition skill tools", () => {
         explicit: { enabled: false, effort: false },
       },
       agentName: "plan",
-      directory: "D:/repo",
+      directory: workdir,
+      projectRoot: "D:/repo",
+      configScope: "global",
       force: true,
       isSubagent: false,
       modelId: "fake-model",

@@ -32,7 +32,9 @@ interface BuiltinHandlerHelpers {
   listCommands?(
     surface?: UiCommandSurface,
   ): Promise<UiCommandCatalog> | UiCommandCatalog;
-  listSlashInvocableSkills?():
+  listSlashInvocableSkills?(
+    sessionId?: string,
+  ):
     | Promise<readonly CommandSkillSummary[]>
     | readonly CommandSkillSummary[];
 }
@@ -113,9 +115,10 @@ async function listSessions(
 
 async function listMcpServers(
   options: CommandServiceOptions,
+  sessionId?: string,
 ): Promise<readonly CommandMcpServerSummary[]> {
   try {
-    const servers = await (options.mcps?.listServers() ?? []);
+    const servers = await (options.mcps?.listServers(sessionId) ?? []);
     return servers
       .map(sanitizeCommandMcpServerSummary)
       .filter((server): server is CommandMcpServerSummary => server !== null);
@@ -126,9 +129,10 @@ async function listMcpServers(
 
 async function listSkills(
   options: CommandServiceOptions,
+  sessionId?: string,
 ): Promise<readonly CommandSkillSummary[]> {
   try {
-    const skills = await (options.skills?.listUserInvocable() ?? []);
+    const skills = await (options.skills?.listUserInvocable(sessionId) ?? []);
     return skills
       .map(sanitizeCommandSkillSummary)
       .filter((skill): skill is CommandSkillSummary => skill !== null);
@@ -311,9 +315,9 @@ async function handleStatus(
   ] = await Promise.all([
     listModels(options, invocation.sessionId),
     currentModel(options, invocation.sessionId),
-    options.tools?.listTools() ?? [],
-    listSkills(options),
-    listMcpServers(options),
+    options.tools?.listTools(invocation.sessionId) ?? [],
+    listSkills(options, invocation.sessionId),
+    listMcpServers(options, invocation.sessionId),
     getStatusContextWindowUsage(options, invocation.sessionId),
     getStatusPromptCacheUsage(options, invocation.sessionId),
     options.getProjectRoot?.() ?? null,
@@ -352,10 +356,11 @@ async function handleHelp(
 async function handleMcps(
   options: CommandServiceOptions,
   context: CommandRunContext,
+  sessionId?: string,
 ): Promise<void> {
   context.emitOutput(
     dataOutput("mcps", {
-      servers: await listMcpServers(options),
+      servers: await listMcpServers(options, sessionId),
     }),
   );
 }
@@ -363,8 +368,9 @@ async function handleMcps(
 async function handleSkills(
   helpers: BuiltinHandlerHelpers,
   context: CommandRunContext,
+  sessionId?: string,
 ): Promise<void> {
-  const skills = await (helpers.listSlashInvocableSkills?.() ?? []);
+  const skills = await (helpers.listSlashInvocableSkills?.(sessionId) ?? []);
   context.emitOutput(
     dataOutput("skills", {
       skills: skills.map((skill) => ({
@@ -775,14 +781,14 @@ export function createBuiltinHandlers(
     },
     {
       id: "mcps",
-      execute(_invocation, context): Promise<void> {
-        return handleMcps(options, context);
+      execute(invocation, context): Promise<void> {
+        return handleMcps(options, context, invocation.sessionId);
       },
     },
     {
       id: "skills",
-      execute(_invocation, context): Promise<void> {
-        return handleSkills(helpers, context);
+      execute(invocation, context): Promise<void> {
+        return handleSkills(helpers, context, invocation.sessionId);
       },
     },
     {

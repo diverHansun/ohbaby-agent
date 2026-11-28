@@ -46,7 +46,9 @@ export interface WorkspacePromptSchedulerOptions {
   };
   readonly currentRunInputs?: CurrentRunInputStore;
   readonly expandUserParts?: (
-    record: Pick<PromptSubmissionRecord, "text" | "namingSource">,
+    record: Pick<PromptSubmissionRecord, "text" | "namingSource"> & {
+      readonly sessionId?: string;
+    },
   ) => Promise<readonly UserTextPartInput[] | undefined>;
   /** Synchronous goal qualification inside the existing session owner boundary. */
   readonly resolveSteerTarget?: (
@@ -321,7 +323,7 @@ export class WorkspacePromptScheduler {
         slashSkillUsage(input.namingSource) && this.options.expandUserParts;
       const prepared =
         prepareSkill && this.options.resolveSteerTarget?.(sessionId)
-          ? await prepareSkill(input)
+          ? await prepareSkill({ ...input, sessionId })
           : undefined;
       const persist = (): Promise<AcceptedWorkspacePrompt> =>
         this.commit(sessionId, async () => {

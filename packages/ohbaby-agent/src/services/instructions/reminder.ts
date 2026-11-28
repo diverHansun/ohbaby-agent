@@ -1,3 +1,4 @@
+import { isDefaultDirectory } from "../../paths/default-directory.js";
 import type { ReminderBody, ReminderProvider } from "../reminder/index.js";
 import { loadInstructions } from "./loader.js";
 import {
@@ -23,7 +24,12 @@ export function createInstructionsReminderProvider({
     kind: "snapshot",
     audience: "both",
     async collect(context, previousKey): Promise<ReminderBody | undefined> {
-      const projectDirectory = context.projectRoot ?? context.directory;
+      const candidate =
+        context.configScope === "global"
+          ? undefined
+          : (context.projectRoot ?? context.directory);
+      const projectDirectory =
+        candidate && !isDefaultDirectory(candidate) ? candidate : undefined;
       const reports = new Map<string, () => void>();
       const sources = await loadInstructions({
         ...options,

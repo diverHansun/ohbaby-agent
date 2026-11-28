@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
+  isDefaultDirectory,
   resolveOhbabyHome,
   resolveProjectOhbabyRoot,
 } from "../../paths/index.js";
@@ -91,19 +92,26 @@ export type SettingsDomain =
 export type SettingsConfigVersions = Readonly<Record<SettingsDomain, string>>;
 
 export function settingsConfigVersion(
-  projectDirectory: string,
+  projectDirectory?: string | null,
 ): Promise<SettingsConfigVersions> {
   return coordinateModelConfig(undefined, async () => {
     assertModelConfigConsistent();
     const globalRoot = resolveOhbabyHome();
-    const projectRoot = resolveProjectOhbabyRoot(projectDirectory);
+    const projectRoot =
+      projectDirectory && !isDefaultDirectory(projectDirectory)
+        ? resolveProjectOhbabyRoot(projectDirectory)
+        : null;
     const hash = (values: readonly (string | undefined)[]): string =>
       createHash("sha256").update(JSON.stringify(values)).digest("hex");
     const layered = async (directory: string): Promise<string> =>
       hash(
         await Promise.all([
           readOptionalConfigFile(join(globalRoot, directory, "settings.json")),
-          readOptionalConfigFile(join(projectRoot, directory, "settings.json")),
+          projectRoot === null
+            ? Promise.resolve(undefined)
+            : readOptionalConfigFile(
+                join(projectRoot, directory, "settings.json"),
+              ),
         ]),
       );
     const [model, env, search, mcp, agents, skills] = await Promise.all([

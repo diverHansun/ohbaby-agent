@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { EnvironmentInfo } from "../../core/system-prompt/types.js";
 import type { MessageWithParts } from "../../core/message/index.js";
 import { isSystemReminderMessage } from "../../core/message/origin.js";
@@ -17,6 +18,7 @@ export type ReminderType = (typeof REMINDER_ORDER)[number];
 export interface ReminderContext {
   readonly directory?: string;
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly sessionScratchDirectory?: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly environment?: EnvironmentInfo;

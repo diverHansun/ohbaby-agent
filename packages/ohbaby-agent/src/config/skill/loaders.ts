@@ -40,8 +40,8 @@ export const PROJECT_SKILL_CONFIG_DIRECTORY_PRIORITY =
 export interface LoadSkillConfigOptions {
   readonly globalPath?: string;
   readonly homeDirectory?: string;
-  readonly projectDirectory?: string;
-  readonly projectPath?: string;
+  readonly projectDirectory?: string | null;
+  readonly projectPath?: string | null;
 }
 
 export interface LoadSkillConfigFromPathOptions {
@@ -120,14 +120,17 @@ export function getDefaultSkillDirectories(
   input: {
     readonly environment?: Readonly<Record<string, string | undefined>>;
     readonly homeDirectory?: string;
-    readonly projectDirectory?: string;
+    readonly projectDirectory?: string | null;
   } = {},
 ): readonly SkillDirectoryConfig[] {
   const homeDirectory = input.homeDirectory ?? os.homedir();
   const environment = input.environment ?? process.env;
-  const projectDirectory = input.projectDirectory ?? process.cwd();
+  const projectDirectory =
+    input.projectDirectory === null
+      ? null
+      : (input.projectDirectory ?? process.cwd());
 
-  return [
+  const userDirectories: SkillDirectoryConfig[] = [
     {
       path: getCodexHomeSkillsDirectory(homeDirectory, environment),
       priority: PRIORITY["codex-home"],
@@ -158,6 +161,12 @@ export function getDefaultSkillDirectories(
       scope: "user",
       source: "user-native",
     },
+  ];
+  if (projectDirectory === null) {
+    return userDirectories;
+  }
+  return [
+    ...userDirectories,
     {
       path: path.join(projectDirectory, ".claude", SKILLS_DIR_NAME),
       priority: PRIORITY["project-compatible"],
@@ -279,14 +288,20 @@ export async function loadSkillConfig(
   const globalPath =
     options.globalPath ?? getGlobalSkillConfigPath(options.homeDirectory);
   const projectPath =
-    options.projectPath ?? getProjectSkillConfigPath(options.projectDirectory);
+    options.projectPath === null ||
+    (options.projectPath === undefined && options.projectDirectory === null)
+      ? null
+      : (options.projectPath ??
+        getProjectSkillConfigPath(options.projectDirectory ?? undefined));
   const [globalConfig, projectConfig] = await Promise.all([
     loadSkillConfigFromPath(globalPath, {
       defaultDirectoryPriority: GLOBAL_SKILL_CONFIG_DIRECTORY_PRIORITY,
     }),
-    loadSkillConfigFromPath(projectPath, {
-      defaultDirectoryPriority: PROJECT_SKILL_CONFIG_DIRECTORY_PRIORITY,
-    }),
+    projectPath === null
+      ? Promise.resolve(EMPTY_CONFIG)
+      : loadSkillConfigFromPath(projectPath, {
+          defaultDirectoryPriority: PROJECT_SKILL_CONFIG_DIRECTORY_PRIORITY,
+        }),
   ]);
 
   return mergeSkillConfigs(globalConfig, projectConfig);
@@ -319,16 +334,22 @@ export async function loadSkillConfigLenient(
   const globalPath =
     options.globalPath ?? getGlobalSkillConfigPath(options.homeDirectory);
   const projectPath =
-    options.projectPath ?? getProjectSkillConfigPath(options.projectDirectory);
+    options.projectPath === null ||
+    (options.projectPath === undefined && options.projectDirectory === null)
+      ? null
+      : (options.projectPath ??
+        getProjectSkillConfigPath(options.projectDirectory ?? undefined));
   const [globalConfig, projectConfig] = await Promise.all([
     loadSkillConfigFromPathLenient(globalPath, {
       defaultDirectoryPriority: GLOBAL_SKILL_CONFIG_DIRECTORY_PRIORITY,
       onWarning: options.onWarning,
     }),
-    loadSkillConfigFromPathLenient(projectPath, {
-      defaultDirectoryPriority: PROJECT_SKILL_CONFIG_DIRECTORY_PRIORITY,
-      onWarning: options.onWarning,
-    }),
+    projectPath === null
+      ? Promise.resolve(EMPTY_CONFIG)
+      : loadSkillConfigFromPathLenient(projectPath, {
+          defaultDirectoryPriority: PROJECT_SKILL_CONFIG_DIRECTORY_PRIORITY,
+          onWarning: options.onWarning,
+        }),
   ]);
 
   return mergeSkillConfigs(globalConfig, projectConfig);

@@ -21,9 +21,9 @@ const EMPTY_CONFIG: AgentsConfig = { agents: {} };
 
 export interface LoadAgentConfigOptions {
   readonly globalPath?: string;
-  readonly projectPath?: string;
+  readonly projectPath?: string | null;
   readonly homeDirectory?: string;
-  readonly projectDirectory?: string;
+  readonly projectDirectory?: string | null;
 }
 
 export function getGlobalAgentsConfigPath(homeDirectory?: string): string {
@@ -107,10 +107,16 @@ export async function loadAgentConfigWithOrigins(
   const globalPath =
     options.globalPath ?? getGlobalAgentsConfigPath(options.homeDirectory);
   const projectPath =
-    options.projectPath ?? getProjectAgentsConfigPath(options.projectDirectory);
+    options.projectPath === null ||
+    (options.projectPath === undefined && options.projectDirectory === null)
+      ? null
+      : (options.projectPath ??
+        getProjectAgentsConfigPath(options.projectDirectory ?? undefined));
   const [globalConfig, projectConfig] = await Promise.all([
     loadAgentsConfigFromPath(globalPath),
-    loadAgentsConfigFromPath(projectPath),
+    projectPath === null
+      ? Promise.resolve(EMPTY_CONFIG)
+      : loadAgentsConfigFromPath(projectPath),
   ]);
 
   return {

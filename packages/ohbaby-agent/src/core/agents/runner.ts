@@ -179,6 +179,10 @@ export async function runAgent(
   const tools = await deps.toolScheduler.getAvailableTools({
     agentName: input.agentName,
     isSubagent: scope.isSubagent,
+    sessionId: scope.sessionId,
+    contextScopeId: scope.contextScopeId,
+    runId: input.runId,
+    configScope: input.configScope,
   });
 
   input.preparationSignal?.throwIfAborted();
@@ -218,6 +222,7 @@ export async function runAgent(
         (scope.isSubagent ? input.environment?.workdir : undefined) ??
         input.projectRoot,
       projectRoot: input.projectRoot,
+      configScope: input.configScope,
       isSubagent: scope.isSubagent,
       ...(userMessageId === undefined
         ? {}

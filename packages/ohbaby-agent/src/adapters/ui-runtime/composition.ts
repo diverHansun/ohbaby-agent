@@ -77,6 +77,7 @@ import {
   type PermissionPort,
   type Tool,
   type ToolDefinition,
+  type ToolResolutionScope,
 } from "../../core/tool-scheduler/index.js";
 import type {
   PermissionManager,
@@ -126,7 +127,10 @@ import {
   getDefaultSkillDirectories,
   getSearchConfig,
   loadSkillConfigLenient,
+  resolveInstanceConfigProjectDirectory,
+  resolveSessionConfigScope,
   toSearchProviderConfig,
+  type SessionConfigScope,
 } from "../../config/index.js";
 import {
   createInMemoryRunLedger,
@@ -188,6 +192,8 @@ export interface UiRuntimeCompositionOptions {
   readonly onSubagentStateChanged?: (parentSessionId: string) => void;
   readonly logger?: Logger;
   readonly agentManager?: AgentManager;
+  readonly globalAgentManager?: AgentManager;
+  readonly configProjectDirectory?: string | null;
   readonly createSubagentId?: () => string;
   readonly bus: BusInstance;
   readonly contextManager?: ContextManager;
@@ -207,6 +213,8 @@ export interface UiRuntimeCompositionOptions {
   readonly hookExecutor?: HookExecutor;
   readonly onStepUsage?: RunStepUsageObserver;
   readonly mcpManager?: McpManagerPort;
+  readonly globalMcpManager?: McpManagerPort;
+  readonly lazyMcpLoading?: boolean;
   readonly permission?: PermissionPort;
   readonly permissionManager?: PermissionManager;
   readonly permissionState: PermissionStateStore;
@@ -215,6 +223,7 @@ export interface UiRuntimeCompositionOptions {
   readonly sessionManager?: Pick<SessionManager, "create" | "get"> &
     Partial<Pick<SessionManager, "ensureRoot">>;
   readonly skillRegistry?: SkillRegistryPort;
+  readonly globalSkillRegistry?: SkillRegistryPort;
   readonly streamBridge?: StreamBridge;
   readonly workdir?: string;
   /** goal 记录的持久化；缺省用内存实现（与 messageManager 的缺省姿态一致）。 */
@@ -242,6 +251,7 @@ export interface McpManagerPort {
   getServerDetails?(): Promise<
     readonly { readonly name: string; readonly config: McpServerConfig }[]
   >;
+  hasStarted?(): boolean;
   onChange?(listener: () => void | Promise<void>): () => void;
   readResource?: McpResourceReader["readResource"];
 }
@@ -313,7 +323,7 @@ function mcpStatusToSummary(
 
 export async function loadConfiguredSkillDirectories(input: {
   readonly onNotice?: UiRuntimeCompositionOptions["onNotice"];
-  readonly projectDirectory?: string;
+  readonly projectDirectory?: string | null;
 }): Promise<readonly SkillSearchDirectory[]> {
   const defaultDirectories = getDefaultSkillDirectories({
     projectDirectory: input.projectDirectory,
@@ -333,18 +343,70 @@ export async function loadConfiguredSkillDirectories(input: {
   return [...defaultDirectories, ...config.directories];
 }
 
+interface ScopedSkillTools {
+  readonly skill: Tool;
+  readonly skillResource: Tool;
+}
+
+interface ScopedMcpView {
+  readonly manager: McpManagerPort;
+  readonly menu: McpToolMenu;
+  readonly toolsByName: Map<string, Tool>;
+  readonly resourceTool?: Tool;
+  readonly promptTool?: Tool;
+  loaded: boolean;
+  refresh(): Promise<void>;
+  ensureLoaded(): Promise<void>;
+  unsubscribe?: () => void;
+}
+
 export async function createUiRuntimeComposition(
   options: UiRuntimeCompositionOptions,
 ): Promise<UiRuntimeComposition> {
-  const agentManager =
-    options.agentManager ??
-    new AgentManager({
-      registry: new AgentRegistry({
-        configLoader: (): ReturnType<typeof loadAgentConfigWithOrigins> =>
-          loadAgentConfigWithOrigins({ projectDirectory: options.workdir }),
-      }),
-    });
-  await agentManager.initialize();
+  const configProjectDirectory =
+    options.configProjectDirectory !== undefined
+      ? resolveInstanceConfigProjectDirectory(options.configProjectDirectory)
+      : options.workdir !== undefined
+        ? resolveInstanceConfigProjectDirectory(options.workdir)
+        : resolveInstanceConfigProjectDirectory(process.cwd());
+  const defaultViewScope: SessionConfigScope =
+    configProjectDirectory === null ? "global" : "project";
+
+  const globalAgentManager =
+    options.globalAgentManager ??
+    (configProjectDirectory === null && options.agentManager
+      ? options.agentManager
+      : new AgentManager({
+          registry: new AgentRegistry({
+            configLoader: (): ReturnType<typeof loadAgentConfigWithOrigins> =>
+              loadAgentConfigWithOrigins({ projectDirectory: null }),
+          }),
+        }));
+  const projectAgentManager =
+    configProjectDirectory === null
+      ? globalAgentManager
+      : (options.agentManager ??
+        new AgentManager({
+          registry: new AgentRegistry({
+            configLoader: (): ReturnType<typeof loadAgentConfigWithOrigins> =>
+              loadAgentConfigWithOrigins({
+                projectDirectory: configProjectDirectory,
+              }),
+          }),
+        }));
+  if (projectAgentManager === globalAgentManager) {
+    await projectAgentManager.initialize();
+  } else {
+    await Promise.all([
+      globalAgentManager.initialize(),
+      projectAgentManager.initialize(),
+    ]);
+  }
+  const agentManager = projectAgentManager;
+  const agentManagerFor = (scope?: SessionConfigScope): AgentManager =>
+    scope === "global" || configProjectDirectory === null
+      ? globalAgentManager
+      : projectAgentManager;
 
   const runLedger =
     options.runLedger ??
@@ -354,23 +416,169 @@ export async function createUiRuntimeComposition(
   const streamBridge =
     options.streamBridge ??
     createInMemoryStreamBridge({ heartbeatIntervalMs: 0 });
-  const mcpToolMenu = new McpToolMenu({
-    history: options.messageManager,
-    onError(error): void {
-      const detail =
-        error instanceof Error
-          ? `Loaded MCP tools could not be read from history: ${error.message}`
-          : "Loaded MCP tools could not be read from history";
-      options.onNotice?.({
-        key: `mcp:loaded-tools:${detail}`,
-        level: "warning",
-        message: detail,
-        source: "mcp",
-        title: "MCP tool recovery warning",
-      });
-    },
-  });
-  let registeredMcpToolNames = new Set<string>();
+  const createMcpMenu = (): McpToolMenu =>
+    new McpToolMenu({
+      history: options.messageManager,
+      onError(error): void {
+        const detail =
+          error instanceof Error
+            ? `Loaded MCP tools could not be read from history: ${error.message}`
+            : "Loaded MCP tools could not be read from history";
+        options.onNotice?.({
+          key: `mcp:loaded-tools:${detail}`,
+          level: "warning",
+          message: detail,
+          source: "mcp",
+          title: "MCP tool recovery warning",
+        });
+      },
+    });
+  const createMcpView = (manager: McpManagerPort): ScopedMcpView => {
+    const menu = createMcpMenu();
+    const toolsByName = new Map<string, Tool>();
+    let refreshRevision = 0;
+    let refreshRunner: Promise<void> | undefined;
+    const clearTools = (): void => {
+      toolsByName.clear();
+      menu.setAvailable([]);
+    };
+    const commitTools = (discoveredTools: readonly Tool[]): void => {
+      const admission = admitMcpTools(discoveredTools);
+      const nextToolNames = new Set(
+        admission.accepted.map((tool) => tool.name),
+      );
+      toolsByName.clear();
+      for (const tool of admission.accepted) {
+        toolsByName.set(tool.name, tool);
+      }
+      menu.setAvailable(
+        [...nextToolNames],
+        discoveredTools
+          .filter((tool) => nextToolNames.has(tool.name))
+          .map((tool) => {
+            const mcpFields = tool as Tool & {
+              readonly mcpServer?: unknown;
+              readonly mcpToolName?: unknown;
+            };
+            return {
+              description: tool.description,
+              localName: tool.name,
+              mcpServer:
+                typeof mcpFields.mcpServer === "string"
+                  ? mcpFields.mcpServer
+                  : "",
+              mcpToolName:
+                typeof mcpFields.mcpToolName === "string"
+                  ? mcpFields.mcpToolName
+                  : "",
+            };
+          }),
+      );
+      for (const rejected of admission.rejected) {
+        options.onNotice?.({
+          key: `mcp:tool-rejected:${rejected.name}:${rejected.reason}`,
+          level: "warning",
+          message:
+            "An MCP tool was not loaded because its metadata failed safety checks.",
+          source: "mcp",
+          title: "MCP tool blocked",
+        });
+      }
+    };
+    const view: ScopedMcpView = {
+      manager,
+      menu,
+      toolsByName,
+      ...(supportsMcpResourceAndPromptTools(manager)
+        ? {
+            resourceTool: createMcpResourceTool(manager),
+            promptTool: createMcpPromptTool(manager),
+          }
+        : {}),
+      loaded: false,
+      refresh(): Promise<void> {
+        refreshRevision += 1;
+        if (refreshRunner !== undefined) {
+          return refreshRunner;
+        }
+        refreshRunner = (async (): Promise<void> => {
+          let completedRevision = 0;
+          while (completedRevision < refreshRevision) {
+            const revision = refreshRevision;
+            let discoveredTools: readonly Tool[];
+            try {
+              discoveredTools = await manager.getAllTools();
+            } catch (error) {
+              if (revision !== refreshRevision) {
+                completedRevision = revision;
+                continue;
+              }
+              clearTools();
+              throw error;
+            }
+            if (revision === refreshRevision) {
+              commitTools(discoveredTools);
+              view.loaded = true;
+            }
+            completedRevision = revision;
+          }
+        })().finally(() => {
+          refreshRunner = undefined;
+        });
+        return refreshRunner;
+      },
+      async ensureLoaded(): Promise<void> {
+        if (view.loaded) return;
+        await view.refresh().catch((error: unknown) => {
+          options.onNotice?.({
+            key: `mcp:tool-refresh:${formatUnknown(error)}`,
+            level: "warning",
+            message: formatUnknown(error),
+            title: "MCP tool refresh failed",
+          });
+        });
+      },
+    };
+    return view;
+  };
+  const globalMcpManager: McpManagerPort =
+    options.globalMcpManager ??
+    (configProjectDirectory === null && options.mcpManager
+      ? options.mcpManager
+      : McpManager.getGlobalInstance());
+  const projectMcpManager: McpManagerPort =
+    configProjectDirectory === null
+      ? globalMcpManager
+      : (options.mcpManager ?? McpManager.getInstance(configProjectDirectory));
+  const globalMcpView = createMcpView(globalMcpManager);
+  const projectMcpView =
+    projectMcpManager === globalMcpManager
+      ? globalMcpView
+      : createMcpView(projectMcpManager);
+  const mcpViewFor = (scope?: SessionConfigScope): ScopedMcpView =>
+    scope === "global" || configProjectDirectory === null
+      ? globalMcpView
+      : projectMcpView;
+  const skillToolsByView: Partial<Record<SessionConfigScope, ScopedSkillTools>> =
+    {};
+  const resolveViewScopeSync = (
+    scope?: ToolResolutionScope,
+  ): SessionConfigScope => {
+    if (configProjectDirectory === null) return "global";
+    if (scope?.configScope) return scope.configScope;
+    if (scope?.runId) {
+      const runScope = runManager.getRunConfigScope(scope.runId);
+      if (runScope) return runScope;
+    }
+    if (scope?.sessionId) {
+      const activeScope = runManager.getActiveConfigScope(
+        scope.sessionId,
+        scope.contextScopeId,
+      );
+      if (activeScope) return activeScope;
+    }
+    return defaultViewScope;
+  };
   const sessionManager =
     options.sessionManager ??
     createInMemorySessionManager({
@@ -494,20 +702,55 @@ export async function createUiRuntimeComposition(
           ? "Subagents are not available in side chat."
           : "Goals are not available in side chat.";
       }
-      if (tool.source !== "mcp" || !registeredMcpToolNames.has(tool.name)) {
+      const viewScope = resolveViewScopeSync({
+        runId: request.runId,
+        sessionId: request.sessionId,
+        contextScopeId: request.contextScopeId,
+        configScope: request.configScope,
+      });
+      const mcpView = mcpViewFor(viewScope);
+      if (tool.source !== "mcp" || !mcpView.toolsByName.has(tool.name)) {
         return undefined;
       }
       const scope = {
         contextScopeId: request.contextScopeId,
         sessionId: request.sessionId,
       };
-      await mcpToolMenu.ensureLoaded(scope);
-      const loaded = mcpToolMenu.loadedNames(scope);
+      await mcpView.menu.ensureLoaded(scope);
+      const loaded = mcpView.menu.loadedNames(scope);
       return loaded.has(tool.name)
         ? undefined
         : "MCP tool is not loaded. Use select_tools to search or load it first.";
     },
-    agentTools: agentManager,
+    agentTools: {
+      getAgentConfig: (agentName, scope) =>
+        agentManagerFor(resolveViewScopeSync(scope)).getAgentConfig(agentName),
+    },
+    resolveScopedTool(toolName, scope) {
+      const viewScope = resolveViewScopeSync(scope);
+      const skillTools = skillToolsByView[viewScope];
+      if (toolName === "skill") return skillTools?.skill;
+      if (toolName === "skill_resource") return skillTools?.skillResource;
+      const mcpView = mcpViewFor(viewScope);
+      if (toolName === "mcp_resource") return mcpView.resourceTool;
+      if (toolName === "mcp_prompt") return mcpView.promptTool;
+      return mcpView.toolsByName.get(toolName);
+    },
+    listScopedTools(scope) {
+      const viewScope = resolveViewScopeSync(scope);
+      const skillTools = skillToolsByView[viewScope];
+      const mcpView = mcpViewFor(viewScope);
+      const result: Tool[] = [];
+      if (skillTools) {
+        result.push(skillTools.skill, skillTools.skillResource);
+      }
+      if (mcpView.resourceTool) result.push(mcpView.resourceTool);
+      if (mcpView.promptTool) result.push(mcpView.promptTool);
+      for (const tool of mcpView.toolsByName.values()) {
+        result.push(tool);
+      }
+      return result;
+    },
     bus: options.bus,
     permission: options.permissionManager
       ? permissionSource
@@ -692,45 +935,92 @@ export async function createUiRuntimeComposition(
     return runId ?? reservedRunIds.shift() ?? nextRunId();
   }
 
+  function resolveConfigScopeForSession(
+    sessionId: string,
+  ): Promise<SessionConfigScope> {
+    return resolveSessionConfigScope({
+      instanceProjectDirectory: configProjectDirectory,
+      sessionId,
+      lookupSession: (id) => sessionManager.get(id),
+    });
+  }
+
+  async function resolvePromptViewScope(input: {
+    readonly configScope?: SessionConfigScope;
+    readonly runId?: string;
+    readonly sessionId: string;
+    readonly contextScopeId?: string;
+  }): Promise<SessionConfigScope> {
+    if (configProjectDirectory === null) return "global";
+    if (input.configScope) return input.configScope;
+    if (input.runId) {
+      const runScope = runManager.getRunConfigScope(input.runId);
+      if (runScope) return runScope;
+    }
+    const activeScope = runManager.getActiveConfigScope(
+      input.sessionId,
+      input.contextScopeId,
+    );
+    if (activeScope) return activeScope;
+    return resolveConfigScopeForSession(input.sessionId);
+  }
+
   async function resolvePromptAgentName(input: {
     readonly agentName?: string;
+    readonly configScope?: SessionConfigScope;
     readonly isSubagent: boolean;
     readonly sessionId: string;
   }): Promise<string> {
     if (input.agentName) {
       return input.agentName;
     }
+    const manager = agentManagerFor(input.configScope);
     const sessionAgentName = (await sessionManager.get(input.sessionId))
       ?.agentName;
-    return (
-      sessionAgentName ??
-      (input.isSubagent ? "subagent" : agentManager.getDefault())
-    );
+    if (
+      sessionAgentName &&
+      (input.isSubagent || manager.get(sessionAgentName))
+    ) {
+      return sessionAgentName;
+    }
+    return input.isSubagent ? "subagent" : manager.getDefault();
   }
 
   async function resolvePromptTools(input: {
     readonly agentName?: string;
+    readonly configScope?: SessionConfigScope;
+    readonly runId?: string;
     readonly contextScopeId?: string;
     readonly isSubagent: boolean;
     readonly sessionId: string;
   }): Promise<readonly ToolDefinition[]> {
-    await skillRegistry.refresh?.();
-    const agentName = await resolvePromptAgentName(input);
+    const viewScope = await resolvePromptViewScope(input);
+    await skillRegistryFor(viewScope).refresh?.();
+    const mcpView = mcpViewFor(viewScope);
+    await mcpView.ensureLoaded();
+    const agentName = await resolvePromptAgentName({
+      ...input,
+      configScope: viewScope,
+    });
     const tools = await toolScheduler.getAvailableTools({
       agentName,
       isSubagent: input.isSubagent,
+      runId: input.runId,
+      sessionId: input.sessionId,
+      contextScopeId: input.contextScopeId,
+      configScope: viewScope,
     });
     const scope = {
       contextScopeId: input.contextScopeId,
       sessionId: input.sessionId,
     };
-    await mcpToolMenu.ensureLoaded(scope);
-    const loadedMcpTools = mcpToolMenu.loadedNames(scope, tools);
+    await mcpView.menu.ensureLoaded(scope);
+    const loadedMcpTools = mcpView.menu.loadedNames(scope, tools);
     // Order is computed, never remembered: fixed tools in registration order
     // (mcp_resource / mcp_prompt are fixed even though their source is "mcp"),
     // then loaded MCP tools in first-loaded order from history.
     const staticTools = tools.filter(
-      (tool) => !registeredMcpToolNames.has(tool.name),
+      (tool) => !mcpView.toolsByName.has(tool.name),
     );
     const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
     const loadedDefinitions = [...loadedMcpTools].flatMap((toolName) => {
@@ -743,8 +1033,10 @@ export async function createUiRuntimeComposition(
   async function resolvePrimaryContextTools(input: {
     readonly operation: "inspect context usage" | "manually compact context";
     readonly sessionId: string;
+    readonly configScope?: SessionConfigScope;
   }): Promise<{
     readonly agentName: string;
+    readonly configScope: SessionConfigScope;
     readonly toolNames: readonly string[];
     readonly tools: ReturnType<typeof toModelTools>;
     readonly toolDefinitions: readonly ToolDefinition[];
@@ -755,14 +1047,22 @@ export async function createUiRuntimeComposition(
         `Cannot ${input.operation} for subagent session: ${input.sessionId}`,
       );
     }
-    const agentName = session?.agentName ?? agentManager.getDefault();
+    const viewScope =
+      input.configScope ?? (await resolveConfigScopeForSession(input.sessionId));
+    const manager = agentManagerFor(viewScope);
+    const agentName =
+      session?.agentName && manager.get(session.agentName)
+        ? session.agentName
+        : manager.getDefault();
     const definitions = await resolvePromptTools({
       agentName,
+      configScope: viewScope,
       isSubagent: false,
       sessionId: input.sessionId,
     });
     return {
       agentName,
+      configScope: viewScope,
       toolNames: definitions.map((tool) => tool.name),
       tools: toModelTools(definitions),
       toolDefinitions: definitions,
@@ -771,22 +1071,32 @@ export async function createUiRuntimeComposition(
 
   async function resolveMcpToolNames(input: {
     readonly agentName?: string;
+    readonly configScope?: SessionConfigScope;
     readonly contextScopeId?: string;
     readonly isSubagent: boolean;
     readonly sessionId: string;
   }): Promise<readonly string[]> {
-    const agentName = await resolvePromptAgentName(input);
+    const viewScope = await resolvePromptViewScope(input);
+    const mcpView = mcpViewFor(viewScope);
+    await mcpView.ensureLoaded();
+    const agentName = await resolvePromptAgentName({
+      ...input,
+      configScope: viewScope,
+    });
     const tools = await toolScheduler.getAvailableTools({
       agentName,
       isSubagent: input.isSubagent,
+      sessionId: input.sessionId,
+      contextScopeId: input.contextScopeId,
+      configScope: viewScope,
     });
     const scope = {
       contextScopeId: input.contextScopeId,
       sessionId: input.sessionId,
     };
-    await mcpToolMenu.ensureLoaded(scope);
-    const loadedMcpTools = mcpToolMenu.loadedNames(scope, tools);
-    return mcpToolMenu
+    await mcpView.menu.ensureLoaded(scope);
+    const loadedMcpTools = mcpView.menu.loadedNames(scope, tools);
+    return mcpView.menu
       .selectableNames(tools)
       .filter((toolName) => !loadedMcpTools.has(toolName));
   }
@@ -803,12 +1113,13 @@ export async function createUiRuntimeComposition(
     agentNameResolver(input) {
       return resolvePromptAgentName(input);
     },
-    agentPromptResolver(agentName) {
-      return agentManager.get(agentName)?.prompt;
+    agentPromptResolver(agentName, input) {
+      return agentManagerFor(input.configScope).get(agentName)?.prompt;
     },
-    availableSubagentRolesProvider() {
+    availableSubagentRolesProvider(input) {
+      const manager = agentManagerFor(input.configScope);
       return SUBAGENT_ROLES.map((role) => {
-        const agent = agentManager.get(role);
+        const agent = manager.get(role);
         return {
           default: role === DEFAULT_SUBAGENT_ROLE,
           description: agent?.description ?? `${role} subagent`,
@@ -838,7 +1149,8 @@ export async function createUiRuntimeComposition(
         createMcpCatalogReminderProvider(resolveMcpToolNames),
         createTodoReminderProvider(todoWorkScopes),
         createSkillUsageReminderProvider({
-          getSkill: (name) => skillRegistry.get(name),
+          getSkill: (name, configScope) =>
+            skillRegistryFor(configScope).get(name),
           canInvokeSkill: async (context) =>
             (await resolvePromptTools(context)).some(
               (tool) => tool.name === "skill" && tool.source === "skill",
@@ -871,6 +1183,8 @@ export async function createUiRuntimeComposition(
     messageManager: options.messageManager,
     resolveTools: async (input): Promise<ResolvedStepTools> => {
       const definitions = await resolvePromptTools({
+        runId: input.runId,
+        configScope: input.configScope,
         agentName: input.agentName,
         contextScopeId: input.contextScopeId,
         isSubagent: input.isSubagent ?? false,
@@ -885,16 +1199,18 @@ export async function createUiRuntimeComposition(
   });
 
   const runManager: RunManager = new RunManager({
-    async restoreSkillTrust(lease) {
+    async restoreSkillTrust(lease, configScope) {
       const history = await options.messageManager.listBySession(
         lease.sessionId,
         { contextScopeId: lease.contextScopeId },
       );
+      const viewScope =
+        configScope ?? (await resolveConfigScopeForSession(lease.sessionId));
       await trustLoadedSkills(
         inputStore
           ? await inputStore.filterModelHistory(history)
           : history.filter((message) => !message.info.runtimeInput),
-        skillRegistry,
+        skillRegistryFor(viewScope),
         lease,
       );
     },
@@ -960,7 +1276,7 @@ export async function createUiRuntimeComposition(
                         identity.sessionId,
                         ids,
                       ),
-                      skillRegistry,
+                      skillRegistryFor(identity.configScope),
                       identity.sandboxLease,
                     );
                 },
@@ -1032,6 +1348,8 @@ export async function createUiRuntimeComposition(
   });
   const agentService = new AgentService({
     agentManager,
+    getAgentManager: agentManagerFor,
+    resolveConfigScope: resolveConfigScopeForSession,
     instanceFactory: agentInstanceFactory,
     sessionManager,
   });
@@ -1086,7 +1404,10 @@ export async function createUiRuntimeComposition(
         sessionId: input.sessionId,
       });
       contextManager.disposeScope(input.sessionId, input.contextScopeId);
-      mcpToolMenu.disposeScope(input.sessionId, input.contextScopeId);
+      globalMcpView.menu.disposeScope(input.sessionId, input.contextScopeId);
+      if (projectMcpView !== globalMcpView) {
+        projectMcpView.menu.disposeScope(input.sessionId, input.contextScopeId);
+      }
       todoService.releaseScope(input.sessionId, input.contextScopeId);
     };
     if (!cleanup.confirmed)
@@ -1153,6 +1474,9 @@ export async function createUiRuntimeComposition(
       }
       return {
         directories,
+        configScope:
+          runManager.getRunConfigScope(input.requesterRunId) ??
+          (await resolveConfigScopeForSession(run.sessionId)),
         rootRunId: run.runId,
         rootSessionId: run.sessionId,
         goalId:
@@ -1181,6 +1505,7 @@ export async function createUiRuntimeComposition(
       options.resolveRunModel({ sessionId }),
     resolveSubagentSetting: options.resolveSubagentSetting,
     agentManager,
+    getAgentManager: agentManagerFor,
     createSubagentId: options.createSubagentId,
     createRunId: options.createRunId,
     instanceFactory: agentInstanceFactory,
@@ -1195,7 +1520,10 @@ export async function createUiRuntimeComposition(
 
   function resetRewoundSessionState(sessionId: string): void {
     contextManager.disposeSession(sessionId);
-    mcpToolMenu.disposeSession(sessionId);
+    globalMcpView.menu.disposeSession(sessionId);
+    if (projectMcpView !== globalMcpView) {
+      projectMcpView.menu.disposeSession(sessionId);
+    }
     todoService.release(sessionId);
     todoWorkScopes.release(sessionId);
   }
@@ -1317,150 +1645,129 @@ export async function createUiRuntimeComposition(
   })) {
     toolScheduler.register(tool);
   }
-  toolScheduler.register(createSelectToolsTool(mcpToolMenu));
+  toolScheduler.register(
+    createSelectToolsTool(async (context) => {
+      const viewScope = resolveViewScopeSync({
+        runId: context.runId,
+        sessionId: context.sessionId,
+        contextScopeId: context.contextScopeId,
+        configScope: context.configScope,
+      });
+      const mcpView = mcpViewFor(viewScope);
+      await mcpView.ensureLoaded();
+      return mcpView.menu;
+    }),
+  );
   const skillLogger = createSkillLogger(options.onNotice);
-  const skillRegistry =
-    options.skillRegistry ??
-    new SkillRegistry({
-      loader: new SkillLoader({
-        directories: await loadConfiguredSkillDirectories({
-          onNotice: options.onNotice,
-          projectDirectory: options.workdir,
-        }),
-        ...(skillLogger ? { logger: skillLogger } : {}),
-      }),
-    });
-  async function refreshSkillTools(): Promise<void> {
-    toolScheduler.register(await createSkillTool(skillRegistry));
-    toolScheduler.register(createSkillResourceTool(skillRegistry));
-  }
-
-  await refreshSkillTools();
-  const unsubscribeSkills = skillRegistry.onChange(() => {
-    return refreshSkillTools().catch((error: unknown) => {
-      options.onNotice?.({
-        key: `skill:tool-refresh:${formatUnknown(error)}`,
-        level: "warning",
-        message: formatUnknown(error),
-        title: "Skill tool refresh failed",
-      });
-      throw error;
-    });
-  });
-
-  const mcpManager: McpManagerPort =
-    options.mcpManager ??
-    McpManager.getInstance(options.workdir ?? process.cwd());
-  let mcpRefreshRevision = 0;
-  let mcpRefreshRunner: Promise<void> | undefined;
-  function clearMcpTools(): void {
-    for (const toolName of registeredMcpToolNames) {
-      toolScheduler.unregister(toolName);
-    }
-    registeredMcpToolNames = new Set();
-    mcpToolMenu.setAvailable([]);
-  }
-
-  function commitMcpTools(discoveredTools: readonly Tool[]): void {
-    const admission = admitMcpTools(discoveredTools);
-    const nextToolNames = new Set(admission.accepted.map((tool) => tool.name));
-    for (const toolName of registeredMcpToolNames) {
-      if (!nextToolNames.has(toolName)) {
-        toolScheduler.unregister(toolName);
-      }
-    }
-    for (const tool of admission.accepted) {
-      toolScheduler.register(tool);
-    }
-    registeredMcpToolNames = nextToolNames;
-    mcpToolMenu.setAvailable(
-      [...nextToolNames],
-      discoveredTools
-        .filter((tool) => nextToolNames.has(tool.name))
-        .map((tool) => {
-          const mcpFields = tool as Tool & {
-            readonly mcpServer?: unknown;
-            readonly mcpToolName?: unknown;
-          };
-          return {
-            description: tool.description,
-            localName: tool.name,
-            mcpServer:
-              typeof mcpFields.mcpServer === "string"
-                ? mcpFields.mcpServer
-                : "",
-            mcpToolName:
-              typeof mcpFields.mcpToolName === "string"
-                ? mcpFields.mcpToolName
-                : "",
-          };
-        }),
-    );
-    for (const rejected of admission.rejected) {
-      options.onNotice?.({
-        key: `mcp:tool-rejected:${rejected.name}:${rejected.reason}`,
-        level: "warning",
-        message:
-          "An MCP tool was not loaded because its metadata failed safety checks.",
-        source: "mcp",
-        title: "MCP tool blocked",
-      });
+  const globalSkillRegistry: SkillRegistryPort =
+    options.globalSkillRegistry ??
+    (configProjectDirectory === null && options.skillRegistry
+      ? options.skillRegistry
+      : new SkillRegistry({
+          loader: new SkillLoader({
+            directories: await loadConfiguredSkillDirectories({
+              onNotice: options.onNotice,
+              projectDirectory: null,
+            }),
+            ...(skillLogger ? { logger: skillLogger } : {}),
+          }),
+        }));
+  const projectSkillRegistry: SkillRegistryPort =
+    configProjectDirectory === null
+      ? globalSkillRegistry
+      : (options.skillRegistry ??
+        new SkillRegistry({
+          loader: new SkillLoader({
+            directories: await loadConfiguredSkillDirectories({
+              onNotice: options.onNotice,
+              projectDirectory: configProjectDirectory,
+            }),
+            ...(skillLogger ? { logger: skillLogger } : {}),
+          }),
+        }));
+  const skillRegistryFor = (scope?: SessionConfigScope): SkillRegistryPort =>
+    scope === "global" || configProjectDirectory === null
+      ? globalSkillRegistry
+      : projectSkillRegistry;
+  async function refreshSkillToolsFor(
+    scope: SessionConfigScope,
+  ): Promise<void> {
+    const registry = skillRegistryFor(scope);
+    const tools: ScopedSkillTools = {
+      skill: await createSkillTool(registry),
+      skillResource: createSkillResourceTool(registry),
+    };
+    skillToolsByView[scope] = tools;
+    if (projectSkillRegistry === globalSkillRegistry) {
+      skillToolsByView.global = tools;
+      skillToolsByView.project = tools;
     }
   }
 
-  function refreshMcpTools(): Promise<void> {
-    mcpRefreshRevision += 1;
-    if (mcpRefreshRunner !== undefined) {
-      return mcpRefreshRunner;
-    }
-    mcpRefreshRunner = (async (): Promise<void> => {
-      let completedRevision = 0;
-      while (completedRevision < mcpRefreshRevision) {
-        const revision = mcpRefreshRevision;
-        let discoveredTools: readonly Tool[];
-        try {
-          discoveredTools = await mcpManager.getAllTools();
-        } catch (error) {
-          if (revision !== mcpRefreshRevision) {
-            completedRevision = revision;
-            continue;
-          }
-          clearMcpTools();
+  const skillUnsubscribers: (() => void)[] = [];
+  if (projectSkillRegistry === globalSkillRegistry) {
+    await refreshSkillToolsFor("global");
+    skillUnsubscribers.push(
+      globalSkillRegistry.onChange(() => {
+        return refreshSkillToolsFor("global").catch((error: unknown) => {
+          options.onNotice?.({
+            key: `skill:tool-refresh:${formatUnknown(error)}`,
+            level: "warning",
+            message: formatUnknown(error),
+            title: "Skill tool refresh failed",
+          });
           throw error;
-        }
-        if (revision === mcpRefreshRevision) {
-          commitMcpTools(discoveredTools);
-        }
-        completedRevision = revision;
-      }
-    })().finally(() => {
-      mcpRefreshRunner = undefined;
-    });
-    return mcpRefreshRunner;
+        });
+      }),
+    );
+  } else {
+    await Promise.all([
+      refreshSkillToolsFor("global"),
+      refreshSkillToolsFor("project"),
+    ]);
+    for (const scope of ["global", "project"] as const) {
+      skillUnsubscribers.push(
+        skillRegistryFor(scope).onChange(() => {
+          return refreshSkillToolsFor(scope).catch((error: unknown) => {
+            options.onNotice?.({
+              key: `skill:tool-refresh:${formatUnknown(error)}`,
+              level: "warning",
+              message: formatUnknown(error),
+              title: "Skill tool refresh failed",
+            });
+            throw error;
+          });
+        }),
+      );
+    }
   }
 
-  await refreshMcpTools().catch((error: unknown) => {
-    options.onNotice?.({
-      key: `mcp:tool-refresh:${formatUnknown(error)}`,
-      level: "warning",
-      message: formatUnknown(error),
-      title: "MCP tool refresh failed",
-    });
-  });
-  const unsubscribeMcp = mcpManager.onChange?.(() => {
-    return refreshMcpTools().catch((error: unknown) => {
+  const mcpViews =
+    projectMcpView === globalMcpView
+      ? [globalMcpView]
+      : [globalMcpView, projectMcpView];
+  if (!options.lazyMcpLoading) {
+    await projectMcpView.refresh().catch((error: unknown) => {
       options.onNotice?.({
         key: `mcp:tool-refresh:${formatUnknown(error)}`,
         level: "warning",
         message: formatUnknown(error),
         title: "MCP tool refresh failed",
       });
-      throw error;
     });
-  });
-  if (supportsMcpResourceAndPromptTools(mcpManager)) {
-    toolScheduler.register(createMcpResourceTool(mcpManager));
-    toolScheduler.register(createMcpPromptTool(mcpManager));
+  }
+  for (const view of mcpViews) {
+    view.unsubscribe = view.manager.onChange?.(() => {
+      return view.refresh().catch((error: unknown) => {
+        options.onNotice?.({
+          key: `mcp:tool-refresh:${formatUnknown(error)}`,
+          level: "warning",
+          message: formatUnknown(error),
+          title: "MCP tool refresh failed",
+        });
+        throw error;
+      });
+    });
   }
 
   let admissionClosed = false;
@@ -1480,6 +1787,7 @@ export async function createUiRuntimeComposition(
     getSubagentExecutionBudget: (executionId) =>
       subagentHost.getExecutionBudget(executionId),
     agentManager,
+    getAgentManager: agentManagerFor,
     goals: goalService,
     todos: todoService,
     runLedger,
@@ -1570,6 +1878,7 @@ export async function createUiRuntimeComposition(
           agentName: resolved.agentName,
           directory: input.workdir ?? input.projectRoot,
           projectRoot: input.projectRoot,
+          configScope: resolved.configScope,
           force: input.force ?? true,
           isSubagent: false,
           modelId: runModel.client.config.model,
@@ -1603,6 +1912,7 @@ export async function createUiRuntimeComposition(
         input.workdir ?? input.projectRoot,
         {
           projectRoot: input.projectRoot,
+          configScope: resolved.configScope,
           runModel,
           modelOrigin: {
             provider: runModel.client.config.provider,
@@ -1624,14 +1934,15 @@ export async function createUiRuntimeComposition(
       });
     },
 
-    async listMcpServerSummaries(): Promise<
-      readonly CommandMcpServerSummary[]
-    > {
-      const statuses = await mcpManager.getStatus?.();
+    async listMcpServerSummaries(
+      input = {},
+    ): Promise<readonly CommandMcpServerSummary[]> {
+      const mcpView = mcpViewFor(input.configScope ?? defaultViewScope);
+      const statuses = await mcpView.manager.getStatus?.();
       if (!statuses) {
         return [];
       }
-      const configs = (await mcpManager.getServerDetails?.())?.map(
+      const configs = (await mcpView.manager.getServerDetails?.())?.map(
         (server) => server.config,
       );
       return Object.entries(statuses)
@@ -1644,8 +1955,19 @@ export async function createUiRuntimeComposition(
     async listToolSummaries(
       input = {},
     ): Promise<readonly CommandToolSummary[]> {
+      const viewScope =
+        input.configScope ??
+        (input.sessionId
+          ? await resolveConfigScopeForSession(input.sessionId)
+          : defaultViewScope);
+      await skillRegistryFor(viewScope).refresh?.();
+      await mcpViewFor(viewScope).ensureLoaded();
       return (
-        await toolScheduler.getAvailableTools({ agentName: input.agentName })
+        await toolScheduler.getAvailableTools({
+          agentName: input.agentName,
+          sessionId: input.sessionId,
+          configScope: viewScope,
+        })
       ).map((tool) => ({
         category: tool.category,
         description: tool.description,
@@ -1843,8 +2165,12 @@ export async function createUiRuntimeComposition(
       closeAdmission();
       if (disposal) return disposal;
       unsubscribeSessionRemoved();
-      unsubscribeSkills();
-      unsubscribeMcp?.();
+      for (const unsubscribe of skillUnsubscribers) {
+        unsubscribe();
+      }
+      for (const view of mcpViews) {
+        view.unsubscribe?.();
+      }
       permissionSource.dispose();
       todoService.dispose();
       todoWorkScopes.dispose();

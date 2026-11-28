@@ -40,6 +40,7 @@ export type {
   ToolExecutionOwner,
   ToolExecutionResult,
   ToolRegistry,
+  ToolResolutionScope,
   ToolScheduler as ToolSchedulerInstance,
   ToolSchedulerConfig,
   ToolSchedulerOptions,

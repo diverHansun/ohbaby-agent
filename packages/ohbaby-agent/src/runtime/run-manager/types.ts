@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { RunModel } from "../../core/run-model.js";
 import type { ReasoningConfig } from "ohbaby-llm";
 import type { ReasoningIntent } from "ohbaby-llm";
@@ -52,6 +53,7 @@ export interface CreateRunOptions {
   readonly directory: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly modelId: string;
   readonly tools?: LifecycleSessionParams["tools"];
 }
@@ -120,6 +122,7 @@ export interface RunContext {
   readonly directory: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
+  readonly configScope?: SessionConfigScope;
   readonly modelId: string;
   readonly tools?: LifecycleSessionParams["tools"];
 }
@@ -158,7 +161,10 @@ export interface RunManagerDeps {
   readonly currentRunInputs?: {
     close(runId: string, reason: string): Promise<void>;
   };
-  readonly restoreSkillTrust?: (lease: SandboxLease) => Promise<void>;
+  readonly restoreSkillTrust?: (
+    lease: SandboxLease,
+    configScope?: SessionConfigScope,
+  ) => Promise<void>;
   readonly createCurrentRunInputPort?: (
     identity: RunContext,
   ) => LifecycleSessionParams["currentRunInputs"];

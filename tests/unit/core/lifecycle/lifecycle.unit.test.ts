@@ -620,6 +620,7 @@ describe("Lifecycle.run", () => {
         modelId: "fake-model",
         sessionId: "session_test",
         runId: "actual_run",
+        configScope: "global",
       }),
     );
     expect(
@@ -664,6 +665,8 @@ describe("Lifecycle.run", () => {
     );
     expect(resolveTools).toHaveBeenNthCalledWith(1, {
       agentName: undefined,
+      runId: "actual_run",
+      configScope: "global",
       contextScopeId: undefined,
       isSubagent: undefined,
       sessionId: "session_test",
@@ -671,6 +674,8 @@ describe("Lifecycle.run", () => {
     });
     expect(resolveTools).toHaveBeenNthCalledWith(2, {
       agentName: undefined,
+      runId: "actual_run",
+      configScope: "global",
       contextScopeId: undefined,
       isSubagent: undefined,
       sessionId: "session_test",

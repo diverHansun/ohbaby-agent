@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../config/session-scope.js";
 import { waitForCleanup } from "../core/tool-scheduler/run-cleanup.js";
 import { closeLegacySubagentInputs } from "./subagents/types.js";
 import { subagentAccessError } from "./subagents/access-error.js";
@@ -88,6 +89,7 @@ interface ActiveSubagentState {
 
 interface ActiveExecutionInput extends QueuedSubagentInput {
   readonly directories?: RunDirectories;
+  readonly configScope?: SessionConfigScope;
   readonly runModel?: RunModel;
   readonly reasoning?: ReasoningIntent;
   readonly environment?: ToolExecutionEnvironment;
@@ -107,6 +109,7 @@ export interface SessionSubagentHostOptions {
     readonly rootPromptId?: string;
     readonly goalId?: string | null;
     readonly directories?: RunDirectories;
+    readonly configScope?: SessionConfigScope;
   }>;
   readonly onTerminal?: (
     record: SubagentExecutionRecord,
@@ -133,6 +136,9 @@ export interface SessionSubagentHostOptions {
     contextScopeId?: string,
   ) => ReasoningIntent | undefined;
   readonly agentManager: Pick<AgentManager, "getRuntimeAgent">;
+  readonly getAgentManager?: (
+    configScope?: SessionConfigScope,
+  ) => Pick<AgentManager, "getRuntimeAgent">;
   readonly instanceFactory: AgentInstanceFactory;
   readonly getParentRunModel: (
     sessionId: string,
@@ -454,7 +460,8 @@ export class SessionSubagentHost {
     if (this.disposed) throw new Error("Subagent host is disposed");
     assertRequesterIdentity(input);
     const requestedTimeout = normalizeTimeoutMs(input.timeoutMs);
-    const { directories, ...root } = await this.options.resolveRequester(input);
+    const { directories, configScope, ...root } =
+      await this.options.resolveRequester(input);
     admission.rootRunId = root.rootRunId;
     this.assertRootOpen(root.rootRunId, input.parentSessionId);
     if (input.signal?.aborted)
@@ -600,6 +607,7 @@ export class SessionSubagentHost {
                 this.createRecord(
                   { ...input, subagentId: execution.subagentId, timeoutMs },
                   execution,
+                  configScope,
                 ),
               ));
             this.assertRootOpen(root.rootRunId, input.parentSessionId);
@@ -622,6 +630,7 @@ export class SessionSubagentHost {
               prompt: input.prompt,
               environment: input.environment,
               directories,
+              configScope,
               timeoutMs,
               signal: lease?.controller.signal,
               reasoning: selected
@@ -1415,16 +1424,16 @@ export class SessionSubagentHost {
   private async createRecord(
     input: SubagentRunInput,
     execution: SubagentExecutionRecord,
+    configScope?: SessionConfigScope,
   ): Promise<SubagentInstanceRecord> {
     if (!input.role) {
       throw new Error("role is required when creating a subagent");
     }
-    const runtimeAgent = await this.options.agentManager.getRuntimeAgent(
-      input.role,
-      {
-        isSubagent: true,
-      },
-    );
+    const agentManager =
+      this.options.getAgentManager?.(configScope) ?? this.options.agentManager;
+    const runtimeAgent = await agentManager.getRuntimeAgent(input.role, {
+      isSubagent: true,
+    });
     assertNoStaticModelConfig(runtimeAgent.config, "SessionSubagentHost");
     const parent = await this.options.sessionManager.get(input.parentSessionId);
     if (!parent) {
@@ -1601,6 +1610,7 @@ export class SessionSubagentHost {
     prompt,
     environment,
     directories,
+    configScope,
     timeoutMs,
     signal,
     reasoning,
@@ -1612,6 +1622,7 @@ export class SessionSubagentHost {
     readonly prompt: string;
     readonly environment?: ToolExecutionEnvironment;
     readonly directories?: RunDirectories;
+    readonly configScope?: SessionConfigScope;
     readonly timeoutMs?: number;
     readonly signal?: AbortSignal;
     readonly reasoning?: ReasoningIntent;
@@ -1631,8 +1642,11 @@ export class SessionSubagentHost {
       signal,
       prompt,
       timeoutMs,
-      workdir: directories?.directory ?? environment?.workdir,
+      // A live tool lease can run below the parent turn's project directory.
+      // An environment-less send still belongs to the requesting turn's location.
+      workdir: environment?.workdir ?? directories?.directory,
       directories,
+      configScope,
     };
     const active = this.createActiveState(record.parentSessionId);
     active.currentExecution = entry;
@@ -1834,10 +1848,12 @@ export class SessionSubagentHost {
       );
 
     try {
-      const runtimeAgent = await this.options.agentManager.getRuntimeAgent(
-        record.role,
-        { isSubagent: true },
-      );
+      const agentManager =
+        this.options.getAgentManager?.(input.configScope) ??
+        this.options.agentManager;
+      const runtimeAgent = await agentManager.getRuntimeAgent(record.role, {
+        isSubagent: true,
+      });
       assertNoStaticModelConfig(runtimeAgent.config, "SessionSubagentHost");
       if (this.isActiveClosed(active) || this.isActiveStopping(active)) {
         return await this.mustGet(record.parentSessionId, record.subagentId);
@@ -1893,7 +1909,10 @@ export class SessionSubagentHost {
           waitMode: "waitForCompletion",
           workdir: input.workdir,
           scratchIsWorkingDirectory:
-            input.directories?.scratchIsWorkingDirectory,
+            input.workdir === input.directories?.directory
+              ? input.directories?.scratchIsWorkingDirectory
+              : undefined,
+          configScope: input.configScope,
           onInputReady: () => {
             if (input.executionId)
               this.leases.get(input.executionId)?.resolveReady();

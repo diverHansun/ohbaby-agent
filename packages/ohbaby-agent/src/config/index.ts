@@ -126,3 +126,9 @@ export type {
   SkillConfigErrorCode,
   SkillDirectoryConfig,
 } from "./skill/index.js";
+
+export {
+  resolveInstanceConfigProjectDirectory,
+  resolveSessionConfigScope,
+  type SessionConfigScope,
+} from "./session-scope.js";

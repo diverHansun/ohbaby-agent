@@ -267,6 +267,7 @@ export class RunWorker {
       currentRunInputs: this.deps.currentRunInputs,
       directory: this.context.directory,
       scratchIsWorkingDirectory: this.context.scratchIsWorkingDirectory,
+      configScope: this.context.configScope,
       ...(this.context.projectRoot === undefined
         ? {}
         : { projectRoot: this.context.projectRoot }),

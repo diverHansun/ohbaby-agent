@@ -520,7 +520,15 @@ function selectionOutput(selection: McpToolSelection): string {
   return lines.join("\n") || "No MCP tools were loaded.";
 }
 
-export function createSelectToolsTool(menu: McpToolMenu): Tool {
+export function createSelectToolsTool(
+  menuOrResolver:
+    | McpToolMenu
+    | ((context: ToolExecutionContext) => McpToolMenu | Promise<McpToolMenu>),
+): Tool {
+  const resolveMenu =
+    typeof menuOrResolver === "function"
+      ? menuOrResolver
+      : (): McpToolMenu => menuOrResolver;
   return withToolAdmission(
     {
       annotations: { readOnlyHint: true },
@@ -552,6 +560,7 @@ export function createSelectToolsTool(menu: McpToolMenu): Tool {
         context: ToolExecutionContext,
       ): Promise<ToolExecutionResult> {
         const request = selectToolsRequest(params);
+        const menu = await resolveMenu(context);
         const scope = {
           contextScopeId: context.contextScopeId,
           sessionId: context.sessionId,

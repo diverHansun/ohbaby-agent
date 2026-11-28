@@ -1,3 +1,4 @@
+import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { ToolCleanupState } from "./run-cleanup.js";
 import type { ShellAnalysisResult } from "../../shell/analysis/types.js";
 import type { ShellExecutionBinding } from "../../shell/execution.js";
@@ -106,6 +107,7 @@ export interface ToolExecutionContext {
   readonly owner?: ToolExecutionOwner;
   /** Actual execution identity; absent only for standalone noninteractive calls. */
   readonly runId?: string;
+  readonly configScope?: SessionConfigScope;
   readonly signal: AbortSignal;
   readonly sessionId: string;
   readonly contextScopeId?: string;
@@ -150,9 +152,17 @@ export interface ToolDefinition {
   readonly source: ToolSource;
 }
 
+export interface ToolResolutionScope {
+  readonly runId?: string;
+  readonly sessionId?: string;
+  readonly contextScopeId?: string;
+  readonly configScope?: SessionConfigScope;
+}
+
 export interface ToolCallRequest {
   /** Actual execution identity; absent only for standalone noninteractive calls. */
   readonly runId?: string;
+  readonly configScope?: SessionConfigScope;
   readonly callId: string;
   readonly toolName: string;
   readonly params: Record<string, unknown>;
@@ -276,6 +286,7 @@ export type AgentToolConfig =
 export interface AgentToolConfigProvider {
   getAgentConfig(
     agentName?: string,
+    scope?: ToolResolutionScope,
   ):
     | { readonly tools?: AgentToolConfig }
     | Promise<{ readonly tools?: AgentToolConfig }>;
@@ -322,6 +333,10 @@ export interface ToolScheduler {
   getAvailableTools(input?: {
     readonly agentName?: string;
     readonly isSubagent?: boolean;
+    readonly runId?: string;
+    readonly sessionId?: string;
+    readonly contextScopeId?: string;
+    readonly configScope?: SessionConfigScope;
   }): Promise<ToolDefinition[]>;
   execute(request: ToolCallRequest): Promise<ToolCallResult>;
   executeBatch(request: BatchToolCallRequest): Promise<ToolCallResult[]>;
@@ -388,6 +403,11 @@ export interface ToolSchedulerOptions {
   readonly permissionState?: PermissionStateStore;
   readonly permission?: PermissionPort;
   readonly agentTools?: AgentToolConfigProvider;
+  readonly resolveScopedTool?: (
+    toolName: string,
+    scope?: ToolResolutionScope,
+  ) => Tool | undefined;
+  readonly listScopedTools?: (scope?: ToolResolutionScope) => readonly Tool[];
   readonly config?: Partial<{
     readonly concurrency: Partial<ConcurrencyConfig>;
     readonly timeout: Partial<TimeoutConfig>;
