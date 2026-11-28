@@ -19,9 +19,13 @@ import type {
 /** Wire format of the daemon's global session routes. */
 
 /** Search hits are plain sessions, so they carry no turn end time. */
-export function toUiGlobalSession(session: GlobalSession): UiGlobalSession {
+export function toUiGlobalSession(
+  session: GlobalSession,
+  fileGeneration?: string,
+): UiGlobalSession {
   return {
     id: session.id,
+    ...(fileGeneration === undefined ? {} : { fileGeneration }),
     ...(session.sideChat ? { isSideChat: true } : {}),
     title: session.title,
     status: session.status,
@@ -41,19 +45,21 @@ export function toUiGlobalSession(session: GlobalSession): UiGlobalSession {
 
 export function toUiGlobalSessionPage(
   page: GlobalSessionPage,
+  project: (session: GlobalSession) => UiGlobalSession,
 ): UiGlobalSessionPage {
   return {
-    sessions: page.sessions.map(toUiGlobalSession),
+    sessions: page.sessions.map(project),
     ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
   };
 }
 
 export function toUiSessionSearchPage(
   page: SessionSearchPage,
+  project: (session: GlobalSession) => UiGlobalSession,
 ): UiSessionSearchPage {
   return {
     results: page.hits.map((hit) => ({
-      session: toUiGlobalSession(hit.session),
+      session: project(hit.session),
       ...(hit.messageId === undefined
         ? {}
         : { messageId: hit.messageId, snippet: hit.snippet }),

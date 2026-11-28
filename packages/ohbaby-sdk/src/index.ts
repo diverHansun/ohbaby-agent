@@ -401,6 +401,7 @@ export {
   FILE_TEXT_PREVIEW_MAX_BYTES,
   FILE_WATCH_MAX_TARGETS,
   isFileRoot,
+  hasFileControlCharacter,
   isValidFileName,
   isValidFilePath,
   parseFilesSseEvent,

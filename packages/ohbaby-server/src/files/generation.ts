@@ -37,13 +37,24 @@ export class FileGenerationRegistry {
     return !this.pending.has(sessionId) && this.tokens.get(sessionId) === token;
   }
 
-  /** Waits until no workspace commit for the session is in flight. */
-  async settled(sessionId: string): Promise<void> {
+  isPending(sessionId: string): boolean {
+    return this.pending.has(sessionId);
+  }
+
+  /** Start the read in the same turn as the final check for queued Moves. */
+  async whenSettled<T>(
+    sessionId: string,
+    read: () => T | Promise<T>,
+  ): Promise<T> {
     for (;;) {
       const pending = this.pending.get(sessionId);
-      if (!pending) return;
+      if (!pending) return read();
       await pending.catch(() => undefined);
     }
+  }
+
+  settled(sessionId: string): Promise<void> {
+    return this.whenSettled(sessionId, () => undefined);
   }
 
   /**

@@ -99,6 +99,8 @@ export interface UiDefaultDirectory {
 }
 
 export interface UiGlobalSession {
+  /** Daemon-issued Files token for root sessions. */
+  readonly fileGeneration?: string;
   readonly isSideChat?: boolean;
   readonly id: string;
   readonly title: string;

@@ -3,7 +3,7 @@ import { constants, type Stats } from "node:fs";
 import path from "node:path";
 import { resolveOhbabyHome } from "ohbaby-agent";
 import { FILE_ERROR_CODES, isValidFilePath, type FileRoot } from "ohbaby-sdk";
-import { fileError, rethrowFileError } from "./errors.js";
+import { errnoCode, fileError, rethrowFileError } from "./errors.js";
 
 /** A physical root resolved from the session record, never from the client. */
 export interface ResolvedRoot {
@@ -30,12 +30,6 @@ const OPEN_FLAGS =
   process.platform === "win32"
     ? constants.O_RDONLY
     : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
-
-function errno(error: unknown): string | undefined {
-  return error && typeof error === "object" && "code" in error
-    ? String(error.code)
-    : undefined;
-}
 
 export function sameFile(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
@@ -69,6 +63,23 @@ function outside(): never {
   );
 }
 
+/** Accept the volume's spelling of this direct child without following a link. */
+async function unlinkedChild(
+  parent: string,
+  child: string,
+  stats: Stats,
+): Promise<string> {
+  const real = await fs.realpath(child);
+  if (
+    real !== child &&
+    (path.dirname(real) !== parent ||
+      !sameFile(await fs.lstat(real), stats) ||
+      (await fs.lstat(child)).isSymbolicLink())
+  )
+    outside();
+  return real;
+}
+
 /**
  * The owner's scratch below the canonical home, rejecting any redirect at
  * `sessions/<ownerId>/scratch`. Undefined when it was never created; watch
@@ -83,20 +94,20 @@ export async function resolveScratchRoot(
   try {
     current = await fs.realpath(resolveOhbabyHome());
   } catch (error) {
-    if (errno(error) === "ENOENT") return undefined;
+    if (errnoCode(error) === "ENOENT") return undefined;
     throw error;
   }
   for (const part of ["sessions", ownerId, "scratch"]) {
-    current = path.join(current, part);
+    const child = path.join(current, part);
     let stats: Stats;
     try {
-      stats = await fs.lstat(current);
+      stats = await fs.lstat(child);
     } catch (error) {
-      if (errno(error) === "ENOENT") return undefined;
+      if (errnoCode(error) === "ENOENT") return undefined;
       throw error;
     }
-    if (!stats.isDirectory() || (await fs.realpath(current)) !== current)
-      outside();
+    if (!stats.isDirectory()) outside();
+    current = await unlinkedChild(current, child, stats);
   }
   return { kind: "session", path: current, followLinks: false };
 }
@@ -135,7 +146,8 @@ export async function resolveEntry(
     for (const part of parts) {
       if (!stats.isDirectory())
         throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
-      current = path.join(current, part);
+      const parent = current;
+      current = path.join(parent, part);
       stats = await fs.lstat(current);
       if (stats.isSymbolicLink()) {
         if (!root.followLinks) outside();
@@ -143,6 +155,8 @@ export async function resolveEntry(
         if (!isInside(root.path, target)) outside();
         current = target;
         stats = await fs.stat(current);
+      } else if (!root.followLinks) {
+        current = await unlinkedChild(parent, current, stats);
       }
     }
     // A parent swapped for a link after we passed it shows up here.

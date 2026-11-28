@@ -150,12 +150,18 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
       options.fileGenerations ?? new FileGenerationRegistry();
     this.fileWatches = new FileWatchManager({
       send: (clientId, bindingGeneration, event) => {
-        if (
-          this.clientViews.binding(clientId, this.permissionEpoch)
-            .bindingGeneration === bindingGeneration &&
-          this.fileGenerations.isCurrent(event.sessionId, event.fileGeneration)
-        )
-          this.sseHub.sendToClient(clientId, event);
+        void this.fileGenerations.whenSettled(event.sessionId, () => {
+          if (
+            this.clientViews.isRegistered(clientId) &&
+            this.clientViews.binding(clientId, this.permissionEpoch)
+              .bindingGeneration === bindingGeneration &&
+            this.fileGenerations.isCurrent(
+              event.sessionId,
+              event.fileGeneration,
+            )
+          )
+            this.sseHub.sendToClient(clientId, event);
+        });
       },
     });
     this.sseHub = new DaemonSseHub(
@@ -354,7 +360,7 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     registerFileRoutes(this.app, this, {
       generations: this.fileGenerations,
       watches: this.fileWatches,
-      workspaceOf: this.options.workspaceOf ?? (() => null),
+      workspaceOf: this.options.workspaceOf,
       externalOpen: this.options.externalOpen ?? new ExternalOpenService(),
       allowExternalOpen: this.options.allowExternalOpen === true,
     });

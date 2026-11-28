@@ -49,8 +49,13 @@ export interface FileRouteDeps {
   /** False unless the daemon listens on loopback only. */
   readonly allowExternalOpen: boolean;
   /** The root session's authoritative workspace binding. */
-  readonly workspaceOf: (sessionId: string) => string | null;
+  readonly workspaceOf?: (sessionId: string) => string | null;
 }
+
+const FILE_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
 
 const OPEN_TARGETS: readonly ExternalOpenAppId[] = [
   "vscode",
@@ -100,9 +105,9 @@ export function registerFileRoutes(
   const rootFor = async (
     sessionId: string,
     root: FileRoot,
+    workspace: string | null,
   ): Promise<ResolvedRoot | undefined> => {
     if (root === "session") return resolveScratchRoot(sessionId);
-    const workspace = deps.workspaceOf(sessionId);
     if (workspace === null)
       throw fileError(
         FILE_ERROR_CODES.WORKSPACE_NOT_BOUND,
@@ -136,8 +141,12 @@ export function registerFileRoutes(
   const access = <T>(
     clientId: string,
     query: ReturnType<typeof parseSessionQuery>,
-    fileGeneration: string,
-    run: (check: () => void) => Promise<T>,
+    fileGeneration: string | undefined,
+    run: (
+      check: () => Promise<void>,
+      workspace: string | null,
+      generation: string,
+    ) => Promise<T>,
     discard?: (result: T) => void | Promise<void>,
   ): Promise<T> =>
     sessionFilesForClient({
@@ -148,7 +157,14 @@ export function registerFileRoutes(
       query,
       fileGeneration,
       generations: deps.generations,
-      run,
+      run: (check, generation, sessionWorkspace) =>
+        run(
+          check,
+          deps.workspaceOf
+            ? deps.workspaceOf(query.sessionId)
+            : sessionWorkspace,
+          generation,
+        ),
       discard,
     });
 
@@ -158,14 +174,15 @@ export function registerFileRoutes(
     if ("response" in request) return request.response;
     try {
       const sessionId = request.query.sessionId;
-      await deps.generations.settled(sessionId);
-      const fileGeneration = deps.generations.current(sessionId);
       const scope = await access(
         request.clientId,
         request.query,
-        fileGeneration,
-        async (): Promise<UiSessionFileScope> => {
-          const workspaceDirectory = deps.workspaceOf(sessionId);
+        undefined,
+        async (
+          _check,
+          workspaceDirectory,
+          fileGeneration,
+        ): Promise<UiSessionFileScope> => {
           const scratch = await resolveScratchRoot(sessionId);
           return {
             sessionId,
@@ -176,7 +193,7 @@ export function registerFileRoutes(
           };
         },
       );
-      context.header(FILE_GENERATION_HEADER, fileGeneration);
+      context.header(FILE_GENERATION_HEADER, scope.fileGeneration);
       return context.json({ ok: true, ...scope });
     } catch (error) {
       return failure(context, error);
@@ -195,9 +212,9 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        async (): Promise<DirectoryListing> => {
-          const workspaceBound = deps.workspaceOf(sessionId) !== null;
-          const resolved = await rootFor(sessionId, root);
+        async (_check, workspace): Promise<DirectoryListing> => {
+          const workspaceBound = workspace !== null;
+          const resolved = await rootFor(sessionId, root, workspace);
           if (!resolved && dir !== "")
             throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
           const read = resolved
@@ -239,9 +256,15 @@ export function registerFileRoutes(
           request.clientId,
           request.query,
           fileGeneration,
-          async (check) => {
-            const resolved = (await rootFor(sessionId, root)) ?? missing();
-            return openDownload(resolved, relative, check);
+          async (check, workspace) => {
+            const resolved =
+              (await rootFor(sessionId, root, workspace)) ?? missing();
+            return openDownload(
+              resolved,
+              relative,
+              check,
+              context.req.raw.signal,
+            );
           },
           (prepared) => prepared.stream.cancel(),
         );
@@ -260,8 +283,9 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        async () => {
-          const resolved = (await rootFor(sessionId, root)) ?? missing();
+        async (_check, workspace) => {
+          const resolved =
+            (await rootFor(sessionId, root, workspace)) ?? missing();
           return readPreview(resolved, relative, context.req.raw.signal);
         },
       );
@@ -310,7 +334,7 @@ export function registerFileRoutes(
           {
             ok: false,
             error: {
-              code: "INVALID_WATCH_REQUEST",
+              code: FILE_ERROR_CODES.INVALID_WATCH_REQUEST,
               message:
                 "Expected a positive revision and watches of { root, dir }",
             },
@@ -326,7 +350,7 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        (check): Promise<WatchSyncResult> =>
+        (check, workspace): Promise<WatchSyncResult> =>
           deps.watches.sync({
             clientId: request.clientId,
             bindingGeneration: request.query.bindingGeneration,
@@ -341,7 +365,7 @@ export function registerFileRoutes(
                   FILE_ERROR_CODES.INVALID_FILE_PATH,
                   "Invalid directory",
                 );
-              const resolved = await rootFor(sessionId, target.root);
+              const resolved = await rootFor(sessionId, target.root, workspace);
               if (!resolved) {
                 if (target.dir === "") return "missing";
                 throw fileError(
@@ -362,11 +386,11 @@ export function registerFileRoutes(
   });
 
   app.post("/v1/sessions/:id/files/open", async (context) => {
-    const denied = externalOpenGate(
-      ctx.isAuthorized(context.req.header("authorization")),
-      deps.allowExternalOpen,
-    );
-    if (denied) return denied;
+    if (!deps.allowExternalOpen) {
+      return externalOpenDenied(
+        ctx.isAuthorized(context.req.header("authorization")),
+      );
+    }
     const request = begin(context);
     if ("response" in request) return request.response;
     try {
@@ -398,8 +422,8 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        async (check) => {
-          const resolved = await rootFor(sessionId, root);
+        async (check, workspace) => {
+          const resolved = await rootFor(sessionId, root, workspace);
           if (!resolved)
             throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
           const entry = await resolveEntry(resolved, relative);
@@ -409,9 +433,9 @@ export function registerFileRoutes(
             isDirectory: entry.stats.isDirectory(),
             // The GUI process re-resolves the path itself; check it just before.
             beforeSpawn: async () => {
-              check();
+              await check();
               const again = await resolveEntry(resolved, relative);
-              check();
+              await check();
               if (
                 again.physical !== entry.physical ||
                 !sameFile(again.stats, entry.stats)
@@ -436,23 +460,27 @@ export function externalOpenGate(
   authorized: boolean,
   allowExternalOpen: boolean,
 ): Response | undefined {
+  return authorized && allowExternalOpen
+    ? undefined
+    : externalOpenDenied(authorized);
+}
+
+function externalOpenDenied(authorized: boolean): Response {
   if (!authorized)
     return Response.json(
       { ok: false, error: { message: "Unauthorized" } },
-      { status: 401 },
+      { status: 401, headers: FILE_HEADERS },
     );
-  if (!allowExternalOpen)
-    return Response.json(
-      {
-        ok: false,
-        error: {
-          code: FILE_ERROR_CODES.EXTERNAL_OPEN_LOOPBACK_ONLY,
-          message: "External apps can be opened only on loopback hosts",
-        },
+  return Response.json(
+    {
+      ok: false,
+      error: {
+        code: FILE_ERROR_CODES.EXTERNAL_OPEN_LOOPBACK_ONLY,
+        message: "External apps can be opened only on loopback hosts",
       },
-      { status: 403 },
-    );
-  return undefined;
+    },
+    { status: 403, headers: FILE_HEADERS },
+  );
 }
 
 /** Daemon-wide editor detection shared by every instance (loopback only). */
@@ -466,6 +494,7 @@ export function registerOpenTargetsRoute(
 ): void {
   app.get("/v1/files/open-targets", async (context) => {
     context.header("Cache-Control", "no-store");
+    context.header("X-Content-Type-Options", "nosniff");
     const denied = externalOpenGate(
       options.isAuthorized(context.req.header("authorization")),
       options.allowExternalOpen,

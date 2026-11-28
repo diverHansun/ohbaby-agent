@@ -526,6 +526,51 @@ export function createOpenApiDocument(
     schema: { type: "string", minLength: 1 },
     description,
   });
+  const sessionIdParameter = pathParameter("id", "Root session ID");
+  const filesBinding = [
+    sessionIdParameter,
+    directoryParameter,
+    ...recoveryParameters,
+  ];
+  const fileQuery = (
+    name: string,
+    schema: Record<string, unknown>,
+    required = false,
+  ) => ({
+    name,
+    in: "query",
+    required,
+    schema,
+  });
+  const fileRoot = { type: "string", enum: ["workspace", "session"] };
+  const fileParameters = [
+    ...filesBinding,
+    fileQuery("fileGeneration", string, true),
+  ];
+  const jsonBody = (properties: Record<string, unknown>) => ({
+    required: true,
+    content: {
+      "application/json": {
+        schema: {
+          type: "object",
+          required: Object.keys(properties),
+          properties,
+        },
+      },
+    },
+  });
+  const fileErrors = {
+    "400": {
+      description: "Invalid file path, request, or missing binding parameters",
+    },
+    "401": { description: "Missing or invalid credentials" },
+    "403": { description: "System access denied or path outside the selected root" },
+    "404": { description: "File or directory not found" },
+    "409": {
+      description:
+        "Client is not registered, or the client binding, workspace binding, or Files generation changed",
+    },
+  };
   const settingsOperation = (
     summary: string,
     response: string,
@@ -1653,10 +1698,12 @@ export function createOpenApiDocument(
       },
       "/v1/sessions/{id}/files/scope": {
         get: {
+          security: [{ daemonBearer: [] }],
+          parameters: filesBinding,
           summary:
             "Read Files metadata for a bound client on a standalone workspace server",
-          parameters: recoveryParameters,
           responses: {
+            ...fileErrors,
             "200": {
               description: "UiSessionFileScope and X-Ohbaby-File-Generation",
             },
@@ -1666,11 +1713,18 @@ export function createOpenApiDocument(
       },
       "/v1/sessions/{id}/files": {
         get: {
+          security: [{ daemonBearer: [] }],
+          parameters: [
+            ...fileParameters,
+            fileQuery("root", fileRoot),
+            fileQuery("dir", string),
+          ],
           summary:
             "List one directory in the session scratch or bound workspace",
           description:
             "Use the client binding and the fileGeneration from active-owner. Pass root and a root-relative dir.",
           responses: {
+            ...fileErrors,
             "200": {
               description: "DirectoryListing and X-Ohbaby-File-Generation",
             },
@@ -1683,12 +1737,20 @@ export function createOpenApiDocument(
       },
       "/v1/sessions/{id}/files/content": {
         get: {
+          security: [{ daemonBearer: [] }],
+          parameters: [
+            ...fileParameters,
+            fileQuery("root", fileRoot),
+            fileQuery("path", string, true),
+            fileQuery("download", { enum: ["1"] }),
+          ],
           summary: "Preview a file or download its bytes with download=1",
           description:
             "Pass the client binding, fileGeneration, root and relative path.",
           responses: {
+            ...fileErrors,
             "200": { description: "JSON preview, raster image, or attachment" },
-            "403": { description: "Path outside the selected root" },
+            "403": { description: "System access denied or path outside the selected root" },
             "404": { description: "File not found" },
             "409": { description: "Session or file generation changed" },
             "413": { description: "Download exceeds 200 MiB" },
@@ -1697,10 +1759,26 @@ export function createOpenApiDocument(
       },
       "/v1/sessions/{id}/files/watch": {
         put: {
+          security: [{ daemonBearer: [] }],
+          parameters: fileParameters,
+          requestBody: jsonBody({
+            revision: positiveInteger,
+            watches: {
+              type: "array",
+              maxItems: 64,
+              items: {
+                type: "object",
+                required: ["root", "dir"],
+                properties: { root: fileRoot, dir: string },
+              },
+            },
+          }),
           summary: "Replace this client's watched directories",
           description:
             "Pass the client binding and fileGeneration. The JSON body carries revision and watches.",
           responses: {
+            "413": { description: "Request body too large" },
+            ...fileErrors,
             "200": {
               description: "Counts, skipped missing roots and rejected entries",
             },
@@ -1715,26 +1793,58 @@ export function createOpenApiDocument(
       },
       "/v1/sessions/{id}/files/open": {
         post: {
+          security: [{ daemonBearer: [] }],
+          parameters: fileParameters,
+          requestBody: jsonBody({
+            root: fileRoot,
+            path: string,
+            target: { enum: ["vscode", "cursor", "reveal"] },
+          }),
           summary:
             "Open a verified file or directory with a detected application",
           description:
             "Pass the client binding and fileGeneration. The JSON body carries root, path and target.",
           responses: {
+            "413": { description: "Request body too large" },
+            ...fileErrors,
             "200": { description: "Application started" },
             "400": { description: "Invalid target or application unavailable" },
             "403": {
               description:
-                "Listener is not loopback or path lies outside the selected root",
+                "Listener is not loopback, system access is denied, or path lies outside the selected root",
             },
             "409": { description: "Session or file generation changed" },
           },
         },
       },
+      "/v1/sessions/{id}/workspace": {
+        post: {
+          summary: "Move the session to a workspace or detach it",
+          security: [{ daemonBearer: [] }],
+          parameters: [sessionIdParameter],
+          requestBody: jsonBody({
+            workspaceDirectory: { type: ["string", "null"] },
+          }),
+          responses: {
+            "200": { description: "Session and its new Files generation" },
+            "400": { description: "Invalid workspace directory or JSON" },
+            "401": { description: "Unauthorized" },
+            "404": { description: "SESSION_NOT_FOUND" },
+            "409": {
+              description: "Session cannot move or its workspace has changed",
+            },
+            "501": { description: "Session catalog unavailable" },
+          },
+        },
+      },
       "/v1/sessions/{id}/active-owner": {
         get: {
+          security: [{ daemonBearer: [] }],
+          parameters: [sessionIdParameter],
           summary:
             "Locate an active turn and resolve the session's next workspace and Files generation",
           responses: {
+            "409": { description: "SESSION_NOT_ROOT" },
             "200": {
               description: "UiSessionActiveOwner, including activeRun or null",
             },
@@ -1746,6 +1856,8 @@ export function createOpenApiDocument(
       },
       "/v1/sessions/{id}/archive-impact": {
         get: {
+          security: [{ daemonBearer: [] }],
+          parameters: [sessionIdParameter],
           summary:
             "Count regular files currently in an archived root session's scratch directory",
           responses: {

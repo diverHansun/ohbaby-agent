@@ -20,6 +20,9 @@ import {
   type TerminalCreateRequest,
   type TerminalInfo,
   type UiSessionActiveOwner,
+  type UiGlobalSession,
+  type UiGlobalSessionPage,
+  type UiSessionSearchPage,
   type UiSessionArchiveImpact,
   type UiBackendClient,
 } from "ohbaby-sdk";
@@ -39,6 +42,7 @@ import {
   ensureDefaultDirectory,
   isDefaultDirectory,
   type CoreSession,
+  type GlobalSession,
   type SessionWorkspaceMovePlan,
   type CleanupResult,
   type CleanupTaskResult,
@@ -235,8 +239,12 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     return createDaemonServerApp({
       fileGenerations: this.fileGenerations,
       externalOpen: this.externalOpen,
-      workspaceOf: (id) =>
-        this.options.sessionCatalog?.get(id)?.workspaceDirectory ?? null,
+      ...(this.options.sessionCatalog
+        ? {
+            workspaceOf: (id: string) =>
+              this.options.sessionCatalog?.get(id)?.workspaceDirectory ?? null,
+          }
+        : {}),
       allowExternalOpen: isLoopbackHost(this.options.host),
       authToken: this.options.authToken,
       backend,
@@ -904,32 +912,63 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     );
   }
 
-  private listGlobalSessions(context: Context): Response {
+  private async sessionPage<
+    T extends UiGlobalSessionPage | UiSessionSearchPage,
+  >(
+    read: (project: (session: GlobalSession) => UiGlobalSession) => T,
+  ): Promise<T> {
+    for (;;) {
+      const pending: string[] = [];
+      const page = read((session) => {
+        if (session.sideChat || session.isSubagent || session.parentId)
+          return toUiGlobalSession(session);
+        if (this.fileGenerations.isPending(session.id))
+          pending.push(session.id);
+        return toUiGlobalSession(
+          session,
+          this.fileGenerations.current(session.id),
+        );
+      });
+      if (!pending.length) return page;
+      // A Move can have written the catalog before publishing its generation.
+      await Promise.all(pending.map((id) => this.fileGenerations.settled(id)));
+    }
+  }
+
+  private async listGlobalSessions(context: Context): Promise<Response> {
     const catalog = this.globalSessionCatalog(context);
     if (catalog instanceof Response) return catalog;
     try {
-      const page = catalog.list({
+      context.header("Cache-Control", "no-store");
+      const query = {
         status: parseGlobalSessionStatus(context.req.query("status")),
         limit: parseGlobalSessionLimit(context.req.query("limit")),
         cursor: context.req.query("cursor"),
-      });
-      return context.json({ ok: true, ...toUiGlobalSessionPage(page) });
+      };
+      const page = await this.sessionPage((project) =>
+        toUiGlobalSessionPage(catalog.list(query), project),
+      );
+      return context.json({ ok: true, ...page });
     } catch (error) {
       return this.globalSessionFailure(context, error);
     }
   }
 
-  private searchGlobalSessions(context: Context): Response {
+  private async searchGlobalSessions(context: Context): Promise<Response> {
     const catalog = this.globalSessionCatalog(context);
     if (catalog instanceof Response) return catalog;
     try {
-      const page = catalog.search({
+      context.header("Cache-Control", "no-store");
+      const query = {
         query: context.req.query("q") ?? "",
         order: parseSessionSearchOrder(context.req.query("order")),
         limit: parseGlobalSessionLimit(context.req.query("limit")),
         cursor: context.req.query("cursor"),
-      });
-      return context.json({ ok: true, ...toUiSessionSearchPage(page) });
+      };
+      const page = await this.sessionPage((project) =>
+        toUiSessionSearchPage(catalog.search(query), project),
+      );
+      return context.json({ ok: true, ...page });
     } catch (error) {
       return this.globalSessionFailure(context, error);
     }
@@ -969,46 +1008,61 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   }
 
   private async sessionActiveOwner(context: Context): Promise<Response> {
+    context.header("Cache-Control", "no-store");
+    context.header("X-Content-Type-Options", "nosniff");
     const catalog = this.globalSessionCatalog(context);
     if (catalog instanceof Response) return catalog;
     const id = context.req.param("sessionId") ?? "";
     try {
-      const before = catalog.get(id);
-      if (!before) throw new SessionArchiveError("SESSION_NOT_FOUND", id);
-      if (before.isSubagent || before.parentId || before.sideChat)
-        throw new SessionArchiveError("SESSION_NOT_ROOT", id);
-      const store = this.instanceStore;
-      let activeRun: UiSessionActiveOwner["activeRun"] = null;
-      for (const directory of new Set([
-        before.workingDirectory,
-        before.pendingWorkingDirectory,
-      ])) {
-        if (!directory) continue;
-        const instance = await store?.get(directory);
-        const runId = await instance?.backend.getLocalActiveRunId?.(id);
-        if (runId) {
-          activeRun = { runId, directory };
-          break;
+      for (;;) {
+        await this.fileGenerations.settled(id);
+        const session = catalog.get(id);
+        if (!session) throw new SessionArchiveError("SESSION_NOT_FOUND", id);
+        if (session.isSubagent || session.parentId || session.sideChat)
+          throw new SessionArchiveError("SESSION_NOT_ROOT", id);
+        const fileGeneration = this.fileGenerations.current(id);
+        let activeRun: UiSessionActiveOwner["activeRun"] = null;
+        for (const directory of new Set([
+          session.workingDirectory,
+          session.pendingWorkingDirectory,
+        ])) {
+          if (!directory) continue;
+          const backend = this.instanceStore
+            ? (await this.instanceStore.get(directory))?.backend
+            : this.options.backend;
+          const runId = await backend?.getLocalActiveRunId?.(id);
+          if (runId) {
+            activeRun = { runId, directory };
+            break;
+          }
+          if (!this.instanceStore) break;
         }
+        const latest = catalog.get(id);
+        if (!latest) throw new SessionArchiveError("SESSION_NOT_FOUND", id);
+        if (
+          !this.fileGenerations.isCurrent(id, fileGeneration) ||
+          latest.workingDirectory !== session.workingDirectory ||
+          latest.pendingWorkingDirectory !== session.pendingWorkingDirectory
+        )
+          continue;
+        return context.json({
+          sessionId: id,
+          workingDirectory: session.workingDirectory,
+          pendingWorkingDirectory: session.pendingWorkingDirectory,
+          nextDirectory: sessionTargetWorkingDirectory(session),
+          workspaceDirectory: session.workspaceDirectory ?? null,
+          fileGeneration,
+          activeRun,
+        } satisfies UiSessionActiveOwner);
       }
-      await this.fileGenerations.settled(id);
-      const session = catalog.get(id);
-      if (!session) throw new SessionArchiveError("SESSION_NOT_FOUND", id);
-      return context.json({
-        sessionId: id,
-        workingDirectory: session.workingDirectory,
-        pendingWorkingDirectory: session.pendingWorkingDirectory,
-        nextDirectory: sessionTargetWorkingDirectory(session),
-        workspaceDirectory: session.workspaceDirectory ?? null,
-        fileGeneration: this.fileGenerations.current(id),
-        activeRun,
-      } satisfies UiSessionActiveOwner);
     } catch (error) {
       return this.globalSessionFailure(context, error);
     }
   }
 
   private async sessionArchiveImpact(context: Context): Promise<Response> {
+    context.header("Cache-Control", "no-store");
+    context.header("X-Content-Type-Options", "nosniff");
     const catalog = this.globalSessionCatalog(context);
     if (catalog instanceof Response) return catalog;
     const id = context.req.param("sessionId") ?? "";
@@ -1048,17 +1102,26 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         () => false,
       );
       const defaultDirectory = await ensureDefaultDirectory();
-      const session = await this.sessionLifecycle.exclusive(sessionId, () =>
-        catalog.restore(sessionId, {
-          workspaceAvailable,
-          nextDirectoryExists,
-          defaultDirectory,
-          now: this.options.now(),
-        }),
-      );
+      const { result: session, fileGeneration } =
+        await this.fileGenerations.commit(
+          sessionId,
+          () =>
+            this.sessionLifecycle.exclusive(sessionId, () =>
+              catalog.restore(sessionId, {
+                workspaceAvailable,
+                nextDirectoryExists,
+                defaultDirectory,
+                now: this.options.now(),
+              }),
+            ),
+          (restored) => restored.workspaceDirectory ?? null,
+        );
       if (session.workspaceDirectory)
         await this.options.workspaceRegistry?.open(session.workspaceDirectory);
-      return context.json({ ok: true, session: toUiGlobalSession(session) });
+      return context.json({
+        ok: true,
+        session: toUiGlobalSession(session, fileGeneration),
+      });
     } catch (error) {
       return this.globalSessionFailure(context, error);
     }
@@ -1125,10 +1188,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         );
       return context.json({
         ok: true,
-        session: {
-          ...toUiGlobalSession(session),
-          fileGeneration,
-        },
+        session: toUiGlobalSession(session, fileGeneration),
       });
     } catch (error) {
       return this.globalSessionFailure(context, error);

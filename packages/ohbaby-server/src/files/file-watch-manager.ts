@@ -7,7 +7,7 @@ import {
   type WatchSyncResult,
   type WatchTarget,
 } from "ohbaby-sdk";
-import { fileError, FileServiceError, scopeChanged } from "./errors.js";
+import { asFileError, errnoCode, fileError, scopeChanged } from "./errors.js";
 
 /** Resolves a target to its canonical directory, or `missing` for an absent scratch root. */
 export type WatchResolver = (target: WatchTarget) => Promise<string>;
@@ -21,7 +21,7 @@ export interface WatchSyncInput {
   readonly watches: readonly WatchTarget[];
   readonly resolve: WatchResolver;
   /** Throws when the binding or Files generation is no longer current. */
-  readonly assertLive: () => void;
+  readonly assertLive: () => Promise<void> | void;
 }
 
 export interface FileWatchManagerOptions {
@@ -60,6 +60,7 @@ interface PathWatcher {
   firstEventAt?: number;
   retry?: ReturnType<typeof setTimeout>;
   attempts: number;
+  retrying?: boolean;
 }
 
 interface ClientRecord {
@@ -69,8 +70,6 @@ interface ClientRecord {
   lastRevision: number;
   payloadKey: string;
   lastResult: WatchSyncResult;
-  /** Physical path per accepted subscriber key. */
-  accepted: Map<string, string>;
 }
 
 const DEFAULT_RETRY_DELAYS = [100, 250, 500, 1_000, 2_000];
@@ -83,13 +82,6 @@ function payloadKey(watches: readonly WatchTarget[]): string {
   return JSON.stringify(
     [...new Set(watches.map(targetKey))].sort((a, b) => (a < b ? -1 : 1)),
   );
-}
-
-function errorCode(error: unknown): string | undefined {
-  if (error instanceof FileServiceError) return error.code;
-  return error && typeof error === "object" && "code" in error
-    ? String(error.code)
-    : undefined;
 }
 
 /**
@@ -164,11 +156,11 @@ export class FileWatchManager {
     input: WatchSyncInput,
     ticket: { revoked: boolean },
   ): Promise<WatchSyncResult> {
-    const assertCurrent = (): void => {
+    const assertTicket = (): void => {
       if (ticket.revoked || this.disposed) throw scopeChanged();
-      input.assertLive();
     };
-    assertCurrent();
+    await input.assertLive();
+    assertTicket();
     if (input.watches.length > FILE_WATCH_MAX_TARGETS)
       throw fileError(
         FILE_ERROR_CODES.WATCH_LIMIT_EXCEEDED,
@@ -194,8 +186,7 @@ export class FileWatchManager {
 
     const skippedMissing: WatchTarget[] = [];
     const rejected: (WatchTarget & { code: string })[] = [];
-    const accepted = new Map<string, string>();
-    const subscribers = new Map<string, Subscriber>();
+    const accepted: { physical: string; subscriber: Subscriber }[] = [];
     const seen = new Set<string>();
     for (const target of input.watches) {
       const subKey = targetKey(target);
@@ -205,7 +196,7 @@ export class FileWatchManager {
       try {
         physical = await input.resolve(target);
       } catch (error) {
-        const code = errorCode(error);
+        const code = asFileError(error)?.code ?? errnoCode(error);
         if (!code) throw error;
         rejected.push({ ...target, code });
         continue;
@@ -214,62 +205,29 @@ export class FileWatchManager {
         skippedMissing.push(target);
         continue;
       }
-      accepted.set(subKey, physical);
-      subscribers.set(subKey, {
-        key: `${input.clientId}\u0000${subKey}`,
-        clientId: input.clientId,
-        bindingGeneration: input.bindingGeneration,
-        sessionId: input.sessionId,
-        fileGeneration: input.fileGeneration,
-        target,
-        resolve: input.resolve,
+      accepted.push({
+        physical,
+        subscriber: {
+          key: `${input.clientId}\u0000${subKey}`,
+          clientId: input.clientId,
+          bindingGeneration: input.bindingGeneration,
+          sessionId: input.sessionId,
+          fileGeneration: input.fileGeneration,
+          target,
+          resolve: input.resolve,
+        },
       });
     }
 
-    // Stage handles for new paths; nothing is shared until the commit below.
-    const staged = new Map<string, PathWatcher>();
-    assertCurrent();
-    for (const physical of new Set(accepted.values())) {
-      if (this.paths.has(physical) || staged.has(physical)) continue;
-      const watcher: PathWatcher = {
-        physical,
-        subscribers: new Map(),
-        attempts: 0,
-      };
-      this.install(watcher);
-      staged.set(physical, watcher);
-    }
-
-    try {
-      assertCurrent();
-    } catch (error) {
-      for (const watcher of staged.values()) this.closeWatcher(watcher);
-      throw error;
-    }
-
-    // Commit: replace this client's subscriptions atomically.
+    await input.assertLive();
+    assertTicket();
+    // All resolution is complete. Replace the client's subscriptions without yielding.
     this.removeClientSubscriptions(input.clientId);
-    for (const watcher of staged.values())
-      this.paths.set(watcher.physical, watcher);
-    for (const [subKey, physical] of accepted) {
-      const watcher = this.paths.get(physical);
-      const subscriber = subscribers.get(subKey);
-      if (!watcher || !subscriber) continue;
-      watcher.subscribers.set(subscriber.key, subscriber);
-      if (
-        watcher.handle &&
-        !staged.has(physical) &&
-        !this.sameDirectory(watcher)
-      ) {
-        this.fail(watcher);
-      } else if (!watcher.handle && watcher.retry === undefined) {
-        if (staged.has(physical)) this.scheduleRetry(watcher);
-        else this.retryNow(watcher);
-      }
-    }
+    for (const { physical, subscriber } of accepted)
+      this.subscribe(physical, subscriber);
     this.releaseUnused();
     const result: WatchSyncResult = {
-      activeCount: accepted.size,
+      activeCount: accepted.length,
       skippedMissing,
       rejected,
     };
@@ -280,9 +238,23 @@ export class FileWatchManager {
       lastRevision: input.revision,
       payloadKey: key,
       lastResult: result,
-      accepted,
     });
     return result;
+  }
+
+  private subscribe(physical: string, subscriber: Subscriber): PathWatcher {
+    let watcher = this.paths.get(physical);
+    if (!watcher) {
+      watcher = { physical, subscribers: new Map(), attempts: 0 };
+      this.paths.set(physical, watcher);
+      watcher.subscribers.set(subscriber.key, subscriber);
+      if (!this.install(watcher)) this.scheduleRetry(watcher);
+      return watcher;
+    }
+    watcher.subscribers.set(subscriber.key, subscriber);
+    if (!watcher.handle) this.retryNow(watcher);
+    else if (!this.sameDirectory(watcher)) this.fail(watcher);
+    return watcher;
   }
 
   /** The session's Files generation changed: drop every subscription to it. */
@@ -361,7 +333,7 @@ export class FileWatchManager {
       // became a symlink after asynchronous resolution or during a retry.
       if (fs.realpathSync.native(watcher.physical) !== watcher.physical)
         return false;
-      identity = fs.statSync(watcher.physical);
+      identity = fs.lstatSync(watcher.physical);
       if (!identity.isDirectory()) return false;
       handle = this.watchImpl(watcher.physical, (event, filename) => {
         this.onEvent(watcher, handle, event, filename);
@@ -380,7 +352,9 @@ export class FileWatchManager {
 
   private sameDirectory(watcher: PathWatcher): boolean {
     try {
-      const stat = fs.statSync(watcher.physical);
+      if (fs.realpathSync.native(watcher.physical) !== watcher.physical)
+        return false;
+      const stat = fs.lstatSync(watcher.physical);
       return (
         stat.isDirectory() &&
         stat.dev === watcher.identity?.dev &&
@@ -433,19 +407,26 @@ export class FileWatchManager {
 
   private notify(watcher: PathWatcher): void {
     if (this.disposed) return;
-    for (const subscriber of watcher.subscribers.values()) {
-      try {
-        this.options.send(subscriber.clientId, subscriber.bindingGeneration, {
-          type: "files.changed",
-          sessionId: subscriber.sessionId,
-          fileGeneration: subscriber.fileGeneration,
-          root: subscriber.target.root,
-          dir: subscriber.target.dir,
-          timestamp: this.now(),
-        });
-      } catch {
-        /* Delivery belongs to the SSE hub. */
-      }
+    if (watcher.handle && !this.sameDirectory(watcher)) {
+      this.fail(watcher);
+      return;
+    }
+    for (const subscriber of watcher.subscribers.values())
+      this.notifySubscriber(subscriber);
+  }
+
+  private notifySubscriber(subscriber: Subscriber): void {
+    try {
+      this.options.send(subscriber.clientId, subscriber.bindingGeneration, {
+        type: "files.changed",
+        sessionId: subscriber.sessionId,
+        fileGeneration: subscriber.fileGeneration,
+        root: subscriber.target.root,
+        dir: subscriber.target.dir,
+        timestamp: this.now(),
+      });
+    } catch {
+      /* Delivery belongs to the SSE hub. */
     }
   }
 
@@ -468,35 +449,59 @@ export class FileWatchManager {
   }
 
   private retryNow(watcher: PathWatcher): void {
-    if (watcher.retry) clearTimeout(watcher.retry);
-    watcher.retry = undefined;
+    if (watcher.retry || watcher.handle) return;
+    if (watcher.retrying) {
+      // A wake-up during the last attempt earns one more at the longest backoff.
+      if (watcher.attempts > 0 && watcher.attempts === this.retryDelays.length)
+        watcher.attempts--;
+      return;
+    }
     watcher.attempts = 0;
     void this.retry(watcher);
   }
 
   private async retry(watcher: PathWatcher): Promise<void> {
-    if (this.disposed || this.paths.get(watcher.physical) !== watcher) return;
-    // A shared physical directory may have several logical paths. A missing
-    // link or revoked client must not strand the other subscriptions.
-    for (const subscriber of watcher.subscribers.values()) {
-      const physical = await subscriber
-        .resolve(subscriber.target)
-        .catch(() => undefined);
-      if (this.paths.get(watcher.physical) !== watcher || watcher.handle)
-        return;
-      if (
-        watcher.subscribers.get(subscriber.key) !== subscriber ||
-        physical !== watcher.physical
-      )
-        continue;
-      if (!this.install(watcher)) break;
-      watcher.attempts = 0;
-      if (watcher.debounce) clearTimeout(watcher.debounce);
-      watcher.debounce = undefined;
-      watcher.firstEventAt = undefined;
-      this.notify(watcher);
+    if (
+      watcher.retrying ||
+      this.disposed ||
+      this.paths.get(watcher.physical) !== watcher
+    )
       return;
+    watcher.retrying = true;
+    try {
+      // A shared physical directory may have several logical paths. A missing
+      // link or revoked client must not strand the other subscriptions.
+      for (const subscriber of watcher.subscribers.values()) {
+        const physical = await subscriber
+          .resolve(subscriber.target)
+          .catch(() => undefined);
+        if (this.paths.get(watcher.physical) !== watcher || watcher.handle)
+          return;
+        if (
+          watcher.subscribers.get(subscriber.key) !== subscriber ||
+          !physical ||
+          physical === "missing"
+        )
+          continue;
+        if (physical !== watcher.physical) {
+          // The logical path still resolves inside its root, under a new physical spelling.
+          watcher.subscribers.delete(subscriber.key);
+          if (this.subscribe(physical, subscriber).handle)
+            this.notifySubscriber(subscriber);
+          continue;
+        }
+        if (!this.install(watcher)) break;
+        watcher.attempts = 0;
+        if (watcher.debounce) clearTimeout(watcher.debounce);
+        watcher.debounce = undefined;
+        watcher.firstEventAt = undefined;
+        this.notify(watcher);
+        return;
+      }
+      if (watcher.subscribers.size) this.scheduleRetry(watcher);
+      else this.releaseUnused();
+    } finally {
+      watcher.retrying = false;
     }
-    this.scheduleRetry(watcher);
   }
 }

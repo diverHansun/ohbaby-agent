@@ -1,4 +1,5 @@
-import type { UiBackendClient } from "ohbaby-sdk";
+import { FileGenerationRegistry } from "../files/generation.js";
+import type { UiBackendClient, UiSessionIndexEntry } from "ohbaby-sdk";
 import { expect, it, vi } from "vitest";
 import { DaemonClientViewCoordinator } from "./client-view.js";
 import { sessionFilesForClient } from "./session-access.js";
@@ -44,7 +45,9 @@ it.each([
       epoch: "epoch",
       query: { sessionId: entry.id, bindingGeneration, runtimeEpoch: "epoch" },
       generations: {
-        settled: (): Promise<void> => Promise.resolve(),
+        current: (): string => "generation",
+        whenSettled: <T>(_id: string, read: () => T | Promise<T>): Promise<T> =>
+          Promise.resolve(read()),
         isCurrent,
       },
       fileGeneration: "generation",
@@ -101,3 +104,63 @@ it.each([
     expect(cancel).toHaveBeenCalledTimes(1);
   },
 );
+
+it("keeps the embedded workspace metadata paired with its generation during a Move", async () => {
+  const generations = new FileGenerationRegistry();
+  const views = new DaemonClientViewCoordinator();
+  const session = {
+    id: "session",
+    title: "Chat",
+    createdAt: "",
+    updatedAt: "",
+  };
+  const rows = (directory: string): UiSessionIndexEntry[] => [
+    { ...session, workspaceDirectory: directory },
+  ];
+  views.initializeClient(
+    "reader",
+    { sessions: rows("A") },
+    { resumeSessionId: session.id },
+  );
+  const getSessionIndex = vi
+    .fn<UiBackendClient["getSessionIndex"]>()
+    .mockResolvedValueOnce(rows("A"))
+    .mockImplementationOnce(async () => {
+      const captured = rows("A");
+      await generations.commit(
+        session.id,
+        () => Promise.resolve("B"),
+        (value) => value,
+      );
+      return captured;
+    })
+    .mockResolvedValue(rows("B"));
+  const run = vi.fn(
+    (
+      _check: () => Promise<void>,
+      generation: string,
+      workspace: string | null,
+    ) => Promise.resolve({ generation, workspace }),
+  );
+  const input = {
+    backend: { getSessionIndex } as unknown as UiBackendClient,
+    views,
+    clientId: "reader",
+    epoch: "epoch",
+    query: {
+      sessionId: session.id,
+      runtimeEpoch: "epoch",
+      bindingGeneration: views.binding("reader", "epoch").bindingGeneration,
+    },
+    generations,
+    run,
+  };
+  await expect(sessionFilesForClient(input)).rejects.toMatchObject({
+    code: "FILE_SCOPE_CHANGED",
+  });
+  expect(run).not.toHaveBeenCalled();
+  expect(await sessionFilesForClient(input)).toEqual({
+    generation: generations.current(session.id),
+    workspace: "B",
+  });
+});

@@ -5,6 +5,7 @@ it("keeps relative file paths literal across the JSON and directory APIs", () =>
   for (const name of [
     "reports/result.csv",
     "two words",
+    '"quoted".csv',
     "100%/..data.txt",
     "项目/数据.csv",
   ])
@@ -18,6 +19,9 @@ it("keeps relative file paths literal across the JSON and directory APIs", () =>
     "a\\b",
     "nul.txt",
     "a:b",
+    "a\nb",
+    "a\rb",
+    "a\x7fb",
   ])
     expect(isValidFilePath(name)).toBe(false);
   expect(isValidFilePath("", true)).toBe(true);

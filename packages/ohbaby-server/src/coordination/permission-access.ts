@@ -2,6 +2,7 @@ import type {
   UiBackendClient,
   UiPermissionBinding,
   UiPermissionSnapshot,
+  UiSessionIndexEntry,
 } from "ohbaby-sdk";
 import {
   DaemonForbiddenError,
@@ -83,7 +84,7 @@ export async function initializePermissionClient(
 export async function validateRoot(
   backend: UiBackendClient,
   rootSessionId: string | null,
-): Promise<void> {
+): Promise<UiSessionIndexEntry | undefined> {
   if (rootSessionId === null) return;
   const index = await backend.getSessionIndex();
   const session = index.find((item) => item.id === rootSessionId);
@@ -92,6 +93,7 @@ export async function validateRoot(
       "PERMISSION_SCOPE_CHANGED",
       "Selected session is not an available root session",
     );
+  return session;
 }
 
 export async function selectPermissionSession(

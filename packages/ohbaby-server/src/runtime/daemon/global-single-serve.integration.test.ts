@@ -470,6 +470,12 @@ describe("global single serve across real processes", () => {
         })
         .toBe(1);
       const [waiting] = (await permissions(sourceView)).requests;
+      const queued =
+        action === "approve"
+          ? await submit(original.headers, "queued while waiting for A")
+          : undefined;
+      if (queued)
+        await waitForPromptStatus(origin, original.headers, queued, "queued");
       const move = await fetch(`${sessionUrl}/workspace`, {
         method: "POST",
         headers: globalHeaders,
@@ -486,6 +492,30 @@ describe("global single serve across real processes", () => {
         return (await response.json()) as UiSessionActiveOwner;
       };
       expect((await fetch(`${sessionUrl}/active-owner`)).status).toBe(401);
+      if (queued) {
+        const firstB = (await getOwner()).fileGeneration;
+        for (const destination of [source, target]) {
+          const again = await fetch(sessionUrl + "/workspace", {
+            method: "POST",
+            headers: globalHeaders,
+            body: JSON.stringify({ workspaceDirectory: destination }),
+          });
+          expect(again.status, await again.clone().text()).toBe(200);
+        }
+        const query = new URLSearchParams({
+          runtimeEpoch: sourceView.binding.permissionEpoch,
+          bindingGeneration: String(sourceView.binding.bindingGeneration),
+          root: "workspace",
+          fileGeneration: firstB,
+        });
+        const stale = await fetch(sessionUrl + "/files?" + query.toString(), {
+          headers: sourceView.headers,
+        });
+        expect(stale.status).toBe(409);
+        expect(await stale.json()).toMatchObject({
+          error: { code: "FILE_SCOPE_CHANGED" },
+        });
+      }
       const owner = await getOwner();
       expect(owner).toMatchObject({
         sessionId,
@@ -557,6 +587,8 @@ describe("global single serve across real processes", () => {
         "fresh-tab",
         sessionId,
       );
+      if (queued)
+        await waitForPromptStatus(origin, next.headers, queued, "succeeded");
       const permission = await fetch(`${origin}/v1/permission`, {
         method: "PATCH",
         headers: next.headers,

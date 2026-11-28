@@ -20,6 +20,7 @@ import type {
   UiSessionControl,
   UiSessionHistory,
   UiSessionHistoryQuery,
+  UiSessionIndexEntry,
   UiSessionRecoveryClient,
   UiSessionScope,
   UiSessionView,
@@ -130,50 +131,66 @@ function recheck(input: Access, binding: UiPermissionBinding): void {
     );
   }
 }
-/** Daemon-wide Files generation lookups used by one request. */
-export interface FileGenerationCheck {
-  settled(sessionId: string): Promise<void>;
-  isCurrent(sessionId: string, token: string): boolean;
-}
-
-/**
- * A dual-area Files request: the selected root, the client's binding and the
- * session's Files generation are checked on receipt. `run` receives `check`
- * for its own delivery points (first download byte, before spawn), and the
- * result is checked again before it is returned.
- */
+/** A Files request is admitted, and its results delivered, between committed Moves. */
 export async function sessionFilesForClient<T>(
   input: Access & {
     readonly query: UiSessionScope;
-    readonly fileGeneration: string;
-    readonly generations: FileGenerationCheck;
-    readonly run: (check: () => void) => Promise<T>;
-    /** Release a prepared result when the final scope check prevents delivery. */
+    /** Only the initial scope lookup may request the current generation. */
+    readonly fileGeneration?: string;
+    readonly generations: Pick<
+      import("../files/generation.js").FileGenerationRegistry,
+      "whenSettled" | "isCurrent" | "current"
+    >;
+    readonly run: (
+      check: () => Promise<void>,
+      fileGeneration: string,
+      sessionWorkspace: string | null,
+    ) => Promise<T>;
     readonly discard?: (result: T) => void | Promise<void>;
   },
 ): Promise<T> {
   const binding = capture(input, input.query);
-  if (binding.rootSessionId !== input.query.sessionId)
+  const { sessionId } = input.query;
+  if (binding.rootSessionId !== sessionId)
     throw permissionError(
       "SESSION_SCOPE_CHANGED",
       "Files are restricted to the selected root session",
     );
-  await validateRoot(input.backend, input.query.sessionId);
-  // A Move in flight finishes first, so an old token is judged against its result.
-  await input.generations.settled(input.query.sessionId);
-  const check = (): void => {
+  const validateFileRoot = async (): Promise<UiSessionIndexEntry> => {
+    const session = await validateRoot(input.backend, sessionId);
+    if (!session || session.isSideChat)
+      throw permissionError(
+        "PERMISSION_SCOPE_CHANGED",
+        "Files require a root session",
+      );
+    return session;
+  };
+  const issueGeneration = async (): Promise<string> => {
+    await validateFileRoot();
+    return input.generations.whenSettled(sessionId, () => {
+      recheck(input, binding);
+      return input.generations.current(sessionId);
+    });
+  };
+  const generation = input.fileGeneration ?? (await issueGeneration());
+  const assertCurrent = (): void => {
     recheck(input, binding);
-    if (
-      !input.generations.isCurrent(input.query.sessionId, input.fileGeneration)
-    )
+    if (!input.generations.isCurrent(sessionId, generation))
       throw scopeChanged();
   };
-  check();
-  const result = await input.run(check);
+  const check = (): Promise<void> =>
+    input.generations.whenSettled(sessionId, assertCurrent);
+  const session = await input.generations.whenSettled(
+    sessionId,
+    validateFileRoot,
+  );
+  const result = await input.generations.whenSettled(sessionId, () => {
+    assertCurrent();
+    return input.run(check, generation, session.workspaceDirectory ?? null);
+  });
   try {
-    check();
-    await validateRoot(input.backend, input.query.sessionId);
-    check();
+    await validateFileRoot();
+    await check();
     return result;
   } catch (error) {
     try {

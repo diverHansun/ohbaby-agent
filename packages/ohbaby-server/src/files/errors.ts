@@ -7,8 +7,10 @@ const STATUS: Record<FileErrorCode, FileErrorStatus> = {
   FILE_SCOPE_CHANGED: 409,
   WATCH_REVISION_CONFLICT: 409,
   INVALID_FILE_PATH: 400,
+  INVALID_WATCH_REQUEST: 400,
   PATH_OUTSIDE_ROOT: 403,
   FILE_NOT_FOUND: 404,
+  FILE_ACCESS_DENIED: 403,
   DOWNLOAD_TOO_LARGE: 413,
   WATCH_LIMIT_EXCEEDED: 400,
   OPEN_TARGET_UNAVAILABLE: 400,
@@ -45,9 +47,9 @@ export function scopeChanged(): FileServiceError {
   );
 }
 
-function errnoCode(error: unknown): string | undefined {
+export function errnoCode(error: unknown): string | undefined {
   return error && typeof error === "object" && "code" in error
-    ? String((error).code)
+    ? String(error.code)
     : undefined;
 }
 
@@ -61,6 +63,12 @@ export function asFileError(error: unknown): FileServiceError | undefined {
     case "ENOENT":
     case "ENOTDIR":
       return fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
+    case "EACCES":
+    case "EPERM":
+      return fileError(
+        FILE_ERROR_CODES.FILE_ACCESS_DENIED,
+        "File access denied",
+      );
     case "ELOOP":
       return fileError(
         FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,

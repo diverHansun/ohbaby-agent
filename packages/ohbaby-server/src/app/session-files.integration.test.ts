@@ -58,7 +58,7 @@ afterEach(async () => {
 });
 
 async function setup(
-  workspace: string | null | (() => string | null) = null,
+  workspace?: string | null | (() => string | null),
   realBackend?: ReturnType<typeof createPersistentUiBackendClient>,
   externalOpen?: ExternalOpenService,
 ): Promise<{
@@ -104,9 +104,11 @@ async function setup(
     authToken: "files-token",
     fileGenerations,
     workspaceOf:
-      typeof workspace === "function"
-        ? workspace
-        : (): string | null => workspace,
+      workspace === undefined
+        ? undefined
+        : typeof workspace === "function"
+          ? workspace
+          : (): string | null => workspace,
     externalOpen,
     allowExternalOpen: externalOpen !== undefined,
   });
@@ -232,6 +234,10 @@ describe("session Files REST contract", () => {
       };
       const unauthorized = await request(route, { ...open, headers: {} });
       expect(unauthorized.status).toBe(401);
+      expect(unauthorized.headers.get("cache-control")).toBe("no-store");
+      expect(unauthorized.headers.get("x-content-type-options")).toBe(
+        "nosniff",
+      );
       const pending = request(route, open);
       try {
         await Promise.race([
@@ -364,58 +370,184 @@ describe("session Files REST contract", () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(data);
   });
 
-  it("aborts an HTTP download already in progress when the session moves", async () => {
-    // Distinguish bytes sent before the move from bytes read during it.
-    const content = Buffer.alloc(3 * 64 * 1024, 2);
-    content.fill(1, 0, 64 * 1024);
-    await put("in-flight.bin", content);
+  it("releases the prepared handle when the HTTP client disconnects before headers", async () => {
+    await put("cancelled.txt", "whole file");
     const { request } = await setup();
+    const opened = await fs.open(path.join(scratch, "cancelled.txt"));
     const gate = ioGate();
-    const open = fs.open.bind(fs);
-    vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
-      const handle = await open(...args);
-      const read = handle.read.bind(handle);
-      let calls = 0;
-      vi.spyOn(handle, "read").mockImplementation(
-        async (...args: Parameters<typeof handle.read>) => {
-          if (++calls === 2) {
-            await gate.pause();
-          }
-          return read(...args);
-        },
-      );
-      return handle;
+    const stat = opened.stat.bind(opened);
+    vi.spyOn(fs, "open").mockResolvedValueOnce(opened);
+    vi.spyOn(opened, "stat").mockImplementationOnce(async () => {
+      await gate.pause();
+      return stat();
     });
-    const response = await request(
-      contentRoute("in-flight.bin") + "&download=1",
-    );
-    const reader: ReadableStreamDefaultReader<Uint8Array> | undefined =
-      response.body?.getReader();
-    if (!reader) throw new Error("Missing download stream");
+    const client = new AbortController();
+    const pending = request(contentRoute("cancelled.txt") + "&download=1", {
+      signal: client.signal,
+    });
     try {
-      expect(response.status).toBe(200);
-      const first = await reader.read();
-      if (first.done) throw new Error("Download ended before its first chunk");
-      expect(first.value[0]).toBe(1);
       await gate.entered;
-      await fileGenerations.commit(
-        "root",
-        () => Promise.resolve(null),
-        () => null,
-      );
+      client.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     } finally {
       gate.release();
     }
-    const received: number[] = [];
-    const drain = async (): Promise<void> => {
-      for (;;) {
-        const result = await reader.read();
-        if (result.done) return;
-        received.push(...new Set(result.value));
+    await vi.waitFor(() => {
+      expect(opened.fd).toBe(-1);
+    });
+  });
+
+  it.each([true, false])(
+    "delivers an in-flight HTTP download according to the final Move result (success: %s)",
+    async (succeeds) => {
+      // Distinguish bytes sent before the move from bytes read during it.
+      const content = Buffer.alloc(3 * 64 * 1024, 2);
+      content.fill(1, 0, 64 * 1024);
+      await put("in-flight.bin", content);
+      const { request } = await setup();
+      const gate = ioGate();
+      const open = fs.open.bind(fs);
+      vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
+        const handle = await open(...args);
+        const read = handle.read.bind(handle);
+        let calls = 0;
+        vi.spyOn(handle, "read").mockImplementation(
+          async (...args: Parameters<typeof handle.read>) => {
+            if (++calls === 2) {
+              await gate.pause();
+            }
+            return read(...args);
+          },
+        );
+        return handle;
+      });
+      const response = await request(
+        contentRoute("in-flight.bin") + "&download=1",
+      );
+      const reader: ReadableStreamDefaultReader<Uint8Array> | undefined =
+        response.body?.getReader();
+      if (!reader) throw new Error("Missing download stream");
+      try {
+        expect(response.status).toBe(200);
+        const first = await reader.read();
+        if (first.done)
+          throw new Error("Download ended before its first chunk");
+        expect(first.value[0]).toBe(1);
+        await gate.entered;
+        const moveGate = ioGate();
+        const move = fileGenerations.commit(
+          "root",
+          async () => {
+            await moveGate.pause();
+            if (!succeeds) throw new Error("Move failed");
+            return null;
+          },
+          () => null,
+        );
+        const checked = vi.spyOn(fileGenerations, "whenSettled");
+        try {
+          gate.release();
+          await vi.waitFor(() => {
+            expect(checked).toHaveBeenCalled();
+          });
+        } finally {
+          moveGate.release();
+        }
+        if (succeeds) await move;
+        else await expect(move).rejects.toThrow("Move failed");
+        if (!succeeds) {
+          const chunks = [first.value];
+          for (;;) {
+            const result = await reader.read();
+            if (result.done) break;
+            chunks.push(result.value);
+          }
+          expect(Buffer.concat(chunks)).toEqual(content);
+          return;
+        }
+      } finally {
+        gate.release();
       }
-    };
-    await expect(drain()).rejects.toThrow();
-    expect(received).not.toContain(2);
+      const received: number[] = [];
+      const drain = async (): Promise<void> => {
+        for (;;) {
+          const result = await reader.read();
+          if (result.done) return;
+          received.push(...new Set(result.value));
+        }
+      };
+      await expect(drain()).rejects.toThrow();
+      expect(received).not.toContain(2);
+    },
+  );
+
+  it("keeps a directory notification when a concurrent Move fails", async () => {
+    await put("note.txt", "before");
+    const { request } = await setup();
+    const connection = new AbortController();
+    const moveGate = ioGate();
+    try {
+      const events = await request("/v1/events", {
+        signal: AbortSignal.any([connection.signal, AbortSignal.timeout(7000)]),
+      });
+      const stream = events.body
+        ?.pipeThrough(new TextDecoderStream())
+        .getReader();
+      if (!stream) throw new Error("No SSE stream");
+      const watch = await request("/v1/sessions/root/files/watch?" + binding, {
+        method: "PUT",
+        body: JSON.stringify({
+          revision: 1,
+          watches: [{ root: "session", dir: "" }],
+        }),
+      });
+      expect(watch.status).toBe(200);
+      const checked = vi.spyOn(fileGenerations, "whenSettled");
+      const move = fileGenerations.commit(
+        "root",
+        async () => {
+          await moveGate.pause();
+          throw new Error("Move failed");
+        },
+        () => null,
+      );
+      const failure = expect(move).rejects.toThrow("Move failed");
+      await fs.writeFile(path.join(scratch, "note.txt"), "one save");
+      await vi.waitFor(
+        () => {
+          expect(checked).toHaveBeenCalled();
+        },
+        {
+          timeout: 5000,
+        },
+      );
+      moveGate.release();
+      await failure;
+      let text = "";
+      while (!text.includes('"type":"files.changed"')) {
+        const read = await stream.read();
+        if (read.done) throw new Error("SSE ended before file notification");
+        text += read.value;
+      }
+      expect(text).toContain(generation);
+    } finally {
+      moveGate.release();
+      connection.abort();
+    }
+  }, 10000);
+
+  it("issues a generation only after validating the requested root session", async () => {
+    const { request, removeRoot } = await setup();
+    const issue = vi.spyOn(fileGenerations, "current");
+    const wrongSession = await request(
+      "/v1/sessions/other/files/scope?" + chatBinding,
+    );
+    expect(wrongSession.status).toBe(409);
+    removeRoot();
+    expect(
+      (await request("/v1/sessions/root/files/scope?" + chatBinding)).status,
+    ).toBe(409);
+    expect(issue).not.toHaveBeenCalled();
   });
 
   it("reads pre-upgrade scratch files and preserves the existing tool-result reference in chat history", async () => {
@@ -488,7 +620,24 @@ describe("session Files REST contract", () => {
     cleanups.push(async () => {
       await backend.dispose();
     });
-    const { request } = await setup(project, backend);
+    const { request } = await setup(undefined, backend);
+    await fs.writeFile(path.join(project, "project.csv"), "bound project");
+    expect(
+      await (
+        await request("/v1/sessions/root/files/scope?" + chatBinding)
+      ).json(),
+    ).toMatchObject({
+      workspaceBound: true,
+      workspaceDirectory: project,
+    });
+    expect(
+      await (
+        await request(contentRoute("project.csv") + "&root=workspace")
+      ).json(),
+    ).toMatchObject({
+      kind: "text",
+      text: "bound project",
+    });
     expect(
       await (await request(contentRoute("before-upgrade.txt"))).json(),
     ).toMatchObject({ kind: "text", text: "unchanged" });
@@ -704,17 +853,19 @@ describe("session Files REST contract", () => {
     },
   );
 
-  it("reports unexpected filesystem failures as 500", async () => {
+  it("returns a filesystem permission error without the denied directory path", async () => {
     await put("file", "safe");
     const { request } = await setup();
     vi.spyOn(fs, "readdir").mockRejectedValueOnce(
-      Object.assign(new Error("disk denied"), { code: "EACCES" }),
+      Object.assign(new Error("permission denied: " + scratch), {
+        code: "EACCES",
+      }),
     );
     const response = await request(`/v1/sessions/root/files?${binding}`);
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
       ok: false,
-      error: { code: "EACCES" },
+      error: { code: "FILE_ACCESS_DENIED", message: "File access denied" },
     });
   });
 
@@ -745,17 +896,46 @@ describe("session Files REST contract", () => {
     });
   });
 
-  it("reports unexpected content read failures as 500 without file bytes", async () => {
+  it("keeps valid watches while reporting inaccessible entries with the protocol error", async () => {
+    const { request } = await setup(home);
+    vi.spyOn(fs, "lstat").mockRejectedValueOnce(
+      Object.assign(new Error("permission denied: " + scratch), {
+        code: "EACCES",
+      }),
+    );
+    const response = await request("/v1/sessions/root/files/watch?" + binding, {
+      method: "PUT",
+      body: JSON.stringify({
+        revision: 1,
+        watches: [
+          { root: "session", dir: "" },
+          { root: "workspace", dir: "" },
+        ],
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      activeCount: 1,
+      skippedMissing: [],
+      rejected: [{ root: "session", dir: "", code: "FILE_ACCESS_DENIED" }],
+    });
+  });
+
+  it("returns a filesystem permission error without bytes or the denied file path", async () => {
     await put("file", "private");
     const { request } = await setup();
     vi.spyOn(fs, "open").mockRejectedValueOnce(
-      Object.assign(new Error("disk denied"), { code: "EACCES" }),
+      Object.assign(
+        new Error("operation not permitted: " + path.join(scratch, "file")),
+        { code: "EPERM" },
+      ),
     );
     const response = await request(contentRoute("file"));
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
       ok: false,
-      error: { code: "EACCES" },
+      error: { code: "FILE_ACCESS_DENIED", message: "File access denied" },
     });
   });
 });

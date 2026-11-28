@@ -156,6 +156,10 @@ export class DaemonSseHub {
         }
       },
       start: (controller): void => {
+        if (signal.aborted) {
+          controller.close();
+          return;
+        }
         let closed = false;
         client = {
           clientId,
@@ -339,12 +343,13 @@ export class DaemonSseHub {
 
   /** Transient file updates go to every connection for this client, outside chat replay. */
   sendToClient(clientId: string, event: FilesSseEvent): void {
+    if (!this.context.clientViews.isRegistered(clientId)) return;
     const binding = this.context.clientViews.binding(
       clientId,
       this.context.permissionEpoch,
     );
     if (binding.rootSessionId !== event.sessionId) return;
-    for (const client of this.clients) {
+    for (const client of [...this.clients]) {
       if (client.clientId !== clientId) continue;
       try {
         client.write(event);

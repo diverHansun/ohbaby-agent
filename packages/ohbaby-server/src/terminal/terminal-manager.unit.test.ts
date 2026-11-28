@@ -150,6 +150,26 @@ describe("terminal manager", () => {
     expect(manager.list()).toEqual([]);
     await manager.stop();
   });
+  it("closes every terminal belonging to the deleted chat even if one close fails", async () => {
+    const { manager, ptys } = setup();
+    try {
+      const failed = await manager.create({ ...options, sessionId: "A" });
+      await manager.create({ ...options, sessionId: "A" });
+      const other = await manager.create({ ...options, sessionId: "B" });
+      ptys[0].failClose = true;
+      await expect(manager.closeForSession("A")).rejects.toMatchObject({
+        code: "TERMINAL_CLOSE_FAILED",
+      });
+      expect(manager.list().map((terminal) => terminal.id)).toEqual([
+        failed.id,
+        other.id,
+      ]);
+      expect(ptys[1].closed).toBe(true);
+    } finally {
+      ptys[0].failClose = false;
+      await manager.stop();
+    }
+  });
   it("restores parsed output before live output and preserves the process across detach", async () => {
     const { manager, ptys } = setup();
     const info = await manager.create(options);

@@ -2,9 +2,10 @@
  * Dual-area Files protocol shared by the daemon and its clients
  * (docs/ohbaby-server/dual-workspace-files/data-model.md).
  *
- * Every session Files request carries the client binding (`runtimeEpoch`,
+ * Session Files requests carry the client binding (`runtimeEpoch`,
  * `bindingGeneration`, `x-ohbaby-client-id`) and the opaque `fileGeneration`
- * taken from the session's authoritative metadata.
+ * taken from the session's authoritative metadata. The bootstrap scope route
+ * needs only the binding and returns the initial generation.
  */
 
 export type FileRoot = "workspace" | "session";
@@ -169,8 +170,10 @@ export const FILE_ERROR_CODES = {
   FILE_SCOPE_CHANGED: "FILE_SCOPE_CHANGED",
   WATCH_REVISION_CONFLICT: "WATCH_REVISION_CONFLICT",
   INVALID_FILE_PATH: "INVALID_FILE_PATH",
+  INVALID_WATCH_REQUEST: "INVALID_WATCH_REQUEST",
   PATH_OUTSIDE_ROOT: "PATH_OUTSIDE_ROOT",
   FILE_NOT_FOUND: "FILE_NOT_FOUND",
+  FILE_ACCESS_DENIED: "FILE_ACCESS_DENIED",
   DOWNLOAD_TOO_LARGE: "DOWNLOAD_TOO_LARGE",
   WATCH_LIMIT_EXCEEDED: "WATCH_LIMIT_EXCEEDED",
   OPEN_TARGET_UNAVAILABLE: "OPEN_TARGET_UNAVAILABLE",
@@ -187,7 +190,16 @@ export function isFileRoot(value: unknown): value is FileRoot {
 const WINDOWS_RESERVED_NAME =
   /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu;
 
-/** One name that every platform can represent and the protocol accepts. */
+/** Control characters cannot be passed to external applications. */
+export function hasFileControlCharacter(value: string): boolean {
+  for (const character of value) {
+    const code = character.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** One protocol path component. The host filesystem determines which names exist. */
 export function isValidFileName(name: string): boolean {
   return (
     name.length > 0 &&
@@ -196,8 +208,8 @@ export function isValidFileName(name: string): boolean {
     name !== ".." &&
     !name.includes("/") &&
     !name.includes("\\") &&
-    !name.includes("\0") &&
     !name.includes(":") &&
+    !hasFileControlCharacter(name) &&
     !name.endsWith(".") &&
     !name.endsWith(" ") &&
     !WINDOWS_RESERVED_NAME.test(name)

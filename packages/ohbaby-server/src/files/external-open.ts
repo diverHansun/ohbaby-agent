@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   FILE_ERROR_CODES,
+  hasFileControlCharacter,
   type ExternalOpenAppId,
   type ExternalOpenCapabilities,
 } from "ohbaby-sdk";
@@ -81,14 +82,6 @@ function absoluteOnPlatform(value: string, platform: NodeJS.Platform): boolean {
   );
 }
 
-function hasControlCharacter(value: string): boolean {
-  for (const character of value) {
-    const code = character.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
 /**
  * Detects VS Code, Cursor and the file manager, and launches them with a
  * fixed argument array and `shell: false`. Detection is cached briefly so a
@@ -144,7 +137,7 @@ export class ExternalOpenService {
     }
     if (
       !absoluteOnPlatform(input.physicalPath, this.platform) ||
-      hasControlCharacter(input.physicalPath) ||
+      hasFileControlCharacter(input.physicalPath) ||
       (this.platform === "win32" && input.physicalPath.includes('"'))
     )
       throw fileError(

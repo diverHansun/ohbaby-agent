@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { FSWatcher } from "node:fs";
+import fs, { type FSWatcher } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -41,10 +41,11 @@ beforeEach(async () => {
     send: sent,
     retryDelaysMs: [10, 20],
     debounceMs: 50,
-    watch(): FSWatcher {
+    watch(_directory, listener): FSWatcher {
       attempts++;
       if (offline) throw new Error("temporary handle exhaustion");
       const handle = new Handle();
+      handle.on("change", listener);
       handles.push(handle);
       return handle as unknown as FSWatcher;
     },
@@ -108,6 +109,68 @@ it("retains two subscribers while watching fails, then tells each to reread the 
   expect(await readFile(file, "utf8")).toBe("one save in the gap");
 });
 
+it("shares one in-flight child recovery across a burst of parent events", async () => {
+  const hold = deferred<string>();
+  const resolveChild = vi
+    .fn<WatchSyncInput["resolve"]>()
+    .mockResolvedValueOnce(join(directory, "src"))
+    .mockImplementation(() => hold.promise);
+  await sync("parent", 1, { watches: [{ root: "workspace", dir: "" }] });
+  await sync("child", 1, { resolve: resolveChild });
+  handles[1].emit("error", new Error("temporary failure"));
+  await vi.advanceTimersByTimeAsync(10);
+  for (let i = 0; i < 20; ++i) handles[0].emit("change", "rename", "src");
+  expect(resolveChild).toHaveBeenCalledTimes(2);
+  hold.resolve(join(directory, "src"));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(manager.openHandleCount).toBe(2);
+  expect(sent.mock.calls.filter(([client]) => client === "child")).toHaveLength(
+    1,
+  );
+});
+
+it("coalesces parent wake-ups during the last in-flight attempt into one delayed retry", async () => {
+  const hold = deferred<string>();
+  const physical = join(directory, "src");
+  const resolveChild = vi
+    .fn<WatchSyncInput["resolve"]>()
+    .mockResolvedValueOnce(physical)
+    .mockResolvedValueOnce("missing")
+    .mockImplementationOnce(() => hold.promise)
+    .mockResolvedValue(physical);
+  await sync("parent", 1, { watches: [{ root: "workspace", dir: "" }] });
+  offline = true;
+  await sync("child", 1, { resolve: resolveChild });
+  await vi.advanceTimersByTimeAsync(30);
+  expect(resolveChild).toHaveBeenCalledTimes(3);
+  offline = false;
+  for (let i = 0; i < 8; i++) handles[0].emit("change", "rename", "src");
+  hold.resolve("missing");
+  await vi.advanceTimersByTimeAsync(19);
+  expect(resolveChild).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(resolveChild).toHaveBeenCalledTimes(4);
+  expect(manager.openHandleCount).toBe(2);
+  expect(sent.mock.calls.filter(([client]) => client === "child")).toHaveLength(
+    1,
+  );
+});
+
+it("re-arms an exhausted child from its parent even when the OS spells its name differently", async () => {
+  await sync("parent", 1, { watches: [{ root: "workspace", dir: "" }] });
+  offline = true;
+  await sync("child", 1);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(manager.openHandleCount).toBe(1);
+  offline = false;
+  handles[0].emit("change", "rename", "SRC");
+  await vi.advanceTimersByTimeAsync(100);
+  expect(manager.openHandleCount).toBe(2);
+  expect(sent.mock.calls.filter(([client]) => client === "child")).toHaveLength(
+    1,
+  );
+});
+
 it("coalesces the pending error notification with a faster successful recovery", async () => {
   await sync("a", 1);
   await sync("b", 1);
@@ -160,6 +223,51 @@ it.each(["expired", "moved"] as const)(
     expect(manager.pathCount).toBe(0);
   },
 );
+
+it("rechecks the physical directory before delivering a debounced change", async () => {
+  await sync("a", 1);
+  handles[0].emit("change", "change", "note.txt");
+  const lookup = vi
+    .spyOn(fs.realpathSync, "native")
+    .mockImplementationOnce(() => {
+      throw new Error("directory identity temporarily unavailable");
+    });
+  try {
+    await vi.advanceTimersByTimeAsync(50);
+    expect(handles[0].close).toHaveBeenCalledOnce();
+    expect(sent).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toHaveBeenCalledOnce();
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
+it("recovers a watched directory under the volume's new case spelling", async () => {
+  const resolve = ({ dir }: WatchTarget): Promise<string> =>
+    Promise.resolve().then(() => fs.realpathSync.native(join(directory, dir)));
+  await sync("a", 1, { resolve });
+  const before = join(directory, "src");
+  await rename(before, join(directory, "Src"));
+  handles[0].emit("change", "rename", null);
+  const after = await realpath(before).catch(() => undefined);
+  // On a case-sensitive volume the original spelling no longer exists.
+  await vi.advanceTimersByTimeAsync(100);
+  await vi.waitFor(() => {
+    if (after) {
+      expect(manager.openHandleCount).toBe(1);
+      expect(manager.pathCount).toBe(1);
+      expect(sent).toHaveBeenCalledOnce();
+    } else expect(manager.openHandleCount).toBe(0);
+  });
+  if (after) {
+    await sync("b", 1, {
+      watches: [{ root: "workspace", dir: "Src" }],
+      resolve,
+    });
+    expect(manager.openHandleCount).toBe(1);
+  }
+});
 
 it("replaces a watched inode on refresh even without a native rename event", async () => {
   await sync("a", 1);

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Dirent, Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import {
   FILE_DOWNLOAD_MAX_BYTES,
   FILE_ERROR_CODES,
@@ -11,7 +11,7 @@ import {
   type DirectoryEntry,
   type FileImageMimeType,
 } from "ohbaby-sdk";
-import { fileError } from "./errors.js";
+import { errnoCode, fileError } from "./errors.js";
 import {
   isInside,
   openVerifiedFile,
@@ -62,12 +62,6 @@ async function mapLimited<T, R>(
   return results.filter((item): item is R => item !== undefined);
 }
 
-function errno(error: unknown): string | undefined {
-  return error !== null && typeof error === "object" && "code" in error
-    ? String(error.code)
-    : undefined;
-}
-
 async function symlinkTargetKind(
   root: ResolvedRoot,
   physical: string,
@@ -98,10 +92,9 @@ export async function listDirectory(
   const dirents = await fs.readdir(directory.physical, { withFileTypes: true });
   // Names the protocol would reject later never become FileRefs.
   const candidates = dirents
-    .filter((entry: Dirent) => isValidFileName(entry.name))
+    .filter((entry) => isValidFileName(entry.name))
     .filter((entry) => root.followLinks || !entry.isSymbolicLink())
     .map((entry) => ({
-      entry,
       name: entry.name,
       directory: entry.isDirectory(),
     }))
@@ -118,7 +111,7 @@ export async function listDirectory(
         stats = await fs.lstat(physical);
       } catch (error) {
         // Removed between readdir and lstat.
-        if (errno(error) === "ENOENT") return undefined;
+        if (errnoCode(error) === "ENOENT") return undefined;
         throw error;
       }
       const relative = dir === "" ? name : `${dir}/${name}`;
@@ -307,11 +300,23 @@ export async function openDownload(
   root: ResolvedRoot,
   relative: string,
   stillValid: () => Promise<void> | void,
+  signal?: AbortSignal,
 ): Promise<FileDownload> {
+  signal?.throwIfAborted();
   const file = await openVerifiedFile(root, relative);
   let closing: Promise<void> | undefined;
-  const close = (): Promise<void> => (closing ??= file.handle.close());
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const close = (): Promise<void> => {
+    signal?.removeEventListener("abort", onAbort);
+    return (closing ??= file.handle.close().catch(() => undefined));
+  };
+  const onAbort = (): void => {
+    controller?.error(signal?.reason);
+    void close();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    signal?.throwIfAborted();
     if (file.stats.size > FILE_DOWNLOAD_MAX_BYTES)
       throw fileError(
         FILE_ERROR_CODES.DOWNLOAD_TOO_LARGE,
@@ -319,6 +324,7 @@ export async function openDownload(
       );
     await reverifyFile(root, relative, file);
     await stillValid();
+    signal?.throwIfAborted();
   } catch (error) {
     await close();
     throw error;
@@ -327,7 +333,8 @@ export async function openDownload(
   let offset = 0;
   const stream = new ReadableStream<Uint8Array>(
     {
-      async start(controller): Promise<void> {
+      async start(streamController): Promise<void> {
+        controller = streamController;
         if (size === 0) {
           controller.close();
           await close();
@@ -336,6 +343,7 @@ export async function openDownload(
       pull: async (controller): Promise<void> => {
         try {
           await stillValid();
+          signal?.throwIfAborted();
           const chunk = new Uint8Array(Math.min(CHUNK_BYTES, size - offset));
           const { bytesRead } = await file.handle.read(
             chunk,

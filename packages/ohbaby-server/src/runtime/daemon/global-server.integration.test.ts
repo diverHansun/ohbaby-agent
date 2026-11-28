@@ -769,6 +769,86 @@ describe("global daemon session routes", () => {
     }
   });
 
+  it("rechecks the active owner if a queued Move finishes during the old instance lookup", async () => {
+    const { repoA, repoB } = await createRepos();
+    let session = coreSession({
+      workingDirectory: repoA,
+      workspaceDirectory: repoA,
+    });
+    let lookupStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      lookupStarted = resolve;
+    });
+    let releaseLookup!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      releaseLookup = resolve;
+    });
+    const server = createDaemonHttpServer({
+      authToken: "owner-test",
+      port: 0,
+      scopeRoot: repoA,
+      backend: {
+        ...createBackend(),
+        async getLocalActiveRunId(): Promise<undefined> {
+          lookupStarted();
+          await wait;
+          return undefined;
+        },
+      },
+      createWorkspaceBackend: () => ({
+        ...createBackend(undefined, () => {
+          session = coreSession({
+            workingDirectory: repoB,
+            workspaceDirectory: repoB,
+          });
+          return Promise.resolve();
+        }),
+        getLocalActiveRunId: () => Promise.resolve("run-in-B"),
+      }),
+      sessionCatalog: {
+        get: () => session,
+        planMove: () => ({
+          sessionId: session.id,
+          binding: { workspaceDirectory: repoB },
+          queueRoot: repoB,
+          needsQueueHandover: true,
+        }),
+        list: vi.fn(),
+        search: vi.fn(),
+        delete: vi.fn(),
+        restore: vi.fn(),
+        commitMove: vi.fn(),
+      },
+    });
+    await server.start();
+    try {
+      const headers = { authorization: "Bearer owner-test" };
+      await server.loadWorkspaceScopes?.([repoA]);
+      const reading = fetch(server.url + "/v1/sessions/s1/active-owner", {
+        headers,
+      });
+      await started;
+      const move = await fetch(server.url + "/v1/sessions/s1/workspace", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ workspaceDirectory: repoB }),
+      });
+      expect(move.status).toBe(200);
+      const { session: moved } = (await move.json()) as {
+        session: { fileGeneration: string };
+      };
+      releaseLookup();
+      expect(await (await reading).json()).toMatchObject({
+        activeRun: { runId: "run-in-B", directory: repoB },
+        workspaceDirectory: repoB,
+        fileGeneration: moved.fileGeneration,
+      });
+    } finally {
+      releaseLookup();
+      await server.stop();
+    }
+  });
+
   it("lists, searches and moves sessions without a workspace header", async () => {
     const { repoA, repoB } = await createRepos();
     const registry = createRegistry(() => 1);
@@ -842,6 +922,12 @@ describe("global daemon session routes", () => {
           headers,
         },
       );
+      const token = (
+        (await listed.clone().json()) as {
+          sessions: { fileGeneration: string }[];
+        }
+      ).sessions[0].fileGeneration;
+      expect(token).toEqual(expect.any(String));
       await expect(listed.json()).resolves.toMatchObject({
         ok: true,
         nextCursor: "next",
@@ -867,7 +953,13 @@ describe("global daemon session routes", () => {
         headers,
       });
       await expect(searched.json()).resolves.toMatchObject({
-        results: [{ snippet: "hit", messageId: "m1" }],
+        results: [
+          {
+            snippet: "hit",
+            messageId: "m1",
+            session: { fileGeneration: token },
+          },
+        ],
       });
       expect(search).toHaveBeenCalledWith({
         query: "a b",
@@ -994,19 +1086,24 @@ it.each([
       await server.start();
       const url = new URL("/v1/files/open-targets", server.url);
       url.hostname = "127.0.0.1";
-      expect((await fetch(url)).status).toBe(401);
+      const expectFilesResponse = (result: Response, status: number): void => {
+        expect(result.status).toBe(status);
+        expect(result.headers.get("cache-control")).toBe("no-store");
+        expect(result.headers.get("x-content-type-options")).toBe("nosniff");
+      };
+      expectFilesResponse(await fetch(url), 401);
       const response = await fetch(url, {
         headers: { authorization: daemonAuthHeader("files-discovery") },
       });
-      expect(response.status).toBe(expectedStatus);
+      expectFilesResponse(response, expectedStatus);
       if (expectedStatus === 403) {
         const open = new URL("/v1/sessions/chat/files/open", url);
-        expect((await fetch(open, { method: "POST" })).status).toBe(401);
+        expectFilesResponse(await fetch(open, { method: "POST" }), 401);
         const launch = await fetch(open, {
           method: "POST",
           headers: { authorization: daemonAuthHeader("files-discovery") },
         });
-        expect(launch.status).toBe(403);
+        expectFilesResponse(launch, 403);
         expect(await launch.json()).toMatchObject({
           error: { code: "EXTERNAL_OPEN_LOOPBACK_ONLY" },
         });

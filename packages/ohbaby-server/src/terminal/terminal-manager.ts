@@ -144,9 +144,14 @@ export class TerminalManager {
   }
 
   async closeForSession(sessionId: string): Promise<void> {
-    for (const terminal of this.terminals.values()) {
-      if (terminal.info.sessionId === sessionId) await terminal.close(true);
-    }
+    const owned = [...this.terminals.values()].filter(
+      (terminal) => terminal.info.sessionId === sessionId,
+    );
+    const results = await Promise.allSettled(
+      owned.map((terminal) => terminal.close(true)),
+    );
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
   }
 
   closeAdmission(): void {

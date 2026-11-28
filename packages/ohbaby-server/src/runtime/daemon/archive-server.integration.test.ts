@@ -77,9 +77,14 @@ function add(
     )
     .run(id, workspace, workspace, parent, id, status);
 }
-async function start(withRegistry = true, single = false): Promise<void> {
+async function start(
+  withRegistry = true,
+  single = false,
+  withCatalog = !single,
+): Promise<void> {
   const backend = {
     dispose: vi.fn(),
+    getLocalActiveRunId: () => Promise.resolve("run-A"),
     subscribeEvents: () => vi.fn(),
     subscribePermissionEvents: () => vi.fn(),
     getSessionIndex: () => Promise.resolve([]),
@@ -108,7 +113,7 @@ async function start(withRegistry = true, single = false): Promise<void> {
     workspaceRegistry: withRegistry
       ? createWorkspaceRegistryStore()
       : undefined,
-    sessionCatalog: single
+    sessionCatalog: !withCatalog
       ? undefined
       : {
           list: listGlobalSessions,
@@ -128,6 +133,17 @@ async function start(withRegistry = true, single = false): Promise<void> {
   });
   await server.start();
 }
+it("locates a running turn on a single backend with a catalog", async () => {
+  add("chat", "active");
+  await start(false, true, true);
+  const response = await fetch(server.url + "/v1/sessions/chat/active-owner", {
+    headers,
+  });
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toMatchObject({
+    activeRun: { runId: "run-A", directory: workspace },
+  });
+});
 it("lists archived roots including hidden workspaces, paginates, and rejects invalid status", async () => {
   add("a");
   add("b");
@@ -187,12 +203,23 @@ it("restores missing folders to Recents and stages the default directory", async
   add("root");
   await rm(workspace, { recursive: true });
   await start();
+  const archived = await fetch(server.url + "/v1/sessions?status=archived", {
+    headers,
+  });
+  const old = ((await archived.json()) as UiGlobalSessionPage).sessions[0]
+    .fileGeneration;
+  expect(old).toEqual(expect.any(String));
   const response = await fetch(`${server.url}/v1/sessions/root/unarchive`, {
     method: "POST",
     headers,
   });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
+  const restored = (await response.json()) as {
+    session: { fileGeneration: string };
+  };
+  expect(restored.session.fileGeneration).toEqual(expect.any(String));
+  expect(restored.session.fileGeneration).not.toBe(old);
+  expect(restored).toMatchObject({
     session: {
       workspaceDirectory: null,
       pendingWorkingDirectory: resolveDefaultDirectory(),

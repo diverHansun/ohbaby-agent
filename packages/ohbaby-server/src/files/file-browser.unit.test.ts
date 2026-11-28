@@ -16,6 +16,7 @@ import {
 } from "./file-browser.js";
 import {
   parseRelativePath,
+  resolveDirectory,
   resolveScratchRoot,
   resolveWorkspaceRoot,
   type ResolvedRoot,
@@ -246,4 +247,69 @@ it("checks scope when the consumer asks for bytes and reports an unexpected EOF"
   await expect(shrinking.stream.getReader().read()).rejects.toThrow(
     "ended before its opened size",
   );
+});
+
+it("preserves the download rejection if cleanup also reports an error", async () => {
+  const file = path.join(root.path, "large");
+  await fs.writeFile(file, "");
+  await fs.truncate(file, FILE_DOWNLOAD_MAX_BYTES + 1);
+  const handle = await fs.open(file);
+  const close = handle.close.bind(handle);
+  vi.spyOn(handle, "close").mockImplementationOnce(async () => {
+    await close();
+    throw new Error("close failed");
+  });
+  vi.spyOn(fs, "open").mockResolvedValueOnce(handle);
+  await expect(
+    openDownload(root, "large", () => undefined),
+  ).rejects.toMatchObject({
+    status: 413,
+    code: "DOWNLOAD_TOO_LARGE",
+  });
+});
+
+it("closes an unconsumed download when its request aborts", async () => {
+  const file = path.join(root.path, "idle");
+  await fs.writeFile(file, "three");
+  const handle = await fs.open(file);
+  vi.spyOn(fs, "open").mockResolvedValueOnce(handle);
+  const request = new AbortController();
+  const download = await openDownload(
+    root,
+    "idle",
+    () => undefined,
+    request.signal,
+  );
+  request.abort();
+  await vi.waitFor(() => {
+    expect(handle.fd).toBe(-1);
+  });
+  await expect(download.stream.getReader().read()).rejects.toMatchObject({
+    name: "AbortError",
+  });
+});
+
+it("uses the volume's spelling for scratch paths and watch targets", async () => {
+  vi.stubEnv("OHBABY_HOME", root.path);
+  const actual = path.join(root.path, "sessions", "chat", "scratch", "Reports");
+  await fs.mkdir(actual, { recursive: true });
+  await fs.writeFile(path.join(actual, "result.csv"), "result");
+  const scratch = await resolveScratchRoot("chat");
+  if (!scratch) throw new Error("Missing scratch directory");
+  const alias = path.join(path.dirname(actual), "REPORTS");
+  if (
+    await fs.stat(alias).then(
+      () => true,
+      () => false,
+    )
+  ) {
+    expect((await resolveDirectory(scratch, "REPORTS")).physical).toBe(actual);
+    expect(await readPreview(scratch, "REPORTS/RESULT.csv")).toMatchObject({
+      text: "result",
+    });
+  } else {
+    await expect(resolveDirectory(scratch, "REPORTS")).rejects.toMatchObject({
+      code: "FILE_NOT_FOUND",
+    });
+  }
 });

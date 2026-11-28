@@ -299,6 +299,48 @@ it("delivers scope and real fs.watch changes from B to the original SSE connecti
     ).not.toBe(sessionId);
     expect(watchers.openHandleCount).toBe(1);
 
+    // Return to A while the original tab now displays another chat.
+    const movedBack = await fetch(sessionUrl + "/workspace", {
+      method: "POST",
+      headers: globalHeaders,
+      body: JSON.stringify({ workspaceDirectory: source }),
+    });
+    expect(movedBack.status).toBe(200);
+    const currentA = (
+      (await movedBack.json()) as { session: { fileGeneration: string } }
+    ).session.fileGeneration;
+    expect(currentA).not.toBe(initial.fileGeneration);
+    expect(currentA).not.toBe(generationB);
+    peerWatchQuery.set("root", "workspace");
+    peerWatchQuery.set("path", "result.csv");
+    for (const stale of [initial.fileGeneration, generationB]) {
+      peerWatchQuery.set("fileGeneration", stale);
+      const rejected = await fetch(
+        sessionUrl + "/files/content?" + peerWatchQuery.toString(),
+        { headers: peerHeaders },
+      );
+      expect(rejected.status).toBe(409);
+      expect(await rejected.json()).toMatchObject({
+        error: { code: "FILE_SCOPE_CHANGED" },
+      });
+    }
+    peerWatchQuery.set("fileGeneration", currentA);
+    const returned = await fetch(
+      sessionUrl + "/files/content?" + peerWatchQuery.toString(),
+      { headers: peerHeaders },
+    );
+    expect(await returned.json()).toMatchObject({
+      text: "new A",
+      fileGeneration: currentA,
+    });
+    expect(
+      frames.some(
+        ({ event }) =>
+          event.type === "files.scope-changed" &&
+          event.fileGeneration === currentA,
+      ),
+    ).toBe(false);
+
     // Re-registering the remaining tab with a different intent changes its binding too.
     const fresh = await fetch(`${origin}/v1/clients`, {
       method: "POST",
