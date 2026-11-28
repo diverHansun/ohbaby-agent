@@ -55,6 +55,7 @@ export function FilesPage(props: {
         key={selectedPath}
         api={api}
         rootSessionId={rootSessionId}
+        fileGeneration={files.fileGeneration}
         path={selectedPath}
         entry={entry}
         gone={files.files !== undefined && !files.loading && !entry}

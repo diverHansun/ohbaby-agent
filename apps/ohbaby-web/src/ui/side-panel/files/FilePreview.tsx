@@ -7,11 +7,11 @@ import {
   useState,
 } from "react";
 import type {
-  SessionFileContent,
-  SessionFileEntry,
+  FilePreviewContent,
   SessionFilesApi,
 } from "../../../api/daemon/session-files.js";
 import { isDaemonRequestError } from "../../../api/daemon/http.js";
+import type { SessionFileEntry } from "./use-session-files.js";
 import { CopyButton } from "../../shared/CopyButton.js";
 import { IconButton } from "../../shared/IconButton.js";
 import { MarkdownBlock } from "../../shared/MarkdownBlock.js";
@@ -29,7 +29,7 @@ import {
 
 type ReadState =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly content: SessionFileContent }
+  | { readonly status: "ready"; readonly content: FilePreviewContent }
   | {
       readonly status: "failed";
       readonly code?: string;
@@ -58,9 +58,12 @@ function useFileContent(
   api: SessionFilesApi,
   rootSessionId: string,
   path: string,
+  fileGeneration: string | undefined,
   readKey: number,
 ): ReadState {
   const [state, setState] = useState<ReadState>({ status: "loading" });
+  const generationRef = useRef(fileGeneration);
+  generationRef.current = fileGeneration;
   useEffect(() => {
     const controller = new AbortController();
     let url: string | undefined;
@@ -71,24 +74,35 @@ function useFileContent(
         ? previous
         : { status: "loading" },
     );
-    api.read(rootSessionId, path, controller.signal).then(
-      (content) => {
+    void (async (): Promise<void> => {
+      const isAborted = (): boolean => controller.signal.aborted;
+      try {
+        const generation =
+          generationRef.current ??
+          (await api.scope(rootSessionId, controller.signal)).fileGeneration;
+        if (isAborted()) return;
+        const content = await api.read({
+          rootSessionId,
+          fileGeneration: generation,
+          root: "session",
+          path,
+          signal: controller.signal,
+        });
         if (content.kind === "image") url = content.url;
-        if (controller.signal.aborted) {
+        if (isAborted()) {
           if (url) URL.revokeObjectURL(url);
           return;
         }
         setState({ status: "ready", content });
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
+      } catch (error: unknown) {
+        if (isAborted()) return;
         setState({
           status: "failed",
           code: isDaemonRequestError(error) ? error.code : undefined,
           message: error instanceof Error ? error.message : String(error),
         });
-      },
-    );
+      }
+    })();
     return (): void => {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
@@ -170,6 +184,7 @@ function Unavailable(props: {
 export function FilePreview(props: {
   readonly api: SessionFilesApi;
   readonly rootSessionId: string;
+  readonly fileGeneration?: string;
   readonly path: string;
   /** The list's row for this path; absent before the list loads or once it is gone. */
   readonly entry?: SessionFileEntry;
@@ -190,6 +205,7 @@ export function FilePreview(props: {
     props.api,
     props.rootSessionId,
     props.path,
+    props.fileGeneration,
     changes + attempt,
   );
   const missing = state.status === "failed" && state.code === "FILE_NOT_FOUND";
@@ -222,7 +238,10 @@ export function FilePreview(props: {
         action={{ label: "Back to files", onClick: props.onBack }}
       />
     );
-  else if (state.status === "failed" && state.code === "UNSUPPORTED_FILE_TYPE")
+  else if (
+    content?.kind === "binary" ||
+    (state.status === "failed" && state.code === "UNSUPPORTED_FILE_TYPE")
+  )
     body = (
       <Unavailable
         entry={props.entry}
@@ -230,7 +249,10 @@ export function FilePreview(props: {
         title="No preview for this file type"
       />
     );
-  else if (state.status === "failed" && state.code === "FILE_TOO_LARGE")
+  else if (
+    content?.kind === "too-large" ||
+    (state.status === "failed" && state.code === "FILE_TOO_LARGE")
+  )
     body = (
       <Unavailable
         entry={props.entry}
@@ -316,7 +338,7 @@ export function FilePreview(props: {
         {content?.kind === "text" ? (
           <CopyButton label="Copy contents" text={content.text} />
         ) : null}
-        {content ? (
+        {content && (content.kind === "image" || content.kind === "text") ? (
           <IconButton
             label="Download"
             onClick={() => {

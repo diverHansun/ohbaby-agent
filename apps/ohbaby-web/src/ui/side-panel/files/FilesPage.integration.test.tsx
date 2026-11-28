@@ -2,10 +2,16 @@
 import { act, useState, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { UiBackendClient, UiEvent, UiEventHandler } from "ohbaby-sdk";
 import type {
-  SessionFileContent,
-  SessionFileEntry,
+  DirectoryEntry,
+  DirectoryListing,
+  UiBackendClient,
+  UiEvent,
+  UiEventHandler,
+} from "ohbaby-sdk";
+import type {
+  FilePreviewContent,
+  FileRequest,
   SessionFilesApi,
 } from "../../../api/daemon/session-files.js";
 import { FilesPage } from "./FilesPage.js";
@@ -21,13 +27,62 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const NOW = new Date().toISOString();
+const NOW_MS = Date.now();
+const FILE_GENERATION = "gen-1";
 
 function entry(
   path: string,
-  patch: Partial<SessionFileEntry> = {},
-): SessionFileEntry {
-  return { path, size: 1200, modifiedAt: NOW, ...patch };
+  patch: Partial<DirectoryEntry> = {},
+): DirectoryEntry {
+  const slash = path.lastIndexOf("/");
+  const name = slash < 0 ? path : path.slice(slash + 1);
+  return {
+    name,
+    path,
+    kind: "file",
+    size: 1200,
+    modifiedAt: NOW_MS,
+    ...patch,
+  };
+}
+
+function listingOf(
+  entries: readonly DirectoryEntry[],
+  fileGeneration = FILE_GENERATION,
+): DirectoryListing {
+  return {
+    root: "session",
+    dir: "",
+    workspaceBound: false,
+    fileGeneration,
+    rootLabel: "Session",
+    rootPath: "/tmp/root/scratch",
+    entries,
+    truncated: false,
+  };
+}
+
+function textContent(text: string, path = "file.txt"): FilePreviewContent {
+  return {
+    kind: "text",
+    fileGeneration: FILE_GENERATION,
+    path,
+    size: text.length,
+    modifiedAt: NOW_MS,
+    text,
+  };
+}
+
+function imageContent(url: string, path = "shot.png"): FilePreviewContent {
+  return {
+    kind: "image",
+    fileGeneration: FILE_GENERATION,
+    path,
+    mimeType: "image/png",
+    size: 1200,
+    modifiedAt: NOW_MS,
+    url,
+  };
 }
 
 function codedError(code: string, status: number): Error {
@@ -72,7 +127,7 @@ function Harness(props: {
 
 async function settle(): Promise<void> {
   await act(async () => {
-    for (let index = 0; index < 5; index++) await Promise.resolve();
+    for (let index = 0; index < 8; index++) await Promise.resolve();
   });
 }
 
@@ -116,15 +171,38 @@ async function click(target: HTMLElement): Promise<void> {
 }
 
 function api(
-  files: () => readonly SessionFileEntry[],
-  read: (path: string) => Promise<SessionFileContent>,
+  files: () => readonly DirectoryEntry[],
+  read: (path: string) => Promise<FilePreviewContent>,
 ): SessionFilesApi & {
+  readonly scope: ReturnType<typeof vi.fn>;
   readonly list: ReturnType<typeof vi.fn>;
   readonly read: ReturnType<typeof vi.fn>;
 } {
   return {
-    list: vi.fn(() => Promise.resolve(files())),
-    read: vi.fn((_root: string, path: string) => read(path)),
+    scope: vi.fn((rootSessionId: string) =>
+      Promise.resolve({
+        sessionId: rootSessionId,
+        workspaceBound: false,
+        workspaceDirectory: null,
+        fileGeneration: FILE_GENERATION,
+        sessionRootPath: `/tmp/${rootSessionId}/scratch`,
+      }),
+    ),
+    list: vi.fn((request: FileRequest) =>
+      Promise.resolve(listingOf(files(), request.fileGeneration)),
+    ),
+    read: vi.fn((request: FileRequest) => read(request.path)),
+    download: () => Promise.reject(new Error("unused")),
+    watch: () =>
+      Promise.resolve({ activeCount: 0, skippedMissing: [], rejected: [] }),
+    open: () => Promise.resolve(),
+    openTargets: () =>
+      Promise.resolve({
+        platform: "darwin",
+        editors: [],
+        revealLabel: null,
+      }),
+    subscribe: () => () => undefined,
   };
 }
 
@@ -142,7 +220,15 @@ describe("Files page", () => {
     ]);
     expect(rows[0]?.textContent).toContain("5.4 KB");
     expect(rows[1]?.querySelector("small")?.textContent).toBe("reports");
-    expect(files.list).toHaveBeenCalledWith("root", expect.any(AbortSignal));
+    expect(files.list).toHaveBeenCalledTimes(1);
+    const listRequest = files.list.mock.calls[0]?.[0] as FileRequest;
+    expect(listRequest).toMatchObject({
+      rootSessionId: "root",
+      fileGeneration: FILE_GENERATION,
+      root: "session",
+      path: "",
+    });
+    expect(listRequest.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("explains an empty scratch folder", async () => {
@@ -161,7 +247,7 @@ describe("Files page", () => {
     const view = await render(
       api(
         () => [entry("notes/plan.md")],
-        () => Promise.resolve({ kind: "text", text: "# Plan\n\nShip it\n" }),
+        (path) => Promise.resolve(textContent("# Plan\n\nShip it\n", path)),
       ),
       fakeClient().client,
     );
@@ -194,7 +280,7 @@ describe("Files page", () => {
     const view = await render(
       api(
         () => [entry("shot.png")],
-        () => Promise.resolve({ kind: "image", url: "blob:shot" }),
+        (path) => Promise.resolve(imageContent("blob:shot", path)),
       ),
       fakeClient().client,
     );
@@ -207,10 +293,17 @@ describe("Files page", () => {
   });
 
   it("says why a file cannot be shown, and retries other failures", async () => {
-    let failure = codedError("UNSUPPORTED_FILE_TYPE", 415);
+    let outcome: () => Promise<FilePreviewContent> = () =>
+      Promise.resolve({
+        kind: "binary",
+        fileGeneration: FILE_GENERATION,
+        path: "a.zip",
+        size: 3_400_000,
+        modifiedAt: NOW_MS,
+      });
     const files = api(
       () => [entry("a.zip", { size: 3_400_000 })],
-      () => Promise.reject(failure),
+      () => outcome(),
     );
     const view = await render(files, fakeClient().client);
     await click(button(view, "a.zip"));
@@ -218,12 +311,20 @@ describe("Files page", () => {
     expect(view.textContent).toContain("a.zip · 3.2 MB");
 
     await click(button(view, "Back to files"));
-    failure = codedError("FILE_TOO_LARGE", 413);
+    outcome = (): Promise<FilePreviewContent> =>
+      Promise.resolve({
+        kind: "too-large",
+        fileGeneration: FILE_GENERATION,
+        path: "a.zip",
+        size: 3_400_000,
+        modifiedAt: NOW_MS,
+      });
     await click(button(view, "a.zip"));
     expect(view.textContent).toContain("Text previews stop at 1 MB");
 
     await click(button(view, "Back to files"));
-    failure = new Error("disk unplugged");
+    outcome = (): Promise<FilePreviewContent> =>
+      Promise.reject(new Error("disk unplugged"));
     await click(button(view, "a.zip"));
     expect(view.textContent).toContain("Couldn't open this file");
     const reads = files.read.mock.calls.length;
@@ -237,7 +338,7 @@ describe("Files page", () => {
     let text = "first";
     const files = api(
       () => current,
-      () => Promise.resolve({ kind: "text", text }),
+      (path) => Promise.resolve(textContent(text, path)),
     );
     const { client, emit } = fakeClient();
     const view = await render(files, client);
@@ -268,7 +369,7 @@ describe("Files page", () => {
     const view = await render(
       api(
         () => current,
-        () => Promise.resolve({ kind: "text", text: "bye" }),
+        (path) => Promise.resolve(textContent("bye", path)),
       ),
       client,
     );
@@ -288,12 +389,15 @@ describe("Files page", () => {
   it("keeps the last list when a refresh fails, with a retry", async () => {
     let fail = false;
     const files: SessionFilesApi & { list: ReturnType<typeof vi.fn> } = {
-      list: vi.fn(() =>
+      ...api(
+        () => [entry("a.txt")],
+        () => Promise.reject(new Error("unused")),
+      ),
+      list: vi.fn((request: FileRequest) =>
         fail
           ? Promise.reject(new Error("Failed to fetch"))
-          : Promise.resolve([entry("a.txt")]),
+          : Promise.resolve(listingOf([entry("a.txt")], request.fileGeneration)),
       ),
-      read: () => Promise.reject(new Error("unused")),
     };
     const view = await render(files, fakeClient().client);
     fail = true;
@@ -304,6 +408,7 @@ describe("Files page", () => {
     await click(button(view, "Retry"));
     expect(view.textContent).not.toContain("Can't reach your services");
   });
+
   it("re-reads the list when a read finds the file gone, and focuses the list on return", async () => {
     let current = [entry("old.txt")];
     const files = api(
@@ -362,29 +467,35 @@ describe("Files page", () => {
       configurable: true,
       value: revoke,
     });
-    let finishList!: (files: readonly SessionFileEntry[]) => void;
-    let finishImage!: (content: SessionFileContent) => void;
-    const oldList = new Promise<readonly SessionFileEntry[]>((resolve) => {
+    let finishList!: (listing: DirectoryListing) => void;
+    let finishImage!: (content: FilePreviewContent) => void;
+    const oldList = new Promise<DirectoryListing>((resolve) => {
       finishList = resolve;
     });
-    const oldImage = new Promise<SessionFileContent>((resolve) => {
+    const oldImage = new Promise<FilePreviewContent>((resolve) => {
       finishImage = resolve;
     });
     const signals: AbortSignal[] = [];
     const files: SessionFilesApi = {
-      list: (root, signal) => {
-        if (root === "old") {
-          if (signal) signals.push(signal);
+      ...api(
+        () => [],
+        () => Promise.reject(new Error("unused")),
+      ),
+      list: (request) => {
+        if (request.rootSessionId === "old") {
+          if (request.signal) signals.push(request.signal);
           return oldList;
         }
-        return Promise.resolve([entry("current.txt")]);
+        return Promise.resolve(
+          listingOf([entry("current.txt")], request.fileGeneration),
+        );
       },
-      read: (root, _path, signal) => {
-        if (root === "old") {
-          if (signal) signals.push(signal);
+      read: (request) => {
+        if (request.rootSessionId === "old") {
+          if (request.signal) signals.push(request.signal);
           return oldImage;
         }
-        return Promise.resolve({ kind: "text", text: "Current root" });
+        return Promise.resolve(textContent("Current root", request.path));
       },
     };
     const container = document.createElement("div");
@@ -420,8 +531,8 @@ describe("Files page", () => {
     expect(signals.every((signal) => signal.aborted)).toBe(true);
     await act(async () => {
       // A transport can finish despite abort; the disposed reader owns cleanup.
-      finishList([entry("previous.png")]);
-      finishImage({ kind: "image", url: "blob:previous-root" });
+      finishList(listingOf([entry("previous.png")]));
+      finishImage(imageContent("blob:previous-root", "previous.png"));
       await Promise.resolve();
     });
     await settle();

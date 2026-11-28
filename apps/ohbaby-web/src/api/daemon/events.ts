@@ -1,5 +1,5 @@
 import type { ConnectionState, WebSseEvent } from "./wire.js";
-import { requestDirectoryHeaders } from "ohbaby-sdk";
+import { parseFilesSseEvent, requestDirectoryHeaders } from "ohbaby-sdk";
 
 export interface DaemonEventStreamOptions {
   readonly baseUrl: string;
@@ -93,6 +93,13 @@ function parseEventData(data: string): WebSseEvent {
     typeof value.type !== "string"
   ) {
     throw new TypeError("Daemon SSE payload must include a type");
+  }
+  if (value.type === "files.changed" || value.type === "files.scope-changed") {
+    const fileEvent = parseFilesSseEvent(value);
+    if (!fileEvent) {
+      throw new TypeError(`Invalid daemon SSE ${value.type} payload`);
+    }
+    return fileEvent;
   }
   return value as WebSseEvent;
 }

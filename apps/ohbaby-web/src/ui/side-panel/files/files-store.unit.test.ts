@@ -1,0 +1,265 @@
+import type {
+  DirectoryListing,
+  FileRoot,
+  FilesSseEvent,
+  UiBackendClient,
+  UiSessionFileScope,
+  WatchSyncResult,
+} from "ohbaby-sdk";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  FilePreviewContent,
+  FileRequest,
+  SessionFilesApi,
+} from "../../../api/daemon/session-files.js";
+import { FilesStore } from "./files-store.js";
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+  reject(error: unknown): void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function daemonError(status: number, code: string): Error {
+  return Object.assign(new Error(code), { status, code });
+}
+
+function listing(
+  root: FileRoot,
+  dir: string,
+  names: readonly string[],
+  fileGeneration = "g1",
+): DirectoryListing {
+  return {
+    root,
+    dir,
+    workspaceBound: true,
+    fileGeneration,
+    rootLabel: "repo",
+    rootPath: "/repo",
+    truncated: false,
+    entries: names.map((name) => ({
+      name,
+      path: dir === "" ? name : `${dir}/${name}`,
+      kind: name.includes(".") ? "file" : "directory",
+      size: 1,
+      modifiedAt: 0,
+    })),
+  };
+}
+
+/** A fake daemon whose every call waits until the test answers it. */
+function setup() {
+  const scopes: Deferred<UiSessionFileScope>[] = [];
+  const lists: { request: FileRequest; answer: Deferred<DirectoryListing> }[] =
+    [];
+  const reads: {
+    request: FileRequest;
+    answer: Deferred<FilePreviewContent>;
+  }[] = [];
+  const watches: {
+    input: Parameters<SessionFilesApi["watch"]>[0];
+    answer: Deferred<WatchSyncResult>;
+  }[] = [];
+  let fileHandler: ((event: FilesSseEvent) => void) | undefined;
+  const api: SessionFilesApi = {
+    scope: () => {
+      const answer = deferred<UiSessionFileScope>();
+      scopes.push(answer);
+      return answer.promise;
+    },
+    list: (request) => {
+      const answer = deferred<DirectoryListing>();
+      lists.push({ request, answer });
+      return answer.promise;
+    },
+    read: (request) => {
+      const answer = deferred<FilePreviewContent>();
+      reads.push({ request, answer });
+      return answer.promise;
+    },
+    download: vi.fn(),
+    watch: (input) => {
+      const answer = deferred<WatchSyncResult>();
+      watches.push({ input, answer });
+      return answer.promise;
+    },
+    open: vi.fn(),
+    openTargets: vi.fn(),
+    subscribe: (handler) => {
+      fileHandler = handler;
+      return () => {
+        fileHandler = undefined;
+      };
+    },
+  };
+  const client = {
+    subscribeEvents: () => () => undefined,
+  } as unknown as UiBackendClient;
+  const store = new FilesStore(api, client, "root-1");
+  const scope = (fileGeneration: string, workspaceDirectory: string | null) =>
+    ({
+      ok: true,
+      sessionId: "root-1",
+      fileGeneration,
+      workspaceDirectory,
+    }) as unknown as UiSessionFileScope;
+  return {
+    store,
+    scopes,
+    lists,
+    reads,
+    watches,
+    scope,
+    send: (event: FilesSseEvent): void => {
+      fileHandler?.(event);
+    },
+  };
+}
+
+const flush = (): Promise<unknown> =>
+  new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("FilesStore", () => {
+  it("reads under the scope's generation and caches the listing", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    expect(t.store.scope).toMatchObject({ status: "ready", fileGeneration: "g1" });
+    t.store.loadDirectory("workspace", "");
+    expect(t.lists[0]?.request).toMatchObject({
+      rootSessionId: "root-1",
+      fileGeneration: "g1",
+      root: "workspace",
+      path: "",
+    });
+    t.lists[0]?.answer.resolve(listing("workspace", "", ["src", "a.ts"]));
+    await flush();
+    expect(t.store.directory("workspace", "")?.listing?.entries).toHaveLength(2);
+  });
+
+  it("drops a late answer from the old generation after a move", async () => {
+    const t = setup();
+    const reset = vi.fn();
+    t.store.onReset(reset);
+    t.scopes[0]?.resolve(t.scope("g1", "/a"));
+    await flush();
+    t.store.loadDirectory("workspace", "");
+    t.send({
+      type: "files.scope-changed",
+      sessionId: "root-1",
+      fileGeneration: "g2",
+      workspaceDirectory: "/b",
+      timestamp: 0,
+    });
+    t.scopes[1]?.resolve(t.scope("g2", "/b"));
+    await flush();
+    expect(reset).toHaveBeenCalledOnce();
+    t.lists[0]?.answer.resolve(listing("workspace", "", ["old.ts"], "g1"));
+    await flush();
+    expect(t.store.directory("workspace", "")).toBeUndefined();
+  });
+
+  it("marks a lost project folder instead of retrying forever", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    t.store.loadDirectory("workspace", "");
+    t.lists[0]?.answer.reject(daemonError(404, "FILE_NOT_FOUND"));
+    await flush();
+    expect(t.store.directory("workspace", "")?.error).toBe("missing-root");
+  });
+
+  it("walks up from a deleted preview and recovers when it comes back", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    t.store.retainPreviews(["workspace:docs/a.md"]);
+    t.store.loadPreview("workspace", "docs/a.md");
+    t.reads[0]?.answer.reject(daemonError(404, "FILE_NOT_FOUND"));
+    await flush();
+    expect(t.store.preview("workspace", "docs/a.md")?.error).toBe("gone");
+    expect(t.lists[0]?.request).toMatchObject({ root: "workspace", path: "docs" });
+    t.lists[0]?.answer.resolve(listing("workspace", "docs", []));
+    await flush();
+    // The editor wrote the file again: the folder changes and the preview returns.
+    t.send({
+      type: "files.changed",
+      sessionId: "root-1",
+      fileGeneration: "g1",
+      root: "workspace",
+      dir: "docs",
+      timestamp: 0,
+    });
+    t.reads[1]?.answer.resolve({
+      kind: "text",
+      fileGeneration: "g1",
+      path: "docs/a.md",
+      size: 2,
+      modifiedAt: 0,
+      text: "hi",
+    });
+    await flush();
+    expect(t.store.preview("workspace", "docs/a.md")).toMatchObject({
+      loading: false,
+      content: { kind: "text", text: "hi" },
+    });
+    expect(t.store.preview("workspace", "docs/a.md")?.error).toBeUndefined();
+  });
+
+  it("shows a failure when the network drops, not an endless load", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    t.store.loadDirectory("workspace", "");
+    t.lists[0]?.answer.reject(new TypeError("Failed to fetch"));
+    await flush();
+    expect(t.store.directory("workspace", "")).toMatchObject({
+      loading: false,
+      error: "failed",
+    });
+  });
+
+  it("keeps shown content when a silent reload fails", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    t.store.loadDirectory("session", "");
+    t.lists[0]?.answer.resolve(listing("session", "", ["n.md"]));
+    await flush();
+    t.store.loadDirectory("session", "", { silent: true });
+    t.lists[1]?.answer.reject(daemonError(500, "INTERNAL"));
+    await flush();
+    expect(t.store.directory("session", "")).toMatchObject({
+      loading: false,
+      listing: { entries: [{ name: "n.md" }] },
+    });
+    expect(t.store.directory("session", "")?.error).toBeUndefined();
+  });
+
+  it("resends the watch list above the server's revision after a conflict", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    t.store.setWatches([{ root: "workspace", dir: "" }]);
+    const first = t.watches.at(-1);
+    expect(first?.input.watches).toEqual([{ root: "workspace", dir: "" }]);
+    first?.answer.reject(
+      Object.assign(daemonError(409, "WATCH_REVISION_CONFLICT"), {
+        lastRevision: 41,
+      }),
+    );
+    await flush();
+    expect(t.watches.at(-1)?.input.revision).toBe(42);
+  });
+});

@@ -5438,8 +5438,41 @@ function createFakeRuntime(input: {
       },
       terminalDirectory: () => null,
       sessionFiles: {
-        list: () => Promise.resolve([]),
+        scope: () =>
+          Promise.resolve({
+            sessionId: "session_1",
+            workspaceBound: false,
+            workspaceDirectory: null,
+            fileGeneration: "gen-1",
+            sessionRootPath: "/tmp/session_1/scratch",
+          }),
+        list: (request) =>
+          Promise.resolve({
+            root: request.root,
+            dir: request.path,
+            workspaceBound: false,
+            fileGeneration: request.fileGeneration,
+            rootLabel: "Session",
+            rootPath: "/tmp/session_1/scratch",
+            entries: [],
+            truncated: false,
+          }),
         read: () => Promise.reject(new Error("no files")),
+        download: () => Promise.reject(new Error("no files")),
+        watch: () =>
+          Promise.resolve({
+            activeCount: 0,
+            skippedMissing: [],
+            rejected: [],
+          }),
+        open: () => Promise.resolve(),
+        openTargets: () =>
+          Promise.resolve({
+            platform: "darwin",
+            editors: [],
+            revealLabel: null,
+          }),
+        subscribe: () => () => undefined,
       },
     },
     selectSession,

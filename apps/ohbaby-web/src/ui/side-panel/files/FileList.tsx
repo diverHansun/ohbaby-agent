@@ -1,13 +1,15 @@
 import { RotateCw } from "lucide-react";
 import type { ReactElement } from "react";
-import type { SessionFileEntry } from "../../../api/daemon/session-files.js";
 import { IconButton } from "../../shared/IconButton.js";
 import { readableError } from "../../shared/error-text.js";
 import { useDelayed } from "../../shared/use-delayed.js";
 import { useMinuteClock } from "../../shared/use-minute-clock.js";
 import { relativeTime } from "../../sidebar/relative-time.js";
 import { fileIcon, formatFileSize, splitFilePath } from "./file-format.js";
-import type { SessionFilesState } from "./use-session-files.js";
+import type {
+  SessionFileEntry,
+  SessionFilesState,
+} from "./use-session-files.js";
 
 function FileRow(props: {
   readonly file: SessionFileEntry;

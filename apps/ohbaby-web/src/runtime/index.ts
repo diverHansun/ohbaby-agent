@@ -145,7 +145,7 @@ export interface OhbabyWebRuntime {
   readonly terminals: TerminalApi;
   /** Workspace a new terminal opens in; null opens it in the home directory (D3). */
   terminalDirectory(): string | null;
-  /** The open chat's scratch files (right panel Files page). */
+  /** The open chat's workspace and scratch files (right panel Files page). */
   readonly sessionFiles: SessionFilesApi;
   /** Workspaces plus the connected instance directory. */
   getWorkspaceSnapshot(): WorkspaceSnapshot;
@@ -174,12 +174,17 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   readonly settings: SettingsLayer;
   readonly terminals: TerminalApi;
   readonly sessionFiles: SessionFilesApi = {
-    list: (rootSessionId, signal) =>
-      this.instance.requireClient().listSessionFiles(rootSessionId, signal),
-    read: (rootSessionId, path, signal) =>
-      this.instance
-        .requireClient()
-        .readSessionFile(rootSessionId, path, signal),
+    scope: (rootSessionId, signal) =>
+      this.instance.requireClient().getFileScope(rootSessionId, signal),
+    list: (request) => this.instance.requireClient().listFiles(request),
+    read: (request) => this.instance.requireClient().readFile(request),
+    download: (request) => this.instance.requireClient().downloadFile(request),
+    watch: (input) => this.instance.requireClient().watchFiles(input),
+    open: (request) => this.instance.requireClient().openFile(request),
+    openTargets: (signal) =>
+      this.instance.requireClient().getOpenTargets(signal),
+    subscribe: (handler) =>
+      this.instance.requireClient().subscribeFileEvents(handler),
   };
   private readonly global: GlobalLayer;
   private readonly instance: InstanceLayer;

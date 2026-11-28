@@ -2,6 +2,7 @@ import {
   createPermissionSync,
   createSessionSync,
   sameSessionGeneration,
+  type FilesSseEvent,
   type PermissionSync,
   type SessionSync,
   type UiBackendClient,
@@ -149,6 +150,7 @@ export class ClientSync {
     handler: (event: UiPermissionEvent) => void;
     onError?: (error: unknown) => void;
   }>();
+  private readonly fileHandlers = new Set<(event: FilesSseEvent) => void>();
   private connectionGeneration = 0;
   private transportLive = false;
   private readonly eventHandlers = new Set<UiEventHandler>();
@@ -390,6 +392,7 @@ export class ClientSync {
     this.permissionSync.dispose();
     this.sessionSync.dispose();
     this.permissionHandlers.clear();
+    this.fileHandlers.clear();
     this.store.clearCommands();
     await this.events.close();
     this.store.setConnectionState("disconnected");
@@ -731,6 +734,13 @@ export class ClientSync {
     };
   }
 
+  subscribeFileEvents(handler: (event: FilesSseEvent) => void): () => void {
+    this.fileHandlers.add(handler);
+    return () => {
+      this.fileHandlers.delete(handler);
+    };
+  }
+
   private handleSseEvent(event: WebSseEvent, seqNum: number | undefined): void {
     if (this.closedValue) {
       return;
@@ -747,6 +757,19 @@ export class ClientSync {
         this.sessionSync.resync();
         this.notifyConversationResync(false);
         return;
+      case "files.changed":
+      case "files.scope-changed": {
+        let failed = false;
+        for (const handler of Array.from(this.fileHandlers)) {
+          try {
+            handler(event);
+          } catch {
+            failed = true;
+          }
+        }
+        if (failed) reportEventSubscriberFailure();
+        return;
+      }
       case "ui.event": {
         if (
           event.event.type === "permission.requested" ||

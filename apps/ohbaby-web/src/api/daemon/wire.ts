@@ -1,5 +1,6 @@
 import type {
   DaemonStartupIntent,
+  FilesSseEvent,
   UiEvent,
   SessionSyncState,
   UiSessionControl,
@@ -261,7 +262,8 @@ export type WebSseEvent =
   | {
       readonly type: "error";
       readonly message: string;
-    };
+    }
+  | FilesSseEvent;
 
 export interface SubmitPromptRequest {
   readonly modelEntryId?: string;

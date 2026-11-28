@@ -1,0 +1,692 @@
+import type {
+  DirectoryListing,
+  FileRoot,
+  FilesSseEvent,
+  UiBackendClient,
+  WatchTarget,
+} from "ohbaby-sdk";
+import { FILE_ERROR_CODES, FILE_WATCH_MAX_TARGETS } from "ohbaby-sdk";
+import { isDaemonRequestError } from "../../../api/daemon/http.js";
+import {
+  FileBindingChangedError,
+  type FilePreviewContent,
+  type SessionFilesApi,
+} from "../../../api/daemon/session-files.js";
+import { parentDir, refKey } from "./file-paths.js";
+
+/**
+ * Why a directory has no listing to show; silent reloads never set it except
+ * `gone`, a folder that 404'd: it stays cached so pages do not read it again
+ * until its parent lists it once more.
+ */
+export type DirectoryError = "denied" | "failed" | "missing-root" | "gone";
+
+export interface DirectoryState {
+  /** The last good listing; a failed silent reload keeps it. */
+  readonly listing?: DirectoryListing;
+  /** A read the user is waiting for (first load or Retry). */
+  readonly loading: boolean;
+  readonly error?: DirectoryError;
+}
+
+export type PreviewError = "gone" | "denied" | "failed";
+
+export interface PreviewState {
+  /** The last good content; text stays on screen while a reload runs. */
+  readonly content?: FilePreviewContent;
+  readonly loading: boolean;
+  readonly error?: PreviewError;
+}
+
+export interface FilesScopeState {
+  readonly status: "loading" | "ready" | "error";
+  readonly fileGeneration?: string;
+  readonly workspaceDirectory: string | null;
+}
+
+interface Load {
+  readonly controller: AbortController;
+  readonly generation: string;
+}
+
+/** A failure that only means "this answer is stale": drop it, no message. */
+function isStale(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === "AbortError") return true;
+  if (error instanceof FileBindingChangedError) return true;
+  if (!isDaemonRequestError(error)) return false;
+  return (
+    error.code === "SESSION_SCOPE_CHANGED" ||
+    error.code === "PERMISSION_SCOPE_CHANGED"
+  );
+}
+
+function codeOf(error: unknown): string | undefined {
+  return isDaemonRequestError(error) ? error.code : undefined;
+}
+
+function statusOf(error: unknown): number | undefined {
+  return isDaemonRequestError(error) ? error.status : undefined;
+}
+
+/** The project folder itself is gone (06 §3: a 404 at the root, or an unloaded instance). */
+function isMissingRoot(error: unknown): boolean {
+  const code = codeOf(error);
+  return (
+    code === FILE_ERROR_CODES.FILE_NOT_FOUND ||
+    code === "directory-unavailable" ||
+    code === "directory-not-directory"
+  );
+}
+
+/**
+ * Everything the Files pages of one root session read from the daemon: the
+ * file generation, a shared directory cache, the previews tabs show and the
+ * watched directories of the visible tab (06 §2.2). It lives in the always
+ * mounted `AppController`, so switching tabs or collapsing the panel keeps
+ * it; a new client or root session gets a new store.
+ *
+ * Every read captures the generation it was sent under and applies only when
+ * that generation, the response's echo and the current one agree, so a late
+ * answer about the old project never lands after a move.
+ */
+export class FilesStore {
+  private scopeState: FilesScopeState = {
+    status: "loading",
+    workspaceDirectory: null,
+  };
+  private readonly directories = new Map<string, DirectoryState>();
+  private readonly previews = new Map<string, PreviewState>();
+  private readonly directoryLoads = new Map<string, Load>();
+  private readonly previewLoads = new Map<string, Load>();
+  private retained = new Set<string>();
+  private scopeLoad: AbortController | undefined;
+  private readonly listeners = new Set<() => void>();
+  private readonly resetListeners = new Set<() => void>();
+  private version = 0;
+  private disposed = false;
+  private readonly cleanups: (() => void)[] = [];
+
+  // Watch sync (06 §2.2 item 3): one request at a time, the latest list wins.
+  private desiredWatches: readonly WatchTarget[] = [];
+  private acceptedWatches = new Set<string>();
+  private watchRevision = 0;
+  private watchSending = false;
+  private watchDirty = false;
+  private waitingForScratch = false;
+
+  constructor(
+    private readonly api: SessionFilesApi,
+    client: UiBackendClient,
+    readonly rootSessionId: string,
+  ) {
+    this.cleanups.push(
+      api.subscribe((event) => {
+        this.receive(event);
+      }),
+      client.subscribeEvents((event) => {
+        if (event.type === "run.updated" && this.waitingForScratch)
+          this.resyncWatches();
+        if (
+          event.type === "session.resync-required" &&
+          !event.disconnected &&
+          event.sessionId === rootSessionId
+        )
+          this.reconnected();
+      }),
+    );
+    this.refreshScope();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    for (const cleanup of this.cleanups) cleanup();
+    this.abortAll();
+    this.scopeLoad?.abort();
+    for (const preview of this.previews.values()) revokePreview(preview);
+    this.previews.clear();
+    this.listeners.clear();
+    this.resetListeners.clear();
+  }
+
+  // ---- React binding ------------------------------------------------------
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Changes whenever anything the pages show changed. */
+  readonly getVersion = (): number => this.version;
+
+  /**
+   * Fires when the file generation moves on (a move, removal or restore):
+   * tabs drop their project previews and expanded folders (04 §2.1).
+   */
+  onReset(listener: () => void): () => void {
+    this.resetListeners.add(listener);
+    return () => {
+      this.resetListeners.delete(listener);
+    };
+  }
+
+  get scope(): FilesScopeState {
+    return this.scopeState;
+  }
+
+  directory(root: FileRoot, dir: string): DirectoryState | undefined {
+    return this.directories.get(refKey(root, dir));
+  }
+
+  preview(root: FileRoot, path: string): PreviewState | undefined {
+    return this.previews.get(refKey(root, path));
+  }
+
+  private emit(): void {
+    if (this.disposed) return;
+    this.version += 1;
+    for (const listener of this.listeners) listener();
+  }
+
+  // ---- Scope ----------------------------------------------------------------
+
+  /** Reads the authoritative generation; a new one resets every cache. */
+  refreshScope(): void {
+    this.scopeLoad?.abort();
+    const controller = new AbortController();
+    this.scopeLoad = controller;
+    this.api.scope(this.rootSessionId, controller.signal).then(
+      (scope) => {
+        if (controller.signal.aborted || this.disposed) return;
+        this.acceptScope(scope.fileGeneration, scope.workspaceDirectory);
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted || this.disposed || isStale(error))
+          return;
+        if (this.scopeState.status === "ready") return;
+        this.scopeState = { ...this.scopeState, status: "error" };
+        this.emit();
+      },
+    );
+  }
+
+  private acceptScope(
+    fileGeneration: string,
+    workspaceDirectory: string | null,
+  ): void {
+    const previous = this.scopeState.fileGeneration;
+    if (
+      previous === fileGeneration &&
+      this.scopeState.workspaceDirectory === workspaceDirectory
+    ) {
+      if (this.scopeState.status !== "ready") {
+        this.scopeState = { ...this.scopeState, status: "ready" };
+        this.emit();
+      }
+      return;
+    }
+    this.scopeState = { status: "ready", fileGeneration, workspaceDirectory };
+    if (previous !== undefined) {
+      // Nothing read under the old generation may show or land any more.
+      this.abortAll();
+      this.directories.clear();
+      for (const preview of this.previews.values()) revokePreview(preview);
+      this.previews.clear();
+      this.acceptedWatches = new Set();
+      for (const listener of this.resetListeners) listener();
+    }
+    this.emit();
+    this.syncWatches();
+  }
+
+  private abortAll(): void {
+    for (const load of this.directoryLoads.values()) load.controller.abort();
+    for (const load of this.previewLoads.values()) load.controller.abort();
+    this.directoryLoads.clear();
+    this.previewLoads.clear();
+  }
+
+  /** Handles errors every Files call shares; true when nothing else should happen. */
+  private settledByScope(error: unknown): boolean {
+    const code = codeOf(error);
+    if (
+      code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED ||
+      code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND
+    ) {
+      this.refreshScope();
+      return true;
+    }
+    return isStale(error);
+  }
+
+  // ---- Directories ----------------------------------------------------------
+
+  /**
+   * Reads one directory level. A `silent` read (event, focus, tab switch)
+   * keeps what is shown and reports nothing unless the directory is gone.
+   */
+  loadDirectory(
+    root: FileRoot,
+    dir: string,
+    options: { readonly silent?: boolean; readonly retried?: boolean } = {},
+  ): void {
+    const generation = this.scopeState.fileGeneration;
+    if (generation === undefined || this.disposed) return;
+    const key = refKey(root, dir);
+    this.directoryLoads.get(key)?.controller.abort();
+    const controller = new AbortController();
+    this.directoryLoads.set(key, { controller, generation });
+    const before = this.directories.get(key);
+    if (!options.silent || before?.listing === undefined) {
+      this.directories.set(key, {
+        listing: before?.listing,
+        loading: true,
+      });
+      this.emit();
+    }
+    const current = (): boolean =>
+      !controller.signal.aborted &&
+      !this.disposed &&
+      this.scopeState.fileGeneration === generation &&
+      this.directoryLoads.get(key)?.controller === controller;
+    this.api
+      .list({
+        rootSessionId: this.rootSessionId,
+        fileGeneration: generation,
+        root,
+        path: dir,
+        signal: controller.signal,
+      })
+      .then(
+        (listing) => {
+          if (!current()) return;
+          this.directoryLoads.delete(key);
+          if (listing.fileGeneration !== generation) {
+            this.refreshScope();
+            return;
+          }
+          if (root === "workspace" && !listing.workspaceBound) {
+            this.refreshScope();
+            return;
+          }
+          this.directories.set(key, { listing, loading: false });
+          // A folder that came back may be read again.
+          for (const entry of listing.entries) {
+            const child = refKey(root, entry.path);
+            if (this.directories.get(child)?.error === "gone")
+              this.directories.delete(child);
+          }
+          this.emit();
+        },
+        (error: unknown) => {
+          if (!current()) return;
+          this.directoryLoads.delete(key);
+          if (this.settledByScope(error)) {
+            this.settle(key);
+            return;
+          }
+          this.directoryFailed(root, dir, error, options);
+        },
+      );
+  }
+
+  private settle(key: string): void {
+    const state = this.directories.get(key);
+    if (state?.loading) {
+      this.directories.set(key, { listing: state.listing, loading: false });
+      this.emit();
+    }
+  }
+
+  private directoryFailed(
+    root: FileRoot,
+    dir: string,
+    error: unknown,
+    options: { readonly silent?: boolean; readonly retried?: boolean },
+  ): void {
+    const key = refKey(root, dir);
+    const code = codeOf(error);
+    if (dir === "" && root === "workspace" && isMissingRoot(error)) {
+      this.directories.set(key, { loading: false, error: "missing-root" });
+      this.emit();
+      return;
+    }
+    if (code === FILE_ERROR_CODES.FILE_NOT_FOUND && dir !== "") {
+      // The folder went away: its parent's listing will say so.
+      this.directories.set(key, { loading: false, error: "gone" });
+      this.emit();
+      this.loadDirectory(root, parentDir(dir), { silent: true });
+      return;
+    }
+    if (
+      !options.retried &&
+      (code === FILE_ERROR_CODES.PATH_OUTSIDE_ROOT ||
+        code === FILE_ERROR_CODES.INVALID_FILE_PATH)
+    ) {
+      // An atomic save or a rebuilt folder can look like this for a moment.
+      this.loadDirectory(root, dir, { ...options, retried: true });
+      return;
+    }
+    const before = this.directories.get(key);
+    if (options.silent && before?.listing !== undefined) {
+      this.settle(key);
+      return;
+    }
+    this.directories.set(key, {
+      listing: before?.listing,
+      loading: false,
+      error:
+        code === FILE_ERROR_CODES.FILE_ACCESS_DENIED || statusOf(error) === 403
+          ? "denied"
+          : "failed",
+    });
+    this.emit();
+  }
+
+  // ---- Previews -------------------------------------------------------------
+
+  /** Previews no tab shows any more are dropped (and their images revoked). */
+  retainPreviews(keys: readonly string[]): void {
+    this.retained = new Set(keys);
+    let changed = false;
+    for (const [key, preview] of this.previews) {
+      if (this.retained.has(key)) continue;
+      this.previewLoads.get(key)?.controller.abort();
+      this.previewLoads.delete(key);
+      revokePreview(preview);
+      this.previews.delete(key);
+      changed = true;
+    }
+    if (changed) this.emit();
+  }
+
+  loadPreview(
+    root: FileRoot,
+    path: string,
+    options: { readonly silent?: boolean; readonly retried?: boolean } = {},
+  ): void {
+    const generation = this.scopeState.fileGeneration;
+    if (generation === undefined || this.disposed) return;
+    const key = refKey(root, path);
+    this.previewLoads.get(key)?.controller.abort();
+    const controller = new AbortController();
+    this.previewLoads.set(key, { controller, generation });
+    const before = this.previews.get(key);
+    if (!options.silent || before?.content === undefined) {
+      this.previews.set(key, {
+        content: before?.content,
+        loading: true,
+        error: options.silent ? before?.error : undefined,
+      });
+      this.emit();
+    }
+    const current = (): boolean =>
+      !controller.signal.aborted &&
+      !this.disposed &&
+      this.scopeState.fileGeneration === generation &&
+      this.previewLoads.get(key)?.controller === controller;
+    this.api
+      .read({
+        rootSessionId: this.rootSessionId,
+        fileGeneration: generation,
+        root,
+        path,
+        signal: controller.signal,
+      })
+      .then(
+        (content) => {
+          if (!current() || content.fileGeneration !== generation) {
+            if (content.kind === "image") URL.revokeObjectURL(content.url);
+            if (current()) {
+              this.previewLoads.delete(key);
+              this.refreshScope();
+            }
+            return;
+          }
+          this.previewLoads.delete(key);
+          const previous = this.previews.get(key);
+          // The new image is in hand; only now may the old one go.
+          if (previous) revokePreview(previous);
+          this.previews.set(key, { content, loading: false });
+          this.emit();
+        },
+        (error: unknown) => {
+          if (!current()) return;
+          this.previewLoads.delete(key);
+          if (this.settledByScope(error)) {
+            const state = this.previews.get(key);
+            if (state?.loading) {
+              this.previews.set(key, { ...state, loading: false });
+              this.emit();
+            }
+            return;
+          }
+          this.previewFailed(root, path, error, options);
+        },
+      );
+  }
+
+  private previewFailed(
+    root: FileRoot,
+    path: string,
+    error: unknown,
+    options: { readonly silent?: boolean; readonly retried?: boolean },
+  ): void {
+    const key = refKey(root, path);
+    const code = codeOf(error);
+    const before = this.previews.get(key);
+    if (code === FILE_ERROR_CODES.FILE_NOT_FOUND) {
+      if (before) revokePreview(before);
+      this.previews.set(key, { loading: false, error: "gone" });
+      this.emit();
+      // Walk up (06 §3): the parent read tells a deleted file from a lost project.
+      this.loadDirectory(root, parentDir(path), { silent: true });
+      return;
+    }
+    if (
+      !options.retried &&
+      (code === FILE_ERROR_CODES.PATH_OUTSIDE_ROOT ||
+        code === FILE_ERROR_CODES.INVALID_FILE_PATH)
+    ) {
+      this.loadPreview(root, path, { ...options, retried: true });
+      return;
+    }
+    if (options.silent && before?.content !== undefined) {
+      if (before.loading) {
+        this.previews.set(key, { ...before, loading: false });
+        this.emit();
+      }
+      return;
+    }
+    this.previews.set(key, {
+      content: before?.content,
+      loading: false,
+      error:
+        code === FILE_ERROR_CODES.FILE_ACCESS_DENIED || statusOf(error) === 403
+          ? "denied"
+          : "failed",
+    });
+    this.emit();
+  }
+
+  // ---- Change events --------------------------------------------------------
+
+  private receive(event: FilesSseEvent): void {
+    if (this.disposed || event.sessionId !== this.rootSessionId) return;
+    if (event.type === "files.scope-changed") {
+      if (event.fileGeneration !== this.scopeState.fileGeneration)
+        this.refreshScope();
+      return;
+    }
+    if (event.fileGeneration !== this.scopeState.fileGeneration) return;
+    this.directoryChanged(event.root, event.dir);
+  }
+
+  /** One directory changed: re-read it if shown, and every preview inside it. */
+  private directoryChanged(root: FileRoot, dir: string): void {
+    if (this.directories.has(refKey(root, dir)))
+      this.loadDirectory(root, dir, { silent: true });
+    for (const key of this.retained) {
+      const ref = splitKey(key);
+      if (ref.root === root && parentDir(ref.path) === dir)
+        this.loadPreview(ref.root, ref.path, { silent: true });
+    }
+  }
+
+  /**
+   * Re-reads what the visible tab shows and re-sends its watch list under a
+   * new revision: the fallback for missed events (06 §2.3 item 3).
+   */
+  refreshVisible(): void {
+    for (const target of this.desiredWatches)
+      this.loadDirectory(target.root, target.dir, { silent: true });
+    for (const key of this.retained) {
+      const ref = splitKey(key);
+      if (this.previews.has(key))
+        this.loadPreview(ref.root, ref.path, { silent: true });
+    }
+    this.resyncWatches();
+  }
+
+  /** The SSE stream is back: the generation may have moved while it was down. */
+  private reconnected(): void {
+    this.refreshScope();
+    this.refreshVisible();
+  }
+
+  // ---- Watches --------------------------------------------------------------
+
+  /** The visible tab's watched directories, most important first. */
+  setWatches(targets: readonly WatchTarget[]): void {
+    const unique = new Map<string, WatchTarget>();
+    for (const target of targets) {
+      if (unique.size >= FILE_WATCH_MAX_TARGETS) break;
+      unique.set(refKey(target.root, target.dir), target);
+    }
+    const next = [...unique.values()];
+    if (
+      next.length === this.desiredWatches.length &&
+      next.every(
+        (target, index) =>
+          refKey(target.root, target.dir) ===
+          refKey(this.desiredWatches[index].root, this.desiredWatches[index].dir),
+      )
+    )
+      return;
+    this.desiredWatches = next;
+    this.syncWatches();
+  }
+
+  /** Sends the same list again with a higher revision (focus, scratch appeared). */
+  resyncWatches(): void {
+    this.acceptedWatches = new Set();
+    this.syncWatches();
+  }
+
+  private syncWatches(): void {
+    if (this.disposed) return;
+    if (this.watchSending) {
+      this.watchDirty = true;
+      return;
+    }
+    const generation = this.scopeState.fileGeneration;
+    if (generation === undefined) return;
+    // Nothing was ever watched, so there is nothing to release either.
+    if (this.watchRevision === 0 && this.desiredWatches.length === 0) return;
+    const watches = this.desiredWatches;
+    this.watchSending = true;
+    this.watchDirty = false;
+    this.watchRevision += 1;
+    const revision = this.watchRevision;
+    const finish = (): void => {
+      this.watchSending = false;
+      if (this.watchDirty) this.syncWatches();
+    };
+    this.api
+      .watch({
+        rootSessionId: this.rootSessionId,
+        fileGeneration: generation,
+        revision,
+        watches,
+      })
+      .then(
+        (result) => {
+          if (
+            this.disposed ||
+            generation !== this.scopeState.fileGeneration ||
+            watches !== this.desiredWatches
+          ) {
+            finish();
+            return;
+          }
+          this.waitingForScratch = result.skippedMissing.length > 0;
+          const rejected = new Set(
+            result.rejected.map((entry) => refKey(entry.root, entry.dir)),
+          );
+          const previous = this.acceptedWatches;
+          this.acceptedWatches = new Set(
+            watches
+              .map((target) => refKey(target.root, target.dir))
+              .filter((key) => !rejected.has(key)),
+          );
+          for (const entry of result.rejected) this.watchRejected(entry);
+          // A watch that just became live may have missed a change: read once.
+          for (const target of watches) {
+            const key = refKey(target.root, target.dir);
+            if (previous.has(key) || rejected.has(key)) continue;
+            this.directoryChanged(target.root, target.dir);
+          }
+          finish();
+        },
+        (error: unknown) => {
+          const code = codeOf(error);
+          if (
+            code === FILE_ERROR_CODES.WATCH_REVISION_CONFLICT &&
+            isDaemonRequestError(error)
+          ) {
+            const last = error.lastRevision;
+            if (last !== undefined && Number.isSafeInteger(last))
+              this.watchRevision = Math.max(this.watchRevision, last);
+            this.watchDirty = true;
+          } else if (code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED) {
+            this.refreshScope();
+          }
+          // Other failures stay quiet; the next trigger sends the list again.
+          finish();
+        },
+      );
+  }
+
+  private watchRejected(entry: WatchTarget & { readonly code: string }): void {
+    if (entry.code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND) {
+      this.refreshScope();
+      return;
+    }
+    if (entry.code === FILE_ERROR_CODES.FILE_NOT_FOUND) {
+      if (entry.root === "workspace" && entry.dir === "") {
+        this.directories.set(refKey("workspace", ""), {
+          loading: false,
+          error: "missing-root",
+        });
+        this.emit();
+        return;
+      }
+      if (entry.dir !== "")
+        this.loadDirectory(entry.root, parentDir(entry.dir), { silent: true });
+    }
+  }
+}
+
+function revokePreview(preview: PreviewState): void {
+  if (preview.content?.kind === "image")
+    URL.revokeObjectURL(preview.content.url);
+}
+
+function splitKey(key: string): { root: FileRoot; path: string } {
+  const separator = key.indexOf(":");
+  return {
+    root: key.slice(0, separator) as FileRoot,
+    path: key.slice(separator + 1),
+  };
+}

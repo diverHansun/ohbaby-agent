@@ -1,4 +1,10 @@
 import type {
+  DirectoryListing,
+  ExternalOpenAppId,
+  ExternalOpenCapabilities,
+  FileRoot,
+  UiSessionArchiveImpact,
+  UiSessionFileScope,
   UiSubagentQuery,
   UiSubagentExecutionList,
   UiSubagentExecutionView,
@@ -17,6 +23,8 @@ import type {
   UiShellJobAbandonResult,
   UiShellJobStopResult,
   UiShellJobTarget,
+  WatchSyncResult,
+  WatchTarget,
 } from "ohbaby-sdk";
 import type {
   UiBackendClient,
@@ -63,7 +71,6 @@ import {
   parseRewindSessionInput,
   requestDirectoryHeaders,
 } from "ohbaby-sdk";
-import type { SessionFileEntry } from "./session-files.js";
 import type {
   UiInteractionResponse,
   UiSettingsFieldError,
@@ -85,6 +92,7 @@ interface ErrorResponseBody {
     readonly targetDirectory?: string;
     readonly fields?: unknown;
     readonly process?: unknown;
+    readonly lastRevision?: unknown;
   };
 }
 
@@ -98,6 +106,8 @@ export interface DaemonRequestError extends Error {
   readonly fields?: readonly UiSettingsFieldError[];
   /** Present on `TERMINAL_BUSY`: the program still running in the terminal. */
   readonly process?: string;
+  /** Present on `WATCH_REVISION_CONFLICT`: the server's latest revision. */
+  readonly lastRevision?: number;
 }
 
 export function isDaemonRequestError(
@@ -315,23 +325,120 @@ export class DaemonHttpClient {
       { signal: input.signal },
     );
   }
-  listSessionFiles(
+  getFileScope(
     input: UiSessionScope,
-  ): Promise<{ ok: true; files: readonly SessionFileEntry[] }> {
+  ): Promise<OkResponse & UiSessionFileScope> {
     return this.request(
-      `/v1/sessions/${encodeURIComponent(input.sessionId)}/files?${scopeQuery(input)}`,
+      `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/scope?${scopeQuery(input)}`,
       { signal: input.signal },
     );
   }
-  /** The raw body: text or image bytes, told apart by its content type. */
-  readSessionFile(
-    input: UiSessionScope & { readonly path: string },
+  listFiles(
+    input: UiSessionScope & {
+      readonly root: FileRoot;
+      readonly dir: string;
+      readonly fileGeneration: string;
+    },
+  ): Promise<OkResponse & DirectoryListing> {
+    const query = scopeQuery(input);
+    query.set("root", input.root);
+    query.set("dir", input.dir);
+    query.set("fileGeneration", input.fileGeneration);
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(input.sessionId)}/files?${query}`,
+      { signal: input.signal },
+    );
+  }
+  /** The raw preview body: JSON (`FileContentResult`) or raster image bytes. */
+  readFileContent(
+    input: UiSessionScope & {
+      readonly root: FileRoot;
+      readonly path: string;
+      readonly fileGeneration: string;
+    },
   ): Promise<Response> {
     const query = scopeQuery(input);
+    query.set("root", input.root);
     query.set("path", input.path);
+    query.set("fileGeneration", input.fileGeneration);
     return this.send(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/content?${query}`,
       { accept: "*/*", signal: input.signal },
+    );
+  }
+  /** Authenticated file download stream (`download=1`). */
+  downloadFile(
+    input: UiSessionScope & {
+      readonly root: FileRoot;
+      readonly path: string;
+      readonly fileGeneration: string;
+    },
+  ): Promise<Response> {
+    const query = scopeQuery(input);
+    query.set("root", input.root);
+    query.set("path", input.path);
+    query.set("fileGeneration", input.fileGeneration);
+    query.set("download", "1");
+    return this.send(
+      `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/content?${query}`,
+      { accept: "*/*", signal: input.signal },
+    );
+  }
+  syncFileWatches(
+    input: UiSessionScope & {
+      readonly fileGeneration: string;
+      readonly revision: number;
+      readonly watches: readonly WatchTarget[];
+    },
+  ): Promise<OkResponse & WatchSyncResult> {
+    const query = scopeQuery(input);
+    query.set("fileGeneration", input.fileGeneration);
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/watch?${query}`,
+      {
+        body: { revision: input.revision, watches: input.watches },
+        method: "PUT",
+        signal: input.signal,
+      },
+    );
+  }
+  openFile(
+    input: UiSessionScope & {
+      readonly fileGeneration: string;
+      readonly root: FileRoot;
+      readonly path: string;
+      readonly target: ExternalOpenAppId;
+    },
+  ): Promise<OkResponse> {
+    const query = scopeQuery(input);
+    query.set("fileGeneration", input.fileGeneration);
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/open?${query}`,
+      {
+        body: { root: input.root, path: input.path, target: input.target },
+        method: "POST",
+        signal: input.signal,
+      },
+    );
+  }
+  getOpenTargets(
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<OkResponse & ExternalOpenCapabilities> {
+    return this.request("/v1/files/open-targets", {
+      includeDirectory: false,
+      signal: options.signal,
+    });
+  }
+  getArchiveImpact(
+    sessionId: string,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<UiSessionArchiveImpact> {
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/archive-impact`,
+      {
+        includeDirectory: false,
+        signal: options.signal,
+      },
     );
   }
   getSessionView(
@@ -788,6 +895,10 @@ export class DaemonHttpClient {
           : {}),
         ...(fields === undefined ? {} : { fields }),
         ...(typeof body?.process === "string" ? { process: body.process } : {}),
+        ...(typeof body?.lastRevision === "number" &&
+        Number.isSafeInteger(body.lastRevision)
+          ? { lastRevision: body.lastRevision }
+          : {}),
       });
     }
     return response;

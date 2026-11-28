@@ -1,43 +1,95 @@
-/** One regular file in the chat's scratch folder, as the daemon lists it. */
-export interface SessionFileEntry {
-  /** Relative to scratch, `/`-separated. */
-  readonly path: string;
-  readonly size: number;
-  /** ISO timestamp. */
-  readonly modifiedAt: string;
-}
-
-/** What one file read returns; other kinds come back as a coded error. */
-export type SessionFileContent =
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "image"; readonly url: string };
+import type {
+  DirectoryListing,
+  ExternalOpenAppId,
+  ExternalOpenCapabilities,
+  FileContentResult,
+  FileImageMimeType,
+  FileRoot,
+  FilesSseEvent,
+  UiSessionFileScope,
+  WatchSyncResult,
+  WatchTarget,
+} from "ohbaby-sdk";
 
 /**
- * The Files page's reads of the root session's scratch folder (session-storage
- * dfd-interface §2.5). Only the root goes in; the client adds the binding.
- * An image result holds an object URL the caller must revoke.
+ * What one preview read returns. JSON results come back as the daemon sent
+ * them; a raster image becomes an object URL the caller must revoke.
  */
-export interface SessionFilesApi {
-  list(
-    rootSessionId: string,
-    signal?: AbortSignal,
-  ): Promise<readonly SessionFileEntry[]>;
-  read(
-    rootSessionId: string,
-    path: string,
-    signal?: AbortSignal,
-  ): Promise<SessionFileContent>;
+export type FilePreviewContent =
+  | FileContentResult
+  | {
+      readonly kind: "image";
+      readonly fileGeneration: string;
+      readonly path: string;
+      readonly mimeType: FileImageMimeType;
+      readonly size: number;
+      /** Epoch milliseconds. */
+      readonly modifiedAt: number;
+      readonly url: string;
+    };
+
+/** One file request: the root session, its file generation and a root-relative path. */
+export interface FileRequest {
+  readonly rootSessionId: string;
+  readonly fileGeneration: string;
+  readonly root: FileRoot;
+  /** POSIX-relative to `root`; `""` is the root itself (directories only). */
+  readonly path: string;
+  readonly signal?: AbortSignal;
 }
 
-/** Turns a content response into what the page shows: text, or an image URL. */
-export async function sessionFileContent(
-  response: Response,
-): Promise<SessionFileContent> {
-  const type = response.headers.get("content-type") ?? "";
-  if (type.startsWith("image/"))
-    return {
-      kind: "image",
-      url: URL.createObjectURL(await response.blob()),
-    };
-  return { kind: "text", text: await response.text() };
+/** The chat binding moved mid-request: the answer belongs to an old view, drop it. */
+export class FileBindingChangedError extends Error {
+  constructor(during: string) {
+    super(`Session binding changed during ${during}`);
+    this.name = "FileBindingChangedError";
+  }
+}
+
+/** A completed download, ready to be saved under `filename`. */
+export interface FileDownload {
+  readonly blob: Blob;
+  readonly filename: string;
+  readonly fileGeneration: string;
+}
+
+/**
+ * The Files page's daemon calls (dual-workspace-files dfd-interface §3). Only
+ * the root session goes in; the client adds the chat binding. Every session
+ * call throws a `DaemonRequestError` (see `http.ts`) on a coded failure, and
+ * a `FileBindingChangedError` when the chat binding moved while it was in flight.
+ */
+export interface SessionFilesApi {
+  /** The authoritative Files context; the only read without a generation. */
+  scope(
+    rootSessionId: string,
+    signal?: AbortSignal,
+  ): Promise<UiSessionFileScope>;
+  /** One directory level; `path` is the directory. */
+  list(request: FileRequest): Promise<DirectoryListing>;
+  /** A preview: text/binary/too-large JSON, or an image object URL. */
+  read(request: FileRequest): Promise<FilePreviewContent>;
+  /** The whole file, only once its body arrived and the binding still holds. */
+  download(request: FileRequest): Promise<FileDownload>;
+  /** Replaces this client's watched directories for the session. */
+  watch(input: {
+    readonly rootSessionId: string;
+    readonly fileGeneration: string;
+    readonly revision: number;
+    readonly watches: readonly WatchTarget[];
+    readonly signal?: AbortSignal;
+  }): Promise<WatchSyncResult>;
+  /** Opens the entry in an editor or reveals it in the file manager. */
+  open(
+    request: Omit<FileRequest, "signal"> & {
+      readonly target: ExternalOpenAppId;
+    },
+  ): Promise<void>;
+  /** Which external apps this machine can open files with (daemon-global). */
+  openTargets(signal?: AbortSignal): Promise<ExternalOpenCapabilities>;
+  /**
+   * Transient `files.changed` / `files.scope-changed` frames from the current
+   * connection's SSE stream. Subscribe again when the connection changes.
+   */
+  subscribe(handler: (event: FilesSseEvent) => void): () => void;
 }

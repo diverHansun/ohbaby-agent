@@ -1,11 +1,44 @@
 import type {
-  SessionFileContent,
-  SessionFileEntry,
+  DirectoryEntry,
+  DirectoryListing,
+  FileRoot,
+  UiSessionFileScope,
+} from "ohbaby-sdk";
+import type {
+  FilePreviewContent,
   SessionFilesApi,
 } from "../api/daemon/session-files.js";
 
-const minutesAgo = (minutes: number): string =>
-  new Date(Date.now() - minutes * 60_000).toISOString();
+const WORKSPACE_DIRECTORY = "/Users/demo/ohbaby-agent";
+const WORKSPACE_LABEL = "ohbaby-agent";
+const FILE_GENERATION = "mock-gen-1";
+
+const minutesAgoMs = (minutes: number): number =>
+  Date.now() - minutes * 60_000;
+
+const WORKSPACE_README = `# ohbaby-agent
+
+Dual-workspace mock project tree for the browser dev preview.
+
+- Browse workspace directories and session scratch files
+- Preview text, markdown, images and binary notices
+`;
+
+const WORKSPACE_TS = `export interface WorkspaceEntry {
+  readonly path: string;
+  readonly kind: "file" | "directory" | "symlink";
+}
+
+export function describeWorkspace(name: string): string {
+  return \`Workspace: \${name}\`;
+}
+`;
+
+const WORKSPACE_NOTES = `# Architecture notes
+
+1. Workspace and session scratch stay strictly separated.
+2. External symlinks pointing outside the root are marked as \`outside\`.
+`;
 
 const REPORT = `# Session storage review
 
@@ -59,56 +92,345 @@ function mockImage(): Promise<Blob> {
   });
 }
 
-const FILES: readonly (SessionFileEntry & {
-  readonly content?: SessionFileContent;
-  readonly error?: { readonly code: string; readonly status: number };
-})[] = [
+type MockNode =
+  | {
+      readonly kind: "directory";
+      readonly path: string;
+      readonly modifiedAt: number;
+    }
+  | {
+      readonly kind: "symlink";
+      readonly path: string;
+      readonly symlinkTargetKind: "file" | "directory" | "outside" | "broken";
+      readonly modifiedAt: number;
+    }
+  | {
+      readonly kind: "file";
+      readonly path: string;
+      readonly size: number;
+      readonly modifiedAt: number;
+      readonly payload:
+        | { readonly kind: "text"; readonly text: string }
+        | { readonly kind: "image" }
+        | { readonly kind: "binary" };
+    };
+
+const WORKSPACE_NODES: readonly MockNode[] = [
+  { kind: "directory", path: "apps", modifiedAt: minutesAgoMs(12) },
+  { kind: "directory", path: "assets", modifiedAt: minutesAgoMs(35) },
+  { kind: "directory", path: "docs", modifiedAt: minutesAgoMs(25) },
   {
-    path: "build.log",
-    size: LOG.length,
-    modifiedAt: minutesAgo(3),
-    content: { kind: "text", text: LOG },
+    kind: "file",
+    path: "README.md",
+    size: WORKSPACE_README.length,
+    modifiedAt: minutesAgoMs(5),
+    payload: { kind: "text", text: WORKSPACE_README },
   },
   {
+    kind: "symlink",
+    path: "external-link",
+    symlinkTargetKind: "outside",
+    modifiedAt: minutesAgoMs(90),
+  },
+  {
+    kind: "file",
+    path: "apps/index.ts",
+    size: WORKSPACE_TS.length,
+    modifiedAt: minutesAgoMs(12),
+    payload: { kind: "text", text: WORKSPACE_TS },
+  },
+  {
+    kind: "file",
+    path: "docs/notes.md",
+    size: WORKSPACE_NOTES.length,
+    modifiedAt: minutesAgoMs(25),
+    payload: { kind: "text", text: WORKSPACE_NOTES },
+  },
+  {
+    kind: "file",
+    path: "assets/preview.png",
+    size: 48_200,
+    modifiedAt: minutesAgoMs(35),
+    payload: { kind: "image" },
+  },
+  {
+    kind: "file",
+    path: "assets/bundle.bin",
+    size: 256_000,
+    modifiedAt: minutesAgoMs(40),
+    payload: { kind: "binary" },
+  },
+];
+
+const SESSION_NODES: readonly MockNode[] = [
+  { kind: "directory", path: "archive", modifiedAt: minutesAgoMs(180) },
+  { kind: "directory", path: "notes", modifiedAt: minutesAgoMs(18) },
+  { kind: "directory", path: "reports", modifiedAt: minutesAgoMs(42) },
+  { kind: "directory", path: "screenshots", modifiedAt: minutesAgoMs(65) },
+  {
+    kind: "file",
+    path: "build.log",
+    size: LOG.length,
+    modifiedAt: minutesAgoMs(3),
+    payload: { kind: "text", text: LOG },
+  },
+  {
+    kind: "file",
     path: "notes/plan.txt",
     size: 412,
-    modifiedAt: minutesAgo(18),
-    content: {
+    modifiedAt: minutesAgoMs(18),
+    payload: {
       kind: "text",
       text: "1. Read the backend routes\n2. Add the Files page\n3. Review in the browser\n",
     },
   },
   {
+    kind: "file",
     path: "reports/session-storage-review.md",
     size: REPORT.length,
-    modifiedAt: minutesAgo(42),
-    content: { kind: "text", text: REPORT },
+    modifiedAt: minutesAgoMs(42),
+    payload: { kind: "text", text: REPORT },
   },
   {
+    kind: "file",
     path: "screenshots/panel.png",
     size: 1_284_000,
-    modifiedAt: minutesAgo(65),
+    modifiedAt: minutesAgoMs(65),
+    payload: { kind: "image" },
   },
   {
+    kind: "file",
     path: "archive/results.zip",
     size: 3_400_000,
-    modifiedAt: minutesAgo(180),
-    error: { code: "UNSUPPORTED_FILE_TYPE", status: 415 },
+    modifiedAt: minutesAgoMs(180),
+    payload: { kind: "binary" },
   },
 ];
 
-/** The mock has no daemon; one chat's scratch folder is enough to preview the page. */
+function nodesFor(root: FileRoot): readonly MockNode[] {
+  return root === "workspace" ? WORKSPACE_NODES : SESSION_NODES;
+}
+
+function parentDir(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? "" : path.slice(0, slash);
+}
+
+function baseName(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? path : path.slice(slash + 1);
+}
+
+function sessionRootPath(sessionId: string): string {
+  return `/Users/demo/.ohbaby/sessions/${sessionId}/scratch`;
+}
+
+function codedError(code: string, message: string, status: number): Error {
+  return Object.assign(new Error(message), { code, status });
+}
+
+function toDirectoryEntry(node: MockNode): DirectoryEntry {
+  if (node.kind === "directory") {
+    return {
+      name: baseName(node.path),
+      path: node.path,
+      kind: "directory",
+      size: 0,
+      modifiedAt: node.modifiedAt,
+    };
+  }
+  if (node.kind === "symlink") {
+    return {
+      name: baseName(node.path),
+      path: node.path,
+      kind: "symlink",
+      symlinkTargetKind: node.symlinkTargetKind,
+      size: 0,
+      modifiedAt: node.modifiedAt,
+    };
+  }
+  return {
+    name: baseName(node.path),
+    path: node.path,
+    kind: "file",
+    size: node.size,
+    modifiedAt: node.modifiedAt,
+  };
+}
+
+function findNode(root: FileRoot, path: string): MockNode | undefined {
+  return nodesFor(root).find((node) => node.path === path);
+}
+
+/** The mock has no daemon; one workspace tree and one scratch folder preview the page. */
 export const mockSessionFiles: SessionFilesApi = {
-  list: () => Promise.resolve(FILES),
-  read: async (_root, path) => {
-    const file = FILES.find((entry) => entry.path === path);
-    if (!file)
-      throw Object.assign(new Error("File not found"), {
-        code: "FILE_NOT_FOUND",
-        status: 404,
+  scope(rootSessionId): Promise<UiSessionFileScope> {
+    return Promise.resolve({
+      sessionId: rootSessionId,
+      workspaceBound: true,
+      workspaceDirectory: WORKSPACE_DIRECTORY,
+      fileGeneration: FILE_GENERATION,
+      sessionRootPath: sessionRootPath(rootSessionId),
+    });
+  },
+
+  list(request): Promise<DirectoryListing> {
+    const nodes = nodesFor(request.root);
+    if (request.path !== "") {
+      const target = nodes.find((node) => node.path === request.path);
+      if (!target) {
+        return Promise.reject(
+          codedError("FILE_NOT_FOUND", "Directory not found", 404),
+        );
+      }
+      if (target.kind === "symlink" && target.symlinkTargetKind === "outside") {
+        return Promise.reject(
+          codedError(
+            "PATH_OUTSIDE_ROOT",
+            "Path is redirected outside its root",
+            403,
+          ),
+        );
+      }
+      if (target.kind !== "directory") {
+        return Promise.reject(
+          codedError("FILE_NOT_FOUND", "Not a directory", 404),
+        );
+      }
+    }
+    const entries = nodes
+      .filter((node) => parentDir(node.path) === request.path)
+      .map(toDirectoryEntry);
+    return Promise.resolve({
+      root: request.root,
+      dir: request.path,
+      workspaceBound: true,
+      fileGeneration: request.fileGeneration || FILE_GENERATION,
+      rootLabel: request.root === "session" ? "Session" : WORKSPACE_LABEL,
+      rootPath:
+        request.root === "session"
+          ? sessionRootPath(request.rootSessionId)
+          : WORKSPACE_DIRECTORY,
+      entries,
+      truncated: false,
+    });
+  },
+
+  async read(request): Promise<FilePreviewContent> {
+    const node = findNode(request.root, request.path);
+    if (!node) throw codedError("FILE_NOT_FOUND", "File not found", 404);
+    if (node.kind === "symlink" && node.symlinkTargetKind === "outside") {
+      throw codedError(
+        "PATH_OUTSIDE_ROOT",
+        "Path is redirected outside its root",
+        403,
+      );
+    }
+    if (node.kind !== "file") {
+      throw codedError("FILE_NOT_FOUND", "File not found", 404);
+    }
+    const fileGeneration = request.fileGeneration || FILE_GENERATION;
+    if (node.payload.kind === "text") {
+      return {
+        kind: "text",
+        fileGeneration,
+        path: node.path,
+        size: node.size,
+        modifiedAt: node.modifiedAt,
+        text: node.payload.text,
+      };
+    }
+    if (node.payload.kind === "binary") {
+      return {
+        kind: "binary",
+        fileGeneration,
+        path: node.path,
+        size: node.size,
+        modifiedAt: node.modifiedAt,
+      };
+    }
+    const blob = await mockImage();
+    return {
+      kind: "image",
+      fileGeneration,
+      path: node.path,
+      mimeType: "image/png",
+      size: blob.size,
+      modifiedAt: node.modifiedAt,
+      url: URL.createObjectURL(blob),
+    };
+  },
+
+  async download(request) {
+    const node = findNode(request.root, request.path);
+    if (!node) throw codedError("FILE_NOT_FOUND", "File not found", 404);
+    if (node.kind === "symlink" && node.symlinkTargetKind === "outside") {
+      throw codedError(
+        "PATH_OUTSIDE_ROOT",
+        "Path is redirected outside its root",
+        403,
+      );
+    }
+    if (node.kind !== "file") {
+      throw codedError("FILE_NOT_FOUND", "File not found", 404);
+    }
+    let blob: Blob;
+    if (node.payload.kind === "text") {
+      blob = new Blob([node.payload.text], {
+        type: "application/octet-stream",
       });
-    if (file.error) throw Object.assign(new Error(file.error.code), file.error);
-    if (file.content) return file.content;
-    return { kind: "image", url: URL.createObjectURL(await mockImage()) };
+    } else if (node.payload.kind === "image") {
+      blob = await mockImage();
+    } else {
+      blob = new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], {
+        type: "application/octet-stream",
+      });
+    }
+    return {
+      blob,
+      filename: baseName(node.path) || "download",
+      fileGeneration: request.fileGeneration || FILE_GENERATION,
+    };
+  },
+
+  watch() {
+    return Promise.resolve({
+      activeCount: 0,
+      skippedMissing: [],
+      rejected: [],
+    });
+  },
+
+  open(request) {
+    if (request.path === "") return Promise.resolve();
+    const node = findNode(request.root, request.path);
+    if (!node) {
+      return Promise.reject(codedError("FILE_NOT_FOUND", "File not found", 404));
+    }
+    if (node.kind === "symlink" && node.symlinkTargetKind === "outside") {
+      return Promise.reject(
+        codedError(
+          "PATH_OUTSIDE_ROOT",
+          "Path is redirected outside its root",
+          403,
+        ),
+      );
+    }
+    return Promise.resolve();
+  },
+
+  openTargets() {
+    return Promise.resolve({
+      platform: "darwin",
+      editors: [
+        { id: "vscode", label: "VS Code" },
+        { id: "cursor", label: "Cursor" },
+      ],
+      revealLabel: "Show in Finder",
+    });
+  },
+
+  subscribe() {
+    return () => undefined;
   },
 };

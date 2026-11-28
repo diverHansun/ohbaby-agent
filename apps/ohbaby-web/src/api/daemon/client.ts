@@ -1,5 +1,14 @@
 import {
+  FILE_GENERATION_HEADER,
+  FILE_MTIME_HEADER,
+  FILE_SIZE_HEADER,
   submitPromptAndWait as composeSubmitPromptAndWait,
+  type DirectoryListing,
+  type ExternalOpenAppId,
+  type ExternalOpenCapabilities,
+  type FileContentResult,
+  type FileImageMimeType,
+  type FilesSseEvent,
   type SubmitPromptOptions,
   type UiBackendClient,
   type UiEventHandler,
@@ -9,6 +18,7 @@ import {
   type UiPromptReceiptQuery,
   type UiPromptReceiptResult,
   type UiSessionControl,
+  type UiSessionFileScope,
   type UiSessionHistory,
   type UiSessionHistoryQuery,
   type UiSessionScope,
@@ -33,6 +43,8 @@ import {
   type UiShellJobTarget,
   type UiUnsubscribe,
   type UiWebCommandCatalog,
+  type WatchSyncResult,
+  type WatchTarget,
 } from "ohbaby-sdk";
 import type { OhbabyWebStore } from "../../store/store.js";
 import { ClientCommands } from "./client-commands.js";
@@ -41,11 +53,128 @@ import { ClientSync, type RestartAutoReloadOptions } from "./client-sync.js";
 import { FetchDaemonEventStream } from "./events.js";
 import { createDaemonHttpClient, type DaemonHttpClient } from "./http.js";
 import {
-  sessionFileContent,
-  type SessionFileContent,
-  type SessionFileEntry,
+  FileBindingChangedError,
+  type FileDownload,
+  type FilePreviewContent,
+  type FileRequest,
 } from "./session-files.js";
 import type { OhbabyBootstrapConfig } from "./wire.js";
+
+const IMAGE_MIME_TYPES: ReadonlySet<string> = new Set<FileImageMimeType>([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+function stripOk<T extends { readonly ok: true }>({
+  ok: _ok,
+  ...rest
+}: T): Omit<T, "ok"> {
+  return rest;
+}
+
+function parseHeaderNumber(value: string | null, fallback: number): number {
+  if (value === null || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function basenameFromPath(path: string): string {
+  const slash = path.lastIndexOf("/");
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
+  return name || "download";
+}
+
+/** Parses RFC 5987 `filename*`, falling back to `filename="..."` and then the path basename. */
+export function parseDownloadFilename(
+  disposition: string | null,
+  fallbackPath: string,
+): string {
+  if (disposition) {
+    const extMatch =
+      /(?:^|;)\s*filename\*\s*=\s*(?:"([^"]*)"|([^;\s]+))/iu.exec(disposition);
+    const extRaw = extMatch?.[1] ?? extMatch?.[2];
+    if (extRaw) {
+      const parts = /^[^']*'[^']*'(.*)$/u.exec(extRaw);
+      if (parts?.[1]) {
+        try {
+          const decoded = decodeURIComponent(parts[1]);
+          if (decoded.length > 0) return decoded;
+        } catch {
+          // Malformed percent-encoding; fall back to ASCII filename or path.
+        }
+      }
+    }
+    const plainMatch =
+      /(?:^|;)\s*filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;\s]+))/iu.exec(
+        disposition,
+      );
+    const quoted = plainMatch?.[1];
+    if (quoted !== undefined) {
+      const unescaped = quoted.replace(/\\(.)/gu, "$1");
+      if (unescaped.length > 0) return unescaped;
+    } else if (plainMatch?.[2]) {
+      return plainMatch[2];
+    }
+  }
+  return basenameFromPath(fallbackPath);
+}
+
+async function parseFilePreview(
+  response: Response,
+  request: FileRequest,
+): Promise<FilePreviewContent> {
+  const rawType = response.headers.get("content-type") ?? "";
+  const mimeType = rawType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mimeType === "application/json") {
+    const body = (await response.json()) as {
+      readonly ok?: true;
+    } & FileContentResult;
+    if (body.kind === "text") {
+      return {
+        kind: "text",
+        fileGeneration: body.fileGeneration,
+        path: body.path,
+        size: body.size,
+        modifiedAt: body.modifiedAt,
+        text: body.text,
+      };
+    }
+    return {
+      kind: body.kind,
+      fileGeneration: body.fileGeneration,
+      path: body.path,
+      size: body.size,
+      modifiedAt: body.modifiedAt,
+    };
+  }
+  if (IMAGE_MIME_TYPES.has(mimeType)) {
+    const blob = await response.blob();
+    const size = parseHeaderNumber(
+      response.headers.get(FILE_SIZE_HEADER),
+      blob.size,
+    );
+    const modifiedAt = parseHeaderNumber(
+      response.headers.get(FILE_MTIME_HEADER),
+      0,
+    );
+    const fileGeneration =
+      response.headers.get(FILE_GENERATION_HEADER) ?? request.fileGeneration;
+    return {
+      kind: "image",
+      fileGeneration,
+      path: request.path,
+      mimeType: mimeType as FileImageMimeType,
+      size,
+      modifiedAt,
+      url: URL.createObjectURL(blob),
+    };
+  }
+  throw new Error(
+    `Unexpected file preview content type: ${mimeType || "unknown"}`,
+  );
+}
 
 /**
  * The instance client for one directory. It assembles the sync core
@@ -251,44 +380,128 @@ export class BrowserDaemonClient implements UiBackendClient {
       })
     ).result;
   }
-  /** Scratch files of the bound root session (Files page). */
-  async listSessionFiles(
+  /** Authoritative Files context of the bound root session (Files page). */
+  async getFileScope(
     rootSessionId: string,
     signal?: AbortSignal,
-  ): Promise<readonly SessionFileEntry[]> {
+  ): Promise<UiSessionFileScope> {
     const binding = this.sync.permissionSync.getState().binding;
-    const result = await this.http.listSessionFiles({
+    const result = await this.http.getFileScope({
       sessionId: rootSessionId,
       runtimeEpoch: binding?.permissionEpoch,
       bindingGeneration: binding?.bindingGeneration,
       signal,
     });
     if (binding !== this.sync.permissionSync.getState().binding)
-      throw new Error("Session binding changed during file list");
-    return result.files;
+      throw new FileBindingChangedError("file scope read");
+    return stripOk(result);
   }
-  async readSessionFile(
-    rootSessionId: string,
-    path: string,
-    signal?: AbortSignal,
-  ): Promise<SessionFileContent> {
+  async listFiles(request: FileRequest): Promise<DirectoryListing> {
     const binding = this.sync.permissionSync.getState().binding;
-    const response = await this.http.readSessionFile({
-      sessionId: rootSessionId,
-      path,
+    const result = await this.http.listFiles({
+      sessionId: request.rootSessionId,
+      root: request.root,
+      dir: request.path,
+      fileGeneration: request.fileGeneration,
       runtimeEpoch: binding?.permissionEpoch,
       bindingGeneration: binding?.bindingGeneration,
-      signal,
+      signal: request.signal,
     });
     if (binding !== this.sync.permissionSync.getState().binding)
-      throw new Error("Session binding changed during file read");
+      throw new FileBindingChangedError("file list");
+    return stripOk(result);
+  }
+  async readFile(request: FileRequest): Promise<FilePreviewContent> {
+    const binding = this.sync.permissionSync.getState().binding;
+    const response = await this.http.readFileContent({
+      sessionId: request.rootSessionId,
+      root: request.root,
+      path: request.path,
+      fileGeneration: request.fileGeneration,
+      runtimeEpoch: binding?.permissionEpoch,
+      bindingGeneration: binding?.bindingGeneration,
+      signal: request.signal,
+    });
+    if (binding !== this.sync.permissionSync.getState().binding)
+      throw new FileBindingChangedError("file read");
     // Fetch has only delivered headers; the body can outlive this binding too.
-    const content = await sessionFileContent(response);
+    const content = await parseFilePreview(response, request);
     if (binding !== this.sync.permissionSync.getState().binding) {
       if (content.kind === "image") URL.revokeObjectURL(content.url);
-      throw new Error("Session binding changed during file read");
+      throw new FileBindingChangedError("file read");
     }
     return content;
+  }
+  async downloadFile(request: FileRequest): Promise<FileDownload> {
+    const binding = this.sync.permissionSync.getState().binding;
+    const response = await this.http.downloadFile({
+      sessionId: request.rootSessionId,
+      root: request.root,
+      path: request.path,
+      fileGeneration: request.fileGeneration,
+      runtimeEpoch: binding?.permissionEpoch,
+      bindingGeneration: binding?.bindingGeneration,
+      signal: request.signal,
+    });
+    if (binding !== this.sync.permissionSync.getState().binding)
+      throw new FileBindingChangedError("file download");
+    const blob = await response.blob();
+    if (binding !== this.sync.permissionSync.getState().binding)
+      throw new FileBindingChangedError("file download");
+    return {
+      blob,
+      filename: parseDownloadFilename(
+        response.headers.get("content-disposition"),
+        request.path,
+      ),
+      fileGeneration:
+        response.headers.get(FILE_GENERATION_HEADER) ?? request.fileGeneration,
+    };
+  }
+  async watchFiles(input: {
+    readonly rootSessionId: string;
+    readonly fileGeneration: string;
+    readonly revision: number;
+    readonly watches: readonly WatchTarget[];
+    readonly signal?: AbortSignal;
+  }): Promise<WatchSyncResult> {
+    const binding = this.sync.permissionSync.getState().binding;
+    const result = await this.http.syncFileWatches({
+      sessionId: input.rootSessionId,
+      fileGeneration: input.fileGeneration,
+      revision: input.revision,
+      watches: input.watches,
+      runtimeEpoch: binding?.permissionEpoch,
+      bindingGeneration: binding?.bindingGeneration,
+      signal: input.signal,
+    });
+    if (binding !== this.sync.permissionSync.getState().binding)
+      throw new FileBindingChangedError("file watch sync");
+    return stripOk(result);
+  }
+  async openFile(
+    request: Omit<FileRequest, "signal"> & {
+      readonly target: ExternalOpenAppId;
+    },
+  ): Promise<void> {
+    const binding = this.sync.permissionSync.getState().binding;
+    await this.http.openFile({
+      sessionId: request.rootSessionId,
+      fileGeneration: request.fileGeneration,
+      root: request.root,
+      path: request.path,
+      target: request.target,
+      runtimeEpoch: binding?.permissionEpoch,
+      bindingGeneration: binding?.bindingGeneration,
+    });
+    if (binding !== this.sync.permissionSync.getState().binding)
+      throw new FileBindingChangedError("file open");
+  }
+  async getOpenTargets(signal?: AbortSignal): Promise<ExternalOpenCapabilities> {
+    return stripOk(await this.http.getOpenTargets({ signal }));
+  }
+  subscribeFileEvents(handler: (event: FilesSseEvent) => void): () => void {
+    return this.sync.subscribeFileEvents(handler);
   }
   /** A stop may already have happened when the binding moves on; the receipt stands. */
   async stopSubagent(
