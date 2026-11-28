@@ -57,6 +57,7 @@ export interface UiRuntimeComposition {
     readonly title: string;
   }): Promise<void>;
   compactSession(input: {
+    readonly workdir?: string;
     readonly signal?: AbortSignal;
     readonly reasoning?: ReasoningConfig;
     readonly force?: boolean;
@@ -64,6 +65,7 @@ export interface UiRuntimeComposition {
     readonly sessionId: string;
   }): Promise<CompactResult>;
   getContextUsage(input: {
+    readonly workdir?: string;
     readonly runModel?: import("../../core/run-model.js").RunModel;
     readonly projectRoot: string;
     readonly sessionId: string;

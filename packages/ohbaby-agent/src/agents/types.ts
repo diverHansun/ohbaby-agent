@@ -90,6 +90,9 @@ export interface StartSessionParams {
   readonly initialUserParts?: readonly UserTextPartInput[];
   readonly sessionId: string;
   readonly projectRoot: string;
+  /** Prepared execution cwd; projectRoot remains the admitted routing scope. */
+  readonly workdir?: string;
+  readonly scratchIsWorkingDirectory?: boolean;
   readonly prompt: string;
   readonly runId?: string;
   readonly title?: string;

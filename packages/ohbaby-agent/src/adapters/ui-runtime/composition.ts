@@ -13,6 +13,7 @@ import {
 import { readProcessIdentity } from "../../shell/process-identity.js";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
 import {
   ensureSessionStorage,
   resolveSessionStorageRoot,
@@ -570,10 +571,9 @@ export async function createUiRuntimeComposition(
     createHostLocalSandboxManager(options.workdir, {
       initialTrustedRoots: async (scope) => {
         const session = await sessionManager.get(scope.sessionId);
-        const ownerId =
-          session?.sideChat?.mainSessionId ??
-          session?.parentId ??
-          scope.sessionId;
+        const ownerId = session
+          ? await resolveSessionOwnerId(session, (id) => sessionManager.get(id))
+          : scope.sessionId;
         const directory = await ensureSessionStorage(ownerId);
         const scratch = await fs.realpath(path.join(directory, SCRATCH_DIR));
         return [
@@ -1515,7 +1515,8 @@ export async function createUiRuntimeComposition(
             }
           : {}),
         environment:
-          input.environment ?? createHostLocalEnvironment(input.projectRoot),
+          input.environment ??
+          createHostLocalEnvironment(input.workdir ?? input.projectRoot),
         runId,
       });
     },
@@ -1563,7 +1564,8 @@ export async function createUiRuntimeComposition(
           },
           reasoning,
           agentName: resolved.agentName,
-          directory: input.projectRoot,
+          directory: input.workdir ?? input.projectRoot,
+          projectRoot: input.projectRoot,
           force: input.force ?? true,
           isSubagent: false,
           modelId: runModel.client.config.model,
@@ -1594,8 +1596,9 @@ export async function createUiRuntimeComposition(
       });
       const assembled = await contextManager.assemble(
         input.sessionId,
-        input.projectRoot,
+        input.workdir ?? input.projectRoot,
         {
+          projectRoot: input.projectRoot,
           runModel,
           modelOrigin: {
             provider: runModel.client.config.provider,

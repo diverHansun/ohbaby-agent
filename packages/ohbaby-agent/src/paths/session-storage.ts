@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveOhbabyHome, type OhbabyPathOptions } from "./ohbaby-home.js";
@@ -34,15 +35,38 @@ export async function ensureSessionStorage(
   ownerSessionId: string,
   options: OhbabyPathOptions = {},
 ): Promise<string> {
-  const directory = resolveSessionStorageDir(ownerSessionId, options);
-  const scratch = path.join(directory, SCRATCH_DIR);
-  await fs.mkdir(scratch, { recursive: true, mode: 0o700 });
-  if ((await fs.lstat(scratch)).isSymbolicLink()) {
-    throw new Error("Session scratch directory must not be a symbolic link");
+  // Validate the ID before creating any directory. The configured home may
+  // itself be an alias; all three levels below its real path must be directories.
+  resolveSessionStorageDir(ownerSessionId, options);
+  const home = resolveOhbabyHome(options);
+  await fs.mkdir(home, { recursive: true, mode: 0o700 });
+  const canonicalHome = await fs.realpath(home);
+  let current = canonicalHome;
+  for (const part of ["sessions", ownerSessionId, SCRATCH_DIR]) {
+    current = path.join(current, part);
+    try {
+      await fs.mkdir(current, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const stat = await fs.lstat(current);
+    if (!stat.isDirectory() || (await fs.realpath(current)) !== current)
+      throw new Error(`Invalid session storage directory: ${current}`);
+    if (
+      process.platform !== "win32" &&
+      current !== path.join(canonicalHome, "sessions") &&
+      (stat.mode & 0o777) !== 0o700
+    ) {
+      const directory = await fs.open(
+        current,
+        constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        await directory.chmod(0o700);
+      } finally {
+        await directory.close();
+      }
+    }
   }
-  if (process.platform !== "win32") {
-    await fs.chmod(directory, 0o700);
-    await fs.chmod(scratch, 0o700);
-  }
-  return fs.realpath(directory);
+  return path.dirname(current);
 }

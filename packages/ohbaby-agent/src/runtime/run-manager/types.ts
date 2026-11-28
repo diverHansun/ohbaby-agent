@@ -49,6 +49,7 @@ export interface CreateRunOptions {
   readonly parentMessageId?: string;
   readonly maxSteps?: number;
   readonly directory: string;
+  readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
   readonly modelId: string;
   readonly tools?: LifecycleSessionParams["tools"];
@@ -111,6 +112,7 @@ export interface RunContext {
   readonly parentMessageId?: string;
   readonly maxSteps?: number;
   readonly directory: string;
+  readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
   readonly modelId: string;
   readonly tools?: LifecycleSessionParams["tools"];

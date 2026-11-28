@@ -448,6 +448,7 @@ export class RunManager {
         abortSignal: record.abortController.signal,
         agent: record.options.agent,
         directory: record.options.directory,
+        scratchIsWorkingDirectory: record.options.scratchIsWorkingDirectory,
         ...(record.options.projectRoot === undefined
           ? {}
           : { projectRoot: record.options.projectRoot }),

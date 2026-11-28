@@ -16,3 +16,9 @@ export {
   isSameCanonicalDirectory,
   resolveDefaultDirectory,
 } from "./default-directory.js";
+export {
+  resolveSessionOwnerId,
+  sessionExecutionTarget,
+  resolveExecutionDirectory,
+  prepareExecutionDirectory,
+} from "./execution-directory.js";

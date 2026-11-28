@@ -452,6 +452,26 @@ describe("runAgent", () => {
     );
   });
 
+  it("keeps the admitted primary cwd separate from its routing root", async () => {
+    const runCoordinator = createRunCoordinator();
+    await runAgent(
+      createDeps({ runCoordinator: runCoordinator.coordinator }),
+      baseInput({
+        parentSessionId: undefined,
+        projectRoot: "/default",
+        sessionId: "session_primary",
+        workdir: "/session-files/session_primary/scratch",
+      }),
+    );
+    expect(runCoordinator.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        directory: "/session-files/session_primary/scratch",
+        projectRoot: "/default",
+        isSubagent: false,
+      }),
+    );
+  });
+
   it("runs subagents in their workdir while keeping the session project root", async () => {
     const runCoordinator = createRunCoordinator();
 

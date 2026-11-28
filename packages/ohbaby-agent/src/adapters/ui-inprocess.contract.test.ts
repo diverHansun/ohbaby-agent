@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  stat,
   rm,
   symlink,
   writeFile,
@@ -3094,6 +3095,74 @@ describe("createInProcessUiBackendClient", () => {
       expect(requests).toEqual([]);
     } finally {
       await client.dispose();
+    }
+  });
+
+  it("measures the new binding when a Move finishes during a scratch context query", async () => {
+    const home = await mkdtemp(join(tmpdir(), "context-move-"));
+    vi.stubEnv("OHBABY_HOME", home);
+    const route = join(home, "workspace", "default");
+    const project = join(home, "project");
+    await Promise.all([mkdir(route, { recursive: true }), mkdir(project)]);
+    const bus = createBus();
+    const store = createInMemorySessionStore();
+    const sessions = createSessionManager({
+      bus,
+      store,
+      projectResolver: Project,
+      messageCleaner: { removeMessages: () => Promise.resolve() },
+    });
+    const session = await sessions.create(route, { id: "moving" });
+    const scratch = join(home, "sessions", session.id, "scratch");
+    const entered = createDeferred<undefined>();
+    const release = createDeferred<undefined>();
+    const paths: string[] = [];
+    const create = contextModule.createContextManager;
+    const factory = vi
+      .spyOn(contextModule, "createContextManager")
+      .mockImplementation((options) => {
+        const manager = create(options);
+        const assemble = manager.assemble.bind(manager);
+        vi.spyOn(manager, "assemble").mockImplementation(async (...args) => {
+          paths.push(args[1]);
+          if (args[1] === scratch) {
+            entered.resolve(undefined);
+            await release.promise;
+          }
+          return assemble(...args);
+        });
+        return manager;
+      });
+    const client = createInProcessUiBackendClient({
+      bus,
+      workdir: route,
+      sessionManager: sessions,
+      llmClient: createFakeLLMClient([]),
+    });
+    try {
+      const first = client.getContextWindowUsage({ sessionId: session.id });
+      await entered.promise;
+      await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+      await store.update(session.id, {
+        workspaceDirectory: project,
+        pendingWorkingDirectory: project,
+      });
+      const next = await client.getContextWindowUsage({
+        sessionId: session.id,
+      });
+      expect(next).not.toBeNull();
+      release.resolve(undefined);
+      expect(await first).toEqual(next);
+      expect(
+        await client.getContextWindowUsage({ sessionId: session.id }),
+      ).toEqual(next);
+      expect(paths).toEqual([scratch, project]);
+    } finally {
+      release.resolve(undefined);
+      await client.dispose();
+      factory.mockRestore();
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
     }
   });
 

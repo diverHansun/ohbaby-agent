@@ -221,6 +221,12 @@ import type {
   MessageWithParts,
 } from "../core/message/index.js";
 import type { Session as CoreSession } from "../services/session/index.js";
+import {
+  sessionExecutionTarget,
+  prepareExecutionDirectory,
+  resolveExecutionDirectory,
+  resolveSessionOwnerId,
+} from "../paths/execution-directory.js";
 import { createPromptCacheUsageTracker } from "./ui-inprocess/prompt-cache-usage.js";
 import {
   promptRecordToCompletion,
@@ -694,6 +700,20 @@ export function createInProcessUiBackendClient(
   const interactionBroker = createInteractionBroker({ bus });
   const contextWindowUsage: ContextWindowUsageTracker =
     createContextWindowUsageTracker({ now: timestamp });
+  // A running turn can outlive a Move. Its measurements belong to the old binding.
+  const usageBindings = new Map<string, string>();
+  function observeUsageBinding(sessionId: string, binding: string): void {
+    if (usageBindings.get(sessionId) !== binding) {
+      contextWindowUsage.clearSession(sessionId);
+      usageBindings.set(sessionId, binding);
+    }
+  }
+  function usageBinding(
+    routeDirectory: string,
+    session?: CoreSession | null,
+  ): string {
+    return JSON.stringify([routeDirectory, session?.workspaceDirectory]);
+  }
   const promptCacheUsage = createPromptCacheUsageTracker();
   let acceptsPromptCacheUsage = true;
   const retiredPromptCacheSessionIds = new Set<string>();
@@ -3778,6 +3798,7 @@ export function createInProcessUiBackendClient(
   }
 
   async function forgetSessionState(sessionId: string): Promise<void> {
+    usageBindings.delete(sessionId);
     await stateStore.removeSession?.(sessionId);
     appliedRewinds.delete(sessionId);
     goalSnapshotsBySession.delete(sessionId);
@@ -4262,10 +4283,29 @@ export function createInProcessUiBackendClient(
     await publishSessionIndexInvalidation();
   }
 
+  async function executionTarget(
+    sessionId: string,
+    record: CoreSession | null | undefined,
+    routeDirectory: string,
+  ): Promise<ReturnType<typeof sessionExecutionTarget>> {
+    const ownerId = record
+      ? await resolveSessionOwnerId(record, async (id) =>
+          options.sessionManager?.get(id),
+        )
+      : sessionId;
+    return sessionExecutionTarget(
+      ownerId,
+      routeDirectory,
+      record?.workspaceDirectory,
+    );
+  }
+
   async function resolveCompactTarget(
     compactOptions: UiCompactSessionOptions = {},
   ): Promise<{
     readonly projectRoot: string;
+    readonly target: ReturnType<typeof sessionExecutionTarget>;
+    readonly binding: string;
     readonly sessionId: string;
   }> {
     const snapshot = await stateStore.readSnapshot();
@@ -4284,12 +4324,14 @@ export function createInProcessUiBackendClient(
       throw new Error(`Session not found: ${sessionId}`);
     }
 
+    const projectRoot = coreSession
+      ? sessionTargetWorkingDirectory(coreSession)
+      : (uiSession?.workingDirectory ?? (await resolveProjectRoot()));
     return {
-      projectRoot:
-        uiSession?.workingDirectory ??
-        coreSession?.workingDirectory ??
-        (await resolveProjectRoot()),
+      projectRoot,
       sessionId,
+      binding: usageBinding(projectRoot, coreSession),
+      target: await executionTarget(sessionId, coreSession, projectRoot),
     };
   }
 
@@ -4519,6 +4561,7 @@ export function createInProcessUiBackendClient(
     compactOptions: UiCompactSessionOptions = {},
   ): Promise<UiCompactSessionResult> {
     const target = await resolveCompactTarget(compactOptions);
+    observeUsageBinding(target.sessionId, target.binding);
     compactOptions.signal?.throwIfAborted();
     const token = Symbol("manual compact");
     await sourceProjection.owner.runControl(target.sessionId, async () => {
@@ -4546,8 +4589,10 @@ export function createInProcessUiBackendClient(
       admission = await runtimeController.acquireRuntime();
       const runtime = admission.runtime;
       compactOptions.signal?.throwIfAborted();
-      await runtime.setSessionWorkdir(target.sessionId, target.projectRoot);
+      const workdir = await prepareExecutionDirectory(target.target);
+      await runtime.setSessionWorkdir(target.sessionId, workdir);
       const result = await runtime.compactSession({
+        workdir,
         signal: compactOptions.signal,
         force: compactOptions.force ?? true,
         reasoning: await sessionReasoningPreference(target.sessionId),
@@ -4557,15 +4602,18 @@ export function createInProcessUiBackendClient(
       // Compaction has already finished; a failed refresh only degrades this estimate.
       const measured = await runtime
         .getContextUsage({
+          workdir,
           projectRoot: target.projectRoot,
           sessionId: target.sessionId,
         })
         .catch(() => undefined);
-      const usage = contextWindowUsage.updateFromContextUsage(
-        target.sessionId,
-        measured ?? result.usageAfter,
-        measured?.composition,
-      );
+      const usage =
+        (await usageBindingStillCurrent(target.sessionId, target.binding)) &&
+        contextWindowUsage.updateFromContextUsage(
+          target.sessionId,
+          measured ?? result.usageAfter,
+          measured?.composition,
+        );
       if (usage) {
         const event: UiEvent = { type: "context.window.updated", usage };
         // A completed compact command includes its source context projection.
@@ -4583,6 +4631,19 @@ export function createInProcessUiBackendClient(
       sessionExecution.release(token);
       admission?.release();
     }
+  }
+
+  async function usageBindingStillCurrent(
+    sessionId: string,
+    binding: string,
+  ): Promise<boolean> {
+    const current = await options.sessionManager?.get(sessionId);
+    if (current)
+      observeUsageBinding(
+        sessionId,
+        usageBinding(sessionTargetWorkingDirectory(current), current),
+      );
+    return usageBindings.get(sessionId) === binding;
   }
 
   async function getContextWindowUsageInternal(input: {
@@ -4608,6 +4669,11 @@ export function createInProcessUiBackendClient(
       observeSessionModel(input.sessionId, selected.entry.id, selected.client);
       runModel = createRunModel(selected.entry.id, selected.client);
     }
+    const projectRoot = coreSession
+      ? sessionTargetWorkingDirectory(coreSession)
+      : (uiSession?.workingDirectory ?? (await resolveProjectRoot()));
+    const binding = usageBinding(projectRoot, coreSession);
+    observeUsageBinding(input.sessionId, binding);
     const cached = contextWindowUsage.get(input.sessionId);
     if (cached) {
       return cached;
@@ -4616,19 +4682,20 @@ export function createInProcessUiBackendClient(
     if (!runModel) {
       return null;
     }
-    const projectRoot =
-      uiSession?.workingDirectory ??
-      coreSession?.workingDirectory ??
-      (await resolveProjectRoot());
+    const workdir = resolveExecutionDirectory(
+      await executionTarget(input.sessionId, coreSession, projectRoot),
+    );
 
     const runtime = await runtimeController.getRuntime();
     const usage = await runtime.getContextUsage({
+      workdir,
       runModel,
       projectRoot,
       sessionId: input.sessionId,
     });
     // A rewind or model switch can finish while the history query is pending.
     if (
+      !(await usageBindingStillCurrent(input.sessionId, binding)) ||
       appliedRewinds.get(input.sessionId) !== measuredRevision ||
       !matchesSelectedModel(input.sessionId, runModel)
     )
@@ -4939,12 +5006,15 @@ export function createInProcessUiBackendClient(
         todoWorkScopeId,
       );
       await showTodoForRun(session.id, runtime.todos, todoWorkScopeId);
+      const binding = usageBinding(resolvedProjectRoot, existingCoreSession);
+      observeUsageBinding(session.id, binding);
       projection = runtimeController.startRunStreamProjection({
         projectMessages: false,
         autoStart: false,
         contextWindowUsage: {
           ...contextWindowUsage,
           updateFromContextUsage: (id, usage, composition) =>
+            usageBindings.get(id) === binding &&
             matchesSelectedModel(id, runModel)
               ? contextWindowUsage.updateFromContextUsage(
                   id,
@@ -4971,7 +5041,15 @@ export function createInProcessUiBackendClient(
       let startedRuntimeRunId: string | undefined;
       try {
         submitOptions?.signal?.throwIfAborted();
+        const target = await executionTarget(
+          session.id,
+          existingCoreSession,
+          resolvedProjectRoot,
+        );
+        const workdir = await prepareExecutionDirectory(target);
         const result = await runtime.startSession({
+          workdir,
+          scratchIsWorkingDirectory: target.useScratch,
           triggerSource:
             submitOptions?.runtimeInput?.kind === "subagent-status"
               ? "subagent"

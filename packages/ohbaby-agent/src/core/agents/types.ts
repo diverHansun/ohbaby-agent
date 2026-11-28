@@ -57,6 +57,7 @@ export interface AgentRunInput {
   readonly preparationSignal?: AbortSignal;
   readonly environment?: ToolExecutionEnvironment;
   readonly workdir?: string;
+  readonly scratchIsWorkingDirectory?: boolean;
   readonly maxSteps?: number;
   readonly waitMode: "stream" | "waitForCompletion";
 }
@@ -109,6 +110,7 @@ export interface AgentRunCreateOptions {
   readonly parentMessageId?: string;
   readonly maxSteps?: number;
   readonly directory: string;
+  readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
   readonly modelId: string;
   readonly tools?: ModelToolDefinition[];
@@ -204,6 +206,7 @@ export interface AgentTurnInput {
   readonly environment?: ToolExecutionEnvironment;
   readonly runId?: string;
   readonly workdir?: string;
+  readonly scratchIsWorkingDirectory?: boolean;
 }
 
 export interface AgentInstance {

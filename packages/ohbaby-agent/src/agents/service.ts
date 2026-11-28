@@ -5,6 +5,11 @@ import {
   type Session,
   type SessionManager,
 } from "../services/session/index.js";
+import {
+  resolveSessionOwnerId,
+  sessionExecutionTarget,
+  prepareExecutionDirectory,
+} from "../paths/execution-directory.js";
 import { AgentManager } from "./manager.js";
 import {
   assertNoStaticModelConfig,
@@ -42,13 +47,28 @@ export class AgentService {
     }
     const session = await this.resolvePrimarySession(params);
     params.preparationSignal?.throwIfAborted();
+    const projectRoot =
+      params.workdir === undefined
+        ? sessionTargetWorkingDirectory(session)
+        : params.projectRoot;
+    const workdir =
+      params.workdir ??
+      (await prepareExecutionDirectory(
+        sessionExecutionTarget(
+          await resolveSessionOwnerId(session, (id) =>
+            this.options.sessionManager.get(id),
+          ),
+          projectRoot,
+          session.workspaceDirectory,
+        ),
+      ));
     const instance = this.options.instanceFactory.create({
       agentName: params.agentName,
       instanceId: session.id,
       maxSteps: params.maxSteps ?? runtimeAgent.config.maxSteps,
       modelId: params.runModel.client.config.model,
       // A pending project change takes effect with this turn.
-      projectRoot: sessionTargetWorkingDirectory(session),
+      projectRoot,
       sessionId: session.id,
       type: "primary",
     });
@@ -59,6 +79,8 @@ export class AgentService {
       promptCacheSessionId: session.sideChat?.mainSessionId,
       reasoning,
       environment: params.environment,
+      workdir,
+      scratchIsWorkingDirectory: params.scratchIsWorkingDirectory,
       initialUserMessageId: params.initialUserMessageId,
       displayUserText: params.displayUserText,
       initialUserParts: params.initialUserParts,

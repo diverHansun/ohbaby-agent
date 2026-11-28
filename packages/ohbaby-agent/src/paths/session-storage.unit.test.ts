@@ -31,7 +31,10 @@ it("prepares only scratch at a canonical private owner directory and preserves e
     for (const target of [directory, path.join(directory, "scratch")])
       expect((await fs.stat(target)).mode & 0o777).toBe(0o700);
   await fs.writeFile(path.join(directory, "scratch", "keep.txt"), "keep");
+  if (process.platform !== "win32") await fs.chmod(directory, 0o755);
   await ensureSessionStorage("session_1");
+  if (process.platform !== "win32")
+    expect((await fs.stat(directory)).mode & 0o777).toBe(0o700);
   expect(
     await fs.readFile(path.join(directory, "scratch", "keep.txt"), "utf8"),
   ).toBe("keep");
@@ -61,3 +64,20 @@ it("rejects a redirected scratch root before chmod or exposing system reports as
     "system record",
   );
 });
+
+it.each(["sessions", "owner"])(
+  "rejects a redirected %s ancestor before creating scratch",
+  async (level) => {
+    const outside = path.join(home, "unrelated");
+    const sessions = resolveSessionStorageRoot();
+    await fs.mkdir(outside);
+    if (level === "owner") await fs.mkdir(sessions);
+    await fs.symlink(
+      outside,
+      level === "owner" ? path.join(sessions, "owner") : sessions,
+      "junction",
+    );
+    await expect(ensureSessionStorage("owner")).rejects.toThrow();
+    expect(await fs.readdir(outside)).toEqual([]);
+  },
+);

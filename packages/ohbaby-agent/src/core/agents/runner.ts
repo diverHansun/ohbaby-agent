@@ -161,16 +161,6 @@ function resolveRunScope(input: AgentRunInput): ResolvedRunScope {
   return scope.toRunCreateOptions();
 }
 
-function runDirectory(input: {
-  readonly environmentWorkdir?: string;
-  readonly isSubagent: boolean;
-  readonly projectRoot: string;
-}): string {
-  return input.isSubagent
-    ? (input.environmentWorkdir ?? input.projectRoot)
-    : input.projectRoot;
-}
-
 export async function runAgent(
   deps: AgentRunDeps,
   input: AgentRunInput,
@@ -221,11 +211,11 @@ export async function runAgent(
       ...(scope.contextScopeId === undefined
         ? {}
         : { contextScopeId: scope.contextScopeId }),
-      directory: runDirectory({
-        environmentWorkdir: input.workdir ?? input.environment?.workdir,
-        isSubagent: scope.isSubagent,
-        projectRoot: input.projectRoot,
-      }),
+      scratchIsWorkingDirectory: input.scratchIsWorkingDirectory,
+      directory:
+        input.workdir ??
+        (scope.isSubagent ? input.environment?.workdir : undefined) ??
+        input.projectRoot,
       projectRoot: input.projectRoot,
       isSubagent: scope.isSubagent,
       ...(userMessageId === undefined
