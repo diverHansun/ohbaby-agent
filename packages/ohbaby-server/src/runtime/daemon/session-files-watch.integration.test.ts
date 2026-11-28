@@ -49,7 +49,7 @@ async function readFileEvents(
   }
 }
 
-it("delivers scope and real fs.watch changes from B to the original SSE connection in A", async () => {
+it("delivers project and unbound scratch changes to the original SSE connection across moves and chat switches", async () => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "ohbaby-files-watch-")),
   );
@@ -294,9 +294,12 @@ it("delivers scope and real fs.watch changes from B to the original SSE connecti
       body: "{}",
     });
     expect(switched.status).toBe(200);
-    expect(
-      ((await switched.json()) as { rootSessionId: string }).rootSessionId,
-    ).not.toBe(sessionId);
+    const selected = (await switched.json()) as {
+      rootSessionId: string;
+      runtimeEpoch: string;
+      bindingGeneration: number;
+    };
+    expect(selected.rootSessionId).not.toBe(sessionId);
     expect(watchers.openHandleCount).toBe(1);
 
     // Return to A while the original tab now displays another chat.
@@ -353,6 +356,96 @@ it("delivers scope and real fs.watch changes from B to the original SSE connecti
     expect(fresh.status).toBe(200);
     expect(await fresh.json()).toMatchObject({ rootSessionId: null });
     expect(watchers.openHandleCount).toBe(0);
+
+    // The original connection is still displaying the second chat in A.
+    const selectedUrl = `${origin}/v1/sessions/${selected.rootSessionId}`;
+    const beforeRemove = await fetch(selectedUrl + "/active-owner", {
+      headers: globalHeaders,
+    });
+    expect(beforeRemove.status).toBe(200);
+    const project = (await beforeRemove.json()) as UiSessionActiveOwner;
+    expect(project.workspaceDirectory).toBe(source);
+    const removed = await fetch(selectedUrl + "/workspace", {
+      method: "POST",
+      headers: globalHeaders,
+      body: JSON.stringify({ workspaceDirectory: null }),
+    });
+    expect(removed.status).toBe(200);
+    const { session: unbound } = (await removed.json()) as {
+      session: { fileGeneration: string; workspaceDirectory: string | null };
+    };
+    expect(unbound.workspaceDirectory).toBeNull();
+    expect(unbound.fileGeneration).not.toBe(project.fileGeneration);
+    const removal = await nextFrame(
+      "files.scope-changed",
+      unbound.fileGeneration,
+    );
+    expect(removal.id).toBeUndefined();
+    expect(removal.event).toMatchObject({
+      sessionId: selected.rootSessionId,
+      workspaceDirectory: null,
+    });
+
+    const files = new URLSearchParams({
+      runtimeEpoch: selected.runtimeEpoch,
+      bindingGeneration: String(selected.bindingGeneration),
+      fileGeneration: project.fileGeneration,
+    });
+    const content = (): Promise<Response> =>
+      fetch(
+        `${selectedUrl}/files/content?${files.toString()}&root=session&path=result.csv`,
+        { headers },
+      );
+    const obsolete = await content();
+    expect(obsolete.status).toBe(409);
+    expect(await obsolete.json()).toMatchObject({
+      error: { code: "FILE_SCOPE_CHANGED" },
+    });
+
+    // Arm a real watch in the now-unbound chat's own scratch directory.
+    const scratch = join(
+      profile,
+      "sessions",
+      selected.rootSessionId,
+      "scratch",
+    );
+    await mkdir(scratch, { recursive: true });
+    files.set("fileGeneration", removal.event.fileGeneration);
+    const watch = await fetch(
+      `${selectedUrl}/files/watch?${files.toString()}`,
+      {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          revision: 1,
+          watches: [{ root: "session", dir: "" }],
+        }),
+      },
+    );
+    expect(watch.status, await watch.clone().text()).toBe(200);
+    expect(await watch.json()).toMatchObject({
+      activeCount: 1,
+      rejected: [],
+      skippedMissing: [],
+    });
+    await writeFile(join(scratch, "result.csv"), "unbound result");
+    const change = await nextFrame("files.changed", unbound.fileGeneration);
+    expect(change.id).toBeUndefined();
+    expect(change.event).toMatchObject({
+      sessionId: selected.rootSessionId,
+      root: "session",
+      dir: "",
+    });
+    const updated = await content();
+    expect(updated.status).toBe(200);
+    expect(updated.headers.get("x-ohbaby-file-generation")).toBe(
+      change.event.fileGeneration,
+    );
+    expect(await updated.json()).toMatchObject({
+      fileGeneration: change.event.fileGeneration,
+      kind: "text",
+      text: "unbound result",
+    });
   } finally {
     connection.abort();
     await reader;

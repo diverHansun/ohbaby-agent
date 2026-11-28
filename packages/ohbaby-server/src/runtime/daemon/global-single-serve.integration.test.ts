@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { requestDirectoryHeaders } from "ohbaby-sdk";
 import type {
   UiSessionActiveOwner,
   UiPermissionBinding,
@@ -617,7 +618,7 @@ describe("global single serve across real processes", () => {
         await mkdtemp(join(tmpdir(), "ohbaby-real-missing-chat-workspace-")),
       );
       cleanupDirectories.push(root);
-      const source = join(root, "source");
+      const source = join(root, "项目 A");
       const target = join(root, "target");
       await mkdir(source);
       await mkdir(target);
@@ -642,7 +643,7 @@ describe("global single serve across real processes", () => {
       ): Promise<Record<string, string>> => {
         const headers = {
           ...globalHeaders,
-          "x-ohbaby-directory": directory,
+          ...requestDirectoryHeaders(directory),
           "x-ohbaby-client-id": "missing-chat-client",
         };
         const response = await fetch(`${origin}/v1/clients`, {
@@ -654,7 +655,42 @@ describe("global single serve across real processes", () => {
         return headers;
       };
       const sourceHeaders = await register(source);
-      const id = await createServerSession(origin, sourceHeaders);
+      const created = await fetch(`${origin}/v1/sessions`, {
+        method: "POST",
+        headers: sourceHeaders,
+        body: "{}",
+      });
+      expect(created.status).toBe(200);
+      const {
+        session: { id },
+        runtimeEpoch,
+        bindingGeneration,
+      } = (await created.json()) as {
+        session: { id: string };
+        runtimeEpoch: string;
+        bindingGeneration: number;
+      };
+      const sessionUrl = `${origin}/v1/sessions/${id}`;
+      const query = new URLSearchParams({
+        runtimeEpoch,
+        bindingGeneration: String(bindingGeneration),
+      });
+      const scope = await fetch(
+        `${sessionUrl}/files/scope?${query.toString()}`,
+        {
+          headers: sourceHeaders,
+        },
+      );
+      expect(scope.status).toBe(200);
+      const { fileGeneration, sessionRootPath } = (await scope.json()) as {
+        fileGeneration: string;
+        sessionRootPath: string;
+      };
+      query.set("fileGeneration", fileGeneration);
+      const listFiles = (area: "workspace" | "session"): Promise<Response> =>
+        fetch(`${sessionUrl}/files?${query.toString()}&root=${area}`, {
+          headers: sourceHeaders,
+        });
       const prompt = "A message saved before deleting the folder";
       const accepted = await fetch(`${origin}/v1/prompts`, {
         method: "POST",
@@ -668,13 +704,35 @@ describe("global single serve across real processes", () => {
       expect(accepted.status).toBe(202);
       const { promptId } = (await accepted.json()) as UiPromptReceipt;
       await waitForPromptStatus(origin, sourceHeaders, promptId, "succeeded");
+      await writeFile(join(sessionRootPath, "report.csv"), "session output");
+      await rm(source, { recursive: true });
+
+      const missing = await listFiles("workspace");
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({
+        error: { code: "FILE_NOT_FOUND" },
+      });
+      const scratch = await listFiles("session");
+      expect(scratch.status).toBe(200);
+      expect(await scratch.json()).toMatchObject({
+        entries: [{ name: "report.csv" }],
+        fileGeneration,
+      });
+      // Retry the same root and generation after the project folder is restored.
+      await mkdir(source);
+      await writeFile(join(source, "restored.txt"), "back online");
+      const restored = await listFiles("workspace");
+      expect(restored.status).toBe(200);
+      expect(await restored.json()).toMatchObject({
+        entries: [{ name: "restored.txt" }],
+        fileGeneration,
+      });
       await rm(source, { recursive: true });
 
       const catalog = await fetch(`${origin}/v1/sessions`, {
         headers: globalHeaders,
       });
       expect(await catalog.json()).toMatchObject({ sessions: [{ id }] });
-      const sessionUrl = `${origin}/v1/sessions/${id}`;
       const unavailable = await fetch(`${sessionUrl}/select`, {
         method: "PATCH",
         headers: sourceHeaders,

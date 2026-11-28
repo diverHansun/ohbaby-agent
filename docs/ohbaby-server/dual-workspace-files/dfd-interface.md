@@ -25,6 +25,8 @@
 5. `FileBrowser` 以单层 `readdir({ withFileTypes: true })` 读取直接子项，跳过平台存在但协议禁止的名称（避免返回后续接口拒收的 `FileRef`），按“目录优先、忽略大小写自然排序、相等时按原始名称作最终平局比较”筛选前 `2_000` 项（超限标记 `truncated = true`），**仅对入选项执行有限并发的必要 `lstat`/链接分类并支持 `AbortSignal` 取消**；`session` 列表跳过软链条目。交付前复验目录身份、会话绑定与文件代次。
 6. 返回 `DirectoryListing`（附带 `workspaceBound` 供开关显隐，工作区身份以会话绑定权威路径为准）给客户端。
 
+已打开面板的项目目录被移走时，原连接仍可用同一会话绑定读取 `root=session`。请求 `root=workspace` 返回 `404 FILE_NOT_FOUND`；项目文件夹恢复后，原面板可直接重试。
+
 ### 流 2：只读文件内容读取与认证下载（Read / Download File）
 
 1. 前端携带 `sessionId`、`root`（缺省 `"session"`）、`path`（及可选 `download=1`）发起认证 `fetch` 请求。
@@ -80,7 +82,7 @@ sequenceDiagram
 2. `ExternalOpenService` 在 60 秒缓存有效期内返回 `ExternalOpenCapabilities`（服务端内部保存探测验证过的原生可执行路径，客户端仅接收 `{ id, label }` 与可空 `revealLabel: string | null`；Windows 仅有 `.cmd` 且找不到对应 `.exe` 时隐藏）。
 3. 用户点击外部打开或定位时，前端发送 `POST /v1/sessions/:sessionId/files/open` 携带 `{ root, path, target }`。
 4. `PathGuard` 校验目标存在且位于合法根内（工作区软链接不得逃逸根外）；全部异步探测结束后、**紧邻 `spawn` 前复验会话绑定、文件代次与路径身份**（写明外部 GUI 进程二次解析路径的极窄 OS 竞态）。
-5. `ExternalOpenService` 按平台与白名单组装固定参数数组，以 `child_process.spawn(..., { shell: false, detached: true, stdio: "ignore" })` 拉起目标应用，监听子进程 `spawn`/`error` 确认启动结果。
+5. `ExternalOpenService` 按平台与白名单组装固定参数数组，以 `child_process.spawn(..., { shell: false, detached: true, stdio: "ignore" })` 启动目标程序。直接启动的程序以 `spawn` 确认结果。macOS 的 `/usr/bin/open` 是短时命令，等它以状态码 0 退出再报告成功。
 
 ## 3. Interface Definition（逻辑接口定义）
 

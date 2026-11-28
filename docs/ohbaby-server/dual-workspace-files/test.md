@@ -24,10 +24,12 @@
 | B-08 | 已订阅的目录改名重建，或注入可恢复的系统监听错误 | 首次创建句柄暂时失败及运行中失效均保留合法期望项并计入 `activeCount`。普通读取立即成功。在间隙只保存一次，之后无写入、不再发 PUT；重装后每个仍订阅的客户端各收到一次当前代次的通知并读到新内容。使用可控时钟验证退避和次数上限，共享句柄在最后一个订阅取消后释放，稍后触发的计时器不得重装。未创建的 scratch 计入 `skippedMissing`，永久非法项计入 `rejected`，两者都不增加 `activeCount`。 | 监听恢复 |
 | B-09 | 同一 `clientId` 两条连接，以及接收请求后发生搬家 | 一条连接断开时其余连接仍能收到通知。全部过期后清空句柄和重试任务，迟到的 PUT 不得重装。文件代次失效后，未交付的列表或预览不得返回旧内容，下载流中止并关闭句柄，延迟的外部打开不得启动。 | 文件代次与回收 |
 | B-10 | 超过单客户端 64 目录 watch 上限 | **整批返回 `400 WATCH_LIMIT_EXCEEDED`**，不新增句柄并保留上次成功集合 | Non-Functional §2 |
-| B-11 | macOS / Windows / Linux 编辑器探测、白名单启动与本地门禁 | 服务端保存路径、客户端仅收 `{ id, label }` 与可空 `revealLabel: string \| null`；Windows 仅有 `.cmd` 且找不到 `.exe` 时隐藏；启动参数 `shell: false` 透传空格/逗号/Unicode；监听 `spawn`/`error`；非回环有效凭据返 `403`，缺应用返 `400 OPEN_TARGET_UNAVAILABLE`；紧邻 `spawn` 前复验会话绑定 | Non-Functional §1 & §4 |
+| B-11 | macOS / Windows / Linux 编辑器探测、白名单启动与本地门禁 | 服务端保存路径、客户端仅收 `{ id, label }` 与可空 `revealLabel: string \| null`；Windows 仅有 `.cmd` 且找不到 `.exe` 时隐藏；启动参数 `shell: false` 透传空格/逗号/Unicode；验证直接启动的 `spawn`/`error`，以及 macOS 的 `open` 已启动但无法打开刚卸载的编辑器时返回 400 并刷新应用清单；非回环有效凭据返 `403`，缺应用返 `400 OPEN_TARGET_UNAVAILABLE`；紧邻 `spawn` 前复验会话绑定 | Non-Functional §1 & §4 |
 | B-12 | `GET /v1/sessions/:sessionId/archive-impact` 鉴权与原始归档根校验（Stage 1） | 挂载在单工作区提前返回之前，先验 Bearer（未授权 401），单工作区缺 catalog 返 `501`；校验原始 ID 为已归档普通根（子代理/side chat/活动会话 409，未知 `404 SESSION_NOT_FOUND`）；不跟软链、不建目录、不吞权限错误 | 02 Stage 1 |
 | B-13 | 普通 Move 与带队列移交均覆盖 A→B→A；两个项目准备内容不同的同名文件 | 保持 A 的聊天连接，通过它读取 B 并收到 B 的监听通知，新终端的 `pwd` 是 B。首次 A 发出的 list、watch、open 在第二次 A 才到达时，全部返回 `409 FILE_SCOPE_CHANGED`。已发出的旧结果、文件事件不得写回；文件头、JSON 及 SSE 的代次与当前快照相符。在另一标签页发起搬家，让旧回合保持安静且不改文件；原页面也应从现有会话连接更新到 B 并恢复监听。回滚保留原代次和订阅，daemon 重启前的文件令牌不得用于新绑定。 | 搬家提交边界 |
 | B-14 | 从 A 搬到 B 后，刷新网页、新标签打开、从侧栏重新进入会话 | 三种入口分别验收。每种入口分两轮：看到 B 的文件和最新变化后，批准原请求使 A 继续运行；另一轮点停止，只终止 A 的当前回合。接回期间该回合已经结束时重查一次，再按最新归属恢复。A 暂不可达时保留可重连状态，B 不收到原批准或停止。 | 恢复聊天与文件根 |
+| B-15 | 正在浏览的项目目录被移走，用户切到会话文件，再恢复项目 | 同一连接请求项目根返回 `404 FILE_NOT_FOUND`，仍可列出聊天的 `scratch/`。项目目录恢复后用原文件代次读到新内容。 | Web F-14 |
+| B-16 | 当前聊天移出项目，随后在无项目状态下保存会话文件 | 原 SSE 连接收到 `workspaceDirectory: null` 和新文件代次。订阅会话目录后，实际写入文件会触发 `files.changed`，补读取到写入内容。 | Web F-06、F-11 |
 
 ## 3. Integration Points（关键集成点）
 

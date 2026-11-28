@@ -1239,6 +1239,16 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       return await instance.appHandle.app.fetch(context.req.raw);
     } catch (error) {
       if (error instanceof WorkspaceScopeError) {
+        // An open Files panel still belongs to its instance if the project
+        // folder disappears. Its requested file root is checked by Files.
+        if (
+          (error.code === "directory-unavailable" ||
+            error.code === "directory-not-directory") &&
+          /^\/v1\/sessions\/[^/]+\/files(?:\/|$)/u.test(context.req.path)
+        ) {
+          const existing = await this.instanceStore?.get(directory);
+          if (existing) return existing.appHandle.app.fetch(context.req.raw);
+        }
         return context.json(
           { error: { code: error.code, message: error.message }, ok: false },
           400,
