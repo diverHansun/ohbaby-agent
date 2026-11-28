@@ -370,8 +370,11 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       this.requestDirectory(sessionId) ??
       this.instance.directory;
     if (target === null) throw new Error("No workspace is selected");
-    await this.instance.openSession(sessionId, target);
-    if (owner?.running === true) await this.recheckOwner(sessionId, target);
+    const opening = this.instance.openSession(sessionId, target);
+    const opened = this.instance.selection;
+    await opening;
+    if (owner?.running === true)
+      await this.recheckOwner(sessionId, target, opened);
   }
 
   async selectSession(sessionId: string): Promise<void> {
@@ -786,8 +789,10 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         hinted ??
         defaultDirectory;
       if (!directory) return;
+      const opened = this.instance.selection;
       await this.restoreOrDraft(directory, resumeId, true);
-      if (owner?.running === true) await this.recheckOwner(resumeId, directory);
+      if (owner?.running === true)
+        await this.recheckOwner(resumeId, directory, opened);
       return;
     }
     if (hinted) {
@@ -821,9 +826,10 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         this.requestDirectory(last.sessionId) ??
         last.directory;
       if (!this.unavailable(directory)) {
+        const opened = this.instance.selection;
         await this.restoreOrDraft(directory, last.sessionId, false);
         if (owner?.running === true)
-          await this.recheckOwner(last.sessionId, directory);
+          await this.recheckOwner(last.sessionId, directory, opened);
         return;
       }
       this.instance.forgetLastSession();
@@ -1008,8 +1014,10 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   private async recheckOwner(
     sessionId: string,
     directory: string,
+    selection: number,
   ): Promise<void> {
-    const selection = this.instance.selection;
+    // The user opened something else meanwhile: never pull them back.
+    if (selection !== this.instance.selection) return;
     const owner = await this.movingOwner(sessionId).catch(() => undefined);
     if (owner === undefined || owner.directory === directory) return;
     await this.instance.followMove(sessionId, owner.directory, selection);

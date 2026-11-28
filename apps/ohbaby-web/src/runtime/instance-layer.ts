@@ -24,6 +24,8 @@ export class InstanceLayer {
   private directoryValue: string | null = null;
   private disposed = false;
   private connectedOnce = false;
+  /** A user's own draft or chat choice never inherits the bootstrap intent. */
+  private startupIntentSpent = false;
   private restoring = false;
   /** A remembered session whose index read failed; retried when the index arrives. */
   private pendingRestore: string | null = null;
@@ -92,6 +94,7 @@ export class InstanceLayer {
   /** An explicit user selection wins over any pending restore. */
   beginUserSelection(): void {
     this.selectionGeneration += 1;
+    this.startupIntentSpent = true;
     this.pendingRestore = null;
   }
 
@@ -376,6 +379,7 @@ export class InstanceLayer {
     const config: OhbabyBootstrapConfig = {
       ...rest,
       ...(!this.connectedOnce &&
+      !this.startupIntentSpent &&
       startupIntent !== undefined &&
       (this.config.directory === undefined ||
         this.config.directory === directory)
