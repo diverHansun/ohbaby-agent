@@ -118,7 +118,8 @@ export function menuItemMatches(label: string, query: string): boolean {
 export function Menu(props: {
   readonly anchor: MenuAnchor;
   readonly label: string;
-  /** Heading of the phone sheet; defaults to `label`. */
+  /** Heading of the phone sheet, naming what the menu acts on (a chat, a
+   *  workspace). Without it the sheet has no heading: the rows speak for themselves. */
   readonly title?: string;
   readonly level?: string;
   readonly className?: string;
@@ -365,9 +366,9 @@ export function Menu(props: {
     >
       {sheet ? (
         <>
-          <div className="ohb-menu-sheet-title">
-            {props.title ?? props.label}
-          </div>
+          {props.title ? (
+            <div className="ohb-menu-sheet-title">{props.title}</div>
+          ) : null}
           <div
             className="ohb-menu-sheet-body"
             role="menu"

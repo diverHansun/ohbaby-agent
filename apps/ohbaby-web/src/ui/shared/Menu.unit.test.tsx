@@ -225,7 +225,7 @@ describe("Menu filter", () => {
 });
 
 describe("Menu on a phone", () => {
-  it("opens as a bottom sheet with a title, focuses the first item and closes with Cancel", () => {
+  it("opens as a bottom sheet without a heading of its own, focuses the first item and closes with Cancel", () => {
     stubPhone();
     const onClose = vi.fn();
     const menu = renderMenu({ onClose });
@@ -233,9 +233,7 @@ describe("Menu on a phone", () => {
 
     expect(sheet?.getAttribute("role")).toBe("dialog");
     expect(sheet?.getAttribute("style")).toBeNull();
-    expect(document.querySelector(".ohb-menu-sheet-title")?.textContent).toBe(
-      "Actions",
-    );
+    expect(document.querySelector(".ohb-menu-sheet-title")).toBeNull();
     expect(document.activeElement?.textContent).toBe("First");
     press(menu, "ArrowDown");
     expect(document.activeElement?.textContent).toBe("Second");

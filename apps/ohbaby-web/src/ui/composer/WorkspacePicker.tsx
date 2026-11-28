@@ -114,7 +114,6 @@ export function WorkspacePicker(props: {
         <Menu
           anchor={anchor}
           label="Choose a workspace"
-          title="Workspace"
           className="ohb-workspace-picker-menu"
           filterable={available.length > VISIBLE_ROWS}
           onClose={close}
