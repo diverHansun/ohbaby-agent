@@ -116,7 +116,7 @@ interface FormalCacheSession {
   status(): Promise<UiPromptCacheUsage>;
   save(path: string): Promise<{ path: string; httpRequests: number }>;
   close(): Promise<void>;
-  reopen(): Promise<void>;
+  reopen(directory?: string): Promise<void>;
   activeNativeFingerprint(label?: string): { count: number; sha256: string };
   nativeStateHashes(label?: string): { active: string[]; retired: string[] };
   allToolPartIds(): { ids: string[] };
@@ -317,11 +317,13 @@ export async function createFormalCacheSession(
     const events: Record<string, number> = {};
     const checkpoints: FormalCacheSession["checkpoints"] = [];
     const completions: unknown[] = [];
-    function newBackend(): ReturnType<typeof createPersistentUiBackendClient> {
+    function newBackend(
+      directory = workdir,
+    ): ReturnType<typeof createPersistentUiBackendClient> {
       return createPersistentUiBackendClient({
         dbPath: join(root, "session.db"),
-        workdir,
-        projectDirectory: workdir,
+        workdir: directory,
+        projectDirectory: directory,
         createLLMClient: async (clientOptions): Promise<LLMClientInstance> => {
           const client = createLLMClientFromConfig(clientOptions);
           const stream = client.provider.streamResponse.bind(client.provider);
@@ -749,14 +751,14 @@ export async function createFormalCacheSession(
         if (cleanupErrors.length)
           throw new Error("FORMAL_SESSION_CLEANUP_FAILED");
       },
-      async reopen(): Promise<void> {
+      async reopen(directory?: string): Promise<void> {
         if (providerRequests.some((row) => !row.settled))
           throw new Error("Provider operation still active; cannot reopen");
         await observer.drain();
         unsubscribe();
         await backend.dispose();
         closePersistentUiBackendDatabase();
-        backend = newBackend();
+        backend = newBackend(directory);
         unsubscribe = backend.subscribeEvents(onEvent);
         const reopened = await backend.getSnapshot();
         if (

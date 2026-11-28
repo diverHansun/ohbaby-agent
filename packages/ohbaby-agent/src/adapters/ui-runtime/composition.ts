@@ -829,13 +829,15 @@ export async function createUiRuntimeComposition(
           { kind: "session-scratch", path: scratch },
         ];
       },
-      onInitialTrustedRootsError: (error) => {
+      onInitialTrustedRootsError: (error, scope) => {
         options.logger?.emit(sessionStoragePreparationFailed, { error });
         options.onNotice?.({
+          key: `session-scratch:unavailable:${scope.sessionId}`,
+          sessionId: scope.sessionId,
           title: "Session scratch unavailable",
           level: "warning",
           message:
-            "Session scratch preparation failed; the conversation can continue.",
+            "The agent could not prepare the scratch directory for this session.",
         });
       },
     });

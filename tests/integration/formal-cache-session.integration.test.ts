@@ -1,6 +1,17 @@
 import { expect, it, vi } from "vitest";
-import { rm, access, rename, writeFile, realpath } from "node:fs/promises";
+import {
+  rm,
+  access,
+  rename,
+  writeFile,
+  realpath,
+  mkdtemp,
+} from "node:fs/promises";
 import { join } from "node:path";
+import {
+  commitSessionWorkspaceMove,
+  planSessionWorkspaceMove,
+} from "../../packages/ohbaby-agent/src/services/session/index.js";
 import { createFormalCacheSession } from "../smoke/formal-cache-session.js";
 
 it("uses the production prompt, read tool, persistence and public status while excluding title usage", async () => {
@@ -173,7 +184,7 @@ function readyReply(): Response {
   );
 }
 
-it("preserves the provider request prefix and appends one environment reminder per date or scratch change", async () => {
+it("preserves the provider request prefix and appends one environment reminder per date, scratch or workspace change", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 27, 12));
   vi.stubEnv("ZENMUX_API_KEY", "formal-fixture-key");
@@ -226,7 +237,7 @@ it("preserves the provider request prefix and appends one environment reminder p
       day: number,
       hour: number,
       expectedScratch?: string,
-    ): Promise<void> {
+    ): Promise<string> {
       vi.setSystemTime(new Date(2026, 10, day, hour));
       const count = requests.length;
       const { result } = await active.submit("Next turn " + String(count));
@@ -253,6 +264,7 @@ it("preserves the provider request prefix and appends one environment reminder p
         );
       }
       prior = current;
+      return added;
     }
     await turn(27, 13);
     await turn(28, 12, scratch);
@@ -265,6 +277,20 @@ it("preserves the provider request prefix and appends one environment reminder p
     await rename(scratch + ".saved", scratch);
     await turn(28, 16, scratch);
     await turn(28, 17);
+
+    const target = await mkdtemp(
+      join(await realpath(session.root), "workspace-b-"),
+    );
+    const moved = await commitSessionWorkspaceMove(
+      planSessionWorkspaceMove(result.prompt.sessionId, target),
+    );
+    expect(moved.workspaceDirectory).toBe(target);
+    await session.reopen(target);
+    const afterMove = await turn(28, 18, scratch);
+    expect(afterMove).toContain(
+      JSON.stringify("Current working directory: " + target).slice(1, -1),
+    );
+    await turn(28, 19);
   } finally {
     try {
       if (session) {

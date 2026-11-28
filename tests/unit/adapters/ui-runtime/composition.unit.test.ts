@@ -2819,11 +2819,15 @@ it.each(["scratch-link", "invalid-id"])(
       expect(text).toContain("Current working directory:");
       expect(text).toContain("Platform:");
       expect(text).toContain("Date:");
-      expect(
-        notices.some(
-          (notice) => notice.title === "Session scratch unavailable",
-        ),
-      ).toBe(true);
+      expect(notices).toContainEqual(
+        expect.objectContaining({
+          key: `session-scratch:unavailable:${sessionId}`,
+          sessionId,
+          title: "Session scratch unavailable",
+          message:
+            "The agent could not prepare the scratch directory for this session.",
+        }),
+      );
     } finally {
       await composition.dispose();
       vi.unstubAllEnvs();

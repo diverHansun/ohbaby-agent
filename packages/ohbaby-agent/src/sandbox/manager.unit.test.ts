@@ -119,6 +119,43 @@ describe("SandboxManager", () => {
     }
   });
 
+  it.each(["replace", "dispose"] as const)(
+    "does not admit a lease whose scratch preparation outlives context %s",
+    async (closing) => {
+      const registry = new AdapterRegistry();
+      const adapter = new FakeAdapter();
+      registry.register(adapter);
+      const started = createDeferred<undefined>();
+      const inspected = createDeferred<[]>();
+      const manager = new SandboxManager({
+        adapterRegistry: registry,
+        initialTrustedRoots: (): Promise<[]> => {
+          started.resolve(undefined);
+          return inspected.promise;
+        },
+      });
+      const options = { adapterId: "fake", workdir: "project" };
+      await manager.createContext("session", options);
+      const acquire = manager.acquire("session");
+      await started.promise;
+      expect(manager.getContext("session")?.leaseCount).toBe(0);
+      if (closing === "replace") {
+        await manager.destroyContext("session");
+        await manager.createContext("session", options);
+      } else await manager.dispose();
+      inspected.resolve([]);
+      if (closing === "replace")
+        await expect(acquire).rejects.toBeInstanceOf(
+          SandboxContextNotFoundError,
+        );
+      else await expect(acquire).rejects.toThrow("Sandbox manager is disposed");
+      expect(adapter.destroyed).toHaveLength(1);
+      if (closing === "replace")
+        expect(manager.getContext("session")?.leaseCount).toBe(0);
+      await manager.dispose();
+    },
+  );
+
   it("creates contexts, rejects duplicates, and exposes context state", async () => {
     const { adapter, manager } = createManager();
 

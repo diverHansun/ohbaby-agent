@@ -152,17 +152,17 @@ export class SandboxManager implements SandboxManagerPort {
     return this.createContext(scope, options);
   }
 
-  async acquire(input: SandboxAcquireTarget): Promise<SandboxLease> {
+  private activeContext(scopeKey: string): InternalSandboxContext {
     if (this.disposed) throw new Error("Sandbox manager is disposed");
-    const scope = normalizeSandboxScope(input);
-    const context = this.contexts.get(scope.scopeKey);
-    if (context?.status !== "active") {
-      throw new SandboxContextNotFoundError(scope.scopeKey);
-    }
+    const context = this.contexts.get(scopeKey);
+    if (context?.status !== "active")
+      throw new SandboxContextNotFoundError(scopeKey);
+    return context;
+  }
 
-    context.leaseCount += 1;
-    const leaseId = this.createLeaseId();
-    this.leases.set(leaseId, context);
+  async acquire(input: SandboxAcquireTarget): Promise<SandboxLease> {
+    const scope = normalizeSandboxScope(input);
+    const context = this.activeContext(scope.scopeKey);
 
     let trustedRoots = context.trustedRoots;
     if (this.options.initialTrustedRoots) {
@@ -171,12 +171,18 @@ export class SandboxManager implements SandboxManagerPort {
         trustedRoots = await trustedRoots.withInitialRoots(initial);
       } catch (error) {
         try {
-          this.options.onInitialTrustedRootsError?.(error);
+          this.options.onInitialTrustedRootsError?.(error, scope);
         } catch {
-          /* Diagnostics must not stop the conversation. */
+          /* A diagnostic failure must not change lease admission. */
         }
       }
+      // Storage verification yields. Only admit this lease to the original live context.
+      if (this.activeContext(scope.scopeKey) !== context)
+        throw new SandboxContextNotFoundError(scope.scopeKey);
     }
+    const leaseId = this.createLeaseId();
+    context.leaseCount += 1;
+    this.leases.set(leaseId, context);
     return createSandboxLease({
       context,
       trustedRoots,
