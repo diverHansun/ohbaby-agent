@@ -144,6 +144,64 @@ export async function sessionFileReadForClient<T>(
   recheck(input, binding);
   return result;
 }
+/** Daemon-wide Files generation lookups used by one request. */
+export interface FileGenerationCheck {
+  settled(sessionId: string): Promise<void>;
+  isCurrent(sessionId: string, token: string): boolean;
+}
+
+/**
+ * A dual-area Files request: the selected root, the client's binding and the
+ * session's Files generation are checked on receipt. `run` receives `check`
+ * for its own delivery points (first download byte, before spawn), and the
+ * result is checked again before it is returned.
+ */
+export async function sessionFilesForClient<T>(
+  input: Access & {
+    readonly query: UiSessionScope;
+    readonly fileGeneration: string;
+    readonly generations: FileGenerationCheck;
+    readonly run: (check: () => void) => Promise<T>;
+    /** Release a prepared result when the final scope check prevents delivery. */
+    readonly discard?: (result: T) => void | Promise<void>;
+  },
+): Promise<T> {
+  const binding = capture(input, input.query);
+  if (binding.rootSessionId !== input.query.sessionId)
+    throw permissionError(
+      "SESSION_SCOPE_CHANGED",
+      "Files are restricted to the selected root session",
+    );
+  await validateRoot(input.backend, input.query.sessionId);
+  // A Move in flight finishes first, so an old token is judged against its result.
+  await input.generations.settled(input.query.sessionId);
+  const check = (): void => {
+    recheck(input, binding);
+    if (
+      !input.generations.isCurrent(input.query.sessionId, input.fileGeneration)
+    )
+      throw Object.assign(
+        new Error("The session's Files context has changed"),
+        { code: "FILE_SCOPE_CHANGED" },
+      );
+  };
+  check();
+  const result = await input.run(check);
+  try {
+    check();
+    await validateRoot(input.backend, input.query.sessionId);
+    check();
+    return result;
+  } catch (error) {
+    try {
+      await input.discard?.(result);
+    } catch {
+      // Cleanup errors must not replace the scope error returned to the client.
+    }
+    throw error;
+  }
+}
+
 export async function sessionReadForClient(
   input: Access & {
     readonly query: UiSessionHistoryQuery;

@@ -1,0 +1,103 @@
+import type { UiBackendClient } from "ohbaby-sdk";
+import { expect, it, vi } from "vitest";
+import { DaemonClientViewCoordinator } from "./client-view.js";
+import { sessionFilesForClient } from "./session-access.js";
+
+it.each([
+  "generation",
+  "root",
+  "final binding",
+  "no result",
+  "success",
+] as const)(
+  "owns the undelivered file stream only during the %s check",
+  async (failure) => {
+    const entry = {
+      id: "chat",
+      title: "Chat",
+      createdAt: "today",
+      updatedAt: "today",
+    };
+    const getSessionIndex = vi
+      .fn<UiBackendClient["getSessionIndex"]>()
+      .mockResolvedValue([entry]);
+    const views = new DaemonClientViewCoordinator();
+    views.initializeClient("reader", { sessions: [] }, {});
+    views.selectSession(
+      "reader",
+      entry.id,
+      views.binding("reader", "epoch").bindingGeneration,
+    );
+    const bindingGeneration = views.binding(
+      "reader",
+      "epoch",
+    ).bindingGeneration;
+    const cancel = vi.fn<() => void>();
+    const response = new Response(new ReadableStream({ cancel }));
+    const run = vi.fn(() => Promise.resolve(response));
+    const discard = vi.fn((prepared: Response) => prepared.body?.cancel());
+    const isCurrent = vi.fn(() => true);
+    const input = {
+      backend: { getSessionIndex } as unknown as UiBackendClient,
+      views,
+      clientId: "reader",
+      epoch: "epoch",
+      query: { sessionId: entry.id, bindingGeneration, runtimeEpoch: "epoch" },
+      generations: {
+        settled: (): Promise<void> => Promise.resolve(),
+        isCurrent,
+      },
+      fileGeneration: "generation",
+      run,
+      discard,
+    };
+    if (failure === "no result") {
+      isCurrent.mockReturnValueOnce(false);
+      await expect(sessionFilesForClient(input)).rejects.toMatchObject({
+        code: "FILE_SCOPE_CHANGED",
+      });
+      expect(run).not.toHaveBeenCalled();
+      run.mockRejectedValueOnce(new Error("open failed"));
+      await expect(sessionFilesForClient(input)).rejects.toThrow("open failed");
+      expect(discard).not.toHaveBeenCalled();
+      return;
+    }
+    if (failure === "success") {
+      expect(await sessionFilesForClient(input)).toBe(response);
+      expect(discard).not.toHaveBeenCalled();
+      expect(cancel).not.toHaveBeenCalled();
+      await response.body?.cancel();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      return;
+    }
+    if (failure === "generation") {
+      input.generations.isCurrent
+        .mockReturnValueOnce(true)
+        .mockReturnValue(false);
+    } else if (failure === "root") {
+      getSessionIndex.mockResolvedValueOnce([entry]).mockResolvedValueOnce([]);
+    } else {
+      getSessionIndex
+        .mockResolvedValueOnce([entry])
+        .mockImplementationOnce(() => {
+          input.views.selectSession(
+            input.clientId,
+            "another",
+            input.query.bindingGeneration,
+          );
+          return Promise.resolve([entry]);
+        });
+    }
+    const expected = {
+      generation: "FILE_SCOPE_CHANGED",
+      root: "PERMISSION_SCOPE_CHANGED",
+      "final binding": "SESSION_SCOPE_CHANGED",
+    };
+    await expect(sessionFilesForClient(input)).rejects.toMatchObject({
+      code: expected[failure],
+    });
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(discard).toHaveBeenCalledWith(response);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  },
+);
