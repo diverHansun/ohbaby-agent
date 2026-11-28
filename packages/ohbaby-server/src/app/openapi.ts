@@ -1639,6 +1639,20 @@ export function createOpenApiDocument(
           },
         },
       },
+      "/v1/sessions/{id}/active-owner": {
+        get: {
+          summary:
+            "Locate an active turn and resolve the session's next workspace and Files generation",
+          responses: {
+            "200": {
+              description: "UiSessionActiveOwner, including activeRun or null",
+            },
+            "401": { description: "Unauthorized" },
+            "404": { description: "SESSION_NOT_FOUND" },
+            "501": { description: "Session catalog unavailable" },
+          },
+        },
+      },
       "/v1/sessions/{id}/archive-impact": {
         get: {
           summary:

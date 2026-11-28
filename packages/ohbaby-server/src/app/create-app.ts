@@ -64,10 +64,12 @@ import {
 import { registerSubagentRoutes } from "../protocols/web/routes/subagents.js";
 import { registerSystemRoutes } from "../protocols/web/routes/system.js";
 import { createOpenApiDocument } from "./openapi.js";
+import type { FileGenerationRegistry } from "../files/generation.js";
 import { DaemonSseHub } from "./sse-hub.js";
 import { serveWebAsset, type WebAssetsOptions } from "./static-assets.js";
 
 export interface DaemonServerAppOptions {
+  readonly fileGenerations?: FileGenerationRegistry;
   readonly backend: UiBackendClient &
     UiPromptQueueExecutionPort &
     Partial<InstanceSettingsReader & InstanceSettingsControl>;
@@ -119,6 +121,7 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
   readonly waitControllers = new Set<AbortController>();
   private started = false;
   private unsubscribe: UiUnsubscribe | undefined;
+  private unsubscribeFileMoves: (() => void) | undefined;
   private unsubscribePermissions: UiUnsubscribe | undefined;
   private currentPermissionEpoch = "";
 
@@ -155,6 +158,17 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     if (this.started) {
       return;
     }
+    this.unsubscribeFileMoves = this.options.fileGenerations?.onChange(
+      (change) => {
+        for (const clientId of this.knownClientIds) {
+          this.sseHub.sendToClient(clientId, {
+            type: "files.scope-changed",
+            ...change,
+            timestamp: Date.now(),
+          });
+        }
+      },
+    );
     this.unsubscribe = this.options.backend.subscribeEvents((event) => {
       if (isPermissionEvent(event)) return;
       const envelope = this.eventBus.publish(event);
@@ -210,6 +224,8 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     this.unsubscribePermissions?.();
     this.unsubscribePermissions = undefined;
 
+    this.unsubscribeFileMoves?.();
+    this.unsubscribeFileMoves = undefined;
     this.sseHub.dispose();
     this.started = false;
   }

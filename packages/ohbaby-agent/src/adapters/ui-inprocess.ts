@@ -537,6 +537,7 @@ export interface InProcessUiBackendClient
   getActiveGoalRunForSteer(
     sessionId: string,
   ): { runId: string; goalId: string } | undefined;
+  getLocalActiveRunId(sessionId: string): Promise<string | undefined>;
   getActivityReasons(): readonly string[];
   closeAdmission(): void;
   dispose(options?: ShutdownOptions): Promise<CleanupResult>;
@@ -5671,6 +5672,17 @@ export function createInProcessUiBackendClient(
     await refreshRewoundSessionIfNeeded(input.sessionId);
     input.signal?.throwIfAborted();
   }
+  async function getLocalActiveRunId(
+    sessionId: string,
+  ): Promise<string | undefined> {
+    const id = runtimeController.getActiveRunId(sessionId);
+    if (!id) return undefined;
+    const runtime = await runtimeController.getRuntimeIfStarted();
+    const run = runtime?.runManager.get(id);
+    return run?.status === "pending" || run?.status === "running"
+      ? id
+      : undefined;
+  }
   async function subagentViews(): Promise<
     ReturnType<typeof createSubagentViewReader>
   > {
@@ -6018,17 +6030,7 @@ export function createInProcessUiBackendClient(
           "Session execution control has not initialized",
         );
       const active = activePromptsBySession.get(input.sessionId);
-      const indexedRunId = runtimeController.getActiveRunId(input.sessionId);
-      const runtime = await runtimeController.getRuntimeIfStarted();
-      const run = indexedRunId
-        ? runtime?.runManager.get(indexedRunId)
-        : undefined;
-      // Terminal publication can precede the adapter's finally/index cleanup.
-      // Control reads follow the Run's current fact, not that stale index.
-      const activeRunId =
-        run && (run.status === "pending" || run.status === "running")
-          ? indexedRunId
-          : undefined;
+      const activeRunId = await getLocalActiveRunId(input.sessionId);
       return {
         runtimeEpoch: permissionProjection.permissionEpoch,
         sessionId: input.sessionId,
@@ -6084,6 +6086,7 @@ export function createInProcessUiBackendClient(
       promptScheduler.wake();
     },
     assertSessionRoutable,
+    getLocalActiveRunId,
     getActivityReasons(): readonly string[] {
       return [
         ...runtimeController.getActivityReasons(),

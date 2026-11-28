@@ -1,4 +1,9 @@
-import type { DaemonStartupIntent, UiEvent } from "ohbaby-sdk";
+import {
+  parseFilesSseEvent,
+  type FilesSseEvent,
+  type DaemonStartupIntent,
+  type UiEvent,
+} from "ohbaby-sdk";
 
 export const DAEMON_RPC_METHODS = [
   "getSnapshot",
@@ -97,6 +102,7 @@ export type DaemonRpcResponse =
     };
 
 export type DaemonSseEvent =
+  | FilesSseEvent
   | {
       readonly type: "hello";
       readonly runtimeEpoch?: string;
@@ -268,6 +274,12 @@ export function parseDaemonSseEvent(value: unknown): DaemonSseEvent {
     "Daemon SSE event type is required",
   );
   switch (type) {
+    case "files.scope-changed":
+    case "files.changed": {
+      const event = parseFilesSseEvent(value);
+      if (!event) throw new TypeError("Invalid daemon Files event");
+      return event;
+    }
     case "hello":
       if (
         value.rootSessionId !== null &&

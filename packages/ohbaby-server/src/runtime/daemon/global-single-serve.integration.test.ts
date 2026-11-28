@@ -12,6 +12,9 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
+  UiSessionActiveOwner,
+  UiPermissionBinding,
+  UiPermissionSnapshot,
   UiPromptReceipt,
   UiPromptResubmissionReceipt,
   UiPromptSubmission,
@@ -51,6 +54,7 @@ function spawnServe(input: {
   readonly blockingProvider?: {
     readonly gatePath: string;
     readonly startedPath: string;
+    readonly movedSessionTools?: boolean;
   };
   readonly failingProvider?: {
     readonly message: string;
@@ -65,6 +69,7 @@ function spawnServe(input: {
   const mainUrl = pathToFileURL(
     resolve("packages/ohbaby-server/src/runtime/daemon/main.ts"),
   ).href;
+  const approvalCommand = `node -e "require('node:fs').writeFileSync('approved.txt','ran in A')"`;
   const script = `
     const { startDaemonServer } = await import(${JSON.stringify(mainUrl)});
     const options = JSON.parse(process.env.OHBABY_TEST_INPUT);
@@ -73,6 +78,7 @@ function spawnServe(input: {
     if (blockingProvider) {
       const { appendFileSync, existsSync } = await import("node:fs");
       const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const sentTools = new Set();
       llmClient = {
         config: {
           modelProfiles:[{model:"fake-model",contextWindowTokens:128000,reasoningCapabilities:{mode:"none",wire:"none",supportsDisabled:true}}],
@@ -94,6 +100,21 @@ function spawnServe(input: {
               return (async function* () {
                 yield { textDelta: "Process E2E", finishReason: "stop" };
               })();
+            }
+            if (blockingProvider.movedSessionTools && request.purpose === "agent-step") {
+              const next = JSON.stringify(request.messages).includes("WRITE_NEXT_IN_B");
+              const id = next ? "next-write" : "waiting-shell";
+              if (!sentTools.has(id)) {
+                sentTools.add(id);
+                return (async function* () {
+                  yield { finishReason: "tool_calls", toolCallDeltas: [{
+                    index: 0, id, name: next ? "write" : "bash",
+                    argumentsDelta: JSON.stringify(next
+                      ? { file_path: "next-turn.txt", content: "ran in B" }
+                      : { command: ${JSON.stringify(approvalCommand)} }),
+                  }] };
+                })();
+              }
             }
             appendFileSync(blockingProvider.startedPath, "started\\n");
             return (async function* () {
@@ -352,6 +373,208 @@ async function startedCount(path: string): Promise<number> {
 }
 
 describe("global single serve across real processes", () => {
+  it.each(["approve", "stop"] as const)(
+    "recovers the waiting run in A to %s after moving its session to B, and starts its next run in B",
+    async (action) => {
+      const root = await realpath(
+        await mkdtemp(join(tmpdir(), "ohbaby-move-control-")),
+      );
+      cleanupDirectories.push(root);
+      const source = join(root, "a");
+      const target = join(root, "b");
+      const gatePath = join(root, "release");
+      await Promise.all([
+        mkdir(source),
+        mkdir(target),
+        writeFile(gatePath, ""),
+      ]);
+      const child = spawnServe({
+        authToken: "move-control",
+        dbPath: join(root, "agent.db"),
+        ohbabyHome: join(root, "config"),
+        homeDirectory: join(root, "home"),
+        workdir: source,
+        blockingProvider: {
+          gatePath,
+          startedPath: join(root, "started"),
+          movedSessionTools: true,
+        },
+      });
+      const origin = new URL((await waitForReady(child)).url).origin;
+      const globalHeaders = {
+        authorization: "Bearer move-control",
+        "content-type": "application/json",
+      };
+      async function register(
+        directory: string,
+        clientId: string,
+        sessionId?: string,
+      ) {
+        const headers = {
+          ...globalHeaders,
+          "x-ohbaby-directory": directory,
+          "x-ohbaby-client-id": clientId,
+        };
+        const response = await fetch(`${origin}/v1/clients`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            clientId,
+            ...(sessionId
+              ? { startupIntent: { resumeSessionId: sessionId } }
+              : {}),
+          }),
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+        const binding = (await response.json()) as UiPermissionBinding;
+        return { headers, binding };
+      }
+      const original = await register(source, "original");
+      const sessionId = await createServerSession(origin, original.headers);
+      const sessionUrl = `${origin}/v1/sessions/${sessionId}`;
+      const submit = async (
+        headers: Record<string, string>,
+        text: string,
+      ): Promise<string> => {
+        const response = await fetch(`${origin}/v1/prompts`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ sessionId, text, clientRequestId: text }),
+        });
+        expect(response.status, await response.clone().text()).toBe(202);
+        return ((await response.json()) as UiPromptReceipt).promptId;
+      };
+      const permissions = async (
+        client: Awaited<ReturnType<typeof register>>,
+      ): Promise<UiPermissionSnapshot> => {
+        const query = new URLSearchParams({
+          rootSessionId: sessionId,
+          permissionEpoch: client.binding.permissionEpoch,
+          bindingGeneration: String(client.binding.bindingGeneration),
+        });
+        const response = await fetch(
+          `${origin}/v1/permissions?${query.toString()}`,
+          {
+            headers: client.headers,
+          },
+        );
+        expect(response.status, await response.clone().text()).toBe(200);
+        return ((await response.json()) as { snapshot: UiPermissionSnapshot })
+          .snapshot;
+      };
+      const firstPrompt = await submit(original.headers, "ASK_TO_RUN_IN_A");
+      const sourceView = await register(source, "original", sessionId);
+      await expect
+        .poll(async () => (await permissions(sourceView)).requests.length, {
+          timeout: 6000,
+        })
+        .toBe(1);
+      const [waiting] = (await permissions(sourceView)).requests;
+      const move = await fetch(`${sessionUrl}/workspace`, {
+        method: "POST",
+        headers: globalHeaders,
+        body: JSON.stringify({ workspaceDirectory: target }),
+      });
+      expect(move.status, await move.clone().text()).toBe(200);
+
+      // A fresh client discovers the control target using just the session ID.
+      const getOwner = async (): Promise<UiSessionActiveOwner> => {
+        const response = await fetch(`${sessionUrl}/active-owner`, {
+          headers: globalHeaders,
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+        return (await response.json()) as UiSessionActiveOwner;
+      };
+      expect((await fetch(`${sessionUrl}/active-owner`)).status).toBe(401);
+      const owner = await getOwner();
+      expect(owner).toMatchObject({
+        sessionId,
+        nextDirectory: target,
+        activeRun: { runId: waiting.runId, directory: source },
+      });
+      if (!owner.activeRun)
+        throw new Error("No active owner for pending approval");
+      const recovered = await register(
+        owner.activeRun.directory,
+        "fresh-tab",
+        sessionId,
+      );
+      expect(recovered.binding.rootSessionId).toBe(sessionId);
+      expect(
+        (await permissions(recovered)).requests.map(({ id }) => id),
+      ).toEqual([waiting.id]);
+      const control =
+        action === "approve"
+          ? await fetch(`${origin}/v1/permissions/${waiting.id}`, {
+              method: "POST",
+              headers: recovered.headers,
+              body: JSON.stringify({
+                choiceId: "allow_once",
+                context: recovered.binding,
+              }),
+            })
+          : await fetch(`${sessionUrl}/abort`, {
+              method: "POST",
+              headers: recovered.headers,
+              body: JSON.stringify({
+                runId: owner.activeRun.runId,
+                runtimeEpoch: recovered.binding.permissionEpoch,
+                bindingGeneration: recovered.binding.bindingGeneration,
+              }),
+            });
+      expect(control.status, await control.clone().text()).toBe(200);
+      if (action === "approve") {
+        await waitForPromptStatus(
+          origin,
+          recovered.headers,
+          firstPrompt,
+          "succeeded",
+        );
+        expect(await readFile(join(source, "approved.txt"), "utf8")).toBe(
+          "ran in A",
+        );
+      } else {
+        await waitForPromptStatus(
+          origin,
+          recovered.headers,
+          firstPrompt,
+          "interrupted",
+        );
+        await expect(
+          readFile(join(source, "approved.txt")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      await expect(
+        readFile(join(target, "approved.txt")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect
+        .poll(async () => (await getOwner()).activeRun, { timeout: 6000 })
+        .toBeNull();
+      const finished = await getOwner();
+      expect(finished.nextDirectory).toBe(target);
+      const next = await register(
+        finished.nextDirectory,
+        "fresh-tab",
+        sessionId,
+      );
+      const permission = await fetch(`${origin}/v1/permission`, {
+        method: "PATCH",
+        headers: next.headers,
+        body: JSON.stringify({ level: "full-access" }),
+      });
+      expect(permission.status).toBe(200);
+      const followup = await submit(next.headers, "WRITE_NEXT_IN_B");
+      await waitForPromptStatus(origin, next.headers, followup, "succeeded");
+      expect(await readFile(join(target, "next-turn.txt"), "utf8")).toBe(
+        "ran in B",
+      );
+      await expect(
+        readFile(join(source, "next-turn.txt")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
   it.each([
     ["into another workspace", true],
     ["out of every workspace", false],

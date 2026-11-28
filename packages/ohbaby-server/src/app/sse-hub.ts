@@ -3,7 +3,11 @@ import {
   NOOP_LOGGER,
   type Logger,
 } from "ohbaby-agent";
-import { type UiBackendClient, type UiEvent } from "ohbaby-sdk";
+import {
+  type FilesSseEvent,
+  type UiBackendClient,
+  type UiEvent,
+} from "ohbaby-sdk";
 import { sessionIdForEvent } from "../coordination/client-view.js";
 import { type EventEnvelope } from "../coordination/event-bus.js";
 import { sessionRecoveryCapability } from "../coordination/session-access.js";
@@ -83,6 +87,7 @@ interface DaemonSseHubOptions {
   readonly backend: UiBackendClient;
   readonly logger?: Logger;
   readonly onClientConnected?: (clientId: string) => void;
+  readonly onClientExpired?: (clientId: string) => void;
   readonly onClientDisconnected?: (clientId: string) => void;
 }
 
@@ -268,6 +273,7 @@ export class DaemonSseHub {
         this.context.clientViews.disconnectClient(clientId);
       this.context.knownClientIds.delete(clientId);
       this.expiredClientIds.add(clientId);
+      this.options.onClientExpired?.(clientId);
       this.cancelRemovedClientInteractions(interactionIds);
     }, this.clientDisconnectRetentionMs);
     this.disconnectCleanupTimers.set(clientId, timer);
@@ -329,6 +335,23 @@ export class DaemonSseHub {
       minSeqNum: this.context.eventBus.minSeqNum ?? 0,
       type: "resync-required",
     });
+  }
+
+  /** Transient file updates go to every connection for this client, outside chat replay. */
+  sendToClient(clientId: string, event: FilesSseEvent): void {
+    const binding = this.context.clientViews.binding(
+      clientId,
+      this.context.permissionEpoch,
+    );
+    if (binding.rootSessionId !== event.sessionId) return;
+    for (const client of this.clients) {
+      if (client.clientId !== clientId) continue;
+      try {
+        client.write(event);
+      } catch {
+        this.disconnectClient(client);
+      }
+    }
   }
 
   notifyBinding(clientId: string): void {

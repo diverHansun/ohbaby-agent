@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { FileGenerationRegistry } from "../../files/generation.js";
 import { dirname } from "node:path";
 import { registerGlobalSettingsRoutes } from "../../protocols/web/routes/global-settings.js";
 import type {
@@ -13,6 +14,7 @@ import {
   REQUEST_DIRECTORY_HEADER,
   type TerminalCreateRequest,
   type TerminalInfo,
+  type UiSessionActiveOwner,
   type UiSessionArchiveImpact,
   type UiBackendClient,
 } from "ohbaby-sdk";
@@ -41,6 +43,7 @@ import {
   type WorkspaceRegistryStore,
 } from "ohbaby-agent";
 import { Hono, type Context } from "hono";
+import { cors } from "hono/cors";
 import {
   createDaemonServerApp,
   type DaemonServerAppHandle,
@@ -124,6 +127,7 @@ export interface DaemonHttpServerOptions {
 export type WorkspaceBackend = UiBackendClient &
   UiPromptQueueExecutionPort &
   Partial<InstanceSettingsReader & InstanceSettingsControl> & {
+    getLocalActiveRunId?(sessionId: string): Promise<string | undefined>;
     /** Persistent workspaces take over a moved session's queued prompts. */
     adoptSessionWorkspaceMove?(plan: SessionWorkspaceMovePlan): Promise<void>;
     preflightSideChatShell?(sessionId: string): Promise<void>;
@@ -190,6 +194,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   private readonly app = new Hono();
   private readonly terminalManager = new TerminalManager();
   // Hold through PTY spawn/termination so permanent deletion cannot race a pending owner.
+  private readonly fileGenerations = new FileGenerationRegistry();
   private readonly sessionLifecycle = new KeyLockManager();
   private readonly maintenanceAdmission = new MaintenanceAdmission();
   private readonly appHandle: DaemonServerAppHandle;
@@ -222,6 +227,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     scopeKey: string | undefined,
   ): DaemonServerAppHandle {
     return createDaemonServerApp({
+      fileGenerations: this.fileGenerations,
       authToken: this.options.authToken,
       backend,
       clientDisconnectRetentionMs: this.options.clientDisconnectRetentionMs,
@@ -341,6 +347,36 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       await next();
       return;
     });
+    // Installed Web is same-origin. A developer can opt in one local dev server.
+    const devOrigin = process.env.OHBABY_WEB_DEV_ORIGIN;
+    if (
+      isLoopbackHost(this.options.host) &&
+      devOrigin &&
+      /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/u.test(
+        devOrigin,
+      )
+    ) {
+      const filesCors = cors({
+        origin: devOrigin,
+        allowMethods: ["GET", "PUT", "POST", "OPTIONS"],
+        allowHeaders: [
+          "Authorization",
+          "Content-Type",
+          "x-ohbaby-directory",
+          "x-ohbaby-directory-encoding",
+          "x-ohbaby-client-id",
+        ],
+        exposeHeaders: [
+          "X-Ohbaby-File-Generation",
+          "X-Ohbaby-File-Size",
+          "X-Ohbaby-File-Mtime",
+          "Content-Disposition",
+        ],
+      });
+      this.app.use("/v1/sessions/:id/files/*", filesCors);
+      this.app.use("/v1/files/open-targets", filesCors);
+      this.app.use("/v1/sessions/:id/active-owner", filesCors);
+    }
     if (this.options.pidToken && this.options.onShutdown) {
       registerIdleShutdownRoute(this.app, {
         pidToken: this.options.pidToken,
@@ -389,6 +425,9 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
             this.createSessionTerminal(catalog, id, size)
         : undefined,
     });
+    this.app.get("/v1/sessions/:sessionId/active-owner", (context) =>
+      this.sessionActiveOwner(context),
+    );
     this.app.get("/v1/sessions/:sessionId/archive-impact", (context) =>
       this.sessionArchiveImpact(context),
     );
@@ -901,6 +940,46 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     });
   }
 
+  private async sessionActiveOwner(context: Context): Promise<Response> {
+    const catalog = this.globalSessionCatalog(context);
+    if (catalog instanceof Response) return catalog;
+    const id = context.req.param("sessionId") ?? "";
+    try {
+      const before = catalog.get(id);
+      if (!before) throw new SessionArchiveError("SESSION_NOT_FOUND", id);
+      if (before.isSubagent || before.parentId || before.sideChat)
+        throw new SessionArchiveError("SESSION_NOT_ROOT", id);
+      const store = this.instanceStore;
+      let activeRun: UiSessionActiveOwner["activeRun"] = null;
+      for (const directory of new Set([
+        before.workingDirectory,
+        before.pendingWorkingDirectory,
+      ])) {
+        if (!directory) continue;
+        const instance = await store?.get(directory);
+        const runId = await instance?.backend.getLocalActiveRunId?.(id);
+        if (runId) {
+          activeRun = { runId, directory };
+          break;
+        }
+      }
+      await this.fileGenerations.settled(id);
+      const session = catalog.get(id);
+      if (!session) throw new SessionArchiveError("SESSION_NOT_FOUND", id);
+      return context.json({
+        sessionId: id,
+        workingDirectory: session.workingDirectory,
+        pendingWorkingDirectory: session.pendingWorkingDirectory,
+        nextDirectory: sessionTargetWorkingDirectory(session),
+        workspaceDirectory: session.workspaceDirectory ?? null,
+        fileGeneration: this.fileGenerations.current(id),
+        activeRun,
+      } satisfies UiSessionActiveOwner);
+    } catch (error) {
+      return this.globalSessionFailure(context, error);
+    }
+  }
+
   private async sessionArchiveImpact(context: Context): Promise<Response> {
     const catalog = this.globalSessionCatalog(context);
     if (catalog instanceof Response) return catalog;
@@ -968,6 +1047,8 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         await this.terminalManager.closeForSession(id);
         return catalog.delete(id);
       });
+      for (const sessionId of result.sessionIds)
+        this.fileGenerations.forget(sessionId);
       return context.json({ ok: true, deletedSessionIds: result.sessionIds });
     } catch (error) {
       return this.globalSessionFailure(context, error);
@@ -990,22 +1071,35 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       );
     }
     try {
-      const session = await moveSessionWorkspace(
-        {
-          catalog,
-          resolveScope: resolveWorkspaceScope,
-          isDefaultDirectory: isDefaultDirectory,
-          defaultDirectory: () => ensureDefaultDirectory(),
-          discoverWorkspace: (directory) =>
-            this.options.workspaceRegistry?.ensureDiscovered([directory]) ??
-            Promise.resolve(),
-          loadQueueOwner: async (directory) =>
-            (await this.instanceStore?.load(directory))?.backend,
-        },
-        context.req.param("sessionId") ?? "",
-        parseSessionWorkspaceUpdate(body),
+      const id = context.req.param("sessionId") ?? "";
+      const destination = parseSessionWorkspaceUpdate(body);
+      const session = await this.fileGenerations.commit(
+        id,
+        () =>
+          moveSessionWorkspace(
+            {
+              catalog,
+              resolveScope: resolveWorkspaceScope,
+              isDefaultDirectory: isDefaultDirectory,
+              defaultDirectory: () => ensureDefaultDirectory(),
+              discoverWorkspace: (directory) =>
+                this.options.workspaceRegistry?.ensureDiscovered([directory]) ??
+                Promise.resolve(),
+              loadQueueOwner: async (directory) =>
+                (await this.instanceStore?.load(directory))?.backend,
+            },
+            id,
+            destination,
+          ),
+        (updated) => updated.workspaceDirectory ?? null,
       );
-      return context.json({ ok: true, session: toUiGlobalSession(session) });
+      return context.json({
+        ok: true,
+        session: {
+          ...toUiGlobalSession(session),
+          fileGeneration: this.fileGenerations.current(id),
+        },
+      });
     } catch (error) {
       return this.globalSessionFailure(context, error);
     }

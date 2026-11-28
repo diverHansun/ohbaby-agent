@@ -934,3 +934,46 @@ describe("global daemon session routes", () => {
     }
   });
 });
+
+it("exposes the Files response headers to the configured local development origin", async () => {
+  const origin = "http://localhost:5173";
+  vi.stubEnv("OHBABY_WEB_DEV_ORIGIN", origin);
+  const server = createDaemonHttpServer({
+    backend: createBackend(),
+    authToken: "cors-fixture",
+    port: 0,
+  });
+  try {
+    await server.start();
+    for (const path of [
+      "/v1/sessions/test/files",
+      "/v1/sessions/test/files/content",
+      "/v1/files/open-targets",
+    ]) {
+      const response = await fetch(server.url + path, {
+        method: "OPTIONS",
+        headers: {
+          origin,
+          "access-control-request-method": "GET",
+          "access-control-request-headers": "Authorization,x-ohbaby-client-id",
+        },
+      });
+      expect(response.status).toBe(204);
+      expect(response.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(response.headers.get("access-control-allow-headers")).toContain(
+        "x-ohbaby-client-id",
+      );
+    }
+    const response = await fetch(
+      server.url + "/v1/sessions/test/active-owner",
+      { headers: { origin } },
+    );
+    expect(response.status).toBe(401);
+    expect(response.headers.get("access-control-expose-headers")).toContain(
+      "X-Ohbaby-File-Generation",
+    );
+  } finally {
+    await server.stop();
+    vi.unstubAllEnvs();
+  }
+});

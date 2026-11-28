@@ -84,7 +84,7 @@ sequenceDiagram
 
 ## 3. Interface Definition（逻辑接口定义）
 
-会话 Files 请求（目录、内容和下载、监听、外部打开）沿用已注册客户端的 `Authorization: Bearer`、`x-ohbaby-directory`、`x-ohbaby-client-id`、`bindingGeneration` 和 `runtimeEpoch`，另在 query 传必填的 `fileGeneration`。初次打开从权威会话元数据取得文件代次。服务端鉴权后比对代次，从同一快照解析根目录，且在各操作的交付或生效点复验。即使请求在网络上迟到，也不能把针对旧 A 的操作施加给 B 或第二次搬回的 A。
+会话 Files 请求（目录、内容和下载、监听、外部打开）沿用已注册客户端的 `Authorization: Bearer`、`x-ohbaby-directory`、`x-ohbaby-client-id`、`bindingGeneration` 和 `runtimeEpoch`，另在 query 传必填的 `fileGeneration`。初次打开时，凭会话 ID 访问全局的 `GET /v1/sessions/:id/active-owner`，取得文件代次和下一轮的目标目录。服务端鉴权后比对代次，从同一快照解析根目录，且在各操作的交付或生效点复验。即使请求在网络上迟到，也不能把针对旧 A 的操作施加给 B 或第二次搬回的 A。
 
 搬家回执和既有会话元数据都给出同一份 `{ workspaceDirectory, fileGeneration }` 快照。提交成功后，通过现有会话 SSE 提醒打开该会话的其他页面同步元数据，更新 Files 并重提可见目录。即使无人保存文件也会触发此通知。`files.changed` 仍只报告目录或监听恢复后的失效。断线重连时主动补取会话快照。
 
@@ -98,6 +98,7 @@ sequenceDiagram
 | 实时失效事件 | `GET /v1/events`（既有 SSE 复用） | 工作区 SSE | 既有 SSE 订阅参数 | 新增顶层临时性 `DaemonSseEvent` 帧 `files.changed { sessionId, fileGeneration, root, dir, timestamp }`（无 SSE `id`） | 异步服务端定向推送（新增 `sendToClient`） |
 | 探测外部打开目标 | `GET /v1/files/open-targets` | **Daemon 全局** | Bearer 鉴权 + 本地回环门禁（非回环有效凭据返 `403`，无需 `x-ohbaby-directory`） | `ExternalOpenCapabilities`（含可空 `revealLabel: string \| null`） | 同步 HTTP，全局 60 秒缓存 |
 | 外部打开文件/目录 | `POST /v1/sessions/:sessionId/files/open` | 会话作用域 | Bearer + 本地回环门禁（非回环返 `403`）+ 会话绑定参数；Body: `{ root, path, target: "vscode" \| "cursor" \| "reveal" }` | `{ ok: true }` 或结构化错误 | 同步 HTTP，紧邻 `spawn` 前复验 |
+| 恢复会话 | `GET /v1/sessions/:id/active-owner` | Daemon 全局，Bearer 鉴权 | 只传会话 ID | 返回 `UiSessionActiveOwner`。有活跃回合时按 `activeRun.directory` 接回输出和审批，用 `activeRun.runId` 核对停止目标。回合结束后按 `nextDirectory` 接续。文件请求使用同一回执里的 `workspaceDirectory` 和 `fileGeneration` | 同步 HTTP，只读 |
 | 归档删前文件统计（Stage 1） | `GET /v1/sessions/:sessionId/archive-impact` | **Daemon 全局**（挂在单工作区提前返回之前） | Bearer 鉴权 + 路径参数 `sessionId`（**原始 ID 必须为已归档普通根会话**；缺 catalog 返 `501`） | `{ scratchFileCount: number }`（不跟软链、不建目录、扫描前后复验；无 `scratch/` 计 0，权限错误不吞成 0） | 同步 HTTP，只读 |
 
 ### 标准错误码语义
