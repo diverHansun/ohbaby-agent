@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { detectEnvironment } from "../core/system-prompt/layers/environment.js";
 import { getProjectRoot } from "../project/project-manager.js";
@@ -17,6 +17,7 @@ import {
   ensureDefaultDirectory,
   isDefaultDirectory,
   resolveDefaultDirectory,
+  sessionGitEnvironment,
 } from "./default-directory.js";
 
 let home: string;
@@ -85,6 +86,36 @@ describe("default workspace", () => {
     await expect(detectEnvironment(directory)).resolves.toMatchObject({
       isGitRepo: true,
     });
+  });
+
+  it("stops both Git probes at session scratch and preserves other Git ceilings", async () => {
+    const scratch = join(home, ".ohbaby", "sessions", "session_1", "scratch");
+    const child = join(scratch, "child");
+    await mkdir(child, { recursive: true });
+    await mkdir(join(home, ".git"));
+    const existing = join(home, "other");
+    const inherited = { GIT_CEILING_DIRECTORIES: existing };
+    const ceiling = dirname(await realpath(scratch));
+    for (const cwd of [scratch, child]) {
+      expect(
+        sessionGitEnvironment(cwd, inherited).GIT_CEILING_DIRECTORIES,
+      ).toBe([ceiling, existing].join(delimiter));
+      await expect(getProjectRoot(cwd)).resolves.toBeNull();
+      await expect(detectEnvironment(cwd)).resolves.toMatchObject({
+        isGitRepo: false,
+      });
+    }
+    await mkdir(join(scratch, ".git"));
+    for (const cwd of [scratch, child]) {
+      await expect(getProjectRoot(cwd)).resolves.toBe(await realpath(scratch));
+      await expect(detectEnvironment(cwd)).resolves.toMatchObject({
+        isGitRepo: true,
+      });
+    }
+    const lookalike = join(home, "sessions", "session_1", "scratch");
+    await mkdir(lookalike, { recursive: true });
+    expect(sessionGitEnvironment(lookalike, inherited)).toBe(inherited);
+    await expect(getProjectRoot(lookalike)).resolves.toBe(home);
   });
 
   it("identifies the directory and its children", async () => {

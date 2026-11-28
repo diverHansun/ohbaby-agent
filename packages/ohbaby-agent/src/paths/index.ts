@@ -11,6 +11,8 @@ export {
 export {
   DEFAULT_DIRECTORY_MODE,
   defaultDirectoryBoundary,
+  gitDiscoveryStart,
+  sessionGitEnvironment,
   ensureDefaultDirectory,
   isDefaultDirectory,
   isSameCanonicalDirectory,

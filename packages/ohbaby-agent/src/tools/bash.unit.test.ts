@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import type {
   ChildProcess,
@@ -218,6 +219,37 @@ describe("bash builtin tool", () => {
     expect(spawn.mock.calls[0]?.[2].env?.FOO).toBe("bar");
     expect(result.output).toContain("hello");
     expect(result.metadata).toMatchObject({ exitCode: 0, signal: null });
+  });
+
+  it("runs real git only within session scratch, including its subdirectories", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-bash-git-"));
+    const scratch = path.join(home, "sessions", "root", "scratch");
+    const child = path.join(scratch, "child");
+    vi.stubEnv("OHBABY_HOME", home);
+    try {
+      await fs.mkdir(child, { recursive: true });
+      execFileSync("git", ["init", "-q", home]);
+      const bash = createBashTool();
+      const probe = (cwd: string): ReturnType<Tool["execute"]> =>
+        bash.execute(
+          { command: "git rev-parse --show-toplevel" },
+          createEnvironmentContext({}, { cwd, env: {}, kind: "host-local" }),
+        );
+      for (const cwd of [scratch, child]) {
+        expect((await probe(cwd)).metadata?.exitCode).toBe(128);
+      }
+      execFileSync("git", ["init", "-q", scratch]);
+      for (const cwd of [scratch, child]) {
+        const result = await probe(cwd);
+        expect(result.metadata?.exitCode).toBe(0);
+        expect(result.output).toContain(
+          (await fs.realpath(scratch)).replaceAll(path.sep, "/"),
+        );
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
   });
 
   it("executes commands with environment command context cwd/env", async () => {

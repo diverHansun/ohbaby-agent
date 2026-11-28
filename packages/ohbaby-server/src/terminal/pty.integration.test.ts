@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
-import { realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { createTerminalPty, type TerminalPty } from "./pty.js";
 
 import * as processTree from "./process-tree.js";
@@ -15,14 +16,17 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await Promise.all(opened.splice(0).map((pty) => pty.terminate()));
 });
-async function open(shellPath = "/bin/sh"): Promise<{
+async function open(
+  shellPath = "/bin/sh",
+  directory = tmpdir(),
+): Promise<{
   pty: TerminalPty;
   pid: number;
   shell: string;
   waitFor: (pattern: RegExp) => Promise<string>;
 }> {
   const { pty, shell } = await createTerminalPty({
-    directory: tmpdir(),
+    directory,
     cols: 80,
     rows: 24,
     env: { ...process.env, SHELL: shellPath, PS1: "" },
@@ -79,6 +83,35 @@ it("runs actual UTF-8 commands in the requested directory and applies terminal s
   pty.write("printf 'RESULT:%s:中文\\n' \"$PWD\"; stty size\r");
   const output = await waitFor(/35 101/);
   expect(output).toContain(`RESULT:${tmpdir().replace(/\/$/, "")}:中文`);
+});
+it("keeps actual Git commands in a scratch terminal inside its own repository boundary", async () => {
+  const home = await mkdtemp(join(tmpdir(), "ohbaby-pty-git-"));
+  const scratch = join(home, "sessions", "root", "scratch");
+  const child = join(scratch, "child");
+  vi.stubEnv("OHBABY_HOME", home);
+  try {
+    await mkdir(child, { recursive: true });
+    execFileSync("git", ["init", "-q", home]);
+    const probe = windows
+      ? "git rev-parse --show-toplevel; Write-Output ('RC-' + $LASTEXITCODE)\r"
+      : "git rev-parse --show-toplevel; printf 'RC-%s\\n' $?\r";
+    for (const hasOwnRepository of [false, true]) {
+      if (hasOwnRepository) execFileSync("git", ["init", "-q", scratch]);
+      for (const cwd of [scratch, child]) {
+        const { pty, waitFor } = await open("/bin/sh", cwd);
+        pty.write(probe);
+        const output = await waitFor(hasOwnRepository ? /RC-0/ : /RC-128/);
+        if (hasOwnRepository)
+          expect(output).toContain(
+            (await realpath(scratch)).replaceAll("\\", "/"),
+          );
+        await pty.terminate();
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  }
 });
 it("reports a natural shell exit once with its actual code", async () => {
   const { pty, pid } = await open();

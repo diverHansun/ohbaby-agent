@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   createReminderCollector,
@@ -210,6 +213,99 @@ describe("reminder collector", () => {
     ).toHaveLength(1);
     expect(keys).toEqual(["a", "b", undefined]);
   });
+});
+
+it("uses the run binding before comparing paths and keeps unavailable scratch explicit", async () => {
+  const cwd = "/work";
+  const provider = createEnvironmentReminderProvider();
+  const collect = (
+    scratch: string | undefined,
+    same?: boolean,
+  ): ReturnType<typeof provider.collect> =>
+    provider.collect({
+      ...context,
+      environment: {
+        cwd,
+        platform: "linux",
+        date: "2026-11-27",
+        isGitRepo: false,
+      },
+      sessionScratchDirectory: scratch,
+      scratchIsWorkingDirectory: same,
+    });
+  expect((await collect(undefined, true))?.text).toContain(
+    "Session scratch directory: unavailable",
+  );
+  expect((await collect(cwd, false))?.text).toContain(
+    "Session scratch directory: /work",
+  );
+  const single = (await collect("/alias", true))?.text;
+  expect(single).toContain(
+    "Session scratch directory: same as current working directory (no workspace bound)",
+  );
+  expect(single).toContain("Current working directory: /work");
+  expect(single).not.toContain("/alias");
+  // A malformed legacy path must not drop the rest of the environment reminder.
+  expect((await collect("bad\0path"))?.text).toContain(
+    "Current working directory: /work",
+  );
+});
+
+it("recognizes an aliased scratch when a caller omits the binding", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ohbaby-reminder-"));
+  const alias = join(directory, "alias");
+  try {
+    await symlink(directory, alias, "junction");
+    const draft = await createEnvironmentReminderProvider().collect({
+      ...context,
+      environment: {
+        cwd: alias,
+        platform: "linux",
+        date: "2026-11-27",
+        isGitRepo: false,
+      },
+      sessionScratchDirectory: directory,
+    });
+    expect(draft?.text).toContain(
+      "Session scratch directory: same as current working directory (no workspace bound)",
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("follows the volume's actual case sensitivity for legacy scratch identity", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ohbaby-reminder-case-"));
+  try {
+    const scratch = join(root, "scratch");
+    const cwd = join(root, "SCRATCH");
+    await mkdir(scratch);
+    const sameDirectory = await stat(cwd).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        throw error;
+      },
+    );
+    const draft = await createEnvironmentReminderProvider().collect({
+      ...context,
+      environment: {
+        cwd,
+        platform: "linux",
+        date: "2026-11-27",
+        isGitRepo: false,
+      },
+      sessionScratchDirectory: scratch,
+    });
+    expect(draft?.text).toContain(
+      "Session scratch directory: " +
+        (sameDirectory
+          ? "same as current working directory (no workspace bound)"
+          : scratch),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("escapes environment values before adding the shared reminder wrapper", async () => {

@@ -1,9 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import {
-  defaultDirectoryBoundary,
-  isSameCanonicalDirectory,
-} from "../paths/index.js";
+import { gitDiscoveryStart, isSameCanonicalDirectory } from "../paths/index.js";
 import { getGitProjectId } from "./project-identifier.js";
 import { GLOBAL_PROJECT_ID, type ProjectInfo } from "./types.js";
 
@@ -35,11 +32,12 @@ async function hasGitBoundary(directory: string): Promise<boolean> {
 export async function getProjectRoot(
   directory: string,
 ): Promise<string | null> {
-  let current = path.resolve(directory);
-  if (!(await isExistingDirectory(current))) {
+  const start = path.resolve(directory);
+  if (!(await isExistingDirectory(start))) {
     return null;
   }
-  const boundary = defaultDirectoryBoundary(current);
+  const { cwd, boundary } = gitDiscoveryStart(start);
+  let current = cwd;
 
   for (;;) {
     if (await hasGitBoundary(current)) {

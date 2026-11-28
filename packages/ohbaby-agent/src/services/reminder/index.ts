@@ -18,6 +18,7 @@ export interface ReminderContext {
   readonly directory?: string;
   readonly projectRoot?: string;
   readonly sessionScratchDirectory?: string;
+  readonly scratchIsWorkingDirectory?: boolean;
   readonly environment?: EnvironmentInfo;
   readonly sessionId: string;
   readonly contextScopeId?: string;

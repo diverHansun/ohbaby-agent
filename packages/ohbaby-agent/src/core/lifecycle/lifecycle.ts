@@ -690,6 +690,7 @@ export class Lifecycle {
           isSubagent: params.isSubagent,
           modelId: params.modelId,
           promptSnapshot,
+          scratchIsWorkingDirectory: params.scratchIsWorkingDirectory,
           sessionScratchDirectory: params.environment
             ?.trustedRoots?.()
             .find((root) => root.kind === "session-scratch")?.path,

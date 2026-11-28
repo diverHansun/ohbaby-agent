@@ -1,3 +1,5 @@
+import { sessionGitEnvironment } from "ohbaby-agent";
+
 export interface ShellLaunch {
   file: string;
   args: string[];
@@ -12,7 +14,7 @@ export function shellLaunchCandidates(
   platform: NodeJS.Platform = process.platform,
 ): ShellLaunch[] {
   const env: NodeJS.ProcessEnv = {
-    ...inherited,
+    ...sessionGitEnvironment(directory, inherited),
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
   };

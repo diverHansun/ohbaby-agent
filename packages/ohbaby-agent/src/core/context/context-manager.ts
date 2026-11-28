@@ -1619,6 +1619,7 @@ function bindModel(
       directory: input.directory,
       projectRoot: input.projectRoot,
       sessionScratchDirectory: input.sessionScratchDirectory,
+      scratchIsWorkingDirectory: input.scratchIsWorkingDirectory,
       environment:
         input.promptSnapshot?.environment === undefined
           ? undefined

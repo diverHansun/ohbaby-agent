@@ -98,10 +98,10 @@ describe("system prompt template assets", () => {
       "Edit only the files or directories assigned to you",
     );
     expect(SUBAGENT_BASE_PROMPT).toContain(
-      "Keep your report to about 1–2k tokens",
+      "Return short conclusions directly as text (for detailed reports, aim for about 1–2k tokens)",
     );
     expect(SUBAGENT_BASE_PROMPT).toContain(
-      "When full logs or lengthy analysis need to be saved, use the session scratch directory",
+      "write them to the session scratch directory and return the exact absolute path",
     );
     for (const prompt of [
       PRIMARY_BASE_PROMPT,

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  defaultDirectoryBoundary,
+  gitDiscoveryStart,
   isSameCanonicalDirectory,
 } from "../../../paths/index.js";
 import type { EnvironmentInfo } from "../types.js";
@@ -34,8 +34,9 @@ export function formatEnvironmentDate(date: Date): string {
 }
 
 async function defaultIsGitRepo(directory: string): Promise<boolean> {
-  let current = path.resolve(directory);
-  const boundary = defaultDirectoryBoundary(current);
+  const start = path.resolve(directory);
+  const { cwd, boundary } = gitDiscoveryStart(start);
+  let current = cwd;
 
   for (;;) {
     try {

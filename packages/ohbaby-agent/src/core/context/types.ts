@@ -201,6 +201,7 @@ export interface CompactResult {
 export interface PrepareTurnInput {
   readonly promptCacheSessionId?: string;
   readonly sessionScratchDirectory?: string;
+  readonly scratchIsWorkingDirectory?: boolean;
   readonly runModel: ContextModel;
   readonly requestSettings?: PreparedRequestSettings;
   readonly runId?: string;

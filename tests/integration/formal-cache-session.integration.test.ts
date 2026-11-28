@@ -114,10 +114,23 @@ it("uses the production prompt, read tool, persistence and public status while e
     expect(
       session.providerRequests.some((row) => row.purpose === "session-title"),
     ).toBe(true);
-    const first = bodies.find(
+    const agentBodies = bodies.filter(
       (body) => Array.isArray(body.tools) && body.tools.length > 0,
     );
-    if (!first) throw new Error("Missing main request");
+    const first = agentBodies[0];
+    if (!first || !Array.isArray(first.messages))
+      throw new Error("Missing main request");
+    const prefix = JSON.stringify(first.messages);
+    for (const body of agentBodies) {
+      if (!Array.isArray(body.messages)) throw new Error("Missing messages");
+      expect(
+        JSON.stringify(body.messages.slice(0, first.messages.length)),
+      ).toBe(prefix);
+      expect(JSON.stringify(body.tools)).toBe(JSON.stringify(first.tools));
+      expect(
+        JSON.stringify(body.messages).match(/Session scratch directory: /g),
+      ).toHaveLength(1);
+    }
     expect(JSON.stringify(first.messages).length).toBeGreaterThan(3000);
     expect((first.tools as unknown[]).length).toBeGreaterThan(5);
     const snapshot = await session.backend.getSnapshot();

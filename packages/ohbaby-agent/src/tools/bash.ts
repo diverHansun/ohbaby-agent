@@ -1,4 +1,5 @@
 import { isShellTrustedRootKind } from "../sandbox/trusted-roots.js";
+import { sessionGitEnvironment } from "../paths/index.js";
 import { mergeChildProxyEnvironment } from "../utils/network-proxy/child-environment.js";
 import { prepareToolOutputDirectory } from "../services/session-storage.js";
 import { withToolAdmission } from "../core/tool-scheduler/tool-admission.js";
@@ -82,7 +83,7 @@ function stateEnvironment(input: {
   readonly sessionId: string;
   readonly shellPath: string;
 }): NodeJS.ProcessEnv {
-  return {
+  return sessionGitEnvironment(input.cwd, {
     ...mergeChildProxyEnvironment(
       {
         ...process.env,
@@ -97,7 +98,7 @@ function stateEnvironment(input: {
     OHBABY_MESSAGE_ID: input.messageId,
     OHBABY_SESSION_ID: input.sessionId,
     OHBABY_WORKDIR: input.cwd,
-  };
+  });
 }
 
 function shouldDetach(): boolean {
