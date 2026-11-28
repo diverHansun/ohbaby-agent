@@ -168,7 +168,6 @@ function createClientInvocationId(): string {
   return globalThis.crypto.randomUUID();
 }
 
-/** Façade over the global layer (workspaces, sessions) and the instance layer (connection). */
 /** A pending move's owner could not be looked up: retry rather than guess. */
 class ChatOwnerUnknownError extends Error {
   constructor(cause: unknown) {
@@ -178,12 +177,22 @@ class ChatOwnerUnknownError extends Error {
   }
 }
 
+class RunningChatConnectionError extends Error {
+  constructor(cause: unknown) {
+    super(
+      "Couldn't connect to the workspace running this chat. Open it again to retry.",
+      {
+        cause,
+      },
+    );
+  }
+}
+
+/** Façade over the global layer (workspaces, sessions) and the instance layer (connection). */
 class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   readonly store = createOhbabyWebStore();
   readonly draft = createDraftStore();
   readonly ready: Promise<void>;
-  /** The latest `openSession`, so a slower owner lookup never wins over it. */
-  private openTicket = 0;
   readonly settings: SettingsLayer;
   readonly terminals: TerminalApi;
   readonly sessionFiles: SessionFilesApi = {
@@ -358,29 +367,34 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   }
 
   async openSession(sessionId: string, directory?: string): Promise<void> {
-    const ticket = ++this.openTicket;
-    const selection = this.instance.selection;
+    // The caller uses this selection to associate errors and search results
+    // with this click, including while the owner's request is still in flight.
+    const selection = this.instance.beginUserSelection();
     const owner = await this.movingOwner(sessionId);
-    // Another chat or a new draft was opened while the owner was looked up.
-    if (ticket !== this.openTicket || selection !== this.instance.selection)
-      return;
+    if (selection !== this.instance.selection) return;
     const target =
       owner?.directory ??
       directory ??
       this.requestDirectory(sessionId) ??
       this.instance.directory;
     if (target === null) throw new Error("No workspace is selected");
-    const opening = this.instance.openSession(sessionId, target);
-    const opened = this.instance.selection;
-    await opening;
-    if (owner?.running === true)
-      await this.recheckOwner(sessionId, target, opened);
+    try {
+      await this.instance.openSession(sessionId, target, selection);
+    } catch (error) {
+      throw owner?.running ? new RunningChatConnectionError(error) : error;
+    }
+    if (owner?.running) {
+      const next = await this.recheckOwner(sessionId, target, selection);
+      if (next !== undefined)
+        await this.instance.followMove(sessionId, next, selection);
+    }
   }
 
   async selectSession(sessionId: string): Promise<void> {
     const directory = this.instance.directory;
     if (directory === null) throw new Error("No workspace is selected");
-    await this.instance.openSession(sessionId, directory);
+    const selection = this.instance.beginUserSelection();
+    await this.instance.openSession(sessionId, directory, selection);
   }
 
   async dispose(): Promise<void> {
@@ -757,6 +771,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     hinted: string | undefined,
     intent: OhbabyBootstrapConfig["startupIntent"],
   ): Promise<void> {
+    const selection = this.instance.selection;
     const fresh = intent?.startupSessionMode?.type === "fresh";
     const resumeId = intent?.resumeSessionId;
     if (!this.global.controlPlaneAvailable && hinted) {
@@ -771,6 +786,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       return;
     }
     await this.global.refreshSessions();
+    if (selection !== this.instance.selection) return;
     const { defaultDirectory, workspaces } = this.catalog.getSnapshot();
     const draftWorkspace = this.draft.getSnapshot().workspaceDirectory;
     if (
@@ -781,18 +797,25 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       )
     )
       this.draft.setWorkspace(null);
+    const last = this.instance.lastSession;
+    const restoring =
+      resumeId ?? (!hinted && !fresh ? last?.sessionId : undefined);
+    const owner =
+      restoring === undefined
+        ? undefined
+        : await this.movingOwner(restoring).catch((error: unknown) => {
+            if (selection === this.instance.selection) throw error;
+            return undefined;
+          });
+    if (selection !== this.instance.selection) return;
     if (resumeId !== undefined) {
-      const owner = await this.movingOwner(resumeId);
       const directory =
         owner?.directory ??
         this.requestDirectory(resumeId) ??
         hinted ??
         defaultDirectory;
       if (!directory) return;
-      const opened = this.instance.selection;
-      await this.restoreOrDraft(directory, resumeId, true);
-      if (owner?.running === true)
-        await this.recheckOwner(resumeId, directory, opened);
+      await this.restoreOrDraft(directory, resumeId, true, owner?.running);
       return;
     }
     if (hinted) {
@@ -810,7 +833,6 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       this.draft.setWorkspace(
         directory === defaultDirectory ? null : directory,
       );
-      const last = this.instance.lastSession;
       await this.restoreOrDraft(
         directory,
         !fresh && last?.directory === directory ? last.sessionId : undefined,
@@ -818,18 +840,18 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       );
       return;
     }
-    const last = this.instance.lastSession;
     if (last && !fresh) {
-      const owner = await this.movingOwner(last.sessionId);
       const directory =
         owner?.directory ??
         this.requestDirectory(last.sessionId) ??
         last.directory;
-      if (!this.unavailable(directory)) {
-        const opened = this.instance.selection;
-        await this.restoreOrDraft(directory, last.sessionId, false);
-        if (owner?.running === true)
-          await this.recheckOwner(last.sessionId, directory, opened);
+      if (owner?.running || !this.unavailable(directory)) {
+        await this.restoreOrDraft(
+          directory,
+          last.sessionId,
+          false,
+          owner?.running,
+        );
         return;
       }
       this.instance.forgetLastSession();
@@ -847,13 +869,31 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     directory: string,
     sessionId: string | undefined,
     keepEmpty: boolean,
+    recheckRunningOwner = false,
   ): Promise<void> {
     if (sessionId === undefined && !keepEmpty) {
       await this.instance.openDraft(directory);
       return;
     }
-    const found = await this.instance.restore(directory, sessionId);
-    if (found || this.instance.restorePending) return;
+    const selection = this.instance.selection;
+    const restored = await this.instance.restore(directory, sessionId).then(
+      (found) => ({ found }),
+      (error: unknown) => ({ error }),
+    );
+    if (sessionId !== undefined && recheckRunningOwner) {
+      const next = await this.recheckOwner(sessionId, directory, selection);
+      if (next !== undefined) {
+        await this.instance.followMove(sessionId, next, selection);
+        return;
+      }
+    }
+    if (selection !== this.instance.selection) return;
+    if ("error" in restored) {
+      throw recheckRunningOwner
+        ? new RunningChatConnectionError(restored.error)
+        : restored.error;
+    }
+    if (restored.found || this.instance.restorePending) return;
     this.instance.forgetLastSession();
     const draft = this.draftDirectory();
     if (draft !== null && draft !== this.instance.directory)
@@ -861,8 +901,12 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     else this.draft.setWorkspace(this.workspaceOf(this.instance.directory));
   }
 
-  /** The remembered place failed: forget it and fall back to a draft. */
+  /** Unreachable running chats keep their resume link for the next retry. */
   private async recoverStartup(error: unknown): Promise<void> {
+    if (error instanceof RunningChatConnectionError) {
+      this.store.setError(error.message);
+      return;
+    }
     this.instance.forgetLastSession();
     const message = error instanceof Error ? error.message : String(error);
     const failed = this.instance.directory;
@@ -1009,18 +1053,22 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   /**
    * The turn found at `directory` may end before the page connects there:
-   * ask once more and follow the next turn's directory (06 §1).
+   * ask once more, even if the refreshed catalog no longer shows a pending
+   * move, then follow the server's answer (06 §1).
    */
   private async recheckOwner(
     sessionId: string,
     directory: string,
     selection: number,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     // The user opened something else meanwhile: never pull them back.
     if (selection !== this.instance.selection) return;
-    const owner = await this.movingOwner(sessionId).catch(() => undefined);
-    if (owner === undefined || owner.directory === directory) return;
-    await this.instance.followMove(sessionId, owner.directory, selection);
+    const owner = await this.global
+      .activeOwner(sessionId)
+      .catch(() => undefined);
+    if (owner === undefined || selection !== this.instance.selection) return;
+    const current = owner.activeRun?.directory ?? owner.nextDirectory;
+    return current === directory ? undefined : current;
   }
 
   /** Where archive and export go: the request directory, else the open instance. */

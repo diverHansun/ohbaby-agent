@@ -730,4 +730,144 @@ describe("reopening a chat that moves after its turn (F-12)", () => {
       daemon.requests.some((request) => request.path.endsWith("/active-owner")),
     ).toBe(false);
   });
+
+  it("reports an unreachable running turn on cold start instead of opening the next directory", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.running.add("s1");
+    daemon.unavailable.add("/a");
+    const runtime = start(daemon, { startupIntent: { resumeSessionId: "s1" } });
+    await runtime.ready;
+    const snapshot = runtime.store.getSnapshot();
+    expect(snapshot.permissionSync.binding?.rootSessionId ?? null).toBeNull();
+    expect(snapshot.error).toContain(
+      "Couldn't connect to the workspace running this chat",
+    );
+    expect(
+      daemon.requests.some(
+        (request) =>
+          request.directory === "/b" && request.path === "/v1/clients",
+      ),
+    ).toBe(false);
+  });
+
+  it("reports an unreachable running turn on sidebar reopen without losing the selection generation", async () => {
+    const daemon = fakeDaemon([moving(), session("s2", "/c", "/c")]);
+    daemon.running.add("s1");
+    const runtime = start(daemon);
+    await runtime.ready;
+    await runtime.openSession("s2");
+    await waitForSession(runtime, "s2");
+    daemon.unavailable.add("/a");
+
+    const opening = runtime.openSession("s1", "/b");
+    const generation = runtime.getSelectionGeneration();
+    await expect(opening).rejects.toThrow(
+      "Couldn't connect to the workspace running this chat",
+    );
+    expect(runtime.getSelectionGeneration()).toBe(generation);
+    await waitForSession(runtime, "s2");
+    expect(instanceDirectory(runtime)).toBe("/c");
+    expect(
+      daemon.requests.some(
+        (request) =>
+          request.directory === "/b" && request.path === "/v1/clients",
+      ),
+    ).toBe(false);
+  });
+
+  it.each([false, true])(
+    "rechecks the owner after a committed move on cold start (old connection fails: %s)",
+    async (oldConnectionFails) => {
+      const daemon = fakeDaemon([moving()]);
+      daemon.running.add("s1");
+      let ownerInFlight = false;
+      let releaseOwner: () => void = () => undefined;
+      const heldOwner = new Promise<void>((resolve) => {
+        releaseOwner = resolve;
+      });
+      let ownerCalls = 0;
+      const runtime = start(
+        {
+          ...daemon,
+          fetch: async (input, init) => {
+            const request = new Request(input, init);
+            if (
+              new URL(request.url).pathname ===
+                "/v1/sessions/s1/active-owner" &&
+              ++ownerCalls === 1
+            ) {
+              const response = await daemon.fetch(input, init);
+              ownerInFlight = true;
+              await heldOwner;
+              return response;
+            }
+            return daemon.fetch(input, init);
+          },
+        },
+        { startupIntent: { resumeSessionId: "s1" } },
+      );
+      await vi.waitFor(() => {
+        expect(ownerInFlight).toBe(true);
+      });
+      // Another page finished the turn and committed the move to /b before the
+      // first owner answer arrived.
+      daemon.running.delete("s1");
+      daemon.sessions.set("s1", session("s1", "/b", "/b"));
+      if (oldConnectionFails) daemon.unavailable.add("/a");
+      releaseOwner();
+
+      await runtime.ready;
+      await waitForSession(runtime, "s1");
+      expect(instanceDirectory(runtime)).toBe("/b");
+    },
+  );
+
+  it("does not let a late cold-start owner response pull back a draft opened meanwhile", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.running.add("s1");
+    let ownerInFlight = false;
+    let releaseOwner: () => void = () => undefined;
+    const heldOwner = new Promise<void>((resolve) => {
+      releaseOwner = resolve;
+    });
+    let ownerCalls = 0;
+    const runtime = start(
+      {
+        ...daemon,
+        fetch: async (input, init) => {
+          const request = new Request(input, init);
+          if (
+            new URL(request.url).pathname === "/v1/sessions/s1/active-owner" &&
+            ++ownerCalls === 1
+          ) {
+            const response = await daemon.fetch(input, init);
+            ownerInFlight = true;
+            await heldOwner;
+            return response;
+          }
+          return daemon.fetch(input, init);
+        },
+      },
+      { startupIntent: { resumeSessionId: "s1" } },
+    );
+    await vi.waitFor(() => {
+      expect(ownerInFlight).toBe(true);
+    });
+    await runtime.openDraft(null);
+    await waitForSession(runtime, null);
+    daemon.running.delete("s1");
+    daemon.sessions.set("s1", session("s1", "/b", "/b"));
+    releaseOwner();
+
+    await runtime.ready;
+    await waitForSession(runtime, null);
+    expect(instanceDirectory(runtime)).toBe(DEFAULT);
+    expect(
+      daemon.requests.some(
+        (request) =>
+          (request.directory === "/a" || request.directory === "/b") &&
+          request.path === "/v1/clients",
+      ),
+    ).toBe(false);
+  });
 });

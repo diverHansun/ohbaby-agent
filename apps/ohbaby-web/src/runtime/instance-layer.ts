@@ -92,10 +92,11 @@ export class InstanceLayer {
   }
 
   /** An explicit user selection wins over any pending restore. */
-  beginUserSelection(): void {
+  beginUserSelection(): number {
     this.selectionGeneration += 1;
     this.startupIntentSpent = true;
     this.pendingRestore = null;
+    return this.selectionGeneration;
   }
 
   async dispose(): Promise<void> {
@@ -124,9 +125,11 @@ export class InstanceLayer {
    * Opens a session at its request directory. In the connected directory it
    * selects at once, even while a restore waits; elsewhere it reconnects.
    */
-  openSession(sessionId: string, directory: string): Promise<void> {
-    this.beginUserSelection();
-    const generation = this.selectionGeneration;
+  openSession(
+    sessionId: string,
+    directory: string,
+    generation: number,
+  ): Promise<void> {
     if (
       this.activeClient &&
       this.activeClient === this.connectedClient &&

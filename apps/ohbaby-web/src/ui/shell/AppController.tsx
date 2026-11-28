@@ -551,7 +551,8 @@ export function AppController(props: {
                 reason={
                   workspaceActionCount > 0
                     ? "Connecting…"
-                    : "The default directory is not available. Choose a workspace to start."
+                    : (storeSnapshot.error ??
+                      "The default directory is not available. Choose a workspace to start.")
                 }
               />
             )
