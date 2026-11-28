@@ -33,18 +33,16 @@ export async function resolveSessionConfigScope(input: {
   readonly lookupSession?: (
     id: string,
   ) => Promise<SessionScopeRecord | undefined | null>;
-  /** Scope used when no session record exists yet on a project instance. Defaults to "project". */
-  readonly fallbackWhenMissing?: SessionConfigScope;
 }): Promise<SessionConfigScope> {
   if (input.instanceProjectDirectory === null) {
     return "global";
   }
   if (!input.sessionId || !input.lookupSession) {
-    return input.fallbackWhenMissing ?? "project";
+    return "project";
   }
   const current = await input.lookupSession(input.sessionId);
   if (!current) {
-    return input.fallbackWhenMissing ?? "project";
+    return "project";
   }
   const owner = await findSessionOwner(current, input.lookupSession);
   return owner?.workspaceDirectory !== undefined &&

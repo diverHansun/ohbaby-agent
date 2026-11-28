@@ -559,11 +559,12 @@ export async function createUiRuntimeComposition(
     scope === "global" || configProjectDirectory === null
       ? globalMcpView
       : projectMcpView;
-  const skillToolsByView: Partial<Record<SessionConfigScope, ScopedSkillTools>> =
-    {};
-  const resolveViewScopeSync = (
+  const skillToolsByView: Partial<
+    Record<SessionConfigScope, ScopedSkillTools>
+  > = {};
+  const pinnedScope = (
     scope?: ToolResolutionScope,
-  ): SessionConfigScope => {
+  ): SessionConfigScope | undefined => {
     if (configProjectDirectory === null) return "global";
     if (scope?.configScope) return scope.configScope;
     if (scope?.runId) {
@@ -577,8 +578,11 @@ export async function createUiRuntimeComposition(
       );
       if (activeScope) return activeScope;
     }
-    return defaultViewScope;
+    return undefined;
   };
+  const resolveViewScopeSync = (
+    scope?: ToolResolutionScope,
+  ): SessionConfigScope => pinnedScope(scope) ?? defaultViewScope;
   const sessionManager =
     options.sessionManager ??
     createInMemorySessionManager({
@@ -951,18 +955,7 @@ export async function createUiRuntimeComposition(
     readonly sessionId: string;
     readonly contextScopeId?: string;
   }): Promise<SessionConfigScope> {
-    if (configProjectDirectory === null) return "global";
-    if (input.configScope) return input.configScope;
-    if (input.runId) {
-      const runScope = runManager.getRunConfigScope(input.runId);
-      if (runScope) return runScope;
-    }
-    const activeScope = runManager.getActiveConfigScope(
-      input.sessionId,
-      input.contextScopeId,
-    );
-    if (activeScope) return activeScope;
-    return resolveConfigScopeForSession(input.sessionId);
+    return pinnedScope(input) ?? resolveConfigScopeForSession(input.sessionId);
   }
 
   async function resolvePromptAgentName(input: {
@@ -1048,7 +1041,8 @@ export async function createUiRuntimeComposition(
       );
     }
     const viewScope =
-      input.configScope ?? (await resolveConfigScopeForSession(input.sessionId));
+      input.configScope ??
+      (await resolveConfigScopeForSession(input.sessionId));
     const manager = agentManagerFor(viewScope);
     const agentName =
       session?.agentName && manager.get(session.agentName)
