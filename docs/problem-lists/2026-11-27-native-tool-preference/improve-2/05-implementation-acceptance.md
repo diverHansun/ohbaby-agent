@@ -59,3 +59,13 @@
 
 - 自动化测试与审查日志（`.scratch/native-preference/`）：`b2-tools.log`、`b2-opus.log`、`b2-neon-followup.log`、`b2-review-green.log`、`b2-grep-commit.log`、`b2-glob-commit.log`、`b2-followup-commit.log`
 - 真实模型实测快照（`/tmp/ohbaby-native-baseline.PG1oRf/`）：`after2-runs/requests.json`、`after2-runs/e2e-results.json`
+
+## 5.7 独立验收复核（2026-11-27）
+
+复核由 Claude Opus 5.5 完成，Gemini-4-Carbon medium 通过 Pi 并行做只读审查，对照本轮 02 和 04。
+
+**结论**：通过。grep 的上下文行格式（匹配行用 `:`，上下文行用 `-`，不相邻的块之间用 `--` 隔开）、`limit` 只数匹配行、`files` 与 `count` 模式、非 `content` 模式下拒绝 `before` 和 `after`、50 KiB 截断提示，以及 glob 的 ignore 行为和固定排除目录，都与 02、04 一致。
+
+- **中（沿用 5.5 节，建议后续处理）**：`path` 指向子目录时，工作区根的 `.gitignore` 不生效。复核实测在 `packages/ohbaby-agent` 下搜 `export`，命中了 852 个位于 `dist`、`node_modules` 的文件。工具描述里写了这一点，但模型很难预先想到。improve-1 让模型更多地使用原生 grep，这个问题因此更容易暴露。
+- **低**：`before` 和 `after` 的参数描述没有写 G1 约定的 “like grep -B / -A”，也没有提示可以改用 read 的 `offset`（顶层描述只写了 “use read for full lines or >20 context lines”）。这应该是 `a171a9bb` 为 16K 窗口压缩描述的结果，不影响行为。
+- **已登记的偏差**：glob 的字面前缀递归改在 Node 侧过滤，会先扫描整棵未忽略的文件树。5.3 节已经按资源边界记录并接受了这一点。

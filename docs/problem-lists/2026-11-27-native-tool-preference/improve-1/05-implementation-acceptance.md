@@ -77,3 +77,13 @@ Gemini-4-Neon high 和 Claude Opus-5-5 high 分别核对主代理、子代理提
 
 - 自动化测试与审查日志（`.scratch/native-preference/`）：`b1-unit.log`、`b1-commit.log`、`b1-opus.log`、`b1-review-test.log`、`b1-review-commit.log`
 - 真实模型实测快照（`/tmp/ohbaby-native-baseline.PG1oRf/`）：`requests.json`、`first-results.json`、`first-home.json`、`child-baseline-tools.json`、`after1-runs/requests.json`、`after1-runs/e2e-results.json`、`after1-home.json`、`after1-children.json`
+
+## 5.7 独立验收复核（2026-11-27）
+
+复核由 Claude Opus 5.5 完成，Gemini-4-Carbon medium 通过 Pi 并行做只读审查，对照本轮 02 和 04。
+
+**结论**：通过。5.5 节登记的偏差（`bash.ts` 路由段约 1086 字符、`~\` 在 POSIX 下展开等）复核后维持原判断，没有新增阻塞项。
+
+- **Stage 0 `~` 展开**：`resolveToolPath` 被 `lease.ts`、`scheduler.ts`、`host-local-environment.ts`、`file-access.ts` 四处共用，权限判断、资源锁和实际读写落在同一路径；`~user`、`./~` 不会被误展开。`files.scheduler.integration.test.ts` 覆盖了 `~/x` 与绝对路径拿到同一把锁，以及 list、read、write、edit 四种工具的审批。
+- **已排除的疑点**：Pi 推断 `host-local-environment.ts` 的 `resolvePathForWrite` 在多层父目录都不存在时会抛 `ENOENT`，导致“直接用 write 创建缺失目录”的引导失效。复核发现 `ensureWritableParent`（`tools/utils/files.ts:19-35`）会接住 `ENOENT`，再逐级补建父目录，所以这条不成立。
+- **提示词**：主代理、子代理提示词和各工具描述的改动都在 02 范围内，或者已在 5.5 节登记采纳，没有越界。

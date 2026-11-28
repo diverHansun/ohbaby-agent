@@ -57,3 +57,35 @@
 - **对风险边界的实际影响**：以原始 AST 加精确 argv 的正向放行替代宽白名单与黑名单堵漏，收敛了默认免审批的暴露面；`wc` 补入 `PATH_COMMANDS` 且放行要求文件操作数已进入 `pathArgs`，配合拒绝 `/..` 路径段、`git status` 初始工作区根校验以及 `169412a2` / `1c0b0cef` 对跨语句 `cwd`、zsh 动态展开、`sh` 组合重定向与无主体重定向的不完整降级，使放行命令继续处于既有 `denylist`、`sensitive_path` 和 `external_directory_shell` 约束之下。
 - **剩余限制**：仍沿用对本机登录 shell 与当前工作区已有 `.git/config` 的信任前提；窄集合有意不覆盖管道、多文件、常见短参数与非 POSIX shell，同时对含 `\r`、`\`、`/..`、`sh` 下 `&>`/`&>>`、无主体重定向或 zsh 潜在动态展开的写法保守回退原审批。
 - **交叉审查记录的运行边界**。沿用登录 shell 对 `PATH`、`CDPATH`、alias 的信任前提，`git status` 可能短时持有 `index.lock`。大工作区的 glob `prefix/**` 和大量匹配时的 grep `files` / `count` 可能触及输出上限，读取结果时要留意不完整提示。
+
+## 5. 独立验收复核（2026-11-27）
+
+复核由 Claude Opus 5.5 完成，Gemini-4-Carbon medium 通过 Pi 并行做只读审查。复核范围是 `cf7169f6^..a886936d` 共 17 个提交，逐项对照本轮 02 和 04。实测方法是用 `analyzeShellCommand` 加外部路径预检写探测脚本，规则匹配层另写脚本验证，Pi 的场景 A 由复核人重新复现了一遍。
+
+### 结论
+
+有条件通过。窄白名单本身的解析和判定做得扎实，没有发现能直接绕过的写法。但 `git status` 免审批和既有的“记住写入权限”叠加后，会多出一条不需要 bash 审批就能执行代码的链路（见下表第 1 条）。建议补上这一处再关闭本轮。
+
+### 与规划的差异
+
+实施会话把方案从“宽白名单加分类器补洞”收窄成了“原始 AST 加精确 argv”。00 的“最新定稿”一节记录了用户的确认，02、04 已经同步改写，01 里的历史模拟也标成了“非指标”。方案改窄只会减少放行面，复核认可这一调整。
+
+### 发现
+
+| # | 严重度 | 现象 | 证据 | 建议 |
+| --- | --- | --- | --- | --- |
+| 1 | 中 | 用户对工作区根下某个文件选“始终允许写入”时，系统记住的规则是 `write(<工作区>/**)`，这条规则同样覆盖 `.git/config`。模型随后可以写入 `core.fsmonitor`，再调用免审批的 `git status`，配置里的程序就会被执行。改造前 `git status` 需要审批，这条链路是 improve-3 新引入的。00 里“信任工作区已有 `.git/config`”的前提，没有覆盖“agent 自己写进去的配置” | 规则层实测：`generatePermissionPattern` 生成 `write(/tmp/ws/**)`，`matchesPermissionRule` 对 `.git/config` 和 `.git/hooks/pre-commit` 都返回 true；`sandbox/denylist.ts` 不含 `.git`。整条链路是读代码推断 | 二选一：参照 Claude Code `DANGEROUS_DIRECTORIES`（`src/utils/permissions/filesystem.ts:74`），让记住的写入规则不覆盖 `.git/`；或者在补上保护之前，先把 `git status` 移出免审批 |
+| 2 | 低 | 工作区是父仓库的子目录时（例如只打开 monorepo 的一个包），`git status` 免审批，并列出工作区外的文件名，同时信任父仓库的配置 | 复核人复现：`?? ../parent-secret.txt`，`defaultApproved: true`；Pi 端到端实测父仓库 `core.fsmonitor` 被执行 | Claude Code 在这种情况下同样放行，父仓库配置也属于用户自己。可以接受，在本节登记；如需收紧，可要求 `<工作区>/.git` 存在 |
+| 3 | 低 | 工作区里的 `.git` 是一个 gitfile，指向外部仓库时同样放行 | Pi 端到端实测 | gitfile 无法通过 `git clone` 带进来，git worktree 也合法地使用 gitfile。和第 1 条一起处理即可 |
+| 4 | 低 | 不传 `workdir` 直接调用 `analyzeShellCommand("git status")` 时返回放行，与 04 §4.8“缺少 `workdir` 时 fail-closed”的字面要求不符 | Pi 实测，复核人读代码确认（`default-approval.ts` 的 git 分支在 `cwd === "."` 时短路） | 生产路径里 `cwd` 一定有值（`tools/bash.ts:79`、`:147`），无法触发。可以在 git 分支入口加一行 `if (!workdir) return false` |
+| 5 | 低 | `cat <fifo>` 会一直阻塞到超时；`cat .git/config`、`ls .git` 免审批 | 探测实测 | 只读工作区内文件，与原生 read 等价，不处理 |
+
+### 实测确认无误的部分
+
+- 审批顺序：`defaultApproved` 只在 `evaluateLevelFallback` 里起作用。deny 规则、full-access、分析不完整、敏感路径、denylist 和外部目录预检都排在它前面。`ls -la ~`、`cd ~ && ls` 虽然被标为可放行，仍然会先弹外部目录审批。
+- 被拒绝的写法：heredoc、进程替换、`$` 和反引号展开（bash、zsh 都测了）、`$'…'`、换行连写、`;`、`--`、大写命令名、路径形式的命令名（`/bin/cat`）、`ls -la -R`、`head -n 5 -- a.txt`、`~root/x`，以及各种 `..` 路径段。
+- 路径约束：工作区内指向外部的符号链接仍走外部审批；`.env` 和指向它的符号链接走敏感路径审批；`~/.ssh`、`~/.aws` 被 denylist 拦下。
+- `git status` 的位置判定：`cd evil.git && git status`、`git -C sub status` 不放行；`cd sub && cd .. && git status` 和 `cd <工作区绝对路径> && git status` 放行，与 04 一致。
+- 无文件的 `wc -l`：shell 任务启动后立即关闭标准输入（`shell-jobs/registry.ts:389`），会马上返回。
+- 不成立的疑点：Pi 提出 zsh 开启 `extendedglob` 后 `cat a~b` 会被当成排除通配符。复核实测只有在词里还含有其他通配符时才会这样，而免审批的词规则已经拒绝了 `(`、`[` 等字符。`0>/dev/null`、`sh` 下的 `>& 1` 都放行，但没有危害。
+- 回归：相关目录 1140 项通过，本轮触及的 13 个测试文件共 287 项通过。
