@@ -53,12 +53,13 @@ export function FileMenu(props: {
       anchor={props.anchor}
       label={`Actions for ${entry.name}`}
       title={entry.name}
+      className="ohb-file-menu"
       onClose={props.onClose}
     >
       {apps.length > 0 ? (
         <MenuSubmenu
           label="Open in"
-          icon={<SquareArrowOutUpRight aria-hidden="true" size={14} />}
+          icon={<SquareArrowOutUpRight aria-hidden="true" size={13} />}
         >
           {apps.map((app) =>
             item(app.label, () => {
@@ -67,7 +68,7 @@ export function FileMenu(props: {
           )}
         </MenuSubmenu>
       ) : null}
-      <MenuSubmenu label="Copy" icon={<Copy aria-hidden="true" size={14} />}>
+      <MenuSubmenu label="Copy" icon={<Copy aria-hidden="true" size={13} />}>
         {copies.map((copy) =>
           item(copy.label, () => {
             props.onCopy(copy.text);

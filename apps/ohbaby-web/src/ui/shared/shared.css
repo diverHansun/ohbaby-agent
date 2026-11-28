@@ -779,3 +779,15 @@
   animation: none;
   min-width: 152px;
 }
+
+/* A second level reads one step quieter than the menu it opens from. */
+.ohb-menu.ohb-submenu {
+  min-width: 116px;
+  padding: 3px;
+}
+
+.ohb-menu.ohb-submenu [role="menuitem"] {
+  font-size: 12px;
+  min-height: 26px;
+  padding: 0 8px;
+}
