@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
+import { recentWorkspaces } from "../composer/recent-workspaces.js";
 import { WorkspacePicker } from "../composer/WorkspacePicker.js";
 import { DraftFallback } from "../session/DraftFallback.js";
 import { selectViewModel } from "../session/selectors.js";
@@ -390,10 +391,14 @@ export function AppController(props: {
     [revealPage, activeId],
   );
 
+  const recentDraftWorkspaces = useMemo(
+    () => recentWorkspaces(catalog.workspaces, catalog.sessions),
+    [catalog.workspaces, catalog.sessions],
+  );
   const draftPicker = (
     <WorkspacePicker
       value={draft.workspaceDirectory}
-      workspaces={catalog.workspaces}
+      workspaces={recentDraftWorkspaces}
       disabled={workspaceActionCount > 0}
       loadFailed={catalog.workspacesStatus === "error"}
       onChange={(directory) => {

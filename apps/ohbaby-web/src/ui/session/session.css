@@ -104,6 +104,24 @@ button.ohb-workspace-slot:hover:not(:disabled) {
   opacity: 0.6;
 }
 
+/* Only the workspaces scroll; No workspace and Open folder… stay in reach.
+   Seven and a half rows (WorkspacePicker VISIBLE_ROWS) hint at more below.
+   The phone sheet already scrolls as a whole, so only the popup is capped. */
+.ohb-workspace-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ohb-menu:not(.is-sheet) .ohb-workspace-picker-list {
+  margin: 0 -4px;
+  max-height: min(232px, 40vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 4px;
+  scrollbar-width: thin;
+}
+
 .ohb-workspace-picker-menu [aria-current="true"] {
   color: var(--text);
   font-weight: 600;
