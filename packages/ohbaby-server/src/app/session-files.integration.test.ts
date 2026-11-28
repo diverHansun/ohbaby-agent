@@ -1,14 +1,38 @@
+import { ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UiBackendClient, UiSessionIndexEntry } from "ohbaby-sdk";
-import type { UiPromptQueueExecutionPort } from "ohbaby-agent";
+import type {
+  DirectoryListing,
+  UiBackendClient,
+  UiSessionHistory,
+  UiSessionIndexEntry,
+} from "ohbaby-sdk";
+import {
+  createPersistentUiBackendClient,
+  type UiPromptQueueExecutionPort,
+} from "ohbaby-agent";
+import { createBus } from "../../../ohbaby-agent/src/bus/index.js";
+import {
+  createMessageManager,
+  createDatabaseMessageStore,
+} from "../../../ohbaby-agent/src/core/message/index.js";
+import {
+  closeDatabase,
+  initDatabase,
+} from "../../../ohbaby-agent/src/services/database/index.js";
+import { createDatabaseSessionStore } from "../../../ohbaby-agent/src/services/session/database-store.js";
+import { ExternalOpenService } from "../files/external-open.js";
+import { FileGenerationRegistry } from "../files/generation.js";
 import { createDaemonServerApp } from "./create-app.js";
 import { listenToNodeServer } from "../transport/node-listen.js";
 
 const epoch = "files-epoch";
-const binding = `runtimeEpoch=${epoch}&bindingGeneration=1`;
+let chatBinding: string;
+let fileGenerations: FileGenerationRegistry;
+let generation: string;
+let binding: string;
 const headers = {
   authorization: "Bearer files-token",
   "x-ohbaby-client-id": "files-client",
@@ -18,7 +42,11 @@ let home: string;
 let scratch: string;
 const cleanups: (() => Promise<void>)[] = [];
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), "session-files-http-"));
+  home = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "session-files-http-")),
+  );
+  fileGenerations = new FileGenerationRegistry();
+  generation = fileGenerations.current("root");
   scratch = path.join(home, "sessions", "root", "scratch");
   vi.stubEnv("OHBABY_HOME", home);
 });
@@ -29,7 +57,11 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
-async function setup(): Promise<{
+async function setup(
+  workspace: string | null | (() => string | null) = null,
+  realBackend?: ReturnType<typeof createPersistentUiBackendClient>,
+  externalOpen?: ExternalOpenService,
+): Promise<{
   request: (route: string, init?: RequestInit) => Promise<Response>;
   removeRoot: () => void;
 }> {
@@ -67,7 +99,17 @@ async function setup(): Promise<{
     subscribeEvents: () => (): void => undefined,
     subscribePermissionEvents: () => (): void => undefined,
   } as unknown as UiBackendClient & UiPromptQueueExecutionPort;
-  const app = createDaemonServerApp({ backend, authToken: "files-token" });
+  const app = createDaemonServerApp({
+    backend: realBackend ?? backend,
+    authToken: "files-token",
+    fileGenerations,
+    workspaceOf:
+      typeof workspace === "function"
+        ? workspace
+        : (): string | null => workspace,
+    externalOpen,
+    allowExternalOpen: externalOpen !== undefined,
+  });
   await app.start();
   const server = await listenToNodeServer({
     app: app.app,
@@ -91,6 +133,15 @@ async function setup(): Promise<{
     }),
   });
   expect(registered.status).toBe(200);
+  const info = (await registered.json()) as {
+    runtimeEpoch: string;
+    bindingGeneration: number;
+  };
+  chatBinding = new URLSearchParams({
+    runtimeEpoch: info.runtimeEpoch,
+    bindingGeneration: String(info.bindingGeneration),
+  }).toString();
+  binding = chatBinding + "&fileGeneration=" + generation;
   return {
     request,
     removeRoot: (): void => {
@@ -107,38 +158,360 @@ function contentRoute(name: string): string {
   return `/v1/sessions/root/files/content?${binding}&path=${encodeURIComponent(name)}`;
 }
 
+/** Pause one real filesystem operation so the HTTP client can change scope mid-request. */
+function ioGate(): {
+  entered: Promise<void>;
+  pause(): Promise<void>;
+  release(): void;
+} {
+  let notify!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    notify = resolve;
+  });
+  const resumed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    entered,
+    release,
+    pause(): Promise<void> {
+      notify();
+      return resumed;
+    },
+  };
+}
+
 describe("session Files REST contract", () => {
-  it("lists selected scratch files and serves raw private text/image bodies", async () => {
+  it.each([false, true])(
+    "opens the authenticated workspace file only while its scope is current (move during detection: %s)",
+    async (moveDuringDetection) => {
+      let workspace = path.join(home, "A");
+      const otherWorkspace = path.join(home, "B");
+      const filename = "my result.csv";
+      for (const dir of [workspace, otherWorkspace]) {
+        await fs.mkdir(dir);
+        await fs.writeFile(path.join(dir, filename), path.basename(dir));
+      }
+      const gate = ioGate();
+      const bin = path.join(home, "mock-bin");
+      const win = process.platform === "win32";
+      const editor = path.join(bin, win ? "Code.exe" : "code");
+      const spawn = vi.fn(() => {
+        const child = new ChildProcess();
+        queueMicrotask(() => child.emit("spawn"));
+        return child;
+      });
+      const service = new ExternalOpenService({
+        platform: win ? "win32" : "linux",
+        env: { PATH: bin },
+        exists: (file): Promise<boolean> => Promise.resolve(file === editor),
+        isExecutable: async (file): Promise<boolean> => {
+          if (file !== editor) return false;
+          await gate.pause();
+          return true;
+        },
+        spawn,
+      });
+      const { request } = await setup(() => workspace, undefined, service);
+      const scopeRoute = `/v1/sessions/root/files/scope?${chatBinding}`;
+      const scope = await request(scopeRoute);
+      expect(scope.status).toBe(200);
+      expect(await scope.json()).toMatchObject({
+        workspaceDirectory: workspace,
+        fileGeneration: fileGenerations.current("root"),
+      });
+      const route = `/v1/sessions/root/files/open?${binding}`;
+      const open: RequestInit = {
+        method: "POST",
+        body: JSON.stringify({
+          target: "vscode",
+          root: "workspace",
+          path: filename,
+        }),
+      };
+      const unauthorized = await request(route, { ...open, headers: {} });
+      expect(unauthorized.status).toBe(401);
+      const pending = request(route, open);
+      try {
+        await Promise.race([
+          gate.entered,
+          pending.then((res) => {
+            throw new Error(
+              `Open ended before editor detection: ${String(res.status)}`,
+            );
+          }),
+        ]);
+        if (moveDuringDetection) {
+          const move = await fileGenerations.commit(
+            "root",
+            () => {
+              workspace = otherWorkspace;
+              return Promise.resolve(workspace);
+            },
+            (updated) => updated,
+          );
+          expect(move.fileGeneration).not.toBe(generation);
+          const current = await request(scopeRoute);
+          expect(await current.json()).toMatchObject({
+            workspaceDirectory: otherWorkspace,
+            fileGeneration: move.fileGeneration,
+          });
+        }
+      } finally {
+        gate.release();
+      }
+      const response = await pending;
+      if (moveDuringDetection) {
+        for (const stale of [response, await request(route, open)]) {
+          expect(stale.status).toBe(409);
+          expect(await stale.json()).toMatchObject({
+            error: { code: "FILE_SCOPE_CHANGED" },
+          });
+        }
+        expect(spawn).not.toHaveBeenCalled();
+      } else {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ ok: true });
+        expect(spawn).toHaveBeenCalledTimes(1);
+        expect(spawn).toHaveBeenCalledWith(
+          editor,
+          ["--", path.join(workspace, filename)],
+          expect.objectContaining({ shell: false }),
+        );
+      }
+    },
+  );
+
+  it("lists one level per request, returns markup as JSON and raster images as authenticated bytes", async () => {
+    const workspace = path.join(home, "project");
+    await fs.mkdir(workspace);
+    await fs.writeFile(path.join(workspace, "only-in-project"), "project");
     await put("nested/text.html", "<html>中文 👋</html>");
     const png = Buffer.from("89504e470d0a1a0a", "hex");
     await put("picture", png);
-    const { request } = await setup();
+    const { request } = await setup(workspace);
     const listed = await request(`/v1/sessions/root/files?${binding}`);
     expect(listed.status).toBe(200);
-    const body = (await listed.json()) as {
-      ok: boolean;
-      files: { path: string; size: number; modifiedAt: string }[];
-    };
-    expect(body.ok).toBe(true);
-    expect(body.files.map(({ path, size }) => ({ path, size }))).toEqual([
-      { path: "nested/text.html", size: 24 },
-      { path: "picture", size: 8 },
-    ]);
-    expect(
-      body.files.every((file) => Number.isFinite(Date.parse(file.modifiedAt))),
-    ).toBe(true);
+    expect(listed.headers.get("x-ohbaby-file-generation")).toBe(generation);
     expect(listed.headers.get("cache-control")).toBe("no-store");
     expect(listed.headers.get("x-content-type-options")).toBe("nosniff");
+    const body = (await listed.json()) as DirectoryListing;
+    expect(body).toMatchObject({
+      root: "session",
+      dir: "",
+      workspaceBound: true,
+      fileGeneration: generation,
+      truncated: false,
+      rootPath: scratch,
+    });
+    expect(body.entries.map(({ path, kind }) => [path, kind])).toEqual([
+      ["nested", "directory"],
+      ["picture", "file"],
+    ]);
+    const nested = await request(
+      `/v1/sessions/root/files?${binding}&dir=nested`,
+    );
+    const childListing = (await nested.json()) as DirectoryListing;
+    expect(childListing.entries).toMatchObject([
+      { path: "nested/text.html", size: 24 },
+    ]);
+    expect(childListing.entries[0].modifiedAt).toBeGreaterThan(0);
+    const project = await request(
+      `/v1/sessions/root/files?${binding}&root=workspace`,
+    );
+    expect(await project.json()).toMatchObject({
+      root: "workspace",
+      rootPath: workspace,
+      entries: [{ name: "only-in-project" }],
+    });
     const text = await request(contentRoute("nested/text.html"));
-    expect(text.status).toBe(200);
-    expect(text.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-    expect(text.headers.get("cache-control")).toBe("no-store");
+    expect(text.headers.get("content-type")).toMatch(/^application\/json/u);
     expect(text.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(await text.text()).toBe("<html>中文 👋</html>");
+    expect(await text.json()).toMatchObject({
+      kind: "text",
+      path: "nested/text.html",
+      text: "<html>中文 👋</html>",
+      fileGeneration: generation,
+    });
     const image = await request(contentRoute("picture"));
-    expect(image.status).toBe(200);
     expect(image.headers.get("content-type")).toBe("image/png");
+    expect(image.headers.get("x-ohbaby-file-generation")).toBe(generation);
+    expect(image.headers.get("x-ohbaby-file-size")).toBe("8");
+    expect(Number(image.headers.get("x-ohbaby-file-mtime"))).toBeGreaterThan(0);
     expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+  });
+
+  it("downloads private raw bytes and encodes a Unicode filename without exposing credentials", async () => {
+    const name = "résumé 中文.bin";
+    const data = Buffer.from([0, 255, 1, 254]);
+    await put(name, data);
+    const { request } = await setup();
+    const link = contentRoute(name) + "&download=1";
+    const denied = await request(link, {
+      headers: { "x-ohbaby-client-id": "files-client" },
+    });
+    expect(denied.status).toBe(401);
+    const response = await request(link);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe(
+      "application/octet-stream",
+    );
+    expect(response.headers.get("content-disposition")).toContain(
+      "filename*=UTF-8''" + encodeURIComponent(name),
+    );
+    expect(response.headers.get("x-ohbaby-file-generation")).toBe(generation);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(data);
+  });
+
+  it("aborts an HTTP download already in progress when the session moves", async () => {
+    // Distinguish bytes sent before the move from bytes read during it.
+    const content = Buffer.alloc(3 * 64 * 1024, 2);
+    content.fill(1, 0, 64 * 1024);
+    await put("in-flight.bin", content);
+    const { request } = await setup();
+    const gate = ioGate();
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
+      const handle = await open(...args);
+      const read = handle.read.bind(handle);
+      let calls = 0;
+      vi.spyOn(handle, "read").mockImplementation(
+        async (...args: Parameters<typeof handle.read>) => {
+          if (++calls === 2) {
+            await gate.pause();
+          }
+          return read(...args);
+        },
+      );
+      return handle;
+    });
+    const response = await request(
+      contentRoute("in-flight.bin") + "&download=1",
+    );
+    const reader: ReadableStreamDefaultReader<Uint8Array> | undefined =
+      response.body?.getReader();
+    if (!reader) throw new Error("Missing download stream");
+    try {
+      expect(response.status).toBe(200);
+      const first = await reader.read();
+      if (first.done) throw new Error("Download ended before its first chunk");
+      expect(first.value[0]).toBe(1);
+      await gate.entered;
+      await fileGenerations.commit(
+        "root",
+        () => Promise.resolve(null),
+        () => null,
+      );
+    } finally {
+      gate.release();
+    }
+    const received: number[] = [];
+    const drain = async (): Promise<void> => {
+      for (;;) {
+        const result = await reader.read();
+        if (result.done) return;
+        received.push(...new Set(result.value));
+      }
+    };
+    await expect(drain()).rejects.toThrow();
+    expect(received).not.toContain(2);
+  });
+
+  it("reads pre-upgrade scratch files and preserves the existing tool-result reference in chat history", async () => {
+    await put("before-upgrade.txt", "unchanged");
+    const output = path.join(
+      home,
+      "sessions",
+      "root",
+      "tool-results",
+      "old-call.txt",
+    );
+    await fs.mkdir(path.dirname(output), { recursive: true });
+    await fs.writeFile(output, "full old result");
+    const project = path.join(home, "project");
+    const dbPath = path.join(home, "agent.db");
+    await fs.mkdir(project);
+    initDatabase({ dbPath });
+    cleanups.push(() => {
+      closeDatabase();
+      return Promise.resolve();
+    });
+    await createDatabaseSessionStore().insert({
+      id: "root",
+      projectId: "global",
+      workingDirectory: project,
+      workspaceDirectory: project,
+      title: "Earlier chat",
+      agentName: "build",
+      status: "active",
+      createdAt: 1000,
+      updatedAt: 2000,
+      stats: { messageCount: 2 },
+      childrenIds: [],
+      isSubagent: false,
+    });
+    const messages = createMessageManager({
+      bus: createBus(),
+      store: createDatabaseMessageStore(),
+    });
+    const user = await messages.createMessage({
+      sessionId: "root",
+      role: "user",
+      agent: "build",
+    });
+    await messages.appendPart(user.id, {
+      type: "text",
+      text: "Show my report.",
+    });
+    const assistant = await messages.createMessage({
+      sessionId: "root",
+      parentId: user.id,
+      role: "assistant",
+      agent: "build",
+    });
+    await messages.appendPart(assistant.id, {
+      type: "tool",
+      tool: "bash",
+      callId: "old-call",
+      state: {
+        status: "completed",
+        input: { command: "report" },
+        output: "Full result: " + output,
+      },
+    });
+    const backend = createPersistentUiBackendClient({
+      dbPath,
+      workdir: project,
+      resumeSessionId: "root",
+    });
+    cleanups.push(async () => {
+      await backend.dispose();
+    });
+    const { request } = await setup(project, backend);
+    expect(
+      await (await request(contentRoute("before-upgrade.txt"))).json(),
+    ).toMatchObject({ kind: "text", text: "unchanged" });
+    const list = (await (
+      await request(`/v1/sessions/root/files?${binding}`)
+    ).json()) as DirectoryListing;
+    expect(list.entries.map((entry) => entry.name)).toEqual([
+      "before-upgrade.txt",
+    ]);
+    expect(
+      (await request(contentRoute("../tool-results/old-call.txt"))).status,
+    ).toBe(400);
+    const history = await request(`/v1/sessions/root/history?${chatBinding}`);
+    expect(history.status).toBe(200);
+    const page = (await history.json()) as { history: UiSessionHistory };
+    const result = page.history.messages
+      .flatMap((message) => message.parts)
+      .find((part) => part.type === "tool-result");
+    expect(result).toMatchObject({
+      type: "tool-result",
+      result: { callId: "old-call", output: "Full result: " + output },
+    });
+    expect(await fs.readFile(output, "utf8")).toBe("full old result");
   });
 
   it.each(["files", "files/content?path=file"])(
@@ -179,8 +552,18 @@ describe("session Files REST contract", () => {
       for (const [id, query, status] of [
         ["other", binding, 409],
         ["child", binding, 409],
-        ["root", "runtimeEpoch=stale&bindingGeneration=1", 409],
-        ["root", `runtimeEpoch=${epoch}&bindingGeneration=2`, 409],
+        [
+          "root",
+          `runtimeEpoch=stale&bindingGeneration=1&fileGeneration=${generation}`,
+          409,
+        ],
+        [
+          "root",
+          `runtimeEpoch=${epoch}&bindingGeneration=2&fileGeneration=${generation}`,
+          409,
+        ],
+        ["root", chatBinding, 400],
+        ["root", chatBinding + "&fileGeneration=previous", 409],
         ["root", "", 400],
       ] as const) {
         const response = await request(
@@ -212,16 +595,14 @@ describe("session Files REST contract", () => {
     );
     const { request } = await setup();
     for (const [name, status, code] of [
-      ["../file", 400, "INVALID_PATH"],
-      ["/etc/passwd", 400, "INVALID_PATH"],
-      ["a\0b", 400, "INVALID_PATH"],
-      ["dir", 400, "INVALID_PATH"],
-      ["linked/file", 400, "INVALID_PATH"],
-      ["file-link", 400, "INVALID_PATH"],
+      ["../file", 400, "INVALID_FILE_PATH"],
+      ["/etc/passwd", 400, "INVALID_FILE_PATH"],
+      ["a\0b", 400, "INVALID_FILE_PATH"],
+      ["dir", 404, "FILE_NOT_FOUND"],
+      ["linked/file", 403, "PATH_OUTSIDE_ROOT"],
+      ["file-link", 403, "PATH_OUTSIDE_ROOT"],
       ["missing", 404, "FILE_NOT_FOUND"],
-      ["large", 413, "FILE_TOO_LARGE"],
-      ["binary", 415, "UNSUPPORTED_FILE_TYPE"],
-      ["", 400, "INVALID_PATH"],
+      ["", 400, "INVALID_FILE_PATH"],
     ] as const) {
       const response = await request(contentRoute(name));
       expect(response.status).toBe(status);
@@ -233,9 +614,17 @@ describe("session Files REST contract", () => {
       expect(body.error.code).toBe(code);
       expect(typeof body.error.message).toBe("string");
     }
-    expect(await (await request(contentRoute("%2e%2e/literal"))).text()).toBe(
-      "literal percent path",
-    );
+    expect(
+      await (await request(contentRoute("%2e%2e/literal"))).json(),
+    ).toMatchObject({ kind: "text", text: "literal percent path" });
+    for (const [name, kind] of [
+      ["large", "too-large"],
+      ["binary", "binary"],
+    ]) {
+      const response = await request(contentRoute(name));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ kind });
+    }
     expect(
       (await request(`/v1/sessions/root/files/content?${binding}`)).status,
     ).toBe(400);
@@ -245,33 +634,37 @@ describe("session Files REST contract", () => {
     const { request } = await setup();
     expect(
       await (await request(`/v1/sessions/root/files?${binding}`)).json(),
-    ).toEqual({ ok: true, files: [] });
+    ).toMatchObject({
+      ok: true,
+      entries: [],
+      workspaceBound: false,
+      fileGeneration: generation,
+    });
+    const noWorkspace = await request(
+      `/v1/sessions/root/files?${binding}&root=workspace`,
+    );
+    expect(noWorkspace.status).toBe(409);
+    expect(await noWorkspace.json()).toMatchObject({
+      error: { code: "WORKSPACE_NOT_BOUND" },
+    });
     await expect(fs.stat(path.join(home, "sessions"))).rejects.toMatchObject({
       code: "ENOENT",
     });
   });
 
-  it.each(["switch", "delete"])(
+  it.each(["switch", "delete", "move"])(
     "drops bytes when the selected root changes during a real read: %s",
     async (change) => {
       await put("file", "private bytes must not be delivered");
       const { request, removeRoot } = await setup();
-      let started!: () => void;
-      const ready = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const gate = ioGate();
       const original = fs.open.bind(fs);
       vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
         const handle = await original(...args);
         const read = handle.read.bind(handle);
         vi.spyOn(handle, "read").mockImplementationOnce(
           async (...readArgs: Parameters<typeof handle.read>) => {
-            started();
-            await gate;
+            await gate.pause();
             return read(...readArgs);
           },
         );
@@ -279,15 +672,21 @@ describe("session Files REST contract", () => {
       });
       const pending = request(contentRoute("file"));
       try {
-        await ready;
+        await gate.entered;
         if (change === "switch")
           expect(
             (await request("/v1/sessions/other/select", { method: "PATCH" }))
               .status,
           ).toBe(200);
+        else if (change === "move")
+          await fileGenerations.commit(
+            "root",
+            () => Promise.resolve(null),
+            () => null,
+          );
         else removeRoot();
       } finally {
-        release();
+        gate.release();
       }
       const response = await pending;
       expect(response.status).toBe(409);
@@ -297,7 +696,9 @@ describe("session Files REST contract", () => {
           code:
             change === "switch"
               ? "SESSION_SCOPE_CHANGED"
-              : "PERMISSION_SCOPE_CHANGED",
+              : change === "move"
+                ? "FILE_SCOPE_CHANGED"
+                : "PERMISSION_SCOPE_CHANGED",
         },
       });
     },
@@ -320,29 +721,21 @@ describe("session Files REST contract", () => {
   it("drops a file list if the client changes root during readdir", async () => {
     await put("file", "private");
     const { request } = await setup();
-    let started!: () => void;
-    const ready = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = ioGate();
     const original = fs.readdir.bind(fs);
     vi.spyOn(fs, "readdir").mockImplementationOnce(async (...args) => {
-      started();
-      await gate;
+      await gate.pause();
       return original(...args);
     });
     const pending = request(`/v1/sessions/root/files?${binding}`);
     try {
-      await ready;
+      await gate.entered;
       expect(
         (await request("/v1/sessions/other/select", { method: "PATCH" }))
           .status,
       ).toBe(200);
     } finally {
-      release();
+      gate.release();
     }
     const response = await pending;
     expect(response.status).toBe(409);

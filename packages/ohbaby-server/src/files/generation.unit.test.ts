@@ -33,7 +33,11 @@ it("orders overlapping moves and preserves the last successful Files generation"
   expect(started).toEqual(["B"]);
   expect(generations.isCurrent("chat", initial)).toBe(false);
   release();
-  await Promise.all([first, second]);
+  const receipts = await Promise.all([first, second]);
+  expect(receipts).toEqual([
+    { result: "B", fileGeneration: changes[0] },
+    { result: "A", fileGeneration: changes[1] },
+  ]);
   expect(started).toEqual(["B", "A"]);
   expect(new Set([initial, ...changes]).size).toBe(3);
   const current = generations.current("chat");

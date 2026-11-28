@@ -345,6 +345,13 @@ export function sessionIdForEvent(event: UiEvent): string | null | undefined {
 }
 
 export class DaemonClientViewCoordinator {
+  constructor(private readonly onBindingChanged?: (clientId: string) => void) {}
+
+  private advanceBinding(clientId: string, view: ClientView): void {
+    view.bindingGeneration += 1;
+    this.onBindingChanged?.(clientId);
+  }
+
   private onSubagentUnwatch?: (
     selection: UiSubagentConversationSelection,
   ) => void;
@@ -507,8 +514,7 @@ export class DaemonClientViewCoordinator {
     this.disconnectedClientIds.delete(clientId);
     this.provisionalPromptBindings.delete(clientId);
     this.clientViews.set(clientId, {
-      bindingGeneration:
-        (this.clientViews.get(clientId)?.bindingGeneration ?? 0) + 1,
+      bindingGeneration: (previous?.bindingGeneration ?? 0) + 1,
       subagentWatchAdmission: 0,
       subagentWatchSequence: 0,
       explicitSubagentWatchSequence: false,
@@ -518,6 +524,7 @@ export class DaemonClientViewCoordinator {
         ? {}
         : { initialPermission: intent.initialPermission }),
     });
+    if (previous) this.onBindingChanged?.(clientId);
   }
 
   beginRegistration(clientId: string): number {
@@ -588,7 +595,7 @@ export class DaemonClientViewCoordinator {
     view.cancelledSubagentWatchIds.clear();
     this.clearSubagentWatch(view);
     view.pendingSessionId = undefined;
-    view.bindingGeneration += 1;
+    this.advanceBinding(clientId, view);
   }
 
   /** Root sessions currently bound (or being bound) by other live clients. */
@@ -699,7 +706,7 @@ export class DaemonClientViewCoordinator {
       if (view.activeSessionId !== submitOptions.sessionId) {
         this.provisionalPromptBindings.delete(clientId);
         this.clearSubagentWatch(view);
-        view.bindingGeneration += 1;
+        this.advanceBinding(clientId, view);
         view.pendingSessionId = undefined;
       }
       view.activeSessionId = submitOptions.sessionId;
@@ -710,7 +717,7 @@ export class DaemonClientViewCoordinator {
       submitOptions = { ...options, sessionId };
       view.activeSessionId = sessionId;
       this.clearSubagentWatch(view);
-      view.bindingGeneration += 1;
+      this.advanceBinding(clientId, view);
       view.pendingSessionId = sessionId;
       this.provisionalPromptBindings.set(clientId, {
         view,
@@ -746,7 +753,7 @@ export class DaemonClientViewCoordinator {
             provisional.previousPendingSessionId;
         }
         // Commit and rollback both publish a fresh identity; never reuse the provisional generation.
-        provisional.view.bindingGeneration += 1;
+        this.advanceBinding(clientId, provisional.view);
       },
       ...(submitOptions === undefined ? {} : { options: submitOptions }),
       ...(submitOptions?.sessionId === undefined
@@ -1136,7 +1143,7 @@ export class DaemonClientViewCoordinator {
     this.provisionalPromptBindings.delete(clientId);
     view.activeSessionId = sessionId;
     this.clearSubagentWatch(view);
-    view.bindingGeneration += 1;
+    this.advanceBinding(clientId, view);
     view.pendingSessionId = undefined;
   }
 }

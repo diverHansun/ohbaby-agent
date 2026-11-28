@@ -147,7 +147,7 @@ export async function resolveEntry(
     }
     // A parent swapped for a link after we passed it shows up here.
     const real = await fs.realpath(current);
-    if (root.followLinks ? !isInside(root.path, real) : real !== current)
+    if (!isInside(root.path, real) || (!root.followLinks && real !== current))
       outside();
     return { physical: real, stats };
   } catch (error) {

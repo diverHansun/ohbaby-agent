@@ -236,20 +236,30 @@ it("can rearm from the surviving subscriber when a different client loses its lo
 });
 
 it("includes entry-level rejects in payload identity and in the whole-request limit", async () => {
-  const invalid = (dir: string): WatchTarget & { code: string } => ({
-    root: "workspace" as const,
-    dir,
-    code: "INVALID_FILE_PATH",
+  const invalid = (dir: string): WatchTarget => ({ root: "workspace", dir });
+  const resolve = (entry: WatchTarget): Promise<string> =>
+    entry.dir === target.dir
+      ? Promise.resolve(join(directory, entry.dir))
+      : Promise.reject(
+          Object.assign(new Error("Invalid directory"), {
+            code: "INVALID_FILE_PATH",
+          }),
+        );
+  const result = await sync("a", 1, {
+    watches: [target, invalid("../old")],
+    resolve,
   });
-  await sync("a", 1, { preRejected: [invalid("../old")] });
+  expect(result.rejected).toHaveLength(1);
   await expect(
-    sync("a", 1, { preRejected: [invalid("../different")] }),
+    sync("a", 1, { watches: [target, invalid("../different")], resolve }),
   ).rejects.toMatchObject({ code: "WATCH_REVISION_CONFLICT" });
   await expect(
     sync("a", 2, {
-      preRejected: Array.from({ length: 64 }, (_, i) =>
-        invalid("../" + String(i)),
-      ),
+      watches: [
+        target,
+        ...Array.from({ length: 64 }, (_, i) => invalid("../" + String(i))),
+      ],
+      resolve,
     }),
   ).rejects.toMatchObject({ code: "WATCH_LIMIT_EXCEEDED" });
   expect(manager.openHandleCount).toBe(1);
@@ -286,4 +296,34 @@ it("never hands the OS an already redirected path while recovering", async () =>
   await vi.advanceTimersByTimeAsync(100);
   expect(handles).toHaveLength(1);
   expect(manager.openHandleCount).toBe(0);
+});
+
+it("installs the next binding while a revoked watch request for the old one is still resolving", async () => {
+  const entered = deferred<undefined>();
+  const oldDirectory = deferred<string>();
+  const previous = sync("tab", 1, {
+    resolve: () => {
+      entered.resolve(undefined);
+      return oldDirectory.promise;
+    },
+  });
+  await entered.promise;
+  manager.releaseClient("tab");
+  const next = await sync("tab", 1, {
+    bindingGeneration: 2,
+    sessionId: "next",
+    fileGeneration: "next-files",
+  });
+  expect(next.activeCount).toBe(1);
+  oldDirectory.resolve(join(directory, "src"));
+  await expect(previous).rejects.toMatchObject({ code: "FILE_SCOPE_CHANGED" });
+  expect(manager.openHandleCount).toBe(1);
+  handles[0].emit("error", new Error("reconnect"));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(sent).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveBeenCalledWith(
+    "tab",
+    2,
+    expect.objectContaining({ sessionId: "next" }),
+  );
 });

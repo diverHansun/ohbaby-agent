@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   SubmitPromptOptions,
   UiBackendClient,
@@ -1059,7 +1059,8 @@ it("does not roll back a concurrent explicit session selection when admission fa
 });
 
 it("preserves an in-flight provisional admission when invalid registration fails", () => {
-  const coordinator = new DaemonClientViewCoordinator();
+  const release = vi.fn();
+  const coordinator = new DaemonClientViewCoordinator(release);
   coordinator.initializeClient("client", emptySnapshot(), {
     startupSessionMode: { type: "fresh" },
   });
@@ -1068,12 +1069,15 @@ it("preserves an in-flight provisional admission when invalid registration fails
     undefined,
     () => "provisional",
   );
+  expect(release.mock.calls).toEqual([["client"]]);
   expect(() => {
     coordinator.initializeClient("client", emptySnapshot(), {
       resumeSessionId: "missing",
     });
   }).toThrow("Session not found");
+  expect(release.mock.calls).toEqual([["client"]]);
   prepared.finishAdmission(false);
+  expect(release.mock.calls).toEqual([["client"], ["client"]]);
   expect(coordinator.binding("client", "epoch")).toMatchObject({
     rootSessionId: null,
     bindingGeneration: 3,

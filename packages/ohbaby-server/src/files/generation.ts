@@ -54,10 +54,10 @@ export class FileGenerationRegistry {
     sessionId: string,
     write: () => Promise<T>,
     workspaceOf: (result: T) => string | null,
-  ): Promise<T> {
+  ): Promise<{ result: T; fileGeneration: string }> {
     // Reserve this session's place before yielding to another Move.
     const previous = this.pending.get(sessionId);
-    const run = (async (): Promise<T> => {
+    const run = (async () => {
       if (previous) await previous.catch(() => undefined);
       const result = await write();
       const change = {
@@ -72,7 +72,7 @@ export class FileGenerationRegistry {
           /* Continue notifying other instances. */
         }
       }
-      return result;
+      return { result, fileGeneration: change.fileGeneration };
     })();
     this.pending.set(sessionId, run);
     try {

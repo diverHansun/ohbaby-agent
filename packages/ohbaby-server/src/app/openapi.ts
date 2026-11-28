@@ -1639,6 +1639,97 @@ export function createOpenApiDocument(
           },
         },
       },
+      "/v1/files/open-targets": {
+        get: {
+          summary: "List available external editors and the file manager",
+          responses: {
+            "200": { description: "ExternalOpenCapabilities" },
+            "401": { description: "Unauthorized" },
+            "403": {
+              description: "External open requires a loopback listener",
+            },
+          },
+        },
+      },
+      "/v1/sessions/{id}/files/scope": {
+        get: {
+          summary:
+            "Read Files metadata for a bound client on a standalone workspace server",
+          parameters: recoveryParameters,
+          responses: {
+            "200": {
+              description: "UiSessionFileScope and X-Ohbaby-File-Generation",
+            },
+            "409": { description: "Session binding changed" },
+          },
+        },
+      },
+      "/v1/sessions/{id}/files": {
+        get: {
+          summary:
+            "List one directory in the session scratch or bound workspace",
+          description:
+            "Use the client binding and the fileGeneration from active-owner. Pass root and a root-relative dir.",
+          responses: {
+            "200": {
+              description: "DirectoryListing and X-Ohbaby-File-Generation",
+            },
+            "409": {
+              description:
+                "Workspace unbound, or session or file generation changed",
+            },
+          },
+        },
+      },
+      "/v1/sessions/{id}/files/content": {
+        get: {
+          summary: "Preview a file or download its bytes with download=1",
+          description:
+            "Pass the client binding, fileGeneration, root and relative path.",
+          responses: {
+            "200": { description: "JSON preview, raster image, or attachment" },
+            "403": { description: "Path outside the selected root" },
+            "404": { description: "File not found" },
+            "409": { description: "Session or file generation changed" },
+            "413": { description: "Download exceeds 200 MiB" },
+          },
+        },
+      },
+      "/v1/sessions/{id}/files/watch": {
+        put: {
+          summary: "Replace this client's watched directories",
+          description:
+            "Pass the client binding and fileGeneration. The JSON body carries revision and watches.",
+          responses: {
+            "200": {
+              description: "Counts, skipped missing roots and rejected entries",
+            },
+            "400": {
+              description: "Invalid watch request or more than 64 directories",
+            },
+            "409": {
+              description: "Session, file generation or watch revision changed",
+            },
+          },
+        },
+      },
+      "/v1/sessions/{id}/files/open": {
+        post: {
+          summary:
+            "Open a verified file or directory with a detected application",
+          description:
+            "Pass the client binding and fileGeneration. The JSON body carries root, path and target.",
+          responses: {
+            "200": { description: "Application started" },
+            "400": { description: "Invalid target or application unavailable" },
+            "403": {
+              description:
+                "Listener is not loopback or path lies outside the selected root",
+            },
+            "409": { description: "Session or file generation changed" },
+          },
+        },
+      },
       "/v1/sessions/{id}/active-owner": {
         get: {
           summary:

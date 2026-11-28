@@ -64,12 +64,18 @@ import {
 import { registerSubagentRoutes } from "../protocols/web/routes/subagents.js";
 import { registerSystemRoutes } from "../protocols/web/routes/system.js";
 import { createOpenApiDocument } from "./openapi.js";
-import type { FileGenerationRegistry } from "../files/generation.js";
+import { FileWatchManager } from "../files/file-watch-manager.js";
+import { ExternalOpenService } from "../files/external-open.js";
+import { registerFileRoutes } from "../protocols/web/routes/files.js";
+import { FileGenerationRegistry } from "../files/generation.js";
 import { DaemonSseHub } from "./sse-hub.js";
 import { serveWebAsset, type WebAssetsOptions } from "./static-assets.js";
 
 export interface DaemonServerAppOptions {
   readonly fileGenerations?: FileGenerationRegistry;
+  readonly workspaceOf?: (sessionId: string) => string | null;
+  readonly externalOpen?: ExternalOpenService;
+  readonly allowExternalOpen?: boolean;
   readonly backend: UiBackendClient &
     UiPromptQueueExecutionPort &
     Partial<InstanceSettingsReader & InstanceSettingsControl>;
@@ -109,9 +115,13 @@ function requireAuthToken(token: string | undefined): string {
 
 class DaemonServerAppRuntime implements DaemonRouteContext {
   private readonly sseHub: DaemonSseHub;
+  private readonly fileGenerations: FileGenerationRegistry;
+  private readonly fileWatches: FileWatchManager;
   readonly app = new Hono();
   private readonly commandRecorder: UiCommandRecorder;
-  readonly clientViews = new DaemonClientViewCoordinator();
+  readonly clientViews = new DaemonClientViewCoordinator((clientId) => {
+    this.fileWatches.releaseClient(clientId);
+  });
   readonly createSessionId: () => string;
   readonly eventBus: EventBus;
   readonly knownClientIds = new Set<string>();
@@ -136,9 +146,26 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
         .catch(() => undefined);
     });
     this.authToken = requireAuthToken(options.authToken);
+    this.fileGenerations =
+      options.fileGenerations ?? new FileGenerationRegistry();
+    this.fileWatches = new FileWatchManager({
+      send: (clientId, bindingGeneration, event) => {
+        if (
+          this.clientViews.binding(clientId, this.permissionEpoch)
+            .bindingGeneration === bindingGeneration &&
+          this.fileGenerations.isCurrent(event.sessionId, event.fileGeneration)
+        )
+          this.sseHub.sendToClient(clientId, event);
+      },
+    });
     this.sseHub = new DaemonSseHub(
       this,
-      options,
+      {
+        ...options,
+        onClientExpired: (clientId) => {
+          this.fileWatches.releaseClient(clientId);
+        },
+      },
       options.clientDisconnectRetentionMs,
     );
     this.createSessionId = options.createSessionId ?? randomUUID;
@@ -158,17 +185,16 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     if (this.started) {
       return;
     }
-    this.unsubscribeFileMoves = this.options.fileGenerations?.onChange(
-      (change) => {
-        for (const clientId of this.knownClientIds) {
-          this.sseHub.sendToClient(clientId, {
-            type: "files.scope-changed",
-            ...change,
-            timestamp: Date.now(),
-          });
-        }
-      },
-    );
+    this.unsubscribeFileMoves = this.fileGenerations.onChange((change) => {
+      this.fileWatches.invalidateSession(change.sessionId);
+      for (const clientId of this.knownClientIds) {
+        this.sseHub.sendToClient(clientId, {
+          type: "files.scope-changed",
+          ...change,
+          timestamp: Date.now(),
+        });
+      }
+    });
     this.unsubscribe = this.options.backend.subscribeEvents((event) => {
       if (isPermissionEvent(event)) return;
       const envelope = this.eventBus.publish(event);
@@ -186,6 +212,8 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     } catch (error) {
       this.unsubscribe();
       this.unsubscribe = undefined;
+      this.unsubscribeFileMoves();
+      this.unsubscribeFileMoves = undefined;
       this.started = false;
       throw error;
     }
@@ -226,6 +254,7 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
 
     this.unsubscribeFileMoves?.();
     this.unsubscribeFileMoves = undefined;
+    this.fileWatches.dispose();
     this.sseHub.dispose();
     this.started = false;
   }
@@ -322,6 +351,13 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     registerRpcRoute(this.app, this);
     registerLegacyEventRoutes(this.app, this);
     registerClientRoutes(this.app, this);
+    registerFileRoutes(this.app, this, {
+      generations: this.fileGenerations,
+      watches: this.fileWatches,
+      workspaceOf: this.options.workspaceOf ?? (() => null),
+      externalOpen: this.options.externalOpen ?? new ExternalOpenService(),
+      allowExternalOpen: this.options.allowExternalOpen === true,
+    });
     registerSessionReadRoutes(this.app, this);
     registerSubagentRoutes(this.app, this);
     registerShellJobRoutes(this.app, this);

@@ -86,6 +86,8 @@ sequenceDiagram
 
 会话 Files 请求（目录、内容和下载、监听、外部打开）沿用已注册客户端的 `Authorization: Bearer`、`x-ohbaby-directory`、`x-ohbaby-client-id`、`bindingGeneration` 和 `runtimeEpoch`，另在 query 传必填的 `fileGeneration`。初次打开时，凭会话 ID 访问全局的 `GET /v1/sessions/:id/active-owner`，取得文件代次和下一轮的目标目录。服务端鉴权后比对代次，从同一快照解析根目录，且在各操作的交付或生效点复验。即使请求在网络上迟到，也不能把针对旧 A 的操作施加给 B 或第二次搬回的 A。
 
+单独嵌入单工作区服务、没有全局会话目录表时，已选中该会话的客户端可以用 `GET /v1/sessions/:id/files/scope` 读取文件代次。这个入口也校验客户端和聊天绑定。命令安装版的 Web 和 TUI 使用上面的 `active-owner`，一次取回文件和聊天需要的信息。
+
 搬家回执和既有会话元数据都给出同一份 `{ workspaceDirectory, fileGeneration }` 快照。提交成功后，通过现有会话 SSE 提醒打开该会话的其他页面同步元数据，更新 Files 并重提可见目录。即使无人保存文件也会触发此通知。`files.changed` 仍只报告目录或监听恢复后的失效。断线重连时主动补取会话快照。
 
 所有成功的会话 Files 响应都回显 `X-Ohbaby-File-Generation`，受信 Web Origin 可通过 CORS 读取该头。目录列表和内容预览 JSON 还含 `fileGeneration`，图片、下载可直接使用响应头。客户端只应用与请求和当前快照都相符的结果，事件的根会话和代次也必须与当前快照相符。收到最新绑定快照后丢弃旧代次的在途响应与缓存。外部打开或下载若因搬家过期，由用户在当前目录重新发起。

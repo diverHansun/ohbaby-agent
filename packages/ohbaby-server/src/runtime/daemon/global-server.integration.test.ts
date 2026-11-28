@@ -977,3 +977,50 @@ it("exposes the Files response headers to the configured local development origi
     vi.unstubAllEnvs();
   }
 });
+
+it.each([
+  ["127.0.0.1", 200],
+  ["0.0.0.0", 403],
+] as const)(
+  "uses the daemon listener %s to authorize external application discovery",
+  async (host, expectedStatus) => {
+    const server = createDaemonHttpServer({
+      backend: createBackend(),
+      authToken: "files-discovery",
+      host,
+      port: 0,
+    });
+    try {
+      await server.start();
+      const url = new URL("/v1/files/open-targets", server.url);
+      url.hostname = "127.0.0.1";
+      expect((await fetch(url)).status).toBe(401);
+      const response = await fetch(url, {
+        headers: { authorization: daemonAuthHeader("files-discovery") },
+      });
+      expect(response.status).toBe(expectedStatus);
+      if (expectedStatus === 403) {
+        const open = new URL("/v1/sessions/chat/files/open", url);
+        expect((await fetch(open, { method: "POST" })).status).toBe(401);
+        const launch = await fetch(open, {
+          method: "POST",
+          headers: { authorization: daemonAuthHeader("files-discovery") },
+        });
+        expect(launch.status).toBe(403);
+        expect(await launch.json()).toMatchObject({
+          error: { code: "EXTERNAL_OPEN_LOOPBACK_ONLY" },
+        });
+        expect(await response.json()).toMatchObject({
+          error: { code: "EXTERNAL_OPEN_LOOPBACK_ONLY" },
+        });
+      } else {
+        const capabilities: unknown = await response.json();
+        expect(capabilities).toHaveProperty("platform", process.platform);
+        expect(capabilities).toHaveProperty("editors", expect.any(Array));
+        expect(capabilities).toHaveProperty("revealLabel");
+      }
+    } finally {
+      await server.stop();
+    }
+  },
+);

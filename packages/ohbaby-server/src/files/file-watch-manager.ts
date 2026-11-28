@@ -19,8 +19,6 @@ export interface WatchSyncInput {
   readonly fileGeneration: string;
   readonly revision: number;
   readonly watches: readonly WatchTarget[];
-  /** Entry-level failures computed by the caller (invalid path, unbound workspace). */
-  readonly preRejected?: readonly (WatchTarget & { readonly code: string })[];
   readonly resolve: WatchResolver;
   /** Throws when the binding or Files generation is no longer current. */
   readonly assertLive: () => void;
@@ -171,8 +169,7 @@ export class FileWatchManager {
       input.assertLive();
     };
     assertCurrent();
-    const requested = [...input.watches, ...(input.preRejected ?? [])];
-    if (requested.length > FILE_WATCH_MAX_TARGETS)
+    if (input.watches.length > FILE_WATCH_MAX_TARGETS)
       throw fileError(
         FILE_ERROR_CODES.WATCH_LIMIT_EXCEEDED,
         `At most ${String(FILE_WATCH_MAX_TARGETS)} directories can be watched`,
@@ -183,7 +180,7 @@ export class FileWatchManager {
       existing.sessionId === input.sessionId &&
       existing.fileGeneration === input.fileGeneration;
     const record = sameContext ? existing : undefined;
-    const key = payloadKey(requested);
+    const key = payloadKey(input.watches);
     if (record) {
       if (input.revision === record.lastRevision && key === record.payloadKey)
         return record.lastResult;
@@ -196,9 +193,7 @@ export class FileWatchManager {
     }
 
     const skippedMissing: WatchTarget[] = [];
-    const rejected: (WatchTarget & { code: string })[] = [
-      ...(input.preRejected ?? []),
-    ];
+    const rejected: (WatchTarget & { code: string })[] = [];
     const accepted = new Map<string, string>();
     const subscribers = new Map<string, Subscriber>();
     const seen = new Set<string>();

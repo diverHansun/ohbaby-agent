@@ -1,3 +1,8 @@
+import { ExternalOpenService } from "../../files/external-open.js";
+import {
+  externalOpenGate,
+  registerOpenTargetsRoute,
+} from "../../protocols/web/routes/files.js";
 import { stat } from "node:fs/promises";
 import { FileGenerationRegistry } from "../../files/generation.js";
 import { dirname } from "node:path";
@@ -193,8 +198,9 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   }
   private readonly app = new Hono();
   private readonly terminalManager = new TerminalManager();
-  // Hold through PTY spawn/termination so permanent deletion cannot race a pending owner.
+  private readonly externalOpen = new ExternalOpenService();
   private readonly fileGenerations = new FileGenerationRegistry();
+  // Hold through PTY spawn/termination so permanent deletion cannot race a pending owner.
   private readonly sessionLifecycle = new KeyLockManager();
   private readonly maintenanceAdmission = new MaintenanceAdmission();
   private readonly appHandle: DaemonServerAppHandle;
@@ -228,6 +234,10 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   ): DaemonServerAppHandle {
     return createDaemonServerApp({
       fileGenerations: this.fileGenerations,
+      externalOpen: this.externalOpen,
+      workspaceOf: (id) =>
+        this.options.sessionCatalog?.get(id)?.workspaceDirectory ?? null,
+      allowExternalOpen: isLoopbackHost(this.options.host),
       authToken: this.options.authToken,
       backend,
       clientDisconnectRetentionMs: this.options.clientDisconnectRetentionMs,
@@ -414,6 +424,24 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
           release();
         }
       });
+    }
+    const localApps = {
+      externalOpen: this.externalOpen,
+      allowExternalOpen: isLoopbackHost(this.options.host),
+      isAuthorized: (header: string | undefined): boolean =>
+        isAuthorizedDaemonRequest(header, this.options.authToken),
+    };
+    registerOpenTargetsRoute(this.app, localApps);
+    if (!localApps.allowExternalOpen) {
+      // A remote listener rejects local launches before resolving any workspace.
+      this.app.use(
+        "/v1/sessions/:id/files/open",
+        async (context, next) =>
+          externalOpenGate(
+            localApps.isAuthorized(context.req.header("authorization")),
+            false,
+          ) ?? next(),
+      );
     }
     const catalog = this.options.sessionCatalog;
     registerTerminalRoutes(this.app, {
@@ -1073,31 +1101,33 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     try {
       const id = context.req.param("sessionId") ?? "";
       const destination = parseSessionWorkspaceUpdate(body);
-      const session = await this.fileGenerations.commit(
-        id,
-        () =>
-          moveSessionWorkspace(
-            {
-              catalog,
-              resolveScope: resolveWorkspaceScope,
-              isDefaultDirectory: isDefaultDirectory,
-              defaultDirectory: () => ensureDefaultDirectory(),
-              discoverWorkspace: (directory) =>
-                this.options.workspaceRegistry?.ensureDiscovered([directory]) ??
-                Promise.resolve(),
-              loadQueueOwner: async (directory) =>
-                (await this.instanceStore?.load(directory))?.backend,
-            },
-            id,
-            destination,
-          ),
-        (updated) => updated.workspaceDirectory ?? null,
-      );
+      const { result: session, fileGeneration } =
+        await this.fileGenerations.commit(
+          id,
+          () =>
+            moveSessionWorkspace(
+              {
+                catalog,
+                resolveScope: resolveWorkspaceScope,
+                isDefaultDirectory: isDefaultDirectory,
+                defaultDirectory: () => ensureDefaultDirectory(),
+                discoverWorkspace: (directory) =>
+                  this.options.workspaceRegistry?.ensureDiscovered([
+                    directory,
+                  ]) ?? Promise.resolve(),
+                loadQueueOwner: async (directory) =>
+                  (await this.instanceStore?.load(directory))?.backend,
+              },
+              id,
+              destination,
+            ),
+          (updated) => updated.workspaceDirectory ?? null,
+        );
       return context.json({
         ok: true,
         session: {
           ...toUiGlobalSession(session),
-          fileGeneration: this.fileGenerations.current(id),
+          fileGeneration,
         },
       });
     } catch (error) {

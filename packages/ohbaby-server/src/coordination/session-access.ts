@@ -1,3 +1,4 @@
+import { scopeChanged } from "../files/errors.js";
 import type {
   UiSubagentInstanceQuery,
   UiSubagentInstanceSnapshot,
@@ -57,10 +58,16 @@ function requiredSource(backend: UiBackendClient): UiSessionRecoveryClient {
     );
   return backend as UiBackendClient & UiSessionRecoveryClient;
 }
+type ParsedSessionQuery = UiSessionHistoryQuery &
+  UiPromptReceiptQuery & {
+    readonly runtimeEpoch: string;
+    readonly bindingGeneration: number;
+  };
+
 export function parseSessionQuery(
   value: unknown,
   receipt = false,
-): UiSessionHistoryQuery & UiPromptReceiptQuery {
+): ParsedSessionQuery {
   const input =
     value && typeof value === "object"
       ? (value as Record<string, unknown>)
@@ -90,7 +97,7 @@ export function parseSessionQuery(
       new Error("Invalid session recovery query or missing binding"),
       { code: "INVALID_SESSION_QUERY" },
     );
-  return input as unknown as UiSessionHistoryQuery & UiPromptReceiptQuery;
+  return input as unknown as ParsedSessionQuery;
 }
 interface Access {
   readonly backend: UiBackendClient;
@@ -122,27 +129,6 @@ function recheck(input: Access, binding: UiPermissionBinding): void {
       "Session binding has changed",
     );
   }
-}
-/** Private scratch reads require a live selected root before and after file I/O. */
-export async function sessionFileReadForClient<T>(
-  input: Access & {
-    readonly query: UiSessionScope;
-    readonly read: () => Promise<T>;
-  },
-): Promise<T> {
-  const binding = capture(input, input.query);
-  if (binding.rootSessionId !== input.query.sessionId)
-    throw permissionError(
-      "SESSION_SCOPE_CHANGED",
-      "Files are restricted to the selected root session",
-    );
-  await validateRoot(input.backend, input.query.sessionId);
-  recheck(input, binding);
-  const result = await input.read();
-  recheck(input, binding);
-  await validateRoot(input.backend, input.query.sessionId);
-  recheck(input, binding);
-  return result;
 }
 /** Daemon-wide Files generation lookups used by one request. */
 export interface FileGenerationCheck {
@@ -180,10 +166,7 @@ export async function sessionFilesForClient<T>(
     if (
       !input.generations.isCurrent(input.query.sessionId, input.fileGeneration)
     )
-      throw Object.assign(
-        new Error("The session's Files context has changed"),
-        { code: "FILE_SCOPE_CHANGED" },
-      );
+      throw scopeChanged();
   };
   check();
   const result = await input.run(check);
