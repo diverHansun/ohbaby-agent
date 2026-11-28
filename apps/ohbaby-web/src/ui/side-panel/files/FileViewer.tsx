@@ -271,7 +271,7 @@ export function FileViewer(props: {
     body =
       markdown && !source && content.text.length > 0 ? (
         <div className="ohb-file-markdown" onClick={onMarkdownClick}>
-          <MarkdownBlock text={content.text} media={false} />
+          <MarkdownBlock text={content.text} media={false} diagrams math />
         </div>
       ) : (
         <CodeView
