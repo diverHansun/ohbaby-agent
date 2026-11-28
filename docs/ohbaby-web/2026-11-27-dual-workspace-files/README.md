@@ -1,10 +1,10 @@
 # 双工作区 Files 面板前端设计（`ohbaby-web` · 精简模式）
 
-本目录按 `plan-frontend-design` **精简模式**撰写，覆盖 `apps/ohbaby-web` 右侧栏 `Files` 面板升级（Stage 3）与右键 `Attach as context (@)`（Stage 4）的行为、布局、交互、接口映射与前端验收口径。
+本目录按 `plan-frontend-design` **精简模式**撰写，覆盖 `apps/ohbaby-web` 右侧栏 `Files` 面板升级（Stage 3）的行为、布局、交互、接口映射与前端验收口径。原 Stage 4（右键 `Attach as context (@)`）和 `Open in > Terminal` 已于 2026-11-28 移出本期，见 [00 §5 变更记录](00-goal-duty.md#5-变更记录)。
 
 ## 双向关联文档
 
-- **议题总纲与棕场计划（`plan-code-improvement`）**：[docs/problem-lists/2026-11-27-dual-workspace-files/README.md](../../problem-lists/2026-11-27-dual-workspace-files/README.md)（对应 [02 优化方案](../../problem-lists/2026-11-27-dual-workspace-files/improve-1/02-optimization-plan-and-change-scope.md) Stage 3 & Stage 4）
+- **议题总纲与棕场计划（`plan-code-improvement`）**：[docs/problem-lists/2026-11-27-dual-workspace-files/README.md](../../problem-lists/2026-11-27-dual-workspace-files/README.md)（对应 [02 优化方案](../../problem-lists/2026-11-27-dual-workspace-files/improve-1/02-optimization-plan-and-change-scope.md) Stage 3）
 - **后端接口与实时推送契约（`plan-module-design`）**：[docs/ohbaby-server/dual-workspace-files/dfd-interface.md](../../ohbaby-server/dual-workspace-files/dfd-interface.md)
 
 ## 文档清单与精简说明
