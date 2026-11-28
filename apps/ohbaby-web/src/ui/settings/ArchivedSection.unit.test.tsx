@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import {
   ArchivedSection,
+  deleteDescription,
   type ArchivedSessionsApi,
 } from "./ArchivedSection.js";
 
@@ -61,6 +62,7 @@ function api(
     listArchivedSessions: pager(pages),
     unarchiveSession: vi.fn(() => Promise.resolve()),
     deleteSession: vi.fn(() => Promise.resolve()),
+    archiveImpact: vi.fn(() => Promise.resolve(0)),
     ...overrides,
   };
 }
@@ -323,6 +325,35 @@ describe("ArchivedSection", () => {
     ]);
     expect(document.activeElement).toBe(
       button("Restore “Port the session tree”"),
+    );
+  });
+
+  it("names the session files a delete removes once they are counted", async () => {
+    const archiveImpact = vi.fn(() => Promise.resolve(3));
+    await mount(api([{ sessions: [first] }], { archiveImpact }));
+    await click(button("Delete “Refactor the sidebar”"));
+    expect(archiveImpact).toHaveBeenCalledWith("a", expect.any(AbortSignal));
+    expect(
+      document.querySelector("[role='alertdialog']")?.textContent,
+    ).toContain(
+      "“Refactor the sidebar” and its history will be removed, including 3 session files. This can’t be undone.",
+    );
+  });
+
+  it("keeps the plain warning when the count fails", async () => {
+    await mount(
+      api([{ sessions: [first] }], {
+        archiveImpact: () => Promise.reject(new Error("offline")),
+      }),
+    );
+    await click(button("Delete “Refactor the sidebar”"));
+    const dialog = document.querySelector("[role='alertdialog']");
+    expect(dialog?.textContent).toContain(
+      "“Refactor the sidebar” and its history will be removed. This can’t be undone.",
+    );
+    expect(dialog?.querySelector("[role='alert']")).toBeNull();
+    expect(deleteDescription("Notes", 1)).toBe(
+      "“Notes” and its history will be removed, including 1 session file. This can’t be undone.",
     );
   });
 

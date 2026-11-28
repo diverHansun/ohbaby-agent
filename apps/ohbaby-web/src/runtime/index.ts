@@ -92,6 +92,8 @@ export interface OhbabyWebRuntime {
   unarchiveSession(sessionId: string): Promise<void>;
   /** Permanently deletes an archived chat; the server refuses any other. */
   deleteSession(sessionId: string): Promise<void>;
+  /** Session files a permanent delete would remove with an archived chat. */
+  archiveImpact(sessionId: string, signal?: AbortSignal): Promise<number>;
   searchSessions(input: {
     query: string;
     /** By update time; newest first unless asked otherwise. */
@@ -471,6 +473,10 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   deleteSession(sessionId: string): Promise<void> {
     return this.global.deleteSession(sessionId);
+  }
+
+  archiveImpact(sessionId: string, signal?: AbortSignal): Promise<number> {
+    return this.global.archiveImpact(sessionId, signal);
   }
 
   searchSessions(input: {

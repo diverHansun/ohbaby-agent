@@ -3188,7 +3188,9 @@ describe("OhbabyWebApp slash command interactions", () => {
     const app = mountApp(fake.runtime);
 
     await setTextareaValue(app.container, "/hans");
-    await waitFor(() => selectedSlashText(app.container).includes("/hansun-db"));
+    await waitFor(() =>
+      selectedSlashText(app.container).includes("/hansun-db"),
+    );
     await pressTextareaKey(app.container, "Enter");
     expect(composerSkill(app.container)).toBe("hansun-db");
     expect(
@@ -3204,7 +3206,9 @@ describe("OhbabyWebApp slash command interactions", () => {
     expect(composerSkill(app.container)).toBeNull();
 
     await setTextareaValue(app.container, "/hans");
-    await waitFor(() => selectedSlashText(app.container).includes("/hansun-db"));
+    await waitFor(() =>
+      selectedSlashText(app.container).includes("/hansun-db"),
+    );
     await pressTextareaKey(app.container, "Enter");
     await setTextareaValue(app.container, "  看这里\n  第二行  ");
     await pressTextareaKey(app.container, "Enter");
@@ -3222,7 +3226,9 @@ describe("OhbabyWebApp slash command interactions", () => {
     const app = mountApp(fake.runtime);
 
     await setTextareaValue(app.container, "/hans");
-    await waitFor(() => selectedSlashText(app.container).includes("/hansun-db"));
+    await waitFor(() =>
+      selectedSlashText(app.container).includes("/hansun-db"),
+    );
     await pressTextareaKey(app.container, "Enter");
     await setTextareaValue(app.container, "原话");
     const textarea = app.container.querySelector("textarea");
@@ -3248,7 +3254,9 @@ describe("OhbabyWebApp slash command interactions", () => {
     expect(slashPaletteText(app.container)).toContain("/hansun-db");
 
     await setTextareaValue(app.container, "/hans");
-    await waitFor(() => selectedSlashText(app.container).includes("/hansun-db"));
+    await waitFor(() =>
+      selectedSlashText(app.container).includes("/hansun-db"),
+    );
     await pressTextareaKey(app.container, "Enter");
 
     expect(composerSkill(app.container)).toBe("hansun-db");
@@ -5397,6 +5405,7 @@ function createFakeRuntime(input: {
       listArchivedSessions: () => Promise.resolve({ sessions: [] }),
       unarchiveSession: () => Promise.resolve(),
       deleteSession: () => Promise.resolve(),
+      archiveImpact: () => Promise.resolve(0),
       searchSessions: () => Promise.resolve({ results: [] }),
       exportSession,
       client,

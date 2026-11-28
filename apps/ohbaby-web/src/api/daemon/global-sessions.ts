@@ -81,6 +81,15 @@ export class GlobalSessionsClient {
     return response.session;
   }
 
+  /** How many session files a permanent delete removes along with the chat. */
+  async archiveImpact(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<number> {
+    const impact = await this.http.getArchiveImpact(sessionId, { signal });
+    return impact.scratchFileCount;
+  }
+
   /** Permanently deletes an archived root session and its subagent sessions. */
   async deleteSession(sessionId: string): Promise<UiSessionDeleteResult> {
     const { ok: _ok, ...result } = await this.http.request<

@@ -89,6 +89,35 @@ describe("TerminalClient", () => {
       expect(header["x-ohbaby-directory"]).toBeUndefined();
   });
 
+  it("asks for the chat's own folder when a session is given", async () => {
+    const fetchImpl = vi.fn(
+      (_url: string | URL | Request, _init?: RequestInit) =>
+        Promise.resolve(
+          new Response(JSON.stringify({ ok: true, terminal: { id: "t1" } }), {
+            status: 201,
+          }),
+        ),
+    );
+    const client = new TerminalClient(
+      { baseUrl: "http://127.0.0.1:1", clientId: "c", token: "tok" },
+      fetchImpl,
+    );
+    await client.create({
+      directory: "/work",
+      sessionId: "root-1",
+      cols: 80,
+      rows: 24,
+    });
+    await client.create({ directory: "/work", cols: 80, rows: 24 });
+    const bodies = fetchImpl.mock.calls.map(([, init]): unknown =>
+      typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    );
+    expect(bodies).toEqual([
+      { cols: 80, rows: 24, sessionId: "root-1" },
+      { cols: 80, rows: 24 },
+    ]);
+  });
+
   it("keeps the busy program name from a 409", async () => {
     const fetchImpl = vi.fn(() =>
       Promise.resolve(

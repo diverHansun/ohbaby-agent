@@ -47,6 +47,9 @@ export function useTerminalTabs(input: {
   readonly api: TerminalApi;
   readonly panel: SidePanelControls;
   readonly directory: () => string | null;
+  /** The open chat, whose folder a new terminal starts in. */
+  readonly sessionId?: () => string | undefined;
+  readonly onCreated?: (terminal: TerminalInfo) => void;
   readonly onError: (error: unknown) => void;
 }): {
   readonly createTerminal: () => void;
@@ -77,6 +80,10 @@ export function useTerminalTabs(input: {
   );
   const directory = useRef(input.directory);
   directory.current = input.directory;
+  const sessionId = useRef(input.sessionId);
+  sessionId.current = input.sessionId;
+  const onCreated = useRef(input.onCreated);
+  onCreated.current = input.onCreated;
   const [confirmation, setConfirmation] =
     useState<TerminalCloseConfirmation | null>(null);
   // Creates and closes finished during a list read make that read stale.
@@ -125,10 +132,15 @@ export function useTerminalTabs(input: {
     if (creating.current) return;
     creating.current = true;
     void api
-      .create({ directory: directory.current(), ...INITIAL_SIZE })
+      .create({
+        directory: directory.current(),
+        sessionId: sessionId.current?.(),
+        ...INITIAL_SIZE,
+      })
       .then(
         (terminal) => {
           writes.current += 1;
+          onCreated.current?.(terminal);
           // A focus sync may have added this terminal already; select that tab.
           addTabs(
             "terminal",

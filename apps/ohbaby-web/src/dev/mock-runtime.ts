@@ -93,7 +93,8 @@ const MOCK_COMMANDS: UiWebCommandCatalog = {
       action: "executeCommand",
       argumentMode: "raw",
       category: "skills",
-      description: "Draft release notes from merged pull requests since the last tag",
+      description:
+        "Draft release notes from merged pull requests since the last tag",
       executionKind: "skill",
       id: "skill.release-notes-from-merged-pull-requests-since-last-tag",
       path: ["release-notes-from-merged-pull-requests-since-last-tag"],
@@ -389,12 +390,9 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
         )
           return (): Promise<never> =>
             Promise.reject(
-              Object.assign(
-                new Error(
-                  "Skill \"code-review\" is not available",
-                ),
-                { code: "REWIND_SKILL_UNAVAILABLE" },
-              ),
+              Object.assign(new Error('Skill "code-review" is not available'), {
+                code: "REWIND_SKILL_UNAVAILABLE",
+              }),
             );
         if (key === "listCommands")
           return (): Promise<unknown> => Promise.resolve(MOCK_COMMANDS);
@@ -500,6 +498,10 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
       if (name === "archived-error")
         throw new Error("The chat couldn't be deleted. Try again.");
       sessions = sessions.filter((row) => row.id !== id);
+    },
+    archiveImpact: async (): Promise<number> => {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return 3;
     },
     moveSession: (id, directory): Promise<void> => {
       const previous = sessions.find((row) => row.id === id);

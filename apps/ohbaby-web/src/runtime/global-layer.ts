@@ -210,6 +210,10 @@ export class GlobalLayer {
     await this.sessions.deleteSession(sessionId);
   }
 
+  archiveImpact(sessionId: string, signal?: AbortSignal): Promise<number> {
+    return this.sessions.archiveImpact(sessionId, signal);
+  }
+
   searchSessions(input: {
     query: string;
     /** By update time; newest first unless asked otherwise. */

@@ -124,8 +124,7 @@ export class FilesStore {
         this.receive(event);
       }),
       client.subscribeEvents((event) => {
-        if (event.type === "run.updated" && this.waitingForScratch)
-          this.resyncWatches();
+        if (event.type === "run.updated") this.scratchMayExist();
         if (
           event.type === "session.resync-required" &&
           !event.disconnected &&
@@ -579,6 +578,14 @@ export class FilesStore {
       return;
     this.desiredWatches = next;
     this.syncWatches();
+  }
+
+  /**
+   * A run or a new terminal may have created `scratch/`; a watch the server
+   * skipped because it was missing is asked for again (06 §1).
+   */
+  scratchMayExist(): void {
+    if (this.waitingForScratch) this.resyncWatches();
   }
 
   /** Sends the same list again with a higher revision (focus, scratch appeared). */

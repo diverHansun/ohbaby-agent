@@ -27,8 +27,27 @@ import { errorText } from "./useSettingsResource.js";
 /** What Settings › Archived needs from the runtime. */
 export type ArchivedSessionsApi = Pick<
   OhbabyWebRuntime,
-  "listArchivedSessions" | "unarchiveSession" | "deleteSession"
+  | "listArchivedSessions"
+  | "unarchiveSession"
+  | "deleteSession"
+  | "archiveImpact"
 >;
+
+/**
+ * The delete warning (dual-workspace-files 06 §1): it names the session
+ * files only once their count is known and above zero, so a slow or failed
+ * count leaves the plain warning.
+ */
+export function deleteDescription(
+  title: string,
+  sessionFiles: number | undefined,
+): string {
+  const files =
+    sessionFiles === undefined || sessionFiles === 0
+      ? ""
+      : `, including ${String(sessionFiles)} session ${sessionFiles === 1 ? "file" : "files"}`;
+  return `“${title}” and its history will be removed${files}. This can’t be undone.`;
+}
 
 /** Reads answered within this time show no loading line (04 §2.6). */
 const LOADING_DELAY_MS = 300;
@@ -102,6 +121,10 @@ export function ArchivedSection(props: {
   const [confirm, setConfirm] = useState<UiGlobalSession | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [sessionFiles, setSessionFiles] = useState<{
+    readonly id: string;
+    readonly count: number;
+  }>();
   const [announcement, setAnnouncement] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const sectionRef = useRef<HTMLElement>(null);
@@ -261,6 +284,23 @@ export function ArchivedSection(props: {
         });
     }
   };
+
+  // Counted while the dialog is open; a failure keeps the plain warning.
+  const confirmId = confirm?.id;
+  useEffect(() => {
+    if (confirmId === undefined) return;
+    const controller = new AbortController();
+    archive.archiveImpact(confirmId, controller.signal).then(
+      (count) => {
+        if (!controller.signal.aborted)
+          setSessionFiles({ id: confirmId, count });
+      },
+      () => undefined,
+    );
+    return (): void => {
+      controller.abort();
+    };
+  }, [archive, confirmId]);
 
   const confirmDelete = async (): Promise<void> => {
     if (!confirm || confirmBusy) return;
@@ -435,7 +475,10 @@ export function ArchivedSection(props: {
       {confirm ? (
         <ConfirmDialog
           title="Delete this chat permanently?"
-          description={`“${titleOf(confirm)}” and its history will be removed. This can’t be undone.`}
+          description={deleteDescription(
+            titleOf(confirm),
+            sessionFiles?.id === confirm.id ? sessionFiles.count : undefined,
+          )}
           confirmLabel="Delete"
           danger
           busy={confirmBusy}

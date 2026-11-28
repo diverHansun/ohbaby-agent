@@ -255,6 +255,24 @@ describe("FilesStore", () => {
     expect(t.store.directory("session", "")?.error).toBeUndefined();
   });
 
+  it("asks again for a skipped session folder once something may have made it", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", null));
+    await flush();
+    t.store.setWatches([{ root: "session", dir: "" }]);
+    t.store.scratchMayExist();
+    expect(t.watches).toHaveLength(1);
+    t.watches[0]?.answer.resolve({
+      activeCount: 0,
+      skippedMissing: [{ root: "session", dir: "" }],
+      rejected: [],
+    });
+    await flush();
+    t.store.scratchMayExist();
+    expect(t.watches).toHaveLength(2);
+    expect(t.watches[1]?.input.revision).toBe(2);
+  });
+
   it("resends the watch list above the server's revision after a conflict", async () => {
     const t = setup();
     t.scopes[0]?.resolve(t.scope("g1", "/repo"));

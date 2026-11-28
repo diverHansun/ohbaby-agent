@@ -68,6 +68,8 @@ export interface TerminalApi {
   list(): Promise<readonly TerminalInfo[]>;
   create(input: {
     readonly directory: string | null;
+    /** The open chat: the terminal starts in its project or session files. */
+    readonly sessionId?: string;
     readonly cols: number;
     readonly rows: number;
   }): Promise<TerminalInfo>;
@@ -99,9 +101,14 @@ export class TerminalClient implements TerminalApi {
     return response.terminals;
   }
 
-  /** `directory` null opens in the home directory (D3). */
+  /**
+   * `directory` null opens in the home directory (D3). A `sessionId` wins
+   * over it: the daemon opens the chat's own folder, creating `scratch/`
+   * when the chat has no project.
+   */
   async create(input: {
     readonly directory: string | null;
+    readonly sessionId?: string;
     readonly cols: number;
     readonly rows: number;
   }): Promise<TerminalInfo> {
@@ -112,7 +119,13 @@ export class TerminalClient implements TerminalApi {
     const response = await http.request<{ readonly terminal: TerminalInfo }>(
       "/v1/terminals",
       {
-        body: { cols: input.cols, rows: input.rows },
+        body: {
+          cols: input.cols,
+          rows: input.rows,
+          ...(input.sessionId === undefined
+            ? {}
+            : { sessionId: input.sessionId }),
+        },
         method: "POST",
       },
     );

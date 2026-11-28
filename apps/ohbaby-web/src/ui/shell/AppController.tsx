@@ -285,12 +285,6 @@ export function AppController(props: {
     () => runtime.terminalDirectory(),
     [runtime],
   );
-  const terminalTabs = useTerminalTabs({
-    api: runtime.terminals,
-    panel: sidePanel,
-    directory: terminalDirectory,
-    onError: pushError,
-  });
   // A side chat reads the main chat's history, so that chat must have begun:
   // a message on screen, or a first prompt already accepted (side chat 00 P17).
   const mainStarted =
@@ -318,6 +312,18 @@ export function AppController(props: {
     rootSessionId: activeId,
     panel: sidePanel,
     onError: pushText,
+  });
+  const filesStore = filesPanel.store;
+  const terminalTabs = useTerminalTabs({
+    api: runtime.terminals,
+    panel: sidePanel,
+    directory: terminalDirectory,
+    sessionId: () => activeId,
+    // The chat's new terminal may have just created its session folder.
+    onCreated: () => {
+      filesStore?.scratchMayExist();
+    },
+    onError: pushError,
   });
   const openSideChat = sideChats.open;
   const sideChatAvailable = sideChats.unavailable === undefined;
