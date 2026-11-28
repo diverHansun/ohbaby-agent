@@ -25,6 +25,7 @@ export interface GlobalSessionCatalog {
     sessionId: string,
     input: RestoreArchivedSessionInput,
   ): Promise<CoreSession>;
+  prepareDelete?(sessionId: string): Promise<void>;
   delete(sessionId: string): Promise<DeletedSessionData>;
   get(sessionId: string): CoreSession | null;
   planMove(

@@ -1102,7 +1102,9 @@ export function createOpenApiDocument(
                 "Empty or too long title, side chat or subagent session",
             },
             "401": { description: "Unauthorized" },
-            "409": { description: "Client is not registered or session is archived" },
+            "409": {
+              description: "Client is not registered or session is archived",
+            },
           },
         },
       },
@@ -1598,6 +1600,69 @@ export function createOpenApiDocument(
             },
           },
           summary: "Select a session",
+        },
+      },
+      "/v1/terminals": {
+        post: {
+          summary:
+            "Open a terminal in the session's current target directory, or use the workspace header",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["cols", "rows"],
+                  properties: {
+                    cols: { type: "integer", minimum: 2, maximum: 500 },
+                    rows: { type: "integer", minimum: 1, maximum: 200 },
+                    sessionId: string,
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            "201": { description: "Terminal created" },
+            "400": {
+              description: "Invalid dimensions, session ID or workspace header",
+            },
+            "401": { description: "Unauthorized" },
+            "403": { description: "Terminals require a loopback listener" },
+            "404": { description: "SESSION_NOT_FOUND" },
+            "409": {
+              description:
+                "Session archived or concurrent terminal limit reached",
+            },
+            "501": { description: "Session catalog unavailable" },
+            "503": { description: "Terminal unavailable" },
+          },
+        },
+      },
+      "/v1/sessions/{id}/archive-impact": {
+        get: {
+          summary:
+            "Count regular files currently in an archived root session's scratch directory",
+          responses: {
+            "200": {
+              description: "Session scratch file count",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["scratchFileCount"],
+                    properties: {
+                      scratchFileCount: { type: "integer", minimum: 0 },
+                    },
+                  },
+                },
+              },
+            },
+            "401": { description: "Unauthorized" },
+            "404": { description: "SESSION_NOT_FOUND" },
+            "409": { description: "SESSION_NOT_ROOT or SESSION_NOT_ARCHIVED" },
+            "501": { description: "Session catalog unavailable" },
+          },
         },
       },
       "/v1/sessions/{id}/unarchive": {

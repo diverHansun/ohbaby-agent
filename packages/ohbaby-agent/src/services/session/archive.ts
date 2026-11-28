@@ -27,10 +27,12 @@ export interface DeletedSessionData {
     readonly workdir: string;
   }[];
 }
-function archivedRoot(db: DatabaseConnection, sessionId: string): Session {
-  const session = readSessionRow(db, sessionId);
+export function assertArchivedRoot(
+  session: Session | null | undefined,
+  sessionId: string,
+): Session {
   if (!session) throw new SessionArchiveError("SESSION_NOT_FOUND", sessionId);
-  if (session.parentId !== undefined || session.isSubagent)
+  if (session.parentId !== undefined || session.isSubagent || session.sideChat)
     throw new SessionArchiveError("SESSION_NOT_ROOT", sessionId);
   if (session.status !== "archived")
     throw new SessionArchiveError("SESSION_NOT_ARCHIVED", sessionId);
@@ -44,7 +46,10 @@ export function restoreArchivedSession(
   db: DatabaseConnection = getDatabase(),
 ): Promise<Session> {
   return runWriteTransaction(db, () => {
-    const session = archivedRoot(db, sessionId);
+    const session = assertArchivedRoot(
+      readSessionRow(db, sessionId),
+      sessionId,
+    );
     const workspace = input.workspaceAvailable
       ? session.workspaceDirectory
       : undefined;
@@ -72,7 +77,7 @@ export async function recoverArchivedSessionShellJobs(
   sessionId: string,
   db: DatabaseConnection = getDatabase(),
 ): Promise<void> {
-  archivedRoot(db, sessionId);
+  assertArchivedRoot(readSessionRow(db, sessionId), sessionId);
   const store = new DatabaseShellJobStore({ db });
   const identity = await readProcessIdentity(process.pid);
   const recovery = new ShellJobRecovery({
@@ -90,6 +95,7 @@ export async function recoverArchivedSessionShellJobs(
     throw Object.assign(new Error("Shell resource cleanup is unconfirmed"), {
       code: "SHELL_JOB_CLEANUP_UNCONFIRMED",
     });
+  assertTreeIdle(db, sessionId);
 }
 
 /** Checks and all relational deletes share one write transaction. */
@@ -98,7 +104,7 @@ export function deleteArchivedSession(
   db: DatabaseConnection = getDatabase(),
 ): Promise<DeletedSessionData> {
   return runWriteTransaction(db, () => {
-    archivedRoot(db, sessionId);
+    assertArchivedRoot(readSessionRow(db, sessionId), sessionId);
     assertTreeIdle(db, sessionId);
     return deleteTree(db, sessionId);
   });

@@ -562,8 +562,8 @@ async function startFreshDaemon(input: {
         sessionCatalog: {
           restore: (sessionId, restoreInput) =>
             restoreArchivedSession(sessionId, restoreInput),
+          prepareDelete: recoverArchivedSessionShellJobs,
           delete: async (sessionId) => {
-            await recoverArchivedSessionShellJobs(sessionId);
             const result = await deleteArchivedSession(sessionId);
             // Defaults share the persistent backend's OHBABY_STORAGE_ROOT/data root.
             await cleanupDeletedSessionFiles(result, {

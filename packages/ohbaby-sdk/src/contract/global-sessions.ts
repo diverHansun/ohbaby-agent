@@ -85,6 +85,10 @@ export const SIDE_CHAT_UNSUPPORTED_ERROR_CODE = "SIDE_CHAT_UNSUPPORTED";
 export const SESSION_RUNNING_ERROR_CODE = "SESSION_RUNNING";
 export const SESSION_NOT_ARCHIVED_ERROR_CODE = "SESSION_NOT_ARCHIVED";
 export type UiGlobalSessionStatus = "active" | "archived";
+export interface UiSessionArchiveImpact {
+  readonly scratchFileCount: number;
+}
+
 export interface UiSessionDeleteResult {
   readonly deletedSessionIds: readonly string[];
 }

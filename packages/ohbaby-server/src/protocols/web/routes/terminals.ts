@@ -14,8 +14,12 @@ import {
   TERMINAL_MAX_BUFFER_BYTES,
   TERMINAL_CLOSE_CODES,
   TERMINAL_ERROR_CODES,
+  type TerminalCreateRequest,
+  type TerminalInfo,
   type TerminalServerMessage,
 } from "ohbaby-sdk";
+import { SessionArchiveError } from "ohbaby-agent";
+import { globalSessionErrorStatus } from "../../global-sessions.js";
 import { isAuthorizedDaemonRequest } from "../../../auth/token.js";
 import {
   isAllowedDaemonHost,
@@ -33,6 +37,10 @@ interface TerminalRouteOptions {
   readonly manager: TerminalManager;
   readonly host: string;
   readonly authToken?: string;
+  readonly createForSession?: (
+    sessionId: string,
+    size: TerminalCreateRequest,
+  ) => Promise<TerminalInfo>;
 }
 
 function validSize(cols: unknown, rows: unknown): boolean {
@@ -62,6 +70,11 @@ function failure(context: Context, error: unknown): Response {
       error.status,
     );
   }
+  if (error instanceof SessionArchiveError)
+    return context.json(
+      { ok: false, error: { code: error.code, message: error.message } },
+      globalSessionErrorStatus(error),
+    );
   if (error instanceof WorkspaceScopeError) {
     return context.json(
       { ok: false, error: { code: error.code, message: error.message } },
@@ -143,6 +156,28 @@ export function registerTerminalRoutes(
       );
     }
     try {
+      const size = { cols: body.cols as number, rows: body.rows as number };
+      if ("sessionId" in body) {
+        if (typeof body.sessionId !== "string" || !body.sessionId.trim())
+          throw new TerminalError(
+            TERMINAL_ERROR_CODES.INVALID_REQUEST,
+            "Expected a nonempty sessionId",
+            400,
+          );
+        if (!options.createForSession)
+          return context.json(
+            {
+              ok: false,
+              error: {
+                code: "SESSION_CATALOG_UNAVAILABLE",
+                message: "Global session catalog is not configured",
+              },
+            },
+            501,
+          );
+        const terminal = await options.createForSession(body.sessionId, size);
+        return context.json({ ok: true, terminal }, 201);
+      }
       let requested = context.req.header(REQUEST_DIRECTORY_HEADER);
       if (
         requested !== undefined &&
@@ -170,8 +205,7 @@ export function registerTerminalRoutes(
           : await resolveWorkspaceScope(requested);
       const terminal = await options.manager.create({
         directory,
-        cols: body.cols as number,
-        rows: body.rows as number,
+        ...size,
       });
       return context.json({ ok: true, terminal }, 201);
     } catch (error) {

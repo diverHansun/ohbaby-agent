@@ -11,9 +11,19 @@ import {
   REQUEST_DIRECTORY_ENCODING_HEADER,
   REQUEST_DIRECTORY_ENCODING_PERCENT_UTF8,
   REQUEST_DIRECTORY_HEADER,
+  type TerminalCreateRequest,
+  type TerminalInfo,
+  type UiSessionArchiveImpact,
   type UiBackendClient,
 } from "ohbaby-sdk";
 import {
+  assertArchivedRoot,
+  countSessionFiles,
+  KeyLockManager,
+  prepareExecutionDirectory,
+  resolveSessionOwnerId,
+  sessionExecutionTarget,
+  sessionTargetWorkingDirectory,
   createSessionIdGenerator,
   SessionArchiveError,
   SessionMovedError,
@@ -21,6 +31,7 @@ import {
   collectCleanup,
   ensureDefaultDirectory,
   isDefaultDirectory,
+  type CoreSession,
   type SessionWorkspaceMovePlan,
   type CleanupResult,
   type CleanupTaskResult,
@@ -56,6 +67,7 @@ import {
 } from "../workspace-scope.js";
 import { isAuthorizedDaemonRequest } from "../../auth/token.js";
 import { isAllowedDaemonHost } from "../../auth/host-check.js";
+import { TerminalError } from "../../terminal/errors.js";
 import { TerminalManager } from "../../terminal/terminal-manager.js";
 import {
   registerTerminalRoutes,
@@ -177,6 +189,8 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   }
   private readonly app = new Hono();
   private readonly terminalManager = new TerminalManager();
+  // Hold through PTY spawn/termination so permanent deletion cannot race a pending owner.
+  private readonly sessionLifecycle = new KeyLockManager();
   private readonly maintenanceAdmission = new MaintenanceAdmission();
   private readonly appHandle: DaemonServerAppHandle;
   private readonly instanceStore:
@@ -365,11 +379,19 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         }
       });
     }
+    const catalog = this.options.sessionCatalog;
     registerTerminalRoutes(this.app, {
       manager: this.terminalManager,
       host: this.options.host,
       authToken: this.options.authToken,
+      createForSession: catalog
+        ? (id, size): Promise<TerminalInfo> =>
+            this.createSessionTerminal(catalog, id, size)
+        : undefined,
     });
+    this.app.get("/v1/sessions/:sessionId/archive-impact", (context) =>
+      this.sessionArchiveImpact(context),
+    );
     if (!this.instanceStore) {
       this.app.all("*", (context) => this.appHandle.app.fetch(context.req.raw));
       return;
@@ -779,6 +801,11 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
 
   /** Global session routes report typed failures; anything else is a server error. */
   private globalSessionFailure(context: Context, error: unknown): Response {
+    if (error instanceof TerminalError)
+      return context.json(
+        { ok: false, error: { code: error.code, message: error.message } },
+        error.status,
+      );
     const status = globalSessionErrorStatus(error);
     if (status === 500) throw error;
     const failure = error as {
@@ -841,6 +868,58 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     }
   }
 
+  private async createSessionTerminal(
+    catalog: GlobalSessionCatalog,
+    sessionId: string,
+    size: TerminalCreateRequest,
+  ): Promise<TerminalInfo> {
+    const active = (id: string): CoreSession => {
+      const session = catalog.get(id);
+      if (!session) throw new SessionArchiveError("SESSION_NOT_FOUND", id);
+      if (session.status === "archived")
+        throw new SessionArchiveError("SESSION_ARCHIVED", id);
+      return session;
+    };
+    const ownerId = await resolveSessionOwnerId(active(sessionId), (id) =>
+      Promise.resolve(active(id)),
+    );
+    return this.sessionLifecycle.exclusive(ownerId, async () => {
+      active(sessionId);
+      const owner = active(ownerId);
+      const directory = await prepareExecutionDirectory(
+        sessionExecutionTarget(
+          ownerId,
+          sessionTargetWorkingDirectory(owner),
+          owner.workspaceDirectory,
+        ),
+      );
+      return this.terminalManager.create({
+        ...size,
+        sessionId: ownerId,
+        directory,
+      });
+    });
+  }
+
+  private async sessionArchiveImpact(context: Context): Promise<Response> {
+    const catalog = this.globalSessionCatalog(context);
+    if (catalog instanceof Response) return catalog;
+    const id = context.req.param("sessionId") ?? "";
+    try {
+      assertArchivedRoot(catalog.get(id), id);
+      const scratchFileCount = await countSessionFiles(
+        id,
+        context.req.raw.signal,
+      );
+      assertArchivedRoot(catalog.get(id), id);
+      return context.json({
+        scratchFileCount,
+      } satisfies UiSessionArchiveImpact);
+    } catch (error) {
+      return this.globalSessionFailure(context, error);
+    }
+  }
+
   private async restoreArchivedSession(context: Context): Promise<Response> {
     const catalog = this.globalSessionCatalog(context);
     if (catalog instanceof Response) return catalog;
@@ -861,12 +940,15 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         (info) => info.isDirectory(),
         () => false,
       );
-      const session = await catalog.restore(sessionId, {
-        workspaceAvailable,
-        nextDirectoryExists,
-        defaultDirectory: await ensureDefaultDirectory(),
-        now: this.options.now(),
-      });
+      const defaultDirectory = await ensureDefaultDirectory();
+      const session = await this.sessionLifecycle.exclusive(sessionId, () =>
+        catalog.restore(sessionId, {
+          workspaceAvailable,
+          nextDirectoryExists,
+          defaultDirectory,
+          now: this.options.now(),
+        }),
+      );
       if (session.workspaceDirectory)
         await this.options.workspaceRegistry?.open(session.workspaceDirectory);
       return context.json({ ok: true, session: toUiGlobalSession(session) });
@@ -879,7 +961,13 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     const catalog = this.globalSessionCatalog(context);
     if (catalog instanceof Response) return catalog;
     try {
-      const result = await catalog.delete(context.req.param("sessionId") ?? "");
+      const id = context.req.param("sessionId") ?? "";
+      const result = await this.sessionLifecycle.exclusive(id, async () => {
+        assertArchivedRoot(catalog.get(id), id);
+        await catalog.prepareDelete?.(id);
+        await this.terminalManager.closeForSession(id);
+        return catalog.delete(id);
+      });
       return context.json({ ok: true, deletedSessionIds: result.sessionIds });
     } catch (error) {
       return this.globalSessionFailure(context, error);

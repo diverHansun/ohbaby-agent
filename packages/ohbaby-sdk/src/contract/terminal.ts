@@ -1,6 +1,13 @@
-/** User terminals belong to the daemon, independently of agent sessions. */
+export interface TerminalCreateRequest {
+  readonly cols: number;
+  readonly rows: number;
+  readonly sessionId?: string;
+}
+
+/** Workspace-header terminals have no owner. Session terminals follow their root session. */
 export interface TerminalInfo {
   readonly id: string;
+  readonly sessionId?: string;
   readonly directory: string;
   readonly title: string;
   readonly shell: string;

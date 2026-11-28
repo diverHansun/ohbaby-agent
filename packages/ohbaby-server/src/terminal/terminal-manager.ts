@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
-import { TERMINAL_ERROR_CODES, type TerminalInfo } from "ohbaby-sdk";
+import {
+  TERMINAL_ERROR_CODES,
+  type TerminalCreateRequest,
+  type TerminalInfo,
+} from "ohbaby-sdk";
 import type { TerminalPty } from "./pty.js";
 import { TerminalError } from "./errors.js";
 import { TerminalSession } from "./terminal-session.js";
 
-interface CreateOptions {
+interface CreateOptions extends TerminalCreateRequest {
   directory: string;
-  cols: number;
-  rows: number;
 }
 interface ManagerOptions {
   createPty?: (
@@ -78,6 +80,9 @@ export class TerminalManager {
       const id = randomUUID();
       const info: TerminalInfo = {
         id,
+        ...(options.sessionId === undefined
+          ? {}
+          : { sessionId: options.sessionId }),
         directory: options.directory,
         title:
           resolve(options.directory) === resolve(homedir())
@@ -136,6 +141,12 @@ export class TerminalManager {
         ),
       );
     return session.close(force);
+  }
+
+  async closeForSession(sessionId: string): Promise<void> {
+    for (const terminal of this.terminals.values()) {
+      if (terminal.info.sessionId === sessionId) await terminal.close(true);
+    }
   }
 
   closeAdmission(): void {

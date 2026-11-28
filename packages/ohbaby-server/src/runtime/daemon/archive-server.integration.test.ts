@@ -1,21 +1,30 @@
+import * as nativeTerminal from "../../terminal/pty.js";
+import { TerminalError } from "../../terminal/errors.js";
+import { TerminalManager } from "../../terminal/terminal-manager.js";
 import { GitSnapshotEngine } from "../../../../ohbaby-agent/src/snapshot/diff-engine.js";
-import type { UiGlobalSessionPage } from "ohbaby-sdk";
+import { once } from "node:events";
+import WebSocket from "ws";
+import type { TerminalInfo, UiGlobalSessionPage } from "ohbaby-sdk";
 import {
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  KeyLockManager,
   cleanupDeletedSessionFiles,
   commitSessionWorkspaceMove,
   createWorkspaceRegistryStore,
   deleteArchivedSession,
+  recoverArchivedSessionShellJobs,
   getGlobalSession,
   listGlobalSessions,
   planSessionWorkspaceMove,
@@ -68,7 +77,7 @@ function add(
     )
     .run(id, workspace, workspace, parent, id, status);
 }
-async function start(withRegistry = true): Promise<void> {
+async function start(withRegistry = true, single = false): Promise<void> {
   const backend = {
     dispose: vi.fn(),
     subscribeEvents: () => vi.fn(),
@@ -95,24 +104,27 @@ async function start(withRegistry = true): Promise<void> {
     backend,
     port: 0,
     scopeRoot: workspace,
-    createWorkspaceBackend: loadWorkspace,
+    createWorkspaceBackend: single ? undefined : loadWorkspace,
     workspaceRegistry: withRegistry
       ? createWorkspaceRegistryStore()
       : undefined,
-    sessionCatalog: {
-      list: listGlobalSessions,
-      search: searchGlobalSessions,
-      get: getGlobalSession,
-      planMove: (id, directory, leaveTo) =>
-        planSessionWorkspaceMove(id, directory, undefined, leaveTo),
-      commitMove: commitSessionWorkspaceMove,
-      restore: restoreArchivedSession,
-      delete: async (id) => {
-        const result = await deleteArchivedSession(id);
-        await cleanupDeletedSessionFiles(result, { log: cleanupLog });
-        return result;
-      },
-    },
+    sessionCatalog: single
+      ? undefined
+      : {
+          list: listGlobalSessions,
+          search: searchGlobalSessions,
+          get: getGlobalSession,
+          planMove: (id, directory, leaveTo) =>
+            planSessionWorkspaceMove(id, directory, undefined, leaveTo),
+          commitMove: commitSessionWorkspaceMove,
+          restore: restoreArchivedSession,
+          prepareDelete: recoverArchivedSessionShellJobs,
+          delete: async (id) => {
+            const result = await deleteArchivedSession(id);
+            await cleanupDeletedSessionFiles(result, { log: cleanupLog });
+            return result;
+          },
+        },
   });
   await server.start();
 }
@@ -267,4 +279,211 @@ it("rejects busy archived deletion and tolerates post-commit cleanup failures", 
   expect(await deleted.json()).toMatchObject({ deletedSessionIds: ["root"] });
   expect(getGlobalSession("root")).toBeNull();
   expect(cleanupLog).toHaveBeenCalledOnce();
+});
+
+async function openTerminal(
+  sessionId: string,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
+  return fetch(`${server.url}/v1/terminals`, {
+    method: "POST",
+    headers: {
+      ...headers,
+      "content-type": "application/json",
+      ...extraHeaders,
+    },
+    body: JSON.stringify({ cols: 80, rows: 24, sessionId }),
+  });
+}
+
+it("requires auth before reporting unavailable session features in a single workspace", async () => {
+  await start(false, true);
+  const url = `${server.url}/v1/sessions/root/archive-impact`;
+  expect((await fetch(url)).status).toBe(401);
+  expect((await fetch(url, { headers })).status).toBe(501);
+  expect((await openTerminal("root")).status).toBe(501);
+});
+
+it("restricts the impact lookup to the original archived root and counts only regular scratch files", async () => {
+  add("root");
+  add("active", "active");
+  add("child", "archived", "root");
+  add("side");
+  getDatabase().exec(
+    `UPDATE session SET data = '{"sideChat":{"mainSessionId":"root"}}' WHERE id = 'side'`,
+  );
+  const scratch = join(root, "home", "sessions", "root", "scratch");
+  await start();
+  const impact = (id: string): Promise<Response> =>
+    fetch(`${server.url}/v1/sessions/${id}/archive-impact`, { headers });
+  for (const [id, status, code] of [
+    ["active", 409, "SESSION_NOT_ARCHIVED"],
+    ["child", 409, "SESSION_NOT_ROOT"],
+    ["side", 409, "SESSION_NOT_ROOT"],
+    ["missing", 404, "SESSION_NOT_FOUND"],
+  ] as const) {
+    const response = await impact(id);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error: { code } });
+  }
+  expect(await (await impact("root")).json()).toEqual({ scratchFileCount: 0 });
+  await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+  await mkdir(join(scratch, "sub"), { recursive: true });
+  await writeFile(join(scratch, "sub", "nested"), "nested");
+  await writeFile(join(scratch, "visible"), "visible");
+  await writeFile(join(workspace, "outside"), "outside");
+  await symlink(
+    workspace,
+    join(scratch, "redirect"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  expect(await (await impact("root")).json()).toEqual({ scratchFileCount: 2 });
+  expect(loadWorkspace).not.toHaveBeenCalled();
+});
+
+it("starts fresh session terminals in separate scratch roots and closes only the deleted owner's terminals", async () => {
+  add("first", "active");
+  add("second", "active");
+  add("archived");
+  getDatabase()
+    .prepare(
+      "UPDATE session SET workspace_directory = NULL, working_directory = ? WHERE status = 'active'",
+    )
+    .run(resolveDefaultDirectory());
+  await start();
+  for (const [id, status, code] of [
+    ["missing", 404, "SESSION_NOT_FOUND"],
+    ["archived", 409, "SESSION_ARCHIVED"],
+  ] as const) {
+    const response = await openTerminal(id);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error: { code } });
+  }
+  for (const sessionId of ["first", "second"]) {
+    const response = await openTerminal(sessionId, {
+      "x-ohbaby-directory": "%broken",
+      "x-ohbaby-directory-encoding": "percent-utf8",
+    });
+    expect(response.status).toBe(201);
+    const { terminal } = (await response.json()) as { terminal: TerminalInfo };
+    const scratch = join(root, "home", "sessions", sessionId, "scratch");
+    expect(terminal).toMatchObject({ sessionId, directory: scratch });
+    const socket = new WebSocket(
+      `${server.url.replace("http:", "ws:")}/v1/terminals/${terminal.id}/attach`,
+      [
+        `ohbaby.bearer.${Buffer.from("test-token").toString("base64url")}`,
+        "ohbaby.terminal.v1",
+      ],
+    );
+    try {
+      await once(socket, "message");
+      const command =
+        process.platform === "win32"
+          ? `Set-Content -Path result.csv -Value '${sessionId}' -Encoding ascii\r`
+          : `echo '${sessionId}' > result.csv\r`;
+      socket.send(JSON.stringify({ type: "input", data: command }));
+      await expect
+        .poll(async () =>
+          (
+            await readFile(join(scratch, "result.csv"), "utf8").catch(() => "")
+          ).trim(),
+        )
+        .toBe(sessionId);
+    } finally {
+      socket.close();
+    }
+  }
+  getDatabase()
+    .prepare(
+      "UPDATE session SET workspace_directory = ?, pending_working_directory = ? WHERE id = 'first'",
+    )
+    .run(workspace, workspace);
+  const moved = await openTerminal("first");
+  expect(moved.status).toBe(201);
+  expect(await moved.json()).toMatchObject({
+    terminal: { sessionId: "first", directory: workspace },
+  });
+  getDatabase().exec(
+    "UPDATE session SET status = 'archived' WHERE id = 'first'",
+  );
+  const result = await fetch(`${server.url}/v1/sessions/first`, {
+    method: "DELETE",
+    headers,
+  });
+  expect(result.status).toBe(200);
+  const remaining = (await (
+    await fetch(`${server.url}/v1/terminals`, { headers })
+  ).json()) as { terminals: TerminalInfo[] };
+  expect(remaining.terminals.map((t) => t.sessionId)).toEqual(["second"]);
+  await expect(
+    stat(join(root, "home", "sessions", "first")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await readFile(
+      join(root, "home", "sessions", "second", "scratch", "result.csv"),
+      "utf8",
+    ),
+  ).toContain("second");
+  expect(loadWorkspace).not.toHaveBeenCalled();
+}, 25000);
+
+it("drains a pending owner spawn before deleting and preserves the files on an unconfirmed close", async () => {
+  add("pending", "active");
+  getDatabase()
+    .prepare(
+      "UPDATE session SET workspace_directory = NULL, working_directory = ? WHERE id = 'pending'",
+    )
+    .run(resolveDefaultDirectory());
+  await start();
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const create = nativeTerminal.createTerminalPty;
+  const spawning = vi
+    .spyOn(nativeTerminal, "createTerminalPty")
+    .mockImplementationOnce(async (options) => {
+      await gate;
+      return create(options);
+    });
+  const creating = openTerminal("pending");
+  await expect.poll(() => spawning.mock.calls.length).toBe(1);
+  getDatabase().exec(
+    "UPDATE session SET status = 'archived' WHERE id = 'pending'",
+  );
+  const scratch = join(root, "home", "sessions", "pending", "scratch");
+  await writeFile(join(scratch, "result.csv"), "still here");
+  const remove = (): Promise<Response> =>
+    fetch(`${server.url}/v1/sessions/pending`, { method: "DELETE", headers });
+  const close = vi
+    .spyOn(TerminalManager.prototype, "closeForSession")
+    .mockRejectedValueOnce(
+      new TerminalError("TERMINAL_CLOSE_FAILED", "unconfirmed", 500),
+    );
+  const locks = vi.spyOn(KeyLockManager.prototype, "exclusive");
+  const deletion = remove();
+  try {
+    await expect
+      .poll(() => locks.mock.calls.some(([id]) => id === "pending"))
+      .toBe(true);
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    resume();
+  }
+  expect((await creating).status).toBe(201);
+  const failed = await deletion;
+  expect(failed.status).toBe(500);
+  expect(await failed.json()).toMatchObject({
+    error: { code: "TERMINAL_CLOSE_FAILED" },
+  });
+  expect(getGlobalSession("pending")?.status).toBe("archived");
+  expect(await readFile(join(scratch, "result.csv"), "utf8")).toBe(
+    "still here",
+  );
+  close.mockRestore();
+  expect((await remove()).status).toBe(200);
+  await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await (await fetch(`${server.url}/v1/terminals`, { headers })).json(),
+  ).toMatchObject({ terminals: [] });
 });

@@ -178,10 +178,11 @@ function sameFile(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-export async function listSessionFiles(
+async function forEachSessionFile(
   ownerSessionId: string,
+  onFile: (relativePath: string, stats: Stats) => void,
   signal?: AbortSignal,
-): Promise<readonly SessionFileEntry[]> {
+): Promise<void> {
   try {
     signal?.throwIfAborted();
     let scratch: string;
@@ -194,10 +195,9 @@ export async function listSessionFiles(
         "code" in error &&
         error.code === "ENOENT"
       )
-        return [];
+        return;
       throw error;
     }
-    const files: SessionFileEntry[] = [];
     async function visit(
       directory: string,
       relativeDirectory: string,
@@ -218,12 +218,7 @@ export async function listSessionFiles(
         const stats = await scratchEntry(scratch, relative);
         if (stats.isDirectory())
           await visit(path.join(scratch, relative), relative);
-        else if (stats.isFile())
-          files.push({
-            path: relative,
-            size: stats.size,
-            modifiedAt: stats.mtime.toISOString(),
-          });
+        else if (stats.isFile()) onFile(relative, stats);
         else invalidPath();
       }
       if (
@@ -235,12 +230,43 @@ export async function listSessionFiles(
     await visit(scratch, "");
     if ((await sessionScratch(ownerSessionId)) !== scratch) invalidPath();
     signal?.throwIfAborted();
-    return files.sort((a, b) =>
-      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-    );
   } catch (error) {
     fileError(error);
   }
+}
+
+export async function countSessionFiles(
+  ownerSessionId: string,
+  signal?: AbortSignal,
+): Promise<number> {
+  let count = 0;
+  await forEachSessionFile(
+    ownerSessionId,
+    () => {
+      count += 1;
+    },
+    signal,
+  );
+  return count;
+}
+
+export async function listSessionFiles(
+  ownerSessionId: string,
+  signal?: AbortSignal,
+): Promise<readonly SessionFileEntry[]> {
+  const files: SessionFileEntry[] = [];
+  await forEachSessionFile(
+    ownerSessionId,
+    (path, stats) => {
+      files.push({
+        path,
+        size: stats.size,
+        modifiedAt: stats.mtime.toISOString(),
+      });
+    },
+    signal,
+  );
+  return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 function imageContentType(bytes: Buffer): string | undefined {

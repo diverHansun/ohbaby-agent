@@ -3,7 +3,9 @@ export type {
   UiCommandRecord,
   UiCommandRecorder,
 } from "./host/command-record.js";
+export { KeyLockManager } from "./services/storage/lock-manager.js";
 export {
+  countSessionFiles,
   listSessionFiles,
   readSessionFile,
   SessionFileError,
@@ -257,6 +259,7 @@ export {
 export { startModelEntryDiscovery } from "./config/llm/apply-active-model-config.js";
 
 export {
+  assertArchivedRoot,
   restoreArchivedSession,
   deleteArchivedSession,
   recoverArchivedSessionShellJobs,
