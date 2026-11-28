@@ -67,6 +67,7 @@ export class McpManager {
   private invalidationPromise: Promise<void> | null = null;
   private initialized = false;
   private settingsVersion?: string;
+  private pendingSettings?: { version: string; work: Promise<void> };
   private generation = 0;
   private tools: readonly McpTool[] | null = null;
 
@@ -123,20 +124,41 @@ export class McpManager {
   }
 
   hasStarted(): boolean {
-    return this.initialized || this.initPromise !== null;
+    return (
+      this.initialized ||
+      this.initPromise !== null ||
+      this.pendingSettings !== undefined
+    );
   }
 
   /** Keep an unused manager lazy. Reload live connections only when their own settings change. */
-  async applySettingsVersion(version: string, force = false): Promise<void> {
+  applySettingsVersion(version: string, force = false): Promise<void> {
+    const pending = this.pendingSettings;
+    if (pending?.version === version) return pending.work;
     if (
-      force ||
-      (this.hasStarted() &&
-        this.settingsVersion !== undefined &&
-        this.settingsVersion !== version)
+      !pending &&
+      !force &&
+      (!this.hasStarted() ||
+        this.settingsVersion === undefined ||
+        this.settingsVersion === version)
     ) {
-      await this.reload();
+      this.settingsVersion = version;
+      return Promise.resolve();
     }
-    this.settingsVersion = version;
+    // One manager serves several workspaces. Order distinct edits locally and
+    // let callers observing the same edit wait for its connections and menus.
+    const previous = pending?.work.catch(() => undefined) ?? Promise.resolve();
+    const work = previous
+      .then(async () => {
+        await this.reload();
+        this.settingsVersion = version;
+      })
+      .finally(() => {
+        if (this.pendingSettings?.work === work)
+          this.pendingSettings = undefined;
+      });
+    this.pendingSettings = { version, work };
+    return work;
   }
 
   static resetInstancesForTest(): void {
@@ -339,6 +361,7 @@ export class McpManager {
   }
 
   async dispose(): Promise<void> {
+    await this.pendingSettings?.work.catch(this.onError);
     if (this.invalidationPromise) {
       await this.invalidationPromise;
     }

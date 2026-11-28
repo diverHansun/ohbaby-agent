@@ -786,6 +786,36 @@ describe("McpManager", () => {
 });
 
 describe("MCP explicit reload completion", () => {
+  it("joins a shared version reload and applies the next version only after it finishes", async () => {
+    const manager = new McpManager("shared", {
+      loadConfig: (): Promise<McpServersConfig> =>
+        Promise.resolve({ mcpServers: {} }),
+    });
+    await manager.applySettingsVersion("v1");
+    await manager.getAllTools();
+    const reload = vi.spyOn(manager, "reload");
+    const entered = createDeferred();
+    const release = createDeferred();
+    const unsubscribe = manager.onChange(async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    try {
+      const first = manager.applySettingsVersion("v2");
+      await entered.promise;
+      const same = manager.applySettingsVersion("v2");
+      const next = manager.applySettingsVersion("v3");
+      release.resolve();
+      await Promise.all([first, same, next]);
+      await manager.applySettingsVersion("v3");
+      expect(reload).toHaveBeenCalledTimes(2);
+    } finally {
+      release.resolve();
+      unsubscribe();
+      await manager.dispose();
+    }
+  });
+
   it("disconnects the previous client, initializes the new config, and awaits tool consumers", async () => {
     let name = "old";
     const gate = createDeferred();

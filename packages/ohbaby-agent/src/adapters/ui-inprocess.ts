@@ -1319,8 +1319,10 @@ export function createInProcessUiBackendClient(
         configProjectDirectory === null
           ? undefined
           : McpManager.getInstance(configProjectDirectory);
-      await projectMcpManager?.applySettingsVersion(mcpVersion);
-      await globalMcpManager.applySettingsVersion(globalMcpVersion);
+      await Promise.all([
+        globalMcpManager.applySettingsVersion(globalMcpVersion),
+        projectMcpManager?.applySettingsVersion(mcpVersion),
+      ]);
       const skillRegistryWasLoaded = skillRegistryPromise !== undefined;
       const globalSkillRegistryWasLoaded =
         globalSkillRegistryPromise !== undefined;
@@ -6076,9 +6078,11 @@ export function createInProcessUiBackendClient(
           configProjectDirectory === null
             ? version
             : (await settingsConfigVersion(null)).mcp;
-        await manager.applySettingsVersion(version, true);
-        if (manager !== globalManager)
-          await globalManager.applySettingsVersion(globalVersion);
+        await Promise.all([
+          manager.applySettingsVersion(version, true),
+          manager !== globalManager &&
+            globalManager.applySettingsVersion(globalVersion),
+        ]);
         status = await readSettingsMcpStatus(manager);
         return version;
       });

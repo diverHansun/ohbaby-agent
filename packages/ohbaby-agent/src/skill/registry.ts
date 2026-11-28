@@ -30,17 +30,26 @@ export class SkillRegistry implements SkillRegistryPort {
     this.loader = options.loader ?? new SkillLoader();
   }
 
+  private scan(): Promise<Map<string, SkillInfo>> {
+    const loading = Promise.resolve()
+      .then(async () => {
+        const signature = await this.loader.getSignature?.();
+        const next = await this.loader.scan();
+        if (this.loading === loading) {
+          this.signature = signature;
+          this.cache = next;
+        }
+        return next;
+      })
+      .finally(() => {
+        if (this.loading === loading) this.loading = undefined;
+      });
+    this.loading = loading;
+    return loading;
+  }
+
   private async getCache(): Promise<Map<string, SkillInfo>> {
-    if (this.cache) {
-      return this.cache;
-    }
-    this.loading ??= (async (): Promise<Map<string, SkillInfo>> => {
-      this.signature = await this.loader.getSignature?.();
-      return this.loader.scan();
-    })();
-    this.cache = await this.loading;
-    this.loading = undefined;
-    return this.cache;
+    return this.cache ?? this.loading ?? this.scan();
   }
 
   async all(): Promise<readonly SkillInfo[]> {
@@ -128,14 +137,12 @@ export class SkillRegistry implements SkillRegistryPort {
 
   async reload(directories?: readonly SkillSearchDirectory[]): Promise<void> {
     if (directories) this.loader.setDirectories?.(directories);
-    const signature = await this.loader.getSignature?.();
-    const next = await this.loader.scan();
+    const previous = this.cache;
+    const next = await this.scan();
+    if (this.cache !== next) return;
     const changed =
       JSON.stringify([...next.values()].sort(byName)) !==
-      JSON.stringify([...(this.cache?.values() ?? [])].sort(byName));
-    this.cache = next;
-    this.signature = signature;
-    this.loading = undefined;
+      JSON.stringify([...(previous?.values() ?? [])].sort(byName));
     if (changed) await this.notifyChanged();
   }
 

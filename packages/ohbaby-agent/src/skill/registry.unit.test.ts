@@ -33,6 +33,44 @@ function makeContent(info: SkillInfo): SkillContent {
 }
 
 describe("SkillRegistry", () => {
+  it.each(["listNames", "reload"] as const)(
+    "keeps a newer scan when an older %s finishes later",
+    async (method) => {
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const entered = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const skills = (name: string): Map<string, SkillInfo> =>
+        new Map([[name, { ...baseSkill, name }]]);
+      const scan = vi.fn(() => Promise.resolve(skills("new")));
+      scan.mockImplementationOnce(async () => {
+        started();
+        await gate;
+        return skills("old");
+      });
+      const registry = new SkillRegistry({
+        loader: {
+          scan,
+          loadContent: (info): Promise<SkillContent> =>
+            Promise.resolve(makeContent(info)),
+        },
+      });
+      const old = registry[method]();
+      try {
+        await entered;
+        await registry.reload();
+      } finally {
+        release();
+        await old;
+      }
+      expect(await registry.listNames()).toEqual(["new"]);
+    },
+  );
+
   it("caches scan results until invalidated and filters trigger paths independently", async () => {
     let scanCount = 0;
     const agentOnly = {
