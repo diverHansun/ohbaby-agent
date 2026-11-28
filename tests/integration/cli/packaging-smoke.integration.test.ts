@@ -832,6 +832,21 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
   expect(cliImportResult.stdout).toBe("");
   expect(cliImportResult.stderr).toBe("");
 
+  const filesSmoke = await runCommand({
+    command: process.execPath,
+    args: [
+      join(
+        repoRoot,
+        "tests/integration/cli/fixtures/installed-session-files.mjs",
+      ),
+      join(installedCliPackage, "dist", "bin.js"),
+    ],
+    cwd: cliCwd,
+    env: isolatedEnv,
+    timeoutMs: 120_000,
+  });
+  expectSuccess(filesSmoke, "installed daemon session file isolation");
+
   if (process.platform === "win32") {
     const jobSmokePath = join(
       installedCliPackage,
