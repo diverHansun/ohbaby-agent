@@ -239,6 +239,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       () => this.settingsDirectory(),
     );
     this.watchCatalogTriggers();
+    this.watchCommittedMoves();
     this.watchSettingsEvents();
     this.ready = this.initialize();
   }
@@ -1040,6 +1041,39 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       document.removeEventListener("visibilitychange", onVisible);
       clearInterval(poll);
     });
+  }
+
+  /**
+   * Follows the open chat once its move is committed elsewhere, for example
+   * by another page's next turn (06 §3: refresh the client binding). The old
+   * instance no longer serves it: its view, Files and terminals would be
+   * stale. While the move still waits for a turn here, both directories
+   * count, so a running turn keeps its approvals and Stop.
+   */
+  private watchCommittedMoves(): void {
+    let followed: string | undefined;
+    const check = (): void => {
+      const sessionId = this.boundSessionId();
+      const directory = this.instance.directory;
+      if (sessionId === null || directory === null) return;
+      const row = this.catalog
+        .getSnapshot()
+        .sessions.find((session) => session.id === sessionId);
+      if (
+        row === undefined ||
+        row.workingDirectory === directory ||
+        row.pendingWorkingDirectory === directory
+      )
+        return;
+      const target = globalSessionRequestDirectory(row);
+      const key = `${sessionId}\n${target}`;
+      if (followed === key) return;
+      followed = key;
+      this.instance
+        .followMove(sessionId, target, this.instance.selection)
+        .catch(() => undefined);
+    };
+    this.cleanups.push(this.catalog.subscribe(check));
   }
 
   /**

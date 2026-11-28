@@ -649,6 +649,36 @@ describe("reopening a chat that moves after its turn (F-12)", () => {
     expect(instanceDirectory(runtime)).toBe("/b");
   });
 
+  it("follows the chat once another page's next turn commits the move", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.running.add("s1");
+    const runtime = start(daemon);
+    await runtime.ready;
+    await runtime.openSession("s1");
+    await waitForSession(runtime, "s1");
+    expect(instanceDirectory(runtime)).toBe("/a");
+
+    // Another page started the next turn in /b: the move is no longer pending.
+    daemon.running.delete("s1");
+    daemon.sessions.set("s1", session("s1", "/b", "/b"));
+    await runtime.refreshCatalog();
+    await vi.waitFor(() => {
+      expect(instanceDirectory(runtime)).toBe("/b");
+    });
+    await waitForSession(runtime, "s1");
+  });
+
+  it("stays put while the move still waits for the turn", async () => {
+    const daemon = fakeDaemon([moving()]);
+    daemon.running.add("s1");
+    const runtime = start(daemon);
+    await runtime.ready;
+    await runtime.openSession("s1");
+    await waitForSession(runtime, "s1");
+    await runtime.refreshCatalog();
+    expect(instanceDirectory(runtime)).toBe("/a");
+  });
+
   it("asks for the owner only while a move is pending", async () => {
     const daemon = fakeDaemon([session("s2", "/c", "/c")]);
     const runtime = start(daemon);
