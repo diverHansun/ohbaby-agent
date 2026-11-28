@@ -45,6 +45,7 @@ function fixture(
       const child = new ChildProcess();
       queueMicrotask(() => {
         child.emit("spawn");
+        child.emit("close", 0, null);
       });
       return child;
     },
@@ -105,6 +106,31 @@ describe("external editor and file manager handoff", () => {
     expect(spawn.mock.calls.every(([, , opts]) => opts.shell === false)).toBe(
       true,
     );
+  });
+
+  it("reports when macOS open starts but cannot hand the file to the cached editor", async () => {
+    const editor = "/Applications/Cursor.app/Contents/MacOS/Cursor";
+    const { service, files, spawn } = fixture("darwin", {}, [
+      "/usr/bin/open",
+      editor,
+    ]);
+    expect((await service.capabilities()).editors).toHaveLength(1);
+    files.delete(editor);
+    spawn.mockImplementationOnce(() => {
+      const child = new ChildProcess();
+      queueMicrotask(() => {
+        child.emit("spawn");
+        child.emit("close", 1, null);
+      });
+      return child;
+    });
+    await expect(
+      open(service, "/work/note.md", "cursor"),
+    ).rejects.toMatchObject({
+      code: "OPEN_TARGET_UNAVAILABLE",
+      status: 400,
+    });
+    expect((await service.capabilities()).editors).toEqual([]);
   });
 
   it("resolves a Windows CLI shim to the installed exe and hides orphan batch files", async () => {

@@ -158,6 +158,17 @@ export class ExternalOpenService {
             : {}),
         });
         child.once("error", reject);
+        if (
+          this.platform === "darwin" &&
+          launcher.executable === "/usr/bin/open"
+        ) {
+          // open exits after Launch Services accepts or rejects the request.
+          child.once("close", (code) => {
+            if (code === 0) resolve();
+            else reject(new Error("macOS open failed"));
+          });
+          return;
+        }
         child.once("spawn", () => {
           child.unref();
           resolve();
