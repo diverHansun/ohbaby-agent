@@ -427,22 +427,3 @@ button.ohb-root-picker:hover,
   max-width: 100%;
   object-fit: contain;
 }
-
-/* The tree's menu is a compact tool menu, a step below the app's own menus
-   (03 §4.3); its second level steps down again (shared.css .ohb-submenu). */
-.ohb-menu.ohb-file-menu:not(.is-sheet) {
-  min-width: 136px;
-  padding: 3px;
-}
-
-.ohb-menu.ohb-file-menu:not(.is-sheet) [role="menuitem"] {
-  font-size: 12.5px;
-  gap: 7px;
-  min-height: 28px;
-  padding: 0 8px;
-}
-
-.ohb-menu.ohb-file-menu:not(.is-sheet) .ohb-menu-arrow {
-  height: 12px;
-  width: 12px;
-}

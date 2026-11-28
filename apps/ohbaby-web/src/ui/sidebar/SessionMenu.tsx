@@ -54,7 +54,7 @@ export function SessionMenu(props: {
         label="Move to workspace"
         title="Move to workspace"
         level="workspace"
-        className="ohb-session-menu"
+        className="ohb-session-menu is-compact is-nested"
         filterable={props.workspaces.length > 8}
         onClose={props.onClose}
         onEscape={back}
@@ -120,7 +120,7 @@ export function SessionMenu(props: {
         label="Export format"
         title={`Export ${props.title}`}
         level="export"
-        className="ohb-session-menu"
+        className="ohb-session-menu is-compact is-nested"
         onClose={props.onClose}
         onEscape={back}
       >
@@ -160,7 +160,7 @@ export function SessionMenu(props: {
       label={`Actions for ${props.title}`}
       title={props.title}
       level="main"
-      className="ohb-session-menu"
+      className="ohb-session-menu is-compact"
       {...(returned ? { focusSelector: `[data-menu-item='${returned}']` } : {})}
       onClose={props.onClose}
     >

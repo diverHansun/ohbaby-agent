@@ -14,6 +14,7 @@ export function WorkspaceMenu(props: {
       anchor={props.anchor}
       label={`Actions for ${props.title}`}
       title={props.title}
+      className="is-compact"
       onClose={props.onClose}
     >
       <button

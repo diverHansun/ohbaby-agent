@@ -53,7 +53,7 @@ export function FileMenu(props: {
       anchor={props.anchor}
       label={`Actions for ${entry.name}`}
       title={entry.name}
-      className="ohb-file-menu"
+      className="is-compact"
       onClose={props.onClose}
     >
       {apps.length > 0 ? (

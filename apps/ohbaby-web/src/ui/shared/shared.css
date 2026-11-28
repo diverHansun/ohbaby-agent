@@ -780,14 +780,43 @@
   min-width: 152px;
 }
 
-/* A second level reads one step quieter than the menu it opens from. */
-.ohb-menu.ohb-submenu {
+/* Tool menus beside a list (the file tree, sidebar rows) are a step below
+   the app's other menus, and each deeper level steps down again: the
+   fly-out submenu, or a level that replaces the first in place. The phone
+   sheet keeps its full size. */
+.ohb-menu.is-compact:not(.is-sheet) {
+  min-width: 136px;
+  padding: 3px;
+}
+
+.ohb-menu.is-compact:not(.is-sheet) [role="menuitem"] {
+  font-size: 12.5px;
+  gap: 7px;
+  min-height: 28px;
+  padding: 0 8px;
+}
+
+.ohb-menu.is-compact:not(.is-sheet) [role="menuitem"] svg {
+  height: 13px;
+  width: 13px;
+}
+
+.ohb-menu.ohb-submenu,
+.ohb-menu.is-compact.is-nested:not(.is-sheet) {
   min-width: 116px;
   padding: 3px;
 }
 
-.ohb-menu.ohb-submenu [role="menuitem"] {
+.ohb-menu.ohb-submenu [role="menuitem"],
+.ohb-menu.is-compact.is-nested:not(.is-sheet) [role="menuitem"] {
   font-size: 12px;
+  gap: 6px;
   min-height: 26px;
   padding: 0 8px;
+}
+
+.ohb-menu.ohb-submenu [role="menuitem"] svg,
+.ohb-menu.is-compact.is-nested:not(.is-sheet) [role="menuitem"] svg {
+  height: 12px;
+  width: 12px;
 }
