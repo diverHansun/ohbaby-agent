@@ -10,6 +10,7 @@ import type {
   AgentRunResult,
 } from "../../../packages/ohbaby-agent/src/core/agents/index.js";
 import type { Session } from "../../../packages/ohbaby-agent/src/services/session/index.js";
+import type { RunDirectories } from "../../../packages/ohbaby-agent/src/runtime/run-manager/index.js";
 import type { RuntimeAgent } from "../../../packages/ohbaby-agent/src/agents/types.js";
 import { InMemorySubagentInstanceStore } from "../../../packages/ohbaby-agent/src/agents/subagents/in-memory-store.js";
 import type {
@@ -47,6 +48,7 @@ const child: Session = {
 
 function createHostFixture(
   options: {
+    readonly requesterDirectories?: (runId: string) => RunDirectories;
     readonly getParentReasoning?: (
       sessionId: string,
       contextScopeId?: string,
@@ -113,10 +115,15 @@ function createHostFixture(
     onFatal: options.onFatal,
     resolveRequester: (
       input,
-    ): Promise<{ rootRunId: string; rootSessionId: string }> =>
+    ): Promise<{
+      rootRunId: string;
+      rootSessionId: string;
+      directories?: RunDirectories;
+    }> =>
       Promise.resolve({
         rootRunId: input.requesterRunId,
         rootSessionId: input.parentSessionId,
+        directories: options.requesterDirectories?.(input.requesterRunId),
       }),
     getParentReasoning: options.getParentReasoning,
     agentManager: { getRuntimeAgent },
@@ -233,6 +240,69 @@ async function runAndObserve(
 }
 
 describe("SessionSubagentHost", () => {
+  it("uses the calling turn's directories for spawn and send after recovery", async () => {
+    const scratch = "/storage/parent_1/scratch";
+    const { host, createInstance, store, turn } = createHostFixture({
+      requesterDirectories: (runId) =>
+        runId === "before-move"
+          ? {
+              directory: scratch,
+              projectRoot: "/default",
+              scratchIsWorkingDirectory: true,
+            }
+          : {
+              directory: "/new-project",
+              projectRoot: "/new-project",
+              scratchIsWorkingDirectory: false,
+            },
+    });
+    const common = {
+      parentSessionId: parent.id,
+      requesterMessageId: "requester-message",
+      requestId: "tool-call",
+      awaitResult: true,
+    };
+    const first = await host.spawn({
+      ...common,
+      requesterRunId: "before-move",
+      prompt: "inspect",
+      role: "explore",
+    });
+    if (!first.started) throw new Error("Expected a new execution");
+    expect(createInstance.mock.lastCall?.[0].projectRoot).toBe("/default");
+    expect(turn.mock.lastCall?.[0]).toMatchObject({
+      workdir: scratch,
+      scratchIsWorkingDirectory: true,
+    });
+
+    const subagentId = first.execution.subagentId;
+    const oldInput = { prompt: "interrupted", workdir: "/obsolete-default" };
+    await store.update(subagentId, {
+      status: "running",
+      currentInput: oldInput,
+      currentRunId: "interrupted",
+      pendingQueue: [oldInput],
+      updatedAt: 20,
+    });
+    await store.markInterrupted({
+      ownerId: "owner_current",
+      interruptedAt: 21,
+    });
+    const next = await host.send({
+      ...common,
+      requesterRunId: "after-move",
+      subagentId,
+      prompt: "continue",
+    });
+    expect(next.started).toBe(true);
+    expect(createInstance.mock.lastCall?.[0].projectRoot).toBe("/new-project");
+    expect(turn.mock.lastCall?.[0]).toMatchObject({
+      workdir: "/new-project",
+      scratchIsWorkingDirectory: false,
+    });
+    expect(turn).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves shutdown notification when the aborted turn settles before dispose", async () => {
     const executionStore = new InMemorySubagentExecutionStore();
     const { host, turn } = createHostFixture({ executionStore });

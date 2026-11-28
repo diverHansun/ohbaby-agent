@@ -354,6 +354,7 @@ describe("runAgent", () => {
       runModel: expect.objectContaining({ entryId: "fixture" }) as RunModel,
       agent: "build",
       directory: "D:/repo",
+      parentSessionId: "session_parent",
       projectRoot: "D:/repo",
       isSubagent: true,
       initiatingUserMessageId: "user_1",

@@ -6,6 +6,7 @@ import {
   MAX_SUBAGENT_TIMEOUT_MS,
 } from "./subagents/limits.js";
 import type { RunModel } from "../core/run-model.js";
+import type { RunDirectories } from "../runtime/run-manager/index.js";
 import { SubagentExecutionConflictError } from "./subagents/execution-store.js";
 import { createHash } from "node:crypto";
 import type {
@@ -86,6 +87,7 @@ interface ActiveSubagentState {
 }
 
 interface ActiveExecutionInput extends QueuedSubagentInput {
+  readonly directories?: RunDirectories;
   readonly runModel?: RunModel;
   readonly reasoning?: ReasoningIntent;
   readonly environment?: ToolExecutionEnvironment;
@@ -104,6 +106,7 @@ export interface SessionSubagentHostOptions {
     readonly rootRunId: string;
     readonly rootPromptId?: string;
     readonly goalId?: string | null;
+    readonly directories?: RunDirectories;
   }>;
   readonly onTerminal?: (
     record: SubagentExecutionRecord,
@@ -451,7 +454,7 @@ export class SessionSubagentHost {
     if (this.disposed) throw new Error("Subagent host is disposed");
     assertRequesterIdentity(input);
     const requestedTimeout = normalizeTimeoutMs(input.timeoutMs);
-    const root = await this.options.resolveRequester(input);
+    const { directories, ...root } = await this.options.resolveRequester(input);
     admission.rootRunId = root.rootRunId;
     this.assertRootOpen(root.rootRunId, input.parentSessionId);
     if (input.signal?.aborted)
@@ -618,6 +621,7 @@ export class SessionSubagentHost {
               record,
               prompt: input.prompt,
               environment: input.environment,
+              directories,
               timeoutMs,
               signal: lease?.controller.signal,
               reasoning: selected
@@ -1596,6 +1600,7 @@ export class SessionSubagentHost {
     record,
     prompt,
     environment,
+    directories,
     timeoutMs,
     signal,
     reasoning,
@@ -1606,6 +1611,7 @@ export class SessionSubagentHost {
     readonly record: SubagentInstanceRecord;
     readonly prompt: string;
     readonly environment?: ToolExecutionEnvironment;
+    readonly directories?: RunDirectories;
     readonly timeoutMs?: number;
     readonly signal?: AbortSignal;
     readonly reasoning?: ReasoningIntent;
@@ -1625,7 +1631,8 @@ export class SessionSubagentHost {
       signal,
       prompt,
       timeoutMs,
-      workdir: environment?.workdir,
+      workdir: directories?.directory ?? environment?.workdir,
+      directories,
     };
     const active = this.createActiveState(record.parentSessionId);
     active.currentExecution = entry;
@@ -1854,7 +1861,7 @@ export class SessionSubagentHost {
         maxSteps: runtimeAgent.config.maxSteps,
         modelId: runModel.client.config.model,
         parentSessionId: record.parentSessionId,
-        projectRoot: session.workingDirectory,
+        projectRoot: input.directories?.projectRoot ?? session.workingDirectory,
         sessionId: record.sessionId,
         type: "sub",
       });
@@ -1885,6 +1892,8 @@ export class SessionSubagentHost {
           signal: turnSignal,
           waitMode: "waitForCompletion",
           workdir: input.workdir,
+          scratchIsWorkingDirectory:
+            input.directories?.scratchIsWorkingDirectory,
           onInputReady: () => {
             if (input.executionId)
               this.leases.get(input.executionId)?.resolveReady();
@@ -2051,14 +2060,12 @@ export class SessionSubagentHost {
     const {
       runModel: _runModel,
       reasoning: _reasoning,
-      environment,
+      directories: _directories,
+      environment: _environment,
       signal: _signal,
       ...item
     } = input;
-    return {
-      ...item,
-      workdir: item.workdir ?? environment?.workdir,
-    };
+    return item;
   }
 
   private markOwnedInterrupted(

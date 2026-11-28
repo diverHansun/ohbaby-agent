@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import type {
   InterfaceProviderStreamEvent,
 } from "ohbaby-llm";
 import { ensureDefaultDirectory } from "../paths/index.js";
+import { resolveSessionStorageDir } from "../paths/session-storage.js";
 import {
   closeDatabase,
   getDatabase,
@@ -31,11 +32,17 @@ interface ProviderLog {
   readonly turns: string[];
 }
 
+interface ToolCall {
+  readonly name: string;
+  readonly args: Record<string, unknown>;
+}
+
 /** Records each non-title turn; turns mentioning `blockOn` wait for `release`. */
 function createLLM(input: {
   readonly log: ProviderLog;
   readonly blockOn?: string;
   readonly release?: Promise<void>;
+  readonly nextTool?: (content: string) => ToolCall | undefined;
 }): LLMClientInstance<{ readonly kind: "fake" }> {
   return {
     provider: {
@@ -63,7 +70,28 @@ function createLLM(input: {
         return Promise.resolve(
           (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
             if (block) await input.release;
-            yield { textDelta: isTitle ? "Title" : "ok", finishReason: "stop" };
+            const tool =
+              request.purpose === "agent-step"
+                ? input.nextTool?.(all)
+                : undefined;
+            if (tool) {
+              yield {
+                finishReason: "tool_calls",
+                toolCallDeltas: [
+                  {
+                    index: 0,
+                    id: crypto.randomUUID(),
+                    name: tool.name,
+                    argumentsDelta: JSON.stringify(tool.args),
+                  },
+                ],
+              };
+            } else {
+              yield {
+                textDelta: isTitle ? "Title" : "ok",
+                finishReason: "stop",
+              };
+            }
           })(),
         );
       },
@@ -127,6 +155,123 @@ afterEach(async () => {
 });
 
 describe("moving a session between workspaces", () => {
+  it("lets the original turn delegate after a move and the next turn reuse that child in the new directory", async () => {
+    const sessionId = "moved_parent_and_child";
+    const scratch = join(resolveSessionStorageDir(sessionId), "scratch");
+    const write = (file: string, content: string): ToolCall => ({
+      name: "write",
+      args: { file_path: file, content },
+    });
+    const oldParentTools = [
+      {
+        name: "agent",
+        args: {
+          action: "spawn",
+          role: "generic",
+          prompt: "write an old result",
+        },
+      },
+      write("parent.txt", "original turn"),
+    ];
+    const oldChildTools = [write("child.txt", "original child")];
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const logA: ProviderLog = { turns: [] };
+    const clientA = createClient(
+      await ensureDefaultDirectory(),
+      createLLM({
+        log: logA,
+        blockOn: "delegate after the move",
+        release: released,
+        nextTool: (content) =>
+          (content.includes("<subagent_base>")
+            ? oldChildTools
+            : oldParentTools
+          ).shift(),
+      }),
+    );
+    await clientA.setPermission({ level: "full-access" });
+    try {
+      const first = await clientA.submitPromptAccepted(
+        "delegate after the move",
+        { sessionId },
+      );
+      await vi.waitFor(() => {
+        expect(logA.turns).toHaveLength(1);
+      });
+      await commitSessionWorkspaceMove(
+        planSessionWorkspaceMove(sessionId, workspaceB),
+      );
+      release();
+      await expect(
+        clientA.waitForPrompt(first.promptId),
+      ).resolves.toMatchObject({ prompt: { status: "succeeded" } });
+      const child = await vi.waitFor(async () => {
+        const { instances } = await clientA.listSubagentInstances({
+          rootSessionId: sessionId,
+        });
+        expect(instances[0]?.status).toBe("completed");
+        return instances[0];
+      });
+      expect(await readFile(join(scratch, "parent.txt"), "utf8")).toBe(
+        "original turn",
+      );
+      expect(await readFile(join(scratch, "child.txt"), "utf8")).toBe(
+        "original child",
+      );
+
+      const parentTools = [
+        {
+          name: "agent",
+          args: {
+            action: "send",
+            agent_id: child.subagentId,
+            message: "write a new result",
+          },
+        },
+      ];
+      const childTools = [write("child.txt", "new child turn")];
+      const logB: ProviderLog = { turns: [] };
+      const clientB = createClient(
+        workspaceB,
+        createLLM({
+          log: logB,
+          nextTool: (content) => {
+            if (content.includes("<subagent_base>")) return childTools.shift();
+            return content.includes("delegate in the target")
+              ? parentTools.shift()
+              : undefined;
+          },
+        }),
+      );
+      await clientB.setPermission({ level: "full-access" });
+      const second = await clientB.submitPromptAndWait(
+        "delegate in the target",
+        { sessionId },
+      );
+      expect(second.prompt.status).toBe("succeeded");
+      await vi.waitFor(async () => {
+        const { instances } = await clientB.listSubagentInstances({
+          rootSessionId: sessionId,
+        });
+        expect(instances[0]?.latestExecutionId).not.toBe(
+          child.latestExecutionId,
+        );
+        expect(instances[0]?.status).toBe("completed");
+      });
+      expect(await readFile(join(workspaceB, "child.txt"), "utf8")).toBe(
+        "new child turn",
+      );
+      expect(await readFile(join(scratch, "child.txt"), "utf8")).toBe(
+        "original child",
+      );
+    } finally {
+      release();
+    }
+  });
+
   it("rejects the old workspace and continues the same session in the target", async () => {
     const logA: ProviderLog = { turns: [] };
     const logB: ProviderLog = { turns: [] };

@@ -101,6 +101,7 @@ export interface AgentRunCreateOptions {
   readonly reasoning?: ReasoningConfig | ReasoningIntent;
   readonly runId?: string;
   readonly sessionId: string;
+  readonly parentSessionId?: string;
   readonly agentInstanceId?: string;
   readonly contextScopeId?: string;
   readonly triggerSource: TriggerSource;

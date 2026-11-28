@@ -16,6 +16,7 @@ import type {
   ManagedRunRecord,
   RunCompletion,
   RunContext,
+  RunDirectories,
   RunManagerDeps,
   RunRecord,
   RunStatus,
@@ -386,6 +387,33 @@ export class RunManager {
   get(runId: string): RunRecord | undefined {
     const record = this.recordsById.get(runId);
     return record ? cloneRunRecord(record) : undefined;
+  }
+
+  getActiveRunLocation(scope: {
+    readonly runId: string;
+    readonly sessionId: string;
+    readonly contextScopeId?: string;
+  }): (RunDirectories & { readonly rootSessionId: string }) | undefined {
+    const record = this.recordsById.get(scope.runId);
+    if (
+      !record ||
+      !isActive(record) ||
+      record.sessionId !== scope.sessionId ||
+      record.options.contextScopeId !== scope.contextScopeId
+    )
+      return undefined;
+    const {
+      directory,
+      projectRoot,
+      scratchIsWorkingDirectory,
+      parentSessionId,
+    } = record.options;
+    return {
+      directory,
+      projectRoot,
+      scratchIsWorkingDirectory,
+      rootSessionId: parentSessionId ?? record.sessionId,
+    };
   }
 
   list(sessionId: string): RunRecord[] {

@@ -18,6 +18,13 @@ export interface PermissionSourcePortOptions {
   >;
   readonly bus: BusInstance;
   readonly projectRoot: string;
+  readonly getActiveRunLocation?: (scope: {
+    readonly runId: string;
+    readonly sessionId: string;
+    readonly contextScopeId?: string;
+  }) =>
+    | { readonly rootSessionId: string; readonly projectRoot?: string }
+    | undefined;
   readonly getSession: (sessionId: string) => Promise<Session | null>;
   readonly getSubagentRecord?: (
     session: Session,
@@ -32,6 +39,7 @@ export interface PermissionSourcePort extends PermissionPort {
   readonly workspaceKey: string;
   resolveSource(input: {
     readonly sessionId: string;
+    readonly runId?: string;
     readonly contextScopeId?: string;
     readonly signal?: AbortSignal;
   }): Promise<PermissionSource | undefined>;
@@ -44,6 +52,7 @@ type Relation = Pick<
 >;
 
 interface SourceResolution {
+  readonly pinnedRootId?: string;
   readonly startedGeneration: number;
   readonly nodes: Map<string, Relation>;
   resolving: boolean;
@@ -77,12 +86,17 @@ function relation(session: Session): Relation {
   };
 }
 
-function sameRelation(left: Relation, right: Relation): boolean {
+function sameRelation(
+  left: Relation,
+  right: Relation,
+  current: SourceResolution,
+): boolean {
   return (
     left.parentId === right.parentId &&
-    left.projectId === right.projectId &&
-    left.workingDirectory === right.workingDirectory &&
-    left.isSubagent === right.isSubagent
+    left.isSubagent === right.isSubagent &&
+    (current.pinnedRootId !== undefined ||
+      (left.projectId === right.projectId &&
+        left.workingDirectory === right.workingDirectory))
   );
 }
 
@@ -133,7 +147,7 @@ export function createPermissionSourcePort(
       updates.set(session.id, { generation: ++generation, relation: next });
       for (const current of resolutions) {
         const previous = current.nodes.get(session.id);
-        if (previous && !sameRelation(previous, next)) {
+        if (previous && !sameRelation(previous, next, current)) {
           invalidate(session.id);
           break;
         }
@@ -149,7 +163,7 @@ export function createPermissionSourcePort(
         (invalidations.get(id) ?? 0) > current.startedGeneration ||
         (update &&
           update.generation > current.startedGeneration &&
-          !sameRelation(known, update.relation))
+          !sameRelation(known, update.relation, current))
       ) {
         throw new PermissionSourceError(
           `session ${id} changed during source resolution`,
@@ -188,8 +202,9 @@ export function createPermissionSourcePort(
       current.nodes.set(node.id, identity);
       assertCurrent(current);
       if (
-        identity.workingDirectory !== workspace ||
-        (projectId !== undefined && node.projectId !== projectId)
+        current.pinnedRootId === undefined &&
+        (identity.workingDirectory !== workspace ||
+          (projectId !== undefined && node.projectId !== projectId))
       ) {
         invalidate(node.id);
         throw new PermissionSourceError(
@@ -201,6 +216,15 @@ export function createPermissionSourcePort(
         invalidate(node.id);
         throw new PermissionSourceError(
           `subagent session ${node.id} has no parent`,
+        );
+      }
+      if (
+        node.id === sessionId &&
+        current.pinnedRootId !== undefined &&
+        (node.parentId ?? node.id) !== current.pinnedRootId
+      ) {
+        throw new PermissionSourceError(
+          "session owner differs from the admitted run",
         );
       }
       const record = await options.getSubagentRecord?.(
@@ -227,6 +251,14 @@ export function createPermissionSourcePort(
         ].find((value) => value !== undefined && value.length > 0);
       else ancestors.push(node.id);
       if (!node.parentId) {
+        if (
+          current.pinnedRootId !== undefined &&
+          node.id !== current.pinnedRootId
+        ) {
+          throw new PermissionSourceError(
+            "session root differs from the admitted run",
+          );
+        }
         return Object.freeze({
           rootSessionId: node.id,
           ancestorSessionIds: Object.freeze(ancestors),
@@ -240,13 +272,29 @@ export function createPermissionSourcePort(
   async function withResolvedSource<T>(
     input: {
       readonly sessionId: string;
+      readonly runId?: string;
       readonly contextScopeId?: string;
       readonly signal?: AbortSignal;
     },
     consume: (source: PermissionSource) => T | Promise<T>,
   ): Promise<T | undefined> {
     if (disposal.signal.aborted || input.signal?.aborted) return undefined;
+    const location =
+      input.runId &&
+      options.getActiveRunLocation?.({
+        sessionId: input.sessionId,
+        contextScopeId: input.contextScopeId,
+        runId: input.runId,
+      });
     const current: SourceResolution = {
+      // A moved session and its reusable child container can record different
+      // directories. Authenticate a live run by its admitted workspace and owner.
+      pinnedRootId:
+        location &&
+        location.projectRoot &&
+        canonicalRoot(location.projectRoot) === workspace
+          ? location.rootSessionId
+          : undefined,
       startedGeneration: generation,
       nodes: new Map(),
       resolving: true,

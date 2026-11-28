@@ -208,6 +208,7 @@ export async function runAgent(
         ? {}
         : { agentInstanceId: scope.agentInstanceId }),
       agent: input.agentName,
+      parentSessionId: scope.parentSessionId,
       ...(scope.contextScopeId === undefined
         ? {}
         : { contextScopeId: scope.contextScopeId }),

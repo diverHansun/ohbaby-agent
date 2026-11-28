@@ -15,6 +15,7 @@ export type {
   RunStepUsageObservation,
   RunStepUsageObserver,
   RunContext,
+  RunDirectories,
   RunDefaults,
   RunDefaultsPolicy,
   RunHookContext,

@@ -459,6 +459,7 @@ export async function createUiRuntimeComposition(
     manager: options.permissionManager,
     bus: options.bus,
     projectRoot: options.workdir ?? process.cwd(),
+    getActiveRunLocation: (scope) => runManager.getActiveRunLocation(scope),
     getSession: (sessionId) => sessionManager.get(sessionId),
     getSubagentRecord: async (session, contextScopeId) => {
       if (!session.parentId) return null;
@@ -1131,14 +1132,16 @@ export async function createUiRuntimeComposition(
     subscribeExecution: (sessionId, runId, wake) =>
       subscribeApprovalExecutionChanges(options.bus, sessionId, runId, wake),
     executionStore: subagentExecutionStore,
-    async resolveRequester(input): Promise<{
-      rootRunId: string;
-      rootSessionId: string;
-      goalId: string | null;
-    }> {
+    async resolveRequester(input) {
       const run = await runLedger.get(input.requesterRunId);
       const session = await sessionManager.get(input.parentSessionId);
+      const directories = runManager.getActiveRunLocation({
+        runId: input.requesterRunId,
+        sessionId: input.parentSessionId,
+        contextScopeId: input.parentContextScopeId,
+      });
       if (
+        !directories ||
         run?.sessionId !== input.parentSessionId ||
         run.contextScopeId !== input.parentContextScopeId ||
         !["pending", "running"].includes(run.status) ||
@@ -1149,6 +1152,7 @@ export async function createUiRuntimeComposition(
         throw new Error("Invalid or inactive primary subagent requester run");
       }
       return {
+        directories,
         rootRunId: run.runId,
         rootSessionId: run.sessionId,
         goalId:

@@ -39,6 +39,7 @@ export interface CreateRunOptions {
   readonly reasoning?: ReasoningConfig | ReasoningIntent;
   readonly runId?: string;
   readonly sessionId: string;
+  readonly parentSessionId?: string;
   readonly agentInstanceId?: string;
   readonly contextScopeId?: string;
   readonly triggerSource: TriggerSource;
@@ -54,6 +55,11 @@ export interface CreateRunOptions {
   readonly modelId: string;
   readonly tools?: LifecycleSessionParams["tools"];
 }
+
+export type RunDirectories = Pick<
+  CreateRunOptions,
+  "directory" | "projectRoot" | "scratchIsWorkingDirectory"
+>;
 
 export interface RunRecord {
   readonly runId: string;

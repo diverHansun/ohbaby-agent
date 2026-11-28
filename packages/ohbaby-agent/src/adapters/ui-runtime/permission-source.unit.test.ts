@@ -96,6 +96,56 @@ async function waitPending(
 }
 
 describe("permission source port", () => {
+  it("keeps a child's existing approval with its admitted run across a workspace move", async () => {
+    const { bus, manager, sessions } = setup([
+      session("child", "root"),
+      session("root"),
+    ]);
+    const root = session("root");
+    const moved = {
+      ...root,
+      workingDirectory: path.dirname(process.cwd()),
+      projectId: "moved",
+    };
+    const port = createPermissionSourcePort({
+      manager,
+      bus,
+      projectRoot: process.cwd(),
+      getSession: (id) => Promise.resolve(sessions.get(id) ?? null),
+      getActiveRunLocation: ({ sessionId, contextScopeId, runId }) =>
+        sessionId === "child" &&
+        contextScopeId === "child-scope" &&
+        runId === "original-run"
+          ? { projectRoot: process.cwd(), rootSessionId: "root" }
+          : undefined,
+    });
+    cleanups.push(() => {
+      port.dispose();
+    });
+    const original = {
+      ...input(),
+      contextScopeId: "child-scope",
+      runId: "original-run",
+    };
+    const response = port.ask(original);
+    const pending = await waitPending(manager);
+    sessions.set(root.id, moved);
+    bus.publish(SessionEvent.Updated, { session: moved });
+    expect(manager.listPending()).toHaveLength(1);
+    manager.respond("child", pending.id, { type: "once" });
+    await expect(response).resolves.toBe("once");
+    await expect(port.resolveSource(original)).resolves.toMatchObject({
+      rootSessionId: "root",
+    });
+    await expect(
+      port.resolveSource({ ...original, runId: "another-run" }),
+    ).rejects.toThrow("another workspace");
+    sessions.set("child", session("child", "other"));
+    await expect(port.resolveSource(original)).rejects.toThrow(
+      "differs from the admitted run",
+    );
+  });
+
   it("resolves trusted ancestry without creating an approval", async () => {
     const { port, manager } = setup();
     expect(await port.resolveSource({ sessionId: "child" })).toMatchObject({

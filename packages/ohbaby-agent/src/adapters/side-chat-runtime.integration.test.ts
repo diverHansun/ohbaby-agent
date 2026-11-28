@@ -24,6 +24,7 @@ import type {
 import { TodoWorkScopeRegistry } from "../tools/todo.js";
 import { McpManager, type McpTool } from "../mcp/index.js";
 import { resolveSessionStorageDir } from "../paths/session-storage.js";
+import { ensureDefaultDirectory } from "../paths/default-directory.js";
 import { closeDatabase, getDatabase } from "../services/database/index.js";
 import {
   commitSessionWorkspaceMove,
@@ -47,7 +48,7 @@ describe("conversation copies through the persistent backend", () => {
   let directory: string;
   let client: PersistentUiBackendClient;
   let peer: PersistentUiBackendClient | undefined;
-  let open: () => PersistentUiBackendClient;
+  let open: (workdir?: string) => PersistentUiBackendClient;
   const requests: InterfaceProviderRequest[] = [];
   const calls: ToolCall[] = [];
   const summaries: InterfaceProviderRequest[] = [];
@@ -142,10 +143,10 @@ describe("conversation copies through the persistent backend", () => {
         },
       },
     };
-    open = (): PersistentUiBackendClient =>
+    open = (workdir = directory): PersistentUiBackendClient =>
       createPersistentUiBackendClient({
         dbPath: join(directory, "agent.db"),
-        workdir: directory,
+        workdir,
         llmClient,
         enableSnapshots: false,
       });
@@ -1084,6 +1085,47 @@ describe("conversation copies through the persistent backend", () => {
     expect(await readFile(join(scratch, "side.txt"), "utf8")).toBe(
       "written by side",
     );
+  });
+
+  it("writes relative files into the main owner's scratch for two unbound sessions and a side chat", async () => {
+    const defaultDirectory = await ensureDefaultDirectory();
+    const backend = (peer = open(defaultDirectory));
+    await backend.setPermission({ level: "full-access" });
+    const writeRelative = async (
+      sessionId: string,
+      file: string,
+      content: string,
+    ): Promise<void> => {
+      calls.push({ name: "write", args: { file_path: file, content } });
+      const { prompt } = await backend.submitPromptAndWait("write the file", {
+        sessionId,
+      });
+      expect(prompt.status).toBe("succeeded");
+    };
+    const a = "unbound_a";
+    const b = "unbound_b";
+    await writeRelative(a, "result.csv", "first");
+    await writeRelative(b, "result.csv", "second");
+    const { sideChatId } = await backend.openSideChat({ mainSessionId: a });
+    await writeRelative(sideChatId, "side.txt", "from side");
+
+    const scratchA = join(resolveSessionStorageDir(a), "scratch");
+    expect(await readFile(join(scratchA, "result.csv"), "utf8")).toBe("first");
+    expect(
+      await readFile(
+        join(resolveSessionStorageDir(b), "scratch", "result.csv"),
+        "utf8",
+      ),
+    ).toBe("second");
+    expect(await readFile(join(scratchA, "side.txt"), "utf8")).toBe(
+      "from side",
+    );
+    await expect(
+      stat(resolveSessionStorageDir(sideChatId)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(
+      stat(join(defaultDirectory, "result.csv")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("closes a running side chat and clears its view, todos and approvals", async () => {
