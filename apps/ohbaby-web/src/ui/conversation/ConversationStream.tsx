@@ -1,7 +1,12 @@
-import type { ReactElement } from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactElement,
+} from "react";
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -42,6 +47,7 @@ import { type MessageAction, MessageActions } from "./MessageActions.js";
 import { isCompactionMessage, messageBodyText } from "./message-text.js";
 import { formatFullMessageTime, formatMessageTime } from "./message-time.js";
 import { useDayClock } from "../shared/use-day-clock.js";
+import { ChatFilesContext } from "../side-panel/files/use-files-panel.js";
 import { filterTodoToolMessages, MessageRow } from "./MessageRow.js";
 import {
   isExpectedInterruption,
@@ -981,10 +987,48 @@ export function ConversationStream(props: {
     };
   }, []);
 
+  const chatFiles = useContext(ChatFilesContext);
+
+  const openFileRef = (element: HTMLElement): void => {
+    const target = element.dataset.fileRef;
+    if (!target) return;
+    chatFiles?.openTarget(target);
+  };
+
+  const onStreamClick = (event: ReactMouseEvent<HTMLElement>): void => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    if (!(event.target instanceof Element)) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    const refElement = event.target.closest<HTMLElement>("[data-file-ref]");
+    if (!refElement || !event.currentTarget.contains(refElement)) return;
+    event.preventDefault();
+    openFileRef(refElement);
+  };
+
+  const onStreamKeyDown = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    if (event.defaultPrevented || event.key !== "Enter") return;
+    if (!(event.target instanceof Element)) return;
+    const refElement = event.target.closest<HTMLElement>("[data-file-ref]");
+    if (!refElement || !event.currentTarget.contains(refElement)) return;
+    event.preventDefault();
+    openFileRef(refElement);
+  };
+
   return (
     <section
       className="ohb-stream"
       ref={streamRef}
+      onClick={onStreamClick}
+      onKeyDown={onStreamKeyDown}
       onFocusCapture={(event) => {
         focusedProcessElement.current = event.target;
       }}
@@ -1040,6 +1084,7 @@ export function ConversationStream(props: {
                   <MessageRow
                     message={item.message}
                     activeRunId={activeRunId}
+                    loadImage={chatFiles?.loadImage}
                     steerState={
                       props.unconsumedSteers?.find(
                         (input) => input.messageId === item.message.id,

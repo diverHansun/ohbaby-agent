@@ -335,4 +335,120 @@ describe("FilesStore retry on a lost project folder", () => {
     });
     expect(t.store.preview("workspace", "README.md")?.error).toBeUndefined();
   });
+
+  it("L13b: stores sessionRootPath and preserves it across scope changes", async () => {
+    const t = setup();
+    t.scopes[0].resolve({
+      sessionId: "root",
+      workspaceBound: true,
+      workspaceDirectory: "/repo",
+      fileGeneration: "g1",
+      sessionRootPath: "/data/sessions/root/scratch",
+    });
+    await flush();
+    expect(t.store.scope.sessionRootPath).toBe("/data/sessions/root/scratch");
+
+    // Simulate a scope-changed SSE event triggering refreshScope.
+    t.send({
+      type: "files.scope-changed",
+      sessionId: "root-1",
+      fileGeneration: "g2",
+      workspaceDirectory: "/repo2",
+      timestamp: 1,
+    });
+    expect(t.store.scope.sessionRootPath).toBe("/data/sessions/root/scratch");
+    t.scopes[1].resolve({
+      sessionId: "root-1",
+      workspaceBound: true,
+      workspaceDirectory: "/repo2",
+      fileGeneration: "g2",
+      sessionRootPath: "/data/sessions/root/scratch",
+    });
+    await flush();
+    expect(t.store.scope.workspaceDirectory).toBe("/repo2");
+    expect(t.store.scope.sessionRootPath).toBe("/data/sessions/root/scratch");
+
+    // A new generation that omits sessionRootPath does not keep the old one.
+    t.send({
+      type: "files.scope-changed",
+      sessionId: "root-1",
+      fileGeneration: "g3",
+      workspaceDirectory: "/repo3",
+      timestamp: 2,
+    });
+    t.scopes[2].resolve({
+      sessionId: "root-1",
+      workspaceBound: true,
+      workspaceDirectory: "/repo3",
+      fileGeneration: "g3",
+      sessionRootPath: undefined as unknown as string,
+    });
+    await flush();
+    expect(t.store.scope.workspaceDirectory).toBe("/repo3");
+    expect(t.store.scope.sessionRootPath).toBeUndefined();
+  });
+
+  it("readImage bypasses previews cache, rejects non-image kinds, and revokes on abort race", async () => {
+    const revoke = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+    try {
+      const t = setup();
+      t.scopes[0].resolve({
+        sessionId: "root",
+        workspaceBound: true,
+        workspaceDirectory: "/repo",
+        fileGeneration: "g1",
+        sessionRootPath: "/data/scratch",
+      });
+      await flush();
+
+      const okPromise = t.store.readImage("workspace", "img/a.png");
+      t.reads[0].answer.resolve({
+        kind: "image",
+        fileGeneration: "g1",
+        path: "img/a.png",
+        mimeType: "image/png",
+        size: 42,
+        modifiedAt: 0,
+        url: "blob:img-a",
+      });
+      expect(await okPromise).toBe("blob:img-a");
+      expect(t.store.preview("workspace", "img/a.png")).toBeUndefined();
+
+      // Non-image (e.g., SVG text) returns undefined.
+      const svgPromise = t.store.readImage("workspace", "icon.svg");
+      t.reads[1].answer.resolve({
+        kind: "text",
+        fileGeneration: "g1",
+        path: "icon.svg",
+        size: 10,
+        modifiedAt: 0,
+        text: "<svg/>",
+      });
+      expect(await svgPromise).toBeUndefined();
+
+      // Abort race revokes the arrived ObjectURL immediately.
+      const controller = new AbortController();
+      const abortedPromise = t.store.readImage(
+        "workspace",
+        "img/late.png",
+        controller.signal,
+      );
+      controller.abort();
+      t.reads[2].answer.resolve({
+        kind: "image",
+        fileGeneration: "g1",
+        path: "img/late.png",
+        mimeType: "image/png",
+        size: 42,
+        modifiedAt: 0,
+        url: "blob:late",
+      });
+      expect(await abortedPromise).toBeUndefined();
+      expect(revoke).toHaveBeenCalledWith("blob:late");
+    } finally {
+      revoke.mockRestore();
+    }
+  });
 });

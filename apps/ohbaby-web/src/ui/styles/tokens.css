@@ -69,6 +69,8 @@
   /* In progress: the todo spinner's arc on a faint track of the same blue. */
   --progress: #2a78d6;
   --progress-track: rgba(42, 120, 214, 0.22);
+  /* Brief target-line flash when jumping to a file line from chat. */
+  --line-highlight: rgba(59, 130, 246, 0.14);
 
   /* Shell syntax, for the command in the approval card */
   --syntax-command: #2459b8;

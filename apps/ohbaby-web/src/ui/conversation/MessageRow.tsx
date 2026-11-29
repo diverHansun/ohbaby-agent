@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { ConversationPresentation } from "./ConversationPresentation.js";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import { MarkdownBlock, StreamingMarkdown } from "../shared/MarkdownBlock.js";
+import type { MarkdownImageLoader } from "../shared/markdown-images.js";
 import { isCompactionMessage } from "./message-text.js";
 import { OrphanToolResultCard, pairToolParts, ToolCard } from "./tool-card.js";
 import { BackgroundTaskEntry, backgroundJobId } from "./BackgroundTaskEntry.js";
@@ -25,6 +26,8 @@ export function MessageRow(props: {
   readonly actions?: ReactNode;
   /** A search jump's token for this message: a folded user message opens. */
   readonly expandSignal?: string;
+  /** Loads local Markdown images for completed messages. */
+  readonly loadImage?: MarkdownImageLoader;
 }): ReactElement | null {
   const presentation = useContext(ConversationPresentation);
   const delegation = presentation.executions?.find(
@@ -103,6 +106,9 @@ export function MessageRow(props: {
                   <MarkdownBlock
                     key={`${props.message.id}-${messagePartKey(visibleParts, index)}`}
                     text={part.text}
+                    fileLinks
+                    loadImage={props.loadImage}
+                    remoteImages
                   />
                 ) : null,
               )
@@ -160,6 +166,7 @@ export function MessageRow(props: {
                 isStreaming={isStreaming}
                 rich={props.message.role === "assistant" && !isCompaction}
                 part={entry.part}
+                loadImage={props.loadImage}
                 hidden={
                   entry.part.type === "reasoning" && props.reasoningHidden
                 }
@@ -264,21 +271,28 @@ export function filterTodoToolMessages(
 
 function MessagePart(props: {
   readonly isStreaming: boolean;
-  /** Assistant answers show formulas, and Mermaid diagrams once finished. */
+  /**
+   * Assistant answers show formulas, and once finished Mermaid diagrams and
+   * remote images.
+   */
   readonly rich: boolean;
   readonly part: UiMessagePart;
+  readonly loadImage?: MarkdownImageLoader;
   readonly hidden?: boolean;
   readonly id?: string;
 }): ReactElement {
   switch (props.part.type) {
     case "text":
       return props.isStreaming ? (
-        <StreamingMarkdown text={props.part.text} math={props.rich} />
+        <StreamingMarkdown text={props.part.text} math={props.rich} fileLinks />
       ) : (
         <MarkdownBlock
           text={props.part.text}
           diagrams={props.rich}
           math={props.rich}
+          fileLinks
+          loadImage={props.loadImage}
+          remoteImages={props.rich}
         />
       );
     case "reasoning":

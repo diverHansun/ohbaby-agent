@@ -101,12 +101,49 @@
   outline-offset: 2px;
 }
 
+.ohb-markdown a[data-file-ref] {
+  cursor: pointer;
+}
+
+.ohb-markdown a[data-file-ref]:hover,
+.ohb-markdown a[data-file-ref]:focus-visible {
+  color: var(--text);
+}
+
+.ohb-markdown a:not([href]):not([data-file-ref]),
+.ohb-markdown a:not([href]):not([data-file-ref]):hover {
+  color: inherit;
+  cursor: default;
+  text-decoration: none;
+}
+
 .ohb-markdown code {
   background: var(--bg-hover);
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 0.93em;
   padding: 1px 5px;
+}
+
+.ohb-markdown code[data-file-ref] {
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.ohb-markdown code[data-file-ref]:hover,
+.ohb-markdown code[data-file-ref]:focus-visible {
+  background: var(--bg-selected);
+  text-decoration-color: currentColor;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.ohb-markdown code[data-file-ref]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 
 .ohb-markdown a code {
@@ -201,8 +238,59 @@
 }
 
 .ohb-markdown img {
+  border-radius: var(--radius-sm);
   height: auto;
   max-width: 100%;
+}
+
+/* In the conversation big pictures scale down, keeping their proportions;
+   small ones stay at their own size. */
+.ohb-stream .ohb-markdown img {
+  max-height: 360px;
+  max-width: min(100%, 480px);
+  width: auto;
+}
+
+.ohb-md-image {
+  align-items: baseline;
+  color: var(--text-muted);
+  display: inline-flex;
+  font-size: 0.93em;
+  gap: 5px;
+}
+
+.ohb-md-image[data-image-kind="remote"] {
+  text-decoration-color: var(--border-strong);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.ohb-md-image[data-image-kind="remote"][role="link"] {
+  cursor: pointer;
+}
+
+.ohb-md-image[data-image-kind="remote"][role="link"]:hover,
+.ohb-md-image[data-image-kind="remote"][role="link"]:focus-visible {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+
+.ohb-md-image[data-image-kind="remote"][role="link"]:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.ohb-md-image-host {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  text-decoration: none;
+}
+
+.ohb-md-image-host::before {
+  content: "· ";
 }
 
 /* Code blocks: a soft panel with a bare copy icon in the corner, shown on

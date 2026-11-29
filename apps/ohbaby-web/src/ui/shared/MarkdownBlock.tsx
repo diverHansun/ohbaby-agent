@@ -3,6 +3,11 @@ import type { ClipboardEvent, MouseEvent, ReactElement } from "react";
 import { writeClipboard } from "./clipboard.js";
 import { ALERT_ICON, CHECK_ICON, COPY_ICON } from "./markdown-icons.js";
 import { COPY_TOKEN, renderMarkdown } from "./markdown-renderer.js";
+import {
+  enhanceImages,
+  enhanceRemoteImages,
+  type MarkdownImageLoader,
+} from "./markdown-images.js";
 import { enhanceMermaidBlocks } from "./markdown-mermaid.js";
 import { copyMathAsTex, enhanceMath } from "./markdown-math.js";
 import { createMarkdownStream } from "./markdown-stream.js";
@@ -62,15 +67,19 @@ export function MarkdownBlock(props: {
   readonly text: string;
   readonly diagrams?: boolean;
   readonly math?: boolean;
-  /** False keeps images and other media from loading. */
-  readonly media?: boolean;
+  readonly fileLinks?: boolean;
+  readonly loadImage?: MarkdownImageLoader;
+  /** Show `http(s)` images in place; only for the agent's own answers. */
+  readonly remoteImages?: boolean;
 }): ReactElement {
   const container = useRef<HTMLDivElement>(null);
   const math = props.math === true;
-  const media = props.media !== false;
+  const fileLinks = props.fileLinks === true;
+  const loadImage = props.loadImage;
+  const remoteImages = props.remoteImages === true;
   const html = useMemo(
-    () => renderMarkdown(props.text, { math, media }),
-    [props.text, math, media],
+    () => renderMarkdown(props.text, { math, fileLinks }),
+    [props.text, math, fileLinks],
   );
   const diagrams = props.diagrams === true;
   // Layout effect: with KaTeX loaded the formulas replace their placeholders
@@ -85,6 +94,17 @@ export function MarkdownBlock(props: {
     if (!diagrams || !node) return;
     return enhanceMermaidBlocks(node, COPY_TOKEN).cancel;
   }, [html, diagrams]);
+  useEffect(() => {
+    const node = container.current;
+    if (!node) return;
+    return enhanceImages(node, loadImage, { skipRemote: remoteImages }).cancel;
+  }, [html, loadImage, remoteImages]);
+  // Its own effect: a new `loadImage` must not rebuild remote images.
+  useEffect(() => {
+    const node = container.current;
+    if (!remoteImages || !node) return;
+    return enhanceRemoteImages(node).cancel;
+  }, [html, remoteImages]);
   return (
     // Clicks bubble here from the code blocks' own buttons, which keyboards
     // reach as ordinary buttons; the div itself is not a control.
@@ -109,11 +129,15 @@ export function MarkdownBlock(props: {
 export function StreamingMarkdown(props: {
   readonly text: string;
   readonly math?: boolean;
+  readonly fileLinks?: boolean;
 }): ReactElement {
   const math = props.math === true;
+  const fileLinks = props.fileLinks === true;
   const container = useRef<HTMLDivElement>(null);
   const state = useRef({
-    stream: createMarkdownStream({ math }),
+    stream: createMarkdownStream({ math, fileLinks }),
+    math,
+    fileLinks,
     shown: undefined as string | undefined,
     frozen: 0,
   });
@@ -124,6 +148,13 @@ export function StreamingMarkdown(props: {
     const node = container.current;
     const current = state.current;
     if (!node) return;
+    if (current.math !== math || current.fileLinks !== fileLinks) {
+      current.stream = createMarkdownStream({ math, fileLinks });
+      current.math = math;
+      current.fileLinks = fileLinks;
+      current.shown = undefined;
+      current.frozen = 0;
+    }
     // StrictMode runs the effect twice with the same text.
     if (current.shown !== props.text) {
       current.shown = props.text;
@@ -138,7 +169,7 @@ export function StreamingMarkdown(props: {
     }
     if (!math) return;
     return enhanceMath(node, COPY_TOKEN).cancel;
-  }, [props.text, math]);
+  }, [props.text, math, fileLinks]);
 
   return (
     <div

@@ -2,6 +2,10 @@ import type { FileRef, FileRoot, WatchTarget } from "ohbaby-sdk";
 import { FILE_WATCH_MAX_TARGETS } from "ohbaby-sdk";
 import { ancestorDirs, parentDir, refKey } from "./file-paths.js";
 
+export interface OpenFileRef extends Pick<FileRef, "root" | "path"> {
+  readonly line?: number;
+}
+
 /**
  * One Files tab (06 §2.1). It lives in the side panel's tab list, so it
  * survives tab switches and a collapsed panel; the files themselves are in
@@ -11,7 +15,23 @@ export interface FilesTabState {
   /** Absent picks the project when the chat has one. */
   readonly root?: FileRoot;
   /** The one file this tab previews. */
-  readonly preview?: { readonly root: FileRoot; readonly path: string };
+  readonly preview?: {
+    readonly root: FileRoot;
+    readonly path: string;
+    readonly line?: number;
+    /** Increments on each line jump so re-clicking the same line scrolls again. */
+    readonly jumpToken?: number;
+  };
+  /** A path outside both roots clicked from chat (chat-file-links A2). */
+  readonly outside?: {
+    readonly path: string;
+    readonly line?: number;
+  };
+  /** A folder revealed via directory fallback from a chat link (chat-file-links A3). */
+  readonly selectedFolder?: {
+    readonly root: FileRoot;
+    readonly path: string;
+  };
   /** Expanded folders per root, kept while the other root is shown. */
   readonly expandedByRoot?: {
     readonly workspace?: readonly string[];
@@ -59,6 +79,9 @@ export function withoutProject(state: FilesTabState): FilesTabState {
     ...(state.preview?.root === "workspace"
       ? { preview: undefined, narrowView: "tree" as const }
       : {}),
+    ...(state.selectedFolder?.root === "workspace"
+      ? { selectedFolder: undefined }
+      : {}),
   };
 }
 
@@ -68,15 +91,56 @@ export function withoutProject(state: FilesTabState): FilesTabState {
  */
 export function withOpenedFile(
   state: FilesTabState,
-  ref: Pick<FileRef, "root" | "path">,
+  ref: OpenFileRef,
 ): FilesTabState {
   const open = new Set(expandedDirs(state, ref.root));
   for (const dir of ancestorDirs(ref.path)) open.add(dir);
   return {
     ...withExpanded(state, ref.root, [...open]),
     root: ref.root,
-    preview: { root: ref.root, path: ref.path },
+    preview: {
+      root: ref.root,
+      path: ref.path,
+      ...(ref.line !== undefined
+        ? { line: ref.line, jumpToken: (state.preview?.jumpToken ?? 0) + 1 }
+        : {}),
+    },
+    outside: undefined,
+    selectedFolder: undefined,
     narrowView: "preview",
+  };
+}
+
+/** Shows the outside-root explanation for a chat link outside Workspace and Session. */
+export function withOpenedOutside(
+  state: FilesTabState,
+  outside: { readonly path: string; readonly line?: number },
+): FilesTabState {
+  return {
+    ...state,
+    preview: undefined,
+    outside,
+    selectedFolder: undefined,
+    narrowView: "preview",
+  };
+}
+
+/** Reveals and selects a directory when a chat link points at a folder (A3). */
+export function withOpenedFolder(
+  state: FilesTabState,
+  ref: Pick<FileRef, "root" | "path">,
+): FilesTabState {
+  const open = new Set(expandedDirs(state, ref.root));
+  for (const dir of ancestorDirs(ref.path)) open.add(dir);
+  if (ref.path !== "") open.add(ref.path);
+  return {
+    ...withExpanded(state, ref.root, [...open]),
+    root: ref.root,
+    preview: undefined,
+    outside: undefined,
+    selectedFolder: { root: ref.root, path: ref.path },
+    treeOpen: true,
+    narrowView: "tree",
   };
 }
 

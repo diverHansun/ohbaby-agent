@@ -158,8 +158,9 @@ describe("createMarkdownStream", () => {
     expect(shownText(stream().update("运行 ``a").tailHtml)).not.toContain("`");
   });
 
-  it("U-8: event handlers are sanitized from the tail", () => {
-    const text = "正文\n\n<img src=x onerror=alert(1)>";
+  it("U-8: event handlers and raw img tags are sanitized from tail and frozen blocks", () => {
+    const text =
+      '正文\n\n<img src=x onerror=alert(1)><a href="https://example.com" onclick="alert(1)">ok</a>';
     const handlers = (html: string) => {
       const div = document.createElement("div");
       div.innerHTML = html;
@@ -169,11 +170,17 @@ describe("createMarkdownStream", () => {
     };
     for (const { prefix, html } of prefixes(text)) {
       expect(handlers(html), prefix).toEqual([]);
+      expect(html, prefix).not.toContain("<img");
     }
     const final = createMarkdownStream().update(text).tailHtml;
-    expect(final).toContain("<img");
-    const frozen = streamed(`<img src=x onerror=alert(1)>\n\n${DOCUMENT}`, 7);
-    expect(frozen.frozen.join("")).toContain("<img");
+    expect(final).not.toContain("<img");
+    expect(final).toContain("<a ");
+    const frozen = streamed(
+      `<img src=x onerror=alert(1)><a href="https://example.com" onclick="alert(1)">ok</a>\n\n${DOCUMENT}`,
+      7,
+    );
+    expect(frozen.frozen.join("")).not.toContain("<img");
+    expect(frozen.frozen.join("")).toContain("<a ");
     expect(handlers(frozen.html)).toEqual([]);
   });
 

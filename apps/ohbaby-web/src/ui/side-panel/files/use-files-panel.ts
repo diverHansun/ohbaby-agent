@@ -21,14 +21,20 @@ import {
 } from "../../../api/daemon/session-files.js";
 import { writeClipboard } from "../../shared/clipboard.js";
 import { downloadBlob } from "../../shared/download-file.js";
+import type { MarkdownImageLoader } from "../../shared/markdown-images.js";
 import type { SidePanelControls } from "../use-side-panel.js";
 import { refKey } from "./file-paths.js";
-import { FilesStore } from "./files-store.js";
+import {
+  parseFileLinkTarget,
+  resolveFileRefTarget,
+} from "./file-ref-target.js";
+import { type FilesScopeState, FilesStore } from "./files-store.js";
 import {
   type FilesTabState,
   shownRoot,
   watchTargets,
   withOpenedFile,
+  withOpenedOutside,
   withoutProject,
 } from "./files-tab.js";
 
@@ -77,11 +83,25 @@ function scopeMoved(error: unknown): boolean {
   );
 }
 
+export interface OpenFileRequest extends FileRef {
+  readonly line?: number;
+}
+
 /**
  * `openFile(ref)` (06 §4): the one way for the rest of the app, such as a
  * path in the chat, to show a file. Absent while no chat is open.
  */
-export const FileOpener = createContext<((ref: FileRef) => void) | undefined>(
+export const FileOpener = createContext<
+  ((ref: OpenFileRequest) => void) | undefined
+>(undefined);
+
+/** Chat-level actions bridged from the root session's Files store. */
+export interface ChatFilesActions {
+  readonly openTarget: (raw: string) => void;
+  readonly loadImage: MarkdownImageLoader;
+}
+
+export const ChatFilesContext = createContext<ChatFilesActions | undefined>(
   undefined,
 );
 
@@ -130,7 +150,9 @@ export function useFilesPanel(input: {
   readonly onError: (message: string) => void;
 }): {
   readonly store: FilesStore | undefined;
-  readonly openFile: (ref: FileRef) => void;
+  readonly openFile: (ref: OpenFileRequest) => void;
+  readonly openTarget: (raw: string) => void;
+  readonly loadImage: MarkdownImageLoader;
   readonly download: (ref: EntryRef) => void;
   /** External apps this machine offers; absent hides “Open in”. */
   readonly targets: ExternalOpenCapabilities | undefined;
@@ -146,8 +168,10 @@ export function useFilesPanel(input: {
   const { api, client, rootSessionId, panel, onError } = input;
   const { updateTabs, revealPage } = panel;
   const [store, setStore] = useState<FilesStore>();
+  const [resetVersion, setResetVersion] = useState(0);
   const [targets, setTargets] = useState<ExternalOpenCapabilities>();
   const probe = useRef({ checkedAt: 0, pending: false, remote: false });
+  const openTicket = useRef(0);
   const fileManager = fileManagerName(targets);
 
   // One store per connection and chat; the old one aborts everything it had.
@@ -155,9 +179,12 @@ export function useFilesPanel(input: {
     if (!client || !rootSessionId) return;
     const next = new FilesStore(api, client, rootSessionId);
     const stopReset = next.onReset(() => {
+      setResetVersion((value) => value + 1);
       // Tabs with nothing of the project keep their identity (no re-render).
       updateTabs("files", (state: FilesTabState) =>
-        state.preview?.root === "workspace" || state.expandedByRoot?.workspace
+        state.preview?.root === "workspace" ||
+        state.selectedFolder?.root === "workspace" ||
+        state.expandedByRoot?.workspace
           ? withoutProject(state)
           : state,
       );
@@ -220,18 +247,106 @@ export function useFilesPanel(input: {
     };
   }, [store]);
 
-  const openFile = useCallback(
-    (ref: FileRef): void => {
-      if (ref.sessionId !== rootSessionId) return;
-      const target =
-        watched ??
-        tabs.find(
-          (tab): tab is Extract<typeof tab, { kind: "files" }> =>
-            tab.kind === "files",
-        )?.state;
-      revealPage("files", withOpenedFile(target ?? {}, ref));
+  const panelRef = useRef({ watched, tabs, revealPage, rootSessionId });
+  panelRef.current = { watched, tabs, revealPage, rootSessionId };
+
+  const currentFilesTabState = (): FilesTabState => {
+    const current = panelRef.current;
+    return (
+      current.watched ??
+      current.tabs.find(
+        (tab): tab is Extract<typeof tab, { kind: "files" }> =>
+          tab.kind === "files",
+      )?.state ??
+      {}
+    );
+  };
+
+  const openFile = useCallback((ref: OpenFileRequest): void => {
+    const current = panelRef.current;
+    if (ref.sessionId !== current.rootSessionId) return;
+    current.revealPage("files", withOpenedFile(currentFilesTabState(), ref));
+  }, []);
+
+  const openOutside = useCallback(
+    (outside: {
+      readonly sessionId: string;
+      readonly path: string;
+      readonly line?: number;
+    }): void => {
+      const current = panelRef.current;
+      if (outside.sessionId !== current.rootSessionId) return;
+      current.revealPage(
+        "files",
+        withOpenedOutside(currentFilesTabState(), {
+          path: outside.path,
+          ...(outside.line !== undefined ? { line: outside.line } : {}),
+        }),
+      );
     },
-    [rootSessionId, watched, tabs, revealPage],
+    [],
+  );
+
+  const openTarget = useCallback(
+    (raw: string): void => {
+      if (!store || !rootSessionId || store.rootSessionId !== rootSessionId)
+        return;
+      const ticket = ++openTicket.current;
+      const apply = (scope: FilesScopeState | undefined): void => {
+        if (store.isDisposed || openTicket.current !== ticket) return;
+        const resolved = resolveFileRefTarget(
+          raw,
+          scope ?? { workspaceDirectory: null },
+        );
+        if (!resolved) return;
+        if (resolved.kind === "outside" || !scope) {
+          openOutside({
+            sessionId: rootSessionId,
+            path: resolved.path,
+            ...(resolved.line !== undefined ? { line: resolved.line } : {}),
+          });
+          return;
+        }
+        openFile({
+          sessionId: rootSessionId,
+          root: resolved.root,
+          path: resolved.path,
+          ...(resolved.line !== undefined ? { line: resolved.line } : {}),
+        });
+      };
+      if (store.scope.status === "ready") {
+        apply(store.scope);
+        return;
+      }
+      void store.waitForScope().then(apply);
+    },
+    [store, rootSessionId, openFile, openOutside],
+  );
+
+  // Kept stable across normal FilesStore reads so MarkdownBlock does not reload
+  // inline images on unrelated tree/preview updates; refreshes on scope reset.
+  const loadImage = useCallback<MarkdownImageLoader>(
+    async (src, signal) => {
+      void resetVersion;
+      const aborted = (): boolean => signal.aborted;
+      if (
+        !store ||
+        !rootSessionId ||
+        store.rootSessionId !== rootSessionId ||
+        aborted()
+      )
+        return undefined;
+      if (!parseFileLinkTarget(src)) return undefined;
+      const scope =
+        store.scope.status === "ready"
+          ? store.scope
+          : await store.waitForScope(signal);
+      if (!scope || store.isDisposed || aborted()) return undefined;
+      const resolved = resolveFileRefTarget(src, scope);
+      if (resolved?.kind !== "in-root") return undefined;
+      return store.readImage(resolved.root, resolved.path, signal);
+    },
+    [store, rootSessionId, resetVersion],
   );
 
   // The whole file arrives before the save starts, so a move mid-way saves nothing.
@@ -331,6 +446,8 @@ export function useFilesPanel(input: {
   return {
     store,
     openFile,
+    openTarget,
+    loadImage,
     download,
     targets,
     loadTargets,

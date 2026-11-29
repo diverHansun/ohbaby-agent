@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useContext } from "react";
 import type {
   UiSubagentConversationReaderState,
   createSubagentConversationReader,
@@ -9,6 +9,7 @@ import {
 } from "../conversation/ConversationStream.js";
 import { ConversationPresentation } from "../conversation/ConversationPresentation.js";
 import { MarkdownBlock } from "../shared/MarkdownBlock.js";
+import { ChatFilesContext } from "../side-panel/files/use-files-panel.js";
 
 type Reader = ReturnType<typeof createSubagentConversationReader>;
 export interface ReadingMemory {
@@ -56,6 +57,7 @@ export function SubagentConversationBody({
   readonly followAnchor?: boolean;
   readonly approvalRequired?: boolean;
 }): ReactElement {
+  const chatFiles = useContext(ChatFilesContext);
   const conversation = state.conversation;
   const selected = state.selected;
   const activeRun = conversation?.view.runs.find(
@@ -147,6 +149,9 @@ export function SubagentConversationBody({
                     text={conversation.storedResult}
                     math
                     diagrams
+                    fileLinks
+                    loadImage={chatFiles?.loadImage}
+                    remoteImages
                   />
                 </div>
               </section>

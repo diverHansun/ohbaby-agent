@@ -42,6 +42,7 @@ export interface FilesScopeState {
   readonly status: "loading" | "ready" | "error";
   readonly fileGeneration?: string;
   readonly workspaceDirectory: string | null;
+  readonly sessionRootPath?: string;
 }
 
 interface Load {
@@ -100,6 +101,9 @@ export class FilesStore {
   private readonly previewLoads = new Map<string, Load>();
   private retained = new Set<string>();
   private scopeLoad: AbortController | undefined;
+  private readonly scopeWaiters = new Set<
+    (scope: FilesScopeState | undefined) => void
+  >();
   private readonly listeners = new Set<() => void>();
   private readonly resetListeners = new Set<() => void>();
   private version = 0;
@@ -141,10 +145,15 @@ export class FilesStore {
     for (const cleanup of this.cleanups) cleanup();
     this.abortAll();
     this.scopeLoad?.abort();
+    this.resolveScopeWaiters(undefined);
     for (const preview of this.previews.values()) revokePreview(preview);
     this.previews.clear();
     this.listeners.clear();
     this.resetListeners.clear();
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed;
   }
 
   // ---- React binding ------------------------------------------------------
@@ -190,6 +199,36 @@ export class FilesStore {
 
   // ---- Scope ----------------------------------------------------------------
 
+  /** Waits until the scope is ready, or returns undefined on error/abort/dispose. */
+  waitForScope(signal?: AbortSignal): Promise<FilesScopeState | undefined> {
+    if (this.disposed || signal?.aborted) return Promise.resolve(undefined);
+    if (this.scopeState.status === "ready") {
+      return Promise.resolve(this.scopeState);
+    }
+    if (this.scopeState.status === "error") {
+      this.refreshScope();
+    }
+    return new Promise((resolve) => {
+      const finish = (scope: FilesScopeState | undefined): void => {
+        this.scopeWaiters.delete(finish);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(scope);
+      };
+      const onAbort = (): void => {
+        finish(undefined);
+      };
+      this.scopeWaiters.add(finish);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  private resolveScopeWaiters(scope: FilesScopeState | undefined): void {
+    if (this.scopeWaiters.size === 0) return;
+    const waiters = [...this.scopeWaiters];
+    this.scopeWaiters.clear();
+    for (const waiter of waiters) waiter(scope);
+  }
+
   /** Reads the authoritative generation; a new one resets every cache. */
   refreshScope(): void {
     this.scopeLoad?.abort();
@@ -198,13 +237,26 @@ export class FilesStore {
     this.api.scope(this.rootSessionId, controller.signal).then(
       (scope) => {
         if (controller.signal.aborted || this.disposed) return;
-        this.acceptScope(scope.fileGeneration, scope.workspaceDirectory);
+        this.acceptScope(
+          scope.fileGeneration,
+          scope.workspaceDirectory,
+          scope.sessionRootPath,
+        );
       },
       (error: unknown) => {
-        if (controller.signal.aborted || this.disposed || isStale(error))
+        if (controller.signal.aborted || this.disposed) return;
+        if (isStale(error)) {
+          this.resolveScopeWaiters(
+            this.scopeState.status === "ready" ? this.scopeState : undefined,
+          );
           return;
-        if (this.scopeState.status === "ready") return;
+        }
+        if (this.scopeState.status === "ready") {
+          this.resolveScopeWaiters(this.scopeState);
+          return;
+        }
         this.scopeState = { ...this.scopeState, status: "error" };
+        this.resolveScopeWaiters(undefined);
         this.emit();
       },
     );
@@ -213,19 +265,33 @@ export class FilesStore {
   private acceptScope(
     fileGeneration: string,
     workspaceDirectory: string | null,
+    sessionRootPath: string | undefined,
   ): void {
     const previous = this.scopeState.fileGeneration;
+    const nextSessionRoot =
+      previous === fileGeneration
+        ? (sessionRootPath ?? this.scopeState.sessionRootPath)
+        : sessionRootPath;
     if (
       previous === fileGeneration &&
-      this.scopeState.workspaceDirectory === workspaceDirectory
+      this.scopeState.workspaceDirectory === workspaceDirectory &&
+      this.scopeState.sessionRootPath === nextSessionRoot
     ) {
       if (this.scopeState.status !== "ready") {
         this.scopeState = { ...this.scopeState, status: "ready" };
         this.emit();
       }
+      this.resolveScopeWaiters(this.scopeState);
       return;
     }
-    this.scopeState = { status: "ready", fileGeneration, workspaceDirectory };
+    this.scopeState = {
+      status: "ready",
+      fileGeneration,
+      workspaceDirectory,
+      ...(nextSessionRoot !== undefined
+        ? { sessionRootPath: nextSessionRoot }
+        : {}),
+    };
     if (previous !== undefined) {
       // Nothing read under the old generation may show or land any more.
       this.abortAll();
@@ -235,6 +301,7 @@ export class FilesStore {
       this.acceptedWatches = new Set();
       for (const listener of this.resetListeners) listener();
     }
+    this.resolveScopeWaiters(this.scopeState);
     this.emit();
     this.syncWatches();
   }
@@ -398,6 +465,58 @@ export class FilesStore {
       changed = true;
     }
     if (changed) this.emit();
+  }
+
+  /**
+   * Reads a local raster image for inline Markdown display (A6).
+   * Unlike `loadPreview`, this bypasses `previews` and `retainPreviews`; the
+   * caller owns and must revoke the returned blob ObjectURL.
+   */
+  async readImage(
+    root: FileRoot,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const alive = (): boolean => !this.disposed;
+    const aborted = (): boolean => signal?.aborted ?? false;
+    if (!alive() || aborted()) return undefined;
+    const scope =
+      this.scopeState.status === "ready"
+        ? this.scopeState
+        : await this.waitForScope(signal);
+    const generation = scope?.fileGeneration;
+    if (!scope || generation === undefined || !alive() || aborted())
+      return undefined;
+    if (root === "workspace" && scope.workspaceDirectory === null)
+      return undefined;
+    try {
+      const content = await this.api.read({
+        rootSessionId: this.rootSessionId,
+        fileGeneration: generation,
+        root,
+        path,
+        signal,
+      });
+      if (content.kind !== "image") return undefined;
+      if (
+        !alive() ||
+        aborted() ||
+        content.fileGeneration !== generation ||
+        this.scopeState.fileGeneration !== generation
+      ) {
+        if (typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(content.url);
+        }
+        if (content.fileGeneration !== generation && alive()) {
+          this.refreshScope();
+        }
+        return undefined;
+      }
+      return content.url;
+    } catch (error: unknown) {
+      if (alive() && !aborted()) this.settledByScope(error);
+      return undefined;
+    }
   }
 
   loadPreview(

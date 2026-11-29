@@ -10,6 +10,7 @@ import { FILE_LIST_MAX_ENTRIES } from "ohbaby-sdk";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -152,7 +153,9 @@ function EntryRow(props: {
       role="treeitem"
       aria-level={depth + 1}
       aria-expanded={folder ? open : undefined}
-      aria-selected={folder ? undefined : props.selected}
+      aria-selected={
+        folder ? (props.selected ? true : undefined) : props.selected
+      }
       tabIndex={props.tabbable ? 0 : -1}
       data-path={entry.path}
       className={`ohb-tree-row${props.selected ? " is-selected" : ""}${dead ? " is-dead" : ""}`}
@@ -249,6 +252,8 @@ export function FileTree(props: {
   readonly expanded: readonly string[];
   /** The previewed file when it belongs to this root. */
   readonly selectedPath?: string;
+  /** A folder revealed via directory fallback from a chat link. */
+  readonly selectedFolderPath?: string;
   /** Finder / Explorer / File Manager while “Open in” is available. */
   readonly fileManager?: string;
   readonly onToggle: (dir: string, open: boolean) => void;
@@ -269,12 +274,28 @@ export function FileTree(props: {
   const [focused, setFocused] = useState<string>();
   const rowElements = useRef(new Map<string, HTMLDivElement>());
 
+  const selectedEntryPath = props.selectedPath ?? props.selectedFolderPath;
+  const scrolledFolder = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!props.selectedFolderPath) {
+      scrolledFolder.current = undefined;
+      return;
+    }
+    if (scrolledFolder.current === props.selectedFolderPath) return;
+    const element = rowElements.current.get(props.selectedFolderPath);
+    if (!element) return;
+    scrolledFolder.current = props.selectedFolderPath;
+    if (typeof element.scrollIntoView === "function") {
+      element.scrollIntoView({ block: "nearest" });
+    }
+  }, [props.selectedFolderPath, rows.length]);
+
   const entries = rows.filter(
     (row): row is Extract<Row, { type: "entry" }> => row.type === "entry",
   );
   const tabbable =
     entries.find((row) => row.entry.path === focused)?.entry.path ??
-    entries.find((row) => row.entry.path === props.selectedPath)?.entry.path ??
+    entries.find((row) => row.entry.path === selectedEntryPath)?.entry.path ??
     entries.at(0)?.entry.path;
 
   if (rootState?.error === "missing-root")
@@ -406,7 +427,11 @@ export function FileTree(props: {
           <EntryRow
             key={row.entry.path}
             row={row}
-            selected={!row.folder && row.entry.path === props.selectedPath}
+            selected={
+              row.folder
+                ? row.entry.path === props.selectedFolderPath
+                : row.entry.path === props.selectedPath
+            }
             tabbable={row.entry.path === tabbable}
             rowRef={(element) => {
               if (element) rowElements.current.set(row.entry.path, element);

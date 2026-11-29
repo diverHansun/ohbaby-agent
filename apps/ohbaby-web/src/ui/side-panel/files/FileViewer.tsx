@@ -13,6 +13,7 @@ import type { ThemedToken } from "shiki";
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -20,10 +21,15 @@ import {
 } from "react";
 import { CopyButton } from "../../shared/CopyButton.js";
 import { IconButton } from "../../shared/IconButton.js";
+import type { MarkdownImageLoader } from "../../shared/markdown-images.js";
 import { MarkdownBlock } from "../../shared/MarkdownBlock.js";
 import { useDelayed } from "../../shared/use-delayed.js";
 import { fileIcon, formatFileSize, isMarkdown } from "./file-format.js";
-import { baseName, parentDir, resolveLink } from "./file-paths.js";
+import { baseName, folderName, parentDir, resolveLink } from "./file-paths.js";
+import {
+  parseFileLinkTarget,
+  resolveFileRefTarget,
+} from "./file-ref-target.js";
 import type { FilesStore } from "./files-store.js";
 import { canHighlight, codeLanguage, highlightLines } from "./highlight.js";
 import { isDeadLink } from "./FileTree.js";
@@ -37,17 +43,28 @@ function splitLines(text: string): string[] {
  * Long lines wrap and their continuation has no number (03 §3.1). Colour
  * arrives later without moving anything: same font, same line height.
  */
+const LINE_HIGHLIGHT_MS = 2400;
+
 function CodeView(props: {
   readonly text: string;
   readonly path: string;
   readonly size: number;
   /** Highlight as this language instead of the one the name implies. */
   readonly language?: "markdown";
+  /** 1-based line number to scroll to and briefly highlight. */
+  readonly line?: number;
+  /** Increments on each jump so clicking the same line again replays scroll & flash. */
+  readonly jumpToken?: number;
 }): ReactElement {
   const lang = props.language ?? codeLanguage(props.path);
+  const codeRef = useRef<HTMLPreElement>(null);
   const [colored, setColored] = useState<{
     readonly text: string;
     readonly lines: readonly (readonly ThemedToken[])[];
+  }>();
+  const [activeJump, setActiveJump] = useState<{
+    readonly line: number;
+    readonly token: number;
   }>();
   useEffect(() => {
     if (!lang || !canHighlight(props.text, props.size)) return;
@@ -64,16 +81,55 @@ function CodeView(props: {
       live = false;
     };
   }, [props.text, props.size, lang]);
+
+  const appliedJump = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (props.line === undefined) {
+      appliedJump.current = undefined;
+      return;
+    }
+    if (props.text.length === 0) return;
+    const key = `${String(props.jumpToken ?? "none")}:${String(props.line)}`;
+    if (appliedJump.current === key) return;
+    const total = splitLines(props.text).length;
+    if (props.line < 1 || props.line > total) return;
+    appliedJump.current = key;
+    const target = codeRef.current?.querySelector<HTMLElement>(
+      `.ohb-file-line[data-line="${String(props.line)}"]`,
+    );
+    if (typeof target?.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "center" });
+    }
+    setActiveJump({ line: props.line, token: props.jumpToken ?? 0 });
+  }, [props.line, props.jumpToken, props.text]);
+
+  useEffect(() => {
+    if (!activeJump) return;
+    const timer = window.setTimeout(() => {
+      setActiveJump((current) =>
+        current === activeJump ? undefined : current,
+      );
+    }, LINE_HIGHLIGHT_MS);
+    return (): void => {
+      window.clearTimeout(timer);
+    };
+  }, [activeJump]);
+
   if (props.text.length === 0)
     return <p className="ohb-file-note">This file is empty.</p>;
   const tokens = colored?.text === props.text ? colored.lines : undefined;
   return (
-    <pre className="ohb-file-text">
+    <pre ref={codeRef} className="ohb-file-text">
       <code>
         {splitLines(props.text).map((line, index) => {
+          const lineNumber = index + 1;
           const lineTokens = tokens?.[index];
+          const targeted = activeJump?.line === lineNumber;
+          const lineClass = targeted
+            ? `ohb-file-line is-line-target is-line-target-${activeJump.token % 2 === 0 ? "a" : "b"}`
+            : "ohb-file-line";
           return (
-            <span key={index} className="ohb-file-line">
+            <span key={index} className={lineClass} data-line={lineNumber}>
               <span>
                 {lineTokens
                   ? lineTokens.map((token, part) => (
@@ -169,7 +225,12 @@ export interface ViewerAction {
  */
 export function FileViewer(props: {
   readonly store: FilesStore;
-  readonly preview: { readonly root: FileRoot; readonly path: string };
+  readonly preview: {
+    readonly root: FileRoot;
+    readonly path: string;
+    readonly line?: number;
+    readonly jumpToken?: number;
+  };
   /** The file's row in its folder's listing, once that is loaded. */
   readonly entry?: DirectoryEntry;
   /** Single-column layout: a back button instead of the breadcrumb. */
@@ -189,7 +250,33 @@ export function FileViewer(props: {
   const state = store.preview(preview.root, preview.path);
   const content = state?.content;
   const markdown = isMarkdown(name);
-  const [source, setSource] = useState(false);
+  const [source, setSource] = useState(markdown && preview.line !== undefined);
+  useEffect(() => {
+    if (!markdown) return;
+    setSource(preview.line !== undefined);
+  }, [markdown, preview.line, preview.jumpToken]);
+  const loadImage = useCallback<MarkdownImageLoader>(
+    async (src, signal) => {
+      const aborted = (): boolean => signal.aborted;
+      const trimmed = src.trim();
+      if (!trimmed || aborted()) return undefined;
+      const relative = resolveLink(parentDir(preview.path), trimmed);
+      if (relative !== undefined) {
+        return store.readImage(preview.root, relative, signal);
+      }
+      const parsed = parseFileLinkTarget(trimmed);
+      if (!parsed?.absolute) return undefined;
+      const scope =
+        store.scope.status === "ready"
+          ? store.scope
+          : await store.waitForScope(signal);
+      if (!scope || store.isDisposed || aborted()) return undefined;
+      const resolved = resolveFileRefTarget(trimmed, scope);
+      if (!resolved || resolved.kind !== "in-root") return undefined;
+      return store.readImage(resolved.root, resolved.path, signal);
+    },
+    [store, preview.root, preview.path],
+  );
   const loading = useDelayed(
     state === undefined || (state.loading && !content && !state.error),
     300,
@@ -271,7 +358,12 @@ export function FileViewer(props: {
     body =
       markdown && !source && content.text.length > 0 ? (
         <div className="ohb-file-markdown" onClick={onMarkdownClick}>
-          <MarkdownBlock text={content.text} media={false} diagrams math />
+          <MarkdownBlock
+            text={content.text}
+            diagrams
+            math
+            loadImage={loadImage}
+          />
         </div>
       ) : (
         <CodeView
@@ -279,6 +371,8 @@ export function FileViewer(props: {
           path={preview.path}
           size={content.size}
           language={markdown ? "markdown" : undefined}
+          line={preview.line}
+          jumpToken={preview.jumpToken}
         />
       );
   else if (content)
@@ -368,6 +462,78 @@ export function FileViewer(props: {
         </div>
       </header>
       <div className="ohb-file-viewer-body">{body}</div>
+    </section>
+  );
+}
+
+/** Outside both roots (chat-file-links A2): explains why preview is unavailable. */
+export function OutsideViewer(props: {
+  readonly outside: { readonly path: string; readonly line?: number };
+  readonly narrow: boolean;
+  readonly treeOpen?: boolean;
+  readonly onToggleTree: () => void;
+  readonly onBack: () => void;
+}): ReactElement {
+  const { outside, narrow } = props;
+  const name = folderName(outside.path);
+  const Icon = fileIcon(name);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (narrow) heading.current?.focus({ preventScroll: true });
+  }, [narrow, outside.path]);
+
+  return (
+    <section className="ohb-file-viewer" aria-label={name}>
+      <header className="ohb-file-viewer-header">
+        {narrow ? (
+          <IconButton label="Back to files" onClick={props.onBack}>
+            <ChevronLeft aria-hidden="true" size={16} />
+          </IconButton>
+        ) : null}
+        <h2
+          ref={heading}
+          tabIndex={-1}
+          className="ohb-file-crumbs"
+          title={outside.path}
+        >
+          <span className="ohb-file-crumb is-current">{name}</span>
+        </h2>
+        <div className="ohb-file-viewer-actions">
+          {props.treeOpen !== undefined ? (
+            <IconButton
+              label={props.treeOpen ? "Hide file tree" : "Show file tree"}
+              onClick={props.onToggleTree}
+            >
+              {props.treeOpen ? (
+                <PanelRightClose aria-hidden="true" size={15} />
+              ) : (
+                <PanelRightOpen aria-hidden="true" size={15} />
+              )}
+            </IconButton>
+          ) : null}
+        </div>
+      </header>
+      <div className="ohb-file-viewer-body">
+        <div className="ohb-file-explain">
+          <Icon
+            className="ohb-file-explain-icon"
+            aria-hidden="true"
+            size={22}
+          />
+          <p className="ohb-file-explain-title">
+            This file is outside this chat&apos;s Workspace and Session files.
+          </p>
+          <code className="ohb-file-outside-path">{outside.path}</code>
+          <div className="ohb-file-explain-actions">
+            <CopyButton
+              key={outside.path}
+              text={outside.path}
+              label="Copy path"
+              showLabel
+            />
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

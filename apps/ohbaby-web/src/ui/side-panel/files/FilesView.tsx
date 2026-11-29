@@ -16,8 +16,18 @@ import {
 import { IconButton } from "../../shared/IconButton.js";
 import type { MenuAnchor } from "../../shared/Menu.js";
 import { FileMenu } from "./FileMenu.js";
-import { FileTree, TreeMessage, isDeadLink } from "./FileTree.js";
-import { FileViewer, ViewerEmpty, type ViewerAction } from "./FileViewer.js";
+import {
+  FileTree,
+  TreeMessage,
+  isDeadLink,
+  isDirectoryEntry,
+} from "./FileTree.js";
+import {
+  FileViewer,
+  OutsideViewer,
+  ViewerEmpty,
+  type ViewerAction,
+} from "./FileViewer.js";
 import { RootPicker } from "./RootPicker.js";
 import { ancestorDirs, folderName, parentDir } from "./file-paths.js";
 import type { FilesStore } from "./files-store.js";
@@ -27,6 +37,7 @@ import {
   shownRoot,
   withExpanded,
   withOpenedFile,
+  withOpenedFolder,
 } from "./files-tab.js";
 import { fileManagerName } from "./use-files-panel.js";
 
@@ -161,7 +172,14 @@ export function FilesView(props: {
     if (!ready) return;
     for (const dir of shownDirs(expanded))
       if (!store.directory(root, dir)) store.loadDirectory(root, dir);
-    if (!preview || store.preview(preview.root, preview.path)) return;
+    if (!preview) return;
+    if (previewEntry && isDirectoryEntry(previewEntry)) {
+      onChange(
+        withOpenedFolder(state, { root: preview.root, path: preview.path }),
+      );
+      return;
+    }
+    if (store.preview(preview.root, preview.path)) return;
     // The folder's listing says whether the file is a link that must not be
     // followed, so the preview waits for it (04 §1).
     const folder = store.directory(preview.root, parentDir(preview.path));
@@ -172,7 +190,17 @@ export function FilesView(props: {
     if (folder.loading && !folder.listing) return;
     if (previewEntry && isDeadLink(previewEntry)) return;
     store.loadPreview(preview.root, preview.path);
-  }, [store, ready, version, root, expanded, preview, previewEntry]);
+  }, [
+    store,
+    ready,
+    version,
+    root,
+    expanded,
+    preview,
+    previewEntry,
+    state,
+    onChange,
+  ]);
 
   if (scope.status === "error")
     return (
@@ -200,15 +228,17 @@ export function FilesView(props: {
     store.directory(entryRoot, dir)?.listing?.rootPath ??
     store.directory(entryRoot, "")?.listing?.rootPath;
 
+  const outside = state.outside;
+  const hasViewer = preview !== undefined || outside !== undefined;
   const view = narrow
-    ? preview && state.narrowView !== "tree"
+    ? hasViewer && state.narrowView !== "tree"
       ? "preview"
       : "tree"
     : "both";
   // The tree hides only while there is something to read beside it.
   const treeShown =
     view === "tree" ||
-    (view === "both" && (state.treeOpen !== false || !preview));
+    (view === "both" && (state.treeOpen !== false || !hasViewer));
 
   const tree = (
     <div
@@ -220,7 +250,12 @@ export function FilesView(props: {
           root={root}
           workspaceName={workspaceName}
           onSelect={(next) => {
-            onChange({ ...state, root: next });
+            onChange({
+              ...state,
+              root: next,
+              outside: undefined,
+              selectedFolder: undefined,
+            });
           }}
         />
         <IconButton
@@ -239,23 +274,31 @@ export function FilesView(props: {
           root={root}
           expanded={expanded}
           selectedPath={preview?.root === root ? preview.path : undefined}
+          selectedFolderPath={
+            state.selectedFolder?.root === root
+              ? state.selectedFolder.path
+              : undefined
+          }
           fileManager={fileManager}
           onToggle={(dir, open) => {
-            onChange(
-              withExpanded(
+            onChange({
+              ...withExpanded(
                 state,
                 root,
                 open
                   ? [...expanded.filter((item) => item !== dir), dir]
                   : expanded.filter((item) => item !== dir),
               ),
-            );
+              selectedFolder: undefined,
+            });
           }}
           onOpen={(entry) => {
             backToTree.current = false;
             onChange({
               ...state,
               preview: { root, path: entry.path },
+              outside: undefined,
+              selectedFolder: undefined,
               narrowView: "preview",
             });
           }}
@@ -307,6 +350,19 @@ export function FilesView(props: {
         onChange(withOpenedFile(state, ref));
       }}
       onDownload={props.onDownload}
+    />
+  ) : outside ? (
+    <OutsideViewer
+      outside={outside}
+      narrow={view === "preview"}
+      treeOpen={view === "both" ? treeShown : undefined}
+      onToggleTree={() => {
+        onChange({ ...state, treeOpen: !treeShown });
+      }}
+      onBack={() => {
+        backToTree.current = true;
+        onChange({ ...state, narrowView: "tree" });
+      }}
     />
   ) : (
     <ViewerEmpty />

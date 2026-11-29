@@ -547,4 +547,222 @@ describe("Files view", () => {
       ),
     ).toEqual(["Copy"]);
   });
+
+  it("L26-L28: jumps to and highlights target line, handles re-clicks and out-of-range, and opens Markdown with line in source view", async () => {
+    const previousScroll = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: scrollSpy,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const api = fakeApi({
+        tree: {
+          workspace: { "": [file("app.ts"), file("README.md")] },
+        },
+        contents: {
+          "workspace:app.ts": text(
+            "app.ts",
+            Array.from({ length: 40 }, (_, i) => `line ${String(i + 1)}`).join(
+              "\n",
+            ),
+          ),
+          "workspace:README.md": text(
+            "README.md",
+            "# Title\n\nline 3\nline 4\nline 5",
+          ),
+        },
+      });
+      const { view } = await render(api, {
+        root: "workspace",
+        preview: { root: "workspace", path: "app.ts", line: 24, jumpToken: 1 },
+      });
+      const line24 = view.querySelector<HTMLElement>(
+        '.ohb-file-line[data-line="24"]',
+      );
+      expect(line24?.classList.contains("is-line-target")).toBe(true);
+      expect(scrollSpy).toHaveBeenCalled();
+
+      // Markdown file opened with line starts in source view and highlights the target line.
+      const mdView = await render(api, {
+        root: "workspace",
+        preview: {
+          root: "workspace",
+          path: "README.md",
+          line: 3,
+          jumpToken: 1,
+        },
+      });
+      expect(
+        mdView.view
+          .querySelector('.ohb-file-line[data-line="3"]')
+          ?.classList.contains("is-line-target"),
+      ).toBe(true);
+      expect(mdView.view.querySelector(".ohb-file-markdown")).toBeNull();
+
+      // Line past EOF opens cleanly without crashing or highlighting.
+      const oob = await render(api, {
+        root: "workspace",
+        preview: { root: "workspace", path: "app.ts", line: 999, jumpToken: 1 },
+      });
+      expect(oob.view.querySelector(".is-line-target")).toBeNull();
+    } finally {
+      if (previousScroll) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          previousScroll,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    }
+  });
+
+  it("L29: renders OutsideViewer with full path and Copy path action", async () => {
+    const writeText = vi.fn((_text: string) => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const api = fakeApi({ tree: { workspace: { "": [file("a.ts")] } } });
+    const { view } = await render(api, {
+      outside: { path: "/etc/hosts" },
+      narrowView: "preview",
+    });
+    expect(view.textContent).toContain(
+      "This file is outside this chat's Workspace and Session files.",
+    );
+    expect(view.querySelector(".ohb-file-outside-path")?.textContent).toBe(
+      "/etc/hosts",
+    );
+    const copyButton = [...view.querySelectorAll("button")].find(
+      (btn) => btn.textContent.trim() === "Copy path",
+    );
+    expect(copyButton).toBeDefined();
+    await act(async () => {
+      copyButton?.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith("/etc/hosts");
+    // The button says what happened.
+    expect(copyButton?.textContent).toBe("Copied");
+    expect(api.read).not.toHaveBeenCalled();
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("L31/L31a: falls back to expanding and selecting a folder when preview targets a directory", async () => {
+    const api = fakeApi({
+      tree: {
+        workspace: {
+          "": [folder("src"), file("README.md")],
+          src: [file("src/app.ts")],
+        },
+      },
+    });
+    const { view, state } = await render(api, {
+      root: "workspace",
+      preview: { root: "workspace", path: "src" },
+    });
+    expect(state().preview).toBeUndefined();
+    expect(state().selectedFolder).toEqual({ root: "workspace", path: "src" });
+    expect(state().expandedByRoot?.workspace).toContain("src");
+    expect(api.read).not.toHaveBeenCalled();
+    const srcRow = row(view, "src");
+    expect(srcRow.getAttribute("aria-selected")).toBe("true");
+    expect(srcRow.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("I14-I18 & I22: loads local relative and scratch images in Markdown preview, blocks escapes and SVG, and revokes on switch", async () => {
+    const previousRevoke = Object.getOwnPropertyDescriptor(
+      URL,
+      "revokeObjectURL",
+    );
+    const revoke = vi.fn();
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revoke,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const api = fakeApi({
+        tree: {
+          workspace: {
+            "": [folder("docs"), file("other.md")],
+            docs: [file("docs/guide.md")],
+          },
+        },
+        contents: {
+          "workspace:docs/guide.md": text(
+            "docs/guide.md",
+            [
+              "![setup](./images/setup.png)",
+              "![escape](../../outside.png)",
+              "![scratch](/data/root/scratch/plot.png)",
+              "![vector](./icon.svg)",
+            ].join("\n\n"),
+          ),
+          "workspace:docs/images/setup.png": {
+            kind: "image",
+            fileGeneration: GENERATION,
+            path: "docs/images/setup.png",
+            mimeType: "image/png",
+            size: 120,
+            modifiedAt: 0,
+            url: "blob:setup-png",
+          },
+          "session:plot.png": {
+            kind: "image",
+            fileGeneration: GENERATION,
+            path: "plot.png",
+            mimeType: "image/png",
+            size: 80,
+            modifiedAt: 0,
+            url: "blob:scratch-plot",
+          },
+          "workspace:docs/icon.svg": text("docs/icon.svg", "<svg/>"),
+          "workspace:other.md": text("other.md", "# Plain"),
+        },
+      });
+      const { view } = await render(api, {
+        root: "workspace",
+        preview: { root: "workspace", path: "docs/guide.md" },
+      });
+      await settle();
+
+      const imgs = [...view.querySelectorAll(".ohb-file-markdown img")];
+      expect(imgs.map((el) => el.getAttribute("src"))).toEqual([
+        "blob:setup-png",
+        "blob:scratch-plot",
+      ]);
+      // Escaping path never triggers api.read; SVG stays placeholder.
+      expect(
+        api.read.mock.calls.some((call) => {
+          const req = call[0] as { readonly path?: string } | undefined;
+          return (req?.path ?? "").includes("outside.png");
+        }),
+      ).toBe(false);
+      expect(
+        view.querySelector('[data-file-src="./icon.svg"]')?.textContent,
+      ).toBe("vector");
+
+      // Switching to another file revokes the previous document's ObjectURLs.
+      act(() => {
+        row(view, "other.md").click();
+      });
+      await settle();
+      expect(revoke).toHaveBeenCalledWith("blob:setup-png");
+      expect(revoke).toHaveBeenCalledWith("blob:scratch-plot");
+    } finally {
+      if (previousRevoke) {
+        Object.defineProperty(URL, "revokeObjectURL", previousRevoke);
+      } else {
+        Reflect.deleteProperty(URL, "revokeObjectURL");
+      }
+    }
+  });
 });

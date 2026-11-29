@@ -1,10 +1,9 @@
-import DOMPurify from "dompurify";
 import type { Token } from "marked";
 import {
   firstChar,
+  getMarkdownParser,
   lastChar,
-  markdown,
-  mathMarkdown,
+  sanitizeMarkdownHtml,
 } from "./markdown-renderer.js";
 
 /**
@@ -31,10 +30,11 @@ const TAIL_BLOCKS = 2;
  */
 export function createMarkdownStream({
   math = false,
-}: { readonly math?: boolean } = {}): {
+  fileLinks = false,
+}: { readonly math?: boolean; readonly fileLinks?: boolean } = {}): {
   update(text: string): MarkdownStreamUpdate;
 } {
-  const parser = math ? mathMarkdown : markdown;
+  const parser = getMarkdownParser({ math, fileLinks });
   let previous = "";
   let frozenEnd = 0;
   return {
@@ -61,14 +61,14 @@ export function createMarkdownStream({
         // `raw`; freezing would then cut at the wrong place. Keep it all in
         // the tail instead.
         if (source.startsWith(raw)) {
-          frozenHtml = DOMPurify.sanitize(parser.parser(frozen));
+          frozenHtml = sanitizeMarkdownHtml(parser.parser(frozen));
           frozenEnd += raw.length;
           tailTokens = tokens.slice(keepFrom);
           tailSource = source.slice(raw.length);
         }
       }
       const healed = closeOpenMarkers(tailSource, tailTokens, math);
-      const tailHtml = DOMPurify.sanitize(
+      const tailHtml = sanitizeMarkdownHtml(
         healed === tailSource
           ? parser.parser(tailTokens)
           : parser.parse(healed, { async: false }),

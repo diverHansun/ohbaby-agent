@@ -167,4 +167,70 @@ describe("Files panel open targets", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("L32: waits for scope before opening, and falls back to outside when scope fails", async () => {
+    const revealPage = vi.mocked(panel.revealPage);
+    revealPage.mockClear();
+    let resolveScope!: (value: {
+      sessionId: string;
+      workspaceBound: boolean;
+      workspaceDirectory: string | null;
+      fileGeneration: string;
+      sessionRootPath: string;
+    }) => void;
+    const t = setup({
+      scope: () =>
+        new Promise((resolve) => {
+          resolveScope = resolve;
+        }),
+    });
+
+    t.latest().openTarget("/repo/src/app.ts:42");
+    expect(revealPage).not.toHaveBeenCalled();
+
+    resolveScope({
+      sessionId: "root",
+      workspaceBound: true,
+      workspaceDirectory: "/repo",
+      fileGeneration: "g1",
+      sessionRootPath: "/data/scratch",
+    });
+    await settle();
+    expect(revealPage).toHaveBeenCalledTimes(1);
+    const firstCall = revealPage.mock.calls[0];
+    expect(firstCall[0]).toBe("files");
+    expect(firstCall[1]).toMatchObject({
+      root: "workspace",
+      preview: {
+        root: "workspace",
+        path: "src/app.ts",
+        line: 42,
+      },
+    });
+
+    revealPage.mockClear();
+    const tFail = setup({
+      scope: () => Promise.reject(new Error("offline")),
+    });
+    tFail.latest().openTarget("/etc/hosts");
+    await settle();
+    expect(revealPage).toHaveBeenCalledWith(
+      "files",
+      expect.objectContaining({
+        preview: undefined,
+        outside: { path: "/etc/hosts" },
+      }),
+    );
+
+    revealPage.mockClear();
+    tFail.latest().openTarget("src/app.ts:9");
+    await settle();
+    expect(revealPage).toHaveBeenCalledWith(
+      "files",
+      expect.objectContaining({
+        preview: undefined,
+        outside: { path: "src/app.ts", line: 9 },
+      }),
+    );
+  });
 });

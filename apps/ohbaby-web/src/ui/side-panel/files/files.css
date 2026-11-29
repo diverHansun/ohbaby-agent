@@ -283,6 +283,18 @@ button.ohb-root-picker:hover,
   margin-bottom: 8px;
 }
 
+.ohb-file-outside-path {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 4px;
+  max-width: 340px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  word-break: break-word;
+}
+
 /* Preview */
 .ohb-file-viewer {
   display: flex;
@@ -383,6 +395,48 @@ button.ohb-root-picker:hover,
   padding-right: 16px;
   text-align: right;
   user-select: none;
+}
+
+.ohb-file-viewer .ohb-file-line.is-line-target {
+  animation-duration: 2.4s;
+  animation-fill-mode: both;
+  animation-timing-function: var(--ease);
+  border-radius: 3px;
+}
+
+.ohb-file-viewer .ohb-file-line.is-line-target-a {
+  animation-name: ohb-file-line-flash-a;
+}
+
+.ohb-file-viewer .ohb-file-line.is-line-target-b {
+  animation-name: ohb-file-line-flash-b;
+}
+
+@keyframes ohb-file-line-flash-a {
+  0%,
+  35% {
+    background: var(--line-highlight);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@keyframes ohb-file-line-flash-b {
+  0%,
+  35% {
+    background: var(--line-highlight);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ohb-file-viewer .ohb-file-line.is-line-target {
+    animation: none;
+    background: var(--line-highlight);
+  }
 }
 
 .ohb-file-viewer .ohb-file-note,

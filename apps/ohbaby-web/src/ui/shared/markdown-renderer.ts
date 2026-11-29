@@ -1,6 +1,10 @@
 import DOMPurify from "dompurify";
 import { Marked, Renderer, Tokenizer } from "marked";
 import type { MarkedExtension, Tokens } from "marked";
+import {
+  isFileLinkTarget,
+  isInlineCodeFilePath,
+} from "../side-panel/files/file-ref-target.js";
 import { COPY_ICON } from "./markdown-icons.js";
 import { isMermaidLang } from "./markdown-mermaid.js";
 import {
@@ -9,6 +13,13 @@ import {
   isMathLang,
   mathAttrs,
 } from "./markdown-math-syntax.js";
+
+function randomToken(): string {
+  return Array.from(
+    globalThis.crypto.getRandomValues(new Uint8Array(12)),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 
 /**
  * Markdown renders to one sanitized HTML string, so a code block's copy
@@ -19,11 +30,33 @@ import {
  * show one command and copy a hidden one; a value it cannot know rules that
  * out. `getRandomValues` works without a secure context, unlike `randomUUID`.
  */
-export const COPY_TOKEN = Array.from(
-  globalThis.crypto.getRandomValues(new Uint8Array(12)),
-  (byte) => byte.toString(16).padStart(2, "0"),
-).join("");
-const COPY_BUTTON = `<button type="button" class="ohb-code-copy" data-code-copy="${COPY_TOKEN}" aria-label="Copy code">${COPY_ICON}</button>`;
+export const COPY_TOKEN = randomToken();
+/** Render-only token stripped during sanitization to reject forged data-file-* attrs. */
+const REF_TOKEN = randomToken();
+const COPY_BUTTON = `<button type="button" class="ohb-code-copy" data-code-copy="${COPY_TOKEN}" aria-label="Copy code"></button>`;
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function fallbackImageLabel(rawHref: string): string {
+  const trimmed = rawHref.trim();
+  if (trimmed === "" || /^data:/iu.test(trimmed)) return "Image";
+  const withoutQuery = trimmed.split(/[?#]/u, 1)[0] ?? "";
+  let decoded = withoutQuery;
+  try {
+    decoded = decodeURIComponent(withoutQuery);
+  } catch {
+    // Keep the raw target if percent-encoding is malformed.
+  }
+  const unified = decoded.replaceAll("\\", "/").replace(/\/+$/u, "");
+  const name = unified.slice(unified.lastIndexOf("/") + 1);
+  return name || "Image";
+}
 
 /**
  * CommonMark only lets `**` open or close beside punctuation when a space or
@@ -118,16 +151,20 @@ const options: MarkedExtension = {
       // The cells need this render's parser, which `defaults` does not have.
       return `<div${attrs}>${Renderer.prototype.table.call(this, token)}</div>`;
     },
+    /**
+     * Images render as plain placeholders (A6/A7), never live `<img>`: the
+     * caller decides after sanitizing what may load, and streaming replies stay
+     * placeholders.
+     */
+    image(token): string {
+      const rawHref = token.href;
+      const alt = token.text.trim() || fallbackImageLabel(rawHref);
+      return `<span class="ohb-md-image" data-file-src="${escapeHtml(rawHref)}" data-ohb-ref-token="${REF_TOKEN}">${escapeHtml(alt)}</span>`;
+    },
   },
 };
 
-// Module instances, so no other `marked` user sees these renderers.
-export const markdown = new Marked(options);
-/**
- * Assistant text also reads LaTeX. A second instance, so every other caller
- * parses exactly as before.
- */
-export const mathMarkdown = new Marked(options, {
+const mathExtension: MarkedExtension = {
   extensions: createMathExtension(COPY_TOKEN),
   renderer: {
     code(token): string | false {
@@ -137,29 +174,121 @@ export const mathMarkdown = new Marked(options, {
       return codeBlock(token, mathAttrs(COPY_TOKEN, token.text, true));
     },
   },
-});
+};
 
-/** Everything that would fetch an image, video or sound when the HTML lands. */
-const MEDIA_TAGS = ["img", "picture", "source", "video", "audio", "track"];
-const MEDIA_ATTRS = ["style", "srcset", "poster", "background"];
+const fileLinksExtension: MarkedExtension = {
+  renderer: {
+    link(token): string | false {
+      const href = token.href;
+      if (
+        /^(?:https?|mailto|tel|sms|ftp):/iu.test(href) ||
+        href.startsWith("#")
+      )
+        return false;
+      const label = this.parser.parseInline(token.tokens);
+      if (!isFileLinkTarget(href)) return label;
+      const escaped = escapeHtml(href);
+      return `<a data-file-ref="${escaped}" data-ohb-ref-token="${REF_TOKEN}" title="${escaped}" role="link" tabindex="0">${label}</a>`;
+    },
+    codespan(token): string | false {
+      if (!isInlineCodeFilePath(token.text)) return false;
+      const escaped = escapeHtml(token.text);
+      return `<code data-file-ref="${escaped}" data-ohb-ref-token="${REF_TOKEN}" title="${escaped}" role="link" tabindex="0">${escaped}</code>`;
+    },
+  },
+};
+
+// Four module instances (math × fileLinks), so each render picks one cleanly.
+export const markdown = new Marked(options);
+const mathMarkdown = new Marked(options, mathExtension);
+const fileLinksMarkdown = new Marked(options, fileLinksExtension);
+const mathFileLinksMarkdown = new Marked(
+  options,
+  mathExtension,
+  fileLinksExtension,
+);
+
+export function getMarkdownParser({
+  math = false,
+  fileLinks = false,
+}: { readonly math?: boolean; readonly fileLinks?: boolean } = {}): Marked {
+  if (math && fileLinks) return mathFileLinksMarkdown;
+  if (math) return mathMarkdown;
+  if (fileLinks) return fileLinksMarkdown;
+  return markdown;
+}
+
+/** Everything that would fetch remote/local media, CSS, or submit forms. */
+const FORBIDDEN_TAGS = [
+  "img",
+  "style",
+  "picture",
+  "source",
+  "video",
+  "audio",
+  "track",
+  "form",
+];
+const MEDIA_ATTRS = ["src", "srcset", "style", "poster", "background"];
 
 /**
- * `media: false` drops images and other fetching elements, for documents
- * whose relative or remote references must not load (Files preview, 04 §2.2).
+ * Unified HTML sanitizer shared by `renderMarkdown` and `createMarkdownStream`
+ * (A6/A7): HTML profile only (no SVG/MathML), media/form tags and fetching attrs
+ * forbidden, forged `data-file-*` attributes stripped, and copy icons restored
+ * only inside genuine renderer-emitted copy buttons.
  */
+export function sanitizeMarkdownHtml(html: string): string {
+  const fragment = DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: FORBIDDEN_TAGS,
+    FORBID_ATTR: MEDIA_ATTRS,
+    RETURN_DOM_FRAGMENT: true,
+  });
+  for (const element of fragment.querySelectorAll(
+    "[data-file-ref], [data-file-src], [data-ohb-ref-token]",
+  )) {
+    const genuine = element.getAttribute("data-ohb-ref-token") === REF_TOKEN;
+    element.removeAttribute("data-ohb-ref-token");
+    if (!genuine) {
+      element.removeAttribute("data-file-ref");
+      if (element.hasAttribute("data-file-src")) {
+        element.removeAttribute("data-file-src");
+        element.classList.remove("ohb-md-image");
+        if (element.getAttribute("class") === "")
+          element.removeAttribute("class");
+      }
+    }
+  }
+  // An image button without its `src` only draws a broken icon. Other inputs
+  // stay: task lists are checkboxes.
+  for (const input of fragment.querySelectorAll("input")) {
+    if (input.type === "image") input.remove();
+  }
+  // Inline code inside a link yields to its enclosing `<a>`.
+  for (const code of fragment.querySelectorAll("a code[data-file-ref]")) {
+    code.removeAttribute("data-file-ref");
+    code.removeAttribute("title");
+    code.removeAttribute("role");
+    code.removeAttribute("tabindex");
+  }
+  for (const button of fragment.querySelectorAll("button[data-code-copy]")) {
+    if (button.getAttribute("data-code-copy") === COPY_TOKEN) {
+      button.innerHTML = COPY_ICON;
+    }
+  }
+  const holder = document.createElement("div");
+  holder.append(fragment);
+  return holder.innerHTML;
+}
+
 export function renderMarkdown(
   text: string,
   {
     math = false,
-    media = true,
-  }: { readonly math?: boolean; readonly media?: boolean } = {},
+    fileLinks = false,
+  }: { readonly math?: boolean; readonly fileLinks?: boolean } = {},
 ): string {
-  const parser = math ? mathMarkdown : markdown;
+  const parser = getMarkdownParser({ math, fileLinks });
   const html = parser.parse(text, { async: false });
-  return media
-    ? DOMPurify.sanitize(html)
-    : DOMPurify.sanitize(html, {
-        FORBID_TAGS: MEDIA_TAGS,
-        FORBID_ATTR: MEDIA_ATTRS,
-      });
+  return sanitizeMarkdownHtml(html);
 }
