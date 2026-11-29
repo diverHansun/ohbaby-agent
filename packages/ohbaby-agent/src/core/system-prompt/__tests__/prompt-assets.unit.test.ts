@@ -139,9 +139,7 @@ describe("system prompt template assets", () => {
     expect(PRIMARY_BASE_PROMPT).toContain(
       "Preserve still-valid items and their planned order",
     );
-    expect(PRIMARY_BASE_PROMPT).toContain(
-      "Keep completed items in place",
-    );
+    expect(PRIMARY_BASE_PROMPT).toContain("Keep completed items in place");
     expect(PRIMARY_BASE_PROMPT).toContain(
       "when the 10-item limit leaves no room for new work (then remove the earliest completed items first)",
     );
@@ -214,5 +212,38 @@ describe("system prompt template assets", () => {
     expect(SUBAGENT_BASE_PROMPT).toContain(
       "keep one-off throwaway output in the command's stdout rather than a file",
     );
+  });
+
+  it("defines File links guidance only in the primary prompt and uses line numbers in plan", () => {
+    for (const rule of [
+      "## File links",
+      "- When you mention an existing file the user may want to open (not a directory), write a Markdown link whose target is the file's absolute path. For the label, use the workspace-relative path for workspace files and the file name for anything else: [src/app.ts](/Users/me/proj/src/app.ts), [report.md](/Users/me/.ohbaby/sessions/s1/scratch/report.md).",
+      "- To point at a line, append `:line` to both label and target, using a single line number: [src/app.ts:42](/Users/me/proj/src/app.ts:42).",
+      "- Wrap targets containing spaces or parentheses in angle brackets: [docs/My Notes.md](</Users/me/proj/docs/My Notes.md>).",
+      "- Never put the link inside backticks or code blocks, and never use `file://` or other URI schemes.",
+    ]) {
+      expect(PRIMARY_BASE_PROMPT).toContain(rule);
+    }
+    expect(SUBAGENT_BASE_PROMPT).not.toContain("## File links");
+    expect(getPrimaryTaskPrompt("plan")).toContain(
+      "paths and line numbers where relevant",
+    );
+  });
+
+  it("tells only the primary agent how to show images, right after File links", () => {
+    expect(PRIMARY_BASE_PROMPT).toContain(
+      [
+        "or other URI schemes.",
+        "",
+        "## Images",
+        "- The chat shows Markdown images. When a picture helps the answer or the user asks to see one, write `![short description](target)`. The target is an absolute path to a file in the workspace or session scratch, or an http(s) URL. Wrap targets containing spaces or parentheses in angle brackets.",
+        "- Give each image its own paragraph; never put one inside a sentence or a table. Put images at the end of the answer, unless the text walks through the picture itself.",
+        "- If the user wants the address rather than the picture, write a normal link.",
+        "- Only use image URLs that came from the user or a tool result. Never guess one.",
+        "",
+        "# Tool Use",
+      ].join("\n"),
+    );
+    expect(SUBAGENT_BASE_PROMPT).not.toContain("## Images");
   });
 });

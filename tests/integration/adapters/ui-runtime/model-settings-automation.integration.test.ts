@@ -76,13 +76,13 @@ it("keeps incompatible model settings readable, rejects its new runs, and recove
       await createModelEntry({
         ...common,
         model: "small",
-        contextWindowTokens: 16000,
+        contextWindowTokens: 24000,
       })
     ).models.find((model) => model.model === "small");
     if (!invalid) throw new Error("Missing incompatible entry");
     expect(invalid.tokenBudgetIssue).toEqual({
       code: "MODEL_TOKEN_LIMITS_INCOMPATIBLE",
-      contextWindowTokens: 16000,
+      contextWindowTokens: 24000,
       maxOutputTokens: 32768,
     });
     const good = (
@@ -100,8 +100,8 @@ it("keeps incompatible model settings readable, rejects its new runs, and recove
     client = createInProcessUiBackendClient({ workdir });
     expect(await client.getCurrentModel()).toMatchObject({
       id: invalid.id,
-      contextWindowTokens: 16000,
-      effectiveContextWindowTokens: 16000,
+      contextWindowTokens: 24000,
+      effectiveContextWindowTokens: 24000,
       effectiveMaxOutputTokens: 32768,
       tokenBudgetIssue: { code: "MODEL_TOKEN_LIMITS_INCOMPATIBLE" },
     });

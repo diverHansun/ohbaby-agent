@@ -143,7 +143,7 @@ describe("project instructions during context preparation", () => {
         for (let index = 0; index < 6; index++) {
           await f.append(
             index % 2 === 0 ? "user" : "assistant",
-            "older conversation ".repeat(800),
+            "older conversation ".repeat(650),
           );
         }
       }

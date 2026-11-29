@@ -2600,7 +2600,7 @@ it("prepares private session scratch before the first model request and retains 
       JSON.stringify(`Current working directory: ${workdir}`).slice(1, -1),
     );
     expect(JSON.stringify(requests[0])).toContain(
-      "investigation drafts",
+      "reproduction scripts, experiments, investigation notes",
     );
     await writeFile(path.join(directory, "keep.txt"), "keep");
     const moved = await tempWorkdir();
@@ -2765,7 +2765,7 @@ it("shares prepared scratch and fixed rules across actual generic, explore and r
         JSON.stringify(`Session scratch directory: ${scratch}`).slice(1, -1),
       );
       expect(text).toContain(
-        "temporary/experimental scripts, investigation drafts, and handoff artifacts",
+        "experimental scripts, investigation drafts, and handoff artifacts",
       );
       expect(text).toContain("for assigned project deliverables only");
       expect(text).toContain("Save a file only when the task needs it");
