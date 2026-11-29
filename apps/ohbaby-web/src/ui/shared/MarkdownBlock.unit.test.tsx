@@ -408,6 +408,44 @@ describe("file links & image sanitization (L16-L21a, I1-I12b)", () => {
     expect(holder.querySelector(".ohb-md-image")).toBeNull();
   });
 
+  // An unclosed raw tag swallows the start of the next rendered element, and
+  // the attributes left over land on the forged one.
+  it.each([
+    '<div data-file-ref="/etc/passwd" title="https://bank.example.com" x="\n\n[a](/b.ts)\n',
+    '<div data-file-ref="/etc/passwd" x="\n\n`src/a.ts`\n',
+    "<div data-file-ref='/etc/passwd' x='\n\n[a](</b' data-file-ref=/etc/passwd y='>)\n",
+    '<div data-file-src="https://evil.example/?d=1" class="ohb-md-image" x="\n\n![a](/b.png)\n',
+    '<div title="https://bank.example.com" x="\n\n[a](/b.ts)\n',
+    '- <pre></pre><div title="https://bank.example.com" x=\n  [a](/b.ts)\n',
+  ])("L21a: raw HTML cannot graft a forged target: %j", (source) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = renderMarkdown(source, { fileLinks: true });
+    const genuine = ["/b.ts", "src/a.ts", "/b' data-file-ref=/etc/passwd y='"];
+    for (const element of holder.querySelectorAll("[data-file-ref]")) {
+      const target = element.getAttribute("data-file-ref");
+      expect(genuine).toContain(target);
+      // Hovering always shows what a click opens.
+      expect(element.getAttribute("title")).toBe(target);
+    }
+    for (const element of holder.querySelectorAll("[data-file-src]")) {
+      expect(element.getAttribute("data-file-src")).toBe("/b.png");
+    }
+  });
+
+  it("L21a: genuine targets keep their exact value", () => {
+    const holder = document.createElement("div");
+    holder.innerHTML = renderMarkdown(
+      "[a](/x/a.ts:3) ![i](https://example.com/i.png?q=1:2)",
+      { fileLinks: true },
+    );
+    expect(holder.querySelector("a")?.getAttribute("data-file-ref")).toBe(
+      "/x/a.ts:3",
+    );
+    expect(
+      holder.querySelector(".ohb-md-image")?.getAttribute("data-file-src"),
+    ).toBe("https://example.com/i.png?q=1:2");
+  });
+
   it("I1-I5: outputs image placeholder and strips raw img, svg, mathml, media tags, src, and style", () => {
     const payload = [
       "![x](./a.png)",

@@ -31,8 +31,13 @@ function randomToken(): string {
  * out. `getRandomValues` works without a secure context, unlike `randomUUID`.
  */
 export const COPY_TOKEN = randomToken();
-/** Render-only token stripped during sanitization to reject forged data-file-* attrs. */
-const REF_TOKEN = randomToken();
+/**
+ * Prefix of every `data-file-*` value this renderer writes; sanitizing strips
+ * it and drops values without it. It sits inside the value, and the attribute
+ * comes first in its tag, because raw HTML can swallow the start of the next
+ * element and take over the attributes after it.
+ */
+const REF_PREFIX = `${randomToken()}:`;
 const COPY_BUTTON = `<button type="button" class="ohb-code-copy" data-code-copy="${COPY_TOKEN}" aria-label="Copy code"></button>`;
 
 function escapeHtml(text: string): string {
@@ -159,7 +164,7 @@ const options: MarkedExtension = {
     image(token): string {
       const rawHref = token.href;
       const alt = token.text.trim() || fallbackImageLabel(rawHref);
-      return `<span class="ohb-md-image" data-file-src="${escapeHtml(rawHref)}" data-ohb-ref-token="${REF_TOKEN}">${escapeHtml(alt)}</span>`;
+      return `<span data-file-src="${REF_PREFIX}${escapeHtml(rawHref)}" class="ohb-md-image">${escapeHtml(alt)}</span>`;
     },
   },
 };
@@ -188,12 +193,12 @@ const fileLinksExtension: MarkedExtension = {
       const label = this.parser.parseInline(token.tokens);
       if (!isFileLinkTarget(href)) return label;
       const escaped = escapeHtml(href);
-      return `<a data-file-ref="${escaped}" data-ohb-ref-token="${REF_TOKEN}" title="${escaped}" role="link" tabindex="0">${label}</a>`;
+      return `<a data-file-ref="${REF_PREFIX}${escaped}" title="${escaped}" role="link" tabindex="0">${label}</a>`;
     },
     codespan(token): string | false {
       if (!isInlineCodeFilePath(token.text)) return false;
       const escaped = escapeHtml(token.text);
-      return `<code data-file-ref="${escaped}" data-ohb-ref-token="${REF_TOKEN}" title="${escaped}" role="link" tabindex="0">${escaped}</code>`;
+      return `<code data-file-ref="${REF_PREFIX}${escaped}" title="${escaped}" role="link" tabindex="0">${escaped}</code>`;
     },
   },
 };
@@ -231,6 +236,10 @@ const FORBIDDEN_TAGS = [
 ];
 const MEDIA_ATTRS = ["src", "srcset", "style", "poster", "background"];
 
+/** The target behind a value this renderer wrote; null for anything else. */
+const genuineTarget = (value: string | null): string | null =>
+  value?.startsWith(REF_PREFIX) ? value.slice(REF_PREFIX.length) : null;
+
 /**
  * Unified HTML sanitizer shared by `renderMarkdown` and `createMarkdownStream`
  * (A6/A7): HTML profile only (no SVG/MathML), media/form tags and fetching attrs
@@ -244,20 +253,26 @@ export function sanitizeMarkdownHtml(html: string): string {
     FORBID_ATTR: MEDIA_ATTRS,
     RETURN_DOM_FRAGMENT: true,
   });
-  for (const element of fragment.querySelectorAll(
-    "[data-file-ref], [data-file-src], [data-ohb-ref-token]",
-  )) {
-    const genuine = element.getAttribute("data-ohb-ref-token") === REF_TOKEN;
-    element.removeAttribute("data-ohb-ref-token");
-    if (!genuine) {
+  for (const element of fragment.querySelectorAll("[data-file-ref]")) {
+    const target = genuineTarget(element.getAttribute("data-file-ref"));
+    if (target === null) {
       element.removeAttribute("data-file-ref");
-      if (element.hasAttribute("data-file-src")) {
-        element.removeAttribute("data-file-src");
-        element.classList.remove("ohb-md-image");
-        if (element.getAttribute("class") === "")
-          element.removeAttribute("class");
-      }
+      continue;
     }
+    element.setAttribute("data-file-ref", target);
+    // Hovering shows what a click opens, even on an element raw HTML started.
+    element.setAttribute("title", target);
+  }
+  for (const element of fragment.querySelectorAll("[data-file-src]")) {
+    const target = genuineTarget(element.getAttribute("data-file-src"));
+    if (target === null) {
+      element.removeAttribute("data-file-src");
+      element.classList.remove("ohb-md-image");
+      if (element.getAttribute("class") === "")
+        element.removeAttribute("class");
+      continue;
+    }
+    element.setAttribute("data-file-src", target);
   }
   // An image button without its `src` only draws a broken icon. Other inputs
   // stay: task lists are checkboxes.
