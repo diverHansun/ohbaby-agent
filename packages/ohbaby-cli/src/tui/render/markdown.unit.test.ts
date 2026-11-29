@@ -312,14 +312,20 @@ describe.each([false, true])("image addresses (hyperlinks: %s)", (links) => {
     "- item\n\n  ```\n\n  ![a](/x.png)\n  ```",
     "- ```\n\n  ![a](/x.png)\n  ```",
     "> ```\n> ![a](/x.png)\n> ```",
+    // A line opening with inline ``` is not a fence and must not pair with one.
+    "```npm i``` then\n\n```\n![a](/x.png)\n```",
   ])("T4: leaves image syntax in code alone: %j", (source) => {
     const output = plain(source);
     expect(output).toContain("![a](/x.png)");
     expect(output).not.toContain("a (`/x.png`)");
   });
 
-  it("T4: still rewrites after a code block closes", () => {
-    expect(plain("```\ncode\n```\n\n![b](/y.png)")).toContain("b (`/y.png`)");
+  it.each([
+    "```\ncode\n```\n\n![b](/y.png)",
+    "``` x ``` is how you fence.\n\n![b](/y.png)",
+    "```` ```js ````\n\n![b](/y.png)",
+  ])("T4: still rewrites after code closes: %j", (source) => {
+    expect(plain(source)).toContain("b (`/y.png`)");
   });
 
   it("T5: keeps the table and the full address", () => {

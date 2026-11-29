@@ -36,9 +36,10 @@ function markdownTheme(theme?: Theme): MarkdownTheme {
   };
 }
 
-// A fenced block, also inside a list or quote, possibly still unclosed.
+// A fenced block, also inside a list or quote, possibly still unclosed. As in
+// CommonMark, a ``` line with more backticks after it is not a fence.
 const FENCED_BLOCK =
-  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?<fence>`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^[ \t>]*\k<fence>[`~]*[ \t]*$|(?![\s\S]))|(?![\s\S]))/u;
+  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*(?:\n[\s\S]*?(?:^[ \t>]*\k<fence>[`~]*[ \t]*$|(?![\s\S]))|(?![\s\S]))/u;
 const CODE_SPAN =
   /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n\n)[\s\S])+?(?<!`)\k<ticks>(?!`)/u;
 // `![alt](target "title")`; the target may be in <> or hold one pair of ().
