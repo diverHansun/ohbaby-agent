@@ -272,3 +272,92 @@ describe("Pi Markdown display boundary", () => {
     }
   });
 });
+
+describe.each([false, true])("image addresses (hyperlinks: %s)", (links) => {
+  const plain = (source: string): string => {
+    setCapabilityOverrides({ hyperlinks: links });
+    return mdToAnsi(source, { width: 200 })
+      .map((line) => stripVTControlCharacters(line).trimEnd())
+      .join("\n");
+  };
+
+  it.each([
+    [
+      "T1",
+      "![架构图](/tmp/my_file_name.png)",
+      "架构图 (`/tmp/my_file_name.png`)",
+    ],
+    ["T2", "![](https://example.com/a.png)", "`https://example.com/a.png`"],
+    [
+      "T2",
+      "![](<https://example.com/a b.png>)",
+      "`https://example.com/a b.png`",
+    ],
+    [
+      "T3",
+      "![说明](</Users/me/My Pics/a(1).png>)",
+      "说明 (`/Users/me/My Pics/a(1).png`)",
+    ],
+    ["T3", '![a](/x_(1).png "Title")', "a (`/x_(1).png`)"],
+  ])("%s: shows %s with its address", (_, source, expected) => {
+    expect(plain(source)).toBe(expected);
+  });
+
+  it.each([
+    "`![a](/x.png)`",
+    "`` ` ![a](/x.png) ``",
+    "```md\n![a](/x.png)\n```",
+    "```md\n\n![a](/x.png)",
+    "~~~\n![a](/x.png)\n~~~",
+    "- item\n\n  ```\n\n  ![a](/x.png)\n  ```",
+    "- ```\n\n  ![a](/x.png)\n  ```",
+    "> ```\n> ![a](/x.png)\n> ```",
+  ])("T4: leaves image syntax in code alone: %j", (source) => {
+    const output = plain(source);
+    expect(output).toContain("![a](/x.png)");
+    expect(output).not.toContain("a (`/x.png`)");
+  });
+
+  it("T4: still rewrites after a code block closes", () => {
+    expect(plain("```\ncode\n```\n\n![b](/y.png)")).toContain("b (`/y.png`)");
+  });
+
+  it("T5: keeps the table and the full address", () => {
+    const output = plain(
+      "| Name | Shot |\n| --- | --- |\n| home | ![h](/tmp/h_1.png) |",
+    );
+    expect(output).toContain("h (`/tmp/h_1.png`)");
+    expect(output).toContain("┌");
+  });
+
+  it("T6: shows only the alt text of a data: image", () => {
+    expect(plain("![dot](data:image/png;base64,AAAA)")).toBe("dot");
+  });
+
+  it("T8: keeps the outer link of a linked image", () => {
+    const output = plain(
+      "[![b](https://example.com/b.png)](https://ci.example)",
+    );
+    expect(output).toContain("b (`https://example.com/b.png`)");
+    expect(output).not.toContain("](");
+    if (links) {
+      expect(
+        mdToAnsi("[![b](https://example.com/b.png)](https://ci.example)", {
+          width: 200,
+        }).join("\n"),
+      ).toContain("\u001b]8;;https://ci.example\u0007");
+    } else {
+      expect(output).toContain("(https://ci.example)");
+    }
+  });
+
+  it.each([
+    ["\\![a](/x.png)", "!a"],
+    ["![a][ref]\n\n[ref]: /x.png", "a"],
+    ["![a](/tmp/x", "![a](/tmp/x"],
+    ["![a`](/x.png)", "a`"],
+  ])("T9: does not rewrite %j", (source, expected) => {
+    expect(plain(source)).toContain(expected);
+    expect(plain(source)).not.toContain("(`");
+  });
+});

@@ -165,6 +165,19 @@ describe("MessageRow", () => {
     expect(frame).toContain("output truncated");
   });
 
+  it("T7: shows image syntax in a user's message as typed", () => {
+    const message: UiMessage = {
+      id: "u-image",
+      createdAt: "2026-11-29T00:00:00Z",
+      role: "user",
+      parts: [{ text: "look ![a](/tmp/x.png)", type: "text" }],
+    };
+
+    const app = render(<MessageRow contentWidth={80} message={message} />);
+
+    expect(app.lastFrame()).toContain("![a](/tmp/x.png)");
+  });
+
   it("does not mark assistant messages that finished normally", () => {
     const message: UiMessage = {
       ...assistantMessage([{ text: "complete answer", type: "text" }]),

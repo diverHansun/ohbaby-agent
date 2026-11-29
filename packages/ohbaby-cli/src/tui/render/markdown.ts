@@ -36,6 +36,42 @@ function markdownTheme(theme?: Theme): MarkdownTheme {
   };
 }
 
+// A fenced block, also inside a list or quote, possibly still unclosed.
+const FENCED_BLOCK =
+  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?<fence>`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^[ \t>]*\k<fence>[`~]*[ \t]*$|(?![\s\S]))|(?![\s\S]))/u;
+const CODE_SPAN =
+  /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n\n)[\s\S])+?(?<!`)\k<ticks>(?!`)/u;
+// `![alt](target "title")`; the target may be in <> or hold one pair of ().
+const INLINE_IMAGE =
+  /(?<!\\)!\[(?<alt>[^[\]\n]*)\]\([ \t]*(?<target><[^<>\n]*>|(?:[^\s()`]|\([^\s()`]*\))+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\)/u;
+// Code comes first, so the image syntax it quotes stays as written.
+const CODE_OR_IMAGE = new RegExp(
+  `${FENCED_BLOCK.source}|${CODE_SPAN.source}|${INLINE_IMAGE.source}`,
+  "gmu",
+);
+
+/**
+ * pi-tui has no image branch, so `![alt](address)` would show only the alt
+ * text. Rewrite it to the alt and the address; the address goes in inline
+ * code, which needs no escaping and keeps spaces together. `data:` images and
+ * anything not recognized stay as they are.
+ */
+function showImageAddresses(markdown: string): string {
+  return markdown.replace(CODE_OR_IMAGE, (whole: string, ...rest) => {
+    const groups = rest.at(-1) as Partial<Record<"alt" | "target", string>>;
+    const target = groups.target?.replace(/^<|>$/gu, "");
+    if (
+      !target ||
+      /^data:/iu.test(target) ||
+      target.includes("`") ||
+      groups.alt?.includes("`")
+    ) {
+      return whole;
+    }
+    return groups.alt ? `${groups.alt} (\`${target}\`)` : `\`${target}\``;
+  });
+}
+
 export function mdToAnsi(
   markdown: string,
   options: MarkdownRenderOptions,
@@ -50,7 +86,11 @@ export function mdToAnsi(
       0,
       markdownTheme(options.theme),
       undefined,
-      { preserveOrderedListMarkers: true, renderLatex: false },
+      {
+        preserveOrderedListMarkers: true,
+        renderLatex: false,
+        transform: showImageAddresses,
+      },
     ).render(width);
     // Pi detects terminal hyperlink support and retains visible URLs otherwise.
     // Only generated web links survive the display boundary; raw input above
