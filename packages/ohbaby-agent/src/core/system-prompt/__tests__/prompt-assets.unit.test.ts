@@ -192,10 +192,12 @@ describe("system prompt template assets", () => {
     for (const rule of [
       "Keep scratch tidy",
       "lightweight housekeeping rather than a rigid ceremony",
-      "user-requested deliverables (including when no workspace is bound)",
+      "user-requested deliverables or answer attachments saved in scratch (including when no workspace is bound)",
       "if unsure, keep it",
       "Subagents clean up their own throwaway files before returning",
-      "Deliverables go in the workspace",
+      "Write to the **workspace** only when a file belongs to the current project or the user explicitly asks to create a new project/folder or save files there",
+      "start in **session scratch**",
+      "especially when it is a container folder holding multiple projects",
       "prefer not creating a file at all",
       "files the user mentioned",
       "subagent handoff files you have finished using and no longer need",
@@ -205,6 +207,9 @@ describe("system prompt template assets", () => {
 
     expect(PRIMARY_BASE_PROMPT).not.toContain(
       "files mentioned in the conversation",
+    );
+    expect(SUBAGENT_BASE_PROMPT).toContain(
+      "Do not leave standalone assets, throwaway scripts, logs, or unsolicited report files there, or create folders to hold them",
     );
     expect(SUBAGENT_BASE_PROMPT).toContain(
       "Before returning, clean up your own throwaway files under your prefix or subdirectory",
@@ -236,7 +241,7 @@ describe("system prompt template assets", () => {
         "or other URI schemes.",
         "",
         "## Images",
-        "- The chat shows Markdown images. When a picture helps the answer or the user asks to see one, write `![short description](target)`. The target is an absolute path to a file in the workspace or session scratch, or an http(s) URL. Wrap targets containing spaces or parentheses in angle brackets.",
+        "- The chat shows Markdown images. When a picture helps the answer or the user asks to see one, write `![short description](target)`. The target is an absolute path to a file in session scratch or the workspace, or an http(s) URL. Wrap targets containing spaces or parentheses in angle brackets.",
         "- Give each image its own paragraph; never put one inside a sentence or a table. Put images at the end of the answer, unless the text walks through the picture itself.",
         "- If the user wants the address rather than the picture, write a normal link.",
         "- Only use image URLs that came from the user or a tool result. Never guess one.",

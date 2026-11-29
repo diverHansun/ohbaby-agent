@@ -14,7 +14,7 @@
 | [improve-1](improve-1/02-optimization-plan-and-change-scope.md) | Stage 2 | 后端双区文件服务：按目录懒加载、软链接安全边界、按展开目录与预览父目录的非递归 `fs.watch` + SSE 实时刷新、外部打开（VS Code / Cursor / Finder / Explorer） | 规划完成，待实施 |
 | [improve-1](improve-1/02-optimization-plan-and-change-scope.md) | Stage 3 | 前端右侧栏 `Files` 面板升级：左预览 + 右 VSCode/Cursor 风格文件树、顶部 `[ Workspace \| Session ]` 切换、实时无感刷新、纯只读右键菜单、预留 `openFile(ref)` | 规划完成，待实施 |
 | [improve-1](improve-1/02-optimization-plan-and-change-scope.md) | Stage 4 | `Attach as context (@)`：从文件树右键或预览区将文件引用插进聊天输入框，形成浏览到提问的闭环 | 规划完成，待实施 |
-| [improve-2](improve-2/00-discussion.md) | Stage 1 | **2026-11-29 开启**，起因是 improve-1 验收后细化文件系统分工：按角色分工（Workspace 成品 / `scratch/` 实验记录本 / 系统 `/tmp` 草稿纸）、准确说明 scratch 信任级别、谁产生谁清理（子代理交回前自清、主代理任务快完成时轻量自查）；只改提示词，部分修订 improve-1 D5；采用开放式结构为后续 Web 上传 `uploads/` 留口 | 已实施，待验收 |
+| [improve-2](improve-2/00-discussion.md) | Stage 1 | **2026-11-29 开启**，起因是 improve-1 验收后细化文件系统分工：按角色分工（Workspace 放当前项目或明确要求的正式项目 / `scratch/` 作实验记录本与简单交付物、回答附件暂存区 / 系统 `/tmp` 作草稿纸）、准确说明 scratch 信任级别、谁产生谁清理（子代理交回前自清、主代理任务快完成时轻量自查）；只改提示词，部分修订 improve-1 D5；采用开放式结构为后续 Web 上传 `uploads/` 留口 | 已实施，待验收 |
 
 ## 本议题文档地图（`plan-code-improvement`）
 
@@ -31,7 +31,7 @@
 | 文档 | 内容 |
 |---|---|
 | [00-discussion.md](improve-2/00-discussion.md) | 已确认决策 E1–E6，以及后续 Web 上传的兼容前提（§0.7） |
-| [01-problem-analysis-and-current-state.md](improve-2/01-problem-analysis-and-current-state.md) | 提示词、权限与运行时现状，以及五处缺口（基线 `ac5a7436`） |
+| [01-problem-analysis-and-current-state.md](improve-2/01-problem-analysis-and-current-state.md) | 提示词、权限与运行时现状，以及六处缺口（基线 `ac5a7436`） |
 | [02-optimization-plan-and-change-scope.md](improve-2/02-optimization-plan-and-change-scope.md) | 决策表、目标提示词文本、关键改动清单、风险与回滚 |
 | [03-reference-projects.md](improve-2/03-reference-projects.md) | claude-code、codex、pi、kimi-code、ZCode、deepseek-harness 与 LayerFS 的借鉴结论 |
 | [04-test-and-acceptance.md](improve-2/04-test-and-acceptance.md) | 审批行为前置核实、行为场景、回归清单与发布门 |
