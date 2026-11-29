@@ -178,4 +178,41 @@ describe("system prompt template assets", () => {
     );
     expect(PRIMARY_BASE_PROMPT).not.toContain("goal:<goalId>");
   });
+
+  it("defines role-based workspace, scratch, and /tmp guidance with lightweight tidy-up", () => {
+    for (const prompt of [PRIMARY_BASE_PROMPT, SUBAGENT_BASE_PROMPT]) {
+      expect(prompt).toContain("Where files belong");
+      expect(prompt).toContain(
+        "does not trigger an extra outside-workspace approval",
+      );
+      expect(prompt).toContain(
+        "outside the trusted roots, so accessing it may trigger an approval prompt",
+      );
+      expect(prompt).not.toContain("instead of `/tmp`");
+    }
+
+    for (const rule of [
+      "Keep scratch tidy",
+      "lightweight housekeeping rather than a rigid ceremony",
+      "user-requested deliverables (including when no workspace is bound)",
+      "if unsure, keep it",
+      "Subagents clean up their own throwaway files before returning",
+      "Deliverables go in the workspace",
+      "prefer not creating a file at all",
+      "files the user mentioned",
+      "subagent handoff files you have finished using and no longer need",
+    ]) {
+      expect(PRIMARY_BASE_PROMPT).toContain(rule);
+    }
+
+    expect(PRIMARY_BASE_PROMPT).not.toContain(
+      "files mentioned in the conversation",
+    );
+    expect(SUBAGENT_BASE_PROMPT).toContain(
+      "Before returning, clean up your own throwaway files under your prefix or subdirectory",
+    );
+    expect(SUBAGENT_BASE_PROMPT).toContain(
+      "keep one-off throwaway output in the command's stdout rather than a file",
+    );
+  });
 });
