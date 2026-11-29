@@ -74,7 +74,7 @@
 | L19 | `fileLinks` 关闭 | 输出与改动前一致 |
 | L20 | 流式渲染半截回复里的文件链接 | 同样带 `data-file-ref` |
 | L21 | 用户消息 | 不带 `data-file-ref`；父代理派给子代理的任务（`fromParent`）带 |
-| L21a | 原始 HTML `<a data-file-ref="/etc/x">https://bank</a>`、`<span data-file-src="a.png">` | 清理后不带 `data-file-ref`、`data-file-src`，不可点、不读图 |
+| L21a | 原始 HTML `<a data-file-ref="/etc/x">https://bank</a>`、`<span data-file-src="a.png">`；引号不闭合的原始标签后面接文件链接、反引号路径或图片 | 伪造的值全部去掉，不可点、不读图；被原始标签接走的值只能是渲染器自己写出的目标，悬停提示和点击目标一致 |
 
 ### 组件与集成测试
 
@@ -166,7 +166,7 @@
 | T1 | `![架构图](/tmp/my_file_name.png)` | 显示 ``架构图 (`/tmp/my_file_name.png`)``，下划线不丢 |
 | T2 | `![](https://example.com/a.png)`、`![](<https://example.com/a b.png>)` | 只显示地址，地址完整 |
 | T3 | `![说明](</Users/me/My Pics/a(1).png>)` | 地址完整，空格和括号原样 |
-| T4 | 行内代码（含双反引号）里的图片写法；反引号、`~~~`、列表内、引用内、未闭合的围栏代码块里的图片写法 | 原样显示 |
+| T4 | 行内代码（含双反引号）里的图片写法；反引号、`~~~`、列表内、引用内、未闭合的围栏代码块里的图片写法；行首是行内 ```` ``` ```` 代码、后面再接代码块 | 原样显示；代码结束后的图片照常改写 |
 | T5 | 表格单元格里的图片写法 | 表格结构不坏，地址完整 |
 | T6 | `data:` 图片 | 只显示替代文字 |
 | T7 | 用户消息里的图片写法（放在 `message-row.unit.test.tsx`，用户消息不经过 `mdToAnsi`） | 原样显示 |

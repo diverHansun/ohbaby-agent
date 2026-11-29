@@ -17,7 +17,7 @@
 
 | 轮次 | 开启日期 | 触发事件 | 状态 |
 |---|---|---|---|
-| [improve-1](improve-1/00-discussion.md) | 2026-11-29 | 首轮 | Stage 1–4 已实现并验收（工作区，未提交），见 [05](improve-1/05-implementation-acceptance.md) |
+| [improve-1](improve-1/00-discussion.md) | 2026-11-29 | 首轮 | Stage 1–4 已实现，验收通过（分支 `codex/dual-workspace-files`），见 [05](improve-1/05-implementation-acceptance.md) |
 
 ## improve-1 文档地图
 

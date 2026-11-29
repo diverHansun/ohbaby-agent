@@ -107,7 +107,7 @@ flowchart LR
    - 用 `USE_PROFILES: { html: true }`，不放行 SVG 和 MathML。审查时实测，默认配置下 `<svg><image href="https://…">` 和 `<svg><filter><feImage href="https://…">` 都能通过清理并自动请求远程地址；`<math><mglyph src>` 也有同样的问题。公式和 Mermaid 是在清理之后由 effect 生成的，不受影响，实施时需要用现有测试确认。
    - `FORBID_TAGS` 加上 `img`、`style`、`video`、`audio`、`source`、`track`、`picture`。清理后的 HTML 里不会有任何 `img`，原始 HTML 写的图片也一并去掉。
    - `FORBID_ATTR` 全局禁掉 `src`、`srcset`、`style`、`poster`、`background`，对所有元素生效。`<input type="image">` 去掉 `src` 后只剩一个裂图按钮，整个删掉。
-   - 原始 HTML 里自带的 `data-file-ref`、`data-file-src` 要去掉，只保留渲染器钩子写入的。否则 `<a data-file-ref="/etc/x">https://bank…</a>` 会显示成网址、点开却是本地文件。做法参照 `markdown-renderer.ts` 现有的 `COPY_TOKEN`：钩子输出时带一个渲染期令牌，清理后只认带令牌的元素，然后去掉令牌。
+   - 原始 HTML 里自带的 `data-file-ref`、`data-file-src` 要去掉，只保留渲染器钩子写入的。否则 `<a data-file-ref="/etc/x">https://bank…</a>` 会显示成网址、点开却是本地文件。做法：钩子把页面级随机令牌写在属性值开头（`data-file-ref="令牌:目标"`），并让 `data-file-*` 排在生成标签的第一个属性位置；清理时只认带令牌的值，去掉前缀，再把 `title` 设成目标。令牌不能单独放在另一个属性里：引号不闭合的原始标签会吞掉下一个元素的开头，把后面的属性接到自己身上。
 2. **图片钩子**：`image` 钩子输出占位元素 `<span class="ohb-md-image" data-file-src="原始地址">替代文字</span>`，不输出 `img`。替代文字为空时用文件名。这个钩子不受 `fileLinks` 控制，所有 Marked 实例都带。
 3. **`MarkdownBlock`**：
    - 删除 `media` 属性，新增可选 `loadImage(src, signal) => Promise<string | undefined>`。
