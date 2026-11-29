@@ -1,17 +1,17 @@
 # 1. 问题基线与当前实施状态
 
-> 时间口径：分支 `codex/dual-workspace-files`，基线提交 `03ff0c1b`（2026-11-29）。本文只写现状和问题，方案见 [02](02-optimization-plan-and-change-scope.md)。行号是基线快照，定位以符号为准。
+> 时间口径：分支 `codex/dual-workspace-files`，基线提交 `03ff0c1b`（2026-11-29）。本文只写现状和问题，方案见 [02](02-optimization-plan-and-change-scope.md)。行号是基线快照，定位以符号为准。§1.9 是图片需求追加时（前三个 Stage 已在工作区实现）的现状补充。
 
 ## 1.1 问题陈述
 
 1. **聊天里的文件引用点不了。** agent 在主会话、Sidechat、子代理对话里提到文件，用户只能自己去 Files 里找。右栏早就留好了 `openFile(ref)`，但聊天没有调用它；Markdown 链接点了还会被浏览器当成网页地址。
 2. **agent 写文件引用没有统一格式。** 提示词里没有相关规则，有时是反引号，有时是相对路径，有时只有文件名，前端没法稳定识别。
 3. **Files 预览 Markdown 时不显示图片。** 这是上一轮主动做的取舍，原因是没有安全的本地读取通道。现在 `./images/a.png` 这类文档图片完全看不到。
-4. **聊天里的图片既显示不了本地图，又会自动加载远程图。** 本地绝对路径会被当成 daemon 网址而裂图；远程图片会自动加载，可能被提示词注入利用来外泄数据。
+4. **聊天里的图片既显示不了本地图，又会自动加载远程图。** 本地绝对路径会被当成 daemon 网址而裂图；远程图片会自动加载，可能被提示词注入利用来外泄数据。（编注：后来按 00 A7 改定，对话区仍直接加载远程图，这个风险由用户知情接受。）
 
 ## 1.2 已确认的分界
 
-范围、决策见 [00 §2–§4](00-discussion.md)。要点：只做 Web，只用现有的 `Workspace` 和 Session `scratch/` 两个根，不改 `FileRoot` 协议，不改服务端；任意文件夹浏览属于议题 B。
+范围、决策见 [00 §2–§4](00-discussion.md)。要点（基线时）：只做 Web，只用现有的 `Workspace` 和 Session `scratch/` 两个根，不改 `FileRoot` 协议，不改服务端；任意文件夹浏览属于议题 B。后来的图片需求让 TUI 的图片显示也进了范围，见 §1.9。
 
 ```mermaid
 flowchart LR
@@ -97,7 +97,7 @@ flowchart LR
 
 ### 1.3.6 non-functional
 
-- **安全**：聊天里远程图片自动加载，有零点击外泄数据的风险（见 1.1 第 4 条）。原始 HTML 里的 `video`、`audio`、`source` 在聊天里也不受限制。
+- **安全**：聊天里远程图片自动加载，有零点击外泄数据的风险（见 1.1 第 4 条）。原始 HTML 里的 `video`、`audio`、`source` 在聊天里也不受限制。（远程图的取舍后来见 00 A7。）
 - **一致性**：Files 和聊天对图片的策略相反（一个全删，一个全放），共用组件却各传各的开关，容易配错。
 - **资源**：现有图片预览会在切换文件或会话时取消请求、释放 ObjectURL。新加的文档图片必须守同样的规矩，否则长时间浏览会泄漏内存。
 - **性能**：渲染器是纯函数，按 `text` 做 memo。如果在渲染阶段查询文件范围或检查文件是否存在，会破坏 memo、拖慢流式渲染。
@@ -142,7 +142,7 @@ flowchart LR
 - `apps/ohbaby-web/src/ui/side-panel/files/`：路径解析、预览状态、`CodeView` 行定位、`FileViewer` 图片读取。
 - `apps/ohbaby-web/src/ui/conversation/`、`ui/session/`、`ui/side-chat/`：点击拦截与 `loadImage` 接线。
 - `packages/ohbaby-agent/src/core/system-prompt/prompts/primary/`：`base.md`、`tasks/plan.md` 和生成文件。
-- 不动：`packages/ohbaby-sdk` 的 Files 协议、`packages/ohbaby-server`、TUI。
+- 不动：`packages/ohbaby-sdk` 的 Files 协议、`packages/ohbaby-server`、TUI（图片需求追加后，TUI 的图片显示要改，见 §1.9）。
 
 ## 1.7 SWE 原则审视摘要
 
@@ -158,3 +158,29 @@ flowchart LR
 | [双工作区 Files 议题](../../2026-11-27-dual-workspace-files/README.md) | 本议题的前置，提供 `openFile`、预览、图片读取 |
 | [Files 前端交互文档 04](../../../ohbaby-web/2026-11-27-dual-workspace-files/04-interaction-states.md) | “禁用图片”一条被 A6 推翻，需同步修改 |
 | [Files 前端数据文档 06](../../../ohbaby-web/2026-11-27-dual-workspace-files/06-data-api-state.md) | `openFile(ref)` 的定义；本议题在 Web 端给它加可选 `line`，需补一句说明 |
+
+## 1.9 补充：图片需求时的现状（2026-11-29）
+
+时间口径：同一分支，HEAD `4ed8a5c8` 加上本议题未提交的实现。
+
+**问题**
+
+1. **有些模型不知道对话能显示图片。** 端到端测试里 5 个模型，`deepseek-flash` 和 `gpt-6.1-terra` 直接插了图；`glm-5.3-flash`、`qwen3.8-flash`、`claude-sonnet-5` 只给链接，还说自己没法显示图片。提示词里只有 `## File links`，没有一句提到图片。
+2. **对话里的网络图片要点一下才能看。** 现在所有 `MarkdownBlock` 都只显示远程占位（`markdown-images.ts` 的 `data-image-kind="remote"`），点击后在新标签页打开。
+3. **TUI 丢图片地址。** 直接调 pi-tui 实测：
+
+| 写法 | 终端支持超链接 | 不支持 |
+|---|---|---|
+| `![架构图](/tmp/a.png)` | 架构图 | 架构图 |
+| `![logo](https://example.com/logo.png)` | logo | logo |
+| `[链接](/Users/x/a.png)` | 链接（地址被 `safeHyperlink` 去掉） | 链接 (/Users/x/a.png) |
+| `[logo](https://example.com/logo.png)` | logo（可点） | logo (https://example.com/logo.png) |
+
+**相关现状**
+
+- 渲染：本地图片经 `loadImage` 读取后显示；流式回复里是文字占位。传 `loadImage` 的有 `MessageRow`（agent 回复和 `fromParent`）、`SubagentConversationBody` 的 Stored result、`FileViewer`；`CommandResultModal` 不传。压缩摘要和 agent 回复走同一个 `MessagePart`，用 `rich` 区分。传给它的 `loadImage` 引用会变（会话刚打开时还没有，见 `AppController.tsx` 的 `chatFiles`），补图 effect 会随之重跑。
+- 样式：`.ohb-markdown img` 只有圆角和 `max-width: 100%`，没有高度上限。
+- 滚动：`ConversationStream.tsx` 已用 `ResizeObserver` 观察 `.ohb-stream-inner`，高度一变就调用 `scheduleStickScroll`，用户往上翻过时先保住阅读位置。图片晚到撑高页面由它处理（读代码得出，未在浏览器里实测图片）。
+- daemon 的 Web 页面没有设 CSP，浏览器层面不会拦外部图片。
+- TUI 只对 agent 回复走 Markdown 渲染（`message-row.tsx` 的 `mdToAnsi`）；pi-tui 的 `Markdown` 有公开的 `transform` 选项，可以在解析前改写源文本。
+- 会话导出的 HTML 把图片写成替代文字（`session-export/html/template.js`），本轮不涉及。

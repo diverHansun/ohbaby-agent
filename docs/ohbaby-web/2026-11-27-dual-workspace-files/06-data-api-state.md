@@ -119,11 +119,16 @@ export interface FileRef {
   readonly path: string; // POSIX 相对路径
 }
 
+/** Web 端打开文件参数：在 SDK FileRef 基础上增加可选的前端定位行号（1-based） */
+export interface OpenFileRequest extends FileRef {
+  readonly line?: number;
+}
+
 /** 由 AppController 提供给全局消费者的打开文件动作签名 */
-export type OpenFileAction = (ref: FileRef) => void;
+export type OpenFileAction = (ref: OpenFileRequest) => void;
 ```
 
-行为约定：若 `ref.sessionId` 不是当前活动根会话则直接忽略；否则打开/复用当前或首个 `Files` Tab，将右侧栏展开，把该 Tab 的 `root` 设为 `ref.root`、`preview` 设为 `{ root: ref.root, path: ref.path }`，并将 `ref.path` 沿途祖先目录**合并进**既有 `expandedByRoot`（不覆盖丢失已展开的其他目录）使其高亮可见。
+行为约定：若 `ref.sessionId` 不是当前活动根会话则直接忽略；否则打开/复用当前或首个 `Files` Tab，将右侧栏展开，把该 Tab 的 `root` 设为 `ref.root`、`preview` 设为 `{ root: ref.root, path: ref.path, line?: ref.line }`（带 `line` 时同步递增 `jumpToken` 以便重复点击同一行仍能重新滚动高亮；Markdown 文件带 `line` 时切到源码视图），清空 `outside` 与 `selectedFolder`，并将 `ref.path` 沿途祖先目录**合并进**既有 `expandedByRoot`（不覆盖丢失已展开的其他目录）使其高亮可见。若目标位于 Workspace 与 Session 根之外，改为写入与 `preview` 互斥的 `outside` 字段展示根外说明；若目标在父目录列表中是目录条目，则清掉 `preview`、展开该目录并写入 `selectedFolder` 在树中高亮。
 
 ## 5. 复制路径与语法高亮
 

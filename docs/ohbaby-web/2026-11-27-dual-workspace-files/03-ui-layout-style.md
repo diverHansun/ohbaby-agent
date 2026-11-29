@@ -37,7 +37,7 @@
 - **先显示纯文本，颜色准备好了再换上**。字体和行高不变，所以换的时候版面不跳。
 - **长行默认自动换行**（和 Claude App 一样），行号对齐到每个逻辑行的第一行。复制时不带行号。
 - **Markdown 的“源码”视图也高亮**。渲染视图里的代码块这一期不动，因为 `MarkdownBlock` 和聊天区共用，改了会影响聊天。
-- **渲染视图和聊天区用同一套 Markdown 渲染**：复用 `MarkdownBlock`，同样打开 LaTeX 公式和 Mermaid 图，所以聊天里能正常显示的，文件预览里也一样。图片照旧不加载。
+- **渲染视图和聊天区用同一套 Markdown 渲染**：复用 `MarkdownBlock`，同样打开 LaTeX 公式和 Mermaid 图，所以聊天里能正常显示的，文件预览里也一样。本地图片按根内规则读取，远程图片只显示占位（见 [04](04-interaction-states.md)）。聊天区的远程图片另有规则，见 [chat-file-links](../../problem-lists/2026-11-29-chat-file-links/README.md)。
 - SVG 和 HTML 按源码高亮显示，不渲染。
 
 ## 4. 线框

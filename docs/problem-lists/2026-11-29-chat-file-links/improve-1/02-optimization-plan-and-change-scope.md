@@ -1,6 +1,6 @@
 # 2. 优化方案与改动面
 
-> 本文是交给后续实施会话的执行契约，规划会话不据此写代码。每条决策都能追溯到 [00](00-discussion.md) 的 A1–A7 和 [01](01-problem-analysis-and-current-state.md) 的问题。按 00 的约定，本文不含关键改动清单（承重锚点到符号和行号的那种），只写到文件级。
+> 本文是交给后续实施会话的执行契约，规划会话不据此写代码。每条决策都能追溯到 [00](00-discussion.md) 的 A1–A9 和 [01](01-problem-analysis-and-current-state.md) 的问题。按 00 的约定，本文不含关键改动清单（承重锚点到符号和行号的那种），只写到文件级。
 
 ## 2.1 方案总览
 
@@ -26,7 +26,7 @@ flowchart LR
   L --> RF[client.readFile → ObjectURL]
 ```
 
-共享组件 `MarkdownBlock` 只认识两样东西：一个开关 `fileLinks`，一个函数 `loadImage`。根目录、接口、标签页都留在宿主一侧。
+共享组件 `MarkdownBlock` 只认识三样东西：开关 `fileLinks`、开关 `remoteImages`、函数 `loadImage`。根目录、接口、标签页都留在宿主一侧。图片部分的三项改动（对话里直接显示网络图、提示词让模型知道能插图、TUI 显示地址）见 Stage 4。
 
 ## 2.2 设计决策表
 
@@ -41,13 +41,15 @@ flowchart LR
 | 打不开（A5） | 统一在 Files 预览区说明；新增“根外”状态 | 用户点完自然看右栏；议题 B 可以在这里加按钮 | 聊天区弹 toast（现在也没有 toast 组件） | Files 当前预览会被替换成说明页 |
 | 目录（A5） | 预览 404 时查父目录列表里的条目类型 | 不改服务端 | 服务端新增“是目录”错误码 | 父目录列表可能比 404 晚到，要等它加载完再判断 |
 | 图片（A6、A7） | 渲染器只输出文字占位，effect 里通过宿主的 `loadImage` 换成图片；清理时 `img` 整个禁掉 | 与公式、Mermaid 的补全模式一致；组件不知道根 | 直接打开 `media`；用 service worker 代理 | 图片会晚一帧出现 |
-| 远程图片（A7） | 所有 `MarkdownBlock` 都不自动加载，显示可点击的占位 | 防止零点击外泄数据 | 只在聊天里禁；白名单域名 | 徽章类图片要多点一下 |
+| 远程图片（A7 改定） | 对话里直接显示（`remoteImages`），Files 预览和命令结果弹窗仍显示占位 | 用户要求对话能看网络图；DSH、Kimi Code、ZCode 都直接加载 | 一律占位点击打开（Stage 3 原做法）；服务端代理；域名白名单 | 提示词注入可以零点击外泄数据，用户知情接受；图片所在网站能看到用户 IP 和访问时间 |
+| 插图提示（A8） | 只在提示词里约定位置和写法 | 正文对着图讲解时，图要跟着正文走 | 前端把图片挪到末尾 | 模型可能不遵守 |
+| TUI 图片（A9） | 解析前改写成文字和地址 | pi-tui 没有图片分支，地址会丢 | 改 pi-tui；覆盖它的私有方法；终端图片协议 | 正则不认缩进式代码块；TUI 里的网络图地址不能直接点 |
 | 开关收敛（A7） | 去掉 `media`，以是否传 `loadImage` 决定本地图片 | 少一个容易配反的开关；清理规则只有一套 | 保留 `media` 再加新开关 | 要改 `FileViewer` 现有调用 |
 | 流式图片（A7） | 生成中一律显示占位，完成后再读取 | 流式渲染不用处理半截回复的图片 | 流式时也读取 | 图片要等回复结束才出现 |
 
 ## 2.3 分阶段实施
 
-三个 Stage 都在 improve-1 内。Stage 1 和 Stage 2 互不依赖，可以并行；Stage 3 复用 Stage 2 的路径解析，应在 Stage 2 之后。
+四个 Stage 都在 improve-1 内。Stage 1 和 Stage 2 互不依赖，可以并行；Stage 3 复用 Stage 2 的路径解析，应在 Stage 2 之后；Stage 4 在前三个之后。
 
 ### Stage 1：提示词约定（A3）
 
@@ -76,7 +78,7 @@ flowchart LR
    - 输出三种结果：`{ root, path, line? }`、`{ outside: absolutePath }`、`undefined`（不是文件链接）。
 2. **范围数据**：`files-store.ts` 的 `FilesScopeState` 现在丢掉了 `sessionRootPath`，要补上。SSE 事件 `files.scope-changed` 只带 `workspaceDirectory`，不带 `sessionRootPath`（SDK `files.ts:148-154`），所以 `acceptScope` 收到这个事件时要保留原来的 `sessionRootPath`。点击时范围还没加载完，就等它加载完再解析；加载失败按“根外”处理。
 3. **渲染器**：`apps/ohbaby-web/src/ui/shared/markdown-renderer.ts`
-   - `renderMarkdown` 增加 `fileLinks` 选项。打开时，`link` 钩子把非 `http(s)`、`mailto`、页内锚点的链接输出成 `<a data-file-ref="原始目标" title="原始目标" role="link" tabindex="0">`（agent 按 A3 写的是绝对路径，`title` 就是完整路径；相对路径的兜底写法只能显示原始目标），不带 `href`；`codespan` 钩子对整段内容就是路径的反引号（不含空白；含 `/` 或形如 `名字.扩展名`；可带行号）包一层同样的属性。第 1 步判为“不是文件链接”的保持原样输出。
+   - `renderMarkdown` 增加 `fileLinks` 选项。打开时，`link` 钩子把非 `http(s)`、`mailto`、页内锚点的链接输出成 `<a data-file-ref="原始目标" title="原始目标" role="link" tabindex="0">`（agent 按 A3 写的是绝对路径，`title` 就是完整路径；相对路径的兜底写法只能显示原始目标），不带 `href`；`codespan` 钩子对整段内容就是路径的反引号（不含空白和代码符号；最后一段是认得的扩展名、固定文件名或点文件；可带行号，常见框架名和对象成员写法单独排除，完整规则见 [00 §3](00-discussion.md) 的 A4）包一层同样的属性。第 1 步判为“不是文件链接”的保持原样输出。
    - **开关怎么传到钩子**：现在的 `markdown` 和 `mathMarkdown` 是模块级单例，共用一份渲染器选项（`markdown-renderer.ts:98-140`），钩子拿不到每次调用的参数。改成按“带不带公式 × 带不带文件链接”建四个实例，`renderMarkdown` 按参数挑一个。`markdown-stream.ts` 复用同一组实例。图片钩子所有实例都带，不受 `fileLinks` 控制。
 4. **流式渲染**：`markdown-stream.ts` 和 `StreamingMarkdown` 接收同一个 `fileLinks` 选项，生成中的回复里链接同样可点。
 5. **点击拦截**：
@@ -97,14 +99,14 @@ flowchart LR
 
 ### Stage 3：Markdown 图片（A6、A7）
 
-**目标**：Files 文档和聊天里的本地图片能显示；任何地方的远程图片都不自动加载。
+**目标**：Files 文档和聊天里的本地图片能显示；任何地方的远程图片都不自动加载（对话区这一条在 Stage 4 改掉）。
 
 **改动**
 
 1. **统一清理规则**：`markdown-renderer.ts` 导出一个清理函数供 `renderMarkdown` 和 `markdown-stream.ts` 共用，流式渲染不再用默认配置。规则：
    - 用 `USE_PROFILES: { html: true }`，不放行 SVG 和 MathML。审查时实测，默认配置下 `<svg><image href="https://…">` 和 `<svg><filter><feImage href="https://…">` 都能通过清理并自动请求远程地址；`<math><mglyph src>` 也有同样的问题。公式和 Mermaid 是在清理之后由 effect 生成的，不受影响，实施时需要用现有测试确认。
    - `FORBID_TAGS` 加上 `img`、`style`、`video`、`audio`、`source`、`track`、`picture`。清理后的 HTML 里不会有任何 `img`，原始 HTML 写的图片也一并去掉。
-   - `FORBID_ATTR` 全局禁掉 `src`、`srcset`、`style`、`poster`、`background`，对所有元素生效（例如 `<input type="image" src>`）。
+   - `FORBID_ATTR` 全局禁掉 `src`、`srcset`、`style`、`poster`、`background`，对所有元素生效。`<input type="image">` 去掉 `src` 后只剩一个裂图按钮，整个删掉。
    - 原始 HTML 里自带的 `data-file-ref`、`data-file-src` 要去掉，只保留渲染器钩子写入的。否则 `<a data-file-ref="/etc/x">https://bank…</a>` 会显示成网址、点开却是本地文件。做法参照 `markdown-renderer.ts` 现有的 `COPY_TOKEN`：钩子输出时带一个渲染期令牌，清理后只认带令牌的元素，然后去掉令牌。
 2. **图片钩子**：`image` 钩子输出占位元素 `<span class="ohb-md-image" data-file-src="原始地址">替代文字</span>`，不输出 `img`。替代文字为空时用文件名。这个钩子不受 `fileLinks` 控制，所有 Marked 实例都带。
 3. **`MarkdownBlock`**：
@@ -120,40 +122,78 @@ flowchart LR
 
 **完成定义**：04 的 I 组用例通过；网络面板里看不到任何自动发出的远程图片请求；切换文件和会话后没有遗留的 ObjectURL。
 
+### Stage 4：图片需求追加（A7 改定、A8、A9）
+
+> Stage 1–3 已在工作区实现（未提交）。本 Stage 是 2026-11-29 追加的图片需求，本节和 Stage 3 不一致的地方，以本节为准。
+
+**目标**：模型知道对话能插图；对话里的本地图和网络图都直接显示；TUI 里图片地址不丢。
+
+**改动**
+
+1. **提示词**
+   - `primary/base.md`：在 `## File links` 之后加 [00 §3.2](00-discussion.md#32-a8-定稿提示词) 的 `## Images` 小节，原文照抄。
+   - 跑 `prompt:generate`；`prompt-assets.unit.test.ts` 补一条对新小节的断言。子代理提示词不改。
+2. **远程图开关**
+   - `MarkdownBlock` 加可选属性 `remoteImages`（默认关）。
+   - 远程图单独用一个 effect，依赖 `[html, remoteImages]`；现有的本地图 effect 依赖 `[html, loadImage, remoteImages]`，打开 `remoteImages` 时跳过远程占位。分开是因为 `loadImage` 引用会变，合在一起要么远程图反复重建，要么丢掉失败回退。
+   - 打开时，`http(s)` 占位换成 `img`。`referrerpolicy="no-referrer"`、`loading="lazy"`、`decoding="async"`、`alt` 和 `error` 监听都要在设置 `src` 之前挂好。
+   - 加载失败时换回占位，复用现在的远程占位处理（替代文字和域名，点击在新标签页打开原图），抽成一个函数两边共用。
+   - `cancel` 时摘掉监听并换回占位，保证 StrictMode 下重跑结果一致。
+   - `data:`、`file:` 行为不变。清理规则不变：`img` 仍在清理时整个禁掉，页面上的 `img` 只由补图代码在清理之后创建，所以原始 HTML 里的 `<img>` 仍不会加载。
+   - 同步改 `markdown-images.ts` 头部和渲染器图片钩子里“远程图不会自动加载”的注释。
+3. **谁打开开关**：`MessageRow.tsx` 的 `MessagePart` 传 `remoteImages={props.rich}`（只有 agent 回复为真，压缩摘要为假）；`fromParent` 任务的 `MarkdownBlock` 和 `SubagentConversationBody.tsx` 的 Stored result 直接打开。`FileViewer.tsx`、`CommandResultModal.tsx` 不传。用户自己的消息不走 Markdown，不受影响。
+4. **流式回复**：不改，图片仍是文字占位。
+5. **样式**：加规则 `.ohb-stream .ohb-markdown img { max-height: 360px; max-width: min(100%, 480px); width: auto; }`，大图等比缩小，小图保持原大小，不加边框和底色。`.ohb-stream` 是 `ConversationStream` 的滚动容器，Files 预览不受影响。
+6. **贴底滚动**：不用改。现有的 `ResizeObserver` 在图片撑高页面时会自己贴底。
+7. **TUI**（`packages/ohbaby-cli/src/tui/render/markdown.ts`）
+   - `mdToAnsi` 给 pi-tui 的 `Markdown` 传公开选项 `transform`，在解析前把行内图片写法改成 `替代文字 (地址)`；没有替代文字就只写地址。
+   - 地址统一用行内代码包起来，网络地址和本地路径一个规则。这样不用转义（实测反斜杠转义的 `\(`、`\[` 会原样显示），带空格的网址不会断开，带链接的图片也不会出现嵌套超链接。代价是网络地址不是可点的终端超链接，改动前这里本来也只显示替代文字。
+   - 认得的写法：`![alt](地址)`，地址可带尖括号、一层成对括号和标题。认不出就原样保留：引用式 `![a][ref]`、alt 里带方括号、地址里带反引号、转义的 `\![`、流式半截写法。
+   - 不改写的区域：行内代码（任意个反引号）、围栏代码块（反引号或 `~~~`，包括列表和引用里的、还没闭合的）。缩进式代码块不识别，里面的图片写法会被改写。
+   - `data:` 图片保持原样（只显示替代文字）。
+   - 不改 pi-tui，不加依赖。`-p` 无界面输出打印原始 Markdown，不用改。
+
+**完成定义**：04 的 P6、R 组、T 组用例通过；对话里能看到网络图且请求不带 Referer；Files 预览和命令结果弹窗的网络面板里仍没有远程图片请求；TUI 里能看到图片地址。
+
 ## 2.4 按包和目录的改动面
 
 | 包或目录 | 新增 | 修改 | 删除 | 说明 |
 |---|---|---|---|---|
-| `packages/ohbaby-agent/src/core/system-prompt/prompts/primary/` | — | `base.md`、`tasks/plan.md` | — | Stage 1 |
-| `packages/ohbaby-agent/src/core/system-prompt/prompts/` | — | `templates.generated.ts`（脚本生成） | — | Stage 1 |
-| `apps/ohbaby-web/src/ui/shared/` | 图片补全 effect（可放在 `MarkdownBlock.tsx` 内或新文件） | `markdown-renderer.ts`、`markdown-stream.ts`、`MarkdownBlock.tsx`，以及 Markdown 样式 | `MarkdownBlock` 的 `media` 属性 | Stage 2、3 |
+| `packages/ohbaby-agent/src/core/system-prompt/prompts/primary/` | — | `base.md`、`tasks/plan.md` | — | Stage 1、4 |
+| `packages/ohbaby-agent/src/core/system-prompt/prompts/` | — | `templates.generated.ts`（脚本生成） | — | Stage 1、4 |
+| `apps/ohbaby-web/src/ui/shared/` | `markdown-images.ts`（图片补全） | `markdown-renderer.ts`、`markdown-stream.ts`、`MarkdownBlock.tsx`、`CopyButton.tsx`（复制后显示 “Copied”），以及 Markdown 样式 | `MarkdownBlock` 的 `media` 属性 | Stage 2、3、4 |
 | `apps/ohbaby-web/src/ui/side-panel/files/` | 路径解析模块 | `files-store.ts`、`files-tab.ts`、`use-files-panel.ts`、`FileViewer.tsx`、`files.css` | — | Stage 2、3 |
-| `apps/ohbaby-web/src/ui/conversation/` | — | `ConversationStream.tsx`、`MessageRow.tsx`（透传 `fileLinks`、`loadImage`） | — | Stage 2、3 |
-| `apps/ohbaby-web/src/ui/session/` | — | `SubagentConversationBody.tsx` | — | Stage 2、3 |
+| `apps/ohbaby-web/src/ui/conversation/` | — | `ConversationStream.tsx`、`MessageRow.tsx`（透传 `fileLinks`、`loadImage`，打开 `remoteImages`） | — | Stage 2、3、4 |
+| `apps/ohbaby-web/src/ui/session/` | — | `SubagentConversationBody.tsx` | — | Stage 2、3、4 |
 | `apps/ohbaby-web/src/ui/side-chat/` | — | — | — | 不动：`SideChatPage` 复用 `ConversationStream`，接线随之生效；若实施时发现需要透传范围，只改 `SideChatPage.tsx` |
+| `apps/ohbaby-web/src/ui/styles/` | — | `tokens.css`（行高亮颜色） | — | Stage 2 |
+| `packages/ohbaby-agent/src/core/system-prompt/__tests__/` | — | `prompt-assets.unit.test.ts` | — | Stage 1、4 |
 | `apps/ohbaby-web/src/ui/shell/` | — | `AppController.tsx`（提供解析与读图所需的 context） | — | Stage 2、3 |
-| `docs/ohbaby-web/2026-11-27-dual-workspace-files/` | — | `04-interaction-states.md`（Markdown 预览一行：允许同根本地图片、远程图片显示占位、新增“根外”状态）；`06-data-api-state.md`（`openFile` 的 Web 端可选 `line`） | — | 权威设计文档同步 |
-| `packages/ohbaby-sdk`、`packages/ohbaby-server`、`packages/ohbaby-cli` | — | — | — | 不动 |
+| `docs/ohbaby-web/2026-11-27-dual-workspace-files/` | — | `04-interaction-states.md`（Markdown 预览一行：允许同根本地图片、远程图片显示占位、新增“根外”状态）；`06-data-api-state.md`（`openFile` 的 Web 端可选 `line`）；`03-ui-layout-style.md`、`08-test-acceptance.md`（图片表述同步） | — | 权威设计文档同步 |
+| `packages/ohbaby-cli/src/tui/render/` | — | `markdown.ts` | — | Stage 4 |
+| `packages/ohbaby-sdk`、`packages/ohbaby-server` | — | — | — | 不动 |
 
 ## 2.5 API、协议与兼容
 
 - **SDK 和服务端协议不变**。`FileRoot`、`FileRef`、Files HTTP 接口都不改。
-- **`MarkdownBlock` 的属性变化**是仓库内部接口：删除 `media`，新增 `fileLinks`、`loadImage`。现有调用方只有 `FileViewer`、`MessageRow`、`SubagentConversationBody`、`CommandResultModal`，一并修改。
-- **旧消息兼容**：历史回复里的相对路径、只写文件名的引用，按 A2 的兜底规则解析；历史回复里的远程图片从“自动显示”变为“占位”。
+- **`MarkdownBlock` 的属性变化**是仓库内部接口：删除 `media`，新增 `fileLinks`、`loadImage`。现有调用方只有 `FileViewer`、`MessageRow`、`SubagentConversationBody`、`CommandResultModal`，一并修改。Stage 4 再加可选的 `remoteImages`，默认关。
+- **旧消息兼容**：历史回复里的相对路径、只写文件名的引用，按 A2 的兜底规则解析；历史回复里的远程图片在对话里仍然自动显示（和基线一致），打开旧会话也会发请求；在 Files 预览和命令结果弹窗里是占位。
 - **提示词变化**只影响新回复，没有数据迁移。
 
 ## 2.6 风险与回滚
 
 | 风险 | 表现 | 缓解 | 回滚 |
 |---|---|---|---|
-| 渲染器钩子误伤 | 普通代码（如 `a/b`、`v1.2`）被当成路径 | 反引号规则要求“整段就是路径”，并有单测覆盖反例；点了打不开也只是在 Files 里提示 | 关掉 `fileLinks` 开关 |
+| 渲染器钩子误伤 | 普通代码（如 `a/b`、`process.env`、`v1.2`）被当成路径 | 反引号规则要求整段就是路径且最后一段是认得的文件名，单测覆盖反例；常见框架名和成员写法列成排除清单，清单之外的同类写法仍会误判，点了只在 Files 里提示 | 关掉 `fileLinks` 开关 |
 | 清理规则收紧后漏网 | 原始 HTML 绕过钩子带出 `src` | 统一清理函数用 `FORBID_ATTR` 兜底，测试覆盖原始 HTML 和流式两条路径 | 回退清理函数 |
 | 前端映射不认软链接 | macOS 的 `/var` 与 `/private/var`、软链接打开的工作区，路径前缀对不上 | 按“根外”处理，用户能复制路径；记录为已知限制 | 无需回滚 |
 | ObjectURL 泄漏 | 长时间浏览文档后内存上涨 | 释放责任只放在一方；测试断言卸载和切换时释放 | 回退 Stage 3 |
 | 点 Sidechat 里的链接后右栏切走 | 用户要切回 Sidechat 标签 | 符合 00 的“Sidechat 标签保留”；记录为已知体验 | 无需回滚 |
 | 模型不遵守新提示词 | 仍写相对路径或裸文件名 | A2 兜底解析；反引号兜底识别 | 回退 Stage 1 的两个 `.md` 文件并重新生成 |
+| 提示词注入用图片网址外泄数据（已接受） | 回复一渲染就向外部网址发请求，网址里可能带敏感内容 | 只能降低暴露面：`no-referrer`、提示词要求不猜网址。两者都挡不住注入 | 去掉对话区的 `remoteImages`，回到占位 |
+| TUI 改写误伤 | 缩进式代码块里的图片写法被改写 | 只影响显示；复制原文用 Web 或导出 | 去掉 `transform` |
 
-三个 Stage 各自独立提交，可以单独回退。
+四个 Stage 各自独立提交，可以单独回退。
 
 ## 2.7 与 00 边界对齐检查
 
@@ -165,8 +205,10 @@ flowchart LR
 | A4 点击打开、行号、样式 | Stage 2 第 3–6、8 项 |
 | A5 打不开 | Stage 2 第 7 项 |
 | A6 Files 图片 | Stage 3 第 1–3、5 项 |
-| A7 聊天图片与远程图片 | Stage 3 第 1–4、6–7 项 |
-| 只做 Web，不改协议和服务端 | 2.4、2.5 |
+| A7 聊天图片与远程图片 | Stage 3 第 1–4、6–7 项；Stage 4 第 2–6 项 |
+| A8 插图提示词 | Stage 4 第 1 项 |
+| A9 TUI 图片 | Stage 4 第 7 项 |
+| 以 Web 为主，TUI 只改图片显示；不改协议和服务端 | 2.4、2.5 |
 
 ## 2.8 不在本轮
 
@@ -176,7 +218,9 @@ flowchart LR
 | TUI 里文件链接可点（放行 `file://` 超链接） | 候选，未登记议题 |
 | 给每轮回复记录工作区 | 不做（A3 已选绝对路径） |
 | 裸路径识别、列号定位、行号范围 | 不做 |
-| SVG 图片、点击图片放大或在 Files 打开 | 不做 |
+| SVG 图片、点击图片放大或在 Files 打开、相邻图片排成画廊 | 不做 |
+| TUI 用终端图片协议渲染图片 | 不做 |
+| `/tmp` 等两个根以外的本地图片 | 不做，属于议题 B |
 | 图片文件内容变化后自动刷新 | 不做，重新打开即可 |
 
 以上都不构成本轮内的新 `improve-N`。

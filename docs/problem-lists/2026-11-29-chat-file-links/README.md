@@ -1,6 +1,6 @@
 # 聊天文件链接与 Markdown 本地图片
 
-本议题于 2026-11-29 开启。它要把主会话和 Sidechat 回复里的文件引用接到右侧 `Files` 面板：点一下就能在 Files 里打开对应文件。同时补上 Files 预览 Markdown 文档时的本地图片显示。
+本议题于 2026-11-29 开启。它要把主会话和 Sidechat 回复里的文件引用接到右侧 `Files` 面板：点一下就能在 Files 里打开对应文件。同时补上 Files 预览 Markdown 文档时的本地图片显示。后来追加了图片需求：对话里直接显示本地和网络图片，提示词告诉模型可以插图，TUI 显示图片地址。
 
 > **文档性质**：本目录是规划期交付物，用来指导后续开发与验收，本会话不写代码。
 
@@ -8,15 +8,16 @@
 
 | 范围内 | 范围外 |
 |---|---|
-| Web 前端：聊天回复里的文件链接、Files 预览里的 Markdown 本地图片、聊天回复里的图片 | TUI 里的链接 |
-| agent 提示词：规定 agent 怎么写文件引用 | Files 打开任意文件夹（议题 B，单独规划） |
+| Web 前端：聊天回复里的文件链接、Files 预览里的 Markdown 本地图片、聊天回复里的图片 | TUI 里的链接可点、TUI 渲染图片本身 |
+| agent 提示词：规定 agent 怎么写文件引用、怎么插图 | Files 打开任意文件夹（议题 B，单独规划） |
 | 现有两个根目录：`Workspace` 和 Session `scratch/` | 新增浏览根、修改 `FileRoot` 协议 |
+| TUI：图片写法显示为文字和地址 | Files 预览和命令结果弹窗自动加载远程图 |
 
 ## 轮次地图
 
 | 轮次 | 开启日期 | 触发事件 | 状态 |
 |---|---|---|---|
-| [improve-1](improve-1/00-discussion.md) | 2026-11-29 | 首轮 | 规划完成，待用户审阅 |
+| [improve-1](improve-1/00-discussion.md) | 2026-11-29 | 首轮 | Stage 1–4 已实现并验收（工作区，未提交），见 [05](improve-1/05-implementation-acceptance.md) |
 
 ## improve-1 文档地图
 
@@ -27,7 +28,7 @@
 | [02-optimization-plan-and-change-scope.md](improve-1/02-optimization-plan-and-change-scope.md) | 方案、改动面、风险与回滚（实施契约） | 已写 |
 | [03-reference-projects.md](improve-1/03-reference-projects.md) | Codex、Claude Code 桌面版、OpenCode、DSH、Kimi Code、ZCode 的做法对比 | 已写 |
 | [04-test-and-acceptance.md](improve-1/04-test-and-acceptance.md) | 测试场景与验收标准 | 已写 |
-| `05-implementation-acceptance.md` | 本轮实施完成后，由验收模式写入 | 规划期不存在 |
+| [05-implementation-acceptance.md](improve-1/05-implementation-acceptance.md) | 实施与验收结果 | 已写 |
 
 ## 实施契约
 
