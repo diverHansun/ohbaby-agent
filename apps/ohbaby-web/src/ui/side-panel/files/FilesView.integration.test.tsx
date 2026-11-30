@@ -362,6 +362,112 @@ describe("Files view", () => {
     );
   });
 
+  it("opens Windows-relative Markdown links and images from the document's directory", async () => {
+    const api = fakeApi({
+      tree: {
+        workspace: {
+          "": [folder("docs")],
+          docs: [file("docs/guide.md"), file("docs/next page %#.md")],
+        },
+      },
+      contents: {
+        "workspace:docs/guide.md": text(
+          "docs/guide.md",
+          [
+            String.raw`[next](<.\next page %25%23.md>)`,
+            String.raw`![setup](.\images\setup.png)`,
+            "![escape](..%5C..%5Coutside.png)",
+            "![rooted](%5Coutside.png)",
+            "![share](%5C%5Cserver%5Cshare%5Coutside.png)",
+          ].join("\n\n"),
+        ),
+        "workspace:docs/next page %#.md": text(
+          "docs/next page %#.md",
+          "# Windows file",
+        ),
+        "workspace:docs/images/setup.png": {
+          kind: "image",
+          fileGeneration: GENERATION,
+          path: "docs/images/setup.png",
+          mimeType: "image/png",
+          size: 120,
+          modifiedAt: 0,
+          url: "blob:setup-png",
+        },
+      },
+    });
+    const { view, state } = await render(api, {
+      preview: { root: "workspace", path: "docs/guide.md" },
+    });
+    await settle();
+
+    expect(
+      view.querySelector(".ohb-file-markdown img")?.getAttribute("src"),
+    ).toBe("blob:setup-png");
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(api.read).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "docs/images/setup.png" }),
+    );
+
+    const link = view.querySelector<HTMLAnchorElement>(".ohb-file-markdown a");
+    if (!link) throw new Error("no relative link");
+    await click(link);
+    expect(state().preview).toEqual({
+      root: "workspace",
+      path: "docs/next page %#.md",
+    });
+    expect(view.querySelector(".ohb-file-markdown h1")?.textContent).toBe(
+      "Windows file",
+    );
+  });
+
+  it.each([
+    { workspaceDirectory: "C:\\work\\repo", expectedPath: "docs/guide.md" },
+    { workspaceDirectory: "/work/repo", expectedPath: "DOCS/guide.md" },
+  ])(
+    "locates a mixed-case preview in the tree for $workspaceDirectory",
+    async ({ workspaceDirectory, expectedPath }) => {
+      const api = fakeApi({
+        workspaceDirectory,
+        tree: {
+          workspace: {
+            "": [folder("docs")],
+            docs: [file("docs/guide.md")],
+            DOCS: [file("DOCS/guide.md")],
+          },
+        },
+        contents: {
+          "workspace:docs/guide.md": text("docs/guide.md", "# Guide"),
+          "workspace:DOCS/guide.md": text("DOCS/guide.md", "# Guide"),
+        },
+      });
+      const { state, view } = await render(api, {
+        preview: {
+          root: "workspace",
+          path: "DOCS/guide.md",
+          line: 1,
+          jumpToken: 1,
+        },
+        expandedByRoot: { workspace: ["DOCS"] },
+      });
+      await settle();
+
+      expect(state().preview).toMatchObject({
+        path: expectedPath,
+        line: 1,
+        jumpToken: 1,
+      });
+      const inTree = expectedPath === "docs/guide.md";
+      expect(row(view, "docs").getAttribute("aria-expanded")).toBe(
+        String(inTree),
+      );
+      if (inTree)
+        expect(row(view, expectedPath).getAttribute("aria-selected")).toBe(
+          "true",
+        );
+    },
+  );
+
   it("never reads through a link that points outside the folder", async () => {
     const api = fakeApi({
       tree: {

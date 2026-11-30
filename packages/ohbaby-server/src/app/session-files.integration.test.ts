@@ -738,10 +738,6 @@ describe("session Files REST contract", () => {
       path.join(scratch, "linked"),
       "junction",
     );
-    await fs.symlink(
-      path.join(scratch, "dir", "file"),
-      path.join(scratch, "file-link"),
-    );
     const { request } = await setup();
     for (const [name, status, code] of [
       ["../file", 400, "INVALID_FILE_PATH"],
@@ -749,7 +745,6 @@ describe("session Files REST contract", () => {
       ["a\0b", 400, "INVALID_FILE_PATH"],
       ["dir", 404, "FILE_NOT_FOUND"],
       ["linked/file", 403, "PATH_OUTSIDE_ROOT"],
-      ["file-link", 403, "PATH_OUTSIDE_ROOT"],
       ["missing", 404, "FILE_NOT_FOUND"],
       ["", 400, "INVALID_FILE_PATH"],
     ] as const) {
@@ -777,6 +772,33 @@ describe("session Files REST contract", () => {
     expect(
       (await request(`/v1/sessions/root/files/content?${binding}`)).status,
     ).toBe(400);
+  });
+
+  it("rejects a scratch file symlink even when the target is inside scratch", async (context) => {
+    await put("file", "safe");
+    try {
+      await fs.symlink(
+        path.join(scratch, "file"),
+        path.join(scratch, "link"),
+        "file",
+      );
+    } catch (error) {
+      if (
+        process.platform === "win32" &&
+        (error as NodeJS.ErrnoException).code === "EPERM"
+      ) {
+        context.skip(); // The junction test above still runs without elevation.
+        return;
+      }
+      throw error;
+    }
+    const { request } = await setup();
+    const response = await request(contentRoute("link"));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      error: { code: "PATH_OUTSIDE_ROOT" },
+    });
   });
 
   it("does not create storage for an empty selected session", async () => {

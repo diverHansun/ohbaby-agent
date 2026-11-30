@@ -52,13 +52,18 @@ export function absolutePath(rootPath: string, path: string): string {
  */
 export function resolveLink(fromDir: string, href: string): string | undefined {
   const target = href.split(/[?#]/u, 1)[0] ?? "";
-  if (target === "" || target.startsWith("/") || target.endsWith("/"))
-    return undefined;
-  if (/^[a-z][a-z0-9+.-]*:/iu.test(target)) return undefined;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(target);
+    decoded = decodeURIComponent(target).replaceAll("\\", "/");
   } catch {
+    return undefined;
+  }
+  if (
+    decoded === "" ||
+    decoded.startsWith("/") ||
+    decoded.endsWith("/") ||
+    /^[a-z][a-z0-9+.-]*:/iu.test(decoded)
+  ) {
     return undefined;
   }
   const parts = fromDir === "" ? [] : fromDir.split("/");

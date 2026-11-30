@@ -83,6 +83,31 @@ function shownDirs(expanded: readonly string[]): string[] {
   ];
 }
 
+/** Use the tree's spelling for a file the Windows daemon successfully read. */
+function listedWindowsPath(store: FilesStore, ref: ViewerAction): string {
+  const rootPath =
+    ref.root === "workspace"
+      ? store.scope.workspaceDirectory
+      : store.scope.sessionRootPath;
+  if (!rootPath || !/^(?:[a-z]:[\\/]|\\\\)/iu.test(rootPath)) return ref.path;
+
+  const requested: string[] = [];
+  const listed: string[] = [];
+  for (const name of ref.path.split("/")) {
+    const listing = store.directory(ref.root, requested.join("/"))?.listing;
+    if (!listing || listing.truncated) return ref.path;
+    const entry =
+      listing.entries.find((item) => item.name === name) ??
+      listing.entries.find(
+        (item) => item.name.toLowerCase() === name.toLowerCase(),
+      );
+    if (!entry) return ref.path;
+    requested.push(name);
+    listed.push(entry.name);
+  }
+  return listed.join("/");
+}
+
 /**
  * The Files page (03 §4): preview on the left, the tree of one root on the
  * right, one column below 560 px. What it shows lives in the tab state; the
@@ -179,7 +204,27 @@ export function FilesView(props: {
       );
       return;
     }
-    if (store.preview(preview.root, preview.path)) return;
+    const previewState = store.preview(preview.root, preview.path);
+    if (previewState?.content) {
+      const listedPath = listedWindowsPath(store, preview);
+      if (listedPath !== preview.path) {
+        const listedFolders = ancestorDirs(listedPath);
+        const folderSpellings = new Map(
+          ancestorDirs(preview.path).map((dir, index) => [
+            dir,
+            listedFolders[index],
+          ]),
+        );
+        const folders = expandedDirs(state, preview.root).map(
+          (dir) => folderSpellings.get(dir) ?? dir,
+        );
+        onChange({
+          ...withExpanded(state, preview.root, [...new Set(folders)]),
+          preview: { ...preview, path: listedPath },
+        });
+      }
+    }
+    if (previewState) return;
     // The folder's listing says whether the file is a link that must not be
     // followed, so the preview waits for it (04 §1).
     const folder = store.directory(preview.root, parentDir(preview.path));
