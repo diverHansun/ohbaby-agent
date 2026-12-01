@@ -19,7 +19,7 @@
 | 轮次 | 开启日期 | 触发事件 | 状态 |
 |---|---|---|---|
 | [improve-1](improve-1/00-discussion.md) | 2026-11-29 | 首轮 | Stage 1–4 已实现，验收通过（分支 `codex/dual-workspace-files`），见 [05](improve-1/05-implementation-acceptance.md) |
-| [improve-2](improve-2/00-discussion.md) | 2026-11-30 | 复发返修：工作区外的文件在 Files 里看不了 | 规划完成，待实施。修改了 improve-1 的 A5 第 4 条、A7 第 1 条 |
+| [improve-2](improve-2/00-discussion.md) | 2026-11-30 | 复发返修：工作区外的文件在 Files 里看不了 | 已实现，自动化测试和 macOS 内置浏览器主要场景已验证，Windows 实机待验收，见 [05](improve-2/05-implementation-acceptance.md)。修改了 improve-1 的 A5 第 4 条、A7 第 1 条 |
 
 ## improve-1 文档地图
 
@@ -41,7 +41,7 @@
 | [02-optimization-plan-and-change-scope.md](improve-2/02-optimization-plan-and-change-scope.md) | 方案、改动面、风险与回滚（实施契约） | 已写 |
 | [03-reference-projects.md](improve-2/03-reference-projects.md) | 七个参考项目对根外文件的处理 | 已写 |
 | [04-test-and-acceptance.md](improve-2/04-test-and-acceptance.md) | 测试场景与验收标准 | 已写 |
-| 05-implementation-acceptance.md | 实施完成后由验收模式写入 | 未开始 |
+| [05-implementation-acceptance.md](improve-2/05-implementation-acceptance.md) | 实施与验收结果 | 已写，含浏览器走查记录 |
 
 ## 实施契约
 

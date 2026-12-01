@@ -29,8 +29,8 @@
 
 ### 流 2：只读文件内容读取与认证下载（Read / Download File）
 
-1. 前端携带 `sessionId`、`root`（缺省 `"session"`）、`path`（及可选 `download=1`）发起认证 `fetch` 请求。
-2. 路由层校验根会话归属，模块内 `PathGuard` 打开并返回**已验证的 `FileHandle` + 元数据**（支持平台使用 `O_NOFOLLOW | O_NONBLOCK`、校验普通文件、打开前后比对 `dev/ino`；工作区软链接目标必须严格在规范根内；`session` 软链直接 403）。
+1. 前端携带 `sessionId` 和文件地址发起认证 `fetch` 请求。地址用 `root`（缺省 `"session"`）和 `path`，或者单独用 `absolutePath`。下载时加 `download=1`。
+2. 路由层校验会话绑定和文件代次。带 `absolutePath` 时，daemon 必须绑定本机回环地址，`PathGuard` 解析软链接并用真实文件的父目录和文件名定位单个文件。随后 `PathGuard` 返回已验证的 `FileHandle` 和元数据（在支持的平台使用 `O_NOFOLLOW | O_NONBLOCK`，校验普通文件并比对打开前后的 `dev/ino`）。工作区路径的软链接目标必须在规范根内，`session` 路径遇到软链接返回 403。绝对路径解析完成后，也会拒绝后续替换成的软链接。
 3. `FileBrowser` 直接从已验证 `FileHandle` 读取（不再按路径二次打开）：
    - **下载模式（`download=1`）**：若预检大小超过 `200 MiB` 返回 `413 DOWNLOAD_TOO_LARGE`；以打开句柄初始大小限定发送长度（绝不追读新增尾部），发首字节前复验会话绑定与文件代次，随后返回 `application/octet-stream` 原始字节流 + RFC 5987 安全编码 `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`；若流传输途中文件代次变化、绑定失效、客户端断连、实例销毁或意外提前 EOF 则立即中止后续传输并关闭句柄。
    - **预览模式**：
@@ -80,8 +80,8 @@ sequenceDiagram
 
 1. 前端按需请求守护进程全局路由 `GET /v1/files/open-targets`（无需 `x-ohbaby-directory`，与 `POST .../files/open` 共享同一服务端本地门禁 `isLoopbackHost(options.host)` + Bearer 鉴权，有效凭据但非回环统一返回 `403`）。
 2. `ExternalOpenService` 在 60 秒缓存有效期内返回 `ExternalOpenCapabilities`（服务端内部保存探测验证过的原生可执行路径，客户端仅接收 `{ id, label }` 与可空 `revealLabel: string | null`；Windows 仅有 `.cmd` 且找不到对应 `.exe` 时隐藏）。
-3. 用户点击外部打开或定位时，前端发送 `POST /v1/sessions/:sessionId/files/open` 携带 `{ root, path, target }`。
-4. `PathGuard` 校验目标存在且位于合法根内（工作区软链接不得逃逸根外）；全部异步探测结束后、**紧邻 `spawn` 前复验会话绑定、文件代次与路径身份**（写明外部 GUI 进程二次解析路径的极窄 OS 竞态）。
+3. 用户点击外部打开或定位时，前端发送 `POST /v1/sessions/:sessionId/files/open`，请求体使用 `{ root, path, target }` 或 `{ absolutePath, target }`。
+4. `PathGuard` 校验目标。`root` 和 `path` 指向合法根内的文件或目录（工作区软链接不得逃逸根外）。`absolutePath` 按流 2 定位，只接受普通文件。全部异步探测结束后，服务端紧邻 `spawn` 前复验会话绑定、文件代次与路径身份。外部 GUI 进程会再次解析路径，两次解析之间仍有短暂的系统竞态。
 5. `ExternalOpenService` 按平台与白名单组装固定参数数组，以 `child_process.spawn(..., { shell: false, detached: true, stdio: "ignore" })` 启动目标程序。直接启动的程序以 `spawn` 确认结果。macOS 的 `/usr/bin/open` 是短时命令，等它以状态码 0 退出再报告成功。
 
 ## 3. Interface Definition（逻辑接口定义）
@@ -98,12 +98,12 @@ sequenceDiagram
 |---|---|---|---|---|---|
 | 嵌入服务的文件上下文 | `GET /v1/sessions/:id/files/scope` | 当前客户端选中的根会话 | 聊天绑定参数 | `{ ok: true, ...UiSessionFileScope }` | 不要求已有文件代次 |
 | 懒加载目录 | `GET /v1/sessions/:sessionId/files` | 会话作用域 | Query: `root=workspace\|session`（缺省 `session`），`dir`（相对路径，缺省 `""`）+ 会话绑定参数 | `DirectoryListing`（含 `workspaceBound`、单层条目 + `truncated`；Stage 2 与 Stage 3 同 PR 联合合入避免断点） | 同步 HTTP，只读 |
-| 读取/下载文件 | `GET /v1/sessions/:sessionId/files/content` | 会话作用域 | Query: `root=workspace\|session`（缺省 `session`），`path`（相对路径），可选 `download=1` + 会话绑定参数 | 预览模式：文本 JSON（含 SVG/HTML）/ 魔数栅格图原始流（有界读完复验再交付，附 `X-Ohbaby-File-Size`、`X-Ohbaby-File-Mtime`）/ 200 `binary` / 200 `too-large`；`download=1`：认证 `fetch` 返回 `application/octet-stream` + RFC 5987 `Content-Disposition: attachment`（硬上限 `200 MiB`，以初始句柄大小限长） | 同步 HTTP，只读，句柄化防 TOCTOU |
+| 读取/下载文件 | `GET /v1/sessions/:sessionId/files/content` | 会话作用域 | Query 中的文件地址二选一，`root=workspace\|session`（缺省 `session`）和 `path`（相对路径），或 `absolutePath`（本机回环监听时可用）。另带会话绑定参数，可选 `download=1` | 预览返回文本 JSON（含 SVG/HTML）、魔数识别的栅格图片字节（附 `X-Ohbaby-File-Size` 和 `X-Ohbaby-File-Mtime`）、200 `binary` 或 200 `too-large`。下载返回 `application/octet-stream` 和 RFC 5987 `Content-Disposition: attachment`（硬上限 `200 MiB`，以初始句柄大小限长） | 同步 HTTP，从已验证的文件句柄只读 |
 | 同步监听集合 | `PUT /v1/sessions/:sessionId/files/watch` | 会话作用域 | Header: `x-ohbaby-client-id` + 会话绑定参数；Body: `{ revision, watches }`（空数组即全清） | `{ activeCount, skippedMissing, rejected }`（授权/绑定失败走 401/409；超 64 条整批 `400 WATCH_LIMIT_EXCEEDED` 保留旧集合） | 同步 HTTP，幂等声明式，严格只读不建目录 |
 | 实时失效事件 | `GET /v1/events`（既有 SSE 复用） | 工作区 SSE | 既有 SSE 订阅参数 | 新增顶层临时性 `DaemonSseEvent` 帧 `files.changed { sessionId, fileGeneration, root, dir, timestamp }`（无 SSE `id`） | 异步服务端定向推送（新增 `sendToClient`） |
 | 搬家通知 | 既有 `GET /v1/events` | 正在查看该会话的客户端 | 无须订阅目录 | `files.scope-changed { sessionId, workspaceDirectory, fileGeneration, timestamp }` | 无 SSE 序号，重连时读最新快照 |
 | 探测外部打开目标 | `GET /v1/files/open-targets` | **Daemon 全局** | Bearer 鉴权 + 本地回环门禁（非回环有效凭据返 `403`，无需 `x-ohbaby-directory`） | `ExternalOpenCapabilities`（含可空 `revealLabel: string \| null`） | 同步 HTTP，全局 60 秒缓存 |
-| 外部打开文件/目录 | `POST /v1/sessions/:sessionId/files/open` | 会话作用域 | Bearer + 本地回环门禁（非回环返 `403`）+ 会话绑定参数；Body: `{ root, path, target: "vscode" \| "grok-build" \| "reveal" }` | `{ ok: true }` 或结构化错误 | 同步 HTTP，紧邻 `spawn` 前复验 |
+| 外部打开文件/目录 | `POST /v1/sessions/:sessionId/files/open` | 会话作用域 | Bearer、本机回环监听和会话绑定参数。请求体为 `{ root, path, target }` 或 `{ absolutePath, target }`，其中 `target` 为 `"vscode" \| "grok-build" \| "reveal"`，`absolutePath` 只接受普通文件 | `{ ok: true }` 或结构化错误 | 同步 HTTP，紧邻 `spawn` 前复验 |
 | 恢复会话 | `GET /v1/sessions/:id/active-owner` | Daemon 全局，Bearer 鉴权 | 只传会话 ID | 返回 `UiSessionActiveOwner`。有活跃回合时按 `activeRun.directory` 接回输出和审批，用 `activeRun.runId` 核对停止目标。回合结束后按 `nextDirectory` 接续。文件请求使用同一回执里的 `workspaceDirectory` 和 `fileGeneration` | 同步 HTTP，只读 |
 | 归档删前文件统计（Stage 1） | `GET /v1/sessions/:sessionId/archive-impact` | **Daemon 全局**（挂在单工作区提前返回之前） | Bearer 鉴权 + 路径参数 `sessionId`（**原始 ID 必须为已归档普通根会话**；缺 catalog 返 `501`） | `{ scratchFileCount: number }`（不跟软链、不建目录、扫描前后复验；无 `scratch/` 计 0，权限错误不吞成 0） | 同步 HTTP，只读 |
 
@@ -117,14 +117,14 @@ Files 的 JSON 成功响应包含 `ok: true`；图片和下载按各自的媒体
 | `SESSION_SCOPE_CHANGED` / `PERMISSION_SCOPE_CHANGED` | 409 | 客户端会话绑定代次、选中根或权限 epoch 过期（前端丢弃过期响应并刷新绑定，不误走 `WORKSPACE_NOT_BOUND` UI 回退） |
 | `FILE_SCOPE_CHANGED` | 409 | 文件代次过期。只更新 Files 的权威快照、丢弃旧结果并按当前可见内容重新读取或订阅；继续使用现有聊天连接。 |
 | `WATCH_REVISION_CONFLICT` | 409 | 当前文件代次下修订号已旧，或同号异内容。返回 `lastRevision`，只重提监听清单。 |
-| `INVALID_FILE_PATH` | 400 | 路径含 `..`、前导 `/`、反斜杠、`\0`、Windows 保留名/盘符/UNC/ADS 或非法字符 |
+| `INVALID_FILE_PATH` | 400 | 相对路径不符合 `FileRef.path` 规范，`absolutePath` 不符合绝对路径规范，或同时传了 `absolutePath` 和 `root` 或 `path` |
 | `FILE_ACCESS_DENIED` | 403 | 操作系统拒绝访问文件或目录。响应不包含本机绝对路径，监听清单按条目返回同一错误码。 |
-| `PATH_OUTSIDE_ROOT` | 403 | 规范化路径或工作区软链接目标逃逸根目录，或 `scratch` 内遇到软链接 |
-| `FILE_NOT_FOUND` | 404 | 文件或目录不存在 |
+| `PATH_OUTSIDE_ROOT` | 403 | 路径或工作区软链接目标越根，`scratch` 内遇到软链接，或已经验证的文件在复验时被替换 |
+| `FILE_NOT_FOUND` | 404 | 文件或目录不存在，或要求打开普通文件时目标是目录等其他类型 |
 | `SESSION_NOT_FOUND` | 404 | `archive-impact` 或 `POST /v1/terminals` 显式传入的 `sessionId` 不存在 |
 | `DOWNLOAD_TOO_LARGE` | 413 | `download=1` 目标文件超过 `200 MiB` 下载上限 |
 | `INVALID_WATCH_REQUEST` | 400 | 监听清单缺少正整数修订号，或条目结构不正确 |
-| `EXTERNAL_OPEN_LOOPBACK_ONLY` | 403 | 非回环监听器拒绝外部打开及应用探测 |
+| `EXTERNAL_OPEN_LOOPBACK_ONLY` | 403 | daemon 未绑定本机回环地址，拒绝按 `absolutePath` 预览或下载，也拒绝外部打开及应用探测 |
 | `WATCH_LIMIT_EXCEEDED` | 400 | 单客户端请求的监听目录数超过上限（64），整批拒绝并保留旧集合 |
 | `OPEN_TARGET_UNAVAILABLE` | 400 | 本机未安装/无可执行 `.exe` 的编辑器，或当前桌面环境不支持（非回环有效凭据统一返 `403`，不触发前端误清空编辑器缓存） |
 

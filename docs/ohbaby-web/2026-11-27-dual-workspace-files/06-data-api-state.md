@@ -8,17 +8,19 @@ Files 的会话路由沿用当前 Web 连接的 `Authorization: Bearer`、`x-ohb
 
 除首次获取代次的 `files/scope` 外，会话 Files 请求（含 `watch`、`open`）还在 query 带上从权威会话元数据取得的 `fileGeneration`。它是 daemon 为根会话签发的不透明值，客户端只比较是否相等。文件响应回显 `X-Ohbaby-File-Generation`（包含下载、图片，CORS 暴露此头），目录与内容预览 JSON、`files.changed` 也带 `fileGeneration`。前端应用成功响应前，核对请求发起时的代次、响应回显的代次和当前代次。错误响应按请求发起时的代次处理，避免旧 404 清掉新预览。
 
+预览、图片读取、下载和外部打开使用同一种文件地址。根内文件发送 `root` 和 `path`，根外文件只发送 `absolutePath`。根外请求同样需要会话绑定和文件代次，且 daemon 必须绑定本机回环地址。前端保留用户打开的绝对路径，作为预览与复制的地址。
+
 | 前端动作 / 场景 | 调用接口 | 关键参数 / 负载 | 返回处理 |
 |---|---|---|---|
 | 首次打开、重连或收到搬家通知 | `GET /v1/sessions/:id/active-owner`（全局） | Bearer 和会话 ID | 读取文件代次，按 `activeRun` 恢复旧任务，按 `nextDirectory` 发起下一轮。单工作区嵌入服务使用已绑定客户端的 `GET /v1/sessions/:id/files/scope` 获取文件上下文。 |
 | 其他窗口移动了当前会话 | 既有 `GET /v1/events` | `files.scope-changed { sessionId, workspaceDirectory, fileGeneration, timestamp }` | 重读当前快照。该帧无序号，断线后也要主动重读。 |
 | 展开根目录或任意子目录 | `GET /v1/sessions/:sessionId/files` | `root: "workspace" \| "session"`，`dir: string` + 会话绑定参数 | 写入 `AppController` 共享目录缓存 `Map<sessionId+fileGeneration+root+dir, DirectoryState>`（带作用域票据防旧响应回写），读取 `workspaceBound` 决定显示根目录下拉还是 `Session files` 标题；下拉里的项目名见 §6.2 |
-| 预览文件内容 | `GET /v1/sessions/:sessionId/files/content` | `root`，`path` + 会话绑定参数 | 按 `Content-Type` 解码：`application/json` 解析 `FileContentResult`（`text` 含 SVG/HTML、`binary`、`too-large`）；`image/*` 仅限魔数栅格图，认证 `fetch → Blob` 组装 `ObjectURL`（从响应头读 `X-Ohbaby-File-Size`/`X-Ohbaby-File-Mtime`），等新 Blob 到再替换并释放旧 `ObjectURL`；切换文件时 `abort` 旧请求 |
-| 下载文件 | `GET /v1/sessions/:sessionId/files/content` | `root`，`path`，`download=1` + 会话绑定参数 | 走认证 `fetch`，**仅在响应体完整、客户端绑定和文件代次仍有效时**创建 `Blob → ObjectURL → 编程触发 <a download>` 并及时 `revokeObjectURL`（绝不把 Bearer 放进 URL）；超过 `200 MiB` 时后端返回 `413 DOWNLOAD_TOO_LARGE`，按 §3 处理 |
+| 预览文件内容或读取图片 | `GET /v1/sessions/:sessionId/files/content` | 文件地址（`root` 和 `path`，或 `absolutePath`）与会话绑定参数 | `application/json` 解析 `FileContentResult`（`text` 含 SVG/HTML、`binary`、`too-large`）。`image/*` 仅限按魔数识别的栅格图，经认证 `fetch` 取得 Blob，从响应头读 `X-Ohbaby-File-Size` 和 `X-Ohbaby-File-Mtime`。新 Blob 到达后再替换并释放旧 `ObjectURL`。切换文件时取消旧请求 |
+| 下载文件 | `GET /v1/sessions/:sessionId/files/content` | 文件地址、`download=1` 和会话绑定参数 | 走认证 `fetch`，**仅在响应体完整、客户端绑定和文件代次仍有效时**创建 `Blob → ObjectURL → 编程触发 <a download>` 并及时 `revokeObjectURL`（绝不把 Bearer 放进 URL）；超过 `200 MiB` 时后端返回 `413 DOWNLOAD_TOO_LARGE`，按 §3 处理 |
 | 同步实时监听集合 | `PUT /v1/sessions/:sessionId/files/watch` | Header `x-ohbaby-client-id` + 会话绑定参数；Body `{ revision, watches }`（正安全整数 `revision`；前端按优先级硬截断至 64 条） | 同步当前可见激活 `Files` Tab 的目录集合；返回 `{ activeCount, skippedMissing, rejected }`：记录 `skippedMissing` 以便后续重武装，按条目处理 `rejected`（如 `WORKSPACE_NOT_BOUND` 触发工作区态同步、`FILE_NOT_FOUND` 移除已删节点） |
 | 接收实时目录失效通知 | 既有 `GET /v1/events` SSE | 顶层临时性事件 `files.changed { sessionId, root, dir, fileGeneration, timestamp }`（需在 `client-sync.ts` 新增 `case "files.changed"` 与 `BrowserDaemonClient.subscribeFileChanges()`） | 先核对根会话与文件代次，匹配且命中当前激活 Tab 已展开目录时静默重拉该 `dir`；命中当前预览文件父目录时**直接重读当前预览文件**（以内容接口 404 判删，避免同大小同 mtime 替换或父目录截断漏刷） |
-| 查询本机可用编辑器 | `GET /v1/files/open-targets`（Daemon 全局） | Bearer + 本地门禁（无需 `x-ohbaby-directory`；非回环有效凭据返 `403`） | 前端带 60 秒 TTL 缓存 `ExternalOpenCapabilities`（仅 `400 OPEN_TARGET_UNAVAILABLE` 失效重拉，不因 `403` 远程拒绝反复探测），控制右键菜单 `Open in VS Code / Cursor` 与可空 `revealLabel` 显隐 |
-| 外部打开或定位文件 | `POST /v1/sessions/:sessionId/files/open` | Bearer + 本地门禁 + 会话绑定参数；Body `{ root, path, target }` | 成功静默完成；失败经 `pushError` 在 `Notice` 里说明（`OPEN_TARGET_UNAVAILABLE` 同时失效编辑器缓存）。菜单里文件管理器的名字由 `platform` 决定（`darwin` → Finder，`win32` → Explorer，其他 → File Manager），`revealLabel` 只用来判断显不显示 |
+| 查询本机可用编辑器 | `GET /v1/files/open-targets`（Daemon 全局） | Bearer 和本机回环监听（无需 `x-ohbaby-directory`） | 前端缓存 `ExternalOpenCapabilities`，有效期 60 秒。文件树和预览头部共用一个菜单，按可用编辑器与 `revealLabel` 显示 `Open in` 项。没有可用项时隐藏整组，错误处理见 §3 |
+| 外部打开或定位文件 | `POST /v1/sessions/:sessionId/files/open` | Bearer、本机回环监听和会话绑定参数。请求体使用 `{ root, path, target }` 或 `{ absolutePath, target }` | 成功静默完成；失败经 `pushError` 在 `Notice` 里说明（`OPEN_TARGET_UNAVAILABLE` 同时失效编辑器缓存）。菜单里文件管理器的名字由 `platform` 决定（`darwin` → Finder，`win32` → Explorer，其他 → File Manager），`revealLabel` 只用来判断显不显示 |
 | 归档永久删除前文件数（Stage 1） | `GET /v1/sessions/:sessionId/archive-impact`（Daemon 全局） | Bearer + 路径参数 `sessionId`（已归档普通根） | 弹窗处理加载中/请求失败兜底（退回通用提示）/ 0 文件不提文件，有文件时展示“统计时包含 N 个会话文件” |
 | 终端创建（Stage 1 联动） | `POST /v1/terminals`（Daemon 全局） | `{ cols, rows, sessionId? }`（`sessionId` 优先于 `x-ohbaby-directory`） | 传入当前活动根 `sessionId`，由服务端安全准备 `scratch/` 或落到工作区；创建成功后如当前有 `skippedMissing` 则触发一次 watch 重同步 |
 
@@ -29,18 +31,22 @@ Files 的会话路由沿用当前 Web 连接的 `Authorization: Bearer`、`x-ohb
 > **关键源码约束**：`SidePanel.tsx` 仅渲染当前激活 Tab（`props.renderPage(active)`），且 `AppController.tsx` 在收起侧栏时会整体卸载 `<SidePanel />`。因此不能把展开目录和窄栏视图仅放组件内部 state。
 
 ```ts
+type PreviewRoot = FileRoot | "host";
+
 export interface FilesTabState {
   /** 当前展示的根；会话无 workspaceDirectory 时强制按 "session" 处理 */
-  readonly root?: "workspace" | "session";
-  /** 当前关联的项目目录，供展示和清理 workspace 预览使用 */
-  readonly workspaceDirectory?: string | null;
-  /** 这份文件视图对应的文件代次；同一目录也可能已经换代 */
-  readonly fileGeneration?: string;
-  /** 当前预览文件的引用（含所属 root，确保切树查看另一区时预览头仍准确） */
+  readonly root?: FileRoot;
+  /** host 用绝对路径，workspace 和 session 用根内相对路径 */
   readonly preview?: {
-    readonly root: "workspace" | "session";
+    readonly root: PreviewRoot;
     readonly path: string;
+    readonly line?: number;
+    readonly jumpToken?: number;
   };
+  /** 读取会话文件上下文失败时显示路径说明，与 preview 互斥 */
+  readonly outside?: { readonly path: string; readonly line?: number };
+  /** 从聊天链接定位到的根内目录 */
+  readonly selectedFolder?: { readonly root: FileRoot; readonly path: string };
   /** 按 root 分开保存已展开目录，切 Tab 或收起侧栏再打开时不丢失 */
   readonly expandedByRoot?: {
     readonly workspace?: readonly string[];
@@ -54,6 +60,7 @@ export interface FilesTabState {
 ```
 
 - 保持既有约定：`files` Tab 为 `sessionScoped: true`，切换不同根会话时自动重置；同时顺手更新 `side-pages.ts` 中 `files` 的描述文案（原 “Open files this chat saved” 改为双工作区描述）。
+- `"host"` 仅用于 Web 的预览和单文件请求。缓存键是 `host:<绝对路径>`。读根外文件时直接请求内容，文件树、目录缓存、根切换和监听仍使用 `FileRoot`。
 - `side-panel-preference.ts` 存储 key 升级至 v2，将新用户默认宽度提高至 `600 px`、最大宽度放宽至 `960 px`（同步更新 `aria-valuemax=960`），**不做按 Tab 自动改宽**以免污染用户偏好；`< 560 px` 断点通过 `ResizeObserver` 测量 `.ohb-side-panel-page` 实际渲染宽度判定。
 
 ### 2.2 目录缓存和监听协调器放在 `AppController`
@@ -62,9 +69,9 @@ export interface FilesTabState {
 
 1. **Move 事务提交即刻失效旧工作区缓存**：Move 或 Remove 成功后，从最新会话元数据取得文件代次。如果操作来自另一个窗口，原网页经当前 SSE 收到该会话的文件上下文变更提示，随即读取最新元数据并按新代次重新订阅。即使新目录没有文件变化，面板也会切换；断线错过提示时，重连先同步会话元数据。丢弃旧代次的响应和事件，中止尚在进行的文件请求，释放旧工作区的 Blob、预览和展开状态；普通切换 `Files` Tab 则保留当前代次的缓存。即使 A→B→A 两次搬家后目录名又变回 A，第一次访问 A 的结果也不能写回。
 2. **只监听“侧栏打开且当前激活的是 `Files` Tab”这一个 Tab**：
-   - 收集当前激活 `Files` Tab 的三项来源并按优先级去重截断至 `64` 条：
-     1. 当前激活 `root` 的根目录 `""`；
-     2. 当前预览文件的父目录 `dirname(preview.path)`（归属 `preview.root`）。根目录下的文件，`posix.dirname` 得到 `"."`，要换成 `""`，后端不收 `"."`；
+   - 收集下列来源，按优先级去重并截断至 64 条。
+     1. 当前激活 `root` 的根目录 `""`。
+     2. 当前根内预览文件的父目录 `dirname(preview.path)`（归属 `preview.root`）。根目录下的文件用 `""`。根外预览不产生监听目标。
      3. 当前激活 `root` 中按路径深度由浅到深的已展开目录 `dir`。
    - 切到非 `Files` Tab 或收起 `SidePanel` 时发送空集合释放后端监听；切回某个后台 `Files` Tab 时，可先渲染 `AppController` 缓存避免白屏，同时读取当前目录与预览。
 3. **普通读取与监听独立，监听就绪后补读一次**：
@@ -77,6 +84,8 @@ export interface FilesTabState {
 1. **主通道（文件变化通知）**：SSE 顶层 `files.changed` 经 `client-sync.ts` → `subscribeFileChanges()` 精准定向刷新对应目录；预览文件父目录命中时**直接重读当前预览文件**（以内容接口 404 判删，避免同大小同 mtime 替换或父目录截断漏刷）。
 2. **辅助通道（agent 执行与终端首次建目录同步）**：保留 `run.updated`（仅用于 `skippedMissing` 后首次重武装及必要的根目录校对）+ 终端创建成功回调。
 3. **兜底通道（网络盘/容器卷与重连收敛）**：监听 `window.focus` / `document.visibilitychange === "visible"`（2 秒冷却），切回窗口时读取已展开目录与当前预览，并以更大的 `revision` 重提现在仍需监听的目录。这样即使后台定时重试已用尽，也有机会恢复。SSE 重连或收到 `resync-required` 时恢复监听，就绪后补读一次。
+
+根外预览会随窗口聚焦或浏览器标签重新可见而静默重读。再次点击同一个根外链接也会触发重读。
 
 ### 2.4 搬家后打开会话
 
@@ -96,48 +105,48 @@ A 的回合仍在执行或等待批准时，把会话移到 B。已有网页继�
 | `409 FILE_SCOPE_CHANGED` | 取该会话最新文件代次，只更新 Files 的视图、读取与订阅。丢弃旧代次操作；若用户此前请求下载或外部打开，须重新选择文件后再触发，以免误操作新工作区的同名文件。 |
 | `409 SESSION_SCOPE_CHANGED` / `PERMISSION_SCOPE_CHANGED` | **丢弃过期响应并刷新客户端绑定**，绝不误走 `WORKSPACE_NOT_BOUND` 的 UI 回退 |
 | `409 WORKSPACE_NOT_BOUND` | 失效旧工作区缓存并清空 `root=workspace` 预览与展开，自动回退 `Session files`，根目录下拉换成标题 |
-| `404 FILE_NOT_FOUND`（判定顺序） | 状态码本身分不出是文件没了还是整个项目文件夹没了（项目根不在时，任何 `root=workspace` 请求都返回 `404`）。所以：预览或子目录拿到 `404` 时，先重读它的父目录，一层层往上，直到 `dir=""`。只要某一层读成功，就按下面两行处理；`dir=""` 也是 `404`，才算项目文件夹不见了。watch 的 `rejected` 里出现 `{ root: "workspace", dir: "", code: "FILE_NOT_FOUND" }` 时同样处理 |
-| `404 FILE_NOT_FOUND`（预览时） | 预览区显示 `This file was moved or deleted.` 说明卡；之后父目录再变化且同名文件出现时自动恢复预览 |
+| `404 FILE_NOT_FOUND`（根内判定顺序） | 根内预览或子目录拿到 `404` 时，先一层层往上重读父目录。只要某一层读成功，就按文件或目录被删除处理。项目根 `dir=""` 也返回 `404` 时，显示项目文件夹不见了。监听的 `rejected` 中有 `{ root: "workspace", dir: "", code: "FILE_NOT_FOUND" }` 时同样处理 |
+| `404 FILE_NOT_FOUND`（根内预览） | 预览区显示 `This file was moved or deleted.` 说明卡；之后父目录再变化且同名文件出现时自动恢复预览 |
+| `404 FILE_NOT_FOUND`（根外预览） | 直接说明文件不存在或目标不是文件，显示完整路径和 `Copy path` |
 | `404 FILE_NOT_FOUND`（展开目录时） | 从父目录移除该节点并重读父目录，不提示 |
 | 项目文件夹不见了（`dir=""` 也是 `404`） | 后端在已加载的实例上照常服务会话文件（`15915cc7`）。树区域显示 `This project folder can't be found.` + `Retry` + `Show session files`（见 04 §2.1） |
 | `400 directory-unavailable` / `directory-not-directory` | 实例还没加载时项目文件夹就已不在（比如 daemon 重启后），Files 请求会拿到这两个码。Files 页按“项目文件夹不见了”显示；整条会话连不上的情况归现有的连接失败处理 |
 | `403 FILE_ACCESS_DENIED` | 目录下显示 `You don't have permission to open this folder.`，预览区显示 `You don't have permission to open this file.`，都不给 `Retry`，保留文件条目；监听失败不妨碍浏览其他目录 |
 | `403 PATH_OUTSIDE_ROOT` / `400 INVALID_FILE_PATH` | 普通文件和目录也可能拿到 `PATH_OUTSIDE_ROOT`：原子保存时读到一半文件被替换（`reverifyFile`），或列目录时目录被重建。所以“指向根外”的说明卡只看条目的 `symlinkTargetKind === "outside"`，不看这个码。其他情况静默重试一次，还失败就按“读不出来”显示（`Couldn't load this folder.` / `Couldn't load this file.`）。外部打开时经 `pushError` 提示 |
-| `403 EXTERNAL_OPEN_LOOPBACK_ONLY` | `open-targets` 返回这个码时，整组 `Open in` 不显示，这次页面里不再请求。`open-targets` 的其他失败（网络、`401`、5xx）也先隐藏 `Open in`，下次打开菜单时再请求一次 |
+| `403 EXTERNAL_OPEN_LOOPBACK_ONLY` | 根外预览进入 `local-only`，显示路径说明和 `Copy path`。根外图片显示占位。`open-targets` 返回这个码时，整组 `Open in` 隐藏，本次页面不再探测。`open-targets` 遇到网络错误、`401` 或 5xx 时先隐藏 `Open in`，下次打开菜单时再请求 |
 | `400 WATCH_LIMIT_EXCEEDED` | 不提示用户。前端按优先级裁到 64 条重提，没被监听的目录靠切回窗口时的兜底读取更新 |
 | `400 OPEN_TARGET_UNAVAILABLE` | 经 `pushError` 提示 `Couldn't open in VS Code.`（应用名按所选项），并立即失效本地缓存重新拉取 `/v1/files/open-targets` |
 | 目录/内容读取遇到网络中断或 5xx | 用户主动展开或点开时：目录下显示 `Couldn't load this folder.`，预览区显示 `Couldn't load this file.`，都带 `Retry`，保留其余已加载内容。静默重读（通知、切回、聚焦触发）失败时保留旧内容、不提示，等下次触发。监听请求失败不提示，照常浏览 |
 
-## 4. 预留扩展契约（未来 `Cmd+K` 文件搜索与对话路径点击）
+## 4. 从对话和文档打开文件
 
-本轮提前暴露统一前端动作：
+前端打开文件动作接受根内相对路径、根外绝对路径和可选行号。
 
 ```ts
-export interface FileRef {
+export interface OpenFileRef {
+  readonly root: PreviewRoot;
+  readonly path: string;
+  readonly line?: number; // 行号从 1 开始
+}
+
+export interface OpenFileRequest extends OpenFileRef {
   readonly sessionId: string;
-  readonly root: "workspace" | "session";
-  readonly path: string; // POSIX 相对路径
 }
-
-/** Web 端打开文件参数：在 SDK FileRef 基础上增加可选的前端定位行号（1-based） */
-export interface OpenFileRequest extends FileRef {
-  readonly line?: number;
-}
-
-/** 由 AppController 提供给全局消费者的打开文件动作签名 */
-export type OpenFileAction = (ref: OpenFileRequest) => void;
 ```
 
-行为约定：若 `ref.sessionId` 不是当前活动根会话则直接忽略；否则打开/复用当前或首个 `Files` Tab，将右侧栏展开，把该 Tab 的 `root` 设为 `ref.root`、`preview` 设为 `{ root: ref.root, path: ref.path, line?: ref.line }`（带 `line` 时同步递增 `jumpToken` 以便重复点击同一行仍能重新滚动高亮；Markdown 文件带 `line` 时切到源码视图），清空 `outside` 与 `selectedFolder`，并将 `ref.path` 沿途祖先目录**合并进**既有 `expandedByRoot`（不覆盖丢失已展开的其他目录）使其高亮可见。若目标位于 Workspace 与 Session 根之外，改为写入与 `preview` 互斥的 `outside` 字段展示根外说明；若目标在父目录列表中是目录条目，则清掉 `preview`、展开该目录并写入 `selectedFolder` 在树中高亮。
+1. 只响应当前活动根会话的打开操作。打开或复用 `Files` Tab，并展开右侧栏。目标带行号时递增 `jumpToken`，使重复点击仍能定位和高亮。Markdown 文件带行号时切到源码视图。
+2. 根内文件切换到对应的树根，合并展开祖先目录，并高亮文件。若父目录列表中的目标是目录，则清空预览、展开该目录，写入 `selectedFolder`。
+3. 会话文件上下文就绪后，根外链接以 `{ root: "host", path: 绝对路径 }` 打开预览。文件树保留根和展开状态。上下文读取失败时用 `outside` 显示路径说明，前端不读取文件内容。
+4. Markdown 预览中的相对地址从文档所在目录计算。根内文档已有的同根结果照常使用。越过当前根的相对地址，以及根外文档里的相对地址，换算为绝对路径后再判断落在哪个根。直接写成绝对路径的文件链接沿用原行为。图片可用合法的绝对路径或文档相对路径，解析到根外时按 `absolutePath` 读取。
 
 ## 5. 复制路径与语法高亮
 
-- **复制路径**：`Absolute path` 用该条目所在目录列表返回的 `rootPath` 拼上 `FileRef.path`，分隔符按 `rootPath` 判断（见 §6.2）；`Relative path` 就是 `FileRef.path`，相对于当前根目录；`Filename` 取路径最后一段。三项都是纯前端计算，不调接口。
+- **复制路径**：根内条目的 `Absolute path` 由目录列表返回的 `rootPath` 和相对路径拼成，分隔符按 `rootPath` 判断（见 §6.2）。根外预览直接用原绝对路径，菜单省略 `Relative path`。`Filename` 都取路径最后一段。预览头部和树行共用文件菜单，复制内容在前端计算。
 - **语法高亮**：纯前端，不改协议。复用 `files/content` 返回的文本，按扩展名选 shiki 语言包，规则见 [03 §3.1](03-ui-layout-style.md#31-代码高亮)。高亮结果按 `{ root, path, 内容 }` 缓存在当前 Tab，内容变了就重新高亮。
 
 ## 6. 后端就绪情况与开工前补丁
 
-2026-11-28 对照代码逐项核对过。之后用户补了项目文件夹消失和 macOS `open` 被拒的处理（`15915cc7`、`16ca732a`），全仓测试 9,412 项通过、0 失败。结论：**后端协议已经能支撑这一期前端，不需要新协议**；Web 端还完全没有接入。§6.1 是前端开工的第一步。
+下文记录 2026-11-28 首次接入 Files 前的核对结果。当时后端协议已就绪，后续补上项目文件夹消失和 macOS `open` 被拒的处理（`15915cc7`、`16ca732a`），全仓测试 9,412 项通过、0 失败。根外文件所用的 `absolutePath` 参数见 §1。
 
 ### 6.1 Web 接入层（前端第一步）
 

@@ -53,7 +53,7 @@ export interface DirectoryListing {
 
 ### 1.3 `FileContentResult`（只读预览结果）
 
-延续现有会话文件读取语义，兼容文本、栅格图片、二进制与大文件边界（SVG 与 HTML 严禁按图片/可执行页面内联，强制归类为 `text`）：
+读取和下载使用 `root` 与 `path`，或单独使用 `absolutePath`。绝对路径只在 daemon 绑定本机回环地址时可用，并且必须指向普通文件。两种地址沿用相同的会话绑定、文件代次、文件类型和大小限制。SVG 与 HTML 作为文本源码返回。
 
 ```ts
 export type FileContentResult = { readonly fileGeneration: string } & (
@@ -73,6 +73,8 @@ export type FileContentResult = { readonly fileGeneration: string } & (
 ```
 
 栅格图片直接返回字节，HTTP 头提供 MIME 类型、大小、修改时间和文件代次。上面的联合类型只描述 JSON 响应。
+
+使用 `absolutePath` 时，JSON 里的 `path` 和下载文件名取真实文件的文件名。客户端用原请求中的绝对路径定位、显示和复制路径。
 
 > **下载模式约定**：`GET /v1/sessions/:sessionId/files/content?download=1` 始终走认证 `fetch` 直接返回 `application/octet-stream` 原始文件字节流，附带 RFC 5987 安全编码的 `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`，不包裹为 JSON `FileContentResult`。下载硬上限为 **`200 MiB`**（预检超限返回 `413 DOWNLOAD_TOO_LARGE`），并以打开句柄初始大小限定发送长度（绝不追读新增尾部；意外提前 EOF 或绑定撤销时中止流并关闭句柄）；前端仅在 body 完整且绑定仍有效时创建 Blob URL 触发保存，**绝不把长期 Bearer token 放入下载 URL**。
 
@@ -100,10 +102,22 @@ export interface WatchSyncResult {
 }
 ```
 
-### 1.5 `ExternalOpenTarget`（外部打开能力）
+### 1.5 `FileOpenRequest` 与 `ExternalOpenCapabilities`（外部打开）
 
 ```ts
 export type ExternalOpenAppId = "vscode" | "grok-build" | "reveal";
+
+export type FileOpenRequest = { readonly target: ExternalOpenAppId } & (
+  | {
+      readonly root: FileRoot;
+      readonly path: string;
+      readonly absolutePath?: never;
+    }
+  | {
+      readonly absolutePath: string;
+      readonly root?: never;
+      readonly path?: never;
+    });
 
 export interface ExternalOpenCapabilities {
   readonly platform: "darwin" | "win32" | "linux";
@@ -116,6 +130,8 @@ export interface ExternalOpenCapabilities {
   readonly revealLabel: string | null;
 }
 ```
+
+请求体中两种地址二选一。外部打开只在 daemon 绑定本机回环地址时可用。根内的 `root` 和 `path` 接受文件或目录，`absolutePath` 只接受普通文件。
 
 ### 1.6 `FilesChangedEvent`（SSE 失效事件）
 
@@ -162,3 +178,4 @@ export interface FilesChangedEvent {
 2. **无工作区不变量**：当会话 `workspaceDirectory == null`（包含新建无工作区与“从项目移出”会话）时，`root = "workspace"` 在解析阶段即返回明确错误 `WORKSPACE_NOT_BOUND`，绝不回落到 `default/` 或原 `workingDirectory`。
 3. **句柄上限不变量**：单个 `clientId` 允许同时监听的目录数设硬上限（默认 `64`），超出时**整批返回 `400 WATCH_LIMIT_EXCEEDED` 且不新增句柄、保留上次成功集合**，防止异常客户端耗尽系统 `inotify` 句柄。
 4. **Session 范围不变量**：`root = "session"` 永远锚定规范 `OHBABY_HOME` 下的 `~/.ohbaby/sessions/<ownerId>/scratch/`，从规范 home 以下逐级拒绝重定向，列表跳过软链条目、直接访问软链返回 403，无法越级访问 `subagents/` 或 `tool-results/`。
+5. **绝对路径**仅用于读取、下载或外部打开单个文件。路径必须是当前平台的绝对路径，不含 NUL、`.` 或 `..` 路径段、UNC 或设备路径前缀，Windows 上须带盘符。守护进程先解析软链接，视真实文件所在目录为此次操作的临时根。非回环监听时返回 `403 EXTERNAL_OPEN_LOOPBACK_ONLY`，路径格式错误或混用地址参数时返回 `400 INVALID_FILE_PATH`，目标不存在或不是普通文件时返回 `404 FILE_NOT_FOUND`。目录列表和监听仍使用会话的 `workspace` 或 `session` 根。
