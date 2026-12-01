@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import type {
@@ -233,17 +234,24 @@ describe("bash builtin tool", () => {
       const probe = (cwd: string): ReturnType<Tool["execute"]> =>
         bash.execute(
           { command: "git rev-parse --show-toplevel" },
-          createEnvironmentContext({}, { cwd, env: {}, kind: "host-local" }),
+          createEnvironmentContext(
+            {},
+            { cwd, env: { LC_ALL: "C" }, kind: "host-local" },
+          ),
         );
       for (const cwd of [scratch, child]) {
-        expect((await probe(cwd)).metadata?.exitCode).toBe(128);
+        const result = await probe(cwd);
+        // PowerShell reports a native command failure as exit code 1.
+        expect(result.executionOutcome, result.output).toBe("error");
+        expect(result.output).toContain("not a git repository");
       }
       execFileSync("git", ["init", "-q", scratch]);
       for (const cwd of [scratch, child]) {
         const result = await probe(cwd);
-        expect(result.metadata?.exitCode).toBe(0);
-        expect(result.output).toContain(
-          (await fs.realpath(scratch)).replaceAll(path.sep, "/"),
+        expect(result.metadata?.exitCode, result.output).toBe(0);
+        assert.ok(result.output, "git rev-parse returned no repository path");
+        expect(await fs.realpath(result.output.trim())).toBe(
+          await fs.realpath(scratch),
         );
       }
     } finally {
