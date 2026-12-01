@@ -1,16 +1,27 @@
 import { once } from "node:events";
 import { createServer, type RequestListener } from "node:http";
-import { InMemoryTransport, SdkErrorCode } from "@modelcontextprotocol/client";
+import {
+  InMemoryTransport,
+  SdkErrorCode,
+  SdkHttpError,
+} from "@modelcontextprotocol/client";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import {
   createMcpHandler,
   fromJsonSchema,
   McpServer,
+  type CallToolResult,
   type Tool,
 } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { McpClient, transformMcpResult } from "./index.js";
+import type { McpServerConfig } from "../config/index.js";
+import {
+  McpClient,
+  McpConnectionError,
+  type McpTransport,
+  transformMcpResult,
+} from "./index.js";
 
 const identity = { name: "test-server", version: "1.0.0" };
 const stdio = {
@@ -20,7 +31,7 @@ const stdio = {
   timeout: 5_000,
   trust: true,
   type: "stdio",
-} as const;
+} satisfies McpServerConfig;
 
 async function startHttp(listener: RequestListener): Promise<string> {
   const server = createServer(listener);
@@ -138,6 +149,128 @@ describe("McpClient SDK integration", () => {
       ]);
     },
   );
+
+  it.each(["2026-07-28", "legacy"] as const)(
+    "honors pinned protocol %s against a legacy server",
+    async (protocol) => {
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const server = new McpServer(identity);
+      server.registerTool("echo", {}, (): CallToolResult => ({ content: [] }));
+      await server.connect(serverTransport);
+      const send = vi.spyOn(clientTransport, "send");
+      const client = new McpClient(
+        "legacy",
+        { ...stdio, protocol },
+        {
+          createTransport: (): McpTransport => clientTransport,
+        },
+      );
+      onTestFinished(async () => {
+        await client.disconnect();
+        await server.close();
+      });
+
+      if (protocol === "legacy") {
+        await client.connect();
+        expect(client.getServerMetadata()).toMatchObject({
+          protocolEra: "legacy",
+        });
+      } else {
+        const connection = client.connect();
+        await expect(connection).rejects.toBeInstanceOf(McpConnectionError);
+        await expect(connection).rejects.toMatchObject({
+          cause: { code: SdkErrorCode.EraNegotiationFailed },
+        });
+      }
+      const methods = send.mock.calls.flatMap(([message]) =>
+        "method" in message ? [message.method] : [],
+      );
+      expect(methods).toEqual(
+        protocol === "legacy"
+          ? ["initialize", "notifications/initialized", "tools/list"]
+          : ["server/discover"],
+      );
+    },
+  );
+
+  it("does not retry a discover probe rejected with HTTP 401", async () => {
+    const methods: (string | string[] | undefined)[] = [];
+    const url = await startHttp((request, response) => {
+      methods.push(request.headers["mcp-method"]);
+      request.resume();
+      response.writeHead(401).end();
+    });
+    const client = new McpClient("http", {
+      url,
+      type: "http",
+      enabled: true,
+      trust: false,
+      timeout: 5_000,
+    });
+    onTestFinished(() => client.disconnect());
+
+    const connection = client.connect();
+    await expect(connection).rejects.toBeInstanceOf(McpConnectionError);
+    await expect(connection).rejects.toMatchObject({
+      cause: expect.any(SdkHttpError) as unknown,
+    });
+    await expect(connection).rejects.toMatchObject({ cause: { status: 401 } });
+    expect(methods).toEqual(["server/discover"]);
+  });
+
+  it("cancels an in-flight tool call on both ends of the SDK connection", async () => {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const started = vi.fn();
+    const cancelled = vi.fn();
+    const server = new McpServer(identity);
+    server.registerTool(
+      "pending",
+      {},
+      ({ mcpReq: { signal } }) =>
+        new Promise<CallToolResult>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              cancelled();
+              resolve({ content: [] });
+            },
+            { once: true },
+          );
+          started();
+        }),
+    );
+    const serving = serveStdio(() => server, {
+      transport: serverTransport,
+      legacy: "reject",
+    });
+    const client = new McpClient("cancellation", stdio, {
+      createTransport: (): McpTransport => clientTransport,
+    });
+    onTestFinished(async () => {
+      await client.disconnect();
+      await serving.close();
+    });
+
+    await client.connect();
+    const controller = new AbortController();
+    const result = client.callTool(
+      { name: "pending" },
+      {
+        signal: controller.signal,
+      },
+    );
+    void result.catch(() => undefined);
+    await vi.waitFor(() => {
+      expect(started).toHaveBeenCalledOnce();
+    });
+    controller.abort(new Error("test cancelled the call"));
+    await expect(result).rejects.toThrow("test cancelled the call");
+    await vi.waitFor(() => {
+      expect(cancelled).toHaveBeenCalledOnce();
+    });
+  });
 
   it.each([false, true])(
     "handles paginated discovery (looping=%s)",

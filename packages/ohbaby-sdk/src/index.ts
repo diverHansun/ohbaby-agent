@@ -320,6 +320,7 @@ export type {
   UiSettingsSearchUpdate,
   UiSettingsSearchResponse,
   UiSettingsSecretPatch,
+  UiSettingsMcpProtocolMode,
   UiSettingsMcpTransport,
   UiSettingsGlobalMcpServer,
   UiSettingsMcpServerUpdate,

@@ -406,9 +406,10 @@ export class McpManager<TTool> {
           // A timed-out connect can report failure before its transport finishes closing.
           const cleanup = client.disconnect().catch(this.onError);
           this.failedConnectionCleanups.add(cleanup);
-          void cleanup.then(() => {
+          const removeCleanup = (): void => {
             this.failedConnectionCleanups.delete(cleanup);
-          });
+          };
+          void cleanup.then(removeCleanup, removeCleanup);
           this.onError(error);
         }
       },
@@ -420,20 +421,24 @@ export class McpManager<TTool> {
   private mergePluginServers(
     config: McpCoreConfigWithOrigins,
   ): McpCoreConfigWithOrigins {
-    const origins = { ...config.origins };
-    const mcpServers = { ...config.mcpServers };
+    const origins = new Map(Object.entries(config.origins ?? {}));
+    const mcpServers = new Map(Object.entries(config.mcpServers));
     for (const servers of this.pluginServerConfigs.values()) {
       for (const [serverName, serverConfig] of Object.entries(servers)) {
         if (
-          !(serverName in mcpServers) &&
+          !mcpServers.has(serverName) &&
           !Object.hasOwn(config.unsupportedServers ?? {}, serverName)
         ) {
-          mcpServers[serverName] = serverConfig;
-          origins[serverName] = "plugin";
+          mcpServers.set(serverName, serverConfig);
+          origins.set(serverName, "plugin");
         }
       }
     }
-    return { ...config, mcpServers, origins };
+    return {
+      ...config,
+      mcpServers: Object.fromEntries(mcpServers),
+      origins: Object.fromEntries(origins),
+    };
   }
 
   private async invalidateAfterConfigChange(): Promise<void> {

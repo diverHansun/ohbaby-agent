@@ -21,7 +21,8 @@ export function createTransport(
 ): McpTransport {
   return createCoreTransport(config, {
     resolveEnv:
-      options.resolveEnv ?? ((env) => mergeChildProxyEnvironment({}, env)),
+      options.resolveEnv ??
+      ((env): NodeJS.ProcessEnv => mergeChildProxyEnvironment({}, env)),
   });
 }
 
@@ -49,12 +50,13 @@ export class McpManager extends CoreMcpManager<McpTool> {
     super(workspaceId, {
       loadConfig:
         options.loadConfig ??
-        ((directory) =>
+        ((directory): ReturnType<typeof loadMcpConfigWithOrigins> =>
           loadMcpConfigWithOrigins({
             projectDirectory: isDefaultDirectory(directory) ? null : directory,
           })),
       createClient:
-        options.createClient ?? ((name, config) => new McpClient(name, config)),
+        options.createClient ??
+        ((name, config): McpClient => new McpClient(name, config)),
       adaptTool: adaptMcpTool,
       onError: options.onError,
     });
@@ -69,7 +71,8 @@ export class McpManager extends CoreMcpManager<McpTool> {
       ...options,
       loadConfig:
         options.loadConfig ??
-        (() => loadMcpConfigWithOrigins({ projectDirectory: null })),
+        ((): ReturnType<typeof loadMcpConfigWithOrigins> =>
+          loadMcpConfigWithOrigins({ projectDirectory: null })),
     });
     this.instances.set(key, manager);
     return manager;

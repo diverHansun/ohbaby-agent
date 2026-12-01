@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { McpServersConfig } from "../../config/index.js";
+import { resolveDefaultDirectory } from "../../paths/index.js";
 import { McpManager } from "../index.js";
 import type {
   McpCallToolResult,
@@ -127,6 +128,32 @@ function createDeferred(): {
 }
 
 describe("McpManager", () => {
+  it("retires failed connection cleanup when the cleanup error reporter throws", async () => {
+    const connectError = new Error("connection failed");
+    const disconnectError = new Error("disconnect failed");
+    const client = createFakeClient({ name: "local", connectError });
+    const onError = vi.fn((error: unknown): void => {
+      if (error === disconnectError) throw new Error("reporter failed");
+    });
+    const manager = new McpManager("workspace-a", {
+      createClient: (): McpClientLike => ({
+        ...client,
+        disconnect: (): Promise<void> => Promise.reject(disconnectError),
+      }),
+      loadConfig: (): Promise<McpServersConfig> =>
+        Promise.resolve({ mcpServers: { local: client.config } }),
+      onError,
+    });
+
+    await expect(manager.getStatus()).resolves.toMatchObject({
+      local: { status: "failed" },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await manager.dispose();
+
+    expect(onError.mock.calls).toEqual([[connectError], [disconnectError]]);
+  });
+
   it.each(["reload", "dispose"] as const)(
     "keeps ownership of timed-out client cleanup during %s",
     async (operation) => {
@@ -822,6 +849,28 @@ describe("McpManager", () => {
     expect(seenConfigs).toEqual(["shared:manual", "pluginOnly:plugin-only"]);
   });
 
+  it.each(["toString", "__proto__"])(
+    "registers and attributes a plugin server named %s",
+    async (name) => {
+      const client = createFakeClient({ name });
+      const manager = new McpManager("workspace-a", {
+        createClient: (): McpClientLike => client,
+        loadConfig: (): Promise<McpServersConfig> =>
+          Promise.resolve({ mcpServers: {} }),
+      });
+      try {
+        await manager.registerPluginServers("example-plugin", {
+          [name]: client.config,
+        });
+        await expect(manager.getServerDetails()).resolves.toMatchObject([
+          { name, origin: "plugin", config: client.config },
+        ]);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
+
   it("deregisters plugin-provided servers and notifies listeners", async () => {
     const manager = new McpManager("workspace-a", {
       createClient: (name: string): McpClientLike => createFakeClient({ name }),
@@ -995,6 +1044,25 @@ describe("McpManager", () => {
 
     await McpManager.disposeAll();
     expect(McpManager.getInstance("workspace-a")).not.toBe(first);
+  });
+
+  it("shares the global manager with the default directory and disposes it once", async () => {
+    McpManager.resetInstancesForTest();
+    const directory = resolveDefaultDirectory();
+    const global = McpManager.getGlobalInstance();
+    const dispose = vi.spyOn(global, "dispose");
+
+    try {
+      expect(McpManager.getInstance(directory)).toBe(global);
+      await McpManager.disposeAll();
+      expect(dispose).toHaveBeenCalledOnce();
+
+      const replacement = McpManager.getGlobalInstance();
+      expect(replacement).not.toBe(global);
+      expect(McpManager.getInstance(directory)).toBe(replacement);
+    } finally {
+      await McpManager.disposeAll();
+    }
   });
 });
 

@@ -87,7 +87,7 @@ export interface UiSettingsSecretPatch {
   readonly unset?: readonly string[];
 }
 export type UiSettingsMcpTransport = "stdio" | "http" | "http_streamable";
-type UiSettingsMcpProtocolMode = "auto" | "2026-07-28" | "legacy";
+export type UiSettingsMcpProtocolMode = "auto" | "2026-07-28" | "legacy";
 export interface UiSettingsGlobalMcpServer {
   readonly name: string;
   readonly transport: UiSettingsMcpTransport;

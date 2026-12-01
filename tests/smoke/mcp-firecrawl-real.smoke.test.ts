@@ -19,8 +19,11 @@ describe("real Firecrawl MCP smoke", () => {
         throw new Error("Set FIRECRAWL_API_KEY for real Firecrawl MCP smoke.");
       }
 
+      const firecrawlPackage =
+        process.env.OHBABY_MCP_FIRECRAWL_PACKAGE?.trim() ||
+        "firecrawl-mcp@3.42.0";
       const client = new McpClient("firecrawl", {
-        args: ["-y", "firecrawl-mcp@3.42.0"],
+        args: ["-y", "--", firecrawlPackage],
         command: npxCommand,
         enabled: true,
         env: { FIRECRAWL_API_KEY: firecrawlApiKey },

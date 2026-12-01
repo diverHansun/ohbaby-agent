@@ -7,6 +7,22 @@ import type {
   McpTransport,
 } from "../types.js";
 
+const sdkConstructed = vi.hoisted(() => vi.fn());
+
+vi.mock("@modelcontextprotocol/client", async (importOriginal) => {
+  const sdk =
+    await importOriginal<typeof import("@modelcontextprotocol/client")>();
+  return {
+    ...sdk,
+    Client: class extends sdk.Client {
+      constructor(...args: ConstructorParameters<typeof sdk.Client>) {
+        super(...args);
+        sdkConstructed(...args);
+      }
+    },
+  };
+});
+
 interface SdkClientFixture {
   readonly callTool: ReturnType<typeof vi.fn>;
   readonly client: McpSdkClient;
@@ -60,6 +76,42 @@ function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
 }
 
 describe("McpClient", () => {
+  it.each([
+    [60_000, 5_000],
+    [10_000, 5_000],
+    [2_000, 1_000],
+  ])(
+    "passes a %i ms connection timeout to the SDK as a %i ms probe budget",
+    async (timeout, timeoutMs) => {
+      sdkConstructed.mockClear();
+      const client = new McpClient(
+        "probe-budget",
+        {
+          enabled: true,
+          timeout,
+          trust: false,
+          type: "http",
+          url: "https://example.test/mcp",
+        },
+        {
+          createTransport: (): McpTransport => {
+            throw new Error("transport intentionally skipped");
+          },
+        },
+      );
+      await expect(client.connect()).rejects.toThrow(
+        "transport intentionally skipped",
+      );
+      expect(sdkConstructed).toHaveBeenCalledOnce();
+      expect(sdkConstructed).toHaveBeenCalledWith(
+        expect.any(Object) as unknown,
+        expect.objectContaining({
+          versionNegotiation: { mode: "auto", probe: { timeoutMs } },
+        }),
+      );
+    },
+  );
+
   it("fails at the connection deadline while initial discovery is still pending", async () => {
     vi.useFakeTimers();
     const discovery = deferred<{ tools: [] }>();
