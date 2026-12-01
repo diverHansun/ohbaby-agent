@@ -77,6 +77,13 @@ import type {
   UiSettingsFieldError,
   UiSlashCommandSurface,
 } from "ohbaby-sdk";
+import type { FileRequest } from "./session-files.js";
+
+type FileAddress = Pick<FileRequest, "root" | "path">;
+
+function fileAddress({ root, path }: FileAddress): Record<string, string> {
+  return root === "host" ? { absolutePath: path } : { root, path };
+}
 
 export interface DaemonHttpClientOptions {
   readonly baseUrl: string;
@@ -352,15 +359,14 @@ export class DaemonHttpClient {
   }
   /** The raw preview body: JSON (`FileContentResult`) or raster image bytes. */
   readFileContent(
-    input: UiSessionScope & {
-      readonly root: FileRoot;
-      readonly path: string;
-      readonly fileGeneration: string;
-    },
+    input: UiSessionScope &
+      FileAddress & {
+        readonly fileGeneration: string;
+      },
   ): Promise<Response> {
     const query = scopeQuery(input);
-    query.set("root", input.root);
-    query.set("path", input.path);
+    for (const [key, value] of Object.entries(fileAddress(input)))
+      query.set(key, value);
     query.set("fileGeneration", input.fileGeneration);
     return this.send(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/content?${query}`,
@@ -369,15 +375,14 @@ export class DaemonHttpClient {
   }
   /** Authenticated file download stream (`download=1`). */
   downloadFile(
-    input: UiSessionScope & {
-      readonly root: FileRoot;
-      readonly path: string;
-      readonly fileGeneration: string;
-    },
+    input: UiSessionScope &
+      FileAddress & {
+        readonly fileGeneration: string;
+      },
   ): Promise<Response> {
     const query = scopeQuery(input);
-    query.set("root", input.root);
-    query.set("path", input.path);
+    for (const [key, value] of Object.entries(fileAddress(input)))
+      query.set(key, value);
     query.set("fileGeneration", input.fileGeneration);
     query.set("download", "1");
     return this.send(
@@ -404,19 +409,18 @@ export class DaemonHttpClient {
     );
   }
   openFile(
-    input: UiSessionScope & {
-      readonly fileGeneration: string;
-      readonly root: FileRoot;
-      readonly path: string;
-      readonly target: ExternalOpenAppId;
-    },
+    input: UiSessionScope &
+      FileAddress & {
+        readonly fileGeneration: string;
+        readonly target: ExternalOpenAppId;
+      },
   ): Promise<OkResponse> {
     const query = scopeQuery(input);
     query.set("fileGeneration", input.fileGeneration);
     return this.request(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/open?${query}`,
       {
-        body: { root: input.root, path: input.path, target: input.target },
+        body: { ...fileAddress(input), target: input.target },
         method: "POST",
         signal: input.signal,
       },

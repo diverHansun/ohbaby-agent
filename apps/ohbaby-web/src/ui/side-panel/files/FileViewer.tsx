@@ -2,17 +2,19 @@ import {
   ChevronLeft,
   Code,
   Download,
+  Ellipsis,
   Eye,
   FileText,
   PanelRightClose,
   PanelRightOpen,
 } from "lucide-react";
-import type { DirectoryEntry, FileRoot } from "ohbaby-sdk";
+import type { DirectoryEntry } from "ohbaby-sdk";
 import { FILE_DOWNLOAD_MAX_BYTES } from "ohbaby-sdk";
 import type { ThemedToken } from "shiki";
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -25,12 +27,21 @@ import type { MarkdownImageLoader } from "../../shared/markdown-images.js";
 import { MarkdownBlock } from "../../shared/MarkdownBlock.js";
 import { useDelayed } from "../../shared/use-delayed.js";
 import { fileIcon, formatFileSize, isMarkdown } from "./file-format.js";
-import { baseName, folderName, parentDir, resolveLink } from "./file-paths.js";
+import {
+  absolutePath,
+  baseName,
+  folderName,
+  parentDir,
+  resolveAbsoluteLink,
+  resolveLink,
+} from "./file-paths.js";
 import {
   parseFileLinkTarget,
   resolveFileRefTarget,
+  type FileRefScope,
 } from "./file-ref-target.js";
 import type { FilesStore } from "./files-store.js";
+import type { FilesTabState, OpenFileRef } from "./files-tab.js";
 import { canHighlight, codeLanguage, highlightLines } from "./highlight.js";
 import { isDeadLink } from "./FileTree.js";
 
@@ -162,6 +173,7 @@ function Explanation(props: {
   readonly name: string;
   readonly title: string;
   readonly detail?: string;
+  readonly copyPath?: string;
   readonly actions?: readonly {
     readonly label: string;
     readonly onClick: () => void;
@@ -173,9 +185,9 @@ function Explanation(props: {
       <Icon className="ohb-file-explain-icon" aria-hidden="true" size={22} />
       <p className="ohb-file-explain-title">{props.title}</p>
       {props.detail ? <p>{props.detail}</p> : null}
-      {props.actions && props.actions.length > 0 ? (
+      {props.actions?.length || props.copyPath ? (
         <div className="ohb-file-explain-actions">
-          {props.actions.map((action) => (
+          {props.actions?.map((action) => (
             <button
               key={action.label}
               type="button"
@@ -185,38 +197,52 @@ function Explanation(props: {
               {action.label}
             </button>
           ))}
+          {props.copyPath ? (
+            <CopyButton label="Copy path" text={props.copyPath} showLabel />
+          ) : null}
         </div>
       ) : null}
     </div>
   );
 }
 
-/** Relative links open in this tab; web links in a new one; nothing else navigates. */
-function useMarkdownLinks(
-  root: FileRoot,
+function absoluteRef(
   path: string,
-  onOpenFile: (ref: { root: FileRoot; path: string }) => void,
-): (event: ReactMouseEvent<HTMLDivElement>) => void {
-  return (event) => {
-    if (!(event.target instanceof Element)) return;
-    const anchor = event.target.closest("a");
-    if (!anchor || !event.currentTarget.contains(anchor)) return;
-    const href = anchor.getAttribute("href");
-    if (href === null) return;
-    event.preventDefault();
-    if (/^(https?|mailto):/iu.test(href)) {
-      window.open(anchor.href, "_blank", "noopener,noreferrer");
-      return;
-    }
-    const target = resolveLink(parentDir(path), href);
-    if (target !== undefined) onOpenFile({ root, path: target });
-  };
+  scope: FileRefScope,
+): ViewerAction | undefined {
+  const ref = resolveFileRefTarget(path, scope);
+  if (!ref) return undefined;
+  return { root: ref.kind === "in-root" ? ref.root : "host", path: ref.path };
 }
 
-export interface ViewerAction {
-  readonly root: FileRoot;
-  readonly path: string;
+function resolveDocumentLink(
+  preview: ViewerAction,
+  rootPath: string | undefined,
+  href: string,
+  scope: FileRefScope,
+): ViewerAction | undefined {
+  let target: string | undefined;
+  if (preview.root === "host") {
+    const dir = preview.path.slice(
+      0,
+      Math.max(preview.path.lastIndexOf("/"), preview.path.lastIndexOf("\\")) +
+        1,
+    );
+    target = resolveAbsoluteLink(dir, href);
+  } else {
+    const dir = parentDir(preview.path);
+    const relative = resolveLink(dir, href);
+    if (relative !== undefined) return { root: preview.root, path: relative };
+    if (rootPath)
+      target = resolveAbsoluteLink(absolutePath(rootPath, dir), href, dir);
+  }
+  // The relative link has already been decoded. Pass it as a literal path.
+  return target === undefined
+    ? undefined
+    : absoluteRef(encodeURIComponent(target), scope);
 }
+
+export type ViewerAction = Pick<OpenFileRef, "root" | "path">;
 
 /**
  * The left column (03 §4.1): the file's path and a few icon actions above
@@ -225,12 +251,8 @@ export interface ViewerAction {
  */
 export function FileViewer(props: {
   readonly store: FilesStore;
-  readonly preview: {
-    readonly root: FileRoot;
-    readonly path: string;
-    readonly line?: number;
-    readonly jumpToken?: number;
-  };
+  readonly preview: NonNullable<FilesTabState["preview"]>;
+  readonly rootPath?: string;
   /** The file's row in its folder's listing, once that is loaded. */
   readonly entry?: DirectoryEntry;
   /** Single-column layout: a back button instead of the breadcrumb. */
@@ -244,9 +266,13 @@ export function FileViewer(props: {
   readonly onClose: () => void;
   readonly onOpenFile: (ref: ViewerAction) => void;
   readonly onDownload: (ref: ViewerAction) => void;
+  readonly onMenu?: (button: HTMLButtonElement) => void;
+  readonly menuTrigger?: RefObject<HTMLButtonElement | null>;
+  readonly menuOpen?: boolean;
 }): ReactElement {
-  const { store, preview } = props;
-  const name = baseName(preview.path);
+  const { store, preview, rootPath } = props;
+  const host = preview.root === "host";
+  const name = host ? folderName(preview.path) : baseName(preview.path);
   const state = store.preview(preview.root, preview.path);
   const content = state?.content;
   const markdown = isMarkdown(name);
@@ -257,35 +283,39 @@ export function FileViewer(props: {
   }, [markdown, preview.line, preview.jumpToken]);
   const loadImage = useCallback<MarkdownImageLoader>(
     async (src, signal) => {
-      const aborted = (): boolean => signal.aborted;
       const trimmed = src.trim();
-      if (!trimmed || aborted()) return undefined;
-      const relative = resolveLink(parentDir(preview.path), trimmed);
-      if (relative !== undefined) {
-        return store.readImage(preview.root, relative, signal);
+      if (!trimmed || signal.aborted) return undefined;
+      const scope = store.scope;
+      let ref = resolveDocumentLink(preview, rootPath, trimmed, scope);
+      if (
+        !ref &&
+        !/^(?:\\|%5c)/iu.test(trimmed) &&
+        parseFileLinkTarget(trimmed)?.absolute
+      ) {
+        ref = absoluteRef(trimmed, scope);
       }
-      const parsed = parseFileLinkTarget(trimmed);
-      if (!parsed?.absolute) return undefined;
-      const scope =
-        store.scope.status === "ready"
-          ? store.scope
-          : await store.waitForScope(signal);
-      if (!scope || store.isDisposed || aborted()) return undefined;
-      const resolved = resolveFileRefTarget(trimmed, scope);
-      if (!resolved || resolved.kind !== "in-root") return undefined;
-      return store.readImage(resolved.root, resolved.path, signal);
+      return ref && store.readImage(ref.root, ref.path, signal);
     },
-    [store, preview.root, preview.path],
+    [store, preview.root, preview.path, rootPath],
   );
   const loading = useDelayed(
     state === undefined || (state.loading && !content && !state.error),
     300,
   );
-  const onMarkdownClick = useMarkdownLinks(
-    preview.root,
-    preview.path,
-    props.onOpenFile,
-  );
+  const onMarkdownClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (!(event.target instanceof Element)) return;
+    const anchor = event.target.closest("a");
+    if (!anchor || !event.currentTarget.contains(anchor)) return;
+    const href = anchor.getAttribute("href");
+    if (href === null) return;
+    event.preventDefault();
+    if (/^(https?|mailto):/iu.test(href)) {
+      window.open(anchor.href, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const ref = resolveDocumentLink(preview, rootPath, href, store.scope);
+    if (ref) props.onOpenFile(ref);
+  };
   const heading = useRef<HTMLHeadingElement>(null);
   const { narrow } = props;
   // Only the single column moves focus here; the wide tree keeps it (04 §3).
@@ -322,8 +352,15 @@ export function FileViewer(props: {
     body = (
       <Explanation
         name={name}
-        title="This file was moved or deleted."
-        actions={[{ label: "Close", onClick: props.onClose }]}
+        title={
+          host
+            ? "This file doesn't exist or isn't a file."
+            : "This file was moved or deleted."
+        }
+        copyPath={host ? preview.path : undefined}
+        actions={
+          host ? undefined : [{ label: "Close", onClick: props.onClose }]
+        }
       />
     );
   else if (state?.error === "denied")
@@ -411,7 +448,7 @@ export function FileViewer(props: {
           className="ohb-file-crumbs"
           title={preview.path}
         >
-          {narrow ? (
+          {narrow || host ? (
             <span className="ohb-file-crumb is-current">{name}</span>
           ) : (
             segments.map((segment, index) => (
@@ -447,6 +484,17 @@ export function FileViewer(props: {
               <Download aria-hidden="true" size={14} />
             </IconButton>
           ) : null}
+          {props.onMenu ? (
+            <IconButton
+              ref={props.menuTrigger}
+              label="File actions"
+              aria-haspopup="menu"
+              aria-expanded={props.menuOpen ?? false}
+              onClick={(event) => props.onMenu?.(event.currentTarget)}
+            >
+              <Ellipsis aria-hidden="true" size={16} />
+            </IconButton>
+          ) : null}
           {props.treeOpen !== undefined ? (
             <IconButton
               label={props.treeOpen ? "Hide file tree" : "Show file tree"}
@@ -461,6 +509,11 @@ export function FileViewer(props: {
           ) : null}
         </div>
       </header>
+      {host ? (
+        <code className="ohb-file-outside-path ohb-file-viewer-path">
+          {preview.path}
+        </code>
+      ) : null}
       <div className="ohb-file-viewer-body">{body}</div>
     </section>
   );

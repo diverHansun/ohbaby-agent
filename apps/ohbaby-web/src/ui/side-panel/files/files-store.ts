@@ -10,6 +10,7 @@ import { isDaemonRequestError } from "../../../api/daemon/http.js";
 import {
   FileBindingChangedError,
   type FilePreviewContent,
+  type PreviewRoot,
   type SessionFilesApi,
 } from "../../../api/daemon/session-files.js";
 import { parentDir, refKey } from "./file-paths.js";
@@ -29,7 +30,7 @@ export interface DirectoryState {
   readonly error?: DirectoryError;
 }
 
-export type PreviewError = "gone" | "denied" | "failed";
+export type PreviewError = "gone" | "denied" | "failed" | "local-only";
 
 export interface PreviewState {
   /** The last good content; text stays on screen while a reload runs. */
@@ -187,7 +188,7 @@ export class FilesStore {
     return this.directories.get(refKey(root, dir));
   }
 
-  preview(root: FileRoot, path: string): PreviewState | undefined {
+  preview(root: PreviewRoot, path: string): PreviewState | undefined {
     return this.previews.get(refKey(root, path));
   }
 
@@ -473,7 +474,7 @@ export class FilesStore {
    * caller owns and must revoke the returned blob ObjectURL.
    */
   async readImage(
-    root: FileRoot,
+    root: PreviewRoot,
     path: string,
     signal?: AbortSignal,
   ): Promise<string | undefined> {
@@ -520,7 +521,7 @@ export class FilesStore {
   }
 
   loadPreview(
-    root: FileRoot,
+    root: PreviewRoot,
     path: string,
     options: { readonly silent?: boolean; readonly retried?: boolean } = {},
   ): void {
@@ -586,7 +587,7 @@ export class FilesStore {
   }
 
   private previewFailed(
-    root: FileRoot,
+    root: PreviewRoot,
     path: string,
     error: unknown,
     options: { readonly silent?: boolean; readonly retried?: boolean },
@@ -594,16 +595,25 @@ export class FilesStore {
     const key = refKey(root, path);
     const code = codeOf(error);
     const before = this.previews.get(key);
-    if (code === FILE_ERROR_CODES.FILE_NOT_FOUND) {
+    if (
+      code === FILE_ERROR_CODES.FILE_NOT_FOUND ||
+      code === FILE_ERROR_CODES.EXTERNAL_OPEN_LOOPBACK_ONLY
+    ) {
       if (before) revokePreview(before);
-      this.previews.set(key, { loading: false, error: "gone" });
+      const gone = code === FILE_ERROR_CODES.FILE_NOT_FOUND;
+      this.previews.set(key, {
+        loading: false,
+        error: gone ? "gone" : "local-only",
+      });
       this.emit();
       // Walk up (06 §3): the parent read tells a deleted file from a lost project.
-      this.loadDirectory(root, parentDir(path), { silent: true });
+      if (gone && root !== "host")
+        this.loadDirectory(root, parentDir(path), { silent: true });
       return;
     }
     if (
       !options.retried &&
+      root !== "host" &&
       (code === FILE_ERROR_CODES.PATH_OUTSIDE_ROOT ||
         code === FILE_ERROR_CODES.INVALID_FILE_PATH)
     ) {
@@ -826,10 +836,10 @@ function revokePreview(preview: PreviewState): void {
     URL.revokeObjectURL(preview.content.url);
 }
 
-function splitKey(key: string): { root: FileRoot; path: string } {
+function splitKey(key: string): { root: PreviewRoot; path: string } {
   const separator = key.indexOf(":");
   return {
-    root: key.slice(0, separator) as FileRoot,
+    root: key.slice(0, separator) as PreviewRoot,
     path: key.slice(separator + 1),
   };
 }

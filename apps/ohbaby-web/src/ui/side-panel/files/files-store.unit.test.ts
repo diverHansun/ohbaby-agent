@@ -225,6 +225,68 @@ describe("FilesStore", () => {
     expect(t.store.preview("workspace", "docs/a.md")?.error).toBeUndefined();
   });
 
+  it("caches host previews separately and re-reads them on refresh", async () => {
+    const t = setup();
+    t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+    await flush();
+    t.store.retainPreviews(["workspace:a.md", "host:/tmp/a.md"]);
+    t.store.loadPreview("workspace", "a.md");
+    t.store.loadPreview("host", "/tmp/a.md");
+    const content = {
+      kind: "text",
+      fileGeneration: "g1",
+      path: "a.md",
+      size: 5,
+      modifiedAt: 0,
+    } as const;
+    t.reads[0]?.answer.resolve({ ...content, text: "inside" });
+    t.reads[1]?.answer.resolve({ ...content, text: "outside" });
+    await flush();
+
+    expect(t.store.preview("workspace", "a.md")?.content).toMatchObject({
+      text: "inside",
+    });
+    expect(t.store.preview("host", "/tmp/a.md")?.content).toMatchObject({
+      text: "outside",
+    });
+
+    t.store.refreshVisible();
+    expect(
+      t.reads.filter(({ request }) => request.root === "host"),
+    ).toHaveLength(2);
+    expect(t.reads[3]?.request).toMatchObject({
+      rootSessionId: "root-1",
+      fileGeneration: "g1",
+      root: "host",
+      path: "/tmp/a.md",
+    });
+    expect(t.lists).toHaveLength(0);
+    expect(t.watches).toHaveLength(0);
+    t.store.dispose();
+  });
+
+  it.each([
+    { status: 404, code: "FILE_NOT_FOUND", error: "gone" },
+    { status: 403, code: "EXTERNAL_OPEN_LOOPBACK_ONLY", error: "local-only" },
+  ])(
+    "stores a host $code error without listing its parent directory",
+    async ({ status, code, error }) => {
+      const t = setup();
+      t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+      await flush();
+      t.store.loadPreview("host", "/tmp/a.md");
+      t.reads[0]?.answer.reject(daemonError(status, code));
+      await flush();
+
+      expect(t.store.preview("host", "/tmp/a.md")).toMatchObject({
+        loading: false,
+        error,
+      });
+      expect(t.lists).toHaveLength(0);
+      t.store.dispose();
+    },
+  );
+
   it("shows a failure when the network drops, not an endless load", async () => {
     const t = setup();
     t.scopes[0]?.resolve(t.scope("g1", "/repo"));

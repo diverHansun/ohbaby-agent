@@ -1,6 +1,5 @@
 import { ChevronsDownUp } from "lucide-react";
 import type {
-  DirectoryEntry,
   ExternalOpenAppId,
   ExternalOpenCapabilities,
   FileRoot,
@@ -14,7 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { IconButton } from "../../shared/IconButton.js";
-import type { MenuAnchor } from "../../shared/Menu.js";
+import { anchorBelow, type MenuAnchor } from "../../shared/Menu.js";
 import { FileMenu } from "./FileMenu.js";
 import {
   FileTree,
@@ -29,7 +28,13 @@ import {
   type ViewerAction,
 } from "./FileViewer.js";
 import { RootPicker } from "./RootPicker.js";
-import { ancestorDirs, folderName, parentDir } from "./file-paths.js";
+import {
+  absolutePath,
+  ancestorDirs,
+  baseName,
+  folderName,
+  parentDir,
+} from "./file-paths.js";
 import type { FilesStore } from "./files-store.js";
 import {
   type FilesTabState,
@@ -84,7 +89,10 @@ function shownDirs(expanded: readonly string[]): string[] {
 }
 
 /** Use the tree's spelling for a file the Windows daemon successfully read. */
-function listedWindowsPath(store: FilesStore, ref: ViewerAction): string {
+function listedWindowsPath(
+  store: FilesStore,
+  ref: { root: FileRoot; path: string },
+): string {
   const rootPath =
     ref.root === "workspace"
       ? store.scope.workspaceDirectory
@@ -131,13 +139,15 @@ export function FilesView(props: {
 }): ReactElement {
   const { store, state, onChange } = props;
   const fileManager = fileManagerName(props.targets);
+  const previewMenuTrigger = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{
-    readonly entry: DirectoryEntry;
-    readonly root: FileRoot;
-    readonly rootPath: string;
+    readonly ref: ViewerAction;
+    readonly name: string;
+    readonly absolutePath: string;
+    readonly relativePath?: string;
     readonly anchor: MenuAnchor;
-    /** The row to focus again when the menu closes. */
-    readonly row: HTMLElement | null;
+    /** The row or button to focus again when the menu closes. */
+    readonly trigger: HTMLElement | null;
     /** A menu from another generation would copy or open the old project's file. */
     readonly generation: string | undefined;
   }>();
@@ -147,14 +157,15 @@ export function FilesView(props: {
   const root = shownRoot(state, bound);
   const expanded = expandedDirs(state, root);
   const preview =
-    state.preview && (state.preview.root === "session" || bound)
+    state.preview && (state.preview.root !== "workspace" || bound)
       ? state.preview
       : undefined;
-  const previewEntry = preview
-    ? store
-        .directory(preview.root, parentDir(preview.path))
-        ?.listing?.entries.find((entry) => entry.path === preview.path)
-    : undefined;
+  const previewEntry =
+    preview && preview.root !== "host"
+      ? store
+          .directory(preview.root, parentDir(preview.path))
+          ?.listing?.entries.find((entry) => entry.path === preview.path)
+      : undefined;
   const [pageRef, narrow, page] = useNarrow();
   // Back from a narrow preview: the keyboard lands on the file it left (04 §1).
   const backToTree = useRef(false);
@@ -198,15 +209,22 @@ export function FilesView(props: {
     for (const dir of shownDirs(expanded))
       if (!store.directory(root, dir)) store.loadDirectory(root, dir);
     if (!preview) return;
+    const previewState = store.preview(preview.root, preview.path);
+    if (preview.root === "host") {
+      if (!previewState) store.loadPreview(preview.root, preview.path);
+      return;
+    }
     if (previewEntry && isDirectoryEntry(previewEntry)) {
       onChange(
         withOpenedFolder(state, { root: preview.root, path: preview.path }),
       );
       return;
     }
-    const previewState = store.preview(preview.root, preview.path);
     if (previewState?.content) {
-      const listedPath = listedWindowsPath(store, preview);
+      const listedPath = listedWindowsPath(store, {
+        root: preview.root,
+        path: preview.path,
+      });
       if (listedPath !== preview.path) {
         const listedFolders = ancestorDirs(listedPath);
         const folderSpellings = new Map(
@@ -247,7 +265,10 @@ export function FilesView(props: {
     onChange,
   ]);
 
-  if (scope.status === "error")
+  if (
+    scope.status === "error" &&
+    (!state.outside || (narrow && state.narrowView === "tree"))
+  )
     return (
       <div className="ohb-files-view" ref={pageRef}>
         <TreeMessage
@@ -263,7 +284,8 @@ export function FilesView(props: {
         />
       </div>
     );
-  if (!ready) return <div className="ohb-files-view" ref={pageRef} />;
+  if (!ready && !state.outside)
+    return <div className="ohb-files-view" ref={pageRef} />;
 
   const workspaceName =
     scope.workspaceDirectory === null
@@ -273,7 +295,12 @@ export function FilesView(props: {
     store.directory(entryRoot, dir)?.listing?.rootPath ??
     store.directory(entryRoot, "")?.listing?.rootPath;
 
-  const outside = state.outside;
+  const outside =
+    state.outside ??
+    (preview &&
+    store.preview(preview.root, preview.path)?.error === "local-only"
+      ? preview
+      : undefined);
   const hasViewer = preview !== undefined || outside !== undefined;
   const view = narrow
     ? hasViewer && state.narrowView !== "tree"
@@ -282,8 +309,9 @@ export function FilesView(props: {
     : "both";
   // The tree hides only while there is something to read beside it.
   const treeShown =
-    view === "tree" ||
-    (view === "both" && (state.treeOpen !== false || !hasViewer));
+    ready &&
+    (view === "tree" ||
+      (view === "both" && (state.treeOpen !== false || !hasViewer)));
 
   const tree = (
     <div
@@ -356,11 +384,13 @@ export function FilesView(props: {
                 : null;
             props.onMenuOpen?.();
             setMenu({
-              entry,
-              root,
-              rootPath: path,
+              ref: { root, path: entry.path },
+              name: entry.name,
+              absolutePath: absolutePath(path, entry.path),
+              relativePath: entry.path,
               anchor,
-              row: focused?.closest<HTMLElement>('[role="treeitem"]') ?? null,
+              trigger:
+                focused?.closest<HTMLElement>('[role="treeitem"]') ?? null,
               generation,
             });
           }}
@@ -372,22 +402,58 @@ export function FilesView(props: {
     </div>
   );
 
-  const viewer = preview ? (
+  const previewRootPath =
+    preview && preview.root !== "host"
+      ? rootPath(preview.root, parentDir(preview.path))
+      : undefined;
+  const previewPath =
+    preview?.root === "host"
+      ? preview.path
+      : preview && previewRootPath !== undefined
+        ? absolutePath(previewRootPath, preview.path)
+        : undefined;
+  const openPreviewMenu = (button: HTMLButtonElement): void => {
+    if (!preview || previewPath === undefined) return;
+    if (menu?.trigger === button) {
+      setMenu(undefined);
+      return;
+    }
+    props.onMenuOpen?.();
+    setMenu({
+      ref: preview,
+      name:
+        preview.root === "host"
+          ? folderName(preview.path)
+          : baseName(preview.path),
+      absolutePath: previewPath,
+      relativePath: preview.root === "host" ? undefined : preview.path,
+      anchor: anchorBelow(button),
+      trigger: button,
+      generation,
+    });
+  };
+  const viewerLayout = {
+    narrow: view === "preview",
+    treeOpen: ready && view === "both" ? treeShown : undefined,
+    onToggleTree: (): void => {
+      onChange({ ...state, treeOpen: !treeShown });
+    },
+    onBack: (): void => {
+      backToTree.current = true;
+      onChange({ ...state, narrowView: "tree" });
+    },
+  };
+  const viewer = outside ? (
+    <OutsideViewer {...viewerLayout} outside={outside} />
+  ) : preview ? (
     <FileViewer
+      {...viewerLayout}
       key={`${preview.root}:${preview.path}`}
       store={store}
       preview={preview}
+      rootPath={previewRootPath}
       entry={previewEntry}
-      narrow={view === "preview"}
-      treeOpen={view === "both" ? treeShown : undefined}
       fileManager={fileManager}
-      onToggleTree={() => {
-        onChange({ ...state, treeOpen: !treeShown });
-      }}
-      onBack={() => {
-        backToTree.current = true;
-        onChange({ ...state, narrowView: "tree" });
-      }}
       onClose={() => {
         onChange({ ...state, preview: undefined, narrowView: "tree" });
       }}
@@ -395,19 +461,9 @@ export function FilesView(props: {
         onChange(withOpenedFile(state, ref));
       }}
       onDownload={props.onDownload}
-    />
-  ) : outside ? (
-    <OutsideViewer
-      outside={outside}
-      narrow={view === "preview"}
-      treeOpen={view === "both" ? treeShown : undefined}
-      onToggleTree={() => {
-        onChange({ ...state, treeOpen: !treeShown });
-      }}
-      onBack={() => {
-        backToTree.current = true;
-        onChange({ ...state, narrowView: "tree" });
-      }}
+      menuOpen={menu?.ref === preview && menu.generation === generation}
+      menuTrigger={previewMenuTrigger}
+      onMenu={previewPath === undefined ? undefined : openPreviewMenu}
     />
   ) : (
     <ViewerEmpty />
@@ -472,12 +528,18 @@ export function FilesView(props: {
       {menu && menu.generation === generation ? (
         <FileMenu
           anchor={menu.anchor}
-          entry={menu.entry}
-          rootPath={menu.rootPath}
+          triggerRef={
+            menu.trigger === previewMenuTrigger.current
+              ? previewMenuTrigger
+              : undefined
+          }
+          name={menu.name}
+          absolutePath={menu.absolutePath}
+          relativePath={menu.relativePath}
           targets={props.targets}
           onOpenIn={(target, label) => {
             props.onOpenIn?.(
-              { root: menu.root, path: menu.entry.path },
+              { root: menu.ref.root, path: menu.ref.path },
               target,
               label,
             );
@@ -487,7 +549,7 @@ export function FilesView(props: {
           }}
           onClose={(restoreFocus) => {
             setMenu(undefined);
-            if (restoreFocus) menu.row?.focus({ preventScroll: true });
+            if (restoreFocus) menu.trigger?.focus({ preventScroll: true });
           }}
         />
       ) : null}

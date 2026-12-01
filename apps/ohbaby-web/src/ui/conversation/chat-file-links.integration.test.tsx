@@ -68,7 +68,7 @@ function makeMessage(
  * Opening goes through `openFile`, which drops any other session id, so a
  * `revealPage` call means the root session's Files were asked to open.
  */
-function rootFiles(): {
+function rootFiles(read?: SessionFilesApi["read"]): {
   readonly Provider: (props: { readonly children: ReactNode }) => ReactElement;
   readonly revealPage: ReturnType<typeof vi.fn>;
   readonly scope: ReturnType<typeof vi.fn>;
@@ -91,7 +91,7 @@ function rootFiles(): {
   const api: SessionFilesApi = {
     scope,
     list: () => new Promise(() => undefined),
-    read: () => new Promise(() => undefined),
+    read: read ?? (() => new Promise(() => undefined)),
     download: () => new Promise(() => undefined),
     watch: () =>
       Promise.resolve({ activeCount: 0, skippedMissing: [], rejected: [] }),
@@ -238,6 +238,108 @@ describe("chat file links and images integration (L21-L25, I19-I21, R7, R9)", ()
       expect(
         new Set(files.scope.mock.calls.map(([id]) => id as string)),
       ).toEqual(new Set(["root-session"]));
+    },
+  );
+
+  it("opens an absolute path outside both roots from a main chat reply", async () => {
+    const files = rootFiles();
+    const container = mount(
+      <files.Provider>
+        {conversation([
+          makeMessage("a1", "assistant", "[Notes](/tmp/notes.md:42)"),
+        ])}
+      </files.Provider>,
+    );
+    await settle();
+    const link = container.querySelector<HTMLAnchorElement>(
+      'a[data-file-ref="/tmp/notes.md:42"]',
+    );
+    if (!link) throw new Error("No host file link");
+    act(() => {
+      link.click();
+    });
+    await settle();
+
+    expect(files.revealPage).toHaveBeenCalledOnce();
+    expect(files.revealPage).toHaveBeenCalledWith(
+      "files",
+      expect.objectContaining({
+        preview: expect.objectContaining({
+          root: "host",
+          path: "/tmp/notes.md",
+          line: 42,
+        }) as unknown,
+      }),
+    );
+  });
+
+  const hostImage = "![Chart](/tmp/chart.png)";
+  it.each([
+    ["main chat", conversation([makeMessage("a1", "assistant", hostImage)])],
+    [
+      "Sidechat",
+      conversation([makeMessage("s1", "assistant", hostImage)], "side-chat"),
+    ],
+    [
+      "subagent conversation",
+      childBody([makeMessage("a2", "assistant", hostImage)]),
+    ],
+  ])(
+    "renders host images in %s using the root session's Files store",
+    async (_where, view) => {
+      const read = vi.fn<SessionFilesApi["read"]>(() =>
+        Promise.resolve({
+          kind: "image",
+          fileGeneration: "g1",
+          path: "chart.png",
+          mimeType: "image/png",
+          size: 80,
+          modifiedAt: 0,
+          url: "blob:host-chart",
+        }),
+      );
+      const files = rootFiles(read);
+      const container = mount(<files.Provider>{view}</files.Provider>);
+      await settle();
+
+      expect(
+        container.querySelector('img[alt="Chart"]')?.getAttribute("src"),
+      ).toBe("blob:host-chart");
+      expect(read).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rootSessionId: "root-session",
+          fileGeneration: "g1",
+          root: "host",
+          path: "/tmp/chart.png",
+        }),
+      );
+    },
+  );
+
+  it.each([
+    [403, "EXTERNAL_OPEN_LOOPBACK_ONLY"],
+    [404, "FILE_NOT_FOUND"],
+  ])(
+    "keeps a placeholder when reading a host image returns %s",
+    async (status, code) => {
+      const read = vi.fn<SessionFilesApi["read"]>(() =>
+        Promise.reject(Object.assign(new Error(code), { status, code })),
+      );
+      const files = rootFiles(read);
+      const container = mount(
+        <files.Provider>
+          {conversation([makeMessage("a1", "assistant", hostImage)])}
+        </files.Provider>,
+      );
+      await settle();
+
+      expect(read).toHaveBeenCalledOnce();
+      expect(container.querySelector("img")).toBeNull();
+      expect(
+        container.querySelector('[data-file-src="/tmp/chart.png"]')
+          ?.textContent,
+      ).toBe("Chart");
     },
   );
 
@@ -392,7 +494,7 @@ describe("chat file links and images integration (L21-L25, I19-I21, R7, R9)", ()
                 "Updated [src/app.ts:42](/repo/src/app.ts:42) and `src/utils.ts`.",
                 "",
                 "![Chart](/repo/chart.png)",
-                "![Secret](/etc/secret.png)",
+                "![Missing](/tmp/missing.png)",
               ].join("\n"),
             ),
           ]}
@@ -438,12 +540,13 @@ describe("chat file links and images integration (L21-L25, I19-I21, R7, R9)", ()
     expect(openTarget).toHaveBeenCalledTimes(2);
     expect(openTarget).toHaveBeenLastCalledWith("src/utils.ts");
 
-    // I19 & I20: local image renders as <img>; outside image stays placeholder.
+    // Available images render; a failed image read keeps its placeholder.
     const img = container.querySelector<HTMLImageElement>('img[alt="Chart"]');
     expect(img?.getAttribute("src")).toBe("blob:chat-chart");
     expect(
-      container.querySelector('[data-file-src="/etc/secret.png"]')?.textContent,
-    ).toBe("Secret");
+      container.querySelector('[data-file-src="/tmp/missing.png"]')
+        ?.textContent,
+    ).toBe("Missing");
     expect(revoke).not.toHaveBeenCalled();
   });
 

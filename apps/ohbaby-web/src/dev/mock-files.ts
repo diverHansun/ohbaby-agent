@@ -6,6 +6,7 @@ import type {
 } from "ohbaby-sdk";
 import type {
   FilePreviewContent,
+  PreviewRoot,
   SessionFilesApi,
 } from "../api/daemon/session-files.js";
 
@@ -258,8 +259,10 @@ function toDirectoryEntry(node: MockNode): DirectoryEntry {
   };
 }
 
-function findNode(root: FileRoot, path: string): MockNode | undefined {
-  return nodesFor(root).find((node) => node.path === path);
+function findNode(root: PreviewRoot, path: string): MockNode | undefined {
+  return root === "host"
+    ? undefined
+    : nodesFor(root).find((node) => node.path === path);
 }
 
 /** The mock has no daemon; one workspace tree and one scratch folder preview the page. */

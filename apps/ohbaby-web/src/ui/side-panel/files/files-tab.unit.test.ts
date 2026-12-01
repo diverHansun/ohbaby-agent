@@ -4,9 +4,11 @@ import {
   ancestorDirs,
   folderName,
   parentDir,
+  resolveAbsoluteLink,
   resolveLink,
 } from "./file-paths.js";
 import {
+  type FilesTabState,
   shownRoot,
   watchTargets,
   withOpenedFile,
@@ -47,6 +49,35 @@ describe("file paths", () => {
     expect(resolveLink("docs", "/etc/hosts")).toBeUndefined();
     expect(resolveLink("docs", "sub/")).toBeUndefined();
   });
+
+  it.each([
+    ["c.md", "/a/b/c.md"],
+    ["../x.md#L3", "/a/x.md"],
+    ["./img/a%20b.png?v=1", "/a/b/img/a b.png"],
+  ])(
+    "resolves document-relative paths to absolute paths: %s",
+    (href, target) => {
+      expect(resolveAbsoluteLink("/a/b", href)).toBe(target);
+    },
+  );
+
+  it.each([
+    "https://example.com/x.md",
+    "mailto:reader@example.com",
+    "#heading",
+    "docs/",
+    "/some/file.md",
+    String.raw`\outside.png`,
+    String.raw`\\server\share\x.png`,
+  ])("does not resolve non-file or rooted references: %s", (href) => {
+    expect(resolveAbsoluteLink("/a/b", href)).toBeUndefined();
+  });
+
+  it("uses the Windows document directory's separator", () => {
+    expect(
+      resolveAbsoluteLink(String.raw`C:\proj\docs`, String.raw`..\x.md`),
+    ).toBe(String.raw`C:\proj\x.md`);
+  });
 });
 
 describe("Files tab state", () => {
@@ -68,6 +99,29 @@ describe("Files tab state", () => {
     expect(state.root).toBe("workspace");
     expect(state.narrowView).toBe("preview");
     expect(state.expandedByRoot?.workspace).toEqual(["docs", "src", "src/ui"]);
+  });
+
+  it("keeps the tree unchanged when opening a host file", () => {
+    const tree: FilesTabState = {
+      root: "session",
+      expandedByRoot: { workspace: ["docs"], session: ["notes"] },
+      selectedFolder: { root: "session", path: "notes" },
+    };
+    const state = withOpenedFile(tree, {
+      root: "host",
+      path: "/tmp/chart.png",
+      line: 3,
+    });
+
+    expect(state).toMatchObject({
+      ...tree,
+      preview: { root: "host", path: "/tmp/chart.png", line: 3 },
+      narrowView: "preview",
+    });
+    expect(watchTargets(state, "session")).toEqual([
+      { root: "session", dir: "" },
+      { root: "session", dir: "notes" },
+    ]);
   });
 
   it("drops everything of the old project after a move or removal", () => {

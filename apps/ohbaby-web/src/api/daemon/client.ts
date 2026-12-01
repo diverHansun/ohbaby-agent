@@ -56,6 +56,7 @@ import {
   FileBindingChangedError,
   type FileDownload,
   type FilePreviewContent,
+  type DirectoryRequest,
   type FileRequest,
 } from "./session-files.js";
 import type { OhbabyBootstrapConfig } from "./wire.js";
@@ -396,7 +397,7 @@ export class BrowserDaemonClient implements UiBackendClient {
       throw new FileBindingChangedError("file scope read");
     return stripOk(result);
   }
-  async listFiles(request: FileRequest): Promise<DirectoryListing> {
+  async listFiles(request: DirectoryRequest): Promise<DirectoryListing> {
     const binding = this.sync.permissionSync.getState().binding;
     const result = await this.http.listFiles({
       sessionId: request.rootSessionId,

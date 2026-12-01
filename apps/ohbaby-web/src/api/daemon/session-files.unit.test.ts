@@ -401,6 +401,79 @@ function createConnectedBrowser(
 }
 
 describe("BrowserDaemonClient files methods", () => {
+  it("sends only absolutePath when reading, downloading, or opening a host file", async () => {
+    const file = {
+      rootSessionId: "root",
+      fileGeneration: "gen-1",
+      root: "host",
+      path: "C:/outside/space & notes.md",
+    } as const;
+    const requests: { url: URL; init?: RequestInit }[] = [];
+    const { browser } = createConnectedBrowser((url, init) => {
+      if (!url.pathname.includes("/files/")) {
+        return Promise.resolve(Response.json({ ok: true }));
+      }
+      requests.push({ url, init });
+      if (url.pathname.endsWith("/files/open")) {
+        return Promise.resolve(Response.json({ ok: true }));
+      }
+      if (url.searchParams.has("download")) {
+        return Promise.resolve(
+          new Response("hello", {
+            headers: {
+              "content-disposition": 'attachment; filename="notes.md"',
+            },
+          }),
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          ok: true,
+          kind: "text",
+          path: "notes.md",
+          fileGeneration: "gen-1",
+          size: 5,
+          modifiedAt: 0,
+          text: "hello",
+        }),
+      );
+    });
+
+    try {
+      await browser.connect();
+      expect(await browser.readFile(file)).toMatchObject({
+        path: "notes.md",
+        text: "hello",
+      });
+      const download = await browser.downloadFile(file);
+      expect(download.filename).toBe("notes.md");
+      expect(await download.blob.text()).toBe("hello");
+      await browser.openFile({ ...file, target: "vscode" });
+
+      expect(requests.map(({ url }) => url.pathname)).toEqual([
+        "/v1/sessions/root/files/content",
+        "/v1/sessions/root/files/content",
+        "/v1/sessions/root/files/open",
+      ]);
+      for (const { url } of requests.slice(0, 2)) {
+        expect(url.searchParams.get("absolutePath")).toBe(file.path);
+        expect(url.searchParams.has("root")).toBe(false);
+        expect(url.searchParams.has("path")).toBe(false);
+        expect(url.searchParams.get("fileGeneration")).toBe("gen-1");
+      }
+      expect(requests[0]?.url.searchParams.has("download")).toBe(false);
+      expect(requests[1]?.url.searchParams.get("download")).toBe("1");
+      expect(requests[2]?.url.searchParams.get("fileGeneration")).toBe("gen-1");
+      expect(requests[2]?.init?.method).toBe("POST");
+      expect(JSON.parse(requests[2]?.init?.body as string)).toEqual({
+        absolutePath: file.path,
+        target: "vscode",
+      });
+    } finally {
+      await browser.close();
+    }
+  });
+
   it("strips ok from scope, list, json preview, watch, and openTargets", async () => {
     const { browser } = createConnectedBrowser((url) => {
       if (url.pathname.endsWith("/files/scope")) {

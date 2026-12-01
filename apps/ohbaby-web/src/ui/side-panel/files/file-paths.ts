@@ -1,7 +1,7 @@
-import type { FileRoot } from "ohbaby-sdk";
+import type { PreviewRoot } from "../../../api/daemon/session-files.js";
 
 /** One cache key per root and protocol path. */
-export function refKey(root: FileRoot, path: string): string {
+export function refKey(root: PreviewRoot, path: string): string {
   return `${root}:${path}`;
 }
 
@@ -51,6 +51,37 @@ export function absolutePath(rootPath: string, path: string): string {
  * a scheme, absolute paths, in-page anchors, folders and `..` past the root.
  */
 export function resolveLink(fromDir: string, href: string): string | undefined {
+  const target = relativeLink(href);
+  if (!target) return undefined;
+  const parts = joinRelative(fromDir === "" ? [] : fromDir.split("/"), target);
+  return parts?.length ? parts.join("/") : undefined;
+}
+
+/** Resolves a local Markdown link against the document's absolute directory. */
+export function resolveAbsoluteLink(
+  fromDir: string,
+  href: string,
+  relativeDir?: string,
+): string | undefined {
+  const target = relativeLink(href);
+  if (!target) return undefined;
+  // A rooted document uses this fallback only when the link leaves its root.
+  if (
+    relativeDir !== undefined &&
+    joinRelative(relativeDir === "" ? [] : relativeDir.split("/"), target)
+  )
+    return undefined;
+  const prefix = /^(?:[a-z]:[\\/]|\/)/iu.exec(fromDir)?.[0];
+  if (!prefix || fromDir.startsWith("//")) return undefined;
+  const separator = prefix.at(-1) ?? "/";
+  const parts = joinRelative(
+    fromDir.slice(prefix.length).split(/[\\/]/u).filter(Boolean),
+    target,
+  );
+  return parts?.length ? prefix + parts.join(separator) : undefined;
+}
+
+function relativeLink(href: string): string | undefined {
   const target = href.split(/[?#]/u, 1)[0] ?? "";
   let decoded: string;
   try {
@@ -66,13 +97,16 @@ export function resolveLink(fromDir: string, href: string): string | undefined {
   ) {
     return undefined;
   }
-  const parts = fromDir === "" ? [] : fromDir.split("/");
-  for (const part of decoded.split("/")) {
+  return decoded;
+}
+
+function joinRelative(parts: string[], target: string): string[] | undefined {
+  for (const part of target.split("/")) {
     if (part === "" || part === ".") continue;
     if (part === "..") {
       if (parts.length === 0) return undefined;
       parts.pop();
     } else parts.push(part);
   }
-  return parts.length > 0 ? parts.join("/") : undefined;
+  return parts;
 }

@@ -28,15 +28,20 @@ export type FilePreviewContent =
       readonly url: string;
     };
 
-/** One file request: the root session, its file generation and a root-relative path. */
+/** The host address is only available to single-file operations in Web. */
+export type PreviewRoot = FileRoot | "host";
+
+/** One file request under the root session's file generation. */
 export interface FileRequest {
   readonly rootSessionId: string;
   readonly fileGeneration: string;
-  readonly root: FileRoot;
-  /** POSIX-relative to `root`; `""` is the root itself (directories only). */
+  readonly root: PreviewRoot;
+  /** Absolute for `host`, POSIX-relative otherwise. */
   readonly path: string;
   readonly signal?: AbortSignal;
 }
+
+export type DirectoryRequest = FileRequest & { readonly root: FileRoot };
 
 /** The chat binding moved mid-request: the answer belongs to an old view, drop it. */
 export class FileBindingChangedError extends Error {
@@ -66,7 +71,7 @@ export interface SessionFilesApi {
     signal?: AbortSignal,
   ): Promise<UiSessionFileScope>;
   /** One directory level; `path` is the directory. */
-  list(request: FileRequest): Promise<DirectoryListing>;
+  list(request: DirectoryRequest): Promise<DirectoryListing>;
   /** A preview: text/binary/too-large JSON, or an image object URL. */
   read(request: FileRequest): Promise<FilePreviewContent>;
   /** The whole file, only once its body arrived and the binding still holds. */

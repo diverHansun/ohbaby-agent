@@ -1,8 +1,11 @@
 import type { FileRef, FileRoot, WatchTarget } from "ohbaby-sdk";
 import { FILE_WATCH_MAX_TARGETS } from "ohbaby-sdk";
+import type { PreviewRoot } from "../../../api/daemon/session-files.js";
 import { ancestorDirs, parentDir, refKey } from "./file-paths.js";
 
-export interface OpenFileRef extends Pick<FileRef, "root" | "path"> {
+export interface OpenFileRef {
+  readonly root: PreviewRoot;
+  readonly path: string;
   readonly line?: number;
 }
 
@@ -16,13 +19,13 @@ export interface FilesTabState {
   readonly root?: FileRoot;
   /** The one file this tab previews. */
   readonly preview?: {
-    readonly root: FileRoot;
+    readonly root: PreviewRoot;
     readonly path: string;
     readonly line?: number;
     /** Increments on each line jump so re-clicking the same line scrolls again. */
     readonly jumpToken?: number;
   };
-  /** A path outside both roots clicked from chat (chat-file-links A2). */
+  /** A chat link whose scope couldn't be loaded. */
   readonly outside?: {
     readonly path: string;
     readonly line?: number;
@@ -93,11 +96,17 @@ export function withOpenedFile(
   state: FilesTabState,
   ref: OpenFileRef,
 ): FilesTabState {
-  const open = new Set(expandedDirs(state, ref.root));
-  for (const dir of ancestorDirs(ref.path)) open.add(dir);
+  if (ref.root !== "host") {
+    const open = new Set(expandedDirs(state, ref.root));
+    for (const dir of ancestorDirs(ref.path)) open.add(dir);
+    state = {
+      ...withExpanded(state, ref.root, [...open]),
+      root: ref.root,
+      selectedFolder: undefined,
+    };
+  }
   return {
-    ...withExpanded(state, ref.root, [...open]),
-    root: ref.root,
+    ...state,
     preview: {
       root: ref.root,
       path: ref.path,
@@ -106,7 +115,6 @@ export function withOpenedFile(
         : {}),
     },
     outside: undefined,
-    selectedFolder: undefined,
     narrowView: "preview",
   };
 }
@@ -155,7 +163,7 @@ export function watchTargets(
   root: FileRoot,
 ): WatchTarget[] {
   const targets: WatchTarget[] = [{ root, dir: "" }];
-  if (state.preview)
+  if (state.preview && state.preview.root !== "host")
     targets.push({
       root: state.preview.root,
       dir: parentDir(state.preview.path),

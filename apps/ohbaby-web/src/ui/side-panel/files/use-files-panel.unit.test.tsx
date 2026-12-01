@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { UiBackendClient } from "ohbaby-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionFilesApi } from "../../../api/daemon/session-files.js";
-import type { SidePanelControls } from "../use-side-panel.js";
+import { type SidePanelControls, useSidePanel } from "../use-side-panel.js";
 import { fileManagerName, useFilesPanel } from "./use-files-panel.js";
 
 (
@@ -37,7 +37,10 @@ const client = {
   subscribeEvents: () => () => undefined,
 } as unknown as UiBackendClient;
 
-function setup(api: Partial<SessionFilesApi>): {
+function setup(
+  api: Partial<SessionFilesApi>,
+  usePanel = (): SidePanelControls => panel,
+): {
   readonly latest: () => ReturnType<typeof useFilesPanel>;
   readonly onError: ReturnType<typeof vi.fn>;
 } {
@@ -63,11 +66,12 @@ function setup(api: Partial<SessionFilesApi>): {
   const onError = vi.fn();
   let result: ReturnType<typeof useFilesPanel> | undefined;
   function Probe(): ReactElement | null {
+    const controls = usePanel();
     result = useFilesPanel({
       api: full,
       client,
       rootSessionId: "root",
-      panel,
+      panel: controls,
       onError,
     });
     return null;
@@ -209,16 +213,18 @@ describe("Files panel open targets", () => {
     });
 
     revealPage.mockClear();
+    const read = vi.fn<SessionFilesApi["read"]>();
     const tFail = setup({
       scope: () => Promise.reject(new Error("offline")),
+      read,
     });
-    tFail.latest().openTarget("/etc/hosts");
+    tFail.latest().openTarget("/tmp/standalone.txt");
     await settle();
     expect(revealPage).toHaveBeenCalledWith(
       "files",
       expect.objectContaining({
         preview: undefined,
-        outside: { path: "/etc/hosts" },
+        outside: { path: "/tmp/standalone.txt" },
       }),
     );
 
@@ -232,5 +238,93 @@ describe("Files panel open targets", () => {
         outside: { path: "src/app.ts", line: 9 },
       }),
     );
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("quietly re-reads a host preview on repeated clicks and returning to the browser", async () => {
+    const path = "/tmp/standalone.txt";
+    const read = vi.fn<SessionFilesApi["read"]>(() =>
+      Promise.resolve({
+        kind: "text",
+        fileGeneration: "g1",
+        path: "standalone.txt",
+        size: 3,
+        modifiedAt: 0,
+        text: "one",
+      }),
+    );
+    const watch = vi.fn<SessionFilesApi["watch"]>(() =>
+      Promise.resolve({
+        activeCount: 1,
+        skippedMissing: [],
+        rejected: [],
+      }),
+    );
+    const t = setup({ read, watch }, () => useSidePanel("root"));
+    await settle();
+    act(() => {
+      t.latest().openTarget(`${path}:1`);
+    });
+    await settle();
+    const { store } = t.latest();
+    if (!store) throw new Error("Files store did not mount");
+    // FilesView starts the initial read; its rendering is covered separately.
+    act(() => {
+      store.loadPreview("host", path);
+    });
+    await settle();
+    expect(read).toHaveBeenCalledOnce();
+    expect(watch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        watches: [{ root: "workspace", dir: "" }],
+      }),
+    );
+
+    read.mockImplementationOnce(() => new Promise(() => undefined));
+    act(() => {
+      t.latest().openTarget(`${path}:1`);
+    });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        root: "host",
+        path,
+        fileGeneration: "g1",
+      }),
+    );
+    expect(store.preview("host", path)).toMatchObject({
+      loading: false,
+      content: { text: "one" },
+    });
+
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      visibility.mockReturnValue("hidden");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+
+      visibility.mockReturnValue("visible");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+      expect(read).toHaveBeenCalledTimes(3);
+
+      vi.setSystemTime(Date.now() + 2_000);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await settle();
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(read).toHaveBeenLastCalledWith(
+        expect.objectContaining({ root: "host", path }),
+      );
+    } finally {
+      visibility.mockRestore();
+    }
   });
 });

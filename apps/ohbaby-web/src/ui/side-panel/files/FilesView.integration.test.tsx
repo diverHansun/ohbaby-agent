@@ -83,7 +83,12 @@ function fakeApi(input: {
   readonly workspaceDirectory?: string | null;
   readonly tree: Tree;
   readonly contents?: Record<string, FilePreviewContent>;
-  readonly listError?: (request: FileRequest) => Error | undefined;
+  readonly scopeError?: Error;
+  readonly rootPath?: string;
+  readonly listError?: (
+    request: Parameters<SessionFilesApi["list"]>[0],
+  ) => Error | undefined;
+  readonly readError?: (request: FileRequest) => Error | undefined;
 }): SessionFilesApi & {
   readonly list: ReturnType<typeof vi.fn>;
   readonly read: ReturnType<typeof vi.fn>;
@@ -108,15 +113,17 @@ function fakeApi(input: {
         timestamp: 0,
       });
     },
-    scope: (sessionId) =>
-      Promise.resolve({
+    scope: (sessionId: string): Promise<UiSessionFileScope> => {
+      if (input.scopeError) return Promise.reject(input.scopeError);
+      return Promise.resolve({
         sessionId,
         workspaceBound: workspaceDirectory !== null,
         workspaceDirectory,
         fileGeneration: generation,
         sessionRootPath: "/data/root/scratch",
-      } satisfies UiSessionFileScope),
-    list: vi.fn((request: FileRequest) => {
+      } satisfies UiSessionFileScope);
+    },
+    list: vi.fn<SessionFilesApi["list"]>((request) => {
       const error = input.listError?.(request);
       if (error) return Promise.reject(error);
       const entries = input.tree[request.root]?.[request.path];
@@ -128,12 +135,16 @@ function fakeApi(input: {
         fileGeneration: generation,
         rootLabel: "repo",
         rootPath:
-          request.root === "workspace" ? "/work/repo" : "/data/root/scratch",
+          request.root === "workspace"
+            ? (input.rootPath ?? "/work/repo")
+            : "/data/root/scratch",
         entries,
         truncated: false,
       });
     }),
     read: vi.fn((request: FileRequest) => {
+      const error = input.readError?.(request);
+      if (error) return Promise.reject(error);
       const content = input.contents?.[`${request.root}:${request.path}`];
       return content
         ? Promise.resolve(content)
@@ -364,6 +375,8 @@ describe("Files view", () => {
 
   it("opens Windows-relative Markdown links and images from the document's directory", async () => {
     const api = fakeApi({
+      workspaceDirectory: String.raw`C:\work\repo`,
+      rootPath: String.raw`C:\work\repo`,
       tree: {
         workspace: {
           "": [folder("docs")],
@@ -376,7 +389,7 @@ describe("Files view", () => {
           [
             String.raw`[next](<.\next page %25%23.md>)`,
             String.raw`![setup](.\images\setup.png)`,
-            "![escape](..%5C..%5Coutside.png)",
+            "![outside](..%5C..%5Coutside.png)",
             "![rooted](%5Coutside.png)",
             "![share](%5C%5Cserver%5Cshare%5Coutside.png)",
           ].join("\n\n"),
@@ -404,9 +417,12 @@ describe("Files view", () => {
     expect(
       view.querySelector(".ohb-file-markdown img")?.getAttribute("src"),
     ).toBe("blob:setup-png");
-    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(api.read).toHaveBeenCalledTimes(3);
     expect(api.read).toHaveBeenCalledWith(
       expect.objectContaining({ path: "docs/images/setup.png" }),
+    );
+    expect(api.read).toHaveBeenCalledWith(
+      expect.objectContaining({ root: "host", path: "C:/work/outside.png" }),
     );
 
     const link = view.querySelector<HTMLAnchorElement>(".ohb-file-markdown a");
@@ -729,37 +745,183 @@ describe("Files view", () => {
     }
   });
 
-  it("L29: renders OutsideViewer with full path and Copy path action", async () => {
-    const writeText = vi.fn((_text: string) => Promise.resolve());
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText },
-    });
-    const api = fakeApi({ tree: { workspace: { "": [file("a.ts")] } } });
-    const { view } = await render(api, {
-      outside: { path: "/etc/hosts" },
-      narrowView: "preview",
-    });
-    expect(view.textContent).toContain(
+  it.each([
+    { workspaceDirectory: "/work/repo", treeRoot: "workspace" },
+    { workspaceDirectory: null, treeRoot: "session" },
+  ])(
+    "previews a host file with the $treeRoot tree untouched",
+    async ({ workspaceDirectory, treeRoot }) => {
+      const path = "/tmp/standalone/guide.md";
+      const api = fakeApi({
+        workspaceDirectory,
+        tree: { [treeRoot]: { "": [folder("docs"), file("guide.md")] } },
+        contents: {
+          [`host:${path}`]: text(
+            "guide.md",
+            Array.from(
+              { length: 50 },
+              (_, index) => `Source line ${String(index + 1)}`,
+            ).join("\n"),
+          ),
+        },
+      });
+      const { view, onDownload } = await render(api, {
+        preview: { root: "host", path, line: 42, jumpToken: 1 },
+      });
+
+      const viewer = view.querySelector<HTMLElement>(
+        '.ohb-file-viewer[aria-label="guide.md"]',
+      );
+      expect(viewer?.querySelector("h2")?.textContent).toBe("guide.md");
+      expect(viewer?.textContent).toContain(path);
+      expect(
+        viewer?.querySelector('[data-line="42"].is-line-target')?.textContent,
+      ).toContain("Source line 42");
+      expect(viewer?.querySelector(".ohb-file-markdown")).toBeNull();
+      expect(row(view, "docs").getAttribute("aria-expanded")).toBe("false");
+      expect(
+        view.querySelector('[role="treeitem"][aria-selected="true"]'),
+      ).toBeNull();
+      expect(api.list).toHaveBeenCalledOnce();
+      expect(api.list).toHaveBeenCalledWith(
+        expect.objectContaining({ root: treeRoot, path: "" }),
+      );
+      expect(api.read).toHaveBeenCalledWith(
+        expect.objectContaining({ root: "host", path }),
+      );
+
+      await click(button(view, "Download"));
+      expect(onDownload).toHaveBeenCalledWith(
+        expect.objectContaining({ root: "host", path }),
+      );
+    },
+  );
+
+  it.each([
+    [404, "FILE_NOT_FOUND", "This file doesn't exist or isn't a file."],
+    [
+      403,
+      "EXTERNAL_OPEN_LOOPBACK_ONLY",
       "This file is outside this chat's Workspace and Session files.",
-    );
-    expect(view.querySelector(".ohb-file-outside-path")?.textContent).toBe(
-      "/etc/hosts",
-    );
-    const copyButton = [...view.querySelectorAll("button")].find(
-      (btn) => btn.textContent.trim() === "Copy path",
-    );
-    expect(copyButton).toBeDefined();
-    await act(async () => {
-      copyButton?.click();
-      await Promise.resolve();
+    ],
+  ])(
+    "shows a path and Copy path action for host preview error %s",
+    async (status, code, explanation) => {
+      const path = "/tmp/standalone/guide.md";
+      const writeText = vi.fn((_text: string) => Promise.resolve());
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+      try {
+        const api = fakeApi({
+          tree: { workspace: { "": [file("a.ts")] } },
+          readError: () => codedError(status, code),
+        });
+        const { view } = await render(api, { preview: { root: "host", path } });
+
+        expect(view.textContent).toContain(explanation);
+        expect(view.textContent).toContain(path);
+        await click(button(view, "Copy path"));
+        expect(writeText).toHaveBeenCalledWith(path);
+        expect(api.list).toHaveBeenCalledOnce();
+        expect(api.list).toHaveBeenCalledWith(
+          expect.objectContaining({ root: "workspace", path: "" }),
+        );
+      } finally {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
+    },
+  );
+
+  it.each([
+    { root: "workspace", path: "a.ts", relative: true },
+    { root: "host", path: "/tmp/a.ts", relative: false },
+  ] as const)(
+    "offers the existing file menu in the $root preview header",
+    async ({ root, path, relative }) => {
+      const onCopy = vi.fn();
+      const onOpenIn = vi.fn();
+      const api = fakeApi({
+        tree: { workspace: { "": [file("a.ts")] } },
+        contents: { [`${root}:${path}`]: text("a.ts", "hello") },
+      });
+      const { view } = await render(
+        api,
+        { preview: { root, path } },
+        {
+          targets: {
+            platform: "darwin",
+            editors: [{ id: "vscode", label: "VS Code" }],
+            revealLabel: "Show in Finder",
+          },
+          onCopy,
+          onOpenIn,
+        },
+      );
+      const actions = button(view, "File actions");
+      await click(actions);
+      act(() => {
+        actions.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      });
+      expect(actions.getAttribute("aria-expanded")).toBe("true");
+      await click(actions);
+      expect(actions.getAttribute("aria-expanded")).toBe("false");
+      await click(actions);
+      await click(button(document.body, "Open in"));
+      await click(button(document.body, "VS Code"));
+      expect(onOpenIn).toHaveBeenCalledWith(
+        expect.objectContaining({ root, path }),
+        "vscode",
+        "VS Code",
+      );
+      expect(document.activeElement).toBe(actions);
+
+      await click(actions);
+      await click(button(document.body, "Copy"));
+      const items = [...document.querySelectorAll("[role='menuitem']")].map(
+        (item) => item.textContent.trim(),
+      );
+      expect(items.includes("Relative path")).toBe(relative);
+      await click(button(document.body, "Absolute path"));
+      expect(onCopy).toHaveBeenCalledWith(
+        relative ? "/work/repo/a.ts" : "/tmp/a.ts",
+      );
+    },
+  );
+
+  it("leaves only Copy in the preview menu when no external app can open the file", async () => {
+    const path = "/tmp/a.ts";
+    const api = fakeApi({
+      tree: { workspace: { "": [] } },
+      contents: { [`host:${path}`]: text("a.ts", "hello") },
     });
-    expect(writeText).toHaveBeenCalledWith("/etc/hosts");
-    // The button says what happened.
-    expect(copyButton?.textContent).toBe("Copied");
-    expect(api.read).not.toHaveBeenCalled();
-    Reflect.deleteProperty(navigator, "clipboard");
+    const { view } = await render(api, { preview: { root: "host", path } });
+    await click(button(view, "File actions"));
+    expect(
+      [...document.querySelectorAll("[role='menuitem']")].map((item) =>
+        item.textContent.trim(),
+      ),
+    ).toEqual(["Copy"]);
   });
+
+  it.each(["/tmp/standalone.md", "src/standalone.md"])(
+    "keeps the explanation for %s when the file scope cannot be loaded",
+    async (path) => {
+      const api = fakeApi({ tree: {}, scopeError: new Error("offline") });
+      const { view } = await render(api, {
+        outside: { path },
+        narrowView: "preview",
+      });
+
+      expect(view.textContent).toContain(
+        "This file is outside this chat's Workspace and Session files.",
+      );
+      expect(view.textContent).toContain(path);
+      expect(button(view, "Copy path")).toBeDefined();
+      expect(api.read).not.toHaveBeenCalled();
+    },
+  );
 
   it("L31/L31a: falls back to expanding and selecting a folder when preview targets a directory", async () => {
     const api = fakeApi({
@@ -783,7 +945,7 @@ describe("Files view", () => {
     expect(srcRow.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("I14-I18 & I22: loads local relative and scratch images in Markdown preview, blocks escapes and SVG, and revokes on switch", async () => {
+  it("I14-I18 & I22: loads relative, scratch and host images in Markdown preview and revokes on switch", async () => {
     const previousRevoke = Object.getOwnPropertyDescriptor(
       URL,
       "revokeObjectURL",
@@ -807,7 +969,7 @@ describe("Files view", () => {
             "docs/guide.md",
             [
               "![setup](./images/setup.png)",
-              "![escape](../../outside.png)",
+              "![outside](../../outside.png)",
               "![scratch](/data/root/scratch/plot.png)",
               "![vector](./icon.svg)",
             ].join("\n\n"),
@@ -830,6 +992,15 @@ describe("Files view", () => {
             modifiedAt: 0,
             url: "blob:scratch-plot",
           },
+          "host:/work/outside.png": {
+            kind: "image",
+            fileGeneration: GENERATION,
+            path: "outside.png",
+            mimeType: "image/png",
+            size: 80,
+            modifiedAt: 0,
+            url: "blob:host-outside",
+          },
           "workspace:docs/icon.svg": text("docs/icon.svg", "<svg/>"),
           "workspace:other.md": text("other.md", "# Plain"),
         },
@@ -843,15 +1014,9 @@ describe("Files view", () => {
       const imgs = [...view.querySelectorAll(".ohb-file-markdown img")];
       expect(imgs.map((el) => el.getAttribute("src"))).toEqual([
         "blob:setup-png",
+        "blob:host-outside",
         "blob:scratch-plot",
       ]);
-      // Escaping path never triggers api.read; SVG stays placeholder.
-      expect(
-        api.read.mock.calls.some((call) => {
-          const req = call[0] as { readonly path?: string } | undefined;
-          return (req?.path ?? "").includes("outside.png");
-        }),
-      ).toBe(false);
       expect(
         view.querySelector('[data-file-src="./icon.svg"]')?.textContent,
       ).toBe("vector");
@@ -862,6 +1027,7 @@ describe("Files view", () => {
       });
       await settle();
       expect(revoke).toHaveBeenCalledWith("blob:setup-png");
+      expect(revoke).toHaveBeenCalledWith("blob:host-outside");
       expect(revoke).toHaveBeenCalledWith("blob:scratch-plot");
     } finally {
       if (previousRevoke) {
@@ -870,5 +1036,65 @@ describe("Files view", () => {
         Reflect.deleteProperty(URL, "revokeObjectURL");
       }
     }
+  });
+
+  it("navigates from a workspace Markdown document to a host document and resolves its relative images and links", async () => {
+    const api = fakeApi({
+      rootPath: "/canonical/repo",
+      tree: {
+        workspace: { "": [folder("docs")], docs: [file("docs/guide.md")] },
+      },
+      contents: {
+        "workspace:docs/guide.md": text(
+          "docs/guide.md",
+          "[Outside](../../outside.md)",
+        ),
+        "host:/canonical/outside.md": text(
+          "outside.md",
+          ["![chart](./img.png)", "[Notes](./notes%2520%23.md)"].join("\n\n"),
+        ),
+        "host:/canonical/img.png": {
+          kind: "image",
+          fileGeneration: GENERATION,
+          path: "img.png",
+          mimeType: "image/png",
+          size: 80,
+          modifiedAt: 0,
+          url: "blob:host-chart",
+        },
+        "host:/canonical/notes%20#.md": text(
+          "notes%20#.md",
+          "# Relative notes",
+        ),
+      },
+    });
+    const { view, state } = await render(api, {
+      preview: { root: "workspace", path: "docs/guide.md" },
+    });
+    const documentLink = (): HTMLAnchorElement => {
+      const link = view.querySelector<HTMLAnchorElement>(
+        ".ohb-file-markdown a",
+      );
+      if (!link) throw new Error("No link in the previewed document");
+      return link;
+    };
+
+    await click(documentLink());
+    expect(state().preview).toMatchObject({
+      root: "host",
+      path: "/canonical/outside.md",
+    });
+    expect(view.querySelector('img[alt="chart"]')?.getAttribute("src")).toBe(
+      "blob:host-chart",
+    );
+
+    await click(documentLink());
+    expect(state().preview).toMatchObject({
+      root: "host",
+      path: "/canonical/notes%20#.md",
+    });
+    expect(view.querySelector(".ohb-file-markdown h1")?.textContent).toBe(
+      "Relative notes",
+    );
   });
 });

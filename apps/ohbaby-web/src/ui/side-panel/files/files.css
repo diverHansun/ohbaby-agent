@@ -312,6 +312,11 @@ button.ohb-root-picker:hover,
   padding-left: 4px;
 }
 
+.ohb-file-viewer-path {
+  margin: 0 14px 6px;
+  max-width: none;
+}
+
 /* A path breadcrumb that gives way from the left, keeping the file name. */
 .ohb-file-crumbs {
   color: var(--text-dim);

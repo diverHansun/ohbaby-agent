@@ -2,8 +2,6 @@ import {
   type ExternalOpenAppId,
   type ExternalOpenCapabilities,
   FILE_ERROR_CODES,
-  type FileRef,
-  type FileRoot,
   type UiBackendClient,
 } from "ohbaby-sdk";
 import {
@@ -17,6 +15,7 @@ import {
 import { isDaemonRequestError } from "../../../api/daemon/http.js";
 import {
   FileBindingChangedError,
+  type PreviewRoot,
   type SessionFilesApi,
 } from "../../../api/daemon/session-files.js";
 import { writeClipboard } from "../../shared/clipboard.js";
@@ -31,6 +30,7 @@ import {
 import { type FilesScopeState, FilesStore } from "./files-store.js";
 import {
   type FilesTabState,
+  type OpenFileRef,
   shownRoot,
   watchTargets,
   withOpenedFile,
@@ -83,8 +83,8 @@ function scopeMoved(error: unknown): boolean {
   );
 }
 
-export interface OpenFileRequest extends FileRef {
-  readonly line?: number;
+export interface OpenFileRequest extends OpenFileRef {
+  readonly sessionId: string;
 }
 
 /**
@@ -130,7 +130,7 @@ export function downloadErrorText(
 }
 
 interface EntryRef {
-  readonly root: FileRoot;
+  readonly root: PreviewRoot;
   readonly path: string;
 }
 
@@ -207,8 +207,9 @@ export function useFilesPanel(input: {
   // Only the selected Files tab of an open panel is watched; anything else
   // releases the server's watchers (06 §2.2 item 2).
   const { open, tabs, activeTabId } = panel.state;
-  const active = open ? tabs.find((tab) => tab.id === activeTabId) : undefined;
-  const watched = active?.kind === "files" ? active.state : undefined;
+  const active = tabs.find((tab) => tab.id === activeTabId);
+  const activeFiles = active?.kind === "files" ? active.state : undefined;
+  const watched = open ? activeFiles : undefined;
   useEffect(() => {
     if (!store) return;
     store.setWatches(
@@ -247,13 +248,19 @@ export function useFilesPanel(input: {
     };
   }, [store]);
 
-  const panelRef = useRef({ watched, tabs, revealPage, rootSessionId });
-  panelRef.current = { watched, tabs, revealPage, rootSessionId };
+  const panelRef = useRef({
+    activeFiles,
+    open,
+    tabs,
+    revealPage,
+    rootSessionId,
+  });
+  panelRef.current = { activeFiles, open, tabs, revealPage, rootSessionId };
 
   const currentFilesTabState = (): FilesTabState => {
     const current = panelRef.current;
     return (
-      current.watched ??
+      current.activeFiles ??
       current.tabs.find(
         (tab): tab is Extract<typeof tab, { kind: "files" }> =>
           tab.kind === "files",
@@ -262,11 +269,25 @@ export function useFilesPanel(input: {
     );
   };
 
-  const openFile = useCallback((ref: OpenFileRequest): void => {
-    const current = panelRef.current;
-    if (ref.sessionId !== current.rootSessionId) return;
-    current.revealPage("files", withOpenedFile(currentFilesTabState(), ref));
-  }, []);
+  const openFile = useCallback(
+    (ref: OpenFileRequest): void => {
+      const current = panelRef.current;
+      if (ref.sessionId !== current.rootSessionId) return;
+      const state = currentFilesTabState();
+      if (
+        ref.root === "host" &&
+        state.preview?.root === "host" &&
+        state.preview.path === ref.path &&
+        // A newly shown Files view refreshes cached content on mount.
+        ((current.open && current.activeFiles) ||
+          !store?.preview(ref.root, ref.path)?.content)
+      ) {
+        store?.loadPreview(ref.root, ref.path, { silent: true });
+      }
+      current.revealPage("files", withOpenedFile(state, ref));
+    },
+    [store],
+  );
 
   const openOutside = useCallback(
     (outside: {
@@ -299,7 +320,7 @@ export function useFilesPanel(input: {
           scope ?? { workspaceDirectory: null },
         );
         if (!resolved) return;
-        if (resolved.kind === "outside" || !scope) {
+        if (!scope) {
           openOutside({
             sessionId: rootSessionId,
             path: resolved.path,
@@ -309,7 +330,7 @@ export function useFilesPanel(input: {
         }
         openFile({
           sessionId: rootSessionId,
-          root: resolved.root,
+          root: resolved.kind === "in-root" ? resolved.root : "host",
           path: resolved.path,
           ...(resolved.line !== undefined ? { line: resolved.line } : {}),
         });
@@ -343,8 +364,12 @@ export function useFilesPanel(input: {
           : await store.waitForScope(signal);
       if (!scope || store.isDisposed || aborted()) return undefined;
       const resolved = resolveFileRefTarget(src, scope);
-      if (resolved?.kind !== "in-root") return undefined;
-      return store.readImage(resolved.root, resolved.path, signal);
+      if (!resolved) return undefined;
+      return store.readImage(
+        resolved.kind === "in-root" ? resolved.root : "host",
+        resolved.path,
+        signal,
+      );
     },
     [store, rootSessionId, resetVersion],
   );
