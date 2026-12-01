@@ -31,6 +31,8 @@ interface ParsedSseFrame {
 
 const INITIAL_RECONNECT_DELAY_MS = 250;
 const MAX_RECONNECT_DELAY_MS = 5_000;
+const MISSED_HEARTBEAT_LIMIT = 3;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 /** One attempt may take this long to open and say hello before it is retried. */
 export const EVENT_STREAM_ATTEMPT_TIMEOUT_MS = 10_000;
 
@@ -113,8 +115,6 @@ export class FetchDaemonEventStream implements DaemonEventStream {
   private abortController: AbortController | undefined;
   private lastEventId: string | undefined;
   private loopPromise: Promise<void> | undefined;
-  /** Ends the current attempt's hello deadline once the stream is live. */
-  private helloReceived: (() => void) | undefined;
   /** Cuts the current wait between attempts short. */
   private wakeLoop: (() => void) | undefined;
 
@@ -198,19 +198,17 @@ export class FetchDaemonEventStream implements DaemonEventStream {
       callbacks.onConnectionState?.(
         firstAttempt ? "connecting" : "reconnecting",
       );
-      // A stalled open or a missing hello must not hang the loop forever; a
-      // live stream may stay quiet as long as it likes.
+      // Bound the open and hello wait separately from live stream inactivity.
       const attempt = new AbortController();
       const stop = (): void => {
         attempt.abort();
       };
       signal.addEventListener("abort", stop, { once: true });
-      const outcome = { timedOut: false, woken: false };
+      const outcome = { woken: false };
       const deadline = setTimeout(() => {
-        outcome.timedOut = true;
-        attempt.abort();
+        attempt.abort(new Error("Daemon SSE did not respond in time"));
       }, EVENT_STREAM_ATTEMPT_TIMEOUT_MS);
-      this.helloReceived = (): void => {
+      const onHello = (): void => {
         clearTimeout(deadline);
         this.wakeLoop = undefined;
       };
@@ -220,20 +218,19 @@ export class FetchDaemonEventStream implements DaemonEventStream {
         attempt.abort();
       };
       try {
-        await this.openOnce(callbacks, attempt.signal, ready);
+        await this.openOnce(callbacks, attempt, ready, onHello);
         if (signal.aborted) return;
-        if (outcome.timedOut)
-          throw new Error("Daemon SSE did not respond in time");
+        attempt.signal.throwIfAborted();
         callbacks.onConnectionState?.("reconnecting");
         reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
       } catch (error) {
         if (signal.aborted) return;
         if (outcome.woken) continue;
-        const normalized = outcome.timedOut
-          ? new Error("Daemon SSE did not respond in time")
-          : error instanceof Error
-            ? error
-            : new Error(String(error));
+        const cause: unknown = attempt.signal.aborted
+          ? attempt.signal.reason
+          : error;
+        const normalized =
+          cause instanceof Error ? cause : new Error(String(cause));
         callbacks.onError?.(normalized);
         if (firstAttempt) {
           ready.reject(normalized);
@@ -246,11 +243,9 @@ export class FetchDaemonEventStream implements DaemonEventStream {
       } finally {
         clearTimeout(deadline);
         signal.removeEventListener("abort", stop);
-        this.helloReceived = undefined;
         this.wakeLoop = undefined;
       }
       firstAttempt = false;
-      if (outcome.woken) continue;
       const pause = new AbortController();
       const endPause = (): void => {
         pause.abort();
@@ -265,12 +260,11 @@ export class FetchDaemonEventStream implements DaemonEventStream {
 
   private async openOnce(
     callbacks: DaemonEventStreamCallbacks,
-    signal: AbortSignal,
-    ready: {
-      reject(error: unknown): void;
-      resolve(): void;
-    },
+    attempt: AbortController,
+    ready: { resolve(): void },
+    onHello: () => void,
   ): Promise<void> {
+    const { signal } = attempt;
     const headers: Record<string, string> = {
       accept: "text/event-stream",
       authorization: `Bearer ${this.token}`,
@@ -303,11 +297,43 @@ export class FetchDaemonEventStream implements DaemonEventStream {
     const cancel = (): void => {
       void reader.cancel().catch(() => undefined);
     };
+    let helloSeen = false;
+    let idleDeadline: ReturnType<typeof setTimeout> | undefined;
+    let lastFrameAt = 0;
+    const onFrame = (event?: WebSseEvent): void => {
+      lastFrameAt = performance.now();
+      if (event?.type !== "hello" || helloSeen) return;
+      helloSeen = true;
+      onHello();
+
+      // Older daemons may stay quiet indefinitely. Only arm this when the
+      // server advertises how often it will send a heartbeat.
+      const interval = event.heartbeatIntervalMs;
+      if (
+        typeof interval !== "number" ||
+        !Number.isInteger(interval) ||
+        interval <= 0
+      )
+        return;
+      const idleLimit = interval * MISSED_HEARTBEAT_LIMIT;
+      if (idleLimit > MAX_TIMER_DELAY_MS) return;
+      const checkIdle = (): void => {
+        const remaining = idleLimit - (performance.now() - lastFrameAt);
+        if (remaining > 0) {
+          idleDeadline = setTimeout(checkIdle, Math.ceil(remaining));
+        } else {
+          attempt.abort(new Error("Daemon SSE heartbeat timed out"));
+        }
+      };
+      idleDeadline = setTimeout(checkIdle, idleLimit);
+    };
+
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) cancel();
     try {
-      await this.readFrames(reader, callbacks, signal, ready);
+      await this.readFrames(reader, callbacks, signal, ready, onFrame);
     } finally {
+      clearTimeout(idleDeadline);
       signal.removeEventListener("abort", cancel);
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
@@ -318,10 +344,8 @@ export class FetchDaemonEventStream implements DaemonEventStream {
     reader: ReadableStreamDefaultReader<Uint8Array>,
     callbacks: DaemonEventStreamCallbacks,
     signal: AbortSignal,
-    ready: {
-      reject(error: unknown): void;
-      resolve(): void;
-    },
+    ready: { resolve(): void },
+    onFrame: (event?: WebSseEvent) => void,
   ): Promise<void> {
     const decoder = new TextDecoder();
     let buffer = "";
@@ -335,13 +359,14 @@ export class FetchDaemonEventStream implements DaemonEventStream {
       }
       buffer += decoder.decode(read.value, { stream: true });
       for (;;) {
+        signal.throwIfAborted();
         const boundary = buffer.indexOf("\n\n");
         if (boundary < 0) {
           break;
         }
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        await this.handleFrame(frame, callbacks, ready);
+        await this.handleFrame(frame, callbacks, ready, onFrame);
       }
     }
   }
@@ -349,18 +374,20 @@ export class FetchDaemonEventStream implements DaemonEventStream {
   private async handleFrame(
     rawFrame: string,
     callbacks: DaemonEventStreamCallbacks,
-    ready: {
-      reject(error: unknown): void;
-      resolve(): void;
-    },
+    ready: { resolve(): void },
+    onFrame: (event?: WebSseEvent) => void,
   ): Promise<void> {
+    if (rawFrame === ": heartbeat") {
+      onFrame();
+      return;
+    }
     const frame = parseFrame(rawFrame);
     if (!frame.data) {
       return;
     }
     const event = parseEventData(frame.data);
+    onFrame(event);
     if (event.type === "hello") {
-      this.helloReceived?.();
       callbacks.onConnectionState?.("live");
       ready.resolve();
     }

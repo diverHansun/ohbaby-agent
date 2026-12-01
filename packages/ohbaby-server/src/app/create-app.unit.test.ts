@@ -3612,6 +3612,46 @@ describe("createDaemonServerApp", () => {
     }
   });
 
+  it("advertises and emits unsequenced web SSE heartbeats, then stops on abort", async () => {
+    const handle = createApp();
+    await handle.start();
+    vi.useFakeTimers();
+    const abort = new AbortController();
+    try {
+      await handle.app.request("/v1/clients", {
+        body: JSON.stringify({ clientId: "client_web" }),
+        headers: { ...authHeaders(), "content-type": "application/json" },
+        method: "POST",
+      });
+      const response = await handle.app.request("/v1/events", {
+        headers: { ...authHeaders(), "x-ohbaby-client-id": "client_web" },
+        signal: abort.signal,
+      });
+      expect(response.status).toBe(200);
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("missing SSE body");
+      const decoder = new TextDecoder();
+      const readFrame = async (): Promise<string> => {
+        const value: unknown = (await reader.read()).value;
+        if (!(value instanceof Uint8Array))
+          throw new Error("missing SSE frame");
+        return decoder.decode(value);
+      };
+      expect(await readFrame()).toContain('"heartbeatIntervalMs":10000');
+      for (let pulse = 0; pulse < 2; pulse += 1) {
+        const next = readFrame();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await next).toBe(": heartbeat\n\n");
+      }
+      abort.abort();
+      await expect(reader.read()).resolves.toMatchObject({ done: true });
+    } finally {
+      abort.abort();
+      await handle.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("accepts web prompts asynchronously", async () => {
     const backend = new FakeBackend();
     const handle = createApp(backend, {

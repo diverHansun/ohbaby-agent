@@ -105,6 +105,7 @@ export type DaemonSseEvent =
   | FilesSseEvent
   | {
       readonly type: "hello";
+      readonly heartbeatIntervalMs?: number;
       readonly runtimeEpoch?: string;
       readonly sessionRecoveryVersion?: number;
       readonly subagentConversationVersion?: number;

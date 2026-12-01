@@ -35,6 +35,108 @@ describe("daemon event stream lifecycle", () => {
   }, 1000);
 });
 
+describe("daemon SSE heartbeat", () => {
+  it.each([": heartbeat", 'id: 7\ndata: {"type":"error","message":"example"}'])(
+    "keeps a live stream with frame %s and reconnects once it goes silent",
+    async (frame) => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "performance"],
+      });
+      const encoder = new TextEncoder();
+      let writer: ReadableStreamDefaultController<Uint8Array> | undefined;
+      const cancel = vi.fn();
+      const response = (reconnect = false): Response =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller): void {
+              writer = controller;
+              controller.enqueue(
+                encoder.encode(
+                  'data: {"type":"hello","heartbeatIntervalMs":1000}\n\n',
+                ),
+              );
+              if (reconnect)
+                controller.enqueue(encoder.encode(": heartbeat\n\n"));
+            },
+            cancel,
+          }),
+        );
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(response())
+        .mockImplementation(() => Promise.resolve(response(true)));
+      const errors = vi.fn();
+      const onEvent = vi.fn();
+      const stream = new FetchDaemonEventStream({
+        baseUrl: "http://fixture",
+        clientId: "client",
+        token: "token",
+        fetch,
+      });
+      try {
+        await stream.start({ onError: errors, onEvent });
+        await vi.advanceTimersByTimeAsync(2_000);
+        writer?.enqueue(encoder.encode(frame + "\n"));
+        await vi.advanceTimersByTimeAsync(0);
+        writer?.enqueue(encoder.encode("\n"));
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(errors).not.toHaveBeenCalled();
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(onEvent).toHaveBeenCalledTimes(frame.startsWith(":") ? 1 : 2);
+        stream.setLastEventId(7);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(errors).toHaveBeenCalledOnce();
+        expect(errors).toHaveBeenCalledWith(
+          new Error("Daemon SSE heartbeat timed out"),
+        );
+        expect(cancel).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(
+          new Headers(fetch.mock.calls[1]?.[1]?.headers).get("last-event-id"),
+        ).toBe("7");
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(errors).toHaveBeenCalledTimes(1);
+      } finally {
+        await stream.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("accepts a quiet stream from a daemon that does not advertise heartbeats", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller): void {
+            controller.enqueue(
+              new TextEncoder().encode('data: {"type":"hello"}\n\n'),
+            );
+          },
+        }),
+      ),
+    );
+    const stream = new FetchDaemonEventStream({
+      baseUrl: "http://fixture",
+      clientId: "client",
+      token: "token",
+      fetch,
+    });
+    const onError = vi.fn();
+    try {
+      await stream.start({ onError });
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(onError).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      await stream.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("daemon event stream retries", () => {
   const hello = (): Response =>
     new Response(

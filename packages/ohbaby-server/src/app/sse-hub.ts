@@ -19,6 +19,8 @@ import { isRecord } from "../protocols/web/request-helpers.js";
 import type { DaemonRouteContext } from "../protocols/web/routes/context.js";
 
 const encoder = new TextEncoder();
+const SSE_HEARTBEAT_INTERVAL_MS = 10_000;
+const SSE_HEARTBEAT = encoder.encode(": heartbeat\n\n");
 const DEFAULT_CLIENT_DISCONNECT_RETENTION_MS = 5_000;
 
 interface RoutedEvent {
@@ -161,6 +163,15 @@ export class DaemonSseHub {
           return;
         }
         let closed = false;
+        const heartbeatTimer = setInterval(() => {
+          // Do not queue keepalive comments behind a slow reader.
+          if ((controller.desiredSize ?? 0) > 0)
+            controller.enqueue(SSE_HEARTBEAT);
+        }, SSE_HEARTBEAT_INTERVAL_MS);
+        heartbeatTimer.unref();
+        const onAbort = (): void => {
+          if (client) this.disconnectClient(client);
+        };
         client = {
           clientId,
           close: (): void => {
@@ -168,6 +179,8 @@ export class DaemonSseHub {
               return;
             }
             closed = true;
+            clearInterval(heartbeatTimer);
+            signal.removeEventListener("abort", onAbort);
             try {
               controller.close();
             } catch {
@@ -181,6 +194,7 @@ export class DaemonSseHub {
             controller.enqueue(writeSseFrame(event, id));
           },
         };
+        signal.addEventListener("abort", onAbort, { once: true });
         this.clients.add(client);
         this.context.clientViews.setClientSessionOccupancy(clientId, true);
         this.cancelClientRoutingCleanup(clientId);
@@ -189,6 +203,7 @@ export class DaemonSseHub {
         client.write({
           clientId,
           type: "hello",
+          heartbeatIntervalMs: SSE_HEARTBEAT_INTERVAL_MS,
           ...this.context.clientViews.binding(
             clientId,
             this.context.permissionEpoch,
@@ -199,15 +214,6 @@ export class DaemonSseHub {
           ),
         });
         this.replayMissedEvents(client, lastEventId);
-        signal.addEventListener(
-          "abort",
-          (): void => {
-            if (client) {
-              this.disconnectClient(client);
-            }
-          },
-          { once: true },
-        );
       },
     });
 
