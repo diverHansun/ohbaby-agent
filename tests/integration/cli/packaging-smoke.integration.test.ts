@@ -19,7 +19,15 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { acquireCliPackageBuildLock } from "./package-build-lock";
 
 interface CommandResult {
@@ -69,16 +77,6 @@ const repoRoot = process.cwd();
 const cleanupDirectories: string[] = [];
 const closeRegistries: (() => Promise<void>)[] = [];
 let releasePackageBuildLock: (() => Promise<void>) | undefined;
-
-beforeAll(async () => {
-  const lock = await acquireCliPackageBuildLock();
-  releasePackageBuildLock = lock.release;
-}, 420_000);
-
-afterAll(async () => {
-  await releasePackageBuildLock?.();
-  releasePackageBuildLock = undefined;
-}, 30_000);
 
 afterEach(async () => {
   await Promise.all(closeRegistries.splice(0).map((close) => close()));
@@ -448,8 +446,27 @@ function sendJson(
   statusCode: number,
   payload: unknown,
 ): void {
-  response.writeHead(statusCode, { "content-type": "application/json" });
-  response.end(JSON.stringify(payload));
+  sendRegistryPayload(
+    response,
+    statusCode,
+    "application/json",
+    Buffer.from(JSON.stringify(payload)),
+  );
+}
+
+function sendRegistryPayload(
+  response: ServerResponse,
+  statusCode: number,
+  contentType: string,
+  body: Buffer,
+): void {
+  // npm's packument cache skips responses whose size is unknown. Use the
+  // bytes actually sent, including when fetch decoded an upstream response.
+  response.writeHead(statusCode, {
+    "content-type": contentType,
+    "content-length": String(body.length),
+  });
+  response.end(body);
 }
 
 function streamFile(response: ServerResponse, path: string): void {
@@ -494,11 +511,12 @@ async function proxyRegistryRequest(input: {
     });
     const body = Buffer.from(await upstream.arrayBuffer());
     if (!input.response.destroyed) {
-      input.response.writeHead(upstream.status, {
-        "content-type":
-          upstream.headers.get("content-type") ?? "application/json",
-      });
-      input.response.end(body);
+      sendRegistryPayload(
+        input.response,
+        upstream.status,
+        upstream.headers.get("content-type") ?? "application/json",
+        body,
+      );
     }
     status = upstream.status;
   } catch (error) {
@@ -631,7 +649,66 @@ function expectCliPackIncludesWebAssets(entry: NpmPackEntry): void {
   ).toBe(false);
 }
 
+describe("local npm registry fixture", () => {
+  it("reports the byte length of local and decoded upstream packuments", async () => {
+    const upstreamBody = JSON.stringify({
+      name: "example",
+      description: "中文",
+    });
+    const readRegistry = globalThis.fetch;
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(
+        new Response(upstreamBody, {
+          headers: {
+            "content-encoding": "gzip",
+            "content-length": "123",
+            "content-type": "application/json",
+          },
+        }),
+      ),
+    );
+    try {
+      const registry = await startLocalNpmRegistry([
+        {
+          entry: { filename: "ohbaby-cli-0.1.21.tgz" },
+          packageJson: {
+            name: "ohbaby-cli",
+            version: "0.1.21",
+            description: "中文",
+          },
+          tarballPath: "unused",
+        },
+      ]);
+      closeRegistries.push(registry.close);
+
+      for (const path of ["ohbaby-cli", "example"]) {
+        const response = await readRegistry(new URL(path, registry.url));
+        expect(response.status).toBe(200);
+        const body = await response.text();
+        expect(body).toContain("中文");
+        expect(response.headers.get("content-length"), path).toBe(
+          String(Buffer.byteLength(body)),
+        );
+        expect(response.headers.has("content-encoding")).toBe(false);
+      }
+      expect(upstream).toHaveBeenCalledOnce();
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+});
+
 describe("npm packed CLI smoke", () => {
+  beforeAll(async () => {
+    const lock = await acquireCliPackageBuildLock();
+    releasePackageBuildLock = lock.release;
+  }, 420_000);
+
+  afterAll(async () => {
+    await releasePackageBuildLock?.();
+    releasePackageBuildLock = undefined;
+  }, 30_000);
+
   it("installs the packed ohbaby-cli tarball globally and exposes ohbaby help and version", async () => {
     const tempRoot = await tempDirectory("ohbaby-packaging-smoke-");
     try {
