@@ -128,6 +128,8 @@ export function Menu(props: {
   readonly focusSelector?: string;
   /** The trigger handles its own toggle; its pointerdown is not an outside click. */
   readonly triggerRef?: RefObject<HTMLElement | null>;
+  /** Dismiss only for document scroll or scroll of an ancestor of this anchor. */
+  readonly scrollAnchorRef?: RefObject<HTMLElement | null>;
   /** Escape goes back one level when provided; otherwise it closes the menu. */
   readonly onEscape?: () => void;
   readonly onClose: (restoreFocus: boolean) => void;
@@ -220,7 +222,22 @@ export function Menu(props: {
         close();
     };
     const scroll = (event: Event): void => {
-      if (inAnyMenu(event.target)) return;
+      const { target } = event;
+      if (inAnyMenu(target)) return;
+      if (props.scrollAnchorRef) {
+        // The sheet is viewport-fixed. On desktop only a scroller that owns
+        // the anchor can move it, so unrelated auto-scrolls are ignored.
+        if (sheet) return;
+        if (
+          target !== window &&
+          target !== document &&
+          !(
+            target instanceof Node &&
+            target.contains(props.scrollAnchorRef.current)
+          )
+        )
+          return;
+      }
       close();
     };
     document.addEventListener("pointerdown", outside, true);
@@ -234,7 +251,7 @@ export function Menu(props: {
       window.removeEventListener("scroll", scroll, true);
       window.removeEventListener("resize", close);
     };
-  }, [sheet, props.triggerRef]);
+  }, [sheet, props.triggerRef, props.scrollAnchorRef]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     const inFilter = event.target === filterRef.current;

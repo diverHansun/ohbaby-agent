@@ -395,6 +395,7 @@ export function SidePanel(props: {
         <Menu
           anchor={addMenu}
           label="Add page"
+          scrollAnchorRef={addButton}
           onClose={(restoreFocus) => {
             setAddMenu(null);
             if (restoreFocus) addButton.current?.focus();

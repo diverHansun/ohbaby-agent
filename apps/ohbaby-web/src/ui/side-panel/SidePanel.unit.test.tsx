@@ -136,6 +136,36 @@ it("starts closed with an entry page, opens Subagents tabs and offers only worki
   ]);
 });
 
+it("keeps the Add page menu open while the chat scrolls and closes it when its anchor scrolls", () => {
+  const { element } = mount();
+  act(() => controls?.setOpen(true));
+  const chat = document.createElement("div");
+  chat.className = "ohb-stream";
+  element.append(chat);
+
+  click(button(element, "Add page"));
+  act(() => {
+    chat.dispatchEvent(new Event("scroll"));
+  });
+  expect(button(element, "Add page")?.getAttribute("aria-expanded")).toBe(
+    "true",
+  );
+  const menu = document.querySelector('[role="menu"][aria-label="Add page"]');
+  if (!menu) throw new Error("missing Add page menu");
+  click(button(menu, "Subagents"));
+  expect(
+    element.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toBe("Subagents");
+
+  click(button(element, "Add page"));
+  act(() => {
+    element.dispatchEvent(new Event("scroll"));
+  });
+  expect(button(element, "Add page")?.getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+});
+
 it("keeps tabs and the open detail while collapsed, and returns to the entry page when the tab closes", () => {
   const { element } = mount();
   act(() => {
