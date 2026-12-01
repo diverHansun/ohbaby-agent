@@ -102,11 +102,19 @@ export interface ExternalOpenCapabilities {
   readonly revealLabel: string | null;
 }
 
-export interface FileOpenRequest {
-  readonly root: FileRoot;
-  readonly path: string;
-  readonly target: ExternalOpenAppId;
-}
+export type FileOpenRequest = { readonly target: ExternalOpenAppId } & (
+  | {
+      readonly root: FileRoot;
+      readonly path: string;
+      readonly absolutePath?: never;
+    }
+  | {
+      /** One regular file, available only when the daemon binds to loopback. */
+      readonly absolutePath: string;
+      readonly root?: never;
+      readonly path?: never;
+    }
+);
 
 /** Authoritative Files context of one root session. */
 export interface UiSessionFileScope {

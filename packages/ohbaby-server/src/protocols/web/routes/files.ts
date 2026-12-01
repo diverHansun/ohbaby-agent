@@ -30,9 +30,11 @@ import {
 import type { FileWatchManager } from "../../../files/file-watch-manager.js";
 import type { FileGenerationRegistry } from "../../../files/generation.js";
 import {
+  parseAbsolutePath,
   parseRelativePath,
   resolveDirectory,
   resolveEntry,
+  resolveHostFile,
   resolveScratchRoot,
   resolveWorkspaceRoot,
   sameFile,
@@ -79,12 +81,38 @@ function failure(context: Context, error: unknown): Response {
 
 function parseRoot(value: string | undefined): FileRoot {
   if (value === undefined || value === "") return "session";
+  return requireRoot(value);
+}
+
+function requireRoot(value: unknown): FileRoot {
   if (!isFileRoot(value))
     throw fileError(
       FILE_ERROR_CODES.INVALID_FILE_PATH,
       "root must be workspace or session",
     );
   return value;
+}
+
+type FileAddress =
+  | { readonly root: FileRoot; readonly relative: string }
+  | { readonly absolutePath: string };
+
+function parseHostPath(
+  input: Readonly<Record<string, unknown>>,
+  allowExternalOpen: boolean,
+): string | undefined {
+  if (!("absolutePath" in input)) return undefined;
+  if ("root" in input || "path" in input)
+    throw fileError(
+      FILE_ERROR_CODES.INVALID_FILE_PATH,
+      "absolutePath cannot be combined with root or path",
+    );
+  if (!allowExternalOpen)
+    throw fileError(
+      FILE_ERROR_CODES.EXTERNAL_OPEN_LOOPBACK_ONLY,
+      "Absolute paths can be read only on loopback hosts",
+    );
+  return parseAbsolutePath(input.absolutePath);
 }
 
 function requireGeneration(raw: Record<string, string | undefined>): string {
@@ -114,6 +142,18 @@ export function registerFileRoutes(
         "This session is not bound to a workspace",
       );
     return resolveWorkspaceRoot(workspace);
+  };
+
+  const fileFor = async (
+    sessionId: string,
+    workspace: string | null,
+    address: FileAddress,
+  ): ReturnType<typeof resolveHostFile> => {
+    if ("absolutePath" in address) return resolveHostFile(address.absolutePath);
+    const root = await rootFor(sessionId, address.root, workspace);
+    if (!root)
+      throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
+    return { root, relative: address.relative };
   };
 
   const begin = (
@@ -245,26 +285,32 @@ export function registerFileRoutes(
     if ("response" in request) return request.response;
     try {
       const fileGeneration = requireGeneration(request.raw);
-      const root = parseRoot(request.raw.root);
-      const relative = parseRelativePath(request.raw.path ?? "", false);
+      const absolutePath = parseHostPath(request.raw, deps.allowExternalOpen);
+      const address: FileAddress = absolutePath
+        ? { absolutePath }
+        : {
+            root: parseRoot(request.raw.root),
+            relative: parseRelativePath(request.raw.path ?? "", false),
+          };
       const sessionId = request.query.sessionId;
-      const missing = (): never => {
-        throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
-      };
       if (request.raw.download === "1") {
         const download = await access(
           request.clientId,
           request.query,
           fileGeneration,
           async (check, workspace) => {
-            const resolved =
-              (await rootFor(sessionId, root, workspace)) ?? missing();
-            return openDownload(
-              resolved,
+            const { root, relative } = await fileFor(
+              sessionId,
+              workspace,
+              address,
+            );
+            const prepared = await openDownload(
+              root,
               relative,
               check,
               context.req.raw.signal,
             );
+            return { ...prepared, filename: path.posix.basename(relative) };
           },
           (prepared) => prepared.stream.cancel(),
         );
@@ -275,18 +321,26 @@ export function registerFileRoutes(
         context.header("Content-Length", String(download.size));
         context.header(
           "Content-Disposition",
-          contentDisposition(path.posix.basename(relative)),
+          contentDisposition(download.filename),
         );
         return context.body(download.stream);
       }
-      const preview = await access(
+      const { preview, relative } = await access(
         request.clientId,
         request.query,
         fileGeneration,
         async (_check, workspace) => {
-          const resolved =
-            (await rootFor(sessionId, root, workspace)) ?? missing();
-          return readPreview(resolved, relative, context.req.raw.signal);
+          const { root, relative } = await fileFor(
+            sessionId,
+            workspace,
+            address,
+          );
+          const preview = await readPreview(
+            root,
+            relative,
+            context.req.raw.signal,
+          );
+          return { preview, relative };
         },
       );
       context.header(FILE_GENERATION_HEADER, fileGeneration);
@@ -410,23 +464,30 @@ export function registerFileRoutes(
           FILE_ERROR_CODES.OPEN_TARGET_UNAVAILABLE,
           "Unknown external application",
         );
-      if (!isFileRoot(body.root))
-        throw fileError(
-          FILE_ERROR_CODES.INVALID_FILE_PATH,
-          "root must be workspace or session",
-        );
-      const root = body.root;
-      const relative = parseRelativePath(body.path, true);
+      const absolutePath = parseHostPath(body, deps.allowExternalOpen);
+      const address: FileAddress = absolutePath
+        ? { absolutePath }
+        : {
+            root: requireRoot(body.root),
+            relative: parseRelativePath(body.path, true),
+          };
       const sessionId = request.query.sessionId;
       await access(
         request.clientId,
         request.query,
         fileGeneration,
         async (check, workspace) => {
-          const resolved = await rootFor(sessionId, root, workspace);
-          if (!resolved)
-            throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
-          const entry = await resolveEntry(resolved, relative);
+          const { root, relative } = await fileFor(
+            sessionId,
+            workspace,
+            address,
+          );
+          const entry = await resolveEntry(root, relative);
+          if (root.kind === "host" && !entry.stats.isFile())
+            throw fileError(
+              FILE_ERROR_CODES.FILE_NOT_FOUND,
+              "Not a regular file",
+            );
           await deps.externalOpen.open({
             target: body.target as ExternalOpenAppId,
             physicalPath: entry.physical,
@@ -434,11 +495,12 @@ export function registerFileRoutes(
             // The GUI process re-resolves the path itself; check it just before.
             beforeSpawn: async () => {
               await check();
-              const again = await resolveEntry(resolved, relative);
+              const again = await resolveEntry(root, relative);
               await check();
               if (
                 again.physical !== entry.physical ||
-                !sameFile(again.stats, entry.stats)
+                !sameFile(again.stats, entry.stats) ||
+                (root.kind === "host" && !again.stats.isFile())
               )
                 throw fileError(
                   FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,

@@ -5,12 +5,12 @@ import { resolveOhbabyHome } from "ohbaby-agent";
 import { FILE_ERROR_CODES, isValidFilePath, type FileRoot } from "ohbaby-sdk";
 import { errnoCode, fileError, rethrowFileError } from "./errors.js";
 
-/** A physical root resolved from the session record, never from the client. */
+/** A physical root resolved by the server. */
 export interface ResolvedRoot {
-  readonly kind: FileRoot;
+  readonly kind: FileRoot | "host";
   /** Canonical absolute path. */
   readonly path: string;
-  /** Workspace roots may follow links that stay inside; scratch never may. */
+  /** Only workspace roots may follow links that stay inside. */
   readonly followLinks: boolean;
 }
 
@@ -54,6 +54,45 @@ export function parseRelativePath(value: unknown, allowRoot: boolean): string {
       "Expected a relative POSIX path without traversal or platform-specific forms",
     );
   return value as string;
+}
+
+/** Accepts a native absolute path without traversal, UNC or device prefixes. */
+export function parseAbsolutePath(
+  value: unknown,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const windows = platform === "win32";
+  const paths = windows ? path.win32 : path.posix;
+  if (
+    typeof value !== "string" ||
+    value.includes("\0") ||
+    !paths.isAbsolute(value) ||
+    /^[\\/]{2}/u.test(value) ||
+    (windows && !/^[a-z]:[\\/]/iu.test(value)) ||
+    value.split(/[\\/]/u).some((part) => part === "." || part === "..")
+  ) {
+    throw fileError(
+      FILE_ERROR_CODES.INVALID_FILE_PATH,
+      "Expected a local absolute path without traversal",
+    );
+  }
+  return value;
+}
+
+/** Resolve the supplied file alias once, then use the existing root checks. */
+export async function resolveHostFile(absolutePath: string): Promise<{
+  readonly root: ResolvedRoot;
+  readonly relative: string;
+}> {
+  try {
+    const real = await fs.realpath(absolutePath);
+    return {
+      root: { kind: "host", path: path.dirname(real), followLinks: false },
+      relative: path.basename(real),
+    };
+  } catch (error) {
+    return rethrowFileError(error);
+  }
 }
 
 function outside(): never {
@@ -131,8 +170,8 @@ export async function resolveWorkspaceRoot(
 }
 
 /**
- * Walks `relative` one name at a time below the root. Scratch rejects every
- * link (403); workspace follows a link only when its target stays inside.
+ * Walks `relative` one name at a time below the root. Only workspace may
+ * follow links whose targets stay inside the root.
  */
 export async function resolveEntry(
   root: ResolvedRoot,

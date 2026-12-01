@@ -1741,16 +1741,20 @@ export function createOpenApiDocument(
           parameters: [
             ...fileParameters,
             fileQuery("root", fileRoot),
-            fileQuery("path", string, true),
+            fileQuery("path", string),
+            fileQuery("absolutePath", string),
             fileQuery("download", { enum: ["1"] }),
           ],
           summary: "Preview a file or download its bytes with download=1",
           description:
-            "Pass the client binding, fileGeneration, root and relative path.",
+            "Pass the client binding and fileGeneration. Use a root and relative path, or absolutePath on a loopback listener.",
           responses: {
             ...fileErrors,
             "200": { description: "JSON preview, raster image, or attachment" },
-            "403": { description: "System access denied or path outside the selected root" },
+            "403": {
+              description:
+                "System access denied, path outside the selected root, or absolutePath used on a non-loopback listener",
+            },
             "404": { description: "File not found" },
             "409": { description: "Session or file generation changed" },
             "413": { description: "Download exceeds 200 MiB" },
@@ -1795,15 +1799,32 @@ export function createOpenApiDocument(
         post: {
           security: [{ daemonBearer: [] }],
           parameters: fileParameters,
-          requestBody: jsonBody({
-            root: fileRoot,
-            path: string,
-            target: { enum: ["vscode", "grok-build", "reveal"] },
-          }),
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["target"],
+                  properties: {
+                    root: fileRoot,
+                    path: string,
+                    absolutePath: string,
+                    target: { enum: ["vscode", "grok-build", "reveal"] },
+                  },
+                  if: { required: ["absolutePath"] },
+                  then: {
+                    not: { anyOf: [{ required: ["root"] }, { required: ["path"] }] },
+                  },
+                  else: { required: ["root", "path"] },
+                },
+              },
+            },
+          },
           summary:
             "Open a verified file or directory with a detected application",
           description:
-            "Pass the client binding and fileGeneration. The JSON body carries root, path and target.",
+            "Pass the client binding and fileGeneration. Send target with root and path, or absolutePath for one regular file.",
           responses: {
             "413": { description: "Request body too large" },
             ...fileErrors,

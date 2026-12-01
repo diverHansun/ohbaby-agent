@@ -3,11 +3,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  DirectoryListing,
-  UiBackendClient,
-  UiSessionHistory,
-  UiSessionIndexEntry,
+import {
+  FILE_GENERATION_HEADER,
+  type DirectoryListing,
+  type UiBackendClient,
+  type UiSessionHistory,
+  type UiSessionIndexEntry,
 } from "ohbaby-sdk";
 import {
   createPersistentUiBackendClient,
@@ -61,6 +62,7 @@ async function setup(
   workspace?: string | null | (() => string | null),
   realBackend?: ReturnType<typeof createPersistentUiBackendClient>,
   externalOpen?: ExternalOpenService,
+  allowExternalOpen = externalOpen !== undefined,
 ): Promise<{
   request: (route: string, init?: RequestInit) => Promise<Response>;
   removeRoot: () => void;
@@ -110,7 +112,7 @@ async function setup(
           ? workspace
           : (): string | null => workspace,
     externalOpen,
-    allowExternalOpen: externalOpen !== undefined,
+    allowExternalOpen,
   });
   await app.start();
   const server = await listenToNodeServer({
@@ -160,6 +162,20 @@ function contentRoute(name: string): string {
   return `/v1/sessions/root/files/content?${binding}&path=${encodeURIComponent(name)}`;
 }
 
+function hostContentRoute(absolutePath: string): string {
+  return `/v1/sessions/root/files/content?${binding}&absolutePath=${encodeURIComponent(absolutePath)}`;
+}
+
+function hostOpen(
+  absolutePath: string,
+  extra?: Record<string, unknown>,
+): RequestInit {
+  return {
+    method: "POST",
+    body: JSON.stringify({ target: "vscode", absolutePath, ...extra }),
+  };
+}
+
 /** Pause one real filesystem operation so the HTTP client can change scope mid-request. */
 function ioGate(): {
   entered: Promise<void>;
@@ -185,6 +201,208 @@ function ioGate(): {
 }
 
 describe("session Files REST contract", () => {
+  describe("absolute file addresses", () => {
+    it("returns a regular file outside both session roots with the current generation", async () => {
+      const file = path.join(home, "notes.txt");
+      await fs.writeFile(file, "Outside the roots\n");
+      const { request } = await setup(null, undefined, undefined, true);
+      const response = await request(hostContentRoute(file));
+      expect(response.status).toBe(200);
+      expect(response.headers.get(FILE_GENERATION_HEADER)).toBe(generation);
+      expect(await response.json()).toMatchObject({
+        kind: "text",
+        path: "notes.txt",
+        text: "Outside the roots\n",
+        fileGeneration: generation,
+      });
+    });
+
+    it("serves raster image bytes and downloads using the canonical filename", async () => {
+      const file = path.join(home, "chart.png");
+      const png = Buffer.from("89504e470d0a1a0a", "hex");
+      await fs.writeFile(file, png);
+      const { request } = await setup(null, undefined, undefined, true);
+      const image = await request(hostContentRoute(file));
+      expect(image.status).toBe(200);
+      expect(image.headers.get("content-type")).toBe("image/png");
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+
+      let downloadPath = file;
+      if (process.platform !== "win32") {
+        downloadPath = path.join(home, "alias.png");
+        await fs.symlink(file, downloadPath);
+      }
+      const download = await request(
+        `${hostContentRoute(downloadPath)}&download=1`,
+      );
+      expect(download.status).toBe(200);
+      expect(download.headers.get("content-disposition")).toContain(
+        'filename="chart.png"',
+      );
+      expect(Buffer.from(await download.arrayBuffer())).toEqual(png);
+    });
+
+    it.each([
+      ["root", "session"],
+      ["path", ""],
+    ])(
+      "rejects mixing absolutePath with %s for both content and open",
+      async (key, value) => {
+        const { request } = await setup(null, undefined, undefined, true);
+        const file = path.join(home, "notes.txt");
+        for (const response of [
+          await request(`${hostContentRoute(file)}&${key}=${value}`),
+          await request(
+            `/v1/sessions/root/files/open?${binding}`,
+            hostOpen(file, { [key]: value }),
+          ),
+        ]) {
+          expect(response.status).toBe(400);
+          expect(await response.json()).toMatchObject({
+            error: { code: "INVALID_FILE_PATH" },
+          });
+        }
+      },
+    );
+
+    it("rejects directory addresses for both preview and external open", async () => {
+      const { request } = await setup(null, undefined, undefined, true);
+      for (const response of [
+        await request(hostContentRoute(home)),
+        await request(
+          `/v1/sessions/root/files/open?${binding}`,
+          hostOpen(home),
+        ),
+      ]) {
+        expect(response.status).toBe(404);
+        expect(await response.json()).toMatchObject({
+          error: { code: "FILE_NOT_FOUND" },
+        });
+      }
+    });
+
+    it("rejects UNC and device forms before resolving a path on disk", async () => {
+      const { request } = await setup(null, undefined, undefined, true);
+      const realpath = vi
+        .spyOn(fs, "realpath")
+        .mockRejectedValue(new Error("unexpected filesystem access"));
+      for (const file of [
+        "\\\\server\\share\\note.txt",
+        "//server/share/note.txt",
+        "\\\\?\\C:\\note.txt",
+        "\\\\.\\pipe\\note.txt",
+      ]) {
+        const response = await request(hostContentRoute(file));
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          error: { code: "INVALID_FILE_PATH" },
+        });
+      }
+      expect(realpath).not.toHaveBeenCalled();
+    });
+
+    it("denies absolute previews, downloads and external opens when loopback access is disabled", async () => {
+      const { request } = await setup();
+      const file = path.join(home, "notes.txt");
+      for (const response of [
+        await request(hostContentRoute(file)),
+        await request(`${hostContentRoute(file)}&download=1`),
+        await request(
+          `/v1/sessions/root/files/open?${binding}`,
+          hostOpen(file),
+        ),
+      ]) {
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          error: { code: "EXTERNAL_OPEN_LOOPBACK_ONLY" },
+        });
+      }
+    });
+
+    it("requires authentication and the current file generation for absolute addresses", async () => {
+      const { request } = await setup(null, undefined, undefined, true);
+      const file = path.join(home, "notes.txt");
+      await fs.writeFile(file, "local notes");
+      const staleBinding = `${chatBinding}&fileGeneration=stale`;
+      for (const [route, init] of [
+        [hostContentRoute(file), {}],
+        [`/v1/sessions/root/files/open?${binding}`, hostOpen(file)],
+      ] as const) {
+        const unauthenticated = await request(route, { ...init, headers: {} });
+        expect(unauthenticated.status).toBe(401);
+        const stale = await request(route.replace(binding, staleBinding), init);
+        expect(stale.status).toBe(409);
+        expect(await stale.json()).toMatchObject({
+          error: { code: "FILE_SCOPE_CHANGED" },
+        });
+      }
+    });
+
+    it.each([false, true])(
+      "hands a regular file to the external opener and verifies it again (replaced by directory: %s)",
+      async (replaced) => {
+        const file = path.join(home, "notes.txt");
+        await fs.writeFile(file, "local notes");
+        const service = new ExternalOpenService();
+        const open = vi
+          .spyOn(service, "open")
+          .mockImplementation(async ({ beforeSpawn }) => {
+            if (replaced) {
+              await fs.unlink(file);
+              await fs.mkdir(file);
+            }
+            await beforeSpawn();
+          });
+        const { request } = await setup(null, undefined, service);
+        const response = await request(
+          `/v1/sessions/root/files/open?${binding}`,
+          hostOpen(file),
+        );
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open).toHaveBeenCalledWith(
+          expect.objectContaining({
+            target: "vscode",
+            physicalPath: file,
+            isDirectory: false,
+          }),
+        );
+        expect(response.status).toBe(replaced ? 403 : 200);
+        expect(await response.json()).toMatchObject(
+          replaced ? { error: { code: "PATH_OUTSIDE_ROOT" } } : { ok: true },
+        );
+      },
+    );
+
+    it("keeps directory listing and watch on workspace/session roots", async () => {
+      await put("scratch.txt", "session");
+      const { request } = await setup(null, undefined, undefined, true);
+      const file = path.join(home, "outside.txt");
+      await fs.writeFile(file, "outside");
+      const listing = await request(
+        `/v1/sessions/root/files?${binding}&absolutePath=${encodeURIComponent(file)}`,
+      );
+      expect(listing.status).toBe(200);
+      expect(await listing.json()).toMatchObject({
+        root: "session",
+        rootPath: scratch,
+        entries: [{ name: "scratch.txt" }],
+      });
+      const watch = await request(`/v1/sessions/root/files/watch?${binding}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          revision: 1,
+          absolutePath: file,
+          watches: [{ root: "session", dir: "" }],
+        }),
+      });
+      expect(watch.status).toBe(200);
+      expect(await watch.json()).toMatchObject({
+        activeCount: 1,
+        rejected: [],
+      });
+    });
+  });
+
   it.each([false, true])(
     "opens the authenticated workspace file only while its scope is current (move during detection: %s)",
     async (moveDuringDetection) => {
