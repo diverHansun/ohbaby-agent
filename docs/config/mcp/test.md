@@ -408,24 +408,11 @@ it('should accept headers', () => {
 
 ---
 
-### 4.3 SSE配置Schema测试
+### 4.3 历史 SSE 迁移
 
-```typescript
-describe('McpSseConfigSchema', () => {
-  it('should accept valid sse config', () => {
-    const config = {
-      type: 'sse',
-      url: 'https://sse.example.com'
-    }
-
-    const result = McpSseConfigSchema.parse(config)
-
-    expect(result.type).toBe('sse')
-  })
-})
-```
-
----
+- 严格验证拒绝新写的 `sse` 并提供迁移指引。
+- 历史 SSE 条目和合法条目共存时，合法条目照常连接。检查禁用状态、项目同名覆盖及插件优先级。
+- 全局设置读取、更新和删除可继续操作，状态接口提供脱敏后的迁移指引。
 
 ### 4.4 联合Schema测试
 
@@ -433,10 +420,10 @@ describe('McpSseConfigSchema', () => {
 
 ```typescript
 describe('McpServerConfigSchema', () => {
-  it('should correctly discriminate by type', () => {
+  it('should accept supported transports', () => {
     const stdioConfig = {
       type: 'stdio',
-      command: ['test']
+      command: 'test'
     }
     const httpConfig = {
       type: 'http',
@@ -449,7 +436,7 @@ describe('McpServerConfigSchema', () => {
 
     expect(() => McpServerConfigSchema.parse(stdioConfig)).not.toThrow()
     expect(() => McpServerConfigSchema.parse(httpConfig)).not.toThrow()
-    expect(() => McpServerConfigSchema.parse(sseConfig)).not.toThrow()
+    expect(() => McpServerConfigSchema.parse(sseConfig)).toThrow(/Legacy SSE transport/)
   })
 })
 ```
@@ -460,7 +447,7 @@ describe('McpServerConfigSchema', () => {
 it('should reject invalid type', () => {
   const config = {
     type: 'invalid',
-    command: ['test']
+    command: 'test'
   }
 
   expect(() => McpServerConfigSchema.parse(config))

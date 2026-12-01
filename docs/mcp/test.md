@@ -1,5 +1,7 @@
 # mcp 模块 test.md
 
+> **版本说明（v1 历史基线）**：本文档保留 v1 时期的测试策略记录。v2 目标测试策略（Modern / Legacy 双纪元真实 `InMemoryTransport` 测试、废弃 `sse` 拒绝测试、`src/mcp/core/` 导入边界守卫测试）见 [v2/test.md](./v2/test.md) 与 [改造规划](../problem-lists/2026-11-30-mcp-sdk-v2-and-core-decoupling/README.md)。
+
 本文档描述 `mcp` 模块的测试策略与测试用例。
 
 ---

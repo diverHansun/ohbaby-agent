@@ -30,7 +30,7 @@
 
 使用Zod定义清晰的配置类型，包括：
 - Stdio类型MCP服务器配置（command、env、cwd）
-- HTTP/SSE类型MCP服务器配置（url、headers）
+- Streamable HTTP 类型 MCP 服务器配置（`url`、`headers`）
 - 通用配置（enabled、trust、timeout、工具过滤）
 
 ### 2. 从配置文件加载MCP配置
@@ -46,9 +46,9 @@
 ### 4. 验证配置完整性和有效性
 
 检查：
-- type字段必须为'stdio'、'http'或'sse'之一
+- `type` 支持 `stdio`、`http` 和 `http_streamable`。旧 `sse` 条目单独标记为不可用。
 - stdio类型必须有command字段
-- http/sse类型必须有url字段
+- Streamable HTTP 配置需要服务端提供的 `url`。
 - timeout必须为正整数
 - enabled/trust必须为布尔值
 

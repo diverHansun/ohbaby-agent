@@ -1,5 +1,7 @@
 # mcp 模块 dfd-interface.md
 
+> **版本说明（v1 历史基线）**：本文档保留 v1 时期的数据流与接口记录。v2 目标数据流与接口（SDK v2 双纪元 `auto` 协商、外层总截止时间、`listChanged` 统一监听、`cacheMode: "refresh"`、`src/mcp/core/` 依赖注入装配契约）见 [v2/dfd-interface.md](./v2/dfd-interface.md) 与 [改造规划](../problem-lists/2026-11-30-mcp-sdk-v2-and-core-decoupling/README.md)。
+
 本文档描述 `mcp` 模块的数据流和对外接口。
 
 ---

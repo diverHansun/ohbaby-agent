@@ -1,5 +1,7 @@
 # mcp 模块 architecture.md
 
+> **版本说明（v1 历史基线）**：本文档保留基于 `@modelcontextprotocol/sdk` v1 的原始架构记录（其中 `runtimePromptsProvider` 已由 `services/reminder/mcp-catalog.ts` 替代）。v2 目标架构（SDK v2 双纪元协商、删除废弃 `sse`、`src/mcp/core/` 零业务反向依赖底座与导入边界守卫）见 [v2/architecture.md](./v2/architecture.md) 与 [改造规划](../problem-lists/2026-11-30-mcp-sdk-v2-and-core-decoupling/README.md)。
+
 本文档描述 `mcp` 模块的内部架构。当前实现以 Anthropic / MCP 开放标准为主：ohbaby-agent 作为 MCP Host，在每个 workspace 内维护多个 MCP Client，每个 Client 连接一个 MCP Server。Server 可以暴露 tools、resources、prompts 等上下文能力。
 
 ---

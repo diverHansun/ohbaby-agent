@@ -1,5 +1,7 @@
 # mcp 模块 data-model.md
 
+> **版本说明（v1 历史基线）**：本文档保留 v1 时期的数据模型记录。v2 目标数据模型（移除 `McpSseConfig`、新增 `McpProtocolMode` / `McpProtocolEra`、分离 `src/mcp/core/types.ts` 纯底座类型、更新 `McpSdkClient` v2 形态）见 [v2/data-model.md](./v2/data-model.md) 与 [改造规划](../problem-lists/2026-11-30-mcp-sdk-v2-and-core-decoupling/README.md)。
+
 本文档定义 `mcp` 模块的核心数据类型与概念。
 
 ---

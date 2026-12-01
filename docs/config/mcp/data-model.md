@@ -23,7 +23,7 @@
 当前配置支持的传输方式：
 - Stdio: 本地进程通信
 - HTTP / HTTP Streamable: 基于 HTTP 的 Streamable 传输，`http_streamable` 为显式写法，`http` 为兼容写法
-- SSE: Server-Sent Events 传输，用于兼容旧 server
+- 旧 `sse` 为独立的历史 HTTP+SSE 传输，遇到旧条目时按条隔离。
 
 ---
 
@@ -54,11 +54,11 @@ interface McpStdioConfig {
 ohbaby-agent 采用**主流格式**（分离的 `command` 和 `args`），与以下工具保持一致：
 - Claude Desktop
 - Cursor
-- VS Code Copilot
+- VS Code Copilot（服务器条目的常见字段相似，编辑器配置的顶层字段为 `servers`）
 - Cline
 - Amazon Q Developer
 
-此格式也是 MCP 官方文档推荐的标准格式。
+MCP 官方本地服务器指南中的 Claude Desktop 示例采用这种结构。复制第三方配置时，顶层字段、变量展开与客户端专属字段需要按实际格式转换。
 
 ### 2.2 HTTP类型配置
 
@@ -75,25 +75,14 @@ interface McpHttpConfig {
 }
 ```
 
-### 2.3 SSE类型配置
+### 2.3 历史 SSE 条目
 
-```typescript
-interface McpSseConfig {
-  type: 'sse'                        // 显式类型标识
-  url: string                        // 服务器URL
-  headers?: Record<string, string>   // HTTP请求头
-  enabled?: boolean                  // 是否启用（默认true）
-  trust?: boolean                    // 是否信任（默认false）
-  timeout?: number                   // 连接和工具发现超时（毫秒，默认10000）
-  includeTools?: string[]            // 工具白名单
-  excludeTools?: string[]            // 工具黑名单
-}
-```
+当前配置 schema 拒绝新增 `sse` 条目。运行时保留历史条目名称和来源用于显示状态；其余合法配置仍按原顺序合并。
 
 ### 2.4 联合类型
 
 ```typescript
-type McpServerConfig = McpStdioConfig | McpHttpConfig | McpSseConfig
+type McpServerConfig = McpStdioConfig | McpHttpConfig
 ```
 
 ### 2.5 完整配置对象
@@ -139,23 +128,10 @@ export const McpHttpConfigSchema = z.object({
   excludeTools: z.array(z.string()).optional(),
 }).strict()
 
-// SSE配置Schema
-export const McpSseConfigSchema = z.object({
-  type: z.literal('sse'),
-  url: z.string().url().describe('SSE URL of MCP server'),
-  headers: z.record(z.string(), z.string()).optional(),
-  enabled: z.boolean().optional().default(true),
-  trust: z.boolean().optional().default(false),
-  timeout: z.number().int().positive().optional().default(10000),
-  includeTools: z.array(z.string()).optional(),
-  excludeTools: z.array(z.string()).optional(),
-}).strict()
-
 // 联合Schema
 export const McpServerConfigSchema = z.union([
   McpStdioConfigSchema,
   McpHttpConfigSchema,
-  McpSseConfigSchema,
 ])
 
 // 完整配置Schema
@@ -169,7 +145,6 @@ export const McpServersConfigSchema = z.object({
 ```typescript
 export type McpStdioConfig = z.infer<typeof McpStdioConfigSchema>
 export type McpHttpConfig = z.infer<typeof McpHttpConfigSchema>
-export type McpSseConfig = z.infer<typeof McpSseConfigSchema>
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>
 export type McpServersConfig = z.infer<typeof McpServersConfigSchema>
 ```
@@ -182,7 +157,7 @@ export type McpServersConfig = z.infer<typeof McpServersConfigSchema>
 
 | 字段 | 类型 | 必需 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| type | 'stdio' \| 'http' \| 'http_streamable' \| 'sse' | stdio 可省略 | stdio | 传输类型标识 |
+| type | 'stdio' \| 'http' \| 'http_streamable' | stdio 可省略 | stdio | 传输类型标识 |
 | enabled | boolean | 否 | true | 是否启用该MCP服务器 |
 | trust | boolean | 否 | false | 是否信任（跳过额外确认） |
 | timeout | number | 否 | 10000 | 连接和工具发现超时（毫秒） |
@@ -198,11 +173,11 @@ export type McpServersConfig = z.infer<typeof McpServersConfigSchema>
 | env | Record<string, string> | 否 | 显式子进程环境覆盖；默认只继承 SDK 安全环境和代理白名单 |
 | cwd | string | 否 | 进程工作目录 |
 
-### 4.3 HTTP/SSE特有字段
+### 4.3 Streamable HTTP 字段
 
 | 字段 | 类型 | 必需 | 说明 |
 |------|------|------|------|
-| url | string | 是 | MCP服务器的HTTP/SSE端点URL |
+| url | string | 是 | MCP服务器的Streamable HTTP 端点 URL |
 | headers | Record<string, string> | 否 | HTTP请求头（如Authorization） |
 
 ---
@@ -265,7 +240,7 @@ export type McpServersConfig = z.infer<typeof McpServersConfigSchema>
   "mcpServers": {
     "github": {
       "type": "http_streamable",
-      "url": "https://api.github.com/mcp",
+      "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
         "Authorization": "Bearer ghp_xxxxxxxxxxxx",
         "Accept": "application/json"
@@ -278,20 +253,9 @@ export type McpServersConfig = z.infer<typeof McpServersConfigSchema>
 }
 ```
 
-### 5.3 SSE远程服务器
+### 5.3 迁移旧 SSE 服务器
 
-```json
-{
-  "mcpServers": {
-    "weather": {
-      "type": "sse",
-      "url": "https://weather-api.example.com/mcp",
-      "enabled": true,
-      "includeTools": ["get_weather", "get_forecast"]
-    }
-  }
-}
-```
+改用服务商提供的 Streamable HTTP 地址，并将 `type` 设为 `http`。仅提供旧 SSE 地址的服务可通过 stdio 桥接，或移除该条目。
 
 ### 5.4 混合配置
 
@@ -320,10 +284,10 @@ export type McpServersConfig = z.infer<typeof McpServersConfigSchema>
 
 ### 6.1 类型验证
 
-- type字段必须是'stdio'、'http'、'http_streamable'或'sse'之一；stdio可省略
+- `type` 支持 `stdio`、`http` 和 `http_streamable`，省略时使用 `stdio`
 - 根据type字段验证必需字段：
   - stdio: 必须有command
-  - http/http_streamable/sse: 必须有url
+  - http/http_streamable: 必须有url
 
 ### 6.2 值范围验证
 

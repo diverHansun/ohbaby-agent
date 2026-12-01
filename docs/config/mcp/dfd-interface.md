@@ -83,14 +83,12 @@ export async function loadMcpConfig(): Promise<McpServersConfig>
 // 配置类型
 export type { McpStdioConfig } from './types.js'
 export type { McpHttpConfig } from './types.js'
-export type { McpSseConfig } from './types.js'
 export type { McpServerConfig } from './types.js'
 export type { McpServersConfig } from './types.js'
 
 // Schema导出（供测试或高级用户使用）
 export { McpStdioConfigSchema } from './types.js'
 export { McpHttpConfigSchema } from './types.js'
-export { McpSseConfigSchema } from './types.js'
 export { McpServerConfigSchema } from './types.js'
 export { McpServersConfigSchema } from './types.js'
 ```
@@ -297,7 +295,7 @@ mcp 模块
   "mcpServers": {
     "github": {
       "type": "http",
-      "url": "https://api.github.com/mcp",
+      "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
         "Authorization": "Bearer ghp_global_token"
       }
@@ -320,7 +318,7 @@ mcp 模块
   "mcpServers": {
     "github": {
       "type": "http",
-      "url": "https://api.github.com/mcp",
+      "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
         "Authorization": "Bearer ghp_project_token"
       },
@@ -342,7 +340,7 @@ mcp 模块
   "mcpServers": {
     "github": {
       "type": "http",
-      "url": "https://api.github.com/mcp",
+      "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
         "Authorization": "Bearer ghp_project_token"
       },

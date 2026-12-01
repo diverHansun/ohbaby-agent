@@ -100,9 +100,9 @@ loadMcpConfig({
 
 `http` 和 `http_streamable` 都会创建 `StreamableHTTPClientTransport`。
 
-### legacy SSE
+### 旧 SSE 配置迁移
 
-`sse` 仍被 schema 接受，用于旧 MCP server 兼容；新增 server 应优先使用 `http_streamable`。
+严格校验拒绝新写的 `sse`。启动时先识别历史条目，沿用项目覆盖全局的顺序，仅将生效的旧条目标为失败或禁用。状态 API 和已取得工作目录的设置页会显示迁移指引。全局设置 API 支持覆盖迁移或删除旧条目。
 
 ---
 
@@ -127,7 +127,7 @@ loadMcpConfig({
 - `mcpServers` 必须是对象。
 - server name 不能为空，不能带首尾空白。
 - stdio `command` 必须是非空字符串，`args` 是字符串数组。
-- streamable HTTP / SSE `url` 必须是有效 URL。
+- Streamable HTTP `url` 必须是有效 URL。
 - schema 使用 `strict()`，未知字段会报错。
 - 缺失配置文件返回空配置，不视为错误。
 

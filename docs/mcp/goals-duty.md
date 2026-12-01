@@ -1,5 +1,7 @@
 # mcp 模块 goals-duty.md
 
+> **版本说明（v1 历史基线）**：本文档保留基于 `@modelcontextprotocol/sdk` v1 的原始设计。v2 目标设计（升级 `@modelcontextprotocol/client@^2.4.0` 支持 `2026-07-28` 并兼容 v1 协议、移除废弃 `sse` 传输、解耦 `src/mcp/core/` 反向依赖、明确不注入 `metadata.instructions`）见 [v2/goals-duty.md](./v2/goals-duty.md) 与 [改造规划](../problem-lists/2026-11-30-mcp-sdk-v2-and-core-decoupling/README.md)。
+
 本文档定义 `mcp` 模块的设计目标与职责边界。
 
 ---
