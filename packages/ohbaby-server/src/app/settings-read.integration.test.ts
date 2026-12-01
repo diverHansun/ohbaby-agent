@@ -12,7 +12,7 @@ import {
   createInProcessUiBackendClient,
   createPersistentUiBackendClient,
 } from "ohbaby-agent";
-import { McpManager } from "../../../ohbaby-agent/src/mcp/core/manager.js";
+import { McpManager } from "../../../ohbaby-agent/src/mcp/index.js";
 import { createDaemonServerApp } from "./create-app.js";
 
 async function json(file: string, value: unknown): Promise<void> {

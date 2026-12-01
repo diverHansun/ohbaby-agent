@@ -1,26 +1,20 @@
-import type { McpServerConfig } from "../../config/index.js";
-import {
-  loadMcpConfigWithOrigins,
-  type McpConfigWithOrigins,
-  type McpConfigOrigin,
-} from "../../config/mcp/loaders.js";
-import { isDefaultDirectory, resolveOhbabyHome } from "../../paths/index.js";
 import { McpClient } from "./client.js";
-import { adaptMcpTool } from "../integration/tool-adapter.js";
 import type {
   McpCallToolResult,
   McpClientLike,
   McpClientStatus,
+  McpCoreConfigOrigin,
+  McpCoreConfigWithOrigins,
+  McpCoreManagerOptions,
+  McpCoreServerConfig,
   McpGetPromptResult,
   McpManagerChangeListener,
-  McpManagerOptions,
   McpPluginServerContribution,
   McpReadResourceResult,
   McpServerPromptDefinition,
   McpServerResourceDefinition,
-  McpTool,
   McpToolDefinition,
-} from "../types.js";
+} from "./types.js";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -28,7 +22,7 @@ function errorMessage(error: unknown): string {
 
 function shouldIncludeTool(
   tool: McpToolDefinition,
-  config: McpServerConfig,
+  config: McpCoreServerConfig,
 ): boolean {
   if (config.includeTools && !config.includeTools.includes(tool.name)) {
     return false;
@@ -39,85 +33,47 @@ function shouldIncludeTool(
   return true;
 }
 
-export class McpManager {
-  private static readonly instances = new Map<string, McpManager>();
-
+export class McpManager<TTool> {
   private readonly clients = new Map<string, McpClientLike>();
+  private readonly failedConnectionCleanups = new Set<Promise<void>>();
   private readonly clientToolUnsubscribers = new Map<string, () => void>();
   private readonly pluginServerConfigs = new Map<
     string,
     McpPluginServerContribution
   >();
-  private readonly serverConfigs = new Map<string, McpServerConfig>();
-  private readonly origins = new Map<string, McpConfigOrigin>();
+  private readonly serverConfigs = new Map<string, McpCoreServerConfig>();
+  private readonly origins = new Map<string, McpCoreConfigOrigin>();
   private readonly statuses = new Map<string, McpClientStatus>();
   private readonly listeners = new Set<McpManagerChangeListener>();
   private readonly loadConfig: (
     workspaceId: string,
-  ) => Promise<McpConfigWithOrigins>;
+  ) => Promise<McpCoreConfigWithOrigins>;
   private readonly createClient: (
     serverName: string,
-    config: McpServerConfig,
+    config: McpCoreServerConfig,
   ) => McpClientLike;
   private readonly onError: (error: unknown) => void;
+  private readonly adaptTool: McpCoreManagerOptions<TTool>["adaptTool"];
   private initPromise: Promise<void> | null = null;
   private invalidationPromise: Promise<void> | null = null;
+  private disposalPromise?: Promise<void>;
   private initialized = false;
   private settingsVersion?: string;
   private pendingSettings?: Promise<string>;
   private generation = 0;
-  private tools: readonly McpTool[] | null = null;
+  private tools: readonly TTool[] | null = null;
 
   constructor(
     readonly workspaceId: string,
-    options: McpManagerOptions = {},
+    options: McpCoreManagerOptions<TTool>,
   ) {
-    this.loadConfig =
-      options.loadConfig ??
-      ((projectDirectory: string): Promise<McpConfigWithOrigins> =>
-        loadMcpConfigWithOrigins({
-          projectDirectory: isDefaultDirectory(projectDirectory)
-            ? null
-            : projectDirectory,
-        }));
+    this.loadConfig = options.loadConfig;
+    this.adaptTool = options.adaptTool;
     this.createClient =
       options.createClient ??
-      ((serverName: string, config: McpServerConfig): McpClientLike =>
+      ((serverName: string, config: McpCoreServerConfig): McpClientLike =>
         new McpClient(serverName, config));
     this.onError = options.onError ?? ((): void => undefined);
-  }
-
-  static getGlobalInstance(options: McpManagerOptions = {}): McpManager {
-    const key = `global:${resolveOhbabyHome()}`;
-    const existing = this.instances.get(key);
-    if (existing) {
-      return existing;
-    }
-    const manager = new McpManager(key, {
-      ...options,
-      loadConfig:
-        options.loadConfig ??
-        ((): Promise<McpConfigWithOrigins> =>
-          loadMcpConfigWithOrigins({ projectDirectory: null })),
-    });
-    this.instances.set(key, manager);
-    return manager;
-  }
-
-  static getInstance(
-    workspaceId: string,
-    options: McpManagerOptions = {},
-  ): McpManager {
-    if (isDefaultDirectory(workspaceId) && !options.loadConfig) {
-      return this.getGlobalInstance(options);
-    }
-    const existing = this.instances.get(workspaceId);
-    if (existing) {
-      return existing;
-    }
-    const manager = new McpManager(workspaceId, options);
-    this.instances.set(workspaceId, manager);
-    return manager;
   }
 
   /** Read the current settings after earlier work finishes. A hash does not encode edit order. */
@@ -154,18 +110,8 @@ export class McpManager {
     return work;
   }
 
-  static resetInstancesForTest(): void {
-    this.instances.clear();
-  }
-
-  static async disposeAll(): Promise<void> {
-    const managers = Array.from(this.instances.values());
-    await Promise.all(managers.map((manager) => manager.dispose()));
-    this.instances.clear();
-  }
-
-  async getAllTools(): Promise<readonly McpTool[]> {
-    let latestTools: readonly McpTool[] = [];
+  async getAllTools(): Promise<readonly TTool[]> {
+    let latestTools: readonly TTool[] = [];
     let listAttempts = 0;
     for (
       let generationChecks = 0;
@@ -181,18 +127,20 @@ export class McpManager {
         return this.tools;
       }
       listAttempts += 1;
-      const tools: McpTool[] = [];
+      const tools: TTool[] = [];
       for (const [serverName, client] of this.clients) {
         try {
           const config = this.serverConfigs.get(serverName) ?? client.config;
           const definitions = await client.listTools();
+          if (this.clients.get(serverName) !== client) continue;
           for (const tool of definitions) {
             if (shouldIncludeTool(tool, config)) {
-              tools.push(adaptMcpTool(tool, client));
+              tools.push(this.adaptTool(tool, client));
             }
           }
           this.statuses.set(serverName, client.getStatus());
         } catch (error) {
+          if (this.clients.get(serverName) !== client) continue;
           this.statuses.set(serverName, {
             error: errorMessage(error),
             status: "failed",
@@ -234,11 +182,13 @@ export class McpManager {
     for (const [serverName, client] of this.clients) {
       try {
         const definitions = await client.listResources?.();
+        if (this.clients.get(serverName) !== client) continue;
         for (const resource of definitions ?? []) {
           resources.push({ ...resource, serverName });
         }
         this.statuses.set(serverName, client.getStatus());
       } catch (error) {
+        if (this.clients.get(serverName) !== client) continue;
         this.statuses.set(serverName, {
           error: errorMessage(error),
           status: "failed",
@@ -267,11 +217,13 @@ export class McpManager {
     for (const [serverName, client] of this.clients) {
       try {
         const definitions = await client.listPrompts?.();
+        if (this.clients.get(serverName) !== client) continue;
         for (const prompt of definitions ?? []) {
           prompts.push({ ...prompt, serverName });
         }
         this.statuses.set(serverName, client.getStatus());
       } catch (error) {
+        if (this.clients.get(serverName) !== client) continue;
         this.statuses.set(serverName, {
           error: errorMessage(error),
           status: "failed",
@@ -311,8 +263,8 @@ export class McpManager {
   async getServerDetails(): Promise<
     readonly {
       name: string;
-      origin: McpConfigOrigin;
-      config: McpServerConfig;
+      origin: McpCoreConfigOrigin;
+      config: McpCoreServerConfig;
     }[]
   > {
     await this.ensureInitialized();
@@ -326,7 +278,7 @@ export class McpManager {
   async getUnsupportedServerDetails(): Promise<
     readonly {
       name: string;
-      origin: McpConfigOrigin;
+      origin: McpCoreConfigOrigin;
       status: Extract<McpClientStatus, { status: "failed" | "disabled" }>;
     }[]
   > {
@@ -351,6 +303,7 @@ export class McpManager {
   }
 
   async reload(): Promise<void> {
+    if (this.disposalPromise) return;
     await this.invalidateAfterConfigChange();
     await this.ensureInitialized();
     await this.notifyChanged();
@@ -373,32 +326,18 @@ export class McpManager {
     await this.notifyChanged();
   }
 
-  async dispose(): Promise<void> {
-    await this.pendingSettings?.catch(this.onError);
-    if (this.invalidationPromise) {
-      await this.invalidationPromise;
-    }
-    for (const unsubscribe of this.clientToolUnsubscribers.values()) {
-      unsubscribe();
-    }
-    this.clientToolUnsubscribers.clear();
-    await Promise.allSettled(
-      Array.from(this.clients.values()).map((client) => client.disconnect()),
-    );
-    this.clients.clear();
-    this.serverConfigs.clear();
-    this.origins.clear();
-    this.statuses.clear();
-    this.tools = null;
-    this.initialized = false;
-    this.initPromise = null;
+  dispose(): Promise<void> {
+    this.disposalPromise ??= Promise.resolve()
+      .then(() => this.pendingSettings?.catch(this.onError))
+      .then(() => this.invalidateAfterConfigChange());
+    return this.disposalPromise;
   }
 
   private async ensureInitialized(): Promise<void> {
-    if (this.invalidationPromise) {
+    while (this.invalidationPromise) {
       await this.invalidationPromise;
     }
-    if (this.initialized) {
+    if (this.disposalPromise || this.initialized) {
       return;
     }
     if (this.initPromise) {
@@ -464,6 +403,12 @@ export class McpManager {
             error: errorMessage(error),
             status: "failed",
           });
+          // A timed-out connect can report failure before its transport finishes closing.
+          const cleanup = client.disconnect().catch(this.onError);
+          this.failedConnectionCleanups.add(cleanup);
+          void cleanup.then(() => {
+            this.failedConnectionCleanups.delete(cleanup);
+          });
           this.onError(error);
         }
       },
@@ -473,14 +418,14 @@ export class McpManager {
   }
 
   private mergePluginServers(
-    config: McpConfigWithOrigins,
-  ): McpConfigWithOrigins {
+    config: McpCoreConfigWithOrigins,
+  ): McpCoreConfigWithOrigins {
     const origins = { ...config.origins };
     const mcpServers = { ...config.mcpServers };
     for (const servers of this.pluginServerConfigs.values()) {
       for (const [serverName, serverConfig] of Object.entries(servers)) {
         if (
-          !Object.hasOwn(mcpServers, serverName) &&
+          !(serverName in mcpServers) &&
           !Object.hasOwn(config.unsupportedServers ?? {}, serverName)
         ) {
           mcpServers[serverName] = serverConfig;
@@ -494,11 +439,11 @@ export class McpManager {
   private async invalidateAfterConfigChange(): Promise<void> {
     this.generation += 1;
     const previousInvalidation = this.invalidationPromise;
-    const pendingInitialization = this.initPromise;
     const invalidationPromise = (async (): Promise<void> => {
       if (previousInvalidation) {
         await previousInvalidation;
       }
+      const pendingInitialization = this.initPromise;
       if (pendingInitialization) {
         try {
           await pendingInitialization;
@@ -518,9 +463,10 @@ export class McpManager {
       this.tools = null;
       this.initialized = false;
       this.initPromise = null;
-      const results = await Promise.allSettled(
-        staleClients.map((client) => client.disconnect()),
-      );
+      const results = await Promise.allSettled([
+        ...staleClients.map((client) => client.disconnect()),
+        ...this.failedConnectionCleanups,
+      ]);
       for (const result of results) {
         if (result.status === "rejected") {
           this.onError(result.reason);
@@ -548,6 +494,7 @@ export class McpManager {
   }
 
   private async notifyChanged(): Promise<void> {
+    if (this.disposalPromise) return;
     await Promise.all([...this.listeners].map(async (listener) => listener()));
   }
 }

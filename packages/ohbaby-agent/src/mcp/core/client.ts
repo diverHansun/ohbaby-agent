@@ -4,18 +4,19 @@ import {
   SdkErrorCode,
   type VersionNegotiationMode,
 } from "@modelcontextprotocol/client";
-import type { McpProtocolMode, McpServerConfig } from "../../config/index.js";
-import { getAgentPackageVersion } from "../../package-version.js";
-import { McpConnectionError, McpToolDiscoveryError } from "../errors.js";
+import { McpConnectionError, McpToolDiscoveryError } from "./errors.js";
 import type {
   McpCallToolRequest,
   McpCallToolResult,
+  McpClientIdentity,
   McpClientLike,
   McpClientOptions,
   McpClientRequestOptions,
   McpClientStatus,
+  McpCoreServerConfig,
   McpGetPromptResult,
   McpPromptDefinition,
+  McpProtocolMode,
   McpReadResourceResult,
   McpResourceDefinition,
   McpServerMetadata,
@@ -23,7 +24,7 @@ import type {
   McpToolsChangedListener,
   McpToolDefinition,
   McpTransport,
-} from "../types.js";
+} from "./types.js";
 import { createTransport } from "./transport.js";
 
 type RequestTiming = Pick<McpClientRequestOptions, "signal" | "timeout">;
@@ -33,28 +34,26 @@ function errorMessage(error: unknown): string {
 }
 
 function createDefaultSdkClient(
+  clientInfo: McpClientIdentity,
   protocol: McpProtocolMode,
   timeout: number,
   onToolsChanged: () => void,
 ): McpSdkClient {
   const mode: VersionNegotiationMode =
     protocol === "2026-07-28" ? { pin: protocol } : protocol;
-  return new Client(
-    { name: "ohbaby-agent", version: getAgentPackageVersion() },
-    {
-      versionNegotiation: {
-        mode,
-        ...(protocol === "auto" && {
-          probe: {
-            timeoutMs: Math.min(5000, Math.max(1, Math.floor(timeout / 2))),
-          },
-        }),
-      },
-      listChanged: {
-        tools: { autoRefresh: false, debounceMs: 0, onChanged: onToolsChanged },
-      },
+  return new Client(clientInfo, {
+    versionNegotiation: {
+      mode,
+      ...(protocol === "auto" && {
+        probe: {
+          timeoutMs: Math.min(5000, Math.max(1, Math.floor(timeout / 2))),
+        },
+      }),
     },
-  );
+    listChanged: {
+      tools: { autoRefresh: false, debounceMs: 0, onChanged: onToolsChanged },
+    },
+  });
 }
 
 function isProbeTimeout(error: unknown): boolean {
@@ -104,17 +103,28 @@ export class McpClient implements McpClientLike {
   private readonly createSdkClient: NonNullable<
     McpClientOptions["createSdkClient"]
   >;
-  private readonly createTransport: (config: McpServerConfig) => McpTransport;
+  private readonly createTransport: (
+    config: McpCoreServerConfig,
+  ) => McpTransport;
 
   constructor(
     readonly name: string,
-    readonly config: McpServerConfig,
+    readonly config: McpCoreServerConfig,
     options: McpClientOptions = {},
   ) {
+    const clientInfo = options.clientInfo ?? {
+      name: "ohbaby-mcp",
+      version: "0.0.0",
+    };
     this.createSdkClient =
       options.createSdkClient ??
       (({ protocol, onToolsChanged }): McpSdkClient =>
-        createDefaultSdkClient(protocol, config.timeout, onToolsChanged));
+        createDefaultSdkClient(
+          clientInfo,
+          protocol,
+          config.timeout,
+          onToolsChanged,
+        ));
     this.createTransport = options.createTransport ?? createTransport;
     if (!config.enabled) {
       this.status = { status: "disabled" };

@@ -17,7 +17,7 @@ import { createBashTool } from "../../../packages/ohbaby-agent/src/tools/bash.js
 import { ShellJobRegistry } from "../../../packages/ohbaby-agent/src/shell-jobs/registry.js";
 import { Shell } from "../../../packages/ohbaby-agent/src/shell/index.js";
 import type { ToolExecutionContext } from "../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
-import { McpClient } from "../../../packages/ohbaby-agent/src/mcp/core/client.js";
+import { McpClient } from "../../../packages/ohbaby-agent/src/mcp/index.js";
 import {
   getProxyConfigurationSnapshot,
   installSystemProxy,

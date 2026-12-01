@@ -1,8 +1,10 @@
-import { mergeChildProxyEnvironment } from "../../utils/network-proxy/child-environment.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type { McpServerConfig } from "../../config/index.js";
-import type { McpTransport } from "../types.js";
+import type {
+  McpCoreServerConfig,
+  McpTransport,
+  McpTransportOptions,
+} from "./types.js";
 
 function requestInit(
   headers: Record<string, string> | undefined,
@@ -10,14 +12,20 @@ function requestInit(
   return headers ? { headers } : undefined;
 }
 
-export function createTransport(config: McpServerConfig): McpTransport {
+export function createTransport(
+  config: McpCoreServerConfig,
+  options: McpTransportOptions = {},
+): McpTransport {
   if (config.type === "stdio") {
+    const env = options.resolveEnv
+      ? options.resolveEnv(config.env)
+      : config.env;
     return new StdioClientTransport({
       args: config.args,
       command: config.command,
       cwd: config.cwd,
       env: Object.fromEntries(
-        Object.entries(mergeChildProxyEnvironment({}, config.env)).filter(
+        Object.entries(env ?? {}).filter(
           (entry): entry is [string, string] => entry[1] !== undefined,
         ),
       ),

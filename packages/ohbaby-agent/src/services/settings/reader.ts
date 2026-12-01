@@ -7,7 +7,7 @@ import type {
 import type { AgentManager } from "../../agents/manager.js";
 import { redactSettingsError } from "../../config/secrets/redaction.js";
 export { redactSettingsError } from "../../config/secrets/redaction.js";
-import type { McpManager } from "../../mcp/core/manager.js";
+import type { McpManager } from "../../mcp/index.js";
 import type { SkillRegistry } from "../../skill/registry.js";
 
 /** Internal backend capability; HTTP only, outside the UI/JSON-RPC client contract. */

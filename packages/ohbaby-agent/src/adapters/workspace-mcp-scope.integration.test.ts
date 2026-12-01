@@ -15,7 +15,7 @@ import {
   getGlobalMcpConfigPath,
   getProjectMcpConfigPath,
 } from "../config/mcp/loaders.js";
-import { McpManager } from "../mcp/core/manager.js";
+import { McpManager } from "../mcp/index.js";
 import { closeDatabase } from "../services/database/index.js";
 import {
   commitSessionWorkspaceMove,

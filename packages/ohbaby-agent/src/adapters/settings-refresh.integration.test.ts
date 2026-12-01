@@ -17,7 +17,7 @@ import type {
   LLMClientInstance,
 } from "ohbaby-llm";
 import { createInProcessUiBackendClient } from "./ui-inprocess.js";
-import { McpManager } from "../mcp/core/manager.js";
+import { McpManager } from "../mcp/index.js";
 import type { McpServersConfig } from "../config/mcp/types.js";
 import type { McpClientLike } from "../mcp/types.js";
 import {

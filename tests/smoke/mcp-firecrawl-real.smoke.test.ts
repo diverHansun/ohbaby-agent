@@ -3,7 +3,7 @@ import {
   formatToolResultContentForModel,
   projectToolMetadataForModel,
 } from "../../packages/ohbaby-agent/src/core/context/index.js";
-import { McpClient } from "../../packages/ohbaby-agent/src/mcp/core/client.js";
+import { McpClient } from "../../packages/ohbaby-agent/src/mcp/index.js";
 import { adaptMcpTool } from "../../packages/ohbaby-agent/src/mcp/integration/tool-adapter.js";
 
 const runRealFirecrawlSmoke =

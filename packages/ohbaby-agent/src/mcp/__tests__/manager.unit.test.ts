@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { McpServersConfig } from "../../config/index.js";
-import { McpManager } from "../core/manager.js";
+import { McpManager } from "../index.js";
 import type {
   McpCallToolResult,
   McpClientLike,
@@ -127,6 +127,172 @@ function createDeferred(): {
 }
 
 describe("McpManager", () => {
+  it.each(["reload", "dispose"] as const)(
+    "keeps ownership of timed-out client cleanup during %s",
+    async (operation) => {
+      const cleanup = createDeferred();
+      const failed = createFakeClient({
+        name: "local",
+        connectError: new Error("connection deadline exceeded"),
+      });
+      const healthy = createFakeClient({ name: "local" });
+      const disconnect = vi.fn(() => cleanup.promise);
+      const createClient = vi
+        .fn(() => healthy)
+        .mockReturnValueOnce({ ...failed, disconnect });
+      const manager = new McpManager("workspace-a", {
+        createClient,
+        loadConfig: (): Promise<McpServersConfig> =>
+          Promise.resolve({ mcpServers: { local: failed.config } }),
+      });
+
+      expect(await manager.getStatus()).toMatchObject({
+        local: { status: "failed" },
+      });
+      let finished = false;
+      const completion = manager[operation]().then(() => {
+        finished = true;
+      });
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        expect(finished).toBe(false);
+        expect(createClient).toHaveBeenCalledTimes(1);
+      } finally {
+        cleanup.resolve();
+        await completion;
+        await manager.dispose();
+      }
+      expect(createClient).toHaveBeenCalledTimes(
+        operation === "reload" ? 2 : 1,
+      );
+    },
+  );
+
+  it("closes a connection being initialized when disposed", async () => {
+    const started = createDeferred();
+    const finishConnection = createDeferred();
+    const client = createFakeClient({ name: "local" });
+    const disconnect = vi.fn(() => client.disconnect());
+    const manager = new McpManager("workspace-a", {
+      createClient: (): McpClientLike => ({
+        ...client,
+        async connect(): Promise<void> {
+          started.resolve();
+          await finishConnection.promise;
+          await client.connect();
+        },
+        disconnect,
+      }),
+      loadConfig: (): Promise<McpServersConfig> =>
+        Promise.resolve({ mcpServers: { local: client.config } }),
+    });
+    const status = manager.getStatus();
+    await started.promise;
+    const disposes = manager.dispose();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    finishConnection.resolve();
+    await Promise.all([status, disposes]);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start replacement clients when a reload overlaps disposal", async () => {
+    const closing = createDeferred();
+    const allowClose = createDeferred();
+    const client = createFakeClient({ name: "local" });
+    const createClient = vi.fn(
+      (): McpClientLike => ({
+        ...client,
+        disconnect: (): Promise<void> => {
+          closing.resolve();
+          return allowClose.promise;
+        },
+      }),
+    );
+    const manager = new McpManager("workspace-a", {
+      createClient,
+      loadConfig: (): Promise<McpServersConfig> =>
+        Promise.resolve({ mcpServers: { local: client.config } }),
+    });
+
+    await manager.getStatus();
+    const reload = manager.reload();
+    await closing.promise;
+    const disposal = manager.dispose();
+    allowClose.resolve();
+    await Promise.all([reload, disposal]);
+    expect(createClient).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for all queued invalidations before initializing replacements", async () => {
+    const closing = createDeferred();
+    const allowClose = createDeferred();
+    const allowConfig = createDeferred();
+    const client = createFakeClient({ name: "local" });
+    const config = { mcpServers: { local: client.config } };
+    const loadConfig = vi.fn(() => allowConfig.promise.then(() => config));
+    loadConfig.mockResolvedValueOnce(config);
+    const createClient = vi
+      .fn(() => client)
+      .mockReturnValueOnce({
+        ...client,
+        disconnect: () => {
+          closing.resolve();
+          return allowClose.promise;
+        },
+      });
+    const manager = new McpManager("workspace-a", { createClient, loadConfig });
+
+    await manager.getStatus();
+    const first = manager.reload();
+    await closing.promise;
+    const tools = manager.getAllTools();
+    const second = manager.reload();
+    allowClose.resolve();
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } finally {
+      allowConfig.resolve();
+      await Promise.all([first, second, tools]);
+      await manager.dispose();
+    }
+    expect(loadConfig).toHaveBeenCalledTimes(2);
+    expect(createClient).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["getAllTools", "listResources", "listPrompts"] as const)(
+    "discards late %s results when the client is disposed",
+    async (operation) => {
+      const started = createDeferred();
+      const connectionClosed = createDeferred();
+      const listUntilDisconnect = async (): Promise<never> => {
+        started.resolve();
+        await connectionClosed.promise;
+        throw new Error("Connection closed while listing");
+      };
+      const client = createFakeClient({ name: "local" });
+      const manager = new McpManager("workspace-a", {
+        createClient: (): McpClientLike => ({
+          ...client,
+          listTools: listUntilDisconnect,
+          listResources: listUntilDisconnect,
+          listPrompts: listUntilDisconnect,
+          async disconnect(): Promise<void> {
+            connectionClosed.resolve();
+            await client.disconnect();
+          },
+        }),
+        loadConfig: (): Promise<McpServersConfig> =>
+          Promise.resolve({ mcpServers: { local: client.config } }),
+      });
+      const results = manager[operation]();
+      await started.promise;
+      await manager.dispose();
+      expect(await results).toEqual([]);
+      expect(await manager.getStatus()).toEqual({});
+    },
+  );
+
   it("reports unsupported manual servers without connecting a same-name plugin", async () => {
     const config = createFakeClient({ name: "healthy" }).config;
     const error =

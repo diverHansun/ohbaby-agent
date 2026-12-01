@@ -1,8 +1,6 @@
-export { McpClient } from "./core/client.js";
-export { McpManager } from "./core/manager.js";
+export { createTransport, McpClient, McpManager } from "./defaults.js";
 export { generateMcpToolMenuPrompt } from "./system-prompt.js";
 export type { GenerateMcpToolMenuPromptOptions } from "./system-prompt.js";
-export { createTransport } from "./core/transport.js";
 export {
   McpConnectionError,
   McpToolDiscoveryError,
@@ -53,6 +51,7 @@ export type {
   McpPromptDefinition,
   McpPromptMessage,
   McpPluginServerContribution,
+  McpProtocolEra,
   McpReadResourceResult,
   McpResourceContent,
   McpResourceDefinition,
@@ -68,5 +67,6 @@ export type {
   McpToolDefinition,
   McpToolsChangedListener,
   McpTransport,
+  McpTransportOptions,
   ToolAnnotations,
 } from "./types.js";

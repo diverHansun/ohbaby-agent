@@ -20,7 +20,7 @@ import {
   createInProcessUiBackendClient,
   ensureDefaultDirectory,
 } from "ohbaby-agent";
-import { McpManager } from "../../../ohbaby-agent/src/mcp/core/manager.js";
+import { McpManager } from "../../../ohbaby-agent/src/mcp/index.js";
 import { createDaemonHttpServer } from "../runtime/daemon/server.js";
 import { createRemoteUiBackendClient } from "../protocols/jsonrpc/client.js";
 import type {

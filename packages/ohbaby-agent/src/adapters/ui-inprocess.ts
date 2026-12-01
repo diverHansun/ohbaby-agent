@@ -307,7 +307,7 @@ import {
   createUiRuntimeComposition,
   loadConfiguredSkillDirectories,
 } from "./ui-runtime/composition.js";
-import { McpManager } from "../mcp/core/manager.js";
+import { McpManager } from "../mcp/index.js";
 import type { HostLocalSandboxManager } from "./ui-runtime/host-local-environment.js";
 import type { UiRuntimeComposition } from "./ui-runtime/types.js";
 import {

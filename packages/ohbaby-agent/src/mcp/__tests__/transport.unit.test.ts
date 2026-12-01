@@ -1,6 +1,6 @@
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTransport } from "../core/transport.js";
+import { createTransport } from "../index.js";
 import { PROXY_ENVIRONMENT_KEYS } from "../../utils/network-proxy/policy.js";
 
 describe("createTransport", () => {

@@ -18,7 +18,7 @@ import {
 } from "../config/mcp/loaders.js";
 import { isSkillBodyPart } from "../core/message/origin.js";
 import { createDatabaseMessageStore } from "../core/message/database-store.js";
-import { McpManager } from "../mcp/core/manager.js";
+import { McpManager } from "../mcp/index.js";
 import { ensureDefaultDirectory } from "../paths/default-directory.js";
 import { closeDatabase } from "../services/database/index.js";
 import { createPersistentUiBackendClient } from "./ui-persistent.js";
