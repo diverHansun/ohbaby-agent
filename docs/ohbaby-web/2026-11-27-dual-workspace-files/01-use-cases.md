@@ -55,7 +55,7 @@
 - **触发**：在树里的文件或目录上右键，或者按 `Shift+F10` 或菜单键。行尾不放悬停 `⋯` 按钮，保持树面干净。
 - **主流程**：
   1. 弹出菜单，只有两项，各带一个二级菜单（结构见 [03 §4.3](03-ui-layout-style.md#43-右键菜单)）：
-     - **Open in**：Finder（Windows 是 Explorer）、VS Code、Cursor。VS Code 和 Cursor 只在本机装了时显示。
+     - **Open in**：Finder（Windows 是 Explorer）、VS Code、Grok Build（原 Cursor）。VS Code 和 Grok Build 只在本机装了时显示。
      - **Copy**：Absolute path、Relative path、Filename。
   2. 复制和外部打开成功时都不打扰用户，菜单关掉就算完成；失败时在 Notice 里说明。
 - **异常**：

@@ -103,7 +103,7 @@ sequenceDiagram
 | 实时失效事件 | `GET /v1/events`（既有 SSE 复用） | 工作区 SSE | 既有 SSE 订阅参数 | 新增顶层临时性 `DaemonSseEvent` 帧 `files.changed { sessionId, fileGeneration, root, dir, timestamp }`（无 SSE `id`） | 异步服务端定向推送（新增 `sendToClient`） |
 | 搬家通知 | 既有 `GET /v1/events` | 正在查看该会话的客户端 | 无须订阅目录 | `files.scope-changed { sessionId, workspaceDirectory, fileGeneration, timestamp }` | 无 SSE 序号，重连时读最新快照 |
 | 探测外部打开目标 | `GET /v1/files/open-targets` | **Daemon 全局** | Bearer 鉴权 + 本地回环门禁（非回环有效凭据返 `403`，无需 `x-ohbaby-directory`） | `ExternalOpenCapabilities`（含可空 `revealLabel: string \| null`） | 同步 HTTP，全局 60 秒缓存 |
-| 外部打开文件/目录 | `POST /v1/sessions/:sessionId/files/open` | 会话作用域 | Bearer + 本地回环门禁（非回环返 `403`）+ 会话绑定参数；Body: `{ root, path, target: "vscode" \| "cursor" \| "reveal" }` | `{ ok: true }` 或结构化错误 | 同步 HTTP，紧邻 `spawn` 前复验 |
+| 外部打开文件/目录 | `POST /v1/sessions/:sessionId/files/open` | 会话作用域 | Bearer + 本地回环门禁（非回环返 `403`）+ 会话绑定参数；Body: `{ root, path, target: "vscode" \| "grok-build" \| "reveal" }` | `{ ok: true }` 或结构化错误 | 同步 HTTP，紧邻 `spawn` 前复验 |
 | 恢复会话 | `GET /v1/sessions/:id/active-owner` | Daemon 全局，Bearer 鉴权 | 只传会话 ID | 返回 `UiSessionActiveOwner`。有活跃回合时按 `activeRun.directory` 接回输出和审批，用 `activeRun.runId` 核对停止目标。回合结束后按 `nextDirectory` 接续。文件请求使用同一回执里的 `workspaceDirectory` 和 `fileGeneration` | 同步 HTTP，只读 |
 | 归档删前文件统计（Stage 1） | `GET /v1/sessions/:sessionId/archive-impact` | **Daemon 全局**（挂在单工作区提前返回之前） | Bearer 鉴权 + 路径参数 `sessionId`（**原始 ID 必须为已归档普通根会话**；缺 catalog 返 `501`） | `{ scratchFileCount: number }`（不跟软链、不建目录、扫描前后复验；无 `scratch/` 计 0，权限错误不吞成 0） | 同步 HTTP，只读 |
 

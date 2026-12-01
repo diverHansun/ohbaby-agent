@@ -12,7 +12,7 @@ import {
 import { fileError } from "./errors.js";
 
 type Platform = ExternalOpenCapabilities["platform"];
-type EditorId = "vscode" | "cursor";
+type EditorId = "vscode" | "grok-build";
 
 /** A launcher verified on this machine; only `id`/`label` reach the client. */
 interface Launcher {
@@ -46,9 +46,31 @@ export interface ExternalOpenDeps {
   ) => ReturnType<typeof nodeSpawn>;
 }
 
-const LABELS: Record<EditorId, "VS Code" | "Cursor"> = {
+const LABELS: Record<EditorId, "VS Code" | "Grok Build"> = {
   vscode: "VS Code",
-  cursor: "Cursor",
+  "grok-build": "Grok Build",
+};
+
+/**
+ * macOS bundles and their main executable, newest name first. Cursor was
+ * renamed Grok Build in November 2026; an in-place update keeps the old
+ * bundle name, so both are recognised. Windows, Linux and the CLI still ship
+ * as Cursor.
+ */
+const MAC_BUNDLES: Record<EditorId, readonly (readonly [string, string])[]> = {
+  vscode: [["Visual Studio Code.app", "Code"]],
+  "grok-build": [
+    ["Grok Build.app", "Grok Build"],
+    ["Cursor.app", "Cursor"],
+  ],
+};
+const CLI: Record<EditorId, string> = {
+  vscode: "code",
+  "grok-build": "cursor",
+};
+const WINDOWS: Record<EditorId, { folder: string; exe: string }> = {
+  vscode: { folder: "Microsoft VS Code", exe: "Code.exe" },
+  "grok-build": { folder: "cursor", exe: "Cursor.exe" },
 };
 
 async function defaultExists(
@@ -83,9 +105,10 @@ function absoluteOnPlatform(value: string, platform: NodeJS.Platform): boolean {
 }
 
 /**
- * Detects VS Code, Cursor and the file manager, and launches them with a
- * fixed argument array and `shell: false`. Detection is cached briefly so a
- * newly installed editor appears without restarting the daemon.
+ * Detects VS Code, Grok Build (formerly Cursor) and the file manager, and
+ * launches them with a fixed argument array and `shell: false`. Detection is
+ * cached briefly so a newly installed editor appears without restarting the
+ * daemon.
  */
 export class ExternalOpenService {
   private cache?: { readonly at: number; readonly value: Promise<Detected> };
@@ -201,7 +224,7 @@ export class ExternalOpenService {
         ? this.platform
         : "linux";
     const launchers = new Map<ExternalOpenAppId, Launcher>();
-    for (const id of ["vscode", "cursor"] as const) {
+    for (const id of ["vscode", "grok-build"] as const) {
       const launcher = await this.detectEditor(platform, id);
       if (launcher) launchers.set(id, launcher);
     }
@@ -211,7 +234,7 @@ export class ExternalOpenService {
       launchers,
       capabilities: {
         platform,
-        editors: (["vscode", "cursor"] as const)
+        editors: (["vscode", "grok-build"] as const)
           .filter((id) => launchers.has(id))
           .map((id) => ({ id, label: LABELS[id] })),
         revealLabel: reveal?.label ?? null,
@@ -246,38 +269,34 @@ export class ExternalOpenService {
     id: EditorId,
   ): Promise<Launcher | undefined> {
     if (platform === "darwin") {
-      const bundle = id === "vscode" ? "Visual Studio Code.app" : "Cursor.app";
       if (await this.isExecutable("/usr/bin/open")) {
-        for (const parent of [
-          "/Applications",
-          path.posix.join(this.home, "Applications"),
-        ]) {
-          const app = path.posix.join(parent, bundle);
-          const macOS = path.posix.join(app, "Contents", "MacOS");
-          // Older Electron builds use Electron as their bundle executable.
-          const main = id === "vscode" ? "Code" : "Cursor";
-          if (
-            (await this.isExecutable(path.posix.join(macOS, main))) ||
-            (await this.isExecutable(path.posix.join(macOS, "Electron")))
-          ) {
-            return {
-              executable: "/usr/bin/open",
-              args: (target) => ["-a", app, target],
-            };
+        for (const [bundle, main] of MAC_BUNDLES[id])
+          for (const parent of [
+            "/Applications",
+            path.posix.join(this.home, "Applications"),
+          ]) {
+            const app = path.posix.join(parent, bundle);
+            const macOS = path.posix.join(app, "Contents", "MacOS");
+            // Older Electron builds use Electron as their bundle executable.
+            if (
+              (await this.isExecutable(path.posix.join(macOS, main))) ||
+              (await this.isExecutable(path.posix.join(macOS, "Electron")))
+            ) {
+              return {
+                executable: "/usr/bin/open",
+                args: (target) => ["-a", app, target],
+              };
+            }
           }
-        }
       }
-      const binary = (
-        await this.onPath([id === "vscode" ? "code" : "cursor"])
-      )[0];
+      const binary = (await this.onPath([CLI[id]]))[0];
       return binary
         ? { executable: binary, args: (target) => ["--", target] }
         : undefined;
     }
     if (platform === "win32") {
       const api = path.win32;
-      const exe = id === "vscode" ? "Code.exe" : "Cursor.exe";
-      const folder = id === "vscode" ? "Microsoft VS Code" : "cursor";
+      const { folder, exe } = WINDOWS[id];
       const candidates = [
         this.env.LOCALAPPDATA &&
           api.join(this.env.LOCALAPPDATA, "Programs", folder, exe),
@@ -285,9 +304,7 @@ export class ExternalOpenService {
       ];
       candidates.push(...(await this.onPath([exe])));
       // `code.cmd` cannot start with shell: false; use the Code.exe it wraps.
-      for (const script of await this.onPath([
-        id === "vscode" ? "code.cmd" : "cursor.cmd",
-      ]))
+      for (const script of await this.onPath([`${CLI[id]}.cmd`]))
         candidates.push(api.join(api.dirname(api.dirname(script)), exe));
       for (const candidate of candidates)
         if (
@@ -298,9 +315,7 @@ export class ExternalOpenService {
           return { executable: candidate, args: (target) => ["--", target] };
       return undefined;
     }
-    const binary = (
-      await this.onPath([id === "vscode" ? "code" : "cursor"])
-    )[0];
+    const binary = (await this.onPath([CLI[id]]))[0];
     if (!binary) return undefined;
     // Preserve the launcher name: multi-call binaries such as snap dispatch by argv[0].
     return { executable: binary, args: (target) => ["--", target] };

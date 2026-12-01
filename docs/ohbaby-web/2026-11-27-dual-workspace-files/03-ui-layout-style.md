@@ -88,7 +88,7 @@
 +--------------------+   +----------------+
 | Open in          > |-->| Finder         |  ← Windows 显示 Explorer，Linux 显示 File Manager
 | Copy             > |   | VS Code        |  ← 本机装了才显示
-+--------------------+   | Cursor         |  ← 本机装了才显示
++--------------------+   | Grok Build     |  ← 本机装了才显示
                          +----------------+
 
                          +----------------+
@@ -138,7 +138,7 @@
 | 会话文件（`scratch/`） | `Session files` | 有没有项目都叫这个名字 |
 | Files 标签名 | `Files`；同时开着多个 Files 页时改为各自预览的文件名，如 `parser.ts` | 悬停显示相对路径。还没打开文件的页仍叫 `Files` |
 | 预览空白 | `Open files appear here` / `Pick a file in the tree.` | |
-| 打开方式菜单 | `Open in` → `Finder` / `Explorer` / `File Manager`、`VS Code`、`Cursor` | 文件管理器的名字按后端返回的平台决定 |
+| 打开方式菜单 | `Open in` → `Finder` / `Explorer` / `File Manager`、`VS Code`、`Grok Build`（原 Cursor） | 文件管理器的名字按后端返回的平台决定 |
 | 复制菜单 | `Copy` → `Absolute path`、`Relative path`、`Filename` | |
 | 复制成功 | `Copied` | 只用于预览顶部的复制按钮：图标就地变成对勾，约 1.5 秒。右键菜单里的复制成功不提示 |
 | 复制失败 | `Copy failed` | 预览顶部按钮沿用现有 `CopyButton`；右键菜单里的复制失败走 Notice |

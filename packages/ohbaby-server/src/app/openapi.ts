@@ -1798,7 +1798,7 @@ export function createOpenApiDocument(
           requestBody: jsonBody({
             root: fileRoot,
             path: string,
-            target: { enum: ["vscode", "cursor", "reveal"] },
+            target: { enum: ["vscode", "grok-build", "reveal"] },
           }),
           summary:
             "Open a verified file or directory with a detected application",

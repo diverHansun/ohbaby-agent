@@ -59,7 +59,7 @@ const FILE_HEADERS = {
 
 const OPEN_TARGETS: readonly ExternalOpenAppId[] = [
   "vscode",
-  "cursor",
+  "grok-build",
   "reveal",
 ];
 

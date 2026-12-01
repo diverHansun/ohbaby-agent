@@ -458,7 +458,7 @@ describe("BrowserDaemonClient files methods", () => {
           Response.json({
             ok: true,
             platform: "darwin",
-            editors: [{ id: "cursor", label: "Cursor" }],
+            editors: [{ id: "grok-build", label: "Grok Build" }],
             revealLabel: "Show in Finder",
           }),
         );
@@ -520,7 +520,7 @@ describe("BrowserDaemonClient files methods", () => {
       const targets = await browser.getOpenTargets();
       expect(targets).toEqual({
         platform: "darwin",
-        editors: [{ id: "cursor", label: "Cursor" }],
+        editors: [{ id: "grok-build", label: "Grok Build" }],
         revealLabel: "Show in Finder",
       });
       expect("ok" in targets).toBe(false);

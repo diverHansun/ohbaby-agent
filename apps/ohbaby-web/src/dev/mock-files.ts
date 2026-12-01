@@ -424,7 +424,7 @@ export const mockSessionFiles: SessionFilesApi = {
       platform: "darwin",
       editors: [
         { id: "vscode", label: "VS Code" },
-        { id: "cursor", label: "Cursor" },
+        { id: "grok-build", label: "Grok Build" },
       ],
       revealLabel: "Show in Finder",
     });

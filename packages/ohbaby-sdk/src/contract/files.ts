@@ -90,13 +90,13 @@ export interface WatchSyncResult {
   readonly rejected: readonly (WatchTarget & { readonly code: string })[];
 }
 
-export type ExternalOpenAppId = "vscode" | "cursor" | "reveal";
+export type ExternalOpenAppId = "vscode" | "grok-build" | "reveal";
 
 export interface ExternalOpenCapabilities {
   readonly platform: "darwin" | "win32" | "linux";
   readonly editors: readonly {
-    readonly id: "vscode" | "cursor";
-    readonly label: "VS Code" | "Cursor";
+    readonly id: "vscode" | "grok-build";
+    readonly label: "VS Code" | "Grok Build";
   }[];
   /** Null when no file manager can be launched on this machine. */
   readonly revealLabel: string | null;

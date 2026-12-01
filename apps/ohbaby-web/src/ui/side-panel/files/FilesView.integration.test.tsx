@@ -556,7 +556,7 @@ describe("Files view", () => {
       {
         targets: {
           platform: "darwin",
-          editors: [{ id: "cursor", label: "Cursor" }],
+          editors: [{ id: "grok-build", label: "Grok Build" }],
           revealLabel: "Show in Finder",
         },
         onCopy,
@@ -603,12 +603,12 @@ describe("Files view", () => {
       await Promise.resolve();
     });
     await click(button(document.body, "Open in"));
-    expect(items().slice(2)).toEqual(["Finder", "Cursor"]);
-    await click(button(document.body, "Cursor"));
+    expect(items().slice(2)).toEqual(["Finder", "Grok Build"]);
+    await click(button(document.body, "Grok Build"));
     expect(onOpenIn).toHaveBeenCalledWith(
       { root: "workspace", path: "docs/a.md" },
-      "cursor",
-      "Cursor",
+      "grok-build",
+      "Grok Build",
     );
   });
 

@@ -41,4 +41,4 @@
 
 - 开发阶段：`pnpm vitest run packages/ohbaby-server/src/files packages/ohbaby-server/src/protocols/web/routes/files.integration.test.ts`
 - 合入前门禁：`pnpm typecheck && pnpm lint && pnpm test`
-- 跨平台手工验证：在 macOS 上实测 `Show in Finder` 与 `Open in VS Code / Cursor`；Windows 启动逻辑通过参数契约单测与 Windows 环境走查确认。
+- 跨平台手工验证：在 macOS 上实测 `Show in Finder` 与 `Open in VS Code / Grok Build`；Windows 启动逻辑通过参数契约单测与 Windows 环境走查确认。

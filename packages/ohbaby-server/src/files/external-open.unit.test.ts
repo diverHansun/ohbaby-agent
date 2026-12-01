@@ -108,6 +108,20 @@ describe("external editor and file manager handoff", () => {
     );
   });
 
+  it("offers Grok Build under its new bundle name before the legacy Cursor.app", async () => {
+    const renamed = "/Applications/Grok Build.app";
+    const { service, spawn } = fixture("darwin", {}, [
+      "/usr/bin/open",
+      renamed + "/Contents/MacOS/Grok Build",
+      "/Applications/Cursor.app/Contents/MacOS/Cursor",
+    ]);
+    expect((await service.capabilities()).editors).toEqual([
+      { id: "grok-build", label: "Grok Build" },
+    ]);
+    await open(service, "/work/a.md", "grok-build");
+    expect(spawn.mock.calls[0]?.[1]).toEqual(["-a", renamed, "/work/a.md"]);
+  });
+
   it("reports when macOS open starts but cannot hand the file to the cached editor", async () => {
     const editor = "/Applications/Cursor.app/Contents/MacOS/Cursor";
     const { service, files, spawn } = fixture("darwin", {}, [
@@ -125,7 +139,7 @@ describe("external editor and file manager handoff", () => {
       return child;
     });
     await expect(
-      open(service, "/work/note.md", "cursor"),
+      open(service, "/work/note.md", "grok-build"),
     ).rejects.toMatchObject({
       code: "OPEN_TARGET_UNAVAILABLE",
       status: 400,
@@ -178,7 +192,7 @@ describe("external editor and file manager handoff", () => {
         code: "INVALID_FILE_PATH",
       });
     }
-    await expect(open(service, file, "cursor")).rejects.toMatchObject({
+    await expect(open(service, file, "grok-build")).rejects.toMatchObject({
       code: "OPEN_TARGET_UNAVAILABLE",
       status: 400,
     });
@@ -189,7 +203,7 @@ describe("external editor and file manager handoff", () => {
     const dir = String.raw`D:\editors`;
     const { service } = fixture("win32", { Path: dir }, [dir + "\\Cursor.exe"]);
     expect((await service.capabilities()).editors).toEqual([
-      { id: "cursor", label: "Cursor" },
+      { id: "grok-build", label: "Grok Build" },
     ]);
   });
 

@@ -103,14 +103,14 @@ export interface WatchSyncResult {
 ### 1.5 `ExternalOpenTarget`（外部打开能力）
 
 ```ts
-export type ExternalOpenAppId = "vscode" | "cursor" | "reveal";
+export type ExternalOpenAppId = "vscode" | "grok-build" | "reveal";
 
 export interface ExternalOpenCapabilities {
   readonly platform: "darwin" | "win32" | "linux";
   /** 仅包含本机探测到实际可启动原生可执行文件的编辑器（服务端保存路径，客户端仅收 id/label；Windows 仅有 .cmd 且找不到对应 .exe 时不返回） */
   readonly editors: ReadonlyArray<{
-    readonly id: "vscode" | "cursor";
-    readonly label: "VS Code" | "Cursor";
+    readonly id: "vscode" | "grok-build";
+    readonly label: "VS Code" | "Grok Build";
   }>;
   /** 可用时为 "Show in Finder" / "Show in Explorer" / "Open Containing Folder"；Linux 无可用桌面/xdg-open 时返回 null，前端隐藏定位菜单项并调整超限提示 */
   readonly revealLabel: string | null;
