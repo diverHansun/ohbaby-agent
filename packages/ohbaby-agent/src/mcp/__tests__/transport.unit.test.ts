@@ -1,3 +1,4 @@
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTransport } from "../core/transport.js";
 import { PROXY_ENVIRONMENT_KEYS } from "../../utils/network-proxy/policy.js";
@@ -16,28 +17,50 @@ describe("createTransport", () => {
     vi.unstubAllEnvs();
   });
 
-  it("passes only explicit stdio env values to the SDK transport", () => {
+  it("passes explicit stdio env and proxy settings without inheriting secrets", async () => {
     vi.stubEnv("OHBABY_MCP_SECRET", "do-not-forward");
 
     const transport = createTransport({
-      args: [],
-      command: "node",
+      args: [
+        "-e",
+        `
+const { MCP_ALLOWED, NO_PROXY, OHBABY_MCP_SECRET } = process.env;
+process.stdout.write(JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  result: { MCP_ALLOWED, NO_PROXY, OHBABY_MCP_SECRET },
+}) + "\\n");
+process.stdin.resume();
+`,
+      ],
+      command: process.execPath,
       enabled: true,
       env: { MCP_ALLOWED: "yes" },
       timeout: 5000,
       trust: false,
       type: "stdio",
     });
-    const serverParams = (
-      transport as unknown as {
-        readonly _serverParams: { readonly env?: Record<string, string> };
-      }
-    )._serverParams;
-
-    expect(serverParams.env).toMatchObject({
-      MCP_ALLOWED: "yes",
-      NO_PROXY: "localhost,127.0.0.1,::1,127.0.0.0/8",
+    if (!(transport instanceof StdioClientTransport))
+      throw new Error("Expected the SDK's stdio transport");
+    const message = new Promise<unknown>((resolve, reject) => {
+      transport.onmessage = resolve;
+      transport.onerror = reject;
+      transport.onclose = (): void => {
+        reject(new Error("The stdio fixture exited before reporting its env"));
+      };
     });
-    expect(serverParams.env).not.toHaveProperty("OHBABY_MCP_SECRET");
+    try {
+      const [, response] = await Promise.all([transport.start(), message]);
+      expect(response).toEqual({
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          MCP_ALLOWED: "yes",
+          NO_PROXY: "localhost,127.0.0.1,::1,127.0.0.0/8",
+        },
+      });
+    } finally {
+      await transport.close();
+    }
   });
 });

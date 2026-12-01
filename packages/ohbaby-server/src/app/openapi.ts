@@ -118,6 +118,12 @@ export function createOpenApiDocument(
     enabled: { type: "boolean" },
     trust: { type: "boolean" },
     timeout: positiveInteger,
+    protocol: {
+      type: "string",
+      enum: ["auto", "2026-07-28", "legacy"],
+      description:
+        "Negotiation mode for this MCP server. Connections use auto when no mode is saved.",
+    },
     includeTools: strings,
     excludeTools: strings,
     command: string,
@@ -346,7 +352,7 @@ export function createOpenApiDocument(
       type: "object",
       additionalProperties: false,
       description:
-        "Partial update; new servers default to stdio and require a command, HTTP transports require a URL. Save does not reconnect loaded instances.",
+        "Partial update; new servers default to stdio and require a command, HTTP transports require a URL. Omitting protocol keeps the saved mode. Save does not reconnect loaded instances.",
       properties: {
         ...mcpFields,
         env: ref("SettingsSecretPatch"),
@@ -569,7 +575,9 @@ export function createOpenApiDocument(
       description: "Invalid file path, request, or missing binding parameters",
     },
     "401": { description: "Missing or invalid credentials" },
-    "403": { description: "System access denied or path outside the selected root" },
+    "403": {
+      description: "System access denied or path outside the selected root",
+    },
     "404": { description: "File or directory not found" },
     "409": {
       description:
@@ -1819,7 +1827,9 @@ export function createOpenApiDocument(
                   },
                   if: { required: ["absolutePath"] },
                   then: {
-                    not: { anyOf: [{ required: ["root"] }, { required: ["path"] }] },
+                    not: {
+                      anyOf: [{ required: ["root"] }, { required: ["path"] }],
+                    },
                   },
                   else: { required: ["root", "path"] },
                 },

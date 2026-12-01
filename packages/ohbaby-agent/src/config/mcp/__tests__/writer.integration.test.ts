@@ -221,6 +221,60 @@ it("rejects new legacy SSE transport patches with the migration issue", () => {
   }
 });
 
+it.each([
+  { transport: "stdio", command: "node" },
+  { transport: "http", url: "https://example.com/mcp" },
+  { transport: "http_streamable", url: "https://example.com/mcp" },
+] as const)(
+  "round-trips the optional $transport protocol setting",
+  async (server) => {
+    const configPath = getGlobalMcpConfigPath();
+    await expect(
+      writer.updateGlobalMcpServer("test", server),
+    ).resolves.not.toHaveProperty("protocol");
+    expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty(
+      "mcpServers.test.protocol",
+    );
+    await expect(writer.readGlobalMcpServers()).resolves.toMatchObject([
+      { name: "test" },
+    ]);
+    expect((await writer.readGlobalMcpServers())[0]).not.toHaveProperty(
+      "protocol",
+    );
+
+    for (const protocol of ["auto", "2026-07-28", "legacy"] as const) {
+      await expect(
+        writer.updateGlobalMcpServer("test", { protocol }),
+      ).resolves.toHaveProperty("protocol", protocol);
+      expect(JSON.parse(await readFile(configPath, "utf8"))).toHaveProperty(
+        "mcpServers.test.protocol",
+        protocol,
+      );
+      expect((await writer.readGlobalMcpServers())[0]).toHaveProperty(
+        "protocol",
+        protocol,
+      );
+    }
+    await expect(
+      writer.updateGlobalMcpServer("test", { trust: true }),
+    ).resolves.toHaveProperty("protocol", "legacy");
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toHaveProperty(
+      "mcpServers.test.protocol",
+      "legacy",
+    );
+  },
+);
+
+it.each(["2025-11-25", "unknown", null, 1])(
+  "rejects invalid protocol patches (%s)",
+  (protocol) => {
+    const result = writer.McpServerPatchSchema.safeParse({ protocol });
+    expect(result.success).toBe(false);
+    if (!result.success)
+      expect(result.error.issues).toMatchObject([{ path: ["protocol"] }]);
+  },
+);
+
 it("detects project overrides alongside historical entries", async () => {
   const project = join(home, "project");
   await mkdir(join(project, ".ohbaby", "mcp"), { recursive: true });

@@ -46,7 +46,7 @@
     "export-assets:check": "node scripts/generate-session-export-assets.mjs --check"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@tavily/core": "^0.6.4",
     "@vscode/ripgrep": "1.18.0",
     "agent-base": "^7",
@@ -71,6 +71,8 @@
     "tree-sitter-bash": "0.25.0",
     "tree-sitter-powershell": "0.25.10",
     "@anthropic-ai/sdk": "^0.124.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "openai": "^7.13.0"
   },
   "repository": {

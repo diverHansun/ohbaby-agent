@@ -857,6 +857,7 @@ describe("settings propagation through the shared production backend", () => {
             type: "stdio",
             command: process.execPath,
             args: [fixturePath, eventsPath, tool],
+            protocol: "legacy",
           },
         },
       });

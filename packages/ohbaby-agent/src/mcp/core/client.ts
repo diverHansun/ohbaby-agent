@@ -1,6 +1,10 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { McpServerConfig } from "../../config/index.js";
+import {
+  Client,
+  SdkError,
+  SdkErrorCode,
+  type VersionNegotiationMode,
+} from "@modelcontextprotocol/client";
+import type { McpProtocolMode, McpServerConfig } from "../../config/index.js";
 import { getAgentPackageVersion } from "../../package-version.js";
 import { McpConnectionError, McpToolDiscoveryError } from "../errors.js";
 import type {
@@ -22,47 +26,69 @@ import type {
 } from "../types.js";
 import { createTransport } from "./transport.js";
 
-interface McpPage<T> {
-  readonly items: readonly T[];
-  readonly nextCursor?: string;
-}
+type RequestTiming = Pick<McpClientRequestOptions, "signal" | "timeout">;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function createDefaultSdkClient(): McpSdkClient {
-  return new Client({
-    name: "ohbaby-agent",
-    version: getAgentPackageVersion(),
-  });
+function createDefaultSdkClient(
+  protocol: McpProtocolMode,
+  timeout: number,
+  onToolsChanged: () => void,
+): McpSdkClient {
+  const mode: VersionNegotiationMode =
+    protocol === "2026-07-28" ? { pin: protocol } : protocol;
+  return new Client(
+    { name: "ohbaby-agent", version: getAgentPackageVersion() },
+    {
+      versionNegotiation: {
+        mode,
+        ...(protocol === "auto" && {
+          probe: {
+            timeoutMs: Math.min(5000, Math.max(1, Math.floor(timeout / 2))),
+          },
+        }),
+      },
+      listChanged: {
+        tools: { autoRefresh: false, debounceMs: 0, onChanged: onToolsChanged },
+      },
+    },
+  );
 }
 
-function listParams(
-  cursor: string | undefined,
-): { readonly cursor: string } | undefined {
-  return cursor ? { cursor } : undefined;
+function isProbeTimeout(error: unknown): boolean {
+  return (
+    error instanceof SdkError &&
+    error.code === SdkErrorCode.RequestTimeout &&
+    error.message.startsWith("Version negotiation probe timed out")
+  );
 }
 
-async function collectPaginated<T>(
-  fetchPage: (cursor: string | undefined) => Promise<McpPage<T>>,
-): Promise<readonly T[]> {
-  const items: T[] = [];
-  const seenCursors = new Set<string>();
-  let cursor: string | undefined;
-
-  for (;;) {
-    const page = await fetchPage(cursor);
-    items.push(...page.items);
-    const nextCursor = page.nextCursor;
-    if (!nextCursor) {
-      return items;
+async function closeFailedAttempt(
+  sdkClient: McpSdkClient,
+  transport?: McpTransport,
+  opening?: Promise<void>,
+): Promise<void> {
+  try {
+    await transport?.close?.();
+  } catch {
+    // The SDK client still needs to be closed if the transport close fails.
+  }
+  try {
+    await sdkClient.close();
+    if (
+      opening &&
+      (await opening.then(
+        () => true,
+        () => false,
+      ))
+    ) {
+      // A cancelled connection may finish attaching after close first ran.
+      await sdkClient.close();
     }
-    if (seenCursors.has(nextCursor)) {
-      throw new Error(`MCP pagination cursor repeated: ${nextCursor}`);
-    }
-    seenCursors.add(nextCursor);
-    cursor = nextCursor;
+  } catch {
+    // Preserve the failure that caused this attempt to be closed.
   }
 }
 
@@ -70,9 +96,14 @@ export class McpClient implements McpClientLike {
   private sdkClient: McpSdkClient | null = null;
   private status: McpClientStatus = { status: "disconnected" };
   private tools: readonly McpToolDefinition[] | null = null;
+  private toolsRevision = 0;
   private metadata: McpServerMetadata = { capabilities: {} };
+  private opening?: { controller: AbortController; promise: Promise<void> };
+  private readonly pendingCleanup = new Set<Promise<void>>();
   private readonly toolChangeListeners = new Set<McpToolsChangedListener>();
-  private readonly createSdkClient: () => McpSdkClient;
+  private readonly createSdkClient: NonNullable<
+    McpClientOptions["createSdkClient"]
+  >;
   private readonly createTransport: (config: McpServerConfig) => McpTransport;
 
   constructor(
@@ -80,7 +111,10 @@ export class McpClient implements McpClientLike {
     readonly config: McpServerConfig,
     options: McpClientOptions = {},
   ) {
-    this.createSdkClient = options.createSdkClient ?? createDefaultSdkClient;
+    this.createSdkClient =
+      options.createSdkClient ??
+      (({ protocol, onToolsChanged }): McpSdkClient =>
+        createDefaultSdkClient(protocol, config.timeout, onToolsChanged));
     this.createTransport = options.createTransport ?? createTransport;
     if (!config.enabled) {
       this.status = { status: "disabled" };
@@ -95,25 +129,131 @@ export class McpClient implements McpClientLike {
     if (this.sdkClient) {
       return;
     }
+    if (this.opening) {
+      return this.opening.promise;
+    }
 
-    let sdkClient: McpSdkClient | undefined;
+    const controller = new AbortController();
+    const promise = this.open(controller).finally(() => {
+      this.opening = undefined;
+    });
+    this.opening = { controller, promise };
+    return promise;
+  }
+
+  private async open(controller: AbortController): Promise<void> {
+    const { signal } = controller;
+    const deadline = performance.now() + this.config.timeout;
+    const timeoutError = new SdkError(
+      SdkErrorCode.RequestTimeout,
+      `Connection timed out after ${String(this.config.timeout)}ms`,
+    );
+    const timer = setTimeout(() => {
+      controller.abort(timeoutError);
+    }, this.config.timeout);
+    const remaining = (): RequestTiming => {
+      signal.throwIfAborted();
+      const timeout = Math.ceil(deadline - performance.now());
+      if (timeout <= 0) throw timeoutError;
+      return { signal, timeout };
+    };
+
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = (): void => {
+        const reason: unknown = signal.reason;
+        reject(reason instanceof Error ? reason : timeoutError);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+
+    let closeAttempt: (() => Promise<void>) | undefined;
+    const openSdk = async (
+      protocol: McpProtocolMode,
+    ): Promise<McpSdkClient> => {
+      remaining();
+      let cleanup: Promise<void> | undefined;
+      const sdkClient = this.createSdkClient({
+        protocol,
+        onToolsChanged: () => {
+          if (signal.aborted || cleanup) return;
+          const active = this.sdkClient === sdkClient;
+          if (!active && this.opening?.controller !== controller) return;
+          this.toolsRevision += 1;
+          if (!active) return;
+          this.tools = null;
+          void this.notifyToolsChanged().catch(() => undefined);
+        },
+      });
+      const attempt: {
+        transport?: McpTransport;
+        opening?: Promise<void>;
+        opened?: boolean;
+      } = {};
+      closeAttempt = (): Promise<void> =>
+        (cleanup ??= closeFailedAttempt(
+          sdkClient,
+          attempt.opened ? undefined : attempt.transport,
+          attempt.opened ? undefined : attempt.opening,
+        ));
+      attempt.transport = this.createTransport(this.config);
+      attempt.opening = sdkClient.connect(attempt.transport, remaining());
+      await attempt.opening;
+      attempt.opened = true;
+      return sdkClient;
+    };
+
+    const establish = async (): Promise<{
+      sdkClient: McpSdkClient;
+      tools: readonly McpToolDefinition[];
+      revision: number;
+    }> => {
+      const protocol = this.config.protocol ?? "auto";
+      let sdkClient: McpSdkClient;
+      try {
+        sdkClient = await openSdk(protocol);
+      } catch (error) {
+        if (
+          protocol !== "auto" ||
+          this.config.type === "stdio" ||
+          !isProbeTimeout(error)
+        ) {
+          throw error;
+        }
+        remaining();
+        await closeAttempt?.();
+        sdkClient = await openSdk("legacy");
+      }
+      const revision = this.toolsRevision;
+      const tools = await this.discoverTools(sdkClient, remaining());
+      return { sdkClient, tools, revision };
+    };
+
     try {
-      sdkClient = this.createSdkClient();
-      const transport = this.createTransport(this.config);
-      await sdkClient.connect(transport, { timeout: this.config.timeout });
-      this.sdkClient = sdkClient;
+      const { sdkClient, tools, revision } = await Promise.race([
+        establish(),
+        aborted,
+      ]);
+      remaining();
       this.metadata = this.readServerMetadata(sdkClient);
-      this.registerToolChangeHandler(sdkClient);
-      const tools = await this.refreshTools();
+      this.sdkClient = sdkClient;
+      this.tools = revision === this.toolsRevision ? tools : null;
       this.status = { status: "connected", toolCount: tools.length };
     } catch (error) {
-      if (sdkClient) await this.closeAfterFailedConnect(sdkClient);
-      this.sdkClient = null;
-      this.tools = null;
-      if (this.status.status !== "failed") {
-        this.status = { error: errorMessage(error), status: "failed" };
+      controller.abort(error);
+      const cleanup = closeAttempt?.();
+      if (cleanup) {
+        this.pendingCleanup.add(cleanup);
+        void cleanup.then(() => this.pendingCleanup.delete(cleanup));
       }
+      this.status = {
+        error: this.discoveryErrorMessage(error),
+        status: "failed",
+      };
       throw new McpConnectionError(this.name, error);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
     }
   }
 
@@ -131,7 +271,7 @@ export class McpClient implements McpClientLike {
     if (!this.sdkClient) {
       throw new Error(`MCP client "${this.name}" is not connected`);
     }
-    return this.sdkClient.callTool(request, undefined, options);
+    return this.sdkClient.callTool(request, options);
   }
 
   async listResources(): Promise<readonly McpResourceDefinition[]> {
@@ -144,16 +284,11 @@ export class McpClient implements McpClientLike {
     if (!this.sdkClient.listResources) {
       return [];
     }
-    const sdkClient = this.sdkClient;
-    return collectPaginated(async (cursor) => {
-      const result = await sdkClient.listResources?.(listParams(cursor), {
-        timeout: this.config.timeout,
-      });
-      return {
-        items: result?.resources ?? [],
-        nextCursor: result?.nextCursor,
-      };
+    const { resources } = await this.sdkClient.listResources(undefined, {
+      cacheMode: "refresh",
+      timeout: this.config.timeout,
     });
+    return resources;
   }
 
   async readResource(uri: string): Promise<McpReadResourceResult> {
@@ -168,7 +303,7 @@ export class McpClient implements McpClientLike {
     }
     return this.sdkClient.readResource(
       { uri },
-      { timeout: this.config.timeout },
+      { cacheMode: "refresh", timeout: this.config.timeout },
     );
   }
 
@@ -182,16 +317,11 @@ export class McpClient implements McpClientLike {
     if (!this.sdkClient.listPrompts) {
       return [];
     }
-    const sdkClient = this.sdkClient;
-    return collectPaginated(async (cursor) => {
-      const result = await sdkClient.listPrompts?.(listParams(cursor), {
-        timeout: this.config.timeout,
-      });
-      return {
-        items: result?.prompts ?? [],
-        nextCursor: result?.nextCursor,
-      };
+    const { prompts } = await this.sdkClient.listPrompts(undefined, {
+      cacheMode: "refresh",
+      timeout: this.config.timeout,
     });
+    return prompts;
   }
 
   async getPrompt(
@@ -209,18 +339,23 @@ export class McpClient implements McpClientLike {
     }
     return this.sdkClient.getPrompt(
       { arguments: args, name },
-      { timeout: this.config.timeout },
+      { cacheMode: "refresh", timeout: this.config.timeout },
     );
   }
 
   async disconnect(): Promise<void> {
+    const opening = this.opening;
+    opening?.controller.abort(new Error("Connection cancelled"));
+    await opening?.promise.catch(() => undefined);
+    const sdkClient = this.sdkClient;
+    this.sdkClient = null;
+    this.tools = null;
+    this.metadata = { capabilities: {} };
+    this.status = { status: "disconnected" };
     try {
-      await this.sdkClient?.close();
+      await sdkClient?.close();
     } finally {
-      this.sdkClient = null;
-      this.tools = null;
-      this.metadata = { capabilities: {} };
-      this.status = { status: "disconnected" };
+      await Promise.all(this.pendingCleanup);
     }
   }
 
@@ -244,17 +379,9 @@ export class McpClient implements McpClientLike {
       capabilities: sdkClient.getServerCapabilities?.() ?? {},
       instructions: sdkClient.getInstructions?.(),
       serverInfo: sdkClient.getServerVersion?.(),
+      protocolEra: sdkClient.getProtocolEra?.(),
+      protocolVersion: sdkClient.getNegotiatedProtocolVersion?.(),
     };
-  }
-
-  private registerToolChangeHandler(sdkClient: McpSdkClient): void {
-    sdkClient.setNotificationHandler?.(
-      ToolListChangedNotificationSchema,
-      async () => {
-        this.tools = null;
-        await this.notifyToolsChanged();
-      },
-    );
   }
 
   private async notifyToolsChanged(): Promise<void> {
@@ -266,36 +393,49 @@ export class McpClient implements McpClientLike {
   }
 
   private async refreshTools(): Promise<readonly McpToolDefinition[]> {
-    if (!this.sdkClient) {
+    const sdkClient = this.sdkClient;
+    if (!sdkClient) {
       throw new Error(`MCP client "${this.name}" is not connected`);
     }
+    const revision = this.toolsRevision;
     try {
-      const sdkClient = this.sdkClient;
-      const tools = await collectPaginated(async (cursor) => {
-        const result = await sdkClient.listTools(listParams(cursor), {
-          timeout: this.config.timeout,
-        });
-        return {
-          items: result.tools,
-          nextCursor: result.nextCursor,
-        };
+      const tools = await this.discoverTools(sdkClient, {
+        timeout: this.config.timeout,
       });
-      this.tools = tools;
-      this.status = { status: "connected", toolCount: tools.length };
+      if (this.sdkClient === sdkClient && revision === this.toolsRevision) {
+        this.tools = tools;
+        this.status = { status: "connected", toolCount: tools.length };
+      }
       return tools;
     } catch (error) {
-      this.status = { error: errorMessage(error), status: "failed" };
+      if (this.sdkClient === sdkClient && revision === this.toolsRevision) {
+        this.status = {
+          error: this.discoveryErrorMessage(error),
+          status: "failed",
+        };
+      }
+      throw error;
+    }
+  }
+
+  private async discoverTools(
+    sdkClient: McpSdkClient,
+    timing: RequestTiming,
+  ): Promise<readonly McpToolDefinition[]> {
+    try {
+      const { tools } = await sdkClient.listTools(undefined, {
+        ...timing,
+        cacheMode: "refresh",
+      });
+      return tools;
+    } catch (error) {
       throw new McpToolDiscoveryError(this.name, error);
     }
   }
 
-  private async closeAfterFailedConnect(
-    sdkClient: McpSdkClient,
-  ): Promise<void> {
-    try {
-      await sdkClient.close();
-    } catch {
-      // Preserve the original connection/discovery failure for callers.
-    }
+  private discoveryErrorMessage(error: unknown): string {
+    return errorMessage(
+      error instanceof McpToolDiscoveryError ? error.originalError : error,
+    );
   }
 }

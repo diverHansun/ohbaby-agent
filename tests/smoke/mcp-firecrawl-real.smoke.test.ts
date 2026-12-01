@@ -16,13 +16,11 @@ describe("real Firecrawl MCP smoke", () => {
     async () => {
       const firecrawlApiKey = process.env.FIRECRAWL_API_KEY;
       if (!firecrawlApiKey) {
-        throw new Error(
-          "Set FIRECRAWL_API_KEY for real Firecrawl MCP smoke.",
-        );
+        throw new Error("Set FIRECRAWL_API_KEY for real Firecrawl MCP smoke.");
       }
 
       const client = new McpClient("firecrawl", {
-        args: ["-y", "firecrawl-mcp"],
+        args: ["-y", "firecrawl-mcp@3.42.0"],
         command: npxCommand,
         enabled: true,
         env: { FIRECRAWL_API_KEY: firecrawlApiKey },
@@ -33,11 +31,17 @@ describe("real Firecrawl MCP smoke", () => {
 
       try {
         await client.connect();
+        expect(client.getServerMetadata()).toMatchObject({
+          protocolEra: "legacy",
+          protocolVersion: "2025-11-25",
+        });
         const searchDefinition = (await client.listTools()).find(
           (tool) => tool.name === "firecrawl_search",
         );
         if (!searchDefinition) {
-          throw new Error("Firecrawl MCP server did not expose firecrawl_search");
+          throw new Error(
+            "Firecrawl MCP server did not expose firecrawl_search",
+          );
         }
 
         const searchTool = adaptMcpTool(searchDefinition, client);

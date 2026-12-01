@@ -5,6 +5,8 @@ import {
   DEFAULT_MCP_TRUST,
   McpServerConfigSchema,
   McpServersConfigSchema,
+  McpStdioConfigSchema,
+  McpHttpConfigSchema,
 } from "../types.js";
 
 describe("McpServerConfigSchema", () => {
@@ -48,6 +50,28 @@ describe("McpServerConfigSchema", () => {
         url: "https://example.com/mcp",
       }),
     ).toMatchObject({ type: "http_streamable" });
+  });
+
+  it.each([
+    { type: "stdio", command: "node" },
+    { type: "http", url: "https://example.com/mcp" },
+    { type: "http_streamable", url: "https://example.com/mcp" },
+  ])("validates optional protocol modes for $type", (server) => {
+    const transportSchema =
+      server.type === "stdio" ? McpStdioConfigSchema : McpHttpConfigSchema;
+    expect(transportSchema.parse(server)).not.toHaveProperty("protocol");
+    for (const protocol of ["auto", "2026-07-28", "legacy"]) {
+      expect(transportSchema.parse({ ...server, protocol })).toHaveProperty(
+        "protocol",
+        protocol,
+      );
+    }
+    for (const protocol of ["2025-11-25", "unknown", null, 1]) {
+      const result = transportSchema.safeParse({ ...server, protocol });
+      expect(result.success).toBe(false);
+      if (!result.success)
+        expect(result.error.issues).toMatchObject([{ path: ["protocol"] }]);
+    }
   });
 
   it("rejects legacy SSE with a structured migration error", () => {

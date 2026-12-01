@@ -1,5 +1,5 @@
 import type { McpConfigWithOrigins } from "../config/mcp/loaders.js";
-import type { McpServerConfig } from "../config/index.js";
+import type { McpProtocolMode, McpServerConfig } from "../config/index.js";
 import type {
   Tool,
   ToolExecutionContext,
@@ -34,10 +34,14 @@ export interface McpServerInfo {
   readonly version?: string;
 }
 
+export type McpProtocolEra = "modern" | "legacy";
+
 export interface McpServerMetadata {
   readonly capabilities: McpServerCapabilities;
   readonly serverInfo?: McpServerInfo;
   readonly instructions?: string;
+  readonly protocolEra?: McpProtocolEra;
+  readonly protocolVersion?: string;
 }
 
 export type McpToolsChangedListener = (
@@ -112,7 +116,7 @@ export type McpContentBlock =
 
 export interface McpCallToolResult {
   readonly content?: readonly McpContentBlock[];
-  readonly structuredContent?: Record<string, unknown>;
+  readonly structuredContent?: unknown;
   readonly toolResult?: unknown;
   readonly isError?: boolean;
 }
@@ -169,6 +173,7 @@ export interface McpGetPromptResult {
 export interface McpClientRequestOptions {
   readonly timeout?: number;
   readonly signal?: AbortSignal;
+  readonly cacheMode?: "use" | "refresh" | "bypass";
 }
 
 export interface McpListRequest {
@@ -183,7 +188,7 @@ export interface McpTransport {
 export interface McpSdkClient {
   connect(
     transport: McpTransport,
-    options?: McpClientRequestOptions,
+    options?: Pick<McpClientRequestOptions, "timeout" | "signal">,
   ): Promise<void>;
   listTools(
     params?: McpListRequest,
@@ -219,16 +224,13 @@ export interface McpSdkClient {
   ): Promise<McpGetPromptResult>;
   callTool(
     request: McpCallToolRequest,
-    resultSchema?: unknown,
     options?: McpClientRequestOptions,
   ): Promise<McpCallToolResult>;
   getInstructions?(): string | undefined;
   getServerCapabilities?(): McpServerCapabilities | undefined;
   getServerVersion?(): McpServerInfo | undefined;
-  setNotificationHandler?(
-    schema: unknown,
-    handler: (notification: unknown) => void | Promise<void>,
-  ): void;
+  getProtocolEra?(): McpProtocolEra | undefined;
+  getNegotiatedProtocolVersion?(): string | undefined;
   close(): Promise<void>;
 }
 
@@ -255,7 +257,10 @@ export interface McpClientLike {
 }
 
 export interface McpClientOptions {
-  readonly createSdkClient?: () => McpSdkClient;
+  readonly createSdkClient?: (context: {
+    readonly protocol: McpProtocolMode;
+    readonly onToolsChanged: () => void;
+  }) => McpSdkClient;
   readonly createTransport?: (config: McpServerConfig) => McpTransport;
 }
 

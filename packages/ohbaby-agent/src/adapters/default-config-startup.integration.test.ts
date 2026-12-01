@@ -27,8 +27,8 @@ import { createPersistentUiBackendClient } from "./ui-persistent.js";
 const require = createRequire(import.meta.url);
 const serverScript = `
 const { appendFileSync } = require("node:fs");
-const { McpServer } = require(${JSON.stringify(require.resolve("@modelcontextprotocol/sdk/server/mcp.js"))});
-const { StdioServerTransport } = require(${JSON.stringify(require.resolve("@modelcontextprotocol/sdk/server/stdio.js"))});
+const { McpServer } = require(${JSON.stringify(require.resolve("@modelcontextprotocol/server"))});
+const { StdioServerTransport } = require(${JSON.stringify(require.resolve("@modelcontextprotocol/server/stdio"))});
 const [log, marker] = process.argv.slice(1);
 appendFileSync(log, marker + "\\n");
 const server = new McpServer({ name: marker, version: "1" });

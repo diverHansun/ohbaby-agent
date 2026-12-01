@@ -42,6 +42,20 @@ function createMockClient(
 }
 
 describe("adaptMcpTool", () => {
+  it.each([0, false, "", null, ["x"], { value: 1 }])(
+    "retains a structured MCP result of %j",
+    (structuredContent) => {
+      const result = transformMcpResult(
+        { content: [], structuredContent },
+        { serverName: "fixture", toolName: "measure" },
+      );
+      expect(result.metadata).toHaveProperty(
+        "structuredContent",
+        structuredContent,
+      );
+    },
+  );
+
   it("adapts MCP tool definitions to scheduler tools with metadata", () => {
     const { client } = createMockClient();
     const mcpTool: McpToolDefinition = {

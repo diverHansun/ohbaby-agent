@@ -1,64 +1,400 @@
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
-import { describe, expect, it } from "vitest";
-import { McpClient } from "./core/client.js";
-import type { McpTransport } from "./types.js";
+import { once } from "node:events";
+import { createServer, type RequestListener } from "node:http";
+import { InMemoryTransport, SdkErrorCode } from "@modelcontextprotocol/client";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import {
+  createMcpHandler,
+  fromJsonSchema,
+  McpServer,
+  type Tool,
+} from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { McpClient, transformMcpResult } from "./index.js";
+
+const identity = { name: "test-server", version: "1.0.0" };
+const stdio = {
+  command: "unused",
+  args: [],
+  enabled: true,
+  timeout: 5_000,
+  trust: true,
+  type: "stdio",
+} as const;
+
+async function startHttp(listener: RequestListener): Promise<string> {
+  const server = createServer(listener);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("HTTP fixture needs a port");
+  onTestFinished(async () => {
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  });
+  return `http://127.0.0.1:${String(address.port)}/mcp`;
+}
 
 describe("McpClient SDK integration", () => {
-  it("discovers and calls tools over a real MCP SDK transport", async () => {
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const server = new McpServer({
-      name: "test-server",
-      version: "1.0.0",
-    });
-    server.registerTool(
-      "echo",
-      {
-        annotations: { readOnlyHint: true },
-        description: "Echo input text",
-        inputSchema: { text: z.string() },
-      },
-      ({ text }) => ({
-        content: [{ text: `echo:${text}`, type: "text" }],
-      }),
-    );
+  it.each([
+    { era: "modern", version: "2026-07-28", structuredContent: false },
+    { era: "legacy", version: "2025-11-25", structuredContent: { ok: true } },
+  ])(
+    "discovers, calls and refreshes $era tools over the real SDK",
+    async ({ era, version, structuredContent }) => {
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const server = new McpServer(identity);
+      server.registerTool(
+        "echo",
+        {
+          annotations: { readOnlyHint: true },
+          description: "Echo input text",
+          inputSchema: fromJsonSchema<{ text: string }>({
+            type: "object",
+            properties: { text: { type: "string" } },
+            required: ["text"],
+          }),
+        },
+        ({ text }) => ({
+          content: [{ text: `echo:${text}`, type: "text" }],
+          structuredContent,
+        }),
+      );
+      server.registerResource("memo", "memo://text", {}, () => ({
+        contents: [{ uri: "memo://text", text: "memo body" }],
+      }));
+      server.registerPrompt("intro", {}, () => ({
+        messages: [{ role: "user", content: { type: "text", text: "Hello" } }],
+      }));
+      const serving =
+        era === "modern"
+          ? serveStdio(() => server, {
+              transport: serverTransport,
+              legacy: "reject",
+            })
+          : (await server.connect(serverTransport), server);
+      const client = new McpClient(
+        "memory",
+        { ...stdio, args: [] },
+        {
+          createTransport: () => clientTransport,
+        },
+      );
+      onTestFinished(async () => {
+        await client.disconnect();
+        await serving.close();
+      });
 
-    await server.connect(serverTransport);
-    const client = new McpClient(
-      "memory",
-      {
-        args: [],
-        command: "unused",
-        enabled: true,
-        timeout: 5000,
-        trust: true,
-        type: "stdio",
-      },
-      {
-        createTransport: (): McpTransport => clientTransport,
-      },
-    );
-
-    try {
+      const changed = vi.fn();
+      client.onToolsChanged(changed);
       await client.connect();
-
-      const tools = await client.listTools();
-      expect(tools).toHaveLength(1);
-      expect(tools[0].annotations?.readOnlyHint).toBe(true);
-      expect(tools[0]).toMatchObject({
-        description: "Echo input text",
+      expect(client.getServerMetadata()).toMatchObject({
+        protocolEra: era,
+        protocolVersion: version,
+      });
+      expect(await client.listTools()).toMatchObject([
+        {
+          annotations: { readOnlyHint: true },
+          description: "Echo input text",
+          name: "echo",
+        },
+      ]);
+      const result = await client.callTool({
+        arguments: { text: "hello" },
         name: "echo",
       });
-      await expect(
-        client.callTool({ arguments: { text: "hello" }, name: "echo" }),
-      ).resolves.toMatchObject({
+      expect(result).toMatchObject({
         content: [{ text: "echo:hello", type: "text" }],
+        structuredContent,
       });
-    } finally {
+      expect(
+        transformMcpResult(result, { serverName: "memory", toolName: "echo" })
+          .metadata,
+      ).toHaveProperty("structuredContent", structuredContent);
+      await expect(client.listResources()).resolves.toMatchObject([
+        { name: "memo", uri: "memo://text" },
+      ]);
+      await expect(client.readResource("memo://text")).resolves.toMatchObject({
+        contents: [{ uri: "memo://text", text: "memo body" }],
+      });
+      await expect(client.listPrompts()).resolves.toMatchObject([
+        { name: "intro" },
+      ]);
+      await expect(client.getPrompt("intro")).resolves.toMatchObject({
+        messages: [{ role: "user", content: { type: "text", text: "Hello" } }],
+      });
+
+      server.registerTool("added", {}, () => ({ content: [] }));
+      await vi.waitFor(() => {
+        expect(changed).toHaveBeenCalledWith("memory");
+      });
+      expect((await client.listTools()).map(({ name }) => name)).toEqual([
+        "echo",
+        "added",
+      ]);
+    },
+  );
+
+  it.each([false, true])(
+    "handles paginated discovery (looping=%s)",
+    async (looping) => {
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const server = new McpServer(identity, { capabilities: { tools: {} } });
+      const cursors: (string | undefined)[] = [];
+      server.server.setRequestHandler("tools/list", (request) => {
+        const cursor = request.params?.cursor;
+        cursors.push(cursor);
+        const page = cursor === "page2" ? 2 : cursor === "page3" ? 3 : 1;
+        return {
+          tools: [
+            { name: `page${String(page)}`, inputSchema: { type: "object" } },
+          ],
+          ...(page < 3 || looping
+            ? { nextCursor: page === 2 ? "page3" : "page2" }
+            : {}),
+        };
+      });
+      const serving = serveStdio(() => server, {
+        transport: serverTransport,
+        legacy: "reject",
+      });
+      const client = new McpClient(
+        "paged",
+        { ...stdio, args: [] },
+        {
+          createTransport: () => clientTransport,
+        },
+      );
+      onTestFinished(async () => {
+        await client.disconnect();
+        await serving.close();
+      });
+      if (looping) {
+        const error: unknown = await client
+          .connect()
+          .catch((failure: unknown) => failure);
+        expect(client.getStatus()).toMatchObject({ status: "failed" });
+        expect(error).toMatchObject({
+          cause: {
+            cause: { code: SdkErrorCode.ListPaginationExceeded },
+          },
+        });
+        expect(cursors).toHaveLength(64);
+      } else {
+        await client.connect();
+        expect((await client.listTools()).map(({ name }) => name)).toEqual([
+          "page1",
+          "page2",
+          "page3",
+        ]);
+        expect(cursors).toEqual([undefined, "page2", "page3"]);
+      }
+    },
+  );
+
+  it("keeps SDK output validation after a tool list refresh", async () => {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const server = new McpServer(identity, {
+      capabilities: { tools: { listChanged: true } },
+    });
+    let tools: Tool[] = [{ name: "initial", inputSchema: { type: "object" } }];
+    server.server.setRequestHandler("tools/list", () => ({ tools }));
+    server.server.setRequestHandler("tools/call", () => ({
+      content: [],
+      structuredContent: { amount: "wrong" },
+    }));
+    const serving = serveStdio(() => server, {
+      transport: serverTransport,
+      legacy: "reject",
+    });
+    const client = new McpClient(
+      "validation",
+      { ...stdio, args: [] },
+      {
+        createTransport: () => clientTransport,
+      },
+    );
+    onTestFinished(async () => {
       await client.disconnect();
-      await server.close();
-    }
+      await serving.close();
+    });
+    await client.connect();
+    const changed = vi.fn();
+    client.onToolsChanged(changed);
+    tools = [
+      {
+        name: "checked",
+        inputSchema: { type: "object" },
+        outputSchema: {
+          type: "object",
+          properties: { amount: { type: "number" } },
+          required: ["amount"],
+        },
+      },
+    ];
+    await server.server.sendToolListChanged();
+    await vi.waitFor(() => {
+      expect(changed).toHaveBeenCalled();
+    });
+    expect((await client.listTools()).map(({ name }) => name)).toEqual([
+      "checked",
+    ]);
+    await expect(client.callTool({ name: "checked" })).rejects.toThrow(
+      /structured content does not match/i,
+    );
+  });
+
+  it("sends modern HTTP routing headers and receives a tool change over the actual HTTP transport", async () => {
+    let added = false;
+    const mirroredText = { type: "string" as const, "x-mcp-header": "Text" };
+    const handler = createMcpHandler(
+      () => {
+        const server = new McpServer(identity, {
+          capabilities: { tools: { listChanged: true } },
+        });
+        server.registerTool(
+          "echo",
+          {
+            inputSchema: fromJsonSchema<{ text: string }>({
+              type: "object",
+              properties: { text: mirroredText },
+              required: ["text"],
+            }),
+          },
+          ({ text }) => ({ content: [{ text, type: "text" }] }),
+        );
+        if (added) server.registerTool("added", {}, () => ({ content: [] }));
+        return server;
+      },
+      { legacy: "reject" },
+    );
+    const requests: Record<string, string | string[] | undefined>[] = [];
+    const handle = toNodeHandler(handler);
+    const url = await startHttp((request, response) => {
+      requests.push(request.headers);
+      void handle(request, response);
+    });
+    const client = new McpClient("http", {
+      url,
+      type: "http",
+      enabled: true,
+      trust: false,
+      timeout: 5_000,
+      headers: { "X-Mcp-Fixture": "custom" },
+    });
+    onTestFinished(async () => {
+      await client.disconnect();
+      await handler.close();
+    });
+
+    const changed = vi.fn();
+    client.onToolsChanged(changed);
+    await client.connect();
+    expect(client.getServerMetadata()).toMatchObject({
+      protocolEra: "modern",
+      protocolVersion: "2026-07-28",
+    });
+    expect((await client.listTools()).map(({ name }) => name)).toEqual([
+      "echo",
+    ]);
+    await expect(
+      client.callTool({ name: "echo", arguments: { text: "mirrored" } }),
+    ).resolves.toMatchObject({
+      content: [{ type: "text", text: "mirrored" }],
+    });
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        "x-mcp-fixture": "custom",
+        "mcp-protocol-version": "2026-07-28",
+        "mcp-method": "tools/call",
+        "mcp-name": "echo",
+        "mcp-param-text": "mirrored",
+      }),
+    );
+    expect(requests).toContainEqual(
+      expect.objectContaining({ "mcp-method": "subscriptions/listen" }),
+    );
+    added = true;
+    handler.notify.toolsChanged();
+    await vi.waitFor(() => {
+      expect(changed).toHaveBeenCalledWith("http");
+    });
+    expect((await client.listTools()).map(({ name }) => name)).toContain(
+      "added",
+    );
+  });
+
+  it("retries a silent HTTP discover probe using the remaining deadline", async () => {
+    const handler = createMcpHandler(() => {
+      const server = new McpServer(identity);
+      server.registerTool("legacy", {}, () => ({ content: [] }));
+      return server;
+    });
+    const handle = toNodeHandler(handler);
+    const probeClosed = vi.fn();
+    const url = await startHttp((request, response) => {
+      if (request.headers["mcp-method"] === "server/discover") {
+        request.resume();
+        response.once("close", probeClosed);
+        return;
+      }
+      void handle(request, response);
+    });
+    const client = new McpClient("http", {
+      url,
+      type: "http",
+      enabled: true,
+      trust: false,
+      timeout: 1_400,
+    });
+    onTestFinished(async () => {
+      await client.disconnect();
+      await handler.close();
+    });
+    await client.connect();
+    expect(client.getServerMetadata()).toMatchObject({
+      protocolEra: "legacy",
+      protocolVersion: "2025-11-25",
+    });
+    expect((await client.listTools()).map(({ name }) => name)).toEqual([
+      "legacy",
+    ]);
+    await vi.waitFor(() => {
+      expect(probeClosed).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("connects to a legacy stdio server that exits on a discover probe", async () => {
+    const script = `
+      const readline = require("node:readline");
+      const send = (id, result) => console.log(JSON.stringify({ jsonrpc:"2.0", id, result }));
+      readline.createInterface({ input:process.stdin }).on("line", (line) => {
+        const request = JSON.parse(line);
+        if (request.method === "server/discover") process.exit(0);
+        if (request.method === "initialize") send(request.id, {
+          protocolVersion:"2025-11-25", capabilities:{ tools:{} }, serverInfo:{ name:"legacy",version:"1" }
+        });
+        if (request.method === "tools/list") send(request.id, {
+          tools:[{ name:"old_tool",inputSchema:{ type:"object" } }]
+        });
+      });
+    `;
+    const client = new McpClient("legacy", {
+      ...stdio,
+      command: process.execPath,
+      args: ["-e", script],
+    });
+    onTestFinished(() => client.disconnect());
+    await client.connect();
+    expect(client.getServerMetadata()).toMatchObject({ protocolEra: "legacy" });
+    expect((await client.listTools()).map(({ name }) => name)).toEqual([
+      "old_tool",
+    ]);
   });
 });

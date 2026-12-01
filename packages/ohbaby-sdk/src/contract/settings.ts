@@ -87,12 +87,14 @@ export interface UiSettingsSecretPatch {
   readonly unset?: readonly string[];
 }
 export type UiSettingsMcpTransport = "stdio" | "http" | "http_streamable";
+type UiSettingsMcpProtocolMode = "auto" | "2026-07-28" | "legacy";
 export interface UiSettingsGlobalMcpServer {
   readonly name: string;
   readonly transport: UiSettingsMcpTransport;
   readonly enabled: boolean;
   readonly trust: boolean;
   readonly timeout: number;
+  readonly protocol?: UiSettingsMcpProtocolMode;
   readonly includeTools?: readonly string[];
   readonly excludeTools?: readonly string[];
   readonly command?: string;
@@ -107,6 +109,7 @@ export interface UiSettingsMcpServerUpdate {
   readonly enabled?: boolean;
   readonly trust?: boolean;
   readonly timeout?: number;
+  readonly protocol?: UiSettingsMcpProtocolMode;
   readonly includeTools?: readonly string[];
   readonly excludeTools?: readonly string[];
   readonly command?: string;

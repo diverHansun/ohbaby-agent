@@ -76,6 +76,7 @@ export type {
   LoadMcpConfigOptions,
   McpConfigErrorCode,
   McpHttpConfig,
+  McpProtocolMode,
   McpServerConfig,
   McpServersConfig,
   McpStdioConfig,

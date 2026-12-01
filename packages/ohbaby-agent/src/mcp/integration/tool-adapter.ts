@@ -95,7 +95,7 @@ export function transformMcpResult(
   if (blocks.some((block) => block.type === "image")) {
     metadata.hasImage = true;
   }
-  if (result.structuredContent) {
+  if (result.structuredContent !== undefined) {
     metadata.structuredContent = result.structuredContent;
   }
   if (result.isError) {

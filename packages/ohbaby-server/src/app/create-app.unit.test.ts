@@ -1715,6 +1715,15 @@ describe("createDaemonServerApp", () => {
       const body = (await response.json()) as {
         readonly openapi: string;
         readonly paths: Record<string, unknown>;
+        readonly components: {
+          readonly schemas: Record<
+            string,
+            {
+              readonly required?: readonly string[];
+              readonly properties: Record<string, unknown>;
+            }
+          >;
+        };
       };
       expect(body.openapi).toBe("3.1.0");
       expect(Object.keys(body.paths)).toEqual(
@@ -1845,6 +1854,18 @@ describe("createDaemonServerApp", () => {
       expect(body.paths["/v1/settings/mcp/servers/{name}"]).toMatchObject({
         put: { parameters: [{ name: "name", in: "path", required: true }] },
       });
+      for (const name of [
+        "SettingsMcpServerUpdate",
+        "SettingsGlobalMcpServer",
+      ]) {
+        const schema = body.components.schemas[name];
+        expect(schema.properties.protocol).toMatchObject({
+          type: "string",
+          enum: ["auto", "2026-07-28", "legacy"],
+        });
+        expect(schema.required ?? []).not.toContain("protocol");
+        expect(schema.properties.protocol).not.toHaveProperty("default");
+      }
       expect(body.paths["/v1/settings/mcp/reconnect"]).toMatchObject({
         post: {
           responses: {

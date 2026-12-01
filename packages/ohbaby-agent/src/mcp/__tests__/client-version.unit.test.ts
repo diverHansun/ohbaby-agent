@@ -3,7 +3,7 @@ import type { McpTransport } from "../types.js";
 
 describe("McpClient default SDK metadata", () => {
   afterEach(() => {
-    vi.doUnmock("@modelcontextprotocol/sdk/client/index.js");
+    vi.doUnmock("@modelcontextprotocol/client");
     vi.doUnmock("../../package-version.js");
     vi.resetModules();
   });
@@ -11,12 +11,14 @@ describe("McpClient default SDK metadata", () => {
   it("uses the agent package version for default SDK client metadata", async () => {
     const createdClients: unknown[] = [];
 
-    vi.doMock("@modelcontextprotocol/sdk/client/index.js", () => ({
+    vi.doMock("@modelcontextprotocol/client", async (importOriginal) => ({
+      ...(await importOriginal<
+        typeof import("@modelcontextprotocol/client")
+      >()),
       Client: class FakeSdkClient {
         readonly close = vi.fn(() => Promise.resolve());
         readonly connect = vi.fn(() => Promise.resolve());
         readonly listTools = vi.fn(() => Promise.resolve({ tools: [] }));
-        readonly setNotificationHandler = vi.fn();
 
         constructor(metadata: unknown) {
           createdClients.push(metadata);

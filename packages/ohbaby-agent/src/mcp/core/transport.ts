@@ -1,6 +1,6 @@
 import { mergeChildProxyEnvironment } from "../../utils/network-proxy/child-environment.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { McpServerConfig } from "../../config/index.js";
 import type { McpTransport } from "../types.js";
 

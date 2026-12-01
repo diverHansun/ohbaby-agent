@@ -3,10 +3,9 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { expect, it, vi } from "vitest";
-import { z } from "zod";
 import type {
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
@@ -42,7 +41,10 @@ it("selects and calls the right same-name MCP tool after one session leaves a sh
       "report",
       {
         description: origin,
-        inputSchema: { [origin]: z.string().optional() },
+        inputSchema: fromJsonSchema({
+          type: "object",
+          properties: { [origin]: { type: "string" } },
+        }),
         annotations: { readOnlyHint: true },
       },
       () => {
@@ -50,7 +52,7 @@ it("selects and calls the right same-name MCP tool after one session leaves a sh
         return { content: [{ type: "text", text: "served-by-" + origin }] };
       },
     );
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });

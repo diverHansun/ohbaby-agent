@@ -1,3 +1,4 @@
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { describe, expect, it, vi } from "vitest";
 import { McpClient } from "../core/client.js";
 import type {
@@ -12,7 +13,6 @@ interface SdkClientFixture {
   readonly close: ReturnType<typeof vi.fn>;
   readonly connect: ReturnType<typeof vi.fn>;
   readonly listTools: ReturnType<typeof vi.fn>;
-  readonly setNotificationHandler: ReturnType<typeof vi.fn>;
 }
 
 function createSdkClientFixture(
@@ -24,7 +24,6 @@ function createSdkClientFixture(
   const callTool = vi.fn(() => Promise.resolve(callResult));
   const close = vi.fn(() => Promise.resolve());
   const connect = vi.fn(() => Promise.resolve());
-  const setNotificationHandler = vi.fn();
   const listTools = vi.fn(() =>
     Promise.resolve({
       tools: [
@@ -40,7 +39,6 @@ function createSdkClientFixture(
     close,
     connect,
     listTools,
-    setNotificationHandler,
     ...overrides,
   };
 
@@ -50,11 +48,188 @@ function createSdkClientFixture(
     close,
     connect,
     listTools,
-    setNotificationHandler,
   };
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 describe("McpClient", () => {
+  it("fails at the connection deadline while initial discovery is still pending", async () => {
+    vi.useFakeTimers();
+    const discovery = deferred<{ tools: [] }>();
+    const listTools = vi.fn(() => discovery.promise);
+    const sdk = createSdkClientFixture({ listTools });
+    const client = new McpClient(
+      "slow-discovery",
+      {
+        args: [],
+        command: "node",
+        enabled: true,
+        timeout: 50,
+        trust: false,
+        type: "stdio",
+      },
+      {
+        createSdkClient: (): McpSdkClient => sdk.client,
+        createTransport: (): McpTransport => ({}),
+      },
+    );
+    const outcome = client.connect().then(
+      () => "connected",
+      () => "failed",
+    );
+
+    try {
+      await vi.advanceTimersByTimeAsync(50);
+      expect(listTools).toHaveBeenCalledOnce();
+      expect(client.getStatus().status).toBe("failed");
+      expect(await outcome).toBe("failed");
+      expect(sdk.close).toHaveBeenCalledOnce();
+      discovery.resolve({ tools: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.getStatus().status).toBe("failed");
+      await expect(client.listTools()).rejects.toThrow("is not connected");
+    } finally {
+      discovery.resolve({ tools: [] });
+      await outcome;
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes an unattached transport on timeout and cleans up a late SDK connection", async () => {
+    vi.useFakeTimers();
+    const opening = deferred<undefined>();
+    const sdk = createSdkClientFixture({
+      connect: vi.fn(() => opening.promise),
+    });
+    const transport = { close: vi.fn(() => Promise.resolve()) };
+    const client = new McpClient(
+      "slow-probe",
+      {
+        args: [],
+        command: "node",
+        enabled: true,
+        timeout: 50,
+        trust: false,
+        type: "stdio",
+      },
+      {
+        createSdkClient: (): McpSdkClient => sdk.client,
+        createTransport: (): McpTransport => transport,
+      },
+    );
+    const outcome = client.connect().then(
+      () => "connected",
+      () => "failed",
+    );
+
+    try {
+      await vi.advanceTimersByTimeAsync(50);
+      expect(client.getStatus().status).toBe("failed");
+      expect(await outcome).toBe("failed");
+      expect(transport.close).toHaveBeenCalledOnce();
+      expect(sdk.close).toHaveBeenCalledOnce();
+
+      opening.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sdk.close).toHaveBeenCalledTimes(2);
+      expect(sdk.listTools).not.toHaveBeenCalled();
+      expect(client.getStatus().status).toBe("failed");
+    } finally {
+      opening.resolve(undefined);
+      await outcome;
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a timed-out HTTP probe with the budget remaining after cleanup", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const cleanup = deferred<undefined>();
+    const first = createSdkClientFixture({
+      connect: vi.fn(() =>
+        Promise.reject(
+          new SdkError(
+            SdkErrorCode.RequestTimeout,
+            "Version negotiation probe timed out after 50ms",
+          ),
+        ),
+      ),
+    });
+    const legacy = createSdkClientFixture();
+    const firstTransport = { close: vi.fn(() => cleanup.promise) };
+    const legacyTransport = { close: vi.fn(() => Promise.resolve()) };
+    const createTransport = vi
+      .fn<() => McpTransport>()
+      .mockReturnValueOnce(firstTransport)
+      .mockReturnValueOnce(legacyTransport);
+    const createSdkClient = vi.fn(({ protocol }: { protocol: string }) =>
+      protocol === "auto" ? first.client : legacy.client,
+    );
+    const client = new McpClient(
+      "http",
+      {
+        enabled: true,
+        timeout: 100,
+        trust: false,
+        type: "http",
+        url: "https://example.test/mcp",
+      },
+      { createSdkClient, createTransport },
+    );
+    const connecting = client.connect();
+    try {
+      await vi.advanceTimersByTimeAsync(35);
+      expect(firstTransport.close).toHaveBeenCalledOnce();
+      expect(createSdkClient).toHaveBeenCalledOnce();
+      cleanup.resolve(undefined);
+      await connecting;
+      expect(first.close).toHaveBeenCalledOnce();
+      expect(createSdkClient).toHaveBeenLastCalledWith(
+        expect.objectContaining({ protocol: "legacy" }),
+      );
+      expect(legacy.connect).toHaveBeenCalledWith(legacyTransport, {
+        signal: expect.any(AbortSignal) as unknown,
+        timeout: 65,
+      });
+      expect(client.getStatus().status).toBe("connected");
+    } finally {
+      cleanup.resolve(undefined);
+      await connecting.catch(() => undefined);
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry a timed-out HTTP initialize", async () => {
+    const sdk = createSdkClientFixture({
+      connect: vi.fn(() =>
+        Promise.reject(
+          new SdkError(SdkErrorCode.RequestTimeout, "Request timed out"),
+        ),
+      ),
+    });
+    const createSdkClient = vi.fn(() => sdk.client);
+    const client = new McpClient(
+      "http",
+      {
+        enabled: true,
+        timeout: 5000,
+        trust: false,
+        type: "http_streamable",
+        url: "https://example.test/mcp",
+      },
+      { createSdkClient, createTransport: (): McpTransport => ({}) },
+    );
+
+    await expect(client.connect()).rejects.toThrow("Request timed out");
+    expect(createSdkClient).toHaveBeenCalledOnce();
+  });
+
   it("connects with injected transport and caches discovered tools", async () => {
     const sdk = createSdkClientFixture();
     const transport = {} as McpTransport;
@@ -78,35 +253,28 @@ describe("McpClient", () => {
     const first = await client.listTools();
     const second = await client.listTools();
 
-    expect(sdk.connect).toHaveBeenCalledWith(transport, { timeout: 5000 });
-    expect(sdk.listTools).toHaveBeenCalledWith(undefined, { timeout: 5000 });
+    expect(sdk.connect).toHaveBeenCalledWith(transport, {
+      signal: expect.any(AbortSignal) as unknown,
+      timeout: expect.any(Number) as unknown,
+    });
+    expect(sdk.listTools).toHaveBeenCalledWith(undefined, {
+      cacheMode: "refresh",
+      signal: expect.any(AbortSignal) as unknown,
+      timeout: expect.any(Number) as unknown,
+    });
     expect(sdk.listTools).toHaveBeenCalledTimes(1);
     expect(first).toEqual(second);
     expect(client.getStatus()).toEqual({ status: "connected", toolCount: 1 });
   });
 
-  it("follows pagination cursors while discovering tools", async () => {
-    const listTools = vi.fn((params?: { readonly cursor?: string }) =>
-      Promise.resolve(
-        params?.cursor === "page-2"
-          ? {
-              tools: [
-                {
-                  inputSchema: { type: "object" },
-                  name: "second",
-                },
-              ],
-            }
-          : {
-              nextCursor: "page-2",
-              tools: [
-                {
-                  inputSchema: { type: "object" },
-                  name: "first",
-                },
-              ],
-            },
-      ),
+  it("uses the SDK's aggregated tool list without sending a cursor", async () => {
+    const listTools = vi.fn(() =>
+      Promise.resolve({
+        tools: [
+          { inputSchema: { type: "object" }, name: "first" },
+          { inputSchema: { type: "object" }, name: "second" },
+        ],
+      }),
     );
     const sdk = createSdkClientFixture({ listTools });
     const client = new McpClient(
@@ -131,12 +299,12 @@ describe("McpClient", () => {
       { inputSchema: { type: "object" }, name: "first" },
       { inputSchema: { type: "object" }, name: "second" },
     ]);
-    expect(listTools).toHaveBeenNthCalledWith(1, undefined, { timeout: 5000 });
-    expect(listTools).toHaveBeenNthCalledWith(
-      2,
-      { cursor: "page-2" },
-      { timeout: 5000 },
-    );
+    expect(listTools).toHaveBeenCalledOnce();
+    expect(listTools).toHaveBeenCalledWith(undefined, {
+      cacheMode: "refresh",
+      signal: expect.any(AbortSignal) as unknown,
+      timeout: expect.any(Number) as unknown,
+    });
     expect(client.getStatus()).toEqual({ status: "connected", toolCount: 2 });
   });
 
@@ -149,6 +317,8 @@ describe("McpClient", () => {
         tools: { listChanged: true },
       }),
       getServerVersion: () => ({ name: "fixture-server", version: "1.2.3" }),
+      getProtocolEra: () => "modern",
+      getNegotiatedProtocolVersion: () => "2026-07-28",
     });
     const client = new McpClient(
       "test",
@@ -176,12 +346,14 @@ describe("McpClient", () => {
       },
       instructions: "Use read-only operations when possible.",
       serverInfo: { name: "fixture-server", version: "1.2.3" },
+      protocolEra: "modern",
+      protocolVersion: "2026-07-28",
     });
   });
 
   it("invalidates cached tools and notifies listeners on tools/list_changed", async () => {
     let currentToolName = "echo";
-    let listChangedHandler: (() => void | Promise<void>) | undefined;
+    let listChangedHandler: (() => void) | undefined;
     const listTools = vi.fn(() =>
       Promise.resolve({
         tools: [
@@ -192,12 +364,7 @@ describe("McpClient", () => {
         ],
       }),
     );
-    const sdk = createSdkClientFixture({
-      listTools,
-      setNotificationHandler: vi.fn((_schema, handler) => {
-        listChangedHandler = handler as () => void | Promise<void>;
-      }),
-    });
+    const sdk = createSdkClientFixture({ listTools });
     const client = new McpClient(
       "test",
       {
@@ -209,7 +376,10 @@ describe("McpClient", () => {
         type: "stdio",
       },
       {
-        createSdkClient: (): McpSdkClient => sdk.client,
+        createSdkClient: ({ onToolsChanged }): McpSdkClient => {
+          listChangedHandler = onToolsChanged;
+          return sdk.client;
+        },
         createTransport: (): McpTransport => ({}),
       },
     );
@@ -218,7 +388,7 @@ describe("McpClient", () => {
 
     await client.connect();
     currentToolName = "updated";
-    await listChangedHandler?.();
+    listChangedHandler?.();
     const tools = await client.listTools();
 
     expect(listener).toHaveBeenCalledWith("test");
@@ -313,35 +483,18 @@ describe("McpClient", () => {
 
     expect(sdk.callTool).toHaveBeenCalledWith(
       { arguments: { value: "hello" }, name: "echo" },
-      undefined,
       { signal, timeout: 100 },
     );
   });
 
   it("lists and reads resources when the server supports resources", async () => {
-    const listResources = vi.fn((params?: { readonly cursor?: string }) =>
-      Promise.resolve(
-        params?.cursor === "page-2"
-          ? {
-              resources: [
-                {
-                  mimeType: "text/markdown",
-                  name: "Guide",
-                  uri: "file:///GUIDE.md",
-                },
-              ],
-            }
-          : {
-              nextCursor: "page-2",
-              resources: [
-                {
-                  mimeType: "text/plain",
-                  name: "Readme",
-                  uri: "file:///README.md",
-                },
-              ],
-            },
-      ),
+    const listResources = vi.fn(() =>
+      Promise.resolve({
+        resources: [
+          { mimeType: "text/plain", name: "Readme", uri: "file:///README.md" },
+          { mimeType: "text/markdown", name: "Guide", uri: "file:///GUIDE.md" },
+        ],
+      }),
     );
     const readResource = vi.fn(() =>
       Promise.resolve({
@@ -392,40 +545,23 @@ describe("McpClient", () => {
     });
     expect(readResource).toHaveBeenCalledWith(
       { uri: "file:///README.md" },
-      { timeout: 5000 },
+      { cacheMode: "refresh", timeout: 5000 },
     );
-    expect(listResources).toHaveBeenNthCalledWith(1, undefined, {
+    expect(listResources).toHaveBeenCalledOnce();
+    expect(listResources).toHaveBeenCalledWith(undefined, {
+      cacheMode: "refresh",
       timeout: 5000,
     });
-    expect(listResources).toHaveBeenNthCalledWith(
-      2,
-      { cursor: "page-2" },
-      { timeout: 5000 },
-    );
   });
 
   it("lists and gets prompts when the server supports prompts", async () => {
-    const listPrompts = vi.fn((params?: { readonly cursor?: string }) =>
-      Promise.resolve(
-        params?.cursor === "page-2"
-          ? {
-              prompts: [
-                {
-                  description: "Review code",
-                  name: "review",
-                },
-              ],
-            }
-          : {
-              nextCursor: "page-2",
-              prompts: [
-                {
-                  description: "Summarize code",
-                  name: "summarize",
-                },
-              ],
-            },
-      ),
+    const listPrompts = vi.fn(() =>
+      Promise.resolve({
+        prompts: [
+          { description: "Summarize code", name: "summarize" },
+          { description: "Review code", name: "review" },
+        ],
+      }),
     );
     const getPrompt = vi.fn(() =>
       Promise.resolve({
@@ -476,16 +612,13 @@ describe("McpClient", () => {
     });
     expect(getPrompt).toHaveBeenCalledWith(
       { arguments: { topic: "runtime" }, name: "summarize" },
-      { timeout: 5000 },
+      { cacheMode: "refresh", timeout: 5000 },
     );
-    expect(listPrompts).toHaveBeenNthCalledWith(1, undefined, {
+    expect(listPrompts).toHaveBeenCalledOnce();
+    expect(listPrompts).toHaveBeenCalledWith(undefined, {
+      cacheMode: "refresh",
       timeout: 5000,
     });
-    expect(listPrompts).toHaveBeenNthCalledWith(
-      2,
-      { cursor: "page-2" },
-      { timeout: 5000 },
-    );
   });
 
   it("disconnects the underlying SDK client and updates status", async () => {

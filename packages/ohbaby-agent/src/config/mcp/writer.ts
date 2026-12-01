@@ -12,7 +12,11 @@ import {
   loadMcpConfigForMigration,
   validateMcpConfig,
 } from "./loaders.js";
-import { legacySseIssue, McpHttpConfigSchema } from "./types.js";
+import {
+  legacySseIssue,
+  McpHttpConfigSchema,
+  McpProtocolModeSchema,
+} from "./types.js";
 import type { McpServerConfig, RawLegacySseConfig } from "./types.js";
 
 const SecretPatchSchema = z
@@ -35,6 +39,7 @@ export const McpServerPatchSchema = z
     enabled: z.boolean().optional(),
     trust: z.boolean().optional(),
     timeout: z.number().int().positive().optional(),
+    protocol: McpProtocolModeSchema.optional(),
     includeTools: z.array(z.string()).optional(),
     excludeTools: z.array(z.string()).optional(),
     command: z.string().optional(),

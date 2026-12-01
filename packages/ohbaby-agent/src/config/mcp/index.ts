@@ -27,6 +27,7 @@ export type { LoadMcpConfigOptions } from "./loaders.js";
 export type {
   McpConfigErrorCode,
   McpHttpConfig,
+  McpProtocolMode,
   McpServerConfig,
   McpServersConfig,
   McpStdioConfig,

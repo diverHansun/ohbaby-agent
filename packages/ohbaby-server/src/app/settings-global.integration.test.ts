@@ -416,6 +416,7 @@ readline.createInterface({input:process.stdin}).on('line', async line=>{
     paused = false,
   ): UiSettingsMcpServerUpdate => ({
     transport: "stdio",
+    protocol: "legacy",
     command: process.execPath,
     args: [fixture, connections, version, ...(paused ? [gate, entered] : [])],
     excludeTools: ["filtered"],

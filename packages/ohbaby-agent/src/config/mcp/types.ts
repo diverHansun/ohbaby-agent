@@ -126,10 +126,13 @@ function addToolFilterOverlapIssue(
   });
 }
 
+export const McpProtocolModeSchema = z.enum(["auto", "2026-07-28", "legacy"]);
+
 const CommonMcpServerConfigSchema = {
   enabled: z.boolean().optional().default(DEFAULT_MCP_ENABLED),
   excludeTools: ToolFilterSchema.optional(),
   includeTools: ToolFilterSchema.optional(),
+  protocol: McpProtocolModeSchema.optional(),
   timeout: z.number().int().positive().optional().default(DEFAULT_MCP_TIMEOUT),
   trust: z.boolean().optional().default(DEFAULT_MCP_TRUST),
 } as const;
@@ -198,5 +201,6 @@ export const McpServersConfigSchema = McpServersConfigEnvelope.extend({
 
 export type McpStdioConfig = z.infer<typeof McpStdioConfigSchema>;
 export type McpHttpConfig = z.infer<typeof McpHttpConfigSchema>;
+export type McpProtocolMode = z.infer<typeof McpProtocolModeSchema>;
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 export type McpServersConfig = z.infer<typeof McpServersConfigSchema>;

@@ -4,8 +4,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  InMemoryTransport,
+  fromJsonSchema,
+  McpServer,
+} from "@modelcontextprotocol/server";
 import { createBus } from "../../packages/ohbaby-agent/src/bus/index.js";
 import { toModelTools } from "../../packages/ohbaby-agent/src/core/agents/index.js";
 import {
@@ -497,7 +500,7 @@ export async function createRealCacheHarness(
     {
       annotations: { readOnlyHint: true },
       description: "Look up the deterministic cache smoke catalog.",
-      inputSchema: {},
+      inputSchema: fromJsonSchema({ type: "object" }),
     },
     () => ({ content: [{ text: "OHBABY_REAL_CACHE_MCP_OK", type: "text" }] }),
   );
