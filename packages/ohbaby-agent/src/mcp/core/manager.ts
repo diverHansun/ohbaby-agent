@@ -4,10 +4,7 @@ import {
   type McpConfigWithOrigins,
   type McpConfigOrigin,
 } from "../../config/mcp/loaders.js";
-import {
-  isDefaultDirectory,
-  resolveOhbabyHome,
-} from "../../paths/index.js";
+import { isDefaultDirectory, resolveOhbabyHome } from "../../paths/index.js";
 import { McpClient } from "./client.js";
 import { adaptMcpTool } from "../integration/tool-adapter.js";
 import type {
@@ -326,6 +323,26 @@ export class McpManager {
     }));
   }
 
+  async getUnsupportedServerDetails(): Promise<
+    readonly {
+      name: string;
+      origin: McpConfigOrigin;
+      status: Extract<McpClientStatus, { status: "failed" | "disabled" }>;
+    }[]
+  > {
+    await this.ensureInitialized();
+    return [...this.origins].flatMap(([name, origin]) => {
+      const status = this.statuses.get(name);
+      if (
+        this.serverConfigs.has(name) ||
+        (status?.status !== "failed" && status?.status !== "disabled")
+      ) {
+        return [];
+      }
+      return [{ name, origin, status }];
+    });
+  }
+
   onChange(listener: McpManagerChangeListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -408,6 +425,18 @@ export class McpManager {
     }
     config = this.mergePluginServers(config);
 
+    for (const [name, entry] of Object.entries(
+      config.unsupportedServers ?? {},
+    )) {
+      this.origins.set(name, config.origins?.[name] ?? "global");
+      if (entry.enabled) {
+        this.statuses.set(name, { status: "failed", error: entry.error });
+        this.onError(new Error(entry.error));
+      } else {
+        this.statuses.set(name, { status: "disabled" });
+      }
+    }
+
     const tasks = Object.entries(config.mcpServers).map(
       async ([serverName, serverConfig]) => {
         this.serverConfigs.set(serverName, serverConfig);
@@ -450,13 +479,16 @@ export class McpManager {
     const mcpServers = { ...config.mcpServers };
     for (const servers of this.pluginServerConfigs.values()) {
       for (const [serverName, serverConfig] of Object.entries(servers)) {
-        if (!(serverName in mcpServers)) {
+        if (
+          !Object.hasOwn(mcpServers, serverName) &&
+          !Object.hasOwn(config.unsupportedServers ?? {}, serverName)
+        ) {
           mcpServers[serverName] = serverConfig;
           origins[serverName] = "plugin";
         }
       }
     }
-    return { mcpServers, origins };
+    return { ...config, mcpServers, origins };
   }
 
   private async invalidateAfterConfigChange(): Promise<void> {

@@ -13,6 +13,7 @@ import {
   getProjectMcpConfigPath,
   loadMcpConfig,
   loadMcpConfigFromPath,
+  loadMcpConfigWithOrigins,
   mergeMcpConfigs,
 } from "../loaders.js";
 
@@ -76,8 +77,8 @@ describe("config/mcp loaders", () => {
           trust: true,
         },
         projectOnly: {
-          type: "sse",
-          url: "https://project.example.com/events",
+          type: "http",
+          url: "https://project.example.com/mcp",
         },
       },
     });
@@ -96,6 +97,93 @@ describe("config/mcp loaders", () => {
       type: "stdio",
     });
     expect("global-server" in config.mcpServers.shared).toBe(false);
+  });
+
+  it("isolates only effective legacy SSE entries and preserves scope precedence", async () => {
+    await writeJson(globalPath, {
+      mcpServers: {
+        normal: { command: "node" },
+        repaired: { type: "sse", url: "https://global.example.com/events" },
+        tail: { command: "node" },
+        shadowed: { command: "node" },
+        disabled: {
+          type: "sse",
+          enabled: false,
+          url: "https://global.example.com/events",
+        },
+      },
+    });
+    await writeJson(projectPath, {
+      mcpServers: {
+        repaired: { type: "http", url: "https://project.example.com/mcp" },
+        shadowed: {
+          type: "sse",
+          url: "https://project.example.com/events",
+          headers: { Authorization: "secret-sentinel" },
+        },
+      },
+    });
+
+    const config = await loadMcpConfigWithOrigins({ globalPath, projectPath });
+
+    expect(Object.keys(config.mcpServers)).toEqual([
+      "normal",
+      "repaired",
+      "tail",
+    ]);
+    expect(config.origins).toEqual({
+      normal: "global",
+      repaired: "project",
+      tail: "global",
+      shadowed: "project",
+      disabled: "global",
+    });
+    expect(config.unsupportedServers).toMatchObject({
+      shadowed: { enabled: true },
+      disabled: { enabled: false },
+    });
+    expect(Object.keys(config.unsupportedServers ?? {})).toEqual([
+      "shadowed",
+      "disabled",
+    ]);
+    expect(config.unsupportedServers?.shadowed.error).toContain(projectPath);
+    expect(config.unsupportedServers?.disabled.error).toContain(globalPath);
+    expect(config.unsupportedServers?.shadowed.error).toContain("shadowed");
+    expect(config.unsupportedServers?.shadowed.error).toContain(
+      "Streamable HTTP",
+    );
+    expect(JSON.stringify(config.unsupportedServers)).not.toContain(
+      "secret-sentinel",
+    );
+    await expect(loadMcpConfigFromPath(projectPath)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          path: ["mcpServers", "shadowed", "type"],
+          params: { reason: "mcp_legacy_sse" },
+        }),
+      ],
+    });
+  });
+
+  it("continues to reject invalid non-SSE entries even when a project would replace them", async () => {
+    await writeJson(globalPath, {
+      mcpServers: {
+        broken: { type: "http", url: "not-a-url" },
+        old: { type: "sse", url: "https://global.example.com/events" },
+      },
+    });
+    await writeJson(projectPath, {
+      mcpServers: { broken: { command: "node" } },
+    });
+
+    await expect(
+      loadMcpConfigWithOrigins({ globalPath, projectPath }),
+    ).rejects.toMatchObject({
+      path: globalPath,
+      issues: [
+        expect.objectContaining({ path: ["mcpServers", "broken", "url"] }),
+      ],
+    });
   });
 
   it("loads settings files written with a UTF-8 BOM", async () => {

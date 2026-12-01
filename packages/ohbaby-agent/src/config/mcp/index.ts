@@ -11,6 +11,7 @@ export {
   DEFAULT_MCP_ENABLED,
   DEFAULT_MCP_TIMEOUT,
   DEFAULT_MCP_TRUST,
+  MCP_LEGACY_SSE_MIGRATION,
   McpConfigAccessError,
   McpConfigError,
   McpConfigParseError,
@@ -18,7 +19,6 @@ export {
   McpHttpConfigSchema,
   McpServerConfigSchema,
   McpServersConfigSchema,
-  McpSseConfigSchema,
   McpStdioConfigSchema,
 } from "./types.js";
 
@@ -29,6 +29,5 @@ export type {
   McpHttpConfig,
   McpServerConfig,
   McpServersConfig,
-  McpSseConfig,
   McpStdioConfig,
 } from "./types.js";

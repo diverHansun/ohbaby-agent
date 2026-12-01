@@ -16,50 +16,52 @@ export function McpDetails(props: {
 }): ReactElement {
   const { config, live } = props.row;
   const lines: [string, ReactNode][] = [
-    ["Transport", transportLabel(config.transport)],
+    ["Transport", config ? transportLabel(config.transport) : "Legacy SSE"],
   ];
-  if (config.command !== undefined)
-    lines.push([
-      "Command",
-      <code key="command" className="ohb-mcp-code">
-        {config.command}
-      </code>,
-    ]);
-  if (config.args && config.args.length > 0)
-    lines.push([
-      "Args",
-      <span key="args" className="ohb-mcp-lines">
-        {config.args.map((arg, index) => (
-          <code key={index} className="ohb-mcp-code">
-            {arg}
-          </code>
-        ))}
-      </span>,
-    ]);
-  if (config.url !== undefined)
-    lines.push([
-      "URL",
-      <code key="url" className="ohb-mcp-code">
-        {config.url}
-      </code>,
-    ]);
-  if (config.envKeys.length > 0)
-    lines.push(["Environment", names(config.envKeys)]);
-  if (config.headerKeys.length > 0)
-    lines.push(["Headers", names(config.headerKeys)]);
-  if (config.cwd !== undefined)
-    lines.push([
-      "Start in",
-      <code key="cwd" className="ohb-mcp-code">
-        {config.cwd}
-      </code>,
-    ]);
-  lines.push(["Timeout (ms)", String(config.timeout)]);
-  lines.push(["Trust", config.trust ? "Trusted" : "Not trusted"]);
-  if (config.includeTools && config.includeTools.length > 0)
-    lines.push(["Include tools", names(config.includeTools)]);
-  if (config.excludeTools && config.excludeTools.length > 0)
-    lines.push(["Exclude tools", names(config.excludeTools)]);
+  if (config) {
+    if (config.command !== undefined)
+      lines.push([
+        "Command",
+        <code key="command" className="ohb-mcp-code">
+          {config.command}
+        </code>,
+      ]);
+    if (config.args && config.args.length > 0)
+      lines.push([
+        "Args",
+        <span key="args" className="ohb-mcp-lines">
+          {config.args.map((arg, index) => (
+            <code key={index} className="ohb-mcp-code">
+              {arg}
+            </code>
+          ))}
+        </span>,
+      ]);
+    if (config.url !== undefined)
+      lines.push([
+        "URL",
+        <code key="url" className="ohb-mcp-code">
+          {config.url}
+        </code>,
+      ]);
+    if (config.envKeys.length > 0)
+      lines.push(["Environment", names(config.envKeys)]);
+    if (config.headerKeys.length > 0)
+      lines.push(["Headers", names(config.headerKeys)]);
+    if (config.cwd !== undefined)
+      lines.push([
+        "Start in",
+        <code key="cwd" className="ohb-mcp-code">
+          {config.cwd}
+        </code>,
+      ]);
+    lines.push(["Timeout (ms)", String(config.timeout)]);
+    lines.push(["Trust", config.trust ? "Trusted" : "Not trusted"]);
+    if (config.includeTools && config.includeTools.length > 0)
+      lines.push(["Include tools", names(config.includeTools)]);
+    if (config.excludeTools && config.excludeTools.length > 0)
+      lines.push(["Exclude tools", names(config.excludeTools)]);
+  }
   lines.push(["Status", statusLabel(props.row)]);
   if (live?.error)
     lines.push([

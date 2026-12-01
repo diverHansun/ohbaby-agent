@@ -24,7 +24,7 @@ describe("McpServerConfigSchema", () => {
     });
   });
 
-  it("accepts http and sse server configs with headers and tool filters", () => {
+  it("accepts HTTP server configs with headers and tool filters", () => {
     expect(
       McpServerConfigSchema.parse({
         type: "http",
@@ -48,13 +48,23 @@ describe("McpServerConfigSchema", () => {
         url: "https://example.com/mcp",
       }),
     ).toMatchObject({ type: "http_streamable" });
+  });
 
-    expect(
-      McpServerConfigSchema.parse({
-        type: "sse",
-        url: "https://example.com/events",
-      }),
-    ).toMatchObject({ type: "sse" });
+  it("rejects legacy SSE with a structured migration error", () => {
+    const result = McpServerConfigSchema.safeParse({
+      type: "sse",
+      url: "https://example.com/events",
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toMatchObject([
+        {
+          path: ["type"],
+          params: { reason: "mcp_legacy_sse" },
+        },
+      ]);
+      expect(result.error.issues[0].message).toContain("Streamable HTTP");
+    }
   });
 
   it("rejects opencode-style command arrays so command and args stay explicit", () => {

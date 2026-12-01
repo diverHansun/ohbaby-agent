@@ -114,7 +114,7 @@ export function createOpenApiDocument(
     },
   };
   const mcpFields = {
-    transport: { enum: ["stdio", "http", "http_streamable", "sse"] },
+    transport: { enum: ["stdio", "http", "http_streamable"] },
     enabled: { type: "boolean" },
     trust: { type: "boolean" },
     timeout: positiveInteger,
@@ -414,6 +414,11 @@ export function createOpenApiDocument(
               enabled: { type: "boolean" },
               status: {
                 enum: ["connected", "failed", "disconnected", "disabled"],
+              },
+              unsupportedTransport: {
+                const: true,
+                description:
+                  "This historical configuration uses a transport the daemon no longer supports.",
               },
               error: string,
               toolCount: { type: "integer", minimum: 0 },

@@ -67,9 +67,15 @@ export function McpSection(props: {
       <SectionStatus
         resource={servers}
         failure="Couldn't read the MCP config."
-        empty={servers.data?.length === 0 ? "No MCP servers." : undefined}
+        empty={
+          rows.length === 0 &&
+          ((!statusPending && status.status !== "error") ||
+            props.settings.directory === null)
+            ? "No MCP servers."
+            : undefined
+        }
       />
-      {servers.data && servers.data.length > 0 && status.status === "error" ? (
+      {servers.data && status.status === "error" ? (
         <SectionStatus
           resource={status}
           failure="Couldn't read the connection status."

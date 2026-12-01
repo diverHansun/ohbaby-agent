@@ -1,3 +1,4 @@
+import { MCP_LEGACY_SSE_MIGRATION } from "ohbaby-agent";
 import type {
   UiSettingsErrorCode,
   UiSettingsErrorResponse,
@@ -15,6 +16,7 @@ interface IssueLike {
   readonly maximum?: unknown;
   readonly inclusive?: unknown;
   readonly options?: unknown;
+  readonly params?: { readonly reason?: unknown };
 }
 
 export function settingsErrorBody(
@@ -54,6 +56,15 @@ function validationIssues(error: unknown): IssueLike[] {
 }
 
 function issueMessage(issue: IssueLike): string {
+  if (
+    issue.code === "custom" &&
+    issue.params?.reason === "mcp_legacy_sse" &&
+    Array.isArray(issue.path) &&
+    issue.path.length === 1 &&
+    (issue.path[0] === "transport" || issue.path[0] === "url")
+  )
+    return MCP_LEGACY_SSE_MIGRATION;
+
   switch (issue.code) {
     case "invalid_type":
       if (issue.received === "undefined") return "Required";

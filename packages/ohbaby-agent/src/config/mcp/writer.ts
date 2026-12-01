@@ -9,10 +9,11 @@ import { redactSettingsArgs, redactSettingsUrl } from "../secrets/redaction.js";
 import {
   getGlobalMcpConfigPath,
   getProjectMcpConfigPath,
-  loadMcpConfigFromPath,
+  loadMcpConfigForMigration,
   validateMcpConfig,
 } from "./loaders.js";
-import type { McpServerConfig, McpServersConfig } from "./types.js";
+import { legacySseIssue, McpHttpConfigSchema } from "./types.js";
+import type { McpServerConfig, RawLegacySseConfig } from "./types.js";
 
 const SecretPatchSchema = z
   .object({
@@ -22,7 +23,15 @@ const SecretPatchSchema = z
   .strict();
 export const McpServerPatchSchema = z
   .object({
-    transport: z.enum(["stdio", "http", "http_streamable", "sse"]).optional(),
+    transport: z
+      .preprocess(
+        (value, context) => {
+          if (value === "sse") context.addIssue(legacySseIssue([]));
+          return value;
+        },
+        z.enum(["stdio", "http", "http_streamable"]),
+      )
+      .optional(),
     enabled: z.boolean().optional(),
     trust: z.boolean().optional(),
     timeout: z.number().int().positive().optional(),
@@ -37,6 +46,57 @@ export const McpServerPatchSchema = z
   })
   .strict();
 export type McpServerPatch = UiSettingsMcpServerUpdate;
+
+const httpFields = McpHttpConfigSchema.innerType().shape;
+const LegacySseSettingsSchema = z.object({
+  enabled: httpFields.enabled.optional().catch(undefined),
+  trust: httpFields.trust.optional().catch(undefined),
+  timeout: httpFields.timeout.optional().catch(undefined),
+  includeTools: httpFields.includeTools.catch(undefined),
+  excludeTools: httpFields.excludeTools.catch(undefined),
+  headers: z.record(z.unknown()).optional().catch(undefined),
+});
+
+function parseHttpUrl(value: unknown): URL | null {
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  return url?.protocol === "http:" || url?.protocol === "https:" ? url : null;
+}
+
+function legacySseMigrationFields(
+  config: RawLegacySseConfig,
+  transport: McpServerPatch["transport"],
+  url: string | undefined,
+): Record<string, unknown> {
+  if (transport === undefined) {
+    throw new z.ZodError([legacySseIssue(["transport"])]);
+  }
+  const { headers, includeTools, excludeTools, ...common } =
+    LegacySseSettingsSchema.parse(config);
+  const fields = includeTools?.some((name) => excludeTools?.includes(name))
+    ? common
+    : { ...common, includeTools, excludeTools };
+  if (transport === "stdio") return fields;
+
+  const previous = parseHttpUrl(config.url);
+  const replacement = parseHttpUrl(url);
+  // Fragments never reach the HTTP endpoint.
+  if (
+    replacement === null ||
+    replacement.href.split("#", 1)[0] === previous?.href.split("#", 1)[0]
+  ) {
+    throw new z.ZodError([legacySseIssue(["url"])]);
+  }
+  if (previous?.origin !== replacement.origin || headers === undefined) {
+    return fields;
+  }
+  return {
+    ...fields,
+    headers: Object.fromEntries(
+      Object.entries(headers).filter(([, value]) => typeof value === "string"),
+    ),
+  };
+}
+
 export class McpServerNotFoundError extends Error {
   readonly code = "MCP_SERVER_NOT_FOUND";
   constructor() {
@@ -44,9 +104,6 @@ export class McpServerNotFoundError extends Error {
   }
 }
 
-function readGlobal(): Promise<McpServersConfig> {
-  return loadMcpConfigFromPath(getGlobalMcpConfigPath());
-}
 function projectServer(
   name: string,
   config: McpServerConfig,
@@ -78,11 +135,12 @@ function projectServer(
   };
 }
 export function readGlobalMcpServers(): Promise<UiSettingsGlobalMcpServer[]> {
-  return coordinateModelConfig(undefined, async () =>
-    Object.entries((await readGlobal()).mcpServers).map(([name, config]) =>
-      projectServer(name, config),
-    ),
-  );
+  return coordinateModelConfig(undefined, async () => {
+    const servers = await loadMcpConfigForMigration(getGlobalMcpConfigPath());
+    return Object.entries(servers).flatMap(([name, config]) =>
+      config.type === "sse" ? [] : [projectServer(name, config)],
+    );
+  });
 }
 function applySecretPatch(
   existing: unknown,
@@ -101,13 +159,14 @@ export function updateGlobalMcpServer(
 ): Promise<UiSettingsGlobalMcpServer> {
   return coordinateModelConfig(undefined, async () => {
     const patch = McpServerPatchSchema.parse(input);
-    const current = await readGlobal();
-    const existing = Object.hasOwn(current.mcpServers, name)
-      ? current.mcpServers[name]
-      : undefined;
+    const configPath = getGlobalMcpConfigPath();
+    const servers = await loadMcpConfigForMigration(configPath);
+    const existing = Object.hasOwn(servers, name) ? servers[name] : undefined;
     const { transport, env, headers, ...fields } = patch;
     const next: Record<string, unknown> = {
-      ...existing,
+      ...(existing?.type === "sse"
+        ? legacySseMigrationFields(existing, transport, fields.url)
+        : existing),
       ...fields,
       type: transport ?? existing?.type ?? "stdio",
     };
@@ -126,30 +185,25 @@ export function updateGlobalMcpServer(
     if (headers !== undefined)
       next.headers = applySecretPatch(next.headers, headers);
     const config = validateMcpConfig(
-      { mcpServers: { ...current.mcpServers, [name]: next } },
-      getGlobalMcpConfigPath(),
-    );
+      { mcpServers: { [name]: next } },
+      configPath,
+    ).mcpServers[name];
     await writeFileAtomically(
-      getGlobalMcpConfigPath(),
-      `${JSON.stringify(config, null, 2)}\n`,
+      configPath,
+      `${JSON.stringify({ mcpServers: { ...servers, [name]: config } }, null, 2)}\n`,
     );
-    return projectServer(name, config.mcpServers[name]);
+    return projectServer(name, config);
   });
 }
 export function deleteGlobalMcpServer(name: string): Promise<void> {
   return coordinateModelConfig(undefined, async () => {
-    const current = await readGlobal();
-    if (!Object.hasOwn(current.mcpServers, name))
-      throw new McpServerNotFoundError();
-    const servers = { ...current.mcpServers };
+    const configPath = getGlobalMcpConfigPath();
+    const servers = await loadMcpConfigForMigration(configPath);
+    if (!Object.hasOwn(servers, name)) throw new McpServerNotFoundError();
     Reflect.deleteProperty(servers, name);
-    const config = validateMcpConfig(
-      { mcpServers: servers },
-      getGlobalMcpConfigPath(),
-    );
     await writeFileAtomically(
-      getGlobalMcpConfigPath(),
-      `${JSON.stringify(config, null, 2)}\n`,
+      configPath,
+      `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`,
     );
   });
 }
@@ -159,10 +213,10 @@ export async function globalMcpOverriddenIn(
 ): Promise<string[]> {
   const overridden = await Promise.allSettled(
     directories.map(async (directory) => {
-      const project = await loadMcpConfigFromPath(
+      const servers = await loadMcpConfigForMigration(
         getProjectMcpConfigPath(directory),
       );
-      return Object.hasOwn(project.mcpServers, name) ? directory : undefined;
+      return Object.hasOwn(servers, name) ? directory : undefined;
     }),
   );
   return overridden.flatMap((result) =>

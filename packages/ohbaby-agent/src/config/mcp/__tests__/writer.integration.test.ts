@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { getGlobalMcpConfigPath, getProjectMcpConfigPath } from "../loaders.js";
 import * as writer from "../writer.js";
 let home: string;
 beforeEach(async () => {
@@ -11,6 +12,230 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(home, { force: true, recursive: true });
+});
+
+it("writes unrelated servers and migrates or deletes one old entry without rewriting the others", async () => {
+  const path = getGlobalMcpConfigPath();
+  const legacy = {
+    type: "sse",
+    url: "https://example.com/events",
+    headers: { Authorization: "old-secret" },
+  };
+  const disabled = { ...legacy, enabled: false };
+  await mkdir(join(home, "mcp"), { recursive: true });
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcpServers: { legacy, normal: { command: "node" }, disabled },
+    }),
+  );
+
+  await expect(writer.readGlobalMcpServers()).resolves.toEqual([
+    expect.objectContaining({ name: "normal" }),
+  ]);
+  await writer.updateGlobalMcpServer("normal", { trust: true });
+  const beforeMigration = await readFile(path, "utf8");
+  const saved = JSON.parse(beforeMigration) as {
+    mcpServers: { legacy: unknown; disabled: unknown; normal: unknown };
+  };
+  expect(saved.mcpServers.normal).toMatchObject({ trust: true });
+  expect(saved.mcpServers.legacy).toEqual(legacy);
+  expect(saved.mcpServers.disabled).toEqual(disabled);
+  for (const patch of [
+    { transport: "http" },
+    { transport: "http", url: legacy.url },
+    { transport: "http", url: `${legacy.url}#fragment` },
+    { transport: "http", url: "ftp://example.com/mcp" },
+    { transport: "http", url: "file:///tmp/mcp" },
+  ] as const) {
+    await expect(
+      writer.updateGlobalMcpServer("legacy", patch),
+    ).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          path: ["url"],
+          params: { reason: "mcp_legacy_sse" },
+        }),
+      ],
+    });
+    expect(await readFile(path, "utf8")).toBe(beforeMigration);
+  }
+  expect(Object.keys(saved.mcpServers)).toEqual([
+    "legacy",
+    "normal",
+    "disabled",
+  ]);
+  await expect(
+    writer.updateGlobalMcpServer("legacy", {
+      transport: "http",
+      url: "https://example.com/mcp",
+    }),
+  ).resolves.toMatchObject({ name: "legacy", headerKeys: ["Authorization"] });
+  expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+    mcpServers: {
+      legacy: {
+        type: "http",
+        headers: legacy.headers,
+        url: "https://example.com/mcp",
+      },
+      disabled,
+    },
+  });
+  await writer.deleteGlobalMcpServer("disabled");
+  expect(JSON.parse(await readFile(path, "utf8"))).not.toHaveProperty(
+    "mcpServers.disabled",
+  );
+});
+
+it("copies only valid shared fields and same-origin headers from the old entry", async () => {
+  const path = getGlobalMcpConfigPath();
+  const malformed = {
+    type: "sse",
+    url: "https://example.com/events",
+    enabled: false,
+    trust: true,
+    timeout: 42_000,
+    includeTools: ["read"],
+    excludeTools: ["delete"],
+    headers: { Authorization: "old-secret", Invalid: 7 },
+    extra: { neverCopy: "ignored" },
+  };
+  await mkdir(join(home, "mcp"), { recursive: true });
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcpServers: { malformed, unrelated: malformed },
+    }),
+  );
+
+  await expect(
+    writer.updateGlobalMcpServer("malformed", {
+      transport: "http",
+      url: "https://example.com/mcp",
+      headers: { set: { "X-Api-Key": "new-secret" } },
+    }),
+  ).resolves.toMatchObject({
+    enabled: false,
+    trust: true,
+    timeout: 42_000,
+    includeTools: ["read"],
+    excludeTools: ["delete"],
+    headerKeys: ["Authorization", "X-Api-Key"],
+  });
+  const saved = JSON.parse(await readFile(path, "utf8")) as {
+    mcpServers: { malformed: unknown; unrelated: unknown };
+  };
+  expect(saved.mcpServers.malformed).toEqual({
+    type: "http",
+    url: "https://example.com/mcp",
+    enabled: false,
+    trust: true,
+    timeout: 42_000,
+    includeTools: ["read"],
+    excludeTools: ["delete"],
+    headers: { Authorization: "old-secret", "X-Api-Key": "new-secret" },
+  });
+  expect(saved.mcpServers.unrelated).toEqual(malformed);
+});
+
+it.each([{ headers: "old-secret" }, { headers: ["old-secret"] }])(
+  "drops malformed legacy header containers and uses an explicit patch",
+  async ({ headers }) => {
+    const path = getGlobalMcpConfigPath();
+    await mkdir(join(home, "mcp"), { recursive: true });
+    await writeFile(
+      path,
+      JSON.stringify({
+        mcpServers: {
+          legacy: {
+            type: "sse",
+            url: "https://example.com/events",
+            headers,
+            enabled: "yes",
+            timeout: 0,
+            includeTools: [" "],
+            excludeTools: ["delete"],
+          },
+        },
+      }),
+    );
+
+    await expect(
+      writer.updateGlobalMcpServer("legacy", {
+        transport: "http",
+        url: "https://example.com/mcp",
+        headers: { set: { "X-Key": "new-secret" } },
+      }),
+    ).resolves.toMatchObject({
+      enabled: true,
+      headerKeys: ["X-Key"],
+      excludeTools: ["delete"],
+      timeout: 10_000,
+    });
+    expect(JSON.parse(await readFile(path, "utf8"))).toHaveProperty(
+      "mcpServers.legacy.headers",
+      { "X-Key": "new-secret" },
+    );
+  },
+);
+
+it("does not forward legacy headers to a different HTTP origin", async () => {
+  const path = getGlobalMcpConfigPath();
+  await mkdir(join(home, "mcp"), { recursive: true });
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcpServers: {
+        legacy: {
+          type: "sse",
+          url: "https://old.example.com/events",
+          headers: { Authorization: "old-secret" },
+        },
+      },
+    }),
+  );
+
+  await expect(
+    writer.updateGlobalMcpServer("legacy", {
+      transport: "http",
+      url: "https://new.example.com/mcp",
+      headers: { set: { "X-Api-Key": "new-secret" } },
+    }),
+  ).resolves.toMatchObject({ headerKeys: ["X-Api-Key"] });
+  expect(JSON.parse(await readFile(path, "utf8"))).toHaveProperty(
+    "mcpServers.legacy.headers",
+    { "X-Api-Key": "new-secret" },
+  );
+});
+
+it("rejects new legacy SSE transport patches with the migration issue", () => {
+  const result = writer.McpServerPatchSchema.safeParse({ transport: "sse" });
+  expect(result.success).toBe(false);
+  if (!result.success) {
+    expect(result.error.issues).toEqual([
+      expect.objectContaining({
+        path: ["transport"],
+        params: { reason: "mcp_legacy_sse" },
+      }),
+    ]);
+  }
+});
+
+it("detects project overrides alongside historical entries", async () => {
+  const project = join(home, "project");
+  await mkdir(join(project, ".ohbaby", "mcp"), { recursive: true });
+  await writeFile(
+    getProjectMcpConfigPath(project),
+    JSON.stringify({
+      mcpServers: {
+        override: { type: "stdio", command: "node" },
+        legacy: { type: "sse", url: "https://example.com/events" },
+      },
+    }),
+  );
+  await expect(
+    writer.globalMcpOverriddenIn("override", [project]),
+  ).resolves.toEqual([project]);
 });
 it("merges concurrent different servers and credential patches without exposing values", async () => {
   await Promise.all([

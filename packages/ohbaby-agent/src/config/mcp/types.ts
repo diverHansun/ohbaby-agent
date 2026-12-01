@@ -3,6 +3,31 @@ import { z } from "zod";
 export const DEFAULT_MCP_TIMEOUT = 10_000;
 export const DEFAULT_MCP_ENABLED = true;
 export const DEFAULT_MCP_TRUST = false;
+export const MCP_LEGACY_SSE_MIGRATION =
+  "Legacy SSE transport is no longer supported. Use the Streamable HTTP URL provided by the server, or connect through an stdio bridge such as mcp-remote.";
+
+export function legacySseIssue(path: string[]): z.ZodIssue {
+  return {
+    code: z.ZodIssueCode.custom,
+    fatal: true,
+    message: MCP_LEGACY_SSE_MIGRATION,
+    params: { reason: "mcp_legacy_sse" },
+    path,
+  };
+}
+
+export type RawLegacySseConfig = Record<string, unknown> & {
+  readonly type: "sse";
+};
+
+export function isLegacySseConfig(value: unknown): value is RawLegacySseConfig {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "sse"
+  );
+}
 
 export type McpConfigErrorCode =
   | "ACCESS_ERROR"
@@ -131,24 +156,16 @@ export const McpHttpConfigSchema = z
   .strict()
   .superRefine(addToolFilterOverlapIssue);
 
-export const McpSseConfigSchema = z
-  .object({
-    ...CommonMcpServerConfigSchema,
-    headers: z.record(z.string()).optional(),
-    type: z.literal("sse"),
-    url: z.string().url(),
-  })
-  .strict()
-  .superRefine(addToolFilterOverlapIssue);
-
-export const McpServerConfigSchema = z.union([
-  McpHttpConfigSchema,
-  McpSseConfigSchema,
-  McpStdioConfigSchema,
-]);
+export const McpServerConfigSchema = z.preprocess(
+  (value, context) => {
+    if (isLegacySseConfig(value)) context.addIssue(legacySseIssue(["type"]));
+    return value;
+  },
+  z.union([McpHttpConfigSchema, McpStdioConfigSchema]),
+);
 
 function addServerNameIssues(
-  config: { readonly mcpServers: Record<string, McpServerConfig> },
+  config: { readonly mcpServers: Record<string, unknown> },
   context: z.RefinementCtx,
 ): void {
   for (const serverName of Object.keys(config.mcpServers)) {
@@ -168,15 +185,18 @@ function addServerNameIssues(
   }
 }
 
-export const McpServersConfigSchema = z
-  .object({
-    mcpServers: z.record(z.string(), McpServerConfigSchema),
-  })
-  .strict()
-  .superRefine(addServerNameIssues);
+const McpServersConfigEnvelope = z
+  .object({ mcpServers: z.record(z.string(), z.unknown()) })
+  .strict();
+
+export const McpRawServersConfigSchema =
+  McpServersConfigEnvelope.superRefine(addServerNameIssues);
+
+export const McpServersConfigSchema = McpServersConfigEnvelope.extend({
+  mcpServers: z.record(z.string(), McpServerConfigSchema),
+}).superRefine(addServerNameIssues);
 
 export type McpStdioConfig = z.infer<typeof McpStdioConfigSchema>;
 export type McpHttpConfig = z.infer<typeof McpHttpConfigSchema>;
-export type McpSseConfig = z.infer<typeof McpSseConfigSchema>;
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 export type McpServersConfig = z.infer<typeof McpServersConfigSchema>;

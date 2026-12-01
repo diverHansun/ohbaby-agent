@@ -127,6 +127,53 @@ function createDeferred(): {
 }
 
 describe("McpManager", () => {
+  it("reports unsupported manual servers without connecting a same-name plugin", async () => {
+    const config = createFakeClient({ name: "healthy" }).config;
+    const error =
+      "Old SSE transport in /project/.ohbaby/mcp/settings.json (obsolete)";
+    const createClient = vi.fn((name: string) => createFakeClient({ name }));
+    const onError = vi.fn();
+    const manager = new McpManager("workspace-a", {
+      createClient,
+      onError,
+      loadConfig: () =>
+        Promise.resolve({
+          mcpServers: { healthy: config },
+          origins: { obsolete: "project", disabled: "global" },
+          unsupportedServers: {
+            obsolete: { enabled: true, error },
+            disabled: { enabled: false, error },
+          },
+        }),
+    });
+    await manager.registerPluginServers("plugin", {
+      obsolete: config,
+      disabled: config,
+      independent: config,
+    });
+
+    expect(await manager.getStatus()).toEqual({
+      obsolete: { status: "failed", error },
+      disabled: { status: "disabled" },
+      healthy: { status: "connected", toolCount: 1 },
+      independent: { status: "connected", toolCount: 1 },
+    });
+    expect(await manager.getUnsupportedServerDetails()).toEqual([
+      {
+        name: "obsolete",
+        origin: "project",
+        status: { status: "failed", error },
+      },
+      { name: "disabled", origin: "global", status: { status: "disabled" } },
+    ]);
+    expect(createClient.mock.calls.map(([name]) => name)).toEqual([
+      "healthy",
+      "independent",
+    ]);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(new Error(error));
+  });
+
   it("lazy loads config only on first tool access and reuses the init promise", async () => {
     const loadConfig = vi.fn(
       (): Promise<McpServersConfig> =>

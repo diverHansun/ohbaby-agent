@@ -12,6 +12,8 @@ export interface UiSettingsMcpServer {
   readonly origin: "global" | "project" | "plugin";
   readonly enabled: boolean;
   readonly status: "connected" | "failed" | "disconnected" | "disabled";
+  /** A historical configuration uses a transport this daemon no longer supports. */
+  readonly unsupportedTransport?: true;
   readonly error?: string;
   readonly toolCount: number;
   readonly tools: readonly UiSettingsMcpTool[];
@@ -84,11 +86,7 @@ export interface UiSettingsSecretPatch {
   readonly set?: Readonly<Record<string, string>>;
   readonly unset?: readonly string[];
 }
-export type UiSettingsMcpTransport =
-  | "stdio"
-  | "http"
-  | "http_streamable"
-  | "sse";
+export type UiSettingsMcpTransport = "stdio" | "http" | "http_streamable";
 export interface UiSettingsGlobalMcpServer {
   readonly name: string;
   readonly transport: UiSettingsMcpTransport;

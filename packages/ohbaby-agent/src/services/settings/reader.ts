@@ -23,7 +23,9 @@ export async function readSettingsMcpStatus(
   const tools = await manager.getAllTools();
   const statuses = await manager.getStatus();
   const servers = await manager.getServerDetails();
-  return servers.map(({ name, config, origin }) => {
+  const unsupported = await manager.getUnsupportedServerDetails();
+  const knownConfigs = servers.map((server) => server.config);
+  const current = servers.map(({ name, config, origin }) => {
     const status = statuses[name] ?? { status: "disconnected" as const };
     const serverTools = tools
       .filter((tool) => tool.mcpServer === name)
@@ -39,16 +41,30 @@ export async function readSettingsMcpStatus(
       status: status.status,
       ...(status.status === "failed"
         ? {
-            error: redactSettingsError(
-              status.error,
-              servers.map((server) => server.config),
-            ),
+            error: redactSettingsError(status.error, knownConfigs),
           }
         : {}),
       toolCount: serverTools.length,
       tools: serverTools,
     };
   });
+  return [
+    ...current,
+    ...unsupported.map(({ name, origin, status }): UiSettingsMcpServer => {
+      return {
+        name,
+        origin,
+        enabled: status.status !== "disabled",
+        status: status.status,
+        unsupportedTransport: true,
+        ...(status.status === "failed"
+          ? { error: redactSettingsError(status.error, knownConfigs) }
+          : {}),
+        toolCount: 0,
+        tools: [],
+      };
+    }),
+  ];
 }
 
 export async function readSettingsSkills(

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockRuntime } from "../../dev/mock-runtime.js";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
-import { selectSettings } from "../../store/settings-cache.js";
+import { selectSettings, settingsKey } from "../../store/settings-cache.js";
 import { OhbabyWebApp } from "../App.js";
 
 (
@@ -1033,6 +1033,73 @@ describe("settings dialog", () => {
       "mcpServers",
       "mcpStatus",
     ]);
+  });
+
+  it("shows migration status for old MCP transports omitted from the saved config list", async () => {
+    const runtime = createMockRuntime("settings");
+    const load = runtime.settings.load.bind(runtime.settings);
+    const migration = "Use the server's Streamable HTTP endpoint.";
+    vi.spyOn(runtime.settings, "load").mockImplementation((kind, options) => {
+      if (kind !== "mcpServers" && kind !== "mcpStatus")
+        return load(kind, options);
+
+      runtime.settings.cache.update(
+        settingsKey(kind, runtime.settings.directory ?? ""),
+        {
+          status: "ready",
+          data:
+            kind === "mcpServers"
+              ? []
+              : [
+                  {
+                    name: "old-global",
+                    origin: "global",
+                    enabled: true,
+                    status: "failed",
+                    unsupportedTransport: true,
+                    error: migration,
+                    toolCount: 0,
+                    tools: [],
+                  },
+                  {
+                    name: "old-project",
+                    origin: "project",
+                    enabled: false,
+                    status: "disabled",
+                    unsupportedTransport: true,
+                    toolCount: 0,
+                    tools: [],
+                  },
+                  {
+                    name: "ordinary-project",
+                    origin: "project",
+                    enabled: true,
+                    status: "connected",
+                    toolCount: 0,
+                    tools: [],
+                  },
+                ],
+        },
+      );
+      return Promise.resolve();
+    });
+    const container = mount(runtime);
+    await openSettings(container);
+    await click(button(dialog(), "MCP"));
+    await until(
+      () => dialog().textContent.includes("old-global"),
+      "the legacy MCP status",
+    );
+    expect(dialog().textContent).toContain("old-globalFailed");
+    expect(dialog().textContent).toContain("old-projectOff");
+    expect(dialog().textContent).not.toContain("ordinary-project");
+    expect(dialog().textContent).not.toContain("No MCP servers.");
+    await click(row("old-global"));
+    expect(dialog().textContent).toContain("Legacy SSE");
+    expect(dialog().textContent).toContain(migration);
+    await click(row("old-global"));
+    await click(row("old-project"));
+    expect(dialog().textContent).not.toContain(migration);
   });
 
   it("keeps the MCP config when the status read fails", async () => {

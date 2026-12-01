@@ -28,7 +28,12 @@ import type {
   InterfaceProviderStreamEvent,
   LLMClientInstance,
 } from "ohbaby-llm";
-import type { UiEvent, UiSettingsMcpServerUpdate } from "ohbaby-sdk";
+import type {
+  UiEvent,
+  UiSettingsErrorResponse,
+  UiSettingsMcpServerUpdate,
+  UiSettingsMcpStatusResponse,
+} from "ohbaby-sdk";
 
 let root: string;
 let home: string;
@@ -276,6 +281,115 @@ it("T8 T9 T10 exposes authorized header-free globals, field patches, safe errors
   });
   expect(oversized.status).toBe(413);
 });
+it("reports old MCP transports and lets settings replace or delete them", async () => {
+  const configPath = join(home, "mcp", "settings.json");
+  const directory = join(root, "a");
+  const old = {
+    type: "sse",
+    url: "https://mcp.example.test/sse?token=legacy-token",
+    headers: { Authorization: "legacy-secret" },
+  };
+  await json(configPath, {
+    mcpServers: {
+      activeLegacy: old,
+      disabledLegacy: { ...old, enabled: false },
+      current: { command: "node", enabled: false },
+    },
+  });
+
+  const listing = await request("mcp/servers");
+  expect(listing.status).toBe(200);
+  expect(await listing.json()).toMatchObject({
+    ok: true,
+    servers: [{ name: "current", transport: "stdio" }],
+  });
+
+  const status = await request("mcp/status", "GET", undefined, directory);
+  expect(status.status).toBe(200);
+  const statusText = await status.text();
+  expect(statusText).not.toMatch(/legacy-token|legacy-secret/u);
+  const statusBody = JSON.parse(statusText) as UiSettingsMcpStatusResponse;
+  const active = statusBody.servers.find(({ name }) => name === "activeLegacy");
+  expect(active).toMatchObject({
+    status: "failed",
+    unsupportedTransport: true,
+  });
+  expect(active?.error).toContain("Streamable HTTP");
+  expect(active?.error).toContain(configPath);
+  expect(active?.error).toContain("activeLegacy");
+  expect(
+    statusBody.servers.find(({ name }) => name === "disabledLegacy"),
+  ).toEqual({
+    name: "disabledLegacy",
+    origin: "global",
+    enabled: false,
+    status: "disabled",
+    unsupportedTransport: true,
+    toolCount: 0,
+    tools: [],
+  });
+  expect(
+    statusBody.servers.find(({ name }) => name === "current")?.status,
+  ).toBe("disabled");
+
+  const originalFile = await readFile(configPath, "utf8");
+  const invalid = await request("mcp/servers/current", "PUT", {
+    transport: "sse",
+    url: "https://mcp.example.test/sse?token=request-secret",
+  });
+  expect(invalid.status).toBe(400);
+  const invalidText = await invalid.text();
+  expect(invalidText).not.toContain("request-secret");
+  const transportError = JSON.parse(invalidText) as UiSettingsErrorResponse;
+  expect(transportError.error.code).toBe("VALIDATION_FAILED");
+  expect(transportError.error.fields?.[0]?.path).toEqual(["transport"]);
+  expect(transportError.error.fields?.[0]?.message).toContain(
+    "Streamable HTTP",
+  );
+  expect(await readFile(configPath, "utf8")).toBe(originalFile);
+
+  const missingReplacementUrl = await request(
+    "mcp/servers/activeLegacy",
+    "PUT",
+    { transport: "http" },
+  );
+  expect(missingReplacementUrl.status).toBe(400);
+  const urlError =
+    (await missingReplacementUrl.json()) as UiSettingsErrorResponse;
+  expect(urlError.error.code).toBe("VALIDATION_FAILED");
+  expect(urlError.error.fields?.[0]?.path).toEqual(["url"]);
+  expect(urlError.error.fields?.[0]?.message).toContain("Streamable HTTP");
+  expect(await readFile(configPath, "utf8")).toBe(originalFile);
+
+  const migrated = await request("mcp/servers/activeLegacy", "PUT", {
+    transport: "http",
+    url: "https://mcp.example.test/mcp",
+    enabled: false,
+  });
+  expect(migrated.status).toBe(200);
+  expect(await migrated.json()).toMatchObject({
+    name: "activeLegacy",
+    transport: "http",
+  });
+  expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({
+    mcpServers: { disabledLegacy: { ...old, enabled: false } },
+  });
+  expect((await request("mcp/servers/disabledLegacy", "DELETE")).status).toBe(
+    200,
+  );
+  const final = await request("mcp/servers");
+  expect(final.status).toBe(200);
+  expect(await final.json()).toMatchObject({
+    servers: [
+      { name: "activeLegacy", transport: "http" },
+      { name: "current", transport: "stdio" },
+    ],
+  });
+  expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty(
+    "mcpServers.disabledLegacy",
+  );
+});
+
 it("T13 T14 uses real stdio: save notifies A/B without reconnect, next rounds apply, C reads latest, and explicit reconnect waits for tools only in A", async () => {
   const a = join(root, "a");
   const b = join(root, "b");

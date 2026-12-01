@@ -6,12 +6,19 @@ import {
   resolveProjectOhbabyRoot,
 } from "../../paths/index.js";
 import {
+  isLegacySseConfig,
+  MCP_LEGACY_SSE_MIGRATION,
   McpConfigAccessError,
   McpConfigParseError,
   McpConfigValidationError,
+  McpRawServersConfigSchema,
   McpServersConfigSchema,
 } from "./types.js";
-import type { McpServersConfig } from "./types.js";
+import type {
+  McpServerConfig,
+  McpServersConfig,
+  RawLegacySseConfig,
+} from "./types.js";
 
 export const MCP_CONFIG_DIR_NAME = "mcp";
 export const MCP_CONFIG_FILE_NAME = "settings.json";
@@ -56,9 +63,7 @@ export function validateMcpConfig(
   return result.data;
 }
 
-export async function loadMcpConfigFromPath(
-  configPath: string,
-): Promise<McpServersConfig> {
+async function readMcpConfigJson(configPath: string): Promise<unknown> {
   let content: string;
   try {
     content = await fs.readFile(configPath, "utf8");
@@ -69,16 +74,46 @@ export async function loadMcpConfigFromPath(
     throw new McpConfigAccessError(configPath, error);
   }
 
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(
+    return JSON.parse(
       content.startsWith(UTF8_BOM) ? content.slice(1) : content,
     );
   } catch (error) {
     throw new McpConfigParseError(configPath, error);
   }
+}
 
-  return validateMcpConfig(parsed, configPath);
+export async function loadMcpConfigFromPath(
+  configPath: string,
+): Promise<McpServersConfig> {
+  return validateMcpConfig(await readMcpConfigJson(configPath), configPath);
+}
+
+export async function loadMcpConfigForMigration(
+  configPath: string,
+): Promise<Record<string, McpServerConfig | RawLegacySseConfig>> {
+  const result = McpRawServersConfigSchema.safeParse(
+    await readMcpConfigJson(configPath),
+  );
+  if (!result.success) {
+    throw new McpConfigValidationError(configPath, result.error.issues);
+  }
+
+  const entries = Object.entries(result.data.mcpServers);
+  const supported = validateMcpConfig(
+    {
+      mcpServers: Object.fromEntries(
+        entries.filter(([, config]) => !isLegacySseConfig(config)),
+      ),
+    },
+    configPath,
+  ).mcpServers;
+  return Object.fromEntries(
+    entries.map(([name, config]) => [
+      name,
+      isLegacySseConfig(config) ? config : supported[name],
+    ]),
+  );
 }
 
 export function mergeMcpConfigs(
@@ -97,6 +132,9 @@ export type McpConfigOrigin = "global" | "project" | "plugin";
 
 export type McpConfigWithOrigins = McpServersConfig & {
   readonly origins?: Readonly<Record<string, McpConfigOrigin>>;
+  readonly unsupportedServers?: Readonly<
+    Record<string, { readonly enabled: boolean; readonly error: string }>
+  >;
 };
 
 export async function loadMcpConfig(
@@ -117,22 +155,47 @@ export async function loadMcpConfigWithOrigins(
       ? null
       : (options.projectPath ??
         getProjectMcpConfigPath(options.projectDirectory ?? undefined));
-  const [globalConfig, projectConfig] = await Promise.all([
-    loadMcpConfigFromPath(globalPath),
+  const [globalEntries, projectEntries] = await Promise.all([
+    loadMcpConfigForMigration(globalPath),
     projectPath === null
-      ? Promise.resolve(EMPTY_CONFIG)
-      : loadMcpConfigFromPath(projectPath),
+      ? Promise.resolve<Record<string, McpServerConfig | RawLegacySseConfig>>(
+          {},
+        )
+      : loadMcpConfigForMigration(projectPath),
   ]);
 
+  const origins = Object.fromEntries<"global" | "project">([
+    ...Object.keys(globalEntries).map((name) => [name, "global"] as const),
+    ...Object.keys(projectEntries).map((name) => [name, "project"] as const),
+  ]);
+  const supported: [string, McpServerConfig][] = [];
+  const unsupported: [string, { enabled: boolean; error: string }][] = [];
+  for (const [name, config] of Object.entries({
+    ...globalEntries,
+    ...projectEntries,
+  })) {
+    if (config.type !== "sse") {
+      supported.push([name, config]);
+      continue;
+    }
+    const sourcePath =
+      projectPath !== null && origins[name] === "project"
+        ? projectPath
+        : globalPath;
+    unsupported.push([
+      name,
+      {
+        enabled: config.enabled !== false,
+        error: `Invalid MCP configuration at ${sourcePath}: mcpServers.${name}.type: ${MCP_LEGACY_SSE_MIGRATION}`,
+      },
+    ]);
+  }
+
   return {
-    ...mergeMcpConfigs(globalConfig, projectConfig),
-    origins: Object.fromEntries<"global" | "project">([
-      ...Object.keys(globalConfig.mcpServers).map(
-        (name) => [name, "global"] as const,
-      ),
-      ...Object.keys(projectConfig.mcpServers).map(
-        (name) => [name, "project"] as const,
-      ),
-    ]),
+    mcpServers: Object.fromEntries(supported),
+    origins,
+    ...(unsupported.length
+      ? { unsupportedServers: Object.fromEntries(unsupported) }
+      : {}),
   };
 }
