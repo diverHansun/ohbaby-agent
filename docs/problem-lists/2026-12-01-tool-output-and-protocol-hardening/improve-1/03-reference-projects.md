@@ -28,6 +28,8 @@
 
 ---
 
+普通跨源 ID 的长度策略有一处差别。Pi 主要对官方 OpenAI Chat 限 40 字符，OpenCode 还匹配 Azure 等路由，Kimi 的 Chat 实现设为 64。ohbaby 支持自定义端点名和转发代理，无法总是识别下游。本轮经复核，统一将需要适配的 Chat 历史 ID 控制在 40 字符内。改写只影响本次请求中的调用和对应结果，数据库保留原值。
+
 ## 3.3 明确不借鉴
 
 - **`kimi-code` / `dsh` 持久化并回放真原始 `argumentsJson` 字符串**：需在 `ToolState` 各终态扩展字段，改动与收益不成比例；`opencode` / `pi` / `ZCode` 均直接重新 `JSON.stringify(input)`，本轮按 KISS 原则保持现状。
