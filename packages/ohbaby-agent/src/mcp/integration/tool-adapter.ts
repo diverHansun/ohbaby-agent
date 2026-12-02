@@ -1,4 +1,4 @@
-import { shortenMcpToolName } from "ohbaby-llm";
+import { localToolName } from "../tool-name.js";
 import type {
   ToolCategory,
   ToolExecutionResult,
@@ -18,30 +18,6 @@ import type {
   McpTool,
   McpToolDefinition,
 } from "../types.js";
-
-function sanitizeToolNamePart(value: string): string {
-  let encoded = "";
-  for (const character of value) {
-    if (/^[a-zA-Z0-9-]$/u.test(character)) {
-      encoded += character;
-    } else if (character === "_") {
-      encoded += "__";
-    } else {
-      encoded += `_x${character.codePointAt(0)?.toString(16) ?? "0"}_`;
-    }
-  }
-  return encoded;
-}
-
-function localToolName(serverName: string, toolName: string): string {
-  const serverPart = sanitizeToolNamePart(serverName);
-  const toolPart = sanitizeToolNamePart(toolName);
-  const serverLength = String(serverPart.length);
-  const toolLength = String(toolPart.length);
-  return shortenMcpToolName(
-    `mcp_s${serverLength}_${serverPart}_t${toolLength}_${toolPart}`,
-  );
-}
 
 function inferCategory(
   tool: McpToolDefinition,

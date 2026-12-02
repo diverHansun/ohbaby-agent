@@ -340,7 +340,12 @@ metadata: wrong`),
       "__pycache__",
       ".git",
     ]) {
-      await writeFile(path.join(last, directory, "hidden.md"), "ignored");
+      await writeFile(
+        path.join(last, directory, "SKILL.md"),
+        skillFile(
+          "name: dependency\ndescription: Never register dependency instructions",
+        ),
+      );
     }
     const deep = "one/two/three/four/five/six/config.txt";
     await writeFile(path.join(last, deep), "legitimate known resource");

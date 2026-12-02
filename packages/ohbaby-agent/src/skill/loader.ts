@@ -22,10 +22,12 @@ const SKILL_FILE_NAME = "SKILL.md";
 const MAX_SKILL_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_HELPER_FILES = 200;
 const MAX_HELPER_DEPTH = 6;
-const OMITTED_HELPER_DIRECTORIES = new Set([
+const OMITTED_SKILL_DIRECTORIES = new Set([
   "node_modules",
+  ".venv",
   "dist",
   "__pycache__",
+  ".git",
 ]);
 
 const SkillRequiredFrontmatterSchema = z
@@ -266,7 +268,8 @@ async function findSkillFiles(root: string): Promise<readonly string[]> {
         continue;
       }
       if (entry.isDirectory()) {
-        await visit(absolutePath);
+        if (!OMITTED_SKILL_DIRECTORIES.has(entry.name))
+          await visit(absolutePath);
         continue;
       }
       if (entry.name === SKILL_FILE_NAME && entry.isFile()) {
@@ -293,7 +296,7 @@ async function listHelperFiles(baseDir: string): Promise<{
       if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
       const absolutePath = path.join(directory, entry.name);
       if (entry.isDirectory()) {
-        if (OMITTED_HELPER_DIRECTORIES.has(entry.name)) continue;
+        if (OMITTED_SKILL_DIRECTORIES.has(entry.name)) continue;
         if (depth + 1 >= MAX_HELPER_DEPTH) {
           filesTruncated = true;
           continue;

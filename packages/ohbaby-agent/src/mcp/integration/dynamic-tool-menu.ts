@@ -1,5 +1,5 @@
 import type { ResourceAccess } from "../../core/tool-scheduler/resources.js";
-import { MAX_MCP_TOOL_NAME_CHARS, shortenMcpToolName } from "ohbaby-llm";
+import { MAX_MCP_TOOL_NAME_CHARS, shortenMcpToolName } from "../tool-name.js";
 import {
   canonicalizeJsonSchema,
   McpSchemaTooLargeError,
@@ -339,7 +339,11 @@ export class McpToolMenu {
     const alreadyLoaded: string[] = [];
     const newlyLoaded: string[] = [];
     const unknown: string[] = [];
-    for (const name of uniqueNames(names)) {
+    const currentNames = names.map((name) => {
+      const current = shortenMcpToolName(name);
+      return this.available.has(current) ? current : name;
+    });
+    for (const name of uniqueNames(currentNames)) {
       if (!this.available.has(name)) {
         unknown.push(name);
       } else if (loaded.has(name)) {

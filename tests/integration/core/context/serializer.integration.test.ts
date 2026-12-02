@@ -805,7 +805,8 @@ describe("serializeForLlm database metadata projection", () => {
       state: {
         status: "aborted",
         input: { command: "long-job" },
-        output: "partial stdout",
+        output:
+          "The tool had already returned this result before the run was stopped.\n\nknown output",
         error: "Tool execution aborted by user",
         metadata: {
           exitCode: 130,
@@ -834,7 +835,12 @@ describe("serializeForLlm database metadata projection", () => {
     if (typeof result?.content !== "string")
       throw new Error("Expected aborted tool text");
     for (const text of [result.content, summaryBefore]) {
-      expect(text.match(/partial stdout/g)).toHaveLength(1);
+      expect(text.match(/known output/g)).toHaveLength(1);
+      expect(
+        text.match(
+          /The tool had already returned this result before the run was stopped\./g,
+        ),
+      ).toHaveLength(1);
       expect(text.match(/Tool execution aborted by user/g)).toHaveLength(1);
       expect(text).toContain('"exitCode":130');
       expect(text).not.toContain("private-path");

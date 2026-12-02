@@ -100,44 +100,16 @@ describe("model request contract", () => {
     const anthropicCreate = vi
       .spyOn(anthropic.client.messages, "create")
       .mockResolvedValue({} as never);
-    const old = "mcp_s6_server_t70_" + "x".repeat(70);
-    const inconsistent = old.replace("_t70_", "_t69_");
-    const names = [
-      "known.tool",
-      " ",
-      "",
-      "bad@name",
-      "x".repeat(65),
-      old,
-      inconsistent,
-    ];
+    const names = ["known.tool", " ", "", "bad@name", "x".repeat(65)];
     const expected = [
       "known.tool",
       "_invalid_tool_name",
       "_invalid_tool_name",
       "bad_name",
       "x".repeat(64),
-      "mcp_s6_server_t70_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx_47c41c3b9188",
-      inconsistent.slice(0, 64),
     ];
-    const rawArguments = [
-      ' { "a": 1 } ',
-      '\uFEFF{ "b": 2 }',
-      " ",
-      "{",
-      "[]",
-      "{}",
-      "{}",
-    ];
-    const wireArguments = [
-      ' { "a": 1 } ',
-      '{ "b": 2 }',
-      "{}",
-      "{}",
-      "{}",
-      "{}",
-      "{}",
-    ];
+    const rawArguments = [' { "a": 1 } ', '\uFEFF{ "b": 2 }', " ", "{", "[]"];
+    const wireArguments = [' { "a": 1 } ', '{ "b": 2 }', "{}", "{}", "{}"];
     const calls = names.map((name, i) => ({
       name,
       callId: `c${String(i)}`,

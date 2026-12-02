@@ -1,4 +1,4 @@
-import { guardToolOutput } from "./output-guard.js";
+import { cancelledAfterToolReturn, guardToolOutput } from "./output-guard.js";
 import { CallDelivery, ToolDeliveryError } from "./delivery.js";
 import { RunCleanupTracker, type ToolCleanupState } from "./run-cleanup.js";
 import {
@@ -758,9 +758,11 @@ export function createToolScheduler(
   function makeCancelledResult(
     call: ToolCall,
     message = "Tool call was cancelled",
+    knownResult?: ToolCallResult,
   ): ToolCallResult {
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
+      ...(knownResult && cancelledAfterToolReturn(knownResult)),
       error: createError("CancelledError", message),
     });
   }
@@ -1798,7 +1800,8 @@ export function createToolScheduler(
         },
         environment,
       );
-      if (isStopped(call, controller)) return makeCancelledResult(call);
+      if (isStopped(call, controller))
+        return makeCancelledResult(call, undefined, bounded);
       transition(call, "success");
       return makeResult(call, "success", bounded);
     } catch (error) {
@@ -1838,7 +1841,14 @@ export function createToolScheduler(
         },
         environment,
       );
-      if (isStopped(call, controller)) return makeCancelledResult(call);
+      if (isStopped(call, controller))
+        return makeCancelledResult(
+          call,
+          undefined,
+          // Set synchronously when executeToolWithTimeout takes ownership.
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+          invoked ? bounded : undefined,
+        );
       transition(call, "error");
       return makeResult(call, "error", bounded);
     } finally {

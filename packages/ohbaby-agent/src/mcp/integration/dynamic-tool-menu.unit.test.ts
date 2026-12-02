@@ -1,4 +1,4 @@
-import { shortenMcpToolName } from "ohbaby-llm";
+import { shortenMcpToolName } from "../tool-name.js";
 import { describe, expect, it, vi } from "vitest";
 import type { MessageWithParts } from "../../core/message/types.js";
 import type {
@@ -564,20 +564,47 @@ describe("MCP loaded tools rebuilt from history", () => {
   it("restores encoded legacy names before discovery and coalesces old and short rows", async () => {
     const old = "mcp_s6_server_t70_" + "x".repeat(70);
     const current = shortenMcpToolName(old);
+    const invalidEncoding = old.replace("_t70_", "_t69_");
+    expect(shortenMcpToolName(invalidEncoding)).toBe(invalidEncoding);
     const menu = new McpToolMenu({
       history: {
-        listBySession: () =>
-          Promise.resolve([
-            assistantMessage([
-              { state: selected({ loaded: [old, a, current] }) },
-            ]),
-          ]),
+        listBySession: (sessionId): Promise<MessageWithParts[]> =>
+          Promise.resolve(
+            sessionId === "s"
+              ? [
+                  assistantMessage([
+                    { state: selected({ loaded: [old, a, current] }) },
+                  ]),
+                ]
+              : [],
+          ),
       },
     });
     const scope = { sessionId: "s" };
     await menu.ensureLoaded(scope);
     menu.setAvailable([a, current]);
     expect([...menu.loadedNames(scope)]).toEqual([current, a]);
+    // A model can copy an old full name from a previous selection result.
+    const explicit = createSelectToolsTool(menu);
+    const unavailable = "mcp_s6_server_t70_" + "y".repeat(70);
+    const result = await explicit.execute(
+      { tools: [old, current, unavailable] },
+      toolContext("reload", { sessionId: "other" }),
+    );
+    expect(result.metadata?.mcpSelection).toMatchObject({
+      loaded: [current],
+      alreadyLoaded: [],
+      unknown: [unavailable],
+    });
+    const repeated = await explicit.execute(
+      { tools: [old] },
+      toolContext("again", { sessionId: "other" }),
+    );
+    expect(repeated.metadata?.mcpSelection).toMatchObject({
+      loaded: [],
+      alreadyLoaded: [current],
+      unknown: [],
+    });
   });
 
   it("allows queries during a pending load and serializes two writes to the same scope", async () => {

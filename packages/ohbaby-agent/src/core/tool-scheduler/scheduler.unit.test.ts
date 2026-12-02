@@ -320,7 +320,8 @@ describe("ToolScheduler", () => {
           content: body,
           metadata: result.metadata,
         });
-        expect(model).toContain(file.path);
+        expect(model.split(file.path)).toHaveLength(2);
+        expect(model.split("\n\n<tool_metadata>")[0]).toBe(body);
         expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
       }
       expect(
@@ -335,7 +336,11 @@ describe("ToolScheduler", () => {
     async (fail) => {
       const { scheduler, statuses } = createScheduler();
       const started = deferred<undefined>();
-      const saved = deferred<{ status: "unavailable" }>();
+      const saved = deferred<{
+        status: "full";
+        path: string;
+        sizeBytes: number;
+      }>();
       const write = vi
         .spyOn(sessionStorage, "writeToolOutput")
         .mockImplementationOnce(() => {
@@ -348,9 +353,15 @@ describe("ToolScheduler", () => {
             name: "large",
             category: "readonly",
             execute: () => {
-              const output = "界".repeat(80_000);
-              if (fail) throw new Error(output);
-              return { output };
+              const output = "known-start" + "界".repeat(80_000) + "known-end";
+              const metadata = {
+                source: "mcp",
+                server: "test",
+                tool: "large",
+                nextCursor: "page-2",
+              };
+              if (fail) throw Object.assign(new Error(output), { metadata });
+              return { output, metadata };
             },
           }),
         );
@@ -365,8 +376,30 @@ describe("ToolScheduler", () => {
         });
         await started.promise;
         controller.abort();
-        saved.resolve({ status: "unavailable" });
-        expect((await pending).status).toBe("cancelled");
+        const file = {
+          status: "full" as const,
+          path: "/session/tool-results/known.txt",
+          sizeBytes: 240_000,
+        };
+        saved.resolve(file);
+        const result = await pending;
+        expect(result.status).toBe("cancelled");
+        expect(result.output).toContain(
+          "The tool had already returned this result before the run was stopped.",
+        );
+        expect(result.output).toContain("known-start");
+        expect(result.output).toContain("known-end");
+        expect(result.output).toContain(file.path);
+        if (fail) expect(result.output).toContain("ExecutionError");
+        expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(
+          65_536,
+        );
+        expect(result.metadata).toMatchObject({
+          source: "mcp",
+          uiToolSource: "builtin",
+          outputFile: file,
+        });
+        expect(result.metadata).toHaveProperty("nextCursor", "page-2");
         expect(statuses).not.toContain("success");
         expect(statuses).not.toContain("error");
       } finally {

@@ -79,3 +79,23 @@ export async function guardToolOutput(
     maxBytes = Math.floor(maxBytes / 2);
   }
 }
+
+export function cancelledAfterToolReturn(
+  result: ToolCallResult,
+): Pick<ToolCallResult, "output" | "metadata"> {
+  const note =
+    "The tool had already returned this result before the run was stopped.";
+  const body = result.error
+    ? `${result.error.type}: ${result.error.message}`
+    : toolResultBaseContent(result);
+  return {
+    output:
+      note +
+      "\n\n" +
+      truncateHeadTailSafe(body, {
+        maxUnits: Infinity,
+        maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(note) - 2,
+      }).text,
+    metadata: result.metadata,
+  };
+}
