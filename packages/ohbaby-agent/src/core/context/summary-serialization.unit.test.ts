@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import type { MessageWithParts, ToolPart } from "../message/index.js";
+import { CONTEXT_SUMMARY_PREAMBLE } from "./compression-prompt.js";
 import { serializeHistory } from "./serialization.js";
 import {
   estimateHistoryForCompaction,
@@ -167,4 +168,43 @@ it("preserves aborted partial results and clearly marks the action incomplete", 
   expect(serializeHistory(input)).toBe(
     "assistant: Tool execution aborted by user",
   );
+});
+
+it("wraps an existing summary once without changing its stored body", () => {
+  const text =
+    "## Key Decisions\n- Reuse the current API.\n\n<read-files>\na.txt\n</read-files>";
+  const summary: MessageWithParts = {
+    info: {
+      id: "m",
+      role: "assistant",
+      agent: "test",
+      sessionId: "s",
+      time: { created: 1, completed: 2 },
+    },
+    parts: [
+      {
+        type: "text",
+        id: "p",
+        messageId: "m",
+        sessionId: "s",
+        orderIndex: 0,
+        metadata: { kind: "context-summary" },
+        text,
+      },
+    ],
+  };
+  expect(serializeHistoryMessages([summary])).toEqual([
+    {
+      role: "user",
+      content: `${CONTEXT_SUMMARY_PREAMBLE}\n\n<context_summary>\n${text}\n</context_summary>`,
+    },
+  ]);
+  expect(
+    serializeHistoryMessages([
+      {
+        ...summary,
+        parts: summary.parts.map((part) => ({ ...part, text: " " })),
+      },
+    ]),
+  ).toEqual([]);
 });

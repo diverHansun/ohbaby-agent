@@ -361,7 +361,7 @@ describe("compaction candidate plan", () => {
   it.each(scopedEntries)(
     "trims only older groups for summary capacity and persists exact omitted part IDs [$entry, scope=$scope]",
     async ({ entry, scope }) => {
-      const f = await fixture(40000, Array<number>(8).fill(6000), 0, scope);
+      const f = await fixture(43000, Array<number>(8).fill(6000), 0, scope);
       await f.append("inherited constraint", true);
       const before = await f.history();
       const result = await invokeCompaction(f, entry);
@@ -369,8 +369,8 @@ describe("compaction candidate plan", () => {
       expect(f.requests).toHaveLength(1);
       const sent = JSON.stringify(f.requests[0]);
       expect(sent).toContain("inherited constraint");
-      // 48K history + 16K summary reservation exceeds 40K: the first five
-      // complete 6K groups are omitted; the final three remain readable.
+      // The fixed prompt and reservation leave room for three complete 6K
+      // groups. The newest four cannot fit with the inherited checkpoint.
       const omitted = before
         .slice(0, 5)
         .flatMap((message) => message.parts.map((part) => part.id));

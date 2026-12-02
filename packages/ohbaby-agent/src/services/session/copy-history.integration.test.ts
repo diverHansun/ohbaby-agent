@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CONTEXT_SUMMARY_PREAMBLE } from "../../core/context/compression-prompt.js";
 import { createBus } from "../../bus/index.js";
 import { createContextManager } from "../../core/context/context-manager.js";
 import { serializeForLlm } from "../../core/context/serializer.js";
@@ -667,7 +668,7 @@ describe("copySessionHistory", () => {
   it("restores only compaction marks committed by the cut, keeping summaries in model order", async () => {
     run("early", 1);
     message("m1", "early", 1);
-    part("m1", "text", { text: "original" });
+    part("m1", "text", { text: "original question" });
     const beforeCompaction = await modelMessages(main);
     run("later", 4);
     message("summary", null, 3, "assistant");
@@ -682,7 +683,7 @@ describe("copySessionHistory", () => {
     );
     const afterCompaction = await modelMessages(main);
     expect(JSON.stringify(afterCompaction)).toContain("short version");
-    expect(JSON.stringify(afterCompaction)).not.toContain("original");
+    expect(JSON.stringify(afterCompaction)).not.toContain("original question");
     expect(await modelMessages((await copy("early")).sessionId)).toEqual(
       beforeCompaction,
     );
@@ -718,7 +719,7 @@ describe("copySessionHistory", () => {
       const expected = [
         "system",
         includeSummary
-          ? "<context_summary>\nshort version\n</context_summary>"
+          ? `${CONTEXT_SUMMARY_PREAMBLE}\n\n<context_summary>\nshort version\n</context_summary>`
           : "original question",
         "final answer",
       ];
@@ -761,7 +762,7 @@ describe("copySessionHistory", () => {
       (await modelMessages(sessionId)).map((item) => item.content),
     ).toEqual([
       "system",
-      "<context_summary>\nfirst summary\n</context_summary>",
+      `${CONTEXT_SUMMARY_PREAMBLE}\n\n<context_summary>\nfirst summary\n</context_summary>`,
       "second prompt",
     ]);
   });
