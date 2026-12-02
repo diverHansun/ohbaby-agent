@@ -18,6 +18,7 @@ import {
   observeEvent,
   publicAudit,
   toolHandoffChecks,
+  wireReplaysTool,
   type LoopAudit,
   type LoopMode,
   type LoopWire,
@@ -189,7 +190,15 @@ describe.runIf(enabled)("real production agent loop", () => {
               next.value.sessionId,
               next.value.callId,
             );
-            expect(saved?.status).toBe("running");
+            const inputMatchesEvent =
+              saved?.inputHash === fingerprint(next.value.params);
+            persistenceChecks.push({
+              event: "tool:start",
+              ...saved,
+              inputMatchesEvent,
+            });
+            // The lifecycle event is emitted before the Scheduler starts execution.
+            expect(saved?.status).toBe("pending");
             expect(saved?.assistantError).toBeNull();
             expect(["tool_calls", "stop"]).toContain(saved?.acceptedFinish);
             const modelRequest = audit.requests.findLast(
@@ -197,8 +206,7 @@ describe.runIf(enabled)("real production agent loop", () => {
             );
             if (modelRequest?.nativeOutputObserved)
               expect(saved?.nativeCount).toBeGreaterThan(0);
-            expect(saved?.inputHash).toBe(fingerprint(next.value.params));
-            persistenceChecks.push({ event: "tool:start", ...saved });
+            expect(inputMatchesEvent).toBe(true);
           }
           if (next.value.type === "tool:result") {
             const saved = persistedToolProof(
@@ -581,12 +589,11 @@ describe.runIf(enabled)("real production agent loop", () => {
         audit.mode === "tool-cancel"
       ) {
         const checkRetainedFacts = async (): Promise<void> => {
-          const wire = audit.requests
-            .filter((row) => row.purpose === "agent-step")
-            .at(-1)
-            ?.http.at(-1);
-          expect(wire).toBeDefined();
-          if (!wire) throw new Error("MISSING_RETAINED_FACTS_HTTP");
+          const request = audit.requests.findLast(
+            (row) => row.purpose === "agent-step",
+          );
+          const wire = request?.http.at(-1);
+          if (!request || !wire) throw new Error("MISSING_RETAINED_FACTS_HTTP");
           const selected = historySelectionEvidence(wire, {
             channel: "assistant",
           });
@@ -594,8 +601,9 @@ describe.runIf(enabled)("real production agent loop", () => {
           if (audit.mode === "tool-cancel") {
             expect(selected.cancelNotices).toBe(1);
             expect(selected.hasPlaceholder).toBe(false);
-            expect(wire.calls).toContain(toolCancelProof?.callId);
-            expect(wire.results).toContain(toolCancelProof?.callId);
+            expect(
+              wireReplaysTool(request, wire, toolCancelProof?.callId ?? ""),
+            ).toBe(true);
             expect(
               persistedToolProof(sessionId, toolCancelProof?.callId ?? ""),
             ).toEqual(toolCancelProof);
@@ -653,10 +661,12 @@ describe.runIf(enabled)("real production agent loop", () => {
         );
         expect(prepared?.measuredSamePayload).toBe(true);
         expect(prepared?.frozen).toBe(true);
+        const projected =
+          request.assembly?.chatReplay ?? request.assembly?.shape;
         for (const wire of request.http) {
           expect(wire.tools).toEqual(request.assembly?.shape.tools);
-          expect(wire.callPayloads).toEqual(request.assembly?.shape.calls);
-          expect(wire.resultPayloads).toEqual(request.assembly?.shape.results);
+          expect(wire.callPayloads).toEqual(projected?.calls);
+          expect(wire.resultPayloads).toEqual(projected?.results);
           expect(wire.opaque).toEqual(request.assembly?.shape.opaque);
         }
       }

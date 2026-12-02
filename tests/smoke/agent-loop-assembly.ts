@@ -1,5 +1,7 @@
 /** Test-only structural fingerprints; never export prompt text or native payloads. */
 import { createHash } from "node:crypto";
+import type { ModelOrigin } from "ohbaby-llm";
+import { normalizeReplayToolCallIds } from "../../packages/ohbaby-llm/src/providers/tool-call-id.js";
 import type {
   ContextManager,
   ContextManagerOptions,
@@ -53,6 +55,33 @@ export function argumentsFingerprint(value: unknown): string {
   }
   return fingerprint(value);
 }
+function toolPayloads(messages: PreparedModelRequest["messages"]): {
+  calls: { callId: string; name: string; argumentsHash: string }[];
+  results: { callId: string; contentHash: string }[];
+} {
+  return {
+    calls: messages.flatMap((message) =>
+      message.role === "assistant"
+        ? (message.toolCalls ?? []).map((call) => ({
+            callId: call.callId,
+            name: call.name,
+            argumentsHash: argumentsFingerprint(call.argumentsJson),
+          }))
+        : [],
+    ),
+    results: messages.flatMap((message) =>
+      message.role === "tool"
+        ? [
+            {
+              callId: message.callId,
+              contentHash: fingerprint(message.content),
+            },
+          ]
+        : [],
+    ),
+  };
+}
+
 export function requestShape(request: PreparedModelRequest): {
   digest: string;
   messages: {
@@ -69,7 +98,7 @@ export function requestShape(request: PreparedModelRequest): {
   opaque: string[];
 } {
   return {
-    digest: fingerprint(request),
+    digest: fingerprint({ messages: request.messages, tools: request.tools }),
     messages: request.messages.map((message) => ({
       role: message.role,
       characters:
@@ -85,25 +114,7 @@ export function requestShape(request: PreparedModelRequest): {
         : {}),
     })),
     tools: request.tools?.map((tool) => tool.name) ?? [],
-    calls: request.messages.flatMap((message) =>
-      message.role === "assistant"
-        ? (message.toolCalls ?? []).map((call) => ({
-            callId: call.callId,
-            name: call.name,
-            argumentsHash: argumentsFingerprint(call.argumentsJson),
-          }))
-        : [],
-    ),
-    results: request.messages.flatMap((message) =>
-      message.role === "tool"
-        ? [
-            {
-              callId: message.callId,
-              contentHash: fingerprint(message.content),
-            },
-          ]
-        : [],
-    ),
+    ...toolPayloads(request.messages),
     opaque: request.messages.flatMap((message) =>
       message.role === "assistant"
         ? opaqueFingerprints(message.modelState)
@@ -131,7 +142,7 @@ export function observeAssembly(
   const manager = create({
     ...options,
     onRequestMeasured(request) {
-      measured.push(requestShape(request).digest);
+      measured.push(fingerprint(request));
       options.onRequestMeasured?.(request);
     },
   });
@@ -146,7 +157,8 @@ export function observeAssembly(
       scope: input.contextScopeId,
       shape,
       measuredSamePayload:
-        measured.length > start && measured.at(-1) === shape.digest,
+        measured.length > start &&
+        measured.at(-1) === fingerprint(turn.request),
       frozen:
         Object.isFrozen(turn.request) && Object.isFrozen(turn.request.messages),
       sentHeuristic: turn.sentHeuristic,
@@ -159,12 +171,18 @@ export function observeAssembly(
 export function matchAssembly(
   records: readonly AssemblyRecord[],
   input: PreparedModelRequest & { sessionId?: string; contextScopeId?: string },
+  origin?: ModelOrigin,
 ): {
   preparedSequence?: number;
   matchesPrepared: boolean;
+  chatReplay?: ReturnType<typeof toolPayloads>;
   shape: ReturnType<typeof requestShape>;
 } {
-  const shape = requestShape({ messages: input.messages, tools: input.tools });
+  const shape = requestShape(input);
+  const replay =
+    origin?.protocol === "openai-compatible"
+      ? normalizeReplayToolCallIds(input.messages, origin)
+      : input.messages;
   const last = records.findLast(
     (row) =>
       row.sessionId === input.sessionId && row.scope === input.contextScopeId,
@@ -172,6 +190,7 @@ export function matchAssembly(
   return {
     preparedSequence: last?.sequence,
     matchesPrepared: last?.shape.digest === shape.digest,
+    ...(replay === input.messages ? {} : { chatReplay: toolPayloads(replay) }),
     shape,
   };
 }
