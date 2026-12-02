@@ -203,7 +203,11 @@
     for (const key of HINT_KEYS) {
       const value = input[key];
       if (typeof value === "string" && value.trim())
-        return value.replace(/\s+/g, " ").trim().slice(0, 240);
+        return value
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 240)
+          .replace(/[\uD800-\uDBFF]$/u, "");
     }
     return "";
   }

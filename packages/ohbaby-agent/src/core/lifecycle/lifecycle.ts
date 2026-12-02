@@ -273,6 +273,10 @@ function normalizeToolCalls(
   });
 }
 
+function canRunToolHooks(call: ResolvedToolCall): boolean {
+  return call.parseError === undefined && call.name.trim() !== "";
+}
+
 function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
   return {
     arguments: toolCall.arguments,
@@ -1334,7 +1338,7 @@ export class Lifecycle {
       }
 
       for (const toolCall of toolCalls) {
-        if (toolCall.parseError === undefined && toolCall.name.trim())
+        if (canRunToolHooks(toolCall))
           await config.beforeToolCall?.({
             callId: toolCall.id,
             contextScopeId: params.contextScopeId,
@@ -1393,9 +1397,7 @@ export class Lifecycle {
 
       for (const toolCall of toolCalls) {
         const result = resultByCallId.get(toolCall.id);
-        if (!result) {
-          continue;
-        }
+        if (!result || !canRunToolHooks(toolCall)) continue;
         await config.afterToolCall?.({
           callId: result.callId,
           contextScopeId: params.contextScopeId,

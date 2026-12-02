@@ -398,9 +398,12 @@ function toolMetadataBlock(metadata: ToolMetadata): string | undefined {
   return `<tool_metadata>\n${JSON.stringify(metadata)}\n</tool_metadata>`;
 }
 
+const USER_ABORT_ERROR = "Tool execution aborted by user";
+
 function bashModelFooter(
   metadata: ToolMetadata,
   block: string | undefined,
+  abortedError?: typeof USER_ABORT_ERROR,
 ): string {
   const lines: string[] = [];
   if (typeof metadata.exitCode === "number" && metadata.exitCode !== 0)
@@ -408,7 +411,9 @@ function bashModelFooter(
   if (typeof metadata.signal === "string")
     lines.push(`Signal: ${metadata.signal}`);
   if (metadata.status === "timed_out") lines.push("Command timed out.");
-  if (metadata.status === "cancelled") lines.push("Command was cancelled.");
+  if (abortedError) lines.push(abortedError);
+  else if (metadata.status === "cancelled")
+    lines.push("Command was cancelled.");
   if (
     metadata.cleanup === "unconfirmed" &&
     metadata.stopReason !== "capacity-limit" &&
@@ -425,7 +430,7 @@ function fitsBashBudget(text: string): boolean {
   );
 }
 
-/** Fit the stored preview while reserving its exact model-only footer. */
+/** A truncated preview must fit even if delivery is subsequently aborted. */
 export function prepareForegroundBashOutput(input: {
   text: string;
   omittedUnits: number;
@@ -434,12 +439,16 @@ export function prepareForegroundBashOutput(input: {
   file: OutputFileSnapshot;
 }): { output: string; truncated: boolean } {
   const { text, omittedUnits, prefix, metadata, file } = input;
-  const footerFor = (truncated: boolean): string =>
+  const footerFor = (
+    truncated: boolean,
+    abortedError?: typeof USER_ABORT_ERROR,
+  ): string =>
     bashModelFooter(
       metadata,
       toolMetadataBlock(
         projectToolMetadataForModel("bash", { ...metadata, truncated }),
       ),
+      abortedError,
     );
   const body = [prefix, text].filter(Boolean).join("\n\n");
   if (
@@ -453,7 +462,7 @@ export function prepareForegroundBashOutput(input: {
     "\n\n" +
     notice +
     "\n\n" +
-    footerFor(true);
+    footerFor(true, USER_ABORT_ERROR);
   const preview = truncateHeadTailSafe(
     text,
     {
@@ -473,6 +482,7 @@ export function prepareForegroundBashOutput(input: {
 
 export function formatToolResultContentForModel(input: {
   readonly content: string;
+  readonly abortedError?: typeof USER_ABORT_ERROR;
   readonly metadata?: ToolMetadata;
   readonly tool: string;
 }): string {
@@ -480,20 +490,14 @@ export function formatToolResultContentForModel(input: {
     projectToolMetadataForModel(input.tool, input.metadata),
   );
   if (input.tool === "bash" && input.metadata?.mode === "foreground") {
-    const footer = bashModelFooter(input.metadata, block);
+    const footer = bashModelFooter(input.metadata, block, input.abortedError);
     const full = [input.content, footer].filter(Boolean).join("\n\n");
     if (fitsBashBudget(full)) return full;
-    // Older histories and aborted calls can acquire extra text after capture.
-    const fitWith = (suffix: string): string =>
-      truncateHeadTailSafe(input.content, {
-        maxUnits: BASH_OUTPUT_MAX_UNITS - suffix.length,
-        maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(suffix),
-      }).text + suffix;
-    const suffix = "\n\n" + footer;
-    const preview = fitWith(suffix);
+    // Older histories and previously untruncated results may still need fitting.
     const file = nestedMetadata(input.metadata, "outputFile");
-    if (typeof file?.path !== "string" || preview.includes(file.path))
-      return preview;
+    if (typeof file?.path !== "string") {
+      return fitForegroundBashReplay(input.content, footer);
+    }
     const details = {
       path: file.path,
       sizeBytes: typeof file.sizeBytes === "number" ? file.sizeBytes : 0,
@@ -511,10 +515,23 @@ export function formatToolResultContentForModel(input: {
             status: file.status === "in-progress" ? "in-progress" : "full",
           },
     );
-    return fitWith("\n\n" + log + suffix);
+    const logSuffix = "\n\n" + log;
+    const body = input.content.endsWith(logSuffix)
+      ? input.content.slice(0, -logSuffix.length)
+      : input.content;
+    return fitForegroundBashReplay(body, log + "\n\n" + footer);
   }
-  if (block === undefined) {
-    return input.content;
-  }
-  return input.content === "" ? block : `${input.content}\n\n${block}`;
+  return [input.content, input.abortedError, block]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function fitForegroundBashReplay(body: string, footer: string): string {
+  const suffix = "\n\n" + footer;
+  return (
+    truncateHeadTailSafe(body, {
+      maxUnits: BASH_OUTPUT_MAX_UNITS - suffix.length,
+      maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(suffix),
+    }).text + suffix
+  );
 }

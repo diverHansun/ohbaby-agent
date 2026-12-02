@@ -137,6 +137,7 @@ interface Harness {
   execute: Mock<(params: Record<string, unknown>) => { output: string }>;
   executeBatch: MockInstance<ToolSchedulerInstance["executeBatch"]>;
   beforeToolCall: Mock<() => Promise<undefined>>;
+  afterToolCall: Mock<() => Promise<undefined>>;
   create: MockInstance<OpenAI["responses"]["create"]>;
   chat: MockInstance<OpenAI["chat"]["completions"]["create"]>;
   messageManager: MessageManager;
@@ -220,6 +221,7 @@ async function setup(
     });
   const chat = vi.spyOn(provider.client.chat.completions, "create");
   const beforeToolCall = vi.fn(() => Promise.resolve(undefined));
+  const afterToolCall = vi.fn(() => Promise.resolve(undefined));
   const executeBatch = vi.spyOn(scheduler, "executeBatch");
   const lifecycle = new Lifecycle({
     contextManager,
@@ -266,7 +268,7 @@ async function setup(
           },
         ],
       },
-      { beforeToolCall },
+      { beforeToolCall, afterToolCall },
     );
     for (;;) {
       const next = await loop.next();
@@ -280,6 +282,7 @@ async function setup(
     execute,
     executeBatch,
     beforeToolCall,
+    afterToolCall,
     create,
     chat,
     messageManager,
@@ -469,6 +472,7 @@ describe("Responses adapter through llm-client and Lifecycle", () => {
       expect(harness.execute).toHaveBeenCalledOnce();
       expect(harness.execute.mock.calls[0][0]).toEqual({ q: "b" });
       expect(harness.beforeToolCall).toHaveBeenCalledOnce();
+      expect(harness.afterToolCall).toHaveBeenCalledOnce();
       const input = harness.create.mock.calls[1][0].input;
       if (!Array.isArray(input)) throw new Error("expected structured replay");
       expect(

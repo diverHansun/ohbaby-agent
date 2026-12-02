@@ -211,7 +211,8 @@ describe("tool metadata projection", () => {
     const path = "/session/job.log";
     const model = formatToolResultContentForModel({
       tool: "bash",
-      content: "x".repeat(50000) + path + "界".repeat(50000),
+      content:
+        path + " printed by command\n" + "x".repeat(50000) + "界".repeat(50000),
       metadata: {
         mode: "foreground",
         exitCode: 1,
@@ -225,7 +226,7 @@ describe("tool metadata projection", () => {
     });
     expect(model.length).toBeLessThanOrEqual(32_000);
     expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65_536);
-    expect(model).toContain(path);
+    expect(model).toContain(path + " printed by command");
     expect(model).toContain("only the first 10 MiB");
     expect(model).toContain("Exit code: 1");
   });

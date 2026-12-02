@@ -3,6 +3,13 @@ import type { UiMessagePart } from "ohbaby-sdk";
 import { renderToolLabel, renderToolPart } from "./tool-part.js";
 
 describe("renderToolLabel", () => {
+  it("keeps a supplementary character whole at the preview boundary", () => {
+    const prefix = "a".repeat(176);
+    const label = (command: string): string =>
+      renderToolLabel(toolCall("bash", "completed", { command }).call);
+    expect(label(prefix + "🚀")).toBe("Bash " + prefix + "🚀");
+    expect(label(prefix + "🚀tail")).toBe("Bash " + prefix + "...");
+  });
   it.each(["", "   "])(
     "labels a failed call with an empty tool name (%j)",
     (name) => {

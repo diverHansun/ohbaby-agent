@@ -90,5 +90,6 @@ function truncate(value: string): string {
     return value;
   }
 
-  return `${value.slice(0, limit - 3)}...`;
+  const prefix = value.slice(0, limit - 3).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${prefix}...`;
 }

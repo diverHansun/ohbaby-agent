@@ -231,10 +231,8 @@ function toolResultContent(part: ToolPart): string {
       });
     case "aborted":
       return formatToolResultContentForModel({
-        content:
-          part.state.output === undefined || part.state.output === ""
-            ? part.state.error
-            : `${part.state.output}\n\n${part.state.error}`,
+        content: part.state.output ?? "",
+        abortedError: part.state.error,
         metadata: part.state.metadata,
         tool: part.tool,
       });

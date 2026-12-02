@@ -402,6 +402,7 @@ describe("standalone session export HTML", () => {
   });
 
   it("marks running and failed states distinctly while keeping routine completion quiet", () => {
+    const hint = "ls -la " + "x".repeat(232);
     const page = viewer(
       fixture(
         [],
@@ -416,7 +417,12 @@ describe("standalone session export HTML", () => {
               created: "2026-10-17T12:00:00.000Z",
               completed: "2026-10-17T12:00:04.000Z",
             },
-            parts: [{ ...tool("ok"), input: { command: "ls  -la" } }],
+            parts: [
+              {
+                ...tool("ok"),
+                input: { command: hint.replace("ls ", "ls  ") + "🚀" },
+              },
+            ],
           },
           {
             type: "message",
@@ -440,7 +446,7 @@ describe("standalone session export HTML", () => {
     );
     const [done, live, broken] = [...page.querySelectorAll("article")];
     expect(done.querySelector(".state")).toBeNull();
-    expect(done.querySelector(".tool-hint")?.textContent).toBe("ls -la");
+    expect(done.querySelector(".tool-hint")?.textContent).toBe(hint);
     expect(done.querySelector("pre code")?.textContent).toContain("ls  -la");
     expect(done.querySelector("time")?.getAttribute("datetime")).toBe(
       "2026-10-17T12:00:00.000Z",

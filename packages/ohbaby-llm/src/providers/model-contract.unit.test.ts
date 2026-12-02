@@ -62,7 +62,7 @@ describe("model request contract", () => {
     expect(schema.properties).toHaveProperty("key\udc00");
   });
 
-  it("projects declared and unknown tool names consistently in each SDK request", async () => {
+  it("projects historical tool names and arguments in each SDK request", async () => {
     const chat = createOpenAICompatibleProvider(options);
     const responses = createOpenAIResponsesProvider(options);
     const anthropic = createAnthropicProvider(options);
@@ -83,10 +83,12 @@ describe("model request contract", () => {
       "bad_name",
       "x".repeat(64),
     ];
+    const rawArguments = [' { "a": 1 } ', '\uFEFF{ "b": 2 }', " ", "{", "[]"];
+    const wireArguments = [' { "a": 1 } ', '{ "b": 2 }', "{}", "{}", "{}"];
     const calls = names.map((name, i) => ({
       name,
       callId: `c${String(i)}`,
-      argumentsJson: "{}",
+      argumentsJson: rawArguments[i],
     }));
     const request: InterfaceProviderRequest = {
       ...base,
@@ -103,16 +105,23 @@ describe("model request contract", () => {
     for (const provider of [chat, responses, anthropic])
       await provider.streamResponse(request);
     expect(chatCreate.mock.calls[0][0].messages[0]).toMatchObject({
-      tool_calls: expected.map((name) => ({ function: { name } })),
+      tool_calls: expected.map((name, i) => ({
+        function: { name, arguments: wireArguments[i] },
+      })),
     });
     const input = responsesCreate.mock.calls[0][0].input;
     expect(Array.isArray(input) && input.slice(0, names.length)).toMatchObject(
-      expected.map((name) => ({ type: "function_call", name })),
+      expected.map((name, i) => ({
+        type: "function_call",
+        name,
+        arguments: wireArguments[i],
+      })),
     );
     expect(anthropicCreate.mock.calls[0][0].messages[0]).toMatchObject({
       content: expected.map((name) => ({ type: "tool_use", name })),
     });
     expect(calls.map((call) => call.name)).toEqual(names);
+    expect(calls.map((call) => call.argumentsJson)).toEqual(rawArguments);
   });
   it("retains clean branches and opaque provider data when repairing adjacent text", () => {
     const clean = Object.freeze({ text: "中文🚀" });

@@ -74,9 +74,10 @@ describe("shell output files", () => {
     ["CJK", "界", 50_000],
     ["100 KiB line", "x", 102_400],
     ["metadata and status overflow", "x", 31_950],
+    ["user cancelled", "x", 50_000],
   ] as const)(
     "fits one %s result in chat and summary, including file, status and metadata",
-    async (_label, character, count) => {
+    async (label, character, count) => {
       await start();
       const source =
         "BEGIN " +
@@ -84,6 +85,8 @@ describe("shell output files", () => {
         " unique stderr error\nExit code: 1";
       child.stdout.emit("data", "BEGIN " + character.repeat(count));
       child.stderr.emit("data", " unique stderr error\nExit code: 1");
+      const cancelled = label === "user cancelled";
+      if (cancelled) await registry.kill("job", "session", undefined, "user");
       child.emit("exit", 1, null);
       child.emit("close", 1, null);
       const result = await registry.waitForTerminal("job", "session");
@@ -109,7 +112,12 @@ describe("shell output files", () => {
               callId: "call",
               state: {
                 input: {},
-                status: "completed",
+                ...(cancelled
+                  ? ({
+                      status: "aborted",
+                      error: "Tool execution aborted by user",
+                    } as const)
+                  : ({ status: "completed" } as const)),
                 output: result.output,
                 metadata: result.metadata,
               },
@@ -132,9 +140,15 @@ describe("shell output files", () => {
       expect(chat).toContain("<tool_metadata>");
       expect(chat).toContain(path.join(directory, "job.log"));
       expect(chat).toContain("unique stderr error");
-      expect(chat.match(/Exit code: 1/gu)).toHaveLength(2);
+      expect(chat).toContain(result.output);
+      if (cancelled) {
+        expect(chat.match(/Tool execution aborted by user/gu)).toHaveLength(1);
+        expect(chat).not.toContain("Command was cancelled.");
+      } else {
+        expect(chat.match(/Exit code: 1/gu)).toHaveLength(2);
+      }
       const parts =
-        /^([\s\S]+)\n\.\.\. \[results truncated: (\d+) UTF-16 units omitted\] \.\.\.\n([\s\S]+?)\n\nFull output/u.exec(
+        /^([\s\S]+)\n\.\.\. \[results truncated: (\d+) UTF-16 units omitted\] \.\.\.\n([\s\S]+?)\n\n(?:Full|Partial) output/u.exec(
           chat,
         );
       if (!parts) throw new Error("Missing bounded head/tail preview");

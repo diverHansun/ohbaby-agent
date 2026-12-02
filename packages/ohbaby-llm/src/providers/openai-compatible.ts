@@ -1,3 +1,4 @@
+import { parseToolArguments } from "./tool-arguments.js";
 import { sanitizeReplayToolName } from "./tool-name.js";
 import { normalizeReplayToolCallIds } from "./tool-call-id.js";
 import { sanitizeWirePayload } from "./sanitize-unicode.js";
@@ -191,7 +192,7 @@ function projectMessage(
             type: "function",
             function: {
               name: sanitizeReplayToolName(call.name, declaredNames),
-              arguments: call.argumentsJson,
+              arguments: parseToolArguments(call.argumentsJson).replayJson,
             },
           })),
         }),

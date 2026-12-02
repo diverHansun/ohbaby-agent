@@ -59,11 +59,12 @@ function serializeSummaryTool(part: ToolPart): string {
     state.status === "completed"
       ? state.output
       : state.status === "aborted"
-        ? [state.output, state.error].filter(Boolean).join("\n\n")
+        ? (state.output ?? "")
         : state.error;
   const result = formatToolResultContentForModel({
     tool: part.tool,
     content,
+    abortedError: state.status === "aborted" ? state.error : undefined,
     metadata: state.metadata,
   });
   return result === "" ? action : `${action}\n${result}`;
