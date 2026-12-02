@@ -5758,6 +5758,123 @@ describe("createInProcessUiBackendClient", () => {
     );
   });
 
+  it("pairs invalid tool names and malformed arguments with their results while completing the batch", async () => {
+    const requests: InterfaceProviderRequest[] = [];
+    const directory = await mkdtemp(
+      join(process.cwd(), ".tmp-ohbaby-invalid-tools-"),
+    );
+    await writeFile(
+      join(directory, "fixture.txt"),
+      "read success marker",
+      "utf8",
+    );
+    const names = [
+      "",
+      "   ",
+      "functions.read",
+      "x".repeat(100),
+      "list",
+      "read",
+    ];
+    const client = createInProcessUiBackendClient({
+      llmClient: createSequentialFakeLLMClient(
+        [
+          [
+            {
+              toolCallDeltas: names.map((name, index) => ({
+                index,
+                id: `call_${String(index)}`,
+                name,
+                argumentsDelta:
+                  name === "list" ? "{bad" : '{"file_path":"fixture.txt"}',
+              })),
+              finishReason: "tool_calls",
+            },
+          ],
+          [
+            {
+              toolCallDeltas: [
+                {
+                  index: 0,
+                  id: "call_corrected",
+                  name: "read",
+                  argumentsDelta: '{"file_path":"fixture.txt"}',
+                },
+              ],
+              finishReason: "tool_calls",
+            },
+          ],
+          [{ textDelta: "Done", finishReason: "stop" }],
+        ],
+        requests,
+      ),
+      workdir: directory,
+    });
+    try {
+      await client.submitPromptAndWait("Read fixture");
+      const results =
+        requests[1]?.messages.filter((message) => message.role === "tool") ??
+        [];
+      expect(
+        results.map((message) => [message.callId, message.isError ?? false]),
+      ).toEqual(
+        names.map((_, index) => [
+          `call_${String(index)}`,
+          index !== names.length - 1,
+        ]),
+      );
+      expect(
+        results.find((message) => message.callId === "call_4")?.content,
+      ).toContain("{bad");
+      expect(
+        results.find((message) => message.callId === "call_5")?.content,
+      ).toContain("read success marker");
+      expect(requests[2]?.messages.at(-1)).toMatchObject({
+        role: "tool",
+        callId: "call_corrected",
+      });
+      expect(requests[2]?.messages.at(-1)?.content).toContain(
+        "read success marker",
+      );
+      const snapshot = await client.getSnapshot();
+      const parts = snapshot.sessions[0].messages.flatMap(
+        (message) => message.parts,
+      );
+      for (const [index, name] of names.entries()) {
+        const callId = `call_${String(index)}`;
+        expect(
+          parts.find(
+            (part) => part.type === "tool-call" && part.call.id === callId,
+          ),
+        ).toMatchObject({
+          type: "tool-call",
+          call: { name },
+        });
+        const toolResult = parts.find(
+          (part) =>
+            part.type === "tool-result" && part.result.callId === callId,
+        );
+        if (toolResult?.type !== "tool-result")
+          throw new Error(`Missing result for ${callId}`);
+        if (index < 2)
+          expect(toolResult.result.error).toContain(
+            "Tool name must be non-empty",
+          );
+        else if (index < 4)
+          expect(toolResult.result.error).toContain(`Tool not found: ${name}`);
+        else if (index === 4)
+          expect(toolResult.result.error).toContain(
+            "Invalid JSON in tool arguments",
+          );
+        else expect(toolResult.result.error).toBeUndefined();
+      }
+      expect(snapshot.permissions).toEqual([]);
+    } finally {
+      await client.dispose();
+      await rm(directory, { force: true, recursive: true });
+    }
+  });
+
   it("publishes lifecycle terminal reasons on failed prompt run updates", async () => {
     const client = createInProcessUiBackendClient({
       llmClient: createFakeLLMClient([{ finishReason: "tool_calls" }]),

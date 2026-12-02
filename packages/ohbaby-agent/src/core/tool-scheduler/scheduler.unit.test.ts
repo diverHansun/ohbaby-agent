@@ -3205,6 +3205,63 @@ describe("ToolScheduler", () => {
     expect(executionOrder).toEqual(["read_1", "write_1", "danger_1"]);
   });
 
+  it("skips admission, approval, and execution for a malformed call in a batch", async () => {
+    const ask = vi.fn<PermissionPort["ask"]>().mockResolvedValue("once");
+    const { scheduler, started } = createScheduler({ permission: { ask } });
+    const plan = vi.fn((): never => {
+      throw new Error("malformed input reached planning");
+    });
+    const execute = vi
+      .fn<Tool["execute"]>()
+      .mockResolvedValue({ output: "unexpected" });
+    scheduler.register(
+      createTool({
+        name: "list",
+        admission: { plan },
+        execute,
+        requireExplicitApproval: true,
+      }),
+    );
+    scheduler.register(
+      createTool({ name: "read", admission: { plan: () => [] } }),
+    );
+    const common = {
+      runId: "run",
+      sessionId: "session",
+      messageId: "message",
+      params: {},
+    };
+    await expect(
+      scheduler.executeBatch({
+        calls: [
+          {
+            ...common,
+            callId: "bad",
+            toolName: "list",
+            parseError: "Invalid tool arguments",
+            rawArgumentsExcerpt: "{bad",
+          },
+          { ...common, callId: "valid", toolName: "read" },
+        ],
+      }),
+    ).resolves.toMatchObject([
+      {
+        callId: "bad",
+        status: "error",
+        error: {
+          type: "ValidationError",
+          message: "Invalid tool arguments",
+          details: { rawArgumentsExcerpt: "{bad" },
+        },
+      },
+      { callId: "valid", status: "success", output: "read output" },
+    ]);
+    expect(plan).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(started).toEqual(["valid"]);
+  });
+
   it("starts an independent batch read while an earlier unrelated write awaits approval", async () => {
     const approval = deferred<"once">();
     const permissionBus = createBus();

@@ -1,5 +1,17 @@
 import { toUSVString } from "node:util";
 
+/** Bound a diagnostic excerpt in UTF-16 units without splitting a surrogate pair. */
+export function sliceHeadSafe(value: string, maxUnits: number): string {
+  let end = Math.max(0, Math.min(value.length, maxUnits));
+  if (
+    end < value.length &&
+    /[\uD800-\uDBFF]/.test(value.charAt(end - 1)) &&
+    /[\uDC00-\uDFFF]/.test(value.charAt(end))
+  )
+    end--;
+  return toUSVString(value.slice(0, end));
+}
+
 /** Signed blocks are opaque. For encrypted Responses items only the ciphertext is opaque. */
 export type OpaqueWireFields = ReadonlyMap<object, true | "encrypted_content">;
 

@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../utils/truncate.js";
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import { withToolAdmission } from "../core/tool-scheduler/tool-admission.js";
@@ -54,12 +55,12 @@ function sortSkills(skills: readonly SkillInfo[]): readonly SkillInfo[] {
 
 function truncate(value: string, maxLength: number): string {
   if (value.length <= maxLength) {
-    return value;
+    return sliceHeadSafe(value, value.length);
   }
   if (maxLength <= 3) {
-    return value.slice(0, Math.max(0, maxLength));
+    return sliceHeadSafe(value, maxLength);
   }
-  return `${value.slice(0, maxLength - 3).trimEnd()}...`;
+  return `${sliceHeadSafe(value, maxLength - 3).trimEnd()}...`;
 }
 
 function charBudget(options: SkillDescriptionOptions): number {

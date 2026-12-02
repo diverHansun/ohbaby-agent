@@ -72,6 +72,8 @@ interface ResolvedToolCall {
   readonly name: string;
   readonly arguments: Record<string, unknown>;
   readonly rawArguments: string;
+  readonly parseError?: string;
+  readonly rawArgumentsExcerpt?: string;
 }
 
 interface StepResult {
@@ -265,6 +267,8 @@ function normalizeToolCalls(
       id,
       name: toolCall.name,
       rawArguments: JSON.stringify(toolCall.arguments),
+      parseError: toolCall.parseError,
+      rawArgumentsExcerpt: toolCall.rawArgumentsExcerpt,
     };
   });
 }
@@ -274,6 +278,12 @@ function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
     arguments: toolCall.arguments,
     callId: toolCall.id,
     name: toolCall.name,
+    ...(toolCall.parseError === undefined
+      ? {}
+      : {
+          parseError: toolCall.parseError,
+          rawArgumentsExcerpt: toolCall.rawArgumentsExcerpt,
+        }),
   };
 }
 
@@ -1324,14 +1334,15 @@ export class Lifecycle {
       }
 
       for (const toolCall of toolCalls) {
-        await config.beforeToolCall?.({
-          callId: toolCall.id,
-          contextScopeId: params.contextScopeId,
-          params: toolCall.arguments,
-          sessionId: params.sessionId,
-          step,
-          toolName: toolCall.name,
-        });
+        if (toolCall.parseError === undefined && toolCall.name.trim())
+          await config.beforeToolCall?.({
+            callId: toolCall.id,
+            contextScopeId: params.contextScopeId,
+            params: toolCall.arguments,
+            sessionId: params.sessionId,
+            step,
+            toolName: toolCall.name,
+          });
         yield {
           type: "tool:start",
           runId: params.runId,
@@ -2037,6 +2048,12 @@ export class Lifecycle {
       sessionId: input.params.sessionId,
       signal,
       toolName: toolCall.name,
+      ...(toolCall.parseError === undefined
+        ? {}
+        : {
+            parseError: toolCall.parseError,
+            rawArgumentsExcerpt: toolCall.rawArgumentsExcerpt,
+          }),
     }));
     const save = async (
       request: ToolCallRequest,

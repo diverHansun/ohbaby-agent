@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../utils/truncate.js";
 import {
   MAX_SUBAGENT_EXECUTIONS,
   MAX_SUBAGENT_TIMEOUT_MS,
@@ -128,7 +129,10 @@ function executionSummary(
     childScopeId: record.childScopeId,
     childRunId: record.childRunId,
     status: record.status,
-    reason: record.reason?.slice(0, 512),
+    reason:
+      record.reason === undefined
+        ? undefined
+        : sliceHeadSafe(record.reason, 512),
     mode: record.mode,
     resultStored: record.completedAt !== undefined,
     artifact: record.artifact,

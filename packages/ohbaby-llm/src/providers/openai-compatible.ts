@@ -1,3 +1,4 @@
+import { sanitizeReplayToolName } from "./tool-name.js";
 import { normalizeReplayToolCallIds } from "./tool-call-id.js";
 import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import { ProviderStreamEofError } from "./stream-errors.js";
@@ -74,11 +75,12 @@ function buildRequestParams(
     protocol: "openai-compatible",
     endpoint: options.baseUrl,
   };
+  const declaredNames = new Set(request.tools?.map((tool) => tool.name));
   const opaque = new Map<object, true>();
   const params: PromptCacheWireParams = {
     model: request.model,
     messages: normalizeReplayToolCallIds(request.messages, origin).map(
-      (message) => projectMessage(message, origin, opaque),
+      (message) => projectMessage(message, origin, opaque, declaredNames),
     ),
     ...(request.temperature !== undefined
       ? { temperature: request.temperature }
@@ -114,6 +116,7 @@ function projectMessage(
   message: ModelMessage,
   origin: ModelOrigin,
   opaque: Map<object, true>,
+  declaredNames: ReadonlySet<string>,
 ): ChatCompletionMessageParam {
   if (
     !["system", "developer", "user", "assistant", "tool"].includes(
@@ -186,7 +189,10 @@ function projectMessage(
           tool_calls: message.toolCalls.map((call) => ({
             id: call.callId,
             type: "function",
-            function: { name: call.name, arguments: call.argumentsJson },
+            function: {
+              name: sanitizeReplayToolName(call.name, declaredNames),
+              arguments: call.argumentsJson,
+            },
           })),
         }),
     ...(nativeReasoning ??

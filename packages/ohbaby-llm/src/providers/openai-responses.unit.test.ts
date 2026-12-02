@@ -1501,6 +1501,18 @@ describe("Responses native continuation through installed SDK SSE", () => {
       encrypted_content: "cipher\ud800",
       summary: [{ type: "summary_text" as const, text: "summary\udc00" }],
     };
+    const calls = ["{", "  ", '\uFEFF{ "q": 1 }'].map((raw, i) => ({
+      id: `fn${String(i)}`,
+      call_id: `call${String(i)}`,
+      name: " ",
+      type: "function_call" as const,
+      arguments: raw,
+    }));
+    const results = calls.map((call) => ({
+      role: "tool" as const,
+      callId: call.call_id,
+      content: "retry",
+    }));
     await sdkFixture(
       [[...textEvents(), terminal([message()])]],
       async (provider, bodies) => {
@@ -1510,6 +1522,11 @@ describe("Responses native continuation through installed SDK SSE", () => {
             {
               role: "assistant",
               content: null,
+              toolCalls: calls.map((call) => ({
+                callId: call.call_id,
+                name: call.name,
+                argumentsJson: call.arguments,
+              })),
               modelState: {
                 version: 1,
                 origin: {
@@ -1518,10 +1535,14 @@ describe("Responses native continuation through installed SDK SSE", () => {
                   protocol: "openai-responses",
                   endpoint: "https://fixture.invalid/v1",
                 },
-                output: { protocol: "openai-responses", items: [reasoning] },
+                output: {
+                  protocol: "openai-responses",
+                  items: [reasoning, ...calls],
+                },
                 estimate: { tokens: 1, source: "reasoning" },
               },
             },
+            ...results,
             { role: "user", content: "continue" },
           ],
         });
@@ -1531,8 +1552,19 @@ describe("Responses native continuation through installed SDK SSE", () => {
             encrypted_content: "cipher\ud800",
             summary: [{ type: "summary_text", text: "summary\ufffd" }],
           },
+          ...calls.map((call, i) => ({
+            ...call,
+            name: "_invalid_tool_name",
+            arguments: i === 2 ? '{ "q": 1 }' : "{}",
+          })),
+          ...results.map((r) => ({
+            type: "function_call_output",
+            call_id: r.callId,
+            output: r.content,
+          })),
           { role: "user", content: "continue" },
         ]);
+        expect(calls[0]).toMatchObject({ name: " ", arguments: "{" });
         expect(reasoning.summary[0].text).toBe("summary\udc00");
       },
     );

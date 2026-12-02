@@ -38,13 +38,11 @@ import {
   CappedOutputFile,
   outputFileNotice,
 } from "../utils/capped-output-file.js";
-import {
-  DEFAULT_OUTPUT_TOKEN_LIMIT,
-  truncateOutput,
-} from "../tools/utils/output.js";
+import { sanitizeToolText, sliceHeadSafe } from "../utils/truncate.js";
+import { prepareForegroundBashOutput } from "../core/context/tool-metadata-projection.js";
+import { ForegroundOutput } from "./foreground-output.js";
 import { ToolParameterError } from "../tools/utils/params.js";
 
-export const OUTPUT_CAPTURE_CHAR_LIMIT = DEFAULT_OUTPUT_TOKEN_LIMIT * 4 + 1;
 export const SHELL_JOB_TERMINATION_GRACE_MS = 1_000;
 
 export type { ShellJobStatus };
@@ -212,9 +210,7 @@ interface ShellJob {
   readonly startedAt: number;
   readonly metadata: Readonly<Record<string, unknown>>;
   readonly sessionId: string;
-  stdout: string;
-  stderr: string;
-  truncated: boolean;
+  foregroundOutput?: ForegroundOutput;
   status: ShellJobStatus;
   exitCode?: number | null;
   signal?: NodeJS.Signals | null;
@@ -224,24 +220,6 @@ interface ShellJob {
   timeoutId?: ReturnType<typeof setTimeout>;
   terminal: Promise<void>;
   resolveTerminal: () => void;
-}
-
-function chunkToString(chunk: unknown): string {
-  return Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
-}
-
-function appendHead(
-  current: string,
-  chunk: string,
-): { readonly output: string; readonly truncated: boolean } {
-  const next = current + chunk;
-  if (next.length <= OUTPUT_CAPTURE_CHAR_LIMIT) {
-    return { output: next, truncated: false };
-  }
-  return {
-    output: next.slice(0, OUTPUT_CAPTURE_CHAR_LIMIT),
-    truncated: true,
-  };
 }
 
 function emptyOutputMessage(job: ShellJob): string {
@@ -262,25 +240,6 @@ function emptyOutputMessage(job: ShellJob): string {
     case "lost":
       return "Command result is unknown.";
   }
-}
-
-function renderOutput(job: ShellJob): {
-  readonly output: string;
-  readonly truncated: boolean;
-} {
-  if (job.background) {
-    const tail = new TextDecoder("utf-8")
-      .decode(job.tail, { stream: true })
-      .trimEnd();
-    const truncated = job.truncated || job.outputBytes > job.tail.length;
-    return { output: tail || emptyOutputMessage(job), truncated };
-  }
-  const combined = [job.stdout.trimEnd(), job.stderr.trimEnd()]
-    .filter((part) => part.length > 0)
-    .join("\n");
-  const baseOutput = combined || emptyOutputMessage(job);
-  const output = truncateOutput(baseOutput);
-  return { output, truncated: job.truncated || output !== baseOutput };
 }
 
 /** Selects jobs by owner; applies to launched and never-launched jobs alike. */
@@ -575,8 +534,7 @@ export class ShellJobRegistry {
       jobId,
       startedAt: Date.now(),
       metadata: { ...input.metadata, pid: child.pid },
-      stderr: "",
-      stdout: "",
+      foregroundOutput: input.background ? undefined : new ForegroundOutput(),
       resolveTerminal,
       resultWaiters: new Set(),
       sessionId: input.sessionId,
@@ -589,7 +547,6 @@ export class ShellJobRegistry {
           : setTimeout(() => {
               this.terminate(job, "timed_out");
             }, input.timeoutMs),
-      truncated: false,
     };
     return job;
   }
@@ -600,12 +557,7 @@ export class ShellJobRegistry {
     const onOutput =
       (stream: "stdout" | "stderr") =>
       (chunk: unknown): void => {
-        this.capture(job, chunk);
-        // Background output is rendered from the shared byte tail only.
-        if (job.background) return;
-        const next = appendHead(job[stream], chunkToString(chunk));
-        job[stream] = next.output;
-        job.truncated ||= next.truncated;
+        this.capture(job, chunk, stream);
       };
     child.stdout?.on("data", onOutput("stdout"));
     child.stderr?.on("data", onOutput("stderr"));
@@ -630,6 +582,7 @@ export class ShellJobRegistry {
     child.once("close", (exitCode, signal) => {
       job.closing = true;
       job.closed = true;
+      job.foregroundOutput?.finish();
       if (job.outputDrain) clearTimeout(job.outputDrain);
       job.outputComplete ??= true;
       job.outputFile.finish(job.terminationReason === undefined);
@@ -1023,6 +976,7 @@ export class ShellJobRegistry {
           },
           onCommitted: (record) => {
             job.background = true;
+            job.foregroundOutput = undefined;
             job.promotedAt = record.promotedAt;
             onCommitted();
           },
@@ -1532,12 +1486,18 @@ export class ShellJobRegistry {
     this.checkpointTimer.unref();
   }
 
-  private capture(job: ShellJob, chunk: unknown): void {
+  private capture(
+    job: ShellJob,
+    chunk: unknown,
+    stream: "stdout" | "stderr",
+  ): void {
     job.outputFile.append(chunk);
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     job.outputBytes += bytes.length;
+    job.foregroundOutput?.append(stream, bytes);
     if (job.background) this.scheduleCheckpoint();
-    const tail = Buffer.concat([job.tail, bytes]);
+    const tail =
+      bytes.length >= 32 * 1024 ? bytes : Buffer.concat([job.tail, bytes]);
     let start = Math.max(0, tail.length - 32 * 1024);
     while (start < tail.length && (tail[start] & 0xc0) === 0x80) start++;
     job.tail = Buffer.from(tail.subarray(start));
@@ -1606,10 +1566,11 @@ export class ShellJobRegistry {
       (record.outputTail !== null &&
         record.outputBytes > Buffer.byteLength(record.outputTail, "utf8"));
     const output =
-      record.outputTail ??
-      (record.mode === "foreground"
-        ? "Output tail is not retained for foreground jobs."
-        : "No output tail is available.");
+      record.outputTail !== null
+        ? sanitizeToolText(record.outputTail)
+        : record.mode === "foreground"
+          ? "Output tail is not retained for foreground jobs."
+          : "No output tail is available.";
     let outputFile:
       | {
           status: "full" | "partial";
@@ -1698,7 +1659,6 @@ export class ShellJobRegistry {
   }
 
   private snapshot(job: ShellJob): ShellJobSnapshot {
-    const rendered = renderOutput(job);
     const outputFile = job.outputFile.snapshot(
       job.terminationReason !== undefined,
     );
@@ -1717,7 +1677,7 @@ export class ShellJobRegistry {
       stopReason: job.stopReason,
       jobId: job.jobId,
       status: job.status,
-      truncated: rendered.truncated,
+      truncated: false,
       outputFile,
       ...(job.cleanup ? { cleanup: job.cleanup } : {}),
       ...(job.cleanupReason ? { cleanupReason: job.cleanupReason } : {}),
@@ -1726,14 +1686,42 @@ export class ShellJobRegistry {
         ? { exitCode: job.exitCode ?? null, signal: job.signal ?? null }
         : {}),
     };
+    let output: string;
+    if (job.foregroundOutput) {
+      const { text, omittedUnits } = job.foregroundOutput.snapshot();
+      const stopped =
+        job.stopReason === "capacity-limit"
+          ? "Cancellation requested because the background job limit was reached."
+          : job.stopReason === "internal-error"
+            ? `Cancellation requested because the move to the background could not be saved.${job.error ? " " + sliceHeadSafe(sanitizeToolText(job.error), 1024) : ""}`
+            : "";
+      const prefix = stopped
+        ? `${stopped} Process cleanup ${job.cleanup ?? "unconfirmed"}.`
+        : "";
+      const preview = prepareForegroundBashOutput({
+        text: text || (stopped ? "" : emptyOutputMessage(job)),
+        omittedUnits,
+        prefix,
+        file: outputFile,
+        metadata,
+      });
+      output = preview.output;
+      metadata.truncated = preview.truncated;
+    } else {
+      metadata.truncated = job.outputBytes > job.tail.length;
+      const tail =
+        sanitizeToolText(this.tailText(job)).trimEnd() ||
+        emptyOutputMessage(job);
+      output = metadata.truncated
+        ? `${tail}\n\n${outputFileNotice(outputFile)}`
+        : tail;
+    }
     return {
       jobId: job.jobId,
       metadata,
-      output: rendered.truncated
-        ? `${rendered.output}\n\n${outputFileNotice(outputFile)}`
-        : rendered.output,
+      output,
       status: job.status,
-      truncated: rendered.truncated,
+      truncated: metadata.truncated,
       ...(isTerminal(job.status)
         ? { exitCode: job.exitCode ?? null, signal: job.signal ?? null }
         : {}),

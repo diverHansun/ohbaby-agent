@@ -2055,7 +2055,13 @@ export function createToolScheduler(
     { readonly prepared: PreparedCall } | { readonly result: ToolCallResult }
   > {
     await requestDeliveries.get(request)?.update({ phase: "preparing" });
-    const basicError = validateBasicRequest(request);
+    const basicError =
+      validateBasicRequest(request) ??
+      (request.parseError === undefined
+        ? null
+        : createError("ValidationError", request.parseError, {
+            rawArgumentsExcerpt: request.rawArgumentsExcerpt,
+          }));
     if (basicError)
       return { result: makeImmediateErrorResult(request, basicError) };
     const resolutionScope: ToolResolutionScope = {
@@ -2505,12 +2511,14 @@ export function createToolScheduler(
       prepareCall(call, index),
     );
     const plannedTools = batchCalls.map((call) =>
-      lookupTool(call.toolName, {
-        runId: call.runId,
-        sessionId: call.sessionId,
-        contextScopeId: call.contextScopeId,
-        configScope: call.configScope,
-      }),
+      call.parseError !== undefined || !call.toolName.trim()
+        ? undefined
+        : lookupTool(call.toolName, {
+            runId: call.runId,
+            sessionId: call.sessionId,
+            contextScopeId: call.contextScopeId,
+            configScope: call.configScope,
+          }),
     );
     const resolvedPlans: (
       | { tool?: Tool; resources?: readonly ResourceAccess[] }
@@ -2518,6 +2526,11 @@ export function createToolScheduler(
     )[] = [];
     const plans = batchCalls.map(async (call, index) => {
       const tool = plannedTools[index];
+      if (call.parseError !== undefined || !call.toolName.trim()) {
+        const plan = { tool, resources: [] };
+        resolvedPlans[index] = plan;
+        return plan;
+      }
       let resources: readonly ResourceAccess[] | undefined;
       const signal = controllers.get(identity(call))?.signal ?? call.signal;
       try {

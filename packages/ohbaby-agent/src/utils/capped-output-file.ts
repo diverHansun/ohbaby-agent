@@ -159,7 +159,7 @@ export function outputFileNotice(file: OutputFileSnapshot): string {
     case "in-progress":
       return `Output captured so far: ${file.path}. Capture is still in progress; the file is incomplete.`;
     case "partial":
-      return `Partial output saved to ${file.path} (${file.reason === "size-limit" ? "10 MiB file limit reached" : "stdio capture is incomplete"}). Use read or grep to inspect it.`;
+      return `Partial output saved to ${file.path} (${file.reason === "size-limit" ? "only the first 10 MiB were saved; output beyond 10 MiB is not in this file" : "stdio capture is incomplete"}). Use read or grep to inspect it.`;
     case "unavailable":
       return "Full output could not be saved; only the displayed output is available.";
   }

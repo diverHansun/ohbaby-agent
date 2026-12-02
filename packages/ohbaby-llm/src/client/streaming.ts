@@ -1,3 +1,5 @@
+import { parseToolArguments } from "../providers/tool-arguments.js";
+import { sliceHeadSafe } from "../providers/sanitize-unicode.js";
 import { randomUUID } from "node:crypto";
 import { ModelRequestValidationError } from "../providers/request-validation-error.js";
 import { agentStepRetry, providerErrorDetail } from "./provider-error.js";
@@ -81,7 +83,7 @@ import type {
 interface AccumulatedToolCall {
   providerIndex?: number;
   callId: string;
-  name: string;
+  name?: string;
   argumentsJson: string;
 }
 
@@ -90,7 +92,22 @@ function appendToolCallDelta(
   delta: InterfaceProviderToolCallDelta,
 ): void {
   const { index, id, name, argumentsDelta } = delta;
-  if (!id && !name && !argumentsDelta) return;
+  if (name !== undefined && typeof name !== "string")
+    throw new ProviderStreamInterruptedError(
+      new Error("Tool call name must be a string."),
+      "protocol",
+    );
+  if (!id && !argumentsDelta && !name) {
+    if (name !== "" || index === undefined) return;
+    // An explicit blank may introduce a call. On an existing index it is a heartbeat.
+    const existing = Array.from(slots.values()).filter(
+      (slot) => slot.providerIndex === index,
+    );
+    if (existing.length) {
+      if (existing.length === 1) existing[0].name ??= "";
+      return;
+    }
+  }
   const compatible = Array.from(slots.values()).filter(
     (slot) =>
       (index === undefined ||
@@ -123,12 +140,12 @@ function appendToolCallDelta(
     let snapshotIndex =
       index !== undefined && !slots.has(index) ? index : slots.size;
     while (slots.has(snapshotIndex)) snapshotIndex++;
-    slot = { callId: "", name: "", argumentsJson: "" };
+    slot = { callId: "", argumentsJson: "" };
     slots.set(snapshotIndex, slot);
   }
   if (index !== undefined) slot.providerIndex = index;
   if (id) slot.callId = id;
-  if (name) slot.name = name;
+  if (name || slot.name === undefined) slot.name = name;
   if (argumentsDelta) slot.argumentsJson += argumentsDelta;
 }
 
@@ -161,7 +178,7 @@ function sortedToolCalls(
     .map(([index, call]) => ({
       index,
       callId: call.callId,
-      name: call.name,
+      name: call.name ?? "",
       argumentsJson: call.argumentsJson,
     }));
 }
@@ -239,15 +256,20 @@ function parseToolCalls(
   accumulatedToolCalls: Map<number, AccumulatedToolCall>,
 ): ParsedToolCall[] {
   return Array.from(accumulatedToolCalls.values()).map((call) => {
-    try {
-      return {
-        callId: call.callId,
-        name: call.name,
-        arguments: JSON.parse(call.argumentsJson) as Record<string, unknown>,
-      };
-    } catch (error) {
-      throw new ToolCallParseError(call.name, error);
-    }
+    if (call.name === undefined)
+      throw new Error("Tool call is missing a string name.");
+    const parsed = parseToolArguments(call.argumentsJson);
+    return {
+      callId: call.callId,
+      name: call.name,
+      arguments: parsed.input,
+      ...(parsed.parseError === undefined
+        ? {}
+        : {
+            parseError: parsed.parseError,
+            rawArgumentsExcerpt: sliceHeadSafe(call.argumentsJson, 1024),
+          }),
+    };
   });
 }
 
@@ -719,7 +741,21 @@ export async function* streamResponse(
                 protocol: config.interfaceProvider,
                 endpoint: config.baseUrl,
               },
-              output: nativeOutput,
+              output:
+                nativeOutput.protocol === "openai-responses"
+                  ? {
+                      ...nativeOutput,
+                      items: nativeOutput.items.map((item) =>
+                        item.type === "function_call"
+                          ? {
+                              ...item,
+                              arguments: parseToolArguments(item.arguments)
+                                .replayJson,
+                            }
+                          : item,
+                      ),
+                    }
+                  : nativeOutput,
               estimate:
                 reasoningTokens !== undefined
                   ? { tokens: reasoningTokens, source: "reasoning" }

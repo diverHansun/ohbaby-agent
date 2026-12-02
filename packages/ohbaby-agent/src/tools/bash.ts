@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../utils/truncate.js";
 import { isShellTrustedRootKind } from "../sandbox/trusted-roots.js";
 import { sessionGitEnvironment } from "../paths/index.js";
 import { mergeChildProxyEnvironment } from "../utils/network-proxy/child-environment.js";
@@ -439,7 +440,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         if (promotion === "converted") {
           const summary = command.trim().replace(/\s+/gu, " ");
           const preview =
-            summary.length > 120 ? `${summary.slice(0, 120)}…` : summary;
+            summary.length > 120 ? `${sliceHeadSafe(summary, 120)}…` : summary;
           const deadline = result.metadata.deadline;
           const timeLimit =
             typeof deadline === "number"
@@ -451,18 +452,9 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             output: `${receipt}${outputSuffix}`,
           };
         }
-        const { cleanup, error } = result.metadata;
-        const stopMessage =
-          promotion === "capacity_rejected"
-            ? "Cancellation requested because the background job limit was reached."
-            : promotion === "persistence_error"
-              ? `Cancellation requested because the move to the background could not be saved.${typeof error === "string" ? ` ${error}` : ""}`
-              : undefined;
         return {
           metadata: result.metadata,
-          output: stopMessage
-            ? `${stopMessage} Process cleanup ${typeof cleanup === "string" ? cleanup : "unconfirmed"}.${outputSuffix}`
-            : result.output,
+          output: result.output,
           executionOutcome:
             result.status === "timed_out"
               ? "timed-out"

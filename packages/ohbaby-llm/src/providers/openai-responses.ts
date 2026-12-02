@@ -1,3 +1,5 @@
+import { parseToolArguments } from "./tool-arguments.js";
+import { sanitizeReplayToolName } from "./tool-name.js";
 import { normalizeReplayToolCallIds } from "./tool-call-id.js";
 import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import OpenAI, { APIUserAbortError } from "openai";
@@ -53,6 +55,20 @@ function buildRequestParams(
   request: InterfaceProviderRequest,
   origin: ModelOrigin,
 ): ResponseCreateParamsStreaming {
+  const tools = request.tools?.map((rawTool): FunctionTool => {
+    const tool = object(rawTool, "tool");
+    allowedKeys(tool, ["name", "description", "inputSchema"], "tool");
+    return {
+      type: "function",
+      name: string(tool.name, "tool name", true),
+      parameters: object(tool.inputSchema, "parameters"),
+      strict: false,
+      ...(tool.description === undefined
+        ? {}
+        : { description: string(tool.description, "description") }),
+    };
+  });
+  const declaredNames = new Set(tools?.map((tool) => tool.name));
   const instructions: string[] = [];
   const input: ResponseInput = [];
   const opaque = new Map<object, "encrypted_content">();
@@ -101,8 +117,15 @@ function buildRequestParams(
           if (native.protocol !== "openai-responses")
             rejectRequest("native output protocol mismatch");
           for (const item of native.items) {
-            if (item.type === "function_call")
+            if (item.type === "function_call") {
               string(item.call_id, "call id", true);
+              input.push({
+                ...item,
+                name: sanitizeReplayToolName(item.name, declaredNames),
+                arguments: parseToolArguments(item.arguments).replayJson,
+              });
+              continue;
+            }
             if (item.type === "reasoning")
               opaque.set(item, "encrypted_content");
             input.push(item);
@@ -125,8 +148,13 @@ function buildRequestParams(
             input.push({
               type: "function_call",
               call_id: replayMessage.toolCalls?.[position]?.callId ?? callId,
-              name: string(call.name, "function name", true),
-              arguments: string(call.argumentsJson, "function arguments"),
+              name: sanitizeReplayToolName(
+                string(call.name, "function name"),
+                declaredNames,
+              ),
+              arguments: parseToolArguments(
+                string(call.argumentsJson, "function arguments"),
+              ).replayJson,
             });
           }
         }
@@ -159,19 +187,6 @@ function buildRequestParams(
         rejectRequest(`unsupported message role ${String(message.role)}`);
     }
   }
-  const tools = request.tools?.map((rawTool): FunctionTool => {
-    const tool = object(rawTool, "tool");
-    allowedKeys(tool, ["name", "description", "inputSchema"], "tool");
-    return {
-      type: "function",
-      name: string(tool.name, "tool name", true),
-      parameters: object(tool.inputSchema, "parameters"),
-      strict: false,
-      ...(tool.description === undefined
-        ? {}
-        : { description: string(tool.description, "description") }),
-    };
-  });
   const reasoningWire = toResponsesReasoningWire(request.reasoning);
   const effort = reasoningWire.reasoning?.effort;
   if (effort !== undefined && effort !== "none" && !isReasoningEffort(effort))

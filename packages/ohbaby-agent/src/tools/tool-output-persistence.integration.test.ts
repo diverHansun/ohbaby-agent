@@ -57,23 +57,24 @@ describe("tool display output persistence", () => {
     const file = (result.metadata?.outputFile as { path: string }).path;
     expect(path.dirname(file)).toBe(path.join(storage, "tool-results"));
     expect(result.output).toContain(file);
+    expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(65_536);
     return file;
   }
   it("saves list's acquired entries before display clipping, without overriding its entry limit", async () => {
     const names = Array.from(
-      { length: 180 },
-      (_, index) => `${String(index).padStart(3, "0")}-${"x".repeat(200)}`,
+      { length: 350 },
+      (_, index) => `${String(index).padStart(3, "0")}-${"路".repeat(67)}`,
     );
     await Promise.all(
       names.map((name) => fs.writeFile(path.join(workspace, name), "")),
     );
     const tool = createListTool();
-    const first = await tool.execute({ limit: 170 }, context);
-    const second = await tool.execute({ limit: 170 }, context);
+    const first = await tool.execute({ limit: 340 }, context);
+    const second = await tool.execute({ limit: 340 }, context);
     const firstPath = savedPath(first);
     expect(savedPath(second)).not.toBe(firstPath);
     expect(await fs.readFile(firstPath, "utf8")).toBe(
-      names.slice(0, 170).join("\n") + "\n... (10 more entries)",
+      names.slice(0, 340).join("\n") + "\n... (10 more entries)",
     );
     expect(first.metadata).toMatchObject({
       truncated: true,
@@ -87,24 +88,24 @@ describe("tool display output persistence", () => {
   it("saves glob's collected paths and retains the scan-incomplete notice", async () => {
     const directory = Array.from(
       { length: 4 },
-      (_, i) => `${String(i)}${"a".repeat(200)}`,
+      (_, i) => `${String(i)}${"路".repeat(66)}`,
     ).join("/");
     await fs.mkdir(path.join(workspace, directory), { recursive: true });
     const names = Array.from(
-      { length: 60 },
+      { length: 95 },
       (_, i) => `${directory}/${String(i).padStart(2, "0")}.txt`,
     );
     await Promise.all(
       names.map((name) => fs.writeFile(path.join(workspace, name), "")),
     );
     const result = await createGlobTool().execute(
-      { pattern: "**/*.txt", limit: 50 },
+      { pattern: "**/*.txt", limit: 90 },
       context,
     );
     const notice =
       "\n\nGlob incomplete (match-limit). Narrow the pattern or search root.";
     expect(await fs.readFile(savedPath(result), "utf8")).toBe(
-      names.slice(0, 50).join("\n") + notice,
+      names.slice(0, 90).join("\n") + notice,
     );
     expect(result.output).toContain(notice);
     expect(result.metadata).toMatchObject({
@@ -116,7 +117,7 @@ describe("tool display output persistence", () => {
   it.each(["web_search", "web_fetch"])(
     "saves %s provider-acquired content exactly",
     async (name) => {
-      const content = "a".repeat(40_000) + "\n[provider limit reached]";
+      const content = "中".repeat(30_000) + "\n[provider limit reached]";
       const provider: SearchProvider = {
         id: "fixture",
         search: vi.fn(() =>

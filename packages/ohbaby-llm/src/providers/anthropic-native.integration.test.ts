@@ -346,17 +346,28 @@ describe("Anthropic native continuation through SDK SSE", () => {
   });
 
   it.each([
-    { input: {}, deltas: [] },
-    { input: {}, deltas: [""] },
-    { input: { city: "Taipei" }, deltas: [] },
+    { input: {}, deltas: [], expected: {} },
+    { input: {}, deltas: [""], expected: {} },
+    { input: { city: "Taipei" }, deltas: [], expected: { city: "Taipei" } },
+    {
+      input: null,
+      deltas: ['\uFEFF{"city":"Osaka"}'],
+      expected: { city: "Osaka" },
+    },
+    { input: [], deltas: [], expected: {}, errorRaw: "[]" },
+    { input: "city", deltas: [], expected: {}, errorRaw: '"city"' },
+    { input: 1, deltas: [], expected: {}, errorRaw: "1" },
+    { input: null, deltas: [], expected: {}, errorRaw: "null" },
+    { input: { city: "Taipei" }, deltas: ["{"], expected: {}, errorRaw: "{" },
+    { input: {}, deltas: ["[]"], expected: {}, errorRaw: "[]" },
   ])(
-    "parses initial tool input only after final SDK exhaustion: %j",
-    async ({ input, deltas }) => {
+    "resolves initial input and deltas only after SDK exhaustion: %j",
+    async ({ input, deltas, expected, errorRaw }) => {
       const { provider } = fixture([
         start(),
         ...block(
           0,
-          { type: "tool_use", id: "call_fixture", name: "lookup", input },
+          { type: "tool_use", id: "call_fixture", name: "", input },
           deltas.map((partial_json) => ({
             type: "input_json_delta",
             partial_json,
@@ -394,8 +405,24 @@ describe("Anthropic native continuation through SDK SSE", () => {
       ))
         final = frame;
       expect(final?.parsedToolCalls).toEqual([
-        { callId: "call_fixture", name: "lookup", arguments: input },
+        {
+          callId: "call_fixture",
+          name: "",
+          arguments: expected,
+          ...(errorRaw === undefined
+            ? {}
+            : {
+                parseError:
+                  errorRaw === "{"
+                    ? "Invalid JSON in tool arguments."
+                    : "Tool arguments must be a JSON object.",
+                rawArgumentsExcerpt: errorRaw,
+              }),
+        },
       ]);
+      expect(final?.modelState?.output).toMatchObject({
+        items: [{ type: "tool_use", name: "", input: expected }],
+      });
       expect(final?.tokenUsage).toMatchObject({
         inputTokens: 12,
         outputTokens: 5,
@@ -483,22 +510,6 @@ describe("Anthropic native continuation through SDK SSE", () => {
     });
   });
 
-  it.each(['{"city":', '{"city":oops}', "[]", "null"])(
-    "rejects incomplete or non-object tool JSON: %s",
-    async (partial_json) => {
-      const { provider } = fixture([
-        start(),
-        ...block(
-          0,
-          { type: "tool_use", id: "call_fixture", name: "lookup", input: {} },
-          [{ type: "input_json_delta", partial_json }],
-        ),
-        ...terminal(),
-      ]);
-      await expect(collect(provider)).rejects.toThrow();
-    },
-  );
-
   it("preserves ordered thinking, signature, redacted data, text and tools in next request", async () => {
     const items = [
       {
@@ -511,7 +522,7 @@ describe("Anthropic native continuation through SDK SSE", () => {
       {
         type: "tool_use",
         id: "call_fixture",
-        name: "lookup",
+        name: "odd.tool",
         input: { city: "Taipei" },
       },
     ];
@@ -544,7 +555,7 @@ describe("Anthropic native continuation through SDK SSE", () => {
       toolCalls: [
         {
           callId: "call_fixture",
-          name: "lookup",
+          name: "odd.tool",
           argumentsJson: '{"city":"Taipei"}',
         },
       ],
@@ -570,7 +581,10 @@ describe("Anthropic native continuation through SDK SSE", () => {
     });
     expect(bodies[1]?.messages).toEqual([
       { role: "user", content: "fixture" },
-      { role: "assistant", content: items },
+      {
+        role: "assistant",
+        content: [...items.slice(0, -1), { ...items[3], name: "odd_tool" }],
+      },
       {
         role: "user",
         content: [

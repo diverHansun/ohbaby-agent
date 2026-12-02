@@ -1,3 +1,13 @@
+import { BASH_OUTPUT_MAX_UNITS } from "../../shell-jobs/foreground-output.js";
+import {
+  outputFileNotice,
+  type OutputFileSnapshot,
+} from "../../utils/capped-output-file.js";
+import {
+  TOOL_OUTPUT_MAX_BYTES,
+  truncateHeadTailSafe,
+} from "../../utils/truncate.js";
+
 type ToolMetadata = Record<string, unknown>;
 
 const SHELL_JOB_FACT_FIELDS = [
@@ -388,6 +398,79 @@ function toolMetadataBlock(metadata: ToolMetadata): string | undefined {
   return `<tool_metadata>\n${JSON.stringify(metadata)}\n</tool_metadata>`;
 }
 
+function bashModelFooter(
+  metadata: ToolMetadata,
+  block: string | undefined,
+): string {
+  const lines: string[] = [];
+  if (typeof metadata.exitCode === "number" && metadata.exitCode !== 0)
+    lines.push(`Exit code: ${String(metadata.exitCode)}`);
+  if (typeof metadata.signal === "string")
+    lines.push(`Signal: ${metadata.signal}`);
+  if (metadata.status === "timed_out") lines.push("Command timed out.");
+  if (metadata.status === "cancelled") lines.push("Command was cancelled.");
+  if (
+    metadata.cleanup === "unconfirmed" &&
+    metadata.stopReason !== "capacity-limit" &&
+    metadata.stopReason !== "internal-error"
+  )
+    lines.push("Process cleanup unconfirmed.");
+  return [lines.join("\n"), block].filter(Boolean).join("\n\n");
+}
+
+function fitsBashBudget(text: string): boolean {
+  return (
+    text.length <= BASH_OUTPUT_MAX_UNITS &&
+    Buffer.byteLength(text) <= TOOL_OUTPUT_MAX_BYTES
+  );
+}
+
+/** Fit the stored preview while reserving its exact model-only footer. */
+export function prepareForegroundBashOutput(input: {
+  text: string;
+  omittedUnits: number;
+  prefix: string;
+  metadata: ToolMetadata;
+  file: OutputFileSnapshot;
+}): { output: string; truncated: boolean } {
+  const { text, omittedUnits, prefix, metadata, file } = input;
+  const footerFor = (truncated: boolean): string =>
+    bashModelFooter(
+      metadata,
+      toolMetadataBlock(
+        projectToolMetadataForModel("bash", { ...metadata, truncated }),
+      ),
+    );
+  const body = [prefix, text].filter(Boolean).join("\n\n");
+  if (
+    !omittedUnits &&
+    fitsBashBudget([body, footerFor(false)].filter(Boolean).join("\n\n"))
+  )
+    return { output: body, truncated: false };
+  const notice = outputFileNotice(file);
+  const reserved =
+    (prefix ? prefix + "\n\n" : "") +
+    "\n\n" +
+    notice +
+    "\n\n" +
+    footerFor(true);
+  const preview = truncateHeadTailSafe(
+    text,
+    {
+      maxUnits: BASH_OUTPUT_MAX_UNITS - reserved.length,
+      maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(reserved),
+    },
+    {
+      marker: (removed) =>
+        `\n... [results truncated: ${String(omittedUnits + removed)} UTF-16 units omitted] ...\n`,
+    },
+  );
+  return {
+    output: [prefix, preview.text, notice].filter(Boolean).join("\n\n"),
+    truncated: true,
+  };
+}
+
 export function formatToolResultContentForModel(input: {
   readonly content: string;
   readonly metadata?: ToolMetadata;
@@ -396,6 +479,40 @@ export function formatToolResultContentForModel(input: {
   const block = toolMetadataBlock(
     projectToolMetadataForModel(input.tool, input.metadata),
   );
+  if (input.tool === "bash" && input.metadata?.mode === "foreground") {
+    const footer = bashModelFooter(input.metadata, block);
+    const full = [input.content, footer].filter(Boolean).join("\n\n");
+    if (fitsBashBudget(full)) return full;
+    // Older histories and aborted calls can acquire extra text after capture.
+    const fitWith = (suffix: string): string =>
+      truncateHeadTailSafe(input.content, {
+        maxUnits: BASH_OUTPUT_MAX_UNITS - suffix.length,
+        maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(suffix),
+      }).text + suffix;
+    const suffix = "\n\n" + footer;
+    const preview = fitWith(suffix);
+    const file = nestedMetadata(input.metadata, "outputFile");
+    if (typeof file?.path !== "string" || preview.includes(file.path))
+      return preview;
+    const details = {
+      path: file.path,
+      sizeBytes: typeof file.sizeBytes === "number" ? file.sizeBytes : 0,
+    };
+    const log = outputFileNotice(
+      file.status === "partial"
+        ? {
+            ...details,
+            status: "partial",
+            reason:
+              file.reason === "size-limit" ? "size-limit" : "stdio-incomplete",
+          }
+        : {
+            ...details,
+            status: file.status === "in-progress" ? "in-progress" : "full",
+          },
+    );
+    return fitWith("\n\n" + log + suffix);
+  }
   if (block === undefined) {
     return input.content;
   }

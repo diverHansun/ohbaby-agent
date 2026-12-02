@@ -2451,65 +2451,6 @@ describe("Lifecycle.run", () => {
     });
   });
 
-  it("maps malformed tool call arguments to a tool_parse_failure terminal reason", async () => {
-    const requests: InterfaceProviderRequest[] = [];
-    const messageManager = createMessageManager({
-      bus: createBus(),
-      store: createInMemoryMessageStore(),
-      idGenerator: createDeterministicIds(),
-      now: () => 1_700_000_000_000,
-    });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
-      .mockResolvedValue(
-        preparedTurn([{ role: "user", content: "Read the file" }]),
-      );
-    const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
-      llmClient: createSequentialFakeLLMClient(
-        [
-          [
-            {
-              toolCallDeltas: [
-                {
-                  argumentsDelta: '{"path": broken',
-                  id: "call_bad",
-                  index: 0,
-                  name: "read_file",
-                },
-              ],
-              finishReason: "tool_calls",
-            },
-          ],
-        ],
-        requests,
-      ),
-      messageManager,
-      toolScheduler: {
-        executeBatch: vi.fn<ToolSchedulerInstance["executeBatch"]>(),
-      } as unknown as ToolSchedulerInstance,
-    });
-
-    const { result } = await consumeLifecycleEvents(
-      lifecycle.run({
-        directory: "D:/repo",
-        modelId: "fake-model",
-        sessionId: "session_test",
-        tools: [{ name: "read_file", inputSchema: { type: "object" } }],
-      }),
-    );
-
-    expect(requests).toHaveLength(1);
-    expect(result).toMatchObject({
-      finalResponse: expect.stringContaining(
-        "malformed tool call arguments",
-      ) as string,
-      finishReason: "error",
-      success: false,
-      terminalReason: "tool_parse_failure",
-    });
-  });
-
   it("classifies tool-call finish events without parsed calls as tool parse failures", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const messageManager = createMessageManager({

@@ -207,6 +207,28 @@ describe("tool metadata projection", () => {
     ).toEqual({ subagentId: "child", status: "queued" });
   });
 
+  it("keeps the recorded log location when an oversized foreground result is replayed", () => {
+    const path = "/session/job.log";
+    const model = formatToolResultContentForModel({
+      tool: "bash",
+      content: "x".repeat(50000) + path + "界".repeat(50000),
+      metadata: {
+        mode: "foreground",
+        exitCode: 1,
+        outputFile: {
+          status: "partial",
+          reason: "size-limit",
+          path,
+          sizeBytes: 10 * 1024 * 1024,
+        },
+      },
+    });
+    expect(model.length).toBeLessThanOrEqual(32_000);
+    expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65_536);
+    expect(model).toContain(path);
+    expect(model).toContain("only the first 10 MiB");
+    expect(model).toContain("Exit code: 1");
+  });
   it.each(["bash", "task_output", "task_kill"])(
     "projects shell job mode and deadlines for %s",
     (tool) => {

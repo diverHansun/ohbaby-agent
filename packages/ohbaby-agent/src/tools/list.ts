@@ -9,7 +9,7 @@ import {
   getOptionalStringParam,
   getStringArrayParam,
 } from "./utils/params.js";
-import { persistDisplayedOutput, renderList } from "./utils/output.js";
+import { persistDisplayedOutput } from "./utils/output.js";
 import { resolvePathForExisting } from "./utils/context.js";
 import { DEFAULT_SEARCH_LIMIT, FILE_PATH_SCHEMA } from "./utils/text-files.js";
 
@@ -70,18 +70,14 @@ export function createListTool(): Tool {
         const acquired = lines.length
           ? lines.join("\n")
           : "Directory is empty.";
-        const displayed = renderList(lines, "Directory is empty.");
-        const displayLimited = displayed !== acquired;
         return persistDisplayedOutput({
           context,
-          acquired,
-          displayed,
-          displayLimited,
-          metadata: {
+          content: acquired,
+          metadata: (displayLimited) => ({
             count: Math.min(visible.length, limit),
             truncated,
             displayLimited,
-          },
+          }),
         });
       },
     },

@@ -3,6 +3,14 @@ import type { UiMessagePart } from "ohbaby-sdk";
 import { renderToolLabel, renderToolPart } from "./tool-part.js";
 
 describe("renderToolLabel", () => {
+  it.each(["", "   "])(
+    "labels a failed call with an empty tool name (%j)",
+    (name) => {
+      expect(renderToolLabel(toolCall(name, "failed", {}).call)).toContain(
+        "(Unnamed tool)",
+      );
+    },
+  );
   it("formats running tool calls without a spinner frame", () => {
     expect(
       renderToolLabel(

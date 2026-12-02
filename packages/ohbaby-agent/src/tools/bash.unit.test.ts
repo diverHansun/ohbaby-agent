@@ -1,3 +1,4 @@
+import { formatToolResultContentForModel } from "../core/context/tool-metadata-projection.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -318,7 +319,7 @@ describe("bash builtin tool", () => {
     expect(result.output).toContain("spawn missing-command ENOENT");
   });
 
-  it("keeps foreground stdout before stderr regardless of chunk timing", async () => {
+  it("keeps foreground stdout and stderr in arrival order", async () => {
     const child = new FakeChildProcess();
     const spawn = vi.fn<SpawnCommand>(() => child as unknown as ChildProcess);
     const bash = getBashTool({
@@ -339,7 +340,7 @@ describe("bash builtin tool", () => {
     child.emit("exit", 0, null);
 
     await expect(resultPromise).resolves.toMatchObject({
-      output: "stdout\nstderr",
+      output: "stderr\nstdout",
     });
   });
 
@@ -918,45 +919,62 @@ describe("bash builtin tool", () => {
     }
   });
 
-  it("reports a silent command's promotion error without claiming a start failure", async () => {
-    const child = new FakeChildProcess();
-    const store = new InMemoryShellJobStore();
-    vi.spyOn(store, "promote").mockRejectedValue(new Error("write failed"));
-    const registry = new ShellJobRegistry({
-      probeTree: () => child.treeState,
-      store,
-      killTree: (): void => {
-        child.emitExit(null, "SIGTERM");
-      },
-    });
-    const bash = createBashTool({
-      registry,
-      spawn: () => child as unknown as ChildProcess,
-    });
-    const context = createContext();
-    try {
-      const result = await bash.execute(
-        { command: "sleep 10", wait_ms: 1 },
-        context,
-      );
-      expect(result.metadata).toMatchObject({
-        mode: "foreground",
-        stopReason: "internal-error",
-        outputBytes: 0,
+  it.each([0, 50_000])(
+    "reports promotion failure and retains cleanup status with %s output units",
+    async (units) => {
+      const child = new FakeChildProcess();
+      const store = new InMemoryShellJobStore();
+      vi.spyOn(store, "promote").mockImplementation(() => {
+        if (units) child.stdout.emit("data", "界".repeat(units));
+        throw new Error("write failed" + "x".repeat(units));
       });
-      expect(result.output).toContain(
-        "move to the background could not be saved. write failed",
-      );
-      expect(result.output).not.toContain("failed to start");
-      expect(result.output?.match(/write failed/gu)).toHaveLength(1);
-      expect(
-        registry.get(String(result.metadata?.jobId), context.sessionId).output,
-      ).not.toContain("failed to start");
-    } finally {
-      child.emitExit(0, null);
-      await registry.dispose();
-    }
-  });
+      const registry = new ShellJobRegistry({
+        probeTree: () => child.treeState,
+        store,
+        killTree: (): void => {
+          child.emitExit(null, "SIGTERM");
+        },
+      });
+      const bash = createBashTool({
+        registry,
+        spawn: () => child as unknown as ChildProcess,
+      });
+      const context = createContext();
+      try {
+        const result = await bash.execute(
+          { command: "sleep 10", wait_ms: 1 },
+          context,
+        );
+        expect(result.metadata).toMatchObject({
+          mode: "foreground",
+          stopReason: "internal-error",
+          outputBytes: units * 3,
+        });
+        const model = formatToolResultContentForModel({
+          tool: "bash",
+          content: result.output ?? "",
+          metadata: result.metadata,
+        });
+        expect(model.length).toBeLessThanOrEqual(32_000);
+        expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65_536);
+        expect(model).toContain("Process cleanup");
+        expect(model).toContain("Command was cancelled.");
+        if (units) expect(model).toContain("UTF-16 units omitted");
+        expect(result.output).toContain(
+          "move to the background could not be saved. write failed",
+        );
+        expect(result.output).not.toContain("failed to start");
+        expect(result.output?.match(/write failed/gu)).toHaveLength(1);
+        expect(
+          registry.get(String(result.metadata?.jobId), context.sessionId)
+            .output,
+        ).not.toContain("failed to start");
+      } finally {
+        child.emitExit(0, null);
+        await registry.dispose();
+      }
+    },
+  );
 
   it("kills the process tree on timeout", async () => {
     const child = new FakeChildProcess();

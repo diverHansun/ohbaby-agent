@@ -62,6 +62,58 @@ describe("model request contract", () => {
     expect(schema.properties).toHaveProperty("key\udc00");
   });
 
+  it("projects declared and unknown tool names consistently in each SDK request", async () => {
+    const chat = createOpenAICompatibleProvider(options);
+    const responses = createOpenAIResponsesProvider(options);
+    const anthropic = createAnthropicProvider(options);
+    const chatCreate = vi
+      .spyOn(chat.client.chat.completions, "create")
+      .mockResolvedValue({} as never);
+    const responsesCreate = vi
+      .spyOn(responses.client.responses, "create")
+      .mockResolvedValue({} as never);
+    const anthropicCreate = vi
+      .spyOn(anthropic.client.messages, "create")
+      .mockResolvedValue({} as never);
+    const names = ["known.tool", " ", "", "bad@name", "x".repeat(65)];
+    const expected = [
+      "known.tool",
+      "_invalid_tool_name",
+      "_invalid_tool_name",
+      "bad_name",
+      "x".repeat(64),
+    ];
+    const calls = names.map((name, i) => ({
+      name,
+      callId: `c${String(i)}`,
+      argumentsJson: "{}",
+    }));
+    const request: InterfaceProviderRequest = {
+      ...base,
+      tools: [{ name: "known.tool", inputSchema: { type: "object" } }],
+      messages: [
+        { role: "assistant", content: null, toolCalls: calls },
+        ...calls.map((call) => ({
+          role: "tool" as const,
+          callId: call.callId,
+          content: "done",
+        })),
+      ],
+    };
+    for (const provider of [chat, responses, anthropic])
+      await provider.streamResponse(request);
+    expect(chatCreate.mock.calls[0][0].messages[0]).toMatchObject({
+      tool_calls: expected.map((name) => ({ function: { name } })),
+    });
+    const input = responsesCreate.mock.calls[0][0].input;
+    expect(Array.isArray(input) && input.slice(0, names.length)).toMatchObject(
+      expected.map((name) => ({ type: "function_call", name })),
+    );
+    expect(anthropicCreate.mock.calls[0][0].messages[0]).toMatchObject({
+      content: expected.map((name) => ({ type: "tool_use", name })),
+    });
+    expect(calls.map((call) => call.name)).toEqual(names);
+  });
   it("retains clean branches and opaque provider data when repairing adjacent text", () => {
     const clean = Object.freeze({ text: "中文🚀" });
     const signed = Object.freeze({

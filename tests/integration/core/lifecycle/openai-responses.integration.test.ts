@@ -46,7 +46,10 @@ function final(
     },
   };
 }
-function calls(): Record<string, unknown>[] {
+function calls(first?: {
+  name?: string;
+  arguments?: string;
+}): Record<string, unknown>[] {
   const output = [
     {
       id: "item-b",
@@ -63,6 +66,7 @@ function calls(): Record<string, unknown>[] {
       name: "lookup",
       arguments: '{"q":"a"}',
       status: "completed",
+      ...first,
     },
   ];
   return [
@@ -446,6 +450,55 @@ describe("Responses adapter through llm-client and Lifecycle", () => {
       },
     ]);
   });
+  it.each([
+    {
+      call: { arguments: "{bad" },
+      replayName: "lookup",
+      error: "ValidationError",
+    },
+    {
+      call: { name: "" },
+      replayName: "_invalid_tool_name",
+      error: "ValidationError",
+    },
+  ])(
+    "keeps malformed native calls paired with their errors in the next request",
+    async ({ call, replayName, error }) => {
+      const harness = await setup([calls(call), text()]);
+      await expect(harness.run()).resolves.toMatchObject({ success: true });
+      expect(harness.execute).toHaveBeenCalledOnce();
+      expect(harness.execute.mock.calls[0][0]).toEqual({ q: "b" });
+      expect(harness.beforeToolCall).toHaveBeenCalledOnce();
+      const input = harness.create.mock.calls[1][0].input;
+      if (!Array.isArray(input)) throw new Error("expected structured replay");
+      expect(
+        input.find(
+          (item) => item.type === "function_call" && item.call_id === "call-a",
+        ),
+      ).toMatchObject({
+        name: replayName,
+        arguments: call.arguments === undefined ? '{"q":"a"}' : "{}",
+      });
+      const outputs = input.filter(
+        (item) => item.type === "function_call_output",
+      );
+      expect(
+        outputs.find((item) => item.call_id === "call-a")?.output,
+      ).toContain(error);
+      expect(outputs.find((item) => item.call_id === "call-b")?.output).toBe(
+        '{"q":"b"}',
+      );
+      const messages = await harness.messageManager.listBySession("session");
+      const rejected = messages
+        .flatMap((message) => message.parts)
+        .find((part) => part.type === "tool" && part.callId === "call-a");
+      if (rejected?.type !== "tool" || rejected.state.status !== "error")
+        throw new Error("expected tool error");
+      expect(rejected.tool).toBe(call.name ?? "lookup");
+      expect(rejected.state.error).toContain(error);
+    },
+  );
+
   it("preserves downstream completeness when a later step lacks cache details", async () => {
     const harness = await setup([
       calls(),

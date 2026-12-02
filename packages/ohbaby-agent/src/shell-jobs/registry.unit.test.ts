@@ -1323,7 +1323,7 @@ describe("foreground promotion", () => {
         timeoutMs: 200,
         release,
       });
-      child.stdout.emit("data", "x".repeat(40000) + "actual-tail");
+      child.stdout.emit("data", "x".repeat(15000) + "actual-tail");
       const waiting = registry.waitForForeground(started.jobId, "session_1", {
         waitMs: 100,
         signal: controller.signal,
@@ -1335,6 +1335,8 @@ describe("foreground promotion", () => {
       expect(receipt.jobId).toBe(started.jobId);
       expect(receipt.metadata.mode).toBe("background");
       expect(receipt.output).toContain("actual-tail");
+      expect(receipt.truncated).toBe(false);
+      child.stdout.emit("data", "x".repeat(25000));
       expect(store.get(started.jobId)?.outputTail).toContain("actual-tail");
       expect(receipt.metadata.deadline).toBe(
         (started.metadata.startedAt as number) + 200,

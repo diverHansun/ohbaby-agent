@@ -43,7 +43,7 @@ export function renderToolLabelParts(
         : "";
   return {
     error,
-    name: formatToolName(call.name),
+    name: call.name.trim() ? formatToolName(call.name) : "(Unnamed tool)",
     summary,
   };
 }
