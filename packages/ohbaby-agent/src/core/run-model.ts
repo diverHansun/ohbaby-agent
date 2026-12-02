@@ -6,6 +6,10 @@ export interface ContextModel {
   readonly entryId: string;
   readonly tokenCounter: TokenCounter;
   readonly summaryClient: ContextLLMClient;
+  readonly summaryOutputLimit?: {
+    readonly model: string;
+    readonly maxTokens: number;
+  };
 }
 
 export interface RunModel extends ContextModel {

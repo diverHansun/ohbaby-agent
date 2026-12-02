@@ -895,6 +895,18 @@ function bindModel(
       };
     };
     let readHistory = sourceHistory;
+    const reasoning = req.request.settings?.reasoning;
+    const routeLimit = runModel.summaryOutputLimit;
+    const outputLimit =
+      routeLimit !== undefined &&
+      req.request.settings?.model === routeLimit.model &&
+      reasoning?.mode === "effort" &&
+      reasoning.budgetTokens === undefined &&
+      (reasoning.effort === "high" ||
+        reasoning.effort === "xhigh" ||
+        reasoning.effort === "max")
+        ? routeLimit.maxTokens
+        : undefined;
     const prepare = (): boolean => {
       candidate = reviseCandidate(
         candidate,
@@ -911,10 +923,25 @@ function bindModel(
         readHistory.length === sourceHistory.length
           ? summaryRequest(req.request, bodyTokens)
           : requestForSummaryHistory(req, readHistory, bodyTokens);
-      candidate = { ...candidate, preparedRequest };
+      const settings = preparedRequest.settings;
+      candidate = {
+        ...candidate,
+        preparedRequest:
+          settings !== undefined &&
+          outputLimit !== undefined &&
+          outputLimit < settings.maxTokens
+            ? deepFreeze({
+                ...preparedRequest,
+                settings: { ...settings, maxTokens: outputLimit },
+              })
+            : preparedRequest,
+      };
       return true;
     };
-    const trimForCapacity = (providerOverflow?: unknown): boolean => {
+    const trimForCapacity = (
+      providerOverflow?: unknown,
+      releasedOutput = 0,
+    ): boolean => {
       const usage = summaryUsage(candidate.preparedRequest, req);
       let gap =
         usage.currentTokens +
@@ -930,11 +957,13 @@ function bindModel(
       const anthropicGap =
         /prompt is too long:\s*(\d+) tokens\s*>\s*(\d+)/iu.exec(message);
       const reportedGap = openaiGap
-        ? Number(openaiGap[2]) - Number(openaiGap[1])
+        ? Number(openaiGap[2]) - Number(openaiGap[1]) - releasedOutput
         : anthropicGap
           ? Number(anthropicGap[1]) - Number(anthropicGap[2])
           : 0;
-      // Without a reported gap, only the next complete older group is known to be removable.
+      // After dropping the extra output, the original input can be retried in full.
+      if (releasedOutput > 0 && gap <= 0 && reportedGap <= 0) return true;
+      // A provider rejection of the baseline without a reported gap uses the next older group.
       gap = Math.max(1, gap, reportedGap);
       const kept = new Set(candidate.keptIds);
       const removable = historyGroups(nonSummary).filter((group) =>
@@ -973,6 +1002,27 @@ function bindModel(
       return fail(
         "Summary request exceeds the model input budget; protected history remains active",
       );
+    const baseline = candidate.preparedRequest;
+    const baselineSettings = baseline.settings;
+    if (baselineSettings !== undefined && outputLimit !== undefined) {
+      const usage = summaryUsage(baseline, req);
+      const maxTokens = Math.min(
+        65_536,
+        outputLimit,
+        usage.contextLimit -
+          usage.currentTokens -
+          (usage.safetyMarginTokens ?? 0),
+      );
+      if (maxTokens > baselineSettings.maxTokens) {
+        candidate = {
+          ...candidate,
+          preparedRequest: deepFreeze({
+            ...baseline,
+            settings: { ...baselineSettings, maxTokens },
+          }),
+        };
+      }
+    }
 
     const observe = (record: SummaryRequestRecord): void => {
       const index = requests.findIndex(
@@ -1037,7 +1087,14 @@ function bindModel(
           throw error;
         }
         if (attempt < MAX_SUMMARY_PROVIDER_ATTEMPTS) {
-          if (isContextOverflowError(error) && trimForCapacity(error)) continue;
+          if (isContextOverflowError(error)) {
+            const releasedOutput =
+              (candidate.preparedRequest.settings?.maxTokens ?? 0) -
+              (baselineSettings?.maxTokens ?? 0);
+            if (releasedOutput > 0)
+              candidate = { ...candidate, preparedRequest: baseline };
+            if (trimForCapacity(error, releasedOutput)) continue;
+          }
           if (isRetryableSummaryError(error)) {
             const cause =
               error instanceof ProviderRetryExhaustedError ||
