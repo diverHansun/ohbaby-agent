@@ -17,7 +17,7 @@
    - 保留合法且不冲突的 ID。必须改写时从完整原 ID 生成稳定短后缀，即使当前只有一条调用也遵循此规则。按轮配对，兼容旧库同轮重名的 FIFO 顺序。遇到后来原生 ID 与生成值完全相同，保留同源原生 ID，调整受影响的调用和结果，接受这部分前缀重新计算。
    - 规则：Anthropic 与 OpenAI Responses 均为 `^[A-Za-z0-9_-]{1,64}$`（Responses 先校验非空再截 `|` 左侧与清洗）；OpenAI Compatible 非 `sameModelOrigin` 外源 ID 统一 `<= 40`；单次 `buildRequestParams()` 共享一个实例。
 5. **出站统一 `sanitizeSurrogates()`**（新增 `sanitize-unicode.ts`，接入三 Provider）：
-   - 基于 Node 24 `isWellFormed()`/`toWellFormed()` 结构共享递归清洗，挂在 `buildRequestParams()` 返回之后、`client.*.create()` 之前，保留冻结入参及同源原生消息里已签名或不透明的推理内容。
+   - 用 Node 原生 `util.toUSVString()` 递归清洗，未改动的对象和数组保留引用，挂在 `buildRequestParams()` 返回之后、`client.*.create()` 之前，保留冻结入参及同源原生消息里已签名或不透明的推理内容。
 
 ### 对应全局 `improve-2`
 

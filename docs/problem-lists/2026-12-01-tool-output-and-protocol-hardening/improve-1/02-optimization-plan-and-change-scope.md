@@ -107,8 +107,8 @@ client.*.create(wireParams)
 - **目标**：在 3 个 Provider 出站前建立统一孤立 UTF-16 代理字符兜底防线。
 - **改动文件清单**：
   - 新增 `packages/ohbaby-llm/src/providers/sanitize-unicode.ts`：
-    - `sanitizeString(value: string): string`：使用 Node 24 原生 `value.isWellFormed() ? value : value.toWellFormed()`。
-    - `sanitizeWirePayload<T>(value: T): T`：递归遍历数组与普通对象（同时清洗字符串值与对象键），采用结构共享（子树全部合法时返回原引用，零冗余分配），跳过二进制/非普通对象类型（`Uint8Array`/`Buffer`）。同源原生消息中的 signed `thinking`、`redacted_thinking` 和 Responses 加密推理内容原样保留，不把显示文本的清洗规则用于这些原生数据。
+    - 使用 Node 的 `util.toUSVString()`，把孤立 UTF-16 代理字符替换为 `U+FFFD`。
+    - `sanitizeWirePayload<T>(value: T): T`：递归遍历数组与普通对象（同时清洗字符串值与对象键），采用结构共享（子树全部合法时返回原引用，零冗余分配），跳过二进制/非普通对象类型（`Uint8Array`/`Buffer`）。同源 Anthropic 的思考块、Chat 带签名的推理块和加密块，以及 Responses 的加密推理内容原样保留，不把显示文本的清洗规则用于这些原生数据。
   - `packages/ohbaby-llm/src/providers/anthropic.ts`、`openai-compatible.ts`、`openai-responses.ts`：在 `buildRequestParams()` 返回之后、`client.*.create()` 之前调用 `sanitizeWirePayload(params)`。
 - **完成定义（DoD）**：
   - `system`、`messages`、`tools`、`tool_result`、`tool_use.input` 中可改写的文本或键混入孤立高代理（`\uD83D`）或孤立低代理（`\uDC00`）时，出站载荷全部被替换为合法 UTF-16（`\uFFFD`），而正常 emoji（如 `😀`）与中文完全不变。

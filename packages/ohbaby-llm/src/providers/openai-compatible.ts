@@ -215,7 +215,10 @@ function buildStreamEvent(
 
   const choice = chunk.choices[0];
   const mappedToolCallDeltas = choice.delta.tool_calls?.map((toolCall) => ({
-    index: toolCall.index,
+    index:
+      Number.isSafeInteger(toolCall.index) && toolCall.index >= 0
+        ? toolCall.index
+        : undefined,
     id: toolCall.id,
     name: toolCall.function?.name,
     argumentsDelta: toolCall.function?.arguments,

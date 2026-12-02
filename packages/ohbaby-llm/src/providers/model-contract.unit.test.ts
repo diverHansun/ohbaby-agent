@@ -85,6 +85,37 @@ describe("model request contract", () => {
     expect(reasoning.text).toBe("x\ud800");
   });
 
+  it("retains Responses validation diagnostics when malformed history reaches ID replay", async () => {
+    const provider = createOpenAIResponsesProvider(options);
+    const create = vi
+      .spyOn(provider.client.responses, "create")
+      .mockResolvedValue({} as never);
+    const validCall = { callId: "read:0", name: "read", argumentsJson: "{}" };
+    for (const [message, cause] of [
+      [null, { message: "Responses request: message must be an object" }],
+      [
+        { role: "assistant", toolCalls: "bad" },
+        { message: "Responses request: toolCalls must be an array" },
+      ],
+      [
+        { role: "assistant", toolCalls: [null] },
+        { message: "Responses request: tool_call must be an object" },
+      ],
+      [
+        { role: "assistant", modelState: {}, toolCalls: [validCall] },
+        { name: "ZodError" },
+      ],
+    ] as const) {
+      await expect(
+        provider.streamResponse({ ...base, messages: [message as never] }),
+      ).rejects.toMatchObject({
+        name: "ModelRequestValidationError",
+        cause,
+      });
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it.each(["chat", "responses", "anthropic"])(
     "rejects legacy history and custom calls on %s before sending",
     async (kind) => {
@@ -131,7 +162,7 @@ describe("model request contract", () => {
       expect(anthropicCreate).not.toHaveBeenCalled();
     },
   );
-  it("projects flat calls and tools to Chat while preserving raw arguments and rare fields", async () => {
+  it.each([true, false])("projects Chat calls (isError=%s)", async (flag) => {
     const provider = createOpenAICompatibleProvider(options);
     const create = vi
       .spyOn(provider.client.chat.completions, "create")
@@ -159,7 +190,10 @@ describe("model request contract", () => {
               type: "image_url",
               image_url: { url: "data:image/png;base64,x", detail: "low" },
             },
-            { type: "input_audio", input_audio: { data: "x", format: "wav" } },
+            {
+              type: "input_audio",
+              input_audio: { data: "x", format: "wav" },
+            },
             { type: "file", file: { filename: "a" } },
           ],
         },
@@ -173,7 +207,7 @@ describe("model request contract", () => {
             { callId: "read:0", name: "read", argumentsJson: '{ "q": 1 }' },
           ],
         },
-        { role: "tool", callId: "read:0", content: "" },
+        { role: "tool", callId: "read:0", content: "", isError: flag },
       ],
       tools: [
         {
@@ -263,8 +297,13 @@ describe("model request contract", () => {
             { callId: "two", name: "lookup", argumentsJson: '{"q":"second"}' },
           ],
         },
-        { role: "tool", callId: "two", content: "second result" },
-        { role: "tool", callId: "read:0", content: "" },
+        {
+          role: "tool",
+          callId: "two",
+          content: "second result",
+          isError: false,
+        },
+        { role: "tool", callId: "read:0", content: "", isError: true },
       ],
       tools: [
         {
@@ -306,6 +345,7 @@ describe("model request contract", () => {
           {
             type: "tool_result",
             tool_use_id: "read_0_7ca597de",
+            is_error: true,
             content: "(no tool output)",
           },
         ],
@@ -359,7 +399,7 @@ describe("model request contract", () => {
     },
   );
 
-  it("projects flat Responses calls and tools with raw schema and arguments", async () => {
+  it.each([true, false])("Responses calls (isError=%s)", async (flag) => {
     const provider = createOpenAIResponsesProvider(options);
     const create = vi
       .spyOn(provider.client.responses, "create")
@@ -372,7 +412,7 @@ describe("model request contract", () => {
           content: null,
           toolCalls: [{ callId: "read:0", name: "read", argumentsJson: "{ }" }],
         },
-        { role: "tool", callId: "read:0", content: "" },
+        { role: "tool", callId: "read:0", content: "", isError: flag },
       ],
       tools: [{ name: "read", inputSchema: { type: "object" } }],
     });

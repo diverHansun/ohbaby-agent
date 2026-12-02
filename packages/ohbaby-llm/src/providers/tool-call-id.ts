@@ -8,6 +8,10 @@ import type { ModelMessage, ModelToolCall } from "./types.js";
 
 type Assistant = Extract<ModelMessage, { role: "assistant" }>;
 
+function isObject(value: unknown): boolean {
+  return value !== null && typeof value === "object";
+}
+
 function replaceCalls(
   message: Assistant,
   toolCalls: ModelToolCall[],
@@ -59,12 +63,24 @@ export function normalizeReplayToolCallIds(
 ): readonly ModelMessage[] {
   const nativeIds = new Set<string>();
   for (const message of messages) {
+    // Direct callers can supply untyped history. Let the provider report the
+    // original malformed request before doing any speculative ID rewrites.
+    if (!isObject(message)) return messages;
+    if (message.role !== "assistant") continue;
+    const { modelState, toolCalls } = message;
     if (
-      message.role === "assistant" &&
-      message.modelState &&
-      sameModelOrigin(message.modelState.origin, origin)
-    ) {
-      for (const call of message.toolCalls ?? []) nativeIds.add(call.callId);
+      modelState !== undefined &&
+      (!isObject(modelState) ||
+        !isObject(modelState.origin) ||
+        typeof modelState.origin.endpoint !== "string")
+    )
+      return messages;
+    if (toolCalls === undefined) continue;
+    if (!Array.isArray(message.toolCalls)) return messages;
+    const native = modelState && sameModelOrigin(modelState.origin, origin);
+    for (const call of toolCalls) {
+      if (!isObject(call)) return messages;
+      if (native) nativeIds.add(call.callId);
     }
   }
 

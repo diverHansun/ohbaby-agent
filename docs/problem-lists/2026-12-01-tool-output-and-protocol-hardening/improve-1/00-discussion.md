@@ -33,7 +33,7 @@
 | 取消历史回归 | 沿用两条既有回放路径。步骤未完成就取消，只发中断说明；工具轮已提交后取消，先发齐按 ID 配对的工具结果，再发说明。 |
 | Anthropic `parseToolInput` 回放兜底 | 拆分专用 `parseToolInputForReplay()`，历史非 native 路径回放遇到畸形或非对象 `argumentsJson` 时降级为 `{}`，本轮保持流式 `AnthropicNativeAccumulator.finalize()` 行为不变 |
 | 跨厂商 + 同轮 `tool_call_id` 合法化与 `index` 容错 | ① 2026-12-02 确认：历史回放时保留合法且不冲突的 ID。必须改写时从完整原 ID 生成稳定短后缀，调用和结果一起改。真实碰撞时优先保留同源原生 ID 并保证配对，接受受影响的历史前缀重新计算；② 2026-12-02 确认：流式参数只在归属唯一时拼接。归属有歧义时按协议异常结束本步，本步所有工具都不执行；③ `lifecycle.ts` 在 `commitModelStep` 之前统一对省略 `callId` 用 `randomUUID()` 补齐并对**同轮重复 `callId`** 追加 `__2`/`__3` 去重 |
-| 发送层 `sanitizeSurrogates()` | 在 3 个 Provider 的 `buildRequestParams()` 之后、`client.*.create()` 之前统一递归清洗孤立 UTF-16 代理字符，基于 Node 24 原生 `isWellFormed()`/`toWellFormed()` 零拷贝快路径，不修改调用方入参 |
+| 发送层 `sanitizeSurrogates()` | 在 3 个 Provider 的 `buildRequestParams()` 之后、`client.*.create()` 之前统一递归清洗孤立 UTF-16 代理字符，使用 Node 原生 `util.toUSVString()`，未改动的对象和数组保留原引用，不修改调用方入参 |
 | 关键改动清单 | **不写**（用户明确要求省略 `02` §2.9） |
 | 模块级改进文档 | 为受主要影响的 `docs/services/providers/improve-1/`、`docs/core/llm-client/improve-4/`、`docs/core/lifecycle/improve-5/`、`docs/core/context/improve-8/` 撰写精简模块级文档并双向链接 |
 

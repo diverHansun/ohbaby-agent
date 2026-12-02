@@ -1494,6 +1494,50 @@ describe("Responses native continuation through installed SDK SSE", () => {
       },
     );
   });
+  it("preserves ciphertext and repairs summary text in the SDK replay body", async () => {
+    const reasoning = {
+      type: "reasoning" as const,
+      id: "rs-history",
+      encrypted_content: "cipher\ud800",
+      summary: [{ type: "summary_text" as const, text: "summary\udc00" }],
+    };
+    await sdkFixture(
+      [[...textEvents(), terminal([message()])]],
+      async (provider, bodies) => {
+        await sdkCollect(provider, {
+          ...request,
+          messages: [
+            {
+              role: "assistant",
+              content: null,
+              modelState: {
+                version: 1,
+                origin: {
+                  provider: "responses",
+                  model: request.model,
+                  protocol: "openai-responses",
+                  endpoint: "https://fixture.invalid/v1",
+                },
+                output: { protocol: "openai-responses", items: [reasoning] },
+                estimate: { tokens: 1, source: "reasoning" },
+              },
+            },
+            { role: "user", content: "continue" },
+          ],
+        });
+        expect(bodies[0]?.input).toEqual([
+          {
+            ...reasoning,
+            encrypted_content: "cipher\ud800",
+            summary: [{ type: "summary_text", text: "summary\ufffd" }],
+          },
+          { role: "user", content: "continue" },
+        ]);
+        expect(reasoning.summary[0].text).toBe("summary\udc00");
+      },
+    );
+  });
+
   it("retains terminal-only encrypted reasoning and replays the ordered assistant exactly once", async () => {
     const fixture = nativeFixture();
     const model = "gpt-6.2-sol";

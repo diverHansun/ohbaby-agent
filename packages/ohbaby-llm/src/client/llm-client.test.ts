@@ -489,6 +489,36 @@ describe("LLM Client Integration Tests", () => {
       },
     );
 
+    it.each([0, undefined])(
+      "rejects ambiguous arguments with index %s as a protocol error",
+      async (index) => {
+        streamResponseMock.mockResolvedValue(
+          createProviderStream([
+            {
+              toolCallDeltas: [
+                { index: 0, id: "A", name: "read", argumentsDelta: "{}" },
+                { index: 0, id: "B", name: "read", argumentsDelta: '{"path":' },
+              ],
+            },
+            {
+              toolCallDeltas: [{ index, argumentsDelta: '"file"}' }],
+              finishReason: "tool_calls",
+            },
+          ]),
+        );
+        await expect(async () => {
+          for await (const response of streamResponse(mockClient, [
+            { role: "user", content: "read" },
+          ])) {
+            expect(response.parsedToolCalls).toBeUndefined();
+          }
+        }).rejects.toMatchObject({
+          name: "ProviderStreamInterruptedError",
+          source: "protocol",
+        });
+      },
+    );
+
     it("preserves sorted partial tool arguments without parsing when cancelled", async () => {
       const controller = new AbortController();
       streamResponseMock.mockResolvedValue(
