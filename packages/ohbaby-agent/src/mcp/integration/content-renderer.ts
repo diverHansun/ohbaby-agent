@@ -84,12 +84,12 @@ export class McpContentRenderer {
     resource: McpResourceReadContent,
     withHeading = false,
   ): RenderedMcpBlock {
-    const mime = resource.mimeType?.split(";", 1)[0].trim().toLowerCase() ?? "";
-    if (mime.startsWith("image/")) return mediaNotice("image");
-    if (mime.startsWith("audio/")) return mediaNotice("audio");
     const heading = `[Resource: ${displayResourceUri(resource.uri)}]`;
     if (resource.text !== undefined)
       return asText(resource.text, withHeading ? heading : undefined);
+    const mime = resource.mimeType?.split(";", 1)[0].trim().toLowerCase() ?? "";
+    if (mime.startsWith("image/")) return mediaNotice("image");
+    if (mime.startsWith("audio/")) return mediaNotice("audio");
     if (resource.blob === undefined) return { text: heading };
     const encoded = resource.blob;
     const size = base64Bytes(encoded);

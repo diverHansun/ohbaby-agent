@@ -324,9 +324,45 @@ describe("ToolScheduler", () => {
         expect(model.split("\n\n<tool_metadata>")[0]).toBe(body);
         expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
       }
+      const unavailable =
+        "Full output could not be saved; only the displayed output is available.";
+      const tail = Buffer.alloc(32_768, 0xff).toString("utf8");
+      scheduler.register(
+        createTool({
+          name: "task",
+          category: "readonly",
+          execute: () => ({
+            output: tail + "\n\n" + unavailable,
+            metadata: {
+              taskAction: "output",
+              truncated: true,
+              outputFile: { status: "unavailable" },
+            },
+          }),
+        }),
+      );
+      const recovered = await scheduler.execute({
+        callId: "tail",
+        sessionId: "s",
+        messageId: "m",
+        toolName: "task",
+        params: {},
+        environment,
+      });
+      expect(recovered.metadata?.outputFile).toMatchObject({
+        status: "partial",
+        reason: "source-truncated",
+      });
+      const recoveredFile = recovered.metadata?.outputFile as { path: string };
+      const saved = await fs.readFile(recoveredFile.path, "utf8");
+      expect(saved.startsWith(tail)).toBe(true);
+      expect(saved).not.toContain(unavailable);
+      expect(recovered.output).toContain(recoveredFile.path);
+      expect(recovered.output).toContain("only the tool's truncated preview");
+      expect(recovered.output).not.toContain(unavailable);
       expect(
         await fs.readdir(path.join(directory, "tool-results")),
-      ).toHaveLength(3);
+      ).toHaveLength(4);
     } finally {
       await fs.rm(directory, { recursive: true, force: true });
     }

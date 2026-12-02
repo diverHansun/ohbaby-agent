@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatToolResultContentForModel,
+  modelOutputFileNotice,
   projectToolMetadataForModel,
 } from "./tool-metadata-projection.js";
 
@@ -229,6 +230,31 @@ describe("tool metadata projection", () => {
     expect(model).toContain(path + " printed by command");
     expect(model).toContain("only the first 10 MiB");
     expect(model).toContain("Exit code: 1");
+  });
+  it("reserves the cancellation notice when preserving a bounded error envelope", () => {
+    const outputFile = {
+      status: "full",
+      path: "/session/result.log",
+      sizeBytes: 100_000,
+    } as const;
+    const content = JSON.stringify({
+      status: "error",
+      error: { message: `failure\n\n${modelOutputFileNotice(outputFile)}` },
+    });
+    const abortedError = "Tool execution aborted by user";
+    const model = formatToolResultContentForModel({
+      tool: "mcp_result",
+      content,
+      abortedError,
+      metadata: {
+        source: "mcp",
+        structuredContent: "界".repeat(40_000),
+        outputFile,
+      },
+    });
+    expect(model.startsWith(`${content}\n\n${abortedError}`)).toBe(true);
+    expect(model.split(outputFile.path)).toHaveLength(2);
+    expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65_536);
   });
   it.each(["bash", "task_output", "task_kill"])(
     "projects shell job mode and deadlines for %s",

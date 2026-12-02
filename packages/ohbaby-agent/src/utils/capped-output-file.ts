@@ -21,7 +21,7 @@ export type OutputFileSnapshot =
       readonly status: "partial";
       readonly path: string;
       readonly sizeBytes: number;
-      readonly reason: "size-limit" | "stdio-incomplete";
+      readonly reason: "size-limit" | "stdio-incomplete" | "source-truncated";
     };
 
 /** Synchronous bounded writes: no pending chunk queue or asynchronous flush race. */
@@ -159,6 +159,8 @@ export function outputFileNotice(file: OutputFileSnapshot): string {
     case "in-progress":
       return `Output captured so far: ${file.path}. Capture is still in progress; the file is incomplete.`;
     case "partial":
+      if (file.reason === "source-truncated")
+        return `Partial output saved to ${file.path} (only the tool's truncated preview was available). Use read or grep to inspect it.`;
       return `Partial output saved to ${file.path} (${file.reason === "size-limit" ? "only the first 10 MiB were saved; output beyond 10 MiB is not in this file" : "stdio capture is incomplete"}). Use read or grep to inspect it.`;
     case "unavailable":
       return "Full output could not be saved; only the displayed output is available.";

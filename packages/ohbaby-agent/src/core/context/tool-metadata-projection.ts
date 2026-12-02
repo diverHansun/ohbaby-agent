@@ -144,6 +144,14 @@ export function projectToolMetadataForModel(
         } catch {
           /* Some older errors store only the message. */
         }
+        if (
+          typeof fields.server === "string" &&
+          typeof fields.tool === "string"
+        ) {
+          // Legacy McpToolExecutionError wraps the server's original text.
+          const prefix = `MCP tool "${fields.server}.${fields.tool}" execution failed: `;
+          if (body.startsWith(prefix)) body = body.slice(prefix.length);
+        }
       }
       const serialized = JSON.stringify(fields.structuredContent);
       if (
@@ -562,11 +570,14 @@ export function formatToolResultContentForModel(
         typeof envelope.error?.message === "string" &&
         envelope.error.message.endsWith("\n\n" + fileNotice)
       ) {
+        const abortBytes = input.abortedError
+          ? Buffer.byteLength(input.abortedError) + 2
+          : 0;
         const block = boundedMetadataBlock(
           projected,
-          TOOL_OUTPUT_MAX_BYTES - bodyBytes - 2,
+          TOOL_OUTPUT_MAX_BYTES - bodyBytes - abortBytes - 2,
         );
-        return [input.content, block].filter(Boolean).join("\n\n");
+        return [input.content, footerFor(block)].filter(Boolean).join("\n\n");
       }
     } catch {
       /* A tool can return arbitrary text beginning with a brace. */
@@ -659,7 +670,10 @@ export function recordedOutputFile(
     return {
       ...details,
       status: "partial",
-      reason: file.reason === "size-limit" ? "size-limit" : "stdio-incomplete",
+      reason:
+        file.reason === "size-limit" || file.reason === "source-truncated"
+          ? file.reason
+          : "stdio-incomplete",
     };
   if (file.status === "full" || file.status === "in-progress")
     return { ...details, status: file.status };

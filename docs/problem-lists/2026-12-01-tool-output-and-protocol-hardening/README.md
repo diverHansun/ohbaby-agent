@@ -22,7 +22,7 @@
 |---|---|---|---|---|---|
 | [improve-1](./improve-1/00-discussion.md) | 2026-12-01 | 首轮 | LLM 协议与发送层加固（Anthropic `is_error`、摘要 `user` 合并与空文本边界、取消历史回归、空工具结果兜底、历史回放防御、跨厂商 + 同轮 `tool_call_id` 合法化与 `index` 容错、发送层 `sanitizeSurrogates`） | `services/providers`、`core/llm-client`、`core/context`、`core/lifecycle` | [已通过本批验收](./improve-1/05-implementation-acceptance.md) |
 | [improve-2](./improve-2/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-1） | 畸形 JSON 与空/非法工具名软容错（含回放清洗）、前台 `bash` 交错流 30/70 双上限截断（含状态、路径和现有元数据）、源头代理对与 `\x00`/控制字符清洗 | `core/llm-client`、`core/lifecycle`、`core/tool-scheduler`、`core/context`、`shell-jobs`、`tools`、`utils` | [已通过本批验收](./improve-2/05-implementation-acceptance.md) |
-| [improve-3](./improve-3/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-2） | 跳过 MCP 图片和音频，按类型处理其余资源、新 MCP 结构化结果去重写入正文，旧结果只读补全，最终可见结果按 UTF-8 字节限量、调度器 64 KiB 安全网与 `skill` 防 OOM、MCP 64 字符名 + Schema 兼容 + 确定性排序 | `mcp`、`core/tool-scheduler`、`core/context`、`services/session-storage`、`skill` | 方案已复核，待实施 |
+| [improve-3](./improve-3/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-2） | 跳过 MCP 图片和音频，按类型处理其余资源、新 MCP 结构化结果去重写入正文，旧结果只读补全，最终可见结果按 UTF-8 字节限量、调度器 64 KiB 安全网与 `skill` 防 OOM、MCP 64 字符名 + Schema 兼容 + 确定性排序 | `mcp`、`core/tool-scheduler`、`core/context`、`services/session-storage`、`skill` | [已通过本批验收](./improve-3/05-implementation-acceptance.md) |
 
 ## 4. 文档地图
 
@@ -57,7 +57,7 @@
 | [02-optimization-plan-and-change-scope.md](./improve-3/02-optimization-plan-and-change-scope.md) | 分阶段改造契约、MCP 正文去重、旧记录共享投影、资源处理与容量上限（不含关键改动清单） |
 | [03-reference-projects.md](./improve-3/03-reference-projects.md) | 五个参考项目在 MCP 媒体降级、`structuredContent`、64 字符名、根 Schema 兜底与排序上的对照 |
 | [04-test-and-acceptance.md](./improve-3/04-test-and-acceptance.md) | 测试矩阵、回归清单、发布门禁与红队审查要点 |
-| `05-implementation-acceptance.md` | *预留：本轮实施完成后由验收模式写入* |
+| [05-implementation-acceptance.md](./improve-3/05-implementation-acceptance.md) | 实施记录、审查修正和测试结果 |
 
 ## 5. 受影响模块级改进文档（双向链接）
 

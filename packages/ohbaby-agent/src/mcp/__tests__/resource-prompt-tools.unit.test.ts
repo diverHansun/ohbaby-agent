@@ -96,11 +96,25 @@ describe("MCP resource and prompt tools", () => {
     expect(tool.requireExplicitApproval).toBe(true);
     expect(tool.source).toBe("mcp");
   });
-  it("checks media types before accessing originals, and decodes only admitted resource blobs", async () => {
+  it("keeps MIME-tagged resource text and skips image and audio blobs before reading their originals", async () => {
     const tool = createMcpResourceTool({
       readResource: () =>
         Promise.resolve({
           contents: [
+            { uri: "memo://svg", mimeType: "image/svg+xml", text: "<svg/>" },
+            {
+              uri: "memo://transcript",
+              mimeType: "audio/wav",
+              text: "transcript",
+            },
+            { uri: "memo://empty", mimeType: "image/png", text: "" },
+            {
+              uri: "memo://audio",
+              mimeType: "audio/wav",
+              get blob(): string {
+                throw Error("audio original accessed");
+              },
+            },
             {
               uri: "memo://picture",
               mimeType: "IMAGE/SVG+XML; charset=utf-8",
@@ -118,6 +132,10 @@ describe("MCP resource and prompt tools", () => {
       executionContext(),
     );
     expect(result.output?.split("\n")).toEqual([
+      "<svg/>",
+      "transcript",
+      "",
+      "[Audio omitted: this agent cannot play audio.]",
       "[Image omitted: this agent cannot view images.]",
       "[Resource omitted: invalid base64.]",
       "a",

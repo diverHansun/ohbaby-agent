@@ -1,3 +1,4 @@
+import type { OutputFileSnapshot } from "../../utils/capped-output-file.js";
 import {
   formatToolResultContentForModel,
   modelOutputFileNotice,
@@ -41,20 +42,41 @@ export async function guardToolOutput(
   if (Buffer.byteLength(full) <= TOOL_OUTPUT_MAX_BYTES) return result;
 
   const previous = recordedOutputFile(result.metadata?.outputFile);
-  const file =
-    previous && previous.status !== "unavailable"
-      ? previous
-      : await writeToolOutput({
-          callId: result.callId,
-          environment,
-          text: full,
-        }).catch(() => ({ status: "unavailable" as const }));
-  const log = modelOutputFileNotice(file);
-  const suffix = "\n\n" + log;
+  const existing =
+    previous && previous.status !== "unavailable" ? previous : undefined;
+  // glob/list distinguish a bounded display from their scan or entry limit.
+  const sourceTruncated =
+    (result.metadata?.displayLimited ?? result.metadata?.truncated) === true;
   const original = result.error?.message ?? body;
-  const text = original.endsWith(suffix)
-    ? original.slice(0, -suffix.length)
-    : original;
+  const previousNotice =
+    previous && (existing || sourceTruncated)
+      ? "\n\n" + modelOutputFileNotice(previous)
+      : undefined;
+  const text =
+    previousNotice && original.endsWith(previousNotice)
+      ? original.slice(0, -previousNotice.length)
+      : original;
+
+  let file: OutputFileSnapshot | undefined = existing;
+  if (!file) {
+    // Keep the original error envelope and model-only metadata in the saved copy.
+    const cleanedBody = result.error
+      ? toolResultBaseContent({
+          ...result,
+          error: { ...result.error, message: text },
+        })
+      : text;
+    const saved = await writeToolOutput({
+      callId: result.callId,
+      environment,
+      text: text === original ? full : cleanedBody + full.slice(body.length),
+    }).catch(() => ({ status: "unavailable" as const }));
+    file =
+      sourceTruncated && saved.status === "full"
+        ? { ...saved, status: "partial", reason: "source-truncated" }
+        : saved;
+  }
+  const suffix = "\n\n" + modelOutputFileNotice(file);
   const metadata = { ...result.metadata, outputFile: file };
   let maxBytes = PREVIEW_MAX_BYTES - Buffer.byteLength(suffix);
   for (;;) {

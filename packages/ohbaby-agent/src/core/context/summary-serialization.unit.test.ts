@@ -1,3 +1,4 @@
+import { McpToolExecutionError } from "../../mcp/errors.js";
 import { expect, it } from "vitest";
 import type { MessageWithParts, ToolPart } from "../message/index.js";
 import { serializeHistory } from "./serialization.js";
@@ -187,6 +188,7 @@ it("replays legacy MCP values once and budgets escaped metadata in chat and summ
     const metadata = {
       source: "mcp",
       server: "test",
+      tool: "lookup",
       structuredContent: value,
     };
     const unique = project({
@@ -203,9 +205,14 @@ it("replays legacy MCP values once and budgets escaped metadata in chat and summ
     expect(
       project({ status: "completed", input: {}, metadata, output: text }),
     ).not.toContain("structuredContent");
+    const wrapped = new McpToolExecutionError(
+      metadata.server,
+      metadata.tool,
+      new Error(text),
+    );
     const error = JSON.stringify({
       status: "error",
-      error: { type: "ExecutionError", message: text },
+      error: { type: "ExecutionError", message: wrapped.message },
     });
     expect(
       project({
