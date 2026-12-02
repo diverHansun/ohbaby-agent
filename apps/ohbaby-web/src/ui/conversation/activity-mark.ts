@@ -122,8 +122,7 @@ function compactingPose(progress: number, dot: number): ActivityPose {
 }
 
 const cellX = (cell: number): number => ((cell % 3) - 1) * GRID_PITCH;
-const cellY = (cell: number): number =>
-  (Math.floor(cell / 3) - 1) * GRID_PITCH;
+const cellY = (cell: number): number => (Math.floor(cell / 3) - 1) * GRID_PITCH;
 
 /** Four dots hop around a 3x3 grid, nearly invisible until they land. */
 function runningPose(progress: number, dot: number): ActivityPose {

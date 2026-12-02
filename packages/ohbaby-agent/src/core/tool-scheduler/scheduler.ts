@@ -1869,7 +1869,9 @@ export function createToolScheduler(
     toolName: string,
     scope?: ToolResolutionScope,
   ): Tool | undefined {
-    return options.resolveScopedTool?.(toolName, scope) ?? registry.get(toolName);
+    return (
+      options.resolveScopedTool?.(toolName, scope) ?? registry.get(toolName)
+    );
   }
 
   function categoryForTool(
@@ -2618,7 +2620,8 @@ export function createToolScheduler(
 
     getCategory(toolName: string): ToolCategory | undefined {
       const scoped = options.resolveScopedTool?.(toolName);
-      if (scoped && scoped !== registry.get(toolName)) return inferToolCategory(scoped);
+      if (scoped && scoped !== registry.get(toolName))
+        return inferToolCategory(scoped);
       return registry.getCategory(toolName);
     },
 
@@ -2631,7 +2634,9 @@ export function createToolScheduler(
       };
       const tools = await configuredToolsFor(input.agentName, resolutionScope);
       const scopedTools = options.listScopedTools?.(resolutionScope) ?? [];
-      const scopedByName = new Map(scopedTools.map((tool) => [tool.name, tool]));
+      const scopedByName = new Map(
+        scopedTools.map((tool) => [tool.name, tool]),
+      );
       const merged: ToolDefinition[] = [];
       const seen = new Set<string>();
       for (const definition of registry.getAvailableTools({

@@ -659,8 +659,6 @@ function toCorePermissionResponse(
   throw new InvalidPermissionChoiceError();
 }
 
-
-
 export function createInProcessUiBackendClient(
   optionsOrSnapshot: UiSnapshot | InProcessUiBackendOptions = EMPTY_SNAPSHOT,
 ): InProcessUiBackendClient {
@@ -1264,7 +1262,6 @@ export function createInProcessUiBackendClient(
     sessionEntries.set(sessionId, entry);
     return entry;
   }
-
 
   let skillDirectoriesSignature: string | undefined;
   let globalSkillDirectoriesSignature: string | undefined;
@@ -2185,7 +2182,8 @@ export function createInProcessUiBackendClient(
           title: temporaryTitle,
           messages: [],
           workingDirectory: baseProjectRoot,
-          workspaceDirectory: resolveInstanceConfigProjectDirectory(baseProjectRoot),
+          workspaceDirectory:
+            resolveInstanceConfigProjectDirectory(baseProjectRoot),
           createdAt,
           updatedAt: createdAt,
         };
@@ -3887,7 +3885,8 @@ export function createInProcessUiBackendClient(
           title,
           messages: [],
           workingDirectory: projectRoot,
-          workspaceDirectory: resolveInstanceConfigProjectDirectory(projectRoot),
+          workspaceDirectory:
+            resolveInstanceConfigProjectDirectory(projectRoot),
           createdAt,
           updatedAt: createdAt,
         };
@@ -5201,8 +5200,7 @@ export function createInProcessUiBackendClient(
       });
 
       const turnAgentName =
-        runtime.getAgentManager?.(sessionConfigScope).getDefault() ??
-        agentName;
+        runtime.getAgentManager?.(sessionConfigScope).getDefault() ?? agentName;
       let startedRuntimeRunId: string | undefined;
       try {
         submitOptions?.signal?.throwIfAborted();
@@ -5732,7 +5730,9 @@ export function createInProcessUiBackendClient(
       async listTools(sessionId) {
         const runtime = await runtimeController.getRuntime();
         const effectiveSessionId =
-          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+          sessionId ??
+          (await stateStore.readSnapshot()).activeSessionId ??
+          undefined;
         const scope = await resolveSessionScope(effectiveSessionId);
         return runtime.listToolSummaries({
           agentName:
@@ -5769,16 +5769,19 @@ export function createInProcessUiBackendClient(
     },
     skills: {
       async listUserInvocable(sessionId) {
-        const target = sessionId === undefined
-          ? (await stateStore.readSnapshot()).activeSessionId
-          : sessionId;
+        const target =
+          sessionId === undefined
+            ? (await stateStore.readSnapshot()).activeSessionId
+            : sessionId;
         const registry = await getSkillRegistryForSession(target ?? undefined);
         await registry.refresh();
         return registry.listUserInvocable();
       },
       async validateUserInvocable(name: string, sessionId): Promise<void> {
         const effectiveSessionId =
-          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+          sessionId ??
+          (await stateStore.readSnapshot()).activeSessionId ??
+          undefined;
         const registry = await getSkillRegistryForSession(effectiveSessionId);
         if (!(await registry.get(name))?.userInvocable)
           throw new Error(`Skill "${name}" is not available`);
@@ -5788,7 +5791,9 @@ export function createInProcessUiBackendClient(
       async listServers(sessionId) {
         const runtime = await runtimeController.getRuntime();
         const effectiveSessionId =
-          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+          sessionId ??
+          (await stateStore.readSnapshot()).activeSessionId ??
+          undefined;
         const scope = await resolveSessionScope(effectiveSessionId);
         return runtime.listMcpServerSummaries({ configScope: scope });
       },

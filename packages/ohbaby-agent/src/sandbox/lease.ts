@@ -6,7 +6,10 @@ import {
 } from "../utils/path-canonicalize.js";
 import { SandboxBoundaryError } from "./errors.js";
 import type { InternalSandboxContext } from "./context.js";
-import { isShellTrustedRootKind, type TrustedRootRegistry } from "./trusted-roots.js";
+import {
+  isShellTrustedRootKind,
+  type TrustedRootRegistry,
+} from "./trusted-roots.js";
 import { preflightSandboxCommand } from "./preflight.js";
 import type {
   CommandContext,

@@ -14,8 +14,7 @@ const WORKSPACE_DIRECTORY = "/Users/demo/ohbaby-agent";
 const WORKSPACE_LABEL = "ohbaby-agent";
 const FILE_GENERATION = "mock-gen-1";
 
-const minutesAgoMs = (minutes: number): number =>
-  Date.now() - minutes * 60_000;
+const minutesAgoMs = (minutes: number): number => Date.now() - minutes * 60_000;
 
 const WORKSPACE_README = `# ohbaby-agent
 
@@ -408,7 +407,9 @@ export const mockSessionFiles: SessionFilesApi = {
     if (request.path === "") return Promise.resolve();
     const node = findNode(request.root, request.path);
     if (!node) {
-      return Promise.reject(codedError("FILE_NOT_FOUND", "File not found", 404));
+      return Promise.reject(
+        codedError("FILE_NOT_FOUND", "File not found", 404),
+      );
     }
     if (node.kind === "symlink" && node.symlinkTargetKind === "outside") {
       return Promise.reject(

@@ -116,7 +116,10 @@ describe("ohbaby-web slash commands UI helpers", () => {
       executionKind: "overlay",
       showCategory: true,
     });
-    expect(items[1]).toMatchObject({ executionKind: "skill", showCategory: true });
+    expect(items[1]).toMatchObject({
+      executionKind: "skill",
+      showCategory: true,
+    });
     expect(items[2]).toMatchObject({ categoryLabel: "Tools" });
   });
 
@@ -131,16 +134,18 @@ describe("ohbaby-web slash commands UI helpers", () => {
     const options = { skillsOnly: true };
 
     expect(
-      createSlashPaletteItems(commandCatalog(), "/", options).map((item) => item.label),
+      createSlashPaletteItems(commandCatalog(), "/", options).map(
+        (item) => item.label,
+      ),
     ).toEqual(["/hansun-db"]);
     expect(
       createSlashPaletteItems(commandCatalog(), "/hans重点看这里", options).map(
         (item) => item.label,
       ),
     ).toEqual(["/hansun-db"]);
-    expect(
-      createSlashPaletteItems(commandCatalog(), "/sta", options),
-    ).toEqual([]);
+    expect(createSlashPaletteItems(commandCatalog(), "/sta", options)).toEqual(
+      [],
+    );
   });
 
   it("drops the typed slash query and one separating space", () => {
