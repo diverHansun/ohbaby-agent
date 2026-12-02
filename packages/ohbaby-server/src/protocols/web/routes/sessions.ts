@@ -462,6 +462,8 @@ export function registerSessionMutationRoutes(
     }
     const body = isRecord(parsed.value) ? parsed.value : {};
     const force = typeof body.force === "boolean" ? body.force : undefined;
+    const instructions =
+      typeof body.instructions === "string" ? body.instructions : undefined;
     try {
       const compact = await ctx
         .commandBackend("server-rest", {
@@ -469,6 +471,7 @@ export function registerSessionMutationRoutes(
         })
         .compactSession({
           ...(force === undefined ? {} : { force }),
+          ...(instructions === undefined ? {} : { instructions }),
           signal: context.req.raw.signal,
           sessionId: context.req.param("id"),
         });

@@ -294,6 +294,28 @@ describe("createRPC", () => {
     });
   });
 
+  it("passes the compact command cancellation signal through the local proxy", async () => {
+    const controller = new AbortController();
+    const executeCommand = vi.fn(
+      (
+        _invocation: object,
+        options: { signal?: AbortSignal },
+      ): Promise<boolean> =>
+        Promise.resolve(options.signal === controller.signal),
+    );
+    const rpc = createRPC<{ executeCommand: typeof executeCommand }>();
+    rpc.connectImpl({ executeCommand });
+    const invocation = { commandId: "compact", rawArgs: "Keep the error text" };
+    await expect(
+      rpc.createProxy({}).executeCommand(invocation, {
+        signal: controller.signal,
+      }),
+    ).resolves.toBe(true);
+    expect(executeCommand).toHaveBeenCalledWith(invocation, {
+      signal: controller.signal,
+    });
+  });
+
   it.each(["waitForPrompt", "submitPromptAndWait"] as const)(
     "passes the nested signal out of band so %s cleans its backend waiter",
     async (method) => {

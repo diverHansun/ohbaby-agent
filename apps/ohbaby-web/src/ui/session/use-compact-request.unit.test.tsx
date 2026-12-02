@@ -171,10 +171,16 @@ describe("useCompactRequest", () => {
     const hook = mount(compactSession);
     try {
       act(() => {
-        hook.state().start("session");
-        hook.state().start("session");
+        hook.state().start("session", "Keep the release number");
+        hook.state().start("session", "Second request");
       });
       expect(compactSession).toHaveBeenCalledTimes(1);
+      expect(compactSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: "session",
+          instructions: "Keep the release number",
+        }),
+      );
     } finally {
       hook.unmount();
     }

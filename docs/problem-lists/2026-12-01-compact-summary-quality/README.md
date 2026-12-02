@@ -8,8 +8,8 @@
 
 | 轮次 | 开启日期 | 触发 | 范围 | 状态 |
 |---|---|---|---|---|
-| improve-1 | 2026-12-02 | 首轮 | 重写压缩提示词；摘要放回对话时加说明文字；离线测试和真实模型事实样本两层验收 | 规划中 |
-| improve-2 | 2026-12-02 | 调研压缩请求输出上限后，确认独立调整预算 | 沿用自动压缩的判断规则；发摘要请求时按剩余空间提高总输出上限，最多 64K；保存的摘要仍最多 16K | 已确认规则，待实施 |
+| improve-1 | 2026-12-02 | 首轮 | 重写压缩提示词；摘要放回对话时加说明文字；离线测试和真实模型事实样本两层验收 | 已验收 |
+| improve-2 | 2026-12-02 | 调研压缩请求输出上限后，确认独立调整预算 | 沿用自动压缩的判断规则；发摘要请求时按剩余空间提高总输出上限，最多 64K；保存的摘要仍最多 16K | 已验收 |
 
 ## 压缩改进路线
 
@@ -30,13 +30,13 @@
 | [improve-1 / 02 方案与改动面](improve-1/02-optimization-plan-and-change-scope.md) | 交给实施会话的契约，含关键改动清单 |
 | [improve-1 / 03 参考项目](improve-1/03-reference-projects.md) | 本轮借鉴什么、不借鉴什么 |
 | [improve-1 / 04 测试与验收](improve-1/04-test-and-acceptance.md) | 验收契约 |
-| improve-1 / 05 实施验收 | 实施完成后由验收会话写入 `05-implementation-acceptance.md` |
+| [improve-1 / 05 实施验收](improve-1/05-implementation-acceptance.md) | 真实模型对照、测试和审查 |
 | [improve-2 / 00 讨论记录](improve-2/00-discussion.md) | 用户确认的触发时机、总输出额度和摘要上限 |
 | [improve-2 / 01 现状与问题](improve-2/01-problem-analysis-and-current-state.md) | 触发判断、实际请求和保存摘要的预算关系 |
 | [improve-2 / 02 方案与改动面](improve-2/02-optimization-plan-and-change-scope.md) | 算法顺序、适用范围和模型输出上限 |
 | [improve-2 / 03 参考项目](improve-2/03-reference-projects.md) | DSH、Kimi Code、ZCode、Pi 和 Codex 的预算做法 |
 | [improve-2 / 04 测试与验收](improve-2/04-test-and-acceptance.md) | 触发点、实际请求预算、历史保留和摘要上限的验收 |
-| improve-2 / 05 实施验收 | 实施完成后记录实际改动和验证结果 |
+| [improve-2 / 05 实施验收](improve-2/05-implementation-acceptance.md) | 实际发送额度、实测用量和回退测试 |
 
 ## 不在本议题内
 

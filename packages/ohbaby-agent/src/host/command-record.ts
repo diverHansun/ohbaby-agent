@@ -149,9 +149,15 @@ export function buildUiCommandDetails(
     }
     case "compactSession": {
       const input = objectAt(args, 0);
+      const instructionsLength =
+        typeof input.instructions === "string"
+          ? input.instructions.trim().length
+          : 0;
       return redactedDetails({
         force: input.force === true,
         hasExplicitSessionId: typeof input.sessionId === "string",
+        hasInstructions: instructionsLength > 0,
+        instructionsLength,
       });
     }
     case "connectModel": {

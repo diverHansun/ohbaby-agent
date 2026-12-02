@@ -557,19 +557,6 @@ async function handleSessionNew(
   );
 }
 
-function parseForceArg(
-  argv: readonly string[],
-  defaultValue: boolean,
-): boolean {
-  if (argv.includes("--no-force")) {
-    return false;
-  }
-  if (argv.includes("--force")) {
-    return true;
-  }
-  return defaultValue;
-}
-
 async function handleSessionCompact(
   options: CommandServiceOptions,
   invocation: Parameters<CommandHandler["execute"]>[0],
@@ -584,9 +571,13 @@ async function handleSessionCompact(
     return;
   }
 
+  const instructions = [invocation.rawArgs.trim(), invocation.body?.trim()]
+    .filter(Boolean)
+    .join("\n");
   const result = await options.compact.compactSession({
-    force: parseForceArg(invocation.argv, true),
-    sessionId: parseSessionIdArg(invocation.argv) ?? invocation.sessionId,
+    force: true,
+    sessionId: invocation.sessionId,
+    ...(instructions ? { instructions } : {}),
     ...(context.signal === undefined ? {} : { signal: context.signal }),
   });
   context.emitOutput(dataOutput("session.compact", { result }));

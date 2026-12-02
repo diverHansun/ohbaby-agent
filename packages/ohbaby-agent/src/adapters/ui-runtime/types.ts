@@ -58,6 +58,7 @@ export interface UiRuntimeComposition {
     readonly title: string;
   }): Promise<void>;
   compactSession(input: {
+    readonly instructions?: string;
     readonly workdir?: string;
     readonly signal?: AbortSignal;
     readonly reasoning?: ReasoningConfig;

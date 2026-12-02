@@ -60,6 +60,7 @@ export const ContextEvent = {
     "context.compaction.started",
     ScopedContextIdentitySchema.extend({
       attemptId: z.string(),
+      instructionsLength: z.number().optional(),
     }),
   ),
   CompactionFinished: BusEvent.define(

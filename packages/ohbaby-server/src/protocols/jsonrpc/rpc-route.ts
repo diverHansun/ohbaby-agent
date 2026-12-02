@@ -642,13 +642,15 @@ export async function callDaemonBackend(input: {
         ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
     }
-    case "compactSession":
+    case "compactSession": {
+      const value = request.params[0];
+      const { instructions, ...options } = isRecord(value) ? value : {};
       return backend.compactSession({
-        ...(request.params[0] as Parameters<
-          UiBackendClient["compactSession"]
-        >[0]),
+        ...options,
+        ...(typeof instructions === "string" ? { instructions } : {}),
         signal: input.signal,
       });
+    }
     case "updateSessionModel": {
       const value = request.params[0];
       if (

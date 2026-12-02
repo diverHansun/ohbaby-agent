@@ -682,3 +682,49 @@ it.each([
     expect(baseline.tools).toEqual(expanded.tools);
   },
 );
+
+it("keeps manual instructions on a rebuilt request, then uses the default prompt for automatic compression", async () => {
+  const generateSummary = vi
+    .fn(successfulSummary)
+    .mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          "maximum context length is 100000 tokens, but you requested 102000 tokens",
+        ),
+        { code: "context_length_exceeded" },
+      ),
+    );
+  const { manager, input, messages } = await fixture(generateSummary, {
+    compressionThreshold: 0.2,
+  });
+  const instructions = "Keep the compatibility rationale.";
+  const manual = await manager.compact(input.sessionId, {
+    ...input,
+    instructions: " " + instructions + " ",
+  });
+  expect(manual.status).toBe("compacted");
+  const requests = generateSummary.mock.calls.map(([call]) => call.request);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.length).toBeLessThan(requests[0].messages.length);
+  for (const request of requests) {
+    expect(request.messages.at(-1)?.content).toEqual(
+      expect.stringContaining(instructions),
+    );
+  }
+  for (let i = 0; i < 6; i++) {
+    const message = await messages.createMessage({
+      sessionId: input.sessionId,
+      role: i % 2 === 0 ? "user" : "assistant",
+      agent: "primary",
+    });
+    await messages.appendPart(message.id, {
+      type: "text",
+      text: "new history ".repeat(1800),
+    });
+  }
+  const next = await manager.prepareTurn({ ...input, force: false });
+  expect(next.compaction?.status).toBe("compacted");
+  expect(
+    generateSummary.mock.lastCall?.[0].request.messages.at(-1)?.content,
+  ).toBe(COMPRESSION_PROMPT);
+});

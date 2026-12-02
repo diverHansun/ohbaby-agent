@@ -34,6 +34,7 @@ import {
   type PersistentUiBackendOptions,
 } from "ohbaby-agent";
 import { createRemoteUiBackendClient } from "../protocols/jsonrpc/client.js";
+import { MAX_REQUEST_BODY_BYTES } from "../protocols/web/request-helpers.js";
 import { createDaemonHttpServer } from "../runtime/daemon/server.js";
 import { createDaemonServerApp } from "./create-app.js";
 
@@ -1111,6 +1112,78 @@ describe("createDaemonServerApp", () => {
     }
   });
 
+  it.each(["REST", "JSON-RPC"])(
+    "handles optional compaction instructions over %s",
+    async (transport) => {
+      const backend = new FakeBackend();
+      const handle = createApp(backend);
+      const clientId = "client_compact";
+      const sessionId = "session_1";
+      const instructions = "  Keep context details\n and exact paths  ";
+      const headers = { ...authHeaders(), "content-type": "application/json" };
+      await handle.start();
+      try {
+        await handle.app.request("/v1/clients", {
+          body: JSON.stringify({ clientId }),
+          headers,
+          method: "POST",
+        });
+        const path =
+          transport === "REST"
+            ? `/v1/sessions/${sessionId}/compact`
+            : "/api/rpc";
+        const request = (
+          body: string | undefined,
+        ): ReturnType<typeof handle.app.request> =>
+          handle.app.request(path, {
+            body,
+            headers: { ...headers, "x-ohbaby-client-id": clientId },
+            method: "POST",
+          });
+        for (const options of [
+          { force: true, instructions },
+          { force: false, instructions: 123 },
+          undefined,
+        ]) {
+          const body =
+            transport === "REST"
+              ? options === undefined
+                ? undefined
+                : JSON.stringify(options)
+              : JSON.stringify({
+                  clientId,
+                  id: "compact",
+                  method: "compactSession",
+                  params: [{ ...options, sessionId }],
+                });
+          const response = await request(body);
+          expect(response.status).toBe(200);
+          await expect(response.json()).resolves.toMatchObject({ ok: true });
+        }
+        expect((await request("{")).status).toBe(400);
+        const oversized = "x".repeat(MAX_REQUEST_BODY_BYTES + 1);
+        expect((await request(oversized)).status).toBe(413);
+
+        expect(backend.compactOptions).toEqual([
+          {
+            force: true,
+            instructions,
+            sessionId,
+            signal: expect.any(AbortSignal) as AbortSignal,
+          },
+          {
+            force: false,
+            sessionId,
+            signal: expect.any(AbortSignal) as AbortSignal,
+          },
+          { sessionId, signal: expect.any(AbortSignal) as AbortSignal },
+        ]);
+      } finally {
+        await handle.dispose();
+      }
+    },
+  );
+
   it("preserves and validates naming source at the JSON-RPC submission boundary", async () => {
     const backend = new FakeBackend();
     const handle = createApp(backend);
@@ -1737,6 +1810,34 @@ describe("createDaemonServerApp", () => {
           "/v1/snapshot",
         ]),
       );
+
+      expect(body.paths["/v1/sessions/{id}/compact"]).toMatchObject({
+        post: {
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    force: { type: "boolean" },
+                    instructions: { type: "string" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      // The object itself and both fields can be omitted.
+      expect(body.paths["/v1/sessions/{id}/compact"]).not.toHaveProperty([
+        "post",
+        "requestBody",
+        "content",
+        "application/json",
+        "schema",
+        "required",
+      ]);
 
       const globalRoutes = {
         "/v1/settings/about": ["get"],

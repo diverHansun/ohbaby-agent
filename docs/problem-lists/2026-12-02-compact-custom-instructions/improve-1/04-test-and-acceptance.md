@@ -30,5 +30,5 @@
 ## 4.4 完成条件
 
 - §4.2 的行为有现有或补充用例覆盖，运行仓库规定的测试、lint 和类型检查。
-- 完成 M1～M3 并记录结果。TUI 通过 JSON-RPC 的 `executeCommand` 进入命令处理，Web 通过 REST 入站；还需在协议测试中覆盖 SDK 直接调用 JSON-RPC `compactSession`。
+- 完成 M1～M3 并记录结果。远程 TUI 通过 JSON-RPC 的 `executeCommand` 进入命令处理，默认 TUI 在进程内执行同一个命令，Web 通过 REST 入站；还需在协议测试中覆盖 SDK 直接调用 JSON-RPC `compactSession`。
 - 核对 [01 §1.4 的文档清单](./01-problem-analysis-and-current-state.md)。命令帮助和发布说明都写明 `/compact [instructions]` 只压缩当前会话。旧会话 ID、`--session_id`、`--session-id`、`--force` 和 `--no-force` 都会成为本次说明；切换会话和有条件压缩的迁移办法见 [02 §2.6](./02-optimization-plan-and-change-scope.md)。
