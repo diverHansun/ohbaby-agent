@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../core/ordering.js";
 export interface McpToolSearchDocument {
   readonly description: string;
   readonly localName: string;
@@ -99,7 +100,7 @@ export class McpToolSearch {
       }))
       .sort(
         (left, right) =>
-          right.score - left.score || left.name.localeCompare(right.name),
+          right.score - left.score || compareCodeUnits(left.name, right.name),
       );
     return scores.slice(0, limit);
   }

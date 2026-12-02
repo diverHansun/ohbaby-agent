@@ -9,6 +9,7 @@ import type {
 } from "../core/tool-scheduler/index.js";
 import type { TrustedRoot } from "../sandbox/trusted-roots.js";
 import type { SearchProvider } from "../services/search-providers/index.js";
+import { createMcpResourceTool } from "../mcp/integration/resource-prompt-tools.js";
 import { createListTool } from "./list.js";
 import { createGlobTool } from "./glob.js";
 import { createWebTools } from "./web.js";
@@ -60,6 +61,43 @@ describe("tool display output persistence", () => {
     expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(65_536);
     return file;
   }
+  it("saves a binary MCP resource byte-for-byte in owner storage and skips the image beside it", async () => {
+    const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]);
+    const tool = createMcpResourceTool({
+      readResource: () =>
+        Promise.resolve({
+          contents: [
+            {
+              uri: "memo://picture",
+              mimeType: "image/png",
+              get blob(): string {
+                throw Error("Unexpected image decode");
+              },
+            },
+            {
+              uri: "memo://../invalid.pdf",
+              mimeType: "application/pdf",
+              blob: pdf.toString("base64"),
+            },
+          ],
+        }),
+    });
+    const result = await tool.execute(
+      { server: "docs", uri: "memo://files" },
+      context,
+    );
+    const dir = path.join(storage, "tool-results");
+    const files = await fs.readdir(dir);
+    expect(files).toHaveLength(1);
+    const file = path.join(dir, files[0]);
+    expect(path.extname(file)).toBe(".pdf");
+    expect(await fs.readFile(file)).toEqual(pdf);
+    if (process.platform !== "win32")
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    expect(result.output).toBe(
+      `[Image omitted: this agent cannot view images.]\n[Binary resource saved: ${file}]`,
+    );
+  });
   it("saves list's acquired entries before display clipping, without overriding its entry limit", async () => {
     const names = Array.from(
       { length: 350 },

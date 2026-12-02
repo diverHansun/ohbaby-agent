@@ -1501,10 +1501,11 @@ describe("Responses native continuation through installed SDK SSE", () => {
       encrypted_content: "cipher\ud800",
       summary: [{ type: "summary_text" as const, text: "summary\udc00" }],
     };
+    const old = "mcp_s6_server_t70_" + "x".repeat(70);
     const calls = ["{", "  ", '\uFEFF{ "q": 1 }'].map((raw, i) => ({
       id: `fn${String(i)}`,
       call_id: `call${String(i)}`,
-      name: " ",
+      name: i === 1 ? old : " ",
       type: "function_call" as const,
       arguments: raw,
     }));
@@ -1554,7 +1555,10 @@ describe("Responses native continuation through installed SDK SSE", () => {
           },
           ...calls.map((call, i) => ({
             ...call,
-            name: "_invalid_tool_name",
+            name:
+              i === 1
+                ? "mcp_s6_server_t70_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx_47c41c3b9188"
+                : "_invalid_tool_name",
             arguments: i === 2 ? '{ "q": 1 }' : "{}",
           })),
           ...results.map((r) => ({

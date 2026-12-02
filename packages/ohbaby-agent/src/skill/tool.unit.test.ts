@@ -278,6 +278,16 @@ describe("SkillTool", () => {
     ).not.toContain("**Available files**");
   });
 
+  it("adds an abbreviated list notice outside the helper paths", () => {
+    const info = skill({ name: "example", description: "Example" });
+    const result = formatSkillToolOutput({
+      ...content(info),
+      files: ["helper.ts"],
+      filesTruncated: true,
+    });
+    expect(result).toContain("- helper.ts\n\nThis file list is abbreviated.");
+  });
+
   it("reads skill resources through a dedicated read-only tool", async () => {
     const info = skill({ name: "docs", description: "Docs" });
     const tool = createSkillResourceTool({

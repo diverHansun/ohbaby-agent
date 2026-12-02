@@ -1,3 +1,4 @@
+import { toolParameterSchema } from "./tool-schema.js";
 import { parseToolArguments } from "./tool-arguments.js";
 import { sanitizeReplayToolName } from "./tool-name.js";
 import { normalizeReplayToolCallIds } from "./tool-call-id.js";
@@ -309,7 +310,7 @@ function convertTools(
   }
 
   return tools.map((tool) => {
-    const parameters = tool.inputSchema;
+    const parameters = toolParameterSchema(tool.inputSchema);
     if (parameters.type !== "object") {
       throw new Error(`Tool '${tool.name}' must define an object JSON schema.`);
     }

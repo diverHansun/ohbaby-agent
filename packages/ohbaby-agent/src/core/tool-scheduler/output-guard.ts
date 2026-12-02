@@ -1,0 +1,81 @@
+import {
+  formatToolResultContentForModel,
+  modelOutputFileNotice,
+  recordedOutputFile,
+} from "../context/tool-metadata-projection.js";
+import { writeToolOutput } from "../../services/session-storage.js";
+import {
+  TOOL_OUTPUT_MAX_BYTES,
+  truncateHeadTailSafe,
+} from "../../utils/truncate.js";
+import { toolResultBaseContent } from "./result-content.js";
+import type { ToolCallResult, ToolExecutionEnvironment } from "./types.js";
+
+const PREVIEW_MAX_BYTES = 32 * 1024;
+
+export async function guardToolOutput(
+  tool: string,
+  result: ToolCallResult,
+  environment?: ToolExecutionEnvironment,
+): Promise<ToolCallResult> {
+  let body: string;
+  try {
+    body = toolResultBaseContent(result);
+  } catch (error) {
+    // Arbitrary thrown objects can have circular or non-JSON details.
+    if (!result.error) throw error;
+    result = {
+      ...result,
+      error: { type: result.error.type, message: result.error.message },
+    };
+    body = toolResultBaseContent(result);
+  }
+  const full = formatToolResultContentForModel(
+    {
+      tool,
+      content: body,
+      metadata: result.metadata,
+    },
+    { applyLimit: false },
+  );
+  if (Buffer.byteLength(full) <= TOOL_OUTPUT_MAX_BYTES) return result;
+
+  const previous = recordedOutputFile(result.metadata?.outputFile);
+  const file =
+    previous && previous.status !== "unavailable"
+      ? previous
+      : await writeToolOutput({
+          callId: result.callId,
+          environment,
+          text: full,
+        }).catch(() => ({ status: "unavailable" as const }));
+  const log = modelOutputFileNotice(file);
+  const suffix = "\n\n" + log;
+  const original = result.error?.message ?? body;
+  const text = original.endsWith(suffix)
+    ? original.slice(0, -suffix.length)
+    : original;
+  const metadata = { ...result.metadata, outputFile: file };
+  let maxBytes = PREVIEW_MAX_BYTES - Buffer.byteLength(suffix);
+  for (;;) {
+    const preview =
+      truncateHeadTailSafe(text, {
+        maxUnits: Infinity,
+        maxBytes,
+      }).text + suffix;
+    if (!result.error) return { ...result, output: preview, metadata };
+    const bounded = {
+      ...result,
+      output: undefined,
+      metadata,
+      error: { type: result.error.type, message: preview },
+    };
+    // Control characters, quotes and backslashes expand in the failure envelope.
+    if (
+      Buffer.byteLength(toolResultBaseContent(bounded)) <= PREVIEW_MAX_BYTES ||
+      maxBytes === 0
+    )
+      return bounded;
+    maxBytes = Math.floor(maxBytes / 2);
+  }
+}

@@ -1907,7 +1907,12 @@ describe("createUiRuntimeComposition skill tools", () => {
         getAllTools: () => Promise.resolve([]),
         getPrompt: () =>
           Promise.resolve({
-            messages: [{ content: "A server prompt", role: "user" }],
+            messages: [
+              {
+                content: { type: "text", text: "A server prompt" },
+                role: "user",
+              },
+            ],
           }),
         readResource: () =>
           Promise.resolve({

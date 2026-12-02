@@ -182,6 +182,13 @@ function formatSkillToolOutputWithRuntimePaths(
     }
   }
 
+  if (content.filesTruncated) {
+    lines.push(
+      "",
+      "This file list is abbreviated. Use a known path relative to the skill directory to read other resources.",
+    );
+  }
+
   lines.push(
     "",
     "**Script execution notes**:",
@@ -285,6 +292,7 @@ export async function createSkillTool(
         metadata: {
           dir: content.baseDir,
           files: [...content.files],
+          ...(content.filesTruncated ? { filesTruncated: true } : {}),
           name: content.info.name,
           ...runtimePaths,
         },

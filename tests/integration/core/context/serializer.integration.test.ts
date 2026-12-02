@@ -128,6 +128,9 @@ describe("serializeForLlm database metadata projection", () => {
       type: "text",
       text: "Look up all three records",
     });
+    const omittedMedia = Buffer.from("fixture-media-original").toString(
+      "base64",
+    );
     const largeOutput = "stable-large-result-".repeat(3000);
     const structuredContent = {
       reason: "missing-record",
@@ -155,7 +158,25 @@ describe("serializeForLlm database metadata projection", () => {
                 content: [{ type: "text", text: "Record not found" }],
                 structuredContent,
               }
-            : { content: [{ type: "text", text: largeOutput }] },
+            : {
+                content:
+                  params?.key === "one"
+                    ? [
+                        { type: "text", text: "media before" },
+                        {
+                          type: "image",
+                          mimeType: "image/png",
+                          data: omittedMedia,
+                        },
+                        {
+                          type: "audio",
+                          mimeType: "audio/wav",
+                          data: omittedMedia,
+                        },
+                        { type: "text", text: largeOutput },
+                      ]
+                    : [{ type: "text", text: largeOutput }],
+              },
         ),
     };
     const tool = adaptMcpTool(
@@ -278,7 +299,23 @@ describe("serializeForLlm database metadata projection", () => {
     for (const result of sentResults.slice(1))
       expect(result.content).toContain(largeOutput);
 
+    const mediaResult = sentResults[1].content;
+    expect(mediaResult).toMatch(
+      /^media before\n\[Image omitted:[^\n]+\n\[Audio omitted:[^\n]+\nstable-large-result-/u,
+    );
+    expect(mediaResult).not.toContain(omittedMedia);
     const history = await messageManager.listBySession("session_1");
+    const mediaUi = history
+      .flatMap((message) => messageToUiMessage(message)?.parts ?? [])
+      .find(
+        (part) =>
+          part.type === "tool-result" && part.result.callId === "call_one",
+      );
+    if (mediaUi?.type !== "tool-result")
+      throw new Error("expected saved MCP result");
+    expect(mediaUi.result.output).toContain("[Image omitted:");
+    expect(mediaUi.result.output).toContain("[Audio omitted:");
+    expect(mediaUi.result.output).not.toContain(omittedMedia);
     const parts = history
       .flatMap((message) => message.parts)
       .filter((part) => part.type === "tool");
@@ -292,7 +329,7 @@ describe("serializeForLlm database metadata projection", () => {
         isError: true,
         source: "mcp",
         contentTypes: ["text"],
-        structuredContent,
+        hasStructuredContent: true,
       },
     });
     const before = serializeHistoryMessages(history);

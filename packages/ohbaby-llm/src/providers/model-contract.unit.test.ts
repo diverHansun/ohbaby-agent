@@ -29,6 +29,15 @@ describe("model request contract", () => {
       .spyOn(anthropic.client.messages, "create")
       .mockResolvedValue({} as never);
     const text = "中🚀\ud800";
+    const constraints = {
+      type: "object",
+      oneOf: [{ required: ["path"] }, { required: ["id"] }],
+      properties: {
+        path: { type: "string" },
+        id: { type: "string" },
+        tags: { type: "array", items: { type: "string" }, uniqueItems: true },
+      },
+    };
     const schema = Object.freeze({
       type: "object",
       properties: Object.freeze({ ["key\udc00"]: { type: "string" } }),
@@ -45,7 +54,11 @@ describe("model request contract", () => {
         },
         { role: "tool", callId: "c", content: text },
       ],
-      tools: [{ name: "read", description: text, inputSchema: schema }],
+      tools: [
+        { name: "read", description: text, inputSchema: schema },
+        { name: "empty", inputSchema: {} },
+        { name: "lookup", inputSchema: constraints },
+      ],
     };
     for (const provider of [chat, responses, anthropic])
       await provider.streamResponse(request);
@@ -59,6 +72,18 @@ describe("model request contract", () => {
       expect(json).toContain("中🚀�");
       expect(json).not.toMatch(/\\u(?:d800|dc00)/i);
     }
+    expect(chatCreate.mock.calls[0][0].tools?.slice(1)).toMatchObject([
+      { function: { parameters: { type: "object" } } },
+      { function: { parameters: constraints } },
+    ]);
+    expect(responsesCreate.mock.calls[0][0].tools?.slice(1)).toMatchObject([
+      { parameters: { type: "object" } },
+      { parameters: constraints },
+    ]);
+    expect(anthropicCreate.mock.calls[0][0].tools?.slice(1)).toMatchObject([
+      { input_schema: { type: "object" } },
+      { input_schema: constraints },
+    ]);
     expect(schema.properties).toHaveProperty("key\udc00");
   });
 
@@ -75,16 +100,44 @@ describe("model request contract", () => {
     const anthropicCreate = vi
       .spyOn(anthropic.client.messages, "create")
       .mockResolvedValue({} as never);
-    const names = ["known.tool", " ", "", "bad@name", "x".repeat(65)];
+    const old = "mcp_s6_server_t70_" + "x".repeat(70);
+    const inconsistent = old.replace("_t70_", "_t69_");
+    const names = [
+      "known.tool",
+      " ",
+      "",
+      "bad@name",
+      "x".repeat(65),
+      old,
+      inconsistent,
+    ];
     const expected = [
       "known.tool",
       "_invalid_tool_name",
       "_invalid_tool_name",
       "bad_name",
       "x".repeat(64),
+      "mcp_s6_server_t70_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx_47c41c3b9188",
+      inconsistent.slice(0, 64),
     ];
-    const rawArguments = [' { "a": 1 } ', '\uFEFF{ "b": 2 }', " ", "{", "[]"];
-    const wireArguments = [' { "a": 1 } ', '{ "b": 2 }', "{}", "{}", "{}"];
+    const rawArguments = [
+      ' { "a": 1 } ',
+      '\uFEFF{ "b": 2 }',
+      " ",
+      "{",
+      "[]",
+      "{}",
+      "{}",
+    ];
+    const wireArguments = [
+      ' { "a": 1 } ',
+      '{ "b": 2 }',
+      "{}",
+      "{}",
+      "{}",
+      "{}",
+      "{}",
+    ];
     const calls = names.map((name, i) => ({
       name,
       callId: `c${String(i)}`,

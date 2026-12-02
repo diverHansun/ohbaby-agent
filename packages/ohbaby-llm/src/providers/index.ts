@@ -1,3 +1,4 @@
+export { MAX_MCP_TOOL_NAME_CHARS, shortenMcpToolName } from "./tool-name.js";
 import { createAnthropicProvider } from "./anthropic.js";
 import { createOpenAICompatibleProvider } from "./openai-compatible.js";
 import { createOpenAIResponsesProvider } from "./openai-responses.js";

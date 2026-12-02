@@ -619,7 +619,7 @@ describe("McpClient", () => {
       Promise.resolve({
         messages: [
           {
-            content: { text: "Summarize this", type: "text" },
+            content: { text: "Summarize this", type: "text" as const },
             role: "user",
           },
         ],

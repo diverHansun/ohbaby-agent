@@ -85,7 +85,7 @@ ToolScheduler.runTool (success + error 双分支统一兜底安全网)
 - **目标**：用一处极薄出口兜底同时罩住 `mcp_*`、`McpToolExecutionError`、`mcp_resource`、`mcp_prompt`、`skill`、`skill_resource`、`agent(list/stop/close)` 与未来所有扩展工具，同时在 `skill/loader.ts` 前置堵住目录遍历与大文件读盘 OOM。
 - **改动文件清单**：
   - `packages/ohbaby-agent/src/skill/loader.ts`：
-    - `findSkillFiles()` 继续发现技能，包括已支持的嵌套技能。每个技能加载时，`listHelperFiles()` 跳过依赖和构建目录，最多列 6 层、200 个辅助文件。截断提示与真实路径分开存放，明确路径的资源仍可在原有权限与大小限制内读取。
+    - `findSkillFiles()` 继续发现技能，包括已支持的嵌套技能。每个技能加载时，`listHelperFiles()` 跳过依赖和构建目录，最多列 6 层、200 个辅助文件。`filesTruncated` 记录是否因上限省略过条目，工具正文另外提示列表未列全。路径数组只存真实文件。明确指定的资源仍可在原有权限与大小限制内读取。
     - `readResource()`（`L650-L654`，直接复核既有的 `handleStats.size`，无需重复 `stat`）与 `readUtf8File()`（`L176`，读盘前 `stat`）：限制单文件大小 **≤ 2 MiB**（超限返回清晰错误引导使用 `read` 分页读取），并检测 NUL/二进制文件，读出文本经 `sanitizeToolText()` 清洗。
   - `packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts`（可抽出纯助手 `output-guard.ts`）：
     - 定义 `SCHEDULER_OUTPUT_MAX_BYTES = 64 * 1024`（64 KiB UTF-8）、`SCHEDULER_OUTPUT_PREVIEW_MAX_BYTES = 32 * 1024`（32 KiB UTF-8 字节上限）。

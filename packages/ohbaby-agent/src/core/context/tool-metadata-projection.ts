@@ -1,3 +1,4 @@
+import { isStructuredContentText } from "../../utils/structured-content.js";
 import { BASH_OUTPUT_MAX_UNITS } from "../../shell-jobs/foreground-output.js";
 import {
   outputFileNotice,
@@ -5,6 +6,7 @@ import {
 } from "../../utils/capped-output-file.js";
 import {
   TOOL_OUTPUT_MAX_BYTES,
+  sliceHeadSafe,
   truncateHeadTailSafe,
 } from "../../utils/truncate.js";
 
@@ -116,19 +118,41 @@ function mcpSelectionMetadata(metadata: ToolMetadata): ToolMetadata {
 export function projectToolMetadataForModel(
   tool: string,
   metadata?: ToolMetadata,
+  content?: string,
 ): ToolMetadata {
   if (metadata === undefined) {
     return {};
   }
 
   if (metadata.source === "mcp") {
-    return copyMetadataFields(metadata, [
+    const fields = copyMetadataFields(metadata, [
       "server",
       "tool",
       "isError",
       "contentTypes",
       "structuredContent",
     ]);
+    if (content !== undefined && fields.structuredContent !== undefined) {
+      let body = content;
+      if (fields.isError === true) {
+        try {
+          const parsed = JSON.parse(content) as {
+            error?: { message?: unknown };
+          } | null;
+          if (typeof parsed?.error?.message === "string")
+            body = parsed.error.message;
+        } catch {
+          /* Some older errors store only the message. */
+        }
+      }
+      const serialized = JSON.stringify(fields.structuredContent);
+      if (
+        typeof serialized !== "string" ||
+        isStructuredContentText(body, serialized)
+      )
+        delete fields.structuredContent;
+    }
+    return fields;
   }
 
   switch (tool) {
@@ -409,7 +433,7 @@ function bashModelFooter(
   if (typeof metadata.exitCode === "number" && metadata.exitCode !== 0)
     lines.push(`Exit code: ${String(metadata.exitCode)}`);
   if (typeof metadata.signal === "string")
-    lines.push(`Signal: ${metadata.signal}`);
+    lines.push(`Signal: ${sliceHeadSafe(metadata.signal, 128)}`);
   if (metadata.status === "timed_out") lines.push("Command timed out.");
   if (abortedError) lines.push(abortedError);
   else if (metadata.status === "cancelled")
@@ -480,62 +504,174 @@ export function prepareForegroundBashOutput(input: {
   };
 }
 
-export function formatToolResultContentForModel(input: {
+interface ModelToolResult {
   readonly content: string;
   readonly abortedError?: typeof USER_ABORT_ERROR;
   readonly metadata?: ToolMetadata;
   readonly tool: string;
-}): string {
-  const block = toolMetadataBlock(
-    projectToolMetadataForModel(input.tool, input.metadata),
-  );
-  if (input.tool === "bash" && input.metadata?.mode === "foreground") {
-    const footer = bashModelFooter(input.metadata, block, input.abortedError);
-    const full = [input.content, footer].filter(Boolean).join("\n\n");
-    if (fitsBashBudget(full)) return full;
-    // Older histories and previously untruncated results may still need fitting.
-    const log = replayBashLogNotice(
-      nestedMetadata(input.metadata, "outputFile"),
-    );
-    const logSuffix = log ? "\n\n" + log : "";
-    const body =
-      logSuffix && input.content.endsWith(logSuffix)
-        ? input.content.slice(0, -logSuffix.length)
-        : input.content;
-    const suffix = logSuffix + "\n\n" + footer;
-    return (
-      truncateHeadTailSafe(body, {
-        maxUnits: BASH_OUTPUT_MAX_UNITS - suffix.length,
-        maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(suffix),
-      }).text + suffix
-    );
-  }
-  return [input.content, input.abortedError, block]
-    .filter(Boolean)
-    .join("\n\n");
 }
 
-function replayBashLogNotice(
-  file: ToolMetadata | undefined,
+/** Compose exactly what chat and summary read, including JSON escaping and tags. */
+export function formatToolResultContentForModel(
+  input: ModelToolResult,
+  options: { readonly applyLimit?: boolean } = {},
+): string {
+  const projected = projectToolMetadataForModel(
+    input.tool,
+    input.metadata,
+    input.content,
+  );
+  const bash =
+    input.tool === "bash" && input.metadata?.mode === "foreground"
+      ? input.metadata
+      : undefined;
+  const footerFor = (block: string | undefined): string =>
+    bash
+      ? bashModelFooter(bash, block, input.abortedError)
+      : [input.abortedError, block].filter(Boolean).join("\n\n");
+  const footer = footerFor(toolMetadataBlock(projected));
+  const full = [input.content, footer].filter(Boolean).join("\n\n");
+  const maxUnits = bash ? BASH_OUTPUT_MAX_UNITS : Infinity;
+  if (
+    options.applyLimit === false ||
+    (full.length <= maxUnits &&
+      Buffer.byteLength(full) <= TOOL_OUTPUT_MAX_BYTES)
+  )
+    return full;
+
+  const file = recordedOutputFile(input.metadata?.outputFile);
+  const fileNotice =
+    file &&
+    modelOutputFileNotice(file, Math.min(32 * 1024 - 256, maxUnits - 512));
+  const bodyBytes = Buffer.byteLength(input.content);
+  // New bounded error envelopes carry the file notice inside error.message.
+  // Keep the JSON intact when only the projected metadata needs shortening.
+  if (
+    !bash &&
+    bodyBytes <= 32 * 1024 &&
+    fileNotice &&
+    input.content.startsWith("{")
+  ) {
+    try {
+      const envelope = JSON.parse(input.content) as {
+        status?: unknown;
+        error?: { message?: unknown };
+      } | null;
+      if (
+        envelope?.status === "error" &&
+        typeof envelope.error?.message === "string" &&
+        envelope.error.message.endsWith("\n\n" + fileNotice)
+      ) {
+        const block = boundedMetadataBlock(
+          projected,
+          TOOL_OUTPUT_MAX_BYTES - bodyBytes - 2,
+        );
+        return [input.content, block].filter(Boolean).join("\n\n");
+      }
+    } catch {
+      /* A tool can return arbitrary text beginning with a brace. */
+    }
+  }
+  const log = fileNotice;
+  const logSuffix = log ? "\n\n" + log : "";
+  const body =
+    logSuffix && input.content.endsWith(logSuffix)
+      ? input.content.slice(0, -logSuffix.length)
+      : input.content;
+  // Keep scalar cursors and IDs even when a legacy list or structured value is large.
+  const reserved = logSuffix + "\n\n" + footerFor(undefined) + "\n\n";
+  const block = boundedMetadataBlock(
+    projected,
+    Math.min(
+      32 * 1024,
+      maxUnits - reserved.length,
+      TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(reserved),
+    ),
+  );
+  const suffix = [log, footerFor(block)]
+    .filter((part): part is string => !!part)
+    .map((part) => "\n\n" + part)
+    .join("");
+  return (
+    truncateHeadTailSafe(body, {
+      maxUnits: maxUnits - suffix.length,
+      maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(suffix),
+    }).text + suffix
+  );
+}
+
+function boundedMetadataBlock(
+  metadata: ToolMetadata,
+  maxBytes: number,
 ): string | undefined {
-  if (file?.status === "unavailable")
-    return outputFileNotice({ status: "unavailable" });
-  if (typeof file?.path !== "string") return undefined;
+  const full = toolMetadataBlock(metadata);
+  if (!full || Buffer.byteLength(full) <= maxBytes) return full;
+  const entries = Object.entries(metadata)
+    .flatMap(([key, value]) => {
+      const encoded = JSON.stringify(value);
+      return typeof encoded === "string"
+        ? [{ key, value, encoded, bytes: Buffer.byteLength(encoded) }]
+        : [];
+    })
+    .sort((a, b) => a.bytes - b.bytes);
+  const bounded: ToolMetadata = {};
+  for (const { key, value, encoded, bytes } of entries) {
+    const remaining =
+      maxBytes -
+      Buffer.byteLength(
+        toolMetadataBlock(bounded) ?? "<tool_metadata>\n{}\n</tool_metadata>",
+      ) -
+      Buffer.byteLength(JSON.stringify(key)) -
+      4;
+    if (bytes <= remaining) {
+      bounded[key] = value;
+    } else if (remaining >= 256) {
+      // A UTF-8 byte can expand to six ASCII bytes when escaped inside JSON.
+      bounded[key] = truncateHeadTailSafe(
+        typeof value === "string" ? value : encoded,
+        {
+          maxUnits: Infinity,
+          maxBytes: Math.floor(remaining / 6),
+        },
+      ).text;
+    }
+  }
+  return toolMetadataBlock(bounded);
+}
+
+export function recordedOutputFile(
+  value: unknown,
+): OutputFileSnapshot | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const file = value as ToolMetadata;
+  if (file.status === "unavailable") return { status: "unavailable" };
+  if (
+    typeof file.path !== "string" ||
+    !file.path.trim() ||
+    file.path.includes("\0")
+  )
+    return undefined;
   const details = {
     path: file.path,
     sizeBytes: typeof file.sizeBytes === "number" ? file.sizeBytes : 0,
   };
-  return outputFileNotice(
-    file.status === "partial"
-      ? {
-          ...details,
-          status: "partial",
-          reason:
-            file.reason === "size-limit" ? "size-limit" : "stdio-incomplete",
-        }
-      : {
-          ...details,
-          status: file.status === "in-progress" ? "in-progress" : "full",
-        },
-  );
+  if (file.status === "partial")
+    return {
+      ...details,
+      status: "partial",
+      reason: file.reason === "size-limit" ? "size-limit" : "stdio-incomplete",
+    };
+  if (file.status === "full" || file.status === "in-progress")
+    return { ...details, status: file.status };
+  return undefined;
+}
+
+export function modelOutputFileNotice(
+  file: OutputFileSnapshot,
+  maxBytes = 32 * 1024 - 256,
+): string {
+  const notice = outputFileNotice(file);
+  return Buffer.byteLength(JSON.stringify(notice)) <= maxBytes
+    ? notice
+    : "The recorded output path is too long to display.";
 }

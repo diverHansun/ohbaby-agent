@@ -481,7 +481,9 @@ metadata 带 taskAction；只有 output/stop 带单任务 jobId。旧 task_outpu
 |------|----------|------------|
 | 参数验证 | tools（Zod） | ToolScheduler |
 | 执行逻辑 | tools | ToolScheduler |
-| 输出截断 | tools | ToolScheduler |
+| 工具自身的展示与分页 | tools | ToolScheduler |
+| 新工具结果的 64 KiB 出口上限与超限落盘 | ToolScheduler | — |
+| 读取历史时的 64 KiB 上限 | 聊天和摘要共用的结果投影 | — |
 | 权限检查 | ToolScheduler | tools |
 | 状态管理 | ToolScheduler | tools |
 | 并发控制 | ToolScheduler | tools |

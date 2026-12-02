@@ -16,7 +16,10 @@ import {
   type MessageManager,
 } from "../../../../packages/ohbaby-agent/src/core/message/index.js";
 import type { Tool } from "../../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
-import { McpToolMenu } from "../../../../packages/ohbaby-agent/src/mcp/integration/dynamic-tool-menu.js";
+import {
+  collectLoadedMcpToolNames,
+  McpToolMenu,
+} from "../../../../packages/ohbaby-agent/src/mcp/integration/dynamic-tool-menu.js";
 import { createPermissionState } from "../../../../packages/ohbaby-agent/src/permission/index.js";
 import {
   closeDatabase,
@@ -297,6 +300,44 @@ describe("loaded MCP tools rebuilt from SQLite history", () => {
       toolName: A,
     });
     expect(JSON.stringify(call)).not.toContain("MCP tool is not loaded");
+  });
+
+  it("persists overlapping selections from one model step in batch order and restores them after a restart", async () => {
+    const mcp = fakeMcpManager([A, B, C]);
+    const calls = [
+      [A, B],
+      [B, C],
+    ].map((tools, index) => ({
+      index,
+      id: "select" + String(index),
+      name: "select_tools",
+      argumentsDelta: JSON.stringify({ tools }),
+    }));
+    const first = await boot(mcp, [
+      [{ finishReason: "tool_calls", toolCallDeltas: calls }],
+    ]);
+    await first.turn("load the overlapping tools");
+    expect(mcpNames(first.requests.at(-1))).toEqual([A, B, C]);
+    const history = await messageManager.listBySession(SESSION_ID);
+    const selections = history
+      .flatMap((message) => message.parts)
+      .flatMap((part) =>
+        part.type === "tool" &&
+        part.tool === "select_tools" &&
+        part.state.status === "completed"
+          ? [part.state.metadata?.mcpSelection]
+          : [],
+      );
+    expect(selections).toMatchObject([
+      { loaded: [A, B], alreadyLoaded: [] },
+      { loaded: [C], alreadyLoaded: [B] },
+    ]);
+    expect(collectLoadedMcpToolNames(history)).toEqual([A, B, C]);
+    await first.composition.dispose();
+    compositions.splice(0);
+    const second = await boot(mcp);
+    await second.turn("continue");
+    expect(mcpNames(second.requests[0])).toEqual([A, B, C]);
   });
 
   it("keeps loaded tools when their select_tools parts are compacted (T3)", async () => {

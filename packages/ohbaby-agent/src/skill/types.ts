@@ -43,6 +43,7 @@ export interface SkillContent {
   readonly baseDir: string;
   readonly content: string;
   readonly files: readonly string[];
+  readonly filesTruncated?: boolean;
 }
 
 export interface SkillResourceContent {

@@ -1,3 +1,4 @@
+import { toolResultBaseContent } from "../tool-scheduler/result-content.js";
 import { emitDiagnostic, NOOP_LOGGER } from "../../observability/logger.js";
 import { modelRequestFailed } from "../../observability/events.js";
 import { renderReminderText } from "../message/origin.js";
@@ -289,43 +290,6 @@ function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
           rawArgumentsExcerpt: toolCall.rawArgumentsExcerpt,
         }),
   };
-}
-
-function toolResultErrorPayload(
-  error: ToolCallResult["error"],
-): Record<string, unknown> | undefined {
-  if (!error) {
-    return undefined;
-  }
-
-  if (error.details === undefined) {
-    return {
-      type: error.type,
-      message: error.message,
-    };
-  }
-
-  return {
-    type: error.type,
-    message: error.message,
-    details: error.details,
-  };
-}
-
-function toolResultBaseContent(result: ToolCallResult): string {
-  if (result.status === "success" && result.output !== undefined) {
-    return result.output;
-  }
-
-  const payload: Record<string, unknown> = { status: result.status };
-  if (result.output !== undefined) {
-    payload.output = result.output;
-  }
-  if (result.error) {
-    payload.error = toolResultErrorPayload(result.error);
-  }
-
-  return JSON.stringify(payload);
 }
 
 function resultToToolState(

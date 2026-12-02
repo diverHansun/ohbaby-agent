@@ -311,6 +311,95 @@ metadata: wrong`),
     expect(content.files).toEqual(["read-xlsx.ts", "templates/sheet.json"]);
   });
 
+  it("bounds helper listings without hiding sibling or nested skills", async () => {
+    const skillDir = path.join(tempDir, "bounded");
+    const first = path.join(skillDir, "a");
+    await writeFile(
+      path.join(first, "SKILL.md"),
+      skillFile("name: first\ndescription: First skill"),
+    );
+    for (let i = 0; i < 201; i++) {
+      await writeFile(
+        path.join(first, `a-${String(i).padStart(3, "0")}.md`),
+        "helper",
+      );
+    }
+    await writeFile(
+      path.join(first, "nested", "SKILL.md"),
+      skillFile("name: nested\ndescription: Nested skill"),
+    );
+    const last = path.join(skillDir, "z");
+    await writeFile(
+      path.join(last, "SKILL.md"),
+      skillFile("name: last\ndescription: Last skill"),
+    );
+    for (const directory of [
+      "node_modules",
+      "dist",
+      ".venv",
+      "__pycache__",
+      ".git",
+    ]) {
+      await writeFile(path.join(last, directory, "hidden.md"), "ignored");
+    }
+    const deep = "one/two/three/four/five/six/config.txt";
+    await writeFile(path.join(last, deep), "legitimate known resource");
+    await writeFile(path.join(last, "visible.txt"), "visible");
+    const loader = new SkillLoader({
+      directories: [{ path: skillDir, scope: "project" }],
+    });
+    const skills = await loader.scan();
+    expect([...skills.keys()].sort()).toEqual(["first", "last", "nested"]);
+    const firstSkill = skills.get("first");
+    const lastSkill = skills.get("last");
+    if (!firstSkill || !lastSkill) throw new Error("expected skills");
+    const firstContent = await loader.loadContent(firstSkill);
+    expect(firstContent.files).toHaveLength(200);
+    expect(firstContent.filesTruncated).toBe(true);
+    expect(await loader.loadContent(lastSkill)).toMatchObject({
+      files: ["visible.txt"],
+      filesTruncated: true,
+    });
+    expect(await loader.readResource(lastSkill, deep)).toMatchObject({
+      content: "legitimate known resource",
+    });
+  });
+
+  it("rejects oversized and binary skill input before returning text", async () => {
+    const skillDir = path.join(tempDir, "size");
+    const base = path.join(skillDir, "fixture");
+    const manifest = path.join(base, "SKILL.md");
+    const valid = skillFile("name: fixture\ndescription: Fixture skill");
+    await writeFile(manifest, valid);
+    const exact = "a".repeat(2 * 1024 * 1024);
+    await writeFile(path.join(base, "boundary.txt"), exact);
+    await writeFile(path.join(base, "oversized.txt"), exact + "x");
+    await writeFile(path.join(base, "binary.txt"), "introduced\0nul");
+    await writeFile(path.join(base, "clean.txt"), "clean\u0001 content\n");
+    const loader = new SkillLoader({
+      directories: [{ path: skillDir, scope: "project" }],
+    });
+    const skill = (await loader.scan()).get("fixture");
+    if (!skill) throw new Error("expected fixture skill");
+    expect(
+      (await loader.readResource(skill, "boundary.txt")).content.length,
+    ).toBe(exact.length);
+    await expect(loader.readResource(skill, "oversized.txt")).rejects.toThrow(
+      /2 MiB.*read tool/u,
+    );
+    await expect(loader.readResource(skill, "binary.txt")).rejects.toThrow(
+      /binary data/u,
+    );
+    expect(await loader.readResource(skill, "clean.txt")).toMatchObject({
+      content: "clean content\n",
+    });
+    await writeFile(manifest, valid + exact);
+    await expect(loader.loadContent(skill)).rejects.toThrow(
+      /2 MiB.*read tool/u,
+    );
+    expect((await loader.scan()).has("fixture")).toBe(false);
+  });
+
   it("reads helper resources only from inside the skill directory", async () => {
     const skillDir = path.join(tempDir, "project", ".ohbaby", "skill");
     const baseDir = path.join(skillDir, "docs");

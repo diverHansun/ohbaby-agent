@@ -21,7 +21,7 @@
 | 轮次 | 开启日期 | 触发方式 | 聚焦范围 | 主战场模块 | 状态 |
 |---|---|---|---|---|---|
 | [improve-1](./improve-1/00-discussion.md) | 2026-12-01 | 首轮 | LLM 协议与发送层加固（Anthropic `is_error`、摘要 `user` 合并与空文本边界、取消历史回归、空工具结果兜底、历史回放防御、跨厂商 + 同轮 `tool_call_id` 合法化与 `index` 容错、发送层 `sanitizeSurrogates`） | `services/providers`、`core/llm-client`、`core/context`、`core/lifecycle` | [已通过本批验收](./improve-1/05-implementation-acceptance.md) |
-| [improve-2](./improve-2/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-1） | 畸形 JSON 与空/非法工具名软容错（含回放清洗）、前台 `bash` 交错流 30/70 双上限截断（含状态、路径和现有元数据）、源头代理对与 `\x00`/控制字符清洗 | `core/llm-client`、`core/lifecycle`、`core/tool-scheduler`、`core/context`、`shell-jobs`、`tools`、`utils` | 方案已复核，待实施 |
+| [improve-2](./improve-2/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-1） | 畸形 JSON 与空/非法工具名软容错（含回放清洗）、前台 `bash` 交错流 30/70 双上限截断（含状态、路径和现有元数据）、源头代理对与 `\x00`/控制字符清洗 | `core/llm-client`、`core/lifecycle`、`core/tool-scheduler`、`core/context`、`shell-jobs`、`tools`、`utils` | [已通过本批验收](./improve-2/05-implementation-acceptance.md) |
 | [improve-3](./improve-3/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-2） | 跳过 MCP 图片和音频，按类型处理其余资源、新 MCP 结构化结果去重写入正文，旧结果只读补全，最终可见结果按 UTF-8 字节限量、调度器 64 KiB 安全网与 `skill` 防 OOM、MCP 64 字符名 + Schema 兼容 + 确定性排序 | `mcp`、`core/tool-scheduler`、`core/context`、`services/session-storage`、`skill` | 方案已复核，待实施 |
 
 ## 4. 文档地图
@@ -46,7 +46,7 @@
 | [02-optimization-plan-and-change-scope.md](./improve-2/02-optimization-plan-and-change-scope.md) | 分阶段改造契约、出站工具名清洗、Bash 完整结果预算与风险回滚（不含关键改动清单） |
 | [03-reference-projects.md](./improve-2/03-reference-projects.md) | 五个参考项目在 JSON/工具名容错、Bash 截断、模型可见字段选择与文本清洗上的取舍 |
 | [04-test-and-acceptance.md](./improve-2/04-test-and-acceptance.md) | 测试矩阵、回归清单、发布门禁与红队攻击面 |
-| `05-implementation-acceptance.md` | *预留：本轮实施完成后由验收模式写入* |
+| [05-implementation-acceptance.md](./improve-2/05-implementation-acceptance.md) | 实施记录、审查修正和测试结果 |
 
 ### `improve-3/`（MCP 工具结果、资源预算、Schema 兼容与工具排序）
 
@@ -105,5 +105,5 @@
 
 1. 从开发分支的 `5e1575a7` 开 improve-1 工作分支，按本批 `02` 分阶段实施，用本批 `04` 验收。遵循 test-blueprint，优先扩充既有用例。
 2. 每批完成测试和静态检查后，在分批分支提交，用 Pi 的 `magpie/auto/gemini-4-neon`、`xhigh` 审查完成度和代码质量。修正发现、复验并提交，记录该批验收结果，再合回本地开发分支。
-3. improve-2、improve-3 各自从上一批合回后的开发分支创建，沿用相同步骤。第三批合并前，请 `magpie/auto/claude-opus-5-5`（medium）与 Neon 一起审查三个批次的实现和架构。实施中发现明显过度设计、严重的工程取舍或与参考实现相悖的方向，先请两位审查者独立复核，再与用户确认。
+3. improve-2、improve-3 各自从上一批合回后的开发分支创建，沿用相同步骤。第三批合并前，请 `magpie/auto/claude-opus-5-5`（high）复核三个批次的架构和设计，Neon 独立核对实现。实施中发现明显过度设计、严重的工程取舍或与参考实现相悖的方向，先请两位审查者独立复核，再与用户确认。
 4. 三批合回后，使用本地 `tests/models-4-tests.md` 指定的真实端点做端到端验收。对同一次调用核对模型发出的参数、SQLite 记录和下一轮实际送出的请求，沿用现有入口，无需新建 E2E 脚本。

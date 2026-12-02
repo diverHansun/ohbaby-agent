@@ -49,6 +49,21 @@ describe("McpToolSearch", () => {
     expect(results.slice(1).every((result) => result.score < 1)).toBe(true);
   });
 
+  it("breaks equal search scores by case-sensitive tool name", () => {
+    const search = new McpToolSearch(
+      ["mcp_z", "mcp_Z"].map((localName) => ({
+        localName,
+        description: "search",
+        mcpServer: "s",
+        mcpToolName: "lookup",
+      })),
+    );
+    expect(search.search("search", 2).map((hit) => hit.name)).toEqual([
+      "mcp_Z",
+      "mcp_z",
+    ]);
+  });
+
   it("normalizes camel case and indexes Chinese text with bigrams", () => {
     const search = new McpToolSearch([
       {

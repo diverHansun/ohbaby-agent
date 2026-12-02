@@ -511,6 +511,7 @@ describe("Anthropic native continuation through SDK SSE", () => {
   });
 
   it("preserves ordered thinking, signature, redacted data, text and tools in next request", async () => {
+    const old = "mcp_s6_server_t70_" + "x".repeat(70);
     const items = [
       {
         type: "thinking",
@@ -522,7 +523,7 @@ describe("Anthropic native continuation through SDK SSE", () => {
       {
         type: "tool_use",
         id: "call_fixture",
-        name: "odd.tool",
+        name: old,
         input: { city: "Taipei" },
       },
     ];
@@ -555,7 +556,7 @@ describe("Anthropic native continuation through SDK SSE", () => {
       toolCalls: [
         {
           callId: "call_fixture",
-          name: "odd.tool",
+          name: old,
           argumentsJson: '{"city":"Taipei"}',
         },
       ],
@@ -583,7 +584,13 @@ describe("Anthropic native continuation through SDK SSE", () => {
       { role: "user", content: "fixture" },
       {
         role: "assistant",
-        content: [...items.slice(0, -1), { ...items[3], name: "odd_tool" }],
+        content: [
+          ...items.slice(0, -1),
+          {
+            ...items[3],
+            name: "mcp_s6_server_t70_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx_47c41c3b9188",
+          },
+        ],
       },
       {
         role: "user",

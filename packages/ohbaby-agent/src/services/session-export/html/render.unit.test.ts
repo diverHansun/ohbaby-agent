@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { ExportDocument, ExportMessage, ExportPart } from "../types.js";
 import { renderHtml } from "./render.js";
+import { transformMcpResult } from "../../../mcp/integration/tool-adapter.js";
 
 const doms: JSDOM[] = [];
 afterEach(() => {
@@ -234,6 +235,29 @@ describe("standalone session export HTML", () => {
     expect(page.querySelector("main")?.textContent).toContain(
       "remote inline html",
     );
+  });
+
+  it("shows MCP image and audio omission notices in the original order without media", () => {
+    const encoded = Buffer.from("mcp-media-probe").toString("base64");
+    const { output } = transformMcpResult(
+      {
+        content: [
+          { type: "text", text: "before" },
+          { type: "image", mimeType: "image/png", data: encoded },
+          { type: "audio", mimeType: "audio/wav", data: encoded },
+          { type: "text", text: "after" },
+        ],
+      },
+      { serverName: "fixture", toolName: "preview" },
+    );
+    expect(output).toBeDefined();
+    const page = viewer(fixture([tool(output ?? "")]));
+    const body = page.querySelector(".tool-output")?.textContent;
+    expect(body).toMatch(
+      /before\n\[Image omitted:[^\n]+\n\[Audio omitted:[^\n]+\nafter/u,
+    );
+    expect(body).not.toContain(encoded);
+    expect(page.querySelectorAll("main img, main audio")).toHaveLength(0);
   });
 
   it.each(["png", "jpeg", "gif", "webp"])(

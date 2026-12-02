@@ -1,3 +1,4 @@
+import { guardToolOutput } from "./output-guard.js";
 import { CallDelivery, ToolDeliveryError } from "./delivery.js";
 import { RunCleanupTracker, type ToolCleanupState } from "./run-cleanup.js";
 import {
@@ -1668,8 +1669,9 @@ export function createToolScheduler(
     let capacity: CapacityLease | undefined;
     let resourceLease: ResourceLease | undefined;
     let invoked = false;
+    let environment: ToolExecutionEnvironment | undefined;
     try {
-      const environment = executionEnvironmentFor(prepared);
+      environment = executionEnvironmentFor(prepared);
       let params = executionParamsFor(prepared);
       const admission = trustedToolAdmission(tool);
       const capacityKind =
@@ -1787,8 +1789,18 @@ export function createToolScheduler(
         },
       );
       if (isStopped(call, controller)) return makeCancelledResult(call);
+      const bounded = await guardToolOutput(
+        call.toolName,
+        {
+          ...output,
+          callId: call.callId,
+          status: "success",
+        },
+        environment,
+      );
+      if (isStopped(call, controller)) return makeCancelledResult(call);
       transition(call, "success");
-      return makeResult(call, "success", output);
+      return makeResult(call, "success", bounded);
     } catch (error) {
       if (error instanceof ToolDeliveryError) throw error;
       if (error instanceof AdmissionChangedError) throw error;
@@ -1807,20 +1819,28 @@ export function createToolScheduler(
         controller.signal.aborted
       )
         return makeCancelledResult(call);
+      const bounded = await guardToolOutput(
+        call.toolName,
+        {
+          callId: call.callId,
+          status: "error",
+          metadata:
+            isRecord(error) && isRecord(error.metadata)
+              ? { ...error.metadata, uiToolSource: tool.source }
+              : undefined,
+          error: createError(
+            "ExecutionError",
+            error instanceof ResourceUnavailableError
+              ? "Tool not executed: a previous operation has unconfirmed cleanup and related resources remain protected. Continue independent work; if blocked, explain the reason to the user; do not automatically retry, poll, or repeatedly kill."
+              : errorMessage(error),
+            error,
+          ),
+        },
+        environment,
+      );
+      if (isStopped(call, controller)) return makeCancelledResult(call);
       transition(call, "error");
-      return makeResult(call, "error", {
-        metadata:
-          isRecord(error) && isRecord(error.metadata)
-            ? { ...error.metadata, uiToolSource: tool.source }
-            : undefined,
-        error: createError(
-          "ExecutionError",
-          error instanceof ResourceUnavailableError
-            ? "Tool not executed: a previous operation has unconfirmed cleanup and related resources remain protected. Continue independent work; if blocked, explain the reason to the user; do not automatically retry, poll, or repeatedly kill."
-            : errorMessage(error),
-          error,
-        ),
-      });
+      return makeResult(call, "error", bounded);
     } finally {
       // Ownership can be transferred synchronously by the invocation callback.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition

@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "./ordering.js";
 import { McpClient } from "./client.js";
 import type {
   McpCallToolResult,
@@ -128,12 +129,16 @@ export class McpManager<TTool> {
       }
       listAttempts += 1;
       const tools: TTool[] = [];
-      for (const [serverName, client] of this.clients) {
+      for (const [serverName, client] of [...this.clients].sort(
+        ([left], [right]) => compareCodeUnits(left, right),
+      )) {
         try {
           const config = this.serverConfigs.get(serverName) ?? client.config;
           const definitions = await client.listTools();
           if (this.clients.get(serverName) !== client) continue;
-          for (const tool of definitions) {
+          for (const tool of [...definitions].sort((left, right) =>
+            compareCodeUnits(left.name, right.name),
+          )) {
             if (shouldIncludeTool(tool, config)) {
               tools.push(this.adaptTool(tool, client));
             }

@@ -1,3 +1,4 @@
+import { toolParameterSchema } from "./tool-schema.js";
 import { parseToolArguments } from "./tool-arguments.js";
 import { sanitizeReplayToolName } from "./tool-name.js";
 import { normalizeReplayToolCallIds } from "./tool-call-id.js";
@@ -101,7 +102,7 @@ function buildRequestParams(
       function: {
         name: tool.name,
         description: tool.description,
-        parameters: tool.inputSchema,
+        parameters: toolParameterSchema(tool.inputSchema),
       },
     }));
   }
