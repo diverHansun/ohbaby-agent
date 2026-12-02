@@ -16,7 +16,7 @@ import {
   SUMMARY_AGENT_NAME,
 } from "./constants.js";
 import type { CompactionThresholds } from "./constants.js";
-import { COMPRESSION_PROMPT } from "./compression-prompt.js";
+import { buildCompressionPrompt } from "./compression-prompt.js";
 import { ContextEvent } from "./events.js";
 import { appendFileOpsSummary, extractFileOps } from "./file-ops.js";
 import { isActivePart } from "./filters.js";
@@ -127,6 +127,7 @@ type CommittableSummaryCandidate = Extract<
 >;
 
 interface CompactionRequest {
+  readonly instructions?: string;
   readonly promptCacheSessionId?: string;
   readonly request: PreparedModelRequest;
   readonly reasoning?: PrepareTurnInput["reasoning"];
@@ -671,6 +672,7 @@ function bindModel(
   function summaryRequest(
     request: PreparedModelRequest,
     bodyTokens = SUMMARY_BODY_TOKENS,
+    instructions?: string,
   ): PreparedModelRequest {
     const reasoning = request.settings?.reasoning;
     const maxTokens =
@@ -688,7 +690,10 @@ function bindModel(
         : { settings: { ...request.settings, maxTokens } }),
       messages: [
         ...request.messages,
-        { role: "user" as const, content: COMPRESSION_PROMPT },
+        {
+          role: "user" as const,
+          content: buildCompressionPrompt(instructions),
+        },
       ],
     });
   }
@@ -808,6 +813,7 @@ function bindModel(
         tools: req.tools,
       }),
       bodyTokens,
+      req.instructions,
     );
   }
 
@@ -921,7 +927,7 @@ function bindModel(
       // Preserve the ordinary prepared bytes when no history was removed.
       const preparedRequest =
         readHistory.length === sourceHistory.length
-          ? summaryRequest(req.request, bodyTokens)
+          ? summaryRequest(req.request, bodyTokens, req.instructions)
           : requestForSummaryHistory(req, readHistory, bodyTokens);
       const settings = preparedRequest.settings;
       candidate = {
@@ -1353,7 +1359,11 @@ function bindModel(
   async function runCompactionCore(
     req: AcceptedCompactionRequest,
   ): Promise<CompactionOutcome> {
-    const preparedSummary = summaryRequest(req.request);
+    const preparedSummary = summaryRequest(
+      req.request,
+      undefined,
+      req.instructions,
+    );
     const summaryCapacity = summaryUsage(preparedSummary, req);
     const ordinaryOutput =
       req.request.settings?.maxTokens ??
@@ -1597,6 +1607,9 @@ function bindModel(
     options.bus.publish(ContextEvent.CompactionStarted, {
       ...identity,
       attemptId,
+      ...(req.instructions
+        ? { instructionsLength: req.instructions.length }
+        : {}),
     });
     try {
       const outcome = await runCompactionCore({ ...req, attemptId });
@@ -1649,6 +1662,7 @@ function bindModel(
     const usageBefore = preparedBefore.usage;
     const outcome = await runCompaction({
       request: preparedBefore.request,
+      instructions: input.instructions?.trim() || undefined,
       reasoning: input.reasoning,
       assembled,
       contextScopeId: input.contextScopeId,

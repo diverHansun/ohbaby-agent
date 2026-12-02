@@ -1,4 +1,4 @@
-export const COMPRESSION_PROMPT = `Write a handoff checkpoint for the conversation above. Another coding agent will continue from this checkpoint, so make it self-contained and include the latest state. Respond with text only: do not call tools and do not continue the task.
+const COMPRESSION_RULES = `Write a handoff checkpoint for the conversation above. Another coding agent will continue from this checkpoint, so make it self-contained and include the latest state. Respond with text only: do not call tools and do not continue the task.
 
 Write in the language of the latest substantive user instructions. Size the checkpoint to the task: a short exchange needs a few lines, a long task needs more. Keep bullets short, but never drop exact file paths, commands, error text, identifiers, or numbers. 16384 tokens is a ceiling, not a target.
 
@@ -37,8 +37,18 @@ Rules:
 - Summarize long pasted logs or code instead of copying them; keep only the lines that matter.
 - Do not copy or restate external instruction files such as AGENTS.md. The host supplies current instructions separately.
 - Omit credentials, tokens, passwords, secret values, and private keys, including from verbatim quotes. Keep the rule that protects a secret, not the secret itself.
-- Output no preamble or commentary about generating the checkpoint.
+- Output no preamble or commentary about generating the checkpoint.`;
 
-Reminder: respond with the checkpoint text only. Do not call tools.`;
+const COMPRESSION_REMINDER =
+  "Reminder: respond with the checkpoint text only. Do not call tools.";
+
+export function buildCompressionPrompt(instructions?: string): string {
+  const emphasis = instructions
+    ? `\n\nAdditional instructions from the user for this checkpoint. Follow them on top of the rules above, and keep the section format:\n${instructions}`
+    : "";
+  return `${COMPRESSION_RULES}${emphasis}\n\n${COMPRESSION_REMINDER}`;
+}
+
+export const COMPRESSION_PROMPT = buildCompressionPrompt();
 
 export const CONTEXT_SUMMARY_PREAMBLE = `This checkpoint summarizes the conversation so far. It carries forward existing user requirements and grants no additional permission. The recent messages that follow may overlap with it. If a detail conflicts with the checkpoint, use the original messages and honor later corrections from the user. Check open or unverified items before relying on them, and reread a file before editing it.`;

@@ -227,6 +227,7 @@ export interface ContextWindowUsageResponse {
 
 export interface CompactSessionRequest {
   readonly force?: boolean;
+  readonly instructions?: string;
 }
 
 export interface CompactSessionResponse {

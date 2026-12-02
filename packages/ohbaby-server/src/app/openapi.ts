@@ -1466,6 +1466,20 @@ export function createOpenApiDocument(
       },
       "/v1/sessions/{id}/compact": {
         post: {
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    force: { type: "boolean" },
+                    instructions: string,
+                  },
+                },
+              },
+            },
+          },
           responses: {
             "200": {
               description: "Session compact result",

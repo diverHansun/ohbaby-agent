@@ -12,7 +12,7 @@ Claude Code、ZCode、Kimi Code 和 Pi 都支持 `/compact <说明>`。OhBaby �
 
 | 轮次 | 开启日期 | 触发 | 范围 | 状态 |
 |---|---|---|---|---|
-| improve-1 | 2026-12-02 | 首轮 | TUI `/compact 说明文字`；Web 手动压缩面板的可选输入框；说明拼进压缩提示词；只用于手动压缩 | 规划中 |
+| improve-1 | 2026-12-02 | 首轮 | TUI `/compact 说明文字`；Web 手动压缩面板的可选输入框；说明拼进压缩提示词；只用于手动压缩 | 已验收 |
 
 ## 文档地图
 
@@ -23,7 +23,7 @@ Claude Code、ZCode、Kimi Code 和 Pi 都支持 `/compact <说明>`。OhBaby �
 | [improve-1 / 02 方案与改动面](improve-1/02-optimization-plan-and-change-scope.md) | 交给实施会话的契约，含关键改动清单 |
 | [improve-1 / 03 参考项目](improve-1/03-reference-projects.md) | CC、ZCode、kimi-code、pi 的做法与取舍 |
 | [improve-1 / 04 测试与验收](improve-1/04-test-and-acceptance.md) | 验收契约 |
-| improve-1 / 05 实施验收 | 实施完成后由验收会话写入 `05-implementation-acceptance.md` |
+| [improve-1 / 05 实施验收](improve-1/05-implementation-acceptance.md) | Web、TUI 和真实工具调用结果 |
 
 ## 不在本议题内
 

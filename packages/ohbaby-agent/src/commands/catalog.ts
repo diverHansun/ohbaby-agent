@@ -140,7 +140,7 @@ const BUILTIN_COMMANDS: readonly UiCommandSpec[] = [
     path: ["compact"],
     aliases: [],
     acceptsArguments: true,
-    argsHint: "[--session_id <id>] [--force]",
+    argsHint: "[instructions]",
     argumentMode: "argv",
     category: "session",
     description: "Compact the current session context",

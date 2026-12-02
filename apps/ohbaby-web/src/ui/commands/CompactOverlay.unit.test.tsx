@@ -55,6 +55,17 @@ describe("CompactOverlayBody", () => {
       );
       expect(meter?.className).toBe("is-high");
       expect(meter?.style.width).toBe("100%");
+      const gauge = container.querySelector('[role="meter"]');
+      expect(gauge?.getAttribute("aria-valuenow")).toBe("100");
+      expect(gauge?.getAttribute("aria-valuetext")).toBe(
+        "112% of context window",
+      );
+      expect(container.querySelector(".ohb-compact-tokens em")?.className).toBe(
+        "is-high",
+      );
+      expect(container.querySelector("input")?.placeholder).toBe(
+        "What to keep (optional)",
+      );
     } finally {
       act(() => {
         root.unmount();
@@ -68,6 +79,7 @@ describe("CompactOverlayBody", () => {
       getContextWindowUsage: (): Promise<null> => Promise.resolve(null),
     };
     const container = document.createElement("div");
+    document.body.append(container);
     const root = createRoot(container);
     const render = (compacting: boolean): void => {
       root.render(
@@ -88,19 +100,24 @@ describe("CompactOverlayBody", () => {
           .querySelector<HTMLButtonElement>('button[title="Compact session"]')
           ?.click(),
       );
-      expect(onCompact).toHaveBeenCalledWith("session");
+      expect(onCompact).toHaveBeenCalledWith("session", undefined);
+      // Usage never arrived: the block stays as a quiet placeholder, no meter.
+      expect(container.textContent).toContain("Reading usage…");
+      expect(container.querySelector('[role="meter"]')).toBeNull();
       await flush(() => {
         render(true);
       });
       const button = container.querySelector<HTMLButtonElement>(
         'button[title="Compact session"]',
       );
+      expect(container.querySelector("input")?.disabled).toBe(true);
       expect(button?.disabled).toBe(true);
       expect(button?.textContent).toBe("Compacting…");
     } finally {
       act(() => {
         root.unmount();
       });
+      container.remove();
     }
   });
 });
@@ -129,12 +146,14 @@ describe("StructuredCommandOverlay compact", () => {
           />,
         );
       });
-      await flush(() =>
-        container
-          .querySelector<HTMLButtonElement>('button[title="Compact session"]')
-          ?.click(),
+      const input = container.querySelector("input");
+      if (!input?.form) throw new Error("Missing compact form");
+      input.value = "  Keep the release number  ";
+      await flush(() => input.form?.requestSubmit());
+      expect(onCompact).toHaveBeenCalledWith(
+        "session",
+        "Keep the release number",
       );
-      expect(onCompact).toHaveBeenCalledWith("session");
       expect(onClose).toHaveBeenCalledTimes(1);
     } finally {
       act(() => {
@@ -143,7 +162,7 @@ describe("StructuredCommandOverlay compact", () => {
     }
   });
 
-  it("focuses Compact session on open, or Close when there is no session", async () => {
+  it("focuses the optional instructions on open, or Close when there is no session", async () => {
     const client = {
       getContextWindowUsage: (): Promise<null> => Promise.resolve(null),
     } as unknown as Parameters<typeof StructuredCommandOverlay>[0]["client"];
@@ -169,9 +188,7 @@ describe("StructuredCommandOverlay compact", () => {
       await flush(() => {
         render("session");
       });
-      expect(document.activeElement?.getAttribute("title")).toBe(
-        "Compact session",
-      );
+      expect(document.activeElement).toBe(container.querySelector("input"));
       await flush(() => {
         render(undefined);
       });

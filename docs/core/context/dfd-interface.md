@@ -206,7 +206,7 @@ prepareTurn(input: PrepareTurnInput): Promise<PreparedTurn>
 compact(sessionId: string, options: CompactOptions): Promise<CompactResult>
 ```
 
-manual 与 automatic 共用 projection/measurement。公开 UI manual compact 当前只允许 primary，但 core contract 同样携带可选 `contextScopeId`，供内部对称测试。
+manual 与 automatic 共用 projection/measurement。手动请求可附说明，容量检查、发送和裁剪后的重建都把同一条说明放进本次提示词。下一次自动或空说明手动请求使用默认提示词。公开 UI manual compact 当前只允许 primary，但 core contract 同样携带可选 `contextScopeId`，供内部对称测试。
 
 ### 7.5.1 Atomic compaction commit
 

@@ -124,6 +124,7 @@ export interface CommandSessionProvider {
 
 export interface CommandCompactProvider {
   compactSession(input: {
+    readonly instructions?: string;
     readonly sessionId?: string;
     readonly force?: boolean;
     readonly signal?: AbortSignal;

@@ -175,6 +175,7 @@ export type CompressionResult =
 export type CompactStatus = "not-needed" | "compacted" | "failed" | "inflated";
 
 export interface CompactOptions {
+  readonly instructions?: string;
   readonly runModel: ContextModel;
   readonly signal?: AbortSignal;
   readonly requestSettings?: PreparedRequestSettings;

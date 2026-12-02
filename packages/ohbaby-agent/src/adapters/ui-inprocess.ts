@@ -4730,6 +4730,7 @@ export function createInProcessUiBackendClient(
         workdir,
         signal: compactOptions.signal,
         force: compactOptions.force ?? true,
+        instructions: compactOptions.instructions,
         reasoning: await sessionReasoningPreference(target.sessionId),
         projectRoot: target.projectRoot,
         sessionId: target.sessionId,

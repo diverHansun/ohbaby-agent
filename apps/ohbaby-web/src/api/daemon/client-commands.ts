@@ -193,6 +193,9 @@ export class ClientCommands {
       sessionId,
       {
         ...(options.force === undefined ? {} : { force: options.force }),
+        ...(options.instructions === undefined
+          ? {}
+          : { instructions: options.instructions }),
       },
       { signal: options.signal },
     );
