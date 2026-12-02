@@ -79,13 +79,14 @@ describe("shell output files", () => {
     "fits one %s result in chat and summary, including file, status and metadata",
     async (label, character, count) => {
       await start();
-      const source =
-        "BEGIN " +
-        character.repeat(count) +
-        " unique stderr error\nExit code: 1";
-      child.stdout.emit("data", "BEGIN " + character.repeat(count));
-      child.stderr.emit("data", " unique stderr error\nExit code: 1");
       const cancelled = label === "user cancelled";
+      const stdout = "BEGIN " + character.repeat(count);
+      const stderr =
+        " unique stderr error\nExit code: 1" +
+        (cancelled ? "\nCommand was cancelled." : "");
+      const source = stdout + stderr;
+      child.stdout.emit("data", stdout);
+      child.stderr.emit("data", stderr);
       if (cancelled) await registry.kill("job", "session", undefined, "user");
       child.emit("exit", 1, null);
       child.emit("close", 1, null);
@@ -141,11 +142,10 @@ describe("shell output files", () => {
       expect(chat).toContain(path.join(directory, "job.log"));
       expect(chat).toContain("unique stderr error");
       expect(chat).toContain(result.output);
+      expect(chat.match(/Exit code: 1/gu)).toHaveLength(2);
       if (cancelled) {
         expect(chat.match(/Tool execution aborted by user/gu)).toHaveLength(1);
-        expect(chat).not.toContain("Command was cancelled.");
-      } else {
-        expect(chat.match(/Exit code: 1/gu)).toHaveLength(2);
+        expect(chat.match(/Command was cancelled\./gu)).toHaveLength(1);
       }
       const parts =
         /^([\s\S]+)\n\.\.\. \[results truncated: (\d+) UTF-16 units omitted\] \.\.\.\n([\s\S]+?)\n\n(?:Full|Partial) output/u.exec(

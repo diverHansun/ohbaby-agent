@@ -494,44 +494,48 @@ export function formatToolResultContentForModel(input: {
     const full = [input.content, footer].filter(Boolean).join("\n\n");
     if (fitsBashBudget(full)) return full;
     // Older histories and previously untruncated results may still need fitting.
-    const file = nestedMetadata(input.metadata, "outputFile");
-    if (typeof file?.path !== "string") {
-      return fitForegroundBashReplay(input.content, footer);
-    }
-    const details = {
-      path: file.path,
-      sizeBytes: typeof file.sizeBytes === "number" ? file.sizeBytes : 0,
-    };
-    const log = outputFileNotice(
-      file.status === "partial"
-        ? {
-            ...details,
-            status: "partial",
-            reason:
-              file.reason === "size-limit" ? "size-limit" : "stdio-incomplete",
-          }
-        : {
-            ...details,
-            status: file.status === "in-progress" ? "in-progress" : "full",
-          },
+    const log = replayBashLogNotice(
+      nestedMetadata(input.metadata, "outputFile"),
     );
-    const logSuffix = "\n\n" + log;
-    const body = input.content.endsWith(logSuffix)
-      ? input.content.slice(0, -logSuffix.length)
-      : input.content;
-    return fitForegroundBashReplay(body, log + "\n\n" + footer);
+    const logSuffix = log ? "\n\n" + log : "";
+    const body =
+      logSuffix && input.content.endsWith(logSuffix)
+        ? input.content.slice(0, -logSuffix.length)
+        : input.content;
+    const suffix = logSuffix + "\n\n" + footer;
+    return (
+      truncateHeadTailSafe(body, {
+        maxUnits: BASH_OUTPUT_MAX_UNITS - suffix.length,
+        maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(suffix),
+      }).text + suffix
+    );
   }
   return [input.content, input.abortedError, block]
     .filter(Boolean)
     .join("\n\n");
 }
 
-function fitForegroundBashReplay(body: string, footer: string): string {
-  const suffix = "\n\n" + footer;
-  return (
-    truncateHeadTailSafe(body, {
-      maxUnits: BASH_OUTPUT_MAX_UNITS - suffix.length,
-      maxBytes: TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(suffix),
-    }).text + suffix
+function replayBashLogNotice(
+  file: ToolMetadata | undefined,
+): string | undefined {
+  if (file?.status === "unavailable")
+    return outputFileNotice({ status: "unavailable" });
+  if (typeof file?.path !== "string") return undefined;
+  const details = {
+    path: file.path,
+    sizeBytes: typeof file.sizeBytes === "number" ? file.sizeBytes : 0,
+  };
+  return outputFileNotice(
+    file.status === "partial"
+      ? {
+          ...details,
+          status: "partial",
+          reason:
+            file.reason === "size-limit" ? "size-limit" : "stdio-incomplete",
+        }
+      : {
+          ...details,
+          status: file.status === "in-progress" ? "in-progress" : "full",
+        },
   );
 }
