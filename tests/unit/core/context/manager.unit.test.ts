@@ -5,6 +5,7 @@ import {
   type TestCompactOptions as CompactOptions,
 } from "../../../fixtures/model-fixtures.js";
 import { describe, expect, it, vi } from "vitest";
+import { CONTEXT_SUMMARY_PREAMBLE } from "../../../../packages/ohbaby-agent/src/core/context/compression-prompt.js";
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
 import {
   createInMemoryMessageStore,
@@ -699,8 +700,7 @@ describe("ContextManager", () => {
     expect(messages).toEqual([
       {
         role: "user",
-        content:
-          "<context_summary>\n## Goal\n- Continue compact work.\n</context_summary>",
+        content: `${CONTEXT_SUMMARY_PREAMBLE}\n\n<context_summary>\n## Goal\n- Continue compact work.\n</context_summary>`,
       },
       { role: "user", content: "continue" },
     ]);

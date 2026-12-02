@@ -14,6 +14,7 @@ import {
   estimateContextOccupancyComposition,
   estimatePreparedRequestHeuristic,
 } from "./token-estimation.js";
+import { CONTEXT_SUMMARY_PREAMBLE } from "./compression-prompt.js";
 import { serializeForLlm } from "./serializer.js";
 import { toModelTools } from "../agents/runner.js";
 import { estimateTokensForText } from "../../services/llm-model/tokenCounting.js";
@@ -82,10 +83,13 @@ it("records canonical totals and all seven buckets after retiring Chat measureme
     activeReasoningByMessageId,
     toolDefinitions: definitions,
   };
-  // Removing four nested tool envelopes, two call envelopes/IDs and the old
-  // reasoning key removes 184 ASCII characters: 1417 → 1233, 363 → 317 tokens.
+  const preamble = JSON.stringify(CONTEXT_SUMMARY_PREAMBLE + "\n\n").slice(
+    1,
+    -1,
+  );
+  const preambleTokens = estimateTokensForText(preamble);
   expect(estimatePreparedRequestHeuristic(request, characterCounter())).toBe(
-    1233,
+    1233 + preamble.length,
   );
   expect(
     estimateContextOccupancyComposition(input, characterCounter()),
@@ -95,14 +99,14 @@ it("records canonical totals and all seven buckets after retiring Chat measureme
     mcp: 148,
     skills: 138,
     conversation: 292,
-    "summarized-conversation": 82,
+    "summarized-conversation": 82 + preamble.length,
     "subagent-exchanges": 212,
   });
   expect(
     estimatePreparedRequestHeuristic(request, {
       estimateTokens: estimateTokensForText,
     }),
-  ).toBe(317);
+  ).toBe(317 + preambleTokens);
   expect(
     estimateContextOccupancyComposition(input, {
       estimateTokens: estimateTokensForText,
@@ -113,7 +117,7 @@ it("records canonical totals and all seven buckets after retiring Chat measureme
     mcp: 37,
     skills: 35,
     conversation: 80,
-    "summarized-conversation": 21,
+    "summarized-conversation": 21 + preambleTokens,
     "subagent-exchanges": 56,
   });
 });

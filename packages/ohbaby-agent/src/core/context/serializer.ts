@@ -8,6 +8,7 @@ import type { ModelMessage } from "ohbaby-llm";
 import type { MessageWithParts, Part, ToolPart } from "../message/index.js";
 import { isInterruptionFactPart } from "../message/interruption.js";
 import { isSystemReminderMessage } from "../message/origin.js";
+import { CONTEXT_SUMMARY_PREAMBLE } from "./compression-prompt.js";
 import { isActivePart } from "./filters.js";
 import {
   selectActiveInterruptionText,
@@ -72,7 +73,7 @@ function serializeMessageForLlm(
     return [
       {
         role: "user",
-        content: `<context_summary>\n${summary}\n</context_summary>`,
+        content: `${CONTEXT_SUMMARY_PREAMBLE}\n\n<context_summary>\n${summary}\n</context_summary>`,
       },
     ];
   }
