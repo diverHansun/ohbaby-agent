@@ -1,4 +1,4 @@
-# 2. 优化方案与改动面（improve-2：工具参数与空/非法工具名容错、Bash 双上限头尾截断与工具元数据精简）
+# 2. 优化方案与改动面（improve-2：工具参数与空/非法工具名容错、Bash 双上限头尾截断与文本清洗）
 
 > 本文是交给后续实施会话的规划契约（本规划会话不写代码）。前置依赖：[improve-1](../improve-1/02-optimization-plan-and-change-scope.md)。按用户要求省略 §2.9 关键改动清单。
 
@@ -6,7 +6,7 @@
 
 ## 2.1 方案总览
 
-本轮打通四条高频实用改进，分别落在源头编码/控制字符安全、畸形 JSON 与空/非法工具名容错、前台 `bash` 双上限交错流塑造、以及精简内置工具的模型投影 四个清晰边界内：
+本轮分三阶段实施，分别处理文本截断和清洗、工具参数与名称容错，以及前台 Bash 的输出。
 
 ```text
 1. 源头文本与代理对安全：
@@ -34,16 +34,7 @@
    stdout / stderr 输入：原始字节写日志；模型正文按流分别解码和去 ANSI，再按到达顺序合并
      ├─> <jobId>.log (10 MiB CappedOutputFile，不变；超 10 MiB 提示诚实注明仅存前 10 MiB)
      ├─> job.tail (32 KiB，后台任务/自动转后台契约，不变)
-     └─> 前台最终正文 ≤ 32,000 个 UTF-16 单元且 ≤ 64 KiB UTF-8；先计入必要提示和分隔符，剩余空间按 30/70 留头尾
-
-4. 精简内置工具的模型投影
-   - bash: exit 0 零尾行；异常前台补纯文本尾行（Exit code / Killed by signal / timed out / cancelled / cleanup）
-           显式 run_in_background: true 返回带 job_id 的纯文本回执
-   - task(output|stop): shellJobStatusLine() 补终态 exitCode 与 signal
-   - task(list): 有下一页时通过现有投影提供实际 nextCursor，列表正文只发一份
-   - read/write/edit: 通过现有投影传真实的 mtimeMs，保留原精度
-   - 聊天与摘要共用 formatToolResultContentForModel；有独有字段才输出标签
-   - 历史行缺少正文事实时从已有 metadata 补全；MCP 大结果在 improve-3 封顶
+     └─> 聊天与摘要中的单条 Bash 结果：含现有标签、异常状态、日志路径与分隔符，最多 32,000 个 UTF-16 单元且最多 64 KiB UTF-8，剩余额度按 30/70 留头尾
 ```
 
 ---
@@ -55,10 +46,8 @@
 | 畸形 JSON 是直接报错还是 `repairJson` | **不做静默修补**：先剥离可选前导 BOM `\uFEFF`，仅 `""`（含纯空白）视为 `{}`；其余语法错误或非 plain object（`null`/`[]`/原始值）标记 `parseError` | 遵循 `opencode` / `kimi-code` 原则，防止猜测性修补把 `edit`/`bash` 的代码参数悄悄改错；把错误原因与前 1,024 字符原始摘录返给模型最安全 | 像 `pi` 一样自动 `repairJson` | 模型偶发少个引号时会多消耗 1 轮自纠，但零静默误操作风险 |
 | `modelState` / `native.items` 在含空串或畸形调用的步骤如何处理 | **同步占位 `{}`**：由 `streaming.ts` 统一归口，在 `ModelStateSchema.parse` / `validateNativeProjection` 之前将所有空串、纯空白、畸形或非对象项在 `nativeOutput.items` 与 `ToolPart.state.input` 同步落为 `{}` / `"{}"` | 既保住同一步里的 Anthropic `thinking` 签名和 Responses `reasoning` `encrypted_content`，又避免空串 `""` 炸穿 `native-state.ts:185`（`JSON.parse("")`）与 `store.ts:596-605` | 仅对 `parseError` 规整（会漏掉 `""`/`"   "` 触发断流）或整步丢弃 `modelState` | Responses 的 `native.items` 中该项由空串/坏串变为 `"{}"`（在 `store: false` 无状态回放模式下完全合法） |
 | 空工具名与非法/超长工具名的回放方案 | **数据库原样存 + Provider 出站按 `declaredToolNames` 清洗**（`sanitizeReplayToolName`，在 `validateNativeProjection` 之后作用于 `nativeOutput.items` 克隆副本和 fallback `toolCalls`） | 一次兜住空串 `""`、纯空白 `"   "`、非法字符（`"functions.read"`）和 > 64 字符四类坏工具名；零 DB 迁移、零 `providerToolName` 元数据污染、不撞 `validateNativeProjection`；且 3 条协议工具结果只按 `call_id` 配对不带 `name` | 像 `ZCode` 在落库层改写成 `"empty_tool_name"` + `metadata.providerToolName`（撞 `validateNativeProjection` 且防不住非法字符/>64 字符） | 需同步放宽流式与 `store.ts:599` 非空硬抛（非字符串 `name` 仍报错；缺 ID 按协议区分，Chat 沿用 improve-1） |
-| 前台 `bash` 头尾比例与双上限 | stdout、stderr 独立解码后按到达顺序合流。对最终工具正文同时限制 UTF-16 长度与 UTF-8 字节数；超限时先为必要提示留出预算，再按约 30/70 分给头尾 | 既保留开头上下文和尾部报错，也避免长中文日志加上退出码和路径后超过 64 KiB | 仅对命令正文截断后再追加提示 | 更新前台 Bash 顺序与最终返回值的测试 |
+| 前台 `bash` 头尾比例与双上限 | stdout、stderr 独立解码后按到达顺序合流。对聊天与摘要实际收到的完整 Bash 工具结果执行双上限，现有 `<tool_metadata>`、必要提示与分隔符都占用预算 | 保留开头和尾部报错，长文本加上标签及路径后仍符合上限 | 只限制命令输出正文 | 通过既有聊天和摘要路径检查最终结果 |
 | Bash 的 ANSI 与控制字符 | 给模型的 Bash 正文先移除完整 ANSI 序列，再清理 NUL 等危险控制字符，保留制表符、换行和回车。按流处理，清洗后再计量和截断 | 模型能读到原始报错文字，转义序列也不会占正文预算 | 把 ESC 当普通控制字符直接删除，留下可见的颜色码残片 | 在每根输出管道末尾短暂保留有界的未完成序列；日志写原始字节，`read` 继续遵循文件读取契约 |
-| `<tool_metadata>` | 保留聊天与摘要共用的投影，按工具剔除重复字段 | 旧会话和新会话都能拿到继续操作的事实 | 取消标签后为每个工具重写正文和历史兼容逻辑 | 精简字段后，旧历史生成的请求前缀可能变化 |
-| `mtimeMs` | 保留有值的原始数值，模型可直接填写 `expected_mtime_ms` | 空文件、越界读取和小数毫秒都要支持 | 给每份文件正文加时间戳尾行 | 沿用现有覆盖写入契约 |
 
 ---
 
@@ -134,41 +123,17 @@
   - `packages/ohbaby-agent/src/shell-jobs/registry.ts`：
     - 前台任务不再维护分离的 `stdout` / `stderr` 字符串和每块独立 `chunk.toString("utf8")`。
     - stdout、stderr 各自流式解码，兼容字节块与已有测试的字符串块，结束时刷新解码器。两根管道分别处理 ANSI：在同一管道的下一个块到达时续接未完序列，只保留有界的尾部状态。完整移除转义序列后，再清理危险控制字符、按到达顺序写入头尾缓冲。磁盘日志直接接收原始块，沿用 10 MiB 上限。
-      - 在前台 Bash 组装最终工具正文的位置统一结算双上限：`output.length <= 32_000` 且 `Buffer.byteLength(output, "utf8") <= 65_536`。短输出连同必要状态行能放下时完整返回，不加省略标记或日志提示。
-      - 需要截断时，先按实际文本为退出状态、省略标记（含实际略去的 UTF-16 单元数）、日志位置或不可用提示及换行留足两种预算。剩余额度约 30% 留头、70% 留尾，沿用换行对齐与代理对安全切片。最终结果保留尾部报错、异常状态和日志提示；这些信息只拼一次，全部计入上限。转后台失败时，Bash 最后添加的停止原因和清理状态也参与预算；超长的动态错误说明可缩短。
+      - 以普通聊天和摘要里模型实际读到的单条 Bash 结果为准，要求 `result.length <= 32_000` 且 `Buffer.byteLength(result, "utf8") <= 65_536`。复用现有共享投影计算 `<tool_metadata>` 的实际文本（标签、转义后的 JSON 和分隔符均计入）。若现有投影、输出和必要状态能完整放下，就保留全部输出。
+      - 需要截断时先为现有投影、实际退出状态、省略标记（含略去的 UTF-16 单元数）、日志位置或不可用提示及换行留足空间。剩余额度约 30% 留头、70% 留尾，沿用换行对齐与代理对安全切片。转后台失败时，Bash 最后添加的停止原因和清理状态也参与预算；超长动态错误说明可缩短。
+    - 前台命令正常以 0 退出、清理已确认时保留现有成功正文。非 0 退出、信号终止、硬超时、取消或清理未确认时，正文显示对应的必要状态，例如 `Exit code: 1`。普通非 0 退出沿用 `completed`。模型结果按上述预算呈现退出状态。终端依据已有的结构化退出码显示一次系统状态，保留命令输出中的同文行，避免按文本匹配去重。
     - 后台分支（含自动转后台）保持 32 KiB `job.tail`，其 `truncated` 仅依据 `job.outputBytes > job.tail.length` 判断，不被前台头缓冲状态污染，且输出亦经 `sanitizeToolText()` 清洗。
   - `packages/ohbaby-agent/src/utils/capped-output-file.ts`：`CappedOutputFile` 10 MiB 留头落盘行为不变，将 `outputFileNotice` 在 `reason === "size-limit"` 时的提示文案改诚实（明确注明 *"only the first 10 MiB were saved; output beyond 10 MiB is not in this file"*）。
+  - `write` 的参数说明补一句：覆盖已有文件时传入最近一次读取所得的 `mtimeMs` 作为 `expected_mtime_ms`，新建文件时可省略。沿用现有校验。
   - `packages/ohbaby-agent/src/tools/bash.unit.test.ts`：更新 `L321-L344` 旧顺序测试为验证时间交错输出，并补齐 30/70 头尾保留、双上限纯中文严格 ≤ 64 KiB、大 `stdout` + 尾 `stderr`、双管道穿插跨 chunk UTF-8、100 KiB 单行不退化、`\x00` 剥离与 10 MiB `size-limit` 诚实提示单测。
 - **完成定义（DoD）**：
-  - 对 50,000 英文、50,000 中文字符和超长单行，直接检查最终返回的 `output`：头尾标记和实际省略数正确，含路径、状态和分隔符后仍满足两种上限。若磁盘日志也被截断，提示说明 10 MiB 文件上限及保留范围。
+  - 对 50,000 个英文字母、50,000 个中文字及超长单行，分别检查聊天和摘要中的单条 Bash 结果。现有标签、退出状态、省略标记、路径和分隔符计入两种上限，头尾和省略数正确。若磁盘日志也被截断，提示指明文件只保留前 10 MiB。
   - 40,000 字符 `stdout` 后紧跟 200 字符 `stderr` 报错时，末尾 `stderr` 报错完整保留。
   - `stdout` 与 `stderr` 穿插拆字节写入 3 字节中文 / 4 字节 emoji 时零乱码，且 `string` chunk 测试零报错；`\x00` 与 `\uFFF9-\uFFFB` 被剥离。
-
-### Stage 4 精简模型看到的工具元数据
-
-聊天和摘要沿用 `formatToolResultContentForModel()`。正文放执行结果，紧凑的 `<tool_metadata>` 补充模型下一步真正用得到的字段。没有字段时省去标签。
-- **改动文件清单**：
-  - `packages/ohbaby-agent/src/tools/bash.ts` & `packages/ohbaby-agent/src/shell-jobs/registry.ts`：
-    - 前台正常 `exitCode === 0`（未超时、未取消、`cleanup === "confirmed"`）：零额外状态尾行（空输出维持 `"Command completed with no output."`）。
-    - 前台异常结束时保留相应的纯文本状态尾行（见下列文案）。这些行使用 Stage 3 最终正文预留的预算，每项只出现一次。
-      - 非 0 退出码：`Exit code: <N>`
-      - 信号终止：`Killed by signal: <SIG>`
-      - 硬超时：`Command timed out.`
-      - 取消：`Command was cancelled.`
-      - 清理未确认/进行中：`Process cleanup: <unconfirmed|in-progress>.`
-    - 显式 `run_in_background: true`（`bash.ts:419-421`）：改为与自动转后台一致的纯文本回执，明确包含 `job_id`、状态、截止时间说明及已捕获输出（若有），例如：`Shell job <jobId> started in the background. Status <status>. <Hard deadline ... | No hard deadline.> Use task(action="output", job_id="<jobId>") to inspect it.`。
-  - `packages/ohbaby-agent/src/shell-jobs/notice.ts`（`L3-L37`）& `packages/ohbaby-agent/src/tools/task.ts`（`L135-L179,L210-L226`）：
-    - `shellJobStatusLine()` 补齐终态 `exitCode` 与 `signal`（与同文件 `renderShellJobNotice` `L112` 一致），使 `task(output)` / `task(stop)` 纯文本完全自包含。
-    - `task(list)` 使用现有投影提供真实 `nextCursor`。模型已经能从列表正文读取的任务明细省去重复投影，独有且影响下一步的退出信息应保留。
-  - 文件读写继续复用 `mtimeMs` 投影。空文件、越界读取等只要拿到了真实时间戳就传原值；没有时间戳时省略，避免把缺值写成零。
-  - `packages/ohbaby-agent/src/core/context/tool-metadata-projection.ts`：
-    - 普通前台 Bash 省去内部计时与计数；`agent(list)` 等按动作去掉正文已有的重复数据，保留操作所需的独有信息。`agent(monitor)` 延续原有行为。
-    - 旧记录和新记录走同一入口。旧正文如果缺后台编号、异常终态、日志路径或分页信息，优先从已有 metadata 补齐；只读历史记录。MCP 的独有结构化内容在 improve-3 统一去重并受最终字节预算约束。
-  - 在现有投影、摘要和恢复测试里校验最终内容。文件正文及原有精确输出断言继续适用。
-- **完成定义（DoD）**：
-  - 聊天与摘要都能读到下一步所需的时间戳、游标、后台编号与异常状态。检查新调用和重开的旧记录，逐项确认没有重复列表、空标签或普通 Bash 的生命周期统计。
-  - UI 工具卡片与历史恢复仍从 SQLite `ToolPart.state.metadata` 正常读取完整元数据。
-  - MCP `structuredContent` 在本轮独立合入时保持零回归。
 
 ---
 
@@ -179,12 +144,12 @@
 | `packages/ohbaby-llm/src/client/` | 无 | `types.ts`、`streaming.ts` | 无 | `ParsedToolCall` 增加 `parseError`/`rawArgumentsExcerpt`，统一规整空串/BOM/非对象/畸形 JSON 并对齐 `nativeOutput.items` |
 | `packages/ohbaby-llm/src/providers/` | `tool-name.ts`（或并入 `tool-call-id.ts`） | `anthropic.ts`、`openai-responses-stream.ts`、`openai-responses.ts`、`openai-compatible.ts`、`native-state.ts`、`sanitize-unicode.ts` | 无 | 空/非法工具名放宽接入与出站 `sanitizeReplayToolName` 清洗；加固 `AnthropicNativeAccumulator` 与 `native-state`；包内新增 `sliceHeadSafe` |
 | `packages/ohbaby-agent/src/utils/` | 无 | `truncate.ts`、`format.ts`、`capped-output-file.ts` | 无 | 双上限代理对安全截断、`sanitizeToolText`（剥 `\x00`/控制字符）、10 MiB 诚实提示文案 |
-| `packages/ohbaby-agent/src/shell-jobs/` | 无 | `registry.ts`、`notice.ts` | 无 | 前台双上限 30/70 交错流 + 双独立 `TextDecoder`；`shellJobStatusLine` 补 `exitCode`/`signal` |
-| `packages/ohbaby-agent/src/tools/` | 无 | `bash.ts`、`task.ts` 及涉及源头切片的工具 | 无 | 异常 Bash 状态、显式后台回执、文本切片 |
+| `packages/ohbaby-agent/src/shell-jobs/` | 无 | `registry.ts` | 无 | 前台 30/70 交错流、两根管道分别解码、原始日志与必要状态 |
+| `packages/ohbaby-agent/src/tools/` | 无 | `bash.ts` 及涉及源头切片的工具 | 无 | 前台 Bash 异常状态与最终结果、文本切片 |
 | `packages/ohbaby-agent/src/core/message/` | 无 | `store.ts` | 无 | 移除 `prepareModelStep` 对 `tool.name.trim() === ""` 的硬抛 |
 | `packages/ohbaby-agent/src/core/tool-scheduler/` | 无 | `types.ts`、`scheduler.ts` | 无 | `ToolCallRequest.parseError` 在 `prepareCall` 经 `makeImmediateErrorResult` 短路返回 `ValidationError` |
 | `packages/ohbaby-agent/src/core/lifecycle/` | 无 | `lifecycle.ts` | 无 | 透传 `parseError`/`rawArgumentsExcerpt`，收窄 `tool_parse_failure`，核对空名钩子边界 |
-| `packages/ohbaby-agent/src/core/context/` | 无 | `tool-metadata-projection.ts` 与现有测试 | 无 | 精简字段，聊天和摘要都可从旧记录读出必要事实 |
+| `packages/ohbaby-agent/src/core/context/` | 无 | 复用聊天与摘要的共享格式化入口及相关测试 | 无 | 将现有模型投影的实际长度计入前台 Bash 的结果预算 |
 | SDK、Web、TUI、HTML 导出 | 无 | `execution.ts`、`tool-card.tsx`、`tool-part.tsx`、HTML 的 `template.js` | 无 | 空名失败调用有可读标题、错误按 ID 配对，SDK 正确显示当前进度 |
 | 其他源头 `.slice()` 调用点 | 无 | `services/search-providers/tavily.ts`、`agents/subagents/{result-artifacts,execution-facts}.ts`、`goals/tools.ts`、`skill/tool.ts`、`services/session/{prompt-sanitizer,title-generator}.ts` | 无 | 全部换用 `sliceHeadSafe` |
 
@@ -202,7 +167,6 @@
 ## 2.5 API / 协议 / 迁移与兼容
 
 - SQLite 继续保留供 UI 和历史恢复使用的 `ToolPart.state.metadata`。
-- 重开旧会话后，精简过的历史可能改变请求前缀。固定历史输入在聊天和摘要中都应产生稳定的工具内容。
 - **向后兼容**：`ParsedToolCall.parseError`、`ToolCallRequest.parseError` 均为可选字段；`ToolCallParseError` 类继续保留导出；`sanitizeReplayToolName` 对合法已声明工具名原样零改动。
 
 ---
@@ -213,14 +177,13 @@
 |---|---|---|---|
 | `prepareCall` 短路漏掉零必填参数工具 | 误调用 `list`/`todo_read` 或无参 MCP 工具 | `prepareCall` 在 `validateBasicRequest` 之后、`lookupTool`/`createCall` 之前最先检查 `request.parseError` 并经 `makeImmediateErrorResult` 强制返回 `ValidationError`，加专门红队单测锁死 | 回退 Stage 2 提交即可恢复旧行为 |
 | 同源原生回放清洗空名或非法工具名后，端点可能拒绝下一轮 | 下一轮可能返回 400 | 本地比对签名、redacted 或加密推理块的内容、顺序和原生轮次边界。真实端点收到下一轮请求并正常响应，才记录该端点验收通过 | 记录实际请求中变动的字段和端点响应，保留原始历史，再定位出站差异 |
-| 精简字段时遗漏后续调用所需信息 | 覆盖文件、翻页或查询后台任务失败 | 从新旧工具结果实际取值，验证 `write`、`task(list)` 和 `task(output)` 的下一步调用 | 可单独回退 Stage 4 |
 | 前台 `bash` 自动转后台时 `truncated` 标志错误继承前台头截断 | 后台快照误报 `truncated: true` | 后台分支严格按 `outputBytes > tail.length` 判定，与前台头截断标志解耦 | Stage 3 独立提交，可单独回退 |
 
 ---
 
 ## 2.7 与 00 边界对齐检查
 
-- 00 确认的全部四块目标（畸形 JSON 与空/非法工具名全链路软容错、前台 `bash` 双上限 30/70 交错流、精简共享投影并保留后续操作所需事实、源头代理对安全与 `\x00`/控制字符清洗）在 Stage 1–4 均有明确落点与 DoD。
+- 三个阶段依次完成源头切片与控制字符清洗、工具参数和名称容错，以及前台 Bash 完整结果的双上限与 30/70 交错流。
 - 未碰 `finishReason === "length"` 续跑、未碰 MCP 媒体与工具排序、未改 `CappedOutputFile` 10 MiB 落盘策略。
 
 ---

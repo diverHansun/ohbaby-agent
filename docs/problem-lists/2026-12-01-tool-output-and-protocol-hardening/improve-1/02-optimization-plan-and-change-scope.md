@@ -22,7 +22,6 @@ packages/ohbaby-llm/src/providers/{anthropic, openai-compatible, openai-response
   ├─ 2. 协议投影：
   │     ├─ 全 Provider: 空工具结果统一兜底为 "(no tool output)"（顺手修 Anthropic 空数组变 "[]" Bug）
   │     ├─ Anthropic: is_error: true + 摘要 messageBoundary 合并进前一条 user（保 cache_control）
-  │     │             + 在已提交的无工具步骤后附上该步紧邻的取消说明
   │     │             + parseToolInputForReplay 历史非对象/畸形 JSON 降级为 {}
   │     ├─ OpenAI Responses: allowedKeys 放行可选 isError（undefined/boolean，wire 忽略）
   │     └─ OpenAI Compatible: 保持忽略 isError，非同源外源 ID 统一 <= 40
@@ -41,7 +40,7 @@ client.*.create(wireParams)
 | `ModelMessage (role: "tool")` 错误字段 | 增加可选 `readonly isError?: boolean`；仅在为 `true` 时写入该键，成功时省略 | 最小侵入、兼容现有契约快照与 `token-estimation`；Anthropic 获得原生报错语义 | 始终写入 `isError: boolean` | 需在 `openai-responses.ts` 白名单中显式放行 `"isError"` |
 | `bash` 非 0 退出码是否设 `isError: true` | **不设**（保持 `ToolPart.state.status = "completed"`）；仅 `error` / `aborted` / 中断兜底设 `isError: true` | 对齐 `dsh` 与 `opencode`，兼容既有 `2026-08-18-web-tool-failure-presentation` 约定，避免 `grep`/`diff` 返回 1 被当成工具故障 | 全部非 0 退出码设 `is_error: true` 或维护命令豁免表 | 模型通过正文中的 `Exit code: N`（见 `improve-2`）识别命令失败 |
 | 空工具结果兜底 | 三个 Provider 对已经投影、实际为空白的文本返回 `"(no tool output)"`，Anthropic 空文本数组同样处理 | 共享投影可能是 MCP 唯一结果。按最终可见内容判断可以保住 `0`、`false`、`""`、`null`，也能让严格网关收到有效文本 | 在工具正文为空时直接填占位 | 直接调用 `ohbaby-llm` 的空白文本也会得到同一占位 |
-| Anthropic 摘要边界与取消说明 | 摘要的相邻 `user` 在缓存块后合并。已提交的无工具步骤和该步紧邻的取消说明一起发送，保留原生块顺序及独立模型轮次边界 | 工具轮的取消说明仍在全部配对结果之后；中途取消的半步只回放中断说明 | 按角色无条件合并相邻的原生消息 | 更新 `prompt-cache-wire.contract.test.ts` 的两处摘要断言，取消沿用已有失败历史用例 |
+| Anthropic 摘要边界 | 合并边界上的相邻 `user`，摘要内容放在缓存块之后；空字符串前缀直接由后续块替换 | 保留缓存断点，避免生成空文本块 | 直接拼接摘要前后的消息 | 更新 `prompt-cache-wire.contract.test.ts` 的两处摘要断言 |
 | Anthropic 历史 `parseToolInput` 兜底 | 拆分 `parseToolInputForReplay()`，非 native 路径回放遇到畸形或非对象 `argumentsJson` 时降级返回 `{}` | 防止跨模型或旧日志里一条畸形调用永久毒死 Anthropic 会话；不提前改变流式 `finalize()` 行为 | 继续直接抛 `ModelRequestValidationError` | 历史上极少数坏 JSON 在切到 Anthropic 时会以 `{}` 呈现（原始错误仍在 `tool_result` 正文里） |
 | `tool_call_id` 合法化与同轮重复/`index` 容错 | ① `streaming.ts` 仅在归属唯一时拼接参数，有歧义时本步零执行；② `lifecycle.ts` 在 `commitModelStep` 前补齐唯一默认 ID 并对**同轮重复 `callId`** 去重（`__2`/`__3`）；③ 回放时保留合法且不冲突的 ID，必须改写时加稳定短后缀 | 同轮调用和结果各自配对，兼容旧库重名；同源原生 ID 优先保留 | 为缓存另外持久化映射 | 后续原生 ID 与已生成的完整 ID 真正撞名时，允许调整受影响的一对并重新计算对应前缀 |
 | 非原生回放 `argumentsJson` 是否持久化原始格式 | **不做**，继续沿用 `serializer.ts` 直接 `JSON.stringify(part.state.input)` | 多数模型本就输出紧凑 JSON，与 `opencode`/`pi`/`ZCode` 一致；无需修改 `ToolState` 持久化结构（KISS） | 在 `ToolState` 全部终态新增原始 `argumentsJson` 字段 | 极少数带空格 JSON 的兼容模型在非原生路径回放时会按紧凑 JSON 序列化 |
@@ -55,16 +54,14 @@ client.*.create(wireParams)
 
 ### Stage 1：工具错误语义贯通、空工具结果兜底与 Anthropic 角色交替/回放修复
 
-- **目标**：打通 `ModelMessage.isError` 到 Anthropic `is_error`，三 Provider 在收到共享投影渲染出的内容后统一兜底空文本结果，修复 `openai-responses.ts` 白名单、Anthropic 摘要边界与同一步的取消说明以及 `parseToolInput` 历史回放兜底。
+- **目标**：打通 `ModelMessage.isError` 到 Anthropic `is_error`，三 Provider 在收到共享投影渲染出的内容后统一兜底空文本结果，修复 `openai-responses.ts` 白名单、Anthropic 摘要边界以及 `parseToolInput` 历史回放兜底。
 - **改动文件清单**：
   - `packages/ohbaby-llm/src/providers/types.ts`：`ModelMessage`（`role: "tool"`）新增 `readonly isError?: boolean`。
   - `packages/ohbaby-llm/src/providers/anthropic.ts`：
     - `tool` 分支按 `rawMessage.isError === true` 输出 `is_error: true`。
     - `normalizeToolResultContent()`：当输入为 `""`、纯空白字符串、`null`/`undefined` 或空/纯空白文本块数组时，统一返回 `"(no tool output)"`（彻底修复 `L118` 空数组跌落 `JSON.stringify([])` 输出字面量 `"[]"` 的 Bug）。
-    - Anthropic 回放已提交的无工具步骤时，若历史投影紧接着给出同一步的取消说明，将说明放在该步原有内容块之后。正文为空串时只发说明，避免空文本块。以该步的中断事实为依据，保留独立模型轮次的消息边界，同源 `thinking`、`signature`、`redacted_thinking` 的内容和顺序沿用已提交记录。
     - `buildRequestParams()` 的 `messageBoundary` 拼接逻辑：先对 prefix 执行 `applyLastBlockCacheControl()` 与 `applyStableSystemCacheControl()`，再合并 tail：
       - 若 prefix 末条已是 `role: "user"` 且 tail 首条为 `role: "user"`，当 prefix 末条 `content` 为空串 `""` 时直接以 `tailBlocks` 替换（绝不构造会被 Anthropic 400 拒绝的空文本块 `{ type: "text", text: "" }`），否则将 `tailBlocks` 追加到同一 `content` 数组、置于带 `cache_control` 的块之后，并确保任何 `tool_result` 块均位于非 `tool_result` 文本块之前（同时校验 `tail` 不得以 `role: "tool"` 开头）。
-      - 摘要边界两侧若恰好都是 `assistant`，仍保留独立模型消息边界。只有已确认属于同一已提交无工具步骤的取消说明才随该步发送。
       - 若 tail 含 `system` 文本，当 `convertedMessages.system` 已是带 `cache_control` 的 `TextBlockParam[]` 数组时，必须追加一条独立的未缓存 `{ type: "text", text: tail.system }` 块，绝不拼改已缓存的 system 块。
     - 拆分出专供非 native 回放路径使用的 `parseToolInputForReplay()`，对畸形 JSON 或非 plain object 降级返回 `{}`；同时保持流式 `AnthropicNativeAccumulator.finalize()` 既有严格行为不变，留待 `improve-2` 随软容错统一调整。
   - `packages/ohbaby-llm/src/providers/openai-responses.ts`：`role: "tool"` 的 `allowedKeys` 增加 `"isError"`；校验条件为 `message.isError !== undefined && typeof message.isError !== "boolean"`（允许键值为 `undefined` 或 `boolean`），wire `function_call_output` 不输出该字段；`output` 字符串为空或纯空白时兜底为 `"(no tool output)"`。
@@ -74,7 +71,7 @@ client.*.create(wireParams)
   - Anthropic 单测验证 `is_error: true` 仅在错误工具结果上出现。
   - 最终结果仅有有效 `<tool_metadata>` 时完整保留，可见字段中 `structuredContent` 的值即使为 `false` 或 `null` 也有意义。三 Provider 收到空串或空白字符串工具结果（以及 Anthropic 收到空 `ModelTextPart[]`）均输出 `"(no tool output)"`，绝不发出 `""` 或字面量 `"[]"`；同时 `openai-compatible.test.ts:114-125,195-206` 的数组透传测试保持全绿。
   - Anthropic 摘要请求在末尾为 `user`（含空串边界）、`tool`、`assistant` 三种历史下均不产生相邻双 `user` 与空文本块，且 `cache_control` 仍准确落在摘要指令之前的最后一个合法块；`tail.system` 不污染已缓存 system 块。
-  - 未完成就取消的步骤只回放中断说明。已提交的无工具步骤可附上同一步的说明，已有原生块及独立轮次边界保持原样。有工具时，调用和结果按 ID 配对后再发中断说明。
+  - 复用已有取消回归：未完成即取消，下一轮仅收到中断说明；工具轮已提交后取消，保留原生消息与全部按调用 ID 配对的工具结果，再发中断说明。
   - OpenAI Responses 接收带 `isError: true`、`isError: false`、`isError: undefined` 的工具消息不报错，非布尔值仍拒绝。
   - Anthropic 非 native 回放含畸形/非对象 `argumentsJson` 的历史消息降级为 `{}` 且不抛异常，且不误改流式 `finalize()` 行为。
 
@@ -85,7 +82,7 @@ client.*.create(wireParams)
   - `packages/ohbaby-llm/src/providers/types.ts`（`L65-L70`）、`openai-compatible.ts`（`L202`）与 `packages/ohbaby-llm/src/client/streaming.ts`（`L601-L630`）：
     - 将 `InterfaceProviderToolCallDelta.index` 声明为可选，OpenAI Compatible 按上游实际返回值透传编号。
     - 只有能唯一确定所属调用时才拼接参数。正常并行流按可区分调用的 `index` 或 `id` 续接；有编号的首片可以稍后补 ID。本步第一片仅有明确工具名时可以建立首个调用；随后没有编号和 ID 的纯参数片段，只有一个候选时才续接。
-    - 两个调用复用同一编号时，后续片段仍可用明确 ID 区分。若片段只带已复用的编号，或同时缺少编号和 ID 且有多个候选，在累积分片处显式标记 `ProviderStreamInterruptedError(err, "protocol")`，按协议异常结束该步。本步所有工具都不执行，包括参数已收齐的调用。工具名和到达先后不能区分两个并行调用。
+    - 编号只对应一个调用时，后续参数片段只带编号就能拼接。两个不同 ID 共用编号后，带明确 ID 的片段仍归各自的调用。即使前一个调用的参数已能解析成完整 JSON，也不能据此确定下一片的归属。若非空参数片段只带已复用的编号，或同时缺少编号和 ID 且有多个候选，在累积分片处显式标记 `ProviderStreamInterruptedError(err, "protocol")`，按协议异常结束该步。本步所有工具都不执行，包括参数已收齐的调用。工具名和到达先后不能区分两个并行调用。
   - 三个 Provider 在构造请求时使用同一套 ID 改写规则，Anthropic 的摘要边界前后共用本次请求的映射。
     - 目标协议接受且没有冲突的历史 ID 保持原样。同源原生调用及其结果优先保留原 ID。遇到非法字符、超长、复合 ID 需拆分或历史重名，第一次改写就加上由完整原 ID 生成的稳定短后缀，并为后缀预留长度。重复出现的同一原 ID 可用出现次序区分。
     - 在每个 assistant 工具调用轮次内，把结果配回生成它的调用。旧库同轮同名按出现顺序配对。若之后的原生 ID 恰好与先前生成的完整 ID 撞名，保留原生 ID，让发生冲突的那一对使用另一个确定且可用的 ID。此时允许相关前缀重新计算，映射仅用于本次请求。
@@ -124,7 +121,7 @@ client.*.create(wireParams)
 | 包/目录 | 新增 | 修改 | 删除 | 说明 |
 |---|---|---|---|---|
 | `packages/ohbaby-llm/src/client/` | 无 | `streaming.ts` | 无 | OpenAI 兼容流缺失/复用 `toolCall.index` 槽位防覆盖 |
-| `packages/ohbaby-llm/src/providers/` | `tool-call-id.ts`、`sanitize-unicode.ts` | `types.ts`、`anthropic.ts`、`openai-compatible.ts`、`openai-responses.ts` | 无 | 协议类型、空工具结果兜底、Anthropic 摘要边界与取消说明回放、跨厂商 ID 改写与结果配对、出站代理清洗 |
+| `packages/ohbaby-llm/src/providers/` | `tool-call-id.ts`、`sanitize-unicode.ts` | `types.ts`、`anthropic.ts`、`openai-compatible.ts`、`openai-responses.ts` | 无 | 协议类型、空工具结果兜底、Anthropic 摘要边界、跨厂商 ID 改写与结果配对、出站代理清洗 |
 | `packages/ohbaby-agent/src/core/context/` | 无 | `serializer.ts` | 无 | 非 `completed` 工具结果透传 `isError: true` |
 | `packages/ohbaby-agent/src/core/lifecycle/` | 无 | `lifecycle.ts` | 无 | `createDefaultToolCallId` 唯一化 + 同轮重复 `callId` 去重前置到 `commitModelStep` 之前 |
 | 测试文件 | 对应 `*.unit.test.ts` | `anthropic.test.ts`、`openai-compatible.test.ts`、`openai-responses.unit.test.ts`、`prompt-cache-wire.contract.test.ts`、`serializer`/`lifecycle`/`streaming` 相关单测 | 无 | 补齐契约与边界测试，更新 2 处双 `user` 摘要断言 |
@@ -161,7 +158,7 @@ client.*.create(wireParams)
 
 ## 2.7 与 00 边界对齐检查
 
-- 所有 00 确认项（`isError` 语义、空工具结果兜底、Anthropic 摘要边界与同一步的取消说明、`parseToolInputForReplay` 兜底、跨厂商 + 同轮 `tool_call_id` 合法化与 `index` 容错、默认 `callId` 唯一化、发送层 `sanitizeSurrogates`）均在 Stage 1–3 完整落地。
+- 所有 00 确认项（`isError` 语义、空工具结果兜底、Anthropic 摘要边界、取消历史回归、`parseToolInputForReplay` 兜底、跨厂商 + 同轮 `tool_call_id` 合法化与 `index` 容错、默认 `callId` 唯一化、发送层 `sanitizeSurrogates`）均在 Stage 1–3 完整落地。
 - 所有 00 排除项（畸形 JSON 与空/非法工具名软容错、源头 `.slice()`、持久化真原始 `argumentsJson`、MCP、`length` 截断、跨源伪造推理块）均未渗入本轮。
 
 ---
@@ -171,6 +168,6 @@ client.*.create(wireParams)
 以下事项不在本轮实施：
 
 - **非原生路径持久化真原始 `argumentsJson` 格式**：经确认保持 `serializer.ts` 直接 `JSON.stringify(part.state.input)` 回放，不改动 `ToolState` 持久化结构（KISS，与 `opencode`/`pi`/`ZCode` 一致）。
-- 畸形工具参数 JSON 与空/非法工具名软容错、`AnthropicNativeAccumulator` 流式加固、前台 `bash` 30/70 交错流、精简内置工具的共享投影并补齐 Bash 状态正文、源头代理对与 `\x00` 清洗 → 见 [improve-2](../improve-2/02-optimization-plan-and-change-scope.md)。
+- 畸形工具参数 JSON 与空/非法工具名软容错、`AnthropicNativeAccumulator` 流式加固、前台 `bash` 30/70 交错流、Bash 状态正文、源头代理对与 `\x00` 清洗 → 见 [improve-2](../improve-2/02-optimization-plan-and-change-scope.md)。
 - MCP 图音跳过与其他资源处理、新 MCP 结果在正文去重、旧结构化结果只读补全，以及完整工具结果的容量限制、调度器 64 KiB 安全网、MCP 64 字符名与根 Schema 规范化、工具列表确定性排序 → 见 [improve-3](../improve-3/02-optimization-plan-and-change-scope.md)。
 - `finishReason === "length"` 工具重发与 `model_context_window_exceeded` 独立路由 → 见 `2026-12-01-agent-loop-hardening`。

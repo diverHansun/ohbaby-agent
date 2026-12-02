@@ -6,22 +6,22 @@
 
 对照 `deepseek-harness`（`dsh`）、`opencode`、`kimi-code`、`ZCode`、`pi` 五个同类 coding agent 项目复盘「工具执行 → 结果落库 → 组装下一轮 LLM 请求」整条链路后，确认 `ohbaby-agent` 在前缀缓存纪律（系统提示词快照、禁止事后剪枝/动态 Mask、摘要复用原前缀）和孤儿工具调用兜底上已经打下了扎实基础，但在以下三层存在多处影响稳定性与任务一次成功率的关键短板：
 
-1. **协议与发送边界层（`ohbaby-llm`）**：Anthropic 缺少原生 `is_error: true` 语义、摘要边界会发出相邻两个 `role: "user"`、已提交步骤和随后的中断说明在回放时需要保留原生消息顺序、历史畸形参数回放直接毒死会话、空工具结果在严格网关报 400（Anthropic 空数组分支还会退化为字面量 `"[]"`）、跨厂商切模型缺少 `tool_call_id` 合法化、同轮重复 `callId` 与缺失/复用 `toolCall.index` 会引发崩溃或参数拼串、发送层缺少孤立 UTF-16 代理字符清洗。
-2. **工具参数、名称和输出**。畸形参数或非法名称会中断工具调用。前台 `bash` 只保留开头，可能截掉结尾的报错。现有 `<tool_metadata>` 会重复发送正文已有的事实，还会附带内部时间戳；有些正文却缺少退出状态或后台任务 ID。改造复用普通回放与摘要共用的投影，按工具保留下一步需要的字段。另需修复截断时切断代理对和跨数据块解码 UTF-8 的问题。
+1. **协议与发送边界层（`ohbaby-llm`）**：Anthropic 缺少原生 `is_error: true` 语义、摘要边界会发出相邻两个 `role: "user"`、历史畸形参数回放直接毒死会话、空工具结果在严格网关报 400（Anthropic 空数组分支还会退化为字面量 `"[]"`）、跨厂商切模型缺少 `tool_call_id` 合法化、同轮重复 `callId` 与缺失/复用 `toolCall.index` 会引发崩溃或参数拼串、发送层缺少孤立 UTF-16 代理字符清洗。
+2. **工具参数、名称和输出**。畸形参数或非法名称会中断工具调用。前台 `bash` 只保留开头，可能截掉结尾的报错。Bash 的头尾截断需要给退出状态、日志路径和现有元数据留出空间。另需修复截断时切断代理对和跨数据块解码 UTF-8 的问题。
 3. **MCP 治理、统一安全网与工具排序/Schema 层（`mcp` / `tool-scheduler` / `context` / `services/session-storage` / `skill`）**：MCP 图片/音频把原始 base64 硬拼进纯文本、`structuredContent` 无上限滞留 SQLite 与 `<tool_metadata>`、`McpToolExecutionError` 与多类非内置工具无上限、`skill` 递归/读盘无防 OOM 上限、MCP 工具本地名放行至 256 字符，而直调 `ohbaby-llm` 的空声明在三种协议上表现不一、MCP 并发连接顺序与 `inputSchema` 键序存在隐性缓存抖动。
 
 ## 2. 分轮方式说明（方案 C：显式预拆三轮）
 
 > **关于 `plan-code-improvement` 0.4 分轮规则的显式说明**：按默认规则，议题通常先立 `improve-1/`，后续轮次在上轮 `05` 验收后再建目录。因本议题跨越 `ohbaby-llm`、`lifecycle`、`tool-scheduler`、`shell-jobs`、`context`、`mcp` 六大模块，单轮合并文档会过重且容易在实施时相互牵连，**经用户 2026-12-01 显式拍板采用方案 C**：在规划阶段按依赖方向一次建立 `improve-1/`、`improve-2/`、`improve-3/` 三套独立规划文档（各含 `00`–`04`），实施与验收仍严格按 `improve-1` → `improve-2` → `improve-3` 顺序逐轮推进、各自独立产出 `05-implementation-acceptance.md`。
 
-普通回放和摘要使用同一个 `formatToolResultContentForModel()`。正文已经说明的事实只出现一次。旧记录只在读取时依据原有 metadata 补回下一步需要的事实。`improve-3` 按每条模型工具结果计算 64 KiB（UTF-8），正文、保留的投影字段、截断标记和文件提示共同占用这份预算。
+普通回放和摘要沿用现有的 `formatToolResultContentForModel()` 和内置工具元数据。前台 Bash 的 64 KiB 指下一轮请求中单条工具结果文本的 UTF-8 字节数，包含正文、状态、日志路径和完整的 `<tool_metadata>`。同一份结果还受 32,000 个 UTF-16 单元的长度限制。磁盘日志单独计量。`improve-3` 按每条模型工具结果计算 64 KiB（UTF-8），正文、保留的投影字段、截断标记和文件提示共同占用这份预算。
 
 ## 3. 轮次地图
 
 | 轮次 | 开启日期 | 触发方式 | 聚焦范围 | 主战场模块 | 状态 |
 |---|---|---|---|---|---|
-| [improve-1](./improve-1/00-discussion.md) | 2026-12-01 | 首轮 | LLM 协议与发送层加固（Anthropic `is_error`、摘要 `user` 与取消 `assistant` 合并、空工具结果兜底、历史回放防御、跨厂商 + 同轮 `tool_call_id` 合法化与 `index` 容错、发送层 `sanitizeSurrogates`） | `services/providers`、`core/llm-client`、`core/context`、`core/lifecycle` | 方案已复核，待实施 |
-| [improve-2](./improve-2/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-1） | 畸形 JSON 与空/非法工具名软容错（含回放清洗）、前台 `bash` 交错流 30/70 双上限截断、精简内置工具的共享投影，补齐 Bash 状态正文、源头代理对与 `\x00`/控制字符清洗 | `core/llm-client`、`core/lifecycle`、`core/tool-scheduler`、`core/context`、`shell-jobs`、`tools`、`utils` | 方案已复核，待实施 |
+| [improve-1](./improve-1/00-discussion.md) | 2026-12-01 | 首轮 | LLM 协议与发送层加固（Anthropic `is_error`、摘要 `user` 合并与空文本边界、取消历史回归、空工具结果兜底、历史回放防御、跨厂商 + 同轮 `tool_call_id` 合法化与 `index` 容错、发送层 `sanitizeSurrogates`） | `services/providers`、`core/llm-client`、`core/context`、`core/lifecycle` | 方案已复核，待实施 |
+| [improve-2](./improve-2/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-1） | 畸形 JSON 与空/非法工具名软容错（含回放清洗）、前台 `bash` 交错流 30/70 双上限截断（含状态、路径和现有元数据）、源头代理对与 `\x00`/控制字符清洗 | `core/llm-client`、`core/lifecycle`、`core/tool-scheduler`、`core/context`、`shell-jobs`、`tools`、`utils` | 方案已复核，待实施 |
 | [improve-3](./improve-3/00-discussion.md) | 2026-12-01 | 方案 C 显式预拆（按依赖接续 improve-2） | 跳过 MCP 图片和音频，按类型处理其余资源、新 MCP 结构化结果去重写入正文，旧结果只读补全，最终可见结果按 UTF-8 字节限量、调度器 64 KiB 安全网与 `skill` 防 OOM、MCP 64 字符名 + Schema 兼容 + 确定性排序 | `mcp`、`core/tool-scheduler`、`core/context`、`services/session-storage`、`skill` | 方案已复核，待实施 |
 
 ## 4. 文档地图
@@ -37,13 +37,13 @@
 | [04-test-and-acceptance.md](./improve-1/04-test-and-acceptance.md) | 单测/契约测试矩阵、验收门禁与红队审查要点 |
 | `05-implementation-acceptance.md` | *预留：本轮实施完成后由验收模式写入* |
 
-### `improve-2/`（畸形 JSON 与空/非法工具名容错 + Bash 双上限截断 + 精简共享工具结果投影）
+### `improve-2/`（畸形 JSON 与空/非法工具名容错 + Bash 双上限截断）
 
 | 文档 | 内容 |
 |---|---|
 | [00-discussion.md](./improve-2/00-discussion.md) | 已确认目标、范围与关键语义约定 |
-| [01-problem-analysis-and-current-state.md](./improve-2/01-problem-analysis-and-current-state.md) | 畸形 JSON/坏工具名、前台 `bash`、`<tool_metadata>` 全量盘点与源头截断现状分析 |
-| [02-optimization-plan-and-change-scope.md](./improve-2/02-optimization-plan-and-change-scope.md) | 分阶段改造契约、出站工具名清洗、精简共享投影、旧会话兼容与风险回滚（不含关键改动清单） |
+| [01-problem-analysis-and-current-state.md](./improve-2/01-problem-analysis-and-current-state.md) | 畸形 JSON/坏工具名、前台 `bash` 与源头截断现状分析 |
+| [02-optimization-plan-and-change-scope.md](./improve-2/02-optimization-plan-and-change-scope.md) | 分阶段改造契约、出站工具名清洗、Bash 完整结果预算与风险回滚（不含关键改动清单） |
 | [03-reference-projects.md](./improve-2/03-reference-projects.md) | 五个参考项目在 JSON/工具名容错、Bash 截断、模型可见字段选择与文本清洗上的取舍 |
 | [04-test-and-acceptance.md](./improve-2/04-test-and-acceptance.md) | 测试矩阵、回归清单、发布门禁与红队攻击面 |
 | `05-implementation-acceptance.md` | *预留：本轮实施完成后由验收模式写入* |

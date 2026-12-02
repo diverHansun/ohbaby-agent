@@ -10,7 +10,7 @@
 2. **`runTool` 建立 64 KiB 双分支兜底安全网**（`scheduler.ts`、可选 `output-guard.ts` — 对应 `improve-3`）：
    - 明确修订分工：**领域分页与格式化仍归 `tools`，调度器负责新结果的溢写和预览，普通回放与摘要共用的投影负责最终字节检查**。
    - 在 `runTool()` 成功分支（`if (isStopped)` 之后、`transition("success")` 之前）与异常捕获分支（`catch (error)` 组装 `ToolCallResult` 之前）统一调用 `guardToolOutputSize`：
-     - 成功和失败的模型结果均按 UTF-8 计量，正文、精简字段的 JSON 转义、`<tool_metadata>` 标签、截断标记和路径提示合计最多 64 KiB。已有 `outputFile` 且带有效路径时可复用，超过预算时仍缩短模型结果。
+     - 成功和失败的模型结果均按 UTF-8 计量，正文、投影字段的 JSON 转义、`<tool_metadata>` 标签、截断标记和路径提示合计最多 64 KiB。已有 `outputFile` 且带有效路径时可复用，超过预算时仍缩短模型结果。
      - 超限且没有可用文件时通过 `writeToolOutput()`（10 MiB 上限）落盘至 `sessions/<ownerId>/tool-results/` 并返回**按 UTF-8 字节封顶（≤ 32 KiB）**的代理对安全头尾预览 + `outputFileNotice`；写盘失败 fail-open 退化为纯头尾预览；**`success` 与 `error` 两条分支在 `await` 写盘后均复检 `isStopped`** 并在决定终态之前完成复检，防止已取消调用提交完成或错误态。
      - `error` 分支将落盘后的 `outputFile` **合并**进原有 `error.metadata`（保留已有的 `source: "mcp"` 等字段），并在溢写或 `details` 超限时剥离/封顶 `error.details`，防止自定义 Error 属性绕过截断。
 

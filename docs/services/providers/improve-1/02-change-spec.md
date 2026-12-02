@@ -9,8 +9,7 @@
 1. **扩展 `ModelMessage (role: "tool")`、协议映射与空工具结果兜底**（`types.ts`、`anthropic.ts`、`openai-compatible.ts`、`openai-responses.ts`）：
    - `role: "tool"` 新增可选 `readonly isError?: boolean`；Anthropic 当 `isError === true` 时发送 `is_error: true`；`openai-responses.ts` 的 `allowedKeys` 放行 `"isError"` 并校验 `undefined | boolean`，wire 忽略。
    - 三 Provider 出站对空串或空白字符串工具结果统一兜底为 `"(no tool output)"`（Anthropic 同时覆盖空/空白 `ModelTextPart[]` 并修复 `L118` 退化为字面量 `"[]"` 的 Bug；OpenAI Compatible 显式保留 `ModelTextPart[]` 原样透传以兼容 `openai-compatible.test.ts:114-125,195-206`）。
-2. **修复 Anthropic 摘要 `messageBoundary` 与同一步的取消说明回放**（`anthropic.ts`）：
-   - 已提交无工具步骤若有同一步紧邻的取消说明，在原有块后加上该说明，空正文只发说明。保持独立模型轮次的边界，保留同源 signed / redacted 思考块的内容和顺序。未完成就取消时只回放中断说明，已提交工具轮的说明仍放在全部配对结果之后。
+2. **修复 Anthropic 摘要边界**（`anthropic.ts`）。
    - `buildRequestParams()` 先对 prefix 落 `cache_control`，再合并 tail：若 prefix 末条已是 `role: "user"` 且 tail 首条为 `role: "user"`，空串 prefix 直接替换为 `tailBlocks`，否则合并置于带 `cache_control` 块之后并保证 `tool_result` 排在文本块前；`tail.system` 作为独立未缓存块追加。
 3. **Anthropic 历史 `parseToolInputForReplay` 兜底**（`anthropic.ts`）：
    - 拆分专用回放助手，非 native 回放遇畸形或非对象 `argumentsJson` 降级返回 `{}`，`improve-1` 保持流式 `finalize()` 行为不变。

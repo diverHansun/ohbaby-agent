@@ -10,8 +10,7 @@
    - `streaming.ts:189-203` 在 `JSON.parse` 失败时直接抛 `ToolCallParseError` 触发 `tool_parse_failure` 终止；`AnthropicNativeAccumulator` 在 `update()`/`finalize()` 提前抛错会被误判为断流；`parseToolCalls` 还漏查了非对象 JSON（`null`/`[]`/原始值）。
    - 对于空工具名（`""`/`"   "`），`anthropic.ts:532`（`!raw.name`）、`openai-responses-stream.ts:127`（`item.name.trim().length > 0`）与 `store.ts:599`（`tool.name.trim() === ""`）会在不同环节硬抛中止整次运行；即便放行到软错误，下一轮回放时 `anthropic.ts:174` / `openai-responses.ts:118` 会抛 `ModelRequestValidationError`，且三 Provider 的 native 与 fallback 路径会把 `"   "`、非法字符（`"functions.read"`、`"bad name!"`）和 > 64 字符工具名原样发往上游触发永久 400。
 2. **前台 `bash` 留头去尾、存在双管道编码与字节口径冲突，且缺文本控制字符清洗**：前台命令把 `stdout` 和 `stderr` 分开截头 32,001 字符后拼接再切到 32,000 字符，既会切掉末尾报错堆栈，也会在 `stdout` 打满时挤掉 `stderr`；每块独立 `chunk.toString("utf8")` 会导致跨 chunk 乱码；纯中文 32,000 字符膨胀到 93.75 KiB，与 64 KiB 字节门禁口径打架；且 `bash`/`mcp`/`skill_resource` 未清洗 `\x00` 与危险 C0/interlinear 控制字符。
-3. **不同工具的元数据用途不同。** 文件时间戳和翻页游标支持下一次调用。普通 Bash 结果中的生命周期统计，以及任务正文已经列出的任务明细，会占用后续各轮的上下文。
-4. **源头存在 10 处不安全的 `.slice()`**：直接按 UTF-16 code unit 截断可能把代理对拦腰切碎，一旦再被 `JSON.stringify` 转成 `\ud8xx` 文本，连出站层 `sanitizeSurrogates()` 都无法修复。
+3. **源头存在 10 处不安全的 `.slice()`**：直接按 UTF-16 code unit 截断可能把代理对拦腰切碎，一旦再被 `JSON.stringify` 转成 `\ud8xx` 文本，连出站层 `sanitizeSurrogates()` 都无法修复。
 
 ---
 
@@ -19,7 +18,7 @@
 
 依据 [00-discussion.md](./00-discussion.md)：
 
-- **本轮负责**：正常流结束后的畸形工具参数 JSON 与空/非法工具名软容错（含回放清洗）、前台 `bash` 双上限 30% Head + 70% Tail 交错流、精简共享投影并补齐终态与后台编号、源头 10 处 `.slice()` 代理对安全与 `\x00`/控制字符清洗。
+- **本轮负责**：正常流结束后的畸形工具参数 JSON 与空/非法工具名软容错（含回放清洗）、前台 `bash` 双上限 30% Head + 70% Tail 交错流、前台 Bash 最终结果计入现有投影、必要状态和日志提示，源头 10 处 `.slice()` 代理对安全与 `\x00`/控制字符清洗。
 - **不在本轮**：`finishReason === "length"` 截断工具调用重发（归 `2026-12-01-agent-loop-hardening` `improve-2`）；MCP 图音跳过与其他资源处理、`structuredContent` 去重和限长、调度器 64 KiB 安全网与工具排序（归 [improve-3](../improve-3/00-discussion.md)）；`write` 服务端文件新鲜度追踪、`edit`/`write` SQLite 与 UI IPC 双份 `diff` 瘦身、`web` Tavily `AbortSignal`（归后续专项）。
 
 ---
@@ -79,7 +78,6 @@
   - `packages/ohbaby-agent/src/shell-jobs/registry.ts:238-245`：`appendHead()` 分别对 `stdout` 和 `stderr` 只保留前 32,001 字符，后续全部丢弃。
   - `packages/ohbaby-agent/src/shell-jobs/registry.ts:610-611`：`child.stdout.on("data")` 与 `child.stderr.on("data")` 对每个原始 Buffer 直接 `chunk.toString("utf8")`，多字节 UTF-8 跨 chunk 被拆断即乱码。
   - `packages/ohbaby-agent/src/shell-jobs/registry.ts:278-283`：`renderOutput()` 在 `job.background === false` 时把 `stdout` 全部拼在 `stderr` 之前再喂给 `truncateIfTooLong()`（`utils/truncate.ts:6-23`，仅留前 32,000 字符），且**当有输出时，正文完全不显示非 0 `exitCode`、杀死信号 `signal`、硬超时、取消或 `cleanup: unconfirmed`**。
-  - `packages/ohbaby-agent/src/tools/bash.ts:419-421`：显式 `run_in_background: true` 只返回 `snapshot.output`（几乎总是 `"Command is still running with no output."`），**正文里完全没有 `jobId`**。
   - `packages/ohbaby-agent/src/utils/truncate.ts:6-23`：仅按 UTF-16 code unit（32,000 字符）限制，纯中文可膨胀至 93.75 KiB，与 64 KiB 字节上限口径不一致。
   - `packages/ohbaby-agent/src/utils/capped-output-file.ts:57-62`：`CappedOutputFile` 保留前 10 MiB 落盘，溢出提示未写明「仅保存了前 10 MiB」。
   - `bash` / `mcp` / `skill_resource` 出口未剥离 `\x00` 与危险 C0/interlinear 控制字符（`[\x01-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]`）。
@@ -92,24 +90,11 @@
 
 ---
 
-## 1.5 `core/context` 与全仓 `<tool_metadata>` 投影现状
+## 1.5 前台 Bash 的最终模型结果
 
-位置：`packages/ohbaby-agent/src/core/context/tool-metadata-projection.ts`（全仓仅被 `serializer.ts:217-239` 与 `serialization.ts:64-68` 两处调用；UI 与历史恢复直接读 SQLite 中的原始 `ToolPart.state.metadata`；**全仓所有系统提示词中对 `<tool_metadata>` 的引用为 0**）。
+`core/context/serializer.ts` 与 `serialization.ts` 分别用于聊天和摘要。两者都调用 `formatToolResultContentForModel()`，在工具正文后追加现有 `<tool_metadata>` 块。只计量 Bash 自身的 `output` 会漏掉这部分。
 
-下表区分现有投影候选字段和正文内容。每次实际发送的字段取决于本次执行结果。
-
-| 工具 | 当前 `<tool_metadata>` 投影 | 正文现状与真实缺口 |
-|---|---|---|
-| `bash`（及已退役 `task_output`/`task_kill`） | 最多 20 个可选 shell 状态字段 | **正文缺口**：非 0 `exitCode`、信号 `signal`、硬超时、取消、`cleanup` 未确认（有输出时全吞掉）；显式 `run_in_background: true` 正文缺 `jobId` |
-| `task`（`output` / `stop`） | 23 个字段（20 个 shell 字段 + 3 个 task 字段） | **正文缺口**：`shell-jobs/notice.ts:3-37` 首行已有 `jobId`/`status`/`stopReason`/`cleanup`/`log path`，仅漏了终态 `exitCode` 和 `signal`（而同文件 `L112` 后台完成通知已打印） |
-| `task`（`list`） | `taskAction`、`hasMore`、`nextCursor`、`filteredCount`、`pendingStartCount`、`jobs` | **正文缺口**：`tools/task.ts:219` 写了 `"More available; use nextCursor with the same filters."` 却**未打印 `page.nextCursor` 的真实值**，每行也未标 `exitCode` |
-| `read` / `write` / `edit` | `path`、`mtimeMs` 等 | 覆盖已有文件需要精确的 `expected_mtime_ms`。共享投影已能提供 `mtimeMs`，空文件同样需要这个值。 |
-| `mcp`（`metadata.source === "mcp"`） | 含无上限 `structuredContent` | **正文缺口**：`structuredContent` 目前未进 `output` |
-| 其他内置工具 | 依工具及动作而定 | `agent(monitor)` 已跳过重复投影。`agent(list)` 等只移除与正文重复的内容；保留后续操作需要且仅出现在投影中的事实。 |
-
-> 需同步更新的既有测试锚点：
-> - 严格流式/解析单测：`packages/ohbaby-llm/src/providers/anthropic-native.integration.test.ts:475-489`、`packages/ohbaby-llm/src/providers/openai-responses.unit.test.ts:1154`、`packages/ohbaby-llm/src/client/completion.unit.test.ts:164-182`（以及保留 `anthropic-native.integration.test.ts:576-592` 的合法冲突校验）。
-> - `<tool_metadata>` 与精确输出契约测试：`tool-metadata-projection.unit.test.ts`、`summary-serialization.unit.test.ts:47,57`、`database-store.integration.test.ts:938,1008`、`ui-inprocess.contract.test.ts:589-610,4748,5009,5209`、`tools/read.unit.test.ts`（8 处精确 `toBe` 断言：`L94,L99,L101,L111,L159,L293,L313,L362`）。
+- 严格流式/解析单测：`packages/ohbaby-llm/src/providers/anthropic-native.integration.test.ts:475-489`、`packages/ohbaby-llm/src/providers/openai-responses.unit.test.ts:1154`、`packages/ohbaby-llm/src/client/completion.unit.test.ts:164-182`（以及保留 `anthropic-native.integration.test.ts:576-592` 的合法冲突校验）。
 
 ---
 
@@ -132,6 +117,5 @@
 
 ## 1.7 SWE 原则审视摘要
 
-- 同一事实只发一次。Kimi 对正文以外的独有 MCP 结果保留结构化补充。ohbaby 已有聊天与摘要共用的格式化入口，适合在这一处筛选字段。
 - **关注点分离（数据真实性 vs 协议出站合法化）**：空/非法工具名不在 SQLite 落库层伪造假名字，而是保持数据库与 `modelState` 原样真实，仅在 Provider 出站边界按 `declaredToolNames` 清洗，一举兼容 `validateNativeProjection` 且覆盖 4 类坏名字。
 - **显式错误处理优于静默猜测**：畸形 JSON 不做猜测性 `repairJson`，用显式 `parseError` 信号走 `ValidationError` 交回模型修正，既保安全又防零必填参数误执行。

@@ -7,7 +7,7 @@
 ## 1.1 问题陈述
 
 1. **Anthropic 协议缺少原生工具报错信号，且协议字段扩张存在隐性炸弹**：`ModelMessage`（`role: "tool"`）没有 `isError` 字段，Anthropic 适配器不发 `is_error: true`；与此同时，`openai-responses.ts` 对 `tool` 消息执行严格键白名单校验，任何新增字段若未同步放行会直接抛 `ModelRequestValidationError`。
-2. **Anthropic 摘要边界与取消说明的拼接**。摘要在 `messageBoundary` 处直接拼接，历史末尾为 `user` 或 `tool` 时可能产生相邻的 `user`。历史中若有已提交的无工具步骤以及该步的取消说明，`serializer.ts:80-92` 会投影出相邻的两条 `assistant`。
+2. **Anthropic 摘要边界的拼接**。摘要在 `messageBoundary` 处直接拼接，历史末尾为 `user` 或 `tool` 时可能产生相邻的 `user`。合并空字符串前缀时应直接使用后续内容块。
 3. **空工具结果原样发往上游，且 Anthropic 空数组分支存在 Bug**：`anthropic.ts:99-118`、`openai-compatible.ts:134-139`、`openai-responses.ts:130-137` 直接透传空串 `""`（而 `anthropic.ts:118` 收到空文本块数组时因 `if (textContent)` 为假，会跌落 `JSON.stringify([])` 发成字面量 `"[]"`）；工具正文为空不代表整条结果为空。`serializer.ts` 还会调用共享投影，MCP 的唯一返回值可能只在 `metadata.structuredContent`。只有最终可见内容仍为空时，严格网关才可能拒收这条空结果。
 4. **跨厂商切模型缺少 `tool_call_id` 合法化，且存在跨轮/同轮重名与 `index` 拼串缺陷**：各厂商对 `tool_call_id` 字符集与长度约束互不兼容；`lifecycle.ts:574-575` 的默认补 ID 计数器每轮重置为 1；OpenAI 兼容代理同一轮吐出重复 `callId`（如两个 `call_0`）会在 `lifecycle.ts:2011` 直接抛 `ToolDeliveryError` 并把重复 `pending` 留在 SQLite；`streaming.ts:603-629` 在代理省略或复用 `toolCall.index` 时会静默覆盖前一条调用并把两段 JSON 拼成 `{"a":1}{"b":2}`。
 5. **Anthropic 历史回放 `parseToolInput` 缺少异常兜底**：非同源历史中只要混入一条畸形或非对象 `argumentsJson`，切到 Anthropic 时就会抛出不可重试的 `ModelRequestValidationError`，整条会话永久卡死。
@@ -89,7 +89,7 @@
 - **`lifecycle.ts`**（`packages/ohbaby-agent/src/core/lifecycle/lifecycle.ts:222-230,251-266,405-417,574-575,1105-1115,1171-1189,1980-2012`）：
   - `createDefaultToolCallId()` 在 `runTurn()` 内部初始化 `let nextId = 1`，当兼容模型省略 `toolCall.id` 时，每次新 run 都会重新发出 `tool_call_1`，造成同会话历史内 `callId` 重复；且 `commitModelStep`（`L1173`）早于 `normalizeToolCalls`（`L1275`）执行，带 `modelState` 的兼容模型省略 `callId` 时会先撞穿 `store.ts:598`。
   - `normalizeToolCalls()`（`L251-L266`）只为空 `callId` 生成兜底 ID，不对**同轮内重复的非空 `callId`**（如兼容代理发出两个 `call_0`）去重；后续 `appendToolParts` / `commitModelStep` 落盘两条 `ToolPart` 后压缩成大小为 1 的 `Map<callId, ToolPart>`，在 `L2011-L2012` 触发 `ToolDeliveryError("Missing tool message part")` 并留下孤儿 `pending`。
-  - 流式输出中途取消时，`markAssistantMessageError` 写入 `finish: "error"`（`lifecycle.ts:395-416`），回放只取中断说明（`serializer.ts:57-59`）。工具轮已提交后再取消，`lifecycle.ts:1411-1419` 追加中断事实，回放在全部配对结果之后发送说明（`serializer.ts:80-92`）。无工具步骤同时带已提交正文和取消说明的情形，可直接用历史记录验证。
+  - 流式输出中途取消时，`markAssistantMessageError` 写入 `finish: "error"`（`lifecycle.ts:395-416`），回放只取中断说明（`serializer.ts:57-59`）。工具轮已提交后再取消，`lifecycle.ts:1411-1419` 追加中断事实，回放在全部配对结果之后发送说明（`serializer.ts:80-92`）。无工具分支在 `lifecycle.ts:1219-1273` 结束或继续下一步，不经过工具轮追加中断事实的分支。
 - **`streaming.ts`**（`packages/ohbaby-llm/src/client/streaming.ts:603-629`）：
   - 累积 OpenAI Compatible `toolCallDeltas` 时仅按 `toolCall.index` 查槽位；若代理省略 `index` 或复用 `index: 0` 发送第二条带不同 `id` 的并行调用，会静默覆盖前一条的 `callId`/`name` 并将两段 JSON 拼成损坏字符串。
 

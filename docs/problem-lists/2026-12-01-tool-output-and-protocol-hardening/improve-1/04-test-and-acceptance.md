@@ -21,13 +21,13 @@
 | T3 | Anthropic 摘要边界三种尾消息合并 | contract | `messageBoundary` 之前最后一条分别为 `user`（含空串 `""`）、`tool`、`assistant` 时：最终 `messages` 中无任何相邻两个 `role: "user"`、无空文本块、`tool_result` 位于文本块之前；`cache_control: { type: "ephemeral" }` 紧贴在摘要指令之前的最后一个合法块上；`tail.system` 作为独立未缓存块追加 | Stage 1 |
 | T4 | Anthropic 历史畸形/非对象 `argumentsJson` 回放 | unit | 非同源历史 `toolCalls` 含 `"{bad"`、`""`、`"null"`、`"[1,2]"`、`'"str"'` 时，`parseToolInputForReplay` 降级为 `{}` 且不抛异常；流式 `AnthropicNativeAccumulator.finalize()` 行为在本轮保持不变 | Stage 1 |
 | T5 | 跨厂商回放的 ID 保留、改写与配对 | unit | 合法且不冲突的 ID 原样保留。覆盖非法字符、超长 ID、同前缀复合 ID 和跨轮重名；第一次必须改写时即带稳定短后缀，调用与其结果使用相同 ID。按三种目标协议验证字符和长度约束，Responses 原始空 ID 仍拒收。追加消息的两种情况见 §4.6 第 2 项。 | Stage 2 |
-| T6 | 同源原生回放路径零扰动 | unit / contract | `sameModelOrigin` 命中时，原生 `items` 与配对 `tool` 消息的 `callId` 保持原字节不变，`validateNativeProjection` 正常通过 | Stage 2 |
+| T6 | 同源原生回放路径零扰动 | unit / contract | `sameModelOrigin` 命中时，原生思考块按原顺序回放，签名及不透明内容原样保留。合法且无冲突的原生调用 ID 与配对的 `tool` 消息 ID 保持原样，`validateNativeProjection` 正常通过 | Stage 2 |
 | T7 | 省略 `callId` 的默认 ID 跨轮唯一且早于 `commitModelStep` | unit | 同一会话连续两轮（含带 `modelState` 场景）省略 `toolCall.id` 时，两次生成的默认 `callId` 互不相同且 `commitModelStep` 不因空 ID 报错 | Stage 2 |
 | T8 | 三 Provider 出站 `sanitizeSurrogates` | unit | `system`、`user`、`assistant`、`tool`、`tools[].description`/`inputSchema` 中注入孤立高代理 `\uD83D` 与孤立低代理 `\uDC00` 时，三 Provider 出站参数全部合法（`isWellFormed() === true`），正常 emoji `🚀` 与中文不受损，且冻结入参未被修改 | Stage 3 |
 | T9 | `sanitizeWirePayload` 结构共享快路径 | unit | 全量合法对象经 `sanitizeWirePayload(obj)` 后返回同一引用（`===`），无多余拷贝 | Stage 3 |
 | T10 | 三 Provider 空工具结果兜底 & Anthropic 空数组修复 | unit | 空正文配有可见投影（例如 MCP 返回 `false`）时，下一轮请求保留该投影且无占位。`role: "tool"` 的最终内容为 `""` / `"   "` 字符串（及 Anthropic 传入 `[]` / `[{ type: "text", text: "" }]`）时，三 Provider 统一发出 `"(no tool output)"`，绝不发出 `""` 或字面量 `"[]"`；同时 `openai-compatible.test.ts:114-125,195-206` 的 `ModelTextPart[]` 原样透传断言保持全绿 | Stage 1 |
-| T11 | Anthropic 取消历史回放 | unit / integration | 复用 `failed-history.unit.test.ts` 和 Anthropic 原生回放用例。未完成即取消时只发说明；已提交无工具步骤自带取消说明时，空正文只发说明，含 signed 或 redacted 块时在原块之后追加说明。断言原生块内容、签名、顺序及独立模型轮次边界保持原样。沿用工具轮用例，确认全部结果按调用 ID 配对后才发取消说明。 | Stage 1 |
-| T12 | 同轮重复 `callId` 去重 & 缺失/复用 `toolCall.index` 分槽 | unit / integration | 正常交错时按可区分调用的编号或 ID 还原各自参数，覆盖稍后补 ID、只有工具名的首片接无标识参数、复用编号后仍带明确 ID。反例包括 A、B 后出现无编号无 ID 的片段，以及 A、B 共用编号后出现只带该编号的片段。两者都报告协议异常，从生命周期入口断言本步所有工具执行次数为零，即使 A 的参数已完整。同轮收到 `["call_0", "call_0", "call_0__2"]` 时用 `seen` 循环避让去重不碰撞且不抛 `ToolDeliveryError`；旧库遗留同轮双 `call_0` 回放按 FIFO 1:1 配对 | Stage 2 |
+| T11 | 取消历史回归 | unit | 复用 `failed-history.unit.test.ts` 的两个现有用例。步骤未完成就取消，下一轮只收到中断说明；工具轮已提交后取消，下一轮先收到原生消息及全部按调用 ID 配对的结果，再收到中断说明。 | Stage 1 |
+| T12 | 同轮重复 `callId` 去重 & 缺失/复用 `toolCall.index` 分槽 | unit / integration | 正常交错时按可区分调用的编号或 ID 还原各自参数，覆盖稍后补 ID、只有工具名的首片接无标识参数、单个调用的后续片段只带编号。在 A、B 共用编号且 A 的参数已是完整 JSON 的例子里，同一段非空参数带 B 的 ID 时拼给 B，只带共用编号时报告协议异常。另覆盖 A、B 之后出现无编号也无 ID 的参数片段。两种异常都从生命周期入口断言本步所有工具执行次数为零。同轮收到 `["call_0", "call_0", "call_0__2"]` 时用 `seen` 循环避让去重不碰撞且不抛 `ToolDeliveryError`；旧库遗留同轮双 `call_0` 回放按 FIFO 1:1 配对 | Stage 2 |
 
 ---
 
@@ -51,7 +51,7 @@
 
 | 项 | 标准 | 如何验证 |
 |---|---|---|
-| `ohbaby-llm` 单测与协议测 | 100% 通过，覆盖 T1、T2、T4、T5、T6、T8、T9、T10、T11、T12 | `pnpm vitest run packages/ohbaby-llm` |
+| `ohbaby-llm` 单测与协议测 | 100% 通过，覆盖 T1、T2、T4、T5、T6、T8、T9、T10、T12 | `pnpm vitest run packages/ohbaby-llm` |
 | 上下文与缓存契约测 | 100% 通过，覆盖 T1、T3、T7、T11、T12 | `pnpm vitest run packages/ohbaby-agent/src/core/context packages/ohbaby-agent/src/core/lifecycle` |
 | 全仓门禁 | 格式化、lint、类型检查、全量测试、构建全绿 | `pnpm run preflight` |
 | 真实缓存回归（有凭据时） | Anthropic 摘要缓存读取保持高命中（无 0 read 回退） | `pnpm run test:cache:real:anthropic` |
@@ -67,7 +67,7 @@
    - 第一次投影外源 `call:a`，记录实际生成的 ID。追加原生 `call_a` 后再次投影，早先改写的 ID 应保持稳定，新增的原生 ID 保持原样。
    - 从同一初始历史出发，这次让新增的原生调用使用第一次实际生成的完整 ID，构造真碰撞。给两个结果不同的正文标记，验证原生 ID 保留、旧调用和旧结果一起改名、两个结果仍各归其主，其他无关 ID 保持原样。此例允许原有前缀改变。
 3. **攻击面：孤立代理字符隐藏在对象的 key 或深层嵌套 `inputSchema` 中**
-   - **防御**：`sanitizeWirePayload` 递归清洗可改写的对象键和嵌套字符串，原生已签名及不透明推理内容仍按 T11 原样回放。
+   - **防御**：`sanitizeWirePayload` 递归清洗可改写的对象键和嵌套字符串，同源原生签名及不透明推理内容仍按 T6 原样回放。
    - **残余风险**：经 `JSON.stringify` 已转成 6 字符 ASCII 文本 `\ud8xx` 的历史坏串不会触发 UTF-16 孤立代理检测（由 `improve-2` 源头截断修复堵死）。
 4. **攻击面：`openai-responses.ts` 严格 `allowedKeys` 被其他调用路径传入 `isError: undefined`**
    - **防御**：白名单同时允许键存在（值为 `undefined` 或 `boolean`），且 `serializer.ts` 默认只在 `isError === true` 时写入该键。

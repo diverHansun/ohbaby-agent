@@ -15,7 +15,7 @@ MCP callTool / readResource / getPrompt
   └─ 其余 blob → 检查每块 10 MiB、每次返回 32 MiB 的解码额度
        ├─ 文本资源 → UTF-8 正文
        └─ PDF 等其他二进制资源 → 按原字节写入会话 tool-results/，正文提示路径
-共享投影（普通回放与摘要）读取精简字段，旧 MCP 记录按需从 metadata 补出独有值
+共享投影（普通回放与摘要）从旧 MCP 记录的 metadata 读取独有结构化值
                                                                                 ▼
 skill/loader.ts (防 OOM 前置护栏: listHelperFiles 跳 node_modules/深6层/200条；readResource <= 2 MiB + 二进制拦截)
                                                                                 ▼
@@ -70,7 +70,7 @@ ToolScheduler.runTool (success + error 双分支统一兜底安全网)
   - `packages/ohbaby-agent/src/mcp/integration/resource-prompt-tools.ts`：
     - `mcp_resource` 对整组 `contents` 共用额度，`mcp_prompt` 对整组 `messages` 共用额度。遍历时保留原顺序和消息角色；仅被省略的块替换为原因。普通文本按已有的 64 KiB 最终输出规则处理。
   - **普通回放和摘要沿用共享投影**：
-    - 保留 `core/context/tool-metadata-projection.ts` 及其现有测试和导出。按 improve-2 的精简字段决定是否生成 `<tool_metadata>`。
+    - 复用 `core/context/tool-metadata-projection.ts` 和现有测试。内置工具沿用现有投影字段，MCP 的旧结构化结果按下述方式回放。
     - 旧记录里只有 `metadata.structuredContent` 带有的独有值要展示一次，包括 `0`、`false`、`""` 与 `null`。正文中已有等价值时省去重复字段，保留独立的摘要文本。
     - `serializer.ts` 和 `serialization.ts` 继续共用 `formatToolResultContentForModel()`，均按拼接完成后的结果检查 64 KiB。旧会话直接回放，无需改写 SQLite。历史结果超限时先缩短过大的结构化值，再按剩余额度截取正文。为后续操作所需的时间戳、游标、任务编号和完整标签预留空间。
 - **完成定义（DoD）**：
@@ -146,7 +146,7 @@ ToolScheduler.runTool (success + error 双分支统一兜底安全网)
 | `packages/ohbaby-agent/src/mcp/` | 无 | `system-prompt.ts` | 无 | 统一码点比较器 |
 | `packages/ohbaby-agent/src/skill/` | 无 | `loader.ts` | 无 | `listHelperFiles` 跳过无关目录 + 深度/条数上限；`readResource`/`readUtf8File` 2 MiB 上限与二进制拦截 |
 | `packages/ohbaby-agent/src/core/tool-scheduler/` | `output-guard.ts`（可选） | `scheduler.ts` | 无 | `runTool` 成功与失败双分支 64 KiB 兜底安全网（32 KiB 字节预览 + `error.metadata` 合并 + `error.details` 封顶） |
-| `packages/ohbaby-agent/src/core/context/` | 无 | `tool-metadata-projection.ts` 及现有测试，核查 `serializer.ts`、`serialization.ts` | 无 | 普通回放和摘要复用精简字段投影，读取旧 MCP 独有值，以完整结果计量 |
+| `packages/ohbaby-agent/src/core/context/` | 无 | `tool-metadata-projection.ts` 及现有测试，核查 `serializer.ts`、`serialization.ts` | 无 | 普通回放和摘要复用现有投影，读取旧 MCP 独有结构化值，按整条结果计量 |
 
 ### 关联模块级改进文档（双向链接）与同步文档
 

@@ -6,7 +6,7 @@
 
 ## 1. 背景与动机
 
-前两轮处理协议边界、参数和工具名容错、Bash 输出与内置工具的元数据。本轮接着处理四类问题。
+前两轮处理协议边界、参数和工具名容错、Bash 输出与文本截断。本轮接着处理四类问题。
 
 1. **MCP 媒体与结构化输出裸奔**：
    - `tool-adapter.ts` 把 MCP 返回的 `image`/`audio` 拼成 `![Image](data:...;base64,...)` 硬灌成纯文本，既不是真正传图给视觉模型（`ohbaby-llm` 与模型配置目前完全没有多模态能力元数据），又会一次性把数 MiB 乱码写进 SQLite 和上下文；`mcp_prompt` 直接 `JSON.stringify(result.messages, null, 2)` 同样裸倒 base64；`tool-adapter.ts` 还静默丢弃了 `resource.blob` 与 `resource_link` 元字段。
@@ -48,10 +48,10 @@
 
 ## 4. 已确认：与关联议题的关系
 
-- 依赖 [improve-2](../improve-2/00-discussion.md) Stage 1 提供的双上限代理对安全头尾截断与 `sanitizeToolText()` 纯函数，并沿用 Stage 4 精简后的共享投影，在旧 MCP 记录回放时补齐其独有数据。
+- 依赖 [improve-2](../improve-2/00-discussion.md) Stage 1 提供的双上限代理对安全头尾截断与 `sanitizeToolText()` 纯函数。旧 MCP 记录的独有结构化值由本轮在现有共享投影中读取。
 - 承接 [2026-11-30-mcp-sdk-v2-and-core-decoupling](../../2026-11-30-mcp-sdk-v2-and-core-decoupling/README.md)（严格保留 `structuredContent !== undefined` 的假值，且不改动 `src/mcp/core/` 零业务依赖边界）。
 - 承接 [2026-11-09-mcp-loaded-tools-from-history](../../2026-11-09-mcp-loaded-tools-from-history/README.md)（保留历史首次加载序，修复并行 `select_tools` 导致的竞态与重启乱序缺口）。
-- 显式修订 `docs/tools/dfd-interface.md#L484` 中将输出截断完全排斥在 `ToolScheduler` 之外的旧分工（并同步更新 `docs/core/tool-scheduler/goals-duty.md#L163-L165` 与 `dfd-interface.md#L452-L462` 补充 64 KiB 兜底职责），同步修订 `docs/core/context/improve-2/tool-metadata-whitelist.md` 的字段与预算说明。
+- 显式修订 `docs/tools/dfd-interface.md#L484` 中将输出截断完全排斥在 `ToolScheduler` 之外的旧分工（并同步更新 `docs/core/tool-scheduler/goals-duty.md#L163-L165` 与 `dfd-interface.md#L452-L462` 补充 64 KiB 兜底职责），同步修订 `docs/core/context/improve-2/tool-metadata-whitelist.md` 中旧 MCP 结构化结果的读取与完整工具结果的预算说明。
 
 ---
 
