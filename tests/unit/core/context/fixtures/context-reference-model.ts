@@ -254,6 +254,7 @@ export function projectReferenceHistory(
               : (part.result ?? ""),
           role: "tool" as const,
           callId: part.callId,
+          ...(part.status === "completed" ? {} : { isError: true }),
         })),
       ];
     },

@@ -163,16 +163,17 @@ describe("Chat native reasoning through SDK SSE", () => {
           id: "reason_a",
           index: 0,
           format: "anthropic-claude-v1",
-          text: "Think carefully",
-          signature: "opaque-signature",
+          text: "Think carefully\udc00",
+          signature: "opaque-signature\ud800",
         },
         {
           type: "reasoning.encrypted",
           id: "reason_b",
           index: 1,
           format: "openai-responses-v1",
-          data: "opaque-encrypted",
+          data: "opaque-encrypted\udc00",
         },
+        { type: "reasoning.summary", summary: "visible\ud800", index: 2 },
       ];
       const { provider, bodies } = fixture([
         chunk({
@@ -184,8 +185,13 @@ describe("Chat native reasoning through SDK SSE", () => {
         chunk({
           [field]: "carefully",
           reasoning_details: [
-            { index: 0, text: "carefully", signature: "opaque-signature" },
+            {
+              index: 0,
+              text: "carefully\udc00",
+              signature: "opaque-signature\ud800",
+            },
             details[1],
+            details[2],
           ],
         }),
         chunk(
@@ -249,7 +255,11 @@ describe("Chat native reasoning through SDK SSE", () => {
             },
           ],
           [field]: "Think carefully",
-          reasoning_details: details,
+          reasoning_details: [
+            details[0],
+            details[1],
+            { ...details[2], summary: "visible�" },
+          ],
         },
         { role: "tool", tool_call_id: "call_a", content: "done" },
       ]);

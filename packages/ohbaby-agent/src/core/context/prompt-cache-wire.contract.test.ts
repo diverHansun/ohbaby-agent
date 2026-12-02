@@ -413,9 +413,9 @@ describe("prompt-cache wire contract", () => {
               content: "Result b",
               cache_control: { type: "ephemeral" },
             },
+            { type: "text", text: "Summarize" },
           ],
         },
-        { role: "user", content: "Summarize" },
       ]);
       expect(JSON.stringify(summary).match(/cache_control/gu)).toHaveLength(
         markerCount,
@@ -1213,6 +1213,8 @@ it("preserves tool batches and separate reminder blocks on all wires without cro
   const stepLimit = renderReminderText(
     "Maximum lifecycle steps reached.\nTools are disabled for this final response.",
   );
+  const metadataOnly =
+    '<tool_metadata>\n{"structuredContent":false}\n</tool_metadata>';
   const messages: ModelMessage[] = [
     { role: "system", content: "HOST" },
     {
@@ -1223,8 +1225,8 @@ it("preserves tool batches and separate reminder blocks on all wires without cro
         { callId: "b", name: "lookup", argumentsJson: "{}" },
       ],
     },
-    { role: "tool", callId: "a", content: "TOOL-A" },
-    { role: "tool", callId: "b", content: "TOOL-B" },
+    { role: "tool", callId: "a", content: " \n", isError: true },
+    { role: "tool", callId: "b", content: metadataOnly, isError: false },
     { role: "user", content: "STEER" },
     {
       role: "user",
@@ -1268,17 +1270,27 @@ it("preserves tool batches and separate reminder blocks on all wires without cro
     promptCache: { ...normal.promptCache, messageBoundary: 6 },
   });
   const summaryWire = stream.mock.calls[1][0];
-  expect(summaryWire.messages.slice(0, -1)).toEqual(wire.messages);
-  expect(summaryWire.messages.at(-1)).toEqual({
-    role: "user",
-    content: "SUMMARIZE",
-  });
+  const historyBlocks = wire.messages[1].content;
+  if (!Array.isArray(historyBlocks))
+    throw new Error("Expected grouped tool results");
+  expect(summaryWire.messages).toEqual([
+    wire.messages[0],
+    {
+      role: "user",
+      content: [...historyBlocks, { type: "text", text: "SUMMARIZE" }],
+    },
+  ]);
   expect(wire.messages).toHaveLength(2);
   expect(wire.messages[1]).toEqual({
     role: "user",
     content: [
-      { type: "tool_result", tool_use_id: "a", content: "TOOL-A" },
-      { type: "tool_result", tool_use_id: "b", content: "TOOL-B" },
+      {
+        type: "tool_result",
+        tool_use_id: "a",
+        content: "(no tool output)",
+        is_error: true,
+      },
+      { type: "tool_result", tool_use_id: "b", content: metadataOnly },
       { type: "text", text: "STEER" },
       { type: "text", text: "<system-reminder>ENV</system-reminder>" },
       { type: "text", text: "<system-reminder>MODE</system-reminder>" },
@@ -1310,8 +1322,8 @@ it("preserves tool batches and separate reminder blocks on all wires without cro
   expect(responsesWire.input).toEqual([
     { type: "function_call", call_id: "a", name: "lookup", arguments: "{}" },
     { type: "function_call", call_id: "b", name: "lookup", arguments: "{}" },
-    { type: "function_call_output", call_id: "a", output: "TOOL-A" },
-    { type: "function_call_output", call_id: "b", output: "TOOL-B" },
+    { type: "function_call_output", call_id: "a", output: "(no tool output)" },
+    { type: "function_call_output", call_id: "b", output: metadataOnly },
     { role: "user", content: "STEER" },
     {
       role: "user",
@@ -1336,8 +1348,8 @@ it("preserves tool batches and separate reminder blocks on all wires without cro
     promptCache: observeOnly(),
   });
   expect(chatCreate.mock.calls[0][0].messages.slice(2)).toEqual([
-    { role: "tool", tool_call_id: "a", content: "TOOL-A" },
-    { role: "tool", tool_call_id: "b", content: "TOOL-B" },
+    { role: "tool", tool_call_id: "a", content: "(no tool output)" },
+    { role: "tool", tool_call_id: "b", content: metadataOnly },
     { role: "user", content: "STEER" },
     {
       role: "user",

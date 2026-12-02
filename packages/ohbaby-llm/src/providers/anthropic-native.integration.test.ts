@@ -138,65 +138,76 @@ describe("Anthropic native continuation through SDK SSE", () => {
     },
   );
 
-  it("places explicit cache markers on eligible text before native thinking-only history", async () => {
-    const { provider, bodies } = fixture([start(), ...terminal("end_turn")]);
-    await collect(provider, {
-      ...request,
-      promptCache: {
-        strategy: "anthropic-explicit-last-block",
-        reason: "fixture",
-      },
-      messages: [
-        ...request.messages,
-        {
-          role: "assistant",
-          content: "",
-          modelState: {
-            version: 1,
-            origin: {
-              provider: "fixture",
-              model: request.model,
-              protocol: "anthropic",
-              endpoint: "http://fixture.invalid",
-            },
-            output: {
-              protocol: "anthropic",
-              items: [
-                {
-                  type: "thinking",
-                  thinking: "private",
-                  signature: "opaque-signature",
-                },
-              ],
-            },
-            estimate: { tokens: 5, source: "output" },
-          },
+  it.each(["text and thinking", "thinking only", "empty only"])(
+    "marks the last eligible prefix and omits empty native text for %s",
+    async (kind) => {
+      const { provider, bodies } = fixture([start(), ...terminal("end_turn")]);
+      const hasText = kind === "text and thinking";
+      const signed = {
+        type: "thinking" as const,
+        thinking: "private",
+        signature: "opaque-signature\ud800",
+      };
+      const marker = { cache_control: { type: "ephemeral" } };
+      const summary = { type: "text" as const, text: "Summarize" };
+      await collect(provider, {
+        ...request,
+        promptCache: {
+          strategy: "anthropic-explicit-last-block",
+          reason: "fixture",
+          messageBoundary: 1,
         },
-      ],
-    });
-    expect(bodies[0]?.messages).toEqual([
-      {
-        role: "user",
-        content: [
+        messages: [
+          ...request.messages,
           {
-            type: "text",
-            text: "fixture",
-            cache_control: { type: "ephemeral" },
+            role: "assistant",
+            content: hasText ? "accepted" : "",
+            modelState: {
+              version: 1,
+              origin: {
+                provider: "fixture",
+                model: request.model,
+                protocol: "anthropic",
+                endpoint: "http://fixture.invalid",
+              },
+              output: {
+                protocol: "anthropic",
+                items: [
+                  ...(hasText
+                    ? [{ type: "text" as const, text: "accepted" }]
+                    : []),
+                  ...(kind === "empty only" ? [] : [signed]),
+                  { type: "text", text: "" },
+                ],
+              },
+              estimate: { tokens: 5, source: "output" },
+            },
           },
+          { role: "user", content: summary.text },
         ],
-      },
-      {
-        role: "assistant",
-        content: [
+      });
+      const previous = { type: "text", text: "fixture", ...marker };
+      if (kind === "empty only") {
+        expect(bodies[0]?.messages).toEqual([
+          { role: "user", content: [previous, summary] },
+        ]);
+      } else {
+        expect(bodies[0]?.messages).toEqual([
+          { role: "user", content: hasText ? "fixture" : [previous] },
           {
-            type: "thinking",
-            thinking: "private",
-            signature: "opaque-signature",
+            role: "assistant",
+            content: [
+              ...(hasText
+                ? [{ type: "text", text: "accepted", ...marker }]
+                : []),
+              signed,
+            ],
           },
-        ],
-      },
-    ]);
-  });
+          { role: "user", content: summary.text },
+        ]);
+      }
+    },
+  );
 
   it.each([
     {

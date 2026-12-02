@@ -365,11 +365,12 @@ describe("LLM Client Integration Tests", () => {
           },
           {
             toolCallDeltas: [
+              { id: "call_first", argumentsDelta: "first" },
               { index: 2, id: "call_second", argumentsDelta: "}" },
               {
                 index: 0,
                 name: "read_file",
-                argumentsDelta: 'first.txt","limit":2}',
+                argumentsDelta: '.txt","limit":2}',
               },
             ],
           },
@@ -440,6 +441,53 @@ describe("LLM Client Integration Tests", () => {
         responses.slice(0, -1).every((r) => r.parsedToolCalls === undefined),
       ).toBe(true);
     });
+
+    it.each([
+      {
+        deltas: [
+          { index: 0, id: "A", name: "read_file", argumentsDelta: "{}" },
+          { index: 1, argumentsDelta: "" },
+        ],
+        expected: [{ callId: "A", name: "read_file", arguments: {} }],
+      },
+      {
+        deltas: [{ name: "read_file" }, { argumentsDelta: '{"value":1}' }],
+        expected: [{ callId: "", name: "read_file", arguments: { value: 1 } }],
+      },
+      {
+        deltas: [
+          {
+            index: 0,
+            id: "A",
+            name: "read_file",
+            argumentsDelta: '{"value":1}',
+          },
+          { index: 0, id: "B", name: "read_file", argumentsDelta: '{"value":' },
+          { id: "B", argumentsDelta: "2" },
+          { index: 0, id: "B", argumentsDelta: "}" },
+        ],
+        expected: [
+          { callId: "A", name: "read_file", arguments: { value: 1 } },
+          { callId: "B", name: "read_file", arguments: { value: 2 } },
+        ],
+      },
+    ])(
+      "assigns fragments to their unique call ($expected.length calls)",
+      async ({ deltas, expected }) => {
+        streamResponseMock.mockResolvedValue(
+          createProviderStream([
+            ...deltas.map((delta) => ({ toolCallDeltas: [delta] })),
+            { finishReason: "tool_calls" },
+          ]),
+        );
+        let final: StreamingResponse | undefined;
+        for await (const response of streamResponse(mockClient, [
+          { role: "user", content: "read" },
+        ]))
+          final = response;
+        expect(final?.parsedToolCalls).toEqual(expected);
+      },
+    );
 
     it("preserves sorted partial tool arguments without parsing when cancelled", async () => {
       const controller = new AbortController();

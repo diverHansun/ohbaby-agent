@@ -510,7 +510,12 @@ describe("serializeForLlm database metadata projection", () => {
           },
         ],
       },
-      { role: "tool", callId: "call_saved", content: "file missing" },
+      {
+        role: "tool",
+        callId: "call_saved",
+        content: "file missing",
+        isError: true,
+      },
     ]);
     const summary = serializeHistory(history, {
       includeModelContext: false,
@@ -542,7 +547,12 @@ describe("serializeForLlm database metadata projection", () => {
           },
         ],
       },
-      { role: "tool", callId: "call_saved", content: "file missing" },
+      {
+        role: "tool",
+        callId: "call_saved",
+        content: "file missing",
+        isError: true,
+      },
     ]);
     expect(
       serializeHistory(afterRetirement, {
@@ -726,6 +736,7 @@ describe("serializeForLlm database metadata projection", () => {
       },
       {
         role: "tool",
+        isError: true,
         callId: "call_bash",
         content:
           '<tool_metadata>\n{"exitCode":1,"signal":null}\n</tool_metadata>',
@@ -874,12 +885,14 @@ describe("serializeForLlm database metadata projection", () => {
       },
       {
         role: "tool",
+        isError: true,
         callId: "call_pending_write",
         content:
           "Tool execution was interrupted before a durable result was recorded. Side effects may have occurred; verify before retrying.",
       },
       {
         role: "tool",
+        isError: true,
         callId: "call_running_shell",
         content:
           "Tool execution was interrupted before a durable result was recorded. Side effects may have occurred; verify before retrying.",

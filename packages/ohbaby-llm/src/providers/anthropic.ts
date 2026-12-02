@@ -1,5 +1,8 @@
+import { normalizeReplayToolCallIds } from "./tool-call-id.js";
+import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import { ProviderStreamEofError } from "./stream-errors.js";
 import { isDeepStrictEqual } from "node:util";
+import { toolResultText } from "./tool-result-text.js";
 import { ModelRequestValidationError } from "./request-validation-error.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { APIUserAbortError } from "@anthropic-ai/sdk/error";
@@ -84,34 +87,28 @@ function normalizeTextBlocks(
     throw new Error(`Unsupported ${context} content for Anthropic provider.`);
   }
 
-  const textBlocks = content.filter(isTextPart).map((part) => ({
-    type: "text" as const,
-    text: part.text,
-  }));
-
-  if (textBlocks.length === 0) {
+  const textParts = content.filter(isTextPart);
+  if (textParts.length === 0) {
     throw new Error(`Unsupported ${context} content for Anthropic provider.`);
   }
+  const textBlocks = textParts
+    .filter((part) => part.text !== "")
+    .map((part) => ({ type: "text" as const, text: part.text }));
 
-  return textBlocks.length === 1 ? textBlocks[0].text : textBlocks;
+  return textBlocks.length > 1 ? textBlocks : (textBlocks[0]?.text ?? "");
 }
 
 function normalizeToolResultContent(content: unknown): string {
-  if (typeof content === "string") {
-    return content;
-  }
-
-  if (content === null || content === undefined) {
-    return "";
-  }
+  if (typeof content === "string") return toolResultText(content);
+  if (content === null || content === undefined) return toolResultText("");
 
   if (Array.isArray(content)) {
     const textContent = content
       .filter(isTextPart)
       .map((part) => part.text)
       .join("");
-    if (textContent) {
-      return textContent;
+    if (textContent || content.every(isTextPart)) {
+      return toolResultText(textContent);
     }
   }
 
@@ -146,12 +143,29 @@ function parseToolInput(
   return parsed as Record<string, unknown>;
 }
 
+function parseToolInputForReplay(
+  rawArguments: string,
+  toolName: string,
+): Record<string, unknown> {
+  try {
+    return parseToolInput(rawArguments, toolName);
+  } catch {
+    return {};
+  }
+}
+
 function convertAssistantContent(
   message: Extract<ModelMessage, { role: "assistant" }>,
   origin: ModelOrigin,
 ): string | ContentBlockParam[] {
   const output = nativeOutputForMessage(message, origin);
-  if (output?.protocol === "anthropic") return structuredClone(output.items);
+  if (output?.protocol === "anthropic") {
+    return structuredClone(
+      output.items.filter(
+        (block) => block.type !== "text" || block.text !== "",
+      ),
+    );
+  }
   const blocks: (TextBlockParam | ToolUseBlockParam)[] = [];
   const textContent = normalizeTextBlocks(message.content, "assistant message");
 
@@ -179,7 +193,7 @@ function convertAssistantContent(
       type: "tool_use",
       id: toolCall.callId,
       name,
-      input: parseToolInput(toolCall.argumentsJson, name),
+      input: parseToolInputForReplay(toolCall.argumentsJson, name),
     });
   }
 
@@ -195,9 +209,10 @@ function convertAssistantContent(
 function convertMessages(
   messages: readonly ModelMessage[],
   origin: ModelOrigin,
+  converted: ConvertedAnthropicMessages = { messages: [] },
 ): ConvertedAnthropicMessages {
   const systemParts: string[] = [];
-  const anthropicMessages: MessageParam[] = [];
+  const anthropicMessages = converted.messages;
   let pendingToolResults: ToolResultBlockParam[] = [];
 
   const appendUserText = (content: string | TextBlockParam[]): void => {
@@ -206,6 +221,11 @@ function convertMessages(
       anthropicMessages.push({ role: "user", content });
       return;
     }
+    if (previous.content === "") {
+      previous.content = content;
+      return;
+    }
+    if (content === "") return;
     const previousBlocks =
       typeof previous.content === "string"
         ? [{ type: "text" as const, text: previous.content }]
@@ -265,10 +285,10 @@ function convertMessages(
       }
       case "assistant": {
         flushToolResults();
-        anthropicMessages.push({
-          role: "assistant",
-          content: convertAssistantContent(rawMessage, origin),
-        });
+        const content = convertAssistantContent(rawMessage, origin);
+        if (typeof content === "string" || content.length > 0) {
+          anthropicMessages.push({ role: "assistant", content });
+        }
         break;
       }
       case "tool": {
@@ -276,6 +296,7 @@ function convertMessages(
           type: "tool_result",
           tool_use_id: rawMessage.callId,
           content: normalizeToolResultContent(rawMessage.content),
+          ...(rawMessage.isError === true ? { is_error: true } : {}),
         });
         break;
       }
@@ -286,10 +307,17 @@ function convertMessages(
 
   flushToolResults();
 
-  return {
-    system: systemParts.length > 0 ? systemParts.join("\n\n") : undefined,
-    messages: anthropicMessages,
-  };
+  if (systemParts.length > 0) {
+    const text = systemParts.join("\n\n");
+    if (Array.isArray(converted.system)) {
+      converted.system.push({ type: "text", text });
+    } else {
+      converted.system = converted.system
+        ? `${converted.system}\n\n${text}`
+        : text;
+    }
+  }
+  return converted;
 }
 
 function convertTools(
@@ -398,6 +426,7 @@ function buildRequestParams(
     protocol: "anthropic",
     endpoint: options.baseUrl,
   };
+  const messages = normalizeReplayToolCallIds(request.messages, origin);
   const messageBoundary =
     request.promptCache.strategy === "anthropic-explicit-last-block" ||
     request.promptCache.strategy === "anthropic-top-level-auto"
@@ -407,8 +436,8 @@ function buildRequestParams(
   // The appended summary instruction must never become the cache breakpoint.
   const convertedMessages = convertMessages(
     messageBoundary === undefined
-      ? request.messages
-      : request.messages.slice(0, messageBoundary + 1),
+      ? messages
+      : messages.slice(0, messageBoundary + 1),
     origin,
   );
   if (
@@ -424,10 +453,15 @@ function buildRequestParams(
     applyStableSystemCacheControl(convertedMessages);
   }
   if (messageBoundary !== undefined) {
-    convertedMessages.messages.push(
-      ...convertMessages(request.messages.slice(messageBoundary + 1), origin)
-        .messages,
+    const tail = messages.slice(messageBoundary + 1);
+    const firstConversationMessage = tail.find(
+      (message) => message.role !== "system" && message.role !== "developer",
     );
+    if (firstConversationMessage?.role === "tool")
+      throw new Error(
+        "Anthropic cache boundary cannot split a tool roundtrip.",
+      );
+    convertMessages(tail, origin, convertedMessages);
   }
   const params: MessageCreateParams = {
     model: request.model,
@@ -468,7 +502,16 @@ function buildRequestParams(
     params.tools = tools;
   }
 
-  return params;
+  const opaque = new Map<object, true>();
+  for (const message of params.messages) {
+    if (message.role !== "assistant" || !Array.isArray(message.content))
+      continue;
+    for (const block of message.content) {
+      if (block.type === "thinking" || block.type === "redacted_thinking")
+        opaque.set(block, true);
+    }
+  }
+  return sanitizeWirePayload(params, opaque);
 }
 
 interface PendingNativeBlock {

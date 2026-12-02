@@ -1,3 +1,4 @@
+import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOpenAICompatibleProvider } from "./openai-compatible.js";
 import { createAnthropicProvider } from "./anthropic.js";
@@ -14,6 +15,76 @@ const base = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("model request contract", () => {
+  it("repairs lone surrogates in SDK request text and schema keys for all three protocols", async () => {
+    const chat = createOpenAICompatibleProvider(options);
+    const responses = createOpenAIResponsesProvider(options);
+    const anthropic = createAnthropicProvider(options);
+    const chatCreate = vi
+      .spyOn(chat.client.chat.completions, "create")
+      .mockResolvedValue({} as never);
+    const responsesCreate = vi
+      .spyOn(responses.client.responses, "create")
+      .mockResolvedValue({} as never);
+    const anthropicCreate = vi
+      .spyOn(anthropic.client.messages, "create")
+      .mockResolvedValue({} as never);
+    const text = "中🚀\ud800";
+    const schema = Object.freeze({
+      type: "object",
+      properties: Object.freeze({ ["key\udc00"]: { type: "string" } }),
+    });
+    const request: InterfaceProviderRequest = {
+      ...base,
+      messages: [
+        { role: "system", content: text },
+        { role: "user", content: text },
+        {
+          role: "assistant",
+          content: text,
+          toolCalls: [{ callId: "c", name: "read", argumentsJson: "{}" }],
+        },
+        { role: "tool", callId: "c", content: text },
+      ],
+      tools: [{ name: "read", description: text, inputSchema: schema }],
+    };
+    for (const provider of [chat, responses, anthropic])
+      await provider.streamResponse(request);
+    for (const body of [
+      chatCreate.mock.calls[0][0],
+      responsesCreate.mock.calls[0][0],
+      anthropicCreate.mock.calls[0][0],
+    ]) {
+      const json = JSON.stringify(body);
+      expect(json).toContain("key�");
+      expect(json).toContain("中🚀�");
+      expect(json).not.toMatch(/\\u(?:d800|dc00)/i);
+    }
+    expect(schema.properties).toHaveProperty("key\udc00");
+  });
+
+  it("retains clean branches and opaque provider data when repairing adjacent text", () => {
+    const clean = Object.freeze({ text: "中文🚀" });
+    const signed = Object.freeze({
+      type: "thinking",
+      thinking: "signed\ud800",
+    });
+    const reasoning = { encrypted_content: "cipher\ud800", text: "x\ud800" };
+    const opaque = new Map<object, true | "encrypted_content">([
+      [signed, true],
+      [reasoning, "encrypted_content"],
+    ]);
+    expect(sanitizeWirePayload(clean)).toBe(clean);
+    const source = Object.freeze([clean, signed, reasoning]);
+    const result = sanitizeWirePayload(source, opaque);
+    expect(result[0]).toBe(clean);
+    expect(result[1]).toBe(signed);
+    expect(result[2]).toEqual({
+      encrypted_content: "cipher\ud800",
+      text: "x�",
+    });
+    expect(reasoning.text).toBe("x\ud800");
+  });
+
   it.each(["chat", "responses", "anthropic"])(
     "rejects legacy history and custom calls on %s before sending",
     async (kind) => {
@@ -99,10 +170,10 @@ describe("model request contract", () => {
           refusal: null,
           reasoningText: "think",
           toolCalls: [
-            { callId: "c", name: "read", argumentsJson: '{ "q": 1 }' },
+            { callId: "read:0", name: "read", argumentsJson: '{ "q": 1 }' },
           ],
         },
-        { role: "tool", callId: "c", content: "" },
+        { role: "tool", callId: "read:0", content: "" },
       ],
       tools: [
         {
@@ -145,13 +216,17 @@ describe("model request contract", () => {
         reasoning_content: "think",
         tool_calls: [
           {
-            id: "c",
+            id: "read_0_7ca597de",
             type: "function",
             function: { name: "read", arguments: '{ "q": 1 }' },
           },
         ],
       },
-      { role: "tool", tool_call_id: "c", content: "" },
+      {
+        role: "tool",
+        tool_call_id: "read_0_7ca597de",
+        content: "(no tool output)",
+      },
     ]);
     expect(create.mock.calls[0]?.[0].tools).toEqual([
       {
@@ -180,12 +255,16 @@ describe("model request contract", () => {
           role: "assistant",
           content: "checking",
           toolCalls: [
-            { callId: "one", name: "lookup", argumentsJson: '{ "q": "你好" }' },
+            {
+              callId: "read:0",
+              name: "lookup",
+              argumentsJson: '{ "q": "你好" }',
+            },
             { callId: "two", name: "lookup", argumentsJson: '{"q":"second"}' },
           ],
         },
         { role: "tool", callId: "two", content: "second result" },
-        { role: "tool", callId: "one", content: "" },
+        { role: "tool", callId: "read:0", content: "" },
       ],
       tools: [
         {
@@ -206,7 +285,12 @@ describe("model request contract", () => {
         role: "assistant",
         content: [
           { type: "text", text: "checking" },
-          { type: "tool_use", id: "one", name: "lookup", input: { q: "你好" } },
+          {
+            type: "tool_use",
+            id: "read_0_7ca597de",
+            name: "lookup",
+            input: { q: "你好" },
+          },
           {
             type: "tool_use",
             id: "two",
@@ -219,7 +303,11 @@ describe("model request contract", () => {
         role: "user",
         content: [
           { type: "tool_result", tool_use_id: "two", content: "second result" },
-          { type: "tool_result", tool_use_id: "one", content: "" },
+          {
+            type: "tool_result",
+            tool_use_id: "read_0_7ca597de",
+            content: "(no tool output)",
+          },
         ],
       },
     ]);
@@ -233,22 +321,21 @@ describe("model request contract", () => {
   });
 
   it.each([
-    [[], "[]"],
-    [[{ type: "text", text: "" }], '[{"type":"text","text":""}]'],
-    [
-      [
+    { content: [] },
+    { content: [{ type: "text", text: " " }] },
+    {
+      content: [
         {
           type: "text",
-          cacheControl: { type: "ephemeral", ttl: "5m" },
           text: "",
+          cacheControl: { type: "ephemeral", ttl: "5m" },
           prompt_cache_breakpoint: { mode: "explicit" },
         },
       ],
-      '[{"type":"text","cache_control":{"type":"ephemeral","ttl":"5m"},"text":"","prompt_cache_breakpoint":{"mode":"explicit"}}]',
-    ],
+    },
   ])(
-    "preserves Anthropic empty tool-result JSON fallback %j",
-    async (content, expected) => {
+    "sends a nonempty Anthropic tool result for $content",
+    async ({ content }) => {
       const provider = createAnthropicProvider(options);
       const create = vi
         .spyOn(provider.client.messages, "create")
@@ -261,7 +348,11 @@ describe("model request contract", () => {
         {
           role: "user",
           content: [
-            { type: "tool_result", tool_use_id: "c", content: expected },
+            {
+              type: "tool_result",
+              tool_use_id: "c",
+              content: "(no tool output)",
+            },
           ],
         },
       ]);
@@ -279,15 +370,24 @@ describe("model request contract", () => {
         {
           role: "assistant",
           content: null,
-          toolCalls: [{ callId: "c", name: "read", argumentsJson: "{ }" }],
+          toolCalls: [{ callId: "read:0", name: "read", argumentsJson: "{ }" }],
         },
-        { role: "tool", callId: "c", content: "" },
+        { role: "tool", callId: "read:0", content: "" },
       ],
       tools: [{ name: "read", inputSchema: { type: "object" } }],
     });
     expect(create.mock.calls[0]?.[0].input).toEqual([
-      { type: "function_call", call_id: "c", name: "read", arguments: "{ }" },
-      { type: "function_call_output", call_id: "c", output: "" },
+      {
+        type: "function_call",
+        call_id: "read_0_7ca597de",
+        name: "read",
+        arguments: "{ }",
+      },
+      {
+        type: "function_call_output",
+        call_id: "read_0_7ca597de",
+        output: "(no tool output)",
+      },
     ]);
     expect(create.mock.calls[0]?.[0].tools).toEqual([
       {

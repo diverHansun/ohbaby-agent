@@ -1,4 +1,7 @@
+import { normalizeReplayToolCallIds } from "./tool-call-id.js";
+import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import OpenAI, { APIUserAbortError } from "openai";
+import { toolResultText } from "./tool-result-text.js";
 import { ModelRequestValidationError } from "./request-validation-error.js";
 import type {
   ResponseCreateParamsStreaming,
@@ -52,12 +55,14 @@ function buildRequestParams(
 ): ResponseCreateParamsStreaming {
   const instructions: string[] = [];
   const input: ResponseInput = [];
+  const opaque = new Map<object, "encrypted_content">();
   const modelName = request.model.split("/").at(-1);
   const usesDeveloperPrefix =
     modelName === "gpt-6.2-sol" || modelName === "gpt-6.2-astra";
-  for (const [index, rawMessage] of request.messages.entries()) {
-    const message = object(rawMessage, "message");
-    switch (message.role) {
+  const messages = normalizeReplayToolCallIds(request.messages, origin);
+  for (const [index, replayMessage] of messages.entries()) {
+    const message = object(request.messages[index], "message");
+    switch (replayMessage.role) {
       case "system": {
         allowedKeys(message, ["role", "content"], "system message");
         const content = string(message.content, "system content");
@@ -91,13 +96,17 @@ function buildRequestParams(
           ["role", "content", "toolCalls", "modelState"],
           "assistant message",
         );
-        if (rawMessage.role !== "assistant")
-          rejectRequest("invalid assistant role");
-        const native = nativeOutputForMessage(rawMessage, origin);
+        const native = nativeOutputForMessage(replayMessage, origin);
         if (native !== undefined) {
           if (native.protocol !== "openai-responses")
             rejectRequest("native output protocol mismatch");
-          input.push(...native.items);
+          for (const item of native.items) {
+            if (item.type === "function_call")
+              string(item.call_id, "call id", true);
+            if (item.type === "reasoning")
+              opaque.set(item, "encrypted_content");
+            input.push(item);
+          }
           break;
         }
         if (typeof message.content === "string")
@@ -109,12 +118,13 @@ function buildRequestParams(
         if (message.toolCalls !== undefined) {
           if (!Array.isArray(message.toolCalls))
             rejectRequest("toolCalls must be an array");
-          for (const rawCall of message.toolCalls) {
+          for (const [position, rawCall] of message.toolCalls.entries()) {
             const call = object(rawCall, "tool_call");
             allowedKeys(call, ["callId", "name", "argumentsJson"], "tool_call");
+            const callId = string(call.callId, "call id", true);
             input.push({
               type: "function_call",
-              call_id: string(call.callId, "call id", true),
+              call_id: replayMessage.toolCalls?.[position]?.callId ?? callId,
               name: string(call.name, "function name", true),
               arguments: string(call.argumentsJson, "function arguments"),
             });
@@ -128,11 +138,21 @@ function buildRequestParams(
         break;
       }
       case "tool":
-        allowedKeys(message, ["role", "content", "callId"], "tool message");
+        allowedKeys(
+          message,
+          ["role", "content", "callId", "isError"],
+          "tool message",
+        );
+        if (
+          message.isError !== undefined &&
+          typeof message.isError !== "boolean"
+        )
+          rejectRequest("tool isError must be a boolean");
+        string(message.callId, "callId", true);
         input.push({
           type: "function_call_output",
-          call_id: string(message.callId, "callId", true),
-          output: string(message.content, "tool content"),
+          call_id: replayMessage.callId,
+          output: toolResultText(string(message.content, "tool content")),
         });
         break;
       default:
@@ -156,32 +176,35 @@ function buildRequestParams(
   const effort = reasoningWire.reasoning?.effort;
   if (effort !== undefined && effort !== "none" && !isReasoningEffort(effort))
     rejectRequest(`unsupported Responses reasoning effort ${String(effort)}`);
-  return {
-    model: request.model,
-    ...(effort === undefined
-      ? {}
-      : {
-          reasoning: {
-            effort: effort as NonNullable<
-              ResponseCreateParamsStreaming["reasoning"]
-            >["effort"],
-          },
-        }),
-    ...(reasoningWire.include === undefined
-      ? {}
-      : { include: reasoningWire.include }),
-    input,
-    ...(request.temperature === undefined
-      ? {}
-      : { temperature: request.temperature }),
-    max_output_tokens: request.maxTokens,
-    store: false,
-    stream: true,
-    ...(instructions.length === 0
-      ? {}
-      : { instructions: instructions.join("\n\n") }),
-    ...(!tools?.length ? {} : { tools }),
-  };
+  return sanitizeWirePayload<ResponseCreateParamsStreaming>(
+    {
+      model: request.model,
+      ...(effort === undefined
+        ? {}
+        : {
+            reasoning: {
+              effort: effort as NonNullable<
+                ResponseCreateParamsStreaming["reasoning"]
+              >["effort"],
+            },
+          }),
+      ...(reasoningWire.include === undefined
+        ? {}
+        : { include: reasoningWire.include }),
+      input,
+      ...(request.temperature === undefined
+        ? {}
+        : { temperature: request.temperature }),
+      max_output_tokens: request.maxTokens,
+      store: false,
+      stream: true,
+      ...(instructions.length === 0
+        ? {}
+        : { instructions: instructions.join("\n\n") }),
+      ...(!tools?.length ? {} : { tools }),
+    },
+    opaque,
+  );
 }
 
 export function createOpenAIResponsesProvider(

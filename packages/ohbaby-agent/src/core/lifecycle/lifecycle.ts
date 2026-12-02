@@ -219,16 +219,6 @@ function contextPreparationFailure(
   return undefined;
 }
 
-function createDefaultToolCallId(): () => string {
-  let nextId = 1;
-
-  return () => {
-    const id = `tool_call_${String(nextId)}`;
-    nextId += 1;
-    return id;
-  };
-}
-
 function buildMaxStepsFinalizationMessage(): ModelMessage {
   return {
     role: "user",
@@ -251,16 +241,30 @@ function toolNamesFromSchemas(
 function normalizeToolCalls(
   toolCalls: readonly ParsedToolCall[],
   generateToolCallId: () => string,
+  modelState: ModelState | undefined,
 ): ResolvedToolCall[] {
+  const preserveNativeIds =
+    modelState !== undefined &&
+    modelState.output.protocol !== "openai-compatible";
+  const reserved = new Set(toolCalls.map((call) => call.callId));
+  const used = new Set<string>();
   return toolCalls.map((toolCall) => {
-    const rawArguments = JSON.stringify(toolCall.arguments);
-
+    let id = toolCall.callId;
+    const missing = id.trim() === "";
+    if (!preserveNativeIds && (missing || used.has(id))) {
+      const base = missing ? generateToolCallId() : id;
+      id = base;
+      let suffix = 2;
+      while (used.has(id) || reserved.has(id)) {
+        id = `${base}__${String(suffix++)}`;
+      }
+    }
+    used.add(id);
     return {
       arguments: toolCall.arguments,
-      id:
-        toolCall.callId.trim() === "" ? generateToolCallId() : toolCall.callId,
+      id,
       name: toolCall.name,
-      rawArguments,
+      rawArguments: JSON.stringify(toolCall.arguments),
     };
   });
 }
@@ -571,8 +575,7 @@ export class Lifecycle {
       1,
       Math.floor(params.maxSteps ?? DEFAULT_MAX_STEPS),
     );
-    const generateToolCallId =
-      this.deps.generateToolCallId ?? createDefaultToolCallId();
+    const generateToolCallId = this.deps.generateToolCallId ?? randomUUID;
     let parentMessageId = params.parentMessageId;
     let usage: LifecycleResult["usage"];
     let finalResponse = "";
@@ -1167,6 +1170,11 @@ export class Lifecycle {
         };
       }
 
+      const toolCalls = normalizeToolCalls(
+        parsedToolCalls,
+        generateToolCallId,
+        stepResult.modelState,
+      );
       let committedToolParts: Map<string, ToolPart> | undefined;
       if (stepResult.modelState && assistantMessage?.role === "assistant") {
         try {
@@ -1175,9 +1183,11 @@ export class Lifecycle {
             textPartId: stepResult.textPart?.id,
             text: finalResponse,
             modelState: stepResult.modelState,
-            tools: parsedToolCalls.map((call) => ({
-              ...call,
-              argumentsJson: JSON.stringify(call.arguments),
+            tools: toolCalls.map((call) => ({
+              callId: call.id,
+              name: call.name,
+              arguments: call.arguments,
+              argumentsJson: call.rawArguments,
               metadata: { sourceOrder: ++this.sourceOrder },
             })),
             tokenUsage: finalEvent.tokenUsage,
@@ -1272,7 +1282,6 @@ export class Lifecycle {
         };
       }
 
-      const toolCalls = normalizeToolCalls(parsedToolCalls, generateToolCallId);
       allToolCalls.push(...toolCalls.map(toParsedToolCall));
       // runModelStep already attaches usage to a non-empty text part. Tool
       // metadata is the fallback for tool-only completions.

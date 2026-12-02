@@ -190,7 +190,12 @@ describe("Responses request projection", () => {
             },
           ],
         },
-        { role: "tool", callId: "call-a", content: "result" },
+        {
+          role: "tool",
+          callId: "call-a",
+          content: "result",
+          isError: undefined,
+        },
         {
           role: "assistant",
           content: null,
@@ -335,6 +340,11 @@ describe("Responses request projection", () => {
     { role: "assistant", content: "x", reasoningText: "secret" },
     { role: "system", content: "x", unknown: undefined },
     { role: "tool", content: "x", callId: "" },
+    {
+      role: "assistant",
+      toolCalls: [{ callId: " ", name: "lookup", argumentsJson: "{}" }],
+    },
+    { role: "tool", content: "x", callId: "a", isError: "true" },
     { role: "assistant", content: null },
     {
       role: "assistant",

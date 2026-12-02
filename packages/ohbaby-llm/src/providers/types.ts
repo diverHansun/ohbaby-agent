@@ -63,7 +63,7 @@ export interface InterfaceProviderTokenUsage {
 }
 
 export interface InterfaceProviderToolCallDelta {
-  index: number;
+  index?: number;
   id?: string;
   name?: string;
   argumentsDelta?: string;
@@ -156,6 +156,7 @@ export type ModelMessage =
     }
   | {
       readonly role: "tool";
+      readonly isError?: boolean;
       readonly callId: string;
       readonly content: string | readonly ModelTextPart[];
     };

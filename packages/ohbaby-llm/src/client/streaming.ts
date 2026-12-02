@@ -73,14 +73,63 @@ import {
 import type { ReasoningConfig } from "../config/types.js";
 import { resolvePromptCacheRequest } from "./prompt-cache.js";
 import type {
+  InterfaceProviderToolCallDelta,
   ModelToolDefinition,
   LLMRequestPurpose,
 } from "../providers/index.js";
 
 interface AccumulatedToolCall {
+  providerIndex?: number;
   callId: string;
   name: string;
   argumentsJson: string;
+}
+
+function appendToolCallDelta(
+  slots: Map<number, AccumulatedToolCall>,
+  delta: InterfaceProviderToolCallDelta,
+): void {
+  const { index, id, name, argumentsDelta } = delta;
+  if (!id && !name && !argumentsDelta) return;
+  const compatible = Array.from(slots.values()).filter(
+    (slot) =>
+      (index === undefined ||
+        slot.providerIndex === undefined ||
+        slot.providerIndex === index) &&
+      (!id || !slot.callId || slot.callId === id),
+  );
+  const hasIdentity = index !== undefined || !!id;
+  // Compatible but unidentified slots cannot override a positive ID or index match.
+  const candidates = hasIdentity
+    ? compatible.filter(
+        (slot) =>
+          (index !== undefined && slot.providerIndex === index) ||
+          (id && slot.callId === id),
+      )
+    : compatible;
+  let slot = candidates.at(0);
+  if (
+    candidates.length > 1 ||
+    (!slot && (compatible.length > 0 || (!hasIdentity && !name))) ||
+    (slot?.name && name && (!hasIdentity || name !== slot.name))
+  ) {
+    throw new ProviderStreamInterruptedError(
+      new Error("Ambiguous tool call fragment identity"),
+      "protocol",
+    );
+  }
+  if (!slot) {
+    // Keep the numeric snapshot index stable even when the wire omits or reuses it.
+    let snapshotIndex =
+      index !== undefined && !slots.has(index) ? index : slots.size;
+    while (slots.has(snapshotIndex)) snapshotIndex++;
+    slot = { callId: "", name: "", argumentsJson: "" };
+    slots.set(snapshotIndex, slot);
+  }
+  if (index !== undefined) slot.providerIndex = index;
+  if (id) slot.callId = id;
+  if (name) slot.name = name;
+  if (argumentsDelta) slot.argumentsJson += argumentsDelta;
 }
 
 function toStreamingTokenUsage(usage: TokenUsage): StreamingTokenUsage {
@@ -599,34 +648,8 @@ export async function* streamResponse(
 
         // Accumulate tool call fragments
         if (event.toolCallDeltas) {
-          for (const toolCall of event.toolCallDeltas) {
-            const index = toolCall.index;
-
-            // Create new tool call entry if first fragment
-            if (!accumulatedToolCalls.has(index)) {
-              accumulatedToolCalls.set(index, {
-                callId: toolCall.id ?? "",
-                name: toolCall.name ?? "",
-                argumentsJson: "",
-              });
-            }
-
-            // Accumulate fragments into the tool call
-            const accumulated = accumulatedToolCalls.get(index);
-            if (!accumulated) {
-              continue;
-            }
-
-            if (toolCall.id) {
-              accumulated.callId = toolCall.id;
-            }
-            if (toolCall.name) {
-              accumulated.name = toolCall.name;
-            }
-            if (toolCall.argumentsDelta) {
-              accumulated.argumentsJson += toolCall.argumentsDelta;
-            }
-          }
+          for (const delta of event.toolCallDeltas)
+            appendToolCallDelta(accumulatedToolCalls, delta);
         }
 
         // Build complete message from accumulated state

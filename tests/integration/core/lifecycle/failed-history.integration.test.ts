@@ -141,6 +141,33 @@ function fixture(
 const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
 
 describe("failed model history persistence", () => {
+  it.each([{ index: 0 }, {}])(
+    "rejects an ambiguous tool fragment %j before executing any calls",
+    async (fragment) => {
+      const f = fixture([
+        {
+          toolCallDeltas: [
+            { index: 0, id: "A", name: "read", argumentsDelta: "{}" },
+            { index: 0, id: "B", name: "read", argumentsDelta: '{"path":' },
+          ],
+        },
+        {
+          toolCallDeltas: [{ ...fragment, argumentsDelta: '"file"}' }],
+          finishReason: "tool_calls",
+        },
+      ]);
+      const { result } = await f.run();
+      expect(result.terminalReason).toBe("provider_stream_interrupted");
+      expect(result.failureCause).toMatchObject({ source: "protocol" });
+      expect(f.execute).not.toHaveBeenCalled();
+      expect(
+        (await f.manager.listBySession("session"))
+          .flatMap((message) => message.parts)
+          .some((part) => part.type === "tool"),
+      ).toBe(false);
+    },
+  );
+
   it.each([
     {
       finishReason: "length" as const,

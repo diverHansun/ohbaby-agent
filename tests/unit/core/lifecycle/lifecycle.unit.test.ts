@@ -3482,6 +3482,75 @@ describe("Lifecycle final step usage observer", () => {
 });
 
 describe("native model acceptance boundary", () => {
+  it("persists and executes unique IDs for missing and duplicate Chat IDs across turns", async () => {
+    const manager = createMessageManager({
+      bus: createBus(),
+      store: createInMemoryMessageStore(),
+    });
+    const calls = [undefined, "call_0", "call_0", "call_0__2"];
+    const toolStep: InterfaceProviderStreamEvent = {
+      toolCallDeltas: calls.map((id, index) => ({
+        index,
+        id,
+        name: "read",
+        argumentsDelta: "{}",
+      })),
+      finishReason: "tool_calls",
+      nativeOutput: {
+        protocol: "openai-compatible",
+        reasoningText: "plan",
+        reasoningField: "reasoning",
+      },
+    };
+    const executeBatch = vi.fn<ToolSchedulerInstance["executeBatch"]>((batch) =>
+      deliverFixtureResults(
+        batch,
+        batch.calls.map(({ callId }) => ({
+          callId,
+          output: "ok",
+          status: "success",
+        })),
+      ),
+    );
+    const lifecycle = new Lifecycle({
+      llmClient: createSequentialFakeLLMClient([[toolStep], [toolStep]], []),
+      messageManager: manager,
+      contextManager: createContextManagerMock(
+        vi
+          .fn()
+          .mockResolvedValue(preparedTurn([{ role: "user", content: "read" }])),
+      ),
+      toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
+    });
+    const generated = new Set<string>();
+    for (let turn = 0; turn < 2; turn++) {
+      const { result } = await consumeLifecycleEvents(
+        lifecycle.run(
+          {
+            sessionId: "same-session",
+            modelId: "fake-model",
+            directory: "/test",
+          },
+          { shouldStopAfterTurn: () => true },
+        ),
+      );
+      expect(result.success).toBe(true);
+      const ids = executeBatch.mock.calls[turn][0].calls.map(
+        ({ callId }) => callId,
+      );
+      expect(ids.slice(1)).toEqual(["call_0", "call_0__3", "call_0__2"]);
+      expect(ids[0]).toBeTruthy();
+      generated.add(ids[0]);
+      const messages = await manager.listBySession("same-session");
+      const storedTools = messages[turn].parts.filter((p) => p.type === "tool");
+      expect(storedTools.map((p) => p.callId)).toEqual(ids);
+      expect(storedTools.every((p) => p.state.status === "completed")).toBe(
+        true,
+      );
+    }
+    expect(generated.size).toBe(2);
+  });
+
   it.each([false, true])(
     "commits before tools and preserves accepted usage on store failure=%s",
     async (failStore) => {

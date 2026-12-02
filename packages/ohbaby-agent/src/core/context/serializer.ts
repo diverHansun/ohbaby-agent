@@ -195,6 +195,7 @@ function serializeAssistantMessage(
       role: "tool" as const,
       callId: part.callId,
       content: toolResultContent(part),
+      ...(part.state.status === "completed" ? {} : { isError: true }),
     })),
   ];
 }

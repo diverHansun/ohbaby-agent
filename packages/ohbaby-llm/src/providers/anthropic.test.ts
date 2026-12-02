@@ -160,6 +160,7 @@ describe("anthropic provider", () => {
         role: "assistant",
         content: [
           { type: "text", text: "one" },
+          { type: "text", text: "" },
           { type: "refusal", refusal: "not-sent" },
           { type: "text", text: "two" },
         ],
@@ -232,6 +233,85 @@ describe("anthropic provider", () => {
       }),
     ).toThrow(/Unsupported .* content/u);
     expect(stream).not.toHaveBeenCalled();
+  });
+
+  it("replays invalid historical arguments as empty objects", async () => {
+    const provider = createAnthropicProvider({
+      id: "anthropic",
+      apiKey: "test-key",
+      baseUrl: "https://api.anthropic.com",
+    });
+    const create = vi
+      .spyOn(provider.client.messages, "create")
+      .mockResolvedValue(createRawStream([]));
+    const toolCalls = ["{bad", "", "null", "[1,2]", '"str"'].map(
+      (argumentsJson, index) => ({
+        callId: `call_${String(index)}`,
+        name: "lookup",
+        argumentsJson,
+      }),
+    );
+    await provider.streamResponse({
+      model: "claude",
+      maxTokens: 32,
+      promptCache: { strategy: "observe-only", reason: "test" },
+      messages: [{ role: "assistant", content: null, toolCalls }],
+    });
+    expect(create.mock.calls[0][0].messages).toEqual([
+      {
+        role: "assistant",
+        content: toolCalls.map((call) => ({
+          type: "tool_use",
+          id: call.callId,
+          name: call.name,
+          input: {},
+        })),
+      },
+    ]);
+  });
+
+  it("keeps the cached system block separate when a summary replaces an empty user prefix", async () => {
+    const provider = createAnthropicProvider({
+      id: "anthropic",
+      apiKey: "test-key",
+      baseUrl: "https://api.anthropic.com",
+    });
+    const create = vi
+      .spyOn(provider.client.messages, "create")
+      .mockResolvedValue(createRawStream([]));
+    const request: InterfaceProviderRequest = {
+      model: "claude",
+      maxTokens: 32,
+      promptCache: {
+        strategy: "anthropic-explicit-last-block",
+        messageBoundary: 1,
+        reason: "test",
+      },
+      messages: [
+        { role: "system", content: "cached" },
+        { role: "user", content: "" },
+        { role: "system", content: "tail" },
+        { role: "user", content: "Summarize" },
+      ],
+    };
+    await provider.streamResponse(request);
+    expect(create.mock.calls[0][0]).toMatchObject({
+      messages: [{ role: "user", content: "Summarize" }],
+      system: [
+        { type: "text", text: "cached", cache_control: { type: "ephemeral" } },
+        { type: "text", text: "tail" },
+      ],
+    });
+    expect(() =>
+      provider.streamResponse({
+        ...request,
+        messages: [
+          ...request.messages.slice(0, 2),
+          { role: "tool", callId: "orphan", content: "" },
+        ],
+      }),
+    ).toThrow(/boundary cannot split a tool roundtrip/u);
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("should convert model messages and tools to Anthropic params", async () => {
