@@ -6,7 +6,7 @@ import type {
   PreparedRequestSettings,
 } from "ohbaby-llm";
 import type { ConversationChange, MessageWithParts } from "../message/types.js";
-import { isSystemReminderMessage } from "../message/origin.js";
+import { getMessageOrigin } from "../message/origin.js";
 import { isSummaryMessage } from "./summary.js";
 
 type Baseline = Extract<ConversationChange, { kind: "baseline" }>;
@@ -116,19 +116,37 @@ function toolAdditions(
 function changeAnchor(
   history: readonly MessageWithParts[],
   ranges: Ranges,
-): Anchor | undefined {
-  let anchor: Anchor | undefined;
+): (Anchor & { beforeMessage: number }) | undefined {
+  let anchor: (Anchor & { beforeMessage: number }) | undefined;
   for (const message of history) {
-    if (
-      !ranges.has(message.info.id) ||
-      isSummaryMessage(message) ||
-      isSystemReminderMessage(message)
-    )
+    const origin = getMessageOrigin(message);
+    if (origin === "runtime" || origin === "summary" || origin === "reminder")
       continue;
+    const range = ranges.get(message.info.id);
+    if (!range) {
+      // Even an empty successful response consumed the preceding user message.
+      if (
+        message.info.role === "assistant" &&
+        message.info.modelRequests?.some(
+          (request) =>
+            request.purpose === "agent-step" && request.outcome === "success",
+        )
+      )
+        anchor = undefined;
+      continue;
+    }
     if (message.info.role === "assistant") {
-      anchor = { messageId: message.info.id, position: "after" };
+      anchor = {
+        messageId: message.info.id,
+        position: "after",
+        beforeMessage: range.after,
+      };
     } else if (message.info.role === "user" && anchor?.position !== "before") {
-      anchor = { messageId: message.info.id, position: "before" };
+      anchor = {
+        messageId: message.info.id,
+        position: "before",
+        beforeMessage: range.before,
+      };
     }
   }
   return anchor;
@@ -141,6 +159,7 @@ export function projectConversation(input: {
   settings?: PreparedRequestSettings;
   history: readonly MessageWithParts[];
   ranges: Ranges;
+  pendingSteer?: { readonly messageId: string; readonly beforeMessage: number };
   tools?: readonly ModelToolDefinition[];
 }):
   | { change: ConversationChange; projection: ConversationProjection }
@@ -231,7 +250,11 @@ export function projectConversation(input: {
   };
   if (!effortChanged && !additions)
     return { change: { kind: "reuse" }, projection };
-  const anchor = changeAnchor(input.history, input.ranges);
+  const historyAnchor = changeAnchor(input.history, input.ranges);
+  const anchor =
+    historyAnchor?.position !== "before" && input.pendingSteer
+      ? { ...input.pendingSteer, position: "before" as const }
+      : historyAnchor;
   // Returning to an implicit default has no wire update. Don't insert a change
   // ahead of a user turn already processed when there is only a tool result.
   if (
@@ -239,16 +262,15 @@ export function projectConversation(input: {
     (effortChanged && (effort === undefined || anchor.position !== "before"))
   )
     return rebuild();
-  const range = input.ranges.get(anchor.messageId);
-  if (!range || (updates.at(-1)?.beforeMessage ?? -1) >= range[anchor.position])
-    return rebuild();
+  const { beforeMessage, messageId, position } = anchor;
+  if ((updates.at(-1)?.beforeMessage ?? -1) >= beforeMessage) return rebuild();
   const delta = {
     ...(effortChanged ? { effort } : {}),
     ...(additions ? { tools: additions } : {}),
   };
-  updates.push({ beforeMessage: range[anchor.position], ...delta });
+  updates.push({ beforeMessage, ...delta });
   return {
-    change: { kind: "update", ...anchor, ...delta, ...toolDelta },
+    change: { kind: "update", messageId, position, ...delta, ...toolDelta },
     projection,
   };
 }

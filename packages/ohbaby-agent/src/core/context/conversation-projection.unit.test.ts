@@ -15,9 +15,9 @@ import { serializeForLlm } from "./serializer.js";
 
 const origin: ModelOrigin = {
   protocol: "openai-responses",
-  provider: "openai",
-  endpoint: "https://api.openai.com/v1",
-  model: "gpt-6.2-sol",
+  provider: "test",
+  endpoint: "https://example.invalid/v1",
+  model: "test-model",
 };
 const tool = (name: string): ModelToolDefinition => ({
   name,
@@ -59,13 +59,14 @@ function run(
   history: MessageWithParts[],
   effort: string | undefined,
   tools: ModelToolDefinition[],
+  modelOrigin = origin,
 ): NonNullable<ReturnType<typeof projectConversation>> {
   const ranges = new Map<string, { before: number; after: number }>();
   serializeForLlm({
     history,
     messageRanges: ranges,
     systemPrompt: "test",
-    modelOrigin: origin,
+    modelOrigin,
   });
   const settings: PreparedRequestSettings = {
     maxTokens: 32,
@@ -85,7 +86,7 @@ function run(
   };
   const projected = projectConversation({
     entryId: "entry",
-    origin,
+    origin: modelOrigin,
     settings,
     history,
     ranges,
@@ -139,6 +140,20 @@ describe("persistent conversation configuration", () => {
     expect(run(oldHistory, "low", [original]).projection).toEqual(
       baseline.projection,
     );
+  });
+  it("never moves an effort change ahead of a user whose successful response had no serializable output", () => {
+    const silent = { ...response("silent", baseline.change), parts: [] };
+    expect(run([first, silent], "medium", [original]).change.kind).toBe(
+      "baseline",
+    );
+    expect(
+      run([first, silent, message("next", "user")], "medium", [original])
+        .change,
+    ).toMatchObject({
+      kind: "update",
+      messageId: "next",
+      position: "before",
+    });
   });
   it("keeps unsuccessful attempts out of history and does not advance before success", () => {
     const firstTry = run(nextHistory, "medium", [original, addition]);
@@ -248,6 +263,15 @@ describe("persistent conversation configuration", () => {
       ).change.kind,
     ).toBe("baseline");
   });
+  it("starts a new baseline when the configured server path changes", () => {
+    const changed = run(nextHistory, "medium", [original], {
+      ...origin,
+      endpoint: "https://example.invalid",
+    });
+    expect(changed.change.kind).toBe("baseline");
+    expect(changed.projection.updates).toEqual([]);
+  });
+
   it("keeps a cold boundary for unsupported and legacy routes and an unset effort", () => {
     expect(
       projectConversation({

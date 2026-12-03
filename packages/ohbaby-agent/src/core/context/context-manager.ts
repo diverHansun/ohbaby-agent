@@ -127,11 +127,17 @@ type CommittableSummaryCandidate = Extract<
   { readonly status: "candidate" }
 >;
 
+/** A protected user message keeps its durable ID while traveling outside compressible history. */
+interface RequestTail {
+  readonly messages: readonly ModelMessage[];
+  readonly firstSteer?: { readonly messageId: string; readonly offset: number };
+}
+
 interface CompactionRequest {
   readonly promptCacheSessionId?: string;
   readonly request: PreparedModelRequest;
   readonly reasoning?: PrepareTurnInput["reasoning"];
-  readonly tailDirectives?: readonly ModelMessage[];
+  readonly tailDirectives?: RequestTail;
   readonly assembled: AssembledContext;
   readonly usageBefore: ContextUsage;
   readonly modelId: string;
@@ -482,7 +488,7 @@ function bindModel(
   function assembleModelRequest(input: {
     readonly requestSettings?: PreparedRequestSettings;
     readonly inputIds?: readonly string[];
-    readonly tailDirectives?: readonly ModelMessage[];
+    readonly tailDirectives?: RequestTail;
     readonly context: AssembledContext;
     readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
     readonly isSubagent: boolean;
@@ -506,6 +512,11 @@ function bindModel(
             settings: input.requestSettings,
             history: input.context.history,
             ranges,
+            pendingSteer: input.tailDirectives?.firstSteer && {
+              messageId: input.tailDirectives.firstSteer.messageId,
+              beforeMessage:
+                messages.length + input.tailDirectives.firstSteer.offset,
+            },
             tools: input.tools,
           })
         : undefined;
@@ -525,7 +536,7 @@ function bindModel(
       messages:
         input.tailDirectives === undefined
           ? messages
-          : [...messages, ...input.tailDirectives],
+          : [...messages, ...input.tailDirectives.messages],
       tools: input.tools === undefined ? undefined : [...input.tools],
     });
     return deepFreeze(request);
@@ -561,7 +572,7 @@ function bindModel(
   function measureContext(input: {
     readonly requestSettings?: PreparedRequestSettings;
     readonly inputIds?: readonly string[];
-    readonly tailDirectives?: readonly ModelMessage[];
+    readonly tailDirectives?: RequestTail;
     readonly context: AssembledContext;
     readonly modelId: string;
     readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
@@ -1732,7 +1743,7 @@ function bindModel(
   async function prepareTurnUnlocked(
     input: PrepareTurnInput & {
       readonly inputIds?: readonly string[];
-      readonly protectedTail?: readonly ModelMessage[];
+      readonly protectedTail: RequestTail;
     },
   ): Promise<PreparedTurn> {
     input.signal?.throwIfAborted();
@@ -1754,9 +1765,9 @@ function bindModel(
     // Request tail order: current-run inputs, this anchor's reminders, directives.
     const requestTail = (
       candidate: MessageWithParts | undefined,
-    ): readonly ModelMessage[] | undefined => {
+    ): RequestTail | undefined => {
       const tail = [
-        ...(input.protectedTail ?? []),
+        ...input.protectedTail.messages,
         ...(candidate === undefined
           ? []
           : serializeHistoryMessages(
@@ -1766,7 +1777,9 @@ function bindModel(
             )),
         ...(input.tailDirectives ?? []),
       ];
-      return tail.length === 0 ? undefined : tail;
+      return tail.length === 0
+        ? undefined
+        : { messages: tail, firstSteer: input.protectedTail.firstSteer };
     };
     let candidate = reminderCandidate(
       input,
@@ -1831,7 +1844,7 @@ function bindModel(
         activeReasoningByMessageId: input.activeReasoningByMessageId,
         context: finalContext,
         request,
-        tailDirectives,
+        tailDirectives: tailDirectives?.messages,
         toolDefinitions: input.toolDefinitions,
       },
       runModel.tokenCounter,
@@ -1906,6 +1919,7 @@ function bindModel(
     const protectedInputs = structuredClone(input.protectedInputs ?? []);
     const inputIds: string[] = [];
     const protectedProjection: ModelMessage[] = [];
+    let firstSteer: RequestTail["firstSteer"];
     for (const message of protectedInputs) {
       const origin = message.info.runtimeInput;
       if (
@@ -1927,6 +1941,11 @@ function bindModel(
           "Protected input has empty or duplicate request membership",
         );
       inputIds.push(origin.inputId);
+      if (!firstSteer && origin.kind === "user-steer")
+        firstSteer = {
+          messageId: message.info.id,
+          offset: protectedProjection.length,
+        };
       protectedProjection.push(...projected);
     }
     const snapshot = {
@@ -1938,7 +1957,7 @@ function bindModel(
       inputIds,
       // Reuse the measured request-tail pipeline, without making durable inputs
       // part of compressible history or replacing their message/ledger identity.
-      protectedTail: protectedProjection,
+      protectedTail: { messages: protectedProjection, firstSteer },
       reasoning:
         input.reasoning === undefined
           ? undefined
