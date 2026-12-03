@@ -2,6 +2,7 @@ import type {
   UiSnapshot,
   UiConnectModelResult,
   UiCurrentModelConfig,
+  UiPermissionRequest,
   UiProbeModelContextWindowResult,
   UiPromptReceipt,
   UiPromptCompletion,
@@ -152,15 +153,20 @@ it("rejects invalid pagination, unknown keys, and other tools", () => {
 it("chooses one-time allow for the controlled read and deny for another tool", () => {
   const workdir = join(tmpdir(), "controlled-workspace");
   const allowedFile = join(workdir, "cache-note.md");
-  const request = {
+  const request: UiPermissionRequest = {
     id: "permission-1",
     runId: "run-1",
+    sessionId: "session-1",
+    rootSessionId: "session-1",
+    messageId: "message-1",
+    callId: "call-1",
+    createdAt: 0,
     title: "private title",
     description: "private description",
     choices: [
-      { id: "allow_always", label: "Always allow", intent: "allow" as const },
-      { id: "allow_once", label: "Allow", intent: "allow" as const },
-      { id: "deny-once", label: "Deny", intent: "deny" as const },
+      { id: "allow_always", label: "Always allow", intent: "allow" },
+      { id: "allow_once", label: "Allow", intent: "allow" },
+      { id: "deny-once", label: "Deny", intent: "deny" },
     ],
   };
   const snapshot = (

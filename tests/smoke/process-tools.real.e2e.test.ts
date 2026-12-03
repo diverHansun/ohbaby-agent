@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRemoteUiBackendClient } from "../../packages/ohbaby-server/src/protocols/jsonrpc/client.js";
 import { loadEnvFile } from "../../packages/ohbaby-agent/src/config/llm/loaders.js";
 import { NodeSqliteConnection } from "../../packages/ohbaby-agent/src/services/database/connection.js";
@@ -12,13 +12,21 @@ import type { ToolPart } from "../../packages/ohbaby-agent/src/core/message/type
 
 const enabled = process.env.OHBABY_RUN_REAL_PROCESS_TOOLS === "1";
 const batch = process.env.OHBABY_REAL_PROCESS_BATCH ?? "network";
+const magpie = process.env.OHBABY_REAL_PROCESS_GATEWAY === "magpie";
+const model = magpie ? "auto/claude-sonnet-5-5" : "openai/gpt-5.6-luna";
+const baseUrl = magpie
+  ? "http://127.0.0.1:3425/v1"
+  : "https://zenmux.ai/api/v1";
 const hash = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
 interface WireRow {
   sequence: number;
+  childReports: { executionId: string; markers: string[] }[];
   toolResults: {
     callIdHash: string;
     role: string;
+    tool?: string;
+    argumentsHash?: string;
     characters: number;
     markers: string[];
   }[];
@@ -91,7 +99,7 @@ describe.runIf(enabled)("real compiled CLI tool transport", () => {
     const evidence: Record<string, unknown> = {
       checkedAt: new Date().toISOString(),
       batch,
-      model: "openai/gpt-5.6-luna",
+      model,
       transport: "compiled CLI child process / HTTP",
       passed: false,
       approvals,
@@ -107,7 +115,9 @@ describe.runIf(enabled)("real compiled CLI tool transport", () => {
       await mkdir(profile);
       await mkdir(workspace);
       const environment = await loadEnvFile(resolve(".env"));
-      const key = process.env.ZENMUX_API_KEY ?? environment.ZENMUX_API_KEY;
+      const key = magpie
+        ? (process.env.MAGPIE_API_KEY ?? "magpie")
+        : (process.env.ZENMUX_API_KEY ?? environment.ZENMUX_API_KEY);
       if (!key) throw new Error("MISSING_REAL_MODEL_KEY");
       const system = await readSystemProxy();
       const httpProxy = system.httpProxy;
@@ -123,10 +133,10 @@ describe.runIf(enabled)("real compiled CLI tool transport", () => {
           models: [
             {
               id: "process-tools",
-              provider: "zenmux",
-              model: "openai/gpt-5.6-luna",
-              apiKeyEnv: "ZENMUX_API_KEY",
-              baseUrl: "https://zenmux.ai/api/v1",
+              provider: magpie ? "magpie" : "zenmux",
+              model,
+              apiKeyEnv: "PROCESS_TOOLS_API_KEY",
+              baseUrl,
               interfaceProvider: "openai-compatible",
               contextWindowTokens: 128_000,
               maxOutputTokens: 4096,
@@ -171,7 +181,8 @@ describe.runIf(enabled)("real compiled CLI tool transport", () => {
             OHBABY_HOME: profile,
             OHBABY_STORAGE_ROOT: join(root, "storage"),
             OHBABY_DB_PATH: dbPath,
-            ZENMUX_API_KEY: key,
+            PROCESS_TOOLS_API_KEY: key,
+            OHBABY_REAL_PROCESS_BASE_URL: baseUrl,
             NO_COLOR: "1",
             HTTP_PROXY: httpProxy,
             http_proxy: httpProxy,
@@ -264,21 +275,57 @@ describe.runIf(enabled)("real compiled CLI tool transport", () => {
         mode: "auto",
       });
       phase = "model-tools";
-      const prompt =
-        batch === "network"
-          ? `Controlled proxy acceptance. Use only select_tools, bash, subagent_run. First execute bash command exactly ${JSON.stringify(commands[0])} with timeout=45000. Then activate subagent_run and call it exactly once with role=generic, mode=foreground. Child prompt: execute bash command exactly ${JSON.stringify(commands[1])} with timeout=45000; only select_tools and bash allowed, no skill or other tools and no retries; report the actual output. After child returns, report both actual output markers. Do not alter commands or infer results.`
-          : `Controlled shell and glob acceptance. Only select_tools, bash, glob and subagent_run permitted, no skills. Execute bash command exactly ${JSON.stringify(commands[0])} with timeout=5000. Then activate subagent_run and call it exactly once with role=generic, mode=foreground. Child prompt: execute bash command exactly ${JSON.stringify(commands[1])} with timeout=5000; only select_tools and bash allowed, no skills, no retries; report the actual output. After child returns, call glob with pattern=fixtures/*.txt in this workspace. Report all three actual shell output lines and both filenames returned. Do not guess results or change commands.`;
+      const timeout = batch === "network" ? 45000 : 5000;
+      const prompt = [
+        "Controlled acceptance. Use only bash, glob and agent. Use select_tools if needed. Do not load skills or retry commands.",
+        `First execute bash exactly ${JSON.stringify(commands[0])} with timeout=${timeout}.`,
+        ...(batch === "network"
+          ? []
+          : ["Next call glob with pattern=fixtures/*.txt in this workspace."]),
+        `Then call agent exactly once with action=spawn, role=generic. Tell the child to run bash exactly ${JSON.stringify(commands[1])} with timeout=${timeout} and report its actual output. The child may use only select_tools and bash, with no skills or retries.`,
+        "After the spawn receipt briefly report what you did and end your turn. The child result arrives automatically. At that point report the actual parent and child outputs. Do not poll or run the delegated command in the parent.",
+      ].join(" ");
       const completion = await client.submitPromptAndWait(prompt, {
         signal: AbortSignal.timeout(360000),
       });
-      await Promise.all([...pending]);
       evidence.completionStatus = completion.prompt.status;
-      evidence.rootSessionId = completion.prompt.sessionId;
+      const rootSessionId = completion.prompt.sessionId;
+      evidence.rootSessionId = rootSessionId;
+      expect(completion.prompt.status).toBe("succeeded");
+      expect(parts().filter((part) => part.tool === "agent")).toMatchObject([
+        {
+          sessionId: rootSessionId,
+          state: { status: "completed", input: { action: "spawn" } },
+        },
+      ]);
+      // The root prompt can finish before the child's permission request and next model turn.
+      const executions = await vi.waitUntil(
+        async () => {
+          const { executions } = await client!.listSubagentExecutions({
+            rootSessionId,
+          });
+          return executions.length === 1 &&
+            executions[0].delivery === "processed"
+            ? executions
+            : undefined;
+        },
+        { timeout: 180_000, interval: 500 },
+      );
+      expect(executions).toMatchObject([
+        { status: "completed", rootSessionId, delivery: "processed" },
+      ]);
+      const childSessionId = executions[0].childSessionId;
+      expect(childSessionId).toBeTruthy();
+      expect(childSessionId).not.toBe(rootSessionId);
+      evidence.childSessionId = childSessionId;
+      evidence.delivery = executions[0].delivery;
+      await Promise.all([...pending]);
       const toolParts = parts();
       const safeParts = toolParts.map((part) => ({
         tool: part.tool,
         sessionId: part.sessionId,
         callIdHash: hash(part.callId),
+        argumentsHash: hash(JSON.stringify(part.state.input)),
         status: part.state.status,
         failureFlags: [
           ["download-execute-preflight", /downloads a file and executes it/iu],
@@ -311,12 +358,32 @@ describe.runIf(enabled)("real compiled CLI tool transport", () => {
       evidence.providerRequests = wire;
       evidence.stdoutCharacters = stdoutCharacters;
       evidence.stderrCharacters = stderrCharacters;
-      expect(completion.prompt.status).toBe("succeeded");
+      const spawnPart = safeParts.find(
+        (part) => part.tool === "agent" && part.sessionId === rootSessionId,
+      );
+      expect(
+        wire.some(
+          (request) =>
+            request.toolResults.some(
+              (result) =>
+                result.tool === "agent" &&
+                result.argumentsHash === spawnPart?.argumentsHash,
+            ) &&
+            request.childReports.some(
+              (report) =>
+                report.executionId === executions[0].executionId &&
+                report.markers.some((marker) => marker.includes("CHILD")),
+            ),
+        ),
+        "parent request replays spawn receipt and receives the child report",
+      ).toBe(true);
       for (const marker of markers) {
         const expectedTool = marker.startsWith("glob-") ? "glob" : "bash";
         const part = safeParts.find(
           (item) =>
             item.tool === expectedTool &&
+            item.sessionId ===
+              (marker.includes("CHILD") ? childSessionId : rootSessionId) &&
             item.status === "completed" &&
             item.markers.includes(marker),
         );
@@ -325,7 +392,8 @@ describe.runIf(enabled)("real compiled CLI tool transport", () => {
           wire.some((request) =>
             request.toolResults.some(
               (result) =>
-                result.callIdHash === part?.callIdHash &&
+                result.tool === expectedTool &&
+                result.argumentsHash === part?.argumentsHash &&
                 result.role === "tool" &&
                 result.markers.includes(marker),
             ),
