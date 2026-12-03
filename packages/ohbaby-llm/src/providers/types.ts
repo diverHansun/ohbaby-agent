@@ -113,6 +113,21 @@ export interface ModelToolDefinition {
   readonly description?: string;
   readonly inputSchema: Record<string, unknown>;
 }
+/** Position in the prepared ModelMessage array, before protocol-specific conversion. */
+export interface ConversationUpdate {
+  readonly beforeMessage: number;
+  readonly effort?: string;
+  readonly tools?: readonly ModelToolDefinition[];
+}
+export interface ConversationProjection {
+  readonly baseEffort?: string;
+  readonly baseTools?: readonly ModelToolDefinition[];
+  readonly updates: readonly ConversationUpdate[];
+}
+export interface ConversationUpdateCapabilities {
+  readonly effort: boolean;
+  readonly tools: boolean;
+}
 export interface ModelToolCall {
   readonly callId: string;
   readonly name: string;
@@ -185,6 +200,7 @@ export interface InterfaceProviderRequest {
   sessionId?: string;
   contextScopeId?: string;
   promptCache: InterfaceProviderPromptCache;
+  conversationProjection?: ConversationProjection;
 }
 
 export interface CreateInterfaceProviderOptions {
@@ -192,12 +208,18 @@ export interface CreateInterfaceProviderOptions {
   interfaceProvider?: InterfaceProviderKind;
   apiKey: string;
   baseUrl: string;
+  /** Model explicitly enabled for native conversation updates by the selected profile. */
+  readonly conversationUpdateModel?: string;
   readonly tokenUsageReporter?: TokenUsageDiagnosticReporter;
 }
 
 export interface InterfaceProviderInstance<TClient = unknown> {
   /** Default adapters initiate I/O in the call; lazy adapters opt into first-next timing. */
   readonly streamStart?: "call" | "iterator";
+  conversationUpdateCapabilities?(
+    model: string,
+    reasoning?: ResolvedReasoning,
+  ): ConversationUpdateCapabilities;
   id: string;
   kind: InterfaceProviderKind;
   client: TClient;

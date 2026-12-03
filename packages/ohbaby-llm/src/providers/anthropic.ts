@@ -7,19 +7,27 @@ import type {
   ContentBlockParam,
   MessageCreateParams,
   MessageParam,
-  RawMessageStreamEvent,
+  RawMessageStreamEvent as StableStreamEvent,
   TextBlockParam,
   Tool,
   ToolResultBlockParam,
   ToolUseBlockParam,
 } from "@anthropic-ai/sdk/resources/messages";
+import type {
+  BetaRawMessageStreamEvent,
+  BetaSystemMessageOutputConfig,
+} from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import {
+  indexConversationUpdates,
+  conversationUpdateCapabilitiesFor,
+} from "./conversation-updates.js";
 import { isReasoningEffort } from "../config/validation.js";
 import {
   nativeOutputForMessage,
   type NativeAnthropicBlock,
   type ModelOrigin,
 } from "./native-state.js";
-import type { ModelMessage } from "./types.js";
+import type { ConversationUpdate, ModelMessage } from "./types.js";
 import type {
   CreateInterfaceProviderOptions,
   InterfaceProviderFinishReason,
@@ -30,6 +38,8 @@ import type {
 import { toAnthropicReasoningWire } from "./reasoning.js";
 import { withoutEnvCustomHeaders } from "./sdk-env.js";
 import { createAnthropicUsageAccumulator } from "./token-usage.js";
+
+type RawMessageStreamEvent = StableStreamEvent | BetaRawMessageStreamEvent;
 
 interface ConvertedAnthropicMessages {
   messages: MessageParam[];
@@ -195,6 +205,9 @@ function convertAssistantContent(
 function convertMessages(
   messages: readonly ModelMessage[],
   origin: ModelOrigin,
+  updates: ReadonlyMap<number, ConversationUpdate>,
+  offset: number,
+  includeTailUpdate: boolean,
 ): ConvertedAnthropicMessages {
   const systemParts: string[] = [];
   const anthropicMessages: MessageParam[] = [];
@@ -229,7 +242,34 @@ function convertMessages(
     pendingToolResults = [];
   };
 
-  for (const rawMessage of messages) {
+  function appendUpdate(index: number): void {
+    const update = updates.get(index);
+    if (!update) return;
+    if (update.tools?.length)
+      throw new Error("Anthropic conversation updates cannot add tools.");
+    if (update.effort === undefined) return;
+    const effort = update.effort;
+    if (
+      effort !== "low" &&
+      effort !== "medium" &&
+      effort !== "high" &&
+      effort !== "xhigh" &&
+      effort !== "max"
+    )
+      throw new Error("Unsupported per-message Anthropic effort.");
+    flushToolResults();
+    const control: MessageParam & {
+      output_config: BetaSystemMessageOutputConfig;
+    } = {
+      role: "system",
+      content: [],
+      output_config: { effort },
+    };
+    anthropicMessages.push(control);
+  }
+
+  for (const [index, rawMessage] of messages.entries()) {
+    appendUpdate(offset + index);
     if (
       "function_call" in rawMessage ||
       "tool_calls" in rawMessage ||
@@ -284,6 +324,7 @@ function convertMessages(
     }
   }
 
+  if (includeTailUpdate) appendUpdate(offset + messages.length);
   flushToolResults();
 
   return {
@@ -323,6 +364,7 @@ function applyLastBlockCacheControl(
     messageIndex -= 1
   ) {
     const message = messages[messageIndex];
+    if (message.role === "system") continue;
     if (typeof message.content === "string") {
       if (message.content.length === 0) {
         continue;
@@ -398,6 +440,8 @@ function buildRequestParams(
     protocol: "anthropic",
     endpoint: options.baseUrl,
   };
+  const projection = request.conversationProjection;
+  const updates = indexConversationUpdates(projection, request.messages.length);
   const messageBoundary =
     request.promptCache.strategy === "anthropic-explicit-last-block" ||
     request.promptCache.strategy === "anthropic-top-level-auto"
@@ -410,6 +454,9 @@ function buildRequestParams(
       ? request.messages
       : request.messages.slice(0, messageBoundary + 1),
     origin,
+    updates,
+    0,
+    messageBoundary === undefined,
   );
   if (
     (request.promptCache.strategy === "anthropic-explicit-last-block" ||
@@ -425,8 +472,13 @@ function buildRequestParams(
   }
   if (messageBoundary !== undefined) {
     convertedMessages.messages.push(
-      ...convertMessages(request.messages.slice(messageBoundary + 1), origin)
-        .messages,
+      ...convertMessages(
+        request.messages.slice(messageBoundary + 1),
+        origin,
+        updates,
+        messageBoundary + 1,
+        true,
+      ).messages,
     );
   }
   const params: MessageCreateParams = {
@@ -440,8 +492,10 @@ function buildRequestParams(
 
   const reasoningWire = toAnthropicReasoningWire(request.reasoning);
   if (reasoningWire.thinking) params.thinking = reasoningWire.thinking;
-  if (reasoningWire.output_config) {
-    const effort = reasoningWire.output_config.effort;
+  const effort = projection
+    ? projection.baseEffort
+    : reasoningWire.output_config?.effort;
+  if (effort !== undefined) {
     if (!isReasoningEffort(effort) || effort === "minimal") {
       throw new Error("Unsupported Anthropic output effort.");
     }
@@ -728,6 +782,15 @@ function buildStreamEvent(
   }
 }
 
+/** Messages paths in the SDK already start with /v1. Keep any gateway prefix. */
+function anthropicSdkBaseUrl(baseUrl: string): string {
+  if (!URL.canParse(baseUrl)) return baseUrl;
+  const url = new URL(baseUrl);
+  if (!/\/v1\/*$/u.test(url.pathname)) return baseUrl;
+  url.pathname = url.pathname.replace(/\/v1\/*$/u, "");
+  return url.href;
+}
+
 export function createAnthropicProvider(
   options: CreateInterfaceProviderOptions,
 ): InterfaceProviderInstance<Anthropic> {
@@ -741,12 +804,17 @@ export function createAnthropicProvider(
         // The SDK would otherwise send the shell's ANTHROPIC_AUTH_TOKEN as a
         // Bearer header to whatever upstream this model is configured for.
         authToken: null,
-        baseURL: options.baseUrl,
+        baseURL: anthropicSdkBaseUrl(options.baseUrl),
         maxRetries: 0,
       }),
   );
 
+  const conversationUpdateCapabilities = conversationUpdateCapabilitiesFor(
+    "anthropic",
+    options.conversationUpdateModel,
+  );
   return {
+    conversationUpdateCapabilities,
     id: options.id,
     kind: "anthropic",
     client,
@@ -755,60 +823,80 @@ export function createAnthropicProvider(
     ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> {
       let params: ReturnType<typeof buildRequestParams>;
       try {
+        if (
+          request.conversationProjection &&
+          (!conversationUpdateCapabilities(request.model, request.reasoning)
+            .effort ||
+            request.conversationProjection.baseTools)
+        )
+          throw new Error(
+            "Conversation projection is unsupported for this Anthropic request.",
+          );
         params = buildRequestParams(request, options);
       } catch (error) {
         throw new ModelRequestValidationError(error);
       }
       // Read the raw SDK events so the adapter can distinguish EOF from a
       // completed message and validate the protocol's own terminal event.
-      return client.messages
-        .create({ ...params, stream: true }, { signal: request.signal })
-        .then(async function* (events): AsyncGenerator<
-          InterfaceProviderStreamEvent,
-          void,
-          unknown
-        > {
-          const usage = createAnthropicUsageAccumulator(reportTokenUsage);
-          const native = new AnthropicNativeAccumulator();
-          let started = false;
-          for await (const rawEvent of events) {
-            request.onActivity?.();
-            const startsMessage = rawEvent.type === "message_start";
-            if (startsMessage ? started : !started)
-              throw new Error("Unexpected Anthropic message event order.");
-            started = true;
-            const initial = native.update(rawEvent);
-            if (initial) yield initial;
-            const rawUsage =
-              rawEvent.type === "message_start"
-                ? rawEvent.message.usage
-                : rawEvent.type === "message_delta"
-                  ? rawEvent.usage
-                  : undefined;
-            const tokenUsage = rawUsage ? usage.update(rawUsage) : undefined;
-            const reasoningTokens = tokenUsage?.reasoningTokens;
-            if (rawEvent.type === "message_start") {
-              // message_start usage initializes attempt-local accounting. It
-              // is deliberately not exposed as a half-complete provider frame;
-              // the terminal message_delta receives the merged snapshot.
-              continue;
-            }
-            const event = buildStreamEvent(rawEvent, tokenUsage);
-            if (event) {
-              yield {
-                ...event,
-                ...(rawEvent.type === "message_delta" &&
-                reasoningTokens !== undefined
-                  ? { reasoningTokens }
-                  : {}),
-              };
-            }
+      const create = request.conversationProjection
+        ? client.beta.messages.create(
+            {
+              ...params,
+              stream: true,
+              betas: ["mid-conversation-output-config-2026-07-01"],
+            },
+            { signal: request.signal },
+          )
+        : client.messages.create(
+            { ...params, stream: true },
+            { signal: request.signal },
+          );
+      return create.then(async function* (events): AsyncGenerator<
+        InterfaceProviderStreamEvent,
+        void,
+        unknown
+      > {
+        const usage = createAnthropicUsageAccumulator(reportTokenUsage);
+        const native = new AnthropicNativeAccumulator();
+        let started = false;
+        for await (const rawEvent of events) {
+          request.onActivity?.();
+          const startsMessage = rawEvent.type === "message_start";
+          if (startsMessage ? started : !started)
+            throw new Error("Unexpected Anthropic message event order.");
+          started = true;
+          const initial = native.update(rawEvent);
+          if (initial) yield initial;
+          const rawUsage =
+            rawEvent.type === "message_start"
+              ? rawEvent.message.usage
+              : rawEvent.type === "message_delta"
+                ? rawEvent.usage
+                : undefined;
+          const tokenUsage = rawUsage ? usage.update(rawUsage) : undefined;
+          const reasoningTokens = tokenUsage?.reasoningTokens;
+          if (rawEvent.type === "message_start") {
+            // message_start usage initializes attempt-local accounting. It
+            // is deliberately not exposed as a half-complete provider frame;
+            // the terminal message_delta receives the merged snapshot.
+            continue;
           }
-          if (request.signal?.aborted || events.controller.signal.aborted)
-            throw new APIUserAbortError();
-          const final = native.finalize();
-          if (final) yield final;
-        });
+          const event = buildStreamEvent(rawEvent, tokenUsage);
+          if (event) {
+            yield {
+              ...event,
+              ...(rawEvent.type === "message_delta" &&
+              reasoningTokens !== undefined
+                ? { reasoningTokens }
+                : {}),
+            };
+          }
+        }
+        if (request.signal?.aborted || events.controller.signal.aborted)
+          throw new APIUserAbortError();
+        const final = native.finalize();
+        if (final) yield final;
+      });
     },
     isAbortError(error: unknown): boolean {
       return error instanceof APIUserAbortError;

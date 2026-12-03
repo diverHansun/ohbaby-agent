@@ -90,6 +90,9 @@ export interface ModelJsonModelProfile {
   /** Provider model identifier */
   model: string;
 
+  /** Opt in to mid-conversation updates supported by this model profile. */
+  conversationUpdates?: boolean;
+
   /** Optional route constraints for reasoning capability overrides. */
   interfaceProvider?: InterfaceProviderKind;
   baseUrl?: string;
@@ -128,6 +131,9 @@ export interface LLMConfig {
 
   /** API protocol adapter used by the runtime client */
   interfaceProvider: InterfaceProviderKind;
+
+  /** Selected model profile opted into mid-conversation updates. */
+  conversationUpdates?: boolean;
 
   /** Resolved prompt-cache request policy */
   promptCache: PromptCachePolicy;

@@ -17,6 +17,7 @@ import {
 } from "./constants.js";
 import type { CompactionThresholds } from "./constants.js";
 import { COMPRESSION_PROMPT } from "./compression-prompt.js";
+import { projectConversation } from "./conversation-projection.js";
 import { ContextEvent } from "./events.js";
 import { appendFileOpsSummary, extractFileOps } from "./file-ops.js";
 import { isActivePart } from "./filters.js";
@@ -487,16 +488,39 @@ function bindModel(
     readonly isSubagent: boolean;
     readonly tools: PrepareTurnInput["tools"];
   }): PreparedModelRequest {
+    const ranges = input.requestSettings?.conversationCapabilities
+      ? new Map<string, { before: number; after: number }>()
+      : undefined;
     const messages = serializeForLlm({
+      messageRanges: ranges,
       activeReasoningByMessageId: input.activeReasoningByMessageId,
       history: input.context.history,
       modelOrigin: input.context.modelOrigin,
       systemPrompt: input.context.systemPrompt,
     });
+    const conversation =
+      !input.isSubagent && ranges
+        ? projectConversation({
+            entryId: runModel.entryId,
+            origin: input.context.modelOrigin,
+            settings: input.requestSettings,
+            history: input.context.history,
+            ranges,
+            tools: input.tools,
+          })
+        : undefined;
     const request: PreparedModelRequest = structuredClone({
+      ...(conversation ? { conversationChange: conversation.change } : {}),
       ...(input.requestSettings === undefined
         ? {}
-        : { settings: input.requestSettings }),
+        : {
+            settings: {
+              ...input.requestSettings,
+              ...(conversation
+                ? { conversationProjection: conversation.projection }
+                : {}),
+            },
+          }),
       ...(input.inputIds === undefined ? {} : { inputIds: input.inputIds }),
       messages:
         input.tailDirectives === undefined

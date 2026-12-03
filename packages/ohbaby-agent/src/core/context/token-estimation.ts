@@ -67,8 +67,15 @@ export function estimatePreparedRequestHeuristic(
   const payloads = request.messages.map((message) =>
     JSON.stringify(messageForEstimation(message)),
   );
-  if (request.tools !== undefined && request.tools.length > 0) {
-    payloads.push(JSON.stringify(request.tools));
+  const projection = request.settings?.conversationProjection;
+  const tools = projection?.baseTools ?? request.tools;
+  if (tools?.length) payloads.push(JSON.stringify(tools));
+  for (const update of projection?.updates ?? []) {
+    if (update.tools)
+      payloads.push(
+        JSON.stringify({ type: "additional_tools", tools: update.tools }),
+      );
+    if (update.effort) payloads.push(JSON.stringify({ effort: update.effort }));
   }
   const text = payloads.join("\n");
   return (

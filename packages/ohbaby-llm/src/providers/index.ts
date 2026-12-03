@@ -8,6 +8,9 @@ import type {
 } from "./types.js";
 
 export type {
+  ConversationProjection,
+  ConversationUpdate,
+  ConversationUpdateCapabilities,
   ModelMessage,
   ModelToolCall,
   CreateInterfaceProviderOptions,

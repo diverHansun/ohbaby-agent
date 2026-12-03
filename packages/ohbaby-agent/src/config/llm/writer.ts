@@ -72,6 +72,7 @@ export interface SetActiveLLMConfigInput {
   readonly apiKey?: string;
   readonly interfaceProvider?: InterfaceProviderKind;
   readonly promptCache?: PromptCachePolicy;
+  readonly conversationUpdates?: boolean;
   readonly temperature?: number;
   readonly clearTemperature?: boolean;
   readonly reasoning?: ReasoningConfig;
@@ -115,6 +116,7 @@ const fields = {
     "anthropic",
   ]),
   promptCache: z.enum(["auto", "enabled", "disabled"]).optional(),
+  conversationUpdates: z.boolean().optional(),
   label: z.string().optional(),
   apiKeyEnv: z
     .string()
@@ -221,6 +223,9 @@ async function projectSettings(
       ...(entry.promptCache === undefined
         ? {}
         : { promptCache: entry.promptCache }),
+      ...(entry.conversationUpdates === undefined
+        ? {}
+        : { conversationUpdates: entry.conversationUpdates }),
       ...(entry.apiKeyEnv === undefined ? {} : { apiKeyEnv: entry.apiKeyEnv }),
       apiKeyConfigured:
         entry.apiKeyEnv !== undefined &&
@@ -295,6 +300,7 @@ async function patchEntry(
   else if (reasoning !== undefined) entry.reasoning = reasoning;
   if (label === null) delete entry.label;
   else if (label !== undefined) entry.label = label;
+  const previousKeyEnv = entry.apiKeyEnv;
   if (apiKeyEnv === null || apiKey === "") delete entry.apiKeyEnv;
   else if (apiKeyEnv !== undefined) entry.apiKeyEnv = apiKeyEnv;
   let secret: SecretWrite | undefined;
@@ -328,6 +334,11 @@ async function patchEntry(
     entry.apiKeyEnv = reference;
     secret = { apiKeyEnv: reference, apiKey };
   }
+  if (
+    patch.conversationUpdates === undefined &&
+    (previousKeyEnv !== entry.apiKeyEnv || secret !== undefined)
+  )
+    delete entry.conversationUpdates;
   if (entry.needsConfiguration && entry.baseUrl && entry.interfaceProvider)
     delete entry.needsConfiguration;
   return secret;
@@ -424,6 +435,8 @@ export function updateModelEntry(
     if (previousRoute !== modelProfileRouteKey(entry, entry.provider)) {
       delete entry.detectedContextWindowTokens;
       delete entry.detectedRouteKey;
+      if (patch.conversationUpdates === undefined)
+        delete entry.conversationUpdates;
     }
     if (patch.reasoning === undefined)
       clearIncompatibleReasoningPreference(entry, options.modelJsonPath);
@@ -450,7 +463,8 @@ export function updateModelEntry(
     if (
       configurationComplete(entry) &&
       (connectionChanged ||
-        (previousEntry !== JSON.stringify(entry) &&
+        (Object.keys(patch).some((key) => key !== "conversationUpdates") &&
+          previousEntry !== JSON.stringify(entry) &&
           !inFlight &&
           (unknownContext || unknownReasoning)))
     )
@@ -621,6 +635,9 @@ export async function setActiveLLMConfig(
       ...(input.promptCache === undefined
         ? {}
         : { promptCache: input.promptCache }),
+      ...(input.conversationUpdates === undefined
+        ? {}
+        : { conversationUpdates: input.conversationUpdates }),
       ...(input.contextWindowTokens === undefined
         ? {}
         : { contextWindowTokens: input.contextWindowTokens }),
@@ -654,6 +671,8 @@ export async function setActiveLLMConfig(
     if (previousRoute !== modelProfileRouteKey(entry, entry.provider)) {
       delete entry.detectedContextWindowTokens;
       delete entry.detectedRouteKey;
+      if (patch.conversationUpdates === undefined)
+        delete entry.conversationUpdates;
     }
     document.activeProfileId = entry.id;
     const output =

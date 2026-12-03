@@ -1553,6 +1553,9 @@ export class Lifecycle {
         throw new Error("Attempt admission requires a request owner");
       return {
         ...attempt,
+        ...(attempt.outcome === "success" && input.request.conversationChange
+          ? { conversationChange: input.request.conversationChange }
+          : {}),
         runId: params.runId,
         messageId: assistantMessage.id,
         step,

@@ -15,6 +15,9 @@ export function createLLMClientFromConfig(
     id: config.provider,
     interfaceProvider: config.interfaceProvider,
     apiKey: config.apiKey,
+    conversationUpdateModel: config.conversationUpdates
+      ? config.model
+      : undefined,
     baseUrl: config.baseUrl,
     ...(options.tokenUsageReporter === undefined
       ? {}
@@ -33,6 +36,9 @@ export function createLLMClientFromConfig(
         : { apiKeyEnv: config.apiKeyEnv }),
       baseUrl: config.baseUrl,
       interfaceProvider: config.interfaceProvider,
+      ...(config.conversationUpdates === undefined
+        ? {}
+        : { conversationUpdates: config.conversationUpdates }),
       promptCache: config.promptCache,
       reasoning: config.reasoning,
       temperature: config.temperature,

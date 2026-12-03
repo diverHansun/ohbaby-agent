@@ -227,6 +227,9 @@ class LLMConfigManager {
 
       // Build final config
       const modelProfiles = modelJson.models;
+      // The document projection contains only the selected entry, even when
+      // multiple saved profiles use the same model, protocol and base URL.
+      const conversationUpdates = modelProfiles?.[0]?.conversationUpdates;
       const config: LLMConfig = {
         provider: modelJson.provider,
         model: modelJson.defaultModel,
@@ -237,6 +240,7 @@ class LLMConfigManager {
           modelJson.apiConfig.interfaceProvider ??
           inferConnectModelInterfaceProvider(modelJson.apiConfig.baseUrl),
         promptCache: modelJson.apiConfig.promptCache ?? "auto",
+        ...(conversationUpdates === undefined ? {} : { conversationUpdates }),
         ...(modelJson.llmParams.temperature === undefined
           ? {}
           : { temperature: modelJson.llmParams.temperature }),

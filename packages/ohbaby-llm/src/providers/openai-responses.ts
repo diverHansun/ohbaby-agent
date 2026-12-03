@@ -10,7 +10,13 @@ import type {
   InterfaceProviderInstance,
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
+  ModelToolDefinition,
+  ConversationUpdate,
 } from "./types.js";
+import {
+  indexConversationUpdates,
+  conversationUpdateCapabilitiesFor,
+} from "./conversation-updates.js";
 import { isReasoningEffort } from "../config/validation.js";
 import { nativeOutputForMessage, type ModelOrigin } from "./native-state.js";
 import { toResponsesReasoningWire } from "./reasoning.js";
@@ -46,16 +52,73 @@ function string(value: unknown, label: string, nonempty = false): string {
   return value;
 }
 
+function convertTool(rawTool: ModelToolDefinition): FunctionTool {
+  const tool = object(rawTool, "tool");
+  allowedKeys(tool, ["name", "description", "inputSchema"], "tool");
+  return {
+    type: "function",
+    name: string(tool.name, "tool name", true),
+    parameters: object(tool.inputSchema, "parameters"),
+    strict: false,
+    ...(tool.description === undefined
+      ? {}
+      : { description: string(tool.description, "description") }),
+  };
+}
+
+type ResponsesEffort = NonNullable<
+  NonNullable<ResponseCreateParamsStreaming["reasoning"]>["effort"]
+>;
+
+function nativeResponsesEffort(effort: string): ResponsesEffort {
+  switch (effort) {
+    case "none":
+    case "minimal":
+    case "low":
+    case "medium":
+    case "high":
+    case "xhigh":
+    case "max":
+      return effort;
+    default:
+      return rejectRequest("unsupported native Responses reasoning effort");
+  }
+}
+
+function appendUpdate(
+  input: ResponseInput,
+  update: ConversationUpdate | undefined,
+): void {
+  if (update?.effort !== undefined) {
+    input.push({
+      type: "configuration_update",
+      reasoning: {
+        effort: nativeResponsesEffort(update.effort),
+      },
+    });
+  }
+  if (update?.tools?.length) {
+    input.push({
+      type: "additional_tools",
+      role: "developer",
+      tools: update.tools.map(convertTool),
+    });
+  }
+}
+
 function buildRequestParams(
   request: InterfaceProviderRequest,
   origin: ModelOrigin,
 ): ResponseCreateParamsStreaming {
+  const projection = request.conversationProjection;
+  const updates = indexConversationUpdates(projection, request.messages.length);
   const instructions: string[] = [];
   const input: ResponseInput = [];
   const modelName = request.model.split("/").at(-1);
   const usesDeveloperPrefix =
     modelName === "gpt-6.2-sol" || modelName === "gpt-6.2-astra";
   for (const [index, rawMessage] of request.messages.entries()) {
+    appendUpdate(input, updates.get(index));
     const message = object(rawMessage, "message");
     switch (message.role) {
       case "system": {
@@ -139,21 +202,12 @@ function buildRequestParams(
         rejectRequest(`unsupported message role ${String(message.role)}`);
     }
   }
-  const tools = request.tools?.map((rawTool): FunctionTool => {
-    const tool = object(rawTool, "tool");
-    allowedKeys(tool, ["name", "description", "inputSchema"], "tool");
-    return {
-      type: "function",
-      name: string(tool.name, "tool name", true),
-      parameters: object(tool.inputSchema, "parameters"),
-      strict: false,
-      ...(tool.description === undefined
-        ? {}
-        : { description: string(tool.description, "description") }),
-    };
-  });
+  appendUpdate(input, updates.get(request.messages.length));
+  const tools = (projection?.baseTools ?? request.tools)?.map(convertTool);
   const reasoningWire = toResponsesReasoningWire(request.reasoning);
-  const effort = reasoningWire.reasoning?.effort;
+  const effort = projection
+    ? projection.baseEffort
+    : reasoningWire.reasoning?.effort;
   if (effort !== undefined && effort !== "none" && !isReasoningEffort(effort))
     rejectRequest(`unsupported Responses reasoning effort ${String(effort)}`);
   return {
@@ -162,9 +216,9 @@ function buildRequestParams(
       ? {}
       : {
           reasoning: {
-            effort: effort as NonNullable<
-              ResponseCreateParamsStreaming["reasoning"]
-            >["effort"],
+            effort: projection
+              ? nativeResponsesEffort(effort)
+              : (effort as ResponsesEffort),
           },
         }),
     ...(reasoningWire.include === undefined
@@ -197,7 +251,12 @@ export function createOpenAIResponsesProvider(
         maxRetries: 0,
       }),
   );
+  const conversationUpdateCapabilities = conversationUpdateCapabilitiesFor(
+    "openai-responses",
+    options.conversationUpdateModel,
+  );
   return {
+    conversationUpdateCapabilities,
     id: options.id,
     kind: "openai-responses",
     client,
@@ -207,6 +266,12 @@ export function createOpenAIResponsesProvider(
       if (request.signal?.aborted) throw new APIUserAbortError();
       let params: ReturnType<typeof buildRequestParams>;
       try {
+        if (
+          request.conversationProjection &&
+          !conversationUpdateCapabilities(request.model, request.reasoning)
+            .tools
+        )
+          rejectRequest("conversation updates are unsupported on this route");
         params = buildRequestParams(request, {
           provider: options.id,
           model: request.model,
