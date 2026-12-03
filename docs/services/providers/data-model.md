@@ -5,8 +5,12 @@
 ## 配置与实例
 
 - `InterfaceProviderKind`：`openai-compatible | openai-responses | anthropic`，唯一类型定义在同包 `src/config/types.ts`，providers 再导出。
-- `CreateInterfaceProviderOptions`：`id`、可选 `interfaceProvider`、`apiKey`、`baseUrl` 和可选 `tokenUsageReporter`。只绑定连接，不绑定请求模型。
+- `CreateInterfaceProviderOptions`：`id`、可选 `interfaceProvider`、`apiKey`、`baseUrl` 和可选 `tokenUsageReporter`。启用模型配置的会话内更新时，适配器还会记录获准使用这项能力的模型。
 - `InterfaceProviderInstance`：`id`、`kind`、SDK `client`、`streamResponse(request)`、`isAbortError(error)` 和可选 `streamStart`。
+
+模型库 `model.json` 中的单个 `models[]` 条目可以设置 `"conversationUpdates": true`。只在该配置已验证支持会话内更新时开启。Responses 按需追加推理强度和工具定义，Anthropic adaptive 模式只追加推理强度。省略或设为 `false` 时沿用普通协议请求。此字段与决定缓存控制点的 `promptCache` 独立。通过模型配置文件或现有模型设置 API 可以修改它。通过设置接口更换模型、协议、服务地址或凭据时，原先的验证随之清除；同次保存可以明确写入新值。
+
+要在会话里切换档位，模型配置还需要包含支持档位的元数据，可来自供应商目录、现有探测或手工配置。Anthropic 使用 adaptive thinking 的 effort 模式时才能在历史中换档。其 SDK 会自行拼接 `/v1/messages`，适配器会去掉配置地址末尾重复的一段 `/v1`，保留之前的网关路径。
 
 ## 消息与请求
 

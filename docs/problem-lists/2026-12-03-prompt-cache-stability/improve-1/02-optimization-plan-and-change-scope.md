@@ -26,8 +26,8 @@
 | 协议 | 改动和回放边界 |
 | --- | --- |
 | OpenAI Chat Completions | 按所选模型和接口支持情况发顶层 `reasoning_effort`。工具与档位组合如被服务端拒绝，保留原错误；验收选择支持该组合的模型。 |
-| OpenAI Responses | 先限已验证的官方 API key 路由和模型。在相同基线内顶层保持起始值，换档时只在下一条新用户输入前加一次 `configuration_update`，后续按原位回放。顶层返回值始终可能是初始档位。对未验证的代理或模型走原发送方式。 |
-| Anthropic 官方 Messages | 只对官方列出且实际验证的模型与 thinking 模式开启。用 SDK 的 beta Messages 路径及 `mid-conversation-output-config-2026-07-01`，保留顶层档位，在真实新用户输入前插入 `role: system`、`content: []` 和 `output_config.effort`。专用转换分支保留空内容控制消息，普通 system 文本合并和压缩缓存点选择均跳过该控制块。单纯 tool_result 不触发换档；保留原位置及已有签名 thinking 块。在同一段会话内固定 beta 使用方式，避免到换档时才首次改变协议条件。Sonnet 5.5 的验收模式用 adaptive。 |
+| OpenAI Responses | 仅在当前模型配置已经验证并显式开启会话内更新时启用。官方 API key 线路用于本次验收。在相同基线内顶层保持起始值，换档时只在下一条新用户输入前加一次 `configuration_update`，后续按原位回放。顶层返回值始终可能是初始档位。对未验证的代理或模型走原发送方式。 |
+| Anthropic Messages | 只对显式启用且支持 adaptive effort 的配置开启。官方直连和中转的验收结果各自记录。用 SDK 的 beta Messages 路径及 `mid-conversation-output-config-2026-07-01`，保留顶层档位，在真实新用户输入前插入 `role: system`、`content: []` 和 `output_config.effort`。专用转换分支保留空内容控制消息，普通 system 文本合并和压缩缓存点选择均跳过该控制块。单纯 tool_result 不触发换档；保留原位置及已有签名 thinking 块。在同一段会话内固定 beta 使用方式，避免到换档时才首次改变协议条件。Sonnet 5.5 的验收模式用 adaptive。 |
 
 具体接入点是 Context 的 `assembleModelRequest`。在序列化历史、丢失业务消息 ID 之前，按当前保留的消息 ID 或工具结果边界定位变化，再冻结同一份 `PreparedModelRequest`。保存可恢复的业务锚点，不能只存瞬时数组下标。
 
@@ -50,3 +50,7 @@ Lifecycle 的 `streamModelStep` 将同一份逻辑变更随 attempt 写入已有
 ## 兼容与回退
 
 持久化新增的元数据为可选字段，旧会话按上述缺失规则进入正常路径。扩展消息类型时同步检查存储验证、请求准备和重放三处。协议优化按能力分别启用，发现路由不支持即可恢复顶层发送方式并建立新基线。一次联网请求失败按现有重试及请求终态处理，避免为探测能力多发一笔已可能计费的请求。实现阶段同步 SDK 契约和已有模块的数据模型说明；历史决定保留原文，本轮 00 记录取代范围。计费估算、给 ZenMux 加缓存点和通用供应商协议重写均不在本轮。
+
+## 如何启用历史追加
+
+已经验证支持这项能力的模型配置可以设置 `conversationUpdates: true`。未设置时沿用原发送方式。开启后，Responses 支持把换档和已有工具集的纯新增写入历史，Anthropic Messages 的 adaptive 模式支持把换档写入历史，Chat Completions 继续发送顶层档位。切换回旧设置后，下一笔请求使用当前配置重建。
