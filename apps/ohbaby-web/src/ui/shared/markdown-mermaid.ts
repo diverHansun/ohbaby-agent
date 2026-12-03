@@ -77,8 +77,7 @@ function mount(block: HTMLElement, pre: HTMLElement, svg: string): () => void {
   toggle.type = "button";
   toggle.className = "ohb-mermaid-toggle";
   toggle.addEventListener("click", () => {
-    // Hidden code means the diagram is showing: switch to the code.
-    setView(toggle, diagram, pre, pre.hidden);
+    setView(toggle, diagram, pre, !diagram.hidden);
   });
   setView(toggle, diagram, pre, false);
 

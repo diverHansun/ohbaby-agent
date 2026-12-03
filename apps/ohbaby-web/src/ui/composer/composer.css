@@ -45,7 +45,6 @@
   padding-right: 2px;
 }
 
-.ohb-prompt-queue-item:hover,
 .ohb-prompt-queue-item.is-editing {
   background: var(--bg-hover);
 }
@@ -65,6 +64,7 @@
   height: 26px;
   justify-content: center;
   padding: 5px 6px;
+  transition: color 120ms ease;
 }
 
 .ohb-prompt-queue-steer > button {
@@ -79,7 +79,6 @@
 }
 
 .ohb-prompt-queue button:not(:disabled):hover {
-  background: var(--bg-hover);
   color: var(--text);
 }
 
