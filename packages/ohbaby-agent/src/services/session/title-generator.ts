@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../../utils/truncate.js";
 import type { ModelMessage, LLMClientInstance } from "ohbaby-llm";
 import { streamResponse } from "ohbaby-llm";
 import {
@@ -185,7 +186,7 @@ function stripWrappingQuotes(value: string): string {
 
 function truncateGeneratedTitle(value: string): string {
   if (value.length <= GENERATED_TITLE_MAX_LENGTH) {
-    return value;
+    return sliceHeadSafe(value, value.length);
   }
-  return `${value.slice(0, GENERATED_TITLE_MAX_LENGTH - 3).trimEnd()}...`;
+  return `${sliceHeadSafe(value, GENERATED_TITLE_MAX_LENGTH - 3).trimEnd()}...`;
 }

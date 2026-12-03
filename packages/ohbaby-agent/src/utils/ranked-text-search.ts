@@ -49,7 +49,13 @@ export class RankedTextSearch {
   private readonly documentFrequency = new Map<string, number>();
   private readonly averageDocumentLength: number;
 
-  constructor(documents: readonly SearchDocument[]) {
+  constructor(
+    documents: readonly SearchDocument[],
+    private readonly compareNames: (left: string, right: string) => number = (
+      left,
+      right,
+    ) => left.localeCompare(right),
+  ) {
     this.documents = documents.map((document) => {
       const tokens = tokenize(document.text);
       const frequencies = termFrequencies(tokens);
@@ -95,7 +101,7 @@ export class RankedTextSearch {
       }))
       .sort(
         (left, right) =>
-          right.score - left.score || left.name.localeCompare(right.name),
+          right.score - left.score || this.compareNames(left.name, right.name),
       );
     return scores.slice(0, limit);
   }

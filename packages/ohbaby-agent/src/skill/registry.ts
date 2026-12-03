@@ -139,21 +139,20 @@ export class SkillRegistry implements SkillRegistryPort {
   reload(directories?: readonly SkillSearchDirectory[]): Promise<void> {
     if (directories) this.loader.setDirectories?.(directories);
     const previous = this.cache;
-    const update: Promise<void> = this.scan()
-      .then(async (next) => {
-        if (this.cache !== next) {
-          // Settings readers await reload before publishing the catalog. Join
-          // the newer reload and its listeners if it superseded this scan.
-          if (this.latestReload !== update) await this.latestReload;
-          else await this.getCache();
-          return;
-        }
-        if (this.listeners.size === 0) return;
-        const changed =
-          JSON.stringify([...next.values()].sort(byName)) !==
-          JSON.stringify([...(previous?.values() ?? [])].sort(byName));
-        if (changed) await this.notifyChanged();
-      });
+    const update: Promise<void> = this.scan().then(async (next) => {
+      if (this.cache !== next) {
+        // Settings readers await reload before publishing the catalog. Join
+        // the newer reload and its listeners if it superseded this scan.
+        if (this.latestReload !== update) await this.latestReload;
+        else await this.getCache();
+        return;
+      }
+      if (this.listeners.size === 0) return;
+      const changed =
+        JSON.stringify([...next.values()].sort(byName)) !==
+        JSON.stringify([...(previous?.values() ?? [])].sort(byName));
+      if (changed) await this.notifyChanged();
+    });
     this.latestReload = update;
     return update;
   }

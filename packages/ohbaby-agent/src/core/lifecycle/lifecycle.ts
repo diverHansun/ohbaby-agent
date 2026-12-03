@@ -1,3 +1,4 @@
+import { toolResultBaseContent } from "../tool-scheduler/result-content.js";
 import { emitDiagnostic, NOOP_LOGGER } from "../../observability/logger.js";
 import { modelRequestFailed } from "../../observability/events.js";
 import { renderReminderText } from "../message/origin.js";
@@ -72,6 +73,8 @@ interface ResolvedToolCall {
   readonly name: string;
   readonly arguments: Record<string, unknown>;
   readonly rawArguments: string;
+  readonly parseError?: string;
+  readonly rawArgumentsExcerpt?: string;
 }
 
 interface StepResult {
@@ -219,16 +222,6 @@ function contextPreparationFailure(
   return undefined;
 }
 
-function createDefaultToolCallId(): () => string {
-  let nextId = 1;
-
-  return () => {
-    const id = `tool_call_${String(nextId)}`;
-    nextId += 1;
-    return id;
-  };
-}
-
 function buildMaxStepsFinalizationMessage(): ModelMessage {
   return {
     role: "user",
@@ -251,18 +244,38 @@ function toolNamesFromSchemas(
 function normalizeToolCalls(
   toolCalls: readonly ParsedToolCall[],
   generateToolCallId: () => string,
+  modelState: ModelState | undefined,
 ): ResolvedToolCall[] {
+  const preserveNativeIds =
+    modelState !== undefined &&
+    modelState.output.protocol !== "openai-compatible";
+  const reserved = new Set(toolCalls.map((call) => call.callId));
+  const used = new Set<string>();
   return toolCalls.map((toolCall) => {
-    const rawArguments = JSON.stringify(toolCall.arguments);
-
+    let id = toolCall.callId;
+    const missing = id.trim() === "";
+    if (!preserveNativeIds && (missing || used.has(id))) {
+      const base = missing ? generateToolCallId() : id;
+      id = base;
+      let suffix = 2;
+      while (used.has(id) || reserved.has(id)) {
+        id = `${base}__${String(suffix++)}`;
+      }
+    }
+    used.add(id);
     return {
       arguments: toolCall.arguments,
-      id:
-        toolCall.callId.trim() === "" ? generateToolCallId() : toolCall.callId,
+      id,
       name: toolCall.name,
-      rawArguments,
+      rawArguments: JSON.stringify(toolCall.arguments),
+      parseError: toolCall.parseError,
+      rawArgumentsExcerpt: toolCall.rawArgumentsExcerpt,
     };
   });
+}
+
+function canRunToolHooks(call: ResolvedToolCall): boolean {
+  return call.parseError === undefined && call.name.trim() !== "";
 }
 
 function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
@@ -270,44 +283,13 @@ function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
     arguments: toolCall.arguments,
     callId: toolCall.id,
     name: toolCall.name,
+    ...(toolCall.parseError === undefined
+      ? {}
+      : {
+          parseError: toolCall.parseError,
+          rawArgumentsExcerpt: toolCall.rawArgumentsExcerpt,
+        }),
   };
-}
-
-function toolResultErrorPayload(
-  error: ToolCallResult["error"],
-): Record<string, unknown> | undefined {
-  if (!error) {
-    return undefined;
-  }
-
-  if (error.details === undefined) {
-    return {
-      type: error.type,
-      message: error.message,
-    };
-  }
-
-  return {
-    type: error.type,
-    message: error.message,
-    details: error.details,
-  };
-}
-
-function toolResultBaseContent(result: ToolCallResult): string {
-  if (result.status === "success" && result.output !== undefined) {
-    return result.output;
-  }
-
-  const payload: Record<string, unknown> = { status: result.status };
-  if (result.output !== undefined) {
-    payload.output = result.output;
-  }
-  if (result.error) {
-    payload.error = toolResultErrorPayload(result.error);
-  }
-
-  return JSON.stringify(payload);
 }
 
 function resultToToolState(
@@ -571,8 +553,7 @@ export class Lifecycle {
       1,
       Math.floor(params.maxSteps ?? DEFAULT_MAX_STEPS),
     );
-    const generateToolCallId =
-      this.deps.generateToolCallId ?? createDefaultToolCallId();
+    const generateToolCallId = this.deps.generateToolCallId ?? randomUUID;
     let parentMessageId = params.parentMessageId;
     let usage: LifecycleResult["usage"];
     let finalResponse = "";
@@ -1167,6 +1148,11 @@ export class Lifecycle {
         };
       }
 
+      const toolCalls = normalizeToolCalls(
+        parsedToolCalls,
+        generateToolCallId,
+        stepResult.modelState,
+      );
       let committedToolParts: Map<string, ToolPart> | undefined;
       if (stepResult.modelState && assistantMessage?.role === "assistant") {
         try {
@@ -1175,9 +1161,11 @@ export class Lifecycle {
             textPartId: stepResult.textPart?.id,
             text: finalResponse,
             modelState: stepResult.modelState,
-            tools: parsedToolCalls.map((call) => ({
-              ...call,
-              argumentsJson: JSON.stringify(call.arguments),
+            tools: toolCalls.map((call) => ({
+              callId: call.id,
+              name: call.name,
+              arguments: call.arguments,
+              argumentsJson: call.rawArguments,
               metadata: { sourceOrder: ++this.sourceOrder },
             })),
             tokenUsage: finalEvent.tokenUsage,
@@ -1272,7 +1260,6 @@ export class Lifecycle {
         };
       }
 
-      const toolCalls = normalizeToolCalls(parsedToolCalls, generateToolCallId);
       allToolCalls.push(...toolCalls.map(toParsedToolCall));
       // runModelStep already attaches usage to a non-empty text part. Tool
       // metadata is the fallback for tool-only completions.
@@ -1315,14 +1302,15 @@ export class Lifecycle {
       }
 
       for (const toolCall of toolCalls) {
-        await config.beforeToolCall?.({
-          callId: toolCall.id,
-          contextScopeId: params.contextScopeId,
-          params: toolCall.arguments,
-          sessionId: params.sessionId,
-          step,
-          toolName: toolCall.name,
-        });
+        if (canRunToolHooks(toolCall))
+          await config.beforeToolCall?.({
+            callId: toolCall.id,
+            contextScopeId: params.contextScopeId,
+            params: toolCall.arguments,
+            sessionId: params.sessionId,
+            step,
+            toolName: toolCall.name,
+          });
         yield {
           type: "tool:start",
           runId: params.runId,
@@ -1373,9 +1361,7 @@ export class Lifecycle {
 
       for (const toolCall of toolCalls) {
         const result = resultByCallId.get(toolCall.id);
-        if (!result) {
-          continue;
-        }
+        if (!result || !canRunToolHooks(toolCall)) continue;
         await config.afterToolCall?.({
           callId: result.callId,
           contextScopeId: params.contextScopeId,
@@ -2031,6 +2017,12 @@ export class Lifecycle {
       sessionId: input.params.sessionId,
       signal,
       toolName: toolCall.name,
+      ...(toolCall.parseError === undefined
+        ? {}
+        : {
+            parseError: toolCall.parseError,
+            rawArgumentsExcerpt: toolCall.rawArgumentsExcerpt,
+          }),
     }));
     const save = async (
       request: ToolCallRequest,

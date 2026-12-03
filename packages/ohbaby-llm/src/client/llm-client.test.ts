@@ -19,7 +19,6 @@ import {
   ProviderStreamInterruptedError,
   retryReason,
   streamResponse,
-  ToolCallParseError,
 } from "./index.js";
 import type {
   ModelResponseSnapshot,
@@ -365,11 +364,12 @@ describe("LLM Client Integration Tests", () => {
           },
           {
             toolCallDeltas: [
+              { id: "call_first", argumentsDelta: "first" },
               { index: 2, id: "call_second", argumentsDelta: "}" },
               {
                 index: 0,
                 name: "read_file",
-                argumentsDelta: 'first.txt","limit":2}',
+                argumentsDelta: '.txt","limit":2}',
               },
             ],
           },
@@ -440,6 +440,98 @@ describe("LLM Client Integration Tests", () => {
         responses.slice(0, -1).every((r) => r.parsedToolCalls === undefined),
       ).toBe(true);
     });
+
+    it.each([
+      {
+        deltas: [
+          { index: 0, id: "A", name: "read_file", argumentsDelta: "{}" },
+          { index: 1, argumentsDelta: "" },
+        ],
+        expected: [{ callId: "A", name: "read_file", arguments: {} }],
+      },
+      {
+        deltas: [
+          { index: 0, name: "" },
+          { index: 0, argumentsDelta: "{}" },
+        ],
+        expected: [{ callId: "", name: "", arguments: {} }],
+      },
+      {
+        deltas: [
+          { index: 0, name: "read" },
+          { index: 0, name: "" },
+        ],
+        expected: [{ callId: "", name: "read", arguments: {} }],
+      },
+      {
+        deltas: [{ name: "read_file" }, { argumentsDelta: '{"value":1}' }],
+        expected: [{ callId: "", name: "read_file", arguments: { value: 1 } }],
+      },
+      {
+        deltas: [
+          {
+            index: 0,
+            id: "A",
+            name: "read_file",
+            argumentsDelta: '{"value":1}',
+          },
+          { index: 0, id: "B", name: "read_file", argumentsDelta: '{"value":' },
+          { id: "B", argumentsDelta: "2" },
+          { index: 0, id: "B", argumentsDelta: "}" },
+          { index: 0, name: "", argumentsDelta: "" },
+        ],
+        expected: [
+          { callId: "A", name: "read_file", arguments: { value: 1 } },
+          { callId: "B", name: "read_file", arguments: { value: 2 } },
+        ],
+      },
+    ])(
+      "assigns fragments to their unique call ($expected.length calls)",
+      async ({ deltas, expected }) => {
+        streamResponseMock.mockResolvedValue(
+          createProviderStream([
+            ...deltas.map((delta) => ({ toolCallDeltas: [delta] })),
+            { finishReason: "tool_calls" },
+          ]),
+        );
+        let final: StreamingResponse | undefined;
+        for await (const response of streamResponse(mockClient, [
+          { role: "user", content: "read" },
+        ]))
+          final = response;
+        expect(final?.parsedToolCalls).toEqual(expected);
+      },
+    );
+
+    it.each([0, undefined])(
+      "rejects ambiguous arguments with index %s as a protocol error",
+      async (index) => {
+        streamResponseMock.mockResolvedValue(
+          createProviderStream([
+            {
+              toolCallDeltas: [
+                { index: 0, id: "A", name: "read", argumentsDelta: "{}" },
+                { index: 0, id: "B", name: "read", argumentsDelta: '{"path":' },
+              ],
+            },
+            {
+              toolCallDeltas: [{ index, argumentsDelta: '"file"}' }],
+              finishReason: "tool_calls",
+            },
+          ]),
+        );
+        await expect(async () => {
+          for await (const response of streamResponse(mockClient, [
+            { role: "user", content: "read" },
+          ])) {
+            expect(response.parsedToolCalls).toBeUndefined();
+          }
+        }).rejects.toMatchObject({
+          name: "ProviderStreamInterruptedError",
+          source: "protocol",
+        });
+      },
+    );
 
     it("preserves sorted partial tool arguments without parsing when cancelled", async () => {
       const controller = new AbortController();
@@ -1047,33 +1139,53 @@ describe("LLM Client Integration Tests", () => {
       expect(streamResponseMock).toHaveBeenCalledTimes(1);
     });
 
-    it("classifies malformed tool call arguments as a parse error, not a stream interruption", async () => {
+    it("isolates malformed JSON and non-object roots from valid parallel calls", async () => {
+      const bad = "x".repeat(1023) + "🚀";
+      const args = [
+        bad,
+        "null",
+        "false",
+        "42",
+        "[]",
+        '"string"',
+        "",
+        "   ",
+        '\uFEFF{ "value": 1 }',
+      ];
       streamResponseMock.mockResolvedValue(
         createProviderStream([
           {
-            toolCallDeltas: [
-              {
-                index: 0,
-                id: "call_bad",
-                name: "get_weather",
-                argumentsDelta: '{"location": broken',
-              },
-            ],
+            toolCallDeltas: args.map((argumentsDelta, index) => ({
+              index,
+              id: `c${String(index)}`,
+              name: "read",
+              argumentsDelta,
+            })),
             finishReason: "tool_calls",
           },
         ]),
       );
-
-      await expect(
-        (async (): Promise<void> => {
-          for await (const response of streamResponse(mockClient, [
-            { role: "user" as const, content: "test" },
-          ])) {
-            void response;
-          }
-        })(),
-      ).rejects.toBeInstanceOf(ToolCallParseError);
-      // A model output defect must not be retried.
+      let final: StreamingResponse | undefined;
+      for await (const frame of streamResponse(mockClient, [
+        { role: "user", content: "read" },
+      ]))
+        final = frame;
+      expect(final?.parsedToolCalls).toEqual(
+        args.map((raw, index) => ({
+          callId: `c${String(index)}`,
+          name: "read",
+          arguments: index === 8 ? { value: 1 } : {},
+          ...(index < 6
+            ? {
+                parseError:
+                  index === 0
+                    ? "Invalid JSON in tool arguments."
+                    : "Tool arguments must be a JSON object.",
+                rawArgumentsExcerpt: index === 0 ? "x".repeat(1023) : raw,
+              }
+            : {}),
+        })),
+      );
       expect(streamResponseMock).toHaveBeenCalledTimes(1);
     });
 

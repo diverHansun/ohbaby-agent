@@ -215,7 +215,7 @@ Windows 的代理键只保留一种大小写；真实换行文件名场景限 PO
 **场景 25：命令执行失败**
 - 前置条件：无
 - 操作：调用 bash({ command: 'exit 1' })
-- 预期结果：metadata.status = 'failed'，exitCode = 1
+- 预期结果：普通非零退出仍为 metadata.status = 'completed'，exitCode = 1。模型收到 `Exit code: 1`，终端单独显示系统退出码。命令自行打印的同文行须保留
 
 **场景 26：命令超时**
 - 前置条件：无
@@ -224,8 +224,8 @@ Windows 的代理键只保留一种大小写；真实换行文件名场景限 PO
 
 **场景 27：输出超出限制**
 - 前置条件：无
-- 操作：执行输出超过 30000 字符的命令
-- 预期结果：输出被截断，metadata.truncated = true
+- 操作：分别运行产生 50,000 个 ASCII 字母、50,000 个中文字及 100 KiB 单行的前台命令，在 stderr 末尾留下可识别的错误
+- 预期结果：聊天及摘要中单条工具结果均不超过 32,000 个 UTF-16 单元及 64 KiB UTF-8，包含现有元数据、必要状态、准确的省略数和日志提示。截断时 metadata.truncated = true，开头和末尾报错都可见
 
 **场景 28：命令被取消**
 - 前置条件：无
@@ -236,7 +236,7 @@ Windows 的代理键只保留一种大小写；真实换行文件名场景限 PO
 - 前置条件：无
 - 操作：调用 bash({ command: 'sleep 5', run_in_background: true })，再调用 task_output({ job_id, block: true, wait_ms: 100 }) 或 task_kill({ job_id })
 - 预期结果：后台启动立即返回；`task_output` 返回尾部快照；主动终止为 `cancelled`；v1 只使用有上限的内存缓冲，不返回 outputPath
-- 回归：block 期间 abort 立即结束读取但不杀 job；spawn error 保留 message；前台 stdout/stderr 仍按旧顺序拼装；child 不 close 时 1 秒兜底；超过 100 个终态 job 时淘汰最早项
+- 回归：block 期间 abort 立即结束读取但不杀 job；spawn error 保留 message；前台 stdout/stderr 按到达顺序合并，跨块的 UTF-8 和 ANSI 序列由各自管道处理；child 不 close 时 1 秒兜底；超过 100 个终态 job 时淘汰最早项
 
 ### 2.8 web_fetch 工具
 

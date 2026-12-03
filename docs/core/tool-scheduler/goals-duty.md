@@ -162,7 +162,7 @@ interface ToolExecutionContext {
 
 ### N1: 不负责工具实现
 
-具体工具的执行逻辑由各工具模块实现，ToolScheduler 只负责调度。
+具体执行逻辑和分页由各工具模块实现。ToolScheduler 在落库前核对成功与失败的完整模型工具结果。超过 64 KiB 时复用已有日志或尝试落盘，再提供有界预览。
 
 ### N2: 不负责策略决策
 

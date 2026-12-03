@@ -1,11 +1,12 @@
 import { constants, type Stats } from "node:fs";
-import fs from "node:fs/promises";
+import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { TextDecoder } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { getDefaultSkillDirectories as configuredDefaultSkillDirectories } from "../config/skill/index.js";
 import { SkillLoadError, SkillResourceError } from "./errors.js";
+import { sanitizeToolText } from "../utils/truncate.js";
 import type {
   SkillContent,
   SkillInfo,
@@ -18,6 +19,16 @@ import type {
 } from "./types.js";
 
 const SKILL_FILE_NAME = "SKILL.md";
+const MAX_SKILL_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_HELPER_FILES = 200;
+const MAX_HELPER_DEPTH = 6;
+const OMITTED_SKILL_DIRECTORIES = new Set([
+  "node_modules",
+  ".venv",
+  "dist",
+  "__pycache__",
+  ".git",
+]);
 
 const SkillRequiredFrontmatterSchema = z
   .object({
@@ -173,12 +184,42 @@ function sortDirectories(
 }
 
 async function readUtf8File(filePath: string): Promise<string> {
-  const bytes = await fs.readFile(filePath);
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const handle = await fs.open(filePath, "r");
+  try {
+    return await readSkillText(handle, await handle.stat());
+  } finally {
+    await handle.close();
+  }
 }
 
-function decodeUtf8(bytes: Buffer): string {
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+async function readSkillText(
+  handle: FileHandle,
+  stats: Stats,
+): Promise<string> {
+  if (!stats.isFile()) throw new Error("Skill resource is not a file.");
+  const tooLarge =
+    "Skill file exceeds 2 MiB. Use the read tool to read it in pages.";
+  if (stats.size > MAX_SKILL_FILE_BYTES) throw new Error(tooLarge);
+  // The file can grow after stat. The inclusive end permits one extra byte to detect it.
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of handle.createReadStream({
+    autoClose: false,
+    start: 0,
+    end: MAX_SKILL_FILE_BYTES,
+  })) {
+    if (!Buffer.isBuffer(chunk))
+      throw new Error("Expected a binary file chunk.");
+    bytes += chunk.length;
+    chunks.push(chunk);
+  }
+  if (bytes > MAX_SKILL_FILE_BYTES) throw new Error(tooLarge);
+  const buffer = Buffer.concat(chunks, bytes);
+  if (buffer.includes(0))
+    throw new Error("Skill resource contains binary data (NUL).");
+  return sanitizeToolText(
+    new TextDecoder("utf-8", { fatal: true }).decode(buffer),
+  );
 }
 
 async function lstatIfExists(filePath: string): Promise<Stats | undefined> {
@@ -227,7 +268,8 @@ async function findSkillFiles(root: string): Promise<readonly string[]> {
         continue;
       }
       if (entry.isDirectory()) {
-        await visit(absolutePath);
+        if (!OMITTED_SKILL_DIRECTORIES.has(entry.name))
+          await visit(absolutePath);
         continue;
       }
       if (entry.name === SKILL_FILE_NAME && entry.isFile()) {
@@ -240,35 +282,43 @@ async function findSkillFiles(root: string): Promise<readonly string[]> {
   return files;
 }
 
-async function listHelperFiles(baseDir: string): Promise<readonly string[]> {
+async function listHelperFiles(baseDir: string): Promise<{
+  files: readonly string[];
+  filesTruncated: boolean;
+}> {
   const files: string[] = [];
+  let filesTruncated = false;
 
-  async function visit(directory: string): Promise<void> {
+  async function visit(directory: string, depth: number): Promise<boolean> {
     const entries = await fs.readdir(directory, { withFileTypes: true });
     entries.sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of entries) {
-      if (entry.name.startsWith(".") || entry.isSymbolicLink()) {
-        continue;
-      }
+      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
       const absolutePath = path.join(directory, entry.name);
-      const relativePath = normalizeRelativePath(
-        path.relative(baseDir, absolutePath),
-      );
       if (entry.isDirectory()) {
-        await visit(absolutePath);
-        continue;
-      }
-      if (!entry.isFile() || relativePath === SKILL_FILE_NAME) {
-        continue;
-      }
-      if (!isHiddenRelativePath(relativePath)) {
+        if (OMITTED_SKILL_DIRECTORIES.has(entry.name)) continue;
+        if (depth + 1 >= MAX_HELPER_DEPTH) {
+          filesTruncated = true;
+          continue;
+        }
+        if (!(await visit(absolutePath, depth + 1))) return false;
+      } else if (entry.isFile()) {
+        const relativePath = normalizeRelativePath(
+          path.relative(baseDir, absolutePath),
+        );
+        if (relativePath === SKILL_FILE_NAME) continue;
+        if (files.length === MAX_HELPER_FILES) {
+          filesTruncated = true;
+          return false;
+        }
         files.push(relativePath);
       }
     }
+    return true;
   }
 
-  await visit(baseDir);
-  return files;
+  await visit(baseDir, 0);
+  return { files, filesTruncated };
 }
 
 function parseSkillFile(raw: string): ParsedSkillFile {
@@ -611,7 +661,7 @@ export class SkillLoader implements SkillLoaderPort {
       return {
         baseDir: info.baseDir,
         content: parsed.content,
-        files: await listHelperFiles(info.baseDir),
+        ...(await listHelperFiles(info.baseDir)),
         info,
       };
     } catch (error) {
@@ -647,14 +697,10 @@ export class SkillLoader implements SkillLoaderPort {
         constants.O_RDONLY | constants.O_NOFOLLOW,
       );
       try {
-        const handleStats = await handle.stat();
-        if (!handleStats.isFile()) {
-          throw new SkillResourceError(resourcePath, "resource is not a file");
-        }
-        const bytes = await handle.readFile();
+        const content = await readSkillText(handle, await handle.stat());
         return {
           baseDir: info.baseDir,
-          content: decodeUtf8(bytes),
+          content,
           info,
           path: relativePath,
         };

@@ -218,10 +218,19 @@ export function observeClient(
       sequence: audit.requests.length + 1,
       ...(request.purpose === "agent-step"
         ? {
-            assembly: matchAssembly(audit.prepared ?? [], {
-              ...request,
-              tools: request.tools,
-            }),
+            assembly: matchAssembly(
+              audit.prepared ?? [],
+              {
+                ...request,
+                tools: request.tools,
+              },
+              {
+                provider: client.provider.id,
+                protocol: client.provider.kind,
+                model: request.model,
+                endpoint: client.config.baseUrl,
+              },
+            ),
           }
         : {}),
       purpose: request.purpose,
@@ -346,6 +355,25 @@ export function observeEvent(event: LifecycleEvent): Record<string, unknown> {
   };
 }
 
+/** Match the lifecycle ID to a call and its result on the same outgoing request. */
+export function wireReplaysTool(
+  request: LoopRequest,
+  wire: LoopWire,
+  id: string,
+): boolean {
+  const paired = (wireId: string): boolean =>
+    wire.calls.includes(wireId) && wire.results.includes(wireId);
+  const assembly = request.assembly;
+  const replay = assembly?.chatReplay;
+  if (!assembly || !replay) return paired(id);
+  return assembly.shape.calls.some((call, index) => {
+    const replayed = replay.calls[index];
+    return (
+      call.callId === id && replayed !== undefined && paired(replayed.callId)
+    );
+  });
+}
+
 /** Non-vacuous cross-boundary checks: execution IDs must appear in later real HTTP. */
 export function toolHandoffChecks(
   audit: Pick<LoopAudit, "requests" | "events">,
@@ -356,16 +384,14 @@ export function toolHandoffChecks(
   allReplayed: boolean;
   allResultsPaired: boolean;
 } {
-  const wires = audit.requests
-    .filter((row) => row.purpose === "agent-step")
-    .flatMap((row) => row.http);
+  const requests = audit.requests.filter((row) => row.purpose === "agent-step");
   const started = audit.events.filter((event) => event.type === "tool:start");
   const results = audit.events.filter((event) => event.type === "tool:result");
   const ids = started.map((event) =>
     typeof event.callId === "string" ? event.callId : "",
   );
   return {
-    agentStepWireCount: wires.length,
+    agentStepWireCount: requests.reduce((sum, row) => sum + row.http.length, 0),
     startedCalls: ids.length,
     allExecuted:
       ids.length > 0 &&
@@ -377,8 +403,8 @@ export function toolHandoffChecks(
       ids.every(
         (id) =>
           id.length > 0 &&
-          wires.some(
-            (wire) => wire.calls.includes(id) && wire.results.includes(id),
+          requests.some((row) =>
+            row.http.some((wire) => wireReplaysTool(row, wire, id)),
           ),
       ),
     allResultsPaired:

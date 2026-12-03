@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "./core/ordering.js";
 import { escapeReminderValue } from "../core/message/origin.js";
 
 export interface GenerateMcpToolMenuPromptOptions {
@@ -16,7 +17,7 @@ export function generateMcpToolMenuPrompt(
 ): string {
   const toolNames = [...new Set(options.toolNames ?? [])]
     .filter((toolName) => toolName.trim() !== "")
-    .sort((left, right) => left.localeCompare(right));
+    .sort(compareCodeUnits);
   if (toolNames.length === 0) {
     return "";
   }

@@ -403,7 +403,7 @@ export async function createFormalCacheSession(
       } catch {
         permissionErrors.push("PERMISSION_CLASSIFICATION_FAILED");
         choiceId = request.choices.find(
-          (choice) => choice.intent === "deny" || choice.intent === "abort",
+          (choice) => choice.intent === "deny",
         )?.id;
       }
       permissionDecisions.push(decision);

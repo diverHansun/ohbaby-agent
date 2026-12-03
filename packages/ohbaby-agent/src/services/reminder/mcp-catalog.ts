@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../mcp/core/ordering.js";
 import { createHash } from "node:crypto";
 import { generateMcpToolMenuPrompt } from "../../mcp/system-prompt.js";
 import type {
@@ -24,7 +25,9 @@ export function createMcpCatalogReminderProvider(
       if (text === "") return undefined;
       // Include names beyond the displayed twenty so every menu change is observed.
       const key = JSON.stringify(
-        [...new Set(toolNames)].filter((name) => name.trim() !== "").sort(),
+        [...new Set(toolNames)]
+          .filter((name) => name.trim() !== "")
+          .sort(compareCodeUnits),
       );
       return { key: createHash("sha256").update(key).digest("hex"), text };
     },

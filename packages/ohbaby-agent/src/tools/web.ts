@@ -20,12 +20,11 @@ import {
   type SearchTimeRange,
 } from "../services/search-providers/index.js";
 import { ToolParameterError, getStringParam } from "./utils/params.js";
-import { persistDisplayedOutput, truncateOutput } from "./utils/output.js";
+import { persistDisplayedOutput } from "./utils/output.js";
 
 const MAX_RESULTS = 20;
 const MAX_FETCH_URLS = 10;
 const MAX_CHARACTERS = 20_000;
-const WEB_OUTPUT_TOKEN_LIMIT = 8_000;
 
 export interface WebToolsOptions {
   readonly createProvider?: SearchProviderFactory;
@@ -488,16 +487,13 @@ function renderResult(
     readonly metadata: Record<string, unknown>;
   },
 ): Promise<ToolExecutionResult> {
-  const output = truncateOutput(input.output, WEB_OUTPUT_TOKEN_LIMIT);
   return persistDisplayedOutput({
     context,
-    acquired: input.output,
-    displayed: output,
-    displayLimited: output !== input.output,
-    metadata: {
+    content: input.output,
+    metadata: (displayLimited) => ({
       ...input.metadata,
-      truncated: output !== input.output,
-    },
+      truncated: displayLimited,
+    }),
   });
 }
 

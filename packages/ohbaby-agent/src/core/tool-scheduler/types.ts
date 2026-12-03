@@ -160,6 +160,8 @@ export interface ToolResolutionScope {
 }
 
 export interface ToolCallRequest {
+  readonly parseError?: string;
+  readonly rawArgumentsExcerpt?: string;
   /** Actual execution identity; absent only for standalone noninteractive calls. */
   readonly runId?: string;
   readonly configScope?: SessionConfigScope;

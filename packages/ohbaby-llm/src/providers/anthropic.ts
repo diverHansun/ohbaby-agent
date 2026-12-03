@@ -1,5 +1,11 @@
+import { toolParameterSchema } from "./tool-schema.js";
+import { parseToolArguments } from "./tool-arguments.js";
+import { sanitizeReplayToolName } from "./tool-name.js";
+import { normalizeReplayToolCallIds } from "./tool-call-id.js";
+import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import { ProviderStreamEofError } from "./stream-errors.js";
 import { isDeepStrictEqual } from "node:util";
+import { toolResultText } from "./tool-result-text.js";
 import { ModelRequestValidationError } from "./request-validation-error.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { APIUserAbortError } from "@anthropic-ai/sdk/error";
@@ -94,34 +100,28 @@ function normalizeTextBlocks(
     throw new Error(`Unsupported ${context} content for Anthropic provider.`);
   }
 
-  const textBlocks = content.filter(isTextPart).map((part) => ({
-    type: "text" as const,
-    text: part.text,
-  }));
-
-  if (textBlocks.length === 0) {
+  const textParts = content.filter(isTextPart);
+  if (textParts.length === 0) {
     throw new Error(`Unsupported ${context} content for Anthropic provider.`);
   }
+  const textBlocks = textParts
+    .filter((part) => part.text !== "")
+    .map((part) => ({ type: "text" as const, text: part.text }));
 
-  return textBlocks.length === 1 ? textBlocks[0].text : textBlocks;
+  return textBlocks.length > 1 ? textBlocks : (textBlocks[0]?.text ?? "");
 }
 
 function normalizeToolResultContent(content: unknown): string {
-  if (typeof content === "string") {
-    return content;
-  }
-
-  if (content === null || content === undefined) {
-    return "";
-  }
+  if (typeof content === "string") return toolResultText(content);
+  if (content === null || content === undefined) return toolResultText("");
 
   if (Array.isArray(content)) {
     const textContent = content
       .filter(isTextPart)
       .map((part) => part.text)
       .join("");
-    if (textContent) {
-      return textContent;
+    if (textContent || content.every(isTextPart)) {
+      return toolResultText(textContent);
     }
   }
 
@@ -140,28 +140,24 @@ function normalizeToolResultContent(content: unknown): string {
   );
 }
 
-function parseToolInput(
-  rawArguments: string | undefined,
-  toolName: string,
-): Record<string, unknown> {
-  if (!rawArguments) {
-    return {};
-  }
-
-  const parsed = JSON.parse(rawArguments) as unknown;
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`Tool call '${toolName}' arguments must be a JSON object.`);
-  }
-
-  return parsed as Record<string, unknown>;
-}
-
 function convertAssistantContent(
   message: Extract<ModelMessage, { role: "assistant" }>,
   origin: ModelOrigin,
+  declaredNames: ReadonlySet<string>,
 ): string | ContentBlockParam[] {
   const output = nativeOutputForMessage(message, origin);
-  if (output?.protocol === "anthropic") return structuredClone(output.items);
+  if (output?.protocol === "anthropic") {
+    return output.items
+      .filter((block) => block.type !== "text" || block.text !== "")
+      .map((block) =>
+        block.type === "tool_use"
+          ? {
+              ...block,
+              name: sanitizeReplayToolName(block.name, declaredNames),
+            }
+          : block,
+      );
+  }
   const blocks: (TextBlockParam | ToolUseBlockParam)[] = [];
   const textContent = normalizeTextBlocks(message.content, "assistant message");
 
@@ -180,16 +176,11 @@ function convertAssistantContent(
     if ("type" in toolCall || "custom" in toolCall || "function" in toolCall)
       throw new Error("Unsupported legacy tool call for Anthropic provider.");
 
-    const name = toolCall.name;
-    if (!name) {
-      throw new Error("Assistant tool call is missing function name.");
-    }
-
     blocks.push({
       type: "tool_use",
       id: toolCall.callId,
-      name,
-      input: parseToolInput(toolCall.argumentsJson, name),
+      name: sanitizeReplayToolName(toolCall.name, declaredNames),
+      input: parseToolArguments(toolCall.argumentsJson).input,
     });
   }
 
@@ -205,12 +196,14 @@ function convertAssistantContent(
 function convertMessages(
   messages: readonly ModelMessage[],
   origin: ModelOrigin,
+  declaredNames: ReadonlySet<string>,
   updates: ReadonlyMap<number, ConversationUpdate>,
   offset: number,
   includeTailUpdate: boolean,
+  converted: ConvertedAnthropicMessages = { messages: [] },
 ): ConvertedAnthropicMessages {
   const systemParts: string[] = [];
-  const anthropicMessages: MessageParam[] = [];
+  const anthropicMessages = converted.messages;
   let pendingToolResults: ToolResultBlockParam[] = [];
 
   const appendUserText = (content: string | TextBlockParam[]): void => {
@@ -219,6 +212,11 @@ function convertMessages(
       anthropicMessages.push({ role: "user", content });
       return;
     }
+    if (previous.content === "") {
+      previous.content = content;
+      return;
+    }
+    if (content === "") return;
     const previousBlocks =
       typeof previous.content === "string"
         ? [{ type: "text" as const, text: previous.content }]
@@ -305,10 +303,14 @@ function convertMessages(
       }
       case "assistant": {
         flushToolResults();
-        anthropicMessages.push({
-          role: "assistant",
-          content: convertAssistantContent(rawMessage, origin),
-        });
+        const content = convertAssistantContent(
+          rawMessage,
+          origin,
+          declaredNames,
+        );
+        if (typeof content === "string" || content.length > 0) {
+          anthropicMessages.push({ role: "assistant", content });
+        }
         break;
       }
       case "tool": {
@@ -316,6 +318,7 @@ function convertMessages(
           type: "tool_result",
           tool_use_id: rawMessage.callId,
           content: normalizeToolResultContent(rawMessage.content),
+          ...(rawMessage.isError === true ? { is_error: true } : {}),
         });
         break;
       }
@@ -327,10 +330,17 @@ function convertMessages(
   if (includeTailUpdate) appendUpdate(offset + messages.length);
   flushToolResults();
 
-  return {
-    system: systemParts.length > 0 ? systemParts.join("\n\n") : undefined,
-    messages: anthropicMessages,
-  };
+  if (systemParts.length > 0) {
+    const text = systemParts.join("\n\n");
+    if (Array.isArray(converted.system)) {
+      converted.system.push({ type: "text", text });
+    } else {
+      converted.system = converted.system
+        ? `${converted.system}\n\n${text}`
+        : text;
+    }
+  }
+  return converted;
 }
 
 function convertTools(
@@ -341,7 +351,7 @@ function convertTools(
   }
 
   return tools.map((tool) => {
-    const parameters = tool.inputSchema;
+    const parameters = toolParameterSchema(tool.inputSchema);
     if (parameters.type !== "object") {
       throw new Error(`Tool '${tool.name}' must define an object JSON schema.`);
     }
@@ -440,6 +450,8 @@ function buildRequestParams(
     protocol: "anthropic",
     endpoint: options.baseUrl,
   };
+  const messages = normalizeReplayToolCallIds(request.messages, origin);
+  const declaredNames = new Set(request.tools?.map((tool) => tool.name));
   const projection = request.conversationProjection;
   const updates = indexConversationUpdates(projection, request.messages.length);
   const messageBoundary =
@@ -451,9 +463,10 @@ function buildRequestParams(
   // The appended summary instruction must never become the cache breakpoint.
   const convertedMessages = convertMessages(
     messageBoundary === undefined
-      ? request.messages
-      : request.messages.slice(0, messageBoundary + 1),
+      ? messages
+      : messages.slice(0, messageBoundary + 1),
     origin,
+    declaredNames,
     updates,
     0,
     messageBoundary === undefined,
@@ -471,14 +484,22 @@ function buildRequestParams(
     applyStableSystemCacheControl(convertedMessages);
   }
   if (messageBoundary !== undefined) {
-    convertedMessages.messages.push(
-      ...convertMessages(
-        request.messages.slice(messageBoundary + 1),
-        origin,
-        updates,
-        messageBoundary + 1,
-        true,
-      ).messages,
+    const tail = messages.slice(messageBoundary + 1);
+    const firstConversationMessage = tail.find(
+      (message) => message.role !== "system" && message.role !== "developer",
+    );
+    if (firstConversationMessage?.role === "tool")
+      throw new Error(
+        "Anthropic cache boundary cannot split a tool roundtrip.",
+      );
+    convertMessages(
+      tail,
+      origin,
+      declaredNames,
+      updates,
+      messageBoundary + 1,
+      true,
+      convertedMessages,
     );
   }
   const params: MessageCreateParams = {
@@ -522,11 +543,28 @@ function buildRequestParams(
     params.tools = tools;
   }
 
-  return params;
+  const opaque = new Map<object, true>();
+  for (const message of params.messages) {
+    if (message.role !== "assistant" || !Array.isArray(message.content))
+      continue;
+    for (const block of message.content) {
+      if (block.type === "thinking" || block.type === "redacted_thinking")
+        opaque.set(block, true);
+    }
+  }
+  return sanitizeWirePayload(params, opaque);
 }
 
+type PendingBlock =
+  | Exclude<NativeAnthropicBlock, { type: "tool_use" }>
+  | {
+      type: "tool_use";
+      id: string;
+      name: string;
+      input: unknown;
+    };
 interface PendingNativeBlock {
-  block: NativeAnthropicBlock;
+  block: PendingBlock;
   stopped: boolean;
   json: string;
 }
@@ -565,7 +603,7 @@ class AnthropicNativeAccumulator {
         throw new Error("Conflicting Anthropic content block order.");
       }
       const raw = event.content_block;
-      let block: NativeAnthropicBlock;
+      let block: PendingBlock;
       switch (raw.type) {
         case "text":
           block = { type: "text", text: raw.text };
@@ -582,11 +620,9 @@ class AnthropicNativeAccumulator {
           break;
         case "tool_use":
           if (
-            !raw.id ||
-            !raw.name ||
-            !raw.input ||
-            typeof raw.input !== "object" ||
-            Array.isArray(raw.input)
+            typeof raw.id !== "string" ||
+            !raw.id.trim() ||
+            typeof raw.name !== "string"
           ) {
             throw new Error("Invalid Anthropic tool_use block.");
           }
@@ -602,7 +638,7 @@ class AnthropicNativeAccumulator {
             type: "tool_use",
             id: raw.id,
             name: raw.name,
-            input: structuredClone(raw.input) as Record<string, unknown>,
+            input: raw.input,
           };
           break;
         default:
@@ -688,23 +724,28 @@ class AnthropicNativeAccumulator {
       if (block.type === "redacted_thinking" && !block.data)
         throw new Error("Anthropic redacted thinking data is missing.");
       if (block.type === "tool_use") {
-        if (entry.json.length > 0) {
-          const parsed = parseToolInput(entry.json, block.name);
-          if (
-            Object.keys(block.input).length > 0 &&
-            !isDeepStrictEqual(block.input, parsed)
-          ) {
-            throw new Error(
-              "Conflicting Anthropic initial tool input and JSON deltas.",
-            );
-          }
-          block.input = parsed;
-        } else {
-          toolCallDeltas.push({
-            index,
-            argumentsDelta: JSON.stringify(block.input),
-          });
+        const json =
+          entry.json ||
+          (block.input === undefined
+            ? "undefined"
+            : JSON.stringify(block.input));
+        const parsed = parseToolArguments(json);
+        if (
+          entry.json &&
+          !parsed.parseError &&
+          typeof block.input === "object" &&
+          block.input !== null &&
+          !Array.isArray(block.input) &&
+          Object.keys(block.input).length > 0 &&
+          !isDeepStrictEqual(block.input, parsed.input)
+        ) {
+          throw new Error(
+            "Conflicting Anthropic initial tool input and JSON deltas.",
+          );
         }
+        if (!entry.json) toolCallDeltas.push({ index, argumentsDelta: json });
+        items.push({ ...block, input: parsed.input });
+        continue;
       }
       items.push(block);
     }

@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../utils/truncate.js";
 import {
   withToolAdmission,
   independentToolAdmission,
@@ -58,7 +59,7 @@ function optionalString(value: unknown, field: string): string | undefined {
 }
 
 function truncate(text: string, max = 120): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  return sliceHeadSafe(text, max) + (text.length > max ? "…" : "");
 }
 
 function createCreateGoalTool(backend: GoalToolBackend): Tool {

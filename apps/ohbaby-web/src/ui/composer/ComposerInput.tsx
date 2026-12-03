@@ -60,18 +60,18 @@ export function ComposerInput(props: {
       <div className="ohb-composer-text">
         <SkillTokenField skillName={props.skillName ?? null}>
           <textarea
-          aria-label={props.ariaLabel}
-          disabled={props.disabled}
-          readOnly={props.readOnly}
-          onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
-            props.onChange(event.target.value);
-          }}
-          onKeyDown={props.onKeyDown}
-          placeholder={props.skillName ? "" : props.placeholder}
-          ref={props.textareaRef}
-          rows={1}
-          value={props.draft}
-        />
+            aria-label={props.ariaLabel}
+            disabled={props.disabled}
+            readOnly={props.readOnly}
+            onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
+              props.onChange(event.target.value);
+            }}
+            onKeyDown={props.onKeyDown}
+            placeholder={props.skillName ? "" : props.placeholder}
+            ref={props.textareaRef}
+            rows={1}
+            value={props.draft}
+          />
         </SkillTokenField>
       </div>
       {slash.error || props.queueError || queuedEdit ? (

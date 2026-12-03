@@ -659,9 +659,16 @@ describe("agent-step retry after partial output", () => {
       priorFailedAttempts: 0,
     });
     await vi.runAllTimersAsync();
-    expect((await run.done).error).toMatchObject({
-      name: "ToolCallParseError",
-    });
+    expect((await run.done).error).toBeUndefined();
+    expect(run.frames.at(-1)?.parsedToolCalls).toMatchObject([
+      {
+        callId: "call_1",
+        name: "test",
+        arguments: {},
+        parseError: "Invalid JSON in tool arguments.",
+        rawArgumentsExcerpt: "{",
+      },
+    ]);
     expect(run.frames.some((frame) => frame.retry)).toBe(false);
     expect(f.attempts).toHaveLength(1);
   });

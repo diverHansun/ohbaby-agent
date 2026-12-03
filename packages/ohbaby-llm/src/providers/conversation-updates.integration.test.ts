@@ -75,7 +75,7 @@ const read: ModelToolDefinition = {
 const search: ModelToolDefinition = {
   name: "search",
   description: "Search",
-  inputSchema: { type: "object" },
+  inputSchema: {},
 };
 interface CapturedRequest {
   url: URL;

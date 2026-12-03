@@ -401,6 +401,52 @@ describe("McpManager", () => {
     expect(first[0].name).toBe("mcp_s5_first_t4_echo");
   });
 
+  it.each(["z", "A"])(
+    "sorts raw server and tool names regardless of which server connects first (%s)",
+    async (first) => {
+      const gate = createDeferred();
+      const connected: string[] = [];
+      const config = createFakeClient({ name: "A" }).config;
+      const manager = new McpManager("test", {
+        loadConfig: (): Promise<McpServersConfig> =>
+          Promise.resolve({ mcpServers: { z: config, A: config } }),
+        createClient: (name): McpClientLike => {
+          const client = createFakeClient({
+            name,
+            tools: ["z", "A"].map((tool) => ({
+              name: tool,
+              inputSchema: { type: "object" },
+            })),
+          });
+          return {
+            ...client,
+            async connect(): Promise<void> {
+              if (name !== first) await gate.promise;
+              await client.connect();
+              connected.push(name);
+            },
+          };
+        },
+      });
+      const listing = manager.getAllTools();
+      try {
+        await vi.waitFor(() => {
+          expect(connected).toEqual([first]);
+        });
+      } finally {
+        gate.resolve();
+      }
+      const tools = await listing;
+      expect(tools.map((tool) => [tool.mcpServer, tool.mcpToolName])).toEqual([
+        ["A", "A"],
+        ["A", "z"],
+        ["z", "A"],
+        ["z", "z"],
+      ]);
+      await manager.dispose();
+    },
+  );
+
   it("filters tools by includeTools and excludeTools before adapting", async () => {
     const manager = new McpManager("workspace-a", {
       createClient: (name: string): McpClientLike =>
@@ -843,8 +889,8 @@ describe("McpManager", () => {
     });
 
     await expect(manager.getAllTools()).resolves.toEqual([
-      expect.objectContaining({ name: "mcp_s6_shared_t4_echo" }),
       expect.objectContaining({ name: "mcp_s10_pluginOnly_t4_echo" }),
+      expect.objectContaining({ name: "mcp_s6_shared_t4_echo" }),
     ]);
     expect(seenConfigs).toEqual(["shared:manual", "pluginOnly:plugin-only"]);
   });

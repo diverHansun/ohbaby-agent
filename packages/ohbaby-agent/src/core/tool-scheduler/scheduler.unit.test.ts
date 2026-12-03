@@ -1,3 +1,6 @@
+import * as sessionStorage from "../../services/session-storage.js";
+import { toolResultBaseContent } from "./result-content.js";
+import { formatToolResultContentForModel } from "../context/tool-metadata-projection.js";
 import { createTaskTool } from "../../tools/task.js";
 import { analyzeShellCommand } from "../../shell/analysis/index.js";
 import type {
@@ -245,6 +248,205 @@ function createScheduler(
 }
 
 describe("ToolScheduler", () => {
+  it("spills oversized success and escaped failures, retaining available files and source metadata", async () => {
+    const directory = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-result-")),
+    );
+    const environment: ToolExecutionEnvironment = {
+      ...createFakeEnvironment(directory),
+      trustedRoots: () => [{ kind: "session-storage", path: directory }],
+    };
+    try {
+      const { scheduler } = createScheduler();
+      const existingPath = path.join(directory, "first.log");
+      await fs.writeFile(existingPath, "already saved");
+      for (const [name, message, fail, reuse] of [
+        ["mcp_custom", "a".repeat(200_000), false, false],
+        ["mcp_prompt", "界".repeat(68_267), false, true],
+        ["skill_resource", "a".repeat(200_000), false, true],
+        ["agent", "界".repeat(68_267), false, false],
+        ["mcp_resource", '"'.repeat(40_000), true, true],
+        ["mcp_failing", "small error", true, false],
+      ] as const) {
+        const metadata = {
+          source: "mcp",
+          server: "s",
+          outputFile: reuse
+            ? {
+                status: "partial",
+                path: existingPath,
+                reason: "size-limit",
+                sizeBytes: 12,
+              }
+            : { status: "unavailable" },
+        };
+        scheduler.register(
+          createTool({
+            name,
+            category: "readonly",
+            execute: () => {
+              if (fail)
+                throw Object.assign(new Error(message), {
+                  metadata,
+                  detail: name === "mcp_failing" ? "x".repeat(200_000) : "",
+                });
+              return { output: message, metadata };
+            },
+          }),
+        );
+        const result = await scheduler.execute({
+          callId: name,
+          sessionId: "s",
+          messageId: "m",
+          toolName: name,
+          params: {},
+          environment,
+        });
+        expect(result.status).toBe(fail ? "error" : "success");
+        const file = result.metadata?.outputFile as { path: string };
+        if (reuse) expect(file.path).toBe(existingPath);
+        else {
+          expect(path.dirname(file.path)).toBe(
+            path.join(directory, "tool-results"),
+          );
+          expect((await fs.stat(file.path)).size).toBeGreaterThan(65536);
+        }
+        expect(result.metadata).toMatchObject({ source: "mcp", server: "s" });
+        expect(result.error?.details).toBeUndefined();
+        const body = toolResultBaseContent(result);
+        expect(Buffer.byteLength(body)).toBeLessThanOrEqual(32768);
+        const model = formatToolResultContentForModel({
+          tool: name,
+          content: body,
+          metadata: result.metadata,
+        });
+        // Failures carry the file notice inside a JSON string.
+        const wirePath = fail
+          ? JSON.stringify(file.path).slice(1, -1)
+          : file.path;
+        expect(model.split(wirePath)).toHaveLength(2);
+        expect(model.split("\n\n<tool_metadata>")[0]).toBe(body);
+        expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
+      }
+      const unavailable =
+        "Full output could not be saved; only the displayed output is available.";
+      const tail = Buffer.alloc(32_768, 0xff).toString("utf8");
+      scheduler.register(
+        createTool({
+          name: "task",
+          category: "readonly",
+          execute: () => ({
+            output: tail + "\n\n" + unavailable,
+            metadata: {
+              taskAction: "output",
+              truncated: true,
+              outputFile: { status: "unavailable" },
+            },
+          }),
+        }),
+      );
+      const recovered = await scheduler.execute({
+        callId: "tail",
+        sessionId: "s",
+        messageId: "m",
+        toolName: "task",
+        params: {},
+        environment,
+      });
+      expect(recovered.metadata?.outputFile).toMatchObject({
+        status: "partial",
+        reason: "source-truncated",
+      });
+      const recoveredFile = recovered.metadata?.outputFile as { path: string };
+      const saved = await fs.readFile(recoveredFile.path, "utf8");
+      expect(saved.startsWith(tail)).toBe(true);
+      expect(saved).not.toContain(unavailable);
+      expect(recovered.output).toContain(recoveredFile.path);
+      expect(recovered.output).toContain("only the tool's truncated preview");
+      expect(recovered.output).not.toContain(unavailable);
+      expect(
+        await fs.readdir(path.join(directory, "tool-results")),
+      ).toHaveLength(4);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
+  it.each([false, true])(
+    "keeps cancellation terminal while spilling a failure=%s",
+    async (fail) => {
+      const { scheduler, statuses } = createScheduler();
+      const started = deferred<undefined>();
+      const saved = deferred<{
+        status: "full";
+        path: string;
+        sizeBytes: number;
+      }>();
+      const write = vi
+        .spyOn(sessionStorage, "writeToolOutput")
+        .mockImplementationOnce(() => {
+          started.resolve(undefined);
+          return saved.promise;
+        });
+      try {
+        scheduler.register(
+          createTool({
+            name: "large",
+            category: "readonly",
+            execute: () => {
+              const output = "known-start" + "界".repeat(80_000) + "known-end";
+              const metadata = {
+                source: "mcp",
+                server: "test",
+                tool: "large",
+                nextCursor: "page-2",
+              };
+              if (fail) throw Object.assign(new Error(output), { metadata });
+              return { output, metadata };
+            },
+          }),
+        );
+        const controller = new AbortController();
+        const pending = scheduler.execute({
+          callId: "large",
+          toolName: "large",
+          messageId: "m",
+          sessionId: "s",
+          params: {},
+          signal: controller.signal,
+        });
+        await started.promise;
+        controller.abort();
+        const file = {
+          status: "full" as const,
+          path: "/session/tool-results/known.txt",
+          sizeBytes: 240_000,
+        };
+        saved.resolve(file);
+        const result = await pending;
+        expect(result.status).toBe("cancelled");
+        expect(result.output).toContain(
+          "The tool had already returned this result before the run was stopped.",
+        );
+        expect(result.output).toContain("known-start");
+        expect(result.output).toContain("known-end");
+        expect(result.output).toContain(file.path);
+        if (fail) expect(result.output).toContain("ExecutionError");
+        expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(
+          65_536,
+        );
+        expect(result.metadata).toMatchObject({
+          source: "mcp",
+          uiToolSource: "builtin",
+          outputFile: file,
+        });
+        expect(result.metadata).toHaveProperty("nextCursor", "page-2");
+        expect(statuses).not.toContain("success");
+        expect(statuses).not.toContain("error");
+      } finally {
+        write.mockRestore();
+      }
+    },
+  );
   it("enforces an explicit category override on a registered tool", async () => {
     const bus = createBus();
     const ask = vi.fn(() => Promise.resolve("reject" as const));
@@ -3203,6 +3405,63 @@ describe("ToolScheduler", () => {
     ]);
     expect(permissionOrder).toEqual(["edit", "bash"]);
     expect(executionOrder).toEqual(["read_1", "write_1", "danger_1"]);
+  });
+
+  it("skips admission, approval, and execution for a malformed call in a batch", async () => {
+    const ask = vi.fn<PermissionPort["ask"]>().mockResolvedValue("once");
+    const { scheduler, started } = createScheduler({ permission: { ask } });
+    const plan = vi.fn((): never => {
+      throw new Error("malformed input reached planning");
+    });
+    const execute = vi
+      .fn<Tool["execute"]>()
+      .mockResolvedValue({ output: "unexpected" });
+    scheduler.register(
+      createTool({
+        name: "list",
+        admission: { plan },
+        execute,
+        requireExplicitApproval: true,
+      }),
+    );
+    scheduler.register(
+      createTool({ name: "read", admission: { plan: () => [] } }),
+    );
+    const common = {
+      runId: "run",
+      sessionId: "session",
+      messageId: "message",
+      params: {},
+    };
+    await expect(
+      scheduler.executeBatch({
+        calls: [
+          {
+            ...common,
+            callId: "bad",
+            toolName: "list",
+            parseError: "Invalid tool arguments",
+            rawArgumentsExcerpt: "{bad",
+          },
+          { ...common, callId: "valid", toolName: "read" },
+        ],
+      }),
+    ).resolves.toMatchObject([
+      {
+        callId: "bad",
+        status: "error",
+        error: {
+          type: "ValidationError",
+          message: "Invalid tool arguments",
+          details: { rawArgumentsExcerpt: "{bad" },
+        },
+      },
+      { callId: "valid", status: "success", output: "read output" },
+    ]);
+    expect(plan).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(started).toEqual(["valid"]);
   });
 
   it("starts an independent batch read while an earlier unrelated write awaits approval", async () => {

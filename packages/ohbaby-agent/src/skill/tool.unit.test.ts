@@ -114,12 +114,17 @@ describe("SkillTool", () => {
     expect((await search.execute({ query: "review" }, context)).output).toBe(
       JSON.stringify([{ name: "code-review", description: "Review changes" }]),
     );
-    entries.splice(0, 1, skill({ name: "release", description: "发布检查" }));
+    const visibleDescription = "发布检查 " + "x".repeat(244);
+    entries.splice(
+      0,
+      1,
+      skill({ name: "release", description: visibleDescription + "🚀" }),
+    );
     expect((await search.execute({ query: "review" }, context)).output).toBe(
       JSON.stringify([]),
     );
     expect((await search.execute({ query: "发布" }, context)).output).toBe(
-      JSON.stringify([{ name: "release", description: "发布检查" }]),
+      JSON.stringify([{ name: "release", description: visibleDescription }]),
     );
     expect(search.description).not.toContain("code-review");
   });
@@ -278,6 +283,16 @@ describe("SkillTool", () => {
     expect(
       formatSkillToolOutput({ ...content(info), files: [] }),
     ).not.toContain("**Available files**");
+  });
+
+  it("adds an abbreviated list notice outside the helper paths", () => {
+    const info = skill({ name: "example", description: "Example" });
+    const result = formatSkillToolOutput({
+      ...content(info),
+      files: ["helper.ts"],
+      filesTruncated: true,
+    });
+    expect(result).toContain("- helper.ts\n\nThis file list is abbreviated.");
   });
 
   it("reads skill resources through a dedicated read-only tool", async () => {

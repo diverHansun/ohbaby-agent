@@ -1,4 +1,5 @@
 import { RankedTextSearch } from "../../utils/ranked-text-search.js";
+import { compareCodeUnits } from "../core/ordering.js";
 export type { RankedSearchResult as McpToolSearchResult } from "../../utils/ranked-text-search.js";
 
 export interface McpToolSearchDocument {
@@ -20,6 +21,7 @@ export class McpToolSearch extends RankedTextSearch {
           document.description,
         ].join(" "),
       })),
+      compareCodeUnits,
     );
   }
 }

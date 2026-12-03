@@ -43,7 +43,7 @@ export function renderToolLabelParts(
         : "";
   return {
     error,
-    name: formatToolName(call.name),
+    name: call.name.trim() ? formatToolName(call.name) : "(Unnamed tool)",
     summary,
   };
 }
@@ -90,5 +90,6 @@ function truncate(value: string): string {
     return value;
   }
 
-  return `${value.slice(0, limit - 3)}...`;
+  const prefix = value.slice(0, limit - 3).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${prefix}...`;
 }

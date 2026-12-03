@@ -596,7 +596,6 @@ export function prepareModelStep(
   for (const tool of input.tools) {
     if (
       tool.callId.trim() === "" ||
-      tool.name.trim() === "" ||
       !isDeepStrictEqual(JSON.parse(tool.argumentsJson), tool.arguments)
     )
       throw new Error(

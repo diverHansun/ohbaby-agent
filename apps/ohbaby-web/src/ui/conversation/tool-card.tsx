@@ -112,7 +112,7 @@ export function ToolCard(props: {
       open={open}
       output={props.result === undefined ? undefined : resultBody(props.result)}
       summary={toolSummary(props.call.input)}
-      title={props.call.name}
+      title={props.call.name.trim() ? props.call.name : "(Unnamed tool)"}
     />
   );
 }

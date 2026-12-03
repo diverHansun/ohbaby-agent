@@ -124,9 +124,9 @@ function supportedItem(item: ResponseOutputItem, type: string): SupportedItem {
         "function call_id must be nonempty",
       );
       check(
-        typeof item.name === "string" && item.name.trim().length > 0,
+        typeof item.name === "string",
         type,
-        "function name must be nonempty",
+        "function name must be a string",
       );
       check(
         isSynchronous(item.async),

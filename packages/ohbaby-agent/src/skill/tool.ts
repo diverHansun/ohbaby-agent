@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../utils/truncate.js";
 import { Buffer } from "node:buffer";
 import { RankedTextSearch } from "../utils/ranked-text-search.js";
 import path from "node:path";
@@ -129,8 +130,8 @@ export function createFindSkillsTool(
           .search(query, MAX_SEARCH_RESULTS)
           .map(({ name }) => ({
             name,
-            description: (byName.get(name) ?? "").slice(
-              0,
+            description: sliceHeadSafe(
+              byName.get(name) ?? "",
               MAX_DESCRIPTION_LENGTH,
             ),
           }));
@@ -172,6 +173,13 @@ function formatSkillToolOutputWithRuntimePaths(
     for (const file of content.files) {
       lines.push(`- ${file}`);
     }
+  }
+
+  if (content.filesTruncated) {
+    lines.push(
+      "",
+      "This file list is abbreviated. Use a known path relative to the skill directory to read other resources.",
+    );
   }
 
   lines.push(
@@ -277,6 +285,7 @@ export function createSkillTool(
         metadata: {
           dir: content.baseDir,
           files: [...content.files],
+          ...(content.filesTruncated ? { filesTruncated: true } : {}),
           name: content.info.name,
           ...runtimePaths,
         },

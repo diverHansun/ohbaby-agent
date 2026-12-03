@@ -71,6 +71,29 @@ export async function writeToolOutput(input: {
   return file.snapshot();
 }
 
+/** Persist an already budgeted MCP resource byte-for-byte. */
+export async function writeToolBinaryOutput(
+  environment: Pick<ToolExecutionEnvironment, "trustedRoots"> | undefined,
+  bytes: Buffer,
+  mimeType: string,
+): Promise<string | undefined> {
+  const directory = await prepareToolOutputDirectory(environment);
+  if (!directory) return undefined;
+  const extension = mimeType === "application/pdf" ? ".pdf" : ".bin";
+  const target = path.join(directory, `mcp-${randomUUID()}${extension}`);
+  const file = await fs.open(target, "wx", 0o600).catch(() => undefined);
+  if (!file) return undefined;
+  try {
+    await file.writeFile(bytes);
+    await file.close();
+    return target;
+  } catch {
+    await file.close().catch(() => undefined);
+    await fs.rm(target, { force: true }).catch(() => undefined);
+    return undefined;
+  }
+}
+
 export const SESSION_TEXT_FILE_MAX_BYTES = 1024 * 1024;
 export const SESSION_IMAGE_FILE_MAX_BYTES = 10 * 1024 * 1024;
 

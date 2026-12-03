@@ -318,7 +318,12 @@ it("follows the volume's actual case sensitivity for legacy scratch identity", a
     const sameDirectory = await stat(cwd).then(
       () => true,
       (error: unknown) => {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
+          return false;
         throw error;
       },
     );

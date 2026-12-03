@@ -165,8 +165,7 @@ export function decideControlledPermission(
     ? request.choices.find(
         (item) => item.intent === "allow" && item.id === "allow_once",
       )
-    : (request.choices.find((item) => item.intent === "deny") ??
-      request.choices.find((item) => item.intent === "abort"));
+    : request.choices.find((item) => item.intent === "deny");
   if (!choice) throw new Error("NO_SAFE_PERMISSION_CHOICE");
   return { choiceId: choice.id, decision };
 }
