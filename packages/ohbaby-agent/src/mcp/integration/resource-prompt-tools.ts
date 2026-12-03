@@ -3,6 +3,11 @@ import type {
   ToolExecutionContext,
   ToolExecutionResult,
 } from "../../core/tool-scheduler/index.js";
+import {
+  displayResourceUri,
+  McpContentRenderer,
+  persistMcpBinaries,
+} from "./content-renderer.js";
 import type { McpGetPromptResult, McpReadResourceResult } from "../types.js";
 
 export interface McpResourceReader {
@@ -44,20 +49,6 @@ function optionalStringRecord(
   return result;
 }
 
-function resourceToText(result: McpReadResourceResult): string {
-  return result.contents
-    .map((content) => {
-      if (content.text !== undefined) {
-        return content.text;
-      }
-      if (content.blob !== undefined) {
-        return `[Binary resource: ${content.uri} (${content.mimeType ?? "unknown"})]`;
-      }
-      return `[Resource: ${content.uri}]`;
-    })
-    .join("\n");
-}
-
 export function createMcpResourceTool(manager: McpResourceReader): Tool {
   return {
     category: "readonly",
@@ -76,19 +67,24 @@ export function createMcpResourceTool(manager: McpResourceReader): Tool {
     source: "mcp",
     async execute(
       params: Record<string, unknown>,
-      _context: ToolExecutionContext,
+      context: ToolExecutionContext,
     ): Promise<ToolExecutionResult> {
       const serverName = requiredString(params, "server");
       const uri = requiredString(params, "uri");
       const result = await manager.readResource(serverName, uri);
+      const renderer = new McpContentRenderer();
+      const rendered = await persistMcpBinaries(
+        result.contents.map((resource) => renderer.resource(resource)),
+        context.environment,
+      );
       return {
         metadata: {
           contentCount: result.contents.length,
           server: serverName,
           source: "mcp",
-          uri,
+          uri: displayResourceUri(uri),
         },
-        output: resourceToText(result),
+        output: rendered.map((block) => block.text).join("\n"),
       };
     },
   };
@@ -116,12 +112,17 @@ export function createMcpPromptTool(manager: McpPromptReader): Tool {
     source: "mcp",
     async execute(
       params: Record<string, unknown>,
-      _context: ToolExecutionContext,
+      context: ToolExecutionContext,
     ): Promise<ToolExecutionResult> {
       const serverName = requiredString(params, "server");
       const name = requiredString(params, "name");
       const args = optionalStringRecord(params.args);
       const result = await manager.getPrompt(serverName, name, args);
+      const renderer = new McpContentRenderer();
+      const rendered = await persistMcpBinaries(
+        result.messages.map((message) => renderer.block(message.content)),
+        context.environment,
+      );
       return {
         metadata: {
           messageCount: result.messages.length,
@@ -129,7 +130,14 @@ export function createMcpPromptTool(manager: McpPromptReader): Tool {
           server: serverName,
           source: "mcp",
         },
-        output: JSON.stringify(result.messages, null, 2),
+        output: JSON.stringify(
+          result.messages.map((message, i) => ({
+            content: { text: rendered[i].text, type: "text" },
+            role: message.role,
+          })),
+          null,
+          2,
+        ),
       };
     },
   };

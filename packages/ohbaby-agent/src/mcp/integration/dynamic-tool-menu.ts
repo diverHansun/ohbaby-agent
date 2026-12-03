@@ -1,6 +1,14 @@
+import type { ResourceAccess } from "../../core/tool-scheduler/resources.js";
+import { MAX_MCP_TOOL_NAME_CHARS, shortenMcpToolName } from "../tool-name.js";
+import {
+  canonicalizeJsonSchema,
+  McpSchemaTooLargeError,
+  MAX_MCP_TOOL_SCHEMA_CHARS,
+  compareCodeUnits,
+  MAX_MCP_TOOL_SCHEMA_DEPTH,
+} from "../core/ordering.js";
 import {
   withToolAdmission,
-  independentToolAdmission,
   trustedToolAdmission,
 } from "../../core/tool-scheduler/tool-admission.js";
 import { scanPromptLikeContent } from "../../core/system-prompt/security/index.js";
@@ -21,9 +29,9 @@ import {
 } from "./mcp-tool-search.js";
 
 export const MAX_MCP_TOOL_DESCRIPTION_CHARS = 2_048;
-export const MAX_MCP_TOOL_NAME_CHARS = 256;
-export const MAX_MCP_TOOL_SCHEMA_CHARS = 32_768;
-export const MAX_MCP_TOOL_SCHEMA_DEPTH = 64;
+export { MAX_MCP_TOOL_NAME_CHARS, MAX_MCP_TOOL_SCHEMA_DEPTH };
+export { MAX_MCP_TOOL_SCHEMA_CHARS };
+
 export const MAX_MCP_TOOLS_PER_SELECTION = 8;
 
 const FIXED_MCP_TOOL_DESCRIPTION =
@@ -84,47 +92,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function isJsonValue(
-  value: unknown,
-  visited = new WeakSet<object>(),
-  depth = 0,
-): boolean {
-  if (depth > MAX_MCP_TOOL_SCHEMA_DEPTH) {
-    return false;
-  }
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  ) {
-    return true;
-  }
-  if (typeof value === "number") {
-    return Number.isFinite(value);
-  }
-  if (Array.isArray(value)) {
-    return value.every((item) => isJsonValue(item, visited, depth + 1));
-  }
-  if (!isPlainRecord(value) || visited.has(value)) {
-    return false;
-  }
-  visited.add(value);
-  return Object.values(value).every((item) =>
-    isJsonValue(item, visited, depth + 1),
-  );
-}
-
-function schemaJson(schema: Record<string, unknown>): string | undefined {
-  try {
-    if (!isJsonValue(schema)) {
-      return undefined;
-    }
-    return JSON.stringify(schema);
-  } catch {
-    return undefined;
-  }
-}
-
 function safeToolName(name: string): string {
   return SAFE_LOCAL_MCP_TOOL_NAME.test(name) &&
     name.length <= MAX_MCP_TOOL_NAME_CHARS
@@ -163,10 +130,10 @@ function admitMcpToolUnchecked(tool: Tool): McpToolAdmissionResult {
   if (!isPlainRecord(tool.parametersJsonSchema)) {
     return reject(tool, "invalid-schema");
   }
-  const serializedSchema = schemaJson(tool.parametersJsonSchema);
-  if (serializedSchema === undefined) {
-    return reject(tool, "invalid-schema");
-  }
+  const parametersJsonSchema = canonicalizeJsonSchema(
+    tool.parametersJsonSchema,
+  );
+  const serializedSchema = JSON.stringify(parametersJsonSchema);
   if (serializedSchema.length > MAX_MCP_TOOL_SCHEMA_CHARS) {
     return reject(tool, "schema-too-large");
   }
@@ -181,6 +148,7 @@ function admitMcpToolUnchecked(tool: Tool): McpToolAdmissionResult {
 
   const admitted: Tool = {
     ...tool,
+    parametersJsonSchema,
     category:
       tool.isTrusted === true && tool.annotations?.readOnlyHint === true
         ? "readonly"
@@ -202,8 +170,13 @@ function admitMcpToolUnchecked(tool: Tool): McpToolAdmissionResult {
 export function admitMcpTool(tool: Tool): McpToolAdmissionResult {
   try {
     return admitMcpToolUnchecked(tool);
-  } catch {
-    return reject(tool, "invalid-schema");
+  } catch (error) {
+    return reject(
+      tool,
+      error instanceof McpSchemaTooLargeError
+        ? "schema-too-large"
+        : "invalid-schema",
+    );
   }
 }
 
@@ -253,7 +226,7 @@ export function collectLoadedMcpToolNames(
       }
       for (const name of selection.loaded) {
         if (typeof name === "string" && name.trim() !== "") {
-          names.add(name);
+          names.add(shortenMcpToolName(name));
         }
       }
     }
@@ -305,7 +278,7 @@ export class McpToolMenu {
       : undefined;
     return [...this.available]
       .filter((name) => candidateNames?.has(name) ?? true)
-      .sort((left, right) => left.localeCompare(right));
+      .sort(compareCodeUnits);
   }
 
   /**
@@ -366,7 +339,11 @@ export class McpToolMenu {
     const alreadyLoaded: string[] = [];
     const newlyLoaded: string[] = [];
     const unknown: string[] = [];
-    for (const name of uniqueNames(names)) {
+    const currentNames = names.map((name) => {
+      const current = shortenMcpToolName(name);
+      return this.available.has(current) ? current : name;
+    });
+    for (const name of uniqueNames(currentNames)) {
       if (!this.available.has(name)) {
         unknown.push(name);
       } else if (loaded.has(name)) {
@@ -520,6 +497,15 @@ function selectionOutput(selection: McpToolSelection): string {
   return lines.join("\n") || "No MCP tools were loaded.";
 }
 
+function selectionResources(
+  params: Record<string, unknown>,
+  context: ToolExecutionContext,
+): readonly ResourceAccess[] {
+  return Array.isArray(params.tools) || params.load === true
+    ? [{ kind: "scope", key: "mcp-menu:" + scopeKey(context), mode: "write" }]
+    : [];
+}
+
 export function createSelectToolsTool(
   menuOrResolver:
     | McpToolMenu
@@ -608,6 +594,11 @@ export function createSelectToolsTool(
         };
       },
     },
-    independentToolAdmission,
+    {
+      plan: selectionResources,
+      resolve: (params, context) => ({
+        resources: selectionResources(params, context),
+      }),
+    },
   );
 }

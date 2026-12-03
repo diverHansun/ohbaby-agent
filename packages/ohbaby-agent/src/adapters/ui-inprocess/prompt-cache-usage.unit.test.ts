@@ -1,88 +1,76 @@
 import { describe, expect, it } from "vitest";
 import type { TokenUsage } from "ohbaby-llm";
-import {
-  cacheReadShareFromUsage,
-  createPromptCacheUsageTracker,
-} from "./prompt-cache-usage.js";
+import { projectPromptCacheUsage } from "./prompt-cache-usage.js";
 
 describe("prompt cache usage", () => {
-  it("keeps unavailable cache-read accounting distinct from zero", () => {
-    expect(cacheReadShareFromUsage(undefined)).toBeNull();
+  it("weights the cumulative rate and displays an explicit zero separately from unknown", () => {
+    const entries = [
+      {
+        endedAt: 1,
+        requestId: "a",
+        usage: usage({ cacheRead: 800, uncached: 200 }),
+      },
+      {
+        endedAt: 2,
+        requestId: "b",
+        usage: usage({ cacheRead: 0, uncached: 2000 }),
+      },
+    ];
+    expect(projectPromptCacheUsage("s", [...entries, entries[1]])).toEqual({
+      sessionId: "s",
+      accountedInputTokens: 3000,
+      cacheReadTokens: 800,
+      cacheReadShare: 800 / 3000,
+      latestCacheReadShare: 0,
+    });
     expect(
-      cacheReadShareFromUsage(usage({ observedCacheRead: false })),
-    ).toBeNull();
-    expect(
-      cacheReadShareFromUsage({
-        inputTokens: 10,
-        outputTokens: 1,
-        totalTokens: 11,
-      }),
-    ).toBeNull();
-  });
-
-  it("counts observed zero cache reads and does not require cache-write observation", () => {
-    const tracker = createPromptCacheUsageTracker();
-
-    expect(
-      tracker.record(
-        "session_1",
-        usage({ cacheRead: 0, cacheWrite: 200, uncached: 800 }),
-      ),
-    ).toEqual({
-      accountedInputTokens: 1_000,
-      cacheReadShare: 0,
-      cacheReadTokens: 0,
-      sessionId: "session_1",
+      projectPromptCacheUsage("s", [...entries, { endedAt: 2 }]),
+    ).toMatchObject({
+      accountedInputTokens: 3000,
+      cacheReadShare: 800 / 3000,
+      latestCacheReadShare: null,
     });
   });
 
-  it("keeps a zero-token trusted sample unavailable", () => {
-    const tracker = createPromptCacheUsageTracker();
+  it("counts retained requests before the recent-history window of a long session", () => {
+    const sample = usage({ cacheRead: 4, uncached: 6 });
+    const entries = Array.from({ length: 5000 }, (_, index) => ({
+      requestId: String(index),
+      endedAt: index,
+      usage: sample,
+    }));
+    expect(projectPromptCacheUsage("s", [...entries, ...entries])).toEqual({
+      sessionId: "s",
+      accountedInputTokens: 50000,
+      cacheReadTokens: 20000,
+      cacheReadShare: 0.4,
+      latestCacheReadShare: 0.4,
+    });
+  });
 
+  it("resolves the latest request by end time even when attempts overlap", () => {
     expect(
-      tracker.record(
-        "session_1",
-        usage({ cacheRead: 0, cacheWrite: 0, uncached: 0 }),
-      ),
-    ).toEqual({
-      accountedInputTokens: 0,
+      projectPromptCacheUsage("s", [
+        { endedAt: 5, usage: usage({ cacheRead: 10, uncached: 0 }) },
+        { endedAt: 3 },
+      ]),
+    ).toMatchObject({ latestCacheReadShare: 1 });
+    expect(projectPromptCacheUsage("s", [])).toMatchObject({
       cacheReadShare: null,
-      cacheReadTokens: 0,
-      sessionId: "session_1",
+      latestCacheReadShare: null,
     });
   });
 
-  it("derives the share from cumulative tokens instead of averaging steps", () => {
-    const tracker = createPromptCacheUsageTracker();
-    tracker.record("session_1", usage({ cacheRead: 200, uncached: 800 }));
-
-    expect(
-      tracker.record("session_1", usage({ cacheRead: 2_200, uncached: 800 })),
-    ).toEqual({
-      accountedInputTokens: 4_000,
-      cacheReadShare: 0.6,
-      cacheReadTokens: 2_400,
-      sessionId: "session_1",
-    });
-  });
-
-  it("keeps trusted steps around a missing-usage or missing-breakdown step", () => {
-    const tracker = createPromptCacheUsageTracker();
-    tracker.record("session_1", usage({ cacheRead: 800, uncached: 200 }));
-    tracker.record("session_1", undefined);
-    tracker.record("session_1", {
-      inputTokens: 2_000,
-      outputTokens: 10,
-      totalTokens: 2_010,
-    });
-    expect(
-      tracker.record("session_1", usage({ cacheRead: 600, uncached: 400 })),
-    ).toEqual({
-      accountedInputTokens: 2_000,
-      cacheReadShare: 0.7,
-      cacheReadTokens: 1_400,
-      sessionId: "session_1",
-    });
+  it("treats zero total input and missing read observation as unknown", () => {
+    for (const sample of [
+      undefined,
+      usage({ cacheRead: 0, uncached: 0 }),
+      usage({ observedCacheRead: false }),
+    ]) {
+      expect(
+        projectPromptCacheUsage("s", [{ endedAt: 1, usage: sample }]),
+      ).toMatchObject({ accountedInputTokens: 0, latestCacheReadShare: null });
+    }
   });
 
   it.each([
@@ -97,26 +85,11 @@ describe("prompt cache usage", () => {
     { inputBreakdown: breakdown({ cacheRead: Number.POSITIVE_INFINITY }) },
     { inputBreakdown: breakdown({ observedCacheRead: false }) },
   ])("rejects malformed or unreadable canonical usage %j", (overrides) => {
-    const tracker = createPromptCacheUsageTracker();
-    expect(tracker.record("session_1", { ...usage(), ...overrides })).toEqual({
-      accountedInputTokens: 0,
-      cacheReadShare: null,
-      cacheReadTokens: 0,
-      sessionId: "session_1",
-    });
-  });
-
-  it("clears one session or every session without coupling to compaction", () => {
-    const tracker = createPromptCacheUsageTracker();
-    tracker.record("session_1", usage({ cacheRead: 200, uncached: 800 }));
-    tracker.record("session_2", usage({ cacheRead: 500, uncached: 500 }));
-
-    tracker.clearSession("session_1");
-    expect(tracker.get("session_1").cacheReadShare).toBeNull();
-    expect(tracker.get("session_2").cacheReadShare).toBe(0.5);
-
-    tracker.clear();
-    expect(tracker.get("session_2").cacheReadShare).toBeNull();
+    expect(
+      projectPromptCacheUsage("s", [
+        { endedAt: 1, usage: { ...usage(), ...overrides } },
+      ]),
+    ).toMatchObject({ accountedInputTokens: 0, latestCacheReadShare: null });
   });
 });
 

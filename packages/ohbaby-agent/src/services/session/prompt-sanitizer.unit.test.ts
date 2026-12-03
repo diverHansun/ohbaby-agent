@@ -88,6 +88,12 @@ describe("session prompt sanitizer", () => {
     expect(sanitized).toBe("first line second line xxxxxxxxxxxxxx...");
   });
 
+  it("cuts a title before a supplementary character when only its first unit fits", () => {
+    expect(sanitizePromptForSessionTitle("abcd🚀xyz", { maxLength: 8 })).toBe(
+      "abcd...",
+    );
+  });
+
   it("creates a short temporary title from the first user message", () => {
     const title = createTemporarySessionTitle(
       `  请分析这个报错并修复 ${"很长".repeat(40)} TOKEN=secret-value  `,

@@ -323,7 +323,8 @@ interface ToolLimits {
     maxLineLength: number    // 默认 2000
   }
   bash: {
-    maxOutputLength: number  // 默认约 32000 字符，内存尾部
+    maxOutputLength: number  // 前台完整模型结果，按 UTF-16 单元计
+    maxOutputBytes: number   // 同一结果的 UTF-8 字节上限
     defaultTimeout: number   // 纯前台默认 120000；显式后台没有默认硬超时
   }
   glob: {
@@ -336,7 +337,7 @@ interface ToolLimits {
 
 const DEFAULT_LIMITS: ToolLimits = {
   read: { maxLines: 2000, maxLineLength: 2000 },
-  bash: { maxOutputLength: 30000, defaultTimeout: 120000 },
+  bash: { maxOutputLength: 32_000, maxOutputBytes: 65_536, defaultTimeout: 120000 },
   glob: { maxResults: 100 },
   grep: { maxMatches: 100 },
 }

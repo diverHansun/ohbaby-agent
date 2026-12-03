@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../../utils/truncate.js";
 import { spawn } from "node:child_process";
 import {
   killTree,
@@ -254,7 +255,7 @@ export async function listFilesWithRipgrep(
         if (failure) throw failure;
         if (stderr.length)
           throw new Error(
-            `Glob failed: ${stderr.toString("utf8").slice(0, 8000)}`,
+            `Glob failed: ${sliceHeadSafe(stderr.toString("utf8"), 8000)}`,
           );
         if (!stopReason && code !== 0 && code !== 1)
           throw new Error(

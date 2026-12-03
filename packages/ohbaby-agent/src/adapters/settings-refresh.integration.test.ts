@@ -76,6 +76,24 @@ function recordingClient(
               gate.entered();
               await gate.wait;
             }
+            const last = request.messages.findLast(
+              (message) =>
+                message.role !== "user" || typeof message.content === "string",
+            );
+            if (!title && last?.content === "Find installed skills") {
+              yield {
+                finishReason: "tool_calls",
+                toolCallDeltas: [
+                  {
+                    index: 0,
+                    id: crypto.randomUUID(),
+                    name: "find_skills",
+                    argumentsDelta: JSON.stringify({ query: "skill" }),
+                  },
+                ],
+              };
+              return;
+            }
             yield {
               textDelta: title ? "Title" : "Done",
               finishReason: "stop" as const,
@@ -168,6 +186,22 @@ describe("settings propagation through the shared production backend", () => {
     clients.push(client);
     return client;
   }
+  async function searchSkills(
+    client: ReturnType<typeof backend>,
+    requests: InterfaceProviderRequest[],
+    sessionId: string,
+  ): Promise<string> {
+    const { prompt } = await client.submitPromptAndWait(
+      "Find installed skills",
+      { sessionId },
+    );
+    expect(prompt.status).toBe("succeeded");
+    const result = requests.at(-1)?.messages.at(-1);
+    if (result?.role !== "tool" || typeof result.content !== "string") {
+      throw new Error("Expected find_skills result on the following request");
+    }
+    return result.content;
+  }
   it("reloads a command-preloaded Skill registry against current settings before its first runtime", async () => {
     const workdir = join(root, "preloaded-skills-project");
     const previous = join(root, "previous-skills");
@@ -184,16 +218,9 @@ describe("settings propagation through the shared production backend", () => {
       JSON.stringify(await client.listCommands({ surface: "tui" })),
     ).toContain("previous-skill");
     await json(settings, { directories: [{ path: next, scope: "project" }] });
-    expect(
-      (
-        await client.submitPromptAndWait("First runtime", {
-          sessionId: "preloaded-skills",
-        })
-      ).prompt.status,
-    ).toBe("succeeded");
-    const tools = JSON.stringify(requests.at(-1)?.tools);
-    expect(tools).toContain("next-skill: Next configured directory");
-    expect(tools).not.toContain("previous-skill");
+    const found = await searchSkills(client, requests, "preloaded-skills");
+    expect(found).toContain("Next configured directory");
+    expect(found).not.toContain("previous-skill");
   });
   it.each(["search", "env"] as const)(
     "refreshes process search cache after a %s edit before a new instance's first runtime",
@@ -261,20 +288,19 @@ describe("settings propagation through the shared production backend", () => {
     const firstFile = await skill(extra, "first-skill", "Initial description");
     const requests: InterfaceProviderRequest[] = [];
     const client = backend(workdir, requests);
-    const prompt = async (): Promise<string> => {
-      const result = await client.submitPromptAndWait(
-        "Describe available skills",
-        { sessionId: "settings" },
-      );
-      expect(result.prompt.status).toBe("succeeded");
-      return JSON.stringify(requests.at(-1)?.tools);
-    };
-    expect(await prompt()).toContain("first-skill: Initial description");
+    const prompt = (): Promise<string> =>
+      searchSkills(client, requests, "settings");
+    expect(await prompt()).toContain("Initial description");
+    const initialRequest = requests.at(-1);
     await skill(extra, "first-skill", "Updated description", "Updated body");
     await skill(extra, "second-skill", "Newly added");
     const next = await prompt();
-    expect(next).toContain("first-skill: Updated description");
-    expect(next).toContain("second-skill: Newly added");
+    expect(next).toContain("Updated description");
+    expect(next).toContain("Newly added");
+    expect(requests.at(-1)?.tools).toEqual(initialRequest?.tools);
+    expect(
+      requests.at(-1)?.messages.slice(0, initialRequest?.messages.length),
+    ).toEqual(initialRequest?.messages);
     const loaded = await client.executeCommand({
       commandId: "skill.first-skill",
       path: ["first-skill"],
@@ -1031,17 +1057,13 @@ describe("settings propagation through the shared production backend", () => {
     await json(join(workdir, ".ohbaby", "skills", "settings.json"), {
       directories: [{ path: replacementSkills, scope: "project" }],
     });
-    expect(
-      (await client.submitPromptAndWait("Fourth", { sessionId: "mcp" })).prompt
-        .status,
-    ).toBe("succeeded");
-    expect(JSON.stringify(requests.at(-1)?.tools)).toContain(
-      "replacement-skill: Changed configured directory",
+    expect(await searchSkills(client, requests, "mcp")).toContain(
+      "Changed configured directory",
     );
     expect(new Set(sharedRegistries).size).toBe(1);
     expect(sharedRegistries).toHaveLength(3);
     expect(activeMcpSubscriptions).toBe(1);
-    expect(activeSkillSubscriptions).toBe(1);
+    expect(activeSkillSubscriptions).toBe(0);
     await client.dispose();
     expect(activeMcpSubscriptions).toBe(0);
     expect(activeSkillSubscriptions).toBe(0);
@@ -1138,82 +1160,50 @@ describe("settings propagation through the shared production backend", () => {
     expect(
       (await client.getSettingsSkills()).map((entry) => entry.description),
     ).toEqual(["New description", "Changed description"]);
-    expect(JSON.stringify(await activeRuntime.listToolSummaries())).toContain(
-      "new-skill: New description",
-    );
-    expect(JSON.stringify(await activeRuntime.listToolSummaries())).toContain(
-      "original-skill: Changed description",
-    );
-    await client.submitPromptAndWait("Updated", { sessionId: "skills-read" });
-    expect(JSON.stringify(requests.at(-1)?.tools)).toContain(
-      "original-skill: Changed description",
-    );
-    expect(JSON.stringify(requests.at(-1)?.tools)).toContain(
-      "new-skill: New description",
-    );
+    const definitions = await activeRuntime.listToolSummaries();
+    expect(JSON.stringify(definitions)).not.toContain("Changed description");
+    const found = await searchSkills(client, requests, "skills-read");
+    expect(found).toContain("Changed description");
+    expect(found).toContain("New description");
     await rm(dirname(original), { recursive: true });
     expect(
       (await client.getSettingsSkills()).map((entry) => entry.name),
     ).toEqual(["new-skill"]);
-    expect(
-      JSON.stringify(await activeRuntime.listToolSummaries()),
-    ).not.toContain("original-skill");
-    await client.submitPromptAndWait("Deleted", { sessionId: "skills-read" });
-    expect(JSON.stringify(requests.at(-1)?.tools)).not.toContain(
-      "original-skill",
-    );
+    expect(await activeRuntime.listToolSummaries()).toEqual(definitions);
+    const afterRemoval = await searchSkills(client, requests, "skills-read");
+    expect(afterRemoval).not.toContain("original-skill");
   });
 
-  it("keeps the latest skill description when an older tool menu finishes refreshing last", async () => {
-    const workdir = join(root, "overlapping-skill-menus");
+  it("rechecks availability when a skill is removed after discovery", async () => {
+    const workdir = join(root, "removed-between-search-and-load");
     const directory = join(workdir, ".ohbaby", "skills");
-    await skill(directory, "review", "Initial description");
+    const original = await skill(directory, "review-skill", "Review changes");
+    const requests: InterfaceProviderRequest[] = [];
     const compose = compositionModule.createUiRuntimeComposition;
-    let registry: Parameters<typeof compose>[0]["skillRegistry"];
     let runtime: Awaited<ReturnType<typeof compose>> | undefined;
     vi.spyOn(
       compositionModule,
       "createUiRuntimeComposition",
     ).mockImplementation(async (options) => {
-      registry = options.skillRegistry;
       runtime = await compose(options);
       return runtime;
     });
-    const client = backend(workdir, []);
-    await client.submitPromptAndWait("Initial", { sessionId: "overlap" });
-    if (!registry || !runtime)
-      throw new Error("Expected a live skill registry");
-    const collect = registry.listModelInvocable.bind(registry);
-    let release!: () => void;
-    let started!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const pending = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    vi.spyOn(registry, "listModelInvocable").mockImplementationOnce(
-      async () => {
-        const snapshot = await collect();
-        started();
-        await gate;
-        return snapshot;
-      },
+    const client = backend(workdir, requests);
+    expect(await searchSkills(client, requests, "removal")).toContain(
+      "review-skill",
     );
-    await skill(directory, "review", "Older menu");
-    const old = registry.reload();
-    try {
-      await pending;
-      await skill(directory, "review", "Newer menu");
-      await registry.reload();
-    } finally {
-      release();
-      await old;
-    }
-    const tools = await runtime.listToolSummaries();
-    expect(tools.find((tool) => tool.name === "skill")?.description).toContain(
-      "Newer menu",
-    );
+    await rm(dirname(original), { recursive: true });
+    if (!runtime) throw new Error("Expected skill runtime");
+    const loaded = await runtime.toolScheduler.execute({
+      agentName: "build",
+      sessionId: "removal",
+      messageId: "m",
+      callId: "load",
+      toolName: "skill",
+      params: { name: "review-skill" },
+    });
+    expect(loaded.status).toBe("error");
+    expect(loaded.error?.message).toContain("not found");
   });
 
   it("does not reparse unchanged Skill frontmatter on repeated settings reads", async () => {

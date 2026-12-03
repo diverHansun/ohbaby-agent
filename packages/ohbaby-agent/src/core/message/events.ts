@@ -79,9 +79,38 @@ const RequestRecordSchema = z.object({
     })
     .optional(),
 });
+const ConversationToolsSchema = z
+  .array(
+    z.object({
+      name: z.string(),
+      description: z.string().optional(),
+      inputSchema: z.record(z.string(), z.unknown()),
+    }),
+  )
+  .optional();
+const ConversationChangeSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("baseline"),
+    route: z.string(),
+    summaryId: z.string().optional(),
+    removedToolNames: z.array(z.string()).optional(),
+    effort: z.string().optional(),
+    tools: ConversationToolsSchema,
+  }),
+  z.object({
+    kind: z.literal("update"),
+    messageId: z.string(),
+    position: z.enum(["before", "after"]),
+    toolPositions: z.array(z.number().int().nonnegative()).optional(),
+    effort: z.string().optional(),
+    tools: ConversationToolsSchema,
+  }),
+  z.object({ kind: z.literal("reuse") }),
+]);
 const ModelRequestRecordSchema = z.discriminatedUnion("purpose", [
   RequestRecordSchema.extend({
     purpose: z.literal("agent-step"),
+    conversationChange: ConversationChangeSchema.optional(),
     runId: z.string(),
     step: z.number(),
   }),

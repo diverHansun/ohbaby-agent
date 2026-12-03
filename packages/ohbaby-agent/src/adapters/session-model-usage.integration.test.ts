@@ -18,7 +18,7 @@ function deferred(): { promise: Promise<void>; resolve(): void } {
 }
 
 it.each([false, true])(
-  "keeps the selected model window and accounting while old model work finishes (queued=%s)",
+  "keeps the selected model window and counts completed requests from both models (queued=%s)",
   async (queued) => {
     const directory = await mkdtemp(join(tmpdir(), "model-usage-race-"));
     const home = join(directory, "config");
@@ -140,16 +140,18 @@ it.each([false, true])(
       expect
         .soft(await client.getContextWindowUsage({ sessionId: "s" }))
         .toMatchObject({ contextWindowTokens: 32000 });
-      expect
-        .soft(await cacheUsage(client))
-        .toMatchObject({ accountedInputTokens: 0 });
+      const priorSteps = queued ? 3 : 2;
+      expect(await cacheUsage(client)).toMatchObject({
+        accountedInputTokens: priorSteps * 90,
+        latestCacheReadShare: 20 / 90,
+      });
       expect(
         (await client.submitPromptAndWait("next", { sessionId: "s" })).prompt
           .status,
       ).toBe("succeeded");
       expect(await cacheUsage(client)).toMatchObject({
-        accountedInputTokens: 90,
-        cacheReadTokens: 20,
+        accountedInputTokens: (priorSteps + 1) * 90,
+        cacheReadTokens: (priorSteps + 1) * 20,
       });
     } finally {
       release.resolve();

@@ -17,6 +17,13 @@ import {
   truncateIfTooLong,
 } from "./index.js";
 
+import {
+  sanitizeToolText,
+  sliceHeadSafe,
+  sliceTailSafe,
+  truncateHeadTailSafe,
+} from "./truncate.js";
+
 describe("IrisError", () => {
   it("stores code, message, metadata and serializes them", () => {
     const cause = new Error("cause");
@@ -163,6 +170,18 @@ describe("format helpers", () => {
     expect(result).toBe("10: ok\n11.1: abc\n11.2: def");
   });
 
+  it("preserves supplementary characters across line splits, including width one", () => {
+    const line = "a🚀𠮷b";
+    for (const width of [1, 2, 3]) {
+      const chunks = formatWithLineNumbers(line, { maxLineLength: width })
+        .split("\n")
+        .map((part) => part.split(": ")[1]);
+      expect(chunks.join("")).toBe(line);
+      for (const chunk of chunks)
+        expect(JSON.stringify(chunk)).not.toMatch(/\\u[dD][89a-fA-F]/u);
+    }
+  });
+
   it("detects empty content", () => {
     expect(checkEmptyContent("  \n\t")).toBe("File is empty.");
     expect(checkEmptyContent("content")).toBeNull();
@@ -170,6 +189,58 @@ describe("format helpers", () => {
 });
 
 describe("truncate helpers", () => {
+  it("respects UTF-8 and UTF-16 cut boundaries and repairs pre-existing lone surrogates", () => {
+    for (const slice of [sliceHeadSafe, sliceTailSafe]) {
+      expect(slice("中", 1, 2)).toBe("");
+      expect(slice("🚀", 1)).toBe("");
+      expect(slice("🚀", 2, 3)).toBe("");
+      expect(slice("🚀", 2, 4)).toBe("🚀");
+      expect(slice("a\ud800b", 3)).toBe("a�b");
+    }
+    expect(sliceHeadSafe("a🚀b", 2)).toBe("a");
+    expect(sliceTailSafe("a🚀b", 2)).toBe("b");
+    expect(sanitizeToolText("a\x00\x03\x1b\uFFF9\uFFFA\uFFFB\t\n\r中🚀")).toBe(
+      "a\t\n\r中🚀",
+    );
+  });
+
+  it("counts the actual head, tail and omission notice against both limits", () => {
+    const text = "头🚀".repeat(20_000) + "TAIL";
+    const { text: clipped, truncated } = truncateHeadTailSafe(
+      text,
+      { maxUnits: 32_000, maxBytes: 65_536 },
+      { marker: (n) => `[${String(n)}]` },
+    );
+    expect(truncated).toBe(true);
+    const [, head, omitted, tail] = /^(.*)\[(\d+)\](.*)$/u.exec(clipped) ?? [];
+    expect(text.startsWith(head) && text.endsWith(tail)).toBe(true);
+    expect(Number(omitted)).toBe(text.length - head.length - tail.length);
+    expect(clipped.length).toBeLessThanOrEqual(32_000);
+    expect(Buffer.byteLength(clipped)).toBeLessThanOrEqual(65_536);
+    expect(clipped.endsWith("TAIL")).toBe(true);
+    const snapped = truncateHeadTailSafe(
+      "abc\nx" + "z".repeat(16) + "a\n" + "y".repeat(9),
+      { maxUnits: 22 },
+      { headRatio: 0.5, marker: () => "#" },
+    );
+    expect(snapped.text).toMatch(/#y{9}$/u);
+  });
+
+  it("bounds displayed strings and complete path entries including newlines and the guidance marker", () => {
+    const paths = Array.from(
+      { length: 1000 },
+      (_, i) => String(i) + "路".repeat(30),
+    );
+    const text = "中".repeat(30_000);
+    const rows = truncateIfTooLong(paths);
+    expect(rows.at(-1)).toBe("... [results truncated]");
+    expect(rows.slice(0, -1)).toEqual(paths.slice(0, rows.length - 1));
+    for (const output of [rows.join("\n"), truncateIfTooLong(text)]) {
+      expect(Buffer.byteLength(output)).toBeLessThanOrEqual(65_536);
+      expect(output).toContain("[results truncated]");
+    }
+  });
+
   it("does not truncate short values", () => {
     expect(truncateIfTooLong("short", 10)).toBe("short");
     expect(truncateIfTooLong(["a", "b"], 10)).toEqual(["a", "b"]);

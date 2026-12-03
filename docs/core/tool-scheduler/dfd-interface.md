@@ -458,6 +458,9 @@ interface ToolDefinition {
 | 策略决策 | Policy        | ToolScheduler |
 | 用户确认 | Permission    | ToolScheduler |
 | 状态存储 | ToolScheduler | tools         |
+| 单条新结果的 64 KiB 限制和超限落盘 | ToolScheduler | — |
+
+成功和失败共用同一条结果字节预算，包含正文、模型可见元数据、分隔符和日志提示。超限落盘完成后先复核取消状态，再保存最终结果。历史记录由聊天和摘要共用的投影按同一结果字节预算读取。
 | 并发控制 | ToolScheduler | tools         |
 
 ---

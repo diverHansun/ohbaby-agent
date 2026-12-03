@@ -327,6 +327,14 @@ describe("openai-compatible provider", () => {
       apiKey: "test-key",
       baseUrl: "https://example.com/v1",
     });
+    const invalidIndices = [
+      {},
+      { index: null },
+      { index: "0" },
+      { index: -1 },
+      { index: 0.5 },
+      { index: Number.MAX_SAFE_INTEGER + 1 },
+    ];
     vi.spyOn(provider.client.chat.completions, "create").mockResolvedValue(
       createChunkStream([
         createChunk({
@@ -344,6 +352,20 @@ describe("openai-compatible provider", () => {
                   },
                 ],
               },
+              finish_reason: null,
+              index: 0,
+            },
+          ],
+        }),
+        createChunk({
+          choices: [
+            {
+              delta: {
+                tool_calls: invalidIndices.map((fields) => ({
+                  ...fields,
+                  function: { arguments: "" },
+                })),
+              } as unknown as ChatCompletionChunk.Choice["delta"],
               finish_reason: null,
               index: 0,
             },
@@ -396,6 +418,7 @@ describe("openai-compatible provider", () => {
           },
         ],
       },
+      { toolCallDeltas: invalidIndices.map(() => ({ argumentsDelta: "" })) },
       {
         toolCallDeltas: [
           {

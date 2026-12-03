@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../../utils/truncate.js";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { SUBAGENTS_DIR } from "../../paths/session-storage.js";
@@ -27,7 +28,7 @@ export interface SubagentResultArtifacts {
   deleteSession(sessionId: string): Promise<void>;
 }
 function identity(record: SubagentExecutionRecord): string {
-  return `Runtime subagent result\nnotificationId: ${record.delivery.notificationId ?? "foreground"}\nrootRunId: ${record.rootRunId}\nrequester: ${record.parentSessionId}/${record.requesterScopeId}\nsubagentId: ${record.subagentId}\nexecutionId: ${record.executionId}\ntask: ${JSON.stringify(record.prompt.slice(0, 600))}\nchild: ${record.childSessionId ?? "not created"}/${record.childScopeId ?? "not created"}\nchildRunId: ${record.childRunId ?? "not started"}\nstatus: ${record.status}${record.reason ? `\nreason: ${record.reason}` : ""}${record.error ? `\nerror: ${record.error}` : ""}`;
+  return `Runtime subagent result\nnotificationId: ${record.delivery.notificationId ?? "foreground"}\nrootRunId: ${record.rootRunId}\nrequester: ${record.parentSessionId}/${record.requesterScopeId}\nsubagentId: ${record.subagentId}\nexecutionId: ${record.executionId}\ntask: ${JSON.stringify(sliceHeadSafe(record.prompt, 600))}\nchild: ${record.childSessionId ?? "not created"}/${record.childScopeId ?? "not created"}\nchildRunId: ${record.childRunId ?? "not started"}\nstatus: ${record.status}${record.reason ? `\nreason: ${record.reason}` : ""}${record.error ? `\nerror: ${record.error}` : ""}`;
 }
 export function createSubagentResultArtifacts(options: {
   readonly store: SubagentExecutionStore;
@@ -54,7 +55,7 @@ export function createSubagentResultArtifacts(options: {
       record.status === "failed" && context?.isInstanceOpen
         ? "\nThis subagent instance is still open. Its history and completed tool results are saved, so you can send it a follow-up task to continue."
         : "";
-    return `${identity(record)}\nname: ${JSON.stringify((context?.name ?? record.subagentId).slice(0, 200))}${context?.unprocessedMessageCount === undefined ? "" : `\nunprocessed_messages: ${String(context.unprocessedMessageCount)}${context.unprocessedMessageCount > 0 ? " (not consumed; original messages and close reasons remain saved)" : ""}`}${continuationHint}`;
+    return `${identity(record)}\nname: ${JSON.stringify(sliceHeadSafe(context?.name ?? record.subagentId, 200))}${context?.unprocessedMessageCount === undefined ? "" : `\nunprocessed_messages: ${String(context.unprocessedMessageCount)}${context.unprocessedMessageCount > 0 ? " (not consumed; original messages and close reasons remain saved)" : ""}`}${continuationHint}`;
   }
   const keyFor = (record: SubagentExecutionRecord): StorageKey => [
     record.rootSessionId,

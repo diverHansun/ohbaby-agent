@@ -33,6 +33,95 @@ import type { Message, MessageStore } from "./types.js";
 const cleanupPaths: string[] = [];
 let databasePath = "";
 
+it("reads primary request usage and trustworthy legacy metadata without counting summaries or duplicates", async () => {
+  const store = createDatabaseMessageStore();
+  const usage = {
+    inputTokens: 1000,
+    outputTokens: 5,
+    totalTokens: 1005,
+    inputBreakdown: {
+      cacheRead: 800,
+      uncached: 200,
+      cacheWrite: 0,
+      observed: { cacheRead: true, cacheWrite: true },
+    },
+  };
+  const message = {
+    role: "assistant" as const,
+    agent: "default",
+    sessionId: "session_1",
+    finish: "stop",
+    time: { created: 1, completed: 10 },
+  };
+  const request = {
+    purpose: "agent-step" as const,
+    runId: "r",
+    step: 1,
+    messageId: "current",
+    requestId: "q",
+    startedAt: 7,
+    endedAt: 9,
+    attempt: 1,
+    outcome: "success" as const,
+    usage,
+  };
+  for (const info of [
+    { ...message, id: "legacy" },
+    { ...message, id: "summary" },
+    { ...message, id: "child", contextScopeId: "other" },
+    { ...message, id: "current", runId: "r", modelRequests: [request] },
+    { ...message, id: "error", finish: "error" },
+    { ...message, id: "ambiguous" },
+    { ...message, id: "unobserved" },
+  ])
+    await store.insertMessage(info);
+
+  for (const [messageId, copies] of [
+    ["legacy", 2],
+    ["summary", 1],
+    ["child", 1],
+    ["current", 1],
+    ["error", 1],
+    ["ambiguous", 2],
+    ["unobserved", 1],
+  ] as const) {
+    for (let i = 0; i < copies; i++) {
+      const metadata = {
+        tokenUsage:
+          messageId === "unobserved"
+            ? { inputTokens: 250, outputTokens: 1, totalTokens: 251 }
+            : messageId === "ambiguous" && i === 1
+              ? { ...usage, inputTokens: 500 }
+              : usage,
+        ...(messageId === "summary" ? { kind: "context-summary" } : {}),
+      };
+      await store.appendPart({
+        message: { ...message, id: messageId },
+        partId: messageId + String(i),
+        updatedAt: 10,
+        data: {
+          type: "text",
+          text: "Body omitted by the usage query",
+          metadata,
+        },
+      });
+    }
+  }
+  if (!store.listModelUsage) throw new Error("Missing SQLite usage reader");
+  expect(
+    await store.listModelUsage("session_1", { contextScopeId: undefined }),
+  ).toEqual([
+    { endedAt: 10, usage },
+    { requestId: "q", endedAt: 9, usage },
+    { endedAt: 10, usage: undefined },
+    { endedAt: 10 },
+    {
+      endedAt: 10,
+      usage: { inputTokens: 250, outputTokens: 1, totalTokens: 251 },
+    },
+  ]);
+});
+
 function userMessage(id = "message_1"): Message {
   return {
     id,

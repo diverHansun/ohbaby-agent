@@ -156,6 +156,7 @@ export interface UiSettingsModelCreate {
     | "openai-responses"
     | "anthropic";
   readonly promptCache?: "auto" | "enabled" | "disabled";
+  readonly conversationUpdates?: boolean;
   readonly label?: string;
   readonly apiKeyEnv?: string | null;
   readonly apiKey?: string;
@@ -189,6 +190,7 @@ export interface UiSettingsModel extends UiModelSettingsNumericView {
   readonly baseUrl?: string;
   readonly interfaceProvider?: UiSettingsModelCreate["interfaceProvider"];
   readonly promptCache?: UiSettingsModelCreate["promptCache"];
+  readonly conversationUpdates?: boolean;
   readonly apiKeyEnv?: string;
   readonly apiKeyConfigured: boolean;
   readonly configurationComplete: boolean;

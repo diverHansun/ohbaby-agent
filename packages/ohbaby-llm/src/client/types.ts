@@ -74,8 +74,7 @@ export type StreamStopReason = "provider_finished" | "user_aborted";
 /**
  * Parsed tool call with resolved arguments.
  *
- * Single Responsibility: Represents a successfully parsed tool call.
- * The arguments are already JSON-parsed into objects.
+ * Invalid arguments use an empty object and carry a diagnostic for the tool result.
  *
  * Populated after a provider finish reason is reported. Parsed arguments do
  * not authorize execution: consumers must wait for successful stream
@@ -90,6 +89,10 @@ export interface ParsedToolCall {
 
   /** Parsed arguments as an object (JSON already parsed) */
   arguments: Record<string, unknown>;
+
+  /** Set when the call can be identified but its arguments are invalid. */
+  readonly parseError?: string;
+  readonly rawArgumentsExcerpt?: string;
 }
 
 /**
@@ -125,6 +128,8 @@ export interface LLMClientInstance<TClient = unknown> {
 
     /** API protocol adapter used by the runtime client */
     interfaceProvider: LLMConfig["interfaceProvider"];
+
+    conversationUpdates?: LLMConfig["conversationUpdates"];
 
     /** Prompt-cache request policy resolved from model configuration */
     promptCache?: LLMConfig["promptCache"];
@@ -295,6 +300,12 @@ export interface ModelRequestObservation {
 export type PreparedRequestSettings = Readonly<
   Pick<
     import("../providers/types.js").InterfaceProviderRequest,
-    "model" | "temperature" | "reasoning" | "maxTokens"
-  >
+    | "model"
+    | "temperature"
+    | "reasoning"
+    | "maxTokens"
+    | "conversationProjection"
+  > & {
+    readonly conversationCapabilities?: import("../providers/types.js").ConversationUpdateCapabilities;
+  }
 >;

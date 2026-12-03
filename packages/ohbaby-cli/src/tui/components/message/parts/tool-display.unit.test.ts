@@ -26,9 +26,9 @@ const text = (rows: ReturnType<typeof display>) =>
 describe("saved tool facts presentation", () => {
   it("keeps Bash tail and expands all stored rows with a separate error and exit code", () => {
     const result = {
-      output: Array.from({ length: 12 }, (_, i) => `line ${String(i)}`).join(
-        "\n",
-      ),
+      output: Array.from({ length: 12 }, (_, i) =>
+        i === 10 ? "Exit code: 1" : `line ${String(i)}`,
+      ).join("\n"),
       error: "failure reason",
       details: { kind: "bash" as const, exitCode: 1 },
     };
@@ -39,6 +39,8 @@ describe("saved tool facts presentation", () => {
     expect(compact).toContain("failure reason");
     expect(compact).toContain("exit 1");
     const full = text(display("bash", { command: "test" }, result, true));
+    expect(full.match(/Exit code: 1/gu)).toHaveLength(1);
+    expect(full.match(/exit 1/gu)).toHaveLength(1);
     expect(full).toContain("line 0");
     expect(full).not.toContain("omitted");
   });

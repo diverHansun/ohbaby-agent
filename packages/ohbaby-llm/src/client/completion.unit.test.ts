@@ -7,13 +7,14 @@ const usage = { inputTokens: 12, outputTokens: 3, totalTokens: 15 };
 function client(
   events: InterfaceProviderStreamEvent[],
   after?: () => void,
+  protocol: LLMClientInstance["config"]["interfaceProvider"] = "openai-compatible",
 ): LLMClientInstance {
   return {
     config: {
       provider: "test",
       model: "test",
       baseUrl: "https://test/v1",
-      interfaceProvider: "openai-compatible",
+      interfaceProvider: protocol,
       maxTokens: 500,
       modelProfiles: [
         {
@@ -29,7 +30,7 @@ function client(
     },
     provider: {
       id: "test",
-      kind: "openai-compatible",
+      kind: protocol,
       client: {},
       isAbortError: () => false,
       streamResponse: vi.fn(() =>
@@ -161,22 +162,55 @@ it("does not classify an unknown late failure as transport", async () => {
   });
 });
 
-it("rejects damaged tool JSON before final completion", async () => {
-  const c = client([
-    {
-      finishReason: "tool_calls",
-      toolCallDeltas: [
-        { index: 0, id: "bad", name: "read_file", argumentsDelta: "{" },
+it("publishes damaged and BOM-prefixed Responses arguments with replayable native copies", async () => {
+  const raws = ["{", "  ", '\uFEFF{ "path": "x" }'];
+  const calls = raws.map((raw, index) => ({
+    type: "function_call" as const,
+    name: "",
+    id: `item${String(index)}`,
+    call_id: `c${String(index)}`,
+    arguments: raw,
+  }));
+  const frames = await collect(
+    client(
+      [
+        {
+          finishReason: "tool_calls",
+          toolCallDeltas: calls.map((call, index) => ({
+            index,
+            id: call.call_id,
+            name: call.name,
+            argumentsDelta: call.arguments,
+          })),
+          nativeOutput: { protocol: "openai-responses", items: calls },
+        },
       ],
-    },
-  ]);
-  const frames: StreamingResponse[] = [];
-  await expect(async () => {
-    for await (const frame of streamResponse(c, [])) frames.push(frame);
-  }).rejects.toMatchObject({ name: "ToolCallParseError" });
-  expect(
-    frames.every(
-      (frame) => !frame.isComplete && frame.parsedToolCalls === undefined,
+      undefined,
+      "openai-responses",
     ),
+  );
+  expect(
+    frames.slice(0, -1).every((frame) => frame.parsedToolCalls === undefined),
   ).toBe(true);
+  expect(frames.at(-1)).toMatchObject({
+    parsedToolCalls: [
+      {
+        arguments: {},
+        parseError: "Invalid JSON in tool arguments.",
+        rawArgumentsExcerpt: "{",
+      },
+      { arguments: {} },
+      { arguments: { path: "x" } },
+    ],
+    modelState: {
+      output: {
+        items: [
+          { arguments: "{}" },
+          { arguments: "{}" },
+          { arguments: '{ "path": "x" }' },
+        ],
+      },
+    },
+  });
+  expect(calls.map((call) => call.arguments)).toEqual(raws);
 });

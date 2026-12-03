@@ -1066,6 +1066,7 @@ describe("ContextManager", () => {
 
     expect(messages.at(-1)).toEqual({
       role: "tool",
+      isError: true,
       callId: "call_bash",
       content:
         '<tool_metadata>\n{"exitCode":1,"signal":null}\n</tool_metadata>',
@@ -1156,6 +1157,7 @@ describe("ContextManager", () => {
 
     expect(messages.at(-1)).toEqual({
       role: "tool",
+      isError: true,
       callId: "call_bash",
       content: "partial stdout before abort\n\nTool execution aborted by user",
     });

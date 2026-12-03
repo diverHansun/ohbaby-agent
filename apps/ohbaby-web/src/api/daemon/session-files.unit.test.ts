@@ -229,13 +229,15 @@ describe("DaemonHttpClient files routes", () => {
     const targets = await httpClient(fetchImpl).getOpenTargets();
     expect(targets.platform).toBe("darwin");
     const [targetsUrl, targetsInit] = fetchImpl.mock.calls[0] ?? [];
-    expect(new URL(targetsUrl as string).pathname).toBe("/v1/files/open-targets");
+    expect(new URL(targetsUrl as string).pathname).toBe(
+      "/v1/files/open-targets",
+    );
     expect(
       (targetsInit?.headers as Record<string, string>)["x-ohbaby-directory"],
     ).toBeUndefined();
-    expect(
-      (targetsInit?.headers as Record<string, string>).authorization,
-    ).toBe("Bearer secret");
+    expect((targetsInit?.headers as Record<string, string>).authorization).toBe(
+      "Bearer secret",
+    );
 
     const impact = await httpClient(fetchImpl).getArchiveImpact("root/2");
     expect(impact).toEqual({ scratchFileCount: 4 });
@@ -977,8 +979,7 @@ describe("Files SSE event delivery", () => {
       expect(errors[0]?.message).toContain("files.changed");
       expect(
         received.some(
-          (payload) =>
-            (payload as { type?: string }).type === "files.changed",
+          (payload) => (payload as { type?: string }).type === "files.changed",
         ),
       ).toBe(false);
     } finally {

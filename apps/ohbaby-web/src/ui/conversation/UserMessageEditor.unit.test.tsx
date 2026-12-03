@@ -43,7 +43,9 @@ async function key(textarea: HTMLTextAreaElement, name: string): Promise<void> {
 describe("UserMessageEditor with a skill token", () => {
   it("sends the token and request apart, and drops a skill error once the token goes", async () => {
     const onSend = vi.fn(() =>
-      Promise.resolve<string | null>("Skill /code-review is no longer available."),
+      Promise.resolve<string | null>(
+        "Skill /code-review is no longer available.",
+      ),
     );
     const container = render(onSend);
     const textarea = container.querySelector("textarea");

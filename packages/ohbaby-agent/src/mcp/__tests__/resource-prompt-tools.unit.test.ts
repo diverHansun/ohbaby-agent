@@ -4,7 +4,11 @@ import {
   createMcpPromptTool,
   createMcpResourceTool,
 } from "../integration/resource-prompt-tools.js";
-import type { McpGetPromptResult, McpReadResourceResult } from "../types.js";
+import type {
+  McpContentBlock,
+  McpGetPromptResult,
+  McpReadResourceResult,
+} from "../types.js";
 
 function executionContext(): ToolExecutionContext {
   return {
@@ -91,5 +95,111 @@ describe("MCP resource and prompt tools", () => {
     expect(tool.category).toBe("readonly");
     expect(tool.requireExplicitApproval).toBe(true);
     expect(tool.source).toBe("mcp");
+  });
+  it("keeps MIME-tagged resource text and skips image and audio blobs before reading their originals", async () => {
+    const tool = createMcpResourceTool({
+      readResource: () =>
+        Promise.resolve({
+          contents: [
+            { uri: "memo://svg", mimeType: "image/svg+xml", text: "<svg/>" },
+            {
+              uri: "memo://transcript",
+              mimeType: "audio/wav",
+              text: "transcript",
+            },
+            { uri: "memo://empty", mimeType: "image/png", text: "" },
+            {
+              uri: "memo://audio",
+              mimeType: "audio/wav",
+              get blob(): string {
+                throw Error("audio original accessed");
+              },
+            },
+            {
+              uri: "memo://picture",
+              mimeType: "IMAGE/SVG+XML; charset=utf-8",
+              get blob(): string {
+                throw Error("image original accessed");
+              },
+            },
+            { uri: "memo://broken", mimeType: "text/plain", blob: "a=?" },
+            { uri: "memo://text", mimeType: "application/json", blob: " YQ\n" },
+          ],
+        }),
+    });
+    const result = await tool.execute(
+      { server: "docs", uri: "memo://items" },
+      executionContext(),
+    );
+    expect(result.output?.split("\n")).toEqual([
+      "<svg/>",
+      "transcript",
+      "",
+      "[Audio omitted: this agent cannot play audio.]",
+      "[Image omitted: this agent cannot view images.]",
+      "[Resource omitted: invalid base64.]",
+      "a",
+    ]);
+  });
+
+  it("charges a prompt's text and binary blobs against one response allowance across messages", async () => {
+    const mib = 1024 * 1024;
+    const binary = (size: number): McpContentBlock => ({
+      type: "resource",
+      resource: {
+        uri: "memo://bytes",
+        blob: Buffer.alloc(size).toString("base64"),
+      },
+    });
+    const ten = binary(10 * mib);
+    const blocks: McpContentBlock[] = [
+      {
+        type: "audio",
+        mimeType: "audio/wav",
+        get data(): string {
+          throw Error("audio original accessed");
+        },
+      },
+      binary(10 * mib + 1),
+      ten,
+      ten,
+      ten,
+      binary(3 * mib),
+      binary(2 * mib),
+      {
+        type: "resource",
+        resource: { uri: "memo://text", blob: "YQ==", mimeType: "text/plain" },
+      },
+      { type: "text", text: "last" },
+    ];
+    const messages = blocks.map((content, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content,
+    }));
+    const tool = createMcpPromptTool({
+      getPrompt: () => Promise.resolve({ messages }),
+    });
+    const { output } = await tool.execute(
+      { server: "docs", name: "mixed" },
+      executionContext(),
+    );
+    const rendered = JSON.parse(output ?? "") as {
+      role: string;
+      content: { text: string };
+    }[];
+    expect(rendered.map((message) => message.role)).toEqual(
+      messages.map((message) => message.role),
+    );
+    expect(rendered.map((message) => message.content.text)).toEqual([
+      "[Audio omitted: this agent cannot play audio.]",
+      "[Resource omitted: exceeds 10 MiB block limit.]",
+      "[Binary resource could not be saved.]",
+      "[Binary resource could not be saved.]",
+      "[Binary resource could not be saved.]",
+      "[Resource omitted: exceeds 32 MiB response limit.]",
+      "[Binary resource could not be saved.]",
+      "[Resource omitted: exceeds 32 MiB response limit.]",
+      "last",
+    ]);
   });
 });

@@ -9,7 +9,7 @@ import {
   type TestLifecycleSessionParams as LifecycleSessionParams,
 } from "../../../fixtures/model-fixtures.js";
 import { RuntimeInputSnapshotChangedError } from "../../../../packages/ohbaby-agent/src/core/lifecycle/runtime-input-error.js";
-import { createPromptCacheUsageTracker } from "../../../../packages/ohbaby-agent/src/adapters/ui-inprocess/prompt-cache-usage.js";
+import { createPromptCacheUsageTracker } from "../../../fixtures/cache-usage-observer.js";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import * as llmStreaming from "ohbaby-llm";
 import type { AgentStepRequestRecord } from "../../../../packages/ohbaby-agent/src/core/message/types.js";
@@ -2451,65 +2451,6 @@ describe("Lifecycle.run", () => {
     });
   });
 
-  it("maps malformed tool call arguments to a tool_parse_failure terminal reason", async () => {
-    const requests: InterfaceProviderRequest[] = [];
-    const messageManager = createMessageManager({
-      bus: createBus(),
-      store: createInMemoryMessageStore(),
-      idGenerator: createDeterministicIds(),
-      now: () => 1_700_000_000_000,
-    });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
-      .mockResolvedValue(
-        preparedTurn([{ role: "user", content: "Read the file" }]),
-      );
-    const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
-      llmClient: createSequentialFakeLLMClient(
-        [
-          [
-            {
-              toolCallDeltas: [
-                {
-                  argumentsDelta: '{"path": broken',
-                  id: "call_bad",
-                  index: 0,
-                  name: "read_file",
-                },
-              ],
-              finishReason: "tool_calls",
-            },
-          ],
-        ],
-        requests,
-      ),
-      messageManager,
-      toolScheduler: {
-        executeBatch: vi.fn<ToolSchedulerInstance["executeBatch"]>(),
-      } as unknown as ToolSchedulerInstance,
-    });
-
-    const { result } = await consumeLifecycleEvents(
-      lifecycle.run({
-        directory: "D:/repo",
-        modelId: "fake-model",
-        sessionId: "session_test",
-        tools: [{ name: "read_file", inputSchema: { type: "object" } }],
-      }),
-    );
-
-    expect(requests).toHaveLength(1);
-    expect(result).toMatchObject({
-      finalResponse: expect.stringContaining(
-        "malformed tool call arguments",
-      ) as string,
-      finishReason: "error",
-      success: false,
-      terminalReason: "tool_parse_failure",
-    });
-  });
-
   it("classifies tool-call finish events without parsed calls as tool parse failures", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const messageManager = createMessageManager({
@@ -3482,6 +3423,75 @@ describe("Lifecycle final step usage observer", () => {
 });
 
 describe("native model acceptance boundary", () => {
+  it("persists and executes unique IDs for missing and duplicate Chat IDs across turns", async () => {
+    const manager = createMessageManager({
+      bus: createBus(),
+      store: createInMemoryMessageStore(),
+    });
+    const calls = [undefined, "call_0", "call_0", "call_0__2"];
+    const toolStep: InterfaceProviderStreamEvent = {
+      toolCallDeltas: calls.map((id, index) => ({
+        index,
+        id,
+        name: "read",
+        argumentsDelta: "{}",
+      })),
+      finishReason: "tool_calls",
+      nativeOutput: {
+        protocol: "openai-compatible",
+        reasoningText: "plan",
+        reasoningField: "reasoning",
+      },
+    };
+    const executeBatch = vi.fn<ToolSchedulerInstance["executeBatch"]>((batch) =>
+      deliverFixtureResults(
+        batch,
+        batch.calls.map(({ callId }) => ({
+          callId,
+          output: "ok",
+          status: "success",
+        })),
+      ),
+    );
+    const lifecycle = new Lifecycle({
+      llmClient: createSequentialFakeLLMClient([[toolStep], [toolStep]], []),
+      messageManager: manager,
+      contextManager: createContextManagerMock(
+        vi
+          .fn()
+          .mockResolvedValue(preparedTurn([{ role: "user", content: "read" }])),
+      ),
+      toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
+    });
+    const generated = new Set<string>();
+    for (let turn = 0; turn < 2; turn++) {
+      const { result } = await consumeLifecycleEvents(
+        lifecycle.run(
+          {
+            sessionId: "same-session",
+            modelId: "fake-model",
+            directory: "/test",
+          },
+          { shouldStopAfterTurn: () => true },
+        ),
+      );
+      expect(result.success).toBe(true);
+      const ids = executeBatch.mock.calls[turn][0].calls.map(
+        ({ callId }) => callId,
+      );
+      expect(ids.slice(1)).toEqual(["call_0", "call_0__3", "call_0__2"]);
+      expect(ids[0]).toBeTruthy();
+      generated.add(ids[0]);
+      const messages = await manager.listBySession("same-session");
+      const storedTools = messages[turn].parts.filter((p) => p.type === "tool");
+      expect(storedTools.map((p) => p.callId)).toEqual(ids);
+      expect(storedTools.every((p) => p.state.status === "completed")).toBe(
+        true,
+      );
+    }
+    expect(generated.size).toBe(2);
+  });
+
   it.each([false, true])(
     "commits before tools and preserves accepted usage on store failure=%s",
     async (failStore) => {

@@ -122,10 +122,14 @@ describe("McpClient SDK integration", () => {
         content: [{ text: "echo:hello", type: "text" }],
         structuredContent,
       });
-      expect(
-        transformMcpResult(result, { serverName: "memory", toolName: "echo" })
-          .metadata,
-      ).toHaveProperty("structuredContent", structuredContent);
+      const transformed = transformMcpResult(result, {
+        serverName: "memory",
+        toolName: "echo",
+      });
+      expect(transformed.output).toContain(
+        `Structured content:\n${JSON.stringify(structuredContent)}`,
+      );
+      expect(transformed.metadata).not.toHaveProperty("structuredContent");
       await expect(client.listResources()).resolves.toMatchObject([
         { name: "memo", uri: "memo://text" },
       ]);
@@ -272,9 +276,14 @@ describe("McpClient SDK integration", () => {
     });
   });
 
-  it.each([false, true])(
-    "handles paginated discovery (looping=%s)",
-    async (looping) => {
+  it.each(["paged", "looping", "invalid-schema"])(
+    "handles %s tool discovery using the installed SDK",
+    async (mode) => {
+      const looping = mode === "looping";
+      const inputSchema: Tool["inputSchema"] = {
+        type: "object",
+        oneOf: [{ required: ["path"] }, { required: ["id"] }],
+      };
       const [clientTransport, serverTransport] =
         InMemoryTransport.createLinkedPair();
       const server = new McpServer(identity, { capabilities: { tools: {} } });
@@ -285,7 +294,15 @@ describe("McpClient SDK integration", () => {
         const page = cursor === "page2" ? 2 : cursor === "page3" ? 3 : 1;
         return {
           tools: [
-            { name: `page${String(page)}`, inputSchema: { type: "object" } },
+            {
+              name: `page${String(page)}`,
+              inputSchema:
+                mode === "invalid-schema"
+                  ? ({} as Tool["inputSchema"])
+                  : page === 2
+                    ? inputSchema
+                    : { type: "object" },
+            },
           ],
           ...(page < 3 || looping
             ? { nextCursor: page === 2 ? "page3" : "page2" }
@@ -307,7 +324,12 @@ describe("McpClient SDK integration", () => {
         await client.disconnect();
         await serving.close();
       });
-      if (looping) {
+      if (mode === "invalid-schema") {
+        await expect(client.connect()).rejects.toBeInstanceOf(
+          McpConnectionError,
+        );
+        expect(client.getStatus()).toMatchObject({ status: "failed" });
+      } else if (looping) {
         const error: unknown = await client
           .connect()
           .catch((failure: unknown) => failure);
@@ -325,6 +347,7 @@ describe("McpClient SDK integration", () => {
           "page2",
           "page3",
         ]);
+        expect((await client.listTools())[1].inputSchema).toEqual(inputSchema);
         expect(cursors).toEqual([undefined, "page2", "page3"]);
       }
     },

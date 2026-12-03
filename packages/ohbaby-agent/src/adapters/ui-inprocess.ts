@@ -228,7 +228,8 @@ import {
   resolveExecutionDirectory,
   resolveSessionOwnerId,
 } from "../paths/execution-directory.js";
-import { createPromptCacheUsageTracker } from "./ui-inprocess/prompt-cache-usage.js";
+import { readModelUsage } from "../core/message/usage-history.js";
+import { projectPromptCacheUsage } from "./ui-inprocess/prompt-cache-usage.js";
 import {
   promptRecordToCompletion,
   promptRecordToUi,
@@ -659,8 +660,6 @@ function toCorePermissionResponse(
   throw new InvalidPermissionChoiceError();
 }
 
-
-
 export function createInProcessUiBackendClient(
   optionsOrSnapshot: UiSnapshot | InProcessUiBackendOptions = EMPTY_SNAPSHOT,
 ): InProcessUiBackendClient {
@@ -724,19 +723,6 @@ export function createInProcessUiBackendClient(
   ): string {
     return JSON.stringify([routeDirectory, session?.workspaceDirectory]);
   }
-  const promptCacheUsage = createPromptCacheUsageTracker();
-  let acceptsPromptCacheUsage = true;
-  const retiredPromptCacheSessionIds = new Set<string>();
-  const retirePromptCacheSession = (sessionId: string): void => {
-    retiredPromptCacheSessionIds.add(sessionId);
-    promptCacheUsage.clearSession(sessionId);
-  };
-  const unsubscribePromptCacheUsageSessionRemoved = bus.subscribe(
-    SessionEvent.Removed,
-    ({ sessionId }) => {
-      retirePromptCacheSession(sessionId);
-    },
-  );
   const uiGoalsBySession = new Map<string, UiGoal>();
   const goalSnapshotsBySession = new Map<string, GoalSnapshot>();
   for (const goal of initialSnapshot.goals ?? []) {
@@ -1068,7 +1054,6 @@ export function createInProcessUiBackendClient(
   ): void {
     runtime?.resetRewoundSessionState(sessionId);
     contextWindowUsage.clearSession(sessionId);
-    promptCacheUsage.clearSession(sessionId);
     subagentInstances.invalidate(sessionId);
   }
 
@@ -1265,7 +1250,6 @@ export function createInProcessUiBackendClient(
     return entry;
   }
 
-
   let skillDirectoriesSignature: string | undefined;
   let globalSkillDirectoriesSignature: string | undefined;
 
@@ -1381,18 +1365,6 @@ export function createInProcessUiBackendClient(
         messageManager,
         hookExecutor: options.hookExecutor,
         now: () => now().getTime(),
-        onStepUsage({ isSubagent, sessionId, tokenUsage }): void {
-          if (
-            !acceptsPromptCacheUsage ||
-            isSubagent === true ||
-            retiredPromptCacheSessionIds.has(sessionId)
-          ) {
-            return;
-          }
-          const runModel = runtime.runManager.getActiveRunModel(sessionId);
-          if (runModel && matchesSelectedModel(sessionId, runModel))
-            promptCacheUsage.record(sessionId, tokenUsage);
-        },
         onGoalChange: (event) => {
           publishGoalUpdated(event.sessionId, event.snapshot);
         },
@@ -2185,7 +2157,8 @@ export function createInProcessUiBackendClient(
           title: temporaryTitle,
           messages: [],
           workingDirectory: baseProjectRoot,
-          workspaceDirectory: resolveInstanceConfigProjectDirectory(baseProjectRoot),
+          workspaceDirectory:
+            resolveInstanceConfigProjectDirectory(baseProjectRoot),
           createdAt,
           updatedAt: createdAt,
         };
@@ -2772,7 +2745,6 @@ export function createInProcessUiBackendClient(
           await getContextWindowUsageInternal({ sessionId });
         } catch {
           contextWindowUsage.clearSession(sessionId);
-          promptCacheUsage.clearSession(sessionId);
         }
       }),
     );
@@ -3343,7 +3315,6 @@ export function createInProcessUiBackendClient(
       (previous.entryId !== entryId || previous.client !== client)
     ) {
       contextWindowUsage.clearSession(sessionId);
-      promptCacheUsage.clearSession(sessionId);
     }
     sessionModels.set(sessionId, { entryId, client });
   }
@@ -3430,7 +3401,6 @@ export function createInProcessUiBackendClient(
     } catch {
       sessionModels.delete(input.sessionId);
       contextWindowUsage.clearSession(input.sessionId);
-      promptCacheUsage.clearSession(input.sessionId);
     }
     return createRunModel(resolved.entry.id, resolved.client);
   }
@@ -3681,7 +3651,7 @@ export function createInProcessUiBackendClient(
       : { ...session, ...patch, updatedAt: timestamp() };
     await upsertSession(updated);
     publish({ type: "session.updated", session: cloneSession(updated) });
-    promptCacheUsage.clearSession(input.sessionId);
+
     contextWindowUsage.clearSession(input.sessionId);
     await getContextWindowUsageInternal({ sessionId: input.sessionId }).catch(
       () => null,
@@ -3887,7 +3857,8 @@ export function createInProcessUiBackendClient(
           title,
           messages: [],
           workingDirectory: projectRoot,
-          workspaceDirectory: resolveInstanceConfigProjectDirectory(projectRoot),
+          workspaceDirectory:
+            resolveInstanceConfigProjectDirectory(projectRoot),
           createdAt,
           updatedAt: createdAt,
         };
@@ -4129,7 +4100,6 @@ export function createInProcessUiBackendClient(
     } else {
       await options.sessionManager.update(sessionId, { status: "archived" });
     }
-    retirePromptCacheSession(sessionId);
     removeSubagentSession(sessionId);
     await forgetSessionState(sessionId);
 
@@ -4869,7 +4839,14 @@ export function createInProcessUiBackendClient(
       return null;
     }
 
-    return promptCacheUsage.get(input.sessionId);
+    return projectPromptCacheUsage(
+      input.sessionId,
+      coreSession?.status === "archived"
+        ? []
+        : await readModelUsage(messageManager, input.sessionId, {
+            contextScopeId: undefined,
+          }),
+    );
   }
 
   function submitPromptInternal(
@@ -5202,8 +5179,7 @@ export function createInProcessUiBackendClient(
       });
 
       const turnAgentName =
-        runtime.getAgentManager?.(sessionConfigScope).getDefault() ??
-        agentName;
+        runtime.getAgentManager?.(sessionConfigScope).getDefault() ?? agentName;
       let startedRuntimeRunId: string | undefined;
       try {
         submitOptions?.signal?.throwIfAborted();
@@ -5733,7 +5709,9 @@ export function createInProcessUiBackendClient(
       async listTools(sessionId) {
         const runtime = await runtimeController.getRuntime();
         const effectiveSessionId =
-          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+          sessionId ??
+          (await stateStore.readSnapshot()).activeSessionId ??
+          undefined;
         const scope = await resolveSessionScope(effectiveSessionId);
         return runtime.listToolSummaries({
           agentName:
@@ -5770,16 +5748,19 @@ export function createInProcessUiBackendClient(
     },
     skills: {
       async listUserInvocable(sessionId) {
-        const target = sessionId === undefined
-          ? (await stateStore.readSnapshot()).activeSessionId
-          : sessionId;
+        const target =
+          sessionId === undefined
+            ? (await stateStore.readSnapshot()).activeSessionId
+            : sessionId;
         const registry = await getSkillRegistryForSession(target ?? undefined);
         await registry.refresh();
         return registry.listUserInvocable();
       },
       async validateUserInvocable(name: string, sessionId): Promise<void> {
         const effectiveSessionId =
-          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+          sessionId ??
+          (await stateStore.readSnapshot()).activeSessionId ??
+          undefined;
         const registry = await getSkillRegistryForSession(effectiveSessionId);
         if (!(await registry.get(name))?.userInvocable)
           throw new Error(`Skill "${name}" is not available`);
@@ -5789,7 +5770,9 @@ export function createInProcessUiBackendClient(
       async listServers(sessionId) {
         const runtime = await runtimeController.getRuntime();
         const effectiveSessionId =
-          sessionId ?? (await stateStore.readSnapshot()).activeSessionId ?? undefined;
+          sessionId ??
+          (await stateStore.readSnapshot()).activeSessionId ??
+          undefined;
         const scope = await resolveSessionScope(effectiveSessionId);
         return runtime.listMcpServerSummaries({ configScope: scope });
       },
@@ -5977,7 +5960,6 @@ export function createInProcessUiBackendClient(
     subagentSessionGateSubscriptions.clear();
     subagentIdlePending.clear();
     sharedGoalService.dispose();
-    acceptsPromptCacheUsage = false;
     closingRuntime = runtimeController.getRuntimeIfStarted();
     runtimeController.close();
     promptScheduler.close();
@@ -6327,9 +6309,6 @@ export function createInProcessUiBackendClient(
         },
       }).then((result) => {
         eventRouter.dispose();
-        unsubscribePromptCacheUsageSessionRemoved();
-        promptCacheUsage.clear();
-        retiredPromptCacheSessionIds.clear();
         subagentConversations.dispose();
         sourceProjection.reasoning.dispose();
         sourceProjection.owner.dispose();

@@ -144,7 +144,7 @@ If you want to use a different search provider, connect it through MCP or a skil
 
 <br>
 
-MCP servers are configured in `~/.ohbaby/mcp/settings.json` (global) or `<project>/.ohbaby/mcp/settings.json` (project). Skills are loaded from `.ohbaby/skills/` as well as compatible `.claude/skills/` and `.agents/skills/` directories, and register as `/` slash commands. Run `/mcps` to check server status and `/skills` to list loaded skills.
+MCP servers are configured in `~/.ohbaby/mcp/settings.json` (global) or `<project>/.ohbaby/mcp/settings.json` (project). Skills are loaded from `.ohbaby/skills/` as well as compatible `.claude/skills/` and `.agents/skills/` directories, and register as `/` slash commands. Run `/mcps` to check server status and `/skills` to list loaded skills. The model can search installed skills with `find_skills` and load a matching skill with `skill(name)`.
 
 </details>
 

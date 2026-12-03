@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../../utils/truncate.js";
 const DEFAULT_TITLE_PROMPT_MAX_LENGTH = 2_000;
 const DEFAULT_TEMPORARY_TITLE_MAX_LENGTH = 48;
 const REDACTION = "[redacted]";
@@ -71,10 +72,10 @@ function normalizeWhitespace(value: string): string {
 function truncateText(value: string, maxLength: number): string {
   const normalizedMaxLength = Math.max(0, Math.floor(maxLength));
   if (value.length <= normalizedMaxLength) {
-    return value;
+    return sliceHeadSafe(value, value.length);
   }
   if (normalizedMaxLength <= 3) {
     return ".".repeat(normalizedMaxLength);
   }
-  return `${value.slice(0, normalizedMaxLength - 3).trimEnd()}...`;
+  return `${sliceHeadSafe(value, normalizedMaxLength - 3).trimEnd()}...`;
 }

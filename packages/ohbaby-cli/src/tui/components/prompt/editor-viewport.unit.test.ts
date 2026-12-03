@@ -71,7 +71,9 @@ describe("editor display viewport", () => {
   it("tells each wrapped row which logical line and offset it starts at", () => {
     const state = createEditorState({ text: "/code-review abc\nxy" });
     const rows = editorViewport(state, 8, 5);
-    expect(rows.map(({ line, offset, text }) => ({ line, offset, text }))).toEqual([
+    expect(
+      rows.map(({ line, offset, text }) => ({ line, offset, text })),
+    ).toEqual([
       { line: 0, offset: 0, text: "/code-re" },
       { line: 0, offset: 8, text: "view abc" },
       { line: 1, offset: 0, text: "xy " },

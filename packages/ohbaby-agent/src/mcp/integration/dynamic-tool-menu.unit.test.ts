@@ -1,3 +1,4 @@
+import { shortenMcpToolName } from "../tool-name.js";
 import { describe, expect, it, vi } from "vitest";
 import type { MessageWithParts } from "../../core/message/types.js";
 import type {
@@ -110,6 +111,44 @@ describe("MCP dynamic tool menu", () => {
       accepted: [],
       rejected: [{ reason: "description-too-large" }],
     });
+  });
+
+  it("sorts schema keys, keeps shared subtrees and array order, and rejects cycles", () => {
+    const shared = { type: "string", enum: ["z", "a"] };
+    const properties = Object.fromEntries([
+      ["z", shared],
+      ["__proto__", shared],
+      ["a", shared],
+      ["omit", undefined],
+    ]);
+    const first = admitMcpTool(
+      mcpTool({ parametersJsonSchema: { type: "object", properties } }),
+    ).accepted[0];
+    const second = admitMcpTool(
+      mcpTool({
+        parametersJsonSchema: {
+          properties: Object.fromEntries(Object.entries(properties).reverse()),
+          type: "object",
+        },
+      }),
+    ).accepted[0];
+    expect(JSON.stringify(first.parametersJsonSchema)).toBe(
+      JSON.stringify(second.parametersJsonSchema),
+    );
+    expect(JSON.stringify(first.parametersJsonSchema)).toContain(
+      '"properties":{"__proto__":{"enum":["z","a"],"type":"string"},"a":',
+    );
+    expect(JSON.stringify(first.parametersJsonSchema)).not.toContain("omit");
+    let repeated: Record<string, unknown> = { description: "x".repeat(1024) };
+    for (let i = 0; i < 30; i++) repeated = { anyOf: [repeated, repeated] };
+    expect(
+      admitMcpTool(mcpTool({ parametersJsonSchema: repeated })).rejected,
+    ).toMatchObject([{ reason: "schema-too-large" }]);
+    const cyclic: Record<string, unknown> = {};
+    cyclic.items = [cyclic];
+    expect(
+      admitMcpTool(mcpTool({ parametersJsonSchema: cyclic })).rejected,
+    ).toMatchObject([{ reason: "invalid-schema" }]);
   });
 
   it("fails closed for schemas deeper than the admission limit", () => {
@@ -519,6 +558,83 @@ describe("MCP loaded tools rebuilt from history", () => {
       b,
       "mcp_compacted",
       "mcp_valid",
+    ]);
+  });
+
+  it("restores encoded legacy names before discovery and coalesces old and short rows", async () => {
+    const old = "mcp_s6_server_t70_" + "x".repeat(70);
+    const current = shortenMcpToolName(old);
+    const invalidEncoding = old.replace("_t70_", "_t69_");
+    expect(shortenMcpToolName(invalidEncoding)).toBe(invalidEncoding);
+    const menu = new McpToolMenu({
+      history: {
+        listBySession: (sessionId): Promise<MessageWithParts[]> =>
+          Promise.resolve(
+            sessionId === "s"
+              ? [
+                  assistantMessage([
+                    { state: selected({ loaded: [old, a, current] }) },
+                  ]),
+                ]
+              : [],
+          ),
+      },
+    });
+    const scope = { sessionId: "s" };
+    await menu.ensureLoaded(scope);
+    menu.setAvailable([a, current]);
+    expect([...menu.loadedNames(scope)]).toEqual([current, a]);
+    // A model can copy an old full name from a previous selection result.
+    const explicit = createSelectToolsTool(menu);
+    const unavailable = "mcp_s6_server_t70_" + "y".repeat(70);
+    const result = await explicit.execute(
+      { tools: [old, current, unavailable] },
+      toolContext("reload", { sessionId: "other" }),
+    );
+    expect(result.metadata?.mcpSelection).toMatchObject({
+      loaded: [current],
+      alreadyLoaded: [],
+      unknown: [unavailable],
+    });
+    const repeated = await explicit.execute(
+      { tools: [old] },
+      toolContext("again", { sessionId: "other" }),
+    );
+    expect(repeated.metadata?.mcpSelection).toMatchObject({
+      loaded: [],
+      alreadyLoaded: [current],
+      unknown: [],
+    });
+  });
+
+  it("allows queries during a pending load and serializes two writes to the same scope", async () => {
+    const menu = new McpToolMenu();
+    menu.setAvailable([a, b, c]);
+    const started = deferred<undefined>();
+    const release = deferred<undefined>();
+    const entered: string[] = [];
+    const tool = createSelectToolsTool(async (context) => {
+      entered.push(context.callId);
+      if (context.callId === "first") {
+        started.resolve(undefined);
+        await release.promise;
+      }
+      return menu;
+    });
+    const first = tool.execute({ tools: [a, b] }, toolContext("first"));
+    await started.promise;
+    const second = tool.execute({ tools: [b, c] }, toolContext("second"));
+    try {
+      await tool.execute({ query: "find", load: false }, toolContext("query"));
+      expect(entered).toEqual(["first", "query"]);
+    } finally {
+      release.resolve(undefined);
+      await Promise.all([first, second]);
+    }
+    expect([...menu.loadedNames({ sessionId: "session_1" })]).toEqual([
+      a,
+      b,
+      c,
     ]);
   });
 

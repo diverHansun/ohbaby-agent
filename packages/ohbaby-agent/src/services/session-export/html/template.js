@@ -203,7 +203,11 @@
     for (const key of HINT_KEYS) {
       const value = input[key];
       if (typeof value === "string" && value.trim())
-        return value.replace(/\s+/g, " ").trim().slice(0, 240);
+        return value
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 240)
+          .replace(/[\uD800-\uDBFF]$/u, "");
     }
     return "";
   }
@@ -236,7 +240,7 @@
           part.error === undefined
             ? ""
             : `<div class="part-label">Error</div><pre class="error"><code>${escapeHtml(part.error)}</code></pre>`;
-        content = `<details class="tool"><summary><span class="tool-name">${escapeHtml(part.tool)}</span>${hint ? `<span class="tool-hint">${escapeHtml(hint)}</span>` : ""}${status}</summary><div class="tool-body"><div class="part-label">Input</div><pre><code>${escapeHtml(JSON.stringify(part.input, null, 2))}</code></pre>${output}${error}<div class="call-id">Call ID <span>${escapeHtml(part.callId)}</span></div></div></details>`;
+        content = `<details class="tool"><summary><span class="tool-name">${escapeHtml(part.tool.trim() ? part.tool : "(Unnamed tool)")}</span>${hint ? `<span class="tool-hint">${escapeHtml(hint)}</span>` : ""}${status}</summary><div class="tool-body"><div class="part-label">Input</div><pre><code>${escapeHtml(JSON.stringify(part.input, null, 2))}</code></pre>${output}${error}<div class="call-id">Call ID <span>${escapeHtml(part.callId)}</span></div></div></details>`;
         break;
       }
       default:

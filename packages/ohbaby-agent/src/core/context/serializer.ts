@@ -1,3 +1,4 @@
+import { shortenMcpToolName } from "../../mcp/tool-name.js";
 import {
   ModelStateSchema,
   validateNativeProjection,
@@ -22,22 +23,30 @@ const INTERRUPTED_TOOL_RESULT =
 
 export function serializeForLlm(input: {
   readonly modelOrigin?: ModelOrigin;
+  readonly messageRanges?: Map<string, { before: number; after: number }>;
   readonly systemPrompt: string;
   readonly history: readonly MessageWithParts[];
   readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
 }): ModelMessage[] {
-  const systemPrompt = input.systemPrompt;
-  const messages = serializeHistoryMessages(
-    input.history,
-    input.activeReasoningByMessageId,
-    input.modelOrigin,
-  );
-
-  if (systemPrompt.trim() === "") {
-    return messages;
+  const messages: ModelMessage[] = input.systemPrompt.trim()
+    ? [{ role: "system", content: input.systemPrompt }]
+    : [];
+  for (const message of input.history) {
+    const before = messages.length;
+    messages.push(
+      ...serializeMessageForLlm(
+        message,
+        input.activeReasoningByMessageId,
+        input.modelOrigin,
+      ),
+    );
+    if (messages.length > before)
+      input.messageRanges?.set(message.info.id, {
+        before,
+        after: messages.length,
+      });
   }
-
-  return [{ role: "system", content: systemPrompt }, ...messages];
+  return messages;
 }
 
 export function serializeHistoryMessages(
@@ -176,8 +185,19 @@ function serializeAssistantMessage(
       argumentsJson: JSON.stringify(part.state.input),
     })),
   } satisfies ModelMessage;
-  if (modelState !== undefined)
+  if (modelState !== undefined) {
     validateNativeProjection(assistantMessage, modelState.output);
+    // ModelStateSchema.parse produced a private copy. Check original names before
+    // migrating both projections, leaving signed and encrypted items untouched.
+    if (modelState.output.protocol !== "openai-compatible") {
+      for (const item of modelState.output.items) {
+        if (item.type === "tool_use" || item.type === "function_call")
+          item.name = shortenMcpToolName(item.name);
+      }
+    }
+  }
+  for (const call of assistantMessage.toolCalls)
+    call.name = shortenMcpToolName(call.name);
   const reasoning =
     nativePart === undefined
       ? activeReasoningByMessageId?.get(message.info.id)
@@ -196,6 +216,7 @@ function serializeAssistantMessage(
       role: "tool" as const,
       callId: part.callId,
       content: toolResultContent(part),
+      ...(part.state.status === "completed" ? {} : { isError: true }),
     })),
   ];
 }
@@ -231,10 +252,8 @@ function toolResultContent(part: ToolPart): string {
       });
     case "aborted":
       return formatToolResultContentForModel({
-        content:
-          part.state.output === undefined || part.state.output === ""
-            ? part.state.error
-            : `${part.state.output}\n\n${part.state.error}`,
+        content: part.state.output ?? "",
+        abortedError: part.state.error,
         metadata: part.state.metadata,
         tool: part.tool,
       });

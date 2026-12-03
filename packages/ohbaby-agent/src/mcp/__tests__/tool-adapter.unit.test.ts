@@ -49,10 +49,11 @@ describe("adaptMcpTool", () => {
         { content: [], structuredContent },
         { serverName: "fixture", toolName: "measure" },
       );
-      expect(result.metadata).toHaveProperty(
-        "structuredContent",
-        structuredContent,
+      expect(result.output).toBe(
+        `Structured content:\n${JSON.stringify(structuredContent)}`,
       );
+      expect(result.metadata).toHaveProperty("hasStructuredContent", true);
+      expect(result.metadata).not.toHaveProperty("structuredContent");
     },
   );
 
@@ -128,6 +129,29 @@ describe("adaptMcpTool", () => {
     expect(dotted.name).not.toBe(underscored.name);
   });
 
+  it("gives long tools with a shared prefix distinct stable public names and dispatches their original name", async () => {
+    const { client, callTool } = createMockClient("server");
+    const prefix = "x".repeat(69);
+    const result = [prefix + "a", prefix + "b"].map((name) =>
+      adaptMcpTool({ inputSchema: { type: "object" }, name }, client),
+    );
+    expect(result[0].name).toMatch(/^mcp_s6_server_t70_x{33}_[0-9a-f]{12}$/u);
+    expect(result[0].name).not.toBe(result[1].name);
+    await result[0].execute(
+      { key: "v" },
+      {
+        sessionId: "s",
+        messageId: "m",
+        callId: "c",
+        signal: new AbortController().signal,
+      },
+    );
+    expect(callTool).toHaveBeenCalledWith(
+      { name: prefix + "a", arguments: { key: "v" } },
+      expect.anything(),
+    );
+  });
+
   it("uses collision-resistant local names across server and tool boundaries", () => {
     const serverWithUnderscore = adaptMcpTool(
       { inputSchema: { type: "object" }, name: "b" },
@@ -200,13 +224,37 @@ describe("adaptMcpTool", () => {
         server: "server-name",
         tool: "lookup",
         contentTypes: ["text"],
-        structuredContent: { reason: "missing", recordId: "record-42" },
       },
     });
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("Record not found");
+    expect((error as Error).message).toContain("record-42");
+    expect(error).not.toHaveProperty("metadata.structuredContent");
     expect(JSON.stringify(error)).not.toContain("metadata");
     expect(JSON.stringify(error)).not.toContain("record-42");
+  });
+
+  it("returns a diagnostic for an MCP error with no usable content", async () => {
+    const { callTool, client } = createMockClient();
+    callTool.mockResolvedValue({
+      isError: true,
+      content: [{ type: "text", text: "  " }],
+    });
+    const tool = adaptMcpTool(
+      { inputSchema: { type: "object" }, name: "read" },
+      client,
+    );
+    await expect(
+      tool.execute(
+        {},
+        {
+          callId: "call",
+          messageId: "msg",
+          sessionId: "session",
+          signal: new AbortController().signal,
+        },
+      ),
+    ).rejects.toThrow("MCP tool execution failed");
   });
 
   it("forwards execution to the original MCP tool name", async () => {
@@ -247,14 +295,25 @@ describe("adaptMcpTool", () => {
 });
 
 describe("transformMcpResult", () => {
-  it("renders media as inline text and preserves resource URIs without inventing recovery paths", () => {
+  it("omits original media and retains link details and surrounding text", () => {
     const output = transformMcpResult(
       {
         content: [
           { text: "Line 1", type: "text" },
           { data: "abc123", mimeType: "image/png", type: "image" },
           { data: "audio123", mimeType: "audio/wav", type: "audio" },
-          { type: "resource_link", uri: "mcp://records/42", name: "record" },
+          {
+            type: "resource_link",
+            uri: "mcp://records/42",
+            name: "record",
+            description: "recent",
+            mimeType: "application/json",
+          },
+          {
+            type: "resource_link",
+            uri: "data:image/png;base64,hidden-inline-bytes",
+            name: "thumbnail",
+          },
           {
             resource: {
               text: "File text",
@@ -268,13 +327,26 @@ describe("transformMcpResult", () => {
     );
 
     expect(output.output).toContain("Line 1");
-    expect(output.output).toContain("![Image](data:image/png;base64,abc123)");
+    expect(output.output).toContain("cannot view images");
+    expect(output.output).not.toContain("abc123");
     expect(output.output).toContain("[Resource: file:///tmp/example.txt]");
     expect(output.output).toContain("File text");
-    expect(output.output).toContain("[Audio: data:audio/wav;base64,audio123]");
-    expect(output.output).toContain("[Resource: mcp://records/42]");
+    expect(output.output).toContain("cannot play audio");
+    expect(output.output).not.toContain("audio123");
+    expect(output.output).toContain(
+      "[Resource: mcp://records/42]\nrecord\nrecent\napplication/json",
+    );
+    expect(output.output).toContain("[Resource: inline resource]\nthumbnail");
+    expect(output.output).not.toContain("hidden-inline-bytes");
     expect(output.metadata).toMatchObject({
-      contentTypes: ["text", "image", "audio", "resource_link", "resource"],
+      contentTypes: [
+        "text",
+        "image",
+        "audio",
+        "resource_link",
+        "resource_link",
+        "resource",
+      ],
       hasImage: true,
       server: "server",
       source: "mcp",
@@ -297,7 +369,7 @@ describe("transformMcpResult", () => {
     });
   });
 
-  it("keeps structuredContent available for context projection", () => {
+  it("appends distinct structured content once in the tool output", () => {
     const output = transformMcpResult(
       {
         content: [{ text: "structured result", type: "text" }],
@@ -311,10 +383,50 @@ describe("transformMcpResult", () => {
         contentTypes: ["text"],
         server: "server",
         source: "mcp",
-        structuredContent: { count: 1, ids: ["result_1"] },
         tool: "search",
       },
-      output: "structured result",
+      output:
+        'structured result\nStructured content:\n{"count":1,"ids":["result_1"]}',
     });
+  });
+  it("deduplicates only equivalent complete JSON blocks within the comparison allowance", () => {
+    const output = (text: string, structuredContent: unknown): string =>
+      transformMcpResult(
+        {
+          content: [
+            { type: "text", text: "summary" },
+            { type: "text", text },
+          ],
+          structuredContent,
+        },
+        { serverName: "fixture", toolName: "read" },
+      ).output ?? "";
+    expect(
+      output(' { "b": 2, "a": "hello  there" } ', { a: "hello  there", b: 2 }),
+    ).not.toContain("Structured content:");
+    expect(output('{"value":"a  b"}', { value: "a b" })).toContain(
+      "Structured content:",
+    );
+    expect(output("[1,2]", [2, 1])).toContain("Structured content:");
+    expect(output('{"n":9007199254740993}', { n: 9007199254740992 })).toContain(
+      "Structured content:",
+    );
+    expect(output('{"n":0.10000000000000001}', { n: 0.1 })).toContain(
+      "Structured content:",
+    );
+    expect(output('{"n":2,"n":1}', { n: 1 })).toContain("Structured content:");
+    const annotation = { value: "a\uFFF9b" };
+    const visible = output("summary", annotation).split(
+      "Structured content:\n",
+    )[1];
+    expect(visible).not.toContain("\uFFF9");
+    expect(JSON.parse(visible)).toEqual(annotation);
+    const large = { a: "字".repeat(180_000), b: 1 };
+    expect(output(JSON.stringify(large), large)).not.toContain(
+      "Structured content:",
+    );
+    expect(output(JSON.stringify({ b: 1, a: large.a }), large)).toContain(
+      "Structured content:",
+    );
   });
 });

@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../../utils/truncate.js";
 import type {
   MessageManager,
   MessageWithParts,
@@ -141,13 +142,13 @@ export async function collectExecutionFacts(input: {
       : execution.startedAt,
     currentTools: active.slice(0, 20).map(({ part }) => ({
       callId: part.callId,
-      name: part.tool.slice(0, 120),
+      name: sliceHeadSafe(part.tool, 120),
       phase: part.metadata?.execution?.phase ?? "unknown",
       phaseStartedAt: part.metadata?.execution?.phaseStartedAt,
       waitReason: part.metadata?.execution?.waitReason,
     })),
     recentTools: recent.slice(0, 5).map(({ part }) => ({
-      name: part.tool.slice(0, 120),
+      name: sliceHeadSafe(part.tool, 120),
       outcome: part.metadata?.execution?.outcome ?? part.state.status,
       endedAt: part.metadata?.execution?.endedAt,
     })),

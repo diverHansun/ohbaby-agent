@@ -2031,10 +2031,15 @@ describe("createInProcessUiBackendClient", () => {
     }
   });
 
-  it("clears only the removed session cache bucket", async () => {
+  it("reports only retained history when a session is removed", async () => {
     const bus = createBus();
+    const messageManager = createMessageManager({
+      bus,
+      store: createInMemoryMessageStore(),
+    });
     const client = createInProcessUiBackendClient({
       bus,
+      messageManager,
       initialSnapshot: createInitialSnapshotWithTwoSessions(),
       llmClient: createSequentialFakeLLMClient(
         [
@@ -2114,6 +2119,7 @@ describe("createInProcessUiBackendClient", () => {
         },
       });
 
+      await messageManager.removeMessages("session_1");
       bus.publish(SessionEvent.Removed, { sessionId: "session_1" });
 
       await expect(
@@ -2461,7 +2467,7 @@ describe("createInProcessUiBackendClient", () => {
     }
   });
 
-  it("resets model-specific context and cache statistics after switching the default", async () => {
+  it("refreshes model-specific context and preserves session cache statistics after switching the default", async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "ohbaby-cache-reset-"));
     const homeDir = await mkdtemp(join(tmpdir(), "ohbaby-cache-reset-home-"));
     const previousHome = process.env.HOME;
@@ -2676,15 +2682,13 @@ describe("createInProcessUiBackendClient", () => {
       );
 
       expect(beforeReset.promptCacheUsage).toEqual({
+        latestCacheReadShare: 0.5,
         accountedInputTokens: 1_000,
         cacheReadShare: 0.5,
         cacheReadTokens: 500,
         sessionId: "session_1",
       });
-      expect(afterReset.promptCacheUsage).toMatchObject({
-        accountedInputTokens: 0,
-        cacheReadTokens: 0,
-      });
+      expect(afterReset.promptCacheUsage).toEqual(beforeReset.promptCacheUsage);
       const resumed = await client.submitPromptAndWait(
         "Measure after model switch",
         {
@@ -2715,9 +2719,10 @@ describe("createInProcessUiBackendClient", () => {
         "inv_cache_after_new_model_run",
       );
       expect(afterResume.promptCacheUsage).toEqual({
-        accountedInputTokens: 1_000,
+        accountedInputTokens: 2_000,
         cacheReadShare: 0.5,
-        cacheReadTokens: 500,
+        latestCacheReadShare: 0.5,
+        cacheReadTokens: 1_000,
         sessionId: "session_1",
       });
     } finally {
@@ -4110,6 +4115,7 @@ describe("createInProcessUiBackendClient", () => {
       );
 
       expect(beforeCompact.promptCacheUsage).toEqual({
+        latestCacheReadShare: 0.5,
         accountedInputTokens: 100,
         cacheReadShare: 0.5,
         cacheReadTokens: 50,
@@ -4119,6 +4125,7 @@ describe("createInProcessUiBackendClient", () => {
         beforeCompact.promptCacheUsage,
       );
       expect(afterNextRun.promptCacheUsage).toEqual({
+        latestCacheReadShare: 0.2,
         accountedInputTokens: 200,
         cacheReadShare: 0.35,
         cacheReadTokens: 70,
@@ -4677,7 +4684,8 @@ describe("createInProcessUiBackendClient", () => {
       const skillTool = requests[0]?.tools?.find(
         (tool) => tool.name === "skill",
       );
-      expect(skillTool?.description).toContain("code-review");
+      expect(skillTool?.description).toContain("find_skills");
+      expect(skillTool?.description).not.toContain("code-review");
       const toolResultMessage = requests[1]?.messages.at(-1);
       expect(toolResultMessage).toMatchObject({
         role: "tool",
@@ -5756,6 +5764,123 @@ describe("createInProcessUiBackendClient", () => {
         },
       ]),
     );
+  });
+
+  it("pairs invalid tool names and malformed arguments with their results while completing the batch", async () => {
+    const requests: InterfaceProviderRequest[] = [];
+    const directory = await mkdtemp(
+      join(process.cwd(), ".tmp-ohbaby-invalid-tools-"),
+    );
+    await writeFile(
+      join(directory, "fixture.txt"),
+      "read success marker",
+      "utf8",
+    );
+    const names = [
+      "",
+      "   ",
+      "functions.read",
+      "x".repeat(100),
+      "list",
+      "read",
+    ];
+    const client = createInProcessUiBackendClient({
+      llmClient: createSequentialFakeLLMClient(
+        [
+          [
+            {
+              toolCallDeltas: names.map((name, index) => ({
+                index,
+                id: `call_${String(index)}`,
+                name,
+                argumentsDelta:
+                  name === "list" ? "{bad" : '{"file_path":"fixture.txt"}',
+              })),
+              finishReason: "tool_calls",
+            },
+          ],
+          [
+            {
+              toolCallDeltas: [
+                {
+                  index: 0,
+                  id: "call_corrected",
+                  name: "read",
+                  argumentsDelta: '{"file_path":"fixture.txt"}',
+                },
+              ],
+              finishReason: "tool_calls",
+            },
+          ],
+          [{ textDelta: "Done", finishReason: "stop" }],
+        ],
+        requests,
+      ),
+      workdir: directory,
+    });
+    try {
+      await client.submitPromptAndWait("Read fixture");
+      const results =
+        requests[1]?.messages.filter((message) => message.role === "tool") ??
+        [];
+      expect(
+        results.map((message) => [message.callId, message.isError ?? false]),
+      ).toEqual(
+        names.map((_, index) => [
+          `call_${String(index)}`,
+          index !== names.length - 1,
+        ]),
+      );
+      expect(
+        results.find((message) => message.callId === "call_4")?.content,
+      ).toContain("{bad");
+      expect(
+        results.find((message) => message.callId === "call_5")?.content,
+      ).toContain("read success marker");
+      expect(requests[2]?.messages.at(-1)).toMatchObject({
+        role: "tool",
+        callId: "call_corrected",
+      });
+      expect(requests[2]?.messages.at(-1)?.content).toContain(
+        "read success marker",
+      );
+      const snapshot = await client.getSnapshot();
+      const parts = snapshot.sessions[0].messages.flatMap(
+        (message) => message.parts,
+      );
+      for (const [index, name] of names.entries()) {
+        const callId = `call_${String(index)}`;
+        expect(
+          parts.find(
+            (part) => part.type === "tool-call" && part.call.id === callId,
+          ),
+        ).toMatchObject({
+          type: "tool-call",
+          call: { name },
+        });
+        const toolResult = parts.find(
+          (part) =>
+            part.type === "tool-result" && part.result.callId === callId,
+        );
+        if (toolResult?.type !== "tool-result")
+          throw new Error(`Missing result for ${callId}`);
+        if (index < 2)
+          expect(toolResult.result.error).toContain(
+            "Tool name must be non-empty",
+          );
+        else if (index < 4)
+          expect(toolResult.result.error).toContain(`Tool not found: ${name}`);
+        else if (index === 4)
+          expect(toolResult.result.error).toContain(
+            "Invalid JSON in tool arguments",
+          );
+        else expect(toolResult.result.error).toBeUndefined();
+      }
+      expect(snapshot.permissions).toEqual([]);
+    } finally {
+      await client.dispose();
+      await rm(directory, { force: true, recursive: true });
+    }
   });
 
   it("publishes lifecycle terminal reasons on failed prompt run updates", async () => {

@@ -11,11 +11,7 @@ import {
   getStringParam,
   ToolParameterError,
 } from "./utils/params.js";
-import {
-  DEFAULT_OUTPUT_TOKEN_LIMIT,
-  persistDisplayedOutput,
-} from "./utils/output.js";
-import { truncateIfTooLong } from "../utils/truncate.js";
+import { persistDisplayedOutput } from "./utils/output.js";
 import { resolvePathForExisting } from "./utils/context.js";
 import { DEFAULT_SEARCH_LIMIT, FILE_PATH_SCHEMA } from "./utils/text-files.js";
 import { resolveBundledRipgrepPath } from "./utils/ripgrep-search.js";
@@ -98,28 +94,25 @@ export function createGlobTool(): Tool {
           },
         });
         const scanComplete = !scan.stopReason;
-        const rendered = matches.length
-          ? truncateIfTooLong(matches, DEFAULT_OUTPUT_TOKEN_LIMIT).join("\n")
+        const content = matches.length
+          ? matches
           : scanComplete
             ? "No files matched. Project ignore files (.gitignore/.ignore/.rgignore) are applied by default; retry with include_ignored=true or pass an ignored directory directly as path if needed."
             : "No file paths were returned from the scanned portion.";
-        const displayLimited =
-          matches.length > 0 && rendered !== matches.join("\n");
         const notice = scan.stopReason
           ? `\n\nGlob incomplete (${scan.stopReason}). Narrow the pattern or search root.`
           : "";
         return persistDisplayedOutput({
           context,
-          acquired: matches.join("\n") + notice,
-          displayed: rendered + notice,
-          displayLimited,
-          metadata: {
+          content,
+          notice,
+          metadata: (displayLimited) => ({
             count: matches.length,
             truncated: !scanComplete,
             scanComplete,
             displayLimited,
             stopReason: scan.stopReason,
-          },
+          }),
         });
       },
     },

@@ -142,6 +142,7 @@ import {
   SkillRegistry,
   createSkillResourceTool,
   createSkillTool,
+  createFindSkillsTool,
   type SkillLogger,
   type SkillRegistryPort,
   type SkillSearchDirectory,
@@ -344,6 +345,7 @@ export async function loadConfiguredSkillDirectories(input: {
 }
 
 interface ScopedSkillTools {
+  readonly findSkills: Tool;
   readonly skill: Tool;
   readonly skillResource: Tool;
 }
@@ -733,6 +735,7 @@ export async function createUiRuntimeComposition(
     resolveScopedTool(toolName, scope) {
       const viewScope = resolveViewScopeSync(scope);
       const skillTools = skillToolsByView[viewScope];
+      if (toolName === "find_skills") return skillTools?.findSkills;
       if (toolName === "skill") return skillTools?.skill;
       if (toolName === "skill_resource") return skillTools?.skillResource;
       const mcpView = mcpViewFor(viewScope);
@@ -746,7 +749,11 @@ export async function createUiRuntimeComposition(
       const mcpView = mcpViewFor(viewScope);
       const result: Tool[] = [];
       if (skillTools) {
-        result.push(skillTools.skill, skillTools.skillResource);
+        result.push(
+          skillTools.skill,
+          skillTools.skillResource,
+          skillTools.findSkills,
+        );
       }
       if (mcpView.resourceTool) result.push(mcpView.resourceTool);
       if (mcpView.promptTool) result.push(mcpView.promptTool);
@@ -990,7 +997,6 @@ export async function createUiRuntimeComposition(
     readonly sessionId: string;
   }): Promise<readonly ToolDefinition[]> {
     const viewScope = await resolvePromptViewScope(input);
-    await skillRegistryFor(viewScope).refresh?.();
     const mcpView = mcpViewFor(viewScope);
     await mcpView.ensureLoaded();
     const agentName = await resolvePromptAgentName({
@@ -1689,33 +1695,17 @@ export async function createUiRuntimeComposition(
     globalSkillRegistry === projectSkillRegistry
       ? ["global"]
       : ["global", "project"];
-  const skillRevisions = { global: 0, project: 0 };
-  async function refreshSkillToolsFor(
-    scope: SessionConfigScope,
-  ): Promise<void> {
+  for (const scope of skillScopes) {
     const registry = skillRegistryFor(scope);
-    const revision = ++skillRevisions[scope];
-    const skill = await createSkillTool(registry);
-    if (revision !== skillRevisions[scope]) return;
-    const tools = { skill, skillResource: createSkillResourceTool(registry) };
+    const tools = {
+      skill: await createSkillTool(registry),
+      skillResource: createSkillResourceTool(registry),
+      findSkills: createFindSkillsTool(registry, options.permissionState),
+    };
     skillToolsByView[scope] = tools;
     if (globalSkillRegistry === projectSkillRegistry)
       skillToolsByView.project = tools;
   }
-  await Promise.all(skillScopes.map(refreshSkillToolsFor));
-  const skillUnsubscribers = skillScopes.map((scope) =>
-    skillRegistryFor(scope).onChange(() =>
-      refreshSkillToolsFor(scope).catch((error: unknown) => {
-        options.onNotice?.({
-          key: `skill:tool-refresh:${formatUnknown(error)}`,
-          level: "warning",
-          message: formatUnknown(error),
-          title: "Skill tool refresh failed",
-        });
-        throw error;
-      }),
-    ),
-  );
 
   const mcpViews =
     projectMcpView === globalMcpView
@@ -1936,7 +1926,6 @@ export async function createUiRuntimeComposition(
         (input.sessionId
           ? await resolveConfigScopeForSession(input.sessionId)
           : defaultViewScope);
-      await skillRegistryFor(viewScope).refresh?.();
       await mcpViewFor(viewScope).ensureLoaded();
       return (
         await toolScheduler.getAvailableTools({
@@ -2141,9 +2130,6 @@ export async function createUiRuntimeComposition(
       closeAdmission();
       if (disposal) return disposal;
       unsubscribeSessionRemoved();
-      for (const unsubscribe of skillUnsubscribers) {
-        unsubscribe();
-      }
       for (const view of mcpViews) {
         view.unsubscribe?.();
       }

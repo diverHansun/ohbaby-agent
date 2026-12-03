@@ -202,7 +202,7 @@ export interface McpServerPromptDefinition extends McpPromptDefinition {
 
 export interface McpPromptMessage {
   readonly role: string;
-  readonly content: unknown;
+  readonly content: McpContentBlock;
 }
 
 export interface McpGetPromptResult {

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createBus } from "../../../packages/ohbaby-agent/src/bus/index.js";
-import { createPromptCacheUsageTracker } from "../../../packages/ohbaby-agent/src/adapters/ui-inprocess/prompt-cache-usage.js";
+import { createPromptCacheUsageTracker } from "../../fixtures/cache-usage-observer.js";
 import { toModelTools } from "../../../packages/ohbaby-agent/src/core/agents/index.js";
 
 import { type LifecycleResult } from "../../../packages/ohbaby-agent/src/core/lifecycle/index.js";

@@ -222,6 +222,7 @@ describe("final step cache accounting through the in-process runtime", () => {
         accountedInputTokens: input,
         cacheReadTokens: 1_400,
         cacheReadShare: share,
+        latestCacheReadShare: 0.6,
       });
     },
   );
@@ -242,9 +243,10 @@ describe("final step cache accounting through the in-process runtime", () => {
       accountedInputTokens: 4_000,
       cacheReadTokens: 2_400,
       cacheReadShare: 0.6,
+      latestCacheReadShare: 0.6,
     });
     await f.run();
-    expect(await f.cache()).toEqual(before);
+    expect(await f.cache()).toEqual({ ...before, latestCacheReadShare: null });
   });
 
   it.each(["eof", "throw", "complete-then-throw"] as const)(
@@ -283,6 +285,7 @@ describe("final step cache accounting through the in-process runtime", () => {
         accountedInputTokens: 1_000,
         cacheReadTokens: 800,
         cacheReadShare: 0.8,
+        latestCacheReadShare: null,
       });
     },
   );
@@ -311,6 +314,7 @@ describe("final step cache accounting through the in-process runtime", () => {
         accountedInputTokens: 1_000,
         cacheReadTokens: 800,
         cacheReadShare: 0.8,
+        latestCacheReadShare: 0.8,
       });
       await f.client.abortRun("run_1");
       expect((await completion).prompt.status).toBe("interrupted");
@@ -321,6 +325,7 @@ describe("final step cache accounting through the in-process runtime", () => {
         accountedInputTokens: 1_000,
         cacheReadTokens: 800,
         cacheReadShare: 0.8,
+        latestCacheReadShare: null,
       });
     },
   );
@@ -398,6 +403,7 @@ describe("final step cache accounting through the in-process runtime", () => {
         accountedInputTokens: 2_000,
         cacheReadTokens: 1_400,
         cacheReadShare: 0.7,
+        latestCacheReadShare: null,
       });
     },
   );
@@ -410,6 +416,7 @@ describe("final step cache accounting through the in-process runtime", () => {
       accountedInputTokens: 900,
       cacheReadTokens: 0,
       cacheReadShare: 0,
+      latestCacheReadShare: 0,
     });
   });
 
@@ -424,6 +431,7 @@ describe("final step cache accounting through the in-process runtime", () => {
       accountedInputTokens: 1_000,
       cacheReadTokens: 800,
       cacheReadShare: 0.8,
+      latestCacheReadShare: null,
     });
   });
 
@@ -438,6 +446,7 @@ describe("final step cache accounting through the in-process runtime", () => {
       accountedInputTokens: 1_000,
       cacheReadTokens: 800,
       cacheReadShare: 0.8,
+      latestCacheReadShare: 0.8,
     });
   });
 });

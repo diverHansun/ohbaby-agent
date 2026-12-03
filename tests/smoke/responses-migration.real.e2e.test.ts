@@ -2,7 +2,7 @@ import { createRunModel } from "../../packages/ohbaby-agent/src/adapters/ui-runt
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createPromptCacheUsageTracker } from "../../packages/ohbaby-agent/src/adapters/ui-inprocess/prompt-cache-usage.js";
+import { createPromptCacheUsageTracker } from "../fixtures/cache-usage-observer.js";
 import {
   extractCacheUsageEvidence,
   extractCacheErrorCode,

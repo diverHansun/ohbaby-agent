@@ -1,4 +1,10 @@
+import { toolParameterSchema } from "./tool-schema.js";
+import { parseToolArguments } from "./tool-arguments.js";
+import { sanitizeReplayToolName } from "./tool-name.js";
+import { normalizeReplayToolCallIds } from "./tool-call-id.js";
+import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import { ProviderStreamEofError } from "./stream-errors.js";
+import { toolResultText } from "./tool-result-text.js";
 import { ModelRequestValidationError } from "./request-validation-error.js";
 import OpenAI, { APIUserAbortError } from "openai";
 import type {
@@ -65,15 +71,18 @@ function buildRequestParams(
   type PromptCacheWireParams = ChatCompletionCreateParamsStreaming & {
     prompt_cache_key?: string;
   };
+  const origin: ModelOrigin = {
+    provider: options.id,
+    model: request.model,
+    protocol: "openai-compatible",
+    endpoint: options.baseUrl,
+  };
+  const declaredNames = new Set(request.tools?.map((tool) => tool.name));
+  const opaque = new Map<object, true>();
   const params: PromptCacheWireParams = {
     model: request.model,
-    messages: request.messages.map((message) =>
-      projectMessage(message, {
-        provider: options.id,
-        model: request.model,
-        protocol: "openai-compatible",
-        endpoint: options.baseUrl,
-      }),
+    messages: normalizeReplayToolCallIds(request.messages, origin).map(
+      (message) => projectMessage(message, origin, opaque, declaredNames),
     ),
     ...(request.temperature !== undefined
       ? { temperature: request.temperature }
@@ -93,7 +102,7 @@ function buildRequestParams(
       function: {
         name: tool.name,
         description: tool.description,
-        parameters: tool.inputSchema,
+        parameters: toolParameterSchema(tool.inputSchema),
       },
     }));
   }
@@ -102,12 +111,14 @@ function buildRequestParams(
     params.prompt_cache_key = request.promptCache.key;
   }
 
-  return params;
+  return sanitizeWirePayload(params, opaque);
 }
 
 function projectMessage(
   message: ModelMessage,
   origin: ModelOrigin,
+  opaque: Map<object, true>,
+  declaredNames: ReadonlySet<string>,
 ): ChatCompletionMessageParam {
   if (
     !["system", "developer", "user", "assistant", "tool"].includes(
@@ -135,7 +146,7 @@ function projectMessage(
     return {
       role: "tool",
       tool_call_id: message.callId,
-      content,
+      content: typeof content === "string" ? toolResultText(content) : content,
     } as ChatCompletionMessageParam;
   const common = {
     role: message.role,
@@ -148,6 +159,16 @@ function projectMessage(
       throw new Error("Unsupported legacy tool call for Chat provider.");
   }
   const native = nativeOutputForMessage(message, origin);
+  if (native?.protocol === "openai-compatible") {
+    for (const detail of native.reasoningDetails ?? []) {
+      if (
+        detail.type === "reasoning.encrypted" ||
+        (detail.type === "reasoning.text" && detail.signature)
+      ) {
+        opaque.set(detail, true);
+      }
+    }
+  }
   const nativeReasoning =
     native?.protocol === "openai-compatible"
       ? {
@@ -159,7 +180,7 @@ function projectMessage(
               }),
           ...(native.reasoningDetails === undefined
             ? {}
-            : { reasoning_details: structuredClone(native.reasoningDetails) }),
+            : { reasoning_details: native.reasoningDetails }),
         }
       : undefined;
   return {
@@ -170,7 +191,10 @@ function projectMessage(
           tool_calls: message.toolCalls.map((call) => ({
             id: call.callId,
             type: "function",
-            function: { name: call.name, arguments: call.argumentsJson },
+            function: {
+              name: sanitizeReplayToolName(call.name, declaredNames),
+              arguments: parseToolArguments(call.argumentsJson).replayJson,
+            },
           })),
         }),
     ...(nativeReasoning ??
@@ -199,7 +223,10 @@ function buildStreamEvent(
 
   const choice = chunk.choices[0];
   const mappedToolCallDeltas = choice.delta.tool_calls?.map((toolCall) => ({
-    index: toolCall.index,
+    index:
+      Number.isSafeInteger(toolCall.index) && toolCall.index >= 0
+        ? toolCall.index
+        : undefined,
     id: toolCall.id,
     name: toolCall.function?.name,
     argumentsDelta: toolCall.function?.arguments,

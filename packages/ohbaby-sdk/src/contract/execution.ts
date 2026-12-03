@@ -123,9 +123,7 @@ function hasVisibleOutput(message: UiMessage | undefined): boolean {
         return false;
       return part.type === "text" || part.type === "reasoning"
         ? part.text.trim().length > 0
-        : part.type === "tool-call" &&
-            part.call.id.length > 0 &&
-            part.call.name.length > 0;
+        : part.type === "tool-call" && part.call.id.length > 0;
     }) === true
   );
 }

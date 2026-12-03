@@ -39,6 +39,7 @@ describe("renderStatusPanel", () => {
         accountedInputTokens: 10_000,
         cacheReadShare: 0.614,
         cacheReadTokens: 6_140,
+        latestCacheReadShare: 0.8,
         sessionId: "session_1",
       },
       projectRoot: "D:/Projects/app",
@@ -58,8 +59,7 @@ describe("renderStatusPanel", () => {
     expect(panel).toContain("│ Permission auto / default");
     expect(panel).toContain("│ Model    GPT-5.5");
     expect(panel).toContain("│ Context  38.4K / 1M (4%)");
-    expect(panel).toContain("│ Cache    hit 61%");
-    expect(panel).not.toContain("Cache Cache hit");
+    expect(panel).toContain("│ Cache    last request 80% · session 61%");
     expect(panel.indexOf("│ Cache")).toBeGreaterThan(
       panel.indexOf("│ Context"),
     );
@@ -88,20 +88,61 @@ describe("renderStatusPanel", () => {
 
   it.each([
     {
-      expected: "│ Cache    hit —",
+      expected: "│ Cache    last request — · session —",
       promptCacheUsage: {
         accountedInputTokens: 0,
         cacheReadShare: null,
         cacheReadTokens: 0,
+        latestCacheReadShare: null,
         sessionId: "session_1",
       },
     },
     {
-      expected: "│ Cache    hit 0%",
+      expected: "│ Cache    last request 0% · session 0%",
       promptCacheUsage: {
         accountedInputTokens: 100,
         cacheReadShare: 0,
         cacheReadTokens: 0,
+        latestCacheReadShare: 0,
+        sessionId: "session_1",
+      },
+    },
+    {
+      expected: "│ Cache    last request 0% · session 40%",
+      promptCacheUsage: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        latestCacheReadShare: 0,
+        sessionId: "session_1",
+      },
+    },
+    {
+      expected: "│ Cache    last request — · session 40%",
+      promptCacheUsage: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        latestCacheReadShare: null,
+        sessionId: "session_1",
+      },
+    },
+    {
+      expected: "│ Cache    last request — · session 40%",
+      promptCacheUsage: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        sessionId: "session_1",
+      },
+    },
+    {
+      expected: "│ Cache    last request — · session 40%",
+      promptCacheUsage: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        latestCacheReadShare: 1.5,
         sessionId: "session_1",
       },
     },

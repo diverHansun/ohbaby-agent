@@ -1,3 +1,4 @@
+import { parseToolArguments } from "./tool-arguments.js";
 import { z } from "zod";
 import type { ModelMessage } from "./types.js";
 
@@ -182,7 +183,7 @@ export function nativeProjection(output: NativeOutput): {
         calls.push({
           callId: item.call_id,
           name: item.name,
-          arguments: JSON.parse(item.arguments) as Record<string, unknown>,
+          arguments: parseToolArguments(item.arguments).input,
         });
     }
   }
@@ -193,7 +194,7 @@ function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object")
     return `{${Object.entries(value)
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
       .join(",")}}`;
   return JSON.stringify(value);
@@ -214,7 +215,7 @@ export function validateNativeProjection(
   const calls = (message.toolCalls ?? []).map((call) => ({
     callId: call.callId,
     name: call.name,
-    arguments: JSON.parse(call.argumentsJson) as Record<string, unknown>,
+    arguments: parseToolArguments(call.argumentsJson).input,
   }));
   if (
     text !== projection.text ||

@@ -1,3 +1,4 @@
+import { cancelledAfterToolReturn, guardToolOutput } from "./output-guard.js";
 import { CallDelivery, ToolDeliveryError } from "./delivery.js";
 import { RunCleanupTracker, type ToolCleanupState } from "./run-cleanup.js";
 import {
@@ -757,9 +758,11 @@ export function createToolScheduler(
   function makeCancelledResult(
     call: ToolCall,
     message = "Tool call was cancelled",
+    knownResult?: ToolCallResult,
   ): ToolCallResult {
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
+      ...(knownResult && cancelledAfterToolReturn(knownResult)),
       error: createError("CancelledError", message),
     });
   }
@@ -1668,8 +1671,9 @@ export function createToolScheduler(
     let capacity: CapacityLease | undefined;
     let resourceLease: ResourceLease | undefined;
     let invoked = false;
+    let environment: ToolExecutionEnvironment | undefined;
     try {
-      const environment = executionEnvironmentFor(prepared);
+      environment = executionEnvironmentFor(prepared);
       let params = executionParamsFor(prepared);
       const admission = trustedToolAdmission(tool);
       const capacityKind =
@@ -1787,8 +1791,19 @@ export function createToolScheduler(
         },
       );
       if (isStopped(call, controller)) return makeCancelledResult(call);
+      const bounded = await guardToolOutput(
+        call.toolName,
+        {
+          ...output,
+          callId: call.callId,
+          status: "success",
+        },
+        environment,
+      );
+      if (isStopped(call, controller))
+        return makeCancelledResult(call, undefined, bounded);
       transition(call, "success");
-      return makeResult(call, "success", output);
+      return makeResult(call, "success", bounded);
     } catch (error) {
       if (error instanceof ToolDeliveryError) throw error;
       if (error instanceof AdmissionChangedError) throw error;
@@ -1807,20 +1822,35 @@ export function createToolScheduler(
         controller.signal.aborted
       )
         return makeCancelledResult(call);
+      const bounded = await guardToolOutput(
+        call.toolName,
+        {
+          callId: call.callId,
+          status: "error",
+          metadata:
+            isRecord(error) && isRecord(error.metadata)
+              ? { ...error.metadata, uiToolSource: tool.source }
+              : undefined,
+          error: createError(
+            "ExecutionError",
+            error instanceof ResourceUnavailableError
+              ? "Tool not executed: a previous operation has unconfirmed cleanup and related resources remain protected. Continue independent work; if blocked, explain the reason to the user; do not automatically retry, poll, or repeatedly kill."
+              : errorMessage(error),
+            error,
+          ),
+        },
+        environment,
+      );
+      if (isStopped(call, controller))
+        return makeCancelledResult(
+          call,
+          undefined,
+          // Set synchronously when executeToolWithTimeout takes ownership.
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+          invoked ? bounded : undefined,
+        );
       transition(call, "error");
-      return makeResult(call, "error", {
-        metadata:
-          isRecord(error) && isRecord(error.metadata)
-            ? { ...error.metadata, uiToolSource: tool.source }
-            : undefined,
-        error: createError(
-          "ExecutionError",
-          error instanceof ResourceUnavailableError
-            ? "Tool not executed: a previous operation has unconfirmed cleanup and related resources remain protected. Continue independent work; if blocked, explain the reason to the user; do not automatically retry, poll, or repeatedly kill."
-            : errorMessage(error),
-          error,
-        ),
-      });
+      return makeResult(call, "error", bounded);
     } finally {
       // Ownership can be transferred synchronously by the invocation callback.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -1869,7 +1899,9 @@ export function createToolScheduler(
     toolName: string,
     scope?: ToolResolutionScope,
   ): Tool | undefined {
-    return options.resolveScopedTool?.(toolName, scope) ?? registry.get(toolName);
+    return (
+      options.resolveScopedTool?.(toolName, scope) ?? registry.get(toolName)
+    );
   }
 
   function categoryForTool(
@@ -2053,7 +2085,13 @@ export function createToolScheduler(
     { readonly prepared: PreparedCall } | { readonly result: ToolCallResult }
   > {
     await requestDeliveries.get(request)?.update({ phase: "preparing" });
-    const basicError = validateBasicRequest(request);
+    const basicError =
+      validateBasicRequest(request) ??
+      (request.parseError === undefined
+        ? null
+        : createError("ValidationError", request.parseError, {
+            rawArgumentsExcerpt: request.rawArgumentsExcerpt,
+          }));
     if (basicError)
       return { result: makeImmediateErrorResult(request, basicError) };
     const resolutionScope: ToolResolutionScope = {
@@ -2503,12 +2541,14 @@ export function createToolScheduler(
       prepareCall(call, index),
     );
     const plannedTools = batchCalls.map((call) =>
-      lookupTool(call.toolName, {
-        runId: call.runId,
-        sessionId: call.sessionId,
-        contextScopeId: call.contextScopeId,
-        configScope: call.configScope,
-      }),
+      call.parseError !== undefined || !call.toolName.trim()
+        ? undefined
+        : lookupTool(call.toolName, {
+            runId: call.runId,
+            sessionId: call.sessionId,
+            contextScopeId: call.contextScopeId,
+            configScope: call.configScope,
+          }),
     );
     const resolvedPlans: (
       | { tool?: Tool; resources?: readonly ResourceAccess[] }
@@ -2516,6 +2556,11 @@ export function createToolScheduler(
     )[] = [];
     const plans = batchCalls.map(async (call, index) => {
       const tool = plannedTools[index];
+      if (call.parseError !== undefined || !call.toolName.trim()) {
+        const plan = { tool, resources: [] };
+        resolvedPlans[index] = plan;
+        return plan;
+      }
       let resources: readonly ResourceAccess[] | undefined;
       const signal = controllers.get(identity(call))?.signal ?? call.signal;
       try {
@@ -2618,7 +2663,8 @@ export function createToolScheduler(
 
     getCategory(toolName: string): ToolCategory | undefined {
       const scoped = options.resolveScopedTool?.(toolName);
-      if (scoped && scoped !== registry.get(toolName)) return inferToolCategory(scoped);
+      if (scoped && scoped !== registry.get(toolName))
+        return inferToolCategory(scoped);
       return registry.getCategory(toolName);
     },
 
@@ -2631,7 +2677,9 @@ export function createToolScheduler(
       };
       const tools = await configuredToolsFor(input.agentName, resolutionScope);
       const scopedTools = options.listScopedTools?.(resolutionScope) ?? [];
-      const scopedByName = new Map(scopedTools.map((tool) => [tool.name, tool]));
+      const scopedByName = new Map(
+        scopedTools.map((tool) => [tool.name, tool]),
+      );
       const merged: ToolDefinition[] = [];
       const seen = new Set<string>();
       for (const definition of registry.getAvailableTools({

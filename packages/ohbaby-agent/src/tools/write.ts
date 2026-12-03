@@ -42,7 +42,11 @@ export function createWriteTool(): Tool {
         properties: {
           content: { type: "string" },
           dry_run: { type: "boolean" },
-          expected_mtime_ms: { type: "number" },
+          expected_mtime_ms: {
+            type: "number",
+            description:
+              "When overwriting a file, pass the mtimeMs from its last read. Omit when creating a file.",
+          },
           file_path: FILE_PATH_SCHEMA,
         },
         required: ["file_path", "content"],

@@ -1,3 +1,6 @@
+import { toUSVString } from "node:util";
+import { sliceHeadSafe } from "./truncate.js";
+
 export interface FormatOptions {
   readonly maxLineLength?: number;
   readonly startLine?: number;
@@ -12,10 +15,14 @@ export function formatWithLineNumbers(
   const lines: string[] =
     typeof content === "string" ? content.split(/\r?\n/u) : Array.from(content);
   const startLine = options.startLine ?? 1;
-  const maxLineLength = options.maxLineLength ?? DEFAULT_MAX_LINE_LENGTH;
+  const maxLineLength = Math.max(
+    1,
+    Math.floor(options.maxLineLength ?? DEFAULT_MAX_LINE_LENGTH),
+  );
   const formatted: string[] = [];
 
-  for (const [index, line] of lines.entries()) {
+  for (const [index, rawLine] of lines.entries()) {
+    const line = toUSVString(rawLine);
     const lineNumber = startLine + index;
     if (line.length <= maxLineLength) {
       formatted.push(`${String(lineNumber)}: ${line}`);
@@ -23,9 +30,11 @@ export function formatWithLineNumbers(
     }
 
     for (let offset = 0, part = 1; offset < line.length; part += 1) {
-      const chunk = line.slice(offset, offset + maxLineLength);
+      // A single code point can occupy two units even at a line width of one.
+      const rest = line.slice(offset);
+      const chunk = sliceHeadSafe(rest, maxLineLength) || rest.slice(0, 2);
       formatted.push(`${String(lineNumber)}.${String(part)}: ${chunk}`);
-      offset += maxLineLength;
+      offset += chunk.length;
     }
   }
 

@@ -128,6 +128,9 @@ describe("serializeForLlm database metadata projection", () => {
       type: "text",
       text: "Look up all three records",
     });
+    const omittedMedia = Buffer.from("fixture-media-original").toString(
+      "base64",
+    );
     const largeOutput = "stable-large-result-".repeat(3000);
     const structuredContent = {
       reason: "missing-record",
@@ -155,7 +158,25 @@ describe("serializeForLlm database metadata projection", () => {
                 content: [{ type: "text", text: "Record not found" }],
                 structuredContent,
               }
-            : { content: [{ type: "text", text: largeOutput }] },
+            : {
+                content:
+                  params?.key === "one"
+                    ? [
+                        { type: "text", text: "media before" },
+                        {
+                          type: "image",
+                          mimeType: "image/png",
+                          data: omittedMedia,
+                        },
+                        {
+                          type: "audio",
+                          mimeType: "audio/wav",
+                          data: omittedMedia,
+                        },
+                        { type: "text", text: largeOutput },
+                      ]
+                    : [{ type: "text", text: largeOutput }],
+              },
         ),
     };
     const tool = adaptMcpTool(
@@ -278,7 +299,23 @@ describe("serializeForLlm database metadata projection", () => {
     for (const result of sentResults.slice(1))
       expect(result.content).toContain(largeOutput);
 
+    const mediaResult = sentResults[1].content;
+    expect(mediaResult).toMatch(
+      /^media before\n\[Image omitted:[^\n]+\n\[Audio omitted:[^\n]+\nstable-large-result-/u,
+    );
+    expect(mediaResult).not.toContain(omittedMedia);
     const history = await messageManager.listBySession("session_1");
+    const mediaUi = history
+      .flatMap((message) => messageToUiMessage(message)?.parts ?? [])
+      .find(
+        (part) =>
+          part.type === "tool-result" && part.result.callId === "call_one",
+      );
+    if (mediaUi?.type !== "tool-result")
+      throw new Error("expected saved MCP result");
+    expect(mediaUi.result.output).toContain("[Image omitted:");
+    expect(mediaUi.result.output).toContain("[Audio omitted:");
+    expect(mediaUi.result.output).not.toContain(omittedMedia);
     const parts = history
       .flatMap((message) => message.parts)
       .filter((part) => part.type === "tool");
@@ -292,7 +329,7 @@ describe("serializeForLlm database metadata projection", () => {
         isError: true,
         source: "mcp",
         contentTypes: ["text"],
-        structuredContent,
+        hasStructuredContent: true,
       },
     });
     const before = serializeHistoryMessages(history);
@@ -510,7 +547,12 @@ describe("serializeForLlm database metadata projection", () => {
           },
         ],
       },
-      { role: "tool", callId: "call_saved", content: "file missing" },
+      {
+        role: "tool",
+        callId: "call_saved",
+        content: "file missing",
+        isError: true,
+      },
     ]);
     const summary = serializeHistory(history, {
       includeModelContext: false,
@@ -542,7 +584,12 @@ describe("serializeForLlm database metadata projection", () => {
           },
         ],
       },
-      { role: "tool", callId: "call_saved", content: "file missing" },
+      {
+        role: "tool",
+        callId: "call_saved",
+        content: "file missing",
+        isError: true,
+      },
     ]);
     expect(
       serializeHistory(afterRetirement, {
@@ -726,6 +773,7 @@ describe("serializeForLlm database metadata projection", () => {
       },
       {
         role: "tool",
+        isError: true,
         callId: "call_bash",
         content:
           '<tool_metadata>\n{"exitCode":1,"signal":null}\n</tool_metadata>',
@@ -757,7 +805,8 @@ describe("serializeForLlm database metadata projection", () => {
       state: {
         status: "aborted",
         input: { command: "long-job" },
-        output: "partial stdout",
+        output:
+          "The tool had already returned this result before the run was stopped.\n\nknown output",
         error: "Tool execution aborted by user",
         metadata: {
           exitCode: 130,
@@ -786,7 +835,12 @@ describe("serializeForLlm database metadata projection", () => {
     if (typeof result?.content !== "string")
       throw new Error("Expected aborted tool text");
     for (const text of [result.content, summaryBefore]) {
-      expect(text.match(/partial stdout/g)).toHaveLength(1);
+      expect(text.match(/known output/g)).toHaveLength(1);
+      expect(
+        text.match(
+          /The tool had already returned this result before the run was stopped\./g,
+        ),
+      ).toHaveLength(1);
       expect(text.match(/Tool execution aborted by user/g)).toHaveLength(1);
       expect(text).toContain('"exitCode":130');
       expect(text).not.toContain("private-path");
@@ -874,12 +928,14 @@ describe("serializeForLlm database metadata projection", () => {
       },
       {
         role: "tool",
+        isError: true,
         callId: "call_pending_write",
         content:
           "Tool execution was interrupted before a durable result was recorded. Side effects may have occurred; verify before retrying.",
       },
       {
         role: "tool",
+        isError: true,
         callId: "call_running_shell",
         content:
           "Tool execution was interrupted before a durable result was recorded. Side effects may have occurred; verify before retrying.",

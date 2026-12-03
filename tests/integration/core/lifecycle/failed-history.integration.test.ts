@@ -141,6 +141,33 @@ function fixture(
 const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
 
 describe("failed model history persistence", () => {
+  it.each([{ index: 0 }, {}])(
+    "rejects an ambiguous tool fragment %j before executing any calls",
+    async (fragment) => {
+      const f = fixture([
+        {
+          toolCallDeltas: [
+            { index: 0, id: "A", name: "read", argumentsDelta: "{}" },
+            { index: 0, id: "B", name: "read", argumentsDelta: '{"path":' },
+          ],
+        },
+        {
+          toolCallDeltas: [{ ...fragment, argumentsDelta: '"file"}' }],
+          finishReason: "tool_calls",
+        },
+      ]);
+      const { result } = await f.run();
+      expect(result.terminalReason).toBe("provider_stream_interrupted");
+      expect(result.failureCause).toMatchObject({ source: "protocol" });
+      expect(f.execute).not.toHaveBeenCalled();
+      expect(
+        (await f.manager.listBySession("session"))
+          .flatMap((message) => message.parts)
+          .some((part) => part.type === "tool"),
+      ).toBe(false);
+    },
+  );
+
   it.each([
     {
       finishReason: "length" as const,
@@ -324,20 +351,50 @@ describe("failed model history persistence", () => {
     ).not.toContain("unsafe partial");
   });
 
-  it("does not retry or execute malformed tool arguments", async () => {
-    const f = fixture([
-      { textDelta: "attempting tool call" },
-      {
-        toolCallDeltas: [
-          { index: 0, id: "tool", name: "write", argumentsDelta: "{" },
-        ],
-        finishReason: "tool_calls",
-      },
-    ]);
+  it("treats malformed arguments as a tool error without retrying the model step", async () => {
+    const f = fixture(
+      [
+        { textDelta: "attempting tool call" },
+        {
+          toolCallDeltas: [
+            { index: 0, id: "tool", name: "write", argumentsDelta: "{" },
+          ],
+          finishReason: "tool_calls",
+        },
+      ],
+      undefined,
+      [{ textDelta: "I can correct the arguments.", finishReason: "stop" }],
+    );
+    f.execute.mockImplementation(async (batch) => {
+      const call = batch.calls[0];
+      expect(call).toMatchObject({
+        callId: "tool",
+        params: {},
+        rawArgumentsExcerpt: "{",
+        parseError: "Invalid JSON in tool arguments.",
+      });
+      const failure = {
+        callId: "tool",
+        status: "error" as const,
+        error: {
+          type: "ValidationError" as const,
+          message: "Invalid JSON in tool arguments.",
+        },
+        execution: {
+          phase: "ended" as const,
+          createdAt: 1,
+          phaseStartedAt: 2,
+          endedAt: 2,
+          outcome: "error" as const,
+        },
+      };
+      await batch.observer?.onCallSettled(call, 0, failure);
+      return [failure];
+    });
     const { result, events } = await f.run();
-    expect(result.terminalReason).toBe("tool_parse_failure");
+    expect(result.success).toBe(true);
     expect(events.some((event) => event.type === "llm:retrying")).toBe(false);
-    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.execute).toHaveBeenCalledOnce();
   });
 
   it("persists an ordinary failed tool's partial output through the lifecycle state conversion", async () => {

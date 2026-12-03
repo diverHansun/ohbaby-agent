@@ -6,7 +6,11 @@ import {
   opaqueFingerprints,
   type AssemblyRecord,
 } from "./agent-loop-assembly.js";
-import { summarizeWire, publicWire } from "./agent-loop-observer.js";
+import {
+  summarizeWire,
+  publicWire,
+  wireReplaysTool,
+} from "./agent-loop-observer.js";
 import type { PreparedModelRequest } from "../../packages/ohbaby-agent/src/core/context/index.js";
 
 const request: PreparedModelRequest = {
@@ -28,7 +32,7 @@ describe("real lifecycle assembly observation", () => {
     const record = {
       sequence: 1,
       sessionId: "s",
-      shape: requestShape(request),
+      shape: requestShape({ ...request, inputIds: ["persisted-user-message"] }),
     } as AssemblyRecord;
     expect(
       matchAssembly([record], { ...request, sessionId: "s" }).matchesPrepared,
@@ -58,6 +62,49 @@ describe("real lifecycle assembly observation", () => {
       ).matchesPrepared,
     ).toBe(false);
     expect(JSON.stringify(record)).not.toContain("private");
+  });
+  it("checks the Chat call and result under their rewritten wire ID", () => {
+    const callId = "call-ef477083-8732-4b35-b9d1-8453860fb1e2";
+    const replayId = "call-ef477083-8732-4b35-b9d1-84_60cc82e0";
+    const chat = {
+      ...request,
+      messages: request.messages.map((message) => {
+        if (message.role === "assistant")
+          return {
+            ...message,
+            toolCalls: message.toolCalls?.map((call) => ({ ...call, callId })),
+          };
+        return message.role === "tool" ? { ...message, callId } : message;
+      }),
+      sessionId: "s",
+    };
+    const assembly = matchAssembly([], chat, {
+      provider: "zenmux",
+      model: "fixture",
+      protocol: "openai-compatible",
+      endpoint: "https://example.com/v1",
+    });
+    const wire = summarizeWire({
+      messages: [
+        { role: "assistant", tool_calls: [{ id: replayId }] },
+        { role: "tool", tool_call_id: replayId, content: "result" },
+      ],
+    });
+    const observed = {
+      sequence: 1,
+      assembly,
+      exhausted: true,
+      nativeCount: 0,
+      finishes: [],
+      outputCharacters: 0,
+      http: [wire],
+    };
+    expect(assembly.shape.calls[0].callId).toBe(callId);
+    expect(assembly.chatReplay?.calls[0].callId).toBe(replayId);
+    expect(wireReplaysTool(observed, wire, callId)).toBe(true);
+    expect(wireReplaysTool(observed, { ...wire, results: [] }, callId)).toBe(
+      false,
+    );
   });
   it.each([
     {

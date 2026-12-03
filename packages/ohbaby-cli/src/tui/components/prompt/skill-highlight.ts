@@ -39,7 +39,9 @@ export function rowPieces(
   showCursor: boolean,
 ): readonly RowPiece[] {
   const nameEnd =
-    row.line === 0 ? Math.min(row.text.length, Math.max(0, skillEnd - row.offset)) : 0;
+    row.line === 0
+      ? Math.min(row.text.length, Math.max(0, skillEnd - row.offset))
+      : 0;
   const cursorStart = showCursor ? row.cursorStart : undefined;
   const cursorEnd = cursorStart === undefined ? undefined : row.cursorEnd;
   const cuts = [

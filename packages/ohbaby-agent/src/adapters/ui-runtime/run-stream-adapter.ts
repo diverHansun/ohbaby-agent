@@ -461,9 +461,9 @@ export function startRunStreamProjection(
   async function handleToolStart(event: StreamBridgeEvent): Promise<void> {
     const data = eventData(event);
     const callId = typeof data.callId === "string" ? data.callId : "";
-    const toolName = typeof data.toolName === "string" ? data.toolName : "";
+    const toolName = data.toolName;
     const params = isRecord(data.params) ? data.params : {};
-    if (callId === "" || toolName === "") {
+    if (callId === "" || typeof toolName !== "string") {
       return;
     }
     if (HIDDEN_TRANSCRIPT_TOOLS.has(toolName)) {

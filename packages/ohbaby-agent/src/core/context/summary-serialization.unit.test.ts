@@ -1,3 +1,4 @@
+import { McpToolExecutionError } from "../../mcp/errors.js";
 import { expect, it } from "vitest";
 import type { MessageWithParts, ToolPart } from "../message/index.js";
 import { CONTEXT_SUMMARY_PREAMBLE } from "./compression-prompt.js";
@@ -207,4 +208,78 @@ it("wraps an existing summary once without changing its stored body", () => {
       },
     ]),
   ).toEqual([]);
+});
+
+it("replays legacy MCP values once and budgets escaped metadata in chat and summary", () => {
+  const project = (state: ToolPart["state"]): string => {
+    const sample = history("mcp_tool", state);
+    const chat = serializeHistoryMessages(sample).at(-1)?.content;
+    if (typeof chat !== "string") throw new Error("missing tool result");
+    expect(
+      serializeHistory(sample, { includeToolContext: true })
+        .split("\n")
+        .slice(1)
+        .join("\n"),
+    ).toBe(chat);
+    expect(Buffer.byteLength(chat)).toBeLessThanOrEqual(65536);
+    return chat;
+  };
+  for (const value of [false, 0, "", null, { b: 2, a: 1 }]) {
+    const metadata = {
+      source: "mcp",
+      server: "test",
+      tool: "lookup",
+      structuredContent: value,
+    };
+    const unique = project({
+      status: "completed",
+      input: {},
+      metadata,
+      output: "summary",
+    });
+    expect(unique).toContain(`"structuredContent":${JSON.stringify(value)}`);
+    const text =
+      value && typeof value === "object"
+        ? '{"a":1,"b":2}'
+        : JSON.stringify(value);
+    expect(
+      project({ status: "completed", input: {}, metadata, output: text }),
+    ).not.toContain("structuredContent");
+    const wrapped = new McpToolExecutionError(
+      metadata.server,
+      metadata.tool,
+      new Error(text),
+    );
+    const error = JSON.stringify({
+      status: "error",
+      error: { type: "ExecutionError", message: wrapped.message },
+    });
+    expect(
+      project({
+        status: "error",
+        input: {},
+        metadata: { ...metadata, isError: true },
+        error,
+      }),
+    ).not.toContain("structuredContent");
+  }
+  const chat = project({
+    input: {},
+    status: "completed",
+    output: "head" + "界".repeat(80000) + "tail",
+    metadata: {
+      source: "mcp",
+      server: "test",
+      structuredContent: { data: '\\"'.repeat(80_000) },
+    },
+  });
+  expect(chat).toContain("head");
+  expect(chat).toContain("tail");
+  expect(chat.endsWith("</tool_metadata>")).toBe(true);
+  const encoded = chat
+    .split("<tool_metadata>\n")[1]
+    .split("\n</tool_metadata>")[0];
+  const projected = JSON.parse(encoded) as Record<string, unknown>;
+  expect(projected.server).toBe("test");
+  expect(typeof projected.structuredContent).toBe("string");
 });

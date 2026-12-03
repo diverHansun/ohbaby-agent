@@ -1,3 +1,5 @@
+import { parseToolArguments } from "../providers/tool-arguments.js";
+import { sliceHeadSafe } from "../providers/sanitize-unicode.js";
 import { randomUUID } from "node:crypto";
 import { ModelRequestValidationError } from "../providers/request-validation-error.js";
 import { agentStepRetry, providerErrorDetail } from "./provider-error.js";
@@ -73,14 +75,78 @@ import {
 import type { ReasoningConfig } from "../config/types.js";
 import { resolvePromptCacheRequest } from "./prompt-cache.js";
 import type {
+  InterfaceProviderToolCallDelta,
   ModelToolDefinition,
   LLMRequestPurpose,
 } from "../providers/index.js";
 
 interface AccumulatedToolCall {
+  providerIndex?: number;
   callId: string;
-  name: string;
+  name?: string;
   argumentsJson: string;
+}
+
+function appendToolCallDelta(
+  slots: Map<number, AccumulatedToolCall>,
+  delta: InterfaceProviderToolCallDelta,
+): void {
+  const { index, id, name, argumentsDelta } = delta;
+  if (name !== undefined && typeof name !== "string")
+    throw new ProviderStreamInterruptedError(
+      new Error("Tool call name must be a string."),
+      "protocol",
+    );
+  if (!id && !argumentsDelta && !name) {
+    if (name !== "" || index === undefined) return;
+    // An explicit blank may introduce a call. On an existing index it is a heartbeat.
+    const existing = Array.from(slots.values()).filter(
+      (slot) => slot.providerIndex === index,
+    );
+    if (existing.length) {
+      if (existing.length === 1) existing[0].name ??= "";
+      return;
+    }
+  }
+  const compatible = Array.from(slots.values()).filter(
+    (slot) =>
+      (index === undefined ||
+        slot.providerIndex === undefined ||
+        slot.providerIndex === index) &&
+      (!id || !slot.callId || slot.callId === id),
+  );
+  const hasIdentity = index !== undefined || !!id;
+  // Compatible but unidentified slots cannot override a positive ID or index match.
+  const candidates = hasIdentity
+    ? compatible.filter(
+        (slot) =>
+          (index !== undefined && slot.providerIndex === index) ||
+          (id && slot.callId === id),
+      )
+    : compatible;
+  let slot = candidates.at(0);
+  if (
+    candidates.length > 1 ||
+    (!slot && (compatible.length > 0 || (!hasIdentity && !name))) ||
+    (slot?.name && name && (!hasIdentity || name !== slot.name))
+  ) {
+    throw new ProviderStreamInterruptedError(
+      new Error("Ambiguous tool call fragment identity"),
+      "protocol",
+    );
+  }
+  if (!slot) {
+    // Keep the numeric snapshot index stable even when the wire omits or reuses it.
+    let snapshotIndex =
+      index !== undefined && !slots.has(index) ? index : slots.size;
+    while (slots.has(snapshotIndex)) snapshotIndex++;
+    slot = { callId: "", argumentsJson: "" };
+    slots.set(snapshotIndex, slot);
+  }
+  if (index !== undefined) slot.providerIndex = index;
+  if (id) slot.callId = id;
+  if (name || slot.name === undefined) slot.name = name;
+  if (argumentsDelta) slot.argumentsJson += argumentsDelta;
 }
 
 function toStreamingTokenUsage(usage: TokenUsage): StreamingTokenUsage {
@@ -112,7 +178,7 @@ function sortedToolCalls(
     .map(([index, call]) => ({
       index,
       callId: call.callId,
-      name: call.name,
+      name: call.name ?? "",
       argumentsJson: call.argumentsJson,
     }));
 }
@@ -190,15 +256,20 @@ function parseToolCalls(
   accumulatedToolCalls: Map<number, AccumulatedToolCall>,
 ): ParsedToolCall[] {
   return Array.from(accumulatedToolCalls.values()).map((call) => {
-    try {
-      return {
-        callId: call.callId,
-        name: call.name,
-        arguments: JSON.parse(call.argumentsJson) as Record<string, unknown>,
-      };
-    } catch (error) {
-      throw new ToolCallParseError(call.name, error);
-    }
+    if (call.name === undefined)
+      throw new Error("Tool call is missing a string name.");
+    const parsed = parseToolArguments(call.argumentsJson);
+    return {
+      callId: call.callId,
+      name: call.name,
+      arguments: parsed.input,
+      ...(parsed.parseError === undefined
+        ? {}
+        : {
+            parseError: parsed.parseError,
+            rawArgumentsExcerpt: sliceHeadSafe(call.argumentsJson, 1024),
+          }),
+    };
   });
 }
 
@@ -226,20 +297,28 @@ export function resolvePreparedRequestSettings(
   const config = client.config;
   const snapshot = input.reasoning;
   const model = input.modelId ?? config.model;
+  const reasoning = resolveRequestReasoning({
+    ...config,
+    model,
+    ...(snapshot && "explicit" in snapshot
+      ? { reasoning: snapshot }
+      : { override: snapshot }),
+    purpose: "agent-step",
+  });
+  const capabilities = client.provider.conversationUpdateCapabilities?.(
+    model,
+    reasoning,
+  );
   return Object.freeze({
     model,
     maxTokens: config.maxTokens,
     ...(config.temperature === undefined
       ? {}
       : { temperature: config.temperature }),
-    reasoning: resolveRequestReasoning({
-      ...config,
-      model,
-      ...(snapshot && "explicit" in snapshot
-        ? { reasoning: snapshot }
-        : { override: snapshot }),
-      purpose: "agent-step",
-    }),
+    reasoning,
+    ...(capabilities?.effort || capabilities?.tools
+      ? { conversationCapabilities: capabilities }
+      : {}),
   });
 }
 
@@ -481,6 +560,12 @@ export async function* streamResponse(
       const opening = provider.streamResponse({
         model: options?.preparedSettings?.model ?? config.model,
         messages,
+        ...(options?.preparedSettings?.conversationProjection
+          ? {
+              conversationProjection:
+                options.preparedSettings.conversationProjection,
+            }
+          : {}),
         ...((options?.preparedSettings ?? config).temperature === undefined
           ? {}
           : { temperature: (options?.preparedSettings ?? config).temperature }),
@@ -599,34 +684,8 @@ export async function* streamResponse(
 
         // Accumulate tool call fragments
         if (event.toolCallDeltas) {
-          for (const toolCall of event.toolCallDeltas) {
-            const index = toolCall.index;
-
-            // Create new tool call entry if first fragment
-            if (!accumulatedToolCalls.has(index)) {
-              accumulatedToolCalls.set(index, {
-                callId: toolCall.id ?? "",
-                name: toolCall.name ?? "",
-                argumentsJson: "",
-              });
-            }
-
-            // Accumulate fragments into the tool call
-            const accumulated = accumulatedToolCalls.get(index);
-            if (!accumulated) {
-              continue;
-            }
-
-            if (toolCall.id) {
-              accumulated.callId = toolCall.id;
-            }
-            if (toolCall.name) {
-              accumulated.name = toolCall.name;
-            }
-            if (toolCall.argumentsDelta) {
-              accumulated.argumentsJson += toolCall.argumentsDelta;
-            }
-          }
+          for (const delta of event.toolCallDeltas)
+            appendToolCallDelta(accumulatedToolCalls, delta);
         }
 
         // Build complete message from accumulated state
@@ -696,7 +755,21 @@ export async function* streamResponse(
                 protocol: config.interfaceProvider,
                 endpoint: config.baseUrl,
               },
-              output: nativeOutput,
+              output:
+                nativeOutput.protocol === "openai-responses"
+                  ? {
+                      ...nativeOutput,
+                      items: nativeOutput.items.map((item) =>
+                        item.type === "function_call"
+                          ? {
+                              ...item,
+                              arguments: parseToolArguments(item.arguments)
+                                .replayJson,
+                            }
+                          : item,
+                      ),
+                    }
+                  : nativeOutput,
               estimate:
                 reasoningTokens !== undefined
                   ? { tokens: reasoningTokens, source: "reasoning" }

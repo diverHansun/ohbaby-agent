@@ -1,5 +1,9 @@
 import { createTwoFilesPatch } from "diff";
-import { truncateIfTooLong } from "../../utils/index.js";
+import { toUSVString } from "node:util";
+import {
+  TOOL_OUTPUT_MAX_BYTES,
+  truncateIfTooLong,
+} from "../../utils/truncate.js";
 import type {
   ToolExecutionContext,
   ToolExecutionResult,
@@ -7,46 +11,47 @@ import type {
 import { writeToolOutput } from "../../services/session-storage.js";
 import { outputFileNotice } from "../../utils/capped-output-file.js";
 
-export const DEFAULT_OUTPUT_TOKEN_LIMIT = 8_000;
+const DEFAULT_OUTPUT_TOKEN_LIMIT = 8_000;
 
 /** Persist only acquired content that the caller's existing display limit omitted. */
 export async function persistDisplayedOutput(input: {
   readonly context: ToolExecutionContext;
-  readonly acquired: string;
-  readonly displayed: string;
-  readonly displayLimited: boolean;
-  readonly metadata: Record<string, unknown>;
+  readonly content: string | readonly string[];
+  readonly notice?: string;
+  readonly metadata: (displayLimited: boolean) => Record<string, unknown>;
 }): Promise<ToolExecutionResult> {
-  if (!input.displayLimited)
-    return { output: input.displayed, metadata: input.metadata };
+  const { content, notice = "" } = input;
+  const acquired = typeof content === "string" ? content : content.join("\n");
+  const render = (budget: number): string => {
+    const bytes = budget - Buffer.byteLength(notice);
+    const body =
+      typeof content === "string"
+        ? truncateIfTooLong(content, DEFAULT_OUTPUT_TOKEN_LIMIT, bytes)
+        : truncateIfTooLong(content, DEFAULT_OUTPUT_TOKEN_LIMIT, bytes).join(
+            "\n",
+          );
+    return body + notice;
+  };
+  const displayed = render(TOOL_OUTPUT_MAX_BYTES);
+  if (
+    displayed.length === acquired.length + notice.length &&
+    displayed === toUSVString(acquired) + notice
+  )
+    return { output: displayed, metadata: input.metadata(false) };
   const outputFile = await writeToolOutput({
     environment: input.context.environment,
     callId: input.context.callId,
-    text: input.acquired,
+    text: acquired + notice,
   });
+  const fileNotice = "\n\n" + outputFileNotice(outputFile);
+  const remaining = TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(fileNotice);
   return {
-    output: `${input.displayed}\n\n${outputFileNotice(outputFile)}`,
-    metadata: { ...input.metadata, outputFile },
+    output:
+      (Buffer.byteLength(displayed) <= remaining
+        ? displayed
+        : render(remaining)) + fileNotice,
+    metadata: { ...input.metadata(true), outputFile },
   };
-}
-
-export function truncateOutput(
-  output: string,
-  tokenLimit = DEFAULT_OUTPUT_TOKEN_LIMIT,
-): string {
-  return truncateIfTooLong(output, tokenLimit);
-}
-
-export function renderList(
-  values: readonly string[],
-  emptyMessage: string,
-  tokenLimit?: number,
-): string {
-  if (values.length === 0) {
-    return emptyMessage;
-  }
-
-  return truncateOutput(values.join("\n"), tokenLimit);
 }
 
 export function renderReplacementDiff(input: {

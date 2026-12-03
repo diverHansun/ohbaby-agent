@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../../utils/truncate.js";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { killTree } from "../../shell/process.js";
@@ -288,7 +289,7 @@ export async function searchWithRipgrep(
         if (failure) throw failure;
         if (stderr.length)
           throw new Error(
-            `Search failed: ${stderr.toString("utf8").slice(0, 8000)}`,
+            `Search failed: ${sliceHeadSafe(stderr.toString("utf8"), 8000)}`,
           );
         if (!stopReason && code !== 0 && code !== 1)
           throw new Error(

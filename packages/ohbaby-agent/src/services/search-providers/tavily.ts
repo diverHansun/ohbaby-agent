@@ -1,3 +1,4 @@
+import { sliceHeadSafe } from "../../utils/truncate.js";
 import { tavily } from "@tavily/core";
 import type {
   TavilyClient,
@@ -276,11 +277,7 @@ function truncateCharacters(
   value: string,
   maxCharacters: number | undefined,
 ): string {
-  if (maxCharacters === undefined || value.length <= maxCharacters) {
-    return value;
-  }
-
-  return value.slice(0, maxCharacters);
+  return sliceHeadSafe(value, maxCharacters ?? value.length);
 }
 
 function normalizeStringField(value: string | null | undefined): string {

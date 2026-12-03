@@ -187,6 +187,29 @@ describe("SkillRegistry", () => {
     } satisfies Partial<SkillNotFoundError>);
   });
 
+  it("compares later changes against the catalog loaded before subscription", async () => {
+    let current = baseSkill;
+    const registry = new SkillRegistry({
+      loader: {
+        scan: (): Promise<Map<string, SkillInfo>> =>
+          Promise.resolve(new Map([[current.name, current]])),
+        loadContent: (info): Promise<SkillContent> =>
+          Promise.resolve(makeContent(info)),
+      },
+    });
+    await registry.reload();
+    current = { ...baseSkill, description: "Before subscription" };
+    await registry.reload();
+    const onChange = vi.fn();
+    const unsubscribe = registry.onChange(onChange);
+    await registry.reload();
+    expect(onChange).not.toHaveBeenCalled();
+    current = { ...baseSkill, description: "After subscription" };
+    await registry.reload();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
   it("invalidates cached skills when plugin directories are registered or removed", async () => {
     const pluginSkill = {
       ...baseSkill,
