@@ -13,6 +13,7 @@ export {
 export { Skill, SkillRegistry } from "./registry.js";
 export {
   buildSkillToolDescription,
+  createFindSkillsTool,
   createSkillResourceTool,
   createSkillTool,
   formatSkillResourceToolOutput,

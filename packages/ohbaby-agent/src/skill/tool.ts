@@ -1,20 +1,21 @@
 import { Buffer } from "node:buffer";
+import { RankedTextSearch } from "../utils/ranked-text-search.js";
 import path from "node:path";
 import { withToolAdmission } from "../core/tool-scheduler/tool-admission.js";
 import type {
   Tool,
   ToolExecutionResult,
 } from "../core/tool-scheduler/index.js";
+import {
+  evaluatePermission,
+  type PermissionStateStore,
+} from "../permission/index.js";
 import type { SkillContent, SkillInfo, SkillResourceContent } from "./types.js";
 
-const DESCRIPTION_HEADER =
-  "Load a skill to get detailed instructions for a specific task.";
-const NO_SKILLS_DESCRIPTION = "No skills are currently available.";
-const SKILL_BUDGET_CONTEXT_PERCENT = 0.01;
-const CHARS_PER_TOKEN = 4;
-const DEFAULT_CHAR_BUDGET = 8_000;
-const MAX_LISTING_DESC_CHARS = 250;
-const MIN_DESC_LENGTH = 20;
+const SKILL_DESCRIPTION =
+  "Load the instructions for an installed skill by name. Use find_skills to discover relevant skills.";
+const MAX_SEARCH_RESULTS = 8;
+const MAX_DESCRIPTION_LENGTH = 250;
 const SAFE_SKILL_OUTPUT_SEGMENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 export interface SkillToolRegistry {
@@ -48,48 +49,6 @@ function requiredString(params: Record<string, unknown>, name: string): string {
   return value;
 }
 
-function sortSkills(skills: readonly SkillInfo[]): readonly SkillInfo[] {
-  return [...skills].sort((left, right) => left.name.localeCompare(right.name));
-}
-
-function truncate(value: string, maxLength: number): string {
-  if (value.length <= maxLength) {
-    return value;
-  }
-  if (maxLength <= 3) {
-    return value.slice(0, Math.max(0, maxLength));
-  }
-  return `${value.slice(0, maxLength - 3).trimEnd()}...`;
-}
-
-function charBudget(options: SkillDescriptionOptions): number {
-  if (!options.contextWindowTokens) {
-    return DEFAULT_CHAR_BUDGET;
-  }
-  return Math.max(
-    1,
-    Math.floor(
-      options.contextWindowTokens *
-        CHARS_PER_TOKEN *
-        SKILL_BUDGET_CONTEXT_PERCENT,
-    ),
-  );
-}
-
-function wrapListing(lines: readonly string[]): string {
-  return [
-    DESCRIPTION_HEADER,
-    "",
-    "<available_skills>",
-    ...lines,
-    "</available_skills>",
-  ].join("\n");
-}
-
-function nameOnlyLines(skills: readonly SkillInfo[]): readonly string[] {
-  return skills.map((skill) => `- ${skill.name}`);
-}
-
 async function assertModelInvocable(
   registry: { get(name: string): Promise<SkillInfo | undefined> },
   name: string,
@@ -103,48 +62,82 @@ async function assertModelInvocable(
   }
 }
 
-export async function buildSkillToolDescription(
-  registry: Pick<SkillToolRegistry, "listModelInvocable">,
-  options: SkillDescriptionOptions = {},
+/** Kept for callers which formerly supplied a registry and context budget. */
+export function buildSkillToolDescription(
+  _registry: Pick<SkillToolRegistry, "listModelInvocable">,
+  _options?: SkillDescriptionOptions,
 ): Promise<string> {
-  const skills = sortSkills(
-    (await registry.listModelInvocable()).filter(
-      (skill) => !skill.disableModelInvocation,
-    ),
-  );
-  if (skills.length === 0) {
-    return `${DESCRIPTION_HEADER}\n\n${NO_SKILLS_DESCRIPTION}`;
-  }
+  return Promise.resolve(SKILL_DESCRIPTION);
+}
 
-  const fullLines = skills.map(
-    (skill) =>
-      `- ${skill.name}: ${truncate(skill.description, MAX_LISTING_DESC_CHARS)}`,
-  );
-  const budget = charBudget(options);
-  const fullListing = fullLines.join("\n");
-  if (fullListing.length <= budget) {
-    return wrapListing(fullLines);
-  }
-
-  const fixedNameChars = skills.reduce(
-    (total, skill) => total + `- ${skill.name}: `.length + 1,
-    0,
-  );
-  const averageDescriptionChars = Math.floor(
-    (budget - fixedNameChars) / skills.length,
-  );
-  if (averageDescriptionChars < MIN_DESC_LENGTH) {
-    return wrapListing(nameOnlyLines(skills));
-  }
-
-  return wrapListing(
-    skills.map(
-      (skill) =>
-        `- ${skill.name}: ${truncate(
-          skill.description,
-          Math.min(averageDescriptionChars, MAX_LISTING_DESC_CHARS),
-        )}`,
-    ),
+export function createFindSkillsTool(
+  registry: Pick<SkillToolRegistry, "listModelInvocable"> & {
+    refresh?(): Promise<void>;
+  },
+  permissions?: Pick<PermissionStateStore, "getState">,
+): Tool {
+  return withToolAdmission(
+    {
+      name: "find_skills",
+      source: "skill",
+      category: "skill",
+      annotations: { readOnlyHint: true },
+      description:
+        "Search installed skills available to this session by name or task. Call skill(name) to load a matching skill.",
+      parametersJsonSchema: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Skill name or keywords describing the task.",
+          },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+      async execute(params, context): Promise<ToolExecutionResult> {
+        const query = requiredString(params, "query");
+        await registry.refresh?.();
+        const state = permissions?.getState();
+        const skills = (await registry.listModelInvocable()).filter(
+          ({ name, disableModelInvocation }) =>
+            !disableModelInvocation &&
+            (!state ||
+              evaluatePermission(
+                {
+                  sessionId: context.sessionId,
+                  messageId: context.messageId,
+                  callId: context.callId,
+                  toolName: "skill",
+                  category: "skill",
+                  readsRegisteredSkill: true,
+                  params: { name },
+                },
+                state,
+              ).type !== "deny"),
+        );
+        const byName = new Map(
+          skills.map((skill) => [skill.name, skill.description]),
+        );
+        const search = new RankedTextSearch(
+          skills.map((skill) => ({
+            name: skill.name,
+            text: `${skill.name} ${skill.description}`,
+          })),
+        );
+        const matches = search
+          .search(query, MAX_SEARCH_RESULTS)
+          .map(({ name }) => ({
+            name,
+            description: (byName.get(name) ?? "").slice(
+              0,
+              MAX_DESCRIPTION_LENGTH,
+            ),
+          }));
+        return { output: JSON.stringify(matches) };
+      },
+    },
+    { readsRegisteredSkill: true },
   );
 }
 

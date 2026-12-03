@@ -142,7 +142,7 @@ Body of the skill in markdown.
 Optional `license` and `metadata` (object) fields are also allowed. To register extra scan directories, edit `skills/settings.json`: `{ "directories": [{ "path": "/abs/or/relative", "priority": 45, "scope": "user" }] }` (`scope` is `user` or `project`, required). Higher `priority` wins; for the same skill name, project-scoped directories override user-scoped.
 
 ## No hot reload
-These files are read at session start. After you write them, tell the user plainly: the new MCP server or skill only takes effect after they exit and re-enter the session. Do not claim the change is live in the current session.
+Use `find_skills(query)` to search the current session’s installed skills by name or task. It returns names and short descriptions. Call `skill(name)` to load the instructions. The next search picks up edits to installed skills. After adding an MCP server, check its connection before reporting that it is available.
 
 ## Caution
 A `stdio` MCP server runs an arbitrary command on the user's machine — state plainly what each server does when you add one. Prefer project-scoped config for experimental servers; use global only when the user wants it everywhere.

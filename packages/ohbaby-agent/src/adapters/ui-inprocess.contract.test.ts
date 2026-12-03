@@ -4677,7 +4677,8 @@ describe("createInProcessUiBackendClient", () => {
       const skillTool = requests[0]?.tools?.find(
         (tool) => tool.name === "skill",
       );
-      expect(skillTool?.description).toContain("code-review");
+      expect(skillTool?.description).toContain("find_skills");
+      expect(skillTool?.description).not.toContain("code-review");
       const toolResultMessage = requests[1]?.messages.at(-1);
       expect(toolResultMessage).toMatchObject({
         role: "tool",

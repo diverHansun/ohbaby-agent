@@ -103,8 +103,7 @@ export class SkillRegistry implements SkillRegistryPort {
   ): void {
     this.loader.registerPluginSkills?.(pluginId, directories);
     this.invalidate();
-    // Synchronous plugin callbacks cannot await consumers; tool refresh reports
-    // its warning at the composition boundary. Explicit reloads still reject.
+    // Plugin registration is synchronous. Explicit reloads still await listeners.
     void this.notifyChanged().catch(() => undefined);
   }
 

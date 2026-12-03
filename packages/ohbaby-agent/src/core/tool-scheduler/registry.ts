@@ -47,10 +47,16 @@ export function isToolAvailableToAgent(
   tools: Record<string, boolean> | undefined,
   isSubagent: boolean | undefined,
 ): boolean {
+  if (isSubagent === true && SUBAGENT_DISABLED_TOOLS.has(tool.name))
+    return false;
+  if (tool.source === "skill" && tool.name === "find_skills") {
+    return (
+      isEnabledByAgentConfig("skill", tools) && tools?.find_skills !== false
+    );
+  }
   return (
-    (isSubagent !== true || !SUBAGENT_DISABLED_TOOLS.has(tool.name)) &&
-    (isEnabledByAgentConfig(tool.name, tools) ||
-      (tool.source === "mcp" && tools?.select_tools === true))
+    isEnabledByAgentConfig(tool.name, tools) ||
+    (tool.source === "mcp" && tools?.select_tools === true)
   );
 }
 

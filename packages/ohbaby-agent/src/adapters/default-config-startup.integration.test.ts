@@ -250,6 +250,7 @@ it.each(["Move", "Remove"] as const)(
       resume = resolve;
     });
     const inspect = [
+      { name: "find_skills", args: { query: "scope-check" } },
       { name: "skill", args: { name: "scope-check" } },
       {
         name: "mcp_resource",
@@ -366,9 +367,10 @@ it.each(["Move", "Remove"] as const)(
         expect
           .soft(system, marker + " / role")
           .toContain("primary-role-" + expected);
-      const definition = observed.tools?.find(({ name }) => name === "skill");
+      expect(observed.tools?.map(({ name }) => name)).toContain("find_skills");
+      expect(JSON.stringify(observed.tools)).not.toContain("Catalog-");
       expect
-        .soft(definition?.description, marker + " / skill menu")
+        .soft(outputs, marker + " / skill search")
         .toContain("Catalog-" + expected);
     }
 
