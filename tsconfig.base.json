@@ -14,19 +14,18 @@
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
-    "baseUrl": ".",
     "paths": {
       "ohbaby-sdk": [
-        "packages/ohbaby-sdk/src/index.ts"
+        "./packages/ohbaby-sdk/src/index.ts"
       ],
       "ohbaby-agent": [
-        "packages/ohbaby-agent/src/index.ts"
+        "./packages/ohbaby-agent/src/index.ts"
       ],
       "ohbaby-cli": [
-        "packages/ohbaby-cli/src/index.ts"
+        "./packages/ohbaby-cli/src/index.ts"
       ],
       "ohbaby-llm": [
-        "packages/ohbaby-llm/src/index.ts"
+        "./packages/ohbaby-llm/src/index.ts"
       ]
     },
     "types": [
