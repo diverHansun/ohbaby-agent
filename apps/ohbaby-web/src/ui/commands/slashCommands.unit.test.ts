@@ -116,7 +116,10 @@ describe("ohbaby-web slash commands UI helpers", () => {
       executionKind: "overlay",
       showCategory: true,
     });
-    expect(items[1]).toMatchObject({ executionKind: "skill", showCategory: true });
+    expect(items[1]).toMatchObject({
+      executionKind: "skill",
+      showCategory: true,
+    });
     expect(items[2]).toMatchObject({ categoryLabel: "Tools" });
   });
 
@@ -131,16 +134,18 @@ describe("ohbaby-web slash commands UI helpers", () => {
     const options = { skillsOnly: true };
 
     expect(
-      createSlashPaletteItems(commandCatalog(), "/", options).map((item) => item.label),
+      createSlashPaletteItems(commandCatalog(), "/", options).map(
+        (item) => item.label,
+      ),
     ).toEqual(["/hansun-db"]);
     expect(
       createSlashPaletteItems(commandCatalog(), "/hans重点看这里", options).map(
         (item) => item.label,
       ),
     ).toEqual(["/hansun-db"]);
-    expect(
-      createSlashPaletteItems(commandCatalog(), "/sta", options),
-    ).toEqual([]);
+    expect(createSlashPaletteItems(commandCatalog(), "/sta", options)).toEqual(
+      [],
+    );
   });
 
   it("drops the typed slash query and one separating space", () => {
@@ -269,7 +274,7 @@ describe("ohbaby-web slash commands UI helpers", () => {
     expect(usage).not.toHaveProperty("composition");
   });
 
-  it("inserts a cache row after context with rounded session share", () => {
+  it("inserts a cache row after context with rounded latest and session shares", () => {
     const { header, view } = statusModels();
     const rows = statusRows(
       {
@@ -277,6 +282,7 @@ describe("ohbaby-web slash commands UI helpers", () => {
           accountedInputTokens: 10_000,
           cacheReadShare: 0.614,
           cacheReadTokens: 6_140,
+          latestCacheReadShare: 0.8,
           sessionId: "session_1",
         },
       },
@@ -286,7 +292,7 @@ describe("ohbaby-web slash commands UI helpers", () => {
 
     expect(rows.find((row) => row.label === "cache")).toEqual({
       label: "cache",
-      value: "hit 61%",
+      value: "last request 80% · session 61%",
     });
     expect(rows.map((row) => row.label).slice(1, 5)).toEqual([
       "model",
@@ -298,31 +304,86 @@ describe("ohbaby-web slash commands UI helpers", () => {
 
   it.each([
     {
+      expectedLatest: null,
       expectedShare: null,
-      expectedValue: "hit —",
+      expectedValue: "last request — · session —",
       input: {
         accountedInputTokens: 0,
         cacheReadShare: null,
         cacheReadTokens: 0,
+        latestCacheReadShare: null,
         sessionId: "session_1",
       },
     },
     {
+      expectedLatest: 0,
       expectedShare: 0,
-      expectedValue: "hit 0%",
+      expectedValue: "last request 0% · session 0%",
       input: {
         accountedInputTokens: 100,
         cacheReadShare: 0,
         cacheReadTokens: 0,
+        latestCacheReadShare: 0,
+        sessionId: "session_1",
+      },
+    },
+    {
+      expectedLatest: 0,
+      expectedShare: 0.4,
+      expectedValue: "last request 0% · session 40%",
+      input: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        latestCacheReadShare: 0,
+        sessionId: "session_1",
+      },
+    },
+    {
+      expectedLatest: null,
+      expectedShare: 0.4,
+      expectedValue: "last request — · session 40%",
+      input: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        latestCacheReadShare: null,
+        sessionId: "session_1",
+      },
+    },
+    {
+      // Older servers do not send the latest-request field.
+      expectedLatest: null,
+      expectedShare: 0.4,
+      expectedValue: "last request — · session 40%",
+      input: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        sessionId: "session_1",
+      },
+    },
+    {
+      expectedLatest: null,
+      expectedShare: 0.4,
+      expectedValue: "last request — · session 40%",
+      input: {
+        accountedInputTokens: 2_000,
+        cacheReadShare: 0.4,
+        cacheReadTokens: 800,
+        latestCacheReadShare: Number.NaN,
         sessionId: "session_1",
       },
     },
   ])(
-    "accepts cache usage state $expectedShare",
-    ({ expectedShare, expectedValue, input }) => {
+    "accepts cache usage state $expectedLatest / $expectedShare",
+    ({ expectedLatest, expectedShare, expectedValue, input }) => {
       const data = { promptCacheUsage: input };
       const { header, view } = statusModels();
       expect(statusPromptCacheUsage(data)?.cacheReadShare).toBe(expectedShare);
+      expect(statusPromptCacheUsage(data)?.latestCacheReadShare).toBe(
+        expectedLatest,
+      );
       expect(statusRows(data, header, view)).toContainEqual({
         label: "cache",
         value: expectedValue,

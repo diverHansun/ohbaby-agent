@@ -57,15 +57,28 @@ export function renderStatusPanel(data: Record<string, unknown>): string {
   return ["╭─ Status ─", ...rows, "╰──────────"].join("\n");
 }
 
-export function formatPromptCacheUsage(usage: UiPromptCacheUsage): string {
-  return usage.cacheReadShare === null
-    ? "hit —"
-    : `hit ${String(Math.round(usage.cacheReadShare * 100))}%`;
+/**
+ * Prompt cache usage as shown by /status. The SDK keeps `cacheReadShare` as
+ * the session total; `latestCacheReadShare` is the most recent request and
+ * is optional because older servers do not send it.
+ */
+export type PromptCacheUsageView = UiPromptCacheUsage & {
+  readonly latestCacheReadShare: number | null;
+};
+
+export function formatPromptCacheUsage(usage: PromptCacheUsageView): string {
+  return `last request ${formatShare(usage.latestCacheReadShare)} · session ${formatShare(
+    usage.cacheReadShare,
+  )}`;
+}
+
+function formatShare(share: number | null): string {
+  return share === null ? "—" : `${String(Math.round(share * 100))}%`;
 }
 
 export function toPromptCacheUsage(
   record: Record<string, unknown> | undefined,
-): UiPromptCacheUsage | null {
+): PromptCacheUsageView | null {
   if (!record) {
     return null;
   }
@@ -76,6 +89,7 @@ export function toPromptCacheUsage(
   const cacheReadTokens = getNonNegativeInteger(record, "cacheReadTokens");
   const sessionId = getNonEmptyString(record, "sessionId");
   const cacheReadShare = record.cacheReadShare;
+  const latestCacheReadShare = toShareOrNull(record.latestCacheReadShare);
   if (
     accountedInputTokens === undefined ||
     cacheReadTokens === undefined ||
@@ -90,6 +104,7 @@ export function toPromptCacheUsage(
           accountedInputTokens,
           cacheReadShare,
           cacheReadTokens,
+          latestCacheReadShare,
           sessionId,
         }
       : null;
@@ -106,8 +121,19 @@ export function toPromptCacheUsage(
     accountedInputTokens,
     cacheReadShare,
     cacheReadTokens,
+    latestCacheReadShare,
     sessionId,
   };
+}
+
+/** Missing or malformed latest share means "unknown", not "hide the row". */
+function toShareOrNull(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+    ? value
+    : null;
 }
 
 function row(label: string, value: string): string {

@@ -254,9 +254,18 @@ export function statusRows(
   return rows.filter((row) => row.value.length > 0);
 }
 
+/**
+ * Prompt cache usage for the /status card. The SDK keeps `cacheReadShare` as
+ * the session total; `latestCacheReadShare` is the most recent request and
+ * is optional because older servers do not send it.
+ */
+export type StatusPromptCacheUsage = UiPromptCacheUsage & {
+  readonly latestCacheReadShare: number | null;
+};
+
 export function statusPromptCacheUsage(
   data: Record<string, unknown> | null,
-): UiPromptCacheUsage | null {
+): StatusPromptCacheUsage | null {
   const value = isRecord(data?.promptCacheUsage)
     ? data.promptCacheUsage
     : undefined;
@@ -264,6 +273,7 @@ export function statusPromptCacheUsage(
   const cacheReadTokens = nonNegativeInteger(value?.cacheReadTokens);
   const sessionId = stringValue(value?.sessionId);
   const cacheReadShare = value?.cacheReadShare;
+  const latestCacheReadShare = shareOrNull(value?.latestCacheReadShare);
   if (
     accountedInputTokens === undefined ||
     cacheReadTokens === undefined ||
@@ -278,6 +288,7 @@ export function statusPromptCacheUsage(
           accountedInputTokens,
           cacheReadShare,
           cacheReadTokens,
+          latestCacheReadShare,
           sessionId,
         }
       : null;
@@ -294,8 +305,19 @@ export function statusPromptCacheUsage(
     accountedInputTokens,
     cacheReadShare,
     cacheReadTokens,
+    latestCacheReadShare,
     sessionId,
   };
+}
+
+/** Missing or malformed latest share means "unknown", not "hide the row". */
+function shareOrNull(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+    ? value
+    : null;
 }
 
 export function statusContextWindowUsage(
@@ -384,10 +406,14 @@ function formatContextWindow(
     : undefined;
 }
 
-function formatPromptCacheUsage(usage: UiPromptCacheUsage): string {
-  return usage.cacheReadShare === null
-    ? "hit —"
-    : `hit ${String(Math.round(usage.cacheReadShare * 100))}%`;
+function formatPromptCacheUsage(usage: StatusPromptCacheUsage): string {
+  return `last request ${formatShare(usage.latestCacheReadShare)} · session ${formatShare(
+    usage.cacheReadShare,
+  )}`;
+}
+
+function formatShare(share: number | null): string {
+  return share === null ? "—" : `${String(Math.round(share * 100))}%`;
 }
 
 function compactNumber(value: number): string {
