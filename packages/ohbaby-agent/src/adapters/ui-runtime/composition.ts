@@ -1845,6 +1845,7 @@ export async function createUiRuntimeComposition(
           projectRoot: input.projectRoot,
           configScope: resolved.configScope,
           force: input.force ?? true,
+          instructions: input.instructions,
           isSubagent: false,
           modelId: runModel.client.config.model,
           toolNames: resolved.toolNames,

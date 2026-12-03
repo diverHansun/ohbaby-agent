@@ -28,7 +28,7 @@ export function StructuredCommandOverlay(props: {
   readonly client: Pick<UiBackendClient, "getContextWindowUsage">;
   readonly compacting: boolean;
   readonly onClose: () => void;
-  readonly onCompact: (sessionId: string) => void;
+  readonly onCompact: (sessionId: string, instructions?: string) => void;
   readonly onExecuteSlashCommand: ExecuteGoalCommand;
   readonly overlay: StructuredOverlayState;
   readonly sessionId: string | undefined;
@@ -93,8 +93,8 @@ export function StructuredCommandOverlay(props: {
           <CompactOverlayBody
             client={props.client}
             compacting={props.compacting}
-            onCompact={(sessionId) => {
-              props.onCompact(sessionId);
+            onCompact={(sessionId, instructions) => {
+              props.onCompact(sessionId, instructions);
               props.onClose();
             }}
             sessionId={props.sessionId}

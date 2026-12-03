@@ -16,7 +16,7 @@ export function useCompactRequest(
 ): {
   readonly isCompacting: (sessionId: string | undefined) => boolean;
   readonly notice: CompactNotice | null;
-  readonly start: (sessionId: string) => void;
+  readonly start: (sessionId: string, instructions?: string) => void;
 } {
   const requests = useRef(new Map<string, AbortController>());
   const [, update] = useState(0);
@@ -49,14 +49,18 @@ export function useCompactRequest(
   }, [notice]);
 
   const start = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, instructions?: string) => {
       if (requests.current.has(sessionId)) return;
       const controller = new AbortController();
       requests.current.set(sessionId, controller);
       setNotice(null);
       update((n) => n + 1);
       void client
-        .compactSession({ sessionId, signal: controller.signal })
+        .compactSession({
+          sessionId,
+          signal: controller.signal,
+          ...(instructions === undefined ? {} : { instructions }),
+        })
         .then((result) => {
           if (controller.signal.aborted) return;
           const failure = compactFailureMessage(result);

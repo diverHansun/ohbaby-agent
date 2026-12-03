@@ -593,3 +593,138 @@ it("compacts retimed anchored history and persists only the final recollected re
     compactedOwner.parts.every((part) => part.time?.compacted !== undefined),
   ).toBe(true);
 });
+
+const highEffortSettings = {
+  ...fixtureInput.requestSettings,
+  reasoning: {
+    ...fixtureInput.requestSettings.reasoning,
+    mode: "effort",
+    wire: "openai",
+    effort: "high",
+  },
+} as const;
+
+it.each([
+  [32768, 128000, 32768],
+  [45000, 128000, 45000],
+  [80000, 128000, 65536],
+  [30000, 28000, 28000],
+  [80000, undefined, 32768],
+])(
+  "uses %i remaining tokens and output limit %s to request %i tokens",
+  async (remaining, cap, expected) => {
+    let window = 128000;
+    const counter = createHeuristicTokenCounter({ defaultLimit: window });
+    const generateSummary = vi.fn(successfulSummary);
+    const { manager, input: current } = await fixture(generateSummary, {
+      tokenCounter: {
+        ...counter,
+        getBudget: (model, options) =>
+          createHeuristicTokenCounter({ defaultLimit: window }).getBudget(
+            model,
+            options,
+          ),
+        getLimit: () => window,
+      },
+      ...(cap === undefined
+        ? {}
+        : { summaryOutputLimit: { model: "m", maxTokens: cap } }),
+    });
+    const input = { ...current, requestSettings: highEffortSettings };
+    const normal = await manager.prepareTurn({ ...input, force: false });
+    window =
+      estimatePreparedRequestHeuristic(
+        {
+          ...normal.request,
+          messages: [
+            ...normal.request.messages,
+            { role: "user", content: COMPRESSION_PROMPT },
+          ],
+        },
+        counter,
+      ) +
+      remaining +
+      1024;
+    const compaction = await manager.prepareTurn(input);
+    expect(compaction.compaction?.status).toBe("compacted");
+    const sent = generateSummary.mock.calls[0][0].request;
+    expect(sent.settings?.maxTokens).toBe(expected);
+    expect(sent.messages.slice(0, -1)).toEqual(normal.request.messages);
+  },
+);
+
+it.each([
+  "context_length_exceeded",
+  "maximum context length is 100000 tokens, but you requested 110000 tokens",
+])(
+  "retries expanded overflow on the baseline without removing messages (%s)",
+  async (message) => {
+    const generateSummary = vi
+      .fn(successfulSummary)
+      .mockRejectedValueOnce(
+        Object.assign(new Error(message), { code: "context_length_exceeded" }),
+      );
+    const { manager, input } = await fixture(generateSummary, {
+      summaryOutputLimit: { model: "m", maxTokens: 128000 },
+    });
+    const compaction = await manager.prepareTurn({
+      ...input,
+      requestSettings: highEffortSettings,
+    });
+    expect(compaction.compaction?.status).toBe("compacted");
+    expect(generateSummary).toHaveBeenCalledTimes(2);
+    const [expanded, baseline] = generateSummary.mock.calls.map(
+      ([entry]) => entry.request,
+    );
+    expect(expanded.settings?.maxTokens).toBe(65536);
+    expect(baseline.settings?.maxTokens).toBe(32768);
+    expect(baseline.messages).toEqual(expanded.messages);
+    expect(baseline.tools).toEqual(expanded.tools);
+  },
+);
+
+it("keeps manual instructions on a rebuilt request, then uses the default prompt for automatic compression", async () => {
+  const generateSummary = vi
+    .fn(successfulSummary)
+    .mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          "maximum context length is 100000 tokens, but you requested 102000 tokens",
+        ),
+        { code: "context_length_exceeded" },
+      ),
+    );
+  const { manager, input, messages } = await fixture(generateSummary, {
+    compressionThreshold: 0.2,
+  });
+  const instructions = "Keep the compatibility rationale.";
+  const manual = await manager.compact(input.sessionId, {
+    ...input,
+    instructions: " " + instructions + " ",
+  });
+  expect(manual.status).toBe("compacted");
+  const requests = generateSummary.mock.calls.map(([call]) => call.request);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.length).toBeLessThan(requests[0].messages.length);
+  for (const request of requests) {
+    expect(request.messages.at(-1)?.content).toEqual(
+      expect.stringContaining(instructions),
+    );
+  }
+  for (let i = 0; i < 6; i++) {
+    const message = await messages.createMessage({
+      sessionId: input.sessionId,
+      role: i % 2 === 0 ? "user" : "assistant",
+      agent: "primary",
+    });
+    await messages.appendPart(message.id, {
+      type: "text",
+      text: "new history ".repeat(1800),
+    });
+  }
+  const next = await manager.prepareTurn({ ...input, force: false });
+  expect(next.compaction?.status).toBe("compacted");
+  expect(
+    generateSummary.mock.lastCall?.[0].request.messages.at(-1)?.content,
+  ).toBe(COMPRESSION_PROMPT);
+});

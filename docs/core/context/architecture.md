@@ -120,6 +120,8 @@ interface PreparedModelRequest {
 
 ## 五、预算与 compaction ladder
 
+自动压缩继续用原基准判断是否触发。实际发送摘要时，已知单次输出能力且思考和正文共享额度的高思考档，可使用完整输入和安全余量之外的空间，最多申请 65,536 token。固定预算档沿用已配置的思考预算。最终写入上下文的摘要最多 16,384 token，含附加文件清单。
+
 `getContextUsage()` 优先使用 `TokenCounter.getBudget()`：
 
 ```text

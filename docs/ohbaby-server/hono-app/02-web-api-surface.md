@@ -47,6 +47,8 @@
 | `setPermission`              | `PATCH /v1/permission`                               | 更新 permission mode/level                                                                                                            |
 | `subscribeEvents`            | `GET /v1/events`                                     | **SSE**，带 `Last-Event-ID` replay（见 [`03`](./03-event-replay.md)）                                                                 |
 
+手动压缩的 REST 正文可传 `force?: boolean` 和 `instructions?: string`。说明是可选文本。REST 和 JSON-RPC 都忽略非字符串说明，非法 JSON 沿用 HTTP 400。
+
 > `:id` 依 route 分别表示 sessionId、promptId、interactionId 或 permission requestId。所有 workspace 端点都由全局 dispatcher 读取 `x-ohbaby-directory`、解析目标项目并转发到对应 per-scope app（见 [`04`](./04-multi-project-runtime.md)）。
 
 > **非 backend-capability 的端点**另在它处定义：`GET /api/health`（存活探针）、`GET /v1/connections`（连接观测）以及 `GET /doc`。`/doc` 由 system 路由经 context 获取 `app/openapi.ts` 中手写的信息性 OpenAPI 3.1 文档，不是代码生成链。

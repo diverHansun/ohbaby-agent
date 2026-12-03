@@ -106,7 +106,7 @@ describe("command catalog", () => {
         expect.objectContaining({
           acceptsArguments: true,
           aliases: [],
-          argsHint: "[--session_id <id>] [--force]",
+          argsHint: "[instructions]",
           id: "compact",
           path: ["compact"],
         }),

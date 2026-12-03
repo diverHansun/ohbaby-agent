@@ -32,7 +32,7 @@ const MOCK_COMMANDS: UiWebCommandCatalog = {
     {
       action: "compactSession",
       argumentMode: "structured",
-      argsHint: "[--session_id <id>] [--force]",
+      argsHint: "[instructions]",
       category: "session",
       description: "Compact the current session context",
       executionKind: "overlay",

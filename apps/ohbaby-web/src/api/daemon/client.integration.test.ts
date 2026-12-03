@@ -616,8 +616,16 @@ describe("ohbaby-web daemon client", () => {
       client.getContextWindowUsage({ sessionId: "session_1" }),
     ).resolves.toMatchObject({ sessionId: "session_1" });
     await expect(
-      client.compactSession({ force: true, sessionId: "session_1" }),
+      client.compactSession({
+        force: true,
+        sessionId: "session_1",
+        instructions: "Keep the release number",
+      }),
     ).resolves.toMatchObject({ sessionId: "session_1" });
+    expect(JSON.parse(requests.at(-1)?.body ?? "{}")).toEqual({
+      force: true,
+      instructions: "Keep the release number",
+    });
     await expect(
       client.archiveSession({ sessionId: "session_1" }),
     ).resolves.toBeUndefined();

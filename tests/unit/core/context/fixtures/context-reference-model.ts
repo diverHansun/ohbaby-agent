@@ -1,3 +1,4 @@
+import { CONTEXT_SUMMARY_PREAMBLE } from "../../../../../packages/ohbaby-agent/src/core/context/compression-prompt.js";
 import type { ModelMessage } from "ohbaby-llm";
 
 export type ReferenceToolTerminalStatus = "aborted" | "completed" | "error";
@@ -212,7 +213,7 @@ export function projectReferenceHistory(
       if (summaryText !== "") {
         return [
           {
-            content: `<context_summary>\n${summaryText}\n</context_summary>`,
+            content: `${CONTEXT_SUMMARY_PREAMBLE}\n\n<context_summary>\n${summaryText}\n</context_summary>`,
             role: "user" as const,
           },
         ];

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { parseSlashCommandInput, resolveSlashCommand } from "ohbaby-sdk";
 import type {
   UiCommandInvocation,
   UiCommandSpec,
@@ -1794,64 +1795,82 @@ describe("CommandService", () => {
     );
   });
 
-  it("manually compacts the current session", async () => {
-    const compactSession = vi.fn(() =>
-      Promise.resolve({
-        sessionId: "session_1",
-        status: "compacted" as const,
-        usageAfter: {
-          contextLimit: 100,
-          currentTokens: 24,
-          modelId: "fake-model",
-          remainingTokens: 76,
-          usageRatio: 0.24,
-        },
-        usageBefore: {
-          contextLimit: 100,
-          currentTokens: 92,
-          modelId: "fake-model",
-          remainingTokens: 8,
-          usageRatio: 0.92,
-        },
-      }),
-    );
-    const { events, service } = createServiceHarness({
-      compact: {
-        compactSession,
-      },
-    });
-
-    await service.executeCommand(
-      makeInvocation("compact", ["compact"], ["--force"]),
-    );
-
-    expect(compactSession).toHaveBeenCalledWith({
-      force: true,
-      sessionId: "session_1",
-    });
-    expect(
-      events.some((event) => {
-        const output = event.output;
-        return (
-          event.type === "result" &&
-          isRecord(output) &&
-          output.kind === "data" &&
-          output.subject === "session.compact"
-        );
-      }),
-    ).toBe(true);
-    expect(events).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          action: {
-            data: { sessionId: "session_1", status: "compacted" },
-            kind: "session.compact.completed",
+  it.each([
+    ["/compact", undefined],
+    ["/compact --force", "--force"],
+    ["/compact --session_id another", "--session_id another"],
+    ["/compact another", "another"],
+    ['/compact 保留 "A  B" 和 -1\n第二行', '保留 "A  B" 和 -1\n第二行'],
+  ])(
+    "manually compacts the current session with %s",
+    async (text, instructions) => {
+      const compactSession = vi.fn(() =>
+        Promise.resolve({
+          sessionId: "session_1",
+          status: "compacted" as const,
+          usageAfter: {
+            contextLimit: 100,
+            currentTokens: 24,
+            modelId: "fake-model",
+            remainingTokens: 76,
+            usageRatio: 0.24,
           },
-          type: "result",
+          usageBefore: {
+            contextLimit: 100,
+            currentTokens: 92,
+            modelId: "fake-model",
+            remainingTokens: 8,
+            usageRatio: 0.92,
+          },
         }),
-      ]),
-    );
-  });
+      );
+      const { events, service } = createServiceHarness({
+        compact: {
+          compactSession,
+        },
+      });
+
+      const resolved = resolveSlashCommand(
+        buildCommandCatalog(),
+        parseSlashCommandInput(text),
+        { surface: "tui" },
+      );
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await service.executeCommand({
+        ...makeInvocation("compact", ["compact"], resolved.argv),
+        rawArgs: resolved.rawArgs,
+        body: resolved.body,
+      });
+
+      expect(compactSession).toHaveBeenCalledWith({
+        force: true,
+        sessionId: "session_1",
+        ...(instructions === undefined ? {} : { instructions }),
+      });
+      expect(
+        events.some((event) => {
+          const output = event.output;
+          return (
+            event.type === "result" &&
+            isRecord(output) &&
+            output.kind === "data" &&
+            output.subject === "session.compact"
+          );
+        }),
+      ).toBe(true);
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            action: {
+              data: { sessionId: "session_1", status: "compacted" },
+              kind: "session.compact.completed",
+            },
+            type: "result",
+          }),
+        ]),
+      );
+    },
+  );
 
   it("cancels a compact command through its request signal", async () => {
     let summarySignal: AbortSignal | undefined;

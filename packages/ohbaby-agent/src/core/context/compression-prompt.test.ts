@@ -1,34 +1,46 @@
-import { describe, expect, it } from "vitest";
-import { COMPRESSION_PROMPT } from "./compression-prompt.js";
+import { expect, it } from "vitest";
+import {
+  buildCompressionPrompt,
+  COMPRESSION_PROMPT,
+} from "./compression-prompt.js";
 
-describe("compression prompts", () => {
-  it("uses structured continuation sections with explicit compression pressure", () => {
-    for (const section of [
-      "## Goal",
-      "## Current State",
-      "## Key Decisions",
-      "## User Intent & Feedback",
-      "## Relevant Files",
-      "## Next Steps",
-    ]) {
-      expect(COMPRESSION_PROMPT).toContain(section);
-    }
-    // Risks fold into Blocked; a separate section only repeated it.
-    expect(COMPRESSION_PROMPT).not.toContain("## Risks");
-    expect(COMPRESSION_PROMPT).toMatch(/stand on its own/);
-    expect(COMPRESSION_PROMPT).toMatch(/unanswered, quote it verbatim/);
+it("specifies the structured handoff and its language", () => {
+  expect(
+    [...COMPRESSION_PROMPT.matchAll(/^## (.+)$/gm)].map((entry) => entry[1]),
+  ).toEqual([
+    "Goal",
+    "Current State",
+    "Decisions & Open Questions",
+    "User Intent & Feedback",
+    "Relevant Files",
+    "Next Steps",
+  ]);
+  expect(COMPRESSION_PROMPT).toMatch(
+    /Done \(verified\):.*\n- Done but unverified:.*\n- In progress:.*\n- Blocked:/,
+  );
+  expect(COMPRESSION_PROMPT).toMatch(/- Decided:.*\n- Open:/);
+  expect(COMPRESSION_PROMPT).toContain("(none)");
+  expect(COMPRESSION_PROMPT).toMatch(/latest substantive user instructions/i);
+  expect(COMPRESSION_PROMPT).toMatch(/16384.*ceiling/i);
+  expect(COMPRESSION_PROMPT).toMatch(/at most 15/i);
+  expect(COMPRESSION_PROMPT).toMatch(/previous checkpoint/i);
+});
 
-    expect(COMPRESSION_PROMPT).toMatch(/16384/);
-    expect(COMPRESSION_PROMPT).toMatch(/Do not mention.*summar/i);
-  });
+it("requires a text-only answer at both ends of the prompt", () => {
+  expect(COMPRESSION_PROMPT.split("\n\n")[0]).toMatch(/do not call tools/i);
+  expect(COMPRESSION_PROMPT.split("\n\n").at(-1)).toMatch(
+    /do not call tools\.$/i,
+  );
+});
 
-  it("declares summary-only behavior without a second prompt", async () => {
-    const promptModule = (await import("./compression-prompt.js")) as {
-      readonly AGGRESSIVE_COMPRESSION_PROMPT?: string;
-    };
-
-    expect(COMPRESSION_PROMPT).toMatch(/without tools/i);
-    expect(COMPRESSION_PROMPT).toMatch(/language/i);
-    expect(promptModule.AGGRESSIVE_COMPRESSION_PROMPT).toBeUndefined();
-  });
+it("inserts a one-time instruction before the final tool reminder", () => {
+  const instructions = 'Keep "A  B" and -1\nKeep the checkout path.';
+  const prompt = buildCompressionPrompt(instructions);
+  expect(prompt).toContain(instructions);
+  expect(prompt.slice(prompt.indexOf(instructions) + instructions.length)).toBe(
+    "\n\nReminder: respond with the checkpoint text only. Do not call tools.",
+  );
+  expect(COMPRESSION_PROMPT).not.toContain(
+    "Additional instructions from the user",
+  );
 });

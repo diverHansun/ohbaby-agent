@@ -40,7 +40,7 @@ web 只与 daemon 的 `/v1` 面交互（同源）。
 - 审批：`POST /v1/permissions/:id` 携带预期绑定 context；同根任一页面可答，已合法回答幂等成功；失效 ID、范围变化、严重故障使用稳定业务 code。
 - 中断：`POST /v1/sessions/:id/abort` → `200`（同步）。
 - slash passthrough：`GET /v1/commands?surface=web` 拉取 web palette catalog；`executionKind:"passthrough"` 命令执行前仍用 `ohbaby-sdk` 的 slash parser/resolve 与 web-safe catalog helper 生成 invocation，再 `POST /v1/commands` 执行。server 对手写请求再次使用同一 SDK helper 校验 allowlist，拒绝 `interaction` 与 overlay 命令；结果经 `command.*` SSE 事件投影为 `CommandNotice`，只读命令可升级为结构化 modal。
-- structured slash overlays：同一 catalog 中的 `executionKind:"overlay"` 命令只打开表单；`/connect` 走 `POST /v1/model`，`/connect-search` 走 `POST /v1/settings/search-api-key`，`/compact` 走 `POST /v1/sessions/:id/compact`。这些 mutation 不经 `POST /v1/commands`。
+- structured slash overlays：同一 catalog 中的 `executionKind:"overlay"` 命令只打开表单；`/connect` 走 `POST /v1/model`，`/connect-search` 走 `POST /v1/settings/search-api-key`，`/compact` 走 `POST /v1/sessions/:id/compact`。这些 mutation 不经 `POST /v1/commands`。 手动压缩面板填入的说明通过可选 `instructions` 字段发送。
 - 命令目录更新：收到 `command.catalog.updated` 时，web 使本地 catalog 缓存失效，下次 slash 打开/执行重新拉目录。
 
 **⑤ 断线 / 重同步流**：

@@ -16,7 +16,7 @@ import {
   SUMMARY_AGENT_NAME,
 } from "./constants.js";
 import type { CompactionThresholds } from "./constants.js";
-import { COMPRESSION_PROMPT } from "./compression-prompt.js";
+import { buildCompressionPrompt } from "./compression-prompt.js";
 import { projectConversation } from "./conversation-projection.js";
 import { ContextEvent } from "./events.js";
 import { appendFileOpsSummary, extractFileOps } from "./file-ops.js";
@@ -134,6 +134,7 @@ interface RequestTail {
 }
 
 interface CompactionRequest {
+  readonly instructions?: string;
   readonly promptCacheSessionId?: string;
   readonly request: PreparedModelRequest;
   readonly reasoning?: PrepareTurnInput["reasoning"];
@@ -706,6 +707,7 @@ function bindModel(
   function summaryRequest(
     request: PreparedModelRequest,
     bodyTokens = SUMMARY_BODY_TOKENS,
+    instructions?: string,
   ): PreparedModelRequest {
     const reasoning = request.settings?.reasoning;
     const maxTokens =
@@ -723,7 +725,10 @@ function bindModel(
         : { settings: { ...request.settings, maxTokens } }),
       messages: [
         ...request.messages,
-        { role: "user" as const, content: COMPRESSION_PROMPT },
+        {
+          role: "user" as const,
+          content: buildCompressionPrompt(instructions),
+        },
       ],
     });
   }
@@ -843,6 +848,7 @@ function bindModel(
         tools: req.tools,
       }),
       bodyTokens,
+      req.instructions,
     );
   }
 
@@ -930,6 +936,18 @@ function bindModel(
       };
     };
     let readHistory = sourceHistory;
+    const reasoning = req.request.settings?.reasoning;
+    const routeLimit = runModel.summaryOutputLimit;
+    const outputLimit =
+      routeLimit !== undefined &&
+      req.request.settings?.model === routeLimit.model &&
+      reasoning?.mode === "effort" &&
+      reasoning.budgetTokens === undefined &&
+      (reasoning.effort === "high" ||
+        reasoning.effort === "xhigh" ||
+        reasoning.effort === "max")
+        ? routeLimit.maxTokens
+        : undefined;
     const prepare = (): boolean => {
       candidate = reviseCandidate(
         candidate,
@@ -944,12 +962,27 @@ function bindModel(
       // Preserve the ordinary prepared bytes when no history was removed.
       const preparedRequest =
         readHistory.length === sourceHistory.length
-          ? summaryRequest(req.request, bodyTokens)
+          ? summaryRequest(req.request, bodyTokens, req.instructions)
           : requestForSummaryHistory(req, readHistory, bodyTokens);
-      candidate = { ...candidate, preparedRequest };
+      const settings = preparedRequest.settings;
+      candidate = {
+        ...candidate,
+        preparedRequest:
+          settings !== undefined &&
+          outputLimit !== undefined &&
+          outputLimit < settings.maxTokens
+            ? deepFreeze({
+                ...preparedRequest,
+                settings: { ...settings, maxTokens: outputLimit },
+              })
+            : preparedRequest,
+      };
       return true;
     };
-    const trimForCapacity = (providerOverflow?: unknown): boolean => {
+    const trimForCapacity = (
+      providerOverflow?: unknown,
+      releasedOutput = 0,
+    ): boolean => {
       const usage = summaryUsage(candidate.preparedRequest, req);
       let gap =
         usage.currentTokens +
@@ -965,11 +998,13 @@ function bindModel(
       const anthropicGap =
         /prompt is too long:\s*(\d+) tokens\s*>\s*(\d+)/iu.exec(message);
       const reportedGap = openaiGap
-        ? Number(openaiGap[2]) - Number(openaiGap[1])
+        ? Number(openaiGap[2]) - Number(openaiGap[1]) - releasedOutput
         : anthropicGap
           ? Number(anthropicGap[1]) - Number(anthropicGap[2])
           : 0;
-      // Without a reported gap, only the next complete older group is known to be removable.
+      // After dropping the extra output, the original input can be retried in full.
+      if (releasedOutput > 0 && gap <= 0 && reportedGap <= 0) return true;
+      // A provider rejection of the baseline without a reported gap uses the next older group.
       gap = Math.max(1, gap, reportedGap);
       const kept = new Set(candidate.keptIds);
       const removable = historyGroups(nonSummary).filter((group) =>
@@ -1008,6 +1043,27 @@ function bindModel(
       return fail(
         "Summary request exceeds the model input budget; protected history remains active",
       );
+    const baseline = candidate.preparedRequest;
+    const baselineSettings = baseline.settings;
+    if (baselineSettings !== undefined && outputLimit !== undefined) {
+      const usage = summaryUsage(baseline, req);
+      const maxTokens = Math.min(
+        65_536,
+        outputLimit,
+        usage.contextLimit -
+          usage.currentTokens -
+          (usage.safetyMarginTokens ?? 0),
+      );
+      if (maxTokens > baselineSettings.maxTokens) {
+        candidate = {
+          ...candidate,
+          preparedRequest: deepFreeze({
+            ...baseline,
+            settings: { ...baselineSettings, maxTokens },
+          }),
+        };
+      }
+    }
 
     const observe = (record: SummaryRequestRecord): void => {
       const index = requests.findIndex(
@@ -1072,7 +1128,14 @@ function bindModel(
           throw error;
         }
         if (attempt < MAX_SUMMARY_PROVIDER_ATTEMPTS) {
-          if (isContextOverflowError(error) && trimForCapacity(error)) continue;
+          if (isContextOverflowError(error)) {
+            const releasedOutput =
+              (candidate.preparedRequest.settings?.maxTokens ?? 0) -
+              (baselineSettings?.maxTokens ?? 0);
+            if (releasedOutput > 0)
+              candidate = { ...candidate, preparedRequest: baseline };
+            if (trimForCapacity(error, releasedOutput)) continue;
+          }
           if (isRetryableSummaryError(error)) {
             const cause =
               error instanceof ProviderRetryExhaustedError ||
@@ -1331,7 +1394,11 @@ function bindModel(
   async function runCompactionCore(
     req: AcceptedCompactionRequest,
   ): Promise<CompactionOutcome> {
-    const preparedSummary = summaryRequest(req.request);
+    const preparedSummary = summaryRequest(
+      req.request,
+      undefined,
+      req.instructions,
+    );
     const summaryCapacity = summaryUsage(preparedSummary, req);
     const ordinaryOutput =
       req.request.settings?.maxTokens ??
@@ -1575,6 +1642,9 @@ function bindModel(
     options.bus.publish(ContextEvent.CompactionStarted, {
       ...identity,
       attemptId,
+      ...(req.instructions
+        ? { instructionsLength: req.instructions.length }
+        : {}),
     });
     try {
       const outcome = await runCompactionCore({ ...req, attemptId });
@@ -1627,6 +1697,7 @@ function bindModel(
     const usageBefore = preparedBefore.usage;
     const outcome = await runCompaction({
       request: preparedBefore.request,
+      instructions: input.instructions?.trim() || undefined,
       reasoning: input.reasoning,
       assembled,
       contextScopeId: input.contextScopeId,

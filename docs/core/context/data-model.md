@@ -170,6 +170,8 @@ requests: readonly SummaryRequestRecord[]
 
 ### 4.3 Durable compaction state
 
+手动压缩的附加说明只在本次请求里使用。持久化内容为模型生成的摘要和已有元数据，诊断记录只写说明的字符数和是否提供说明。
+
 当前 durable 数据仍由 Message 模块拥有：
 
 | 数据 | 载体 | 所有者 |

@@ -99,7 +99,8 @@
 
 提交：
 
-- `POST /v1/sessions/:id/compact`，body 为 `{ force: boolean }`。
+- 面板可填写 “What to keep (optional)”。按 Enter 或点击按钮提交，空白说明视为省略。
+- `POST /v1/sessions/:id/compact` 的正文可带 `force?: boolean` 和 `instructions?: string`。说明只指导本次摘要。
 - `force` 默认 `true`，对齐 CLI `/compact` 默认行为。
 - 成功结果展示 `status`、before/after token、saved token、pruned message count。
 - 如果 `afterTokenCount >= beforeTokenCount` 或后端返回 warning，用非阻断 warning 样式提示。

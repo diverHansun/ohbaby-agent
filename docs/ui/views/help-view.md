@@ -65,9 +65,11 @@ HelpView 展示快捷键和可用命令的帮助信息，采用双栏布局。�
 |------|---------|
 | model | /model |
 | session | /session, /clear |
-| context | /compact, /stats |
+| context | `/compact [instructions]`、`/stats` |
 | tools | /tools, /mcp |
 | system | /status, /init, /exit, /approval-mode, /agents, /memory |
+
+`/compact` 压缩当前会话，可以在命令后补一句这次需要重点保留什么。旧会话 ID、`--session-id`、`--session_id`、`--force` 和 `--no-force` 都会被当作说明。要压缩另一个会话，先用 `/resume <id>` 切换。
 
 ### 3.3 底部提示
 
