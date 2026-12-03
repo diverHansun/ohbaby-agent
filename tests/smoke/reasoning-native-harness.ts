@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBus } from "../../packages/ohbaby-agent/src/bus/index.js";
-import { createPromptCacheUsageTracker } from "../../packages/ohbaby-agent/src/adapters/ui-inprocess/prompt-cache-usage.js";
+import { createPromptCacheUsageTracker } from "../fixtures/cache-usage-observer.js";
 import { createContextManager } from "../../packages/ohbaby-agent/src/core/context/index.js";
 import {
   Lifecycle,

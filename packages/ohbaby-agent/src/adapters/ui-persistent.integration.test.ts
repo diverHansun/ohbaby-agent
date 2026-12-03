@@ -1291,6 +1291,142 @@ describe("createPersistentUiBackendClient", () => {
     }
   });
 
+  it("restores cache shares on SQLite reopen, preserves them through fork and compaction, and drops rewound requests", async () => {
+    const directory = await tempDir("ohbaby-cache-history-");
+    const llmClient = createFakeLLMClient([]);
+    const samples = [800, 0, undefined];
+    const titleStream = llmClient.provider.streamResponse.bind(
+      llmClient.provider,
+    );
+    const options = {
+      dbPath: join(directory, "agent.db"),
+      workdir: join(directory, "workspace"),
+      llmClient: {
+        ...llmClient,
+        provider: {
+          ...llmClient.provider,
+          async streamResponse(
+            request: InterfaceProviderRequest,
+          ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> {
+            if (isSessionTitleGenerationRequest(request))
+              return titleStream(request);
+            const read =
+              request.purpose === "context-summary" ? 999 : samples.shift();
+            return createProviderStream([
+              {
+                textDelta: "Done",
+                finishReason: "stop",
+                tokenUsage: {
+                  inputTokens: 1000,
+                  outputTokens: 1,
+                  totalTokens: 1001,
+                  ...(read === undefined
+                    ? {}
+                    : {
+                        inputBreakdown: {
+                          cacheRead: read,
+                          uncached: 1000 - read,
+                          cacheWrite: 0,
+                          observed: { cacheRead: true, cacheWrite: false },
+                        },
+                      }),
+                },
+              },
+            ]);
+          },
+        },
+      },
+    };
+    let client = createPersistentUiBackendClient(options);
+    async function cache(sessionId: string): Promise<unknown> {
+      let result: unknown;
+      const unsubscribe = client.subscribeEvents((event) => {
+        if (
+          event.type === "command.result.delivered" &&
+          event.output?.kind === "data" &&
+          event.output.subject === "status"
+        )
+          result = event.output.data.promptCacheUsage;
+      });
+      try {
+        await client.executeCommand({
+          argv: [],
+          clientInvocationId: crypto.randomUUID(),
+          commandId: "status",
+          path: ["status"],
+          raw: "/status",
+          rawArgs: "",
+          sessionId,
+          surface: "tui",
+        });
+        return result;
+      } finally {
+        unsubscribe();
+      }
+    }
+    try {
+      const first = await client.submitPromptAndWait(
+        "Long trace. ".repeat(12000),
+      );
+      const sessionId = first.prompt.sessionId;
+      const second = await client.submitPromptAndWait("Second sample", {
+        sessionId,
+      });
+      const afterTwo = {
+        latestCacheReadShare: 0,
+        cacheReadShare: 0.4,
+        accountedInputTokens: 2000,
+        cacheReadTokens: 800,
+      };
+      expect(await cache(sessionId)).toMatchObject(afterTwo);
+      await client.submitPromptAndWait("Unobserved", { sessionId });
+      expect(await cache(sessionId)).toMatchObject({
+        ...afterTwo,
+        latestCacheReadShare: null,
+      });
+      await client.dispose();
+      closeDatabase();
+      client = createPersistentUiBackendClient(options);
+      await client.initializeSession(sessionId);
+      expect(await cache(sessionId)).toMatchObject({
+        ...afterTwo,
+        latestCacheReadShare: null,
+      });
+      // A committed summary prevents a rewind across its cut. Exercise the
+      // two supported operations against identical retained histories.
+      const fork = await client.forkSession({ sessionId });
+      const beforeCompaction = await cache(fork.sessionId);
+      expect(beforeCompaction).toMatchObject({
+        ...afterTwo,
+        latestCacheReadShare: null,
+      });
+      expect(
+        (
+          await client.compactSession({
+            sessionId: fork.sessionId,
+            force: true,
+          })
+        ).status,
+      ).toBe("compacted");
+      expect(await cache(fork.sessionId)).toEqual(beforeCompaction);
+      await client.rewindSession({
+        sessionId,
+        promptId: second.prompt.promptId,
+      });
+      expect(await cache(sessionId)).toMatchObject({
+        latestCacheReadShare: 0.8,
+        cacheReadShare: 0.8,
+        accountedInputTokens: 1000,
+        cacheReadTokens: 800,
+      });
+      expect(await cache(fork.sessionId)).toEqual(beforeCompaction);
+    } finally {
+      await client.dispose();
+      closeDatabase();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("retains a stopped partial answer in the live view and history after reopening SQLite", async () => {
     const directory = await tempDir("ohbaby-stopped-answer-");
     const fragment = "The first finding";

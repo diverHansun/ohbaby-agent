@@ -22,7 +22,7 @@ import {
   type ToolSchedulerInstance,
 } from "../../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
 import { createPermissionState } from "../../../../packages/ohbaby-agent/src/permission/index.js";
-import { createPromptCacheUsageTracker } from "../../../../packages/ohbaby-agent/src/adapters/ui-inprocess/prompt-cache-usage.js";
+import { createPromptCacheUsageTracker } from "../../../fixtures/cache-usage-observer.js";
 
 const usage = {
   input_tokens: 100,

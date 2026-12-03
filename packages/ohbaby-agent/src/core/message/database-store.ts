@@ -1,3 +1,4 @@
+import { assistantUsageHistory } from "./usage-history.js";
 import { applyMessagePatch } from "./message-patch.js";
 import {
   decodeMessagePage,
@@ -81,7 +82,7 @@ function partToRowData(part: Part): string {
   return JSON.stringify(part);
 }
 
-function rowToMessage(row: MessageRow): Message {
+function rowToMessage(row: Pick<MessageRow, "data">): Message {
   return JSON.parse(row.data) as Message;
 }
 
@@ -726,6 +727,40 @@ export function createDatabaseMessageStore(
               }),
           updatedParts,
         };
+      });
+    },
+
+    listModelUsage(sessionId, scope) {
+      return withAsyncBoundary(() => {
+        // Keep transcripts (and large tool outputs) out of this status query.
+        const messages = db
+          .prepare<Pick<MessageRow, "data">>(
+            `SELECT data FROM ${schema.message.tableName}
+           WHERE session_id = ? AND context_scope_id IS ? AND role = 'assistant'
+             AND rewound_at IS NULL ORDER BY created_at, rowid`,
+          )
+          .all(sessionId, scope.contextScopeId ?? null);
+        const legacyParts = db.prepare<{
+          summary: number;
+          usage: string | null;
+        }>(
+          `SELECT type = 'text' AND json_extract(data, '$.metadata.kind') = 'context-summary' AS summary,
+             data -> '$.metadata.tokenUsage' AS usage
+           FROM ${schema.part.tableName} WHERE message_id = ? ORDER BY order_index`,
+        );
+        return messages.flatMap((row) => {
+          const info = rowToMessage(row);
+          if (info.role !== "assistant") return [];
+          return assistantUsageHistory(info, () =>
+            legacyParts.all(info.id).map((part) => ({
+              isSummary: part.summary === 1,
+              metadata:
+                part.usage === null
+                  ? undefined
+                  : { tokenUsage: JSON.parse(part.usage) as unknown },
+            })),
+          );
+        });
       });
     },
 

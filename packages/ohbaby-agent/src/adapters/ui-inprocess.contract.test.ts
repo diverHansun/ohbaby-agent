@@ -2031,10 +2031,15 @@ describe("createInProcessUiBackendClient", () => {
     }
   });
 
-  it("clears only the removed session cache bucket", async () => {
+  it("reports only retained history when a session is removed", async () => {
     const bus = createBus();
+    const messageManager = createMessageManager({
+      bus,
+      store: createInMemoryMessageStore(),
+    });
     const client = createInProcessUiBackendClient({
       bus,
+      messageManager,
       initialSnapshot: createInitialSnapshotWithTwoSessions(),
       llmClient: createSequentialFakeLLMClient(
         [
@@ -2114,6 +2119,7 @@ describe("createInProcessUiBackendClient", () => {
         },
       });
 
+      await messageManager.removeMessages("session_1");
       bus.publish(SessionEvent.Removed, { sessionId: "session_1" });
 
       await expect(
@@ -2461,7 +2467,7 @@ describe("createInProcessUiBackendClient", () => {
     }
   });
 
-  it("resets model-specific context and cache statistics after switching the default", async () => {
+  it("refreshes model-specific context and preserves session cache statistics after switching the default", async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "ohbaby-cache-reset-"));
     const homeDir = await mkdtemp(join(tmpdir(), "ohbaby-cache-reset-home-"));
     const previousHome = process.env.HOME;
@@ -2676,15 +2682,13 @@ describe("createInProcessUiBackendClient", () => {
       );
 
       expect(beforeReset.promptCacheUsage).toEqual({
+        latestCacheReadShare: 0.5,
         accountedInputTokens: 1_000,
         cacheReadShare: 0.5,
         cacheReadTokens: 500,
         sessionId: "session_1",
       });
-      expect(afterReset.promptCacheUsage).toMatchObject({
-        accountedInputTokens: 0,
-        cacheReadTokens: 0,
-      });
+      expect(afterReset.promptCacheUsage).toEqual(beforeReset.promptCacheUsage);
       const resumed = await client.submitPromptAndWait(
         "Measure after model switch",
         {
@@ -2715,9 +2719,10 @@ describe("createInProcessUiBackendClient", () => {
         "inv_cache_after_new_model_run",
       );
       expect(afterResume.promptCacheUsage).toEqual({
-        accountedInputTokens: 1_000,
+        accountedInputTokens: 2_000,
         cacheReadShare: 0.5,
-        cacheReadTokens: 500,
+        latestCacheReadShare: 0.5,
+        cacheReadTokens: 1_000,
         sessionId: "session_1",
       });
     } finally {
@@ -4110,6 +4115,7 @@ describe("createInProcessUiBackendClient", () => {
       );
 
       expect(beforeCompact.promptCacheUsage).toEqual({
+        latestCacheReadShare: 0.5,
         accountedInputTokens: 100,
         cacheReadShare: 0.5,
         cacheReadTokens: 50,
@@ -4119,6 +4125,7 @@ describe("createInProcessUiBackendClient", () => {
         beforeCompact.promptCacheUsage,
       );
       expect(afterNextRun.promptCacheUsage).toEqual({
+        latestCacheReadShare: 0.2,
         accountedInputTokens: 200,
         cacheReadShare: 0.35,
         cacheReadTokens: 70,

@@ -324,6 +324,9 @@ export function createMessageManager(
       return result;
     },
 
+    ...(options.store.listModelUsage
+      ? { listModelUsage: options.store.listModelUsage.bind(options.store) }
+      : {}),
     listBySession(
       sessionId: string,
       filter?: MessageScopeFilter,

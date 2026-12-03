@@ -1,3 +1,4 @@
+import type { ModelUsageEntry } from "./usage-history.js";
 import type { ToolExecutionObservation } from "../tool-scheduler/types.js";
 import type { ModelState } from "ohbaby-llm";
 import type { ModelMessage, ModelRequestAttempt, TokenUsage } from "ohbaby-llm";
@@ -421,6 +422,10 @@ export interface MessageManager {
   commitCompaction(
     input: CommitCompactionInput,
   ): Promise<CommitCompactionResult | undefined>;
+  listModelUsage?(
+    sessionId: string,
+    scope: MessageScopeFilter,
+  ): Promise<readonly ModelUsageEntry[]>;
   listBySession(
     sessionId: string,
     options?: MessageScopeFilter,
@@ -482,6 +487,10 @@ export interface MessageStore {
   commitCompaction(
     input: StoreCompactionInput,
   ): Promise<CommitCompactionResult | undefined>;
+  listModelUsage?(
+    sessionId: string,
+    scope: MessageScopeFilter,
+  ): Promise<readonly ModelUsageEntry[]>;
   listBySession(
     sessionId: string,
     options?: MessageScopeFilter,
