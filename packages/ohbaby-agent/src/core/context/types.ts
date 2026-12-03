@@ -1,7 +1,10 @@
 import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { ContextModel } from "../run-model.js";
 import type { PreparedRequestSettings } from "ohbaby-llm";
-import type { SummaryRequestRecord } from "../message/types.js";
+import type {
+  ConversationChange,
+  SummaryRequestRecord,
+} from "../message/types.js";
 import type { ReasoningIntent } from "ohbaby-llm";
 import type { ModelOrigin } from "ohbaby-llm";
 import type { BusInstance } from "../../bus/index.js";
@@ -114,6 +117,7 @@ export interface CreateRunPromptSnapshotInput extends SystemPromptProviderInput 
 }
 
 export interface PreparedModelRequest {
+  readonly conversationChange?: ConversationChange;
   readonly settings?: PreparedRequestSettings;
   readonly inputIds?: readonly string[];
   readonly messages: readonly ModelMessage[];

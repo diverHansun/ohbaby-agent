@@ -7,6 +7,7 @@ import type {
 import type { TrustedRoot } from "../sandbox/index.js";
 import {
   buildSkillToolDescription,
+  createFindSkillsTool,
   createSkillResourceTool,
   createSkillTool,
   formatSkillToolOutput,
@@ -75,51 +76,57 @@ function resource(info: SkillInfo): SkillResourceContent {
 }
 
 describe("SkillTool", () => {
-  it("builds an available-skills description from model-invocable skills only", async () => {
-    const description = await buildSkillToolDescription(
-      {
-        listModelInvocable: () =>
-          Promise.resolve([
-            skill({ name: "commit", description: "Commit guidance" }),
-            skill({
-              name: "internal",
-              description: "Hidden",
-              disableModelInvocation: true,
-            }),
-          ]),
-      },
-      { contextWindowTokens: 10_000 },
-    );
-
-    expect(description).toContain("<available_skills>");
-    expect(description).toContain("- commit: Commit guidance");
-    expect(description).not.toContain("internal");
+  it("keeps the published async signatures without reading the catalog", async () => {
+    const registry = {
+      listModelInvocable: vi.fn(),
+      get: vi.fn(),
+      load: vi.fn(),
+    };
+    const oldOptions = { contextWindowTokens: 1024 };
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Verify the published compatibility API.
+    const description = buildSkillToolDescription(registry, oldOptions);
+    const tool = createSkillTool(registry, oldOptions);
+    expect(description).toBeInstanceOf(Promise);
+    expect(tool).toBeInstanceOf(Promise);
+    expect((await tool).description).toBe(await description);
+    expect(await description).toContain("find_skills");
+    expect(registry.listModelInvocable).not.toHaveBeenCalled();
   });
 
-  it("keeps the skill tool registered with a clear empty-state description", async () => {
-    await expect(
-      buildSkillToolDescription(
-        { listModelInvocable: () => Promise.resolve([]) },
-        { contextWindowTokens: 10_000 },
-      ),
-    ).resolves.toContain("No skills are currently available.");
-  });
-
-  it("falls back to names only when descriptions exceed the context budget", async () => {
-    const skills = Array.from({ length: 30 }, (_, index) =>
+  it("searches the current model-invocable catalog without returning bodies or paths", async () => {
+    const entries = [
+      skill({ name: "code-review", description: "Review changes" }),
       skill({
-        name: `skill-${String(index)}`,
-        description: "x".repeat(250),
+        name: "private",
+        description: "Review",
+        disableModelInvocation: true,
       }),
+    ];
+    const search = createFindSkillsTool({
+      listModelInvocable: () => Promise.resolve(entries),
+    });
+    const context = {
+      callId: "c",
+      sessionId: "s",
+      messageId: "m",
+      signal: new AbortController().signal,
+    };
+    expect((await search.execute({ query: "review" }, context)).output).toBe(
+      JSON.stringify([{ name: "code-review", description: "Review changes" }]),
     );
-
-    const description = await buildSkillToolDescription(
-      { listModelInvocable: () => Promise.resolve(skills) },
-      { contextWindowTokens: 100 },
+    const visibleDescription = "发布检查 " + "x".repeat(244);
+    entries.splice(
+      0,
+      1,
+      skill({ name: "release", description: visibleDescription + "🚀" }),
     );
-
-    expect(description).toContain("- skill-0");
-    expect(description).not.toContain("xxx");
+    expect((await search.execute({ query: "review" }, context)).output).toBe(
+      JSON.stringify([]),
+    );
+    expect((await search.execute({ query: "发布" }, context)).output).toBe(
+      JSON.stringify([{ name: "release", description: visibleDescription }]),
+    );
+    expect(search.description).not.toContain("code-review");
   });
 
   it("executes by loading and formatting skill content", async () => {

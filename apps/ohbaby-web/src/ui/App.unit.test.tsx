@@ -3556,7 +3556,7 @@ describe("OhbabyWebApp slash command interactions", () => {
       Array.from(cacheRow?.querySelectorAll("span") ?? []).map(
         (part) => part.textContent,
       ),
-    ).toEqual(["cache", "hit 61%"]);
+    ).toEqual(["cache", "last request 0% · session 40%"]);
   });
 
   it("renders an args hint only for slash rows that take args", async () => {
@@ -5833,9 +5833,10 @@ async function showStatusModal(fake: FakeRuntime): Promise<void> {
             },
             permission: { level: "default", mode: "auto" },
             promptCacheUsage: {
-              accountedInputTokens: 10_000,
-              cacheReadShare: 0.614,
-              cacheReadTokens: 6_140,
+              accountedInputTokens: 2_000,
+              cacheReadShare: 0.4,
+              cacheReadTokens: 800,
+              latestCacheReadShare: 0,
               sessionId: "session_1",
             },
             workingDirectory: "/repo",

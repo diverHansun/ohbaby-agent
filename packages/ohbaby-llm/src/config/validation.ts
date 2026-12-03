@@ -108,6 +108,15 @@ function validateModelProfile(profile: unknown, index: number): void {
   }
 
   const record = profile as Record<string, unknown>;
+  if (
+    record.conversationUpdates !== undefined &&
+    typeof record.conversationUpdates !== "boolean"
+  ) {
+    throw new ConfigError(
+      "Invalid model profile conversationUpdates",
+      "INVALID_FIELD",
+    );
+  }
   validateReasoningCapabilities(record.reasoningCapabilities);
   validateInterfaceProviderValue(record.interfaceProvider);
   if (

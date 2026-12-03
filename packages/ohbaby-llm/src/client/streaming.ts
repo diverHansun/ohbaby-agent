@@ -297,20 +297,28 @@ export function resolvePreparedRequestSettings(
   const config = client.config;
   const snapshot = input.reasoning;
   const model = input.modelId ?? config.model;
+  const reasoning = resolveRequestReasoning({
+    ...config,
+    model,
+    ...(snapshot && "explicit" in snapshot
+      ? { reasoning: snapshot }
+      : { override: snapshot }),
+    purpose: "agent-step",
+  });
+  const capabilities = client.provider.conversationUpdateCapabilities?.(
+    model,
+    reasoning,
+  );
   return Object.freeze({
     model,
     maxTokens: config.maxTokens,
     ...(config.temperature === undefined
       ? {}
       : { temperature: config.temperature }),
-    reasoning: resolveRequestReasoning({
-      ...config,
-      model,
-      ...(snapshot && "explicit" in snapshot
-        ? { reasoning: snapshot }
-        : { override: snapshot }),
-      purpose: "agent-step",
-    }),
+    reasoning,
+    ...(capabilities?.effort || capabilities?.tools
+      ? { conversationCapabilities: capabilities }
+      : {}),
   });
 }
 
@@ -552,6 +560,12 @@ export async function* streamResponse(
       const opening = provider.streamResponse({
         model: options?.preparedSettings?.model ?? config.model,
         messages,
+        ...(options?.preparedSettings?.conversationProjection
+          ? {
+              conversationProjection:
+                options.preparedSettings.conversationProjection,
+            }
+          : {}),
         ...((options?.preparedSettings ?? config).temperature === undefined
           ? {}
           : { temperature: (options?.preparedSettings ?? config).temperature }),

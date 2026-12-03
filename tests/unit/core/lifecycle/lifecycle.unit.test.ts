@@ -9,7 +9,7 @@ import {
   type TestLifecycleSessionParams as LifecycleSessionParams,
 } from "../../../fixtures/model-fixtures.js";
 import { RuntimeInputSnapshotChangedError } from "../../../../packages/ohbaby-agent/src/core/lifecycle/runtime-input-error.js";
-import { createPromptCacheUsageTracker } from "../../../../packages/ohbaby-agent/src/adapters/ui-inprocess/prompt-cache-usage.js";
+import { createPromptCacheUsageTracker } from "../../../fixtures/cache-usage-observer.js";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import * as llmStreaming from "ohbaby-llm";
 import type { AgentStepRequestRecord } from "../../../../packages/ohbaby-agent/src/core/message/types.js";

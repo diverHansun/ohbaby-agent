@@ -3501,9 +3501,10 @@ describe("OhbabyTerminalApp", () => {
             sessionRules: [],
           },
           promptCacheUsage: {
-            accountedInputTokens: 1_000,
-            cacheReadShare: 0.614,
-            cacheReadTokens: 614,
+            accountedInputTokens: 2_000,
+            cacheReadShare: 0.4,
+            cacheReadTokens: 800,
+            latestCacheReadShare: 0,
             sessionId: "session_1",
           },
           projectRoot: "D:/Projects/Code-cli/ohbaby-agent",
@@ -3527,7 +3528,7 @@ describe("OhbabyTerminalApp", () => {
         nextFrame.includes("idle"),
     );
     expect(frame).toContain("38.4K / 1M (4%)");
-    expect(frame).toContain("Cache      hit 61%");
+    expect(frame).toContain("Cache      last request 0% · session 40%");
     expect(frame).toContain("Log");
     expect(frame).toContain("/tmp/ohbaby/logs/tui/session.jsonl");
     expect(frame.indexOf("Context")).toBeLessThan(frame.indexOf("Cache"));

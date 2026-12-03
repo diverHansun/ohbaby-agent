@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import type { UiPromptCacheUsage } from "ohbaby-sdk";
-import { createPromptCacheUsageTracker } from "../../../packages/ohbaby-agent/src/adapters/ui-inprocess/prompt-cache-usage.js";
+import { createPromptCacheUsageTracker } from "../../fixtures/cache-usage-observer.js";
 import { createBus } from "../../../packages/ohbaby-agent/src/bus/index.js";
 import {
   type ContextLLMClient,

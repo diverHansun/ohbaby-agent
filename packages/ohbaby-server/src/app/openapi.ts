@@ -95,6 +95,10 @@ export function createOpenApiDocument(
       enum: ["openai-compatible", "openai-responses", "anthropic"],
     },
     promptCache: { enum: ["auto", "enabled", "disabled"] },
+    conversationUpdates: {
+      type: "boolean",
+      description: "Enables conversation updates for this verified model profile. Defaults to false.",
+    },
     label: string,
     apiKeyEnv: keyEnv,
     apiKey,
@@ -250,6 +254,7 @@ export function createOpenApiDocument(
         baseUrl: string,
         interfaceProvider: modelFields.interfaceProvider,
         promptCache: modelFields.promptCache,
+        conversationUpdates: modelFields.conversationUpdates,
         apiKeyEnv: string,
         apiKeyConfigured: { type: "boolean" },
         configurationComplete: { type: "boolean" },

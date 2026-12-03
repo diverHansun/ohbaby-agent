@@ -1,8 +1,30 @@
+import type { ModelUsageEntry } from "./usage-history.js";
 import type { ToolExecutionObservation } from "../tool-scheduler/types.js";
-import type { ModelState } from "ohbaby-llm";
+import type { ModelState, ModelToolDefinition } from "ohbaby-llm";
 import type { ModelMessage, ModelRequestAttempt, TokenUsage } from "ohbaby-llm";
 
 export type MessageRole = "user" | "assistant" | "system";
+
+/** Configuration material actually adopted by a completed model request. */
+export type ConversationChange =
+  | {
+      readonly kind: "baseline";
+      readonly route: string;
+      readonly summaryId?: string;
+      readonly removedToolNames?: readonly string[];
+      readonly effort?: string;
+      readonly tools?: readonly ModelToolDefinition[];
+    }
+  | {
+      readonly kind: "update";
+      readonly messageId: string;
+      readonly position: "before" | "after";
+      /** Registry positions when new names were interleaved with existing tools. */
+      readonly toolPositions?: readonly number[];
+      readonly effort?: string;
+      readonly tools?: readonly ModelToolDefinition[];
+    }
+  | { readonly kind: "reuse" };
 
 /** A model request attempt attributed to one step of an agent run. */
 export type AgentStepRequestRecord = ModelRequestAttempt & {
@@ -10,6 +32,7 @@ export type AgentStepRequestRecord = ModelRequestAttempt & {
   readonly messageId: string;
   readonly step: number;
   readonly purpose: "agent-step";
+  readonly conversationChange?: ConversationChange;
   /** Immutable current-run input membership of this exact prepared request. */
   readonly inputIds?: readonly string[];
   readonly endTimeSource?: "recovery";
@@ -421,6 +444,10 @@ export interface MessageManager {
   commitCompaction(
     input: CommitCompactionInput,
   ): Promise<CommitCompactionResult | undefined>;
+  listModelUsage?(
+    sessionId: string,
+    scope: MessageScopeFilter,
+  ): Promise<readonly ModelUsageEntry[]>;
   listBySession(
     sessionId: string,
     options?: MessageScopeFilter,
@@ -482,6 +509,10 @@ export interface MessageStore {
   commitCompaction(
     input: StoreCompactionInput,
   ): Promise<CommitCompactionResult | undefined>;
+  listModelUsage?(
+    sessionId: string,
+    scope: MessageScopeFilter,
+  ): Promise<readonly ModelUsageEntry[]>;
   listBySession(
     sessionId: string,
     options?: MessageScopeFilter,

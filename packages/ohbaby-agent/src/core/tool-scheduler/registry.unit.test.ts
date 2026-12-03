@@ -63,6 +63,25 @@ describe("ToolRegistry", () => {
     expect(registry.getCategory("mcp_untrusted_read")).toBe("write");
   });
 
+  it("ties skill discovery to the loader across primary and subagent allowlists", () => {
+    const registry = createToolRegistry();
+    registry.register(createTool({ name: "find_skills", source: "skill" }));
+    registry.register(createTool({ name: "skill", source: "skill" }));
+    for (const isSubagent of [true, false]) {
+      const names = (tools: Record<string, boolean>): string[] =>
+        registry
+          .getAvailableTools({ isSubagent, tools })
+          .map((tool) => tool.name);
+      expect(names({ "*": false, skill: true })).toEqual([
+        "find_skills",
+        "skill",
+      ]);
+      expect(names({ "*": true, skill: false })).toEqual([]);
+      expect(names({ skill: false, find_skills: true })).toEqual([]);
+      expect(names({ skill: true, find_skills: false })).toEqual(["skill"]);
+    }
+  });
+
   it("lists the same tools across permission modes while honoring agent config and subagent restrictions", () => {
     const registry = createToolRegistry();
     const parameters = {

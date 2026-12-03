@@ -1583,7 +1583,7 @@ describe("createUiRuntimeComposition skill tools", () => {
     );
   });
 
-  it("registers the resource tool and refreshes skill descriptions after registry changes", async () => {
+  it("keeps skill definitions stable when the installed catalog changes", async () => {
     const bus = createBus();
     const registry = createMutableSkillRegistry([
       skill("base-skill", "Base skill"),
@@ -1602,20 +1602,15 @@ describe("createUiRuntimeComposition skill tools", () => {
 
     const initialTools = await composition.toolScheduler.getAvailableTools();
     expect(initialTools.map((tool) => tool.name)).toContain("skill_resource");
-    expect(findToolDescription(initialTools, "skill")).toContain("base-skill");
+    expect(initialTools.map((tool) => tool.name)).toContain("find_skills");
     expect(findToolDescription(initialTools, "skill")).not.toContain(
-      "plugin-skill",
+      "base-skill",
     );
-
     registry.registerPluginSkills("example-plugin", [
       "/plugins/example/skills",
     ]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
     const refreshedTools = await composition.toolScheduler.getAvailableTools();
-    expect(findToolDescription(refreshedTools, "skill")).toContain(
-      "plugin-skill",
-    );
+    expect(refreshedTools).toEqual(initialTools);
   });
 
   it("loads skill search directories from project configuration", async () => {
@@ -1671,26 +1666,60 @@ describe("createUiRuntimeComposition skill tools", () => {
       "utf8",
     );
 
+    const permissionState = createPermissionState({
+      bus,
+      initialLevel: "full-access",
+    });
     const composition = await createUiRuntimeComposition({
       agentManager: new AgentManager(),
       bus,
       llmClient: fakeLlmClient(),
       mcpManager: { getAllTools: () => Promise.resolve([]) },
-      messageManager: {} as MessageManager,
-      permissionState: createPermissionState({
+      messageManager: createMessageManager({
         bus,
-        initialLevel: "full-access",
+        store: createInMemoryMessageStore(),
       }),
+      permissionState,
       workdir,
     });
 
     const tools = await composition.toolScheduler.getAvailableTools();
-    const skillDescription = findToolDescription(tools, "skill");
-
-    expect(skillDescription).toContain(
-      "configured-skill: Skill from project skill config",
+    expect(findToolDescription(tools, "skill")).not.toContain(
+      "configured-skill",
     );
-    expect(skillDescription).not.toContain("Default project skill");
+    await composition.ensureSessionRecord({
+      id: "s",
+      agentName: "build",
+      projectRoot: workdir,
+      title: "Skill search",
+    });
+    const search = await composition.toolScheduler.execute({
+      agentName: "build",
+      callId: "find",
+      messageId: "m",
+      sessionId: "s",
+      toolName: "find_skills",
+      params: { query: "skill" },
+    });
+    expect(search.status, JSON.stringify(search.error)).toBe("success");
+    expect(search.output).toContain("Skill from project skill config");
+    expect(search.output).not.toContain("Default project skill");
+    permissionState.addSessionRule("s", {
+      tool: "skill",
+      pattern: "configured-skill",
+      decision: "deny",
+      scope: "session",
+    });
+    const filtered = await composition.toolScheduler.execute({
+      agentName: "plan",
+      callId: "filtered",
+      messageId: "m",
+      sessionId: "s",
+      toolName: "find_skills",
+      params: { query: "configured-skill" },
+    });
+    expect(filtered.status).toBe("success");
+    expect(filtered.output).toBe("[]");
   });
 
   it("registers MCP tools supplied by the MCP manager", async () => {

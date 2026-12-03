@@ -129,6 +129,8 @@ export interface LLMClientInstance<TClient = unknown> {
     /** API protocol adapter used by the runtime client */
     interfaceProvider: LLMConfig["interfaceProvider"];
 
+    conversationUpdates?: LLMConfig["conversationUpdates"];
+
     /** Prompt-cache request policy resolved from model configuration */
     promptCache?: LLMConfig["promptCache"];
 
@@ -298,6 +300,12 @@ export interface ModelRequestObservation {
 export type PreparedRequestSettings = Readonly<
   Pick<
     import("../providers/types.js").InterfaceProviderRequest,
-    "model" | "temperature" | "reasoning" | "maxTokens"
-  >
+    | "model"
+    | "temperature"
+    | "reasoning"
+    | "maxTokens"
+    | "conversationProjection"
+  > & {
+    readonly conversationCapabilities?: import("../providers/types.js").ConversationUpdateCapabilities;
+  }
 >;
