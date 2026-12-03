@@ -19,5 +19,6 @@
 | [02 实施方案](improve-1/02-optimization-plan-and-change-scope.md) | 数据归属、实施顺序、兼容和回退 |
 | [03 参考项目](improve-1/03-reference-projects.md) | DSH、Kimi Code、ZCode、Pi 的做法与取舍 |
 | [04 测试与验收](improve-1/04-test-and-acceptance.md) | 实施后的用例、真实接口与对账标准 |
+| [05 实施验收](improve-1/05-implementation-acceptance.md) | 三种协议的换档对账、两端目视检查、工具追加和官方直连待验项 |
 
-用户于 2026-12-03 批准方案。按 02 实施、按 04 验收，实际结果写入 `improve-1/05-implementation-acceptance.md`。12 月 2 日的直接请求和既有集成测试是基线。实施期间用户确认没有 Anthropic 官方密钥，Messages 端到端改用 ZenMux 和 Magpie（Sonnet 5.5）两条中转；官方直连命中单列待验。
+用户于 2026-12-03 批准方案。本轮已按 02 实施，按 04 逐项核验，实测数字见 05。12 月 2 日的直接请求和既有集成测试是基线。实施期间用户确认没有 Anthropic 官方密钥，Messages 端到端改用 ZenMux 和 Magpie（Sonnet 5.5）两条中转；官方直连命中单列待验。
