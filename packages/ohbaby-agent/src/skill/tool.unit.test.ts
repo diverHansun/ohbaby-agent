@@ -6,6 +6,7 @@ import type {
 } from "../core/tool-scheduler/index.js";
 import type { TrustedRoot } from "../sandbox/index.js";
 import {
+  buildSkillToolDescription,
   createFindSkillsTool,
   createSkillResourceTool,
   createSkillTool,
@@ -75,6 +76,23 @@ function resource(info: SkillInfo): SkillResourceContent {
 }
 
 describe("SkillTool", () => {
+  it("keeps the published async signatures without reading the catalog", async () => {
+    const registry = {
+      listModelInvocable: vi.fn(),
+      get: vi.fn(),
+      load: vi.fn(),
+    };
+    const oldOptions = { contextWindowTokens: 1024 };
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Verify the published compatibility API.
+    const description = buildSkillToolDescription(registry, oldOptions);
+    const tool = createSkillTool(registry, oldOptions);
+    expect(description).toBeInstanceOf(Promise);
+    expect(tool).toBeInstanceOf(Promise);
+    expect((await tool).description).toBe(await description);
+    expect(await description).toContain("find_skills");
+    expect(registry.listModelInvocable).not.toHaveBeenCalled();
+  });
+
   it("searches the current model-invocable catalog without returning bodies or paths", async () => {
     const entries = [
       skill({ name: "code-review", description: "Review changes" }),

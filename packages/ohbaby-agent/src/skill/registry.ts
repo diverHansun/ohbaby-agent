@@ -148,6 +148,7 @@ export class SkillRegistry implements SkillRegistryPort {
           else await this.getCache();
           return;
         }
+        if (this.listeners.size === 0) return;
         const changed =
           JSON.stringify([...next.values()].sort(byName)) !==
           JSON.stringify([...(previous?.values() ?? [])].sort(byName));

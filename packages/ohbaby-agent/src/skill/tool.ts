@@ -62,7 +62,7 @@ async function assertModelInvocable(
   }
 }
 
-/** Kept for callers which formerly supplied a registry and context budget. */
+/** @deprecated Read the fixed description from the skill tool. Use find_skills to discover skills. */
 export function buildSkillToolDescription(
   _registry: Pick<SkillToolRegistry, "listModelInvocable">,
   _options?: SkillDescriptionOptions,
@@ -243,14 +243,14 @@ export async function activateSkillRuntime(input: {
     : { outputDir, outputDirRelative };
 }
 
-export async function createSkillTool(
+export function createSkillTool(
   registry: SkillToolRegistry,
-  options: SkillDescriptionOptions = {},
+  _options?: SkillDescriptionOptions,
 ): Promise<Tool> {
   const tool: Tool = {
     annotations: { readOnlyHint: true },
     category: "skill",
-    description: await buildSkillToolDescription(registry, options),
+    description: SKILL_DESCRIPTION,
     name: "skill",
     parametersJsonSchema: {
       additionalProperties: false,
@@ -284,7 +284,9 @@ export async function createSkillTool(
       };
     },
   };
-  return withToolAdmission(tool, { readsRegisteredSkill: true });
+  return Promise.resolve(
+    withToolAdmission(tool, { readsRegisteredSkill: true }),
+  );
 }
 
 export function createSkillResourceTool(
