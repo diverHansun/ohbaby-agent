@@ -97,7 +97,8 @@ export function createOpenApiDocument(
     promptCache: { enum: ["auto", "enabled", "disabled"] },
     conversationUpdates: {
       type: "boolean",
-      description: "Enables conversation updates for this verified model profile. Defaults to false.",
+      description:
+        "Enables conversation updates for this verified model profile. Defaults to false.",
     },
     label: string,
     apiKeyEnv: keyEnv,
