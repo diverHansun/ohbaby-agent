@@ -320,7 +320,11 @@ describe("ToolScheduler", () => {
           content: body,
           metadata: result.metadata,
         });
-        expect(model.split(file.path)).toHaveLength(2);
+        // Failures carry the file notice inside a JSON string.
+        const wirePath = fail
+          ? JSON.stringify(file.path).slice(1, -1)
+          : file.path;
+        expect(model.split(wirePath)).toHaveLength(2);
         expect(model.split("\n\n<tool_metadata>")[0]).toBe(body);
         expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
       }
