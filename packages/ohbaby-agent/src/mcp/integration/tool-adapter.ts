@@ -7,6 +7,7 @@ import { withToolAdmission } from "../../core/tool-scheduler/tool-admission.js";
 import { isStructuredContentText } from "../../utils/structured-content.js";
 import {
   McpContentRenderer,
+  joinedMcpContent,
   persistMcpBinaries,
   type RenderedMcpBlock,
 } from "./content-renderer.js";
@@ -69,7 +70,7 @@ function finishResult(
   rendered: readonly RenderedMcpBlock[],
 ): ToolExecutionResult {
   const contentTypes = blocks.map((block) => block.type);
-  const output = rendered.map((block) => block.text).filter(Boolean);
+  const blocksWithStructuredText = [...rendered];
   const metadata: Record<string, unknown> = {
     contentTypes,
     server: context.serverName,
@@ -92,17 +93,21 @@ function finishResult(
           /[\uFFF9-\uFFFB]/gu,
           (character) => `\\u${character.charCodeAt(0).toString(16)}`,
         );
-        output.push(`Structured content:\n${safeJson}`);
+        blocksWithStructuredText.push({
+          text: `Structured content:\n${safeJson}`,
+        });
       }
     } catch {
-      output.push("[Structured content could not be serialized.]");
+      blocksWithStructuredText.push({
+        text: "[Structured content could not be serialized.]",
+      });
     }
   }
   if (result.isError) {
     metadata.isError = true;
   }
 
-  return { metadata, output: output.join("\n") };
+  return { metadata, ...joinedMcpContent(blocksWithStructuredText) };
 }
 
 export function adaptMcpTool(
@@ -139,10 +144,10 @@ export function adaptMcpTool(
         },
       );
       const blocks = contentBlocks(result);
-      const renderer = new McpContentRenderer();
+      const renderer = new McpContentRenderer(Boolean(context.environment));
       const rendered = await persistMcpBinaries(
         blocks.map((block) => renderer.block(block)),
-        context.environment,
+        context,
       );
       const output = finishResult(
         result,
@@ -151,14 +156,28 @@ export function adaptMcpTool(
         rendered,
       );
       if (result.isError) {
-        throw new McpToolExecutionError(
+        const reason = output.output?.trim()
+          ? output.output
+          : "MCP tool execution failed";
+        const error = new McpToolExecutionError(
           client.name,
           mcpTool.name,
-          new Error(
-            output.output?.trim() ? output.output : "MCP tool execution failed",
-          ),
+          new Error(reason),
           output.metadata,
         );
+        if (output.media) {
+          const prefix = error.message.length - reason.length;
+          // Execution details may be serialized for diagnostics. Only the scheduler
+          // consumes these references, with offsets in the prefixed error message.
+          Object.defineProperty(error, "media", {
+            value: output.media.map((ref) =>
+              ref.afterText === undefined
+                ? ref
+                : { ...ref, afterText: ref.afterText + prefix },
+            ),
+          });
+        }
+        throw error;
       }
       return output;
     },

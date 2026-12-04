@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { McpContentRenderer } from "../integration/content-renderer.js";
 import type {
   McpCallToolResult,
   McpClientLike,
@@ -42,6 +43,55 @@ function createMockClient(
 }
 
 describe("adaptMcpTool", () => {
+  it("shares the decoded byte budget across inline image/audio and embedded video", () => {
+    const renderer = new McpContentRenderer(true);
+    const mib = 1024 * 1024;
+    const ten = Buffer.alloc(10 * mib).toString("base64");
+    expect(
+      renderer.block({ type: "audio", mimeType: "audio/wav", data: "===" })
+        .text,
+    ).toContain("invalid base64");
+    expect(
+      renderer.block({ type: "image", mimeType: "audio/wav", data: "AA==" })
+        .text,
+    ).toContain("MIME type");
+    expect(
+      renderer.block({
+        type: "image",
+        mimeType: "image/png",
+        data: ten + "AAAA",
+      }).text,
+    ).toContain("base64");
+    expect(
+      renderer.block({
+        type: "audio",
+        mimeType: "audio/wav",
+        data: Buffer.alloc(10 * mib + 1).toString("base64"),
+      }).text,
+    ).toContain("10 MiB");
+    expect(
+      renderer.block({ type: "image", mimeType: "image/png", data: ten }).binary
+        ?.bytes.length,
+    ).toBe(10 * mib);
+    expect(
+      renderer.block({ type: "audio", mimeType: "audio/wav", data: ten }).binary
+        ?.bytes.length,
+    ).toBe(10 * mib);
+    expect(
+      renderer.resource({
+        uri: "memo://video",
+        mimeType: "video/mp4",
+        blob: ten,
+      }).binary?.bytes.length,
+    ).toBe(10 * mib);
+    expect(
+      renderer.block({ type: "audio", mimeType: "audio/wav", data: ten }).text,
+    ).toContain("32 MiB");
+    expect(renderer.block({ type: "text", text: "still available" }).text).toBe(
+      "still available",
+    );
+  });
+
   it.each([0, false, "", null, ["x"], { value: 1 }])(
     "retains a structured MCP result of %j",
     (structuredContent) => {
