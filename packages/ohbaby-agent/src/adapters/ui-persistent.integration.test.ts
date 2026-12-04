@@ -849,6 +849,7 @@ describe("createPersistentUiBackendClient", () => {
       client = createPersistentUiBackendClient(config);
       await client.initializeSession(sessionId);
       const view = await client.getSessionView?.({ sessionId });
+      expect(view?.session.title).toBe("shape.png");
       const parts = view?.session.messages.find(
         (m) => m.id === userMessageId,
       )?.parts;

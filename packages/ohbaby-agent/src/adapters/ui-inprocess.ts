@@ -2152,7 +2152,11 @@ export function createInProcessUiBackendClient(
     const createdAt = timestamp();
     const baseProjectRoot = await resolveProjectRoot();
     const temporaryTitle = createTemporarySessionTitle(
-      sessionTitleIntent(text, submitOptions?.namingSource),
+      sessionTitleIntent(
+        text,
+        submitOptions?.namingSource,
+        submitOptions?.images?.[0]?.name,
+      ),
     );
     const snapshot = await stateStore.readSnapshot();
     const agentName = options.agentManager?.getDefault() ?? "build";
@@ -2362,7 +2366,11 @@ export function createInProcessUiBackendClient(
         titleExpected: (sessionId) =>
           acceptedNewSessionIds.has(sessionId)
             ? createTemporarySessionTitle(
-                sessionTitleIntent(text, submitOptions?.namingSource),
+                sessionTitleIntent(
+                  text,
+                  submitOptions?.namingSource,
+                  images?.[0]?.name,
+                ),
               )
             : undefined,
         clientRequestId: submitOptions?.clientRequestId,
@@ -4995,7 +5003,11 @@ export function createInProcessUiBackendClient(
       const agentName = runtime.agentManager.getDefault();
       const baseProjectRoot = await resolveProjectRoot();
       const temporaryTitle = createTemporarySessionTitle(
-        sessionTitleIntent(text, submitOptions?.namingSource),
+        sessionTitleIntent(
+          text,
+          submitOptions?.namingSource,
+          submitOptions?.imageRefs?.[0]?.name,
+        ),
       );
       const snapshot = await stateStore.readSnapshot();
       let createdCoreSession: CoreSession | undefined;
@@ -5354,7 +5366,7 @@ export function createInProcessUiBackendClient(
         message: cloneMessage(userMessage),
       });
 
-      if (shouldGenerateSessionTitle) {
+      if (shouldGenerateSessionTitle && text.trim()) {
         scheduleSessionTitleGeneration({
           runModel,
           expectedTitle: temporaryTitle,
