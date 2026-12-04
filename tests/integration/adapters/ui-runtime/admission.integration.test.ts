@@ -172,7 +172,6 @@ describe("composition resource admission across real sessions", () => {
       params: {
         file_path: target,
         content: "after\n",
-        expected_mtime_ms: (await fs.stat(target)).mtimeMs,
       },
     });
     let read: ReturnType<typeof composition.toolScheduler.execute> | undefined;

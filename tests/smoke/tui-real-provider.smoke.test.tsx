@@ -879,7 +879,7 @@ describe("real provider TUI smoke", () => {
           [
             "Call the task tool exactly once with role explore.",
             "Do not perform any workspace tool calls in the parent session.",
-            `Ask the child to do these steps itself: use bash exactly once with command \`${childBashCommand}\`; use write to create child-tools/child-created.txt with content OHBABY_CHILD_WRITE_MARKER; read child-tools/child-edit-target.txt; use edit to replace BEFORE_EDIT with AFTER_EDIT, passing the mtimeMs from the read result as expected_mtime_ms.`,
+            `Ask the child to do these steps itself: use bash exactly once with command \`${childBashCommand}\`; use write to create child-tools/child-created.txt with content OHBABY_CHILD_WRITE_MARKER; read child-tools/child-edit-target.txt; use edit to replace BEFORE_EDIT with AFTER_EDIT.`,
             "After the child returns, answer with the exact token OHBABY_REAL_SUBAGENT_WORKSPACE_TOOLS_OK.",
           ].join(" "),
           {

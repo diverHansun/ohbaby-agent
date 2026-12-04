@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readBoundedFile, readWriteTargetHeader } from "./text-files.js";
+import { readBoundedFile, readWriteTarget } from "./text-files.js";
 
 const readers = [
   {
@@ -14,9 +14,9 @@ const readers = [
       readBoundedFile(target, 1024, "test", signal),
   },
   {
-    name: "Write header reader",
+    name: "Write target reader",
     read: (target: string, signal: AbortSignal): Promise<unknown> =>
-      readWriteTargetHeader(target, signal),
+      readWriteTarget(target, 0, signal),
   },
 ];
 

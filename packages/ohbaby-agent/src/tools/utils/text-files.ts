@@ -1,6 +1,11 @@
 import { assertMutationBudget, EDIT_MAX_BYTES } from "./mutation-budgets.js";
+import {
+  fileVersion,
+  assertFileVersion,
+  type FileVersion,
+} from "./file-versions.js";
 import { randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { ToolExecutionContext } from "../../core/tool-scheduler/index.js";
@@ -33,6 +38,7 @@ export interface TextFileContent {
   readonly path: string;
   readonly sizeBytes: number;
   readonly text: string;
+  readonly version: FileVersion;
 }
 
 export class BinaryTextFileError extends Error {
@@ -101,10 +107,6 @@ function isNodeErrorCode(error: unknown, code: string): boolean {
   );
 }
 
-function normalizeMtimeMs(mtimeMs: number): number {
-  return mtimeMs;
-}
-
 function hasUtf8Bom(buffer: Buffer): boolean {
   return (
     buffer.length >= 3 &&
@@ -123,22 +125,6 @@ function stripUtf8Bom(buffer: Buffer): {
   }
 
   return { bom: true, textBuffer: buffer.subarray(3) };
-}
-
-function readExpectedMtimeMs(
-  params: Record<string, unknown>,
-): number | undefined {
-  const value = params.expected_mtime_ms;
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "number" || Number.isNaN(value)) {
-    throw new ToolParameterError(
-      'Expected parameter "expected_mtime_ms" to be a number.',
-    );
-  }
-
-  return normalizeMtimeMs(value);
 }
 
 function detectBinarySample(buffer: Buffer): boolean {
@@ -225,12 +211,6 @@ export function isProbablyBinaryTextFile(
   return detectBinarySample(sample);
 }
 
-export function getExpectedMtimeMs(
-  params: Record<string, unknown>,
-): number | undefined {
-  return readExpectedMtimeMs(params);
-}
-
 export function getDryRunParam(params: Record<string, unknown>): boolean {
   const value = params.dry_run ?? false;
   if (typeof value !== "boolean") {
@@ -242,35 +222,21 @@ export function getDryRunParam(params: Record<string, unknown>): boolean {
   return value;
 }
 
-export function assertExpectedMtimeMs(
-  inputPath: string,
-  actualMtimeMs: number,
-  expectedMtimeMs: number | undefined,
-): void {
-  if (expectedMtimeMs === undefined) {
-    throw new ToolParameterError(
-      `expected_mtime_ms is required when modifying existing file: ${inputPath}.`,
-    );
-  }
-  if (normalizeMtimeMs(actualMtimeMs) !== normalizeMtimeMs(expectedMtimeMs)) {
-    throw new Error(
-      `File mtime mismatch for ${inputPath}: expected ${String(expectedMtimeMs)}, actual ${String(actualMtimeMs)}. Read the file again before modifying it.`,
-    );
-  }
-}
-
 export async function readTextFileContent(
   filePath: string,
   inputPath = filePath,
   signal?: AbortSignal,
 ): Promise<TextFileContent> {
+  const version = fileVersion(await fs.stat(filePath, { bigint: true }));
   const buffer = await readBoundedFile(
     filePath,
     EDIT_MAX_BYTES,
     "Edit original",
     signal,
+    version,
   );
   if (
+    buffer.includes(0) ||
     isProbablyBinaryTextFile(
       filePath,
       buffer.subarray(0, TEXT_FILE_SAMPLE_BYTES),
@@ -280,12 +246,12 @@ export async function readTextFileContent(
   }
   const stripped = stripUtf8Bom(buffer);
   const text = decodeUtf8(stripped.textBuffer);
-  const stats = await fs.stat(filePath);
   return {
+    version,
     bom: stripped.bom,
     encoding: "utf8",
     lineEnding: detectLineEnding(text),
-    mtimeMs: stats.mtimeMs,
+    mtimeMs: Number(version[3]) / 1e6,
     path: filePath,
     sizeBytes: buffer.length,
     text,
@@ -307,7 +273,7 @@ export function decodeUtf8(buffer: Buffer): string {
 async function openRegularFile(
   filePath: string,
   signal?: AbortSignal,
-): Promise<{ handle: FileHandle; stats: Stats }> {
+): Promise<{ handle: FileHandle; stats: BigIntStats }> {
   signal?.throwIfAborted();
   const beforeOpen = await fs.stat(filePath);
   if (!beforeOpen.isFile()) throw new Error(`Path is not a file: ${filePath}`);
@@ -321,7 +287,7 @@ async function openRegularFile(
   const handle = await fs.open(filePath, flags);
   try {
     signal?.throwIfAborted();
-    const stats = await handle.stat();
+    const stats = await handle.stat({ bigint: true });
     if (!stats.isFile()) throw new Error(`Path is not a file: ${filePath}`);
     signal?.throwIfAborted();
     return { handle, stats };
@@ -336,12 +302,15 @@ export async function readBoundedFile(
   limit: number,
   label: string,
   signal?: AbortSignal,
+  expected?: FileVersion,
 ): Promise<Buffer> {
   const { handle, stats } = await openRegularFile(filePath, signal);
+  const size = Number(stats.size);
   try {
-    assertMutationBudget(label, stats.size, limit);
+    if (expected) assertFileVersion(filePath, fileVersion(stats), expected);
+    assertMutationBudget(label, size, limit);
     // A fixed capacity read also bounds allocation if the file grows after stat.
-    const buffer = Buffer.alloc(Math.min(stats.size + 1, limit + 1));
+    const buffer = Buffer.alloc(Math.min(size + 1, limit + 1));
     let offset = 0;
     while (offset < buffer.length) {
       signal?.throwIfAborted();
@@ -355,29 +324,72 @@ export async function readBoundedFile(
       offset += bytesRead;
     }
     assertMutationBudget(label, offset, limit);
-    if (offset > stats.size)
+    if (offset > size)
       throw new Error("File changed while reading; retry the operation.");
     signal?.throwIfAborted();
+    if (expected)
+      assertFileVersion(
+        filePath,
+        fileVersion(await handle.stat({ bigint: true })),
+        expected,
+      );
     return buffer.subarray(0, offset);
   } finally {
     await handle.close();
   }
 }
 
-export async function readWriteTargetHeader(
+// Validate the entire old target, including bytes beyond the optional diff preview.
+export async function readWriteTarget(
   filePath: string,
+  previewBudget: number,
   signal?: AbortSignal,
-): Promise<{ bom: boolean; mtimeMs: number; sizeBytes: number }> {
+): Promise<{
+  bom: boolean;
+  mtimeMs: number;
+  version: FileVersion;
+  previewText?: string;
+}> {
   const { handle, stats } = await openRegularFile(filePath, signal);
   try {
-    const header = Buffer.alloc(3);
-    const { bytesRead } = await handle.read(header, 0, 3, 0);
-    signal?.throwIfAborted();
-    return {
-      bom: hasUtf8Bom(header.subarray(0, bytesRead)),
-      mtimeMs: stats.mtimeMs,
-      sizeBytes: stats.size,
-    };
+    const version = fileVersion(stats);
+    const size = Number(stats.size);
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    let previewText = size <= previewBudget ? "" : undefined;
+    const buffer = Buffer.alloc(64 * 1024);
+    let position = 0;
+    let bom = false;
+    if (isProbablyBinaryTextFile(filePath, Buffer.alloc(0)))
+      throw new BinaryTextFileError(filePath);
+    while (position < size) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(
+        buffer,
+        0,
+        Math.min(buffer.length, size - position),
+        position,
+      );
+      if (!bytesRead)
+        throw new Error("File changed while reading; retry the operation.");
+      const bytes = buffer.subarray(0, bytesRead);
+      if (
+        bytes.includes(0) ||
+        (position === 0 &&
+          detectBinarySample(bytes.subarray(0, TEXT_FILE_SAMPLE_BYTES)))
+      )
+        throw new BinaryTextFileError(filePath);
+      if (position === 0) bom = hasUtf8Bom(bytes);
+      const chunk = decoder.decode(bytes, { stream: true });
+      if (previewText !== undefined) previewText += chunk;
+      position += bytesRead;
+    }
+    decoder.decode();
+    assertFileVersion(
+      filePath,
+      fileVersion(await handle.stat({ bigint: true })),
+      version,
+    );
+    return { bom, mtimeMs: Number(stats.mtimeNs) / 1e6, version, previewText };
   } finally {
     await handle.close();
   }
@@ -458,65 +470,66 @@ export async function fileExists(filePath: string): Promise<boolean> {
 export async function writeTextFileAtomic(
   filePath: string,
   content: string,
+  previous: FileVersion | undefined,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<{
+  version: FileVersion;
+  mtimeMs?: number;
+  sizeBytes: number;
+  metadataWarning?: string;
+}> {
   signal?.throwIfAborted();
   const directory = path.dirname(filePath);
   await fs.mkdir(directory, { recursive: true });
   const tempPath = path.join(
     directory,
-    `.ohbaby-tmp-${String(process.pid)}-${String(Date.now())}-${randomUUID()}-${path.basename(filePath)}`,
+    `.ohbaby-tmp-${randomUUID()}-${path.basename(filePath)}`,
   );
-  let cleanup = true;
-
+  const sizeBytes = Buffer.byteLength(content);
+  let staged: FileVersion;
+  let publishedByRename = false;
+  const temp = await fs.open(tempPath, "wx");
   try {
-    await fs.writeFile(tempPath, content, "utf8");
     try {
-      const targetStats = await fs.stat(filePath);
-      if (targetStats.isFile()) {
-        await fs.chmod(tempPath, targetStats.mode);
-      }
-    } catch (error) {
-      if (!isNodeErrorCode(error, "ENOENT")) {
-        throw error;
-      }
+      await temp.writeFile(content, "utf8");
+    } finally {
+      await temp.close();
     }
+    if (previous) {
+      const target = await fs.stat(filePath, { bigint: true });
+      assertFileVersion(filePath, fileVersion(target), previous);
+      await fs.chmod(tempPath, Number(target.mode));
+    }
+    staged = fileVersion(await fs.stat(tempPath, { bigint: true }));
     signal?.throwIfAborted();
-    await fs.rename(tempPath, filePath);
-    cleanup = false;
-  } finally {
-    if (cleanup) {
-      await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    if (previous) {
+      assertFileVersion(
+        filePath,
+        fileVersion(await fs.stat(filePath, { bigint: true })),
+        previous,
+      );
+      await fs.rename(tempPath, filePath);
+      publishedByRename = true;
+    } else {
+      // Publish only if the name is still free, even when another process created it.
+      await fs.link(tempPath, filePath);
     }
+  } finally {
+    if (!publishedByRename)
+      await fs.rm(tempPath, { force: true }).catch(() => undefined);
   }
-}
-
-export async function readWrittenFileMetadata(filePath: string): Promise<{
-  readonly mtimeMs: number;
-  readonly sizeBytes: number;
-}> {
-  const stats = await fs.stat(filePath);
-
-  return {
-    mtimeMs: normalizeMtimeMs(stats.mtimeMs),
-    sizeBytes: stats.size,
-  };
-}
-
-export async function readCommittedFileMetadata(
-  filePath: string,
-  knownSizeBytes: number,
-): Promise<{
-  readonly mtimeMs?: number;
-  readonly sizeBytes: number;
-  readonly metadataWarning?: string;
-}> {
   try {
-    return await readWrittenFileMetadata(filePath);
+    const current = fileVersion(await fs.stat(filePath, { bigint: true }));
+    // Publishing changes ctime. The inode, size and mtime must still be ours.
+    if (staged.slice(0, 4).every((field, i) => field === current[i]))
+      return { version: current, sizeBytes, mtimeMs: Number(current[3]) / 1e6 };
   } catch {
-    return {
-      sizeBytes: knownSizeBytes,
-      metadataWarning: "Change committed; post-write metadata unavailable.",
-    };
+    // The commit already succeeded even if metadata is no longer available.
   }
+  return {
+    // Retain our staged identity so another writer cannot become an unseen first write.
+    version: staged,
+    sizeBytes,
+    metadataWarning: "Change committed; post-write metadata unavailable.",
+  };
 }

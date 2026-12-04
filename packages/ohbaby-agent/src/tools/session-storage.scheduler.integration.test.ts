@@ -171,7 +171,6 @@ it("read always authorizes only reads through both live roots and remembered rul
           await run("write", {
             file_path: target,
             content: "changed",
-            expected_mtime_ms: (await fs.stat(target)).mtimeMs,
           })
         ).status,
       ).toBe("rejected");
@@ -284,7 +283,6 @@ it.each(["home", "ohbaby", "workspace"])(
               await run("write", {
                 file_path: location,
                 content: "changed",
-                expected_mtime_ms: (await fs.stat(target)).mtimeMs,
               })
             ).status,
           ).toBe("rejected");
@@ -312,7 +310,6 @@ it.each(["home", "ohbaby", "workspace"])(
               await run("write", {
                 file_path: location,
                 content: "changed",
-                expected_mtime_ms: (await fs.stat(target)).mtimeMs,
               })
             ).status,
           ).toBe("cancelled");

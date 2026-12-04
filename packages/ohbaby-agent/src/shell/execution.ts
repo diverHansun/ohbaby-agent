@@ -4,6 +4,7 @@ import type { PreflightResult } from "../sandbox/types.js";
 /** Internal execution parameters fixed before permissions; never accepted from model input. */
 export interface ShellExecutionBinding {
   readonly command: string;
+  readonly readPath?: string;
   readonly shell: string;
   readonly args: readonly string[];
   readonly cwd: string;

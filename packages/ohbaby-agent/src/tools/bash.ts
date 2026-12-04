@@ -1,3 +1,5 @@
+import type { FileVersions } from "./utils/file-versions.js";
+import { simpleReadPath, observeShellFile } from "./utils/bash-read.js";
 import { sliceHeadSafe } from "../utils/truncate.js";
 import { isShellTrustedRootKind } from "../sandbox/trusted-roots.js";
 import { sessionGitEnvironment } from "../paths/index.js";
@@ -60,6 +62,7 @@ export type SpawnCommand = (
 ) => ChildProcess;
 
 export interface BashToolOptions {
+  readonly fileVersions?: FileVersions;
   readonly autoBackground?: boolean;
   readonly defaultForegroundWaitMs?: number;
   readonly preflight?: typeof preflightShellCommand;
@@ -168,6 +171,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       shellPreflight,
       sandboxPreflight,
       shellExecution: {
+        readPath: simpleReadPath(command, shellAnalysis),
         command,
         shell: shellPath,
         args: shellArgs(shellPath, command),
@@ -197,7 +201,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
 
   const routingDescription = [
     "Use bash for builds, tests, git, package managers, scripts, output pipelines (| grep, | tail, wc -l, sort | uniq -c, du), binary/non-UTF-8 files, or when dedicated tools cannot do the job or the user asks for shell.",
-    "Use dedicated tools for file ops (exact path checks; work outside the workspace once approved): read (cat, head, tail, sed -n), list (ls), glob (find, ls -R), grep (grep, rg), write/edit (echo >, cat <<EOF, sed -i).",
+    "For file operations, read offers line numbers and pagination; shell reads can also provide editing context. Other dedicated tools: list (ls), glob (find, ls -R), grep (grep, rg), write/edit (echo >, cat <<EOF, sed -i).",
     "Run independent lookups as parallel dedicated-tool calls; use && only for dependent commands.",
   ].join("\n");
 
@@ -349,6 +353,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         const outputDirectory = await prepareToolOutputDirectory(
           context.environment,
         );
+        const readPath =
+          !runInBackground && options.fileVersions
+            ? binding.readPath
+            : undefined;
+        const before = readPath
+          ? await observeShellFile(context, binding.cwd, readPath)
+          : undefined;
         const release = context.environment?.retain?.();
         let snapshot: ShellJobSnapshot;
         const releaseOwnership = { registry: false };
@@ -451,6 +462,21 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             metadata: result.metadata,
             output: `${receipt}${outputSuffix}`,
           };
+        }
+        if (
+          readPath &&
+          before &&
+          result.status === "completed" &&
+          result.metadata.outputComplete === true &&
+          !result.truncated &&
+          (Number(outputBytes) > 0 || before.version[2] === "0")
+        ) {
+          const after = await observeShellFile(context, binding.cwd, readPath);
+          if (
+            after?.path === before.path &&
+            before.version.every((field, i) => field === after.version[i])
+          )
+            options.fileVersions?.remember(context, after.path, after.version);
         }
         return {
           metadata: result.metadata,

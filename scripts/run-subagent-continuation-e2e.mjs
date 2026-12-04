@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { statSync, appendFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -145,7 +145,6 @@ const provider = createServer(async (request, response) => {
                 arguments: JSON.stringify({
                   file_path: file,
                   content: "CHILD_C_APPROVED",
-                  expected_mtime_ms: statSync(file).mtimeMs,
                 }),
               },
             },

@@ -114,7 +114,7 @@ describe("file tools through scheduler and model delivery", () => {
     });
     expect(invalid.status).toBe("error");
   });
-  it("requires overwrite version checks while allowing non-UTF8 files to be replaced", async () => {
+  it("preserves non-UTF-8 bytes when asked to overwrite a file", async () => {
     const { execute } = fixture();
     const target = path.join(root, "legacy.txt");
     const original = Buffer.from([0xff, 0, 0xfe]);
@@ -125,13 +125,5 @@ describe("file tools through scheduler and model delivery", () => {
     });
     expect(denied.status).toBe("error");
     expect(await fs.readFile(target)).toEqual(original);
-    const result = await execute("write", {
-      file_path: "legacy.txt",
-      content: "safe",
-      expected_mtime_ms: (await fs.stat(target)).mtimeMs,
-    });
-    expect(result.status).toBe("success");
-    const read = await execute("read", { file_path: "legacy.txt" });
-    expect(read.output).toContain("safe");
   });
 });

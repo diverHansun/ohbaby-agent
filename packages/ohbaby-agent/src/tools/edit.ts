@@ -19,7 +19,6 @@ import {
   FILE_PATH_SCHEMA,
   getDryRunParam,
   readTextFileContent,
-  readCommittedFileMetadata,
   resolveWritableFile,
   withUtf8Bom,
   writeTextFileAtomic,
@@ -30,22 +29,18 @@ function preferredEditLineEnding(lineEnding: LineEnding): LineEnding {
   return lineEnding === "CRLF" ? "CRLF" : "LF";
 }
 
-export function createEditTool(): Tool {
+import { FileVersions, assertFileVersion } from "./utils/file-versions.js";
+
+export function createEditTool(versions = new FileVersions()): Tool {
   return withFileAccess(
     {
       name: "edit",
       description:
-        "Replace unique text in an existing UTF-8/BOM file (use instead of sed -i/perl -i; fails without changing the file if old_string has no unique match). 10 MiB original/result budget; rejects invalid UTF-8 and lone Unicode surrogates; diff previews have separate limits and may be omitted. Exact old_string matches preferred; fallback bounded indentation/whitespace fuzzy matching can collapse spaces, tabs, and newlines, so include surrounding context.",
+        "Read the relevant text with read or bash before editing. Replace unique text in an existing UTF-8/BOM file (use instead of sed -i/perl -i; fails without changing the file if old_string has no unique match). 10 MiB original/result budget; rejects invalid UTF-8 and lone Unicode surrogates; diff previews have separate limits and may be omitted. Exact old_string matches preferred; fallback bounded indentation/whitespace fuzzy matching can collapse spaces, tabs, and newlines, so include surrounding context.",
       parametersJsonSchema: {
         additionalProperties: false,
         properties: {
           dry_run: { type: "boolean" },
-          expected_mtime_ms: {
-            deprecated: true,
-            description:
-              "Deprecated for edit; accepted for compatibility but content matching is authoritative.",
-            type: "number",
-          },
           file_path: FILE_PATH_SCHEMA,
           new_string: {
             description: "Replacement text.",
@@ -93,10 +88,17 @@ export function createEditTool(): Tool {
         return await withFileLock(
           writePath,
           async () => {
+            if (existingPath !== writePath)
+              throw new Error("Edit target changed. Check the path and retry.");
             const file = await readTextFileContent(
               existingPath,
               inputPath,
               context.signal,
+            );
+            assertFileVersion(
+              inputPath,
+              file.version,
+              versions.observed(context, existingPath),
             );
             const editLineEnding = preferredEditLineEnding(file.lineEnding);
             const oldStringForFile = convertToLineEnding(
@@ -150,15 +152,13 @@ export function createEditTool(): Tool {
                 },
               };
             }
-            await writeTextFileAtomic(
+            const written = await writeTextFileAtomic(
               writePath,
               withUtf8Bom(updated, file.bom),
+              file.version,
               context.signal,
             );
-            const written = await readCommittedFileMetadata(
-              writePath,
-              Buffer.byteLength(withUtf8Bom(updated, file.bom)),
-            );
+            versions.remember(context, writePath, written.version);
 
             return {
               output: [

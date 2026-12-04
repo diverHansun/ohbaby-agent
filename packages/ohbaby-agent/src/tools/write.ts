@@ -15,15 +15,10 @@ import {
 } from "./utils/mutation-budgets.js";
 import { withFileLock } from "./utils/file-locks.js";
 import {
-  assertExpectedMtimeMs,
   detectLineEnding,
   FILE_PATH_SCHEMA,
   getDryRunParam,
-  getExpectedMtimeMs,
-  readCommittedFileMetadata,
-  readWriteTargetHeader,
-  readBoundedFile,
-  decodeUtf8,
+  readWriteTarget,
   resolveExistingFileIfPresent,
   resolveWritablePreview,
   resolveWritableFile,
@@ -31,22 +26,19 @@ import {
   writeTextFileAtomic,
 } from "./utils/text-files.js";
 
-export function createWriteTool(): Tool {
+import { FileVersions, assertFileVersion } from "./utils/file-versions.js";
+
+export function createWriteTool(versions = new FileVersions()): Tool {
   return withFileAccess(
     {
       name: "write",
       description:
-        "Create or overwrite a file with UTF-8 text (use instead of echo >/cat <<EOF; creates missing parent directories). 20 MiB budget; replaces existing contents even if non-UTF-8 (preserves UTF-8 BOM, not other encodings) and rejects lone Unicode surrogates. Use edit for targeted changes. Dry-run diffs have separate limits and may be omitted.",
+        "Create or overwrite a file with UTF-8 text (use instead of echo >/cat <<EOF; creates missing parent directories). 20 MiB budget; no prior read is needed for a complete rewrite. Preserves UTF-8 BOM; refuses unreadable or binary targets and lone Unicode surrogates. Use edit for targeted changes. Dry-run diffs have separate limits and may be omitted.",
       parametersJsonSchema: {
         additionalProperties: false,
         properties: {
           content: { type: "string" },
           dry_run: { type: "boolean" },
-          expected_mtime_ms: {
-            type: "number",
-            description:
-              "When overwriting a file, pass the mtimeMs from its last read. Omit when creating a file.",
-          },
           file_path: FILE_PATH_SCHEMA,
         },
         required: ["file_path", "content"],
@@ -65,30 +57,45 @@ export function createWriteTool(): Tool {
         );
         assertWellFormedUnicode(content, "Write content");
         const dryRun = getDryRunParam(params);
-        const expectedMtimeMs = getExpectedMtimeMs(params);
         const resolvedPath = dryRun
           ? await resolveWritablePreview(context, inputPath)
           : await resolveWritableFile(context, inputPath);
         return await withFileLock(
           resolvedPath,
           async () => {
-            // Re-resolve inside the lock so the mtime check observes the same file
-            // state the write will replace.
+            // Check the target again after acquiring its write lease.
             const lockedExistingPath = await resolveExistingFileIfPresent(
               context,
               inputPath,
             );
             const existed = lockedExistingPath !== undefined;
-            const existing = existed
-              ? await readWriteTargetHeader(lockedExistingPath, context.signal)
-              : undefined;
-            if (existing) {
-              assertExpectedMtimeMs(
-                inputPath,
-                existing.mtimeMs,
-                expectedMtimeMs,
+            if (!existed && versions.observed(context, resolvedPath)) {
+              versions.remember(context, resolvedPath, undefined);
+              throw new Error(
+                `File has been removed since it was observed: ${inputPath}. Retry only if you intend to recreate it.`,
               );
             }
+            const existing = existed
+              ? await readWriteTarget(
+                  lockedExistingPath,
+                  DIFF_INPUT_MAX_BYTES - Buffer.byteLength(content),
+                  context.signal,
+                )
+              : undefined;
+            if (
+              !dryRun &&
+              lockedExistingPath !== undefined &&
+              lockedExistingPath !== resolvedPath
+            )
+              throw new Error(
+                "Write target changed. Check the path and retry.",
+              );
+            if (existing)
+              assertFileVersion(
+                inputPath,
+                existing.version,
+                versions.observed(context, lockedExistingPath ?? resolvedPath),
+              );
             assertMutationBudget(
               "Write content",
               Buffer.byteLength(content) +
@@ -102,46 +109,15 @@ export function createWriteTool(): Tool {
               WRITE_MAX_BYTES,
             );
             context.signal.throwIfAborted();
-            let preview;
-            {
-              if (existing && lockedExistingPath) {
-                if (
-                  existing.sizeBytes + Buffer.byteLength(content) >
-                  DIFF_INPUT_MAX_BYTES
-                ) {
-                  preview = omittedDiff(
+            const preview =
+              existing && existing.previewText === undefined
+                ? omittedDiff(
                     `combined input exceeds ${String(DIFF_INPUT_MAX_BYTES)} bytes`,
+                  )
+                : boundedDiff(
+                    (existing?.previewText ?? "").replace(/^\uFEFF/u, ""),
+                    contentToWrite.replace(/^\uFEFF/u, ""),
                   );
-                } else {
-                  try {
-                    const oldBytes = await readBoundedFile(
-                      lockedExistingPath,
-                      DIFF_INPUT_MAX_BYTES,
-                      "Diff input",
-                      context.signal,
-                    );
-                    if (oldBytes.includes(0))
-                      preview = omittedDiff("old contents are binary");
-                    else
-                      preview = boundedDiff(
-                        decodeUtf8(oldBytes).replace(/^\uFEFF/u, ""),
-                        contentToWrite.replace(/^\uFEFF/u, ""),
-                      );
-                  } catch (error) {
-                    context.signal.throwIfAborted();
-                    preview = omittedDiff(
-                      error instanceof Error
-                        ? error.message
-                        : "old contents unavailable",
-                    );
-                  }
-                }
-              } else
-                preview = boundedDiff(
-                  "",
-                  contentToWrite.replace(/^\uFEFF/u, ""),
-                );
-            }
             context.signal.throwIfAborted();
             if (dryRun) {
               const diff = diffPreviewMessage(preview);
@@ -163,15 +139,13 @@ export function createWriteTool(): Tool {
                 },
               };
             }
-            await writeTextFileAtomic(
+            const written = await writeTextFileAtomic(
               resolvedPath,
               contentToWrite,
+              existing?.version,
               context.signal,
             );
-            const written = await readCommittedFileMetadata(
-              resolvedPath,
-              Buffer.byteLength(contentToWrite),
-            );
+            versions.remember(context, resolvedPath, written.version);
             const bytes = Buffer.byteLength(contentToWrite, "utf8");
 
             return {

@@ -102,7 +102,6 @@ describe("builtin shared resource admission", () => {
         {
           file_path: target,
           content: "after\n",
-          expected_mtime_ms: (await fs.stat(target)).mtimeMs,
         },
         context("direct"),
       ),
@@ -159,7 +158,6 @@ describe("builtin shared resource admission", () => {
         {
           file_path: target,
           content: "new\n",
-          expected_mtime_ms: (await fs.stat(target)).mtimeMs,
         },
         "first",
       ),
@@ -219,7 +217,6 @@ describe("builtin shared resource admission", () => {
         request("write", "write", {
           file_path: target,
           content: "after\n",
-          expected_mtime_ms: (await fs.stat(target)).mtimeMs,
         }),
       );
       await expect

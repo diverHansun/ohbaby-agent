@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { statSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -84,7 +83,6 @@ const definitions = {
       {
         file_path: join(workspace, "a.txt"),
         content: "A_APPROVED",
-        expected_mtime_ms: statSync(join(workspace, "a.txt")).mtimeMs,
       },
     ],
     ["read", { file_path: join(workspace, "b.txt") }],
@@ -96,7 +94,6 @@ const definitions = {
       {
         file_path: join(workspace, "a.txt"),
         content: "CHANGED",
-        expected_mtime_ms: statSync(join(workspace, "a.txt")).mtimeMs,
       },
     ],
     ["read", { file_path: join(workspace, "a.txt") }],

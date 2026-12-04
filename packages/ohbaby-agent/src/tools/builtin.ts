@@ -1,3 +1,4 @@
+import { FileVersions } from "./utils/file-versions.js";
 import type { Tool } from "../core/tool-scheduler/index.js";
 import {
   createBashTool,
@@ -27,6 +28,7 @@ export interface BuiltinToolsOptions extends Pick<
   BashToolOptions,
   "autoBackground" | "defaultForegroundWaitMs" | "shell" | "spawn"
 > {
+  readonly fileVersions?: FileVersions;
   readonly searchProvider?: WebToolsOptions;
   readonly todoStore?: TodoStore;
   readonly todoToolOptions?: TodoToolOptions;
@@ -36,6 +38,7 @@ export interface BuiltinToolsOptions extends Pick<
 }
 
 export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
+  const versions = options.fileVersions ?? new FileVersions();
   const todoStore = options.todoStore ?? new InMemoryTodoStore();
   const shellJobRegistry =
     options.shellJobRegistry ??
@@ -45,15 +48,16 @@ export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
         (options.shell ?? Shell).killTree(child),
     });
   const tools = [
-    createReadTool(),
+    createReadTool(versions),
     createListTool(),
     createGlobTool(),
     createGrepTool(),
-    createWriteTool(),
-    createEditTool(),
+    createWriteTool(versions),
+    createEditTool(versions),
     ...createTodoTools(todoStore, options.todoToolOptions),
     ...createWebTools(options.searchProvider),
     createBashTool({
+      fileVersions: versions,
       autoBackground: options.autoBackground,
       defaultForegroundWaitMs: options.defaultForegroundWaitMs,
       registry: shellJobRegistry,

@@ -16,12 +16,14 @@ import {
   MAX_READ_LIMIT,
 } from "./utils/text-files.js";
 
-export function createReadTool(): Tool {
+import { FileVersions } from "./utils/file-versions.js";
+
+export function createReadTool(versions = new FileVersions()): Tool {
   return withFileAccess(
     {
       name: "read",
       description:
-        "Read a UTF-8 file with line numbers (use instead of cat/head/tail/sed -n; call in parallel for multiple files). Returns up to limit lines or 50 KiB first (continued partial line counts as one). Resume via cursor without skipping. Offset scans cap at 64 MiB; re-read if changed between pages.",
+        "Read a UTF-8 file with line numbers (call in parallel for multiple files). Returns up to limit lines or 50 KiB first (continued partial line counts as one). Resume via cursor without skipping. Offset scans cap at 64 MiB; re-read if changed between pages.",
       parametersJsonSchema: {
         additionalProperties: false,
         properties: {
@@ -78,6 +80,9 @@ export function createReadTool(): Tool {
           offset,
           limit,
           cursor,
+          onRead: (version) => {
+            versions.remember(context, resolvedPath, version);
+          },
           signal: context.signal,
         });
       },

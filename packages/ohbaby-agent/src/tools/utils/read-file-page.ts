@@ -1,3 +1,7 @@
+import {
+  fileVersion as version,
+  type FileVersion as Version,
+} from "./file-versions.js";
 import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
@@ -16,7 +20,7 @@ const CHUNK_BYTES = 16 * 1024;
 const CURSOR_MAX_BYTES = 2048;
 // A fixed reserve bounds the complete output, including the opaque cursor and hints.
 const BODY_BYTES = MAX_READ_OUTPUT_BYTES - CURSOR_MAX_BYTES - 256;
-type Version = [string, string, string, string, string];
+
 interface Cursor {
   v: 1;
   target: string;
@@ -24,11 +28,6 @@ interface Cursor {
   position: number;
   line: number;
   partial: boolean;
-}
-function version(stats: BigIntStats): Version {
-  return [stats.dev, stats.ino, stats.size, stats.mtimeNs, stats.ctimeNs].map(
-    String,
-  ) as Version;
 }
 function encode(cursor: Cursor): string {
   return Buffer.from(JSON.stringify(cursor)).toString("base64url");
@@ -95,6 +94,7 @@ export async function readFilePage(options: {
   limit: number;
   cursor?: string;
   signal: AbortSignal;
+  onRead?: (version: Version) => void;
 }): Promise<ToolExecutionResult> {
   const { filePath, offset, limit, signal } = options;
   signal.throwIfAborted();
@@ -259,6 +259,12 @@ export async function readFilePage(options: {
     signal.throwIfAborted();
     assertVersion(await handle.stat({ bigint: true }), expected);
     assertVersion(await fs.stat(filePath, { bigint: true }), expected);
+    if (
+      shownLineCount ||
+      size === 0 ||
+      (size === 3 && position === 3 && offset === 1 && !prior)
+    )
+      options.onRead?.(expected);
     const hasMore = position < size;
     const nextCursor = hasMore
       ? encode({ v: 1, target, version: expected, position, line, partial })

@@ -77,7 +77,6 @@ describe("file tools scheduler integration", () => {
       const environment = createHostLocalEnvironment(tempRoot);
       const filePath = path.join(tempRoot, "queued.txt");
       await fs.writeFile(filePath, "old\n");
-      const mtime = (await fs.stat(filePath)).mtimeMs;
       let release!: () => void;
       let entered!: () => void;
       const enteredPromise = new Promise<void>((resolve) => {
@@ -113,7 +112,6 @@ describe("file tools scheduler integration", () => {
             ? {
                 file_path: filePath,
                 content: "new\n",
-                expected_mtime_ms: mtime,
               }
             : { file_path: filePath, old_string: "old", new_string: "new" },
       });
@@ -185,7 +183,6 @@ describe("file tools scheduler integration", () => {
       const environment = createHostLocalEnvironment(tempRoot);
       const filePath = path.join(tempRoot, "late.txt");
       await fs.writeFile(filePath, "old\n");
-      const mtime = (await fs.stat(filePath)).mtimeMs;
       let release!: () => void;
       let entered!: () => void;
       const gate = new Promise<void>((resolve) => {
@@ -223,7 +220,6 @@ describe("file tools scheduler integration", () => {
             ? {
                 file_path: filePath,
                 content: "new\n",
-                expected_mtime_ms: mtime,
               }
             : { file_path: filePath, old_string: "old", new_string: "new" },
       });
@@ -302,7 +298,6 @@ describe("file tools scheduler integration", () => {
         const independentHolder = run("independent_holder", "write", {
           file_path: independentPath,
           content: "second\n",
-          expected_mtime_ms: (await fs.stat(independentPath)).mtimeMs,
         });
         pending.push(independentHolder);
         await independentStarted;
@@ -384,72 +379,86 @@ describe("file tools scheduler integration", () => {
     await expect(fs.readFile(absolutePath, "utf8")).resolves.toBe("hello\n");
   });
 
-  it("enforces write mtime preconditions through ToolScheduler", async () => {
+  it("checks the observed version on edit and overwrite, then allows either after a fresh read", async () => {
     const scheduler = createScheduler();
     const environment = createHostLocalEnvironment(tempRoot);
-    const filePath = path.join(tempRoot, "note.txt");
-    await fs.writeFile(filePath, "old\n", "utf8");
-
-    const missingMtime = await scheduler.execute({
-      runId: "file_test_run",
-      callId: "write_missing_mtime",
-      environment,
-      messageId: "message_1",
-      params: {
-        content: "new\n",
-        file_path: "note.txt",
-      },
-      sessionId: "session_1",
-      toolName: "write",
-    });
-
-    expect(missingMtime.status).toBe("error");
-    expect(missingMtime.error?.message).toContain(
-      "expected_mtime_ms is required",
+    const target = path.join(tempRoot, "note.txt");
+    const call = (
+      toolName: string,
+      params: Record<string, unknown>,
+      sessionId = "main",
+    ) =>
+      scheduler.execute({
+        callId: crypto.randomUUID(),
+        messageId: "message",
+        sessionId,
+        environment,
+        toolName,
+        params: { file_path: target, ...params },
+      });
+    await fs.writeFile(target, "original");
+    expect((await call("read", { limit: 1 })).status).toBe("success");
+    expect((await call("write", { content: "external" }, "other")).status).toBe(
+      "success",
     );
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe("old\n");
-
-    const staleMtime = await scheduler.execute({
-      runId: "file_test_run",
-      callId: "write_stale_mtime",
-      environment,
-      messageId: "message_1",
-      params: {
-        content: "new\n",
-        expected_mtime_ms: 1,
-        file_path: "note.txt",
-      },
-      sessionId: "session_1",
-      toolName: "write",
-    });
-
-    expect(staleMtime.status).toBe("error");
-    expect(staleMtime.error?.message).toContain("mtime mismatch");
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe("old\n");
-
-    const currentMtime = (await fs.stat(filePath)).mtimeMs;
-    const success = await scheduler.execute({
-      runId: "file_test_run",
-      callId: "write_matching_mtime",
-      environment,
-      messageId: "message_1",
-      params: {
-        content: "new\n",
-        expected_mtime_ms: currentMtime,
-        file_path: "note.txt",
-      },
-      sessionId: "session_1",
-      toolName: "write",
-    });
-
-    expect(success.status).toBe("success");
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe("new\n");
+    expect(
+      (await call("edit", { old_string: "external", new_string: "ours" })).error
+        ?.message,
+    ).toContain("has changed");
+    expect((await call("write", { content: "ours" })).error?.message).toContain(
+      "has changed",
+    );
+    expect(await fs.readFile(target, "utf8")).toBe("external");
+    expect((await call("read", {})).status).toBe("success");
+    expect((await call("write", { content: "ours" })).status).toBe("success");
+    expect(
+      (await call("edit", { old_string: "ours", new_string: "final" })).status,
+    ).toBe("success");
   });
 
-  it("surfaces atomic rename failures through ToolScheduler and cleans temporary files", async () => {
+  it.skipIf(process.platform === "win32")(
+    "remembers a successful shell read without requiring a specific reading tool",
+    async () => {
+      const scheduler = createScheduler();
+      const environment = createHostLocalEnvironment(tempRoot);
+      const target = path.join(tempRoot, "from-bash.txt");
+      await fs.writeFile(target, "title: original\nbody\n");
+      const call = (toolName: string, params: Record<string, unknown>) =>
+        scheduler.execute({
+          environment,
+          callId: crypto.randomUUID(),
+          messageId: "shell-read",
+          sessionId: "main",
+          toolName,
+          params,
+        });
+      const read = await call("bash", { command: "head -n 1 from-bash.txt" });
+      expect(read.output).toContain("title: original");
+      await fs.appendFile(target, "external change\n");
+      const edit = () =>
+        call("edit", {
+          file_path: target,
+          old_string: "title: original",
+          new_string: "title: revised",
+        });
+      expect((await edit()).error?.message).toContain("has changed");
+      // A filename alone does not refresh the stale version.
+      expect(
+        (await call("bash", { command: "grep -l title from-bash.txt" })).output,
+      ).toContain("from-bash.txt");
+      expect((await edit()).error?.message).toContain("has changed");
+      expect(
+        (await call("bash", { command: "grep -n title from-bash.txt" })).output,
+      ).toContain("original");
+      expect((await edit()).status).toBe("success");
+      expect(await fs.readFile(target, "utf8")).toContain("external change");
+    },
+  );
+
+  it("surfaces failed file creation through ToolScheduler and cleans temporary files", async () => {
     const scheduler = createScheduler();
     const environment = createHostLocalEnvironment(tempRoot);
-    vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("rename failed"));
+    vi.spyOn(fs, "link").mockRejectedValueOnce(new Error("rename failed"));
 
     const result = await scheduler.execute({
       runId: "file_test_run",
@@ -592,7 +601,6 @@ describe("file tools scheduler integration", () => {
         environment,
         messageId: "message_1",
         params: {
-          expected_mtime_ms: (await fs.stat(outsideEditPath)).mtimeMs,
           file_path: argument(outsideEditPath),
           new_string: "changed",
           old_string: "old",
@@ -719,7 +727,6 @@ describe("file tools scheduler integration", () => {
       environment,
       messageId: "message_1",
       params: {
-        expected_mtime_ms: (await fs.stat(outsideEditPath)).mtimeMs,
         file_path: outsideEditPath,
         new_string: "new",
         old_string: "old",
@@ -1021,9 +1028,21 @@ describe("file tools scheduler integration", () => {
     });
 
     expect(staleContentEdit.status).toBe("error");
-    expect(staleContentEdit.error?.message).toContain("No occurrences found");
+    expect(staleContentEdit.error?.message).toContain("has changed");
     await expect(fs.readFile(filePath, "utf8")).resolves.toBe("external\n");
 
+    expect(
+      (
+        await scheduler.execute({
+          callId: "edit_reread",
+          sessionId: "session_edit",
+          messageId: "message_1",
+          toolName: "read",
+          environment,
+          params: { file_path: filePath },
+        })
+      ).status,
+    ).toBe("success");
     const contentMatched = await scheduler.execute({
       runId: "file_test_run",
       callId: "edit_current_content",

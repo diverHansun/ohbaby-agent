@@ -104,6 +104,7 @@ import {
   SUBAGENT_ROLES,
   type SubagentInstanceStore,
 } from "../../agents/index.js";
+import { FileVersions } from "../../tools/utils/file-versions.js";
 import { createBuiltinTools } from "../../tools/index.js";
 import { ShellJobRegistry } from "../../shell-jobs/registry.js";
 import {
@@ -849,6 +850,7 @@ export async function createUiRuntimeComposition(
       },
     });
 
+  const fileVersions = new FileVersions();
   const todoService = new TodoService({
     history: options.messageManager,
     onWarning(message, error): void {
@@ -1410,6 +1412,7 @@ export async function createUiRuntimeComposition(
       if (projectMcpView !== globalMcpView) {
         projectMcpView.menu.disposeScope(input.sessionId, input.contextScopeId);
       }
+      fileVersions.releaseScope(input);
       todoService.releaseScope(input.sessionId, input.contextScopeId);
     };
     if (!cleanup.confirmed)
@@ -1526,6 +1529,7 @@ export async function createUiRuntimeComposition(
     if (projectMcpView !== globalMcpView) {
       projectMcpView.menu.disposeSession(sessionId);
     }
+    fileVersions.releaseSession(sessionId);
     todoService.release(sessionId);
     todoWorkScopes.release(sessionId);
   }
@@ -1590,6 +1594,9 @@ export async function createUiRuntimeComposition(
               ),
             ),
           ]);
+          fileVersions.releaseSession(payload.sessionId);
+          for (const record of subagentRecords)
+            fileVersions.releaseScope(record);
           await sandboxManager.destroySessionContexts(payload.sessionId);
         })(),
       );
@@ -1629,6 +1636,7 @@ export async function createUiRuntimeComposition(
     });
 
   for (const tool of createBuiltinTools({
+    fileVersions,
     autoBackground: shellConfig.autoBackground,
     defaultForegroundWaitMs: shellConfig.defaultForegroundWaitMs,
     goalBackend: goalService,

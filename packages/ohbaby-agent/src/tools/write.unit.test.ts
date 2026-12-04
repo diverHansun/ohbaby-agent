@@ -59,10 +59,6 @@ async function writeFile(
   return target;
 }
 
-async function statMtimeMs(filePath: string): Promise<number> {
-  return (await fs.stat(filePath)).mtimeMs;
-}
-
 describe("write file tool", () => {
   let tempRoot: string;
 
@@ -86,7 +82,6 @@ describe("write file tool", () => {
       {
         file_path: "note.txt",
         content: "new\n",
-        expected_mtime_ms: await statMtimeMs(path.join(tempRoot, "note.txt")),
       },
       createTestContext(tempRoot),
     );
@@ -94,26 +89,6 @@ describe("write file tool", () => {
       created: false,
       diffOmitted: true,
       diffOmissionReason: "diff calculation unavailable",
-    });
-    expect(await fs.readFile(path.join(tempRoot, "note.txt"), "utf8")).toBe(
-      "new\n",
-    );
-  });
-
-  it("saves an honest omitted diff when replacing binary contents", async () => {
-    await fs.writeFile(path.join(tempRoot, "note.txt"), Buffer.from([0, 255]));
-    const result = await createWriteTool().execute(
-      {
-        file_path: "note.txt",
-        content: "new\n",
-        expected_mtime_ms: await statMtimeMs(path.join(tempRoot, "note.txt")),
-      },
-      createTestContext(tempRoot),
-    );
-    expect(result.metadata).toMatchObject({
-      created: false,
-      diffOmitted: true,
-      diffOmissionReason: "old contents are binary",
     });
     expect(await fs.readFile(path.join(tempRoot, "note.txt"), "utf8")).toBe(
       "new\n",
@@ -183,43 +158,26 @@ describe("write file tool", () => {
     await expect(fs.readFile(absolutePath, "utf8")).resolves.toBe("absolute\n");
   });
 
-  it("requires expected_mtime_ms before overwriting an existing file", async () => {
-    const target = await writeFile(tempRoot, "note.txt", "old\n");
-    const context = createTestContext(tempRoot);
-
-    await expect(
-      createWriteTool().execute(
-        { content: "new\n", file_path: "note.txt" },
-        context,
-      ),
-    ).rejects.toThrow("expected_mtime_ms is required");
-
-    await expect(fs.readFile(target, "utf8")).resolves.toBe("old\n");
+  it("allows a full text rewrite without a timestamp or previous read", async () => {
+    const target = await writeFile(tempRoot, "note.txt", "old");
+    const write = createWriteTool();
+    expect(write.parametersJsonSchema.properties).not.toHaveProperty(
+      "expected_mtime_ms",
+    );
+    await write.execute(
+      { file_path: "note.txt", content: "new" },
+      createTestContext(tempRoot),
+    );
+    expect(await fs.readFile(target, "utf8")).toBe("new");
   });
 
-  it("rejects stale mtime values without changing the file", async () => {
-    const target = await writeFile(tempRoot, "note.txt", "old\n");
-    const context = createTestContext(tempRoot);
-
-    await expect(
-      createWriteTool().execute(
-        { content: "new\n", expected_mtime_ms: 1, file_path: "note.txt" },
-        context,
-      ),
-    ).rejects.toThrow("mtime");
-
-    await expect(fs.readFile(target, "utf8")).resolves.toBe("old\n");
-  });
-
-  it("overwrites when mtime matches while preserving an existing UTF-8 BOM", async () => {
+  it("overwrites while preserving an existing UTF-8 BOM", async () => {
     const target = await writeFile(tempRoot, "note.txt", "\uFEFFold\n");
-    const mtimeMs = await statMtimeMs(target);
     const context = createTestContext(tempRoot);
 
     const result = await createWriteTool().execute(
       {
         content: "new\r\ntext\n",
-        expected_mtime_ms: mtimeMs,
         file_path: "note.txt",
       },
       context,
@@ -236,16 +194,14 @@ describe("write file tool", () => {
     expect(result.metadata?.diff).toContain("-old");
   });
 
-  it("previews overwrites with dry_run and a matching mtime without modifying content", async () => {
+  it("previews overwrites with dry_run without modifying content", async () => {
     const target = await writeFile(tempRoot, "note.txt", "old\n");
-    const mtimeMs = await statMtimeMs(target);
     const context = createTestContext(tempRoot);
 
     const result = await createWriteTool().execute(
       {
         content: "new\n",
         dry_run: true,
-        expected_mtime_ms: mtimeMs,
         file_path: "note.txt",
       },
       context,
@@ -263,9 +219,8 @@ describe("write file tool", () => {
     });
   });
 
-  it("serializes concurrent overwrites so stale mtime values are rejected", async () => {
+  it("serializes consecutive complete rewrites by the same session", async () => {
     const target = await writeFile(tempRoot, "note.txt", "old\n");
-    const mtimeMs = await statMtimeMs(target);
     const context = createTestContext(tempRoot);
     const write = createWriteTool();
     const actualRename = fs.rename.bind(fs);
@@ -290,7 +245,6 @@ describe("write file tool", () => {
     const first = write.execute(
       {
         content: "first\n",
-        expected_mtime_ms: mtimeMs,
         file_path: "note.txt",
       },
       context,
@@ -299,7 +253,6 @@ describe("write file tool", () => {
     const second = write.execute(
       {
         content: "second\n",
-        expected_mtime_ms: mtimeMs,
         file_path: "note.txt",
       },
       context,
@@ -309,17 +262,13 @@ describe("write file tool", () => {
     const results = await Promise.allSettled([first, second]);
 
     expect(results[0].status).toBe("fulfilled");
-    expect(results[1].status).toBe("rejected");
-    if (results[1].status === "rejected") {
-      expect(results[1].reason).toBeInstanceOf(Error);
-      expect((results[1].reason as Error).message).toContain("mtime");
-    }
-    await expect(fs.readFile(target, "utf8")).resolves.toBe("first\n");
+    expect(results[1].status).toBe("fulfilled");
+    await expect(fs.readFile(target, "utf8")).resolves.toBe("second\n");
   });
 
-  it("cleans up the same-directory temporary file when atomic rename fails", async () => {
+  it("cleans up the same-directory temporary file when publishing fails", async () => {
     const context = createTestContext(tempRoot);
-    vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("rename failed"));
+    vi.spyOn(fs, "link").mockRejectedValueOnce(new Error("rename failed"));
 
     await expect(
       createWriteTool().execute(
@@ -331,42 +280,40 @@ describe("write file tool", () => {
     await expect(fs.readdir(tempRoot)).resolves.toEqual([]);
   });
   it.each([
-    Buffer.from([255, 254, 97, 0]),
-    Buffer.from([97, 0, 98]),
-    Buffer.from([255]),
-  ])("fully replaces non-text old bytes %j", async (bytes) => {
-    const target = path.join(tempRoot, "old.bin");
-    await fs.writeFile(target, bytes);
-    const result = await createWriteTool().execute(
-      {
-        file_path: "old.bin",
-        content: "new",
-        expected_mtime_ms: await statMtimeMs(target),
-      },
-      createTestContext(tempRoot),
-    );
-    expect(await fs.readFile(target, "utf8")).toBe("new");
-    expect(result.metadata?.created).toBe(false);
-  });
+    ["old.bin", Buffer.from("text")],
+    ["old.txt", Buffer.from([97, 0, 98])],
+    ["old.txt", Buffer.concat([Buffer.alloc(300_000, 97), Buffer.from([255])])],
+  ] as const)(
+    "keeps unreadable old bytes at %s, even beyond the diff budget",
+    async (name, bytes) => {
+      const target = path.join(tempRoot, name);
+      await fs.writeFile(target, bytes);
+      for (const dry_run of [true, false]) {
+        await expect(
+          createWriteTool().execute(
+            { file_path: name, content: "new", dry_run },
+            createTestContext(tempRoot),
+          ),
+        ).rejects.toThrow();
+        expect((await fs.readFile(target)).equals(bytes)).toBe(true);
+      }
+    },
+  );
 
-  it("previews invalid old UTF-8 as unavailable, never as creation", async () => {
-    const target = path.join(tempRoot, "invalid.txt");
-    await fs.writeFile(target, Buffer.from([255]));
-    const result = await createWriteTool().execute(
-      {
-        file_path: "invalid.txt",
-        content: "new",
-        dry_run: true,
-        expected_mtime_ms: await statMtimeMs(target),
-      },
-      createTestContext(tempRoot),
-    );
-    expect(result.metadata).toMatchObject({
-      created: false,
-      diffOmitted: true,
+  it("preserves a file created by another writer during a new write", async () => {
+    const target = path.join(tempRoot, "race.txt");
+    const link = fs.link.bind(fs);
+    vi.spyOn(fs, "link").mockImplementationOnce(async (from, to) => {
+      await fs.writeFile(target, "someone else");
+      return link(from, to);
     });
-    expect(result.output).toContain("Diff omitted");
-    expect(await fs.readFile(target)).toEqual(Buffer.from([255]));
+    await expect(
+      createWriteTool().execute(
+        { file_path: target, content: "ours" },
+        createTestContext(tempRoot),
+      ),
+    ).rejects.toMatchObject({ code: "EEXIST" });
+    expect(await fs.readFile(target, "utf8")).toBe("someone else");
   });
 
   it.each([false, true])(
@@ -379,7 +326,6 @@ describe("write file tool", () => {
           {
             file_path: "budget.txt",
             content: "x".repeat(20 * 1024 * 1024 + 1),
-            expected_mtime_ms: existing ? await statMtimeMs(target) : undefined,
           },
           createTestContext(tempRoot),
         ),
@@ -403,7 +349,6 @@ describe("write file tool", () => {
         {
           file_path: "cancel.txt",
           content: "new",
-          expected_mtime_ms: await statMtimeMs(target),
         },
         { ...createTestContext(tempRoot), signal: controller.signal },
       ),
@@ -431,7 +376,6 @@ describe("write file tool", () => {
         {
           file_path: "bom.txt",
           content: "x".repeat(20 * 1024 * 1024),
-          expected_mtime_ms: await statMtimeMs(target),
         },
         createTestContext(tempRoot),
       ),
@@ -439,7 +383,7 @@ describe("write file tool", () => {
     expect(await fs.readFile(target, "utf8")).toBe("\uFEFFold");
   });
 
-  it("overwrites a large old file using only its header for normal writes", async () => {
+  it("validates a large old text file without buffering the whole input", async () => {
     const target = await writeFile(
       tempRoot,
       "large.txt",
@@ -450,7 +394,6 @@ describe("write file tool", () => {
       {
         file_path: "large.txt",
         content: "new",
-        expected_mtime_ms: await statMtimeMs(target),
       },
       createTestContext(tempRoot),
     );
@@ -471,7 +414,6 @@ describe("write file tool", () => {
       {
         file_path: "committed.txt",
         content: "new",
-        expected_mtime_ms: await statMtimeMs(target),
       },
       { ...createTestContext(tempRoot), signal: controller.signal },
     );
@@ -492,7 +434,6 @@ describe("write file tool", () => {
   });
   it("reports a committed change when post-rename metadata cannot be read", async () => {
     const target = await writeFile(tempRoot, "metadata.txt", "old");
-    const mtime = (await fs.stat(target)).mtimeMs;
     let committed = false;
     const rename = fs.rename.bind(fs);
     const stat = fs.stat.bind(fs);
@@ -505,7 +446,7 @@ describe("write file tool", () => {
       return stat(...args);
     });
     const result = await createWriteTool().execute(
-      { file_path: "metadata.txt", content: "new", expected_mtime_ms: mtime },
+      { file_path: "metadata.txt", content: "new" },
       createTestContext(tempRoot),
     );
     expect(result.output).toContain("metadata unavailable");
@@ -516,6 +457,37 @@ describe("write file tool", () => {
     expect(result.metadata?.mtimeMs).toBeUndefined();
     expect(await fs.readFile(target, "utf8")).toBe("new");
   });
+  it("does not adopt another writer's version between rename and metadata collection", async () => {
+    const target = await writeFile(tempRoot, "race.txt", "original");
+    const replacement = await writeFile(tempRoot, "external.txt", "external");
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+      await rename(from, to);
+      await rename(replacement, target);
+    });
+    const tool = createWriteTool();
+    const context = createTestContext(tempRoot);
+    const write = () =>
+      tool.execute({ file_path: target, content: "ours" }, context);
+    expect((await write()).metadata?.metadataWarning).toBeDefined();
+    await expect(write()).rejects.toThrow("has changed");
+    expect(await fs.readFile(target, "utf8")).toBe("external");
+  });
+
+  it("reports an external deletion before recreating a previously observed target", async () => {
+    const target = path.join(tempRoot, "removed.txt");
+    const tool = createWriteTool();
+    const context = createTestContext(tempRoot);
+    const write = () =>
+      tool.execute({ file_path: target, content: "ours" }, context);
+    await write();
+    await fs.unlink(target);
+    await expect(write()).rejects.toThrow("removed");
+    await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+    await write();
+    expect(await fs.readFile(target, "utf8")).toBe("ours");
+  });
+
   it.each(["\uD83D", "\uDE00"])(
     "rejects malformed Unicode content %j without creating a target",
     async (content) => {

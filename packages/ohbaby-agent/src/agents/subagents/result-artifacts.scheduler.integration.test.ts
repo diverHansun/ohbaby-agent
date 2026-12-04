@@ -225,7 +225,6 @@ it("requires read approval to share an exported SQLite report with root and sibl
             await policy.run(environment, "write", {
               file_path: file,
               content: "changed",
-              expected_mtime_ms: (await fs.stat(file)).mtimeMs,
             })
           ).status,
         ).toBe(status);
@@ -252,7 +251,6 @@ it("requires read approval to share an exported SQLite report with root and sibl
     const pending = policy.run(parent, "write", {
       file_path: file,
       content: "approved report",
-      expected_mtime_ms: (await fs.stat(file)).mtimeMs,
     });
     const previousCount = policy.requests.length;
     await vi.waitFor(() => {

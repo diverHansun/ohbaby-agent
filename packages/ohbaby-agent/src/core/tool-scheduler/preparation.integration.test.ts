@@ -360,7 +360,6 @@ describe("cancelable scheduler preparation", () => {
       params: {
         file_path: target,
         content: "after",
-        expected_mtime_ms: (await fs.stat(target)).mtimeMs,
       },
       environment,
     });

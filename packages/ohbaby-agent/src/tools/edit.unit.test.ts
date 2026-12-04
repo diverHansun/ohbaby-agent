@@ -72,14 +72,12 @@ describe("edit file tool", () => {
     await fs.rm(tempRoot, { force: true, recursive: true });
   });
 
-  it("marks expected_mtime_ms as deprecated compatibility input", () => {
+  it("exposes text matching without a timestamp argument", () => {
     const schema = createEditTool().parametersJsonSchema as {
       readonly properties: Record<string, Record<string, unknown>>;
     };
 
-    expect(schema.properties.expected_mtime_ms).toMatchObject({
-      deprecated: true,
-    });
+    expect(schema.properties.expected_mtime_ms).toBeUndefined();
     expect(schema.properties.old_string.description).toEqual(
       expect.stringContaining("Whitespace fuzzy matching"),
     );
