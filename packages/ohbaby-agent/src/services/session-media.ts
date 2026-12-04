@@ -62,12 +62,12 @@ export async function writeSessionMedia(
   return { path: filename, mimeType, byteLength: bytes.length };
 }
 
-/** Forked messages retain their original references. Only read snapshots of this storage owner. */
+/** Read a persisted message reference. History copies retain their original storage owner. */
 export async function readSessionMedia(
   ref: SessionMediaRef,
   owner: string,
 ): Promise<Buffer> {
-  const storage = resolveSessionStorageDir(owner, {
+  const storage = resolveSessionStorageDir(ref.originSessionId ?? owner, {
     environment: { OHBABY_HOME: await fs.realpath(resolveOhbabyHome()) },
   });
   const directory = path.join(

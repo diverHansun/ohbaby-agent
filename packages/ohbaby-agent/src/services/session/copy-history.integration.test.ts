@@ -1,4 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureSessionStorage } from "../../paths/session-storage.js";
+import { writeSessionMedia } from "../session-media.js";
 import { CONTEXT_SUMMARY_PREAMBLE } from "../../core/context/compression-prompt.js";
 import { createBus } from "../../bus/index.js";
 import { createContextManager } from "../../core/context/context-manager.js";
@@ -200,6 +205,41 @@ async function modelMessages(
 }
 
 describe("copySessionHistory", () => {
+  it("replays the original user image in a fork and a fork of that fork", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ohbaby-fork-image-"));
+    vi.stubEnv("OHBABY_HOME", home);
+    try {
+      const root = await ensureSessionStorage(main);
+      const ref = await writeSessionMedia(
+        { trustedRoots: () => [{ kind: "session-storage", path: root }] },
+        Buffer.from("fixture bytes"),
+        "image/png",
+      );
+      run("first", 1);
+      message("question", "first", 2);
+      part("question", "text", { text: "What is pictured?", media: [ref] });
+      message("reply", "first", 3, "assistant");
+      part("reply", "text", { text: "A clock" });
+      const original = await modelMessages(main);
+      expect(JSON.stringify(original)).toContain("data:image/png;base64,");
+      const first = await forkSession(
+        getDatabase(),
+        { sessionId: main },
+        "/next",
+      );
+      const nested = await forkSession(
+        getDatabase(),
+        { sessionId: first.id },
+        "/next",
+      );
+      expect(await modelMessages(first.id)).toEqual(original);
+      expect(await modelMessages(nested.id)).toEqual(original);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("copies only visible history and prompts into a fork and side chat after a rewind", async () => {
     const db = getDatabase();
     run("first", 1);
