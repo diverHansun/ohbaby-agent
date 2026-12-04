@@ -1,3 +1,4 @@
+import { DatabaseCurrentRunInputStore } from "../runtime/prompt-scheduler/current-run-inputs.js";
 import { DatabaseShellJobStore } from "../shell-jobs/store.js";
 import { shellJobFixture } from "../shell-jobs/fixtures/shell-job.js";
 import { ShellJobRegistry } from "../shell-jobs/registry.js";
@@ -394,6 +395,48 @@ describe("conversation copies through the persistent backend", () => {
     await peer.dispose();
     peer = undefined;
     expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it("sends the first side question after the boundary when copied history is ahead of the wall clock", async () => {
+    const { prompt } = await client.submitPromptAndWait("original question");
+    expect(prompt.status).toBe("succeeded");
+    const db = getDatabase();
+    const future = Date.now() + 60_000;
+    db.prepare(
+      "UPDATE message SET created_at=?, data=json_set(data, '$.time.created', ?) WHERE session_id=? AND role='assistant'",
+    ).run(future, future, prompt.sessionId);
+    const { sideChatId, boundaryMessageId } = await client.openSideChat({
+      mainSessionId: prompt.sessionId,
+    });
+    const side = await client.submitPromptAndWait("first side question", {
+      sessionId: sideChatId,
+    });
+    expect(side.prompt.status).toBe("succeeded");
+    const history = db
+      .prepare<{
+        id: string;
+        created_at: number;
+      }>(
+        "SELECT id,created_at FROM message WHERE session_id=? ORDER BY created_at,rowid",
+      )
+      .all(sideChatId);
+    const boundary = history.findIndex(
+      (message) => message.id === boundaryMessageId,
+    );
+    expect(boundary).toBeGreaterThan(0);
+    expect(history[boundary].created_at).toBeGreaterThan(future);
+    expect(history[boundary + 1]).toMatchObject({
+      id: side.prompt.userMessageId,
+    });
+    expect(history[boundary + 1].created_at).toBeGreaterThan(
+      history[boundary].created_at,
+    );
+    const wire = JSON.stringify(requests.at(-1)?.messages);
+    const boundaryPosition = wire.indexOf("You are now in a side chat.");
+    expect(boundaryPosition).toBeGreaterThan(wire.indexOf("original question"));
+    expect(wire.indexOf("first side question")).toBeGreaterThan(
+      boundaryPosition,
+    );
   });
 
   it("replays the same model prefix, MCP tools and cache key while keeping writes and selection scoped", async () => {
@@ -973,22 +1016,200 @@ describe("conversation copies through the persistent backend", () => {
     expect(approvals).toEqual([]);
   });
 
-  it("automatically compacts the side chat with the main cache identity", async () => {
+  it("replays the same admitted steer after forced compaction in side chat", async () => {
     const main = await client.submitPromptAndWait("background ".repeat(12000));
     const mainSessionId = main.prompt.sessionId;
     await client.submitPromptAndWait("another turn ".repeat(1000), {
       sessionId: mainSessionId,
     });
     const key = requests.at(-1)?.promptCache;
-    const { sideChatId } = await client.openSideChat({ mainSessionId });
-    overflowNext = true;
-    const side = await client.submitPromptAndWait("continue after compaction", {
-      sessionId: sideChatId,
+    const { sideChatId: sessionId } = await client.openSideChat({
+      mainSessionId,
     });
-    expect(side.prompt).toMatchObject({ status: "succeeded" });
-    expect(summaries).toHaveLength(1);
-    expect(summaries[0].promptCache).toEqual(key);
-    expect(summaries[0].sessionId).toBe(mainSessionId);
+    let releaseFirst!: () => void;
+    holdNextAnswer = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let releaseOverflow!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseOverflow = resolve;
+    });
+    let admittedPosition: number | undefined;
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const admit = DatabaseCurrentRunInputStore.prototype.admitRequestAttempt;
+    vi.spyOn(
+      DatabaseCurrentRunInputStore.prototype,
+      "admitRequestAttempt",
+    ).mockImplementation(async function (
+      this: DatabaseCurrentRunInputStore,
+      request,
+      signal,
+    ) {
+      await admit.call(this, request, signal);
+      if (!request.inputIds?.length || admittedPosition !== undefined) return;
+      admittedPosition = getDatabase()
+        .prepare<{
+          created_at: number;
+        }>(
+          "SELECT m.created_at FROM message m JOIN current_run_input i ON m.id=i.message_id WHERE i.input_id=?",
+        )
+        .get(request.inputIds[0])?.created_at;
+      await held;
+    });
+    const start = await client.submitPromptAccepted(
+      "continue after compaction",
+      { sessionId },
+    );
+    try {
+      await vi.waitFor(() => {
+        expect(holdNextAnswer).toBeUndefined();
+      });
+      const run = (await client.getSnapshot()).runs.find(
+        (r) => r.sessionId === sessionId && r.status.kind === "running",
+      );
+      if (!run) throw new Error("missing side run");
+      const steer = async (text: string): Promise<string> => {
+        const q = await client.submitPromptAccepted(text, { sessionId });
+        const result = await client.steerQueuedPrompt({
+          promptId: q.promptId,
+          expectedRunId: run.id,
+          clientRequestId: q.promptId + "-steer",
+        });
+        if (result.status !== "steered") throw new Error("steer rejected");
+        return result.receipt.inputId;
+      };
+      const first = await steer("steer before overflow");
+      overflowNext = true;
+      releaseFirst();
+      await vi.waitFor(() => {
+        expect(admittedPosition).toBeTypeOf("number");
+      });
+      const late = await steer("steer during forced recovery");
+      releaseOverflow();
+      expect((await client.waitForPrompt(start.promptId)).prompt.status).toBe(
+        "succeeded",
+      );
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0].promptCache).toEqual(key);
+      expect(summaries[0].sessionId).toBe(mainSessionId);
+      const db = getDatabase();
+      const replyAttempts = db
+        .prepare<{
+          created_at: number;
+          request_id: string;
+          ids: string;
+          outcome: string;
+        }>(
+          `SELECT m.created_at, json_extract(r.value,'$.requestId') AS request_id, json_extract(r.value,'$.inputIds') AS ids, json_extract(r.value,'$.outcome') AS outcome
+         FROM message m,json_each(m.data,'$.modelRequests') r WHERE m.session_id=? AND json_extract(r.value,'$.runId')=? ORDER BY m.created_at`,
+        )
+        .all(sessionId, run.id);
+      expect(
+        replyAttempts.map((r) => [JSON.parse(r.ids) as string[], r.outcome]),
+      ).toEqual([
+        [[], "success"],
+        [[first], "error"],
+        [[first], "success"],
+        [[late], "success"],
+      ]);
+      const positioned = db
+        .prepare<{ created_at: number; attempted: string; processed: string }>(
+          `SELECT m.created_at,json_extract(i.data,'$.firstAttemptRequestId') AS attempted,json_extract(i.data,'$.processedRequestId') AS processed
+         FROM current_run_input i JOIN message m ON m.id=i.message_id WHERE i.input_id=?`,
+        )
+        .get(first);
+      expect(positioned).toEqual({
+        created_at: admittedPosition,
+        attempted: replyAttempts[1].request_id,
+        processed: replyAttempts[2].request_id,
+      });
+      expect(admittedPosition).toBeLessThan(replyAttempts[1].created_at);
+      expect(replyAttempts[1].created_at).toBeLessThan(
+        replyAttempts[2].created_at,
+      );
+      for (const request of requests.slice(-3, -1)) {
+        expect(JSON.stringify(request.messages)).toContain(
+          "steer before overflow",
+        );
+        expect(JSON.stringify(request.messages)).not.toContain(
+          "steer during forced recovery",
+        );
+      }
+    } finally {
+      releaseFirst();
+      releaseOverflow();
+    }
+  });
+  it("cuts both fork and side chat at a completed turn while a newer steer awaits admission", async () => {
+    const main = await client.submitPromptAndWait("completed before the cut");
+    const sessionId = main.prompt.sessionId;
+    let release!: () => void;
+    holdNextAnswer = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const start = await client.submitPromptAccepted(
+      "running across both cuts",
+      { sessionId },
+    );
+    try {
+      await vi.waitFor(() => {
+        expect(holdNextAnswer).toBeUndefined();
+      });
+      const run = (await client.getSnapshot()).runs.find(
+        (r) => r.sessionId === sessionId && r.status.kind === "running",
+      );
+      if (!run) throw new Error("expected a running main session");
+      const q = await client.submitPromptAccepted("unadmitted at both cuts", {
+        sessionId,
+      });
+      const result = await client.steerQueuedPrompt({
+        promptId: q.promptId,
+        expectedRunId: run.id,
+        clientRequestId: "live-fork-steer",
+      });
+      if (result.status !== "steered") throw new Error("steer rejected");
+      const db = getDatabase();
+      expect(
+        db
+          .prepare(
+            "SELECT json_extract(data,'$.firstAttemptRequestId') AS first FROM current_run_input WHERE input_id=?",
+          )
+          .get(result.receipt.inputId),
+      ).toEqual({ first: null });
+      const side = await client.openSideChat({ mainSessionId: sessionId });
+      const fork = await client.forkSession({
+        sessionId,
+        runId: main.prompt.runId,
+      });
+      for (const copy of [side.sideChatId, fork.sessionId]) {
+        const texts = db
+          .prepare<{ text: string }>(
+            "SELECT json_extract(data,'$.text') AS text FROM part WHERE session_id=? AND type='text'",
+          )
+          .all(copy)
+          .map((row) => row.text);
+        expect(texts).toContain("completed before the cut");
+        expect(texts).not.toContain("unadmitted at both cuts");
+        expect(
+          db
+            .prepare(
+              "SELECT 1 FROM prompt_submission WHERE session_id=? AND text=?",
+            )
+            .get(copy, "unadmitted at both cuts"),
+        ).toBeUndefined();
+        expect(
+          db
+            .prepare("SELECT 1 FROM current_run_input WHERE session_id=?")
+            .get(copy),
+        ).toBeUndefined();
+      }
+      release();
+      expect((await client.waitForPrompt(start.promptId)).prompt.status).toBe(
+        "succeeded",
+      );
+    } finally {
+      release();
+    }
   });
 
   it("rejects restricted actions and uses the main scratch directory for ordinary tools", async () => {

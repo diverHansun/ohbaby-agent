@@ -700,13 +700,16 @@ describe("source recovery against SQLite", () => {
     const entered = gate();
     const release = gate();
     const insert = store.insertMessage.bind(store);
-    vi.spyOn(store, "insertMessage").mockImplementation(async (record) => {
-      await insert(record);
-      if (record.id === "new") {
-        entered.resolve();
-        await release.promise;
-      }
-    });
+    vi.spyOn(store, "insertMessage").mockImplementation(
+      async (record, append) => {
+        const saved = await insert(record, append);
+        if (record.id === "new") {
+          entered.resolve();
+          await release.promise;
+        }
+        return saved;
+      },
+    );
     const creating = messages.createMessage({
       id: "new",
       sessionId: "a",

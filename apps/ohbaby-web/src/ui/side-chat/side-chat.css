@@ -70,6 +70,17 @@
   padding: 8px 8px 8px 16px;
 }
 
+/* Leave the text field its full width while editing or showing a queue error. */
+.ohb-side-chat-composer .ohb-composer-input:has(.ohb-composer-feedback) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.ohb-side-chat-composer .ohb-composer-feedback {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
 .ohb-side-chat-composer .ohb-composer-input:focus-within {
   box-shadow: var(--ring-soft);
 }
@@ -124,4 +135,19 @@
 /* Entries that cannot open a side chat yet. */
 .ohb-side-panel-entry > button:disabled:hover {
   background: none;
+}
+
+/* The queue and steer recovery sit on the input card, as in the main chat;
+   the column gap would otherwise open a seam under the queue. */
+.ohb-side-chat-composer .ohb-prompt-queue {
+  margin-bottom: -13px;
+  width: calc(100% - 24px);
+}
+
+.ohb-side-chat-composer .ohb-steer-recovery {
+  background: none;
+}
+
+.ohb-side-chat-composer .ohb-steer-recovery:empty {
+  display: none;
 }

@@ -73,7 +73,7 @@ export function PromptQueue(props: {
                 aria-label={`Edit prompt: ${prompt.text}`}
                 title="Edit prompt"
                 className="ohb-prompt-queue-edit"
-                disabled={props.busy}
+                disabled={props.busy || props.disabled}
                 onClick={() => {
                   props.onEdit(prompt);
                 }}
@@ -84,7 +84,7 @@ export function PromptQueue(props: {
               <button
                 aria-label={`Delete prompt: ${prompt.text}`}
                 className="ohb-prompt-queue-cancel"
-                disabled={props.busy}
+                disabled={props.busy || props.disabled}
                 onClick={() => {
                   props.onCancel(prompt.promptId);
                 }}

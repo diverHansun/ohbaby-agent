@@ -81,7 +81,7 @@ import {
   selectLiveReasoning,
 } from "./store/selectors/transcript.js";
 import { createCoalescedTuiEventDispatcher } from "./store/stream-coalescer.js";
-import { steersAfterLiveMessage } from "./store/transcript.js";
+import { pendingSteerMessages } from "./store/transcript.js";
 import { ThemeProvider } from "./theme/index.js";
 import type { ExitTranscript } from "./exit-transcript.js";
 import type {
@@ -1263,10 +1263,7 @@ export function OhbabyTerminalApp({
         committedItems: state.committedItems,
         liveMessage: state.liveMessage,
         liveReasoning: selectLiveReasoning(state),
-        pendingSteers: steersAfterLiveMessage(
-          state.messages,
-          state.liveMessage,
-        ),
+        pendingSteers: pendingSteerMessages(state.messages),
         toolsExpanded: expanded,
       });
     },
@@ -1716,10 +1713,7 @@ function TranscriptViewportContainer({
         toolsExpanded={toolsExpanded}
         liveMessage={liveMessage}
         liveReasoning={liveReasoning}
-        pendingSteers={steersAfterLiveMessage(
-          activeSession?.messages ?? [],
-          liveMessage,
-        )}
+        pendingSteers={pendingSteerMessages(activeSession?.messages ?? [])}
         notices={notices}
         runtime={runtime}
         // Waiting on subagents has its own status; so does a lost connection.

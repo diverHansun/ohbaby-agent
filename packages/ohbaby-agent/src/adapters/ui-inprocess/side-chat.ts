@@ -10,6 +10,7 @@ import type { UiBackendClient } from "ohbaby-sdk";
 import {
   insertMessageRow,
   insertPartRow,
+  nextHistoryCreatedAt,
 } from "../../core/message/database-store.js";
 import { createMessage, createPart } from "../../core/message/factory.js";
 import { createMessageIdGenerator } from "../../core/message/id-generator.js";
@@ -163,7 +164,6 @@ export function openSideChat(
     )
       throw new SideChatUnsupportedError("Send a message first");
     const ids = createMessageIdGenerator();
-    // On equal timestamps, "-copy" < "-side" < the digits/hex of a live message ID.
     const boundaryMessageId = `message_-side_${randomUUID()}`;
     const { sessionId } = copySessionHistory(tx, {
       sourceSessionId: mainId,
@@ -180,13 +180,7 @@ export function openSideChat(
         },
       },
     });
-    // Future-dated history would hide subsequent prompts behind this boundary.
-    const last = readSessionRow(tx, sessionId)?.stats.lastMessageAt ?? -1;
-    const at = now();
-    if (last > at)
-      throw new SideChatUnsupportedError(
-        `History is dated in the future. Retry after ${new Date(last).toISOString()}.`,
-      );
+    const at = nextHistoryCreatedAt(tx, sessionId, undefined, now());
     const message = createMessage({
       data: {
         id: boundaryMessageId,

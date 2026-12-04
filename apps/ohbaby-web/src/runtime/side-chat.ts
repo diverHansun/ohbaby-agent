@@ -25,6 +25,8 @@ export interface SideChatDraft {
   readonly set: (text: string) => void;
   /** Appends the selection as a Markdown quote; nothing is sent. */
   readonly quote: (selection: string) => void;
+  /** While a queue item is editable, quotes go through its normal edit path. */
+  readonly onEditorQuote: (handler: (selection: string) => void) => () => void;
   readonly requestFocus: () => void;
   /** True once per focus request, so a remounted page does not steal focus. */
   readonly consumeFocus: () => boolean;
@@ -58,9 +60,16 @@ export function quoteSelection(selection: string): string {
   return `${lines.join("\n")}\n\n`;
 }
 
+export function appendSideChatQuote(text: string, selection: string): string {
+  const quote = quoteSelection(selection);
+  const before = text.trimEnd();
+  return before === "" ? quote : `${before}\n\n${quote}`;
+}
+
 export function createSideChatDraft(): SideChatDraft {
   let snapshot: SideChatDraftSnapshot = { text: "", focusToken: 0 };
   let consumed = 0;
+  let quoteEditor: ((selection: string) => void) | undefined;
   const listeners = new Set<() => void>();
   const publish = (next: SideChatDraftSnapshot): void => {
     snapshot = next;
@@ -85,11 +94,19 @@ export function createSideChatDraft(): SideChatDraft {
       consumed = snapshot.focusToken;
       return true;
     },
+    onEditorQuote: (handler) => {
+      quoteEditor = handler;
+      return () => {
+        if (quoteEditor === handler) quoteEditor = undefined;
+      };
+    },
     quote: (selection): void => {
-      const quote = quoteSelection(selection);
-      const before = snapshot.text.trimEnd();
+      const editor = quoteEditor;
+      if (editor) editor(selection);
       publish({
-        text: before === "" ? quote : `${before}\n\n${quote}`,
+        text: editor
+          ? snapshot.text
+          : appendSideChatQuote(snapshot.text, selection),
         focusToken: snapshot.focusToken + 1,
       });
     },

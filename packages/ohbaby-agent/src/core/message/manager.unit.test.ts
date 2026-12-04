@@ -658,7 +658,7 @@ function createRejectingMessageStore(error: Error): MessageStore {
   const store = createInMemoryMessageStore();
   return {
     ...store,
-    insertMessage(): Promise<void> {
+    insertMessage(): Promise<never> {
       return Promise.reject(error);
     },
   };

@@ -98,6 +98,7 @@ import {
 } from "./ui-state/source-session-projection.js";
 import { runToUiRun, messageToUiMessage } from "./ui-state/persistent-store.js";
 import {
+  compareUiMessages,
   normalizeSessionTitle,
   projectModelActivity,
   SESSION_TITLE_MAX_LENGTH,
@@ -900,6 +901,7 @@ export function createInProcessUiBackendClient(
     {
       runtimeEpoch: permissionProjection.permissionEpoch,
       messageManager,
+      inputs: () => currentRunInputStore,
       isSearchableMessage: options.isSearchableMessage,
       metadata: async (sessionId): Promise<Omit<UiSession, "messages">> => {
         const core = await options.sessionManager?.get(sessionId);
@@ -1446,6 +1448,15 @@ export function createInProcessUiBackendClient(
       )
       .catch((error: unknown) => {
         sourceProjection.owner.markUnavailable(message.info.sessionId, error);
+      });
+  });
+  currentRunInputStore?.setRequestCommitObserver((messages): void => {
+    if (!messages.length) return;
+    const sessionId = messages[0].info.sessionId;
+    void sourceProjection.owner
+      .run(sessionId, () => sourceProjection.commitRequestMessages(messages))
+      .catch((error: unknown) => {
+        sourceProjection.owner.markUnavailable(sessionId, error);
       });
   });
   // Refresh after the committing owner entry; rebuild itself joins that queue.
@@ -2953,15 +2964,27 @@ export function createInProcessUiBackendClient(
         const messages = new Map(
           session.messages.map((message) => [message.id, message]),
         );
+        const deliveryRows = new Set<string>();
         for (const record of await messageManager.listBySession(session.id)) {
           if (record.info.contextScopeId !== undefined) continue;
-          const projected = messageToUiMessage(record);
+          const managed =
+            record.info.runtimeInput !== undefined ||
+            (record.info.role === "assistant" &&
+              record.info.modelRequests?.length === 0);
+          if (managed) deliveryRows.add(record.info.id);
+          const projected = managed
+            ? sourceProjection.project(record)
+            : messageToUiMessage(record);
           if (projected) messages.set(projected.id, projected);
+          else if (managed) messages.delete(record.info.id);
         }
         try {
           for (const message of sourceProjection.owner.read(session.id).session
-            .messages)
-            messages.set(message.id, message);
+            .messages) {
+            // Admission or closure may already have moved an input in the ledger.
+            if (!deliveryRows.has(message.id))
+              messages.set(message.id, message);
+          }
         } catch {
           /* Legacy reads do not initialize or rebuild. */
         }
@@ -2978,17 +3001,7 @@ export function createInProcessUiBackendClient(
             .map((message) =>
               overlayShellJobFacts(message, session.id, shellJobStore),
             )
-            .sort((a, b) =>
-              a.createdAt < b.createdAt
-                ? -1
-                : a.createdAt > b.createdAt
-                  ? 1
-                  : a.id < b.id
-                    ? -1
-                    : a.id > b.id
-                      ? 1
-                      : 0,
-            ),
+            .sort(compareUiMessages),
         };
       }),
     );
@@ -5354,17 +5367,19 @@ export function createInProcessUiBackendClient(
       if (!submitOptions?.runtimeInput && !existingCoreSession?.sideChat)
         await stateStore.setActiveSessionId(session.id);
 
-      session = {
-        ...session,
-        messages: [...session.messages, userMessage],
-        updatedAt: createdAt,
-      };
-      await upsertSession(session);
-      publish({
-        type: "message.appended",
-        sessionId: session.id,
-        message: cloneMessage(userMessage),
-      });
+      if (!submitOptions?.runtimeInput) {
+        session = {
+          ...session,
+          messages: [...session.messages, userMessage],
+          updatedAt: createdAt,
+        };
+        await upsertSession(session);
+        publish({
+          type: "message.appended",
+          sessionId: session.id,
+          message: cloneMessage(userMessage),
+        });
+      }
 
       if (shouldGenerateSessionTitle && text.trim()) {
         scheduleSessionTitleGeneration({

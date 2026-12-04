@@ -11662,7 +11662,7 @@ it("keeps a saved empty-session preference across a one-off first-prompt overrid
 function createRejectingMessageManager(error: Error): MessageManager {
   const store: MessageStore = {
     ...createInMemoryMessageStore(),
-    insertMessage(): Promise<void> {
+    insertMessage(): Promise<never> {
       return Promise.reject(error);
     },
     commitCompaction(): ReturnType<MessageStore["commitCompaction"]> {

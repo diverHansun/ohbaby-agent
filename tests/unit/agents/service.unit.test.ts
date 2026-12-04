@@ -377,6 +377,7 @@ describe("AgentService", () => {
       title: "Primary",
     });
     expect(messages.createMessage).toHaveBeenCalledWith({
+      appendToHistory: true,
       agent: "build",
       id: "message_reserved",
       role: "user",

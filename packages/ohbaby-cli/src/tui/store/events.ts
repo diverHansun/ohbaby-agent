@@ -1,3 +1,4 @@
+import { compareUiMessages } from "ohbaby-sdk";
 import type {
   UiCommandOutput,
   UiContextWindowUsage,
@@ -478,10 +479,7 @@ export function createTuiStore(snapshot: UiSnapshot): TuiStore {
       );
       const session = {
         ...view.session,
-        messages: [...messages.values()].sort(
-          (a, b) =>
-            a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-        ),
+        messages: [...messages.values()].sort(compareUiMessages),
       };
       const runs = view.runs;
       const latestRuns = [...runs].sort(
@@ -768,16 +766,14 @@ function resolveTranscriptState(
   // A session switch starts a fresh transcript: committed items are rebuilt
   // wholesale. Real TTY Static output is cleared by the app-level session
   // surface reset before the replacement snapshot is rendered.
-  const previousCommit =
-    previous?.activeSessionId === activeSessionId
-      ? {
-          committedItems: previous.committedItems,
-          committedPartCounts: previous.committedPartCounts,
-          liveMessage: previous.liveMessage,
-        }
-      : undefined;
-
-  return advanceTranscriptCommit(previousCommit, messages, runtime);
+  const sameSession =
+    previous?.activeSessionId === activeSessionId ? previous : undefined;
+  return advanceTranscriptCommit(
+    sameSession,
+    messages,
+    runtime,
+    sameSession?.messages,
+  );
 }
 
 function mergeSessions(
@@ -825,9 +821,7 @@ function mergeMessages(
     }
   }
 
-  return Array.from(merged.values()).sort((left, right) =>
-    compareIso(left.createdAt, right.createdAt),
-  );
+  return Array.from(merged.values()).sort(compareUiMessages);
 }
 
 function mergeRuns(

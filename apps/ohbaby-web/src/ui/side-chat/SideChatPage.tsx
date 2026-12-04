@@ -1,5 +1,10 @@
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
 import {
+  compareUiPromptQueueOrder,
+  type UiPromptSubmission,
+  type UiUnconsumedSteer,
+} from "ohbaby-sdk";
+import {
   type ReactElement,
   useCallback,
   useEffect,
@@ -9,24 +14,25 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type {
-  SideChatConnection,
-  SideChatEntry,
+import {
+  appendSideChatQuote,
+  type SideChatConnection,
+  type SideChatEntry,
 } from "../../runtime/side-chat.js";
 import { ComposerInput } from "../composer/ComposerInput.js";
 import { fitComposerTextarea } from "../composer/composerTextarea.js";
 import { isImeComposing } from "../composer/ime.js";
+import { ComposerQueue } from "../composer/ComposerQueue.js";
+import { useComposerDraft } from "../composer/useComposerDraft.js";
+import { useSteerQueue } from "../composer/useSteerQueue.js";
+import { queuedSendLabel } from "../composer/draft-storage.js";
 import { ConversationPresentation } from "../conversation/ConversationPresentation.js";
-import {
-  ConversationStream,
-  type PromptProjectionModel,
-} from "../conversation/ConversationStream.js";
+import { ConversationStream } from "../conversation/ConversationStream.js";
 import { DurationSampleContext } from "../conversation/use-execution-duration.js";
 import { ApprovalPanel } from "../permissions/ApprovalPanel.js";
 import {
   hasActiveTurnForSession,
   type LocalPromptAttempt,
-  promptMatchesAttempt,
   selectPromptProjection,
   shouldKeepPromptAttempt,
 } from "../session/prompt-projection.js";
@@ -81,44 +87,31 @@ export function SideChatPage(props: {
     () => selectPromptProjection({ attempts, view }),
     [attempts, view],
   );
-  // A message sent during a turn waits its turn; it shows at the end, marked.
-  const queuedRows = useMemo((): readonly PromptProjectionModel[] => {
-    const queued = view.queuedPrompts.map((prompt) => ({
-      clientRequestId: prompt.clientRequestId,
-      createdAt: prompt.createdAt,
-      id: prompt.userMessageId,
-      label: "Queued",
-      text: prompt.text,
-    }));
-    const waiting = attempts
-      .filter(
-        (attempt) =>
-          attempt.placement === "queue" &&
-          !view.snapshot?.prompts?.some((prompt) =>
-            promptMatchesAttempt(prompt, attempt),
-          ),
-      )
-      .map((attempt) => ({
-        clientRequestId: attempt.clientRequestId,
-        createdAt: attempt.createdAt,
-        id: attempt.userMessageId ?? `pending:${attempt.clientRequestId}`,
-        label: "Queued",
-        text: attempt.text,
-      }));
-    return [...queued, ...waiting];
-  }, [attempts, view.queuedPrompts, view.snapshot]);
-  const rows = useMemo(
-    () => [
-      ...projection.rows,
-      ...queuedRows.filter(
-        (queued) =>
-          !projection.rows.some(
-            (row) => row.clientRequestId === queued.clientRequestId,
-          ),
-      ),
-    ],
-    [projection.rows, queuedRows],
+  // Everything below acts on this side chat's own session and run only.
+  const ownSession = view.activeSession?.id === sideChatId;
+  const activeRunId = view.snapshot?.runs.some(
+    (run) =>
+      run.id === view.composer.activeRunId && run.sessionId === sideChatId,
+  )
+    ? view.composer.activeRunId
+    : undefined;
+  // A message sent during a turn waits in the queue above the input, as in
+  // the main chat (steer delivery improve-2).
+  const queuedPrompts = useMemo(
+    () =>
+      ownSession
+        ? view.queuedPrompts
+            .filter((prompt) => prompt.sessionId === sideChatId)
+            .sort(compareUiPromptQueueOrder)
+        : [],
+    [ownSession, view.queuedPrompts, sideChatId],
   );
+  const unconsumedSteers = ownSession
+    ? (view.activeSession.unconsumedSteers ?? [])
+    : [];
+  // An accepted Steer is the server's own message, marked deliveryPending in
+  // the session view; the stream orders and renders it as in the main chat.
+  const rows = projection.rows;
 
   const submit = useCallback(
     async (text: string): Promise<boolean> => {
@@ -176,6 +169,7 @@ export function SideChatPage(props: {
   const empty =
     view.isEmpty && rows.length === 0 && !view.composer.isRunning && !approving;
   const offline = isConnectionAbnormal(view.header.connectionKind);
+  const queueDisabled = offline || !view.composer.canSend;
   const shownError = error ?? (offline ? null : view.error);
   return (
     <div className="ohb-side-chat">
@@ -203,6 +197,7 @@ export function SideChatPage(props: {
               promptRows={rows}
               startupThinkingAt={projection.startupThinkingAt}
               messages={view.activeSession?.messages ?? []}
+              unconsumedSteers={unconsumedSteers}
               sessionId={sideChatId}
               prompts={(view.snapshot?.prompts ?? []).filter(
                 (prompt) => prompt.sessionId === sideChatId,
@@ -256,18 +251,7 @@ export function SideChatPage(props: {
         inert={approving}
         hidden={approving}
       >
-        <Banner
-          tone="error"
-          message={shownError ? readableError(shownError) : null}
-          onDismiss={
-            error === null
-              ? undefined
-              : (): void => {
-                  setError(null);
-                }
-          }
-        />
-        <SideChatInput
+        <SideChatComposer
           connection={connection}
           canSend={view.composer.canSend}
           isRunning={view.composer.isRunning}
@@ -275,14 +259,39 @@ export function SideChatPage(props: {
           stopLabel={stopRequest.label}
           onStop={stopRequest.stop}
           onSubmit={submit}
-        />
+          disabled={queueDisabled}
+          activeRunId={offline ? undefined : activeRunId}
+          queuedPrompts={queuedPrompts}
+          unconsumedSteers={unconsumedSteers}
+          onResendAccepted={() => {
+            setFollowToken((token) => token + 1);
+          }}
+        >
+          <Banner
+            tone="error"
+            message={shownError ? readableError(shownError) : null}
+            onDismiss={
+              error === null
+                ? undefined
+                : (): void => {
+                    setError(null);
+                  }
+            }
+          />
+        </SideChatComposer>
       </div>
     </div>
   );
 }
 
 /** The input card: text, then Send, or Stop while a turn runs and nothing is typed. */
-function SideChatInput(props: {
+function SideChatComposer(props: {
+  readonly children: ReactElement;
+  readonly activeRunId?: string;
+  readonly disabled: boolean;
+  readonly queuedPrompts: readonly UiPromptSubmission[];
+  readonly unconsumedSteers: readonly UiUnconsumedSteer[];
+  readonly onResendAccepted: () => void;
   readonly connection: SideChatConnection;
   readonly canSend: boolean;
   readonly isRunning: boolean;
@@ -292,13 +301,44 @@ function SideChatInput(props: {
   readonly onSubmit: (text: string) => Promise<boolean>;
 }): ReactElement {
   const { draft } = props.connection;
-  const { text, focusToken } = useSyncExternalStore(
+  const focusToken = useSyncExternalStore(
     draft.subscribe,
-    draft.getSnapshot,
+    () => draft.getSnapshot().focusToken,
   );
   const inputRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [sending, setSending] = useState(false);
+  const scope = props.connection.sideChatId;
+  const state = useComposerDraft({
+    client: props.connection.client,
+    textStore: draft,
+    draftScopeKey: scope,
+  });
+  const queue = useSteerQueue({
+    client: props.connection.client,
+    draftScopeKey: scope,
+    queuedPrompts: props.queuedPrompts,
+    state,
+    textareaRef,
+  });
+  const {
+    draft: text,
+    draftRef,
+    queuedEdit,
+    isSubmitting: sending,
+    updateDraft,
+  } = state;
+  useLayoutEffect(() => {
+    if (
+      !queuedEdit ||
+      sending ||
+      queuedEdit.leaseLost ||
+      queuedEdit.retainedSendText !== undefined
+    )
+      return;
+    return draft.onEditorQuote((selection) => {
+      updateDraft(appendSideChatQuote(draftRef.current, selection));
+    });
+  }, [draft, draftRef, queuedEdit, sending, updateDraft]);
   useLayoutEffect(() => {
     if (textareaRef.current)
       fitComposerTextarea(textareaRef.current, TEXTAREA_FIT);
@@ -309,13 +349,23 @@ function SideChatInput(props: {
     textarea.focus();
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   }, [draft, focusToken]);
-  const canSend = props.canSend && !sending && text.trim() !== "";
+  const canSend =
+    props.canSend &&
+    !props.disabled &&
+    !sending &&
+    text.trim() !== "" &&
+    (!queuedEdit?.leaseLost || queuedEdit.retainedSendText !== undefined);
   const showStop =
-    props.stopLabel !== undefined || (props.isRunning && text.trim() === "");
+    props.stopLabel !== undefined ||
+    (!queuedEdit && props.isRunning && text.trim() === "");
   const send = (): void => {
     const sent = text.trim();
     if (!canSend) return;
-    setSending(true);
+    if (queuedEdit) {
+      queue.finishQueuedEdit();
+      return;
+    }
+    state.setIsSubmitting(true);
     draft.set("");
     void props
       .onSubmit(sent)
@@ -324,74 +374,94 @@ function SideChatInput(props: {
         if (!accepted && draft.getSnapshot().text === "") draft.set(sent);
       })
       .finally(() => {
-        setSending(false);
+        state.setIsSubmitting(false);
       });
   };
   return (
-    <ComposerInput
-      inputRef={inputRef}
-      textareaRef={textareaRef}
-      planMode={false}
-      compact={false}
-      draft={text}
-      ariaLabel="Side chat message"
-      placeholder="Ask a quick question"
-      disabled={false}
-      readOnly={false}
-      onChange={draft.set}
-      onKeyDown={(event) => {
-        if (isImeComposing(event)) return;
-        if (event.key === "Enter" && !event.shiftKey) {
-          event.preventDefault();
-          send();
+    <>
+      <ComposerQueue
+        state={state}
+        queue={queue}
+        client={props.connection.client}
+        queuedPrompts={props.queuedPrompts}
+        unconsumedSteers={props.unconsumedSteers}
+        draftScopeKey={scope}
+        activeRunId={props.activeRunId}
+        disabled={props.disabled}
+        busy={sending}
+        onResendAccepted={props.onResendAccepted}
+      />
+      {props.children}
+      <ComposerInput
+        inputRef={inputRef}
+        textareaRef={textareaRef}
+        planMode={false}
+        compact={false}
+        draft={text}
+        ariaLabel="Side chat message"
+        placeholder="Ask a quick question"
+        disabled={sending && queuedEdit !== null}
+        readOnly={queuedEdit?.retainedSendText !== undefined}
+        onChange={state.updateDraft}
+        onKeyDown={(event) => {
+          if (isImeComposing(event)) return;
+          if (event.key === "Escape" && queuedEdit) {
+            event.preventDefault();
+            queue.releaseQueuedEdit();
+            return;
+          }
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            send();
+          }
+        }}
+        slash={NO_SLASH}
+        queueError={state.queueError}
+        queuedEdit={queuedEdit}
+        controls={
+          showStop ? (
+            <button
+              aria-busy={props.stopLabel !== undefined}
+              aria-label={props.stopLabel ?? "Stop run"}
+              className="ohb-stop-button"
+              disabled={props.stopLabel !== undefined || !props.canStop}
+              onClick={props.onStop}
+              title={props.stopLabel ?? "Stop run"}
+              type="button"
+            >
+              {props.stopLabel ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="ohb-stop-pending"
+                  size={14}
+                />
+              ) : (
+                <Square size={10} fill="currentColor" />
+              )}
+            </button>
+          ) : (
+            <button
+              aria-busy={sending}
+              aria-label={queuedSendLabel(queuedEdit)}
+              className="ohb-send-button"
+              disabled={!canSend}
+              onClick={send}
+              title={queuedSendLabel(queuedEdit)}
+              type="button"
+            >
+              {sending ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="ohb-send-spinner"
+                  size={14}
+                />
+              ) : (
+                <ArrowUp size={15} />
+              )}
+            </button>
+          )
         }
-      }}
-      slash={NO_SLASH}
-      queueError={null}
-      queuedEdit={null}
-      controls={
-        showStop ? (
-          <button
-            aria-busy={props.stopLabel !== undefined}
-            aria-label={props.stopLabel ?? "Stop run"}
-            className="ohb-stop-button"
-            disabled={props.stopLabel !== undefined || !props.canStop}
-            onClick={props.onStop}
-            title={props.stopLabel ?? "Stop run"}
-            type="button"
-          >
-            {props.stopLabel ? (
-              <LoaderCircle
-                aria-hidden="true"
-                className="ohb-stop-pending"
-                size={14}
-              />
-            ) : (
-              <Square size={10} fill="currentColor" />
-            )}
-          </button>
-        ) : (
-          <button
-            aria-busy={sending}
-            aria-label="Send message"
-            className="ohb-send-button"
-            disabled={!canSend}
-            onClick={send}
-            title="Send message"
-            type="button"
-          >
-            {sending ? (
-              <LoaderCircle
-                aria-hidden="true"
-                className="ohb-send-spinner"
-                size={14}
-              />
-            ) : (
-              <ArrowUp size={15} />
-            )}
-          </button>
-        )
-      }
-    />
+      />
+    </>
   );
 }

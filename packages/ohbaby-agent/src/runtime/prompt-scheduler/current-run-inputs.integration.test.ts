@@ -1,3 +1,4 @@
+import type { Message, MessageWithParts } from "../../core/message/types.js";
 import { subscribeRunSteer } from "./steer-subscription.js";
 import { buildRuntimeInputMessage } from "../../core/message/index.js";
 import { WorkspacePromptScheduler } from "./scheduler.js";
@@ -26,6 +27,7 @@ import { InMemoryPromptSubmissionStore } from "./in-memory-store.js";
 import {
   DatabaseCurrentRunInputStore,
   InMemoryCurrentRunInputStore,
+  type CurrentRunInputRecord,
   type SteerQueuedPromptOutcome,
   type SteerQueuedPromptResult,
 } from "./current-run-inputs.js";
@@ -382,36 +384,205 @@ for (const backend of ["memory", "sqlite"] as const)
       ).rejects.toThrow(/conflict/i);
       expect(await f.inputs.tryCloseForCompletion("run-a")).toBe(false);
     });
-    it("orders a converted Steer at acceptance time after newer persisted history", async () => {
+    it("positions only newly admitted inputs in acceptance order across attempts on a frozen clock", async () => {
       const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
       try {
         const f = await fixture();
-        const queued = await f.queue.get("queued");
-        if (!queued) throw new Error("expected queued prompt");
-        const createdAt = queued.createdAt;
-        clock.mockReturnValue(createdAt + 100);
+        const { receipt } = requireSteered(await f.inputs.steerQueued(f.steer));
+        const appendReply = (id: string): Promise<Message> =>
+          f.messages.createMessage({
+            id,
+            appendToHistory: true,
+            sessionId: "session",
+            runId: "run-a",
+            role: "assistant",
+            agent: "default",
+          });
+        const acceptTask = (id: string): Promise<CurrentRunInputRecord> =>
+          f.inputs.acceptRuntimeInput({
+            inputId: id,
+            runId: "run-a",
+            sessionId: "session",
+            source: "background-task-result",
+            sourceId: id,
+            message: buildRuntimeInputMessage({
+              messageId: id,
+              sessionId: "session",
+              agent: "default",
+              createdAt: 1,
+              origin: {
+                kind: "background-task-result",
+                inputId: id,
+                targetRunId: "run-a",
+                sourceId: id,
+              },
+              text: "ready",
+            }),
+          });
+        await acceptTask("task-1");
+        await f.queue.accept({
+          promptId: "second",
+          clientRequestId: "submit-2",
+          scopeKey: "workspace",
+          sessionId: "session",
+          userMessageId: "steer-2",
+          text: "more",
+          maxQueuedPrompts: 10,
+        });
+        const second = requireSteered(
+          await f.inputs.steerQueued({
+            ...f.steer,
+            promptId: "second",
+            clientRequestId: "steer-2",
+          }),
+        );
+        const request = {
+          runId: "run-a",
+          step: 1,
+          attempt: 1,
+          purpose: "agent-step" as const,
+          startedAt: 1000,
+          outcome: "running" as const,
+          inputIds: [receipt.inputId, "task-1", second.receipt.inputId],
+          requestId: "attempt-1",
+          messageId: "reply-1",
+        };
+        const observer =
+          vi.fn<(messages: readonly MessageWithParts[]) => void>();
+        f.inputs.setRequestCommitObserver(observer);
+        await appendReply("previous");
+        await appendReply("reply-1");
+        await f.inputs.admitRequestAttempt(request);
+        const history = (): Promise<readonly [string, number][]> =>
+          f.messages
+            .listBySession("session")
+            .then((rows) =>
+              rows.map(({ info }) => [info.id, info.time.created]),
+            );
+        const first = await history();
+        expect(first.map(([id]) => id)).toEqual([
+          "previous",
+          "reserved-message",
+          "task-1",
+          "steer-2",
+          "reply-1",
+        ]);
+        expect(observer.mock.calls[0]?.[0].map(({ info }) => info.id)).toEqual([
+          "reserved-message",
+          "task-1",
+          "steer-2",
+          "reply-1",
+        ]);
+        clock.mockReturnValue(999);
+        await acceptTask("task-2");
+        await appendReply("reply-2");
+        await f.inputs.admitRequestAttempt({
+          ...request,
+          requestId: "attempt-2",
+          messageId: "reply-2",
+          inputIds: [...request.inputIds, "task-2"],
+        });
+        await f.messages.updateMessage("reply-2", {
+          time: { completed: 1001 },
+        });
         await f.messages.createMessage({
+          id: "next-turn",
+          appendToHistory: true,
           sessionId: "session",
           role: "user",
           agent: "default",
         });
-        clock.mockReturnValue(createdAt + 200);
-        const accepted = requireSteered(await f.inputs.steerQueued(f.steer));
-        const history = await f.messages.listBySession("session");
-        expect(history.map((message) => message.info.id).at(-1)).toBe(
-          "reserved-message",
-        );
-        expect(accepted.message.info.time.created).toBe(
-          accepted.receipt.acceptedAt,
-        );
-        expect(accepted.receipt.acceptedAt).toBe(createdAt + 200);
-        expect((await f.queue.get("queued"))?.createdAt).toBe(createdAt);
-        clock.mockReturnValue(createdAt + 300);
-        expect(await f.inputs.steerQueued(f.steer)).toEqual(accepted);
+        const next = await history();
+        expect(next.slice(0, first.length)).toEqual(first);
+        expect(next.slice(first.length).map(([id]) => id)).toEqual([
+          "task-2",
+          "reply-2",
+          "next-turn",
+        ]);
+        for (let i = 1; i < next.length; i++)
+          expect(next[i][1]).toBeGreaterThan(next[i - 1][1]);
+        if (backend === "sqlite")
+          expect(
+            getDatabase()
+              .prepare<{ id: string; created_at: number }>(
+                "SELECT id,created_at FROM message ORDER BY created_at",
+              )
+              .all()
+              .map((row) => [row.id, row.created_at]),
+          ).toEqual(next);
       } finally {
         clock.mockRestore();
       }
     });
+    if (backend === "sqlite")
+      it("rolls back positions, membership and notification together when the second position write fails", async () => {
+        const f = await fixture();
+        const { receipt } = requireSteered(await f.inputs.steerQueued(f.steer));
+        await f.inputs.acceptRuntimeInput({
+          inputId: "result",
+          runId: "run-a",
+          sessionId: "session",
+          source: "subagent-result",
+          sourceId: "result",
+          message: buildRuntimeInputMessage({
+            messageId: "result",
+            sessionId: "session",
+            agent: "default",
+            createdAt: 1,
+            text: "child done",
+            origin: {
+              kind: "subagent-result",
+              sourceId: "result",
+              inputId: "result",
+              targetRunId: "run-a",
+            },
+          }),
+        });
+        await f.messages.createMessage({
+          id: "reply",
+          role: "assistant",
+          runId: "run-a",
+          sessionId: "session",
+          agent: "default",
+        });
+        const request = {
+          runId: "run-a",
+          messageId: "reply",
+          requestId: "request",
+          step: 1,
+          attempt: 1,
+          purpose: "agent-step" as const,
+          outcome: "running" as const,
+          startedAt: 1,
+          inputIds: [receipt.inputId, "result"],
+        };
+        const db = getDatabase();
+        const original = await f.messages.listBySession("session");
+        db.exec(
+          "CREATE TRIGGER fail_second_position BEFORE UPDATE OF created_at ON message WHEN NEW.id='result' BEGIN SELECT RAISE(ABORT,'second position'); END",
+        );
+        const observer = vi.fn();
+        f.inputs.setRequestCommitObserver(observer);
+        await expect(f.inputs.admitRequestAttempt(request)).rejects.toThrow(
+          "second position",
+        );
+        expect(observer).not.toHaveBeenCalled();
+        expect(await f.messages.listBySession("session")).toEqual(original);
+        expect(
+          (await f.inputs.listByRun("run-a")).map(
+            (r) => r.firstAttemptRequestId,
+          ),
+        ).toEqual([undefined, undefined]);
+        expect(
+          db.prepare("SELECT 1 FROM current_run_request_owner").get(),
+        ).toBeUndefined();
+        db.exec("DROP TRIGGER fail_second_position");
+        await f.inputs.admitRequestAttempt(request);
+        expect(observer).toHaveBeenCalledOnce();
+        expect(
+          (await f.messages.listBySession("session")).map((m) => m.info.id),
+        ).toEqual(["reserved-message", "result", "reply"]);
+      });
     it("makes normal finish and acceptance mutually exclusive and rejects active leases", async () => {
       const f = await fixture();
       const lease = await f.queue.acquireEditLease("queued", "editor", 60000);
@@ -835,17 +1006,43 @@ for (const backend of ["memory", "sqlite"] as const)
         outcome: "running" as const,
         inputIds: ["observation"],
       };
-      const acceptance = f.inputs.steerQueued(f.steer);
+      const accepted = requireSteered(await f.inputs.steerQueued(f.steer));
+      const unpositioned = await f.messages.listBySession("session");
       await expect(f.inputs.admitRequestAttempt(request)).rejects.toMatchObject(
         { name: "RuntimeInputSnapshotChangedError" },
       );
-      const accepted = requireSteered(await acceptance);
+      expect(await f.messages.listBySession("session")).toEqual(unpositioned);
       expect(
         (await f.inputs.getInput("observation"))?.firstAttemptRequestId,
       ).toBeUndefined();
-      await f.inputs.admitRequestAttempt({
+      await f.messages.createMessage({
+        id: "reprepared",
+        agent: "default",
+        role: "assistant",
+        sessionId: "session",
+        runId: "run-a",
+        appendToHistory: true,
+      });
+      const nextRequest = {
         ...request,
+        messageId: "reprepared",
+        requestId: "fresh-request",
         inputIds: ["observation", accepted.receipt.inputId],
+      };
+      await f.inputs.admitRequestAttempt(nextRequest);
+      const history = await f.messages.listBySession("session");
+      expect(history.map((row) => row.info.id)).toEqual([
+        "assistant",
+        "observation",
+        "reserved-message",
+        "reprepared",
+      ]);
+      expect(history[0].info).not.toHaveProperty(
+        "modelRequests",
+        expect.any(Array),
+      );
+      expect(history[3].info).toMatchObject({
+        modelRequests: [{ inputIds: nextRequest.inputIds }],
       });
       await f.queue.accept({
         promptId: "later",
@@ -863,7 +1060,7 @@ for (const backend of ["memory", "sqlite"] as const)
       });
       await expect(
         f.inputs.admitRequestAttempt({
-          ...request,
+          ...nextRequest,
           requestId: "retry",
           attempt: 2,
           inputIds: ["observation", accepted.receipt.inputId],

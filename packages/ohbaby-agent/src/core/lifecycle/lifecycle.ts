@@ -395,7 +395,6 @@ async function markAssistantMessageError(
     finish: "error",
     error: messageError,
     time: {
-      ...message.time,
       completed: Date.now(),
     },
   });
@@ -1041,7 +1040,7 @@ export class Lifecycle {
         try {
           await this.deps.messageManager.updateMessage(assistantMessage.id, {
             finish: finalEvent.finishReason,
-            time: { ...assistantMessage.time, completed: Date.now() },
+            time: { completed: Date.now() },
           });
           if (
             stepResult.textPart?.type === "text" &&
@@ -1499,6 +1498,9 @@ export class Lifecycle {
     let observedUsage: TokenUsage | undefined;
 
     const assistantMessage = await this.deps.messageManager.createMessage({
+      appendToHistory: true,
+      // Empty until admission commits the first request and its delivery order.
+      ...(currentRunInputs ? { modelRequests: [] } : {}),
       id: input.assistantMessageId,
       ...(params.contextScopeId === undefined
         ? {}

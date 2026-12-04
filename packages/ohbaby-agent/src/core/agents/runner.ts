@@ -79,6 +79,7 @@ async function writeInitialUserMessage(
   }
 
   const message = await deps.messageManager.createMessage({
+    appendToHistory: true,
     agent: input.agentName,
     ...(input.initialUserMessageId === undefined
       ? {}

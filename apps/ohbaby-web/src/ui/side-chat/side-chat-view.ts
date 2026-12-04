@@ -1,4 +1,4 @@
-import type { UiPromptSubmission, UiRun } from "ohbaby-sdk";
+import type { UiPromptSubmission, UiRun, UiUnconsumedSteer } from "ohbaby-sdk";
 import type { ViewModel } from "../session/selectors.js";
 
 /**
@@ -34,12 +34,22 @@ export function selectSideChatView(
     !(prompt.runId !== undefined && hiddenRuns.has(prompt.runId));
   const ownRun = (run: UiRun): boolean =>
     !hiddenRuns.has(run.id) && !run.id.startsWith("run_-copy_");
+  // Steers left over in the copied history are the main chat's to resend.
+  const ownSteer = (input: UiUnconsumedSteer): boolean =>
+    !hiddenMessages.has(input.messageId) && !isCopiedId(input.messageId);
+  const unconsumedSteers = session?.unconsumedSteers?.filter(ownSteer);
   const snapshot = view.snapshot;
   return {
     boundaryLoaded: boundary >= 0,
     view: {
       ...view,
-      activeSession: session ? { ...session, messages } : null,
+      activeSession: session
+        ? {
+            ...session,
+            messages,
+            ...(unconsumedSteers === undefined ? {} : { unconsumedSteers }),
+          }
+        : null,
       isEmpty: messages.length === 0,
       queuedPrompts: view.queuedPrompts.filter(ownPrompt),
       snapshot: snapshot
@@ -59,4 +69,9 @@ export function selectSideChatView(
 /** Copied prompts carry `copy:<id>` request ids (side chat 02 Stage 1 step 0.3). */
 function isCopied(clientRequestId: string): boolean {
   return clientRequestId.startsWith("copy:");
+}
+
+/** Copied rows get `<kind>_-copy_<rank>_<nonce>` ids (copy-history.ts). */
+export function isCopiedId(id: string): boolean {
+  return id.includes("_-copy_");
 }

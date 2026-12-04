@@ -73,6 +73,7 @@ export class SubagentConversationProjection {
     this.history = createSubagentConversationHistory({
       executions: options.executions,
       messages: options.messages,
+      positionedForTranscript: options.source.positionedForTranscript,
       project: (record, execution) => {
         const message = options.source.project(record);
         return message &&
@@ -452,7 +453,11 @@ export class SubagentConversationProjection {
       ids.add(event.change.part.messageId);
     } else {
       for (const message of event.change.messages ?? [])
-        if (message.contextScopeId === scope.scopeId) ids.add(message.id);
+        if (
+          message.contextScopeId === scope.scopeId &&
+          this.options.source.positionedForTranscript(message)
+        )
+          ids.add(message.id);
       for (const part of event.change.parts ?? [])
         if (part.contextScopeId === scope.scopeId) ids.add(part.messageId);
       removed = (event.change.removedMessageIds ?? []).filter((id) =>

@@ -17,6 +17,7 @@ import type {
   Part,
   RuntimeInputOrigin,
 } from "../../core/message/types.js";
+import { nextHistoryCreatedAt } from "../../core/message/database-store.js";
 import { applyMessagePatch } from "../../core/message/message-patch.js";
 import type { AgentStepRequestRecord } from "../../core/message/types.js";
 import type { RunLedger, RunLedgerRecord } from "../run-ledger/types.js";
@@ -109,6 +110,7 @@ export interface CurrentRunInputStore {
   sealSteer(runId: string): Promise<void>;
   acceptRuntimeInput(input: AcceptRuntimeInput): Promise<CurrentRunInputRecord>;
   steerQueued(input: SteerQueuedPromptInput): Promise<SteerQueuedPromptOutcome>;
+  getInputForProjection(inputId: string): CurrentRunInputRecord | undefined;
   getInput(inputId: string): Promise<CurrentRunInputRecord | undefined>;
   /** Saved input facts, including processed and closed records; never reopens a run. */
   listByRun(runId: string): Promise<readonly CurrentRunInputRecord[]>;
@@ -133,6 +135,9 @@ export interface CurrentRunInputStore {
   close(runId: string, reason: string): Promise<void>;
   tryCloseForCompletion(runId: string): Promise<boolean>;
   dismissObservations(runId: string, reason: string): Promise<void>;
+  setRequestCommitObserver(
+    observer: (messages: readonly MessageWithParts[]) => void,
+  ): void;
   setMessageCommitObserver(observer: (message: MessageWithParts) => void): void;
   subscribe(runId: string, wake: () => void): () => void;
 }
@@ -179,6 +184,12 @@ abstract class CurrentInputs implements CurrentRunInputStore {
       /* Durable acceptance remains successful even when the view cannot update. */
     }
   }
+  private requestObserver?: (messages: readonly MessageWithParts[]) => void;
+  setRequestCommitObserver(
+    observer: (messages: readonly MessageWithParts[]) => void,
+  ): void {
+    this.requestObserver = observer;
+  }
   private messageObserver: ((message: MessageWithParts) => void) | undefined;
   setMessageCommitObserver(
     observer: (message: MessageWithParts) => void,
@@ -199,6 +210,8 @@ abstract class CurrentInputs implements CurrentRunInputStore {
   ): readonly CurrentRunInputRecord[];
   protected abstract saveInput(record: CurrentRunInputRecord): void;
   protected abstract readMessage(id: string): MessageWithParts | undefined;
+  protected abstract nextCreatedAt(message: Message, now: number): number;
+  protected abstract updateAdmittedMessage(message: Message): void;
   protected abstract putMessage(message: MessageWithParts): void;
   protected abstract prompt(id: string): PromptSubmissionRecord | undefined;
   protected abstract promptBySteerRequest(
@@ -534,6 +547,18 @@ abstract class CurrentInputs implements CurrentRunInputStore {
     }
     return result;
   }
+  getInputForProjection(inputId: string): CurrentRunInputRecord | undefined {
+    const record = this.readInput(inputId);
+    if (!record || record.closedAt !== undefined) return record;
+    const run = this.run(record.runId);
+    if (!run || run.status === "pending" || run.status === "running")
+      return record;
+    return {
+      ...record,
+      closedAt: run.endedAt ?? run.createdAt,
+      closeReason: run.status,
+    };
+  }
   async getInput(inputId: string): Promise<CurrentRunInputRecord | undefined> {
     return this.readInput(inputId);
   }
@@ -592,7 +617,7 @@ abstract class CurrentInputs implements CurrentRunInputStore {
     request: AgentStepRequestRecord,
     signal?: AbortSignal,
   ): Promise<void> {
-    await this.transaction(() => {
+    const messages = await this.transaction(() => {
       signal?.throwIfAborted();
       this.active(request.runId);
       const owner = this.readMessage(request.messageId);
@@ -629,27 +654,57 @@ abstract class CurrentInputs implements CurrentRunInputStore {
       const existingOwner = this.requestMessage(request.requestId);
       if (existingOwner && existingOwner.info.id !== owner.info.id)
         conflict("Request identity owner conflict");
-      this.indexRequest(request.requestId, owner.info.id);
       const previous = owner.info.modelRequests?.find(
         (r) => r.requestId === request.requestId,
       );
       if (previous && !isDeepStrictEqual(previous.inputIds ?? [], ids))
         conflict("Immutable request membership conflict");
       const at = this.now();
-      this.putMessage({
+      const firstInputs = records
+        .filter((record) => record.firstAttemptRequestId === undefined)
+        .sort(
+          (left, right) =>
+            left.acceptedAt - right.acceptedAt ||
+            left.inputId.localeCompare(right.inputId),
+        );
+      let next = firstInputs.length
+        ? this.nextCreatedAt(owner.info, at)
+        : owner.info.time.created;
+      const positioned = firstInputs.map((record) => {
+        const message = this.readMessage(record.messageId);
+        if (!message) throw new Error("Persisted input message missing");
+        return {
+          ...message,
+          info: {
+            ...message.info,
+            time: { ...message.info.time, created: next++ },
+          },
+        };
+      });
+      const reply = {
         ...owner,
         info: applyMessagePatch(owner.info, {
+          time: { created: next },
           modelRequests: [{ ...request, inputIds: ids }],
         }),
-      });
-      for (const r of records)
-        if (r.firstAttemptRequestId === undefined)
-          this.saveInput({
-            ...r,
-            firstAttemptRequestId: request.requestId,
-            firstAttemptAt: at,
-          });
+      };
+      this.indexRequest(request.requestId, owner.info.id);
+      for (const message of positioned)
+        this.updateAdmittedMessage(message.info);
+      this.updateAdmittedMessage(reply.info);
+      for (const record of firstInputs)
+        this.saveInput({
+          ...record,
+          firstAttemptRequestId: request.requestId,
+          firstAttemptAt: at,
+        });
+      return [...positioned, reply];
     });
+    try {
+      this.requestObserver?.(messages);
+    } catch {
+      /* A failed projection cannot invalidate a committed model request. */
+    }
   }
   async reconcileRequestSuccess(
     inputId: string,
@@ -765,6 +820,7 @@ abstract class CurrentInputs implements CurrentRunInputStore {
 }
 
 export class InMemoryCurrentRunInputStore extends CurrentInputs {
+  private readonly messages: NonNullable<MessageManager["runtimeInputMemory"]>;
   private readonly records = new Map<string, CurrentRunInputRecord>();
   private readonly requestOwners = new Map<string, string>();
   constructor(
@@ -783,6 +839,7 @@ export class InMemoryCurrentRunInputStore extends CurrentInputs {
       throw new Error(
         "Current-run input memory store requires shared ledger/message memory state",
       );
+    this.messages = options.messageManager.runtimeInputMemory;
   }
   protected async transaction<T>(operation: () => T): Promise<T> {
     return operation();
@@ -823,10 +880,20 @@ export class InMemoryCurrentRunInputStore extends CurrentInputs {
     this.records.set(r.inputId, structuredClone(r));
   }
   protected readMessage(id: string): MessageWithParts | undefined {
-    return this.options.messageManager.runtimeInputMemory?.get(id);
+    return this.messages.get(id);
+  }
+  protected nextCreatedAt(message: Message, now: number): number {
+    return this.messages.nextCreatedAt(
+      message.sessionId,
+      message.contextScopeId,
+      now,
+    );
+  }
+  protected updateAdmittedMessage(message: Message): void {
+    this.messages.updateInfo(message);
   }
   protected putMessage(m: MessageWithParts): void {
-    this.options.messageManager.runtimeInputMemory?.put(m);
+    this.messages.put(m);
     if (m.info.role === "assistant")
       for (const r of m.info.modelRequests ?? [])
         this.requestOwners.set(r.requestId, m.info.id);
@@ -908,6 +975,8 @@ export class DatabaseCurrentRunInputStore extends CurrentInputs {
         context_scope_id: string | null;
         status: RunLedgerRecord["status"];
         trigger: RunLedgerRecord["triggerSource"];
+        created_at: number;
+        ended_at: number | null;
         inputs_closed_at: number | null;
         steer_closed_at: number | null;
         inputs_close_reason: string | null;
@@ -920,7 +989,8 @@ export class DatabaseCurrentRunInputStore extends CurrentInputs {
           contextScopeId: r.context_scope_id ?? undefined,
           status: r.status,
           triggerSource: r.trigger,
-          createdAt: 0,
+          createdAt: r.created_at,
+          endedAt: r.ended_at ?? undefined,
           inputsClosedAt: r.inputs_closed_at ?? undefined,
           steerClosedAt: r.steer_closed_at ?? undefined,
           inputsCloseReason: r.inputs_close_reason ?? undefined,
@@ -1014,6 +1084,19 @@ export class DatabaseCurrentRunInputStore extends CurrentInputs {
         .all(id)
         .map((p) => JSON.parse(p.data) as Part),
     };
+  }
+  protected nextCreatedAt(message: Message, now: number): number {
+    return nextHistoryCreatedAt(
+      this.db,
+      message.sessionId,
+      message.contextScopeId,
+      now,
+    );
+  }
+  protected updateAdmittedMessage(message: Message): void {
+    this.db
+      .prepare("UPDATE message SET created_at=?, data=? WHERE id=?")
+      .run(message.time.created, JSON.stringify(message), message.id);
   }
   protected putMessage(m: MessageWithParts): void {
     const info = m.info;

@@ -1,4 +1,5 @@
 import {
+  compareUiMessages,
   getScheduledStepRetry,
   listEndedTurns,
   listRetriedAttemptIds,
@@ -48,6 +49,7 @@ export function advanceTranscriptCommit(
   previous: TranscriptCommitState | undefined,
   messages: readonly UiMessage[],
   runtime: TuiRuntimeStatus,
+  previousMessages: readonly UiMessage[] = [],
 ): TranscriptCommitState {
   const previousItems = previous?.committedItems ?? [];
   const previousCounts = previous?.committedPartCounts ?? {};
@@ -65,9 +67,15 @@ export function advanceTranscriptCommit(
   );
   let changed = false;
 
-  const appendItem = (item: TranscriptItem): void => {
-    itemIndexById.set(item.id, items.length);
-    items.push(item);
+  const insertItem = (item: TranscriptItem, before = -1): void => {
+    if (before < 0) {
+      itemIndexById.set(item.id, items.length);
+      items.push(item);
+    } else {
+      items.splice(before, 0, item);
+      for (let i = before; i < items.length; i++)
+        itemIndexById.set(items[i].id, i);
+    }
     committedMessageIds.add(item.messageId);
     changed = true;
   };
@@ -76,12 +84,12 @@ export function advanceTranscriptCommit(
     const committedParts = counts[message.id];
     if (committedParts !== undefined) {
       if (committedParts < message.parts.length) {
-        appendItem(
+        insertItem(
           fragmentItem(message, committedParts, message.parts.length, true),
         );
         counts[message.id] = message.parts.length;
       } else if (needsFinalItem(items, message)) {
-        appendItem(finalItem(message));
+        insertItem(finalItem(message));
       }
       continue;
     }
@@ -97,7 +105,7 @@ export function advanceTranscriptCommit(
         items[index].message !== message &&
         needsFinalItem(items, message)
       ) {
-        appendItem(finalItem(message));
+        insertItem(finalItem(message));
         continue;
       }
       if (index !== undefined && items[index].message !== message) {
@@ -106,12 +114,24 @@ export function advanceTranscriptCommit(
       }
       continue;
     }
-    appendItem({
-      id: message.id,
-      message,
-      messageId: message.id,
-      spacing: true,
-    });
+    // Stop leaves a never-delivered steer at its acceptance time, which can
+    // be before a newer step's already printed tool or text fragments.
+    const restored =
+      message.runtimeInputKind === "user-steer" &&
+      previousMessages.at(-1)?.deliveryPending &&
+      previousMessages.some(
+        (old) =>
+          old.id === message.id &&
+          old.deliveryPending &&
+          old.createdAt === message.createdAt,
+      );
+    const before = restored
+      ? items.findIndex((item) => compareUiMessages(message, item.message) < 0)
+      : -1;
+    insertItem(
+      { id: message.id, message, messageId: message.id, spacing: true },
+      before,
+    );
   }
 
   let liveMessage: UiMessage | null = null;
@@ -130,7 +150,7 @@ export function advanceTranscriptCommit(
     );
 
     if (start > alreadyCommitted) {
-      appendItem(fragmentItem(live, alreadyCommitted, start, false));
+      insertItem(fragmentItem(live, alreadyCommitted, start, false));
       counts[live.id] = start;
     }
 
@@ -366,20 +386,11 @@ export function isVisibleTranscriptMessage(message: UiMessage): boolean {
   );
 }
 
-/** Keep accepted Steers visible after a model attempt that is still live. */
-export function steersAfterLiveMessage(
+/** Pending inputs are mutable and must stay out of frozen terminal scrollback. */
+export function pendingSteerMessages(
   messages: readonly UiMessage[],
-  live: UiMessage | null,
-): readonly UiMessage[] | undefined {
-  if (!live) return undefined;
-  const index = messages.findIndex((message) => message.id === live.id);
-  if (index < 0) return undefined;
-  return messages
-    .slice(index + 1)
-    .filter(
-      (message) =>
-        message.role === "user" && isVisibleTranscriptMessage(message),
-    );
+): readonly UiMessage[] {
+  return messages.filter((message) => message.deliveryPending);
 }
 
 export function splitTranscript(
@@ -387,7 +398,10 @@ export function splitTranscript(
   runtime: TuiRuntimeStatus,
 ): TranscriptSplit {
   // Apply the same structured-source display contract to live and recovered history.
-  messages = messages.filter(isVisibleTranscriptMessage);
+  messages = messages.filter(
+    (message) =>
+      !message.deliveryPending && isVisibleTranscriptMessage(message),
+  );
   const last = messages.at(-1);
   if (!last || runtime.kind === "idle" || runtime.kind === "error") {
     return { committedMessages: messages, liveMessage: null };

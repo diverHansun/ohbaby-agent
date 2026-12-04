@@ -150,8 +150,10 @@ export function createMessageManager(
   async function createMessageRecord(
     input: CreateMessageInput,
   ): Promise<Message> {
-    const message = allocateMessageRecord(input);
-    await options.store.insertMessage(message);
+    const message = await options.store.insertMessage(
+      allocateMessageRecord(input),
+      input.appendToHistory,
+    );
     pending.getStore()?.createdMessageIds.push(message.id);
     publish(MessageEvent.Updated, { info: message });
     return message;

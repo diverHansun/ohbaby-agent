@@ -342,6 +342,7 @@ describe("runAgent", () => {
     );
 
     expect(messageManager.createMessage).toHaveBeenCalledWith({
+      appendToHistory: true,
       agent: "build",
       role: "user",
       sessionId: "session_child",
@@ -390,6 +391,7 @@ describe("runAgent", () => {
     );
 
     expect(messageManager.createMessage).toHaveBeenCalledWith({
+      appendToHistory: true,
       agent: "build",
       id: "message_reserved",
       role: "user",
@@ -519,6 +521,7 @@ describe("runAgent", () => {
     );
 
     expect(messageManager.createMessage).toHaveBeenCalledWith({
+      appendToHistory: true,
       agent: "build",
       contextScopeId: "subagent_1",
       role: "user",
@@ -692,12 +695,14 @@ describe("runAgent", () => {
     ).resolves.toMatchObject({ success: true });
 
     expect(messageManager.createMessage).toHaveBeenNthCalledWith(1, {
+      appendToHistory: true,
       agent: "build",
       id: "message_reserved",
       role: "user",
       sessionId: "session_child",
     });
     expect(messageManager.createMessage).toHaveBeenNthCalledWith(2, {
+      appendToHistory: true,
       agent: "build",
       id: "message_reserved",
       role: "user",

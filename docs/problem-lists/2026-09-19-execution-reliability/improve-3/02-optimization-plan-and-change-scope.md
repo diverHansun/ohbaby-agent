@@ -285,7 +285,7 @@ flowchart TD
 
 - 原排队项离开可调度队列，保留原 promptId/userMessageId/text/创建时间；标明已转入目标任务及接收时间。
 - 写入目标任务持久输入，source 为 user-steer，建立唯一关联，保证不会产生第二份用户消息或下一轮重复执行。
-- 返回明确 receipt（acceptedTargetRunId 等），然后唤醒等待。界面收到确认才移除排队行，并在当前任务显示该条真实用户追加消息。
+- 返回明确 receipt（acceptedTargetRunId 等），然后唤醒等待。界面收到确认才移除排队行，并在当前任务显示该条真实用户追加消息。气泡立即显示，历史位置在首次请求登记时确定，见[插话送达顺序](../../2026-12-04-steer-delivery-order/README.md)。
 
 当前ui-inprocess路径在queued时预留userMessageId，真正execute时才创建core用户消息；Steer应复用该预留ID，在接受转换时首次创建/关联持久消息。兼容其他路径已持久化的同ID时，须复用并更新其可消费归属；不能早在普通队列期间就泄漏进当前任务上下文，也不能 Steer 后在历史模型投影里再出现一次。
 

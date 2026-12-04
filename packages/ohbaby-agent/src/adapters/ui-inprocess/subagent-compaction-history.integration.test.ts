@@ -17,6 +17,7 @@ import {
   type SubagentExecutionStore,
 } from "../../agents/subagents/execution-store.js";
 import {
+  buildRuntimeInputMessage,
   createDatabaseMessageStore,
   createInMemoryMessageStore,
   createMessageManager,
@@ -29,6 +30,8 @@ import {
   initDatabase,
   schema,
 } from "../../services/database/index.js";
+import { createDatabaseRunLedger } from "../../runtime/run-ledger/index.js";
+import { DatabaseCurrentRunInputStore } from "../../runtime/prompt-scheduler/current-run-inputs.js";
 import { SourceSessionProjection } from "../ui-state/source-session-projection.js";
 import { createSubagentConversationHistory } from "./subagent-conversation-history.js";
 import { createSubagentViewReader } from "./subagent-views.js";
@@ -223,7 +226,10 @@ async function fixture(
     expect(committed?.summary?.message.id).toBe(id);
   }
   function readers(): Readers {
+    const inputs =
+      backend === "database" ? new DatabaseCurrentRunInputStore() : undefined;
     const source = new SourceSessionProjection({
+      inputs: (): typeof inputs => inputs,
       runtimeEpoch: "reconstructed",
       messageManager: messages,
       metadata: (id): Promise<Omit<UiSession, "messages">> =>
@@ -244,6 +250,7 @@ async function fixture(
       web: createSubagentConversationHistory({
         executions,
         messages,
+        positionedForTranscript: source.positionedForTranscript,
         project: (record) => source.project(record),
       }),
       cli: createSubagentViewReader({
@@ -694,3 +701,123 @@ describe.each(["memory", "database"] as const)(
     });
   },
 );
+
+it("pages across unadmitted parent instructions in SQLite and keeps both old cursors valid after admission", async () => {
+  const f = await fixture("database");
+  try {
+    const contextScopeId = "scope-c",
+      sessionId = "child";
+    const execution = await f.accept("page-steer", contextScopeId, 3000, 3001);
+    const runId = execution.childRunId;
+    if (!runId) throw new Error("Expected a child run");
+    const ledger = createDatabaseRunLedger();
+    await ledger.createPending({
+      sessionId,
+      contextScopeId,
+      runId,
+      triggerSource: "subagent",
+    });
+    await ledger.markRunning(runId);
+    const inputs = new DatabaseCurrentRunInputStore({
+      now: (): number => 4000,
+    });
+    const { web } = f.readers();
+    const query = {
+      rootSessionId: "root",
+      subagentId: contextScopeId,
+      limit: 1,
+    };
+    await f.add("older-reply", contextScopeId, runId, 3100);
+    // Exceed the reader's scan budget. Filtering after LIMIT would yield an empty page.
+    const instructions = Array.from(
+      { length: 8 },
+      (_, index) => "instruction-" + String(index),
+    );
+    for (const id of instructions) {
+      await inputs.acceptRuntimeInput({
+        sessionId,
+        contextScopeId,
+        runId,
+        inputId: id,
+        source: "subagent-message",
+        sourceId: id,
+        message: buildRuntimeInputMessage({
+          messageId: id,
+          sessionId,
+          contextScopeId,
+          agent: "explore",
+          createdAt: 3150,
+          origin: {
+            kind: "subagent-message",
+            inputId: id,
+            targetRunId: runId,
+            sourceId: id,
+          },
+          text: id,
+        }),
+      });
+    }
+    await f.add("newer-reply", contextScopeId, runId, 3200);
+    const newer = await web.read(query);
+    const older = await web.read({ ...query, before: newer.history.before });
+    expect(newer.messages.map((m) => m.id)).toEqual(["newer-reply"]);
+    expect(older.messages.map((m) => m.id)).toEqual(["older-reply"]);
+    expect(
+      (await web.read({ ...query, after: older.history.after })).messages.map(
+        (m) => m.id,
+      ),
+    ).toEqual(["newer-reply"]);
+
+    const messages = createMessageManager({
+      bus: createBus(),
+      store: createDatabaseMessageStore(),
+      now: () => 4000,
+    });
+    await messages.createMessage({
+      id: "reply-after-admission",
+      sessionId,
+      contextScopeId,
+      runId,
+      agent: "explore",
+      role: "assistant",
+      modelRequests: [],
+    });
+    await inputs.admitRequestAttempt({
+      messageId: "reply-after-admission",
+      requestId: "req",
+      runId,
+      step: 2,
+      attempt: 1,
+      purpose: "agent-step",
+      startedAt: 4000,
+      outcome: "running",
+      inputIds: instructions,
+    });
+    const reopened = await f.reopen();
+    const before = await reopened.web.read({
+      ...query,
+      before: newer.history.before,
+    });
+    expect(before.messages.map((m) => m.id)).toEqual(["older-reply"]);
+    const after = await reopened.web.read({
+      ...query,
+      after: older.history.after,
+      limit: 100,
+    });
+    expect(after.messages.map((m) => m.id)).toEqual([
+      "newer-reply",
+      ...instructions,
+      "reply-after-admission",
+    ]);
+    const all = await backwardWeb(reopened.web, contextScopeId, 1);
+    expect(all.map((m) => m.id)).toEqual([
+      parentId(execution),
+      "older-reply",
+      "newer-reply",
+      ...instructions,
+      "reply-after-admission",
+    ]);
+  } finally {
+    await f.cleanup();
+  }
+});

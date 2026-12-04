@@ -96,6 +96,7 @@ export function parentMessage(
 export function createSubagentConversationHistory(options: {
   readonly executions: Pick<SubagentExecutionStore, "list" | "getForRoot">;
   readonly messages: MessageManager;
+  readonly positionedForTranscript?: (message: Message) => boolean;
   readonly project: (
     message: MessageWithParts,
     execution: SubagentExecutionRecord,
@@ -391,6 +392,7 @@ export function createSubagentConversationHistory(options: {
           for (;;) {
             if (items.length > limit) break;
             const pageOptions = {
+              positionedForTranscript: options.positionedForTranscript,
               includeRunSummaries,
               scope: { contextScopeId: record.childScopeId },
               limit: pageLimit,
