@@ -16,7 +16,7 @@ import type {
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
 
 import type {
-  PreparedTurn,
+  PreparedStep,
   TokenCounter,
 } from "../../../../packages/ohbaby-agent/src/core/context/index.js";
 import type { LLMClientInstance } from "ohbaby-llm";
@@ -374,11 +374,11 @@ function instrumentContextManager(manager: ContextManager): {
 } {
   const prepareCalls: number[] = [];
   const successfulReductionStatuses: string[] = [];
-  const originalPrepare = manager.prepareTurn.bind(manager);
+  const originalPrepare = manager.prepareStep.bind(manager);
   return {
     manager: {
       ...manager,
-      async prepareTurn(input): Promise<PreparedTurn> {
+      async prepareStep(input): Promise<PreparedStep> {
         prepareCalls.push(prepareCalls.length + 1);
         const prepared = await originalPrepare(input);
         if (prepared.compaction?.status === "compacted") {
@@ -507,7 +507,7 @@ describe("AgentInstance long task integration", () => {
     });
   });
 
-  it("runs 50+ subagent tool steps through repeated prepareTurn and compaction", async () => {
+  it("runs 50+ subagent tool steps through repeated prepareStep and compaction", async () => {
     const bus = createBus();
     const messageManager = createMessageManager({
       bus,

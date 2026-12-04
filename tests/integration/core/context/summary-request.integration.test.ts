@@ -86,8 +86,8 @@ describe("summary prepared request", () => {
         }),
     );
     const { manager, input } = await fixture(generateSummary);
-    const normal = await manager.prepareTurn({ ...input, force: false });
-    const result = await manager.prepareTurn(input);
+    const normal = await manager.prepareStep({ ...input, force: false });
+    const result = await manager.prepareStep(input);
     expect(generateSummary).toHaveBeenCalledTimes(1);
     const summary = generateSummary.mock.calls[0][0];
     expect(summary.request.messages.slice(0, -1)).toEqual(
@@ -109,7 +109,7 @@ describe("summary prepared request", () => {
     });
     const { manager, messages, input } = await fixture(generateSummary);
     const before = await messages.listBySession("s");
-    const result = await manager.prepareTurn(input);
+    const result = await manager.prepareStep(input);
     expect(generateSummary).toHaveBeenCalledTimes(2);
     expect(result.compaction?.status).toBe("failed");
     expect(await messages.listBySession("s")).toEqual(before);
@@ -150,7 +150,7 @@ it.each([
       mode,
       ...(budgetTokens === undefined ? {} : { budgetTokens }),
     };
-    await manager.prepareTurn({
+    await manager.prepareStep({
       ...input,
       requestSettings: { ...input.requestSettings, reasoning },
     });
@@ -170,7 +170,7 @@ it.each([
 it("compacts before 90 percent when the full ordinary output no longer fits", async () => {
   const generateSummary = vi.fn(successfulSummary);
   const { manager, input } = await fixture(generateSummary);
-  const result = await manager.prepareTurn({
+  const result = await manager.prepareStep({
     ...input,
     force: false,
     requestSettings: { ...input.requestSettings, maxTokens: 110000 },
@@ -193,7 +193,7 @@ it("rejects a locally oversized summary without invoking the provider or changin
     tokenCounter: createHeuristicTokenCounter({ defaultLimit: 16000 }),
   });
   const before = await messages.listBySession("s");
-  const result = await manager.prepareTurn(input);
+  const result = await manager.prepareStep(input);
   expect(result.compaction?.status).toBe("failed");
   expect(generateSummary).not.toHaveBeenCalled();
   expect(await messages.listBySession("s")).toEqual(before);
@@ -235,7 +235,7 @@ it("discards partial transport output and returns both attempts owned by the com
     },
   );
   const { manager, messages, input } = await fixture(generateSummary);
-  const result = await manager.prepareTurn(input);
+  const result = await manager.prepareStep(input);
   expect(generateSummary).toHaveBeenCalledTimes(2);
   expect(generateSummary.mock.calls[0][0].request).toBe(
     generateSummary.mock.calls[1][0].request,
@@ -265,7 +265,7 @@ it.each(["protocol", "eof", "provider_abort"] as const)(
       );
     });
     const { manager, input } = await fixture(generateSummary);
-    expect((await manager.prepareTurn(input)).compaction?.status).toBe(
+    expect((await manager.prepareStep(input)).compaction?.status).toBe(
       "failed",
     );
     expect(generateSummary).toHaveBeenCalledOnce();
@@ -333,7 +333,7 @@ it.each(["force", "manual"] as const)(
     await expect(
       entry === "manual"
         ? manager.compact(input.sessionId, options)
-        : manager.prepareTurn(options),
+        : manager.prepareStep(options),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(generateSummary).toHaveBeenCalledOnce();
     expect(diagnosticRecords).toHaveLength(1);
@@ -375,11 +375,11 @@ it.each(["force", "manual"] as const)(
       agent: "primary",
     });
     await messages.appendPart(latest.id, { type: "text", text: "continue" });
-    const normal = await manager.prepareTurn({ ...input, force: false });
+    const normal = await manager.prepareStep({ ...input, force: false });
     expect(JSON.stringify(normal.request.messages)).toContain(
       "TOOL-0:" + "ORIGINAL".repeat(3000),
     );
-    if (entry === "force") await manager.prepareTurn(input);
+    if (entry === "force") await manager.prepareStep(input);
     else await manager.compact(input.sessionId, input);
     expect(generateSummary).toHaveBeenCalledOnce();
     expect(
@@ -405,7 +405,7 @@ it.each([-1, 0, 1])(
         getLimit: () => window,
       },
     });
-    const normal = await manager.prepareTurn({ ...input, force: false });
+    const normal = await manager.prepareStep({ ...input, force: false });
     const summaryTokens = estimatePreparedRequestHeuristic(
       {
         ...normal.request,
@@ -417,7 +417,7 @@ it.each([-1, 0, 1])(
       counter,
     );
     window = summaryTokens + 16384 + 1024 + headroom;
-    const result = await manager.prepareTurn(input);
+    const result = await manager.prepareStep(input);
     expect(result.compaction?.status).toBe("compacted");
     expect(generateSummary).toHaveBeenCalledOnce();
     const sent = generateSummary.mock.calls[0][0].request;
@@ -458,7 +458,7 @@ it.each([
     };
     let triggered = false;
     for (let step = 0; step < 100; step++) {
-      const result = await manager.prepareTurn({
+      const result = await manager.prepareStep({
         ...input,
         force: false,
         requestSettings,
@@ -512,7 +512,7 @@ it.each([-1, 0, 1])(
         getLimit: () => window,
       },
     });
-    const normal = await manager.prepareTurn({ ...input, force: false });
+    const normal = await manager.prepareStep({ ...input, force: false });
     const summaryInput = estimatePreparedRequestHeuristic(
       {
         ...normal.request,
@@ -525,7 +525,7 @@ it.each([-1, 0, 1])(
     );
     window =
       summaryInput + input.requestSettings.maxTokens + 16384 + 1024 + headroom;
-    const result = await manager.prepareTurn({ ...input, force: false });
+    const result = await manager.prepareStep({ ...input, force: false });
     expect(result.compaction?.status).toBe(
       headroom <= 0 ? "compacted" : undefined,
     );
@@ -564,7 +564,7 @@ it("compacts retimed anchored history and persists only the final recollected re
       anchorAssistantId: owner.info.id,
     },
   });
-  const result = await manager.prepareTurn({
+  const result = await manager.prepareStep({
     ...input,
     reminderAnchorId: "new-owner",
   });
@@ -631,7 +631,7 @@ it.each([
         : { summaryOutputLimit: { model: "m", maxTokens: cap } }),
     });
     const input = { ...current, requestSettings: highEffortSettings };
-    const normal = await manager.prepareTurn({ ...input, force: false });
+    const normal = await manager.prepareStep({ ...input, force: false });
     window =
       estimatePreparedRequestHeuristic(
         {
@@ -645,7 +645,7 @@ it.each([
       ) +
       remaining +
       1024;
-    const compaction = await manager.prepareTurn(input);
+    const compaction = await manager.prepareStep(input);
     expect(compaction.compaction?.status).toBe("compacted");
     const sent = generateSummary.mock.calls[0][0].request;
     expect(sent.settings?.maxTokens).toBe(expected);
@@ -667,7 +667,7 @@ it.each([
     const { manager, input } = await fixture(generateSummary, {
       summaryOutputLimit: { model: "m", maxTokens: 128000 },
     });
-    const compaction = await manager.prepareTurn({
+    const compaction = await manager.prepareStep({
       ...input,
       requestSettings: highEffortSettings,
     });
@@ -722,7 +722,7 @@ it("keeps manual instructions on a rebuilt request, then uses the default prompt
       text: "new history ".repeat(1800),
     });
   }
-  const next = await manager.prepareTurn({ ...input, force: false });
+  const next = await manager.prepareStep({ ...input, force: false });
   expect(next.compaction?.status).toBe("compacted");
   expect(
     generateSummary.mock.lastCall?.[0].request.messages.at(-1)?.content,

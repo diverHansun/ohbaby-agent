@@ -276,7 +276,7 @@ export const busEventCatalog: readonly BusEventCatalogEntry[] = [
       "Internal domain event; contextScopeId is omitted only for primary.",
   },
   {
-    event: ContextEvent.TurnPrepared,
+    event: ContextEvent.StepPrepared,
     owner: "Context",
     scope: "session",
     audience: ["domain", "tests"],

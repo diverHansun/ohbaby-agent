@@ -13,7 +13,7 @@ import { toModelTools } from "../../packages/ohbaby-agent/src/core/agents/index.
 import {
   createContextManager,
   type ContextManager,
-  type PreparedTurn,
+  type PreparedStep,
   type SystemPromptProvider,
 } from "../../packages/ohbaby-agent/src/core/context/index.js";
 import {
@@ -241,7 +241,7 @@ interface CapturedRequest {
 }
 
 interface PreparedObservation {
-  readonly prepared: PreparedTurn;
+  readonly prepared: PreparedStep;
   readonly sessionId: string;
 }
 
@@ -715,14 +715,14 @@ describe.skipIf(!enabled)("real Responses migration matrix", () => {
           messageManager,
           systemPromptProvider: createSystemPrompt(),
         });
-        const prepareTurn =
-          baseContextManager.prepareTurn.bind(baseContextManager);
+        const prepareStep =
+          baseContextManager.prepareStep.bind(baseContextManager);
         const updateCalibrationFactor =
           baseContextManager.updateCalibrationFactor.bind(baseContextManager);
         const contextManager: ContextManager = {
           ...baseContextManager,
-          async prepareTurn(input) {
-            const prepared = await prepareTurn(input);
+          async prepareStep(input) {
+            const prepared = await prepareStep(input);
             preparations.push({ prepared, sessionId: input.sessionId });
             return prepared;
           },

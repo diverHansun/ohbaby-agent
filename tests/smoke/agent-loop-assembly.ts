@@ -6,7 +6,7 @@ import type {
   ContextManager,
   ContextManagerOptions,
   PreparedModelRequest,
-  PreparedTurn,
+  PreparedStep,
 } from "../../packages/ohbaby-agent/src/core/context/index.js";
 
 function canonical(value: unknown): unknown {
@@ -130,9 +130,9 @@ export interface AssemblyRecord {
   measuredSamePayload: boolean;
   frozen: boolean;
   sentHeuristic: number;
-  usage: PreparedTurn["usage"];
+  usage: PreparedStep["usage"];
 }
-/** Wrap existing observations and prepareTurn; execute all original production work. */
+/** Wrap existing observations and prepareStep; execute all original production work. */
 export function observeAssembly(
   create: (options: ContextManagerOptions) => ContextManager,
   options: ContextManagerOptions,
@@ -146,8 +146,8 @@ export function observeAssembly(
       options.onRequestMeasured?.(request);
     },
   });
-  const prepare = manager.prepareTurn.bind(manager);
-  manager.prepareTurn = async (input): Promise<PreparedTurn> => {
+  const prepare = manager.prepareStep.bind(manager);
+  manager.prepareStep = async (input): Promise<PreparedStep> => {
     const start = measured.length;
     const turn = await prepare(input);
     const shape = requestShape(turn.request);

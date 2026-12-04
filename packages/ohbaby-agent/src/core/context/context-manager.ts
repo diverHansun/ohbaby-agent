@@ -52,8 +52,8 @@ import type {
   AgentRunPromptSnapshot,
   CreateRunPromptSnapshotInput,
   PreparedModelRequest,
-  PreparedTurn,
-  PrepareTurnInput,
+  PreparedStep,
+  PrepareStepInput,
   TokenCounter,
 } from "./types.js";
 import type { PreparedRequestSettings } from "ohbaby-llm";
@@ -139,13 +139,13 @@ interface CompactionRequest {
   readonly instructions?: string;
   readonly promptCacheSessionId?: string;
   readonly request: PreparedModelRequest;
-  readonly reasoning?: PrepareTurnInput["reasoning"];
+  readonly reasoning?: PrepareStepInput["reasoning"];
   readonly tailDirectives?: RequestTail;
   readonly assembled: AssembledContext;
   readonly usageBefore: ContextUsage;
   readonly modelId: string;
   readonly onCompactionStarted?: () => void;
-  readonly tools: PrepareTurnInput["tools"];
+  readonly tools: PrepareStepInput["tools"];
   readonly force: boolean;
   readonly sessionId: string;
   readonly signal?: AbortSignal;
@@ -443,13 +443,13 @@ export function createContextManager(
         "executionModel",
       ).compact(sessionId, input);
     },
-    prepareTurn(input): ReturnType<ContextManager["prepareTurn"]> {
+    prepareStep(input): ReturnType<ContextManager["prepareStep"]> {
       return forModel(
         input.runModel,
         input.sessionId,
         input.contextScopeId,
         "executionModel",
-      ).prepareTurn(input);
+      ).prepareStep(input);
     },
     updateCalibrationFactor,
     disposeScope,
@@ -495,7 +495,7 @@ function bindModel(
     readonly context: AssembledContext;
     readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
     readonly isSubagent: boolean;
-    readonly tools: PrepareTurnInput["tools"];
+    readonly tools: PrepareStepInput["tools"];
   }): PreparedModelRequest {
     const ranges = input.requestSettings?.conversationCapabilities
       ? new Map<string, { before: number; after: number }>()
@@ -581,7 +581,7 @@ function bindModel(
     readonly modelId: string;
     readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
     readonly isSubagent: boolean;
-    readonly tools: PrepareTurnInput["tools"];
+    readonly tools: PrepareStepInput["tools"];
   }): {
     readonly request: PreparedModelRequest;
     readonly sentHeuristic: number;
@@ -1783,7 +1783,7 @@ function bindModel(
   }
 
   async function collectReminders(
-    input: PrepareTurnInput,
+    input: PrepareStepInput,
     context: AssembledContext,
     date: string,
   ): Promise<readonly ReminderDraft[]> {
@@ -1820,7 +1820,7 @@ function bindModel(
   }
 
   function reminderCandidate(
-    input: PrepareTurnInput,
+    input: PrepareStepInput,
     drafts: readonly ReminderDraft[],
   ): MessageWithParts | undefined {
     if (input.reminderAnchorId === undefined || drafts.length === 0)
@@ -1880,12 +1880,12 @@ function bindModel(
     }
   }
 
-  async function prepareTurnUnlocked(
-    input: PrepareTurnInput & {
+  async function prepareStepUnlocked(
+    input: PrepareStepInput & {
       readonly inputIds?: readonly string[];
       readonly protectedTail: RequestTail;
     },
-  ): Promise<PreparedTurn> {
+  ): Promise<PreparedStep> {
     input.signal?.throwIfAborted();
     const startedAt = now();
     const date = formatEnvironmentDate(new Date(startedAt));
@@ -2009,7 +2009,7 @@ function bindModel(
       await persistReminders(candidate);
     }
 
-    options.bus.publish(ContextEvent.TurnPrepared, {
+    options.bus.publish(ContextEvent.StepPrepared, {
       ...scopedEventIdentity(input.sessionId, input.contextScopeId),
       tookMs: Math.max(0, now() - startedAt),
       triggeredCompaction:
@@ -2055,7 +2055,7 @@ function bindModel(
     );
   }
 
-  async function prepareTurn(input: PrepareTurnInput): Promise<PreparedTurn> {
+  async function prepareStep(input: PrepareStepInput): Promise<PreparedStep> {
     const protectedInputs = structuredClone(input.protectedInputs ?? []);
     const inputIds: string[] = [];
     const protectedProjection: ModelMessage[] = [];
@@ -2114,7 +2114,7 @@ function bindModel(
         contextScopeId: input.contextScopeId,
         sessionId: input.sessionId,
       }),
-      () => prepareTurnUnlocked(snapshot),
+      () => prepareStepUnlocked(snapshot),
     );
     if (input.protectedInputs === undefined) return prepared;
     return {
@@ -2148,7 +2148,7 @@ function bindModel(
     },
     updateCalibrationFactor,
     compact,
-    prepareTurn,
+    prepareStep,
     disposeScope,
     disposeSession,
   };

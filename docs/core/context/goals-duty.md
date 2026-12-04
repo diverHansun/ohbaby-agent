@@ -27,7 +27,7 @@ durable MessageStore
 
 ### G1：请求单一真相源
 
-`prepareTurn()` 返回的 `PreparedModelRequest { messages, tools, settings?, inputIds? }` 是测量和 Provider 发送共同消费的不可变快照。不得在 Lifecycle、retry、final-step 或 adapter 中重新组装一份等价请求。
+`prepareStep()` 返回的 `PreparedModelRequest { messages, tools, settings?, inputIds? }` 是测量和 Provider 发送共同消费的不可变快照。不得在 Lifecycle、retry、final-step 或 adapter 中重新组装一份等价请求。
 
 ### G2：预算感知的自动保护
 
@@ -82,12 +82,12 @@ durable store 是事实源。摘要正文、成功请求 records、遗漏 metada
 
 - 按 session/scope 读取 Message history；
 - 使用调用方提供或新建的 `AgentRunPromptSnapshot`；
-- 无快照时经 SystemPromptProvider 组装稳定的 system prompt；每次 `prepareTurn()` 都向 reminder collector 传入 `projectRoot` 和 `directory`，收集本步适用的文件指令；
+- 无快照时经 SystemPromptProvider 组装稳定的 system prompt；每次 `prepareStep()` 都向 reminder collector 传入 `projectRoot` 和 `directory`，收集本步适用的文件指令；
 - 返回 `AssembledContext`，但不把工具 schema 固化为会话状态。
 
 ### D3：投影并测量一次请求
 
-`prepareTurn()` / `getUsage()`：
+`prepareStep()` / `getUsage()`：
 
 - 把 system、active history、active reasoning、tail directives 序列化为 Provider messages；
 - 把调用方已经解析的 ordered tools 放入同一请求；
@@ -104,7 +104,7 @@ Context 先按 scope 检查成功占用地板；`decideCompactionRung()` 根据 
 - 普通请求保持已保存工具结果的完整正文；摘要从同一 prepared 请求分叉，继承 system、tools、模型可见历史、tail directives、model 与 reasoning；追加 user 指令并独立预留输出。全部活动旧摘要参加新的单滚动摘要；固定 20,000-token 原文尾段按完整组保留，至少留最近一组并保护未闭合依赖；
 - 模式 A 只裁摘要请求副本中较老可裁完整组；模式 B 在摘要成功后，按普通完整请求的剩余空间一次收缩尾段，不再请求摘要。两者都更新读取／保留／遗漏集合；最终正文含文件操作和遗漏说明，合计不超过 16,384 tokens；
 - 候选需通过完整普通请求容量与严格降占用检查，再把 summary、成功 `modelRequests`、遗漏 metadata 和精确退场关系提交到 MessageStore；无可压旧段不发摘要但仍检查普通容量，无收益或最终失败由 Lifecycle 终止本次自动运行；
-- manual `compact()` 与 automatic／force `prepareTurn()` 汇入内部 `runCompaction`，使用同一请求投影和计量口径。手动由后端先取得空闲独占资格，忙或重复请求立即拒绝，不排队、不停止工具；运行内自动与 force 直接在安全请求边界进入，不重复获取 mutation lane；摘要 Provider purpose 为 `context-summary`，cache 身份及能力策略继承普通请求。
+- manual `compact()` 与 automatic／force `prepareStep()` 汇入内部 `runCompaction`，使用同一请求投影和计量口径。手动由后端先取得空闲独占资格，忙或重复请求立即拒绝，不排队、不停止工具；运行内自动与 force 直接在安全请求边界进入，不重复获取 mutation lane；摘要 Provider purpose 为 `context-summary`，cache 身份及能力策略继承普通请求。
 - Context 独占摘要重试，transient retry 与模式 A 的 overflow 恢复共用最多两次实际请求；摘要流层与三个 SDK 的隐式重试均为 0。abort、空白、length、工具调用和协议缺终态不重试；普通请求 overflow 由 Lifecycle 每个 model step 最多 force 恢复一次，同一步快照变化不重新获额。
 
 ### D6：维护 scoped ephemeral 状态
@@ -151,7 +151,7 @@ calibration factor 与成功 compaction floor 按 `sessionId + contextScopeId` �
 - `ContextManager.assemble()`
 - `ContextManager.createRunPromptSnapshot()`
 - `ContextManager.getUsage()`
-- `ContextManager.prepareTurn()`
+- `ContextManager.prepareStep()`
 - `ContextManager.compact()`
 - `ContextManager.disposeScope()` / `disposeSession()`
 - `PreparedModelRequest`

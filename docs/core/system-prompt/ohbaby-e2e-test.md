@@ -17,7 +17,7 @@ User prompt
   -> Lifecycle
   -> ContextManager.createRunPromptSnapshot
   -> createSystemPromptProvider.build / SystemPrompt.assemble
-  -> ContextManager.prepareTurn
+  -> ContextManager.prepareStep
   -> PreparedModelRequest
   -> LLM client / protocol adapter
 ```

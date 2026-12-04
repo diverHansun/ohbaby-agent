@@ -20,7 +20,7 @@ import {
 } from "../message/index.js";
 import type {
   ContextManager,
-  PreparedTurn,
+  PreparedStep,
   SummaryRequestResult,
 } from "./types.js";
 import type { MessageManager } from "../message/index.js";
@@ -40,7 +40,7 @@ const config = {
 function openSession(): {
   messages: MessageManager;
   context: ContextManager;
-  turn(runModel?: ContextModel): Promise<PreparedTurn>;
+  turn(runModel?: ContextModel): Promise<PreparedStep>;
 } {
   const bus = createBus();
   const messages = createMessageManager({
@@ -58,7 +58,7 @@ function openSession(): {
     messages,
     context,
     turn: (runModel: ContextModel = config) =>
-      context.prepareTurn({
+      context.prepareStep({
         sessionId: id,
         modelId: "fixture",
         directory: home,
@@ -190,7 +190,7 @@ it("reopens actual SQLite media references and preserves the prefix, tool ID and
     text: "Try this",
     media: [ref],
   });
-  const explicit = await reopened.context.prepareTurn({
+  const explicit = await reopened.context.prepareStep({
     runModel: {
       ...config,
       entryId: "text",
@@ -297,7 +297,7 @@ it("filters historical MCP audio and video independently and restores them from 
     text: "Send both",
     media,
   });
-  const explicit = await reopened.context.prepareTurn({
+  const explicit = await reopened.context.prepareStep({
     runModel: {
       ...config,
       mediaCapabilities: {

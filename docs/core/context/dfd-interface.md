@@ -12,7 +12,7 @@ MessageManager ────────┴─→ createRunPromptSnapshot()
                                   │
                                   ▼
 ToolScheduler/MCP ── resolved names/schemas ─┐
-Lifecycle ── reasoning/tail directives ──────┼─→ prepareTurn()
+Lifecycle ── reasoning/tail directives ──────┼─→ prepareStep()
 MessageManager ── scoped durable history ────┘       │
                                                      ├─→ ContextUsage
                                                      └─→ PreparedModelRequest
@@ -34,7 +34,7 @@ Context 不访问 MCP registry、UI state 或 Provider transport；这些 adapte
 3. Context.createRunPromptSnapshot()
    3a. SystemPromptProvider.build(input) 组装稳定的 system prompt
    3b. detectEnvironment(input) 成功时一并保存环境信息
-4. Context.prepareTurn()
+4. Context.prepareStep()
    4a. assemble scoped active history，并以 projectRoot ?? directory 收集本步文件指令 reminder
    4b. serialize messages + tools；固定 resolved request settings 与 inputIds
    4c. measure ContextUsage
@@ -56,7 +56,7 @@ tool result durable append
       ↓
 resolve currently admitted tools
       ↓
-prepareTurn(current run snapshot, current tool epoch)
+prepareStep(current run snapshot, current tool epoch)
       ↓
 PreparedModelRequest N
 ```
@@ -123,7 +123,7 @@ R3 failpoint 已证明旧的 `createMessage → appendPart → updatePart*` 会�
 ```text
 CLI 命令 / Web RPC → 后端手动准入 → compact() → mutation lane ─┐
   └─ 活跃 run / 正在压缩 / 运行时切换：立即 busy              │
-automatic / force → 当前运行的 prepareTurn() → mutation lane ─┤
+automatic / force → 当前运行的 prepareStep() → mutation lane ─┤
                                                             ↓
                                                       runCompaction()
 ```
@@ -166,7 +166,7 @@ createRunPromptSnapshot(input: CreateRunPromptSnapshotInput):
   Promise<AgentRunPromptSnapshot>
 ```
 
-返回稳定的 system prompt 与可选的环境信息。文件指令由 `prepareTurn()` 的 reminder collector 独立收集。
+返回稳定的 system prompt 与可选的环境信息。文件指令由 `prepareStep()` 的 reminder collector 独立收集。
 
 ### 7.2 Assembly
 
@@ -178,7 +178,7 @@ assemble(
 ): Promise<AssembledContext>
 ```
 
-调用方必须显式提供 `isSubagent`、`toolNames` 和可选 scope/snapshot。`directory` 表示执行目录。准备模型请求时，`prepareTurn()` 将已有会话的 `projectRoot` 传给 reminder collector；省略项目根时，文件指令从 `directory` 读取。
+调用方必须显式提供 `isSubagent`、`toolNames` 和可选 scope/snapshot。`directory` 表示执行目录。准备模型请求时，`prepareStep()` 将已有会话的 `projectRoot` 传给 reminder collector；省略项目根时，文件指令从 `directory` 读取。
 
 ### 7.3 Measurement
 
@@ -195,7 +195,7 @@ getUsage(input: {
 ### 7.4 Prepare
 
 ```typescript
-prepareTurn(input: PrepareTurnInput): Promise<PreparedTurn>
+prepareStep(input: PrepareStepInput): Promise<PreparedStep>
 ```
 
 `tailDirectives` 是 ephemeral messages，参与初次测量、compaction 后复测和发送，但不写 history。

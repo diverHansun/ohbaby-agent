@@ -4,7 +4,7 @@ import {
 } from "../../../fixtures/model-fixtures.js";
 import { expect, it, vi } from "vitest";
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
-import { type PreparedTurn } from "../../../../packages/ohbaby-agent/src/core/context/index.js";
+import { type PreparedStep } from "../../../../packages/ohbaby-agent/src/core/context/index.js";
 import {
   createInMemoryMessageStore,
   createMessageManager,
@@ -71,9 +71,9 @@ it("measures and sends each changed toolset with ordered mixed tool results and 
       getLimit: () => 100000,
     },
   });
-  const prepared: { turn: PreparedTurn; payloads: string[] }[] = [];
-  const prepare = contextManager.prepareTurn.bind(contextManager);
-  vi.spyOn(contextManager, "prepareTurn").mockImplementation(async (input) => {
+  const prepared: { turn: PreparedStep; payloads: string[] }[] = [];
+  const prepare = contextManager.prepareStep.bind(contextManager);
+  vi.spyOn(contextManager, "prepareStep").mockImplementation(async (input) => {
     const start = countedPayloads.length;
     const turn = await prepare(input);
     prepared.push({ turn, payloads: countedPayloads.slice(start) });

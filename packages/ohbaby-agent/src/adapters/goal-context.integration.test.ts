@@ -77,7 +77,7 @@ it("U2/U13 preserves goal text, display and runtime context across automatic and
   const events: UiEvent[] = [];
   const prepared: { triggeredCompaction: boolean }[] = [];
   const compacted: string[] = [];
-  bus.subscribe(ContextEvent.TurnPrepared, (event) => {
+  bus.subscribe(ContextEvent.StepPrepared, (event) => {
     prepared.push(event);
   });
   bus.subscribe(ContextEvent.CompactionFinished, (event) => {

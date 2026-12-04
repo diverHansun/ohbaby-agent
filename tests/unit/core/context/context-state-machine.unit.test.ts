@@ -403,7 +403,7 @@ async function prepareAndSynchronize(
   force: boolean,
 ): Promise<void> {
   const tools = toolsFor(toolNames);
-  const prepared = await harness.contextManager.prepareTurn({
+  const prepared = await harness.contextManager.prepareStep({
     ...(harness.contextScopeId === undefined
       ? {}
       : { contextScopeId: harness.contextScopeId }),

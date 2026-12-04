@@ -118,7 +118,7 @@ function prepare(
   sessionId: string,
   contextScopeId?: string,
 ) {
-  return manager.prepareTurn({
+  return manager.prepareStep({
     ...(contextScopeId === undefined ? {} : { contextScopeId }),
     directory: "/repo",
     isSubagent: contextScopeId !== undefined,

@@ -17,7 +17,7 @@ import { createEnvironmentReminderProvider } from "../../../../packages/ohbaby-a
 import type {
   AgentRunPromptSnapshot,
   PreparedModelRequest,
-  PreparedTurn,
+  PreparedStep,
 } from "../../../../packages/ohbaby-agent/src/core/context/types.js";
 
 const environment: EnvironmentInfo = {
@@ -41,7 +41,7 @@ interface EnvironmentFixture {
     snapshot: AgentRunPromptSnapshot,
     scope?: string,
     force?: boolean,
-  ): Promise<PreparedTurn>;
+  ): Promise<PreparedStep>;
   complete(anchor: string, scope?: string): Promise<void>;
 }
 
@@ -113,8 +113,8 @@ function fixture(
     promptSnapshot: AgentRunPromptSnapshot,
     scope?: string,
     force = false,
-  ): Promise<PreparedTurn> =>
-    manager.prepareTurn({
+  ): Promise<PreparedStep> =>
+    manager.prepareStep({
       sessionId: "session",
       contextScopeId: scope,
       directory: "/execution/child",

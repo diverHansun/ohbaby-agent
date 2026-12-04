@@ -6,7 +6,7 @@
 
 ## 1. Context & Scope（上下文与范围）
 
-`services/instructions` 位于 `ContextManager.prepareTurn()` 与宿主文件系统之间，作为 `services/reminder` 的一个标准 `ReminderProvider` 运行：
+`services/instructions` 位于 `ContextManager.prepareStep()` 与宿主文件系统之间，作为 `services/reminder` 的一个标准 `ReminderProvider` 运行：
 
 - **上游触发方**：`services/reminder`（`createReminderCollector`），由 `core/context/context-manager.ts` 在准备每一步模型请求时调用。
 - **外部读取源**：宿主文件系统中的全局目录（`paths/ohbaby-home.ts` 的 `resolveOhbabyHome()`）和会话项目根目录（`ReminderContext.projectRoot ?? ReminderContext.directory`）。
@@ -21,7 +21,7 @@
 
 ### 2.1 主数据流：收集与快照决策
 
-1. **上下文传入**：`ContextManager.prepareTurn()` 将当前步的 `sessionId`、`contextScopeId`、`directory`、`projectRoot`、`isSubagent` 以及当前活跃历史 `history` 封装为 `ReminderContext`，传给 `createReminderCollector`。
+1. **上下文传入**：`ContextManager.prepareStep()` 将当前步的 `sessionId`、`contextScopeId`、`directory`、`projectRoot`、`isSubagent` 以及当前活跃历史 `history` 封装为 `ReminderContext`，传给 `createReminderCollector`。
 2. **定位候选目录**：`instructions` Reminder Adapter 从 `context` 提取：
    - 全局目录：`resolveOhbabyHome({ homeDirectory })`（`$OHBABY_HOME` 或 `~/.ohbaby`）。
    - 项目目录：`context.projectRoot ?? context.directory`（两者均缺失时跳过项目作用域）。
@@ -74,12 +74,12 @@
      - 若 `previousKey` 为 `undefined` 或 `"cleared"`：返回 `undefined`（零 token 注入）。
    - **追加通知能保证什么**：更新快照和 `cleared` 都是追加在后面的说明，不会从历史里删掉已经发出的旧正文；旧正文在被压缩掉之前仍会随请求发送。模块能保证两件事：被拒或被省略的内容不进入新快照；最新快照明确替代旧快照。从未被接纳的内容（读取前被拒、扫描时被 `omit`）则从不进入历史和请求。
    - **诊断去重**：Reminder Adapter 把自己的收集回调传给 Loader，先收齐本步全部诊断（warning 与 security finding），再和同一项目根（`projectRoot ?? directory`）上一步的诊断签名集合对比，只把新出现的转发给外部 `onWarning` / `onSecurityFinding`，然后用本步集合替换旧集合；集合为空时删除该条目。Loader 返回后，“对比 + 替换”要在同一段同步代码里完成，中间不能有 `await`，否则共用 provider 的两个并发会话可能各报一次同一条诊断。同一项目的主会话、子代理和并发会话共用这份集合，同一问题在整个项目里只报一次。文件持续出问题只报一次；同一步压缩前后两次收集结果相同，不会重复报；文件修好后签名自然消失，之后再坏会重新上报。
-   - **同一步 Compaction 两次收集说明**：`ContextManager.prepareTurn()` 在触发自动压缩时会先收集一次，压缩替换活跃历史后再收集一次，并仅持久化第二次结果。压缩摘要提示词（`compression-prompt.ts`）会提示模型不要抄录外部指令文件内容（提示词可降低复述概率，但不构成对模型输出的绝对撤回保证）；压缩后的第二次收集直接以压缩后活跃历史为真源：若旧快照仍保留则按变更与否决定静默或更新；若旧快照已被压缩且磁盘仍有文件则本次最终请求直接重建快照；若旧快照已被压缩且文件已删、或读错且没有可顶替的上次成功读取，则静默，不再由 loader 重新注入失效来源；读错但有上次成功读取时，按第 3 步顶替后照常重建快照。
+   - **同一步 Compaction 两次收集说明**：`ContextManager.prepareStep()` 在触发自动压缩时会先收集一次，压缩替换活跃历史后再收集一次，并仅持久化第二次结果。压缩摘要提示词（`compression-prompt.ts`）会提示模型不要抄录外部指令文件内容（提示词可降低复述概率，但不构成对模型输出的绝对撤回保证）；压缩后的第二次收集直接以压缩后活跃历史为真源：若旧快照仍保留则按变更与否决定静默或更新；若旧快照已被压缩且磁盘仍有文件则本次最终请求直接重建快照；若旧快照已被压缩且文件已删、或读错且没有可顶替的上次成功读取，则静默，不再由 loader 重新注入失效来源；读错但有上次成功读取时，按第 3 步顶替后照常重建快照。
 7. **持久化与投影（模块外）**：`createReminderCollector` 拿到非空 `ReminderBody` 后，由 `ContextManager` 调用 `renderReminderText()` 包裹 `<system-reminder>`，持久化到当前 `anchorAssistantId` 对应的历史位置，再由 `serializer.ts` 投影为 `user` 消息发送给模型。
 
 ```mermaid
 flowchart TD
-  start["prepareTurn() -> ReminderContext"] --> discover["探测 ~/.ohbaby 与 projectRoot 下的 AGENTS.md / CLAUDE.md"]
+  start["prepareStep() -> ReminderContext"] --> discover["探测 ~/.ohbaby 与 projectRoot 下的 AGENTS.md / CLAUDE.md"]
   discover --> read["项目 lstat 只认普通文件 / 全局 stat 跟随软链 + open 后句柄复核 + 有界读取"]
   read --> scan["prompt-security 扫描 (omit 不重发 warning)"]
   scan --> dedup["同作用域/跨作用域去重 + 合并总预算分配 (项目优先)"]

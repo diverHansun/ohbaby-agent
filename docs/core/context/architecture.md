@@ -165,7 +165,7 @@ capacityPressure = ordinaryInput >= ordinaryInputBudget
 同一 `ContextManager` 内使用 per-scope 排队；store 事务内的 message/part 快照前置条件与 atomic commit 覆盖跨 manager 竞态和 crash consistency：
 
 1. 后端先为手动 compact 取得空闲独占资格，活跃 run、重复压缩和运行时切换立即返回 busy。已接纳操作的 Context mutation 共用同 scope exclusive lane；异 scope 保持并发。
-2. logical compaction 从 snapshot 到 terminal 持有 scope lease；`prepareTurn()` 内部直接执行 compaction core，不重复进入 lane，因此不会嵌套死锁。
+2. logical compaction 从 snapshot 到 terminal 持有 scope lease；`prepareStep()` 内部直接执行 compaction core，不重复进入 lane，因此不会嵌套死锁。
 3. candidate await 后把精确退场 Part 和相关完整 Message/parts 快照交给 `commitCompaction()`；store 在任何写入前深比较当前值。退场快照或相关工具组追加、修改、删除时冲突失败，返回 `failed` 并重读最新 view；新建独立输入消息不使候选失效。
 4. failpoint 已证明旧的 summary/mark 多步写存在部分终态窗口；当前由窄的 `commitCompaction()` 端口修复，SQLite 使用 `BEGIN IMMEDIATE`，in-memory 在写前完整校验，不做 catch-only rollback。子进程在首个 part update 后被 `SIGKILL` 的 reopen 测试确认 SQLite 会回滚整个未提交事务。
 5. 新摘要正文、成功请求 records、遗漏 metadata 与精确退场 marks 同事务提交。未读且未原样保留的 part IDs 标为 `summary-capacity` 遗漏；失败、Stop、冲突都不应用候选。abort signal 贯通到排队放行后的 store 写入口；事务完成后到达的 Stop 不撤销或误报已提交成功。
@@ -179,7 +179,7 @@ capacityPressure = ordinaryInput >= ordinaryInputBudget
 - summary progress 每次 Provider attempt 继续观测 `attempt/estimatedHistoryTokens`；token 值来自正式 history 投影的 heuristic，不含固定请求开销，不记录 message 正文或额外通用状态。
 - durable commit 先于 success event；subscriber 错误不得回滚已提交状态。
 - primary UI 只消费 `UiContextWindowUsage` tracker；child scope 不显示 session-only 聚合的伪精确窗口。
-- `ContextUsage` 继续只承载窗口控制总量；七类 `ContextOccupancyComposition` 是最终 `PreparedTurn` 的 optional 解释字段，不参与 compaction 决策。
+- `ContextUsage` 继续只承载窗口控制总量；七类 `ContextOccupancyComposition` 是最终 `PreparedStep` 的 optional 解释字段，不参与 compaction 决策。
 - composition 只从 compaction 后的最终 context、实际 request 与同一步 definitions 计算一次；重建 messages 与 final request 不一致或缺少非空 tool schema provenance 时省略整份 composition，不猜来源。
 - `context:prepared` 的 `usage + composition?` 经 worker 进入 stream bridge：raw event 分支更新 primary UI tracker，run-event-source 分支重建 LifecycleEvent；total-only 更新整对象覆盖并清旧 composition。
 - Web 顶栏和 Web `/status` 可解释七类；TUI footer 与 TUI `/status` 的 Context 行仍只显示总量。Provider cache 是独立事实，不进入 composition；Web/TUI `/status` 通过独立 `promptCacheUsage` 投影在 Context 后显示 session 累计命中率，可信 Step 的纳入规则见 [Responses migration improve-5](../../problem-lists/2026-09-11-llm-sdk-and-responses-migration/improve-5/02-optimization-plan-and-change-scope.md)，历史设计见 [session-cache-hit](../../problem-lists/2026-08-27-session-cache-hit/README.md)。

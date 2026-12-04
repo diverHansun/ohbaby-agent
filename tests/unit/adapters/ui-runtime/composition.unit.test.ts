@@ -865,7 +865,7 @@ describe("createUiRuntimeComposition skill tools", () => {
       disposeScope: vi.fn<ContextManager["disposeScope"]>(),
       disposeSession,
       getUsage: vi.fn<ContextManager["getUsage"]>(),
-      prepareTurn: vi.fn<ContextManager["prepareTurn"]>(),
+      prepareStep: vi.fn<ContextManager["prepareStep"]>(),
       updateCalibrationFactor:
         vi.fn<ContextManager["updateCalibrationFactor"]>(),
     } satisfies ContextManager;
@@ -952,7 +952,7 @@ describe("createUiRuntimeComposition skill tools", () => {
       disposeScope: vi.fn<ContextManager["disposeScope"]>(),
       disposeSession: vi.fn<ContextManager["disposeSession"]>(),
       getUsage,
-      prepareTurn: vi.fn<ContextManager["prepareTurn"]>(),
+      prepareStep: vi.fn<ContextManager["prepareStep"]>(),
       updateCalibrationFactor:
         vi.fn<ContextManager["updateCalibrationFactor"]>(),
     } satisfies ContextManager;
@@ -1064,7 +1064,7 @@ describe("createUiRuntimeComposition skill tools", () => {
       disposeScope: vi.fn<ContextManager["disposeScope"]>(),
       disposeSession: vi.fn<ContextManager["disposeSession"]>(),
       getUsage: vi.fn<ContextManager["getUsage"]>(),
-      prepareTurn: vi.fn<ContextManager["prepareTurn"]>(),
+      prepareStep: vi.fn<ContextManager["prepareStep"]>(),
       updateCalibrationFactor:
         vi.fn<ContextManager["updateCalibrationFactor"]>(),
     } satisfies ContextManager;
@@ -1181,7 +1181,7 @@ describe("createUiRuntimeComposition skill tools", () => {
       disposeScope: disposeContextScope,
       disposeSession: vi.fn<ContextManager["disposeSession"]>(),
       getUsage: vi.fn<ContextManager["getUsage"]>(),
-      prepareTurn: vi.fn<ContextManager["prepareTurn"]>(),
+      prepareStep: vi.fn<ContextManager["prepareStep"]>(),
       updateCalibrationFactor:
         vi.fn<ContextManager["updateCalibrationFactor"]>(),
     } satisfies ContextManager;

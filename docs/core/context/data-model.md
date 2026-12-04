@@ -31,7 +31,7 @@ interface AgentRunPromptSnapshot {
 }
 ```
 
-该快照由 primary 或 subagent 在 run 开始时创建，包含稳定的 system prompt 和可选的环境信息，仅保存在该 run 的内存中。文件指令由 [instructions 服务](../../services/instructions/dfd-interface.md)在每次 `prepareTurn()` 时读取。有效内容变化时，Context 将新的完整指令快照追加到本会话的 user 侧历史，同一 run 的下一次模型请求即可收到。
+该快照由 primary 或 subagent 在 run 开始时创建，包含稳定的 system prompt 和可选的环境信息，仅保存在该 run 的内存中。文件指令由 [instructions 服务](../../services/instructions/dfd-interface.md)在每次 `prepareStep()` 时读取。有效内容变化时，Context 将新的完整指令快照追加到本会话的 user 侧历史，同一 run 的下一次模型请求即可收到。
 
 ### 2.2 `AssembledContext`
 
@@ -73,10 +73,10 @@ interface PreparedModelRequest {
 - cache policy 是 adapter capability，不强塞入该值对象；`context-summary` 沿用普通请求的 scope key 与 capability 策略；
 - summary 派生值保留同一完整历史投影及上述字段，追加 user 指令并覆盖输出 maxTokens；模式 A 只允许裁派生请求中的较老可裁完整组，原对象保持不变。
 
-### 2.4 `PreparedTurn`
+### 2.4 `PreparedStep`
 
 ```typescript
-interface PreparedTurn {
+interface PreparedStep {
   readonly request: PreparedModelRequest
   readonly usage: ContextUsage
   readonly composition?: ContextOccupancyComposition

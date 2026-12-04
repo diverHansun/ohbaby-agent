@@ -22,7 +22,7 @@ import type {
   ContextManager,
   ContextOccupancyComposition,
   ContextUsage,
-  PreparedTurn,
+  PreparedStep,
 } from "../context/index.js";
 import type { MessageManager, MessageWithParts } from "../message/index.js";
 import type {
@@ -105,11 +105,11 @@ export interface LifecycleRunInputPort {
   confirmRequestSuccess(requestId: string): Promise<void>;
 }
 
-export interface TurnContext {
+export interface StepContext {
   readonly sessionId: string;
   readonly contextScopeId?: string;
   readonly step: number;
-  readonly prepared: PreparedTurn;
+  readonly prepared: PreparedStep;
   readonly finishReason?: ModelFinishReason | "error";
   readonly finalResponse: string;
   readonly toolResults?: readonly ToolCallResult[];
@@ -133,7 +133,7 @@ export interface AfterToolCallResult {
 }
 
 export interface LifecycleConfig {
-  readonly shouldStopAfterTurn?: (ctx: TurnContext) => boolean;
+  readonly shouldStopAfterTurn?: (ctx: StepContext) => boolean;
   readonly beforeToolCall?: (
     ctx: ToolCallContext,
   ) => Promise<BeforeToolCallResult | undefined>;

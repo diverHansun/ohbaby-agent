@@ -13,7 +13,7 @@ import {
   type ContextUsage,
   type MemoryReader,
   type PreparedModelRequest,
-  type PreparedTurn,
+  type PreparedStep,
   type SystemPromptProvider,
   type TokenCounter,
 } from "../../../packages/ohbaby-agent/src/core/context/index.js";
@@ -69,9 +69,9 @@ const SESSION_USAGE: ContextUsage = {
   usageRatio: 0.0012,
 };
 
-function preparedTurn(
+function preparedStep(
   messages: PreparedModelRequest["messages"],
-): PreparedTurn {
+): PreparedStep {
   return {
     assembledAt: 1_700_000_000_000,
     hasSummary: false,
@@ -83,7 +83,7 @@ function preparedTurn(
 }
 
 function createContextManagerMock(
-  prepareTurn: ContextManager["prepareTurn"],
+  prepareStep: ContextManager["prepareStep"],
 ): ContextManager {
   return {
     assemble: vi.fn(),
@@ -95,7 +95,7 @@ function createContextManagerMock(
     disposeScope: vi.fn(),
     disposeSession: vi.fn(),
     getUsage: vi.fn(),
-    prepareTurn,
+    prepareStep,
     updateCalibrationFactor: vi.fn(),
   };
 }
@@ -299,13 +299,13 @@ describe("lifecycle tool scheduler integration", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValueOnce(
-        preparedTurn([{ role: "user", content: "Read README" }]),
+        preparedStep([{ role: "user", content: "Read README" }]),
       )
       .mockResolvedValueOnce(
-        preparedTurn([
+        preparedStep([
           { role: "user", content: "Read README" },
           {
             role: "assistant",
@@ -328,7 +328,7 @@ describe("lifecycle tool scheduler integration", () => {
       );
 
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -369,7 +369,7 @@ describe("lifecycle tool scheduler integration", () => {
         environment: expect.objectContaining({
           workdir: "D:/workspace/session_1",
         }),
-        messageId: prepareTurn.mock.calls[0]?.[0]?.reminderAnchorId,
+        messageId: prepareStep.mock.calls[0]?.[0]?.reminderAnchorId,
         sessionId: "session_1",
       }),
     );
@@ -1341,7 +1341,7 @@ it("delivers a fast result while a sibling still runs and preserves model result
     messageManager,
     toolScheduler: scheduler,
     contextManager: createContextManagerMock(async () =>
-      preparedTurn([{ role: "user", content: "work" }]),
+      preparedStep([{ role: "user", content: "work" }]),
     ),
     llmClient: createSequentialFakeLLMClient(
       [
@@ -1452,7 +1452,7 @@ it.each(["preparing", "executing", "ended"])(
       messageManager: manager,
       toolScheduler: scheduler,
       contextManager: createContextManagerMock(async () =>
-        preparedTurn([{ role: "user", content: "go" }]),
+        preparedStep([{ role: "user", content: "go" }]),
       ),
       llmClient: createSequentialFakeLLMClient(
         [
@@ -1525,7 +1525,7 @@ it("persists late cleanup after the lifecycle has finished without changing its 
     messageManager: manager,
     toolScheduler: scheduler,
     contextManager: createContextManagerMock(async () =>
-      preparedTurn([{ role: "user", content: "go" }]),
+      preparedStep([{ role: "user", content: "go" }]),
     ),
     llmClient: createSequentialFakeLLMClient(
       [
@@ -1669,7 +1669,7 @@ it.each(["active", "finished"] as const)(
       messageManager: manager,
       toolScheduler: scheduler,
       contextManager: createContextManagerMock(async () =>
-        preparedTurn([{ role: "user", content: "go" }]),
+        preparedStep([{ role: "user", content: "go" }]),
       ),
       llmClient: llm,
     });
@@ -1870,7 +1870,7 @@ it.each(["once", "reject"] as const)(
       messageManager: manager,
       toolScheduler: scheduler,
       contextManager: createContextManagerMock(async () =>
-        preparedTurn([{ role: "user", content: "work" }]),
+        preparedStep([{ role: "user", content: "work" }]),
       ),
       llmClient: createSequentialFakeLLMClient(
         [
@@ -2031,7 +2031,7 @@ it.each([false, true])(
       messageManager: manager,
       toolScheduler: scheduler,
       contextManager: createContextManagerMock(async () =>
-        preparedTurn([{ role: "user", content: "work" }]),
+        preparedStep([{ role: "user", content: "work" }]),
       ),
       llmClient: createSequentialFakeLLMClient(
         [
@@ -2278,7 +2278,7 @@ it("keeps two timed-out SQLite write owners protected and projects out-of-order 
     messageManager: manager,
     toolScheduler: scheduler,
     contextManager: createContextManagerMock(async () =>
-      preparedTurn([{ role: "user", content: "write" }]),
+      preparedStep([{ role: "user", content: "write" }]),
     ),
     llmClient: client,
   });

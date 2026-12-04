@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  P[PreparedTurn messages/tools] --> S[streamResponse]
+  P[PreparedStep messages/tools] --> S[streamResponse]
   S --> A[三协议 adapter + SDK]
   A --> N[规范化事件]
   N --> C[正文 推理 工具累积]

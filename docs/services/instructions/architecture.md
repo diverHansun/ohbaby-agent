@@ -18,7 +18,7 @@
 
 ```mermaid
 flowchart TD
-  ctx["ContextManager.prepareTurn()"] --> collector["services/reminder Collector"]
+  ctx["ContextManager.prepareStep()"] --> collector["services/reminder Collector"]
   collector --> adapter["instructions Reminder Adapter"]
   adapter --> loader["Instruction Loader"]
   loader --> globalFs["~/.ohbaby/{AGENTS.md, CLAUDE.md}"]
@@ -77,7 +77,7 @@ packages/ohbaby-agent/src/services/instructions/
 - **理由与代价**：本模块最多只涉及 4 个文件（全局 2 个 + 项目 2 个），且用户中途改文件的频率极低。使用全量快照直接契合现有 `ReminderProvider` 的 `kind: "snapshot"` 机制，零额外元数据 schema 改动，代码复杂度降低一个量级；代价是用户中途修改其中一个文件时，新追加的那一条 reminder 会重发其他未变文件，但在 4 文件规模下 token 开销完全可接受，且不影响之前全部历史前缀的 KV Cache。
 
 ### 权衡 2：按步按需读取 vs 仅在 Run 启动时读取
-- **选择**：在 `prepareTurn()` 的 reminder 收集阶段读取这 4 个固定路径，由 Reminder Adapter 只上报新出现的诊断，消除重复告警。
+- **选择**：在 `prepareStep()` 的 reminder 收集阶段读取这 4 个固定路径，由 Reminder Adapter 只上报新出现的诊断，消除重复告警。
 - **被放弃的方案**：只在 `createRunPromptSnapshot()` 读一次、整轮冻结。
 - **理由与代价**：如果 agent 自己在工具调用中修改了 `AGENTS.md`（例如用户让它更新项目规范）或者发生了自动 compaction，按步读取能在下一步立刻生效，且不需要在 `AgentRunPromptSnapshot` 上再耦合指令字段。代价是每步增加最多 4 次本地小文件 stat/read 与哈希开销，并在内存里按项目根记一份当前诊断集合，防止告警刷屏。
 

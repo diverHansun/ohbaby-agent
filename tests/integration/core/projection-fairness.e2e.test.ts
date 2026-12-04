@@ -10,7 +10,7 @@ import { createBus } from "../../../packages/ohbaby-agent/src/bus/index.js";
 import {
   type ContextUsage,
   type PreparedModelRequest,
-  type PreparedTurn,
+  type PreparedStep,
 } from "../../../packages/ohbaby-agent/src/core/context/index.js";
 
 import type { LLMClientInstance } from "ohbaby-llm";
@@ -46,9 +46,9 @@ const SESSION_USAGE: ContextUsage = {
   usageRatio: 0.0012,
 };
 
-function preparedTurn(
+function preparedStep(
   messages: PreparedModelRequest["messages"],
-): PreparedTurn {
+): PreparedStep {
   return {
     assembledAt: 1_700_000_000_000,
     hasSummary: false,
@@ -60,7 +60,7 @@ function preparedTurn(
 }
 
 function createContextManagerMock(
-  prepareTurn: ContextManager["prepareTurn"],
+  prepareStep: ContextManager["prepareStep"],
 ): ContextManager {
   return {
     assemble: vi.fn(),
@@ -72,7 +72,7 @@ function createContextManagerMock(
     disposeScope: vi.fn(),
     disposeSession: vi.fn(),
     getUsage: vi.fn(),
-    prepareTurn,
+    prepareStep,
     updateCalibrationFactor: vi.fn(),
   };
 }
@@ -250,7 +250,7 @@ it.each([
       messageManager: manager,
       toolScheduler: scheduler,
       contextManager: createContextManagerMock(async () =>
-        preparedTurn([{ role: "user", content: "work" }]),
+        preparedStep([{ role: "user", content: "work" }]),
       ),
       llmClient: createSequentialFakeLLMClient(
         [

@@ -6,7 +6,7 @@ import type {
   ContextManagerOptions,
   ContextAssemblyOptions,
   CompactOptions,
-  PrepareTurnInput,
+  PrepareStepInput,
   CreateRunPromptSnapshotInput,
   TokenCounter,
   ContextLLMClient,
@@ -26,7 +26,7 @@ type WithOptionalModel<T extends { readonly runModel: ContextModel }> = Omit<
   "runModel"
 > & { readonly runModel?: T["runModel"] };
 
-export type TestPrepareTurnInput = WithOptionalModel<PrepareTurnInput>;
+export type TestPrepareStepInput = WithOptionalModel<PrepareStepInput>;
 export type TestCompactOptions = WithOptionalModel<CompactOptions>;
 export type TestLifecycleSessionParams =
   WithOptionalModel<LifecycleSessionParams>;
@@ -36,7 +36,7 @@ export type TestContextManager = Omit<
   | "assemble"
   | "getUsage"
   | "compact"
-  | "prepareTurn"
+  | "prepareStep"
   | "createRunPromptSnapshot"
   | "updateCalibrationFactor"
 > & {
@@ -59,9 +59,9 @@ export type TestContextManager = Omit<
     sessionId: string,
     input: TestCompactOptions,
   ): ReturnType<ContextManager["compact"]>;
-  prepareTurn(
-    input: TestPrepareTurnInput,
-  ): ReturnType<ContextManager["prepareTurn"]>;
+  prepareStep(
+    input: TestPrepareStepInput,
+  ): ReturnType<ContextManager["prepareStep"]>;
   createRunPromptSnapshot(
     input: WithOptionalModel<CreateRunPromptSnapshotInput>,
   ): ReturnType<ContextManager["createRunPromptSnapshot"]>;
@@ -88,7 +88,7 @@ export function bindTestContextModel(
     getUsage: (input) => manager.getUsage({ ...input, runModel }),
     compact: (sessionId, input) =>
       manager.compact(sessionId, { ...input, runModel }),
-    prepareTurn: (input) => manager.prepareTurn({ ...input, runModel }),
+    prepareStep: (input) => manager.prepareStep({ ...input, runModel }),
     createRunPromptSnapshot: (input) =>
       manager.createRunPromptSnapshot({ ...input, runModel }),
   };

@@ -60,7 +60,7 @@ createSystemPromptProvider(options?: SystemPromptProviderOptions): SystemPromptP
 
 ### 2.3 文件指令的接入点
 
-每次 `ContextManager.prepareTurn()` 通过 reminder collector 收集文件指令。主、子代理使用 `projectRoot ?? directory` 查找项目指令，同时加载全局配置目录中的指令。最新有效文件集合的 key 与当前活跃历史一致时，本步零追加。变化时追加新快照，所有来源失效时可追加一次清空声明。加载、渲染和诊断接口见[指令数据流](../../services/instructions/dfd-interface.md)。
+每次 `ContextManager.prepareStep()` 通过 reminder collector 收集文件指令。主、子代理使用 `projectRoot ?? directory` 查找项目指令，同时加载全局配置目录中的指令。最新有效文件集合的 key 与当前活跃历史一致时，本步零追加。变化时追加新快照，所有来源失效时可追加一次清空声明。加载、渲染和诊断接口见[指令数据流](../../services/instructions/dfd-interface.md)。
 
 ---
 

@@ -41,7 +41,7 @@ import type {
 import type {
   ContextUsage,
   PreparedModelRequest,
-  PreparedTurn,
+  PreparedStep,
 } from "../../../../packages/ohbaby-agent/src/core/context/index.js";
 import type {
   LifecycleEvent,
@@ -297,13 +297,13 @@ const SESSION_USAGE: ContextUsage = {
   usageRatio: 0.0012,
 };
 
-function preparedTurn(
+function preparedStep(
   messages: PreparedModelRequest["messages"],
   usage: ContextUsage = SESSION_USAGE,
   sentHeuristic = messages.map((message) => JSON.stringify(message)).join("\n")
     .length,
   tools?: PreparedModelRequest["tools"],
-): PreparedTurn {
+): PreparedStep {
   return {
     assembledAt: 1_700_000_000_000,
     hasSummary: false,
@@ -314,7 +314,7 @@ function preparedTurn(
 }
 
 function createContextManagerMock(
-  prepareTurn: ContextManager["prepareTurn"],
+  prepareStep: ContextManager["prepareStep"],
   options: {
     readonly assembleRequestFromInput?: boolean;
   } = {},
@@ -328,8 +328,8 @@ function createContextManagerMock(
     disposeScope: vi.fn(),
     disposeSession: vi.fn(),
     getUsage: vi.fn(),
-    async prepareTurn(requestInput): Promise<PreparedTurn> {
-      const prepared = await prepareTurn(requestInput);
+    async prepareStep(requestInput): Promise<PreparedStep> {
+      const prepared = await prepareStep(requestInput);
       if (options.assembleRequestFromInput === false) {
         return prepared;
       }
@@ -348,7 +348,7 @@ function createContextManagerMock(
   };
 }
 
-function compactedTurn(prepared: PreparedTurn): PreparedTurn {
+function compactedStep(prepared: PreparedStep): PreparedStep {
   return {
     ...prepared,
     compaction: {
@@ -374,7 +374,7 @@ describe("Lifecycle.run", () => {
         vi
           .fn()
           .mockResolvedValue(
-            preparedTurn([{ role: "user", content: "hello" }]),
+            preparedStep([{ role: "user", content: "hello" }]),
           ),
       ),
       llmClient: createSequentialFakeLLMClient(
@@ -442,15 +442,15 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    let resolvePrepared: ((value: PreparedTurn) => void) | undefined;
-    const prepareTurn = vi.fn<ContextManager["prepareTurn"]>((input) => {
+    let resolvePrepared: ((value: PreparedStep) => void) | undefined;
+    const prepareStep = vi.fn<ContextManager["prepareStep"]>((input) => {
       input.onCompactionStarted?.();
-      return new Promise<PreparedTurn>((resolve) => {
+      return new Promise<PreparedStep>((resolve) => {
         resolvePrepared = resolve;
       });
     });
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [[{ textDelta: "Done.", finishReason: "stop" }]],
         requests,
@@ -478,7 +478,7 @@ describe("Lifecycle.run", () => {
     });
     expect(resolvePrepared).toBeDefined();
     resolvePrepared?.(
-      preparedTurn([{ role: "user", content: "Compacted context" }]),
+      preparedStep([{ role: "user", content: "Compacted context" }]),
     );
     const { events, result } = await consumeLifecycleEvents(loop);
 
@@ -530,10 +530,10 @@ describe("Lifecycle.run", () => {
         callId: "call_read",
       },
     ];
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
-      .mockResolvedValueOnce(preparedTurn(firstTurnMessages, compressedUsage))
-      .mockResolvedValueOnce(preparedTurn(secondStepMessages));
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
+      .mockResolvedValueOnce(preparedStep(firstTurnMessages, compressedUsage))
+      .mockResolvedValueOnce(preparedStep(secondStepMessages));
     const toolScheduler = {
       executeBatch: vi
         .fn<ToolSchedulerInstance["executeBatch"]>()
@@ -556,7 +556,7 @@ describe("Lifecycle.run", () => {
         systemPrompt: "stable snapshot",
       });
     const contextManager = {
-      ...createContextManagerMock(prepareTurn),
+      ...createContextManagerMock(prepareStep),
       createRunPromptSnapshot,
       updateCalibrationFactor,
     };
@@ -627,7 +627,7 @@ describe("Lifecycle.run", () => {
       vi.mocked(toolScheduler).executeBatch.mock.calls[0]?.[0].calls[0]?.runId,
     ).toBe("actual_run");
 
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
         directory: "D:/repo",
@@ -639,7 +639,7 @@ describe("Lifecycle.run", () => {
         tools: resolvedTools,
       }),
     );
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
         directory: "D:/repo",
@@ -651,7 +651,7 @@ describe("Lifecycle.run", () => {
         tools: resolvedTools,
       }),
     );
-    expect(prepareTurn).toHaveBeenCalledTimes(2);
+    expect(prepareStep).toHaveBeenCalledTimes(2);
     expect(createRunPromptSnapshot).toHaveBeenCalledTimes(1);
     expect(createRunPromptSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -660,8 +660,8 @@ describe("Lifecycle.run", () => {
         toolNames: ["read_file"],
       }),
     );
-    expect(prepareTurn.mock.calls[0]?.[0].promptSnapshot).toBe(
-      prepareTurn.mock.calls[1]?.[0].promptSnapshot,
+    expect(prepareStep.mock.calls[0]?.[0].promptSnapshot).toBe(
+      prepareStep.mock.calls[1]?.[0].promptSnapshot,
     );
     expect(resolveTools).toHaveBeenNthCalledWith(1, {
       agentName: undefined,
@@ -682,9 +682,9 @@ describe("Lifecycle.run", () => {
       step: 2,
     });
     expect(resolveTools.mock.invocationCallOrder[0]).toBeLessThan(
-      prepareTurn.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+      prepareStep.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
     );
-    expect(prepareTurn.mock.calls[0]?.[0].tools).toBe(resolvedTools);
+    expect(prepareStep.mock.calls[0]?.[0].tools).toBe(resolvedTools);
     expect(requests[0]?.tools).toBe(resolvedTools);
     expect(requests[0]?.messages).toEqual(firstTurnMessages);
     expect(requests[1]?.messages).toEqual(secondStepMessages);
@@ -727,7 +727,7 @@ describe("Lifecycle.run", () => {
     );
   });
 
-  it("sends only the measured PreparedTurn request snapshot", async () => {
+  it("sends only the measured PreparedStep request snapshot", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const messageManager = createMessageManager({
       bus: createBus(),
@@ -740,13 +740,13 @@ describe("Lifecycle.run", () => {
       tools: [],
     };
     const prepared = {
-      ...preparedTurn(request.messages),
+      ...preparedStep(request.messages),
       request,
     };
     const lifecycle = new Lifecycle({
       contextManager: {
         ...createContextManagerMock(() => Promise.resolve(prepared)),
-        prepareTurn: vi.fn().mockResolvedValue(prepared),
+        prepareStep: vi.fn().mockResolvedValue(prepared),
       },
       llmClient: createSequentialFakeLLMClient(
         [[{ textDelta: "Done.", finishReason: "stop" }]],
@@ -780,10 +780,10 @@ describe("Lifecycle.run", () => {
       now: () => 1_700_000_000_000,
     });
     const updatePartSpy = vi.spyOn(messageManager, "updatePart");
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValue(
-        preparedTurn(
+        preparedStep(
           [{ role: "user", content: "Calibrate" }],
           SESSION_USAGE,
           321,
@@ -792,7 +792,7 @@ describe("Lifecycle.run", () => {
     const updateCalibrationFactor =
       vi.fn<ContextManager["updateCalibrationFactor"]>();
     const contextManager = {
-      ...createContextManagerMock(prepareTurn),
+      ...createContextManagerMock(prepareStep),
       updateCalibrationFactor,
     };
     const lifecycle = new Lifecycle({
@@ -894,10 +894,10 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValueOnce(
-        preparedTurn(
+        preparedStep(
           [{ role: "user", content: "First" }],
           {
             ...SESSION_USAGE,
@@ -907,7 +907,7 @@ describe("Lifecycle.run", () => {
         ),
       )
       .mockResolvedValueOnce(
-        preparedTurn(
+        preparedStep(
           [{ role: "user", content: "Second" }],
           {
             ...SESSION_USAGE,
@@ -920,7 +920,7 @@ describe("Lifecycle.run", () => {
       vi.fn<ContextManager["updateCalibrationFactor"]>();
     const lifecycle = new Lifecycle({
       contextManager: {
-        ...createContextManagerMock(prepareTurn),
+        ...createContextManagerMock(prepareStep),
         updateCalibrationFactor,
       },
       llmClient: createSequentialFakeLLMClient(
@@ -1002,7 +1002,7 @@ describe("Lifecycle.run", () => {
           vi
             .fn()
             .mockResolvedValue(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "Continue" }],
                 SESSION_USAGE,
                 55,
@@ -1082,16 +1082,16 @@ describe("Lifecycle.run", () => {
       contextManager: {
         ...createContextManagerMock(
           vi
-            .fn<ContextManager["prepareTurn"]>()
+            .fn<ContextManager["prepareStep"]>()
             .mockResolvedValueOnce(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "First" }],
                 SESSION_USAGE,
                 30,
               ),
             )
             .mockResolvedValueOnce(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "Second" }],
                 SESSION_USAGE,
                 60,
@@ -1166,16 +1166,16 @@ describe("Lifecycle.run", () => {
       contextManager: {
         ...createContextManagerMock(
           vi
-            .fn<ContextManager["prepareTurn"]>()
+            .fn<ContextManager["prepareStep"]>()
             .mockResolvedValueOnce(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "First" }],
                 SESSION_USAGE,
                 30,
               ),
             )
             .mockResolvedValue(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "Second" }],
                 SESSION_USAGE,
                 60,
@@ -1283,7 +1283,7 @@ describe("Lifecycle.run", () => {
           vi
             .fn()
             .mockResolvedValue(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "Continue" }],
                 SESSION_USAGE,
                 30,
@@ -1365,13 +1365,13 @@ describe("Lifecycle.run", () => {
       const lifecycle = new Lifecycle({
         contextManager: createContextManagerMock(
           vi.fn().mockImplementation((input: { force?: boolean }) => {
-            const prepared = preparedTurn(
+            const prepared = preparedStep(
               [{ role: "user", content: "Continue" }],
               SESSION_USAGE,
               30,
             );
             return Promise.resolve(
-              input.force ? compactedTurn(prepared) : prepared,
+              input.force ? compactedStep(prepared) : prepared,
             );
           }),
         ),
@@ -1480,13 +1480,13 @@ describe("Lifecycle.run", () => {
         outputTokens: 5,
         totalTokens: 105,
       } as const;
-      const prepareTurn = vi
-        .fn<ContextManager["prepareTurn"]>()
+      const prepareStep = vi
+        .fn<ContextManager["prepareStep"]>()
         .mockResolvedValue(
-          preparedTurn([{ role: "user", content: "Run both tools" }]),
+          preparedStep([{ role: "user", content: "Run both tools" }]),
         );
       const lifecycle = new Lifecycle({
-        contextManager: createContextManagerMock(prepareTurn),
+        contextManager: createContextManagerMock(prepareStep),
         llmClient: createSequentialFakeLLMClient(
           [
             [
@@ -1608,9 +1608,9 @@ describe("Lifecycle.run", () => {
       contextManager: {
         ...createContextManagerMock(
           vi
-            .fn<ContextManager["prepareTurn"]>()
+            .fn<ContextManager["prepareStep"]>()
             .mockResolvedValue(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "Answer fully" }],
                 SESSION_USAGE,
                 75,
@@ -1730,7 +1730,7 @@ describe("Lifecycle.run", () => {
           vi
             .fn()
             .mockResolvedValue(
-              preparedTurn(
+              preparedStep(
                 [{ role: "user", content: "Abort" }],
                 SESSION_USAGE,
                 50,
@@ -1777,10 +1777,10 @@ describe("Lifecycle.run", () => {
       now: () => 1_700_000_000_000,
     });
     const createMessageSpy = vi.spyOn(messageManager, "createMessage");
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValue(
-        preparedTurn(
+        preparedStep(
           [{ role: "user", content: "Scoped turn" }],
           SESSION_USAGE,
           42,
@@ -1789,7 +1789,7 @@ describe("Lifecycle.run", () => {
     const updateCalibrationFactor =
       vi.fn<ContextManager["updateCalibrationFactor"]>();
     const contextManager = {
-      ...createContextManagerMock(prepareTurn),
+      ...createContextManagerMock(prepareStep),
       updateCalibrationFactor,
     };
     const lifecycle = new Lifecycle({
@@ -1826,7 +1826,7 @@ describe("Lifecycle.run", () => {
       }),
     );
 
-    expect(prepareTurn).toHaveBeenCalledWith(
+    expect(prepareStep).toHaveBeenCalledWith(
       expect.objectContaining({
         contextScopeId: "subagent_1",
         directory: "D:/repo",
@@ -1873,13 +1873,13 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValueOnce(
-        preparedTurn([{ role: "user", content: "Read README" }]),
+        preparedStep([{ role: "user", content: "Read README" }]),
       )
       .mockResolvedValueOnce(
-        preparedTurn([
+        preparedStep([
           { role: "user", content: "Read README" },
           {
             content: null,
@@ -1901,7 +1901,7 @@ describe("Lifecycle.run", () => {
       );
     const appendPartSpy = vi.spyOn(messageManager, "appendPart");
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -1965,7 +1965,7 @@ describe("Lifecycle.run", () => {
       {
         content: "think ",
         delta: "think ",
-        messageId: prepareTurn.mock.calls[0][0].reminderAnchorId,
+        messageId: prepareStep.mock.calls[0][0].reminderAnchorId,
         runId: "run-real",
         partId: expect.any(String) as string,
         sessionId: "session_test",
@@ -1976,7 +1976,7 @@ describe("Lifecycle.run", () => {
       {
         content: "think about README",
         delta: "about README",
-        messageId: prepareTurn.mock.calls[0][0].reminderAnchorId,
+        messageId: prepareStep.mock.calls[0][0].reminderAnchorId,
         runId: "run-real",
         partId: expect.any(String) as string,
         sessionId: "session_test",
@@ -1986,7 +1986,7 @@ describe("Lifecycle.run", () => {
       },
       {
         content: "think about README",
-        messageId: prepareTurn.mock.calls[0][0].reminderAnchorId,
+        messageId: prepareStep.mock.calls[0][0].reminderAnchorId,
         runId: "run-real",
         partId: expect.any(String) as string,
         sessionId: "session_test",
@@ -2021,7 +2021,7 @@ describe("Lifecycle.run", () => {
       expect.any(String),
       expect.objectContaining({ type: "reasoning" }),
     );
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
         activeReasoningByMessageId: new Map([
@@ -2048,12 +2048,12 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
-      .mockResolvedValue(preparedTurn([{ role: "user", content: "Think" }]));
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
+      .mockResolvedValue(preparedStep([{ role: "user", content: "Think" }]));
     const appendPartSpy = vi.spyOn(messageManager, "appendPart");
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -2126,9 +2126,9 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
-      .mockResolvedValue(preparedTurn([{ role: "user", content: "Continue" }]));
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
+      .mockResolvedValue(preparedStep([{ role: "user", content: "Continue" }]));
     const executeBatch = vi.fn<ToolSchedulerInstance["executeBatch"]>(
       ({ calls }) =>
         Promise.resolve(
@@ -2140,7 +2140,7 @@ describe("Lifecycle.run", () => {
         ),
     );
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -2212,13 +2212,13 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValueOnce(
-        preparedTurn([{ role: "user", content: "Do bounded work" }]),
+        preparedStep([{ role: "user", content: "Do bounded work" }]),
       )
       .mockResolvedValueOnce(
-        preparedTurn([
+        preparedStep([
           { role: "user", content: "Do bounded work" },
           {
             content: null,
@@ -2239,7 +2239,7 @@ describe("Lifecycle.run", () => {
         ]),
       );
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -2300,7 +2300,7 @@ describe("Lifecycle.run", () => {
           message.content.includes("Maximum lifecycle steps reached"),
       ),
     ).toHaveLength(1);
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
         tailDirectives: [
@@ -2347,14 +2347,14 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValue(
-        preparedTurn([{ role: "user", content: "Finish within one step" }]),
+        preparedStep([{ role: "user", content: "Finish within one step" }]),
       );
     const resolveTools = vi.fn();
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -2393,7 +2393,7 @@ describe("Lifecycle.run", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.tools).toEqual([]);
     expect(resolveTools).toHaveBeenCalledOnce();
-    expect(prepareTurn).toHaveBeenCalledWith(
+    expect(prepareStep).toHaveBeenCalledWith(
       expect.objectContaining({
         toolDefinitions: [],
         toolNames: ["read_file"],
@@ -2415,13 +2415,13 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValue(
-        preparedTurn([{ role: "user", content: "Quick question" }]),
+        preparedStep([{ role: "user", content: "Quick question" }]),
       );
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [[{ textDelta: "Clamped summary.", finishReason: "stop" }]],
         requests,
@@ -2459,13 +2459,13 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValue(
-        preparedTurn([{ role: "user", content: "Use a tool" }]),
+        preparedStep([{ role: "user", content: "Use a tool" }]),
       );
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [[{ finishReason: "tool_calls" }]],
         requests,
@@ -2491,7 +2491,7 @@ describe("Lifecycle.run", () => {
     });
   });
 
-  it("stops before the model step when the signal aborts during prepareTurn", async () => {
+  it("stops before the model step when the signal aborts during prepareStep", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const abortController = new AbortController();
     const messageManager = createMessageManager({
@@ -2500,16 +2500,16 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockImplementation(() => {
         abortController.abort();
         return Promise.resolve(
-          preparedTurn([{ role: "user", content: "Do not send this" }]),
+          preparedStep([{ role: "user", content: "Do not send this" }]),
         );
       });
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [[{ textDelta: "Should not run.", finishReason: "stop" }]],
         requests,
@@ -2529,9 +2529,9 @@ describe("Lifecycle.run", () => {
       }),
     );
 
-    expect(prepareTurn).toHaveBeenCalledTimes(1);
-    expect(prepareTurn.mock.calls[0]?.[0].signal?.aborted).toBe(true);
-    expect(prepareTurn.mock.calls[0]?.[0].signal?.reason).toBe(
+    expect(prepareStep).toHaveBeenCalledTimes(1);
+    expect(prepareStep.mock.calls[0]?.[0].signal?.aborted).toBe(true);
+    expect(prepareStep.mock.calls[0]?.[0].signal?.reason).toBe(
       abortController.signal.reason,
     );
     expect(requests).toHaveLength(0);
@@ -2552,11 +2552,11 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
-      .mockResolvedValue(preparedTurn([{ role: "user", content: "Run bash" }]));
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
+      .mockResolvedValue(preparedStep([{ role: "user", content: "Run bash" }]));
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -2638,16 +2638,16 @@ describe("Lifecycle.run", () => {
       { name: "initial_snapshot_tool", inputSchema: { type: "object" } },
     ];
     const forcedSnapshotTools: PreparedModelRequest["tools"] = [];
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValueOnce(
-        preparedTurn(initialMessages, SESSION_USAGE, 111, initialSnapshotTools),
+        preparedStep(initialMessages, SESSION_USAGE, 111, initialSnapshotTools),
       )
       .mockImplementationOnce((input) => {
         input.onCompactionStarted?.();
         return Promise.resolve(
-          compactedTurn(
-            preparedTurn(
+          compactedStep(
+            preparedStep(
               forcedMessages,
               SESSION_USAGE,
               222,
@@ -2680,7 +2680,7 @@ describe("Lifecycle.run", () => {
       vi.fn<ContextManager["updateCalibrationFactor"]>();
     const lifecycle = new Lifecycle({
       contextManager: {
-        ...createContextManagerMock(prepareTurn, {
+        ...createContextManagerMock(prepareStep, {
           assembleRequestFromInput: false,
         }),
         updateCalibrationFactor,
@@ -2711,7 +2711,7 @@ describe("Lifecycle.run", () => {
       }),
     );
 
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
         directory: "D:/repo",
@@ -2722,7 +2722,7 @@ describe("Lifecycle.run", () => {
         tools: resolvedTools,
       }),
     );
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
         directory: "D:/repo",
@@ -2735,14 +2735,14 @@ describe("Lifecycle.run", () => {
       }),
     );
     expect(resolveTools).toHaveBeenCalledTimes(1);
-    expect(prepareTurn.mock.calls[0]?.[0].tools).toBe(resolvedTools);
-    expect(prepareTurn.mock.calls[1]?.[0].tools).toBe(resolvedTools);
+    expect(prepareStep.mock.calls[0]?.[0].tools).toBe(resolvedTools);
+    expect(prepareStep.mock.calls[1]?.[0].tools).toBe(resolvedTools);
     expect(requests).toHaveLength(2);
     expect(requests[0]?.tools).toBe(initialSnapshotTools);
     expect(requests[1]?.tools).toBe(forcedSnapshotTools);
     expect(requests[0]?.messages).toEqual(initialMessages);
     expect(requests[1]?.messages).toEqual(forcedMessages);
-    const anchors = prepareTurn.mock.calls.map(
+    const anchors = prepareStep.mock.calls.map(
       ([input]) => input.reminderAnchorId,
     );
     expect(anchors[0]).toEqual(expect.any(String));
@@ -2812,14 +2812,14 @@ describe("Lifecycle.run", () => {
     const forcedMessages: PreparedModelRequest["messages"] = [
       { role: "user", content: "Continue after forced compaction" },
     ];
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
-      .mockResolvedValueOnce(preparedTurn(stepOneMessages))
-      .mockResolvedValueOnce(preparedTurn(stepTwoMessages))
-      .mockResolvedValueOnce(preparedTurn(stepThreeMessages))
-      .mockResolvedValueOnce(compactedTurn(preparedTurn(forcedMessages)));
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
+      .mockResolvedValueOnce(preparedStep(stepOneMessages))
+      .mockResolvedValueOnce(preparedStep(stepTwoMessages))
+      .mockResolvedValueOnce(preparedStep(stepThreeMessages))
+      .mockResolvedValueOnce(compactedStep(preparedStep(forcedMessages)));
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createScriptedFakeLLMClient(
         [
           {
@@ -2880,7 +2880,7 @@ describe("Lifecycle.run", () => {
       }),
     );
 
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       4,
       expect.objectContaining({ force: true }),
     );
@@ -2906,10 +2906,10 @@ describe("Lifecycle.run", () => {
         idGenerator: createDeterministicIds(),
         now: () => 1_700_000_000_000,
       });
-      const prepareTurn = vi
-        .fn<ContextManager["prepareTurn"]>()
+      const prepareStep = vi
+        .fn<ContextManager["prepareStep"]>()
         .mockResolvedValue(
-          preparedTurn([{ role: "user", content: "Say hello" }]),
+          preparedStep([{ role: "user", content: "Say hello" }]),
         );
       const providerError =
         status === undefined
@@ -2918,7 +2918,7 @@ describe("Lifecycle.run", () => {
               status,
             });
       const lifecycle = new Lifecycle({
-        contextManager: createContextManagerMock(prepareTurn),
+        contextManager: createContextManagerMock(prepareStep),
         llmClient: createRejectingSequenceLLMClient({
           errors: [providerError],
           requests,
@@ -2949,7 +2949,7 @@ describe("Lifecycle.run", () => {
         usage: { usageComplete: false },
       });
 
-      expect(prepareTurn).toHaveBeenCalledTimes(1);
+      expect(prepareStep).toHaveBeenCalledTimes(1);
       expect(requests).toHaveLength(1);
     },
   );
@@ -2976,10 +2976,10 @@ describe("Lifecycle.run", () => {
       idGenerator: createDeterministicIds(),
       now: () => 1_700_000_000_000,
     });
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValue(
-        preparedTurn([{ role: "user", content: "Say hello" }]),
+        preparedStep([{ role: "user", content: "Say hello" }]),
       );
     const retryableErrors = Array.from({ length: 6 }, () =>
       Object.assign(
@@ -2996,7 +2996,7 @@ describe("Lifecycle.run", () => {
     );
     const lifecycle = new Lifecycle({
       logger,
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createRejectingSequenceLLMClient({
         errors: retryableErrors,
         requests,
@@ -3017,7 +3017,7 @@ describe("Lifecycle.run", () => {
     );
 
     expect(events.filter((event) => event === "llm:retrying")).toHaveLength(5);
-    expect(prepareTurn).toHaveBeenCalledTimes(1);
+    expect(prepareStep).toHaveBeenCalledTimes(1);
     expect(requests).toHaveLength(6);
     expect(
       requests.every(
@@ -3086,18 +3086,18 @@ describe("Lifecycle.run", () => {
       new Error("maximum context length exceeded"),
       { code: "context_length_exceeded" },
     );
-    const prepareTurn = vi
-      .fn<ContextManager["prepareTurn"]>()
+    const prepareStep = vi
+      .fn<ContextManager["prepareStep"]>()
       .mockResolvedValueOnce(
-        preparedTurn([{ role: "user", content: "Huge input" }]),
+        preparedStep([{ role: "user", content: "Huge input" }]),
       )
       .mockResolvedValueOnce(
-        compactedTurn(
-          preparedTurn([{ role: "user", content: "Compacted huge input" }]),
+        compactedStep(
+          preparedStep([{ role: "user", content: "Compacted huge input" }]),
         ),
       );
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createRejectingSequenceLLMClient({
         errors: [overflowError, overflowError],
         requests,
@@ -3117,7 +3117,7 @@ describe("Lifecycle.run", () => {
       }),
     );
 
-    expect(prepareTurn).toHaveBeenNthCalledWith(
+    expect(prepareStep).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ force: true }),
     );
@@ -3223,12 +3223,12 @@ describe("Lifecycle final step usage observer", () => {
     updateCalibrationFactor: Mock<ContextManager["updateCalibrationFactor"]>;
   } {
     const contextManager = createContextManagerMock((input) => {
-      const prepared = preparedTurn(
+      const prepared = preparedStep(
         [{ role: "user", content: "Observe usage" }],
         SESSION_USAGE,
         50,
       );
-      return Promise.resolve(input.force ? compactedTurn(prepared) : prepared);
+      return Promise.resolve(input.force ? compactedStep(prepared) : prepared);
     });
     const updateCalibrationFactor =
       vi.fn<ContextManager["updateCalibrationFactor"]>();
@@ -3459,7 +3459,7 @@ describe("native model acceptance boundary", () => {
       contextManager: createContextManagerMock(
         vi
           .fn()
-          .mockResolvedValue(preparedTurn([{ role: "user", content: "read" }])),
+          .mockResolvedValue(preparedStep([{ role: "user", content: "read" }])),
       ),
       toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
     });
@@ -3572,7 +3572,7 @@ describe("native model acceptance boundary", () => {
           vi
             .fn()
             .mockResolvedValue(
-              preparedTurn([{ role: "user", content: "read" }]),
+              preparedStep([{ role: "user", content: "read" }]),
             ),
         ),
         toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
@@ -3642,7 +3642,7 @@ it.each(["(Empty response)", "ordinary answer"])(
       llmClient: llm,
       messageManager: manager,
       contextManager: createContextManagerMock(
-        vi.fn().mockResolvedValue(preparedTurn([])),
+        vi.fn().mockResolvedValue(preparedStep([])),
       ),
       toolScheduler: {
         executeBatch: vi.fn(),
@@ -3696,7 +3696,7 @@ it("does not execute a complete tool call from filtered output, retaining usage"
     llmClient: llm,
     messageManager: manager,
     contextManager: createContextManagerMock(
-      vi.fn().mockResolvedValue(preparedTurn([])),
+      vi.fn().mockResolvedValue(preparedStep([])),
     ),
     toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
   });
@@ -3753,7 +3753,7 @@ it("uses the selected child model for the request, native origin and context sou
     store: createInMemoryMessageStore(),
     idGenerator: createDeterministicIds(),
   });
-  const prepare = vi.fn().mockResolvedValue(preparedTurn([]));
+  const prepare = vi.fn().mockResolvedValue(preparedStep([]));
   const lifecycle = new Lifecycle({
     llmClient: llm,
     messageManager: manager,
@@ -3831,10 +3831,10 @@ it("discards native state and usage from an overflowing attempt before accepting
   });
   const observed = vi.fn();
   const prepare = vi
-    .fn<ContextManager["prepareTurn"]>()
+    .fn<ContextManager["prepareStep"]>()
     .mockImplementation((input) =>
       Promise.resolve(
-        input.force ? compactedTurn(preparedTurn([])) : preparedTurn([]),
+        input.force ? compactedStep(preparedStep([])) : preparedStep([]),
       ),
     );
   const lifecycle = new Lifecycle({
@@ -3934,7 +3934,7 @@ it.each(["message", "usage", "tools", "permanent"] as const)(
       llmClient: llm,
       messageManager: manager,
       contextManager: createContextManagerMock(
-        vi.fn().mockResolvedValue(preparedTurn([])),
+        vi.fn().mockResolvedValue(preparedStep([])),
       ),
       toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
     });
@@ -3999,7 +3999,7 @@ it.each(["before", "after"] as const)(
       }),
       contextManager: {
         ...createContextManagerMock(
-          vi.fn().mockResolvedValue(preparedTurn([])),
+          vi.fn().mockResolvedValue(preparedStep([])),
         ),
         updateCalibrationFactor: calibration,
       },
@@ -4100,7 +4100,7 @@ it("retains earlier trusted step usage when cancellation interrupts a later cand
       idGenerator: createDeterministicIds(),
     }),
     contextManager: {
-      ...createContextManagerMock(vi.fn().mockResolvedValue(preparedTurn([]))),
+      ...createContextManagerMock(vi.fn().mockResolvedValue(preparedStep([]))),
       updateCalibrationFactor: calibration,
     },
     toolScheduler: {
@@ -4188,7 +4188,7 @@ it.each(["length", "content_filter", "accepted_cancel"] as const)(
       messageManager: manager,
       contextManager: {
         ...createContextManagerMock(
-          vi.fn().mockResolvedValue(preparedTurn([])),
+          vi.fn().mockResolvedValue(preparedStep([])),
         ),
         updateCalibrationFactor: calibration,
       },
@@ -4296,7 +4296,7 @@ describe("display reasoning finalization", () => {
         llmClient: createSequentialFakeLLMClient([], []),
         messageManager: manager,
         contextManager: createContextManagerMock(
-          vi.fn().mockResolvedValue(preparedTurn([])),
+          vi.fn().mockResolvedValue(preparedStep([])),
         ),
         toolScheduler: {
           executeBatch: vi.fn(),
@@ -4349,7 +4349,7 @@ describe("display reasoning finalization", () => {
       ),
       messageManager: manager,
       contextManager: createContextManagerMock(
-        vi.fn().mockResolvedValue(preparedTurn([])),
+        vi.fn().mockResolvedValue(preparedStep([])),
       ),
       toolScheduler: {
         executeBatch: vi.fn(),
@@ -4437,7 +4437,7 @@ describe("display save isolation during actual tool loops", () => {
         ),
         messageManager: manager,
         contextManager: createContextManagerMock(
-          vi.fn().mockResolvedValue(preparedTurn([])),
+          vi.fn().mockResolvedValue(preparedStep([])),
         ),
         toolScheduler: {
           executeBatch: ({ calls }: { calls: { callId: string }[] }) => {
@@ -4501,7 +4501,7 @@ it("keeps resumed reasoning open while an earlier tool snapshot remains unchange
     ),
     messageManager: manager,
     contextManager: createContextManagerMock(
-      vi.fn().mockResolvedValue(preparedTurn([])),
+      vi.fn().mockResolvedValue(preparedStep([])),
     ),
     toolScheduler: {
       executeBatch: vi.fn(),
@@ -4549,9 +4549,9 @@ it("preserves the complete protocol reasoning after the real 256-segment display
     store: createInMemoryMessageStore(),
   });
   const protocolSnapshots: Map<string, string>[] = [];
-  const prepareTurn = vi.fn<ContextManager["prepareTurn"]>((input) => {
+  const prepareStep = vi.fn<ContextManager["prepareStep"]>((input) => {
     protocolSnapshots.push(new Map(input.activeReasoningByMessageId));
-    return Promise.resolve(preparedTurn([]));
+    return Promise.resolve(preparedStep([]));
   });
   const executeBatch = vi.fn<ToolSchedulerInstance["executeBatch"]>((batch) =>
     deliverFixtureResults(
@@ -4570,7 +4570,7 @@ it("preserves the complete protocol reasoning after the real 256-segment display
       requests,
     ),
     messageManager: manager,
-    contextManager: createContextManagerMock(prepareTurn),
+    contextManager: createContextManagerMock(prepareStep),
     toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
   });
   try {
@@ -4640,14 +4640,14 @@ describe("compaction failure boundaries", () => {
     const siblingBefore = await messageManager.listBySession(sessionId, {
       contextScopeId: "sibling",
     });
-    const prepareTurn = vi.fn<ContextManager["prepareTurn"]>(async (input) => {
+    const prepareStep = vi.fn<ContextManager["prepareStep"]>(async (input) => {
       const messages = await messageManager.toModelMessages(input.sessionId, {
         contextScopeId: input.contextScopeId,
       });
-      const prepared = preparedTurn(messages);
+      const prepared = preparedStep(messages);
       return input.force
-        ? compactedTurn(
-            preparedTurn([
+        ? compactedStep(
+            preparedStep([
               { role: "user", content: "Recovered failing child task" },
             ]),
           )
@@ -4714,7 +4714,7 @@ describe("compaction failure boundaries", () => {
     );
     const lifecycle = new Lifecycle({
       messageManager,
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createScriptedFakeLLMClient(
         [
           {
@@ -4766,7 +4766,7 @@ describe("compaction failure boundaries", () => {
     expect(
       childEvents.every((event) => event.contextScopeId === "failed-child"),
     ).toBe(true);
-    expect(prepareTurn.mock.calls.filter(([input]) => input.force)).toEqual([
+    expect(prepareStep.mock.calls.filter(([input]) => input.force)).toEqual([
       [
         expect.objectContaining({
           sessionId,
@@ -4845,9 +4845,9 @@ describe("compaction failure boundaries", () => {
       const overflow = Object.assign(new Error("context length exceeded"), {
         code: "context_length_exceeded",
       });
-      const prepareTurn = vi.fn<ContextManager["prepareTurn"]>((input) =>
+      const prepareStep = vi.fn<ContextManager["prepareStep"]>((input) =>
         Promise.resolve(
-          input.force ? compactedTurn(preparedTurn([])) : preparedTurn([]),
+          input.force ? compactedStep(preparedStep([])) : preparedStep([]),
         ),
       );
       const executeBatch = vi.fn<ToolSchedulerInstance["executeBatch"]>(
@@ -4861,7 +4861,7 @@ describe("compaction failure boundaries", () => {
           ),
       );
       const lifecycle = new Lifecycle({
-        contextManager: createContextManagerMock(prepareTurn),
+        contextManager: createContextManagerMock(prepareStep),
         llmClient: createScriptedFakeLLMClient(
           [
             { error: overflow },
@@ -4909,10 +4909,10 @@ describe("compaction failure boundaries", () => {
         finalResponse: "Both steps recovered",
       });
       expect(
-        prepareTurn.mock.calls.filter(([input]) => input.force),
+        prepareStep.mock.calls.filter(([input]) => input.force),
       ).toHaveLength(2);
       if (isSubagent) {
-        expect(prepareTurn.mock.calls.filter(([input]) => input.force)).toEqual(
+        expect(prepareStep.mock.calls.filter(([input]) => input.force)).toEqual(
           [
             [
               expect.objectContaining({
@@ -4942,10 +4942,10 @@ describe("compaction failure boundaries", () => {
     "ends the run on %s automatic compaction before ordinary provider admission",
     async (status) => {
       const requests: InterfaceProviderRequest[] = [];
-      const prepareTurn = vi
-        .fn<ContextManager["prepareTurn"]>()
+      const prepareStep = vi
+        .fn<ContextManager["prepareStep"]>()
         .mockResolvedValue({
-          ...preparedTurn([{ role: "user", content: "Continue" }]),
+          ...preparedStep([{ role: "user", content: "Continue" }]),
           compaction: {
             status,
             usageBefore: SESSION_USAGE,
@@ -4953,7 +4953,7 @@ describe("compaction failure boundaries", () => {
           },
         });
       const lifecycle = new Lifecycle({
-        contextManager: createContextManagerMock(prepareTurn),
+        contextManager: createContextManagerMock(prepareStep),
         llmClient: createSequentialFakeLLMClient(
           [[{ textDelta: "Must not send", finishReason: "stop" }]],
           requests,
@@ -4978,7 +4978,7 @@ describe("compaction failure boundaries", () => {
         terminalReason: "context_compaction_failed",
       });
       expect(requests).toHaveLength(0);
-      expect(prepareTurn).toHaveBeenCalledTimes(1);
+      expect(prepareStep).toHaveBeenCalledTimes(1);
       expect(events).toContain("context:prepared");
       expect(events.at(-1)).toBe("turn:end");
     },
@@ -4995,13 +4995,13 @@ describe("compaction failure boundaries", () => {
     "does not resend an overflowed request when force returns %s (child=%s)",
     async (status, isSubagent) => {
       const requests: InterfaceProviderRequest[] = [];
-      const prepareTurn = vi
-        .fn<ContextManager["prepareTurn"]>()
+      const prepareStep = vi
+        .fn<ContextManager["prepareStep"]>()
         .mockResolvedValueOnce(
-          preparedTurn([{ role: "user", content: "Continue" }]),
+          preparedStep([{ role: "user", content: "Continue" }]),
         )
         .mockResolvedValueOnce({
-          ...preparedTurn([{ role: "user", content: "Unchanged" }]),
+          ...preparedStep([{ role: "user", content: "Unchanged" }]),
           compaction: {
             status,
             usageBefore: SESSION_USAGE,
@@ -5009,7 +5009,7 @@ describe("compaction failure boundaries", () => {
           },
         });
       const lifecycle = new Lifecycle({
-        contextManager: createContextManagerMock(prepareTurn),
+        contextManager: createContextManagerMock(prepareStep),
         llmClient: createScriptedFakeLLMClient(
           [
             {
@@ -5041,7 +5041,7 @@ describe("compaction failure boundaries", () => {
       );
       expect(result.success).toBe(false);
       expect(requests).toHaveLength(1);
-      expect(prepareTurn).toHaveBeenCalledTimes(2);
+      expect(prepareStep).toHaveBeenCalledTimes(2);
     },
   );
 
@@ -5056,7 +5056,7 @@ describe("compaction failure boundaries", () => {
       const lifecycle = new Lifecycle({
         contextManager: createContextManagerMock(
           (input) => {
-            const prepared = preparedTurn(
+            const prepared = preparedStep(
               [
                 { role: "user", content: "Oversized protected input" },
                 ...(afterCompaction
@@ -5094,7 +5094,7 @@ describe("compaction failure boundaries", () => {
             });
             return Promise.resolve(
               afterCompaction
-                ? compactedTurn({ ...prepared, hasSummary: true })
+                ? compactedStep({ ...prepared, hasSummary: true })
                 : prepared,
             );
           },
@@ -5131,8 +5131,8 @@ describe("compaction failure boundaries", () => {
     "does not award another force recovery after the same step's input snapshot changes (child=%s)",
     async (isSubagent) => {
       const requests: InterfaceProviderRequest[] = [];
-      const initial = preparedTurn([{ role: "user", content: "Continue" }]);
-      const recovered: PreparedTurn = {
+      const initial = preparedStep([{ role: "user", content: "Continue" }]);
+      const recovered: PreparedStep = {
         ...initial,
         compaction: {
           status: "compacted",
@@ -5140,8 +5140,8 @@ describe("compaction failure boundaries", () => {
           usageAfter: SESSION_USAGE,
         },
       };
-      const prepareTurn = vi
-        .fn<ContextManager["prepareTurn"]>()
+      const prepareStep = vi
+        .fn<ContextManager["prepareStep"]>()
         .mockResolvedValueOnce(initial)
         .mockResolvedValueOnce(recovered)
         .mockResolvedValue(initial);
@@ -5150,7 +5150,7 @@ describe("compaction failure boundaries", () => {
       });
       let admissions = 0;
       const lifecycle = new Lifecycle({
-        contextManager: createContextManagerMock(prepareTurn),
+        contextManager: createContextManagerMock(prepareStep),
         llmClient: createScriptedFakeLLMClient(
           [
             { error: overflow },
@@ -5195,7 +5195,7 @@ describe("compaction failure boundaries", () => {
         terminalReason: "context_overflow",
       });
       expect(
-        prepareTurn.mock.calls.filter(([input]) => input.force),
+        prepareStep.mock.calls.filter(([input]) => input.force),
       ).toHaveLength(1);
       expect(requests).toHaveLength(2);
     },
@@ -5217,7 +5217,7 @@ describe("same-run durable input continuation", () => {
       contextManager: createContextManagerMock(
         () =>
           Promise.resolve({
-            ...preparedTurn([{ role: "user", content: "protected" }]),
+            ...preparedStep([{ role: "user", content: "protected" }]),
             request: {
               messages: [{ role: "user", content: "protected" }],
               tools: undefined,
@@ -5292,7 +5292,7 @@ describe("same-run durable input continuation", () => {
     const beforeFinish = vi.fn().mockResolvedValue("continue");
     const lifecycle = new Lifecycle({
       contextManager: createContextManagerMock(() =>
-        Promise.resolve(preparedTurn([{ role: "user", content: "finalize" }])),
+        Promise.resolve(preparedStep([{ role: "user", content: "finalize" }])),
       ),
       llmClient: createSequentialFakeLLMClient(
         [[{ textDelta: "Budget end", finishReason: "stop" }]],
@@ -5333,11 +5333,11 @@ describe("same-run durable input continuation", () => {
       bus: createBus(),
       store: createInMemoryMessageStore(),
     });
-    const prepareTurn = vi.fn<ContextManager["prepareTurn"]>(() =>
-      Promise.resolve(preparedTurn([{ role: "user", content: "fresh" }])),
+    const prepareStep = vi.fn<ContextManager["prepareStep"]>(() =>
+      Promise.resolve(preparedStep([{ role: "user", content: "fresh" }])),
     );
     const lifecycle = new Lifecycle({
-      contextManager: createContextManagerMock(prepareTurn),
+      contextManager: createContextManagerMock(prepareStep),
       llmClient: createSequentialFakeLLMClient(
         [[{ textDelta: "Final", finishReason: "stop" }]],
         requests,
@@ -5369,7 +5369,7 @@ describe("same-run durable input continuation", () => {
     expect(result.terminalReason).toBe("max_steps_finalized");
     expect(beforeStep).toHaveBeenCalledTimes(2);
     expect(requests).toHaveLength(1);
-    const anchors = prepareTurn.mock.calls.map(
+    const anchors = prepareStep.mock.calls.map(
       ([input]) => input.reminderAnchorId,
     );
     expect(anchors).toHaveLength(2);
@@ -5419,7 +5419,7 @@ it.each([false, true])(
         },
       },
     });
-    const prepare = vi.spyOn(contextManager, "prepareTurn");
+    const prepare = vi.spyOn(contextManager, "prepareStep");
     if (saveFailure)
       vi.spyOn(messageManager, "appendPart").mockRejectedValueOnce(
         new Error("disk full"),

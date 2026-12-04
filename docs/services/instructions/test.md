@@ -54,7 +54,7 @@
 1. **`services/reminder` Collector 集成**：
    - 验证 `REMINDER_ORDER` 中 `"instructions"` 排在 `"environment"` 之前。
    - 验证 `kind: "snapshot"`、collector 向 provider 传入 `previousKey?` 与确定性 `key`（更新后下一步不再重复发射）的协同正确。
-2. **`Lifecycle` ↔ `ContextManager.prepareTurn()` ↔ Compaction 集成**：
+2. **`Lifecycle` ↔ `ContextManager.prepareStep()` ↔ Compaction 集成**：
    - 验证 `Lifecycle` 构造每步 `stepInput` 时透传 `params.projectRoot`，`ContextManager` 透传 `directory` / `projectRoot` 至 `ReminderContext`。
    - 验证 Turn 1 注入、Turn 2 未改动时无重复注入、Turn 3 文件修改后仅在尾部追加（Turn 1/2 消息数组前缀完全字节一致）。
    - 验证同一步 compaction 发生后，本次最终请求正确处理三种情形：旧快照保留、旧快照被压缩且磁盘仍有文件（自动重建）、旧快照被压缩且文件已删或读错且无可顶替内容。

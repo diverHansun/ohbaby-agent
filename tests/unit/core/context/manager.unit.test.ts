@@ -1,7 +1,7 @@
 import {
   createTestContextManager as createContextManager,
   type TestContextManager as ContextManager,
-  type TestPrepareTurnInput as PrepareTurnInput,
+  type TestPrepareStepInput as PrepareStepInput,
   type TestCompactOptions as CompactOptions,
 } from "../../../fixtures/model-fixtures.js";
 import { describe, expect, it, vi } from "vitest";
@@ -52,14 +52,14 @@ type WithDefaultToolInput<
   T extends { readonly toolNames: readonly string[]; readonly tools: unknown },
 > = Omit<T, "toolNames" | "tools"> & Partial<Pick<T, "toolNames" | "tools">>;
 
-type FixtureContextManager = Omit<ContextManager, "compact" | "prepareTurn"> & {
+type FixtureContextManager = Omit<ContextManager, "compact" | "prepareStep"> & {
   compact(
     sessionId: string,
     options: WithDefaultToolInput<CompactOptions>,
   ): ReturnType<ContextManager["compact"]>;
-  prepareTurn(
-    input: WithDefaultToolInput<PrepareTurnInput>,
-  ): ReturnType<ContextManager["prepareTurn"]>;
+  prepareStep(
+    input: WithDefaultToolInput<PrepareStepInput>,
+  ): ReturnType<ContextManager["prepareStep"]>;
 };
 
 interface ContextFixture {
@@ -234,8 +234,8 @@ function createManager(
         ...input,
       });
     },
-    prepareTurn(input) {
-      return contextManager.prepareTurn({
+    prepareStep(input) {
+      return contextManager.prepareStep({
         toolNames: [],
         tools: undefined,
         ...input,
@@ -255,7 +255,7 @@ function createManager(
   bus.subscribe(ContextEvent.CompactSkipped, (payload) => {
     compactSkipped.push(payload);
   });
-  bus.subscribe(ContextEvent.TurnPrepared, (payload) => {
+  bus.subscribe(ContextEvent.StepPrepared, (payload) => {
     turnPrepared.push(payload);
   });
 
@@ -378,21 +378,21 @@ describe("ContextManager", () => {
       },
     ];
 
-    const messagesOnly = await manager.prepareTurn({
+    const messagesOnly = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
       toolNames: ["read_file"],
       tools: undefined,
     });
-    const withTools = await manager.prepareTurn({
+    const withTools = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
       toolNames: ["read_file"],
       tools,
     });
-    const withToolDefinitions = await manager.prepareTurn({
+    const withToolDefinitions = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -430,7 +430,7 @@ describe("ContextManager", () => {
       withTools.sentHeuristic * 2,
       withTools.sentHeuristic,
     );
-    const calibrated = await manager.prepareTurn({
+    const calibrated = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -470,7 +470,7 @@ describe("ContextManager", () => {
       role: "user" as const,
     };
 
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       tailDirectives: [finalizationMessage],
       directory: "D:/repo",
       modelId: "model-a",
@@ -557,7 +557,7 @@ describe("ContextManager", () => {
       sessionId: "session_1",
       toolNames: [],
     });
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       directory: "/repo",
       force: true,
       modelId: "model-a",
@@ -730,7 +730,7 @@ describe("ContextManager", () => {
     });
     const { manager } = createManager({ messageManager });
 
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       contextScopeId: "subagent_a",
       directory: "/repo",
       isSubagent: true,
@@ -767,8 +767,8 @@ describe("ContextManager", () => {
     });
     const prepareScope = (
       contextScopeId: string,
-    ): ReturnType<ContextManager["prepareTurn"]> =>
-      manager.prepareTurn({
+    ): ReturnType<ContextManager["prepareStep"]> =>
+      manager.prepareStep({
         agentName: "explore",
         contextScopeId,
         directory: "/repo",
@@ -842,7 +842,7 @@ describe("ContextManager", () => {
     expect(context.hasSummary).toBe(false);
   });
 
-  it.each(["assemble", "prepareTurn", "compact"] as const)(
+  it.each(["assemble", "prepareStep", "compact"] as const)(
     "keeps the session project root separate from the workdir in %s without a snapshot",
     async (entrypoint) => {
       const { manager, measurements } = createManager({
@@ -867,8 +867,8 @@ describe("ContextManager", () => {
         systemPrompt = (
           await manager.assemble(input.sessionId, input.directory, input)
         ).systemPrompt;
-      } else if (entrypoint === "prepareTurn") {
-        systemPrompt = (await manager.prepareTurn(input)).request.messages[0]
+      } else if (entrypoint === "prepareStep") {
+        systemPrompt = (await manager.prepareStep(input)).request.messages[0]
           ?.content;
       } else {
         await manager.compact(input.sessionId, { ...input, force: false });
@@ -892,7 +892,7 @@ describe("ContextManager", () => {
     });
     const { manager } = createManager({ messageManager });
 
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       sessionId: "session_1",
       directory: "/repo",
       modelId: "model-a",
@@ -1203,7 +1203,7 @@ describe("ContextManager", () => {
     ]);
   });
 
-  it("prepareTurn returns provider-ready messages without mutating below threshold", async () => {
+  it("prepareStep returns provider-ready messages without mutating below threshold", async () => {
     const messageManager = createMessageManagerFixture();
     await addTextMessage(messageManager, {
       sessionId: "session_1",
@@ -1219,7 +1219,7 @@ describe("ContextManager", () => {
     });
 
     const onCompactionStarted = vi.fn();
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       onCompactionStarted,
@@ -1245,7 +1245,7 @@ describe("ContextManager", () => {
     });
     const { manager } = createManager({ messageManager });
 
-    const baseline = await manager.prepareTurn({
+    const baseline = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1255,7 +1255,7 @@ describe("ContextManager", () => {
       baseline.sentHeuristic * 2,
       baseline.sentHeuristic,
     );
-    const calibrated = await manager.prepareTurn({
+    const calibrated = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1278,8 +1278,8 @@ describe("ContextManager", () => {
     const { manager } = createManager({ messageManager });
     const prepareSession = (
       sessionId: string,
-    ): ReturnType<ContextManager["prepareTurn"]> =>
-      manager.prepareTurn({
+    ): ReturnType<ContextManager["prepareStep"]> =>
+      manager.prepareStep({
         directory: "D:/repo",
         modelId: "model-a",
         sessionId,
@@ -1330,7 +1330,7 @@ describe("ContextManager", () => {
       text: "hello",
     });
     const { manager } = createManager({ messageManager });
-    const baseline = await manager.prepareTurn({
+    const baseline = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1343,7 +1343,7 @@ describe("ContextManager", () => {
         baseline.sentHeuristic,
       );
     }
-    const calibrated = await manager.prepareTurn({
+    const calibrated = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1362,7 +1362,7 @@ describe("ContextManager", () => {
       text: "hello",
     });
     const { manager } = createManager({ messageManager });
-    const baseline = await manager.prepareTurn({
+    const baseline = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1373,7 +1373,7 @@ describe("ContextManager", () => {
       baseline.sentHeuristic * 10,
       baseline.sentHeuristic,
     );
-    const highClamped = await manager.prepareTurn({
+    const highClamped = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1383,7 +1383,7 @@ describe("ContextManager", () => {
       baseline.sentHeuristic * 0.1,
       baseline.sentHeuristic,
     );
-    const lowClamped = await manager.prepareTurn({
+    const lowClamped = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1414,7 +1414,7 @@ describe("ContextManager", () => {
         text: "hello",
       });
       const { manager } = createManager({ messageManager });
-      const baseline = await manager.prepareTurn({
+      const baseline = await manager.prepareStep({
         directory: "D:/repo",
         modelId: "model-a",
         sessionId: "session_invalid_calibration",
@@ -1425,7 +1425,7 @@ describe("ContextManager", () => {
         actual,
         sent,
       );
-      const unchanged = await manager.prepareTurn({
+      const unchanged = await manager.prepareStep({
         directory: "D:/repo",
         modelId: "model-a",
         sessionId: "session_invalid_calibration",
@@ -1456,7 +1456,7 @@ describe("ContextManager", () => {
       },
     });
 
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1498,7 +1498,7 @@ describe("ContextManager", () => {
       },
     });
 
-    await manager.prepareTurn({
+    await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1546,7 +1546,7 @@ describe("ContextManager", () => {
     const onCompactionStarted = vi.fn();
     const tailDirective = { content: "tail-r02", role: "system" as const };
     const tools = [{ name: "read_file", inputSchema: { type: "object" } }];
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       directory: "D:/repo",
       force: true,
       modelId: "model-a",
@@ -1601,7 +1601,7 @@ describe("ContextManager", () => {
       messageManager,
     });
 
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       onCompactionStarted,
@@ -1773,7 +1773,7 @@ describe("ContextManager", () => {
     expect("prune" in manager).toBe(false);
   });
 
-  it("publishes a compact-skipped event when prepareTurn decides no compaction is needed", async () => {
+  it("publishes a compact-skipped event when prepareStep decides no compaction is needed", async () => {
     const messageManager = createMessageManagerFixture();
     await addTextMessage(messageManager, {
       sessionId: "session_1",
@@ -1788,7 +1788,7 @@ describe("ContextManager", () => {
       },
     });
 
-    await manager.prepareTurn({
+    await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1802,7 +1802,7 @@ describe("ContextManager", () => {
     ]);
   });
 
-  it("publishes turn-prepared usage and compaction status", async () => {
+  it("publishes step-prepared usage and compaction status", async () => {
     const messageManager = createMessageManagerFixture();
     await addTextMessage(messageManager, {
       sessionId: "session_1",
@@ -1817,7 +1817,7 @@ describe("ContextManager", () => {
       },
     });
 
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
@@ -1906,14 +1906,14 @@ describe("ContextManager", () => {
       toolNames: ["read_file"],
       tools,
     });
-    const manualPrepared = await manual.manager.prepareTurn({
+    const manualPrepared = await manual.manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
       toolNames: ["read_file"],
       tools,
     });
-    const automaticPrepared = await automatic.manager.prepareTurn({
+    const automaticPrepared = await automatic.manager.prepareStep({
       directory: "D:/repo",
       force: true,
       modelId: "model-a",
@@ -2459,7 +2459,7 @@ describe("ContextManager", () => {
     });
 
     await expect(
-      manager.prepareTurn({
+      manager.prepareStep({
         directory: "D:/repo",
         force: true,
         modelId: "model-a",
@@ -2494,7 +2494,7 @@ describe("ContextManager", () => {
         tokenCounter: counter,
         llmClient: { generateSummary },
       });
-      const result = await manager.prepareTurn({
+      const result = await manager.prepareStep({
         sessionId: "session_1",
         directory: "/repo",
         modelId: "custom",
@@ -2860,7 +2860,7 @@ describe("anchored reminder requests", () => {
       messageManager,
       collectReminders,
     });
-    const prepared = await manager.prepareTurn({ ...input, protectedInputs });
+    const prepared = await manager.prepareStep({ ...input, protectedInputs });
     const reminder = {
       role: "user",
       content: [
@@ -2925,7 +2925,7 @@ describe("anchored reminder requests", () => {
         },
       },
     });
-    const replay = await restarted.prepareTurn({
+    const replay = await restarted.prepareStep({
       ...input,
       reminderAnchorId: "next",
       toolNames: [],
@@ -2947,18 +2947,18 @@ describe("anchored reminder requests", () => {
   it("regenerates orphaned candidates and does not persist cancelled or failed preparation", async () => {
     const messageManager = createMessageManagerFixture();
     const { manager } = createManager({ messageManager, collectReminders });
-    await manager.prepareTurn(input);
-    const next = await manager.prepareTurn({
+    await manager.prepareStep(input);
+    const next = await manager.prepareStep({
       ...input,
       reminderAnchorId: "replacement",
     });
     expect(JSON.stringify(next.request.messages).match(/ENV/g)).toHaveLength(1);
     const before = await messageManager.listBySession("session_1");
     await expect(
-      manager.prepareTurn({ ...input, signal: AbortSignal.abort() }),
+      manager.prepareStep({ ...input, signal: AbortSignal.abort() }),
     ).rejects.toThrow();
     expect(await messageManager.listBySession("session_1")).toEqual(before);
-    const failed = await manager.prepareTurn({ ...input, force: true });
+    const failed = await manager.prepareStep({ ...input, force: true });
     // A too-short force preparation is not sent by lifecycle recovery.
     expect(failed.compaction).toBeUndefined();
     expect(await messageManager.listBySession("session_1")).toEqual(before);
@@ -2997,7 +2997,7 @@ describe("anchored reminder requests", () => {
       content:
         "<system-reminder>Maximum lifecycle steps reached.</system-reminder>",
     };
-    const prepared = await manager.prepareTurn({
+    const prepared = await manager.prepareStep({
       ...input,
       force: true,
       tailDirectives: [stepLimit],
@@ -3043,13 +3043,13 @@ describe("anchored reminder requests", () => {
     vi.spyOn(messageManager, "appendPart")
       .mockImplementationOnce(appendPart)
       .mockRejectedValueOnce(new Error("disk full"));
-    await expect(manager.prepareTurn(input)).rejects.toThrow("disk full");
+    await expect(manager.prepareStep(input)).rejects.toThrow("disk full");
     const partial = (await messageManager.listBySession("session_1")).filter(
       isSystemReminderMessage,
     );
     expect(partial).toHaveLength(1);
     expect(partial[0].parts).toHaveLength(1);
-    const recovered = await manager.prepareTurn({
+    const recovered = await manager.prepareStep({
       ...input,
       reminderAnchorId: "retry",
     });

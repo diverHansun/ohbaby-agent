@@ -166,7 +166,7 @@ describe("auxiliary token usage isolation", () => {
         systemPrompt: "stable",
       }),
       disposeScope: vi.fn(),
-      prepareTurn: vi.fn().mockResolvedValue({
+      prepareStep: vi.fn().mockResolvedValue({
         assembledAt: 1,
         hasSummary: false,
         request: {

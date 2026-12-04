@@ -259,7 +259,7 @@ describe("native context policy with production manager and store", () => {
     expect(
       parts.find((part) => part.id === "native-tool")?.time?.compacted,
     ).toBe(stateTime);
-    const turn = await manager.prepareTurn({
+    const turn = await manager.prepareStep({
       sessionId: "s",
       directory: "/fixture",
       modelId: origin.model,
@@ -284,8 +284,8 @@ describe("native context policy with production manager and store", () => {
       tools: undefined,
       toolNames: [],
     };
-    const same = await manager.prepareTurn({ ...base, modelOrigin: origin });
-    const different = await manager.prepareTurn({
+    const same = await manager.prepareStep({ ...base, modelOrigin: origin });
+    const different = await manager.prepareStep({
       ...base,
       modelOrigin: { ...origin, endpoint: "https://other.invalid/v1" },
     });

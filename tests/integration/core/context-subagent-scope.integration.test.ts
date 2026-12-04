@@ -70,7 +70,7 @@ describe("subagent scoped context integration", () => {
     const prepare = (contextScopeId?: string) => {
       const toolName =
         contextScopeId === "scope_b" ? "write_file" : "read_file";
-      return manager.prepareTurn({
+      return manager.prepareStep({
         ...(contextScopeId === undefined ? {} : { contextScopeId }),
         directory: "/repo",
         isSubagent: contextScopeId !== undefined,
@@ -208,7 +208,7 @@ describe("subagent scoped context integration", () => {
     });
     const tools = [{ name: "read_file", inputSchema: { type: "object" } }];
 
-    const preparedA = await manager.prepareTurn({
+    const preparedA = await manager.prepareStep({
       agentName: "explore",
       contextScopeId: "scope_a",
       directory: "/repo",
@@ -221,7 +221,7 @@ describe("subagent scoped context integration", () => {
     const scopeBBefore = await messageManager.listBySession("child_1", {
       contextScopeId: "scope_b",
     });
-    const preparedB = await manager.prepareTurn({
+    const preparedB = await manager.prepareStep({
       agentName: "explore",
       contextScopeId: "scope_b",
       directory: "/repo",
@@ -335,7 +335,7 @@ describe("subagent scoped context integration", () => {
     });
     const tools = [{ name: "read_file", inputSchema: { type: "object" } }];
 
-    const primary = await manager.prepareTurn({
+    const primary = await manager.prepareStep({
       agentName: "build",
       directory: "/repo",
       isSubagent: false,
@@ -344,7 +344,7 @@ describe("subagent scoped context integration", () => {
       toolNames: ["read_file"],
       tools,
     });
-    const child = await manager.prepareTurn({
+    const child = await manager.prepareStep({
       agentName: "explore",
       contextScopeId: "scope_a",
       directory: "/repo",

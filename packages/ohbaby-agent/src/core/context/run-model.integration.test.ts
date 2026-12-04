@@ -159,8 +159,8 @@ it("preserves the active model calibration while inspecting another selected mod
   const b = model("b", 128_000);
   const prepare = (
     runModel: ContextModel,
-  ): ReturnType<typeof manager.prepareTurn> =>
-    manager.prepareTurn({
+  ): ReturnType<typeof manager.prepareStep> =>
+    manager.prepareStep({
       runModel,
       sessionId: "session",
       directory: "/tmp",

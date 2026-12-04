@@ -74,7 +74,7 @@ import { InMemoryCurrentRunInputStore } from "../runtime/prompt-scheduler/curren
 import { createHostLocalSandboxManager } from "./ui-runtime/host-local-environment.js";
 import { reloadLLMConfig } from "../config/index.js";
 import * as contextModule from "../core/context/index.js";
-import type { ContextManager, PreparedTurn } from "../core/context/index.js";
+import type { ContextManager, PreparedStep } from "../core/context/index.js";
 import {
   createInMemoryUiStateStore,
   createPersistentUiStateStore,
@@ -2483,7 +2483,7 @@ describe("createInProcessUiBackendClient", () => {
     const preparations: {
       manager: ContextManager;
       forced: boolean;
-      result: PreparedTurn;
+      result: PreparedStep;
       runModel: RunModel;
     }[] = [];
     const createContext = contextModule.createContextManager;
@@ -2492,8 +2492,8 @@ describe("createInProcessUiBackendClient", () => {
       .mockImplementation((options) => {
         const manager = createContext(options);
         contexts.push(manager);
-        const prepare = manager.prepareTurn.bind(manager);
-        vi.spyOn(manager, "prepareTurn").mockImplementation(async (input) => {
+        const prepare = manager.prepareStep.bind(manager);
+        vi.spyOn(manager, "prepareStep").mockImplementation(async (input) => {
           const result = await prepare(input);
           preparations.push({
             manager,

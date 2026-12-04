@@ -91,8 +91,8 @@ export const ContextEvent = {
       result: CompressionResultSchema,
     }),
   ),
-  TurnPrepared: BusEvent.define(
-    "context.turn-prepared",
+  StepPrepared: BusEvent.define(
+    "context.step-prepared",
     ScopedContextIdentitySchema.extend({
       usage: ContextUsageSchema,
       tookMs: z.number(),

@@ -6,7 +6,7 @@
 
 一个可信 Step 由一次被接受的模型请求及其要求执行的工具组成。无有效输出时的内部重试、被整步重来取代的失败尝试都沿用原步骤号。整步重来会创建新的助手消息，同一步因此可以有多条助手消息和请求记录。一个 Run 可以包含多个 Step，后续步骤失败时仍保留前面已接受的工具事实。
 
-请求材料使用自有 ModelMessage/ModelToolDefinition。PreparedTurn 持有冻结请求、sentHeuristic、Context usage 和压缩信息；Lifecycle 不另建 Chat 形状历史。
+请求材料使用自有 ModelMessage/ModelToolDefinition。PreparedStep 持有冻结请求、sentHeuristic、Context usage 和压缩信息；Lifecycle 不另建 Chat 形状历史。
 
 ## 事件
 

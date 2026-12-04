@@ -8,7 +8,7 @@ import {
   createInMemoryMessageStore,
   createMessageManager,
 } from "../../../../packages/ohbaby-agent/src/core/message/index.js";
-import type { PreparedTurn } from "../../../../packages/ohbaby-agent/src/core/context/types.js";
+import type { PreparedStep } from "../../../../packages/ohbaby-agent/src/core/context/types.js";
 import { createSystemPromptProvider } from "../../../../packages/ohbaby-agent/src/core/system-prompt/index.js";
 import { createInstructionsReminderProvider } from "../../../../packages/ohbaby-agent/src/services/instructions/index.js";
 import { createReminderCollector } from "../../../../packages/ohbaby-agent/src/services/reminder/index.js";
@@ -36,7 +36,7 @@ describe("project instructions during context preparation", () => {
   });
 
   function fixture(): {
-    prepare(anchor: string, force?: boolean): Promise<PreparedTurn>;
+    prepare(anchor: string, force?: boolean): Promise<PreparedStep>;
     append(
       role: "assistant" | "user",
       text: string,
@@ -82,8 +82,8 @@ describe("project instructions during context preparation", () => {
         getLimit: () => 128_000,
       },
     });
-    const prepare = (anchor: string, force = false): Promise<PreparedTurn> =>
-      manager.prepareTurn({
+    const prepare = (anchor: string, force = false): Promise<PreparedStep> =>
+      manager.prepareStep({
         sessionId: "session",
         directory: workdir,
         projectRoot,

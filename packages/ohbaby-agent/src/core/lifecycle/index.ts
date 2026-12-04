@@ -9,7 +9,7 @@ export type {
   StepUsageObservation,
   LifecycleTokenUsage,
   ResolvedStepTools,
-  TurnContext,
+  StepContext,
 } from "./types.js";
 
 export { DisplayReasoningOwner } from "./display-reasoning.js";

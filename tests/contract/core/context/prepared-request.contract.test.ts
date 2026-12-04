@@ -1,8 +1,8 @@
-import { type TestPrepareTurnInput as PrepareTurnInput } from "../../../fixtures/model-fixtures.js";
+import { type TestPrepareStepInput as PrepareStepInput } from "../../../fixtures/model-fixtures.js";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-function compileLegacyPrepareInput(): PrepareTurnInput {
+function compileLegacyPrepareInput(): PrepareStepInput {
   return {
     directory: "/repo",
     modelId: "fake-model",

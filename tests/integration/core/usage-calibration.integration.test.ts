@@ -10,7 +10,7 @@ import { createPromptCacheUsageTracker } from "../../fixtures/cache-usage-observ
 import { createBus } from "../../../packages/ohbaby-agent/src/bus/index.js";
 import {
   type ContextLLMClient,
-  type PreparedTurn,
+  type PreparedStep,
 } from "../../../packages/ohbaby-agent/src/core/context/index.js";
 import {
   type LifecycleResult,
@@ -196,7 +196,7 @@ async function runProtocol(
   lateAnthropicReclassification = false,
 ): Promise<{
   readonly calibrationCalls: readonly unknown[][];
-  readonly prepared: readonly PreparedTurn[];
+  readonly prepared: readonly PreparedStep[];
   readonly recalibratedCurrentTokens: number;
   readonly repeatedSentHeuristic: number;
   readonly result: LifecycleResult;
@@ -276,8 +276,8 @@ async function runProtocol(
         getLimit: () => 100_000,
       },
     });
-    const prepared: PreparedTurn[] = [];
-    const originalPrepare = contextManager.prepareTurn.bind(contextManager);
+    const prepared: PreparedStep[] = [];
+    const originalPrepare = contextManager.prepareStep.bind(contextManager);
     const isolatedInputs = isSubagent
       ? [
           { sessionId, contextScopeId: "scope_b", isSubagent: true },
@@ -311,7 +311,7 @@ async function runProtocol(
     const originalUpdate =
       contextManager.updateCalibrationFactor.bind(contextManager);
     const prepareSpy = vi
-      .spyOn(contextManager, "prepareTurn")
+      .spyOn(contextManager, "prepareStep")
       .mockImplementation(async (input) => {
         const turn = await originalPrepare(input);
         prepared.push(turn);
@@ -497,7 +497,7 @@ async function runProtocol(
       type: "text",
       text: "fixed input",
     });
-    const repeated = await contextManager.prepareTurn({
+    const repeated = await contextManager.prepareStep({
       directory: "/repo",
       modelId: "fixture-model",
       sessionId,
@@ -765,11 +765,11 @@ describe("usage calibration across native provider streams", () => {
           getLimit: () => 100_000,
         },
       });
-      const prepared: PreparedTurn[] = [];
-      const originalPrepare = contextManager.prepareTurn.bind(contextManager);
+      const prepared: PreparedStep[] = [];
+      const originalPrepare = contextManager.prepareStep.bind(contextManager);
       const originalUpdate =
         contextManager.updateCalibrationFactor.bind(contextManager);
-      vi.spyOn(contextManager, "prepareTurn").mockImplementation(
+      vi.spyOn(contextManager, "prepareStep").mockImplementation(
         async (input) => {
           const turn = await originalPrepare(input);
           prepared.push(turn);
@@ -948,7 +948,7 @@ describe("usage calibration across native provider streams", () => {
         type: "text",
         text: "look up x",
       });
-      const repeated = await contextManager.prepareTurn({
+      const repeated = await contextManager.prepareStep({
         directory: "/repo",
         modelId: "fixture-model",
         sessionId: "session_two_step",

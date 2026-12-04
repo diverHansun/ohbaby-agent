@@ -32,8 +32,8 @@ import type {
 import type {
   AgentRunPromptSnapshot,
   PreparedModelRequest,
-  PreparedTurn,
-  PrepareTurnInput,
+  PreparedStep,
+  PrepareStepInput,
 } from "../context/index.js";
 import { createTokenUsageMetadata } from "../message/index.js";
 import type {
@@ -55,7 +55,7 @@ import type {
   LifecycleEvent,
   LifecycleResult,
   LifecycleSessionParams,
-  TurnContext,
+  StepContext,
 } from "./types.js";
 import { mergeReasoningIntent } from "ohbaby-llm";
 import type { ModelState } from "ohbaby-llm";
@@ -178,7 +178,7 @@ async function waitForStepRetry(
 }
 
 function contextPreparationFailure(
-  prepared: PreparedTurn,
+  prepared: PreparedStep,
   forced = false,
 ):
   | {
@@ -581,7 +581,7 @@ export class Lifecycle {
       failedStepAttempts = attempt;
     };
     let pendingStepRetry:
-      | { readonly prepared: PreparedTurn; readonly assistantMessageId: string }
+      | { readonly prepared: PreparedStep; readonly assistantMessageId: string }
       | undefined;
     const recordRetryInterruption = (
       assistantMessageId: string,
@@ -624,8 +624,8 @@ export class Lifecycle {
 
       const isFinalStep = step === maxSteps;
       let assistantMessageId = randomUUID();
-      let stepInput: Parameters<typeof this.prepareTurnWithProgress>[0];
-      let prepared: PreparedTurn;
+      let stepInput: Parameters<typeof this.prepareStepWithProgress>[0];
+      let prepared: PreparedStep;
       try {
         const protectedInputs = await params.currentRunInputs?.beforeStep(
           params.signal,
@@ -703,7 +703,7 @@ export class Lifecycle {
           toolNames,
           tools,
         };
-        prepared = yield* this.prepareTurnWithProgress(stepInput);
+        prepared = yield* this.prepareStepWithProgress(stepInput);
       } catch (error) {
         if (params.signal?.aborted && pendingStepRetry) {
           await recordRetryInterruption(pendingStepRetry.assistantMessageId);
@@ -842,7 +842,7 @@ export class Lifecycle {
         forceRecoveryStep = step;
 
         assistantMessageId = randomUUID();
-        prepared = yield* this.prepareTurnWithProgress({
+        prepared = yield* this.prepareStepWithProgress({
           ...stepInput,
           reminderAnchorId: assistantMessageId,
           force: true,
@@ -1245,7 +1245,7 @@ export class Lifecycle {
           };
         }
 
-        const turn = this.createTurnContext({
+        const turn = this.createStepContext({
           contextScopeId: params.contextScopeId,
           finalResponse,
           finishReason: finalEvent.finishReason ?? "stop",
@@ -1400,7 +1400,7 @@ export class Lifecycle {
       };
 
       parentMessageId = assistantMessage?.id ?? parentMessageId;
-      const turn = this.createTurnContext({
+      const turn = this.createStepContext({
         contextScopeId: params.contextScopeId,
         finalResponse,
         finishReason: finalEvent.finishReason,
@@ -1874,15 +1874,15 @@ export class Lifecycle {
     };
   }
 
-  private createTurnContext(input: {
+  private createStepContext(input: {
     readonly contextScopeId?: string;
     readonly finalResponse: string;
-    readonly finishReason?: TurnContext["finishReason"];
-    readonly prepared: TurnContext["prepared"];
+    readonly finishReason?: StepContext["finishReason"];
+    readonly prepared: StepContext["prepared"];
     readonly sessionId: string;
     readonly step: number;
     readonly toolResults?: readonly ToolCallResult[];
-  }): TurnContext {
+  }): StepContext {
     return {
       contextScopeId: input.contextScopeId,
       finalResponse: input.finalResponse,
@@ -1894,7 +1894,7 @@ export class Lifecycle {
     };
   }
 
-  private createTurnEndEvent(input: TurnContext): LifecycleEvent {
+  private createTurnEndEvent(input: StepContext): LifecycleEvent {
     return {
       type: "turn:end",
       contextScopeId: input.contextScopeId,
@@ -1909,7 +1909,7 @@ export class Lifecycle {
 
   private createContextPreparedEvent(input: {
     readonly contextScopeId?: string;
-    readonly prepared: PreparedTurn;
+    readonly prepared: PreparedStep;
     readonly sessionId: string;
     readonly step: number;
   }): LifecycleEvent {
@@ -1928,18 +1928,18 @@ export class Lifecycle {
     };
   }
 
-  private async *prepareTurnWithProgress(
-    input: PrepareTurnInput & {
+  private async *prepareStepWithProgress(
+    input: PrepareStepInput & {
       readonly step: number;
       readonly runModel: LifecycleSessionParams["runModel"];
     },
-  ): AsyncGenerator<LifecycleEvent, PreparedTurn, void> {
+  ): AsyncGenerator<LifecycleEvent, PreparedStep, void> {
     const { step, ...prepareInput } = input;
     let notifyCompactionStarted: () => void = () => undefined;
     const compactionStarted = new Promise<void>((resolve) => {
       notifyCompactionStarted = resolve;
     });
-    const prepared = this.deps.contextManager.prepareTurn({
+    const prepared = this.deps.contextManager.prepareStep({
       ...prepareInput,
       requestSettings: resolvePreparedRequestSettings(input.runModel.client, {
         modelId: input.modelId,

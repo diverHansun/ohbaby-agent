@@ -348,7 +348,7 @@ describe("serializeForLlm database metadata projection", () => {
 
     // Changed budgets below summary pressure must not redistribute or trim old results.
     limit = 200_000;
-    const prepared = await contextManager.prepareTurn({
+    const prepared = await contextManager.prepareStep({
       sessionId: "session_1",
       directory: process.cwd(),
       modelId: "fixture",
@@ -682,7 +682,7 @@ describe("serializeForLlm database metadata projection", () => {
       sessionId: "session_1",
       toolNames: [],
     });
-    const resumed = await contextManager.prepareTurn({
+    const resumed = await contextManager.prepareStep({
       directory: "/changed",
       modelId: "fake-model",
       promptSnapshot: resumedSnapshot,
@@ -1091,8 +1091,8 @@ it("replays persisted reminder blocks byte-for-byte across SQLite reopen and hid
     toolNames: [],
     tools: undefined,
   };
-  await manager().prepareTurn({ ...input, reminderAnchorId: "abandoned" });
-  const prepared = await manager().prepareTurn({
+  await manager().prepareStep({ ...input, reminderAnchorId: "abandoned" });
+  const prepared = await manager().prepareStep({
     ...input,
     reminderAnchorId: "owner",
   });
@@ -1112,7 +1112,7 @@ it("replays persisted reminder blocks byte-for-byte across SQLite reopen and hid
     bus: createBus(),
     store: createDatabaseMessageStore(),
   });
-  const replay = await manager().prepareTurn({
+  const replay = await manager().prepareStep({
     ...input,
     reminderAnchorId: "later",
   });

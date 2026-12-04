@@ -139,7 +139,7 @@ describe("durable inputs in prepared context", () => {
         },
       },
     });
-    const baseline = await context.prepareTurn({
+    const baseline = await context.prepareStep({
       ...prepare,
       modelOrigin,
       requestSettings: settings("low"),
@@ -189,7 +189,7 @@ describe("durable inputs in prepared context", () => {
     };
     expect(
       (
-        await context.prepareTurn({
+        await context.prepareStep({
           ...wake,
           protectedInputs: [protectedInput],
         })
@@ -216,7 +216,7 @@ describe("durable inputs in prepared context", () => {
       (m) => m.info.id === storedSteer.id,
     );
     if (!realSteer) throw new Error("Expected durable steer");
-    const changed = await context.prepareTurn({
+    const changed = await context.prepareStep({
       ...wake,
       protectedInputs: [protectedInput, realSteer],
     });
@@ -240,7 +240,7 @@ describe("durable inputs in prepared context", () => {
       changed.request.conversationChange,
     );
     for (const id of changed.request.inputIds ?? []) processedInputIds.add(id);
-    const replay = await context.prepareTurn({ ...wake, runId: "run-b" });
+    const replay = await context.prepareStep({ ...wake, runId: "run-b" });
     expect(replay.request.conversationChange?.kind).toBe("reuse");
     const boundary =
       replay.request.settings?.conversationProjection?.updates[0];
@@ -257,7 +257,7 @@ describe("durable inputs in prepared context", () => {
         128000,
         kind,
       );
-      const prepared = await context.prepareTurn({
+      const prepared = await context.prepareStep({
         ...prepare,
         force: true,
         protectedInputs: [protectedInput],
@@ -282,7 +282,7 @@ describe("durable inputs in prepared context", () => {
   );
   it("never replays an unsent old-run input into another run or its summary", async () => {
     const { context, collected } = await setup();
-    const prepared = await context.prepareTurn({
+    const prepared = await context.prepareStep({
       ...prepare,
       runId: "run-b",
       force: true,
@@ -295,7 +295,7 @@ describe("durable inputs in prepared context", () => {
   it("rejects wrong ownership and finite budget overflow without summarizing protected input", async () => {
     const { context, protectedInput, collected } = await setup(100);
     await expect(
-      context.prepareTurn({
+      context.prepareStep({
         ...prepare,
         runId: "run-b",
         protectedInputs: [protectedInput],
@@ -310,7 +310,7 @@ describe("durable inputs in prepared context", () => {
       ),
     };
     await expect(
-      context.prepareTurn({ ...prepare, protectedInputs: [oversized] }),
+      context.prepareStep({ ...prepare, protectedInputs: [oversized] }),
     ).rejects.toThrow("budget");
     expect(JSON.stringify(collected)).not.toContain("protectedprotected");
   });
@@ -365,7 +365,7 @@ it("rejects an oversized batch of individually fitting durable results without l
   const pendingBefore = await inputs.listPending("run-a");
   const batch = await inputs.getMessages("run-a");
   for (const message of batch) {
-    const single = await context.prepareTurn({
+    const single = await context.prepareStep({
       ...prepare,
       force: true,
       protectedInputs: [message],
@@ -378,7 +378,7 @@ it("rejects an oversized batch of individually fitting durable results without l
     );
   }
   await expect(
-    context.prepareTurn({ ...prepare, force: true, protectedInputs: batch }),
+    context.prepareStep({ ...prepare, force: true, protectedInputs: batch }),
   ).rejects.toThrow(/input.*budget/i);
   expect(await inputs.listPending("run-a")).toEqual(pendingBefore);
   expect(pendingBefore).toHaveLength(2);

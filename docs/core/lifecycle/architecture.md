@@ -2,6 +2,8 @@
 
 当前实现由 `lifecycle.ts` 的 `Lifecycle.run` 管理多步循环，私有 `runModelStep` 消费一次模型请求。旧文档中的独立 TurnProcessor/processor.ts 已不存在；本文件按当前源码描述。
 
+一个 run 包含一个或多个模型调用步骤（step）。Goal turn 指经 Goal 准入的一次 run。
+
 ## 职责与依赖
 
 | 组件                      | 职责                                               |
@@ -16,7 +18,7 @@
 ```mermaid
 flowchart TD
   W[RunWorker] --> L[Lifecycle.run]
-  L --> C[Context prepareTurn]
+  L --> C[Context prepareStep]
   C --> M[runModelStep / streamResponse]
   M --> A[耗尽与校验后接受]
   M -->|stepRetry| B[保存失败消息并等待]
@@ -39,7 +41,7 @@ length/filter 有可靠请求终态，但运行失败，不执行该输出中的
 
 ## 状态与恢复约束
 
-- 请求准备、校准和用量都配对同一步的 PreparedTurn。
+- 请求准备、校准和用量都配对同一步的 PreparedStep。
 - 接受前取消不形成可信 Step；接受后取消不抹掉已完成步骤和工具事实。
 - 上下文超长时，当前步骤最多执行一次强制压缩恢复。重发继续使用已消耗的临时故障预算。
 - 切模型通过现有 connectModelInternal，禁止运行中切换，重建 runtime；不改变 session cache 累计账本。

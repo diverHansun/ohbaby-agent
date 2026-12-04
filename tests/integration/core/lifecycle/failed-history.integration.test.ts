@@ -88,7 +88,7 @@ function fixture(
     createRunPromptSnapshot: vi.fn().mockResolvedValue({
       systemPrompt: "",
     }),
-    prepareTurn: vi.fn().mockResolvedValue({
+    prepareStep: vi.fn().mockResolvedValue({
       assembledAt: 1,
       hasSummary: false,
       request: {

@@ -220,8 +220,8 @@ it("isolates pending display reasoning between independent runtimes even with co
       .spyOn(contextModule, "createContextManager")
       .mockImplementation((options) => {
         const context = createContext(options);
-        const prepare = context.prepareTurn.bind(context);
-        vi.spyOn(context, "prepareTurn").mockImplementation((input) => {
+        const prepare = context.prepareStep.bind(context);
+        vi.spyOn(context, "prepareStep").mockImplementation((input) => {
           expect(input.reminderAnchorId).toBe(collidingAssistantId);
           ids.mockImplementation(randomUUID);
           return prepare(input);

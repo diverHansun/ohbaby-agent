@@ -1,6 +1,6 @@
 import {
   createTestContextManager as createContextManager,
-  type TestPrepareTurnInput as PrepareTurnInput,
+  type TestPrepareStepInput as PrepareStepInput,
 } from "../../../fixtures/model-fixtures.js";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
@@ -44,7 +44,7 @@ async function fixture(
   requests: PreparedModelRequest[];
   bus: ReturnType<typeof createBus>;
   setWindow: (value: number) => void;
-  input: PrepareTurnInput;
+  input: PrepareStepInput;
   history: () => ReturnType<MessageManager["listBySession"]>;
 }> {
   const bus = createBus();
@@ -154,11 +154,11 @@ function expectOriginalPartsPreserved(
 async function invokeCompaction(
   f: Awaited<ReturnType<typeof fixture>>,
   entry: (typeof entries)[number],
-  options: Partial<PrepareTurnInput> = {},
+  options: Partial<PrepareStepInput> = {},
 ): Promise<CompactResult> {
   if (entry === "manual")
     return f.manager.compact("s", { ...f.input, ...options });
-  const result = await f.manager.prepareTurn({
+  const result = await f.manager.prepareStep({
     ...f.input,
     ...options,
     force: entry === "force",
@@ -280,7 +280,7 @@ describe("compaction candidate plan", () => {
     );
     if (!protectedInput) throw new Error("Missing protected input fixture");
     f.manager.updateCalibrationFactor("s", 2, 1);
-    const result = await f.manager.prepareTurn({
+    const result = await f.manager.prepareStep({
       ...input,
       runId: "run",
       protectedInputs: [protectedInput],
@@ -530,7 +530,7 @@ describe("compaction candidate plan", () => {
     f.bus.subscribe(ContextEvent.CompactionFinished, (event) => {
       finished.push(event);
     });
-    const result = await f.manager.prepareTurn({
+    const result = await f.manager.prepareStep({
       ...input,
       runId: "run",
       protectedInputs: [protectedInput],
@@ -712,7 +712,7 @@ describe("compaction candidate plan", () => {
       for (let round = 0; round < 4; round++) {
         expect(
           (
-            await f.manager.prepareTurn({
+            await f.manager.prepareStep({
               ...f.input,
               force: false,
               onCompactionStarted: started,
@@ -722,7 +722,7 @@ describe("compaction candidate plan", () => {
         const count = started.mock.calls.length;
         expect(
           (
-            await f.manager.prepareTurn({
+            await f.manager.prepareStep({
               ...f.input,
               force: false,
               onCompactionStarted: started,
@@ -762,11 +762,11 @@ describe("compaction candidate plan", () => {
     const scopeBBefore = await f.messages.listBySession("s", {
       contextScopeId: "scope_b",
     });
-    const a = await f.manager.prepareTurn({ ...f.input, force: false });
+    const a = await f.manager.prepareStep({ ...f.input, force: false });
     expect(a.compaction?.status).toBe("compacted");
     expect(a.usage.currentTokens).toBeGreaterThan(30000);
     const scopeAAfter = await f.history();
-    const b = await f.manager.prepareTurn({
+    const b = await f.manager.prepareStep({
       ...f.input,
       contextScopeId: "scope_b",
       force: false,
@@ -791,7 +791,7 @@ describe("compaction candidate plan", () => {
         .map((message) => message.info.id),
     ).toEqual(scopeBBefore.slice(1).map((message) => message.info.id));
     expect(await f.history()).toEqual(scopeAAfter);
-    const repeated = await f.manager.prepareTurn({
+    const repeated = await f.manager.prepareStep({
       ...f.input,
       contextScopeId: "scope_b",
       force: false,
@@ -810,7 +810,7 @@ describe("compaction candidate plan", () => {
         "child_scope",
       );
       expect(
-        (await f.manager.prepareTurn({ ...f.input, force: false })).compaction
+        (await f.manager.prepareStep({ ...f.input, force: false })).compaction
           ?.status,
       ).toBe("compacted");
       const before = await f.history();
@@ -819,7 +819,7 @@ describe("compaction candidate plan", () => {
         skipped.push(event.reason);
       });
       expect(
-        (await f.manager.prepareTurn({ ...f.input, force: false })).compaction,
+        (await f.manager.prepareStep({ ...f.input, force: false })).compaction,
       ).toBeUndefined();
       expect(skipped).toEqual(["not-needed"]);
       const unforced = await f.manager.compact("s", {
@@ -910,7 +910,7 @@ describe("compaction candidate plan", () => {
         },
       });
       expect(result.usageAfter.currentTokens).toBeGreaterThan(20000);
-      const request = await f.manager.prepareTurn({ ...f.input, force: false });
+      const request = await f.manager.prepareStep({ ...f.input, force: false });
       const wire = JSON.stringify(request.request.messages);
       if (status === "completed") {
         expect(wire).toContain("paired-read");
@@ -925,13 +925,13 @@ describe("compaction candidate plan", () => {
       const f = await fixture(128000, Array<number>(8).fill(6000), 0);
       const started = vi.fn();
       const normal = { ...input, force: false, onCompactionStarted: started };
-      expect((await f.manager.prepareTurn(normal)).compaction?.status).toBe(
+      expect((await f.manager.prepareStep(normal)).compaction?.status).toBe(
         "compacted",
       );
-      await f.manager.prepareTurn(normal);
+      await f.manager.prepareStep(normal);
       expect(started).toHaveBeenCalledOnce();
       if (change === "window") f.setWindow(20000);
-      const result = await f.manager.prepareTurn({
+      const result = await f.manager.prepareStep({
         ...normal,
         force: change === "force",
         requestSettings: {

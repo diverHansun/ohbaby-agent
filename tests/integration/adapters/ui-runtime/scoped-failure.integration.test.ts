@@ -330,7 +330,7 @@ describe("failed child scope and primary run handoff", () => {
             ? DEFAULT_PROVIDER_RETRY_POLICY.maxRetriesPerStep + 1
             : 1,
         );
-        const childPrepared = await contextManager.prepareTurn({
+        const childPrepared = await contextManager.prepareStep({
           sessionId: "shared",
           contextScopeId: "child",
           isSubagent: true,

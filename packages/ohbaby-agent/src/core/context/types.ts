@@ -211,7 +211,7 @@ export interface CompactResult {
   readonly error?: string;
 }
 
-export interface PrepareTurnInput {
+export interface PrepareStepInput {
   readonly promptCacheSessionId?: string;
   readonly sessionScratchDirectory?: string;
   readonly scratchIsWorkingDirectory?: boolean;
@@ -247,7 +247,7 @@ export interface PrepareTurnInput {
   readonly force?: boolean;
 }
 
-export interface PreparedTurn {
+export interface PreparedStep {
   /** The immutable prepared request actually consumed by the provider call. */
   readonly request: PreparedModelRequest;
   readonly usage: ContextUsage;
@@ -283,7 +283,7 @@ export interface ContextManager {
     runModel: ContextModel,
   ): void;
   compact(sessionId: string, options: CompactOptions): Promise<CompactResult>;
-  prepareTurn(input: PrepareTurnInput): Promise<PreparedTurn>;
+  prepareStep(input: PrepareStepInput): Promise<PreparedStep>;
   disposeScope(sessionId: string, contextScopeId: string): void;
   disposeSession(sessionId: string): void;
 }
