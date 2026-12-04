@@ -201,6 +201,9 @@ export class ClientPrompts {
           ...(options?.reasoning === undefined
             ? {}
             : { reasoning: options.reasoning }),
+          ...(options?.images === undefined || options.images.length === 0
+            ? {}
+            : { images: options.images }),
         },
       );
       this.resolve(clientRequestId);

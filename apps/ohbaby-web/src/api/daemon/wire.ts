@@ -268,6 +268,8 @@ export type WebSseEvent =
   | FilesSseEvent;
 
 export interface SubmitPromptRequest {
+  /** Raw base64 bytes the browser read; sent to `/v1/prompts/images`. */
+  readonly images?: readonly import("ohbaby-sdk").UiPromptImage[];
   readonly modelEntryId?: string;
   readonly namingSource?: import("ohbaby-sdk").UiPromptNamingSource;
   readonly reasoning?: UiReasoningConfig;

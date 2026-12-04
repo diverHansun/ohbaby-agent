@@ -1,9 +1,9 @@
 import {
+  type SubmitPromptOptions,
   globalSessionRequestDirectory,
   parseSlashCommandInput,
   resolveSlashCommand,
   SESSION_RUNNING_ERROR_CODE,
-  type SubmitPromptOptions,
   type UiBackendClient,
   type UiCommandCompletion,
   type UiGlobalSession,
