@@ -379,42 +379,51 @@ describe("file tools scheduler integration", () => {
     await expect(fs.readFile(absolutePath, "utf8")).resolves.toBe("hello\n");
   });
 
-  it("checks the observed version on edit and overwrite, then allows either after a fresh read", async () => {
-    const scheduler = createScheduler();
-    const environment = createHostLocalEnvironment(tempRoot);
-    const target = path.join(tempRoot, "note.txt");
-    const call = (
-      toolName: string,
-      params: Record<string, unknown>,
-      sessionId = "main",
-    ) =>
-      scheduler.execute({
-        callId: crypto.randomUUID(),
-        messageId: "message",
-        sessionId,
-        environment,
-        toolName,
-        params: { file_path: target, ...params },
-      });
-    await fs.writeFile(target, "original");
-    expect((await call("read", { limit: 1 })).status).toBe("success");
-    expect((await call("write", { content: "external" }, "other")).status).toBe(
-      "success",
-    );
-    expect(
-      (await call("edit", { old_string: "external", new_string: "ours" })).error
-        ?.message,
-    ).toContain("has changed");
-    expect((await call("write", { content: "ours" })).error?.message).toContain(
-      "has changed",
-    );
-    expect(await fs.readFile(target, "utf8")).toBe("external");
-    expect((await call("read", {})).status).toBe("success");
-    expect((await call("write", { content: "ours" })).status).toBe("success");
-    expect(
-      (await call("edit", { old_string: "ours", new_string: "final" })).status,
-    ).toBe("success");
-  });
+  it.each([
+    { sessionId: "other", contextScopeId: undefined },
+    { sessionId: "main", contextScopeId: "child" },
+  ])(
+    "requires a fresh read after a write from $sessionId / $contextScopeId",
+    async (other) => {
+      const scheduler = createScheduler();
+      const environment = createHostLocalEnvironment(tempRoot);
+      const target = path.join(tempRoot, "note.txt");
+      const call = (
+        toolName: string,
+        params: Record<string, unknown>,
+        scope: { sessionId: string; contextScopeId?: string } = {
+          sessionId: "main",
+        },
+      ): ReturnType<typeof scheduler.execute> =>
+        scheduler.execute({
+          callId: crypto.randomUUID(),
+          messageId: "message",
+          ...scope,
+          environment,
+          toolName,
+          params: { file_path: target, ...params },
+        });
+      await fs.writeFile(target, "original");
+      expect((await call("read", { limit: 1 })).status).toBe("success");
+      expect((await call("write", { content: "external" }, other)).status).toBe(
+        "success",
+      );
+      expect(
+        (await call("edit", { old_string: "external", new_string: "ours" }))
+          .error?.message,
+      ).toContain("has changed");
+      expect(
+        (await call("write", { content: "ours" })).error?.message,
+      ).toContain("has changed");
+      expect(await fs.readFile(target, "utf8")).toBe("external");
+      expect((await call("read", {})).status).toBe("success");
+      expect((await call("write", { content: "ours" })).status).toBe("success");
+      expect(
+        (await call("edit", { old_string: "ours", new_string: "final" }))
+          .status,
+      ).toBe("success");
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "remembers a successful shell read without requiring a specific reading tool",
@@ -458,11 +467,11 @@ describe("file tools scheduler integration", () => {
   it("surfaces failed file creation through ToolScheduler and cleans temporary files", async () => {
     const scheduler = createScheduler();
     const environment = createHostLocalEnvironment(tempRoot);
-    vi.spyOn(fs, "link").mockRejectedValueOnce(new Error("rename failed"));
+    vi.spyOn(fs, "link").mockRejectedValueOnce(new Error("link failed"));
 
     const result = await scheduler.execute({
       runId: "file_test_run",
-      callId: "write_rename_failure",
+      callId: "write_publish_failure",
       environment,
       messageId: "message_1",
       params: {
@@ -474,7 +483,7 @@ describe("file tools scheduler integration", () => {
     });
 
     expect(result.status).toBe("error");
-    expect(result.error?.message).toContain("rename failed");
+    expect(result.error?.message).toContain("link failed");
     await expect(fs.readdir(tempRoot)).resolves.toEqual([]);
   });
 

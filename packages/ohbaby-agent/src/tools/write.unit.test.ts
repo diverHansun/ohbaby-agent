@@ -268,14 +268,14 @@ describe("write file tool", () => {
 
   it("cleans up the same-directory temporary file when publishing fails", async () => {
     const context = createTestContext(tempRoot);
-    vi.spyOn(fs, "link").mockRejectedValueOnce(new Error("rename failed"));
+    vi.spyOn(fs, "link").mockRejectedValueOnce(new Error("link failed"));
 
     await expect(
       createWriteTool().execute(
         { content: "hello\n", file_path: "note.txt" },
         context,
       ),
-    ).rejects.toThrow("rename failed");
+    ).rejects.toThrow("link failed");
 
     await expect(fs.readdir(tempRoot)).resolves.toEqual([]);
   });
