@@ -61,6 +61,11 @@ it("keeps new numeric intent empty while projecting usable runtime limits", asyn
     await readFile(options.modelJsonPath, "utf8"),
   ) as ModelDocument;
   expect(raw.schemaVersion).toBe(2);
+  expect(raw.models[0].mediaCapabilities).toEqual({
+    image: "unknown",
+    audio: "unknown",
+    video: "unknown",
+  });
   expect(raw.models[0].contextWindowTokens).toBeUndefined();
   expect(raw.models[0].maxOutputTokens).toBeUndefined();
   expect(

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { resolve, dirname, join } from "node:path";
 import { z } from "zod";
 import {
+  UNKNOWN_MEDIA_CAPABILITIES,
   capabilitiesFor,
   hasUnsupportedAnthropicEffortPreference,
   ConfigError,
@@ -173,7 +174,7 @@ function requireEntry(document: ModelDocument, id: string): ModelEntry {
   return entry;
 }
 function clearAutomaticCapabilities(entry: ModelEntry): void {
-  delete entry.mediaCapabilities;
+  entry.mediaCapabilities = UNKNOWN_MEDIA_CAPABILITIES;
   if (
     entry.reasoningCapabilitySource === "model-metadata" ||
     entry.reasoningCapabilitySource === "active-probe"
@@ -275,6 +276,7 @@ async function patchEntry(
   patch: UiSettingsModelPatch,
   options: ModelSettingsOptions,
 ): Promise<SecretWrite | undefined> {
+  entry.mediaCapabilities ??= UNKNOWN_MEDIA_CAPABILITIES;
   const {
     apiKey,
     apiKeyEnv,
