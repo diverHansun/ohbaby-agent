@@ -188,6 +188,12 @@ describe("McpClient SDK integration", () => {
         "media",
         {},
         (): CallToolResult => ({
+          structuredContent: {
+            thumb: `data:image/png;base64,${png}`,
+            digest: "example",
+            audio: { data: "AQ==" },
+            video: { blob: "Ag==" },
+          },
           content: [
             { type: "text", text: "picture" },
             { type: "image", mimeType: "image/png", data: png },
@@ -247,6 +253,15 @@ describe("McpClient SDK integration", () => {
       ]);
       if (!output.media) throw new Error("Expected media from the tool");
       const [image, audio, video] = output.media;
+      const structured = output.output?.split("Structured content:\n")[1] ?? "";
+      expect(JSON.parse(structured)).toEqual({
+        thumb: image.path,
+        digest: "example",
+        audio: { data: audio.path },
+        video: { blob: video.path },
+      });
+      expect(output.output).not.toContain(png);
+
       expect((output.output ?? "").slice(0, image.afterText)).toContain(
         "picture",
       );

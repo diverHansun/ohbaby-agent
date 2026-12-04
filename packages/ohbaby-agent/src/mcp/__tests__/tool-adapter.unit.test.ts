@@ -404,6 +404,61 @@ describe("transformMcpResult", () => {
     });
   });
 
+  it.each([3, 640 * 1024, 10 * 1024 * 1024 + 1])(
+    "omits a %i-byte media mirror without losing neighbouring JSON or ordinary prose",
+    (size) => {
+      const encoded = Buffer.alloc(size, 250).toString("base64");
+      const structured = {
+        preview: `data:video/mp4;base64,${encoded}`,
+        data: encoded,
+        label: "clip",
+        nested: [null, false, 7],
+      };
+      const text = JSON.stringify(structured, null, 2);
+      const prose = "An unrelated data URL: data:video/mp4;base64,AAAA";
+      const output =
+        transformMcpResult(
+          {
+            content: [
+              {
+                type: "resource",
+                resource: {
+                  uri: "memo://clip",
+                  mimeType: "video/mp4",
+                  blob: encoded,
+                },
+              },
+              { type: "text", text },
+              { type: "text", text: prose },
+            ],
+            structuredContent: structured,
+          },
+          { serverName: "fixture", toolName: "media" },
+        ).output ?? "";
+      expect(output.includes(encoded)).toBe(false);
+      expect(output).toContain('"label": "clip"');
+      expect(output).toContain(prose);
+      expect(output).not.toContain("Structured content:");
+      expect(output.length).toBeLessThan(1000);
+    },
+  );
+
+  it("recognizes a scalar media mirror and preserves normal prose containing the same letters", () => {
+    const encoded = "AQI=";
+    const result = transformMcpResult(
+      {
+        structuredContent: encoded,
+        content: [
+          { type: "audio", mimeType: "audio/wav", data: encoded },
+          { type: "text", text: encoded },
+          { type: "text", text: "Literal example AQI= is prose." },
+        ],
+      },
+      { serverName: "s", toolName: "audio" },
+    );
+    expect(result.output?.split("\n")).not.toContain(encoded);
+    expect(result.output).toContain("Literal example AQI= is prose.");
+  });
   it("marks MCP error results in metadata for callers that inspect raw transforms", () => {
     expect(
       transformMcpResult(

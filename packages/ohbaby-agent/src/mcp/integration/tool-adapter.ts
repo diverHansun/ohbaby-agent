@@ -11,6 +11,11 @@ import {
   persistMcpBinaries,
   type RenderedMcpBlock,
 } from "./content-renderer.js";
+import {
+  mediaMirrors,
+  replaceMediaValue,
+  replaceMediaInText,
+} from "./media-mirrors.js";
 import { McpToolExecutionError } from "../errors.js";
 import type {
   McpCallToolResult,
@@ -70,7 +75,29 @@ function finishResult(
   rendered: readonly RenderedMcpBlock[],
 ): ToolExecutionResult {
   const contentTypes = blocks.map((block) => block.type);
-  const blocksWithStructuredText = [...rendered];
+  const mirrors =
+    result.structuredContent !== undefined ||
+    rendered.some(
+      (block) => block.contentText && /^\s*[[{"]/u.test(block.contentText),
+    )
+      ? mediaMirrors(blocks, rendered)
+      : new Map<string, string>();
+  const blocksWithStructuredText = rendered.map((block) => {
+    if (!block.contentText) return block;
+    const text =
+      block.contentText === result.structuredContent
+        ? replaceMediaValue(block.contentText, mirrors)
+        : replaceMediaInText(block.contentText, mirrors);
+    if (text === block.contentText) return block;
+    // Embedded text resources may have a resource heading before their content.
+    return {
+      ...block,
+      text:
+        block.text.slice(0, block.text.length - block.contentText.length) +
+        text,
+      contentText: text,
+    };
+  });
   const metadata: Record<string, unknown> = {
     contentTypes,
     server: context.serverName,
@@ -84,8 +111,16 @@ function finishResult(
   if (result.structuredContent !== undefined) {
     metadata.hasStructuredContent = true;
     try {
-      const serialized = JSON.stringify(result.structuredContent);
-      const texts = rendered.flatMap(({ contentText }) =>
+      const serialized = JSON.stringify(
+        result.structuredContent,
+        mirrors.size
+          ? (_key: string, value: unknown): unknown =>
+              typeof value === "string"
+                ? replaceMediaValue(value, mirrors)
+                : value
+          : undefined,
+      );
+      const texts = blocksWithStructuredText.flatMap(({ contentText }) =>
         contentText === undefined ? [] : [contentText],
       );
       if (!isStructuredContentText(texts, serialized)) {
