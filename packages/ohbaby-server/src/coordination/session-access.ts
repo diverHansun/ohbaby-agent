@@ -202,13 +202,10 @@ export async function sessionFilesForClient<T>(
   }
 }
 
-export async function sessionReadForClient(
-  input: Access & {
-    readonly query: UiSessionHistoryQuery;
-    readonly kind: "getSessionView" | "getSessionHistory" | "getSessionControl";
-  },
-): Promise<UiSessionView | UiSessionHistory | UiSessionControl> {
-  const source = requiredSource(input.backend);
+export async function readBoundSession<T>(
+  input: Access & { readonly query: UiSessionScope },
+  read: () => Promise<T>,
+): Promise<{ readonly result: T; readonly binding: UiPermissionBinding }> {
   const binding = capture(input, input.query);
   if (binding.rootSessionId !== input.query.sessionId)
     throw permissionError(
@@ -217,10 +214,23 @@ export async function sessionReadForClient(
     );
   await validateRoot(input.backend, input.query.sessionId);
   recheck(input, binding);
-  const result = await source[input.kind](input.query);
+  const result = await read();
   recheck(input, binding);
   await validateRoot(input.backend, input.query.sessionId);
   recheck(input, binding);
+  return { result, binding };
+}
+
+export async function sessionReadForClient(
+  input: Access & {
+    readonly query: UiSessionHistoryQuery;
+    readonly kind: "getSessionView" | "getSessionHistory" | "getSessionControl";
+  },
+): Promise<UiSessionView | UiSessionHistory | UiSessionControl> {
+  const source = requiredSource(input.backend);
+  const { result, binding } = await readBoundSession<
+    UiSessionView | UiSessionHistory | UiSessionControl
+  >(input, () => source[input.kind](input.query));
   const version = "version" in result ? result.version : result;
   if (
     version.runtimeEpoch !== input.epoch ||

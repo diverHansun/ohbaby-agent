@@ -14,6 +14,7 @@ import {
   createOrReuseClientSession,
   parseSessionCreationOptions,
   parseSessionQuery,
+  readBoundSession,
   sessionReadForClient,
   sessionRecoveryCapability,
 } from "../../../coordination/session-access.js";
@@ -54,6 +55,39 @@ export function registerSessionReadRoutes(
   app: Hono,
   ctx: DaemonRouteContext,
 ): void {
+  app.get(
+    "/v1/sessions/:id/messages/:messageId/images/:imageId",
+    async (context) => {
+      const authorization = ctx.authorizePromptMutation(context);
+      if ("response" in authorization) return authorization.response;
+      const query = parseSessionQuery({
+        sessionId: context.req.param("id"),
+        runtimeEpoch: context.req.query("runtimeEpoch"),
+        bindingGeneration: Number(context.req.query("bindingGeneration")),
+      });
+      const backend = ctx.options.backend;
+      const { result } = await readBoundSession(
+        {
+          backend,
+          clientId: authorization.clientId,
+          epoch: ctx.permissionEpoch,
+          query,
+          views: ctx.clientViews,
+        },
+        async () =>
+          backend.readPromptImage?.(
+            query.sessionId,
+            context.req.param("messageId"),
+            context.req.param("imageId"),
+          ),
+      );
+      if (!result) return context.json(webErrorBody("Image not found"), 404);
+      context.header("Content-Type", result.mimeType);
+      context.header("X-Content-Type-Options", "nosniff");
+      context.header("Cache-Control", "no-store");
+      return context.body(new Uint8Array(result.bytes));
+    },
+  );
   app.get("/v1/sessions/:id/side-chats", async (context) => {
     const authorization = ctx.authorizePromptMutation(context);
     if ("response" in authorization) return authorization.response;

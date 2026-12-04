@@ -794,6 +794,68 @@ export function createOpenApiDocument(
     },
   };
 
+  const promptRoute = (imageUpload: boolean): Record<string, unknown> => ({
+    post: {
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: imageUpload
+                ? ["text", "clientRequestId", "images"]
+                : ["text", "clientRequestId"],
+              properties: {
+                text: imageUpload ? string : { type: "string", minLength: 1 },
+                ...(imageUpload
+                  ? {
+                      images: {
+                        type: "array",
+                        minItems: 1,
+                        items: {
+                          type: "object",
+                          required: ["name", "mimeType", "data"],
+                          properties: {
+                            name: string,
+                            mimeType: {
+                              enum: [
+                                "image/png",
+                                "image/jpeg",
+                                "image/gif",
+                                "image/webp",
+                              ],
+                            },
+                            data: { type: "string", contentEncoding: "base64" },
+                          },
+                        },
+                      },
+                    }
+                  : {}),
+                clientRequestId: { type: "string", minLength: 1 },
+                sessionId: { type: "string", minLength: 1 },
+                modelEntryId: {
+                  type: "string",
+                  minLength: 1,
+                  description:
+                    "Overrides this submission; a new session also saves it as its model.",
+                },
+                reasoning: ref("ReasoningConfig"),
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        "202": {
+          description: "Prompt accepted for asynchronous execution",
+        },
+      },
+      summary: imageUpload
+        ? "Submit a prompt with images (10 MiB each, 20 MiB total)"
+        : "Submit a prompt",
+    },
+  });
+
   return {
     info: {
       title: "ohbaby local daemon API",
@@ -1319,37 +1381,25 @@ export function createOpenApiDocument(
           summary: "Update daemon permission state",
         },
       },
-      "/v1/prompts": {
-        post: {
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: {
-                  type: "object",
-                  required: ["text", "clientRequestId"],
-                  properties: {
-                    text: { type: "string", minLength: 1 },
-                    clientRequestId: { type: "string", minLength: 1 },
-                    sessionId: { type: "string", minLength: 1 },
-                    modelEntryId: {
-                      type: "string",
-                      minLength: 1,
-                      description:
-                        "Overrides this submission; a new session also saves it as its model.",
-                    },
-                    reasoning: ref("ReasoningConfig"),
-                  },
-                },
-              },
-            },
-          },
+      "/v1/prompts": promptRoute(false),
+      "/v1/prompts/images": promptRoute(true),
+      "/v1/sessions/{id}/messages/{messageId}/images/{imageId}": {
+        get: {
+          summary: "Preview an image in a message in the selected session",
+          parameters: [
+            ...recoveryParameters,
+            ...["id", "messageId", "imageId"].map((name) => ({
+              name,
+              in: "path",
+              required: true,
+              schema: string,
+            })),
+          ],
           responses: {
-            "202": {
-              description: "Prompt accepted for asynchronous execution",
-            },
+            ...recoveryResponses,
+            "200": { description: "Image bytes", content: { "image/*": {} } },
+            "404": { description: "Image not found in the message" },
           },
-          summary: "Submit a prompt",
         },
       },
       "/v1/prompts/{id}": {

@@ -29,6 +29,7 @@ async function fixture(
   sessions: UiSessionIndexEntry[];
   hellos: UiPermissionBinding[];
   submit: (id: string, sessionId?: string) => Promise<Response>;
+  request: (path: string, init?: RequestInit) => Promise<Response>;
   query: (binding: UiPermissionBinding) => Promise<Response>;
   select: (sessionId: string) => Promise<Response>;
   dispose: () => Promise<void>;
@@ -96,6 +97,8 @@ async function fixture(
     backend,
     sessions,
     hellos,
+    request: (path, init) =>
+      Promise.resolve(app.app.request(path, { headers, ...init })),
     submit: (id, sessionId) =>
       Promise.resolve(
         app.app.request(transport === "REST" ? "/v1/prompts" : "/api/rpc", {
@@ -138,6 +141,70 @@ async function fixture(
 describe.each(["REST", "RPC"] as const)(
   "%s prompt admission bindings",
   (transport) => {
+    it("forwards image-only prompts above the normal body limit on the upload route", async () => {
+      const test = await fixture(transport, false);
+      const receipt: UiPromptReceipt = {
+        promptId: "p",
+        clientRequestId: "upload",
+        userMessageId: "m",
+        sessionId: "root",
+        status: "queued",
+        createdAt: timestamp,
+      };
+      const accept = vi.fn(() => Promise.resolve(receipt));
+      test.backend.submitPromptAccepted = accept;
+      const image = {
+        name: "photo.jpg",
+        mimeType: "image/jpeg",
+        data: Buffer.alloc(1024 * 1024).toString("base64"),
+      };
+      const options = { clientRequestId: "upload", images: [image] };
+      const rpc = {
+        id: "rpc",
+        clientId: "client",
+        method: "submitPromptAccepted",
+        params: ["", options],
+      };
+      const request = {
+        method: "POST",
+        body: JSON.stringify(
+          transport === "REST" ? { text: "", ...options } : rpc,
+        ),
+      };
+      try {
+        expect(
+          (
+            await test.request(
+              transport === "REST" ? "/v1/prompts" : "/api/rpc",
+              request,
+            )
+          ).status,
+        ).toBe(413);
+        const uploadPath =
+          transport === "REST"
+            ? "/v1/prompts/images"
+            : "/api/rpc/prompt-images";
+        const response = await test.request(uploadPath, request);
+        await expect(response.json()).resolves.toMatchObject({ ok: true });
+        expect(accept).toHaveBeenCalledWith(
+          "",
+          expect.objectContaining(options),
+        );
+        const invalid = { ...rpc, method: "getSnapshot" };
+        expect(
+          (
+            await test.request(uploadPath, {
+              method: "POST",
+              body: JSON.stringify(invalid),
+            })
+          ).status,
+        ).toBe(400);
+        expect(accept).toHaveBeenCalledTimes(1);
+      } finally {
+        await test.dispose();
+      }
+    });
+
     it.each([true, false])(
       "publishes a queryable binding after rejected admission (fresh=%s)",
       async (fresh) => {
@@ -225,3 +292,41 @@ describe.each(["REST", "RPC"] as const)(
     });
   },
 );
+
+it("serves image bytes only for the selected session and specified message", async () => {
+  const test = await fixture("REST", false);
+  const read = vi.fn((sessionId: string, messageId: string, imageId: string) =>
+    Promise.resolve(
+      sessionId === "root" && messageId === "m1" && imageId === "i1"
+        ? { bytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" }
+        : undefined,
+    ),
+  );
+  test.backend.readPromptImage = read;
+  const binding = test.hellos[0];
+  const query = new URLSearchParams({
+    runtimeEpoch: binding.permissionEpoch,
+    bindingGeneration: String(binding.bindingGeneration),
+  });
+  const route = (sessionId: string, msg = "m1"): string =>
+    `/v1/sessions/${sessionId}/messages/${msg}/images/i1?${query.toString()}`;
+  try {
+    expect((await test.request(route("root"), { headers: {} })).status).toBe(
+      401,
+    );
+    expect((await test.request(route("other"))).status).toBe(409);
+    expect(read).not.toHaveBeenCalled();
+    const image = await test.request(route("root"));
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toBe("image/png");
+    expect(Array.from(new Uint8Array(await image.arrayBuffer()))).toEqual([
+      1, 2, 3,
+    ]);
+    expect((await test.request(route("root", "m2"))).status).toBe(404);
+    await test.select("other");
+    expect((await test.request(route("root"))).status).toBe(409);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    await test.dispose();
+  }
+});

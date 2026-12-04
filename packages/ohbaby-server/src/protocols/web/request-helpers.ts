@@ -1,6 +1,7 @@
 import {
   inferConnectModelInterfaceProvider,
   isConnectModelInterfaceProvider,
+  PROMPT_IMAGES_TOTAL_MAX_BYTES,
   SESSION_MOVED_ERROR_CODE,
   SIDE_CHAT_UNSUPPORTED_ERROR_CODE,
   type UiBackendClient,
@@ -18,6 +19,9 @@ import {
 export const CLIENT_ID_HEADER = "x-ohbaby-client-id";
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+
+export const MAX_IMAGE_PROMPT_BODY_BYTES =
+  Math.ceil(PROMPT_IMAGES_TOTAL_MAX_BYTES / 3) * 4 + MAX_REQUEST_BODY_BYTES;
 
 export const DEFAULT_WEB_STARTUP_INTENT: DaemonStartupIntent = {
   startupSessionMode: { type: "fresh" },
@@ -290,7 +294,10 @@ export function scheduleAfterResponse(
   }, 0);
 }
 
-export async function readRequestTextWithLimit(request: Request): Promise<
+export async function readRequestTextWithLimit(
+  request: Request,
+  limit = MAX_REQUEST_BODY_BYTES,
+): Promise<
   | {
       readonly body: string;
       readonly ok: true;
@@ -302,7 +309,7 @@ export async function readRequestTextWithLimit(request: Request): Promise<
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const bytes = Number(contentLength);
-    if (Number.isFinite(bytes) && bytes > MAX_REQUEST_BODY_BYTES) {
+    if (Number.isFinite(bytes) && bytes > limit) {
       return { ok: false };
     }
   }
@@ -323,7 +330,7 @@ export async function readRequestTextWithLimit(request: Request): Promise<
       return { body, ok: true };
     }
     bytes += value.byteLength;
-    if (bytes > MAX_REQUEST_BODY_BYTES) {
+    if (bytes > limit) {
       await reader.cancel();
       return { ok: false };
     }
@@ -331,7 +338,10 @@ export async function readRequestTextWithLimit(request: Request): Promise<
   }
 }
 
-export async function readJsonWithLimit(request: Request): Promise<
+export async function readJsonWithLimit(
+  request: Request,
+  limit = MAX_REQUEST_BODY_BYTES,
+): Promise<
   | {
       readonly ok: true;
       readonly value: unknown;
@@ -342,7 +352,7 @@ export async function readJsonWithLimit(request: Request): Promise<
       readonly status: number;
     }
 > {
-  const body = await readRequestTextWithLimit(request);
+  const body = await readRequestTextWithLimit(request, limit);
   if (!body.ok) {
     return {
       message: "Request body is too large",
