@@ -13,12 +13,13 @@ export function statusSettingsRows(data: Record<string, unknown> | null): {
     },
     {
       label: "permission",
-      value:
-        level === "default"
-          ? "Ask"
-          : level === "full-access"
-            ? "Full access"
-            : "Unavailable",
+      value: permissionLevelLabel(level),
     },
   ];
+}
+
+export function permissionLevelLabel(level: unknown): string {
+  if (level === "default") return "Ask for approval";
+  if (level === "full-access") return "Full access";
+  return "Unavailable";
 }

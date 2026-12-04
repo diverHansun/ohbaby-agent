@@ -1,3 +1,4 @@
+import { permissionLevelLabel } from "../../api/daemon/status-settings.js";
 import type {
   UiBackendClient,
   UiGoal,
@@ -541,7 +542,7 @@ export function Composer(props: {
           skillName={skillName}
           ariaLabel={
             props.model.mode && props.model.permissionLevel
-              ? `Message, ${props.model.mode} mode, ${props.model.permissionLevel} permission`
+              ? `Message, ${props.model.mode} mode, permission: ${permissionLevelLabel(props.model.permissionLevel)}`
               : "Message"
           }
           placeholder={composerPlaceholder(

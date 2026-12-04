@@ -1518,7 +1518,7 @@ describe("OhbabyTerminalApp", () => {
     );
 
     await flush();
-    expect(app.lastFrame()).toContain("Auto · Ask");
+    expect(app.lastFrame()).toContain("Auto · Ask for approval");
     expect(app.lastFrame()).not.toContain("session_1");
     expect(app.lastFrame()).toContain("4% 38.4k/1m");
     expect(app.lastFrame()).not.toContain("status: idle | session:");
@@ -1666,7 +1666,7 @@ describe("OhbabyTerminalApp", () => {
     expect(app.lastFrame()).toContain("Hello");
     expect(app.lastFrame()).not.toContain("Hellolo");
     expect(app.lastFrame()).not.toContain("ohbaby");
-    expect(app.lastFrame()).toContain("Auto · Ask");
+    expect(app.lastFrame()).toContain("Auto · Ask for approval");
     expect(app.lastFrame()).not.toContain("session_stream");
     expect(app.lastFrame()).not.toContain("status: idle | session:");
   });
@@ -1851,7 +1851,7 @@ describe("OhbabyTerminalApp", () => {
     );
 
     await flush();
-    expect(app.lastFrame()).toContain("Auto · Ask");
+    expect(app.lastFrame()).toContain("Auto · Ask for approval");
     expect(app.lastFrame()).not.toContain("session_1");
     expect(app.lastFrame()).not.toContain("status: running");
     expect(app.lastFrame()).not.toContain("run_raw_123");
@@ -1925,7 +1925,7 @@ describe("OhbabyTerminalApp", () => {
 
     await waitForFrame(app, (frame) => frame.includes("provider failed"));
     expect(app.lastFrame()).toContain("PROVIDER_FAILED");
-    expect(app.lastFrame()).toContain("Auto · Ask");
+    expect(app.lastFrame()).toContain("Auto · Ask for approval");
     expect(app.lastFrame()).not.toContain("session_1");
   });
 
@@ -2989,7 +2989,7 @@ describe("OhbabyTerminalApp", () => {
     expect(app.lastFrame()).not.toContain(
       "Source history before failed switch",
     );
-    expect(app.lastFrame()).not.toContain("Auto · Ask");
+    expect(app.lastFrame()).not.toContain("Auto · Ask for approval");
     expect(client.getSessionView).toHaveBeenLastCalledWith(
       expect.objectContaining({ sessionId: "session_2" }),
     );
@@ -3073,7 +3073,7 @@ describe("OhbabyTerminalApp", () => {
     expect(app.lastFrame()).not.toContain(
       "Source history before mismatched switch",
     );
-    expect(app.lastFrame()).not.toContain("Auto · Ask");
+    expect(app.lastFrame()).not.toContain("Auto · Ask for approval");
     expect(client.getSessionView).toHaveBeenLastCalledWith(
       expect.objectContaining({ sessionId: "session_2" }),
     );

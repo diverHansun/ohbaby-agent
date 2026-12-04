@@ -869,7 +869,7 @@ describe("ohbaby-web eventReducer", () => {
           kind: "data",
           subject: "status",
         },
-        text: "status\nsession: session_1\nmode: Auto\npermission: Ask",
+        text: "status\nsession: session_1\nmode: Auto\npermission: Ask for approval",
       },
     ]);
   });

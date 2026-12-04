@@ -1,12 +1,12 @@
 # 每场对话各自保存模式和权限
 
-在同一个工作区打开 A、B 两个聊天。你可以让 A 使用 Plan 和 Full access，让 B 使用 Auto 和 Ask。切换标签、刷新页面、恢复会话后，各自的设置仍然有效。
+在同一个工作区打开 A、B 两个聊天。你可以让 A 使用 Plan 和 Full access，让 B 使用 Auto 和 Ask for approval。切换标签、刷新页面、恢复会话后，各自的设置仍然有效。
 
 | 想做什么 | 在哪里操作 | 影响什么 |
 | --- | --- | --- |
 | 改工作模式 | 在输入框按现有的 **Shift+Tab** | 当前会话在 Auto 和 Plan 之间切换 |
-| 改权限 | 在当前会话的**权限卡片**选择 Ask 或 Full access | 当前会话运行工具时是否需要审批。权限切换没有快捷键 |
-| 查看状态 | 执行 `/status` | 分两行显示，如 `Mode  Plan`、`Permission  Ask` |
+| 改权限 | 在当前会话的**权限卡片**选择 Ask for approval 或 Full access | 当前会话运行工具时是否需要审批。权限切换没有快捷键 |
+| 查看状态 | 执行 `/status` | 分两行显示，如 `Mode  Plan`、`Permission  Ask for approval` |
 
 ## 两个实施阶段
 

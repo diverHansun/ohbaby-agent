@@ -260,8 +260,8 @@ describe("ohbaby-web slash commands UI helpers", () => {
   });
 
   it.each([
-    ["auto", "default", "Auto", "Ask"],
-    ["plan", "default", "Plan", "Ask"],
+    ["auto", "default", "Auto", "Ask for approval"],
+    ["plan", "default", "Plan", "Ask for approval"],
     ["auto", "full-access", "Auto", "Full access"],
     ["plan", "full-access", "Plan", "Full access"],
     [undefined, undefined, "Unavailable", "Unavailable"],

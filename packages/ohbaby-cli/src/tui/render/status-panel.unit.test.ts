@@ -54,7 +54,7 @@ describe("renderStatusPanel", () => {
     expect(panel).toContain("│ Runtime  idle");
     expect(panel).toContain("│ Session  session_1");
     expect(panel).toContain("│ Mode     Auto");
-    expect(panel).toContain("│ Permission Ask");
+    expect(panel).toContain("│ Permission Ask for approval");
     expect(panel).toContain("│ Model    GPT-5.5");
     expect(panel).toContain("│ Context  38.4K / 1M (4%)");
     expect(panel).toContain("│ Cache    last request 80% · session 61%");
@@ -71,8 +71,8 @@ describe("renderStatusPanel", () => {
   });
 
   it.each([
-    ["auto", "default", "Auto", "Ask"],
-    ["plan", "default", "Plan", "Ask"],
+    ["auto", "default", "Auto", "Ask for approval"],
+    ["plan", "default", "Plan", "Ask for approval"],
     ["auto", "full-access", "Auto", "Full access"],
     ["plan", "full-access", "Plan", "Full access"],
   ])(

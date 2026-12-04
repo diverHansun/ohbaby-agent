@@ -1,3 +1,4 @@
+import { permissionLevelLabel } from "../../api/daemon/status-settings.js";
 import { Check, Ellipsis, Hand, ShieldAlert } from "lucide-react";
 import type { UiPermissionLevel } from "ohbaby-sdk";
 import type { MouseEvent, ReactElement } from "react";
@@ -106,13 +107,13 @@ function FullAccessConfirmDialog(props: {
 const PERMISSION_LEVELS = [
   {
     level: "default",
-    label: "Ask for approval",
+    label: permissionLevelLabel("default"),
     description: "Ask before running commands or editing files",
     Icon: Hand,
   },
   {
     level: "full-access",
-    label: "Full access",
+    label: permissionLevelLabel("full-access"),
     description: "Run commands and edit files without asking",
     Icon: ShieldAlert,
   },

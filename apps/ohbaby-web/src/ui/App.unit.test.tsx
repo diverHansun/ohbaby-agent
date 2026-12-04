@@ -3597,6 +3597,9 @@ describe("OhbabyWebApp slash command interactions", () => {
       "Permissions: Ask for approval",
     );
     expect(permissionButton?.textContent).toBe("Ask for approval");
+    expect(
+      app.container.querySelector("textarea")?.getAttribute("aria-label"),
+    ).toBe("Message, auto mode, permission: Ask for approval");
     expect(permissionButton?.querySelector("svg")).not.toBeNull();
     expect(app.container.querySelector(".ohb-mode-button")).toBeNull();
     await clickButton(app.container, "Permissions: Ask for approval");

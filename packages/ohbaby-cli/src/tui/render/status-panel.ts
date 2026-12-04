@@ -190,7 +190,7 @@ export function executionModeLabel(mode: unknown): string {
 }
 
 export function permissionLevelLabel(level: unknown): string {
-  if (level === "default") return "Ask";
+  if (level === "default") return "Ask for approval";
   if (level === "full-access") return "Full access";
   return "Unavailable";
 }

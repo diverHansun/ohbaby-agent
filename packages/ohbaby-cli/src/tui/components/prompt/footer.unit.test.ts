@@ -105,7 +105,7 @@ describe("footer current configuration", () => {
     expect(rows).toHaveLength(2);
     expect(rows.every((row) => visibleWidth(row) <= width)).toBe(true);
     if (width >= 60) {
-      expect(rows[0]).toMatch(/Auto · Ask$/);
+      expect(rows[0]).toMatch(/Auto · Ask for approval$/);
       expect(rows[1]).toMatch(/high\s+0.2% 2k\/1m$/);
     }
     expect(rows.join("\n")).not.toMatch(/Permission|Context|effort/);

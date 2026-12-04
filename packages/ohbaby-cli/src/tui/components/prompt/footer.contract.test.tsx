@@ -43,7 +43,7 @@ describe("prompt two-line footer", () => {
       );
       const frame = app.lastFrame() ?? "";
       const rows = frame.split("\n");
-      expect(rows.at(-2)).toMatch(/Auto · Ask$/);
+      expect(rows.at(-2)).toMatch(/Auto · Ask for approval$/);
       expect(rows.at(-1)).toMatch(/chosen-model · high\s+0.2% 2k\/1m$/);
       expect(
         rows.every((row) => visibleWidth(row) <= layout.contentWidth),

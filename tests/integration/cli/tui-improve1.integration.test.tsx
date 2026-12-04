@@ -90,7 +90,7 @@ describe("improve-1 full Ink App", () => {
         expect(text).toContain("/review/中文-project");
         expect(text).toContain("review-model · high");
         expect(text).toContain("0.2% 2k/1m");
-        expect(text).toContain("Auto · Ask");
+        expect(text).toContain("Auto · Ask for approval");
         expect(text).toContain("Review task 1");
         expect(text).toMatch(/Synthetic notice remains\s+visible/u);
         expect(text).not.toContain("INTERNAL_OBSERVATION_DO_NOT_DISPLAY");
