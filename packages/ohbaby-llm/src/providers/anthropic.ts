@@ -5,6 +5,7 @@ import { normalizeReplayToolCallIds } from "./tool-call-id.js";
 import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import { ProviderStreamEofError } from "./stream-errors.js";
 import { isDeepStrictEqual } from "node:util";
+import { toolMediaLabel } from "./media-parts.js";
 import { toolResultText } from "./tool-result-text.js";
 import { ModelRequestValidationError } from "./request-validation-error.js";
 import Anthropic from "@anthropic-ai/sdk";
@@ -17,6 +18,8 @@ import type {
   TextBlockParam,
   Tool,
   ToolResultBlockParam,
+  ImageBlockParam,
+  Base64ImageSource,
   ToolUseBlockParam,
 } from "@anthropic-ai/sdk/resources/messages";
 import type {
@@ -33,7 +36,11 @@ import {
   type NativeAnthropicBlock,
   type ModelOrigin,
 } from "./native-state.js";
-import type { ConversationUpdate, ModelMessage } from "./types.js";
+import type {
+  ConversationUpdate,
+  ModelMessage,
+  ModelMediaPart,
+} from "./types.js";
 import type {
   CreateInterfaceProviderOptions,
   InterfaceProviderFinishReason,
@@ -111,33 +118,99 @@ function normalizeTextBlocks(
   return textBlocks.length > 1 ? textBlocks : (textBlocks[0]?.text ?? "");
 }
 
-function normalizeToolResultContent(content: unknown): string {
-  if (typeof content === "string") return toolResultText(content);
-  if (content === null || content === undefined) return toolResultText("");
+type MediaSource =
+  | { type: "url"; url: string }
+  | { type: "base64"; media_type: string; data: string };
 
-  if (Array.isArray(content)) {
-    const textContent = content
-      .filter(isTextPart)
-      .map((part) => part.text)
-      .join("");
-    if (textContent || content.every(isTextPart)) {
-      return toolResultText(textContent);
-    }
+function mediaSource(url: string): MediaSource {
+  if (!url.startsWith("data:")) return { type: "url", url };
+  const end = url.indexOf(",");
+  const header = url.slice(5, end);
+  if (end < 0 || !header.endsWith(";base64"))
+    throw new Error("Expected a base64 media data URL for Anthropic provider.");
+  return {
+    type: "base64",
+    media_type: header.slice(0, -7),
+    data: url.slice(end + 1),
+  };
+}
+
+function imageBlock(
+  part: Extract<ModelMediaPart, { type: "image_url" }>,
+): ImageBlockParam {
+  const source = mediaSource(part.image_url.url);
+  if (source.type === "url") return { type: "image", source };
+  return {
+    type: "image",
+    source: {
+      ...source,
+      media_type: source.media_type as Base64ImageSource["media_type"],
+    },
+  };
+}
+
+function extendedBlock(
+  part: Exclude<ModelMediaPart, { type: "image_url" }>,
+): ContentBlockParam {
+  // Audio and video are provider extensions to the Messages wire format.
+  const block =
+    part.type === "video_url"
+      ? { type: "video", source: mediaSource(part.video_url.url) }
+      : {
+          type: "audio",
+          source: {
+            type: "base64",
+            media_type:
+              part.input_audio.format === "mp3" ? "audio/mpeg" : "audio/wav",
+            data: part.input_audio.data,
+          },
+        };
+  return block as ContentBlockParam;
+}
+
+function userContent(
+  content: Extract<ModelMessage, { role: "user" }>["content"],
+): string | ContentBlockParam[] {
+  if (
+    typeof content === "string" ||
+    !content.some(
+      (p) =>
+        p.type === "image_url" ||
+        p.type === "input_audio" ||
+        p.type === "video_url",
+    )
+  )
+    return normalizeTextBlocks(content, "user message");
+  const blocks: ContentBlockParam[] = [];
+  for (const part of content) {
+    if (part.type === "image_url") blocks.push(imageBlock(part));
+    else if (part.type === "input_audio" || part.type === "video_url")
+      blocks.push(extendedBlock(part));
+    else if (part.type === "text" && part.text)
+      blocks.push({ type: "text", text: part.text });
   }
+  return blocks;
+}
 
-  return JSON.stringify(
-    Array.isArray(content)
-      ? content.map((part: unknown) => {
-          if (typeof part !== "object" || part === null) return part;
-          return Object.fromEntries(
-            Object.entries(part).map(([key, value]) => [
-              key === "cacheControl" ? "cache_control" : key,
-              value,
-            ]),
-          );
-        })
-      : content,
-  );
+function toolContent(
+  message: Extract<ModelMessage, { role: "tool" }>,
+  sidecar: ContentBlockParam[],
+): ToolResultBlockParam["content"] {
+  if (typeof message.content === "string")
+    return toolResultText(message.content);
+  const native: (TextBlockParam | ImageBlockParam)[] = [];
+  const extensions: ContentBlockParam[] = [];
+  for (const part of message.content) {
+    if (part.type === "image_url") native.push(imageBlock(part));
+    else if (part.type === "text") {
+      if (part.text) native.push({ type: "text", text: part.text });
+    } else extensions.push(extendedBlock(part));
+  }
+  const label = toolMediaLabel(message.callId);
+  if (extensions.length) sidecar.push(label, ...extensions);
+  if (native.every((block) => block.type === "text"))
+    return toolResultText(native.map((block) => block.text).join(""));
+  return [label, ...native];
 }
 
 function convertAssistantContent(
@@ -206,7 +279,9 @@ function convertMessages(
   const anthropicMessages = converted.messages;
   let pendingToolResults: ToolResultBlockParam[] = [];
 
-  const appendUserText = (content: string | TextBlockParam[]): void => {
+  let sidecar: ContentBlockParam[] = [];
+
+  const appendUserContent = (content: string | ContentBlockParam[]): void => {
     const previous = anthropicMessages.at(-1);
     if (previous?.role !== "user") {
       anthropicMessages.push({ role: "user", content });
@@ -235,9 +310,10 @@ function convertMessages(
 
     anthropicMessages.push({
       role: "user",
-      content: pendingToolResults,
+      content: [...pendingToolResults, ...sidecar],
     });
     pendingToolResults = [];
+    sidecar = [];
   };
 
   function appendUpdate(index: number): void {
@@ -298,7 +374,7 @@ function convertMessages(
       }
       case "user": {
         flushToolResults();
-        appendUserText(normalizeTextBlocks(rawMessage.content, "user message"));
+        appendUserContent(userContent(rawMessage.content));
         break;
       }
       case "assistant": {
@@ -317,7 +393,7 @@ function convertMessages(
         pendingToolResults.push({
           type: "tool_result",
           tool_use_id: rawMessage.callId,
-          content: normalizeToolResultContent(rawMessage.content),
+          content: toolContent(rawMessage, sidecar),
           ...(rawMessage.isError === true ? { is_error: true } : {}),
         });
         break;
