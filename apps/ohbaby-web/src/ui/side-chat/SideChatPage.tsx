@@ -26,7 +26,10 @@ import { ComposerQueue } from "../composer/ComposerQueue.js";
 import { useComposerDraft } from "../composer/useComposerDraft.js";
 import { useSteerQueue } from "../composer/useSteerQueue.js";
 import { queuedSendLabel } from "../composer/draft-storage.js";
-import { ConversationPresentation } from "../conversation/ConversationPresentation.js";
+import {
+  ConversationPresentation,
+  usePromptImageLoader,
+} from "../conversation/ConversationPresentation.js";
 import { ConversationStream } from "../conversation/ConversationStream.js";
 import { DurationSampleContext } from "../conversation/use-execution-duration.js";
 import { ApprovalPanel } from "../permissions/ApprovalPanel.js";
@@ -89,6 +92,11 @@ export function SideChatPage(props: {
   );
   // Everything below acts on this side chat's own session and run only.
   const ownSession = view.activeSession?.id === sideChatId;
+  const loadPromptImage = usePromptImageLoader(
+    connection.client,
+    ownSession ? sideChatId : null,
+    snapshot.sessionSync.scope,
+  );
   const activeRunId = view.snapshot?.runs.some(
     (run) =>
       run.id === view.composer.activeRunId && run.sessionId === sideChatId,
@@ -185,7 +193,7 @@ export function SideChatPage(props: {
         </div>
       ) : (
         <DurationSampleContext.Provider value={snapshot.durationSample}>
-          <ConversationPresentation.Provider value={{}}>
+          <ConversationPresentation.Provider value={{ loadPromptImage }}>
             <ConversationStream
               variant="side-chat"
               historyState={snapshot.historyState}
@@ -353,7 +361,7 @@ function SideChatComposer(props: {
     props.canSend &&
     !props.disabled &&
     !sending &&
-    text.trim() !== "" &&
+    (text.trim() !== "" || queuedEdit?.hasImages === true) &&
     (!queuedEdit?.leaseLost || queuedEdit.retainedSendText !== undefined);
   const showStop =
     props.stopLabel !== undefined ||

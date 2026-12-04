@@ -353,7 +353,10 @@ export class BrowserDaemonClient implements UiBackendClient {
       signal: options.signal,
     });
     if (!blob) return undefined;
-    return { mimeType: blob.type, bytes: new Uint8Array(await blob.arrayBuffer()) };
+    return {
+      mimeType: blob.type,
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+    };
   }
   /** Background tasks of the bound root session tree (Background tasks page). */
   async listShellJobs(input: UiShellJobListQuery): Promise<UiShellJobList> {

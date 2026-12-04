@@ -283,6 +283,67 @@ async function pressKey(container: HTMLElement, key: string): Promise<void> {
   });
 }
 
+it("opens an image-only steer through the side chat binding and skips inherited messages", async () => {
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static override createObjectURL = (): string => "blob:side-image";
+      static override revokeObjectURL = vi.fn();
+    },
+  );
+  const photo = (id: string, createdAt: string): UiMessage =>
+    userMessage(id, {
+      createdAt,
+      parts: [
+        {
+          type: "image",
+          imageId: id + "-img",
+          name: id + ".png",
+          mimeType: "image/png",
+        },
+      ],
+    });
+  const readPromptImage = vi
+    .fn<NonNullable<UiBackendClient["readPromptImage"]>>()
+    .mockResolvedValue({ bytes: new Uint8Array([1]), mimeType: "image/png" });
+  const { store, sessionView, container, root } = renderRunning({
+    client: { readPromptImage },
+  });
+  try {
+    await act(async () => {
+      store.setSessionSync({
+        status: "ready",
+        attempts: 1,
+        scope: { sessionId: "side", runtimeEpoch: "e" },
+        view: {
+          ...sessionView,
+          session: {
+            ...sessionView.session,
+            messages: [
+              photo("inherited", "2026-11-19T23:59:59Z"),
+              message("boundary"),
+              photo("sample", "2026-11-20T00:00:01Z"),
+            ],
+          },
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(readPromptImage.mock.calls.map((args) => args.slice(0, 3))).toEqual([
+      ["side", "sample", "sample-img"],
+    ]);
+    await clickButton(container, "Open sample.png");
+    expect(
+      document.querySelector('[role="dialog"] img')?.getAttribute("src"),
+    ).toBe("blob:side-image");
+  } finally {
+    act(() => {
+      root.unmount();
+    });
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(["save", "escape"] as const)(
   "edits a side chat queue item under its own lease and restores the previous draft on %s",
   async (action) => {
@@ -358,6 +419,81 @@ it.each(["save", "escape"] as const)(
       expect(composerInput(container).value).toBe("unsent side draft");
       expect(button(container, "Save queued prompt")).toBeNull();
       expect(submitPromptAccepted).not.toHaveBeenCalled();
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+    }
+  },
+);
+
+it.each(["queued", "retained"] as const)(
+  "accepts a %s side chat image without a caption",
+  async (status) => {
+    const prompt = {
+      ...queued("image", "side", status),
+      imageNames: ["capture.png"],
+      text: status === "queued" ? "caption" : "",
+    };
+    const lease = {
+      prompt,
+      editLeaseId: "lease",
+      ownerClientId: "side",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const save = vi
+      .fn<UiBackendClient["editQueuedPrompt"]>()
+      .mockResolvedValue({ ...prompt, text: "" });
+    const resubmit = vi
+      .fn<UiBackendClient["resubmitRetainedPrompt"]>()
+      .mockRejectedValueOnce(new Error("receipt lost"))
+      .mockImplementation(({ operationId }) =>
+        Promise.resolve({
+          promptId: prompt.promptId,
+          userMessageId: prompt.userMessageId,
+          sessionId: "side",
+          operationId,
+          acceptedAt: Date.now(),
+        }),
+      );
+    const { container, root, connection, renderPage } = renderRunning({
+      prompts: [prompt],
+      client: {
+        acquirePromptEditLease: () => Promise.resolve(lease),
+        editQueuedPrompt: save,
+        resubmitRetainedPrompt: resubmit,
+      },
+    });
+    try {
+      typeDraft(container, "unfinished draft");
+      await clickButton(container, "Edit prompt");
+      if (status === "queued") {
+        typeDraft(container, "");
+        expect(button(container, "Save queued prompt")?.disabled).toBe(false);
+        await clickButton(container, "Save queued prompt");
+        expect(save).toHaveBeenCalledWith({
+          promptId: prompt.promptId,
+          editLeaseId: lease.editLeaseId,
+          text: "",
+        });
+      } else {
+        expect(button(container, "Send retained prompt")?.disabled).toBe(false);
+        await clickButton(container, "Send retained prompt");
+        act(() => {
+          root.render(null);
+        });
+        renderPage({ ...connection, draft: createSideChatDraft() });
+        expect(composerInput(container).readOnly).toBe(true);
+        expect(button(container, "Retry retained send")?.disabled).toBe(false);
+        await clickButton(container, "Retry retained send");
+        expect(resubmit).toHaveBeenCalledTimes(2);
+        expect(resubmit.mock.calls[0]?.[0]).toMatchObject({
+          promptId: prompt.promptId,
+          text: "",
+        });
+        expect(resubmit.mock.calls[1]).toEqual(resubmit.mock.calls[0]);
+      }
+      expect(composerInput(container).value).toBe("unfinished draft");
     } finally {
       act(() => {
         root.unmount();

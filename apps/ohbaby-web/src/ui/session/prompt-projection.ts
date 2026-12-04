@@ -85,9 +85,9 @@ export function isExpectedPromptInterruption(
   );
 }
 
-function imageNames(
-  names: readonly string[] | undefined,
-): { readonly imageNames?: readonly string[] } {
+function imageNames(names: readonly string[] | undefined): {
+  readonly imageNames?: readonly string[];
+} {
   return names?.length ? { imageNames: names } : {};
 }
 

@@ -254,13 +254,7 @@ export function SessionScreen({
         )
           return false;
       }
-      return submitText(
-        text,
-        clientRequestId,
-        reasoning,
-        draftEntryId,
-        images,
-      );
+      return submitText(text, clientRequestId, reasoning, draftEntryId, images);
     },
     [
       modelMissing,
