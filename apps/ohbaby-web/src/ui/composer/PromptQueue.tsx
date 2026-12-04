@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from "lucide-react";
+import { Image as ImageIcon, Pencil, Trash2 } from "lucide-react";
 import type { UiBackendClient, UiPromptSubmission } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { SteerButton } from "./SteerButton.js";
@@ -51,6 +51,13 @@ export function PromptQueue(props: {
               <span className="ohb-prompt-queue-text">
                 <span aria-hidden="true">↳ </span>
                 <span>{prompt.text}</span>
+                {prompt.imageNames?.length ? (
+                  <small className="ohb-prompt-queue-images">
+                    {prompt.text ? " · " : ""}
+                    <ImageIcon aria-hidden="true" size={12} />{" "}
+                    {String(prompt.imageNames.length)}
+                  </small>
+                ) : null}
                 {prompt.status === "retained" ? (
                   <small> · Retained</small>
                 ) : null}

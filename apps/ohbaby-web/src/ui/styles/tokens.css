@@ -17,11 +17,16 @@
   --bg-selected: rgba(0, 0, 0, 0.065);
   --bg-subtle: rgba(0, 0, 0, 0.03);
   --bg-scrim: rgba(0, 0, 0, 0.24);
+  /* Behind a full-size image preview. */
+  --bg-scrim-image: rgba(0, 0, 0, 0.78);
+  --text-on-scrim: #ffffff;
   --user-bg: #f4f4f5;
 
   /* Lines */
   --border: rgba(0, 0, 0, 0.08);
   --border-strong: rgba(0, 0, 0, 0.13);
+  /* The barely-there edge of an image card. */
+  --border-faint: rgba(0, 0, 0, 0.05);
   --border-focus: rgba(0, 0, 0, 0.22);
   --ring-soft: 0 0 0 3px rgba(0, 0, 0, 0.04);
 

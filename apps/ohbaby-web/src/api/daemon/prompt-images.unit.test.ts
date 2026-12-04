@@ -18,7 +18,7 @@ function client(respond: (url: URL) => Response): {
     clientId: "client-1",
     directory: "/work",
     token: "secret",
-    fetch: (input, init = {}) => {
+    fetch: (input, init = {}): Promise<Response> => {
       const url = new URL(
         typeof input === "string"
           ? input
@@ -62,13 +62,15 @@ describe("prompt image transport", () => {
       "/v1/prompts/images",
       "/v1/prompts",
     ]);
-    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({
+    expect(
+      JSON.parse(await new Response(calls[0].init.body).text()),
+    ).toMatchObject({
       text: "",
       images: [image],
     });
-    expect(JSON.parse(String(calls[1].init.body))).not.toHaveProperty(
-      "images",
-    );
+    expect(
+      JSON.parse(await new Response(calls[1].init.body).text()),
+    ).not.toHaveProperty("images");
   });
 
   it("reads a message image as a Blob under the binding, with auth", async () => {
@@ -86,7 +88,8 @@ describe("prompt image transport", () => {
       bindingGeneration: 4,
     });
     expect(blob?.type).toBe("image/png");
-    expect(new Uint8Array(await (blob as Blob).arrayBuffer())).toEqual(
+    if (!blob) throw new Error("Expected the uploaded image");
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(
       new Uint8Array([1, 2, 3]),
     );
     const { url, init } = calls[0];

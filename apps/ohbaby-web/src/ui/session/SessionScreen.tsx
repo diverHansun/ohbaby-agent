@@ -228,14 +228,16 @@ export function SessionScreen({
       text: string,
       clientRequestId?: string,
       reasoning?: Parameters<typeof submitText>[2],
+      images?: Parameters<typeof submitText>[4],
     ): ReturnType<typeof submitText> => {
-      if (modelMissing && !text.startsWith("/")) {
+      const command = text.startsWith("/") && !images?.length;
+      if (modelMissing && !command) {
         onOpenModelSettings(inDraft);
         return false;
       }
       const saving = modelSave.current;
       if (
-        !text.startsWith("/") &&
+        !command &&
         saving?.client === client &&
         saving.sessionId === activeSessionId
       ) {
@@ -252,7 +254,13 @@ export function SessionScreen({
         )
           return false;
       }
-      return submitText(text, clientRequestId, reasoning, draftEntryId);
+      return submitText(
+        text,
+        clientRequestId,
+        reasoning,
+        draftEntryId,
+        images,
+      );
     },
     [
       modelMissing,

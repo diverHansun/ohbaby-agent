@@ -19,6 +19,8 @@ export interface QueuedEditState {
   readonly originalPendingText?: string;
   readonly originalSkill?: string;
   readonly promptId: string;
+  /** The prompt carries images, so it may be resent without text. */
+  readonly hasImages?: boolean;
 }
 
 export interface StoredQueuedEdit extends QueuedEditState {

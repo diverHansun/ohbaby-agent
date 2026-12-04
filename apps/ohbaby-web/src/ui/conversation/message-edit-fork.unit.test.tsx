@@ -11,6 +11,7 @@ import { ConversationStream } from "./ConversationStream.js";
 
 afterEach(() => {
   document.body.innerHTML = "";
+  send.mockClear();
 });
 
 const at = "2026-11-06T00:00:01Z";
@@ -111,6 +112,58 @@ describe("Edit and Fork buttons (rewind T18, fork T15)", () => {
     expect(buttons(container, "Fork from here")).toHaveLength(1);
   });
 
+  it.each(["", "Original caption"])(
+    "retains the original images when sending an empty caption (%s)",
+    async (caption) => {
+      const container = render(
+        [
+          msg("user-a", "user", "a", {
+            parts: [
+              { type: "text", text: caption },
+              {
+                type: "image",
+                name: "sample.png",
+                mimeType: "image/png",
+                imageId: "image-a",
+              },
+            ],
+          }),
+          turn[1],
+        ],
+        [prompt("a", { text: caption, imageNames: ["sample.png"] })],
+      );
+      act(() => {
+        buttons(container, "Edit")[0].click();
+      });
+      const form = container.querySelector<HTMLFormElement>(
+        "form[aria-label='Edit message']",
+      );
+      const textarea = form?.querySelector("textarea");
+      if (!form || !textarea) throw new Error("Image message editor missing");
+      expect(textarea.value).toBe(caption);
+      act(() => {
+        Reflect.set(
+          Object.getPrototypeOf(textarea) as object,
+          "value",
+          "",
+          textarea,
+        );
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const submit = form.querySelector<HTMLButtonElement>(
+        'button[type="submit"]',
+      );
+      expect(submit?.disabled).toBe(false);
+      await act(async () => {
+        submit?.click();
+        await Promise.resolve();
+      });
+      expect(send).toHaveBeenLastCalledWith("prompt-a", {
+        text: "",
+        skill: null,
+      });
+    },
+  );
   it("shows Edit on the user message of a running turn", () => {
     const container = render(
       [msg("user-a", "user", "a")],

@@ -840,3 +840,179 @@
   height: 12px;
   width: 12px;
 }
+
+/* ImageCards: fixed square cards in one scrolling row. The picture is
+   contained, never cropped, so a card never takes the image's shape. */
+.ohb-image-cards {
+  display: flex;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 0;
+  scrollbar-width: none;
+}
+
+.ohb-image-cards::-webkit-scrollbar {
+  display: none;
+}
+
+.ohb-image-card {
+  --image-card-size: 112px;
+  flex: 0 0 var(--image-card-size);
+  height: var(--image-card-size);
+  position: relative;
+  width: var(--image-card-size);
+}
+
+.ohb-image-card-open {
+  align-items: center;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-lg);
+  color: var(--text-dim);
+  cursor: zoom-in;
+  display: flex;
+  gap: 2px;
+  height: 100%;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0;
+  width: 100%;
+}
+
+.ohb-image-card-open img {
+  display: block;
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.ohb-image-card-open:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.ohb-image-card-open.is-loading,
+.ohb-image-card-open.is-unavailable {
+  cursor: default;
+}
+
+.ohb-image-card-open.is-loading svg {
+  animation: ohb-spin 0.9s linear infinite;
+}
+
+.ohb-image-card-open.is-failed {
+  cursor: pointer;
+}
+
+.ohb-image-card-open.is-failed:hover {
+  color: var(--text);
+}
+
+.ohb-image-card-remove {
+  align-items: center;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: var(--shadow-card);
+  color: var(--text-muted);
+  display: flex;
+  height: 18px;
+  justify-content: center;
+  opacity: 0;
+  padding: 0;
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  transition: opacity var(--duration-fast) var(--ease);
+  width: 18px;
+}
+
+/* A 32px hit area around the small dot. */
+.ohb-image-card-remove::after {
+  content: "";
+  inset: -7px;
+  position: absolute;
+}
+
+.ohb-image-card:hover .ohb-image-card-remove,
+.ohb-image-card:focus-within .ohb-image-card-remove,
+.ohb-image-card-remove:focus-visible {
+  opacity: 1;
+}
+
+.ohb-image-card-remove:hover {
+  color: var(--text);
+}
+
+@media (hover: none) {
+  .ohb-image-card-remove {
+    opacity: 1;
+  }
+}
+
+/* ImagePreviewDialog: the whole picture, centred over a dark scrim. */
+.ohb-image-preview-layer {
+  animation: ohb-fade var(--duration-fast) var(--ease);
+  background: var(--bg-scrim-image);
+  inset: 0;
+  position: fixed;
+  z-index: 175;
+}
+
+.ohb-image-preview {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px
+    max(16px, env(safe-area-inset-bottom));
+  width: 100%;
+}
+
+.ohb-image-preview img {
+  border-radius: var(--radius-md);
+  display: block;
+  max-height: calc(100% - 48px);
+  max-width: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.ohb-image-preview-bar {
+  align-items: center;
+  color: var(--text-on-scrim);
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.ohb-image-preview-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ohb-image-preview .ohb-image-preview-close {
+  color: var(--text-on-scrim);
+}
+
+.ohb-image-preview .ohb-image-preview-close:hover {
+  background: var(--bg-hover);
+}
+
+@media (max-width: 639px) {
+  .ohb-image-preview .ohb-image-preview-close {
+    height: 40px;
+    width: 40px;
+  }
+}

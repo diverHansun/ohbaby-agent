@@ -43,6 +43,8 @@ export function ComposerControls(props: {
   readonly sendLabel: string;
   readonly admitting: boolean;
   readonly onSend: () => void;
+  /** The attach-images button, first in the row. */
+  readonly attachControl?: ReactNode;
 }): ReactElement {
   const reasoning = useReasoning(
     props.client,
@@ -52,6 +54,7 @@ export function ComposerControls(props: {
   );
   return (
     <div className="ohb-composer-bar">
+      {props.attachControl}
       <ComposerMoreMenu
         permissionLevel={props.permission.level}
         permissionDisabled={props.permission.disabled}

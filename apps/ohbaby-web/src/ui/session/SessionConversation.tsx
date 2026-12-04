@@ -32,6 +32,14 @@ import { selectPromptProjection } from "./prompt-projection.js";
 import type { SearchReading } from "./use-search-location.js";
 import type { useSessionInteractions } from "./useSessionInteractions.js";
 
+/** The web client's reader also takes an abort signal. */
+type PromptImageReader = (
+  ...args: [
+    ...Parameters<NonNullable<UiBackendClient["readPromptImage"]>>,
+    { readonly signal?: AbortSignal }?,
+  ]
+) => ReturnType<NonNullable<UiBackendClient["readPromptImage"]>>;
+
 /** The message stream of the active conversation, with command results. */
 export function SessionConversation(props: {
   readonly runtime: OhbabyWebRuntime;
@@ -80,6 +88,26 @@ export function SessionConversation(props: {
           },
         }).rows
       : props.promptProjection.rows;
+  // Rebuilt when the binding moves, so a read that failed under the old one
+  // retries (MessageImages).
+  const scope = storeSnapshot.sessionSync.scope;
+  const bindingKey = `${scope?.runtimeEpoch ?? ""}:${String(scope?.bindingGeneration ?? "")}`;
+  const client = props.client;
+  const loadPromptImage = useMemo(() => {
+    void bindingKey;
+    if (!client.readPromptImage || sessionId === null) return undefined;
+    const read: PromptImageReader = client.readPromptImage.bind(client);
+    return async (
+      messageId: string,
+      imageId: string,
+      signal: AbortSignal,
+    ): Promise<Blob | undefined> => {
+      const image = await read(sessionId, messageId, imageId, { signal });
+      return image === undefined
+        ? undefined
+        : new Blob([image.bytes as BlobPart], { type: image.mimeType });
+    };
+  }, [bindingKey, client, sessionId]);
   const commandModalNotice = useMemo(
     () =>
       [...view.commandNotices]
@@ -92,6 +120,7 @@ export function SessionConversation(props: {
       <DurationSampleContext.Provider value={storeSnapshot.durationSample}>
         <ConversationPresentation.Provider
           value={{
+            loadPromptImage,
             renderTool: (message, call, result) => {
               const execution = delegationExecution(
                 message,

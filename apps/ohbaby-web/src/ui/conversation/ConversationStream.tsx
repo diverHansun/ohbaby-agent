@@ -49,6 +49,7 @@ import { formatFullMessageTime, formatMessageTime } from "./message-time.js";
 import { useDayClock } from "../shared/use-day-clock.js";
 import { ChatFilesContext } from "../side-panel/files/use-files-panel.js";
 import { filterTodoToolMessages, MessageRow } from "./MessageRow.js";
+import { ImageCards } from "../shared/ImageCards.js";
 import {
   isExpectedInterruption,
   projectRunProcesses,
@@ -63,6 +64,8 @@ export interface PromptProjectionModel {
   readonly id: string;
   readonly label?: string;
   readonly text: string;
+  /** A pending prompt's images by name; the bytes show once it is a message. */
+  readonly imageNames?: readonly string[];
 }
 
 /** Opencode's quiet retry pause: a failed page retries on a later user scroll. */
@@ -474,7 +477,10 @@ export function ConversationStream(props: {
     const copyable =
       (message.role === "user" && !isCompactionMessage(message)) ||
       answerRuns.has(message.id);
-    if (!copyable || messageBodyText(message) === "") return null;
+    if (!copyable) return null;
+    const hasText = messageBodyText(message) !== "";
+    const canEdit = editablePrompt(message) !== undefined;
+    if (!hasText && !canEdit) return null;
     const answerRun = answerRuns.get(message.id);
     const forkRunId = answerRun?.runId;
     // A user message shows when it was sent; an answer, when its turn ended.
@@ -508,17 +514,23 @@ export function ConversationStream(props: {
           // Users' rows sit at the right, answers' at the left: the time takes
           // the outer end either way, with the buttons next to the message.
           ...(message.role === "user" ? timeAction : []),
-          {
-            key: "copy",
-            node: (
-              <CopyButton
-                label={message.role === "user" ? "Copy message" : "Copy answer"}
-                text={() => messageBodyText(message)}
-              />
-            ),
-          },
+          ...(hasText
+            ? [
+                {
+                  key: "copy",
+                  node: (
+                    <CopyButton
+                      label={
+                        message.role === "user" ? "Copy message" : "Copy answer"
+                      }
+                      text={() => messageBodyText(message)}
+                    />
+                  ),
+                },
+              ]
+            : []),
           ...(onFork && forkRunId !== undefined ? [forkAction(forkRunId)] : []),
-          ...(editablePrompt(message)
+          ...(canEdit
             ? [
                 {
                   key: "edit",
@@ -1066,6 +1078,9 @@ export function ConversationStream(props: {
                 editablePrompt(item.message) ? (
                   <UserMessageEditor
                     {...editorSeed(item.message)}
+                    hasImages={item.message.parts.some(
+                      (part) => part.type === "image",
+                    )}
                     listCommands={edit?.listCommands}
                     commandCatalogVersion={edit?.commandCatalogVersion}
                     hints={editHints(item.message)}
@@ -1166,11 +1181,26 @@ function PromptProjectionRow(props: {
       data-client-request-id={props.row.clientRequestId}
       data-user-message-id={props.row.id}
     >
+      {props.row.imageNames?.length ? (
+        <ImageCards
+          className="ohb-message-images"
+          images={props.row.imageNames.map((name, index) => ({
+            key: `${props.row.id}:${String(index)}`,
+            name,
+            status: props.row.error === undefined ? "loading" : "unavailable",
+          }))}
+          label="Attached images"
+          onOpen={() => undefined}
+        />
+      ) : null}
       <MessageRow
         message={{
           createdAt: props.row.createdAt,
           id: props.row.id,
-          parts: [{ text: props.row.text, type: "text" }],
+          parts:
+            props.row.text === "" && props.row.imageNames?.length
+              ? []
+              : [{ text: props.row.text, type: "text" }],
           role: "user",
         }}
       />

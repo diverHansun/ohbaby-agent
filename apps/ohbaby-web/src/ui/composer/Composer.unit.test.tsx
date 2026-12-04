@@ -8,6 +8,12 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer.js";
+import {
+  draftImages,
+  resetDraftImagesForTest,
+  setDraftImages,
+  type DraftImage,
+} from "./prompt-images.js";
 import { InMemoryPromptSubmissionStore } from "../../../../../packages/ohbaby-agent/src/runtime/prompt-scheduler/in-memory-store.js";
 
 (
@@ -126,6 +132,137 @@ function fixture(overrides: Partial<ComponentProps<typeof Composer>> = {}): {
     },
   };
 }
+
+describe("image draft ownership", () => {
+  const scope = "workspace:session";
+  const image: DraftImage = {
+    id: "attachment",
+    name: "picture.png",
+    mimeType: "image/png",
+    data: "AQ==",
+    size: 1,
+    url: "data:image/png;base64,AQ==",
+  };
+  const send = (input: HTMLTextAreaElement): void => {
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+  };
+  afterEach(() => {
+    act(() => {
+      resetDraftImagesForTest();
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it("waits for the selected image before allowing another pick or sending its caption", async () => {
+    let finish = (): void => {
+      throw new Error("File was not opened");
+    };
+    const read = vi.fn();
+    vi.stubGlobal(
+      "FileReader",
+      class {
+        readonly result = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+          .buffer;
+        onload?: () => void;
+        readAsArrayBuffer(): void {
+          read();
+          finish = (): void => {
+            this.onload?.();
+          };
+        }
+      },
+    );
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    const f = fixture({ onSubmit });
+    f.type("Read this image");
+    const picker =
+      document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!picker) throw new Error("Missing image picker");
+    const pick = (name: string): void => {
+      Object.defineProperty(picker, "files", {
+        configurable: true,
+        value: [new File(["png"], name)],
+      });
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    act(() => {
+      pick("first.png");
+      pick("second.png");
+      send(f.input());
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Attach images"]',
+      )?.disabled,
+    ).toBe(true);
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      send(f.input());
+      await Promise.resolve();
+    });
+    expect(onSubmit).toHaveBeenCalledWith(
+      "Read this image",
+      expect.any(String),
+      undefined,
+      [expect.objectContaining({ name: "first.png" })],
+    );
+  });
+
+  it.each(["same", "another draft", "away and back"] as const)(
+    "restores a rejected image and caption together only to their original draft (%s)",
+    async (where) => {
+      let settle = (_sent: boolean): void => {
+        throw new Error("No pending admission");
+      };
+      const onSubmit = vi
+        .fn<ComponentProps<typeof Composer>["onSubmit"]>()
+        .mockImplementationOnce(
+          () =>
+            new Promise<boolean>((resolve) => {
+              settle = resolve;
+            }),
+        )
+        .mockResolvedValue(true);
+      const f = fixture({ onSubmit });
+      act(() => {
+        setDraftImages(scope, [image]);
+      });
+      f.type("Read the diagram");
+      act(() => {
+        send(f.input());
+      });
+      if (where === "another draft") f.type("Independent question");
+      if (where === "away and back") {
+        f.update({ draftScopeKey: "another-session" });
+        expect(draftImages("another-session")).toEqual([]);
+        f.update({ draftScopeKey: scope });
+      }
+      await act(async () => {
+        settle(false);
+        await Promise.resolve();
+      });
+      const replaced = where === "another draft";
+      expect(draftImages(scope)).toEqual(replaced ? [] : [image]);
+      expect(f.input().value).toBe(
+        replaced ? "Independent question" : "Read the diagram",
+      );
+      await act(async () => {
+        send(f.input());
+        await Promise.resolve();
+      });
+      expect(onSubmit.mock.calls[1][3]?.map((item) => item.name) ?? []).toEqual(
+        replaced ? [] : ["picture.png"],
+      );
+    },
+  );
+});
 
 describe("Composer prefill ownership", () => {
   it("persists Tab completion and advances the revision before accepting insertions", async () => {
