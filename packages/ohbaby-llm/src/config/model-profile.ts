@@ -1,4 +1,23 @@
-import type { InterfaceProviderKind } from "./types.js";
+import {
+  UNKNOWN_MEDIA_CAPABILITIES,
+  type InterfaceProviderKind,
+  type LLMConfig,
+  type MediaCapabilities,
+} from "./types.js";
+
+export function mediaCapabilitiesFor(
+  config: Pick<
+    LLMConfig,
+    "provider" | "model" | "baseUrl" | "interfaceProvider" | "modelProfiles"
+  >,
+): MediaCapabilities {
+  const route = modelProfileRouteKey(config, config.provider);
+  return (
+    config.modelProfiles?.findLast(
+      (profile) => modelProfileRouteKey(profile, config.provider) === route,
+    )?.mediaCapabilities ?? UNKNOWN_MEDIA_CAPABILITIES
+  );
+}
 
 /** Trailing route separators are equivalent; retain path/query/model case. */
 export function normalizedEndpoint(value: string): string {

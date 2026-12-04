@@ -634,8 +634,14 @@ export async function startModelEntryDiscovery(
             data,
             options,
           );
-        if (metadata.contextWindowTokens !== undefined)
-          await write({ contextWindowTokens: metadata.contextWindowTokens });
+        if (
+          metadata.contextWindowTokens !== undefined ||
+          metadata.mediaCapabilities
+        )
+          await write({
+            contextWindowTokens: metadata.contextWindowTokens,
+            mediaCapabilities: metadata.mediaCapabilities,
+          });
         if (!current()) return { reasoningReason: "cancelled" };
         state.context = finish(
           metadata.contextWindowTokens !== undefined ||

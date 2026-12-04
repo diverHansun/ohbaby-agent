@@ -1,9 +1,14 @@
-import type { LLMClientInstance, ModelOrigin } from "ohbaby-llm";
+import type {
+  LLMClientInstance,
+  MediaCapabilities,
+  ModelOrigin,
+} from "ohbaby-llm";
 import type { ContextLLMClient, TokenCounter } from "./context/types.js";
 
 /** Immutable model dependencies captured for one execution. */
 export interface ContextModel {
   readonly entryId: string;
+  readonly mediaCapabilities?: MediaCapabilities;
   readonly tokenCounter: TokenCounter;
   readonly summaryClient: ContextLLMClient;
   readonly summaryOutputLimit?: {

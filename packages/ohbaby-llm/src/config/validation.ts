@@ -117,6 +117,22 @@ function validateModelProfile(profile: unknown, index: number): void {
       "INVALID_FIELD",
     );
   }
+  if (record.mediaCapabilities !== undefined) {
+    const media = record.mediaCapabilities as Record<string, unknown> | null;
+    if (
+      !media ||
+      !["image", "audio", "video"].every(
+        (kind) =>
+          media[kind] === "supported" ||
+          media[kind] === "unsupported" ||
+          media[kind] === "unknown",
+      )
+    )
+      throw new ConfigError(
+        "Invalid model media capabilities",
+        "INVALID_FIELD",
+      );
+  }
   validateReasoningCapabilities(record.reasoningCapabilities);
   validateInterfaceProviderValue(record.interfaceProvider);
   if (

@@ -357,3 +357,60 @@ it.each(["context", "reasoning"] as const)(
     expect(fetch).not.toHaveBeenCalled();
   },
 );
+
+it("persists declared input modalities and refreshes them on protocol changes", async () => {
+  const catalog = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      Promise.resolve(
+        Response.json({
+          data: [
+            {
+              id: route.model,
+              modalities: { input: ["text", "image"] },
+              reasoning: false,
+            },
+          ],
+        }),
+      ),
+    )
+    .mockImplementation(() =>
+      Promise.resolve(
+        Response.json({ data: [{ id: route.model, reasoning: false }] }),
+      ),
+    );
+  vi.stubGlobal("fetch", catalog);
+  const saved = await createModelEntry(
+    {
+      provider: route.provider,
+      model: route.model,
+      baseUrl: route.baseUrl,
+      interfaceProvider: "openai-compatible",
+    },
+    options,
+  );
+  const id = saved.models[0].id;
+  await vi.waitFor(async () =>
+    expect(
+      (await readModelDocument(options)).models[0].mediaCapabilities,
+    ).toEqual({
+      image: "supported",
+      audio: "unsupported",
+      video: "unsupported",
+    }),
+  );
+  await updateModelEntry(
+    id,
+    { interfaceProvider: "openai-responses" },
+    options,
+  );
+  await vi.waitFor(async () =>
+    expect(
+      (await readModelDocument(options)).models[0].mediaCapabilities,
+    ).toEqual({ image: "unknown", audio: "unknown", video: "unknown" }),
+  );
+  expect(catalog).toHaveBeenCalledTimes(2);
+  expect((await readModelSettings(options)).models[0]).not.toHaveProperty(
+    "mediaCapabilities",
+  );
+});

@@ -205,6 +205,7 @@ export function projectModelEntry(
     delete profile.reasoningCapabilities;
     delete profile.reasoningCapabilitySource;
   }
+  if (!hasCurrentDetection(entry)) delete profile.mediaCapabilities;
   const limits = resolveEntryTokenLimits(entry);
   return {
     ...profile,

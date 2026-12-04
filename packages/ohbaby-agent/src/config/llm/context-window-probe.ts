@@ -1,5 +1,10 @@
 import type { ReasoningProbeReason } from "./reasoning-active-probe.js";
-import { isReasoningEffort, validateReasoningCapabilities } from "ohbaby-llm";
+import {
+  isReasoningEffort,
+  validateReasoningCapabilities,
+  UNKNOWN_MEDIA_CAPABILITIES,
+  type MediaCapabilities,
+} from "ohbaby-llm";
 import type { InterfaceProviderKind, ReasoningCapabilities } from "ohbaby-llm";
 
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -28,6 +33,7 @@ export interface ProbeContextWindowInput {
 }
 
 export interface ProbeContextWindowResult {
+  readonly mediaCapabilities?: MediaCapabilities;
   readonly contextWindowTokens?: number;
   readonly warning?: string;
   readonly reasoningCapabilities?: ReasoningCapabilities;
@@ -102,6 +108,7 @@ export async function probeContextWindow(
         const contextWindowTokens = extractContextWindowTokens(exact);
         const reasoningCapabilities = catalogReasoning(exact, input);
         return {
+          mediaCapabilities: catalogMediaInputs(exact),
           ...(contextWindowTokens === undefined
             ? { warning: detectionWarning() }
             : { contextWindowTokens }),
@@ -138,6 +145,31 @@ export async function probeContextWindow(
     clearTimeout(timeout);
     input.signal?.removeEventListener("abort", cancel);
   }
+}
+
+export function catalogMediaInputs(
+  entry: Record<string, unknown>,
+): MediaCapabilities {
+  const modalities = isRecord(entry.modalities)
+    ? entry.modalities.input
+    : undefined;
+  const architecture = isRecord(entry.architecture)
+    ? entry.architecture.input_modalities
+    : undefined;
+  const inputs = modalities ?? entry.input_modalities ?? architecture;
+  if (
+    !Array.isArray(inputs) ||
+    !inputs.length ||
+    !inputs.every((value) => typeof value === "string")
+  )
+    return UNKNOWN_MEDIA_CAPABILITIES;
+  const support = (kind: string) =>
+    inputs.includes(kind) ? "supported" : "unsupported";
+  return {
+    image: support("image"),
+    audio: support("audio"),
+    video: support("video"),
+  };
 }
 
 function catalogReasoning(

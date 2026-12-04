@@ -173,6 +173,7 @@ function requireEntry(document: ModelDocument, id: string): ModelEntry {
   return entry;
 }
 function clearAutomaticCapabilities(entry: ModelEntry): void {
+  delete entry.mediaCapabilities;
   if (
     entry.reasoningCapabilitySource === "model-metadata" ||
     entry.reasoningCapabilitySource === "active-probe"
@@ -722,6 +723,7 @@ export function writeModelEntryMetadata(
   },
   metadata: {
     contextWindowTokens?: number;
+    mediaCapabilities?: ModelEntry["mediaCapabilities"];
     reasoningCapabilities?: ReasoningCapabilities;
     reasoningCapabilitySource?: "model-metadata" | "active-probe";
   },
@@ -746,6 +748,8 @@ export function writeModelEntryMetadata(
     }
     if (metadata.contextWindowTokens !== undefined)
       entry.detectedContextWindowTokens = metadata.contextWindowTokens;
+    if (metadata.mediaCapabilities)
+      entry.mediaCapabilities = metadata.mediaCapabilities;
     entry.detectedRouteKey = expected.routeKey;
     if (
       metadata.reasoningCapabilities &&
