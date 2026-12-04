@@ -162,6 +162,12 @@ export type UiMessagePart = {
   readonly saveState?: "pending" | "saved" | "failed";
 } & (
   | { readonly type: "text"; readonly text: string }
+  | {
+      readonly type: "image";
+      readonly name: string;
+      readonly mimeType: string;
+      readonly imageId: string;
+    }
   | { readonly type: "reasoning"; readonly text: string }
   | { readonly type: "tool-call"; readonly call: UiToolCall }
   | { readonly type: "tool-result"; readonly result: UiToolResult }
