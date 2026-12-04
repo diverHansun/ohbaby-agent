@@ -2,7 +2,6 @@ import type { ReasoningProbeReason } from "./reasoning-active-probe.js";
 import {
   isReasoningEffort,
   validateReasoningCapabilities,
-  UNKNOWN_MEDIA_CAPABILITIES,
   type MediaCapabilities,
 } from "ohbaby-llm";
 import type { InterfaceProviderKind, ReasoningCapabilities } from "ohbaby-llm";
@@ -157,14 +156,22 @@ export function catalogMediaInputs(
     ? entry.architecture.input_modalities
     : undefined;
   const inputs = modalities ?? entry.input_modalities ?? architecture;
-  if (
-    !Array.isArray(inputs) ||
-    !inputs.length ||
-    !inputs.every((value) => typeof value === "string")
-  )
-    return UNKNOWN_MEDIA_CAPABILITIES;
-  const support = (kind: string): MediaCapabilities["image"] =>
-    inputs.includes(kind) ? "supported" : "unsupported";
+  const inputList =
+    Array.isArray(inputs) &&
+    inputs.length &&
+    inputs.every((value) => typeof value === "string")
+      ? (inputs as string[])
+      : undefined;
+  const capabilities = isRecord(entry.capabilities) ? entry.capabilities : {};
+  const support = (kind: string): MediaCapabilities["image"] => {
+    // Anthropic Models lists individual declarations, whereas Magpie and
+    // OpenRouter-style catalogs enumerate the supported inputs.
+    const declaration = capabilities[kind + "_input"];
+    if (isRecord(declaration) && typeof declaration.supported === "boolean")
+      return declaration.supported ? "supported" : "unsupported";
+    if (!inputList) return "unknown";
+    return inputList.includes(kind) ? "supported" : "unsupported";
+  };
   return {
     image: support("image"),
     audio: support("audio"),

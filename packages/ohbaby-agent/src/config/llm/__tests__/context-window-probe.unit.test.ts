@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildModelMetadataUrl,
+  catalogMediaInputs,
   extractContextWindowTokens,
   probeContextWindow,
 } from "../context-window-probe.js";
@@ -172,4 +173,19 @@ describe("context window metadata probe helpers", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("records Anthropic's per-input declaration without inferring undeclared modalities", () => {
+  for (const supported of [true, false]) {
+    expect(
+      catalogMediaInputs({ capabilities: { image_input: { supported } } }),
+    ).toEqual({
+      image: supported ? "supported" : "unsupported",
+      audio: "unknown",
+      video: "unknown",
+    });
+  }
+  expect(catalogMediaInputs({ modalities: { output: ["image"] } }).image).toBe(
+    "unknown",
+  );
 });
