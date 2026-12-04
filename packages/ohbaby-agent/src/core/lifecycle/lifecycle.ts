@@ -63,8 +63,11 @@ import { ensureInterruptionFact } from "../message/interruption.js";
 export const DEFAULT_MAX_STEPS = 1000;
 const MAX_STEPS_FINALIZATION_TOOL_MESSAGE =
   "Max steps reached and finalization response still requested tools.";
-const OUTPUT_LENGTH_MESSAGE =
-  "Model output reached the configured token limit before completion.";
+const OUTPUT_LIMIT_DETAILS = {
+  text: "the response is still incomplete.",
+  tool_calls: "the tool calls could not be completed.",
+  no_text: "the last step produced no visible text.",
+} as const;
 
 interface ResolvedToolCall {
   readonly id: string;
@@ -76,6 +79,7 @@ interface ResolvedToolCall {
 }
 
 interface StepResult {
+  readonly rawFinishReason?: string;
   readonly modelState?: ModelState;
   readonly textPart?: Part;
   readonly streamStopReason?: "provider_finished" | "user_aborted";
@@ -90,6 +94,8 @@ interface StepResult {
 }
 
 interface ModelStepParams {
+  readonly recoveringWindow: boolean;
+  readonly onRecoveryUsage: (tokenUsage: TokenUsage | undefined) => void;
   readonly promptCacheSessionId?: string;
   readonly runModel: LifecycleSessionParams["runModel"];
   readonly currentRunInputs?: LifecycleSessionParams["currentRunInputs"];
@@ -573,7 +579,22 @@ export class Lifecycle {
     const generateToolCallId = this.deps.generateToolCallId ?? randomUUID;
     let parentMessageId = params.parentMessageId;
     let usage: LifecycleResult["usage"];
+    const recordUsage = (
+      step: number,
+      tokenUsage: TokenUsage | undefined,
+    ): void => {
+      usage = aggregateTokenUsage(usage, tokenUsage);
+      try {
+        params.onStepUsage?.({ step, tokenUsage: structuredClone(tokenUsage) });
+      } catch {
+        // Observers cannot mutate accepted usage or change the model outcome.
+      }
+    };
     let finalResponse = "";
+    let consecutiveTruncations = 0;
+    let continuationText = "";
+    let lastTruncatedText = "";
+    let windowContinuationStep: number | undefined;
     const allToolCalls: ParsedToolCall[] = [];
     let turnStarted = false;
     let staleInputRetries = 0;
@@ -623,6 +644,11 @@ export class Lifecycle {
       }
 
       const isFinalStep = step === maxSteps;
+      const savedPartial = continuationText
+        ? { partialResponse: continuationText }
+        : {};
+      const recoveringWindow = windowContinuationStep === step;
+      const forceContinuation = recoveringWindow && forceRecoveryStep !== step;
       let assistantMessageId = randomUUID();
       let stepInput: Parameters<typeof this.prepareStepWithProgress>[0];
       let prepared: PreparedStep;
@@ -703,7 +729,10 @@ export class Lifecycle {
           toolNames,
           tools,
         };
-        prepared = yield* this.prepareStepWithProgress(stepInput);
+        if (forceContinuation) forceRecoveryStep = step;
+        prepared = yield* this.prepareStepWithProgress(
+          forceContinuation ? { ...stepInput, force: true } : stepInput,
+        );
       } catch (error) {
         if (params.signal?.aborted && pendingStepRetry) {
           await recordRetryInterruption(pendingStepRetry.assistantMessageId);
@@ -732,7 +761,7 @@ export class Lifecycle {
 
       const preparationFailure = params.signal?.aborted
         ? { message: finalResponse, terminalReason: "cancelled" as const }
-        : contextPreparationFailure(prepared);
+        : contextPreparationFailure(prepared, forceContinuation);
       if (preparationFailure) {
         if (params.signal?.aborted && pendingStepRetry) {
           await recordRetryInterruption(pendingStepRetry.assistantMessageId);
@@ -750,6 +779,9 @@ export class Lifecycle {
           finishReason: "error",
           finalResponse,
           terminalReason: preparationFailure.terminalReason,
+          ...(preparationFailure.terminalReason === "cancelled"
+            ? {}
+            : savedPartial),
           toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
           usage,
         };
@@ -757,6 +789,11 @@ export class Lifecycle {
       pendingStepRetry = undefined;
 
       const runParams: ModelStepParams = {
+        recoveringWindow,
+        onRecoveryUsage: (tokenUsage): void => {
+          if (tokenUsage !== undefined) recordUsage(step, tokenUsage);
+          else usage = aggregateTokenUsage(usage, undefined);
+        },
         promptCacheSessionId: params.promptCacheSessionId,
         runModel: params.runModel,
         currentRunInputs: params.currentRunInputs,
@@ -831,6 +868,7 @@ export class Lifecycle {
             finishReason: "error",
             finalResponse: overflowMessage,
             terminalReason: "context_overflow",
+            ...savedPartial,
             toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
             usage,
           };
@@ -867,6 +905,9 @@ export class Lifecycle {
             finishReason: "error",
             finalResponse,
             terminalReason: recoveryFailure.terminalReason,
+            ...(recoveryFailure.terminalReason === "cancelled"
+              ? {}
+              : savedPartial),
             toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
             usage,
           };
@@ -931,6 +972,7 @@ export class Lifecycle {
             finishReason: "error",
             finalResponse: overflowMessage,
             terminalReason: "context_overflow",
+            ...savedPartial,
             toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
             usage,
           };
@@ -1004,17 +1046,7 @@ export class Lifecycle {
         };
       }
 
-      usage = aggregateTokenUsage(usage, finalEvent.tokenUsage);
-      if (params.onStepUsage !== undefined) {
-        try {
-          params.onStepUsage({
-            step,
-            tokenUsage: structuredClone(finalEvent.tokenUsage),
-          });
-        } catch {
-          // Observers cannot mutate accepted usage or change the model outcome.
-        }
-      }
+      recordUsage(step, finalEvent.tokenUsage);
       if (finalEvent.tokenUsage !== undefined) {
         // Pair actual input with the request sent, including an overflow re-prepare.
         contextManager.updateCalibrationFactor(
@@ -1078,32 +1110,69 @@ export class Lifecycle {
         finalEvent.finishReason === "content_filter"
       ) {
         const cancelled = params.signal?.aborted === true;
-        let terminalReason: LifecycleResult["terminalReason"] = cancelled
-          ? "cancelled"
-          : finalEvent.finishReason === "length"
-            ? "output_length"
-            : "content_filter";
-        let failureMessage = cancelled
-          ? finalResponse
-          : finalEvent.finishReason === "length"
-            ? OUTPUT_LENGTH_MESSAGE
-            : "Model output was filtered by the provider.";
+        let terminalReason: LifecycleResult["terminalReason"] =
+          "content_filter";
+        let failureMessage = "Model output was filtered by the provider.";
+        let marker: MessageError = { name: "MessageContentFilterError" };
+        let canContinue = false;
+        let partialResponse: string | undefined;
+        if (cancelled) {
+          terminalReason = "cancelled";
+          failureMessage = finalResponse;
+          marker = {
+            name: "MessageAbortedError",
+            message: "Lifecycle aborted",
+          };
+        } else if (finalEvent.finishReason === "length") {
+          consecutiveTruncations++;
+          const calls = finalEvent.messageSnapshot?.toolCalls ?? [];
+          const visibleText = finalResponse.trim() ? finalResponse : "";
+          const kind = calls.length
+            ? "tool_calls"
+            : visibleText
+              ? "text"
+              : "no_text";
+          canContinue = !isFinalStep && consecutiveTruncations < 3;
+          terminalReason = "output_length";
+          failureMessage = isFinalStep
+            ? "Model output hit the token limit during the final response."
+            : `Model output hit the token limit in 3 consecutive steps; ${OUTPUT_LIMIT_DETAILS[kind]}`;
+          marker = { name: "MessageOutputLengthError" };
+          if (canContinue) {
+            marker = {
+              name: "MessageOutputLengthError",
+              kind,
+              ...(kind === "tool_calls"
+                ? { toolNames: calls.map((c) => c.name ?? "") }
+                : {}),
+            };
+            if (kind === "tool_calls") continuationText = "";
+            else if (kind === "text") continuationText += visibleText;
+          } else {
+            partialResponse =
+              continuationText + visibleText || lastTruncatedText || undefined;
+          }
+          if (visibleText) lastTruncatedText = visibleText;
+        }
         let failureCause: unknown;
         try {
           await markAssistantMessageError(
             this.deps.messageManager,
             assistantMessage,
-            new Error(cancelled ? "Lifecycle aborted" : failureMessage),
-            cancelled
-              ? { name: "MessageAbortedError", message: "Lifecycle aborted" }
-              : finalEvent.finishReason === "length"
-                ? { name: "MessageOutputLengthError" }
-                : { name: "MessageContentFilterError" },
+            new Error(failureMessage),
+            marker,
             cancelled ? undefined : finalEvent.tokenUsage,
           );
+          if (canContinue) {
+            if (stepResult.rawFinishReason === "model_context_window_exceeded")
+              windowContinuationStep = step + 1;
+            parentMessageId = assistantMessage?.id ?? parentMessageId;
+            continue;
+          }
         } catch (error) {
           // This result was already accepted. Failure to persist its terminal
           // marker must not discard the trusted usage or permit tool execution.
+          partialResponse = undefined;
           terminalReason = "model_state_persistence_failure";
           failureMessage = "Model response could not be saved";
           failureCause = error;
@@ -1119,6 +1188,7 @@ export class Lifecycle {
           success: false,
           finishReason: "error",
           finalResponse: failureMessage,
+          ...(partialResponse === undefined ? {} : { partialResponse }),
           terminalReason,
           failureCause,
           toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
@@ -1126,6 +1196,8 @@ export class Lifecycle {
         };
       }
 
+      consecutiveTruncations = 0;
+      lastTruncatedText = "";
       const parsedToolCalls = finalEvent.parsedToolCalls ?? [];
       const shouldExecuteTools =
         finalEvent.finishReason === "tool_calls" || parsedToolCalls.length > 0;
@@ -1232,6 +1304,10 @@ export class Lifecycle {
           };
         }
 
+        // Keep each native/persisted model step in its original shape. Only
+        // the run result joins consecutive text fragments for its recipient.
+        finalResponse = continuationText + finalResponse;
+        continuationText = "";
         if (
           !isFinalStep &&
           ((await params.currentRunInputs?.beforeFinish(params.signal)) ===
@@ -1261,6 +1337,7 @@ export class Lifecycle {
         };
       }
 
+      continuationText = "";
       allToolCalls.push(...toolCalls.map(toParsedToolCall));
       // runModelStep already attaches usage to a non-empty text part. Tool
       // metadata is the fallback for tool-only completions.
@@ -1429,6 +1506,7 @@ export class Lifecycle {
     let modelState: ModelState | undefined;
     let streamStopReason: StepResult["streamStopReason"];
     let observedUsage: TokenUsage | undefined;
+    let rawFinishReason: string | undefined;
 
     const assistantMessage = await this.deps.messageManager.createMessage({
       appendToHistory: true,
@@ -1587,6 +1665,11 @@ export class Lifecycle {
       )) {
         if (response.requestObservation) {
           const { type } = response.requestObservation;
+          if (
+            type === "request-ended" &&
+            response.requestObservation.request.usage
+          )
+            observedUsage = response.requestObservation.request.usage;
           const request = stepRequest(response.requestObservation.request);
           const timestamp =
             type === "request-started"
@@ -1617,6 +1700,9 @@ export class Lifecycle {
           streamStopReason = response.streamStopReason;
         if (response.tokenUsage) observedUsage = response.tokenUsage;
         if (response.retry) {
+          if (params.recoveringWindow && observedUsage !== undefined)
+            params.onRecoveryUsage(observedUsage);
+          observedUsage = undefined;
           input.onRetry(response.retry.attempt);
           yield {
             type: "llm:retrying",
@@ -1721,6 +1807,7 @@ export class Lifecycle {
         }
 
         if (response.isComplete) {
+          rawFinishReason = response.rawFinishReason;
           const reasoningEnd = await finishReasoning(
             params.signal?.aborted ||
               streamStopReason === "user_aborted" ||
@@ -1748,6 +1835,7 @@ export class Lifecycle {
       }
     } catch (error) {
       if (error instanceof ModelObservationError) throw error;
+      if (isContextOverflowError(error)) params.onRecoveryUsage(observedUsage);
       const cause =
         error instanceof ProviderRetryExhaustedError ? error.cause : error;
       const interrupted =
@@ -1796,6 +1884,7 @@ export class Lifecycle {
       textPart: assistantTextPart,
       streamStopReason,
       observedUsage,
+      rawFinishReason: finalEvent && rawFinishReason,
       finalEvent,
       finalResponse: finalEvent
         ? (previousReasoning !== "" || modelState !== undefined) &&

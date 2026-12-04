@@ -315,6 +315,9 @@ export async function runAgent(
     }
     return {
       ...base,
+      ...(completion.partialResponse === undefined
+        ? {}
+        : { partialResponse: completion.partialResponse }),
       error:
         completionError({
           completionError: completion.error,

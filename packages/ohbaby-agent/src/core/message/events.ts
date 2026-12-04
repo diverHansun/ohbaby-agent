@@ -14,7 +14,11 @@ const MessageErrorSchema = z.discriminatedUnion("name", [
     providerId: z.string(),
     message: z.string(),
   }),
-  z.object({ name: z.literal("MessageOutputLengthError") }),
+  z.object({
+    name: z.literal("MessageOutputLengthError"),
+    kind: z.enum(["text", "tool_calls", "no_text"]).optional(),
+    toolNames: z.array(z.string()).optional(),
+  }),
   z.object({ name: z.literal("MessageContentFilterError") }),
   z.object({
     name: z.literal("MessageStreamInterruptedError"),

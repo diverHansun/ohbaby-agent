@@ -672,6 +672,26 @@ describe("Anthropic native continuation through SDK SSE", () => {
     },
   );
 
+  it("distinguishes a completed window stop from a disconnect after the stop reason", async () => {
+    const events = [
+      start(),
+      ...block(0, { type: "text", text: "partial" }),
+      ...terminal("model_context_window_exceeded"),
+    ];
+    const frames = await collect(fixture(events).provider);
+    expect(frames.at(-1)).toMatchObject({
+      finishReason: "length",
+      rawFinishReason: "model_context_window_exceeded",
+      tokenUsage: { inputTokens: 12, outputTokens: 5 },
+    });
+    expect(frames.some((frame) => frame.nativeOutput !== undefined)).toBe(
+      false,
+    );
+    await expect(
+      collect(fixture(events.slice(0, -1)).provider),
+    ).rejects.toThrow();
+  });
+
   it("does not accept native state from a stream without message_stop", async () => {
     const { provider } = fixture([
       start(),

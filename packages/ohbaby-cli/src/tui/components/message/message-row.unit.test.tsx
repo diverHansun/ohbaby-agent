@@ -165,6 +165,34 @@ describe("MessageRow", () => {
     expect(frame).toContain("output truncated");
   });
 
+  it.each([
+    ["text", "response cut off"],
+    ["tool_calls", "response cut off; tool calls not executed"],
+    ["no_text", "response cut off; no visible text"],
+  ] as const)("renders a continued %s step with a dim note", (kind, label) => {
+    const message: UiMessage = {
+      ...assistantMessage(
+        kind === "text" ? [{ text: "saved body", type: "text" }] : [],
+      ),
+      status: "error",
+      finishReason: "error",
+    };
+    const theme = createTheme("dark", 3);
+    const parts = renderMessageParts(
+      { ...message, outputLimit: kind },
+      80,
+      theme,
+    );
+    expect(parts.at(-1)).toMatchObject({
+      kind: "text",
+      text: label,
+      dimColor: true,
+    });
+    expect(renderMessageParts(message, 80, theme)).not.toContainEqual(
+      expect.objectContaining({ text: label }),
+    );
+  });
+
   it("T7: shows image syntax in a user's message as typed", () => {
     const message: UiMessage = {
       id: "u-image",

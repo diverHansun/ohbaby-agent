@@ -127,6 +127,80 @@ function fixture(extra: Partial<SessionSubagentHostOptions> = {}): {
 }
 
 describe("session-owned subagent lifecycle", () => {
+  it.each([
+    "output_length",
+    "context_compaction_failed",
+    "context_overflow",
+  ] as const)(
+    "preserves the error and the child's saved response separately on %s",
+    async (terminalReason) => {
+      const f = fixture();
+      f.turn.mockResolvedValue({
+        mode: "waitForCompletion",
+        sessionId: "child",
+        runId: "child-run",
+        success: false,
+        error: "could not continue",
+        partialResponse: "first part",
+        terminalReason,
+      });
+      const { execution } = await f.host.run(f.input("limited"));
+      expect(
+        await f.executionStore.get({
+          executionId: execution.executionId,
+          parentSessionId: "parent",
+        }),
+      ).toMatchObject({
+        status: "failed",
+        reason: terminalReason,
+        error: "could not continue",
+        output: "first part",
+      });
+    },
+  );
+
+  it("stores a late partial failure without notifying the parent a second time", async () => {
+    const f = fixture();
+    const gate = deferred<Awaited<ReturnType<AgentInstance["turn"]>>>();
+    f.turn.mockReturnValue(gate.promise);
+    const { execution } = await f.host.run(
+      f.input("stop-before-result", { awaitResult: false }),
+    );
+    await vi.waitFor(() => {
+      expect(f.turn).toHaveBeenCalledTimes(1);
+    });
+    await f.host.stop({
+      parentSessionId: "parent",
+      subagentId: execution.subagentId,
+    });
+    const lookup = {
+      parentSessionId: "parent",
+      executionId: execution.executionId,
+    };
+    const stopped = await f.executionStore.get(lookup);
+    expect(stopped?.status).toBe("interrupted");
+    const count = f.onTerminal.mock.calls.length;
+    gate.resolve({
+      mode: "waitForCompletion",
+      sessionId: "child",
+      runId: "child-run",
+      success: false,
+      error: "could not continue",
+      partialResponse: "first part",
+      terminalReason: "output_length",
+    });
+    await vi.waitFor(async () => {
+      expect(await f.executionStore.get(lookup)).toMatchObject({
+        status: stopped?.status,
+        lateResult: {
+          status: "failed",
+          error: "could not continue",
+          output: "first part",
+        },
+      });
+    });
+    expect(f.onTerminal).toHaveBeenCalledTimes(count);
+  });
   it("releases transient Host tables after completed work and empty root or parent interruption", async () => {
     const onStateChanged = vi.fn();
     const f = fixture({ onStateChanged });

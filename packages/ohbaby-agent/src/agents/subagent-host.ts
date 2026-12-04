@@ -217,28 +217,24 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function successfulOutput(result: AgentRunResult): {
-  readonly output: string;
-  readonly success: boolean;
-  readonly status: "completed" | "failed" | "cancelled" | "interrupted";
-} {
-  if (result.mode !== "waitForCompletion") {
+function executionOutcome(
+  result: AgentRunResult,
+): Pick<ExecutionTerminalResult, "output" | "error" | "status"> {
+  if (result.mode !== "waitForCompletion")
     return {
-      output: "Subagent expected a completed agent run",
-      success: false,
       status: "failed",
+      error: "Subagent expected a completed agent run",
     };
-  }
-  return result.success
-    ? { output: result.finalOutput, success: true, status: "completed" }
-    : {
-        output: result.error,
-        success: false,
-        status:
-          result.runStatus === "cancelled" || result.runStatus === "interrupted"
-            ? result.runStatus
-            : "failed",
-      };
+  if (result.success)
+    return { status: "completed", output: result.finalOutput };
+  return {
+    status:
+      result.runStatus === "cancelled" || result.runStatus === "interrupted"
+        ? result.runStatus
+        : "failed",
+    error: result.error,
+    output: result.partialResponse,
+  };
 }
 
 function normalizeTimeoutMs(timeoutMs: number | undefined): number | undefined {
@@ -1802,7 +1798,7 @@ export class SessionSubagentHost {
         },
         {
           status: update.status as ExecutionTerminalResult["status"],
-          output: update.status === "completed" ? update.output : undefined,
+          output: update.output,
           error: update.error,
           reason,
           completedAt: update.completedAt ?? this.now(),
@@ -1829,7 +1825,6 @@ export class SessionSubagentHost {
         currentRunId: undefined,
         error: deadlineReason,
         lastRunId: runId,
-        output: deadlineReason,
         status: "timed_out",
         updatedAt: this.now(),
       });
@@ -1935,7 +1930,6 @@ export class SessionSubagentHost {
           });
           if (!saved || saved.status === "queued" || saved.status === "running")
             return;
-          const late = successfulOutput(result);
           await this.finishExecution(
             {
               executionId: input.executionId,
@@ -1943,9 +1937,7 @@ export class SessionSubagentHost {
               rootRunId: input.rootRunId,
             },
             {
-              status: late.status,
-              output: late.success ? late.output : undefined,
-              error: late.success ? undefined : late.output,
+              ...executionOutcome(result),
               reason:
                 result.mode === "waitForCompletion"
                   ? result.terminalReason
@@ -1986,16 +1978,13 @@ export class SessionSubagentHost {
         return await markInterrupted();
       }
       const result = turn.result;
-      const { output, success, status } = successfulOutput(result);
       return await persist(
         {
           completedAt: this.now(),
           currentInput: undefined,
           currentRunId: undefined,
-          error: success ? undefined : output,
+          ...executionOutcome(result),
           lastRunId: result.runId ?? runId,
-          output,
-          status,
           updatedAt: this.now(),
         },
         result.mode === "waitForCompletion" ? result.terminalReason : undefined,
@@ -2017,7 +2006,6 @@ export class SessionSubagentHost {
         currentRunId: undefined,
         error: errorMessage(error),
         lastRunId: runId,
-        output: errorMessage(error),
         status: "failed",
         updatedAt: this.now(),
       });

@@ -988,7 +988,18 @@ export async function* streamResponse(
         return;
       }
 
-      if (delayMs === undefined) throw error;
+      if (delayMs === undefined) {
+        // A rejected input may still have a vendor usage receipt. Surface it
+        // for accounting even when this caller has no request observer.
+        if (agentStep && isContextOverflowError(error) && tokenUsage !== null) {
+          yield {
+            isComplete: false,
+            messageSnapshot: { content: null },
+            tokenUsage: toStreamingTokenUsage(tokenUsage),
+          };
+        }
+        throw error;
+      }
       // Notify before the backoff sleep so consumers see the retry while it
       // is happening, not after the next attempt succeeds.
       yield {

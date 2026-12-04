@@ -9,6 +9,7 @@ import { useTuiLayout } from "../layout/context.js";
 import { useTheme } from "../theme/index.js";
 import {
   isVisibleTranscriptMessage,
+  outputLimitLabel,
   withoutRetriedAttempts,
 } from "../store/transcript.js";
 import { renderMessageParts } from "./message/message-row.js";
@@ -58,7 +59,12 @@ export function SubagentBrowser({
             if (part.type !== "tool-result") {
               // Share root rules, retaining complete browser result bodies below.
               return renderMessageParts(
-                { ...message, parts: [part], finishReason: undefined },
+                {
+                  ...message,
+                  parts: [part],
+                  finishReason: undefined,
+                  outputLimit: undefined,
+                },
                 width,
                 theme,
               ).flatMap((rendered) => {
@@ -85,6 +91,8 @@ export function SubagentBrowser({
               part.result.error ?? "",
             ].flatMap(plainLines);
           });
+          const cutOff = message.outputLimit && outputLimitLabel(message);
+          if (cutOff) parts.push(...wrapAnsi(chalk.dim(cutOff), width));
           return parts.some((part) => part.trim() !== "")
             ? [...plainLines(`${message.role} · ${message.id}`), ...parts, ""]
             : [];

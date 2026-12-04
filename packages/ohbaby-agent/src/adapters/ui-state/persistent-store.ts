@@ -29,6 +29,7 @@ import {
   isTranscriptPart,
   transcriptText,
 } from "../../core/message/origin.js";
+import { isInterruptionFactPart } from "../../core/message/interruption.js";
 import { SUMMARY_AGENT_NAME } from "../../core/context/constants.js";
 import type {
   RunLedger,
@@ -291,9 +292,14 @@ export function messageToUiMessage(
   }
 
   // Context compaction changes model input, while the transcript keeps the original parts.
+  const completion = assistantCompletionFields(message.info);
   const parts = message.parts
     .toSorted(compareMessagePartOrder)
-    .flatMap(partToUiParts);
+    .flatMap((part) =>
+      completion.outputLimit && isInterruptionFactPart(part)
+        ? []
+        : partToUiParts(part),
+    );
   // Hidden tools leave no part behind, so say that this step called one:
   // clients must not take its text for a final answer.
   const hiddenToolCalls = message.parts.some(
@@ -301,6 +307,7 @@ export function messageToUiMessage(
   );
   if (
     parts.length === 0 &&
+    !completion.outputLimit &&
     !(message.info.role === "assistant" && message.info.modelRequests?.length)
   ) {
     return undefined;
@@ -322,19 +329,14 @@ export function messageToUiMessage(
     ...(message.info.role === "assistant"
       ? { modelRequests: message.info.modelRequests }
       : {}),
-    ...assistantCompletionFields(message.info),
+    ...completion,
     ...(hiddenToolCalls ? { hiddenToolCalls: true as const } : {}),
   };
 }
 
-/**
- * Carries finish/status metadata into reloaded transcripts so UI affordances
- * that depend on them (e.g. the "output truncated" marker for
- * finishReason === "length") survive a restart.
- */
 function assistantCompletionFields(
   info: MessageWithParts["info"],
-): Pick<UiMessage, "finishReason" | "status"> {
+): Pick<UiMessage, "finishReason" | "status" | "outputLimit"> {
   if (info.role !== "assistant") {
     return {};
   }
@@ -347,6 +349,9 @@ function assistantCompletionFields(
         : undefined;
 
   return {
+    ...(info.error?.name === "MessageOutputLengthError" && info.error.kind
+      ? { outputLimit: info.error.kind }
+      : {}),
     ...(info.finish === undefined ? {} : { finishReason: info.finish }),
     ...(status === undefined ? {} : { status }),
   };

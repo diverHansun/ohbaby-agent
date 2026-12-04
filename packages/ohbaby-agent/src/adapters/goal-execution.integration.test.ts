@@ -2004,3 +2004,122 @@ it.each(["claim", "running"] as const)(
     }
   },
 );
+
+it.each(["finish", "exhaust"] as const)(
+  "settles output continuations inside the admitted Goal turn (%s)",
+  async (scenario) => {
+    const { client, persistence, requests } = fixture(
+      async function* (_request, index) {
+        await Promise.resolve();
+        const event: InterfaceProviderStreamEvent =
+          scenario === "exhaust" || index === 0
+            ? { textDelta: "cut", finishReason: "length" }
+            : index === 2
+              ? tool("UpdateGoal", { status: "complete" })
+              : { textDelta: "done", finishReason: "stop" };
+        yield { ...event, tokenUsage: usage(50, 30) };
+      },
+    );
+    await command(client, ["exercise the output limit in this Goal"]);
+    await vi.waitFor(async () => {
+      const last = (await persistence.list("one")).at(-1);
+      if (scenario === "finish") expect(last?.type).toBe("clear");
+      else
+        expect(last).toMatchObject({
+          status: "paused",
+          pauseReason:
+            "runtime error: Model output hit the token limit in 3 consecutive steps; the response is still incomplete.",
+        });
+    });
+    expect(JSON.stringify(requests[1]?.messages)).toContain(
+      "Continue directly from where it stopped",
+    );
+    expect(requests).toHaveLength(scenario === "finish" ? 4 : 3);
+    const records = await persistence.list("one");
+    expect(
+      records.flatMap((r) => (r.turnsUsed === undefined ? [] : [r.turnsUsed])),
+    ).toEqual(scenario === "finish" ? [1, 2] : [1]);
+    expect(
+      records.filter((r) => r.tokensUsed !== undefined).at(-1),
+    ).toMatchObject({
+      tokensUsed: scenario === "finish" ? 200 : 150,
+      cachedTokensUsed: scenario === "finish" ? 120 : 90,
+      usageIncomplete: false,
+    });
+  },
+);
+
+it("resets repeated calls when steer is delivered to a truncated step", async () => {
+  const bus = createBus();
+  const messageManager = createMessageManager({
+    bus,
+    store: createInMemoryMessageStore(),
+  });
+  const second = deferred();
+  const release = deferred();
+  const { client, requests, persistence } = fixture(
+    async function* (_request, index) {
+      if (index === 1) {
+        second.resolve();
+        await release.promise;
+      }
+      if (index === 2) yield { textDelta: "cut", finishReason: "length" };
+      else if (index === 4) yield tool("UpdateGoal", { status: "complete" });
+      else if (index === 5) yield { textDelta: "done", finishReason: "stop" };
+      else yield tool("todo_read", {});
+    },
+    { bus, messageManager },
+  );
+  try {
+    await command(client, ["exercise repeated calls around a steer"]);
+    await second.promise;
+    const submitted = await client.submitPromptAccepted(
+      "read it again after my correction",
+      { sessionId: "one", clientRequestId: "interleaved-cut" },
+    );
+    expect(submitted.status).toBe("steered");
+    release.resolve();
+    await vi.waitFor(async () => {
+      expect((await persistence.list("one")).at(-1)?.type).toBe("clear");
+    });
+    expect(requests).toHaveLength(6);
+    expect(JSON.stringify(requests[2]?.messages)).toContain(
+      "read it again after my correction",
+    );
+    expect(JSON.stringify(requests[3]?.messages)).toContain(
+      "Continue directly from where it stopped",
+    );
+    const history = await messageManager.listBySession("one");
+    const steer = history.find(
+      (m) => m.info.runtimeInput?.kind === "user-steer",
+    )?.info.runtimeInput;
+    expect(steer).toBeDefined();
+    const cut = history.find(
+      (m) =>
+        m.info.role === "assistant" &&
+        m.info.error?.name === "MessageOutputLengthError",
+    )?.info;
+    expect(
+      cut?.role === "assistant" &&
+        cut.modelRequests?.flatMap((r) => r.inputIds ?? []),
+    ).toContain(steer?.inputId);
+    expect(
+      history
+        .flatMap((m) => m.parts)
+        .filter((p) => p.type === "tool" && p.tool === "todo_read"),
+    ).toHaveLength(3);
+    expect(JSON.stringify(requests[4]?.messages)).not.toContain(
+      "You have called `todo_read` with the same arguments",
+    );
+    expect(
+      history
+        .flatMap((m) => m.parts)
+        .filter(
+          (p) =>
+            p.type === "text" && p.metadata?.reminderType === "repeat-tool",
+        ),
+    ).toHaveLength(0);
+  } finally {
+    release.resolve();
+  }
+});

@@ -30,7 +30,7 @@ import { renderToolLabelParts, renderToolPart } from "./parts/tool-part.js";
 
 import { renderToolDisplay } from "./parts/tool-display.js";
 
-const OUTPUT_TRUNCATED_LABEL = "output truncated";
+import { outputLimitLabel } from "../../store/transcript.js";
 
 export interface MessageRowProps {
   readonly steerState?: "unconsumed" | "unconfirmed";
@@ -356,26 +356,19 @@ export function renderMessageParts(
       });
     }
   }
-  if (shouldRenderOutputTruncated(message)) {
+  const cutOff = outputLimitLabel(message);
+  if (cutOff) {
     rendered.push({
       color: undefined,
       dimColor: true,
       indent: 0,
       index: message.parts.length,
       kind: "text",
-      text: OUTPUT_TRUNCATED_LABEL,
+      text: cutOff,
     });
   }
 
   return rendered;
-}
-
-function shouldRenderOutputTruncated(message: UiMessage): boolean {
-  return (
-    message.role === "assistant" &&
-    message.status === "completed" &&
-    message.finishReason === "length"
-  );
 }
 
 function renderSpinnerPart(part: RenderedSpinnerPart): ReactElement {

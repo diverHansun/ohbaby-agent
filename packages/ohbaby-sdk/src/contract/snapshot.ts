@@ -155,6 +155,8 @@ export interface UiMessage {
   readonly completedAt?: string;
   readonly status?: "streaming" | "completed" | "error";
   readonly finishReason?: string;
+  /** The model will resume this truncated step in a subsequent request. */
+  readonly outputLimit?: "text" | "tool_calls" | "no_text";
   /** This step called tools the transcript does not show, such as todo_read. */
   readonly hiddenToolCalls?: true;
 }

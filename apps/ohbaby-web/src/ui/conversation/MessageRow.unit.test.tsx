@@ -72,3 +72,27 @@ it("renders nothing for a message with no parts and no reasoning (T13)", () => {
     ),
   ).toContain("thinking");
 });
+
+it.each([
+  ["text", "response cut off"],
+  ["tool_calls", "response cut off; tool calls not executed"],
+  ["no_text", "response cut off; no visible text"],
+] as const)("renders a continued %s step with a quiet note", (kind, label) => {
+  const message = {
+    id: "step",
+    role: "assistant" as const,
+    createdAt: "2026",
+    status: "error" as const,
+    finishReason: "error",
+    parts:
+      kind === "text" ? [{ type: "text" as const, text: "saved body" }] : [],
+  };
+  const node = document.createElement("div");
+  node.innerHTML = renderToStaticMarkup(
+    <MessageRow message={{ ...message, outputLimit: kind }} />,
+  );
+  expect(node.querySelector("small")?.textContent).toBe(label);
+  expect(node.querySelector('[role="alert"]')).toBeNull();
+  node.innerHTML = renderToStaticMarkup(<MessageRow message={message} />);
+  expect(node.querySelector("small")).toBeNull();
+});

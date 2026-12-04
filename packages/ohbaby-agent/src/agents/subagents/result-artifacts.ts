@@ -53,9 +53,20 @@ export function createSubagentResultArtifacts(options: {
     const context = await options.readDeliveryContext?.(record);
     const continuationHint =
       record.status === "failed" && context?.isInstanceOpen
-        ? "\nThis subagent instance is still open. Its history and completed tool results are saved, so you can send it a follow-up task to continue."
+        ? "\nThis subagent instance is still open. Its history and completed tool results are saved, so you can send it a follow-up task to continue" +
+          (record.reason === "output_length"
+            ? " or write more concisely."
+            : ".")
         : "";
-    return `${identity(record)}\nname: ${JSON.stringify(sliceHeadSafe(context?.name ?? record.subagentId, 200))}${context?.unprocessedMessageCount === undefined ? "" : `\nunprocessed_messages: ${String(context.unprocessedMessageCount)}${context.unprocessedMessageCount > 0 ? " (not consumed; original messages and close reasons remain saved)" : ""}`}${continuationHint}`;
+    const incomplete =
+      record.status === "failed" &&
+      record.output !== undefined &&
+      (record.reason === "output_length" ||
+        record.reason === "context_overflow" ||
+        record.reason === "context_compaction_failed")
+        ? "\nThe following response is incomplete."
+        : "";
+    return `${identity(record)}\nname: ${JSON.stringify(sliceHeadSafe(context?.name ?? record.subagentId, 200))}${context?.unprocessedMessageCount === undefined ? "" : `\nunprocessed_messages: ${String(context.unprocessedMessageCount)}${context.unprocessedMessageCount > 0 ? " (not consumed; original messages and close reasons remain saved)" : ""}`}${continuationHint}${incomplete}`;
   }
   const keyFor = (record: SubagentExecutionRecord): StorageKey => [
     record.rootSessionId,

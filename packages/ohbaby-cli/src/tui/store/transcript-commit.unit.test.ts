@@ -276,27 +276,28 @@ describe("advanceTranscriptCommit", () => {
     expect(second.committedItems[0].message).toBe(updated);
   });
 
-  it("appends a final item when an already committed message later reports truncation", () => {
+  it("shows a late cut-off note once after a whole item was committed", () => {
     const original = assistantMessage("assistant_1");
     const updated: UiMessage = {
       ...original,
-      finishReason: "length",
+      outputLimit: "text",
+      finishReason: "error",
+      status: "error",
     };
-
     const first = advanceTranscriptCommit(undefined, [original], {
       kind: "idle",
     });
-    const second = advanceTranscriptCommit(first, [updated], {
+    const second = advanceTranscriptCommit(first, [updated], { kind: "idle" });
+    const third = advanceTranscriptCommit(second, [{ ...updated }], {
       kind: "idle",
     });
-
-    expect(second.committedItems.map((item) => item.id)).toEqual([
+    expect(third.committedItems.map((item) => item.id)).toEqual([
       "assistant_1",
       "assistant_1#final",
     ]);
-    expect(second.committedItems[0].message).toBe(original);
-    expect(second.committedItems[1].message.parts).toEqual([]);
-    expect(second.committedItems[1].message.finishReason).toBe("length");
+    expect(third.committedItems[0].message).toBe(original);
+    expect(third.committedItems[1].message.parts).toEqual([]);
+    expect(third.committedItems[1].message.outputLimit).toBe("text");
   });
 
   it("preserves the live message reference between unrelated advances", () => {

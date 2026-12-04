@@ -15,6 +15,81 @@ import {
 import { SourceSessionProjection } from "./source-session-projection.js";
 
 describe("model observation recovery", () => {
+  it("keeps continuation annotations identical in live and reopened messages", async () => {
+    const manager = createMessageManager({
+      bus: createBus(),
+      store: createInMemoryMessageStore(),
+    });
+    const options: ConstructorParameters<typeof SourceSessionProjection>[0] = {
+      runtimeEpoch: "test",
+      messageManager: manager,
+      metadata: async () => ({
+        id: "s",
+        title: "s",
+        createdAt: "2026",
+        updatedAt: "2026",
+      }),
+      currentRuns: async () => [],
+      runsByIds: async () => [],
+      prompts: async () => [],
+      publish: () => undefined,
+    };
+    const live = new SourceSessionProjection(options);
+    let reopened: SourceSessionProjection | undefined;
+    try {
+      await live.owner.initialize("s");
+      for (const [index, kind] of (
+        ["text", "tool_calls", "no_text", undefined] as const
+      ).entries()) {
+        const message = await manager.createMessage({
+          id: "step-" + String(index),
+          role: "assistant",
+          sessionId: "s",
+          agent: "primary",
+        });
+        if (kind === "text") {
+          await manager.appendPart(message.id, {
+            type: "text",
+            text: "saved body",
+          });
+        } else {
+          await manager.appendPart(message.id, {
+            type: "text",
+            text: "incomplete",
+            synthetic: true,
+            metadata: { kind: "lifecycle-interruption" },
+          });
+        }
+        await manager.updateMessage(message.id, {
+          finish: "error",
+          error: { name: "MessageOutputLengthError", ...(kind && { kind }) },
+          time: { completed: 2000 },
+        });
+      }
+      reopened = new SourceSessionProjection(options);
+      await reopened.owner.initialize("s");
+      const saved = reopened.owner.read("s").session.messages;
+      expect(live.owner.read("s").session.messages).toEqual(saved);
+      expect(
+        saved.map((message) => [
+          message.status,
+          message.outputLimit,
+          message.parts.map((part) => part.type === "text" && part.text),
+        ]),
+      ).toEqual([
+        ["error", "text", ["saved body"]],
+        ["error", "tool_calls", []],
+        ["error", "no_text", []],
+        ["error", undefined, ["incomplete"]],
+      ]);
+    } finally {
+      live.reasoning.dispose();
+      live.owner.dispose();
+      reopened?.reasoning.dispose();
+      reopened?.owner.dispose();
+    }
+  });
+
   it("reconstructs the same zero-part activity from saved facts and live revisions, excluding child scope and ended attempts", async () => {
     const manager = createMessageManager({
       bus: createBus(),

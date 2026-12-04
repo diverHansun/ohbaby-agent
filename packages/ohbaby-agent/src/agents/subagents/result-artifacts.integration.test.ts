@@ -40,6 +40,7 @@ async function setup(
   output: string,
   requesterScopeId = "scope",
   rootSessionId = "parent",
+  incomplete = false,
 ) {
   const home = await realpath(
     await mkdtemp(join(tmpdir(), "session-artifact-")),
@@ -69,7 +70,14 @@ async function setup(
     { sessionId: "child-session", contextScopeId: "child-scope" },
     2,
   );
-  await store.finish(lookup, { status: "completed", output, completedAt: 3 });
+  await store.finish(lookup, {
+    status: incomplete ? "failed" : "completed",
+    ...(incomplete
+      ? { error: "output exhausted", reason: "output_length" }
+      : {}),
+    output,
+    completedAt: 3,
+  });
   const storage = createStorage({ rootDir });
   const artifacts = createSubagentResultArtifacts({
     store,
@@ -80,6 +88,39 @@ async function setup(
   return { rootDir, store, storage, artifacts, lookup };
 }
 describe("execution result artifacts", () => {
+  it("keeps the failure and incomplete warning alongside the partial report or its file", async () => {
+    for (const output of ["first half", "first half".repeat(6000)]) {
+      const { rootDir, store, storage, lookup } = await setup(
+        output,
+        "scope",
+        "parent",
+        true,
+      );
+      const artifacts = createSubagentResultArtifacts({
+        store,
+        rootDir,
+        storage,
+        sessionExists: () => Promise.resolve(true),
+        readDeliveryContext: () =>
+          Promise.resolve({ name: "assistant", isInstanceOpen: true }),
+      });
+      const delivered = await artifacts.prepare(lookup);
+      expect(delivered.body).toContain("error: output exhausted");
+      expect(delivered.body).toContain("or write more concisely");
+      expect(delivered.body).toContain("response is incomplete");
+      if (output.length > 51200) {
+        expect(delivered.body.indexOf("Complete result:")).toBeGreaterThan(
+          delivered.body.indexOf("response is incomplete"),
+        );
+        expect(delivered.artifact?.state).toBe("ready");
+        if (delivered.artifact?.state !== "ready")
+          throw new Error("Expected partial report on disk");
+        expect(await readFile(delivered.artifact.path, "utf8")).toBe(output);
+      } else {
+        expect(delivered.body.endsWith(output)).toBe(true);
+      }
+    }
+  });
   it("includes the original task, stable name and unconsumed-message warning in automatic delivery", async () => {
     const { store, storage, rootDir, lookup } = await setup("final report");
     const artifacts = createSubagentResultArtifacts({

@@ -211,7 +211,7 @@ describe("three protocol terminal outcomes through RunManager, Worker and UI", (
         })),
     ),
   )(
-    "preserves $protocol $finish as one accepted failed step",
+    "preserves $protocol $finish through the run and its saved model steps",
     async ({ protocol, finish }) => {
       const wire =
         events(protocol, finish)
@@ -241,14 +241,15 @@ describe("three protocol terminal outcomes through RunManager, Worker and UI", (
             ? createOpenAIResponsesProvider(options)
             : createOpenAICompatibleProvider(options);
       const original = provider.streamResponse.bind(provider);
-      let exhausted = false;
+      let exhausted = 0;
+      let accepted = 0;
       const providerCalls = vi
         .spyOn(provider, "streamResponse")
         .mockImplementation(async (request) => {
           const stream = await original(request);
           return (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
             for await (const frame of stream) yield frame;
-            exhausted = true;
+            exhausted++;
           })();
         });
       const llmClient: LLMClientInstance = {
@@ -319,7 +320,7 @@ describe("three protocol terminal outcomes through RunManager, Worker and UI", (
         for await (const event of streamBridge.subscribe("run/terminal", 0))
           if (event !== END_SENTINEL && event !== HEARTBEAT_SENTINEL) {
             if (event.event === "run.llm.complete")
-              expect(exhausted).toBe(true);
+              expect(exhausted).toBeGreaterThanOrEqual(++accepted);
             recorded.push(event);
           }
       })();
@@ -370,11 +371,17 @@ describe("three protocol terminal outcomes through RunManager, Worker and UI", (
       });
       const result = await runManager.waitForCompletion(run.runId);
       await Promise.all([collecting, projection.done]);
+      const attempts = finish === "length" ? 3 : 1;
       expect(result).toMatchObject({
         status: "failed",
         terminalReason:
           finish === "length" ? "output_length" : "content_filter",
-        usage: { ...usage, usageComplete: true },
+        usage: {
+          inputTokens: usage.inputTokens * attempts,
+          outputTokens: usage.outputTokens * attempts,
+          totalTokens: usage.totalTokens * attempts,
+          usageComplete: true,
+        },
         errorData: {
           code: finish === "length" ? "OUTPUT_LENGTH" : "CONTENT_FILTER",
           retryable: false,
@@ -386,7 +393,7 @@ describe("three protocol terminal outcomes through RunManager, Worker and UI", (
       });
       expect(
         recorded.filter((event) => event.event === "run.llm.complete"),
-      ).toHaveLength(1);
+      ).toHaveLength(attempts);
       expect(
         recorded.filter(
           (event) =>
@@ -402,38 +409,49 @@ describe("three protocol terminal outcomes through RunManager, Worker and UI", (
               "failed",
         ),
       ).toHaveLength(1);
-      expect(providerCalls).toHaveBeenCalledTimes(1);
-      expect(http).toHaveBeenCalledTimes(1);
+      expect(exhausted).toBe(attempts);
+      expect(providerCalls).toHaveBeenCalledTimes(attempts);
+      expect(http).toHaveBeenCalledTimes(attempts);
       expect(executeBatch).not.toHaveBeenCalled();
-      expect(observer).toHaveBeenCalledTimes(1);
+      expect(observer).toHaveBeenCalledTimes(attempts);
       const history = await messageManager.listBySession("session");
-      const assistant = history.find(
+      const assistants = history.filter(
         (message) => message.info.role === "assistant",
       );
-      expect(assistant?.info).toMatchObject({
-        finish: "error",
-        error: {
-          name:
-            finish === "length"
-              ? "MessageOutputLengthError"
-              : "MessageContentFilterError",
-        },
-      });
-      expect(
-        assistant?.parts
-          .filter((part) => part.type === "text")
-          .map((part) => part.text),
-      ).toEqual([body]);
-      expect(
-        assistant?.parts.filter(
-          (part) => part.type === "tool" || part.type === "model-state",
-        ),
-      ).toEqual([]);
-      expect(
-        assistant?.parts
-          .map((part) => readTokenUsageMetadata(part.metadata))
-          .filter(Boolean),
-      ).toEqual([usage]);
+      expect(assistants).toHaveLength(attempts);
+      for (const [index, assistant] of assistants.entries()) {
+        expect(assistant.info).toMatchObject({
+          finish: "error",
+          error: {
+            name:
+              finish === "length"
+                ? "MessageOutputLengthError"
+                : "MessageContentFilterError",
+          },
+        });
+        if (
+          assistant.info.role === "assistant" &&
+          assistant.info.error?.name === "MessageOutputLengthError"
+        )
+          expect(assistant.info.error.kind).toBe(
+            index < attempts - 1 ? "tool_calls" : undefined,
+          );
+        expect(
+          assistant.parts
+            .filter((part) => part.type === "text")
+            .map((part) => part.text),
+        ).toEqual([body]);
+        expect(
+          assistant.parts.filter(
+            (part) => part.type === "tool" || part.type === "model-state",
+          ),
+        ).toEqual([]);
+        expect(
+          assistant.parts
+            .map((part) => readTokenUsageMetadata(part.metadata))
+            .filter(Boolean),
+        ).toEqual([usage]);
+      }
       const snapshot = await stateStore.readSnapshot();
       expect(snapshot.runs).toHaveLength(1);
       expect(snapshot.runs[0]).toMatchObject({
@@ -441,8 +459,11 @@ describe("three protocol terminal outcomes through RunManager, Worker and UI", (
         terminalReason: result.terminalReason,
         status: { kind: "error" },
       });
-      expect(snapshot.sessions[0].messages).toHaveLength(1);
-      expect(snapshot.sessions[0].messages[0]).toMatchObject({
+      const projected = snapshot.sessions[0].messages;
+      expect(projected).toHaveLength(attempts);
+      for (const message of projected)
+        expect(message.parts).toMatchObject([{ type: "text", text: body }]);
+      expect(projected.at(-1)).toMatchObject({
         completedAt: expect.any(String) as string,
         status: "error",
         parts: [{ type: "text", text: body }],

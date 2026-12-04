@@ -435,18 +435,24 @@ describe("final step cache accounting through the in-process runtime", () => {
     });
   });
 
-  it("counts accepted usage before an output-length terminal result", async () => {
+  it("accounts for each truncated step in an exhausted continuation", async () => {
     const f = await fixture([
       [{ ...stop(usage(1_000, 800)), finishReason: "length" }],
+      [{ ...stop(usage(1_000, 700)), finishReason: "length" }],
+      [{ ...stop(usage(2_000, 1_900)), finishReason: "length" }],
     ]);
     const completion = await f.run();
     expect(completion.prompt.status).toBe("failed");
+    expect(f.requests).toHaveLength(3);
+    expect(await f.runLedger.get("run_1")).toMatchObject({
+      errorData: { code: "OUTPUT_LENGTH" },
+    });
     expect(await f.cache()).toEqual({
       sessionId: "session_1",
-      accountedInputTokens: 1_000,
-      cacheReadTokens: 800,
-      cacheReadShare: 0.8,
-      latestCacheReadShare: 0.8,
+      accountedInputTokens: 4_000,
+      cacheReadTokens: 3_400,
+      cacheReadShare: 0.85,
+      latestCacheReadShare: 0.95,
     });
   });
 });

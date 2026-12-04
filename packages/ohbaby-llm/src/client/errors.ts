@@ -69,6 +69,7 @@ export function isContextOverflowError(error: unknown): boolean {
   return candidates.some(
     (value) =>
       value.includes("context_length_exceeded") ||
+      /\b(?:prompt|input) is too long\b/u.test(value) ||
       value.includes("context length") ||
       value.includes("context window") ||
       value.includes("maximum context") ||

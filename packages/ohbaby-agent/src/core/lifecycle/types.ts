@@ -69,7 +69,7 @@ export interface LifecycleSessionParams {
   readonly currentRunInputs?: LifecycleRunInputPort;
   readonly runId?: string;
   readonly reasoning?: ReasoningConfig | ReasoningIntent;
-  /** Final accepted model result, observed synchronously once before calibration. */
+  /** Observed once per accepted step or billed recovery attempt, before calibration. */
   readonly onStepUsage?: (observation: StepUsageObservation) => void;
   readonly sessionId: string;
   readonly contextScopeId?: string;
@@ -281,6 +281,8 @@ export interface LifecycleResult {
   readonly success: boolean;
   readonly finishReason: ModelFinishReason | "error";
   readonly finalResponse: string;
+  /** Saved visible text when a truncated reply could not be completed. */
+  readonly partialResponse?: string;
   readonly terminalReason?: AgentTerminalReason;
   /** In-memory only; consumers must normalize and redact before persistence. */
   readonly failureCause?: unknown;

@@ -54,6 +54,7 @@ describe("conversation copies through the persistent backend", () => {
   const calls: ToolCall[] = [];
   const summaries: InterfaceProviderRequest[] = [];
   let overflowNext = false;
+  let truncateOnUserText: string | undefined;
   let titleRequests = 0;
   let holdNextAnswer: Promise<void> | undefined;
 
@@ -67,6 +68,7 @@ describe("conversation copies through the persistent backend", () => {
     calls.length = 0;
     summaries.length = 0;
     overflowNext = false;
+    truncateOnUserText = undefined;
     titleRequests = 0;
     holdNextAnswer = undefined;
     requests.length = 0;
@@ -118,6 +120,16 @@ describe("conversation copies through the persistent backend", () => {
               );
             }
           }
+          const triggerText = truncateOnUserText;
+          const truncate =
+            request.purpose === "agent-step" &&
+            triggerText !== undefined &&
+            request.messages.some(
+              (m) =>
+                m.role === "user" &&
+                JSON.stringify(m.content).includes(triggerText),
+            );
+          if (truncate) truncateOnUserText = undefined;
           return Promise.resolve(
             (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
               if (hold) await hold;
@@ -135,8 +147,12 @@ describe("conversation copies through the persistent backend", () => {
                       ],
                     }
                   : {
-                      textDelta: "Backend fixture reply",
-                      finishReason: "stop" as const,
+                      textDelta: truncate
+                        ? "partial fixture reply"
+                        : "Backend fixture reply",
+                      finishReason: truncate
+                        ? ("length" as const)
+                        : ("stop" as const),
                     },
               );
             })(),
@@ -164,9 +180,27 @@ describe("conversation copies through the persistent backend", () => {
     await rm(fixtureRoot, { recursive: true, force: true });
   });
 
+  it("continues a truncated side-chat answer on the copied session", async () => {
+    const { prompt } = await client.submitPromptAndWait("original question");
+    const { sideChatId } = await client.openSideChat({
+      mainSessionId: prompt.sessionId,
+    });
+    truncateOnUserText = "limited side question";
+    const first = requests.length;
+    const side = await client.submitPromptAndWait("limited side question", {
+      sessionId: sideChatId,
+    });
+    expect(side.prompt.status).toBe("succeeded");
+    expect(requests.slice(first)).toHaveLength(2);
+    expect(JSON.stringify(requests.at(-1)?.messages)).toContain(
+      "Continue directly",
+    );
+  });
+
   it.skipIf(process.platform === "win32")(
     "wakes an idle session once with the persisted background result",
     async () => {
+      truncateOnUserText = "task-finished";
       calls.push({
         name: "bash",
         args: {
@@ -200,6 +234,22 @@ describe("conversation copies through the persistent backend", () => {
               JSON.stringify(request.messages).includes("task-finished"),
             ),
           ).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+      await vi.waitFor(
+        () => {
+          expect(JSON.stringify(requests.at(-1)?.messages)).toContain(
+            "Continue directly",
+          );
+          const wake = getDatabase()
+            .prepare<{
+              status: string;
+            }>(
+              "SELECT status FROM run_ledger WHERE session_id=? AND trigger='background-task'",
+            )
+            .get(prompt.sessionId);
+          expect(wake?.status).toBe("succeeded");
         },
         { timeout: 5000 },
       );

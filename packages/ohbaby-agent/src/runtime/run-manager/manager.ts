@@ -91,6 +91,11 @@ function completionFromResult(result: RunWorkerResult): RunCompletion {
   return {
     status: result.status,
     error: result.error,
+    ...(result.status === "failed" &&
+    result.result?.partialResponse !== undefined &&
+    terminalReason === result.result.terminalReason
+      ? { partialResponse: result.result.partialResponse }
+      : {}),
     ...(result.errorData === undefined ? {} : { errorData: result.errorData }),
     ...(terminalReason === undefined ? {} : { terminalReason }),
     ...(usage === undefined ? {} : { usage }),

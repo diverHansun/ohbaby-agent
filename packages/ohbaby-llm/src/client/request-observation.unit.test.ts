@@ -175,6 +175,76 @@ describe("request attempt observations", () => {
     await expect(result).rejects.toThrow("input ledger unavailable");
     expect(calls).toBe(0);
   });
+  it.each([true, false])(
+    "surfaces an explicit context rejection's reported usage (observer=%s)",
+    async (observe) => {
+      const client: LLMClientInstance = {
+        config: { ...config, interfaceProvider: "openai-responses" },
+        provider: {
+          id: "test",
+          kind: "openai-responses",
+          client: {},
+          isAbortError: () => false,
+          async streamResponse() {
+            return mapResponsesStream(
+              (async function* (): AsyncGenerator<ResponseStreamEvent> {
+                yield {
+                  type: "response.failed",
+                  sequence_number: 1,
+                  response: {
+                    error: {
+                      code: "context_length_exceeded",
+                      message: "The input exceeds the context window",
+                    },
+                    usage: {
+                      input_tokens: 17,
+                      output_tokens: 0,
+                      total_tokens: 17,
+                    },
+                  },
+                } as unknown as ResponseStreamEvent;
+              })(),
+            );
+          },
+        },
+      };
+      const chunks: StreamingResponse[] = [];
+      const facts: ModelRequestObservation[] = [];
+      await expect(
+        (async (): Promise<void> => {
+          for await (const event of streamResponse(client, [], {
+            purpose: "agent-step",
+            sessionId: "s",
+            ...(observe
+              ? {
+                  onRequestObservation: async (
+                    fact: ModelRequestObservation,
+                  ): Promise<void> => {
+                    facts.push(fact);
+                  },
+                }
+              : {}),
+          }))
+            chunks.push(event);
+        })(),
+      ).rejects.toHaveProperty("name", "ProviderStreamFailureError");
+      expect(
+        chunks.filter((c) => c.tokenUsage).map((c) => c.tokenUsage),
+      ).toEqual([
+        expect.objectContaining({ inputTokens: 17, outputTokens: 0 }),
+      ]);
+      expect(chunks.some((c) => c.isComplete || c.retry)).toBe(false);
+      if (observe) {
+        const ends = facts.filter((f) => f.type === "request-ended");
+        expect(ends).toHaveLength(1);
+        expect(ends[0].request).toMatchObject({
+          outcome: "error",
+          usage: { inputTokens: 17 },
+        });
+      }
+    },
+  );
+
   it.each(["response.failed", "response.private-provider-payload"])(
     "retains safe provider provenance for early Responses mapper failures (%s)",
     async (type) => {

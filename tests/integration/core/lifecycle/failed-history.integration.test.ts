@@ -180,7 +180,7 @@ describe("failed model history persistence", () => {
       notice: "[Response incomplete: content was filtered.]",
     },
   ])(
-    "saves $finishReason classification and projects only visible saved text",
+    "saves $finishReason classification and replays saved text and any applicable continuation notices",
     async ({ finishReason, error, notice }) => {
       const f = fixture([
         { textDelta: "saved body", finishReason, tokenUsage: usage },
@@ -194,9 +194,24 @@ describe("failed model history persistence", () => {
         error: { name: error },
         contextScopeId: "child",
       });
-      expect(serializeHistoryMessages(history)).toEqual([
-        { role: "assistant", content: `${notice}\nsaved body` },
-      ]);
+      const body = { role: "assistant", content: `${notice}\nsaved body` };
+      const continuation = {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            source: "system-reminder",
+            text: expect.stringContaining(
+              "Continue directly from where it stopped",
+            ) as unknown,
+          },
+        ],
+      };
+      expect(serializeHistoryMessages(history)).toEqual(
+        finishReason === "length"
+          ? [body, continuation, body, continuation, body]
+          : [body],
+      );
       expect(serializeHistory(history, { includeToolContext: true })).toContain(
         `${notice}\nsaved body`,
       );

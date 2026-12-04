@@ -198,6 +198,55 @@ describe("compaction candidate plan", () => {
     },
   );
 
+  it.each([100, 24000])(
+    "keeps the latest %i-character partial and its notice together after compaction",
+    async (size) => {
+      const f = await fixture();
+      const part = await f.append("saved-prefix" + "x".repeat(size));
+      await f.messages.updateMessage(part.id, {
+        finish: "error",
+        error: { name: "MessageOutputLengthError", kind: "text" },
+      });
+      const prepared = await f.manager.prepareStep(f.input);
+      expect(prepared.compaction?.status).toBe("compacted");
+      const wire = JSON.stringify(prepared.request.messages);
+      expect(wire.match(/Your previous response was cut off/g)).toHaveLength(1);
+      expect(wire).toContain("saved-prefix");
+    },
+  );
+
+  it("summarizes the marked partial as incomplete text and leaves its old instruction behind", async () => {
+    const f = await fixture();
+    const first = (await f.history())[0];
+    await f.messages.updateMessage(first.info.id, {
+      finish: "error",
+      error: { name: "MessageOutputLengthError", kind: "text" },
+    });
+    const prepared = await f.manager.prepareStep(f.input);
+    expect(prepared.compaction?.status).toBe("compacted");
+    expect(JSON.stringify(f.requests)).toContain(
+      "[Response incomplete: output limit reached.]",
+    );
+    expect(JSON.stringify(f.requests)).toContain("0:xxx");
+    expect(JSON.stringify(prepared.request.messages)).not.toContain(
+      "Your previous response was cut off",
+    );
+  });
+
+  it("reports capacity failure if even the partial and next output reserve cannot fit", async () => {
+    const f = await fixture(64000, [4000]);
+    const last = (await f.history())[0];
+    await f.messages.updateMessage(last.info.id, {
+      finish: "error",
+      error: { name: "MessageOutputLengthError", kind: "text" },
+    });
+    const prepared = await f.manager.prepareStep({
+      ...f.input,
+      requestSettings: { model: "m", maxTokens: 62000 },
+    });
+    expect(prepared.compaction?.status).toBe("failed");
+  });
+
   it("still compacts under capacity pressure when manual force is false", async () => {
     const f = await fixture(64000);
     const result = await f.manager.compact("s", { ...f.input, force: false });

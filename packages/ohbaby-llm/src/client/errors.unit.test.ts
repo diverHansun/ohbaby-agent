@@ -30,6 +30,21 @@ describe("isContextOverflowError", () => {
     ).toBe(true);
   });
 
+  it("recognizes an explicit prompt length rejection without treating a successful stop reason as a rejection", () => {
+    expect(
+      isContextOverflowError(
+        new Error(
+          "400 invalid_request_error: prompt is too long: 210000 tokens",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isContextOverflowError({
+        finish_reason: "model_context_window_exceeded",
+      }),
+    ).toBe(false);
+  });
+
   it("does not mistake an output token limit for context overflow", () => {
     expect(
       isContextOverflowError(

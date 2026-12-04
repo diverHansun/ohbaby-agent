@@ -10,9 +10,18 @@ import {
   type ModelOrigin,
 } from "ohbaby-llm";
 import type { ModelMessage } from "ohbaby-llm";
-import type { MessageWithParts, Part, ToolPart } from "../message/index.js";
+import type {
+  MessageError,
+  MessageWithParts,
+  Part,
+  ToolPart,
+} from "../message/index.js";
 import { isInterruptionFactPart } from "../message/interruption.js";
-import { isSystemReminderMessage } from "../message/origin.js";
+import {
+  escapeReminderValue,
+  isSystemReminderMessage,
+  renderReminderText,
+} from "../message/origin.js";
 import { CONTEXT_SUMMARY_PREAMBLE } from "./compression-prompt.js";
 import { isActivePart } from "./filters.js";
 import {
@@ -71,6 +80,27 @@ export function serializeHistoryMessages(
   );
 }
 
+function outputLimitReminder(
+  error: Extract<MessageError, { name: "MessageOutputLengthError" }>,
+): string | undefined {
+  switch (error.kind) {
+    case undefined:
+      return undefined;
+    case "text":
+      return "Your previous response was cut off. Continue directly from where it stopped: no apology, no recap, and do not repeat what you already wrote. Break the remaining work into smaller pieces.";
+    case "no_text":
+      return "Your previous response was cut off before it produced any visible text. Shorten your reasoning and give the result directly.";
+    case "tool_calls": {
+      const names = error.toolNames?.map((name) =>
+        name.trim()
+          ? "`" + escapeReminderValue(name) + "`"
+          : "one unnamed tool call",
+      );
+      return `Your previous response was cut off. These tool calls were not executed: ${names?.length ? names.join(", ") : "one unnamed tool call"}. Their arguments may be incomplete. To perform these operations, re-issue the calls with complete arguments; split large content into several smaller calls.`;
+    }
+  }
+}
+
 function serializeMessageForLlm(
   message: MessageWithParts,
   activeReasoningByMessageId?: ReadonlyMap<string, string>,
@@ -79,7 +109,24 @@ function serializeMessageForLlm(
 ): ModelMessage[] {
   if (message.info.role === "assistant" && message.info.finish === "error") {
     const content = selectFailedHistoryText(message);
-    return content === undefined ? [] : [{ role: "assistant", content }];
+    if (content === undefined) return [];
+    const result: ModelMessage[] = [{ role: "assistant", content }];
+    const error = message.info.error;
+    if (error?.name === "MessageOutputLengthError") {
+      const notice = outputLimitReminder(error);
+      if (notice !== undefined)
+        result.push({
+          role: "user",
+          content: [
+            {
+              type: "text",
+              source: "system-reminder",
+              text: renderReminderText(notice),
+            },
+          ],
+        });
+    }
+    return result;
   }
 
   const parts = message.parts.filter(isActivePart);

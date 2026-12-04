@@ -248,7 +248,7 @@ export function observeClient(
     const actual =
       (audit.mode === "length" || audit.mode === "length-terminal") &&
       request.purpose === "agent-step" &&
-      !audit.injected
+      (audit.mode === "length-terminal" || !audit.injected)
         ? {
             ...request,
             maxTokens: 128,

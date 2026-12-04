@@ -105,7 +105,15 @@ export function advanceTranscriptCommit(
         items[index].message !== message &&
         needsFinalItem(items, message)
       ) {
-        insertItem(finalItem(message));
+        // The original item is frozen. Keep later updates on the fragment path
+        // so they cannot add the same cut-off note to the original row as well.
+        const from = items[index].message.parts.length;
+        insertItem(
+          from < message.parts.length
+            ? fragmentItem(message, from, message.parts.length, true)
+            : finalItem(message),
+        );
+        counts[message.id] = message.parts.length;
         continue;
       }
       if (index !== undefined && items[index].message !== message) {
@@ -314,7 +322,7 @@ function needsFinalItem(
   }
 
   return (
-    isLengthTruncatedAssistant(message) &&
+    outputLimitLabel(message) !== undefined &&
     !hasTruncationMarker(items, message.id)
   );
 }
@@ -325,16 +333,26 @@ function hasTruncationMarker(
 ): boolean {
   return items.some(
     (item) =>
-      item.messageId === messageId && isLengthTruncatedAssistant(item.message),
+      item.messageId === messageId &&
+      outputLimitLabel(item.message) !== undefined,
   );
 }
 
-function isLengthTruncatedAssistant(message: UiMessage): boolean {
-  return (
-    message.role === "assistant" &&
-    message.status === "completed" &&
-    message.finishReason === "length"
-  );
+export function outputLimitLabel(message: UiMessage): string | undefined {
+  if (message.role !== "assistant") return undefined;
+  switch (message.outputLimit) {
+    case "text":
+      return "response cut off";
+    case "tool_calls":
+      return "response cut off; tool calls not executed";
+    case "no_text":
+      return "response cut off; no visible text";
+    default:
+      // Preserve the marker on previously completed length-limited messages.
+      return message.status === "completed" && message.finishReason === "length"
+        ? "output truncated"
+        : undefined;
+  }
 }
 
 function unchangedOrNext(
@@ -428,7 +446,7 @@ export function splitTranscript(
     return liveTail(messages, last);
   }
 
-  if (last.role === "user") {
+  if (last.role === "user" || last.outputLimit) {
     return { committedMessages: messages, liveMessage: null };
   }
 

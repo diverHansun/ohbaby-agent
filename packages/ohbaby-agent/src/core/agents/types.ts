@@ -80,6 +80,7 @@ export type AgentRunResult =
   | (AgentRunWaitResultBase & {
       readonly success: false;
       readonly error: string;
+      readonly partialResponse?: string;
     });
 
 export interface AgentRunEventSource {
@@ -120,6 +121,7 @@ export interface AgentRunCompletion {
   readonly terminalReason?: AgentTerminalReason;
   readonly status: "succeeded" | "failed" | "cancelled" | "interrupted";
   readonly finalResponse?: string;
+  readonly partialResponse?: string;
   readonly error?: string;
 }
 

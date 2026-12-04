@@ -30,7 +30,10 @@ function deferred<T = void>(): {
   return { promise, resolve };
 }
 
-function completion(delta: object, finish: "stop" | "tool_calls"): Response {
+function completion(
+  delta: object,
+  finish: "stop" | "tool_calls" | "length",
+): Response {
   const event = {
     id: "completion",
     object: "chat.completion.chunk",
@@ -145,126 +148,155 @@ function serve(
   });
 }
 
-it("keeps accepted input order in the first delivered request, the next step and the reopened SQLite conversation", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "steer-history-"));
-  vi.stubEnv("OHBABY_HOME", join(directory, "home"));
-  const preparing = pauseAfterInputSelection();
-  const secondStream = deferred();
-  const finishSecondStream = deferred();
-  const calls: WireMessage[][] = [];
-  serve(async (messages) => {
-    calls.push(messages);
-    if (calls.length === 2) {
-      secondStream.resolve();
-      await finishSecondStream.promise;
-    }
-    return textCompletion("reply-" + String(calls.length));
-  });
-  let client = open(directory);
-  try {
-    const start = await client.submitPromptAccepted("start this conversation");
-    const { sessionId } = start;
-    const runId = await preparing.reached;
-    const steer = async (text: string): Promise<string> => {
-      const queued = await client.submitPromptAccepted(text, { sessionId });
-      const result = await client.steerQueuedPrompt({
-        promptId: queued.promptId,
-        expectedRunId: runId,
-        clientRequestId: "steer-" + queued.promptId,
-      });
-      expect(result.status).toBe("steered");
-      return queued.userMessageId;
-    };
-    const messageId = await steer("guidance during preparation");
-    // This result was ready before the run. Its old ready time must not make
-    // it precede either the user's steer or the step that could not see it.
-    const origin = {
-      kind: "background-task-result" as const,
-      targetRunId: runId,
-      inputId: "background-input",
-      sourceId: "batch",
-    };
-    const inputs = new DatabaseCurrentRunInputStore({ db: getDatabase() });
-    await inputs.acceptRuntimeInput({
-      runId,
-      sessionId,
-      inputId: origin.inputId,
-      source: origin.kind,
-      sourceId: origin.sourceId,
-      message: buildRuntimeInputMessage({
-        messageId: "background-message",
+it.each(["stop", "length"] as const)(
+  "after %s, keeps accepted input order in the first delivered request, the next step and the reopened SQLite conversation",
+  async (firstFinish) => {
+    const directory = await mkdtemp(join(tmpdir(), "steer-history-"));
+    vi.stubEnv("OHBABY_HOME", join(directory, "home"));
+    const preparing = pauseAfterInputSelection();
+    const secondStream = deferred();
+    const finishSecondStream = deferred();
+    const calls: WireMessage[][] = [];
+    serve(async (messages) => {
+      calls.push(messages);
+      if (calls.length === 2) {
+        secondStream.resolve();
+        await finishSecondStream.promise;
+      }
+      return completion(
+        { content: "reply-" + String(calls.length) },
+        calls.length === 1 ? firstFinish : "stop",
+      );
+    });
+    let client = open(directory);
+    try {
+      const start = await client.submitPromptAccepted(
+        "start this conversation",
+      );
+      const { sessionId } = start;
+      const runId = await preparing.reached;
+      const steer = async (text: string): Promise<string> => {
+        const queued = await client.submitPromptAccepted(text, { sessionId });
+        const result = await client.steerQueuedPrompt({
+          promptId: queued.promptId,
+          expectedRunId: runId,
+          clientRequestId: "steer-" + queued.promptId,
+        });
+        expect(result.status).toBe("steered");
+        return queued.userMessageId;
+      };
+      const messageId = await steer("guidance during preparation");
+      // This result was ready before the run. Its old ready time must not make
+      // it precede either the user's steer or the step that could not see it.
+      const origin = {
+        kind: "background-task-result" as const,
+        targetRunId: runId,
+        inputId: "background-input",
+        sourceId: "batch",
+      };
+      const inputs = new DatabaseCurrentRunInputStore({ db: getDatabase() });
+      await inputs.acceptRuntimeInput({
+        runId,
         sessionId,
-        agent: "main",
-        createdAt: 1,
-        origin,
-        text: "finished background result",
-      }),
-    });
-    preparing.resume();
-    await secondStream.promise;
-    await steer("guidance during streaming");
-    finishSecondStream.resolve();
-    const finished = await client.waitForPrompt(start.promptId);
-    expect(finished.prompt.status, JSON.stringify(finished.prompt.error)).toBe(
-      "succeeded",
-    );
-    expect(calls).toHaveLength(3);
-    expect(JSON.stringify(calls[0])).not.toMatch(
-      /guidance during preparation|finished background result/,
-    );
-    expect(calls[1].slice(-3)).toEqual([
-      { role: "assistant", content: "reply-1" },
-      { role: "user", content: "guidance during preparation" },
-      { role: "user", content: "finished background result" },
-    ]);
-    expect(calls[2].slice(-2)).toEqual([
-      { role: "assistant", content: "reply-2" },
-      { role: "user", content: "guidance during streaming" },
-    ]);
-    expect(calls[2].slice(0, calls[1].length)).toEqual(calls[1]);
-    await client.dispose();
-    closeDatabase();
-    client = open(directory);
-    await client.submitPromptAndWait("after reopening", { sessionId });
-    expect(calls).toHaveLength(4);
-    expect(calls[3].slice(0, calls[2].length)).toEqual(calls[2]);
-    // Recreate a closed, pre-upgrade steer at its old acceptance time. Opening
-    // and appending a new run must leave this historical ordering intact.
-    getDatabase()
-      .prepare(
-        "UPDATE message SET created_at = 1, data = json_set(data, '$.time.created', 1) WHERE id = ?",
-      )
-      .run(messageId);
-    await client.dispose();
-    closeDatabase();
-    client = open(directory);
-    await client.submitPromptAndWait("resume legacy history", { sessionId });
-    const legacy = calls[4];
-    expect(legacy).toContainEqual({
-      role: "user",
-      content: "guidance during preparation",
-    });
-    expect(
-      legacy.findIndex(
-        (entry) => entry.content === "guidance during preparation",
-      ),
-    ).toBeLessThan(legacy.findIndex((entry) => entry.content === "reply-1"));
-    expect(
+        inputId: origin.inputId,
+        source: origin.kind,
+        sourceId: origin.sourceId,
+        message: buildRuntimeInputMessage({
+          messageId: "background-message",
+          sessionId,
+          agent: "main",
+          createdAt: 1,
+          origin,
+          text: "finished background result",
+        }),
+      });
+      preparing.resume();
+      await secondStream.promise;
+      await steer("guidance during streaming");
+      finishSecondStream.resolve();
+      const finished = await client.waitForPrompt(start.promptId);
+      expect(
+        finished.prompt.status,
+        JSON.stringify(finished.prompt.error),
+      ).toBe("succeeded");
+      expect(calls).toHaveLength(3);
+      expect(JSON.stringify(calls[0])).not.toMatch(
+        /guidance during preparation|finished background result/,
+      );
+      const assistant = calls[1].findIndex(
+        (entry) =>
+          entry.role === "assistant" &&
+          String(entry.content).endsWith("reply-1"),
+      );
+      expect(assistant).toBeGreaterThan(0);
+      if (firstFinish === "length") {
+        expect(calls[1][assistant + 1].role).toBe("user");
+        expect(JSON.stringify(calls[1][assistant + 1].content)).toContain(
+          "Continue directly",
+        );
+      }
+      expect(
+        calls[1].slice(assistant + (firstFinish === "length" ? 2 : 1)),
+      ).toEqual([
+        { role: "user", content: "guidance during preparation" },
+        { role: "user", content: "finished background result" },
+      ]);
+      expect(calls[2].slice(-2)).toEqual([
+        { role: "assistant", content: "reply-2" },
+        { role: "user", content: "guidance during streaming" },
+      ]);
+      expect(calls[2].slice(0, calls[1].length)).toEqual(calls[1]);
+      await client.dispose();
+      closeDatabase();
+      client = open(directory);
+      await client.submitPromptAndWait("after reopening", { sessionId });
+      expect(calls).toHaveLength(4);
+      expect(calls[3].slice(0, calls[2].length)).toEqual(calls[2]);
+      // Recreate a closed, pre-upgrade steer at its old acceptance time. Opening
+      // and appending a new run must leave this historical ordering intact.
       getDatabase()
-        .prepare("SELECT created_at FROM message WHERE id = ?")
-        .get(messageId),
-    ).toEqual({ created_at: 1 });
-  } finally {
-    preparing.resume();
-    finishSecondStream.resolve();
-    await client.dispose();
-    closeDatabase();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 15_000);
+        .prepare(
+          "UPDATE message SET created_at = 1, data = json_set(data, '$.time.created', 1) WHERE id = ?",
+        )
+        .run(messageId);
+      await client.dispose();
+      closeDatabase();
+      client = open(directory);
+      await client.submitPromptAndWait("resume legacy history", { sessionId });
+      const legacy = calls[4];
+      expect(legacy).toContainEqual({
+        role: "user",
+        content: "guidance during preparation",
+      });
+      expect(
+        legacy.findIndex(
+          (entry) => entry.content === "guidance during preparation",
+        ),
+      ).toBeLessThan(
+        legacy.findIndex(
+          (entry) =>
+            entry.role === "assistant" &&
+            String(entry.content).endsWith("reply-1"),
+        ),
+      );
+      expect(
+        getDatabase()
+          .prepare("SELECT created_at FROM message WHERE id = ?")
+          .get(messageId),
+      ).toEqual({ created_at: 1 });
+    } finally {
+      preparing.resume();
+      finishSecondStream.resolve();
+      await client.dispose();
+      closeDatabase();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  15_000,
+);
 
 function toolCompletion(id: string, name: string, args: object): Response {
   return completion(
@@ -392,6 +424,62 @@ it("delivers each repeat reminder after the tool result and starts fresh after a
   }
 }, 15_000);
 
+it("replays only the two continuation instructions after three incomplete tool calls", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "limited-tool-history-"));
+  vi.stubEnv("OHBABY_HOME", join(directory, "home"));
+  const calls: WireMessage[][] = [];
+  serve((messages) => {
+    calls.push(messages);
+    return calls.length <= 3
+      ? completion(
+          {
+            content: "cut " + String(calls.length),
+            tool_calls: [
+              {
+                index: 0,
+                id: "never-execute",
+                type: "function",
+                function: { name: "read", arguments: '{"file_path":' },
+              },
+            ],
+          },
+          "length",
+        )
+      : textCompletion("new task");
+  });
+  let client = open(directory);
+  try {
+    const first = await client.submitPromptAndWait("inspect a file");
+    expect(first.prompt.error?.code).toBe("OUTPUT_LENGTH");
+    await client.dispose();
+    closeDatabase();
+    client = open(directory);
+    const next = await client.submitPromptAndWait("start again", {
+      sessionId: first.prompt.sessionId,
+    });
+    expect(next.prompt.status).toBe("succeeded");
+    expect(calls).toHaveLength(4);
+    const replay = calls[3];
+    const notes = replay.flatMap((m, i) =>
+      m.role === "user" &&
+      JSON.stringify(m.content).includes("were not executed")
+        ? [i]
+        : [],
+    );
+    expect(notes).toHaveLength(2);
+    expect(String(replay[notes[0] - 1].content)).toContain("cut 1");
+    expect(String(replay[notes[1] - 1].content)).toContain("cut 2");
+    expect(String(replay.at(-2)?.content)).toContain("cut 3");
+    expect(replay.every((m) => m.role !== "tool")).toBe(true);
+  } finally {
+    await client.dispose();
+    closeDatabase();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it.each(["active", "idle"] as const)(
   "delivers parent instructions to the child and its final result to an %s parent",
   async (parentState) => {
@@ -415,7 +503,22 @@ it.each(["active", "idle"] as const)(
       if (JSON.stringify(messages).includes("You are a focused subagent")) {
         childCalls.push(messages);
         if (childCalls.length === 1)
-          return textCompletion("first child response");
+          return parentState === "active"
+            ? completion(
+                {
+                  content: "first child response",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "incomplete-read",
+                      type: "function",
+                      function: { name: "read", arguments: '{"file_path":' },
+                    },
+                  ],
+                },
+                "length",
+              )
+            : textCompletion("first child response");
         if (childCalls.length === 2)
           return toolCompletion("read-note", "read", {
             file_path: join(directory, "note.txt"),
@@ -505,10 +608,15 @@ it.each(["active", "idle"] as const)(
       expect(JSON.stringify(childCalls[0])).not.toContain(
         "specific child guidance",
       );
-      expect(childCalls[1].at(-2)).toEqual({
-        role: "assistant",
-        content: "first child response",
-      });
+      const childText = childCalls[1].at(parentState === "active" ? -3 : -2);
+      expect(childText?.role).toBe("assistant");
+      expect(childText?.content).toContain("first child response");
+      if (parentState === "active") {
+        expect(JSON.stringify(childCalls[1].at(-2)?.content)).toContain(
+          "not executed",
+        );
+        expect(JSON.stringify(childCalls[1])).not.toContain("incomplete-read");
+      }
       expect(JSON.stringify(childCalls[1].at(-1))).toContain(
         "specific child guidance",
       );

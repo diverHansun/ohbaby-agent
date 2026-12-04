@@ -8,7 +8,7 @@ import type {
   ToolPart,
 } from "../message/types.js";
 import { serializeHistory } from "./serialization.js";
-import { serializeHistoryMessages } from "./serializer.js";
+import { serializeForLlm, serializeHistoryMessages } from "./serializer.js";
 import { estimateContextOccupancyComposition } from "./token-estimation.js";
 import type { AssembledContext } from "./types.js";
 
@@ -97,6 +97,101 @@ function native(): ModelStatePart {
     },
   };
 }
+
+describe("output-limit continuation history", () => {
+  it.each([
+    [
+      "text",
+      text("part A"),
+      undefined,
+      "Continue directly from where it stopped",
+    ],
+    [
+      "tool_calls",
+      fact(),
+      ["write", "edit"],
+      "These tool calls were not executed: `write`, `edit`.",
+    ],
+    [
+      "tool_calls",
+      fact(),
+      ["", "<&>"],
+      "one unnamed tool call, `&lt;&amp;&gt;`",
+    ],
+    [
+      "no_text",
+      fact("[Response incomplete: output limit reached.]"),
+      undefined,
+      "before it produced any visible text",
+    ],
+    ["no_text", text("   "), undefined, "before it produced any visible text"],
+  ] as const)(
+    "puts the %s instruction in the same source range and before a steer",
+    (kind, body, toolNames, notice) => {
+      const failed = assistant([body, native(), tool()], {
+        name: "MessageOutputLengthError",
+        kind,
+        toolNames,
+      });
+      const steer: MessageWithParts = {
+        info: {
+          id: "steer",
+          role: "user",
+          time: { created: 3 },
+          sessionId: "session",
+          agent: "build",
+        },
+        parts: [text("instead")],
+      };
+      const ranges = new Map<string, { before: number; after: number }>();
+      const request = {
+        history: [failed, steer],
+        systemPrompt: "system",
+        messageRanges: ranges,
+      };
+      const result = serializeForLlm(request);
+      expect(ranges.get("assistant")).toEqual({ before: 1, after: 3 });
+      expect(result.map((m) => m.role)).toEqual([
+        "system",
+        "assistant",
+        "user",
+        "user",
+      ]);
+      expect(result[1]).toEqual({
+        role: "assistant",
+        content: body.synthetic
+          ? body.text
+          : `[Response incomplete: output limit reached.]\n${body.text}`,
+      });
+      expect(result[2]).toMatchObject({
+        role: "user",
+        content: [
+          {
+            type: "text",
+            source: "system-reminder",
+          },
+        ],
+      });
+      expect(JSON.stringify(result[2])).toContain(notice);
+      expect(JSON.stringify(serializeForLlm(request))).toBe(
+        JSON.stringify(result),
+      );
+    },
+  );
+
+  it("leaves unmarked legacy and exhausted messages without a continuation instruction", () => {
+    expect(
+      serializeHistoryMessages([
+        assistant([text("end")], { name: "MessageOutputLengthError" }),
+      ]),
+    ).toEqual([
+      {
+        role: "assistant",
+        content: "[Response incomplete: output limit reached.]\nend",
+      },
+    ]);
+  });
+});
 
 describe("failed history shared by requests and summary material", () => {
   it.each([

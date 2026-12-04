@@ -41,6 +41,7 @@
   align-items: flex-end;
 }
 
+.ohb-message-output-limit,
 .ohb-message-compaction .ohb-message-body {
   color: var(--text-muted);
   font-size: 13px;

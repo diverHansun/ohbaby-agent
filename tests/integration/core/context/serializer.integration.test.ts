@@ -111,6 +111,43 @@ afterEach(async () => {
 });
 
 describe("serializeForLlm database metadata projection", () => {
+  it("restores marked and unmarked output-limit steps byte-for-byte from SQLite", async () => {
+    const open = (): ReturnType<typeof createMessageManager> =>
+      createMessageManager({
+        bus: createBus(),
+        store: createDatabaseMessageStore(),
+      });
+    const manager = open();
+    for (const kind of ["text", "tool_calls", "no_text", undefined] as const) {
+      const message = await manager.createMessage({
+        sessionId: "session_1",
+        role: "assistant",
+        agent: "build",
+      });
+      await manager.appendPart(message.id, {
+        type: "text",
+        text: kind === "no_text" ? "   " : "partial",
+      });
+      await manager.updateMessage(message.id, {
+        finish: "error",
+        error: {
+          name: "MessageOutputLengthError",
+          kind,
+          ...(kind === "tool_calls" ? { toolNames: ["write"] } : {}),
+        },
+      });
+    }
+    const project = async (m: typeof manager): Promise<string> =>
+      JSON.stringify(
+        serializeHistoryMessages(await m.listBySession("session_1")),
+      );
+    const before = await project(manager);
+    expect(before.match(/Your previous response was cut off/g)).toHaveLength(3);
+    closeDatabase();
+    initDatabase({ dbPath: databasePath });
+    expect(await project(open())).toBe(before);
+  });
+
   it("replays real MCP error and large successful results through lifecycle, restart and budget changes", async () => {
     const bus = createBus();
     const messageManager = createMessageManager({

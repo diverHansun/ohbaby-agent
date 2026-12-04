@@ -1595,7 +1595,7 @@ describe("Lifecycle.run", () => {
     },
   );
 
-  it("treats provider output length truncation as a structured terminal failure", async () => {
+  it("reports truncation during the final response with the saved body", async () => {
     const messageManager = createMessageManager({
       bus: createBus(),
       store: createInMemoryMessageStore(),
@@ -1646,12 +1646,14 @@ describe("Lifecycle.run", () => {
         directory: "D:/repo",
         modelId: "fake-model",
         sessionId: "session_output_length",
+        maxSteps: 1,
       }),
     );
 
     expect(result).toMatchObject({
       finalResponse:
-        "Model output reached the configured token limit before completion.",
+        "Model output hit the token limit during the final response.",
+      partialResponse: "partial answer",
       finishReason: "error",
       success: false,
       terminalReason: "output_length",
@@ -2780,7 +2782,7 @@ describe("Lifecycle.run", () => {
         inputTokens: 500,
         outputTokens: 8,
         totalTokens: 508,
-        usageComplete: true,
+        usageComplete: false,
       },
     });
   });
@@ -3309,6 +3311,7 @@ describe("Lifecycle final step usage observer", () => {
     const { result } = await consumeLifecycleEvents(
       lifecycle.run({
         ...params,
+        maxSteps: 1,
         onStepUsage(observation) {
           observations.push(structuredClone(observation));
           calibrationCallsAtObservation.push(
@@ -3371,10 +3374,8 @@ describe("Lifecycle final step usage observer", () => {
     expect(second.result.terminalReason).toBe("completed");
   });
 
-  it("discards completed usage from an overflowing attempt and observes only retry usage", async () => {
+  it("counts each observed overflow receipt once without accepting its completion", async () => {
     let attempts = 0;
-    // The direct dependency deliberately throws raw overflow. Real provider
-    // partial-output errors are wrapped by llm-client before reaching Lifecycle.
     const stream = vi
       .spyOn(llmStreaming, "streamResponse")
       .mockImplementation(async function* () {
@@ -3408,8 +3409,16 @@ describe("Lifecycle final step usage observer", () => {
     stream.mockRestore();
     expect(attempts).toBe(2);
     expect(events.filter((event) => event === "llm:complete")).toHaveLength(1);
-    expect(observations).toEqual([{ step: 1, tokenUsage: finalUsage }]);
-    expect(result.usage).toEqual({ ...finalUsage, usageComplete: true });
+    expect(observations).toEqual([
+      { step: 1, tokenUsage: firstUsage },
+      { step: 1, tokenUsage: finalUsage },
+    ]);
+    expect(result.usage).toMatchObject({
+      inputTokens: 1100,
+      outputTokens: 30,
+      totalTokens: 1130,
+      usageComplete: true,
+    });
     expect(updateCalibrationFactor).toHaveBeenCalledTimes(1);
     expect(updateCalibrationFactor).toHaveBeenCalledWith(
       "session_observer",
@@ -3786,7 +3795,7 @@ it("uses the selected child model for the request, native origin and context sou
   });
 });
 
-it("discards native state and usage from an overflowing attempt before accepting its replacement", async () => {
+it("discards the rejected native state and accounts for both billed attempts", async () => {
   const requests: InterfaceProviderRequest[] = [];
   const llm = createSequentialFakeLLMClient([], requests);
   llm.config.interfaceProvider = "anthropic";
@@ -3859,9 +3868,9 @@ it("discards native state and usage from an overflowing attempt before accepting
   expect(result).toMatchObject({
     success: true,
     finalResponse: "accepted",
-    usage: { inputTokens: 200, outputTokens: 20, totalTokens: 220 },
+    usage: { inputTokens: 300, outputTokens: 40, totalTokens: 340 },
   });
-  expect(observed).toHaveBeenCalledTimes(1);
+  expect(observed).toHaveBeenCalledTimes(2);
   const states = (await manager.listBySession("session_test"))
     .flatMap((m) => m.parts)
     .filter((p) => p.type === "model-state");
@@ -4309,6 +4318,7 @@ describe("display reasoning finalization", () => {
           lifecycle.run({
             sessionId: "session",
             runId: "run",
+            maxSteps: 1,
             directory: "/test",
             modelId: "fake-model",
             signal: controller.signal,
@@ -5491,3 +5501,453 @@ it.each([false, true])(
     }
   },
 );
+
+describe("bounded output continuations", () => {
+  const params = {
+    directory: "/repo",
+    modelId: "fake-model",
+    sessionId: "session",
+    runId: "run",
+  };
+  const receipt = { inputTokens: 10, outputTokens: 2, totalTokens: 12 };
+  const cut = (textDelta: string): InterfaceProviderStreamEvent => ({
+    textDelta,
+    finishReason: "length",
+    tokenUsage: receipt,
+  });
+  const halfTool: InterfaceProviderStreamEvent = {
+    ...cut("tool preamble"),
+    toolCallDeltas: [{ index: 0, name: "read", argumentsDelta: '{"path":' }],
+  };
+  const blank: InterfaceProviderStreamEvent = {
+    ...cut("  "),
+    reasoningTextDelta: "thinking",
+  };
+  const fullTool: InterfaceProviderStreamEvent = {
+    finishReason: "tool_calls",
+    toolCallDeltas: [
+      { index: 0, id: "call_0", name: "read", argumentsDelta: "{}" },
+    ],
+  };
+  const end: InterfaceProviderStreamEvent = {
+    textDelta: "end",
+    finishReason: "stop",
+  };
+  const windowStop = {
+    ...cut("start"),
+    rawFinishReason: "model_context_window_exceeded",
+  };
+  const overflow = Object.assign(new Error("maximum context length exceeded"), {
+    code: "context_length_exceeded",
+  });
+  const base = preparedStep([{ role: "user", content: "Write it" }]);
+  function fixture(
+    steps: (
+      | InterfaceProviderStreamEvent
+      | Error
+      | InterfaceProviderStreamEvent[]
+    )[],
+    forced = compactedStep(base),
+  ): {
+    lifecycle: Lifecycle;
+    manager: ReturnType<typeof createMessageManager>;
+    requests: InterfaceProviderRequest[];
+    prepare: Mock<ContextManager["prepareStep"]>;
+    executeBatch: Mock<ToolSchedulerInstance["executeBatch"]>;
+  } {
+    const requests: InterfaceProviderRequest[] = [];
+    const prepare = vi.fn<ContextManager["prepareStep"]>((options) =>
+      Promise.resolve(options.force ? forced : base),
+    );
+    const manager = createMessageManager({
+      bus: createBus(),
+      store: createInMemoryMessageStore(),
+    });
+    const executeBatch = vi.fn<ToolSchedulerInstance["executeBatch"]>((batch) =>
+      deliverFixtureResults(
+        batch,
+        batch.calls.map(({ callId }) => ({
+          callId,
+          status: "success",
+          output: "ok",
+        })),
+      ),
+    );
+    const lifecycle = new Lifecycle({
+      contextManager: createContextManagerMock(prepare),
+      messageManager: manager,
+      llmClient: createScriptedFakeLLMClient(
+        steps.map((s) =>
+          s instanceof Error
+            ? { error: s }
+            : { events: Array.isArray(s) ? s : [s] },
+        ),
+        requests,
+      ),
+      toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
+    });
+    return { lifecycle, prepare, manager, requests, executeBatch };
+  }
+  it.each([
+    {
+      name: "text + text",
+      steps: [cut("a"), cut("b"), end],
+      body: "abend",
+      kinds: ["text", "text"],
+    },
+    {
+      name: "text + blank reasoning",
+      steps: [cut("a"), blank, end],
+      body: "aend",
+      kinds: ["text", "no_text"],
+    },
+    {
+      name: "text + partial tool",
+      steps: [cut("a"), halfTool, end],
+      body: "end",
+      kinds: ["text", "tool_calls"],
+    },
+    {
+      name: "valid tool resets the streak",
+      steps: [cut("a"), fullTool, cut("b"), cut("c"), end],
+      body: "bcend",
+      kinds: ["text", "text", "text"],
+    },
+  ])(
+    "delivers the joined reply and preserves individual messages: $name",
+    async ({ steps, body, kinds }) => {
+      const f = fixture(steps);
+      const { result, events } = await consumeLifecycleEvents(
+        f.lifecycle.run(params),
+      );
+      expect(result).toMatchObject({ success: true, finalResponse: body });
+      expect(events.filter((e) => e === "turn:end")).toHaveLength(1);
+      const messages = await f.manager.listBySession(params.sessionId);
+      const markers = messages.flatMap(({ info }) =>
+        info.role === "assistant" &&
+        info.error?.name === "MessageOutputLengthError"
+          ? [info.error]
+          : [],
+      );
+      expect(markers.map((m) => m.kind)).toEqual(kinds);
+      if (kinds.includes("tool_calls"))
+        expect(markers.find((m) => m.kind === "tool_calls")?.toolNames).toEqual(
+          ["read"],
+        );
+      expect(f.executeBatch).toHaveBeenCalledTimes(
+        steps.includes(fullTool) ? 1 : 0,
+      );
+      expect(
+        messages.flatMap((m) => m.parts).filter((p) => p.type === "tool"),
+      ).toHaveLength(steps.includes(fullTool) ? 1 : 0);
+      expect(
+        messages
+          .at(-1)
+          ?.parts.some((p) => p.type === "text" && p.text === "end"),
+      ).toBe(true);
+      expect(messages[1].info).toMatchObject({ parentId: messages[0].info.id });
+      expect(
+        f.prepare.mock.calls.filter(([input]) => input.force),
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    {
+      steps: [cut("a"), cut("b"), cut("c")],
+      partial: "abc",
+      ending: "the response is still incomplete.",
+    },
+    {
+      steps: [halfTool, halfTool, blank],
+      partial: "tool preamble",
+      ending: "the last step produced no visible text.",
+    },
+    {
+      steps: [cut("a"), blank, halfTool],
+      partial: "atool preamble",
+      ending: "the tool calls could not be completed.",
+    },
+    {
+      steps: [cut("a"), halfTool, cut("c")],
+      partial: "c",
+      ending: "the response is still incomplete.",
+    },
+  ])(
+    "stops the third truncation and keeps its actual terminal reason: $ending",
+    async ({ steps, partial, ending }) => {
+      const f = fixture(steps);
+      const { result } = await consumeLifecycleEvents(f.lifecycle.run(params));
+      expect(result).toMatchObject({
+        terminalReason: "output_length",
+        partialResponse: partial,
+        finalResponse:
+          "Model output hit the token limit in 3 consecutive steps; " + ending,
+        usage: { totalTokens: 36, usageComplete: true },
+      });
+      const last = (await f.manager.listBySession(params.sessionId)).at(
+        -1,
+      )?.info;
+      expect(last?.role === "assistant" && last.error).toEqual({
+        name: "MessageOutputLengthError",
+      });
+      expect(f.executeBatch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("discards a completed continuation when an input starts another answer before finish", async () => {
+    const f = fixture([cut("a"), end, blank, blank, blank]);
+    const { result } = await consumeLifecycleEvents(
+      f.lifecycle.run({
+        ...params,
+        currentRunInputs: {
+          beforeStep: () => Promise.resolve([]),
+          beforeFinish: () => Promise.resolve("continue"),
+          admitRequestAttempt: () => Promise.resolve(),
+          confirmRequestSuccess: () => Promise.resolve(),
+        },
+      }),
+    );
+    expect(result.terminalReason).toBe("output_length");
+    expect(result).not.toHaveProperty("partialResponse");
+    const final = fixture([blank]);
+    expect(
+      (
+        await consumeLifecycleEvents(
+          final.lifecycle.run({ ...params, maxSteps: 1 }),
+        )
+      ).result,
+    ).not.toHaveProperty("partialResponse");
+  });
+
+  it.each(["no-room", "failed-summary", "rejected"] as const)(
+    "delivers the saved window fragment when recovery ends in %s",
+    async (reason) => {
+      const forced =
+        reason === "no-room"
+          ? base
+          : reason === "failed-summary"
+            ? {
+                ...base,
+                compaction: {
+                  status: "failed" as const,
+                  error: "summarization failed",
+                  usageBefore: base.usage,
+                  usageAfter: base.usage,
+                },
+              }
+            : compactedStep(base);
+      const f = fixture([windowStop, overflow], forced);
+      const { result } = await consumeLifecycleEvents(f.lifecycle.run(params));
+      expect(result).toMatchObject({
+        success: false,
+        partialResponse: "start",
+        terminalReason:
+          reason === "failed-summary"
+            ? "context_compaction_failed"
+            : "context_overflow",
+      });
+      expect(f.requests).toHaveLength(reason === "rejected" ? 2 : 1);
+      expect(
+        f.prepare.mock.calls.filter(([input]) => input.force),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(["failed compression", "second rejection"] as const)(
+    "keeps ordinary truncated text after a rejected continuation and %s",
+    async (reason) => {
+      const forced =
+        reason === "second rejection"
+          ? compactedStep(base)
+          : {
+              ...base,
+              compaction: {
+                status: "failed" as const,
+                error: "summary failed",
+                usageBefore: base.usage,
+                usageAfter: base.usage,
+              },
+            };
+      const f = fixture([cut("saved"), overflow, overflow], forced);
+      const { result } = await consumeLifecycleEvents(f.lifecycle.run(params));
+      expect(result).toMatchObject({
+        success: false,
+        partialResponse: "saved",
+        terminalReason:
+          reason === "second rejection"
+            ? "context_overflow"
+            : "context_compaction_failed",
+      });
+      expect(
+        f.prepare.mock.calls.map(([input]) => Boolean(input.force)),
+      ).toEqual([false, false, true]);
+    },
+  );
+
+  it("only forces window continuations with room for another logical step", async () => {
+    for (const last of [halfTool, blank]) {
+      const f = fixture([
+        { ...last, rawFinishReason: windowStop.rawFinishReason },
+        end,
+      ]);
+      expect(
+        (await consumeLifecycleEvents(f.lifecycle.run(params))).result
+          .finalResponse,
+      ).toBe("end");
+      expect(f.prepare.mock.calls.map(([p]) => Boolean(p.force))).toEqual([
+        false,
+        true,
+      ]);
+      expect(f.executeBatch).not.toHaveBeenCalled();
+    }
+    const mixed = fixture([
+      cut("one"),
+      windowStop,
+      { ...cut("three"), rawFinishReason: windowStop.rawFinishReason },
+    ]);
+    expect(
+      (await consumeLifecycleEvents(mixed.lifecycle.run(params))).result,
+    ).toMatchObject({
+      terminalReason: "output_length",
+      partialResponse: "onestartthree",
+    });
+    expect(mixed.prepare.mock.calls.map(([p]) => Boolean(p.force))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    const final = fixture([windowStop]);
+    expect(
+      (
+        await consumeLifecycleEvents(
+          final.lifecycle.run({ ...params, maxSteps: 1 }),
+        )
+      ).result,
+    ).toMatchObject({
+      terminalReason: "output_length",
+      partialResponse: "start",
+    });
+    expect(final.prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves cancellation, filtering and tool failures while continuing", async () => {
+    const cancelled = fixture([cut("a"), end]);
+    const controller = new AbortController();
+    let steps = 0;
+    const { result } = await consumeLifecycleEvents(
+      cancelled.lifecycle.run({
+        ...params,
+        signal: controller.signal,
+        currentRunInputs: {
+          beforeStep: () => {
+            if (++steps === 2) controller.abort();
+            return Promise.resolve([]);
+          },
+          beforeFinish: () => Promise.resolve("finish"),
+          admitRequestAttempt: () => Promise.resolve(),
+          confirmRequestSuccess: () => Promise.resolve(),
+        },
+      }),
+    );
+    expect(result.terminalReason).toBe("cancelled");
+    expect(cancelled.requests).toHaveLength(1);
+    for (const [finishReason, terminalReason] of [
+      ["content_filter", "content_filter"],
+      ["tool_calls", "tool_parse_failure"],
+    ] as const) {
+      const f = fixture([cut("a"), { finishReason }]);
+      const { result: failed } = await consumeLifecycleEvents(
+        f.lifecycle.run(params),
+      );
+      expect(failed.terminalReason).toBe(terminalReason);
+      expect(failed).not.toHaveProperty("partialResponse");
+    }
+  });
+
+  it("counts both rejected receipts exactly once within one logical step", async () => {
+    const stream = vi
+      .spyOn(llmStreaming, "streamResponse")
+      .mockImplementation(async function* () {
+        yield await Promise.resolve({
+          isComplete: false,
+          messageSnapshot: { content: null },
+          tokenUsage: receipt,
+        });
+        throw overflow;
+      });
+    try {
+      const f = fixture([]);
+      const onStepUsage = vi.fn();
+      const { result } = await consumeLifecycleEvents(
+        f.lifecycle.run({ ...params, onStepUsage }),
+      );
+      expect(result).toMatchObject({
+        terminalReason: "context_overflow",
+        usage: { totalTokens: 24, usageComplete: true },
+      });
+      expect(onStepUsage.mock.calls).toEqual([
+        [{ step: 1, tokenUsage: receipt }],
+        [{ step: 1, tokenUsage: receipt }],
+      ]);
+      expect(f.prepare.mock.calls.map(([p]) => Boolean(p.force))).toEqual([
+        false,
+        true,
+      ]);
+    } finally {
+      stream.mockRestore();
+    }
+  });
+
+  it.each(["stale admission", "network retry"] as const)(
+    "forces compaction only once across a %s of the continuation",
+    async (reason) => {
+      const f = fixture(
+        reason === "network retry"
+          ? [windowStop, [{ textDelta: "lost", tokenUsage: receipt }], end]
+          : [windowStop, end],
+      );
+      let admissions = 0;
+      const observed =
+        vi.fn<NonNullable<LifecycleSessionParams["onStepUsage"]>>();
+      const { result } = await consumeLifecycleEvents(
+        f.lifecycle.run({
+          ...params,
+          onStepUsage: observed,
+          currentRunInputs: {
+            beforeStep: () => Promise.resolve([]),
+            beforeFinish: () => Promise.resolve("finish"),
+            admitRequestAttempt: () =>
+              reason === "stale admission" && ++admissions === 2
+                ? Promise.reject(new RuntimeInputSnapshotChangedError())
+                : Promise.resolve(),
+            confirmRequestSuccess: () => Promise.resolve(),
+          },
+        }),
+      );
+      expect(result).toMatchObject({
+        success: true,
+        finalResponse: "startend",
+      });
+      expect(
+        f.prepare.mock.calls.map(([input]) => Boolean(input.force)),
+      ).toEqual([false, true, false]);
+      expect(
+        observed.mock.calls.map(([observation]) => observation.step),
+      ).toEqual(reason === "network retry" ? [1, 2, 2] : [1, 2]);
+      expect(result.usage?.totalTokens).toBe(
+        reason === "network retry" ? 24 : 12,
+      );
+      expect(
+        observed.mock.calls.filter(([o]) => o.tokenUsage !== undefined),
+      ).toHaveLength(reason === "network retry" ? 2 : 1);
+      expect(
+        (await f.manager.listBySession(params.sessionId)).filter(
+          (m) =>
+            m.info.role === "assistant" &&
+            m.info.error?.name === "MessageOutputLengthError",
+        ),
+      ).toHaveLength(1);
+    },
+  );
+});

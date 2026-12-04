@@ -345,23 +345,34 @@ describe("Chat native reasoning through SDK SSE", () => {
     );
   });
 
-  it("keeps length usage without accepting partial native state", async () => {
-    const final = chunk(
-      { reasoning_details: [{ type: "reasoning.encrypted", data: "partial" }] },
-      "length",
-    );
-    final.usage = { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 };
-    const { provider } = fixture([final]);
-    const frames = await collect(provider);
-    expect(frames.some((frame) => frame.nativeOutput !== undefined)).toBe(
-      false,
-    );
-    expect(frames.find((frame) => frame.finishReason)).toMatchObject({
-      finishReason: "length",
-      rawFinishReason: "length",
-      tokenUsage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 },
-    });
-  });
+  it.each(["length", "model_context_window_exceeded"])(
+    "keeps the %s terminal and its trailing usage without accepting partial native state",
+    async (reason) => {
+      const final = chunk(
+        {
+          reasoning_details: [{ type: "reasoning.encrypted", data: "partial" }],
+        },
+        reason,
+      );
+      const { provider } = fixture([
+        final,
+        {
+          ...final,
+          choices: [],
+          usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 },
+        },
+      ]);
+      const frames = await collect(provider);
+      expect(frames.some((frame) => frame.nativeOutput !== undefined)).toBe(
+        false,
+      );
+      expect(frames.find((frame) => frame.finishReason)).toMatchObject({
+        finishReason: "length",
+        rawFinishReason: reason,
+        tokenUsage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 },
+      });
+    },
+  );
 
   it("rejects conflicting detail identities", async () => {
     const { provider } = fixture([

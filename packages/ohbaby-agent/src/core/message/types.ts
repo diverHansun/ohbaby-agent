@@ -117,7 +117,11 @@ export type MessageError =
       readonly providerId: string;
       readonly message: string;
     }
-  | { readonly name: "MessageOutputLengthError" }
+  | {
+      readonly name: "MessageOutputLengthError";
+      readonly kind?: "text" | "tool_calls" | "no_text";
+      readonly toolNames?: readonly string[];
+    }
   | { readonly name: "MessageContentFilterError" }
   | { readonly name: "MessageStreamInterruptedError"; readonly retried?: true }
   | { readonly name: "MessageAbortedError"; readonly message: string }

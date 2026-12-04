@@ -286,7 +286,10 @@ describe.runIf(enabled)("real production agent loop", () => {
         ? `Use the read tool on exactly ${session.readFilePath}. ${audit.mode === "stage-a" ? "Read once." : "After the first result, call read again on the same file to verify it. Two sequential reads are required."} Report Project, Release and Owner. Do not use other tools or change files.` +
           (audit.mode === "compaction" ? createCompactionNotes(30) : "")
         : isLength
-          ? "Do not use tools. Write a numbered list of 300 practical gardening tips with at least 15 words each. Start immediately and do not shorten the list."
+          ? "Do not use tools. Write a numbered list of 300 practical gardening tips with at least 15 words each. Start immediately and do not shorten the list." +
+            (audit.mode === "length"
+              ? " If a system reminder says your response was cut off, finish by writing only GARDEN_END."
+              : "")
           : "Do not use tools. Start your answer with CEDAR_STREAM_7 and explain rainfall formation in ten detailed sentences.";
       phase = "initial-run";
       const first = await session.submit(firstPrompt);
@@ -332,19 +335,31 @@ describe.runIf(enabled)("real production agent loop", () => {
           ),
         ).toHaveLength(1);
       } else {
+        const expectedSteps =
+          audit.mode === "length-terminal"
+            ? 3
+            : audit.mode === "length"
+              ? 2
+              : 1;
         expect(first.result.prompt.status).toBe(
-          audit.mode === "cancel" ? "cancelled" : "failed",
-        );
-        expect(audit.results.at(-1)?.terminalReason).toBe(
-          isLength
-            ? "output_length"
+          audit.mode === "length"
+            ? "succeeded"
             : audit.mode === "cancel"
               ? "cancelled"
-              : "provider_stream_interrupted",
+              : "failed",
+        );
+        expect(audit.results.at(-1)?.terminalReason).toBe(
+          audit.mode === "length"
+            ? "completed"
+            : isLength
+              ? "output_length"
+              : audit.mode === "cancel"
+                ? "cancelled"
+                : "provider_stream_interrupted",
         );
         expect(
           audit.requests.filter((row) => row.purpose === "agent-step"),
-        ).toHaveLength(1);
+        ).toHaveLength(expectedSteps);
         expect(
           audit.events.filter((event) => event.type === "llm:retrying"),
         ).toHaveLength(0);
@@ -365,12 +380,26 @@ describe.runIf(enabled)("real production agent loop", () => {
           const initial = audit.requests.find(
             (row) => row.purpose === "agent-step",
           );
+          const steps = audit.requests.filter(
+            (row) => row.purpose === "agent-step",
+          );
+          for (const [index, step] of steps.entries()) {
+            expect(step.exhausted).toBe(true);
+            if (index > 0)
+              expect(step.http[0]?.text).toContain(
+                "Your previous response was cut off.",
+              );
+            if (audit.mode === "length-terminal")
+              expect(step.finishes).toContain("length");
+          }
+          if (audit.mode === "length")
+            expect(steps[1]?.finishes).toContain("stop");
           expect(initial?.exhausted).toBe(true);
           expect(initial?.finishes).toContain("length");
           expect(initial?.http[0]?.maxOutputTokens).toBe(128);
           expect(
             audit.events.filter((event) => event.type === "llm:complete"),
-          ).toHaveLength(1);
+          ).toHaveLength(expectedSteps);
           expect(
             audit.events.filter((event) => event.type === "tool:start"),
           ).toHaveLength(0);

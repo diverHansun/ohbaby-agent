@@ -34,7 +34,7 @@ import { openAIClientIsolation, withoutEnvCustomHeaders } from "./sdk-env.js";
 import { normalizeOpenAICompatibleUsage } from "./token-usage.js";
 
 function mapFinishReason(
-  finishReason: ChatCompletionChunk.Choice["finish_reason"] | null | undefined,
+  finishReason: string | null | undefined,
 ): InterfaceProviderFinishReason | undefined {
   switch (finishReason) {
     case null:
@@ -42,6 +42,8 @@ function mapFinishReason(
       return undefined;
     case "function_call":
       return "tool_calls";
+    case "model_context_window_exceeded":
+      return "length";
     case "stop":
     case "tool_calls":
     case "length":

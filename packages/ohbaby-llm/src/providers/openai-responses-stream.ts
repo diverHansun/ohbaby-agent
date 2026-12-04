@@ -936,6 +936,17 @@ export async function* mapResponsesStream(
         break;
       case "error":
       case "response.failed":
+        if (
+          event.type === "response.failed" &&
+          isObject(event.response) &&
+          event.response.usage
+        ) {
+          const tokenUsage = normalizeOpenAIResponsesUsage(
+            event.response.usage,
+            report,
+          );
+          if (tokenUsage) yield { tokenUsage };
+        }
         throw new ProviderStreamFailureError(
           event.type,
           event.type === "error"

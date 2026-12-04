@@ -421,6 +421,7 @@ class FailedResultLifecycle implements RunLifecycle {
       success: false,
       finishReason: "error",
       finalResponse: "Context overflow after forced compaction retry",
+      partialResponse: "trusted first half",
       terminalReason: "context_overflow",
     };
   }
@@ -1768,6 +1769,7 @@ describe("RunManager", () => {
     await expect(manager.waitForCompletion(failed.runId)).resolves.toEqual({
       status: "failed",
       error: "Context overflow after forced compaction retry",
+      partialResponse: "trusted first half",
       errorData: {
         code: "CONTEXT_OVERFLOW",
         message: "Context overflow after forced compaction retry",

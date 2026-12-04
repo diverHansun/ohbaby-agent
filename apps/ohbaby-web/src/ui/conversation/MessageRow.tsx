@@ -13,6 +13,12 @@ import { MessageImages, messageImageParts } from "./MessageImages.js";
 import { SkillToken } from "../shared/SkillToken.js";
 import { skillMarkerName, splitSkillText } from "./skill-text.js";
 
+const outputLimitLabels = {
+  text: "response cut off",
+  tool_calls: "response cut off; tool calls not executed",
+  no_text: "response cut off; no visible text",
+} satisfies Record<NonNullable<UiMessage["outputLimit"]>, string>;
+
 export function MessageRow(props: {
   readonly steerState?: "unconsumed" | "unconfirmed";
   readonly message: UiMessage;
@@ -60,7 +66,11 @@ export function MessageRow(props: {
     (entry) => entry.kind === "part" && entry.part.type === "text",
   );
   // Nothing to show: the row's wrapper collapses through CSS :empty.
-  if (props.reasoning === undefined && visibleParts.length === 0) {
+  if (
+    props.reasoning === undefined &&
+    visibleParts.length === 0 &&
+    !props.message.outputLimit
+  ) {
     return null;
   }
   // Images alone: the cards, with no empty bubble under them.
@@ -195,6 +205,11 @@ export function MessageRow(props: {
               </Fragment>
             );
           })}
+          {props.message.outputLimit ? (
+            <small className="ohb-message-output-limit">
+              {outputLimitLabels[props.message.outputLimit]}
+            </small>
+          ) : null}
         </div>
       )}
       {props.actions}
@@ -282,7 +297,9 @@ export function filterTodoToolMessages(
           (part.type === "tool-result" && hiddenCallIds.has(part.result.callId))
         ),
     );
-    return parts.length === 0 ? [] : [{ ...message, parts }];
+    return parts.length === 0 && !message.outputLimit
+      ? []
+      : [{ ...message, parts }];
   });
 }
 
