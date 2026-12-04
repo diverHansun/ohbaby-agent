@@ -239,10 +239,8 @@ function insertRows(
         if (!jsonColumns.has(column)) return ids.get(value) ?? value;
         const parsed: unknown = JSON.parse(
           value,
-          (key: string, leaf: unknown) =>
-            key !== "originSessionId" && typeof leaf === "string"
-              ? (ids.get(leaf) ?? leaf)
-              : leaf,
+          (_key: string, leaf: unknown) =>
+            typeof leaf === "string" ? (ids.get(leaf) ?? leaf) : leaf,
         );
         return JSON.stringify(parsed);
       }),
@@ -366,26 +364,14 @@ export function copySessionHistory(
         ?.created_at
     : undefined;
   for (const part of parts) {
-    const parsed = JSON.parse(part.data) as {
-      time?: { compacted?: number };
-      media?: { originSessionId?: string }[];
-      state?: { media?: { originSessionId?: string }[] };
-    };
-    // The bytes stay in the original main session even across nested forks.
-    const media =
-      part.type === "text"
-        ? parsed.media
-        : part.type === "tool"
-          ? parsed.state?.media
-          : undefined;
-    for (const ref of media ?? []) ref.originSessionId ??= source.id;
+    const parsed = JSON.parse(part.data) as { time?: { compacted?: number } };
     if (
       parsed.time?.compacted !== undefined &&
       (lastSummaryAt === undefined || parsed.time.compacted > lastSummaryAt)
     ) {
       delete parsed.time.compacted;
+      part.data = JSON.stringify(parsed);
     }
-    part.data = JSON.stringify(parsed);
   }
   insertRows(tx, "message", messages, ids);
   insertRows(tx, "part", parts, ids);

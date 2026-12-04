@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureSessionStorage } from "../../paths/session-storage.js";
-import { writeSessionMedia } from "../session-media.js";
+import {
+  readSessionMedia,
+  writeSessionMedia,
+  type SessionMediaRef,
+} from "../session-media.js";
 import { CONTEXT_SUMMARY_PREAMBLE } from "../../core/context/compression-prompt.js";
 import { createBus } from "../../bus/index.js";
 import { createContextManager } from "../../core/context/context-manager.js";
@@ -205,7 +209,7 @@ async function modelMessages(
 }
 
 describe("copySessionHistory", () => {
-  it("replays the original user image in a fork and a fork of that fork", async () => {
+  it("keeps uploaded bytes in the original session when forking history", async () => {
     const home = await mkdtemp(join(tmpdir(), "ohbaby-fork-image-"));
     vi.stubEnv("OHBABY_HOME", home);
     try {
@@ -218,6 +222,10 @@ describe("copySessionHistory", () => {
       run("first", 1);
       message("question", "first", 2);
       part("question", "text", { text: "What is pictured?", media: [ref] });
+      prompt("prompt", "question", "first");
+      getDatabase()
+        .prepare("UPDATE prompt_submission SET images=? WHERE prompt_id=?")
+        .run(JSON.stringify([ref]), "prompt");
       message("reply", "first", 3, "assistant");
       part("reply", "text", { text: "A clock" });
       const original = await modelMessages(main);
@@ -232,8 +240,16 @@ describe("copySessionHistory", () => {
         { sessionId: first.id },
         "/next",
       );
-      expect(await modelMessages(first.id)).toEqual(original);
-      expect(await modelMessages(nested.id)).toEqual(original);
+      for (const fork of [first, nested]) {
+        const projected = JSON.stringify(await modelMessages(fork.id));
+        expect(projected).toContain("outside this session");
+        expect(projected).not.toContain("data:image/png;base64,");
+        const [copied] = rows("prompt_submission", fork.id);
+        const [image] = JSON.parse(String(copied.images)) as SessionMediaRef[];
+        await expect(readSessionMedia(image, fork.id)).rejects.toThrow(
+          /outside this session/u,
+        );
+      }
     } finally {
       vi.unstubAllEnvs();
       await rm(home, { recursive: true, force: true });
