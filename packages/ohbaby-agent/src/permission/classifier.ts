@@ -28,6 +28,7 @@ const BUILTIN_CATEGORIES: Partial<Record<string, PermissionToolCategory>> = {
   grep: "readonly",
   list: "readonly",
   read: "readonly",
+  view_image: "readonly",
   skill: "skill",
   agent: "subagent",
   todo_read: "readonly",

@@ -45,6 +45,7 @@ describe("AgentManager", () => {
       bash: false,
       edit: true,
       read: true,
+      view_image: true,
     });
   });
 

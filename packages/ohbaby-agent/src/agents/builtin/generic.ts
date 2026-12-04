@@ -16,6 +16,7 @@ export const genericAgent: AgentConfig = {
   tools: {
     include: [
       "read",
+      "view_image",
       "list",
       "glob",
       "grep",

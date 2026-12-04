@@ -12,6 +12,7 @@ export const DEFAULT_TOOL_SCHEDULER_CONFIG: ToolSchedulerConfig = {
 
 export const BUILTIN_TOOL_CATEGORIES: Record<string, ToolCategory> = {
   read: "readonly",
+  view_image: "readonly",
   glob: "readonly",
   grep: "readonly",
   list: "readonly",

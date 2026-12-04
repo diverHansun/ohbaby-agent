@@ -512,3 +512,57 @@ it("shares task files between root and sibling scopes while another root remains
     await sandbox.dispose();
   }
 });
+
+it("shares read approvals for view_image and records a tool failure on a text-only model", async () => {
+  const workspace = path.join(root, "workspace");
+  const storage = path.join(root, "owner");
+  await fs.mkdir(workspace);
+  await fs.mkdir(storage);
+  const source = path.join(root, "external.gif");
+  await fs.copyFile(
+    new URL("../../../../tests/fixtures/media/first-red.gif", import.meta.url),
+    source,
+  );
+  const sandbox = createHostLocalSandboxManager(workspace, {
+    initialTrustedRoots: () =>
+      Promise.resolve([{ kind: "session-storage", path: storage }]),
+  });
+  const policy = approvals();
+  const environment = await sandbox.acquire("session");
+  const call = {
+    sessionId: "session",
+    runId: "run",
+    messageId: "message",
+    callId: "first",
+    toolName: "view_image",
+    params: { file_path: source },
+    environment,
+  };
+  try {
+    const result = await policy.scheduler.execute(call);
+    expect(result.status).toBe("success");
+    expect(result.output).toContain("automatically extracted");
+    expect(result.media).toHaveLength(1);
+    expect(path.dirname(result.media?.[0].path ?? "")).toBe(
+      path.join(storage, "tool-results", "images"),
+    );
+    expect(policy.requests.map((request) => request.name)).toEqual([
+      "external_directory_read",
+    ]);
+    const failed = await policy.scheduler.execute({
+      ...call,
+      callId: "second",
+      mediaCapabilities: {
+        image: "unsupported",
+        audio: "unknown",
+        video: "unknown",
+      },
+    });
+    expect(failed.status).toBe("error");
+    expect(failed.error?.message).toContain("does not support image");
+    expect(failed.media).toBeUndefined();
+  } finally {
+    await environment.release();
+    await sandbox.dispose();
+  }
+});

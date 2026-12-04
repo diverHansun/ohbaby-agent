@@ -15,6 +15,7 @@ export const exploreAgent: AgentConfig = {
   tools: {
     include: [
       "read",
+      "view_image",
       "list",
       "glob",
       "grep",
