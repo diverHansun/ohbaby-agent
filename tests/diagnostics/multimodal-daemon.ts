@@ -28,6 +28,7 @@ const [protocol, model, directory, mode] = process.argv.slice(2);
 assert.ok(
   [
     "view",
+    "upload",
     "compact",
     "image",
     "audio",
@@ -192,11 +193,14 @@ try {
     level: "full-access",
   });
   let authorizedSnapshot: string | undefined;
-  async function ask(prompt: string) {
+  async function ask(
+    prompt: string,
+    images?: readonly { name: string; mimeType: string; data: string }[],
+  ) {
     const signal = AbortSignal.timeout(110000);
     let finished = false;
     const completion = live.client
-      .submitPromptAndWait(prompt, { sessionId: id, signal })
+      .submitPromptAndWait(prompt, { sessionId: id, signal, images })
       .finally(() => {
         finished = true;
       });
@@ -251,6 +255,39 @@ try {
   }
   if (mode === "smoke") {
     assert.match((await ask("Reply exactly READY.")).answer, /READY/);
+  } else if (mode === "upload") {
+    const first = await ask(
+      "Read the attached image. Return only its LAST two digits. Do not use tools.",
+      [
+        {
+          name: "card.png",
+          mimeType: "image/png",
+          data: readFileSync(join(fixtures, "card0.png")).toString("base64"),
+        },
+      ],
+    );
+    assert.deepEqual(first.tools, []);
+    assert.equal(first.answer.replace(/\D/g, ""), digits.slice(-2));
+    await live.client.dispose();
+    await live.daemon.stop();
+    live = await start();
+    await live.client.selectSession(id);
+    const { session } = await live.client.getSessionView({ sessionId: id });
+    assert.ok(
+      session.messages.some(
+        (m) => m.role === "user" && m.parts.some((p) => p.type === "image"),
+      ),
+      "the reopened user message still contains its image",
+    );
+    const next = await ask(
+      "In the image attached earlier, what are the FIRST two digits? Return only those digits. Do not use tools.",
+    );
+    assert.deepEqual(next.tools, []);
+    assert.equal(next.answer.replace(/\D/g, ""), digits.slice(0, 2));
+    assert.equal(
+      steps.filter((s) => s.roles.includes("user/image_url")).length,
+      2,
+    );
   } else if (mode === "view" || mode === "compact") {
     const first = await ask(
       "Call view_image on sample.png. Reply with only the LAST two digits in the picture. Omit the other digits.",
@@ -411,7 +448,7 @@ try {
         mode === "image" ? digits : expected.audio,
       );
   }
-  if (mode !== "smoke") {
+  if (mode !== "smoke" && mode !== "upload") {
     assert.ok(
       mode === "audio-switch"
         ? wireAudio.some((w) => w.hasAudio)
