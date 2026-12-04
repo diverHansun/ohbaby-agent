@@ -45,12 +45,15 @@ describe("image upload", () => {
     ).toEqual(["My Pic.png", "a b.png", "c.png"]);
   });
 
-  it("expands ~ and relative paths against this machine", () => {
+  it("expands home and relative paths using the selected platform", () => {
     expect(expandImagePath("~/a.png", "/work", "/home/me", "linux")).toBe(
       "/home/me/a.png",
     );
     expect(expandImagePath("pics/a.png", "/work", "/home/me", "linux")).toBe(
       "/work/pics/a.png",
+    );
+    expect(expandImagePath("~/pics/a.png", "C:\\Work", "C:\\Me", "win32")).toBe(
+      String.raw`C:\Me\pics\a.png`,
     );
     expect(
       expandImagePath(

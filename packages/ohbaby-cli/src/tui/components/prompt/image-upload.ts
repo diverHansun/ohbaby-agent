@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import {
   PROMPT_IMAGE_MAX_BYTES,
   PROMPT_IMAGES_TOTAL_MAX_BYTES,
@@ -59,12 +59,11 @@ export function expandImagePath(
   home = homedir(),
   platform: NodeJS.Platform = process.platform,
 ): string {
+  const paths = platform === "win32" ? win32 : posix;
   if (path === "~") return home;
   if (path.startsWith("~/") || path.startsWith("~\\"))
-    return join(home, path.slice(2));
-  if (platform === "win32")
-    return win32.isAbsolute(path) ? path : win32.resolve(cwd, path);
-  return isAbsolute(path) ? path : resolve(cwd, path);
+    return paths.join(home, path.slice(2));
+  return paths.isAbsolute(path) ? path : paths.resolve(cwd, path);
 }
 
 /**
@@ -151,7 +150,7 @@ export async function readImageAttachment(
 ): Promise<UiPromptImage> {
   const absolute = expandImagePath(path, cwd, home, platform);
   const name =
-    platform === "win32" ? win32.basename(absolute) : basename(absolute);
+    platform === "win32" ? win32.basename(absolute) : posix.basename(absolute);
   const checkSize = (size: number): void => {
     if (size > PROMPT_IMAGE_MAX_BYTES)
       throw new Error(`${name} is larger than 10 MiB`);
