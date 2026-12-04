@@ -39,6 +39,12 @@
 - **MCP 回图与音视频。** Magpie GPT-4.1 Responses 读对 MCP 图。百炼 Qwen Omni Chat、Magpie Gemini Argon Chat 都直接读对 MCP 返回的 WAV。Magpie Gemini Argon Messages 读对内嵌 MP4 的两个画面。已通过的用例均检查 SQLite 中原工具结果有快照引用，文件确实存在，数据库没有媒体正文。
 - **MCP 按需读。** Magpie GPT-4.1 Chat 收到 chosen、other 两个资源链接时，MCP 服务端记录的读取次数是 0。下一轮用户只选 chosen，模型显式调用 `mcp_resource`，读对图上的 2465。服务端最终只收到一次 chosen 读取。
 
+## 本批实现的范围
+
+用户消息和工具结果已经可以经后端送入模型。本次 daemon 验收使用现有客户端发文字触发读图和 MCP；用户直接发送媒体的协议验收走应用自己的流式客户端。Web 别针、TUI `/upload` 以及音视频 `@/` 交互留到后续批次。模型目录声明存入后端配置，模型卡片沿用现状。
+
+工具快照保存实际发送的版本。本地 `view_image` 单次读取上限为 64 MiB，一般图片快照上限沿用会话文件的 10 MiB。Messages 路线按单图长边 8000 像素、二进制 7,500,000 字节准备图片，给 Base64 编码留出空间。超限按比例缩放。APNG 专门测了封面和第一帧不同的样本，实际回传的是动画第一帧。当前按媒体块估算上下文用量，精确用量以供应商返回值为准。[Anthropic 图片限制](https://platform.claude.com/docs/en/build-with-claude/vision)
+
 ## 如何复测
 
 在工作树根目录执行。生成样本的脚本适用于装有 Swift 和 ffmpeg 的 macOS。也可自行准备测试目录，包含 `card0.png`、`card1.png`、`fixture.wav`、`fixture.mp4` 和 `expected.json`。JSON 中 `audio` 是录音念出的数字，`video` 是以空格分隔的两个四位数，两张图片分别写有这两个数。
