@@ -215,6 +215,7 @@ export function computeLiveStartIndex(message: UiMessage): number {
           resultIndexByCallId.has(part.call.id)
         );
       case "tool-result":
+      case "image":
         return true;
     }
   };

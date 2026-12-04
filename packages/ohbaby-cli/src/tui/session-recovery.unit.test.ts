@@ -357,6 +357,36 @@ describe("TUI source recovery", () => {
     );
     recovery.dispose();
   });
+  it("sends images with the prompt but never stores their bytes in pending receipts", async () => {
+    const saved: unknown[] = [];
+    const { client, recovery } = setup(
+      {
+        submitPromptAccepted: vi.fn(
+          (_text: string, options: { clientRequestId: string }) =>
+            Promise.resolve({
+              clientRequestId: options.clientRequestId,
+              promptId: "p",
+              sessionId: "a",
+              userMessageId: "m",
+              status: "queued",
+              createdAt: "now",
+            }),
+        ),
+      },
+      { savePending: (pending) => saved.push(pending) },
+    );
+    await recovery.start();
+    await tick();
+    const images = [{ name: "a.png", mimeType: "image/png", data: "QUJD" }];
+    await recovery.submit("", undefined, undefined, images);
+    expect(client.submitPromptAccepted).toHaveBeenCalledWith(
+      "",
+      expect.objectContaining({ images }),
+    );
+    expect(saved.length).toBeGreaterThan(0);
+    expect(JSON.stringify(saved)).not.toContain("QUJD");
+    recovery.dispose();
+  });
   it("a delayed accepted response cannot jump back after the user selected B", async () => {
     let release!: (value: unknown) => void;
     const { recovery, store, client } = setup({

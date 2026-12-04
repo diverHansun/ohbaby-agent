@@ -15,6 +15,8 @@ export function renderToolPart(part: UiMessagePart): string {
     case "text":
     case "reasoning":
       return part.text;
+    case "image":
+      return `[image: ${part.name}]`;
   }
 }
 

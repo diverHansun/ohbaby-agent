@@ -8,11 +8,12 @@ import type {
   UiCommandInvocation,
   UiGoal,
   UiPermissionState,
+  UiPromptImage,
   UiPromptSubmission,
   UiReasoningConfig,
   UiUnconsumedSteer,
 } from "ohbaby-sdk";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
   getSlashCompletion,
@@ -27,6 +28,13 @@ import { useTuiLayout } from "../../layout/context.js";
 import type { TuiCommandCatalog } from "../../store/snapshot.js";
 import { useTheme } from "../../theme/index.js";
 import { Completion } from "./completion.js";
+import {
+  checkImagesTotal,
+  formatImageNames,
+  loadUploadImages,
+  UPLOAD_COMMAND_ID,
+  withUploadCommand,
+} from "./image-upload.js";
 import { createInputStream } from "./input-stream.js";
 import { editorViewport } from "./editor-viewport.js";
 import { rowPieces, skillNameEnd } from "./skill-highlight.js";
@@ -53,6 +61,7 @@ type SubmitPrompt = (
     readonly creationGeneration: number;
   },
   modelEntryId?: string,
+  images?: readonly UiPromptImage[],
 ) => Promise<import("ohbaby-sdk").UiPromptReceipt>;
 export interface PromptProps {
   readonly canSubmit?: boolean;
@@ -176,6 +185,8 @@ export function Prompt({
     readonly leaseLost?: boolean;
     readonly originalEditor: EditorState;
     readonly promptId: string;
+    /** Images stay with the queued prompt; an image-only prompt may have no text. */
+    readonly imageNames?: readonly string[];
   } | null>(null);
   const [queuedMutationPending, setQueuedMutationPending] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -200,6 +211,20 @@ export function Prompt({
     unsentRef.current = next;
     setUnsent(next);
   };
+  // Attached images belong to one draft; bytes never enter editor history.
+  const [images, setImages] = useState<readonly UiPromptImage[]>([]);
+  const imagesRef = useRef<readonly UiPromptImage[]>([]);
+  const replaceImages = (next: readonly UiPromptImage[]): void => {
+    imagesRef.current = next;
+    setImages(next);
+  };
+  // Uploads still picking or reading; shown and blocking sends in their draft.
+  const uploads = useRef(new Set<{ generation: number; key: string | null }>());
+  const [attaching, setAttaching] = useState(false);
+  const slashCatalog = useMemo(
+    () => (catalog === null ? null : withUploadCommand(catalog)),
+    [catalog],
+  );
   const sessionDrafts = useRef(
     new Map<
       string | null,
@@ -208,9 +233,55 @@ export function Prompt({
         edit: typeof queuedEdit;
         unsent?: readonly string[];
         error?: string | null;
+        images?: readonly UiPromptImage[];
       }
     >(),
   );
+  /**
+   * The draft an async result belongs to: its own context, or the session a
+   * new-session draft was bound to, once that session is shown again.
+   */
+  const draftOwner = (
+    generation: number,
+    key: string | null,
+  ): { readonly current: boolean; readonly storageKey: string | null } => {
+    const storageKey = originSessions.current.get(generation) ?? key;
+    return {
+      current:
+        generation === draftGeneration.current ||
+        (storageKey !== null && storageKey === draftSessionRef.current),
+      storageKey,
+    };
+  };
+  const isAttaching = (): boolean =>
+    [...uploads.current].some(
+      (upload) => draftOwner(upload.generation, upload.key).current,
+    );
+  /**
+   * Adds images to the draft that owns the result; an earlier new-session
+   * draft has none. `place` "front" puts a rejected send's images back first.
+   */
+  const addDraftImages = (
+    generation: number,
+    key: string | null,
+    add: readonly UiPromptImage[],
+    place: "front" | "end",
+  ): void => {
+    const owner = draftOwner(generation, key);
+    const stored =
+      owner.storageKey === null
+        ? undefined
+        : sessionDrafts.current.get(owner.storageKey);
+    const existing = owner.current ? imagesRef.current : stored?.images;
+    if (existing === undefined) return;
+    const next =
+      place === "front" ? [...add, ...existing] : [...existing, ...add];
+    // A rejected send may have restored images while an upload was reading.
+    if (place === "end") checkImagesTotal(next);
+    if (owner.current) replaceImages(next);
+    else if (stored)
+      sessionDrafts.current.set(owner.storageKey, { ...stored, images: next });
+  };
   const queuedMutationPendingRef = useRef(false);
   const lastLeaseRenewalAtRef = useRef(0);
   const selectedIndexRef = useRef(0);
@@ -306,6 +377,7 @@ export function Prompt({
       edit: queuedEditRef.current,
       unsent,
       error,
+      images: imagesRef.current,
     });
     draftGeneration.current += 1;
     sourceGenerationRef.current = submissionContextGeneration;
@@ -314,6 +386,7 @@ export function Prompt({
     setPreparing(0);
     replaceUnsent([]);
     draftSessionRef.current = activeSessionId;
+    setAttaching(isAttaching());
     const stored = sessionDrafts.current.get(activeSessionId);
     replaceUnsent(
       activeSessionId === null
@@ -332,6 +405,8 @@ export function Prompt({
         : (stored?.editor ?? createEditorState()),
     );
     replaceQueuedEdit(activeSessionId === null ? null : (stored?.edit ?? null));
+    // A new draft starts without images, like its text.
+    replaceImages(activeSessionId === null ? [] : (stored?.images ?? []));
     selectQueue(null);
     replaceQueuedMutationPending(
       stored?.edit !== null &&
@@ -601,7 +676,10 @@ export function Prompt({
         return;
       }
       const currentInput = editorText(editorRef.current);
-      const candidates = getSlashCompletionCandidates(currentInput, catalog);
+      const candidates = getSlashCompletionCandidates(
+        currentInput,
+        slashCatalog,
+      );
 
       if (key.meta && key.upArrow) {
         if (queuedEditRef.current) return;
@@ -684,6 +762,7 @@ export function Prompt({
                 operationId: randomUUID(),
                 originalEditor: editorRef.current,
                 promptId: prompt.promptId,
+                imageNames: lease.prompt.imageNames ?? [],
               });
               selectQueue(null);
               lastLeaseRenewalAtRef.current = Date.now();
@@ -736,9 +815,18 @@ export function Prompt({
           setError("Session is syncing automatically; draft kept.");
           return;
         }
+        if (
+          !currentQueuedEdit &&
+          !currentInput.trim().startsWith("/") &&
+          isAttaching()
+        ) {
+          setError("Attaching images; draft kept.");
+          return;
+        }
         if (currentQueuedEdit) {
           if (
-            currentInput.trim() === "" ||
+            (currentInput.trim() === "" &&
+              !currentQueuedEdit.imageNames?.length) ||
             ((currentQueuedEdit.leaseLost ||
               Date.parse(currentQueuedEdit.expiresAt) <= Date.now()) &&
               currentQueuedEdit.retainedSendText === undefined)
@@ -811,10 +899,16 @@ export function Prompt({
         }
 
         const result = applyEditor({ type: "submit" });
-        if (result.submission === undefined) {
+        // Attached images may be sent without text.
+        const submission =
+          result.submission ??
+          (imagesRef.current.length > 0 && !plainText ? "" : undefined);
+        if (submission === undefined) {
           return;
         }
-        const submission = result.submission;
+        const isSlash = !plainText && submission.startsWith("/");
+        const submittedImages = isSlash || plainText ? [] : imagesRef.current;
+        if (submittedImages.length > 0) replaceImages([]);
         const sourceSession = draftSessionRef.current;
         const sourceGeneration = draftGeneration.current;
         const creationGeneration =
@@ -834,12 +928,21 @@ export function Prompt({
         const notice = (message: string | null): void => {
           if (ownsContext()) setError(message);
         };
+        /** A rejected send gets its images back in the draft that owns it. */
+        const restoreImages = (): void => {
+          if (submittedImages.length > 0)
+            addDraftImages(
+              sourceGeneration,
+              sourceKey,
+              submittedImages,
+              "front",
+            );
+        };
         const preserveUnsent = (message: string): void => {
-          const storageKey =
-            originSessions.current.get(sourceGeneration) ?? sourceKey;
-          const currentOwner =
-            ownsContext() ||
-            (storageKey !== null && storageKey === draftSessionRef.current);
+          const { current: currentOwner, storageKey } = draftOwner(
+            sourceGeneration,
+            sourceKey,
+          );
           const stored = sessionDrafts.current.get(storageKey);
           const reason = message
             .replace(/^Not sent: /u, "")
@@ -871,9 +974,33 @@ export function Prompt({
           if (ownsContext()) setPreparing(count);
         };
         prepareCount(1);
+        const upload = (rawArgs: string): void => {
+          if (isAttaching()) {
+            notice("Already attaching images; wait for them to finish.");
+            return;
+          }
+          const entry = { generation: sourceGeneration, key: sourceKey };
+          uploads.current.add(entry);
+          setAttaching(true);
+          const fail = (caught: unknown): void => {
+            if (draftOwner(sourceGeneration, sourceKey).current)
+              setError(formatError(caught));
+          };
+          void loadUploadImages(rawArgs, imagesRef.current)
+            .then((loaded) => {
+              if (loaded.length > 0)
+                addDraftImages(sourceGeneration, sourceKey, loaded, "end");
+            })
+            .catch(fail)
+            .finally(() => {
+              uploads.current.delete(entry);
+              setAttaching(isAttaching());
+            });
+        };
         const send = async (): Promise<void> => {
           if (!ownsContext()) {
             preserveUnsent("Not sent: source context changed. ↑ recover text.");
+            restoreImages();
             prepareCount(-1);
             return;
           }
@@ -881,7 +1008,7 @@ export function Prompt({
             submission,
             sourceSession ?? acceptedNewSessionIdRef.current,
             capturedReasoning,
-            catalog,
+            slashCatalog,
             client,
             loadCatalog,
             () => undefined,
@@ -900,15 +1027,15 @@ export function Prompt({
             executeCommand,
             capturedModelEntryId,
             plainText,
+            submittedImages,
+            restoreImages,
+            upload,
           );
           prepareCount(-1);
         };
         // Preserve the existing first-send sequence for all independent intents
         // in one creation context; the editor remains available during prepare.
-        if (
-          sourceSession === null &&
-          (plainText || !submission.trim().startsWith("/"))
-        ) {
+        if (sourceSession === null && !isSlash) {
           pendingSubmissionRef.current = pendingSubmissionRef.current.then(
             send,
             send,
@@ -976,7 +1103,11 @@ export function Prompt({
 
       if (key.tab && !key.shift) {
         replaceInput(
-          getSlashCompletion(currentInput, catalog, selectedIndexRef.current),
+          getSlashCompletion(
+            currentInput,
+            slashCatalog,
+            selectedIndexRef.current,
+          ),
         );
         selectIndex(0);
         return;
@@ -990,6 +1121,15 @@ export function Prompt({
       }
 
       if (isDeleteControlInput(value, key)) {
+        // Backspace on an empty draft removes the last attached image.
+        if (
+          currentInput === "" &&
+          !currentQueuedEdit &&
+          imagesRef.current.length > 0
+        ) {
+          replaceImages(imagesRef.current.slice(0, -1));
+          return;
+        }
         applyEditor({ type: "backspace" });
         selectIndex(0);
         return;
@@ -1075,6 +1215,9 @@ export function Prompt({
                     ? "›"
                     : "↳"}{" "}
                   {prompt.text.replace(/\s+/gu, " ").trim()}
+                  {prompt.imageNames?.length
+                    ? `${prompt.text.trim() === "" ? "" : " · "}${formatImageNames(prompt.imageNames)}`
+                    : ""}
                   {queuedEdit?.promptId === prompt.promptId ? " · editing" : ""}
                   {prompt.status === "retained" ? " · Retained" : ""}
                   {prompt.status === "queued" &&
@@ -1106,6 +1249,17 @@ export function Prompt({
           {runtimeStatusLabel ? (
             <Text dimColor>{runtimeStatusLabel}</Text>
           ) : null}
+          {attaching ? <Text dimColor>Attaching images…</Text> : null}
+          {queuedEdit?.imageNames?.length ? (
+            <Text dimColor wrap="truncate-end">
+              {formatImageNames(queuedEdit.imageNames)}
+            </Text>
+          ) : !queuedEdit && images.length > 0 ? (
+            <Text dimColor wrap="truncate-end">
+              {formatImageNames(images.map((image) => image.name))}
+              {editorText(editor) === "" ? " · ⌫ remove" : ""}
+            </Text>
+          ) : null}
           <Box
             borderColor={theme.border}
             borderStyle="single"
@@ -1120,7 +1274,7 @@ export function Prompt({
               disabled,
               theme.cursor,
               theme.status.accent,
-              skillNameEnd(editor.lines[0] ?? "", catalog),
+              skillNameEnd(editor.lines[0] ?? "", slashCatalog),
               Math.max(0, layout.contentWidth - 4),
               Math.max(
                 1,
@@ -1155,7 +1309,7 @@ export function Prompt({
       )}
       {footerOnly ? null : (
         <Completion
-          catalog={catalog}
+          catalog={slashCatalog}
           input={editorText(editor)}
           selectedIndex={selectedIndex}
         />
@@ -1264,14 +1418,17 @@ async function submitInput(
   executeCommand?: CoreAPI["executeCommand"],
   modelEntryId?: string,
   plainText = false,
+  images: readonly UiPromptImage[] = [],
+  restoreImages: () => void = () => undefined,
+  onUpload?: (rawArgs: string) => void,
 ): Promise<void> {
   const text = input.trim();
 
-  if (text.trim() === "") {
+  if (text === "" && images.length === 0) {
     return;
   }
 
-  if (plainText || !text.trim().startsWith("/")) {
+  if (plainText || !text.startsWith("/")) {
     setError(null);
     if (!alreadyCleared) replaceInput("");
     let reasoning: UiReasoningConfig | undefined;
@@ -1306,15 +1463,18 @@ async function submitInput(
     }
     if (!ownsContext()) {
       preserveUnsent("Not sent: source context changed. ↑ recover text.");
+      restoreImages();
       return;
     }
+    const attached = images.length > 0 ? images : undefined;
     try {
       const receipt = await (submitPrompt
-        ? submitPrompt(text, reasoning, source, modelEntryId)
+        ? submitPrompt(text, reasoning, source, modelEntryId, attached)
         : client.submitPromptAccepted(text, {
             clientRequestId: randomUUID(),
             reasoning,
             ...(modelEntryId ? { modelEntryId } : {}),
+            ...(attached ? { images: attached } : {}),
             sessionId: activeSessionId ?? undefined,
           }));
       onAccepted?.(receipt.sessionId);
@@ -1322,8 +1482,11 @@ async function submitInput(
         setError(`Accepted in queue · ${receipt.steer.error.message}`);
     } catch (caught) {
       const message = formatError(caught);
-      if (!message.startsWith("Submission outcome unknown"))
+      // An unknown outcome may have been accepted; resending would duplicate it.
+      if (!message.startsWith("Submission outcome unknown") && text !== "")
         preserveUnsent(`Not sent: ${message}. ↑ recover text.`);
+      // Only a request that may have reached the backend keeps its images out.
+      if (!message.includes("Do not resend")) restoreImages();
       setError(message);
     }
     return;
@@ -1347,6 +1510,7 @@ async function submitInput(
       return;
     }
   }
+  if (onUpload) commandCatalog = withUploadCommand(commandCatalog);
 
   if (!ownsContext()) {
     preserveUnsent("Not sent: source context changed. ↑ recover text.");
@@ -1379,6 +1543,13 @@ async function submitInput(
     if (selectedResult.kind === "resolved") {
       setError(null);
       replaceInput("");
+      if (
+        onUpload &&
+        selectedResult.invocation.commandId === UPLOAD_COMMAND_ID
+      ) {
+        onUpload(selectedResult.invocation.rawArgs);
+        return;
+      }
       executeCommandInvocation(
         selectedResult.invocation,
         client,
@@ -1398,6 +1569,12 @@ async function submitInput(
 
   setError(null);
   replaceInput("");
+  // Runs here so files are read on this machine; the raw text keeps Windows
+  // backslashes that the shared argv parser treats as escapes.
+  if (onUpload && result.invocation.commandId === UPLOAD_COMMAND_ID) {
+    onUpload(result.invocation.rawArgs);
+    return;
+  }
   executeCommandInvocation(
     result.invocation,
     client,
