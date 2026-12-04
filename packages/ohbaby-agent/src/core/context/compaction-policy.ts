@@ -14,6 +14,7 @@ export function estimateHistoryForCompaction(
   tokenCounter: Pick<TokenCounter, "estimateTokens">,
   modelOrigin?: ModelOrigin,
   activeReasoningByMessageId?: ReadonlyMap<string, string>,
+  media?: import("./session-media-projection.js").ResolvedMedia,
 ): number {
   return estimatePreparedRequestHeuristic(
     {
@@ -21,6 +22,7 @@ export function estimateHistoryForCompaction(
         history,
         activeReasoningByMessageId,
         modelOrigin,
+        media,
       ),
       tools: undefined,
     },
@@ -140,6 +142,7 @@ export function hasUnfinishedDependencies(message: MessageWithParts): boolean {
 export function findCutPoint(input: {
   readonly history: readonly MessageWithParts[];
   readonly keepRecentTokens: number;
+  readonly media?: import("./session-media-projection.js").ResolvedMedia;
   readonly modelOrigin?: ModelOrigin;
   readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
   readonly tokenCounter: Pick<TokenCounter, "estimateTokens">;
@@ -157,6 +160,7 @@ export function findCutPoint(input: {
     input.tokenCounter,
     input.modelOrigin,
     input.activeReasoningByMessageId,
+    input.media,
   );
   if (fullTokens <= input.keepRecentTokens) {
     return {
@@ -174,6 +178,7 @@ export function findCutPoint(input: {
       input.tokenCounter,
       input.modelOrigin,
       input.activeReasoningByMessageId,
+      input.media,
     );
     if (
       firstKeptIndex !== history.length &&

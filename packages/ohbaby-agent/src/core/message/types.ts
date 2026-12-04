@@ -144,7 +144,17 @@ export interface PartMetadata {
   readonly [key: string]: unknown;
 }
 
+/** The immutable bytes are stored under the owning session, outside SQLite. */
+export interface SessionMediaRef {
+  readonly path: string;
+  readonly mimeType: string;
+  readonly byteLength: number;
+  /** Position in the accompanying text. Omit to append after all text. */
+  readonly afterText?: number;
+}
+
 export interface TextPart extends PartBase {
+  readonly media?: readonly SessionMediaRef[];
   readonly type: "text";
   readonly text: string;
   readonly synthetic?: boolean;
@@ -180,12 +190,14 @@ export type ToolState =
     }
   | {
       readonly status: "completed";
+      readonly media?: readonly SessionMediaRef[];
       readonly input: Record<string, unknown>;
       readonly output: string;
       readonly metadata?: Record<string, unknown>;
     }
   | {
       readonly status: "error";
+      readonly media?: readonly SessionMediaRef[];
       readonly output?: string;
       readonly input: Record<string, unknown>;
       readonly error: string;

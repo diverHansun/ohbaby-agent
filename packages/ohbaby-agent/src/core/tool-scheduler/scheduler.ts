@@ -713,6 +713,7 @@ export function createToolScheduler(
     input: {
       readonly output?: string;
       readonly executionOutcome?: ToolExecutionObservation["outcome"];
+      readonly media?: ToolExecutionResult["media"];
       readonly metadata?: Record<string, unknown>;
       readonly error?: ToolCallError;
     } = {},
@@ -721,6 +722,7 @@ export function createToolScheduler(
       callId: call.callId,
       status,
       output: input.output,
+      ...(input.media?.length ? { media: input.media } : {}),
       ...(input.executionOutcome !== undefined
         ? { executionOutcome: input.executionOutcome }
         : {}),
@@ -913,6 +915,8 @@ export function createToolScheduler(
     try {
       operation = Promise.resolve(
         tool.execute(params, {
+          mediaCapabilities: prepared.request.mediaCapabilities,
+          mediaProtocol: prepared.request.mediaProtocol,
           callId: call.callId,
           runId: call.runId,
           ...(prepared.request.configScope === undefined
@@ -1827,6 +1831,20 @@ export function createToolScheduler(
         {
           callId: call.callId,
           status: "error",
+          ...(tool.source === "mcp" &&
+          isRecord(error) &&
+          Array.isArray(error.media) &&
+          error.media.every(
+            (ref) =>
+              isRecord(ref) &&
+              typeof ref.path === "string" &&
+              typeof ref.mimeType === "string" &&
+              Number.isSafeInteger(ref.byteLength) &&
+              (ref.afterText === undefined ||
+                Number.isSafeInteger(ref.afterText)),
+          )
+            ? { media: error.media as ToolExecutionResult["media"] }
+            : {}),
           metadata:
             isRecord(error) && isRecord(error.metadata)
               ? { ...error.metadata, uiToolSource: tool.source }

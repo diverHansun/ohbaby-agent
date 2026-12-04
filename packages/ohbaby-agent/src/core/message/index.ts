@@ -51,6 +51,7 @@ export type {
   ReasoningPart,
   SystemMessage,
   TextPart,
+  SessionMediaRef,
   ToolPart,
   ToolState,
   UpdateMessagePatch,
