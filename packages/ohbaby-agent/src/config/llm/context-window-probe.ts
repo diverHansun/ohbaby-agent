@@ -160,7 +160,7 @@ export function catalogMediaInputs(
     Array.isArray(inputs) &&
     inputs.length &&
     inputs.every((value) => typeof value === "string")
-      ? (inputs as string[])
+      ? inputs
       : undefined;
   const capabilities = isRecord(entry.capabilities) ? entry.capabilities : {};
   const support = (kind: string): MediaCapabilities["image"] => {
