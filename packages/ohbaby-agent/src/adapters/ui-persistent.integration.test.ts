@@ -4345,6 +4345,9 @@ describe("persistent conversation rewind", () => {
       });
       expect(steered.status).toBe("steered");
       await expect(
+        client.cancelQueuedPrompt({ promptId: steer.promptId }),
+      ).rejects.toMatchObject({ code: "PROMPT_NOT_QUEUED" });
+      await expect(
         client.rewindSession({ sessionId, promptId: steer.promptId }),
       ).rejects.toMatchObject({ code: "REWIND_TARGET_INVALID" });
       const draft = await client.submitPromptAccepted("first queued", {

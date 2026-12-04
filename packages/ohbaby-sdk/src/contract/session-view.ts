@@ -149,6 +149,15 @@ export function sameSessionGeneration(
     left.viewGeneration === right.viewGeneration
   );
 }
+/** Accepted user steers stay at the live edge until their first request is admitted. */
+export function compareUiMessages(a: UiMessage, b: UiMessage): number {
+  return (
+    Number(a.deliveryPending === true) - Number(b.deliveryPending === true) ||
+    a.createdAt.localeCompare(b.createdAt) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+}
+
 export function applySessionChange(
   view: UiSessionView,
   event: UiSessionChangedEvent,
@@ -206,11 +215,7 @@ export function applySessionChange(
     session: {
       ...view.session,
       ...event.session,
-      messages: [...messages.values()].sort(
-        (a, b) =>
-          a.createdAt.localeCompare(b.createdAt) ||
-          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-      ),
+      messages: [...messages.values()].sort(compareUiMessages),
     },
     runs: event.runs ?? view.runs,
     history: event.history ?? view.history,

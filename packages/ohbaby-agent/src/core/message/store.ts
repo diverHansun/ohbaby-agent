@@ -99,6 +99,22 @@ export function createInMemoryMessageStore(): MessageStore {
       .sort((a, b) => a.time.created - b.time.created);
   }
 
+  function nextCreatedAt(
+    sessionId: string,
+    scope: string | undefined,
+    now: number,
+  ): number {
+    let at = now;
+    for (const m of messages.values())
+      if (
+        m.sessionId === sessionId &&
+        m.contextScopeId === scope &&
+        !rewoundMessages.has(m.id)
+      )
+        at = Math.max(at, m.time.created + 1);
+    return at;
+  }
+
   function listPage(
     sessionId: string,
     options: MessagePageOptions = {},
@@ -121,6 +137,7 @@ export function createInMemoryMessageStore(): MessageStore {
             (message.runId === undefined &&
               options.includeRunSummaries !== undefined &&
               summaryInWindow(message, options.includeRunSummaries))) &&
+          (options.positionedForTranscript?.(message) ?? true) &&
           (cursor === undefined ||
             (direction === "before"
               ? message.time.created < cursor.createdAt ||
@@ -161,6 +178,10 @@ export function createInMemoryMessageStore(): MessageStore {
 
   return {
     runtimeInputMemory: {
+      nextCreatedAt,
+      updateInfo(message): void {
+        messages.set(message.id, clone(message));
+      },
       get(messageId): MessageWithParts | undefined {
         const info = messages.get(messageId);
         return info
@@ -287,14 +308,27 @@ export function createInMemoryMessageStore(): MessageStore {
       messages.set(prepared.result.message.id, prepared.result.message);
       return Promise.resolve(result);
     },
-    insertMessage(message: Message): Promise<void> {
+    insertMessage(message, appendToHistory): Promise<Message> {
       if (messages.has(message.id)) {
         return Promise.reject(
           new Error(`Message already exists: ${message.id}`),
         );
       }
-      messages.set(message.id, clone(message));
-      return Promise.resolve();
+      const saved = appendToHistory
+        ? {
+            ...message,
+            time: {
+              ...message.time,
+              created: nextCreatedAt(
+                message.sessionId,
+                message.contextScopeId,
+                message.time.created,
+              ),
+            },
+          }
+        : message;
+      messages.set(message.id, clone(saved));
+      return Promise.resolve(saved);
     },
 
     getMessage(messageId: string): Promise<Message | undefined> {

@@ -3,12 +3,16 @@ import { createSubagentMonitor } from "../../agents/subagents/monitor.js";
 import { describe, expect, it, vi } from "vitest";
 import { createBus } from "../../bus/index.js";
 import {
+  buildRuntimeInputMessage,
   createInMemoryMessageStore,
   createMessageManager,
 } from "../../core/message/index.js";
 import { InMemorySubagentExecutionStore } from "../../agents/subagents/execution-store.js";
 import { SourceSessionProjection } from "../ui-state/source-session-projection.js";
 import { SubagentConversationProjection } from "./subagent-conversation.js";
+import { InMemoryCurrentRunInputStore } from "../../runtime/prompt-scheduler/current-run-inputs.js";
+import { InMemoryPromptSubmissionStore } from "../../runtime/prompt-scheduler/in-memory-store.js";
+import { createInMemoryRunLedger } from "../../runtime/run-ledger/index.js";
 import type { UiEvent } from "ohbaby-sdk";
 
 function required(value: string | undefined): string {
@@ -21,12 +25,19 @@ function fixture() {
     bus: createBus(),
     store: createInMemoryMessageStore(),
   });
+  const ledger = createInMemoryRunLedger();
+  const inputs = new InMemoryCurrentRunInputStore({
+    messageManager: messages,
+    runLedger: ledger,
+    promptStore: new InMemoryPromptSubmissionStore(),
+  });
   const executions = new InMemorySubagentExecutionStore();
   const instances = new InMemorySubagentInstanceStore();
   const events: UiEvent[] = [];
   const source = new SourceSessionProjection({
     runtimeEpoch: "epoch",
     messageManager: messages,
+    inputs: (): typeof inputs => inputs,
     metadata: (id) =>
       Promise.resolve({
         id,
@@ -108,10 +119,115 @@ function fixture() {
     conversations,
     accept,
     createInstance,
+    inputs,
+    ledger,
   };
 }
 
 describe("continuous subagent live projection", () => {
+  it("shows a message from the parent together with the first child request carrying it", async () => {
+    const f = fixture();
+    const runId = "child-run",
+      sessionId = "shared-child",
+      contextScopeId = "a";
+    const query = { rootSessionId: "root", subagentId: contextScopeId };
+    try {
+      const execution = await f.accept("delegation");
+      await f.executions.start(execution, runId, 3);
+      await f.ledger.createPending({
+        sessionId,
+        contextScopeId,
+        runId,
+        triggerSource: "subagent",
+      });
+      await f.ledger.markRunning(runId);
+      await f.conversations.retain({ ...query, watchId: "watch" });
+      f.inputs.setRequestCommitObserver((batch) => {
+        void f.source.owner.run(sessionId, () =>
+          f.source.commitRequestMessages(batch),
+        );
+      });
+      await f.inputs.acceptRuntimeInput({
+        sessionId,
+        contextScopeId,
+        runId,
+        inputId: "insert",
+        source: "subagent-message",
+        sourceId: "send",
+        message: buildRuntimeInputMessage({
+          messageId: "instruction",
+          sessionId,
+          contextScopeId,
+          agent: "child",
+          createdAt: 11,
+          origin: {
+            kind: "subagent-message",
+            inputId: "insert",
+            targetRunId: runId,
+            sourceId: "send",
+          },
+          text: "Follow up",
+        }),
+      });
+      await f.messages.createMessage({
+        id: "reply",
+        role: "assistant",
+        agent: "child",
+        sessionId,
+        contextScopeId,
+        runId,
+        modelRequests: [],
+      });
+      const before = await f.conversations.read(query);
+      expect(before.messages.map((m) => m.id)).toEqual([
+        execution.childUserMessageId,
+      ]);
+      expect(before.view.session.messages.map((m) => m.id)).toEqual([
+        execution.childUserMessageId,
+      ]);
+      await f.inputs.admitRequestAttempt({
+        requestId: "req",
+        messageId: "reply",
+        runId,
+        step: 1,
+        attempt: 1,
+        purpose: "agent-step",
+        startedAt: 12,
+        outcome: "running",
+        inputIds: ["insert"],
+      });
+      await vi.waitFor(async () => {
+        const view = await f.conversations.read(query);
+        expect(view.messages.map((m) => m.id)).toEqual([
+          execution.childUserMessageId,
+          "instruction",
+          "reply",
+        ]);
+        expect(view.view.session.messages.map((m) => m.id)).toEqual(
+          view.messages.map((m) => m.id),
+        );
+        expect(view.messages[1]).toMatchObject({
+          role: "system",
+          runtimeInputKind: "subagent-message",
+        });
+      });
+      expect(
+        f.events.some(
+          (event) =>
+            event.type === "subagent.conversation.changed" &&
+            event.change.messages?.some(
+              (message) => message.id === "instruction",
+            ) &&
+            event.change.messages.some((message) => message.id === "reply"),
+        ),
+      ).toBe(true);
+    } finally {
+      f.conversations.dispose();
+      f.source.reasoning.dispose();
+      f.source.owner.dispose();
+    }
+  });
+
   it("opens an empty pending instance and follows its first execution without exposing the parent", async () => {
     const f = fixture();
     const query = { rootSessionId: "root", subagentId: "a" };

@@ -9,9 +9,12 @@ import type {
 import { createBus } from "../../bus/index.js";
 import { SUMMARY_AGENT_NAME } from "../../core/context/constants.js";
 import {
+  buildRuntimeInputMessage,
   createDatabaseMessageStore,
   createMessageManager,
 } from "../../core/message/index.js";
+import { DatabaseCurrentRunInputStore } from "../../runtime/prompt-scheduler/current-run-inputs.js";
+import { DatabasePromptSubmissionStore } from "../../runtime/prompt-scheduler/database-store.js";
 import { createDatabaseRunLedger } from "../../runtime/run-ledger/index.js";
 import {
   closeDatabase,
@@ -509,4 +512,220 @@ it("keeps a run update that lands while a late message looks up its run", async 
     "next",
     "late",
   ]);
+});
+
+it("keeps pending steers outside history cursors and publishes each first request as one positioned batch", async () => {
+  const ledger = createDatabaseRunLedger();
+  const messages = createMessageManager({
+    store: createDatabaseMessageStore(),
+    bus: createBus(),
+    now: () => 10,
+  });
+  const inputs = new DatabaseCurrentRunInputStore({ now: (): number => 10 });
+  const prompts = new DatabasePromptSubmissionStore();
+  const runId = "busy";
+  await ledger.createPending({ sessionId, runId, triggerSource: "user" });
+  await ledger.markRunning(runId);
+  const client = createInProcessUiBackendClient({
+    initialSnapshot: snapshot,
+    runLedger: ledger,
+    messageManager: messages,
+    currentRunInputStore: inputs,
+    promptSubmissionStore: prompts,
+    promptScopeKey: "scope",
+  });
+  const events: UiSessionChangedEvent[] = [];
+  const unsubscribe = client.subscribeEvents((event) => {
+    if (event.type === "session.changed") events.push(event);
+  });
+  const request = (messageId: string, inputIds: string[]): Promise<void> =>
+    inputs.admitRequestAttempt({
+      requestId: messageId + "-request",
+      messageId,
+      runId,
+      purpose: "agent-step",
+      step: 1,
+      attempt: 1,
+      startedAt: 10,
+      outcome: "running",
+      inputIds,
+    });
+  async function steer(id: string): Promise<string> {
+    await prompts.accept({
+      promptId: id,
+      userMessageId: id,
+      scopeKey: "scope",
+      sessionId,
+      clientRequestId: "submit-" + id,
+      text: id,
+      maxQueuedPrompts: 10,
+    });
+    const result = await inputs.steerQueued({
+      promptId: id,
+      expectedRunId: runId,
+      clientRequestId: "steer-" + id,
+      sessionId,
+      scopeKey: "scope",
+    });
+    if (result.status !== "steered")
+      throw new Error("Expected a steer receipt");
+    return result.receipt.inputId;
+  }
+  async function readIds(): Promise<string[]> {
+    return (await client.getSessionView({ sessionId })).session.messages.map(
+      (m) => m.id,
+    );
+  }
+  try {
+    await client.getSessionView({ sessionId });
+    await messages.createMessage({
+      id: "legacy",
+      agent: "build",
+      sessionId,
+      role: "assistant",
+    });
+    const steerId = await steer("queued");
+    await messages.createMessage({
+      id: "previous",
+      agent: "build",
+      sessionId,
+      runId,
+      role: "assistant",
+      modelRequests: [],
+    });
+    expect(await readIds()).toEqual(["legacy", "queued"]);
+    await request("previous", []);
+    await vi.waitFor(async () => {
+      expect(await readIds()).toEqual(["legacy", "previous", "queued"]);
+    });
+    await inputs.acceptRuntimeInput({
+      inputId: "wait",
+      runId,
+      sessionId,
+      source: "subagent-status",
+      sourceId: "status",
+      message: buildRuntimeInputMessage({
+        messageId: "wait-row",
+        sessionId,
+        agent: "build",
+        createdAt: 10,
+        origin: {
+          kind: "subagent-status",
+          sourceId: "status",
+          targetRunId: runId,
+          inputId: "wait",
+        },
+        text: "obsolete wait",
+      }),
+    });
+    await inputs.dismissObservations(runId, "business input");
+    await messages.createMessage({
+      id: "next",
+      agent: "build",
+      sessionId,
+      runId,
+      role: "assistant",
+      modelRequests: [],
+    });
+    expect(
+      (await client.getSessionView({ sessionId })).session.messages.at(-1),
+    ).toMatchObject({ id: "queued", deliveryPending: true });
+    const page = await client.getSessionHistory({ sessionId, limit: 1 });
+    expect(page.messages.map((m) => m.id)).toEqual(["previous"]);
+    expect(
+      (
+        await client.getSessionHistory({
+          sessionId,
+          before: page.before,
+          limit: 1,
+        })
+      ).messages.map((m) => m.id),
+    ).toEqual(["legacy"]);
+    expect(
+      (await client.getSessionHistory({ sessionId, anchorMessageId: "queued" }))
+        .messages,
+    ).toEqual([]);
+    // A fresh projection represents another client loading this session before admission.
+    const freshManager = createMessageManager({
+      store: createDatabaseMessageStore(),
+      bus: createBus(),
+    });
+    const fresh = new SourceSessionProjection({
+      runtimeEpoch: "cold",
+      messageManager: freshManager,
+      inputs: (): typeof inputs => inputs,
+      metadata: (): Promise<typeof metadata> => Promise.resolve(metadata),
+      currentRuns: async (): Promise<UiRun[]> =>
+        (await ledger.listBySession(sessionId)).map(runToUiRun),
+      runsByIds: async (_, runIds): Promise<UiRun[]> =>
+        (await ledger.listBySession(sessionId, { runIds })).map(runToUiRun),
+      prompts: (): Promise<UiPromptSubmission[]> => Promise.resolve([]),
+      publish: (): void => undefined,
+    });
+    try {
+      await fresh.owner.initialize(sessionId);
+      expect(fresh.owner.read(sessionId).session.messages).toMatchObject([
+        { id: "legacy" },
+        { id: "previous" },
+        { id: "queued", deliveryPending: true },
+      ]);
+      await request("next", [steerId]);
+      await vi.waitFor(async () => {
+        expect(await readIds()).toEqual([
+          "legacy",
+          "previous",
+          "queued",
+          "next",
+        ]);
+      });
+      const positioned = (await client.getSessionView({ sessionId })).session
+        .messages;
+      expect(
+        positioned.find((m) => m.id === "queued")?.deliveryPending,
+      ).toBeUndefined();
+      expect(
+        positioned[1].createdAt < positioned[2].createdAt &&
+          positioned[2].createdAt < positioned[3].createdAt,
+      ).toBe(true);
+      expect(
+        events.some(
+          (event) =>
+            event.messages?.some(
+              (m) => m.id === "queued" && !m.deliveryPending,
+            ) && event.messages.some((m) => m.id === "next"),
+        ),
+      ).toBe(true);
+      await fresh.owner.rebuild(sessionId);
+      expect(
+        fresh.owner.read(sessionId).session.messages.map((m) => m.id),
+      ).toEqual(await readIds());
+    } finally {
+      fresh.owner.dispose();
+    }
+    await steer("stopped");
+    await inputs.close(runId, "stopped");
+    await vi.waitFor(async () => {
+      const view = await client.getSessionView({ sessionId });
+      const stopped = view.session.messages.find((m) => m.id === "stopped");
+      expect(stopped).toBeDefined();
+      expect(stopped?.deliveryPending).toBeUndefined();
+      expect(view.session.unconsumedSteers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            messageId: "stopped",
+            state: "unconsumed",
+          }),
+        ]),
+      );
+    });
+    expect(
+      (await client.getSessionHistory({ sessionId })).messages.map((m) => m.id),
+    ).not.toContain("wait-row");
+    expect(
+      (await client.getSnapshot()).sessions[0]?.messages.map((m) => m.id),
+    ).not.toContain("wait-row");
+  } finally {
+    unsubscribe();
+    await client.dispose();
+  }
 });

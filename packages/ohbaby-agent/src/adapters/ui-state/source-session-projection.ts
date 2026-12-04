@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  compareUiMessages,
   getScheduledStepRetry,
   listRetriedAttemptIds,
   projectModelActivity,
@@ -15,6 +16,7 @@ import type {
   UiRun,
 } from "ohbaby-sdk";
 import type {
+  CoreMessage,
   MessageManager,
   MessagePage,
   MessageCommittedChange,
@@ -33,6 +35,8 @@ import { SessionViewOwner } from "./session-view.js";
 import { SEARCH_EXCLUDED_PART_KINDS } from "../../services/session/search-visibility.js";
 import { transcriptText } from "../../core/message/origin.js";
 import { messageCursor } from "../../core/message/pagination.js";
+
+import type { CurrentRunInputStore } from "../../runtime/prompt-scheduler/current-run-inputs.js";
 
 export type SourceSessionChange =
   | { readonly kind: "messages"; readonly change: MessageCommittedChange }
@@ -57,6 +61,9 @@ export class SourceSessionProjection {
     private readonly options: {
       readonly runtimeEpoch: string;
       readonly messageManager: MessageManager;
+      readonly inputs?: () =>
+        | Pick<CurrentRunInputStore, "getInputForProjection" | "listPending">
+        | undefined;
       readonly isSearchableMessage?: (
         sessionId: string,
         messageId: string,
@@ -166,7 +173,10 @@ export class SourceSessionProjection {
     const metadata = await this.options.metadata(sessionId);
     const page = await this.options.messageManager.listPageBySession(
       sessionId,
-      { scope: { contextScopeId: undefined } },
+      {
+        scope: { contextScopeId: undefined },
+        positionedForTranscript: this.positionedForTranscript,
+      },
     );
     const candidates = await this.options.currentRuns(sessionId);
     const latestRun = candidates.find(isActiveRun) ?? candidates.at(0);
@@ -180,12 +190,36 @@ export class SourceSessionProjection {
         const runPage = await this.options.messageManager.listPageByRun(
           sessionId,
           latestRun.id,
-          { before, limit: 200, scope: { contextScopeId: undefined } },
+          {
+            before,
+            limit: 200,
+            scope: { contextScopeId: undefined },
+            positionedForTranscript: this.positionedForTranscript,
+          },
         );
         for (const record of runPage.messages)
           records.set(record.info.id, record);
         before = runPage.hasMore ? runPage.nextCursor : undefined;
       } while (before);
+      if (isActiveRun(latestRun)) {
+        // Pending bubbles are outside paginated history. Rebuild them even if
+        // enough messages arrived since acceptance to push them off the page.
+        const pending = (
+          (await this.options.inputs?.()?.listPending(latestRun.id)) ?? []
+        )
+          .filter(
+            (input) =>
+              input.source === "user-steer" && !input.firstAttemptRequestId,
+          )
+          .map((input) => input.messageId);
+        for (let i = 0; i < pending.length; i += 200) {
+          const batch = await this.options.messageManager.listByIds(
+            sessionId,
+            pending.slice(i, i + 200),
+          );
+          for (const record of batch) records.set(record.info.id, record);
+        }
+      }
     } else {
       this.currentRuns.delete(sessionId);
     }
@@ -223,7 +257,7 @@ export class SourceSessionProjection {
     const messages = [...records.values()]
       .map((record) => this.project(record))
       .filter((message): message is UiMessage => message !== undefined)
-      .sort(compareMessages);
+      .sort(compareUiMessages);
     const runIds = messageRunIds(messages);
     for (const run of candidates) if (isActiveRun(run)) runIds.add(run.id);
     const runs = visibleRuns(
@@ -246,7 +280,33 @@ export class SourceSessionProjection {
     };
   }
 
+  private deliveryState(
+    message: CoreMessage,
+  ): "positioned" | "pending" | "hidden" {
+    if (
+      message.role === "assistant" &&
+      message.modelRequests?.length === 0 &&
+      message.error === undefined &&
+      message.time.completed === undefined
+    )
+      return "hidden";
+    const origin = message.runtimeInput;
+    if (!origin) return "positioned";
+    const input = this.options
+      .inputs?.()
+      ?.getInputForProjection(origin.inputId);
+    if (!input || input.firstAttemptRequestId !== undefined)
+      return "positioned";
+    if (input.source !== "user-steer") return "hidden";
+    return input.closedAt === undefined ? "pending" : "positioned";
+  }
+
+  readonly positionedForTranscript = (message: CoreMessage): boolean =>
+    this.deliveryState(message) === "positioned";
+
   project(record: MessageWithParts): UiMessage | undefined {
+    const delivery = this.deliveryState(record.info);
+    if (delivery === "hidden") return undefined;
     this.releaseAcceptedSaves(record.info.sessionId);
     const pending = new Set(
       this.reasoning.pendingPartIds(record.info.sessionId),
@@ -275,7 +335,12 @@ export class SourceSessionProjection {
           }
         : undefined);
     return projected
-      ? this.overlayReasoning(projected, record.info.sessionId)
+      ? this.overlayReasoning(
+          delivery === "pending"
+            ? { ...projected, deliveryPending: true }
+            : projected,
+          record.info.sessionId,
+        )
       : undefined;
   }
 
@@ -296,11 +361,20 @@ export class SourceSessionProjection {
 
   /** Called inside the existing session owner after an atomic runtime-input commit. */
   acceptRuntimeInput(message: MessageWithParts): Promise<void> {
+    // The durable writer can already have admitted this input while its
+    // acceptance notification waited on the owner. Its batch has the final row.
+    if (this.deliveryState(message.info) !== "pending")
+      return Promise.resolve();
+    return this.commitRequestMessages([message]);
+  }
+
+  commitRequestMessages(batch: readonly MessageWithParts[]): Promise<void> {
+    if (!batch.length) return Promise.resolve();
     return this.commitMessages({
-      sessionId: message.info.sessionId,
-      createdMessageIds: [message.info.id],
-      messages: [message.info],
-      parts: message.parts,
+      sessionId: batch[0].info.sessionId,
+      createdMessageIds: batch.map((message) => message.info.id),
+      messages: batch.map((message) => message.info),
+      parts: batch.flatMap((message) => message.parts),
       removedMessageIds: [],
     });
   }
@@ -548,7 +622,20 @@ export class SourceSessionProjection {
         a.info.time.created - b.info.time.created ||
         compareIds(a.info.id, b.info.id),
     );
-    const recent = new Set(sorted.slice(-50).map((record) => record.info.id));
+    // Hidden step placeholders and pending bubbles have movable positions.
+    // Count only stable rows when choosing the retained pagination boundary.
+    const view = this.owner.read(sessionId);
+    const visible = new Map(
+      view.session.messages.map((message) => [message.id, message]),
+    );
+    const stable = sorted.filter(({ info }) =>
+      info.runtimeInput
+        ? visible.has(info.id) && !visible.get(info.id)?.deliveryPending
+        : info.role !== "assistant" ||
+          info.modelRequests?.length !== 0 ||
+          visible.has(info.id),
+    );
+    const recent = new Set(stable.slice(-50).map((record) => record.info.id));
     const temporary = new Set(
       this.reasoning.snapshot(sessionId).parts.map((part) => part.messageId),
     );
@@ -568,7 +655,7 @@ export class SourceSessionProjection {
       // Protected current-run messages can be separated by queued user messages.
       // The pagination boundary must cover the contiguous recent window, even
       // when that overlaps protected messages already included in the view.
-      const first = sorted.slice(-50).at(0);
+      const first = stable.slice(-50).at(0);
       const current = this.owner.read(sessionId);
       this.owner.commit(sessionId, {
         runs: visibleRuns(
@@ -602,7 +689,13 @@ export class SourceSessionProjection {
       const page = await this.options.messageManager.listPageByRun(
         sessionId,
         runId,
-        { before, limit, scope: { contextScopeId }, includeRunSummaries },
+        {
+          before,
+          limit,
+          scope: { contextScopeId },
+          includeRunSummaries,
+          positionedForTranscript: this.positionedForTranscript,
+        },
       );
       const messages = page.messages
         .map((record) => this.project(record))
@@ -672,6 +765,7 @@ export class SourceSessionProjection {
     if (
       !target ||
       target.info.contextScopeId !== undefined ||
+      !this.positionedForTranscript(target.info) ||
       !(await this.isSearchableAnchor(target))
     )
       return { messages: [], hasMore: false };
@@ -684,11 +778,13 @@ export class SourceSessionProjection {
       manager.listPageBySession(sessionId, {
         scope,
         before: cursor,
+        positionedForTranscript: this.positionedForTranscript,
         limit: preceding,
       }),
       manager.listPageBySession(sessionId, {
         scope,
         after: cursor,
+        positionedForTranscript: this.positionedForTranscript,
         limit: neighbors - preceding,
       }),
     ]);
@@ -722,6 +818,7 @@ export class SourceSessionProjection {
           ? await this.options.messageManager.listPageBySession(sessionId, {
               before,
               limit,
+              positionedForTranscript: this.positionedForTranscript,
               scope: { contextScopeId: undefined },
             })
           : await this.anchoredPage(sessionId, anchorMessageId, limit);
@@ -795,9 +892,6 @@ function reasoningPart(
 /** The order runs reach clients in: newest first, ties broken by ID. */
 export function compareRunsNewestFirst(a: UiRun, b: UiRun): number {
   return b.startedAt.localeCompare(a.startedAt) || compareIds(b.id, a.id);
-}
-function compareMessages(a: UiMessage, b: UiMessage): number {
-  return a.createdAt.localeCompare(b.createdAt) || compareIds(a.id, b.id);
 }
 function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

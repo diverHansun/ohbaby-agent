@@ -98,6 +98,23 @@ function messageContextScope(message: Message): string | null {
   return message.contextScopeId ?? null;
 }
 
+/** Allocate after the visible history of this scope, inside its write transaction. */
+export function nextHistoryCreatedAt(
+  db: DatabaseConnection,
+  sessionId: string,
+  scope: string | undefined,
+  now: number,
+): number {
+  const last = db
+    .prepare<{
+      created_at: number;
+    }>(
+      "SELECT created_at FROM message WHERE session_id = ? AND context_scope_id IS ? AND rewound_at IS NULL ORDER BY created_at DESC LIMIT 1",
+    )
+    .get(sessionId, scope ?? null);
+  return last ? Math.max(now, last.created_at + 1) : now;
+}
+
 /** Append within the caller's write transaction, including compound history operations. */
 export function insertMessageRow(
   db: DatabaseConnection,
@@ -295,6 +312,21 @@ export function createDatabaseMessageStore(
       );
       const clauses = ["session_id = ?", "rewound_at IS NULL"];
       const params: (string | number)[] = [sessionId];
+      if (options.positionedForTranscript) {
+        // An explicit empty request list belongs to a new step awaiting admission.
+        // Historical assistant messages can have no request metadata at all.
+        clauses.push(`NOT (role = 'assistant'
+          AND COALESCE(json_array_length(data, '$.modelRequests'), -1) = 0
+          AND json_extract(data, '$.error') IS NULL
+          AND json_extract(data, '$.time.completed') IS NULL)`);
+        clauses.push(`NOT EXISTS (
+          SELECT 1 FROM current_run_input AS i JOIN run_ledger AS r ON r.run_id = i.run_id
+          WHERE i.message_id = message.id AND json_extract(i.data, '$.firstAttemptRequestId') IS NULL
+            AND (i.source <> 'user-steer' OR
+              (json_extract(i.data, '$.closedAt') IS NULL AND r.inputs_closed_at IS NULL
+                AND r.status IN ('pending','running')))
+        )`);
+      }
       if (options.scope !== undefined) {
         if (options.scope.contextScopeId === undefined)
           clauses.push("context_scope_id IS NULL");
@@ -470,9 +502,24 @@ export function createDatabaseMessageStore(
         return clone(prepared.result);
       });
     },
-    insertMessage(message: Message): Promise<void> {
+    insertMessage(message, appendToHistory): Promise<Message> {
       return withImmediateTransaction(() => {
-        insertMessageRow(db, message);
+        const saved = appendToHistory
+          ? {
+              ...message,
+              time: {
+                ...message.time,
+                created: nextHistoryCreatedAt(
+                  db,
+                  message.sessionId,
+                  message.contextScopeId,
+                  message.time.created,
+                ),
+              },
+            }
+          : message;
+        insertMessageRow(db, saved);
+        return saved;
       });
     },
 

@@ -5,8 +5,9 @@ export function applyMessagePatch(
   message: Message,
   patch: UpdateMessagePatch,
 ): Message {
+  const time = { ...message.time, ...patch.time };
   if (!patch.modelRequests || message.role !== "assistant")
-    return { ...message, ...patch };
+    return { ...message, ...patch, time };
   const records = new Map(
     message.modelRequests?.map((request) => [request.requestId, request]),
   );
@@ -34,5 +35,5 @@ export function applyMessagePatch(
         : { inputIds: previous.inputIds }),
     });
   }
-  return { ...message, ...patch, modelRequests: [...records.values()] };
+  return { ...message, ...patch, time, modelRequests: [...records.values()] };
 }

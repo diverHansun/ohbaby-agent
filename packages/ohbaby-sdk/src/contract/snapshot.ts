@@ -134,6 +134,8 @@ export interface UiRun {
 }
 
 export interface UiMessage {
+  /** Accepted steer displayed after positioned history until its first request. */
+  readonly deliveryPending?: boolean;
   /** Preserves runtime provenance independently of the presentation role. */
   readonly runtimeInputKind?:
     | "user-steer"

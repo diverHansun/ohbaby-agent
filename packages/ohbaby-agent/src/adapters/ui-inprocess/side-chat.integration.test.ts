@@ -109,7 +109,7 @@ it("recovers dead, recycled and legacy owners without touching another live proc
   ]);
 });
 
-it("rolls back a future-dated cut and orders the boundary last when the clock catches up", async () => {
+it("appends the boundary and the next prompt after history ahead of the clock", async () => {
   const db = getDatabase();
   run(main, "done");
   db.prepare("UPDATE run_ledger SET status='succeeded', ended_at=2").run();
@@ -132,24 +132,23 @@ it("rolls back a future-dated cut and orders the boundary last when the clock ca
     code: "SESSION_MOVED",
     targetDirectory: scope,
   });
-  await expect(openSideChat(db, main, scope, () => 19)).rejects.toMatchObject({
-    code: "SIDE_CHAT_UNSUPPORTED",
-  });
-  expect(listSideChats(db, main).sideChats).toHaveLength(0);
-  const side = await openSideChat(db, main, scope, () => 20);
+  const side = await openSideChat(db, main, scope, () => 19);
   const messages = createDatabaseMessageStore({ db });
   const before = await messages.listPageBySession(side.id);
   expect(before.messages).toHaveLength(2);
   expect(before.lastMessageId).toBe(side.sideChat.boundaryMessageId);
-  // Cover the lowest UUID suffix a live prompt can use, in the boundary's millisecond.
+  expect(before.messages.at(-1)?.info.time.created).toBe(21);
   const nextId = "message_00000000-0000-4000-8000-000000000000";
-  await messages.insertMessage({
-    id: nextId,
-    role: "user",
-    agent: "build",
-    sessionId: side.id,
-    time: { created: 20 },
-  });
+  await messages.insertMessage(
+    {
+      id: nextId,
+      role: "user",
+      agent: "build",
+      sessionId: side.id,
+      time: { created: 19 },
+    },
+    true,
+  );
   const newest = await messages.listPageBySession(side.id, { limit: 2 });
   expect(newest.messages.map(({ info }) => info.id)).toEqual([
     side.sideChat.boundaryMessageId,

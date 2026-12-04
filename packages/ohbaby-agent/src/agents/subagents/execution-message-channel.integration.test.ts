@@ -209,6 +209,31 @@ for (const backend of ["memory", "sqlite"] as const)
       }
     });
 
+    it("reports a send accepted after the final step snapshot as unprocessed on that execution", async () => {
+      const f = await fixture();
+      const execution = await f.execution("first");
+      await f.inputs.sealSteer("first-run");
+      expect(await f.inputs.getMessages("first-run")).toEqual([]);
+      const send = { execution, message: "change the report", inputId: "late" };
+      expect(await f.channel.acceptExecutionMessage(send)).toEqual({
+        accepted: true,
+      });
+      await f.inputs.close("first-run", "completed");
+      await f.ledger.markSucceeded("first-run");
+      expect(await f.channel.readExecutionInputs({ execution })).toEqual([
+        { inputId: "late", text: "change the report", reason: "completed" },
+      ]);
+      expect(
+        await f.inputs.filterModelHistory(
+          await f.messages.listBySession("child"),
+        ),
+      ).toEqual([]);
+      expect(await f.channel.acceptExecutionMessage(send)).toEqual({
+        accepted: true,
+      });
+      expect(await f.inputs.listByRun("first-run")).toHaveLength(1);
+    });
+
     it("keeps the original receipt after completion and rejects altered retries", async () => {
       const f = await fixture();
       const execution = await f.execution("first");

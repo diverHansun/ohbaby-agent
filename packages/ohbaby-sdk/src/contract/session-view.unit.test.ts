@@ -34,6 +34,39 @@ const view: UiSessionView = {
   context: { status: "ready", value: null },
 };
 describe("session cut reconciliation", () => {
+  it("orders accepted steers behind fixed messages until their first request", () => {
+    const steer = {
+      id: "steer",
+      role: "user" as const,
+      parts: [],
+      createdAt: "2025",
+      deliveryPending: true,
+    };
+    const pending = applySessionChange(view, {
+      type: "session.changed",
+      version: { ...view.version, sessionRevision: 3 },
+      messages: [steer],
+    });
+    if (!pending) throw new Error("Pending change was rejected");
+    expect(pending.session.messages.map((message) => message.id)).toEqual([
+      "m",
+      "steer",
+    ]);
+    const delivered = applySessionChange(pending, {
+      type: "session.changed",
+      version: { ...view.version, sessionRevision: 4 },
+      messages: [
+        { ...view.session.messages[0], id: "next", createdAt: "2028" },
+        { ...steer, createdAt: "2027", deliveryPending: undefined },
+      ],
+    });
+    expect(delivered?.session.messages.map((message) => message.id)).toEqual([
+      "m",
+      "steer",
+      "next",
+    ]);
+  });
+
   it("preserves blocked goal metrics across a session change", () => {
     const goal = {
       status: "ready" as const,

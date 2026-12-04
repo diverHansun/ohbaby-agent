@@ -213,6 +213,8 @@ export interface MessageWithParts {
 }
 
 export type CreateMessageInput = {
+  /** Assign this append its position under the history write lock. */
+  readonly appendToHistory?: boolean;
   readonly runtimeInput?: RuntimeInputOrigin;
   readonly id?: string;
   readonly runId?: string;
@@ -247,7 +249,7 @@ export type CreateMessageInput = {
 
 export type UpdateMessagePatch = Partial<
   Pick<AssistantMessage, "finish" | "error" | "modelRequests"> & {
-    readonly time: MessageTime;
+    readonly time: Partial<MessageTime>;
   }
 >;
 
@@ -361,6 +363,9 @@ export interface MessagePageOptions {
   readonly scope?: MessageScopeFilter;
   /** Only valid for a run page with an explicit scope. Includes retired summaries. */
   readonly includeRunSummaries?: RunSummaryWindow;
+  /** Transcript pages exclude unpositioned rows before applying the cursor and limit.
+   * SQLite reads the input ledger in the page query; memory uses this predicate. */
+  readonly positionedForTranscript?: (message: Message) => boolean;
 }
 
 export interface MessagePage {
@@ -485,7 +490,7 @@ export interface MessageStore {
     messageIds: readonly string[],
   ): Promise<MessageWithParts[]>;
   commitModelStep(input: StoreModelStepInput): Promise<CommitModelStepResult>;
-  insertMessage(message: Message): Promise<void>;
+  insertMessage(message: Message, appendToHistory?: boolean): Promise<Message>;
   getMessage(messageId: string): Promise<Message | undefined>;
   updateMessage(messageId: string, patch: UpdateMessagePatch): Promise<Message>;
   appendPart(input: {
@@ -523,6 +528,12 @@ export interface MessageStore {
 
 /** Synchronous participant for the in-memory queue/input/message atomic commit. */
 export interface RuntimeInputMemoryParticipant {
+  updateInfo(message: Message): void;
+  nextCreatedAt(
+    sessionId: string,
+    scope: string | undefined,
+    now: number,
+  ): number;
   get(messageId: string): MessageWithParts | undefined;
   put(message: MessageWithParts): void;
 }
