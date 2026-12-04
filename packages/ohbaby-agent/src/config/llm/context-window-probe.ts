@@ -163,7 +163,7 @@ export function catalogMediaInputs(
     !inputs.every((value) => typeof value === "string")
   )
     return UNKNOWN_MEDIA_CAPABILITIES;
-  const support = (kind: string) =>
+  const support = (kind: string): MediaCapabilities["image"] =>
     inputs.includes(kind) ? "supported" : "unsupported";
   return {
     image: support("image"),

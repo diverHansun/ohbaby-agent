@@ -390,25 +390,25 @@ it("persists declared input modalities and refreshes them on protocol changes", 
     options,
   );
   const id = saved.models[0].id;
-  await vi.waitFor(async () =>
+  await vi.waitFor(async () => {
     expect(
       (await readModelDocument(options)).models[0].mediaCapabilities,
     ).toEqual({
       image: "supported",
       audio: "unsupported",
       video: "unsupported",
-    }),
-  );
+    });
+  });
   await updateModelEntry(
     id,
     { interfaceProvider: "openai-responses" },
     options,
   );
-  await vi.waitFor(async () =>
+  await vi.waitFor(async () => {
     expect(
       (await readModelDocument(options)).models[0].mediaCapabilities,
-    ).toEqual({ image: "unknown", audio: "unknown", video: "unknown" }),
-  );
+    ).toEqual({ image: "unknown", audio: "unknown", video: "unknown" });
+  });
   expect(catalog).toHaveBeenCalledTimes(2);
   expect((await readModelSettings(options)).models[0]).not.toHaveProperty(
     "mediaCapabilities",
