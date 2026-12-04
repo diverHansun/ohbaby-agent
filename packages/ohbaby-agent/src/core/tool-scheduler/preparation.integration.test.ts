@@ -319,6 +319,69 @@ describe("cancelable scheduler preparation", () => {
       }
     },
   );
+  it.each(["approval", "resource"] as const)(
+    "keeps one approval when the execution mode changes during %s wait",
+    async (stage) => {
+      const root = await fs.realpath(
+        await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-mode-wait-")),
+      );
+      const target = path.join(root, "target.txt");
+      const bus = createBus();
+      let mode: "auto" | "plan" = "auto";
+      const permissionState = createPermissionState({
+        bus,
+        readSessionSettings: () => ({ mode, level: "default" }),
+      });
+      const approval = gate();
+      const ask = vi.fn(async (): Promise<"once"> => {
+        await approval.promise;
+        return "once";
+      });
+      const facts: ToolExecutionFact[] = [];
+      const scheduler = createToolScheduler({
+        bus,
+        permissionState,
+        permission: { ask },
+        onExecutionFact: (fact) => {
+          facts.push(fact);
+        },
+      });
+      scheduler.register(createWriteTool());
+      const holder = await acquireResources([
+        { kind: "file", path: target, scope: "file", mode: "write" },
+      ]);
+      const write = scheduler.execute({
+        callId: "write",
+        runId: "run",
+        sessionId: "A",
+        messageId: "msg",
+        toolName: "write",
+        params: { file_path: target, content: "approved once" },
+        environment: createHostLocalEnvironment(root),
+      });
+      try {
+        await expect.poll(() => ask.mock.calls.length).toBe(1);
+        if (stage === "resource") {
+          approval.release();
+          await expect
+            .poll(() => facts.some((f) => f.reason === "resource"))
+            .toBe(true);
+        }
+        mode = "plan";
+        approval.release();
+        holder.release();
+        expect((await write).status).toBe("success");
+        expect(ask).toHaveBeenCalledTimes(1);
+        expect(await fs.readFile(target, "utf8")).toBe("approved once");
+      } finally {
+        approval.release();
+        holder.release();
+        await write;
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("releases resources and capacity before asking again after Full Access changes during a wait", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "c2-reauthorize-")),

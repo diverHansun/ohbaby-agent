@@ -46,7 +46,6 @@ const childScript = `
   };
   const backend = createPersistentUiBackendClient({dbPath:options.dbPath,workdir:options.workdir,llmClient,enableSnapshots:false});
   await backend.initialize();
-  await backend.setPermission({level:"full-access"});
   let server;
   if (options.web) {
     const {createDaemonHttpServer} = await import(${JSON.stringify(sourceUrl("packages/ohbaby-server/src/runtime/daemon/server.ts"))});
@@ -335,7 +334,6 @@ async function createFixture(): Promise<ProcessFixture> {
       if (client) {
         fixture.clients.push(client);
         await client.getSnapshot();
-        await client.setPermission({ level: "full-access" });
       }
       return {
         process,
@@ -425,10 +423,12 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
         const completion = owner.client
           ? await owner.client.submitPromptAndWait(
               "Start owner background task.",
+              { initialPermission: { level: "full-access" } },
             )
           : await owner.process.call<UiPromptCompletion>(
               "submitPromptAndWait",
               "Start owner background task.",
+              { initialPermission: { level: "full-access" } },
             );
         const rootSessionId = completion.prompt.sessionId;
         if (ownerIsWeb) {
@@ -609,6 +609,7 @@ it.skipIf(
     await backend.call("queue", ...calls.slice(0, 3));
     const completion = await client.submitPromptAndWait(
       "Start the three background tasks and finish this turn.",
+      { initialPermission: { level: "full-access" } },
     );
     expect(completion.prompt.status).toBe("succeeded");
     const rootSessionId = completion.prompt.sessionId;

@@ -188,7 +188,9 @@ let live = await start();
 const observations: unknown[] = [];
 try {
   const { id } = await live.client.createSession();
+  await live.client.selectSession(id);
   await live.client.setPermission({
+    sessionId: id,
     mode: "auto",
     level: "full-access",
   });

@@ -152,7 +152,7 @@ describe("TUI persistent backend display", () => {
       (nextFrame) =>
         nextFrame.includes("Remember this") &&
         nextFrame.includes("Persisted") &&
-        nextFrame.includes("auto/default"),
+        nextFrame.includes("Auto · Ask"),
     );
 
     expect(frame).toContain("│ Remember this");
@@ -220,7 +220,7 @@ describe("TUI persistent backend display", () => {
       app,
       (frame) =>
         frame.includes("Seeded") &&
-        frame.includes("auto/default") &&
+        frame.includes("Auto · Ask") &&
         !frame.includes("Permission:"),
     );
 
@@ -232,7 +232,7 @@ describe("TUI persistent backend display", () => {
 
     expect(promptIsReady(frame)).toBe(true);
     expect(frame).not.toContain("Permission:");
-    expect(frame).toContain("auto/default");
+    expect(frame).toContain("Auto · Ask");
     app.unmount();
   });
 
@@ -290,7 +290,7 @@ describe("TUI persistent backend display", () => {
     const lastRequest = requests.at(-1);
     const serializedMessages = JSON.stringify(lastRequest?.messages ?? []);
 
-    expect(frame).toContain("auto/default");
+    expect(frame).toContain("Auto · Ask");
     expect(await restored.getSelectedSessionId()).toBe("session_alpha");
     expect(frame).not.toContain("session_alpha");
     expect(serializedMessages).toContain("Alpha prompt");
@@ -356,7 +356,7 @@ describe("TUI persistent backend display", () => {
     const frame = await waitForFrame(
       app,
       (nextFrame) =>
-        nextFrame.includes("auto/default") &&
+        nextFrame.includes("Auto · Ask") &&
         nextFrame.includes("Prompt 1") &&
         nextFrame.includes("Reply 1."),
     );

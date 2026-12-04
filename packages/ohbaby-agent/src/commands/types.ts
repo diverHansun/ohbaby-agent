@@ -141,12 +141,14 @@ export interface CommandSkillProvider {
 export type CommandPermissionState = NonNullable<UiSnapshot["permission"]>;
 
 export interface CommandPermissionProvider {
-  getState(): CommandPermissionState;
-  setMode(mode: CommandPermissionState["mode"]): Promise<void> | void;
-  toggleMode():
-    | Promise<CommandPermissionState["mode"]>
-    | CommandPermissionState["mode"];
-  setLevel(level: CommandPermissionState["level"]): Promise<void> | void;
+  getState(sessionId?: string): CommandPermissionState;
+  toggleMode(
+    sessionId?: string,
+  ): Promise<CommandPermissionState["mode"]> | CommandPermissionState["mode"];
+  setLevel(
+    level: CommandPermissionState["level"],
+    sessionId?: string,
+  ): Promise<void> | void;
 }
 
 export interface CommandRunContext {
@@ -208,6 +210,7 @@ export interface CommandServiceOptions {
     text: string,
     options?: {
       readonly sessionId?: string;
+      readonly initialPermission?: import("ohbaby-sdk").SubmitPromptOptions["initialPermission"];
       readonly namingSource?: import("ohbaby-sdk").UiPromptNamingSource;
       readonly clientRequestId?: string;
     },

@@ -363,8 +363,8 @@ function startupIntentFromOptions(
       ? {}
       : {
           initialPermission: {
-            level: options.permission ?? "default",
-            mode: options.mode ?? "auto",
+            ...(options.permission && { level: options.permission }),
+            ...(options.mode && { mode: options.mode }),
           },
         }),
   };
@@ -809,7 +809,7 @@ export async function runOhbabyCli(
       .scriptName("ohbaby")
       .option("mode", {
         choices: ["plan", "auto"] as const,
-        describe: "set initial permission mode",
+        describe: "set initial execution mode",
         type: "string",
       })
       .option("permission", {

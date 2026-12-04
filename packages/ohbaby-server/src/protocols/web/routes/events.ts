@@ -130,6 +130,7 @@ export function registerClientRoutes(app: Hono, ctx: DaemonRouteContext): void {
       clientId,
       ok: true,
       ...binding,
+      sessionSettings: true,
       ...sessionRecoveryCapability(ctx.options.backend, ctx.permissionEpoch),
     });
   });

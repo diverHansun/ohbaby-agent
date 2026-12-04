@@ -29,7 +29,6 @@ import type {
   UiSessionView,
   UiSessionIndexEntry,
   UiCurrentModelConfig,
-  UiPermissionState,
   UiEvent,
   UiSnapshot,
 } from "ohbaby-sdk";
@@ -55,7 +54,8 @@ export interface OhbabyWebStore {
   setHistoryState(state: "loading" | "ready" | "error", error?: string): void;
   setUnknownPromptRequests(records: readonly UnknownPromptRequest[]): void;
   setPermissionSync(state: PermissionSyncState): void;
-  setPermission(permission: UiPermissionState): void;
+  setSessionSettingsSupported(supported: boolean): void;
+  setDraftPermission(permission: StoreSnapshot["draftPermission"]): void;
   setSessionIndex(sessions: readonly UiSessionIndexEntry[]): void;
   applyEvent(event: UiEvent, seqNum: number, source?: UiEventSource): boolean;
   getSnapshot(): StoreSnapshot;
@@ -77,7 +77,7 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     historyGeneration: 0,
     historyStale: false,
     unknownPromptRequests: [],
-    permission: null,
+    sessionSettingsSupported: false,
     permissionSync: {
       status: "idle",
       binding: null,
@@ -278,7 +278,6 @@ export function createOhbabyWebStore(): OhbabyWebStore {
           ]).values(),
         ],
         permissions: [],
-        permission: snapshot.view.snapshot?.permission,
         status: active?.status ?? { kind: "idle" },
         goals:
           view.goal.status === "ready" && view.goal.value
@@ -594,14 +593,19 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     setPermissionSync(permissionSync): void {
       publish({ ...snapshot, permissionSync });
     },
-    setPermission(permission): void {
-      publish({ ...snapshot, permission });
+    setSessionSettingsSupported(sessionSettingsSupported): void {
+      if (snapshot.sessionSettingsSupported !== sessionSettingsSupported)
+        publish({ ...snapshot, sessionSettingsSupported });
+    },
+    setDraftPermission(draftPermission): void {
+      publish({ ...snapshot, draftPermission });
     },
     setSessionIndex(sessionIndex): void {
       publish({ ...snapshot, sessionIndex });
     },
     applyEvent(event, seqNum, _source = "incremental"): boolean {
       if (
+        event.type === "permission.updated" ||
         event.type === "permission.requested" ||
         event.type === "permission.resolved" ||
         event.type === "permission.unavailable" ||
@@ -673,10 +677,6 @@ export function createOhbabyWebStore(): OhbabyWebStore {
       }
       publish({
         ...snapshot,
-        permission:
-          event.type === "permission.updated"
-            ? event.permission
-            : snapshot.permission,
         view:
           "timestamp" in event &&
           event.timestamp !== undefined &&
@@ -699,7 +699,6 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     replaceSnapshot(nextSnapshot, seqNum): void {
       publish({
         ...snapshot,
-        permission: nextSnapshot.permission ?? null,
         view: {
           ...replaceSnapshot(nextSnapshot, seqNum),
           commandNotices: snapshot.view.commandNotices,

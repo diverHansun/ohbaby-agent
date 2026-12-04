@@ -1646,6 +1646,7 @@ describe("TUI store event reducer", () => {
         mode: "plan",
         sessionRules: [],
       },
+      sessionId: "session_1",
       type: "permission.updated",
     });
 
@@ -1781,14 +1782,10 @@ describe("TUI store event reducer", () => {
       state,
       {
         data: {
-          permission: {
-            level: "default",
-            mode: "plan",
-            sessionRules: [],
-          },
+          executionMode: "plan",
         },
         kind: "data",
-        subject: "permission.mode",
+        subject: "mode",
       },
       "mode",
     );
@@ -1799,11 +1796,7 @@ describe("TUI store event reducer", () => {
       state,
       {
         data: {
-          permission: {
-            level: "full-access",
-            mode: "auto",
-            sessionRules: [],
-          },
+          permissionLevel: "full-access",
         },
         kind: "data",
         subject: "permission.level",
@@ -2259,6 +2252,7 @@ describe("TUI store event reducer", () => {
         sessionRules: [],
       },
       timestamp: 1,
+      sessionId: "session_1",
       type: "permission.updated",
     });
     state = applyTuiEvent(state, {

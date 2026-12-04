@@ -19,7 +19,7 @@ export type UiPermissionState = NonNullable<UiSnapshot["permission"]>;
 
 export interface StartPermissionEventProjectionOptions {
   readonly bus: BusInstance;
-  readonly currentPermissionState: () => UiPermissionState;
+  readonly currentPermissionState: (sessionId?: string) => UiPermissionState;
   readonly publish: (event: UiEvent) => void;
   readonly now?: () => number;
 }
@@ -325,7 +325,7 @@ export function startPermissionEventProjection(
   const publish = (sessionId?: string): void => {
     options.publish({
       ...(sessionId === undefined ? {} : { sessionId }),
-      permission: options.currentPermissionState(),
+      permission: options.currentPermissionState(sessionId),
       timestamp: (options.now ?? Date.now)(),
       type: "permission.updated",
     });

@@ -1,4 +1,4 @@
-import { parsePromptImages } from "ohbaby-sdk";
+import { isUiInitialPermission, parsePromptImages } from "ohbaby-sdk";
 import { MAINTENANCE_ADMISSION_MESSAGE } from "../../coordination/maintenance-admission.js";
 import { shellJobForClient } from "../../coordination/session-access.js";
 import { globalSessionErrorStatus } from "../global-sessions.js";
@@ -41,6 +41,7 @@ import {
   permissionSnapshotForClient,
   respondPermissionForClient,
   selectPermissionSession,
+  setPermissionForClient,
 } from "../../coordination/permission-access.js";
 import {
   PermissionRouter,
@@ -153,8 +154,16 @@ function submitPromptOptions(value: unknown): SubmitPromptOptions | undefined {
     throw Object.assign(new Error("Invalid naming source"), {
       code: "INVALID_NAMING_SOURCE",
     });
+  if (
+    value.initialPermission !== undefined &&
+    !isUiInitialPermission(value.initialPermission)
+  )
+    throw new Error("Invalid initial permission");
   const images = parsePromptImages(value.images);
   return {
+    ...(value.initialPermission && {
+      initialPermission: value.initialPermission,
+    }),
     ...(images ? { images } : {}),
     ...(value.namingSource !== undefined
       ? { namingSource: value.namingSource }
@@ -441,6 +450,7 @@ export async function callDaemonBackend(input: {
       );
       return {
         ...binding,
+        sessionSettings: true,
         ...sessionRecoveryCapability(backend, input.permissionEpoch),
       };
     }
@@ -769,16 +779,30 @@ export async function callDaemonBackend(input: {
         request.params[0] as Parameters<UiBackendClient["setSearchApiKey"]>[0],
       );
     case "setPermission": {
-      const state = await backend.setPermission(
-        request.params[0] as Parameters<UiBackendClient["setPermission"]>[0],
+      const update = request.params[0] as Parameters<
+        UiBackendClient["setPermission"]
+      >[0];
+      const state = await setPermissionForClient(
+        backend,
+        clientViews,
+        request.clientId,
+        update,
+        parsePermissionBinding(request.params[1]),
+        input.permissionEpoch,
       );
-      return permissionStateForRoot(
-        state,
-        clientViews.binding(request.clientId, input.permissionEpoch)
-          .rootSessionId,
-      );
+      return permissionStateForRoot(state, update.sessionId);
     }
     case "executeCommand": {
+      const command = request.params[0] as ExecuteCommandInvocation;
+      if (
+        command.commandId === "permission" ||
+        command.commandId === "mode.toggle"
+      )
+        clientViews.assertBinding(
+          request.clientId,
+          parsePermissionBinding(request.params[1]),
+          input.permissionEpoch,
+        );
       const invocation = clientViews.prepareCommandInvocation(
         request.clientId,
         request.params[0] as ExecuteCommandInvocation,

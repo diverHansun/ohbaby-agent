@@ -27,7 +27,11 @@ import type {
   TuiStoreState,
 } from "./snapshot.js";
 import { NO_OLDER_HISTORY } from "./snapshot.js";
-import { renderStatusPanel } from "../render/status-panel.js";
+import {
+  renderStatusPanel,
+  executionModeLabel,
+  permissionLevelLabel,
+} from "../render/status-panel.js";
 import {
   advanceTranscriptCommit,
   appendTurnCompletions,
@@ -285,6 +289,8 @@ export function applyTuiEvent(
       return state;
 
     case "permission.updated":
+      if (!event.sessionId || event.sessionId !== state.activeSessionId)
+        return state;
       return rebuildFromCollections(state, {
         permission: event.permission,
       });
@@ -367,6 +373,12 @@ export function applyTuiEvent(
       };
 
     case "interaction.requested":
+      if (
+        event.request.subject === "permission" &&
+        event.request.sessionId &&
+        event.request.sessionId !== state.activeSessionId
+      )
+        return state;
       return {
         ...state,
         interactions: upsertInteraction(
@@ -442,7 +454,16 @@ export function createTuiStore(snapshot: UiSnapshot): TuiStore {
       return state;
     },
     selectSession(sessionId): void {
+      if (sessionId !== state.activeSessionId)
+        state = {
+          ...state,
+          interactions: state.interactions.filter(
+            (request) => request.subject !== "permission",
+          ),
+        };
       state = rebuildFromCollections(state, {
+        permission:
+          sessionId === state.activeSessionId ? state.permission : undefined,
         activeSessionId: sessionId,
         runtime: { kind: "idle" },
       });
@@ -507,6 +528,17 @@ export function createTuiStore(snapshot: UiSnapshot): TuiStore {
         : state;
       state = rebuildFromCollections(previous, {
         activeSessionId: session.id,
+        permission:
+          session.executionMode && session.permissionLevel
+            ? {
+                mode: session.executionMode,
+                level: session.permissionLevel,
+                sessionRules:
+                  state.permission?.sessionRules.filter(
+                    (entry) => entry.sessionId === session.id,
+                  ) ?? [],
+              }
+            : undefined,
         sessions: upsertById(state.sessions, session),
         runs: [
           ...runs,
@@ -592,7 +624,9 @@ function preserveLocalQueues(
   const permissions = activeSessionChanged ? [] : previous.permissions;
   const sessions = mergeSessions(next.sessions, previous.sessions);
   const runs = mergeRuns(next.runs, previous.runs);
-  const permission = previous.permission ?? next.permission;
+  const permission = activeSessionChanged
+    ? next.permission
+    : (previous.permission ?? next.permission);
   const contextWindowUsages = mergeContextWindowUsages(
     next.contextWindowUsages,
     previous.contextWindowUsages,
@@ -637,7 +671,11 @@ function preserveLocalQueues(
     contextWindowUsages,
     goals,
     todos,
-    interactions: previous.interactions,
+    interactions: activeSessionChanged
+      ? previous.interactions.filter(
+          (request) => request.subject !== "permission",
+        )
+      : previous.interactions,
     committedItems: appendTurnCompletions(
       transcript.committedItems,
       {
@@ -692,7 +730,8 @@ function rebuildFromCollections(
   const sessions = patch.sessions ?? state.sessions;
   const runs = patch.runs ?? state.runs;
   const permissions = patch.permissions ?? state.permissions;
-  const permission = patch.permission ?? state.permission;
+  const permission =
+    "permission" in patch ? patch.permission : state.permission;
   const prompts = patch.prompts ?? state.prompts;
   const runtime = patch.runtime ?? state.runtime;
   const contextWindowUsages =
@@ -1115,7 +1154,7 @@ function shouldDisplayCommandOutput(output: UiCommandOutput): boolean {
 
   return ![
     "permission.level",
-    "permission.mode",
+    "mode",
     "session.created",
     "session.current",
   ].includes(output.subject);
@@ -1126,18 +1165,6 @@ function compactOutputFailed(output: UiCommandOutput): boolean {
     return false;
   const status = getRecord(output.data, "result")?.status;
   return status === "failed" || status === "inflated";
-}
-
-function formatPermissionOutput(
-  permission: Record<string, unknown> | undefined,
-): string | undefined {
-  const mode = permission ? getString(permission, "mode") : undefined;
-  const level = permission ? getString(permission, "level") : undefined;
-  if (!mode || !level) {
-    return undefined;
-  }
-
-  return `${mode} · ${level}`;
 }
 
 function formatDataCommandOutput(
@@ -1163,14 +1190,10 @@ function formatDataCommandOutput(
         ? formatHelpCommands(commands)
         : JSON.stringify(output.data);
     }
-    case "permission.mode": {
-      const permission = getRecord(output.data, "permission");
-      return formatPermissionOutput(permission) ?? JSON.stringify(output.data);
-    }
-    case "permission.level": {
-      const permission = getRecord(output.data, "permission");
-      return formatPermissionOutput(permission) ?? JSON.stringify(output.data);
-    }
+    case "mode":
+      return executionModeLabel(output.data.executionMode);
+    case "permission.level":
+      return permissionLevelLabel(output.data.permissionLevel);
     case "status": {
       return renderStatusPanel(output.data);
     }

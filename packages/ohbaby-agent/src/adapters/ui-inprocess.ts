@@ -14,7 +14,10 @@ import { ShellJobReader } from "../shell-jobs/reader.js";
 import { InMemoryShellJobStore } from "../shell-jobs/store.js";
 import { createBackgroundTaskWakeup } from "./ui-inprocess/background-task-wakeup.js";
 import { processOwnerId } from "../utils/process-owner.js";
-import { isUserFacingSession } from "../services/session/types.js";
+import {
+  effectiveSessionSettings,
+  isUserFacingSession,
+} from "../services/session/types.js";
 import { createSessionSubagentSupervisor } from "../agents/subagents/session-supervisor.js";
 import { listSessionExecutions } from "../agents/subagents/continuation-coordinator.js";
 import { createSubagentWakeup } from "./ui-inprocess/subagent-wakeup.js";
@@ -436,6 +439,7 @@ export interface InProcessUiBackendOptions {
   readonly goalPersistence?: GoalPersistencePort;
   readonly hookExecutor?: HookExecutor;
   readonly initialSnapshot?: UiSnapshot;
+  readonly startupPermission?: SubmitPromptOptions["initialPermission"];
   readonly startupReady?: Promise<unknown>;
   readonly recoverExecutionSession?: (
     sessionId: string,
@@ -674,12 +678,22 @@ function toCorePermissionResponse(
   throw new InvalidPermissionChoiceError();
 }
 
+function sessionSettingsPatch(
+  input?: SubmitPromptOptions["initialPermission"],
+): Pick<UiSession, "executionMode" | "permissionLevel"> {
+  return {
+    ...(input?.mode !== undefined ? { executionMode: input.mode } : {}),
+    ...(input?.level !== undefined ? { permissionLevel: input.level } : {}),
+  };
+}
+
 export function createInProcessUiBackendClient(
   optionsOrSnapshot: UiSnapshot | InProcessUiBackendOptions = EMPTY_SNAPSHOT,
 ): InProcessUiBackendClient {
   const options = isSnapshot(optionsOrSnapshot)
     ? { initialSnapshot: optionsOrSnapshot }
     : optionsOrSnapshot;
+  let draftStartupPermission = options.startupPermission;
   const initialSnapshot = options.initialSnapshot ?? EMPTY_SNAPSHOT;
   const stateStore =
     options.stateStore ?? createInMemoryUiStateStore(initialSnapshot);
@@ -693,11 +707,21 @@ export function createInProcessUiBackendClient(
     );
   }
   const bus = options.bus ?? createBus();
-  const permissionState = createPermissionState({
-    bus,
-    initialLevel: initialSnapshot.permission?.level,
-    initialMode: initialSnapshot.permission?.mode,
-  });
+  // Runtime-only children have their own core session but no primary-chat UI row.
+  const memoryChildSessions = new Set<string>();
+  function readSessionSettings(
+    id: string,
+  ): ReturnType<typeof effectiveSessionSettings> {
+    if (options.sessionManager?.readSettings)
+      return options.sessionManager.readSettings(id);
+    const session =
+      stateStore.readSessionSettings && !memoryChildSessions.has(id)
+        ? stateStore.readSessionSettings(id)
+        : sessionMetadataById.get(id);
+    if (!session) throw new Error(`Session not found: ${id}`);
+    return effectiveSessionSettings(session);
+  }
+  const permissionState = createPermissionState({ bus, readSessionSettings });
   for (const rules of initialSnapshot.permission?.sessionRules ?? []) {
     for (const rule of rules.rules) {
       permissionState.addSessionRule(rules.sessionId, rule);
@@ -844,6 +868,8 @@ export function createInProcessUiBackendClient(
   );
   eventRouter.addSubscriptions(
     bus.subscribe(SessionEvent.Created, ({ session }) => {
+      if (!options.sessionManager?.readSettings && session.isSubagent)
+        memoryChildSessions.add(session.id);
       sessionMetadataById.set(session.id, sessionMetadataToUiSession(session));
     }),
     bus.subscribe(SessionEvent.Updated, ({ session }) => {
@@ -1930,6 +1956,9 @@ export function createInProcessUiBackendClient(
   const unsubscribeSubagentSessionRemoved = bus.subscribe(
     SessionEvent.Removed,
     ({ sessionId }) => {
+      memoryChildSessions.delete(sessionId);
+      sessionMetadataById.delete(sessionId);
+      permissionState.clearSession(sessionId);
       removeSubagentSession(sessionId);
     },
   );
@@ -2156,6 +2185,15 @@ export function createInProcessUiBackendClient(
     submitOptions?: SubmitPromptOptions,
   ): Promise<string> {
     assertStateStoreWritable();
+    if (draftStartupPermission) {
+      const initialPermission = {
+        ...draftStartupPermission,
+        ...submitOptions?.initialPermission,
+      };
+      // A second concurrent admission may create a different session.
+      draftStartupPermission = undefined;
+      submitOptions = { ...submitOptions, initialPermission };
+    }
     if (submitOptions?.modelEntryId)
       await assertModelEntrySelectable(submitOptions.modelEntryId);
     await assertCanUseAsPrimarySession(submitOptions?.sessionId);
@@ -2175,6 +2213,7 @@ export function createInProcessUiBackendClient(
       createSession: async (id) => {
         if (options.sessionManager) {
           const created = await options.sessionManager.create(baseProjectRoot, {
+            ...sessionSettingsPatch(submitOptions?.initialPermission),
             agentName,
             id,
             title: temporaryTitle,
@@ -2183,6 +2222,7 @@ export function createInProcessUiBackendClient(
         }
         return {
           id: id ?? sessionIds.next(),
+          ...sessionSettingsPatch(submitOptions?.initialPermission),
           title: temporaryTitle,
           messages: [],
           workingDirectory: baseProjectRoot,
@@ -2192,6 +2232,11 @@ export function createInProcessUiBackendClient(
           updatedAt: createdAt,
         };
       },
+      reuseInactiveEmptySessions: submitOptions?.initialPermission
+        ? false
+        : undefined,
+      isAuthoritativelyEmpty: (id) =>
+        isSessionIdAuthoritativelyEmpty(id, baseProjectRoot),
       explicitSessionId: submitOptions?.sessionId,
       getUiSession: (id) => stateStore.getSession(id),
       projectRoot: baseProjectRoot,
@@ -2452,6 +2497,15 @@ export function createInProcessUiBackendClient(
 
   function publish(event: UiEvent): void {
     if (event.type === "session.updated") {
+      const { mode, level } = readSessionSettings(event.session.id);
+      event = {
+        ...event,
+        session: {
+          ...event.session,
+          executionMode: mode,
+          permissionLevel: level,
+        },
+      };
       // Metadata-only producers preserve the durable recovery projection.
       if (event.session.unconsumedSteers === undefined) {
         try {
@@ -2943,8 +2997,37 @@ export function createInProcessUiBackendClient(
     return Promise.resolve();
   }
 
-  function currentPermissionState(): UiPermissionState {
-    return permissionState.toSnapshot();
+  function currentPermissionState(sessionId?: string): UiPermissionState {
+    return sessionId
+      ? permissionState.toSnapshot(sessionId)
+      : {
+          mode: "auto",
+          level: "default",
+          ...draftStartupPermission,
+          sessionRules: [],
+        };
+  }
+
+  async function updateSessionPermission(
+    input: UiPermissionUpdate,
+  ): Promise<UiPermissionState> {
+    await ready;
+    const id = input.sessionId;
+    if (!id) throw new Error("Select a session to change its settings");
+    await validatePermissionRoot(id);
+    const patch = sessionSettingsPatch(input);
+    let session: UiSession;
+    if (options.sessionManager) {
+      session = sessionMetadataToUiSession(
+        await options.sessionManager.update(id, patch),
+      );
+    } else {
+      if (!stateStore.updateSessionSettings)
+        throw new Error("This session store cannot save settings");
+      session = stateStore.updateSessionSettings(id, patch);
+    }
+    publish({ type: "session.updated", session });
+    return currentPermissionState(id);
   }
 
   async function readSnapshotWithPermission(): Promise<UiSnapshot> {
@@ -3015,6 +3098,12 @@ export function createInProcessUiBackendClient(
           sessions.map((s) => s.id),
         )
       : new Set<string>();
+    const selected = sessions.find(
+      (session) => session.id === snapshot.activeSessionId,
+    );
+    const selectedRules = selected
+      ? permissionState.getSessionRules(selected.id)
+      : [];
     return {
       ...snapshot,
       sessions,
@@ -3040,7 +3129,14 @@ export function createInProcessUiBackendClient(
         ? { prompts }
         : {}),
       ...(todos.length > 0 || snapshot.todos !== undefined ? { todos } : {}),
-      permission: currentPermissionState(),
+      permission: selected
+        ? {
+            ...effectiveSessionSettings(selected),
+            sessionRules: selectedRules.length
+              ? [{ sessionId: selected.id, rules: selectedRules }]
+              : [],
+          }
+        : currentPermissionState(),
       permissions: permissionProjection.listRequests(),
     };
   }
@@ -3103,6 +3199,7 @@ export function createInProcessUiBackendClient(
         "PERMISSION_SCOPE_CHANGED",
         "Session selection has changed",
       );
+    draftStartupPermission = undefined;
     await stateStore.setActiveSessionId(sessionId);
     void publishSessionIndexInvalidation().catch(() => {
       /* History is independent of selection. */
@@ -3117,6 +3214,9 @@ export function createInProcessUiBackendClient(
   ): Promise<boolean> {
     if (
       !candidate ||
+      candidate.executionMode === "plan" ||
+      candidate.permissionLevel === "full-access" ||
+      permissionState.getSessionRules(candidate.id).length > 0 ||
       !sameSessionDirectory(candidate.workingDirectory, projectRoot)
     )
       return false;
@@ -3896,6 +3996,7 @@ export function createInProcessUiBackendClient(
   function createSessionFromCommand(input?: {
     readonly reuseInactiveEmptySessions?: boolean;
   }): Promise<CommandSessionSummary> {
+    draftStartupPermission = undefined;
     return withSessionAdmission("write", () =>
       createSessionFromCommandWork(input),
     );
@@ -3969,6 +4070,8 @@ export function createInProcessUiBackendClient(
   }
 
   async function forgetSessionState(sessionId: string): Promise<void> {
+    sessionMetadataById.delete(sessionId);
+    permissionState.clearSession(sessionId);
     usageBindings.delete(sessionId);
     await stateStore.removeSession?.(sessionId);
     appliedRewinds.delete(sessionId);
@@ -5030,6 +5133,7 @@ export function createInProcessUiBackendClient(
             const created = await options.sessionManager.create(
               baseProjectRoot,
               {
+                ...sessionSettingsPatch(submitOptions?.initialPermission),
                 agentName,
                 id,
                 title: temporaryTitle,
@@ -5040,6 +5144,7 @@ export function createInProcessUiBackendClient(
           }
           return {
             id: id ?? sessionIds.next(),
+            ...sessionSettingsPatch(submitOptions?.initialPermission),
             title: temporaryTitle,
             messages: [],
             workingDirectory: baseProjectRoot,
@@ -5049,6 +5154,11 @@ export function createInProcessUiBackendClient(
             updatedAt: createdAt,
           };
         },
+        reuseInactiveEmptySessions: submitOptions?.initialPermission
+          ? false
+          : undefined,
+        isAuthoritativelyEmpty: (id) =>
+          isSessionIdAuthoritativelyEmpty(id, baseProjectRoot),
         explicitSessionId: submitOptions?.sessionId,
         getUiSession: (id) => stateStore.getSession(id),
         projectRoot: baseProjectRoot,
@@ -5869,14 +5979,16 @@ export function createInProcessUiBackendClient(
     setSearchApiKey: setSearchApiKeyInternal,
     permission: {
       getState: currentPermissionState,
-      setMode(mode): void {
-        permissionState.setMode(mode);
+      async toggleMode(sessionId) {
+        if (!sessionId) throw new Error("Select a session to change mode");
+        const mode =
+          permissionState.getMode(sessionId) === "auto" ? "plan" : "auto";
+        return (await updateSessionPermission({ sessionId, mode })).mode;
       },
-      toggleMode(): ReturnType<typeof permissionState.toggleMode> {
-        return permissionState.toggleMode();
-      },
-      setLevel(level): void {
-        permissionState.setLevel(level);
+      async setLevel(level, sessionId) {
+        if (!sessionId)
+          throw new Error("Select a session to change permissions");
+        await updateSessionPermission({ sessionId, level });
       },
     },
     getStatus(): string {
@@ -6056,6 +6168,13 @@ export function createInProcessUiBackendClient(
   const ready = Promise.resolve(options.startupReady).then(async () => {
     if (disposed) return;
     const selected = await stateStore.getActiveSessionId();
+    if (selected && draftStartupPermission && options.sessionManager) {
+      await options.sessionManager.update(
+        selected,
+        sessionSettingsPatch(draftStartupPermission),
+      );
+      draftStartupPermission = undefined;
+    }
     if (selected)
       void enterSession(selected).catch((error: unknown) => {
         publishNotice({
@@ -6831,7 +6950,8 @@ export function createInProcessUiBackendClient(
         () => now().getTime(),
       );
       for (const rule of permissionState.getSessionRules(mainSessionId))
-        permissionState.addSessionRule(session.id, rule);
+        if (rule.decision === "deny")
+          permissionState.addSessionRule(session.id, rule);
       bus.publish(SessionEvent.Created, { session });
       await publishSessionIndexInvalidation();
       return {
@@ -6896,15 +7016,7 @@ export function createInProcessUiBackendClient(
       return setSearchApiKeyInternal(input);
     },
 
-    setPermission(input: UiPermissionUpdate): Promise<UiPermissionState> {
-      if (input.mode !== undefined) {
-        permissionState.setMode(input.mode);
-      }
-      if (input.level !== undefined) {
-        permissionState.setLevel(input.level);
-      }
-      return Promise.resolve(permissionState.toSnapshot());
-    },
+    setPermission: updateSessionPermission,
 
     getCurrentModel(input): Promise<UiCurrentModelConfig | null> {
       return currentConnectModelFromOptions(

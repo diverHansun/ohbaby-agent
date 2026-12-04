@@ -5,6 +5,7 @@ import type {
   SessionSyncState,
   UiSessionControl,
   UiPermissionBinding,
+  UiInitialPermission,
   UiPermissionSnapshot,
   UiSessionIndexEntry,
   PermissionSyncState,
@@ -144,8 +145,9 @@ export interface StoreSnapshot {
   readonly historyGeneration: number;
   readonly unknownPromptRequests: readonly UnknownPromptRequest[];
   readonly permissionSync: PermissionSyncState;
-  /** Instance permission policy also exists before a draft has a session. */
-  readonly permission: UiPermissionState | null;
+  /** Explicit choices for the current unsent draft. */
+  readonly draftPermission?: UiInitialPermission;
+  readonly sessionSettingsSupported: boolean;
   readonly sessionIndex: readonly UiSessionIndexEntry[];
   readonly connectionState: ConnectionState;
   /**
@@ -162,6 +164,7 @@ export interface StoreSnapshot {
 }
 
 export interface RegisterClientResponse extends UiPermissionBinding {
+  readonly sessionSettings?: boolean;
   readonly clientId: string;
   readonly ok: true;
 }
@@ -243,6 +246,7 @@ export interface PermissionStateResponse {
 export type WebSseEvent =
   | {
       readonly type: "hello";
+      readonly sessionSettings?: boolean;
       readonly heartbeatIntervalMs?: number;
       readonly runtimeEpoch?: string;
       readonly sessionRecoveryVersion?: number;
@@ -268,6 +272,7 @@ export type WebSseEvent =
   | FilesSseEvent;
 
 export interface SubmitPromptRequest {
+  readonly initialPermission?: UiInitialPermission;
   /** Raw base64 bytes the browser read; sent to `/v1/prompts/images`. */
   readonly images?: readonly import("ohbaby-sdk").UiPromptImage[];
   readonly modelEntryId?: string;
@@ -279,6 +284,8 @@ export interface SubmitPromptRequest {
 }
 
 export interface SetPermissionRequest {
+  readonly sessionId: string;
+  readonly context: UiPermissionBinding;
   readonly level?: UiPermissionLevel;
   readonly mode?: UiPermissionMode;
 }

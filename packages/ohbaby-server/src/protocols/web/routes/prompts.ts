@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import {
   parsePromptImages,
+  isUiInitialPermission,
   isUiPromptNamingSource,
   isUiReasoningConfig,
   type UiCancelQueuedPromptInput,
@@ -90,6 +91,14 @@ export function registerPromptMutationRoutes(
     }
     const body = isRecord(parsed.value) ? parsed.value : {};
     if (
+      body.initialPermission !== undefined &&
+      !isUiInitialPermission(body.initialPermission)
+    )
+      return context.json(
+        promptRejectionBody("Invalid initial permission"),
+        400,
+      );
+    if (
       body.modelEntryId !== undefined &&
       (typeof body.modelEntryId !== "string" || !body.modelEntryId.trim())
     )
@@ -146,6 +155,9 @@ export function registerPromptMutationRoutes(
         createSessionId: ctx.createSessionId,
         options: {
           clientRequestId,
+          ...(body.initialPermission && {
+            initialPermission: body.initialPermission,
+          }),
           ...(images ? { images } : {}),
           ...(body.namingSource === undefined
             ? {}

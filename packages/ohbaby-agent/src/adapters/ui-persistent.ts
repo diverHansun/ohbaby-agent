@@ -997,6 +997,7 @@ export function createPersistentUiBackendClient(
     goalPersistence,
     hookExecutor,
     initialSnapshot: options.initialSnapshot,
+    startupPermission: options.startupPermission,
     startupReady,
     llmClient: options.llmClient,
     logger: options.logger,

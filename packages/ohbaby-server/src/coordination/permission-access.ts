@@ -1,3 +1,4 @@
+import { isUiInitialPermission } from "ohbaby-sdk";
 import type {
   UiBackendClient,
   UiPermissionBinding,
@@ -46,9 +47,14 @@ export function parsePermissionBinding(value: unknown): UiPermissionBinding {
   };
 }
 
-const initializedIntents = new WeakMap<
+interface ClientStartup {
+  readonly key: string;
+  pending?: Promise<UiPermissionBinding>;
+}
+
+const clientStartups = new WeakMap<
   DaemonClientViewCoordinator,
-  Map<string, string>
+  Map<string, ClientStartup>
 >();
 
 export async function initializePermissionClient(
@@ -59,11 +65,47 @@ export async function initializePermissionClient(
   epoch: string,
 ): Promise<UiPermissionBinding> {
   const parsedIntent = parseDaemonStartupIntent(intent);
-  const intentKey = JSON.stringify(parsedIntent);
-  const intents = initializedIntents.get(views) ?? new Map<string, string>();
-  initializedIntents.set(views, intents);
-  if (views.isRegistered(clientId) && intents.get(clientId) === intentKey)
-    return views.binding(clientId, epoch);
+  const key = JSON.stringify([
+    epoch,
+    parsedIntent.startupSessionMode?.type,
+    parsedIntent.resumeSessionId,
+    parsedIntent.initialPermission?.mode,
+    parsedIntent.initialPermission?.level,
+  ]);
+  const startups =
+    clientStartups.get(views) ?? new Map<string, ClientStartup>();
+  clientStartups.set(views, startups);
+  const previous = startups.get(clientId);
+  if (previous?.key === key) {
+    if (previous.pending) return previous.pending;
+    if (views.isRegistered(clientId)) return views.binding(clientId, epoch);
+  }
+  const startup: ClientStartup = { key };
+  startups.set(clientId, startup);
+  try {
+    startup.pending = registerPermissionClient(
+      backend,
+      views,
+      clientId,
+      parsedIntent,
+      epoch,
+    );
+    return await startup.pending;
+  } catch (error) {
+    if (startups.get(clientId) === startup) startups.delete(clientId);
+    throw error;
+  } finally {
+    delete startup.pending;
+  }
+}
+
+async function registerPermissionClient(
+  backend: UiBackendClient,
+  views: DaemonClientViewCoordinator,
+  clientId: string,
+  parsedIntent: ReturnType<typeof parseDaemonStartupIntent>,
+  epoch: string,
+): Promise<UiPermissionBinding> {
   const attempt = views.beginRegistration(clientId);
   const previous = views.isRegistered(clientId)
     ? views.binding(clientId, epoch)
@@ -72,8 +114,16 @@ export async function initializePermissionClient(
   views.assertRegistration(clientId, attempt);
   if (previous) views.assertBinding(clientId, previous, epoch);
   views.initializeClient(clientId, { sessions }, parsedIntent);
-  intents.set(clientId, intentKey);
-  const binding = views.binding(clientId, epoch);
+  let binding = views.binding(clientId, epoch);
+  if (binding.rootSessionId && parsedIntent.initialPermission) {
+    await backend.setPermission({
+      sessionId: binding.rootSessionId,
+      ...parsedIntent.initialPermission,
+    });
+    // The write succeeded for its original target; a later selection wins the view.
+    views.assertRegistration(clientId, attempt);
+    binding = views.binding(clientId, epoch);
+  }
   if (binding.rootSessionId)
     void backend
       .initializeSession?.(binding.rootSessionId)
@@ -127,6 +177,28 @@ export async function selectPermissionSession(
   } finally {
     finishOperation();
   }
+}
+
+export async function setPermissionForClient(
+  backend: UiBackendClient,
+  views: DaemonClientViewCoordinator,
+  clientId: string,
+  update: Parameters<UiBackendClient["setPermission"]>[0] | null | undefined,
+  binding: UiPermissionBinding,
+  epoch: string,
+): ReturnType<UiBackendClient["setPermission"]> {
+  if (!update?.sessionId || update.sessionId !== binding.rootSessionId)
+    throw permissionError(
+      "PERMISSION_SCOPE_CHANGED",
+      "Permission update requires the bound session",
+    );
+  views.assertBinding(clientId, binding, epoch);
+  await validateRoot(backend, update.sessionId);
+  views.assertBinding(clientId, binding, epoch);
+  const setting = { mode: update.mode, level: update.level };
+  if (!isUiInitialPermission(setting))
+    throw new Error("Select an execution mode or permission level");
+  return backend.setPermission({ ...setting, sessionId: update.sessionId });
 }
 
 export async function permissionSnapshotForClient(

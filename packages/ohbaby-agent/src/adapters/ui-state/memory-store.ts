@@ -30,6 +30,8 @@ export function cloneMessage(message: UiMessage): UiMessage {
 export function cloneSession(session: UiSession): UiSession {
   return {
     ...session,
+    executionMode: session.executionMode ?? "auto",
+    permissionLevel: session.permissionLevel ?? "default",
     messages: session.messages.map(cloneMessage),
   };
 }
@@ -112,6 +114,8 @@ export function createInMemoryUiStateStore(
           ({
             id,
             title,
+            executionMode,
+            permissionLevel,
             isSideChat,
             workingDirectory,
             workspaceDirectory,
@@ -122,6 +126,8 @@ export function createInMemoryUiStateStore(
             ...(workspaceDirectory === undefined ? {} : { workspaceDirectory }),
             id,
             title,
+            executionMode,
+            permissionLevel,
             ...(workingDirectory === undefined ? {} : { workingDirectory }),
             createdAt,
             updatedAt,
@@ -139,6 +145,18 @@ export function createInMemoryUiStateStore(
       return Promise.resolve(session ? cloneSession(session) : undefined);
     },
 
+    readSessionSettings(sessionId): UiSession | undefined {
+      return snapshot.sessions.find((session) => session.id === sessionId);
+    },
+    updateSessionSettings(sessionId, patch): UiSession {
+      const index = snapshot.sessions.findIndex(
+        (session) => session.id === sessionId,
+      );
+      if (index === -1) throw new Error(`Session not found: ${sessionId}`);
+      const updated = { ...snapshot.sessions[index], ...patch };
+      snapshot.sessions[index] = updated;
+      return cloneSession(updated);
+    },
     upsertSession(session: UiSession): Promise<void> {
       const clonedSession = cloneSession(session);
       const existingIndex = snapshot.sessions.findIndex(
@@ -148,7 +166,13 @@ export function createInMemoryUiStateStore(
         snapshot.sessions = [...snapshot.sessions, clonedSession];
       } else {
         snapshot.sessions = snapshot.sessions.map((item, index) =>
-          index === existingIndex ? clonedSession : item,
+          index === existingIndex
+            ? {
+                ...clonedSession,
+                executionMode: item.executionMode,
+                permissionLevel: item.permissionLevel,
+              }
+            : item,
         );
       }
       return Promise.resolve();

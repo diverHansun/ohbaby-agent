@@ -181,9 +181,10 @@ it("selects and calls the right same-name MCP tool after one session leaves a sh
     );
   }
   try {
-    await backend.setPermission({ level: "full-access" });
     const { id: bound } = await backend.createSession();
     const { id: detached } = await backend.createSession();
+    for (const sessionId of [bound, detached])
+      await backend.setPermission({ sessionId, level: "full-access" });
     await commitSessionWorkspaceMove(planSessionWorkspaceMove(detached, null));
     expect(getGlobalSession(detached)?.workingDirectory).toBe(project);
     expect(getGlobalSession(detached)?.workspaceDirectory).toBeUndefined();

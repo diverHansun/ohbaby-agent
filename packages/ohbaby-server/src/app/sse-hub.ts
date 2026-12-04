@@ -203,6 +203,7 @@ export class DaemonSseHub {
         client.write({
           clientId,
           type: "hello",
+          sessionSettings: true,
           heartbeatIntervalMs: SSE_HEARTBEAT_INTERVAL_MS,
           ...this.context.clientViews.binding(
             clientId,
@@ -371,6 +372,7 @@ export class DaemonSseHub {
       try {
         client.write({
           type: "hello",
+          sessionSettings: true,
           clientId,
           ...this.context.clientViews.binding(
             clientId,

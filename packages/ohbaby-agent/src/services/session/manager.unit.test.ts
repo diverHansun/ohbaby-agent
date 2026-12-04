@@ -92,6 +92,10 @@ function createManager(
 class RejectingInsertStore implements SessionStore {
   private readonly inner = createInMemorySessionStore();
 
+  readSettings(sessionId: string): ReturnType<SessionStore["readSettings"]> {
+    return this.inner.readSettings(sessionId);
+  }
+
   insert(): Promise<void> {
     return Promise.reject(new Error("insert failed"));
   }
@@ -240,6 +244,8 @@ describe("SessionManager", () => {
     const { manager, removedEvents, updatedEvents } = createManager();
     const parent = await manager.create("D:/parent", {
       title: "Parent",
+      executionMode: "plan",
+      permissionLevel: "full-access",
     });
 
     const child = await manager.create("D:/ignored", {
@@ -248,6 +254,14 @@ describe("SessionManager", () => {
       agentName: "explorer",
     });
 
+    expect(manager.readSettings(child.id)).toEqual({
+      mode: "auto",
+      level: "default",
+    });
+    expect(manager.readSettings(parent.id)).toEqual({
+      mode: "plan",
+      level: "full-access",
+    });
     expect(child).toMatchObject({
       id: "session_test_2",
       projectId: parent.projectId,

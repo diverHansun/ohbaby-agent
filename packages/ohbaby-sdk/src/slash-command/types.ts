@@ -55,6 +55,7 @@ export interface UiSlashTokenSpan {
 }
 
 export interface UiSlashCommandInvocation {
+  readonly initialPermission?: import("../contract/daemon-startup-intent.js").UiInitialPermission;
   readonly clientRequestId?: string;
   readonly clientInvocationId: string;
   readonly commandId: string;

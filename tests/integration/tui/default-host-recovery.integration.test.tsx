@@ -35,7 +35,7 @@ it("recovers the default persistent host through its real JSON proxy with live q
       app,
       (current) =>
         current.includes("Sync failed") ||
-        (current.includes("auto/default") &&
+        (current.includes("Auto · Ask") &&
           !current.includes("Syncing session")),
     );
     expect(await client.getSelectedSessionId()).toBe(session.id);

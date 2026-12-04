@@ -17,6 +17,7 @@ import {
 } from "./types.js";
 import type {
   PermissionCommit,
+  PermissionDecision,
   PermissionTerminal,
   PermissionRespondResult,
   PermissionAskInput,
@@ -381,6 +382,19 @@ export function createPermissionManager(
     }
   }
 
+  function pendingDecision(request: PendingRequest): PermissionDecision {
+    try {
+      return evaluatePermission(
+        request.input,
+        state.getState(request.info.sessionId),
+      );
+    } catch (error) {
+      // A deleted session or failed read cannot authorize a waiting tool.
+      revoke(request.info.id, "settings_unavailable");
+      throw error;
+    }
+  }
+
   function autoApproveMatching(
     sessionId: string,
     rule: PermissionRule,
@@ -397,15 +411,12 @@ export function createPermissionManager(
         revokeMatching((candidate) => candidate === request.input, "aborted");
         continue;
       }
-      if (
-        !matchesPermissionRule(request.input, rule) ||
-        evaluatePermission(request.input, state.getState()).type !== "allow"
-      )
-        continue;
+      if (!matchesPermissionRule(request.input, rule)) continue;
       try {
+        if (pendingDecision(request).type !== "allow") continue;
         settle(request, { type: "auto_approved", pattern }, "auto_approved");
       } catch {
-        /* A failed root is now frozen. */
+        /* A failed read revokes this request; a failed commit freezes its root. */
       }
     }
   }
@@ -434,20 +445,26 @@ export function createPermissionManager(
       if (failure) return Promise.reject(failure);
       if (isRevoking(input)) return Promise.resolve("cancel");
       if (isAborted(input.signal)) return Promise.resolve("cancel");
-      const decision = evaluatePermission(input, state.getState());
+      let snapshot;
+      try {
+        snapshot = state.getState(input.sessionId);
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      }
+      const decision = evaluatePermission(input, snapshot);
       if (decision.type === "ask" && decision.rememberable === false)
         input = { ...input, rememberable: false };
       if (decision.type === "deny")
         return Promise.reject(new PermissionRejectedError(input.callId));
       const allowRule =
         input.rememberable !== false &&
-        state
-          .getSessionRules(input.sessionId)
-          .some(
-            (rule) =>
-              rule.decision === "allow" && matchesPermissionRule(input, rule),
-          );
-      if (state.getLevel() === "full-access") return Promise.resolve("once");
+        (snapshot.sessionRules.get(input.sessionId) ?? []).some(
+          (rule) =>
+            rule.decision === "allow" && matchesPermissionRule(input, rule),
+        );
+      if (snapshot.level === "full-access") return Promise.resolve("once");
       if (allowRule && decision.type === "allow")
         return Promise.resolve("always");
       const info = Object.freeze(createInfo(input, generateId(), now));
@@ -525,7 +542,7 @@ export function createPermissionManager(
       }
       if (
         (response.type === "once" || response.type === "always") &&
-        evaluatePermission(request.input, state.getState()).type === "deny"
+        pendingDecision(request).type === "deny"
       ) {
         return settle(request, { type: "reject" }, "policy_denied");
       }

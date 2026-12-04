@@ -15,6 +15,13 @@ export interface UiStateStore {
   getActiveSessionId(): Promise<string | null>;
   getSessionIndex(): Promise<readonly Omit<UiSession, "messages">[]>;
   readSnapshot(): Promise<UiSnapshot>;
+  readSessionSettings?(
+    sessionId: string,
+  ): Pick<UiSession, "executionMode" | "permissionLevel"> | undefined;
+  updateSessionSettings?(
+    sessionId: string,
+    patch: Pick<UiSession, "executionMode" | "permissionLevel">,
+  ): UiSession;
   getSession(sessionId: string): Promise<UiSession | undefined>;
   upsertSession(session: UiSession): Promise<void>;
   removeSession?(sessionId: string): Promise<void>;

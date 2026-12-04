@@ -16,7 +16,6 @@ import {
   statusRows,
   type CommandResultModel,
   type CommandStatusHeader,
-  type CommandStatusContext,
 } from "./slashCommands.js";
 
 export function CommandNoticeList(props: {
@@ -85,7 +84,6 @@ export function CommandResultModal(props: {
   readonly onClose: () => void;
   /** Makes the skill the composer's token, with an empty request. */
   readonly onInsertSkill: (name: string) => void;
-  readonly view: CommandStatusContext;
 }): ReactElement | null {
   const model = createCommandResultModel(props.notice);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -148,7 +146,6 @@ export function CommandResultModal(props: {
             notice={props.notice}
             onInsertSkill={props.onInsertSkill}
             variant={model.variant}
-            view={props.view}
           />
         ) : props.notice.output ? (
           <div className="ohb-command-modal-body">
@@ -171,18 +168,11 @@ function CommandResultBody(props: {
   /** Makes the skill the composer's token, with an empty request. */
   readonly onInsertSkill: (name: string) => void;
   readonly variant: CommandResultModel["variant"];
-  readonly view: CommandStatusContext;
 }): ReactElement {
   const data = commandData(props.notice);
   switch (props.variant) {
     case "status":
-      return (
-        <StatusCommandResult
-          data={data}
-          header={props.header}
-          view={props.view}
-        />
-      );
+      return <StatusCommandResult data={data} header={props.header} />;
     case "help":
       return <HelpCommandResult data={data} />;
     case "mcps":
@@ -202,14 +192,13 @@ function CommandResultBody(props: {
 function StatusCommandResult(props: {
   readonly data: Record<string, unknown> | null;
   readonly header: CommandStatusHeader;
-  readonly view: CommandStatusContext;
 }): ReactElement {
   const usage =
     statusContextWindowUsage(props.data) ?? props.header.contextWindowUsage;
   return (
     <div className="ohb-command-modal-body">
       <div className="ohb-status-result">
-        {statusRows(props.data, props.header, props.view).map((row) =>
+        {statusRows(props.data, props.header).map((row) =>
           row.label === "context" && usage?.composition ? (
             <div className="ohb-status-context-row" key={row.label}>
               <span>{row.label}</span>

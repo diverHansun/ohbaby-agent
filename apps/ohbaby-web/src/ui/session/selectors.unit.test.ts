@@ -1,5 +1,9 @@
 import type { UiMessage, UiSessionView, UiSnapshot } from "ohbaby-sdk";
 import { describe, expect, it } from "vitest";
+import {
+  recoveryBinding,
+  sessionViewFromSnapshot,
+} from "../../api/daemon/session-recovery.test-utils.js";
 import type { StoreSnapshot } from "../../api/daemon/wire.js";
 import { createOhbabyWebStore } from "../../store/store.js";
 import { AUTO_LIMITS } from "../../runtime/model-limits.test-support.js";
@@ -13,18 +17,24 @@ function store(
 ): StoreSnapshot {
   return {
     ...createOhbabyWebStore().getSnapshot(),
+    sessionSettingsSupported: true,
     sessionSync: {
       status: "ready",
       scope: {
         sessionId: snapshot.activeSessionId ?? "session_1",
         runtimeEpoch: "epoch",
+        bindingGeneration: 1,
       },
+      ...(snapshot.activeSessionId
+        ? { view: sessionViewFromSnapshot(snapshot) }
+        : {}),
       attempts: 1,
     },
     sessionControl: {
       sessionId: snapshot.activeSessionId ?? "session_1",
       rootSessionId: snapshot.activeSessionId ?? "session_1",
       runtimeEpoch: "epoch",
+      bindingGeneration: 1,
       runId:
         snapshot.status.kind === "running"
           ? snapshot.status.runId
@@ -34,7 +44,7 @@ function store(
     },
     permissionSync: {
       status: "ready",
-      binding: null,
+      binding: recoveryBinding(snapshot.activeSessionId),
       requests: snapshot.permissions,
       permissionRevision: 0,
       attempts: 0,
@@ -86,6 +96,8 @@ function baseSnapshot(): UiSnapshot {
       {
         createdAt: timestamp,
         id: "session_1",
+        executionMode: "auto",
+        permissionLevel: "default",
         messages: [],
         title: "Session",
         updatedAt: timestamp,
@@ -134,6 +146,7 @@ describe("ohbaby-web ui selectors", () => {
         viewGeneration: "view",
         sessionRevision: 1,
       },
+      bindingGeneration: 1,
       session: base.sessions[0],
       runs: [],
       prompts: [],
@@ -242,6 +255,22 @@ describe("ohbaby-web ui selectors", () => {
       mode: "auto",
       permissionLevel: "default",
     });
+  });
+
+  it("shows unavailable for an older server even if its shared policy says full-access", () => {
+    const snapshot = baseSnapshot();
+    const view = selectViewModel(
+      store({
+        ...snapshot,
+        permission: { mode: "auto", level: "full-access", sessionRules: [] },
+        sessions: snapshot.sessions.map(
+          ({ executionMode: _mode, permissionLevel: _level, ...session }) =>
+            session,
+        ),
+      }),
+    );
+    expect(view.composer.permissionLevel).toBeUndefined();
+    expect(view.composer.permissionUnavailable).toBe("Permissions unavailable");
   });
 
   it("projects a running status title into the header label", () => {

@@ -1,3 +1,4 @@
+import type { Level, Mode } from "../../permission/types.js";
 import { processOwnerId } from "../../utils/process-owner.js";
 import type { ReasoningConfig } from "ohbaby-llm";
 import type { BusInstance } from "../../bus/index.js";
@@ -33,7 +34,22 @@ export function isUserFacingSession(session: Session): boolean {
   return !session.isSubagent && !isSideChatSession(session);
 }
 
-export interface Session {
+export interface SessionSettings {
+  readonly executionMode?: Mode;
+  readonly permissionLevel?: Level;
+}
+
+export function effectiveSessionSettings(session: SessionSettings): {
+  mode: Mode;
+  level: Level;
+} {
+  return {
+    mode: session.executionMode ?? "auto",
+    level: session.permissionLevel ?? "default",
+  };
+}
+
+export interface Session extends SessionSettings {
   readonly fork?: {
     readonly sourceSessionId: string;
     readonly sourceRunId: string;
@@ -73,7 +89,7 @@ export interface MessageCleaner {
   removeMessages(sessionId: string): Promise<void>;
 }
 
-export interface CreateSessionOptions {
+export interface CreateSessionOptions extends SessionSettings {
   readonly id?: string;
   readonly title?: string;
   readonly agentName?: string;
@@ -85,7 +101,7 @@ export interface ListSessionOptions {
   readonly limit?: number;
 }
 
-export interface UpdateSessionPatch {
+export interface UpdateSessionPatch extends SessionSettings {
   readonly reasoning?: ReasoningConfig;
   readonly modelEntryId?: string;
   readonly title?: string;
@@ -109,7 +125,7 @@ export interface RemoveSessionOptions {
   readonly cascadeChildren?: boolean;
 }
 
-export interface EnsureRootSessionInput {
+export interface EnsureRootSessionInput extends SessionSettings {
   readonly id: string;
   readonly agentName: string;
   readonly workingDirectory: string;
@@ -117,6 +133,7 @@ export interface EnsureRootSessionInput {
 }
 
 export interface SessionManager {
+  readSettings(sessionId: string): ReturnType<typeof effectiveSessionSettings>;
   ensureRoot(input: EnsureRootSessionInput): Promise<Session>;
   create(directory: string, options?: CreateSessionOptions): Promise<Session>;
   findReusableEmptyPrimary(directory: string): Promise<Session | null>;
@@ -158,6 +175,7 @@ export interface SessionManager {
 }
 
 export interface SessionStore {
+  readSettings(sessionId: string): ReturnType<typeof effectiveSessionSettings>;
   insert(session: Session): Promise<void>;
   get(sessionId: string): Promise<Session | null>;
   listByProject(

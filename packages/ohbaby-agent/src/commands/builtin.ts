@@ -242,30 +242,9 @@ function summarizeMcpServers(servers: readonly CommandMcpServerSummary[]): {
 
 function currentPermissionState(
   options: CommandServiceOptions,
+  sessionId?: string,
 ): CommandPermissionState {
-  return options.permission?.getState() ?? DEFAULT_PERMISSION_STATE;
-}
-
-function emitPermissionState(
-  options: CommandServiceOptions,
-  context: CommandRunContext,
-  subject = "permission.level",
-): CommandPermissionState {
-  const permission = currentPermissionState(options);
-  context.emitOutput(dataOutput(subject, { permission }));
-  return permission;
-}
-
-function emitPermissionUpdated(
-  options: CommandServiceOptions,
-  context: CommandRunContext,
-  input: {
-    readonly actionKind: string;
-    readonly subject: string;
-  },
-): void {
-  const permission = emitPermissionState(options, context, input.subject);
-  context.emitAction(action(input.actionKind, { permission }));
+  return options.permission?.getState(sessionId) ?? DEFAULT_PERMISSION_STATE;
 }
 
 async function getStatusContextWindowUsage(
@@ -301,7 +280,9 @@ async function handleStatus(
   invocation: UiCommandInvocation,
   context: CommandRunContext,
 ): Promise<void> {
-  const permission = currentPermissionState(options);
+  const permission = invocation.sessionId
+    ? currentPermissionState(options, invocation.sessionId)
+    : { ...currentPermissionState(options), ...invocation.initialPermission };
   const [
     models,
     model,
@@ -328,7 +309,8 @@ async function handleStatus(
       mcps: summarizeMcpServers(mcpServers),
       model,
       models: models.models,
-      permission,
+      executionMode: permission.mode,
+      permissionLevel: permission.level,
       promptCacheUsage,
       projectRoot,
       sessionId: invocation.sessionId ?? null,
@@ -601,11 +583,9 @@ async function handleModeToggle(
     });
     return;
   }
-  await options.permission?.toggleMode();
-  emitPermissionUpdated(options, context, {
-    actionKind: "permission.mode.updated",
-    subject: "permission.mode",
-  });
+  const executionMode = await options.permission?.toggleMode(context.sessionId);
+  context.emitOutput(dataOutput("mode", { executionMode }));
+  context.emitAction(action("mode.updated", { executionMode }));
 }
 
 async function handlePermissionLevelSelection(
@@ -613,7 +593,11 @@ async function handlePermissionLevelSelection(
   context: CommandRunContext,
 ): Promise<void> {
   if (context.surface !== "tui") {
-    emitPermissionState(options, context);
+    const permissionLevel = currentPermissionState(
+      options,
+      context.sessionId,
+    ).level;
+    context.emitOutput(dataOutput("permission.level", { permissionLevel }));
     return;
   }
 
@@ -649,19 +633,26 @@ async function handlePermissionLevelSelection(
     return;
   }
 
-  await handlePermissionLevelChange(options, context, response.choiceId);
-}
-
-async function handlePermissionLevelChange(
-  options: CommandServiceOptions,
-  context: CommandRunContext,
-  level: CommandPermissionState["level"],
-): Promise<void> {
-  await options.permission?.setLevel(level);
-  emitPermissionUpdated(options, context, {
-    actionKind: "permission.level.updated",
-    subject: "permission.level",
-  });
+  const permissionLevel = response.choiceId;
+  if (permissionLevel === "full-access") {
+    const confirmation = await context.requestInteraction({
+      kind: "select-one",
+      subject: "permission",
+      prompt: "Enable full access for this chat?",
+      options: [
+        { id: "cancel", label: "Not now" },
+        { id: "full-access", label: "Use full access" },
+      ],
+    });
+    if (
+      confirmation.kind !== "accepted" ||
+      confirmation.choiceId !== "full-access"
+    )
+      return;
+  }
+  await options.permission?.setLevel(permissionLevel, context.sessionId);
+  context.emitOutput(dataOutput("permission.level", { permissionLevel }));
+  context.emitAction(action("permission.level.updated", { permissionLevel }));
 }
 
 export function createBuiltinHandlers(
@@ -785,7 +776,7 @@ export function createBuiltinHandlers(
       },
     },
     {
-      id: "permission.toggle-mode",
+      id: "mode.toggle",
       execute(_invocation, context): Promise<void> {
         return handleModeToggle(options, context);
       },

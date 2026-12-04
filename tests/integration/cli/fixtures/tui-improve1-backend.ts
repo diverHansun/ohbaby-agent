@@ -26,6 +26,8 @@ export function createTuiReviewBackend(historyLines = 40) {
     },
     session: {
       id: "review-session",
+      executionMode: "auto",
+      permissionLevel: "default",
       title: "TUI review",
       workingDirectory: "/review/中文-project",
       reasoning: { effort: "high" },

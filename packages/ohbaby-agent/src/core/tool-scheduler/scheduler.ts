@@ -98,7 +98,6 @@ interface PreparedCall extends ScheduledCall {
 
 interface PermissionAdmissionSnapshot {
   readonly level: string;
-  readonly mode: string;
   readonly rules: readonly {
     readonly value: string;
     readonly decision: string;
@@ -111,7 +110,6 @@ function permissionStillAuthorized(
 ): boolean {
   return (
     previous?.level === current.level &&
-    previous.mode === current.mode &&
     previous.rules.every(
       (rule, index) => rule.value === current.rules[index]?.value,
     ) &&
@@ -1129,7 +1127,7 @@ export function createToolScheduler(
               sessionId: call.sessionId,
               messageId: call.messageId,
             },
-            permissionState.getState(),
+            permissionState.getState(call.sessionId),
             tool
               ? trustedToolAdmission(tool)?.legacyDenyToolName?.(context.params)
               : undefined,
@@ -1243,7 +1241,7 @@ export function createToolScheduler(
   ): Promise<ToolCallResult | null> {
     if (
       !context.requireExplicitApproval ||
-      permissionState.getState().level === "full-access"
+      permissionState.getState(call.sessionId).level === "full-access"
     ) {
       return null;
     }
@@ -1341,7 +1339,7 @@ export function createToolScheduler(
         path: externalPath.absolutePath,
         pattern: externalPath.askPattern,
       };
-      const permissionSnapshot = permissionState.getState();
+      const permissionSnapshot = permissionState.getState(call.sessionId);
       let decision: PermissionDecision;
       try {
         decision = await waitForAbortable(
@@ -1425,7 +1423,7 @@ export function createToolScheduler(
                 sessionId: call.sessionId,
                 toolName: "sensitive_path",
               },
-              permissionState.getState(),
+              permissionState.getState(call.sessionId),
             ),
           controller.signal,
         );
@@ -1513,7 +1511,7 @@ export function createToolScheduler(
               sessionId: call.sessionId,
               toolName: "external_directory_read",
             },
-            permissionState.getState(),
+            permissionState.getState(call.sessionId),
           ),
         controller.signal,
       );
@@ -1583,7 +1581,7 @@ export function createToolScheduler(
       });
     }
 
-    const permissionSnapshot = permissionState.getState();
+    const permissionSnapshot = permissionState.getState(call.sessionId);
     let decision: PermissionDecision;
     try {
       decision = await waitForAbortable(
@@ -1639,10 +1637,9 @@ export function createToolScheduler(
   }
 
   function permissionSnapshot(sessionId: string): PermissionAdmissionSnapshot {
-    const state = permissionState.getState();
+    const state = permissionState.getState(sessionId);
     return {
       level: state.level,
-      mode: state.mode,
       rules: (state.sessionRules.get(sessionId) ?? []).map((rule) => ({
         value: JSON.stringify(rule),
         decision: rule.decision,
@@ -1754,7 +1751,7 @@ export function createToolScheduler(
           sessionId: call.sessionId,
           messageId: call.messageId,
         },
-        permissionState.getState(),
+        permissionState.getState(call.sessionId),
         admission?.legacyDenyToolName?.(prepared.permissionContext.params),
       );
       if (decision.type === "deny") {
@@ -2278,7 +2275,7 @@ export function createToolScheduler(
           category: "dangerous",
           params: { path: check.path },
         },
-        permissionState.getState(),
+        permissionState.getState(prepared.call.sessionId),
       );
       if (decision.type === "deny") {
         transition(prepared.call, "rejected");
@@ -2378,7 +2375,7 @@ export function createToolScheduler(
       for (;;) {
         // Capture the policy that this preparation authorizes before any await.
         // Only appended allow rules (such as this call's remembered approval)
-        // preserve authorization; revocations and mode changes start a fresh pass.
+        // preserve authorization; a permission revocation starts a fresh pass.
         prepared.permissionSnapshot = permissionSnapshot(
           prepared.call.sessionId,
         );

@@ -842,7 +842,8 @@ describe("ohbaby-web eventReducer", () => {
         commandRunId: "command_1",
         output: {
           data: {
-            permission: { level: "default", mode: "auto" },
+            executionMode: "auto",
+            permissionLevel: "default",
             sessionId: "session_1",
           },
           kind: "data",
@@ -861,13 +862,14 @@ describe("ohbaby-web eventReducer", () => {
         kind: "success",
         output: {
           data: {
-            permission: { level: "default", mode: "auto" },
+            executionMode: "auto",
+            permissionLevel: "default",
             sessionId: "session_1",
           },
           kind: "data",
           subject: "status",
         },
-        text: "status\nsession: session_1\npermission: auto · default",
+        text: "status\nsession: session_1\nmode: Auto\npermission: Ask",
       },
     ]);
   });

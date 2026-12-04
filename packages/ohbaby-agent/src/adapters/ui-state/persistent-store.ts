@@ -54,7 +54,8 @@ export interface PersistentUiStateStoreOptions {
   readonly sessionManager: Pick<
     SessionManager,
     "get" | "listByWorkingDirectory" | "update"
-  >;
+  > &
+    Partial<Pick<SessionManager, "readSettings">>;
   readonly messageManager: Pick<MessageManager, "listBySession">;
   readonly runLedger: RunLedger;
   readonly shellJobStore?: Pick<
@@ -372,6 +373,8 @@ function sessionToUiSession(input: {
           : message,
       ),
     workingDirectory: input.session.workingDirectory,
+    executionMode: input.session.executionMode ?? "auto",
+    permissionLevel: input.session.permissionLevel ?? "default",
     reasoning: input.session.reasoning,
     modelEntryId: input.session.modelEntryId,
     title: resolveSessionDisplayTitle({
@@ -611,6 +614,14 @@ export function createPersistentUiStateStore(
 
   return {
     requiresServiceManagersForWrites: true,
+    readSessionSettings(
+      id,
+    ): Pick<UiSession, "executionMode" | "permissionLevel"> {
+      if (!options.sessionManager.readSettings)
+        throw new Error("Session settings are unavailable");
+      const { mode, level } = options.sessionManager.readSettings(id);
+      return { executionMode: mode, permissionLevel: level };
+    },
     runLedger: options.runLedger,
 
     async hasRun(runId: string): Promise<boolean> {
@@ -631,6 +642,8 @@ export function createPersistentUiStateStore(
         )
       ).filter(isLocalPrimarySession);
       return sessions.map((session) => ({
+        executionMode: session.executionMode ?? "auto",
+        permissionLevel: session.permissionLevel ?? "default",
         workspaceDirectory: session.workspaceDirectory ?? null,
         id: session.id,
         title: session.title,

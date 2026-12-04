@@ -418,10 +418,10 @@ it.each(["Move", "Remove"] as const)(
         );
     });
     try {
-      await backend.setPermission({ level: "full-access" });
       const warm = await backend.submitPromptAndWait(
         "establish bound session",
         {
+          initialPermission: { level: "full-access" },
           sessionId,
         },
       );

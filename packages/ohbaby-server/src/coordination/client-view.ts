@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isUiInitialPermission } from "ohbaby-sdk";
 import type {
   SubmitPromptOptions,
   UiBackendClient,
@@ -18,7 +19,7 @@ interface ClientView {
   explicitSubagentWatchSequence: boolean;
   readonly cancelledSubagentWatchIds: Set<string>;
   activeSessionId?: string | null;
-  readonly initialPermission?: DaemonStartupIntent["initialPermission"];
+  draftPermission?: DaemonStartupIntent["initialPermission"];
   pendingSessionId?: string;
   pendingSubagentWatch?: {
     readonly watchId: string;
@@ -30,11 +31,13 @@ interface ClientView {
 type InteractionResponseState =
   | {
       readonly kind: "owned";
+      readonly bindingGeneration?: number;
       readonly ownerClientId: string;
     }
   | {
       readonly claimToken: string;
       readonly kind: "claimed";
+      readonly bindingGeneration?: number;
       readonly ownerClientId: string;
     }
   | {
@@ -65,6 +68,7 @@ interface ProvisionalPromptBinding {
   readonly previousPendingSessionId: string | undefined;
   readonly sessionId: string;
   readonly generation: number;
+  readonly initialPermission?: SubmitPromptOptions["initialPermission"];
   remaining: number;
 }
 
@@ -97,18 +101,9 @@ export function parseDaemonStartupIntent(value: unknown): DaemonStartupIntent {
     typeof value.resumeSessionId === "string"
       ? value.resumeSessionId
       : undefined;
-  const rawInitialPermission = value.initialPermission;
-  let initialPermission: DaemonStartupIntent["initialPermission"];
-  if (isRecord(rawInitialPermission)) {
-    const level = rawInitialPermission.level;
-    const mode = rawInitialPermission.mode;
-    if (
-      (level === "default" || level === "full-access") &&
-      (mode === "plan" || mode === "auto")
-    ) {
-      initialPermission = { level, mode };
-    }
-  }
+  const initialPermission = isUiInitialPermission(value.initialPermission)
+    ? value.initialPermission
+    : undefined;
 
   return {
     ...(startupSessionMode === undefined ? {} : { startupSessionMode }),
@@ -198,6 +193,31 @@ function statusForClientSnapshot(
     : { kind: "idle" };
 }
 
+function projectedPermission(
+  snapshot: UiSnapshot,
+  activeSessionId: string | null,
+  view?: ClientView,
+): UiSnapshot["permission"] {
+  if (!view) return snapshot.permission;
+  if (activeSessionId === null)
+    return {
+      mode: "auto",
+      level: "default",
+      ...view.draftPermission,
+      sessionRules: [],
+    };
+  const session = snapshot.sessions.find((item) => item.id === activeSessionId);
+  if (!session?.executionMode || !session.permissionLevel) return undefined;
+  return {
+    mode: session.executionMode,
+    level: session.permissionLevel,
+    sessionRules:
+      snapshot.permission?.sessionRules.filter(
+        (entry) => entry.sessionId === activeSessionId,
+      ) ?? [],
+  };
+}
+
 function projectSnapshotForClient(
   snapshot: UiSnapshot,
   view: ClientView | undefined,
@@ -255,15 +275,7 @@ function projectSnapshotForClient(
     ...(snapshot.goals && {
       goals: snapshot.goals.filter((entry) => visible(entry.sessionId)),
     }),
-    ...(view?.initialPermission === undefined
-      ? {}
-      : {
-          permission: {
-            level: view.initialPermission.level,
-            mode: view.initialPermission.mode,
-            sessionRules: snapshot.permission?.sessionRules ?? [],
-          },
-        }),
+    permission: projectedPermission(snapshot, activeSessionId, view),
   };
 }
 
@@ -364,6 +376,7 @@ export class DaemonClientViewCoordinator {
   private readonly registrationAttempts = new Map<string, number>();
   private readonly commandOwnersByRunId = new Map<string, string>();
   private readonly commandRunsByInvocationId = new Map<string, string>();
+  private readonly permissionInvocations = new Set<string>();
   private readonly interactionResponseStates = new Map<
     string,
     InteractionResponseState
@@ -523,9 +536,9 @@ export class DaemonClientViewCoordinator {
       explicitSubagentWatchSequence: false,
       cancelledSubagentWatchIds: new Set(),
       activeSessionId,
-      ...(intent.initialPermission === undefined
+      ...(activeSessionId !== null || intent.initialPermission === undefined
         ? {}
-        : { initialPermission: intent.initialPermission }),
+        : { draftPermission: intent.initialPermission }),
     });
     if (previous) this.onBindingChanged?.(clientId);
   }
@@ -591,6 +604,7 @@ export class DaemonClientViewCoordinator {
       );
     this.provisionalPromptBindings.delete(clientId);
     view.activeSessionId = sessionId;
+    delete view.draftPermission;
     view.subagentWatchAdmission += 1;
     view.subagentWatchSequence = 0;
     view.explicitSubagentWatchSequence = false;
@@ -706,7 +720,20 @@ export class DaemonClientViewCoordinator {
     const view = this.clientViews.get(clientId);
     let submitOptions = optionsForClientSubmit(options, view);
     if (submitOptions?.sessionId !== undefined && view !== undefined) {
+      // Concurrent first sends share the choices captured when their draft acquired an ID.
+      const pending = this.provisionalPromptBindings.get(clientId);
+      const initialPermission =
+        pending?.sessionId === submitOptions.sessionId
+          ? pending.initialPermission
+          : undefined;
+      if (initialPermission || submitOptions.initialPermission) {
+        const { initialPermission: _ignored, ...rest } = submitOptions;
+        submitOptions = initialPermission
+          ? { ...rest, initialPermission }
+          : rest;
+      }
       if (view.activeSessionId !== submitOptions.sessionId) {
+        delete view.draftPermission;
         this.provisionalPromptBindings.delete(clientId);
         this.clearSubagentWatch(view);
         this.advanceBinding(clientId, view);
@@ -717,7 +744,17 @@ export class DaemonClientViewCoordinator {
       const previousSessionId = view.activeSessionId;
       const previousPendingSessionId = view.pendingSessionId;
       const sessionId = createSessionId();
-      submitOptions = { ...options, sessionId };
+      const initialPermission = {
+        ...view.draftPermission,
+        ...options?.initialPermission,
+      };
+      submitOptions = {
+        ...options,
+        sessionId,
+        ...(isUiInitialPermission(initialPermission)
+          ? { initialPermission }
+          : {}),
+      };
       view.activeSessionId = sessionId;
       this.clearSubagentWatch(view);
       this.advanceBinding(clientId, view);
@@ -726,6 +763,7 @@ export class DaemonClientViewCoordinator {
         view,
         previousSessionId,
         previousPendingSessionId,
+        initialPermission: submitOptions.initialPermission,
         sessionId,
         generation: view.bindingGeneration,
         remaining: 0,
@@ -749,6 +787,7 @@ export class DaemonClientViewCoordinator {
           provisional.view.activeSessionId !== provisional.sessionId
         )
           return;
+        if (accepted) delete provisional.view.draftPermission;
         if (!accepted) {
           provisional.view.activeSessionId = provisional.previousSessionId;
           this.clearSubagentWatch(provisional.view);
@@ -773,6 +812,21 @@ export class DaemonClientViewCoordinator {
     clientId: string,
     invocation: ExecuteCommandInvocation,
   ): ExecuteCommandInvocation {
+    if (
+      invocation.commandId === "permission" ||
+      invocation.commandId === "mode.toggle"
+    ) {
+      const view = this.clientViews.get(clientId);
+      if (
+        !view ||
+        !invocation.sessionId ||
+        invocation.sessionId !== view.activeSessionId
+      )
+        throw new DaemonForbiddenError(
+          "Permission command requires the bound session",
+        );
+      this.permissionInvocations.add(invocation.clientInvocationId);
+    }
     const prepared = commandInvocationForClient(
       invocation,
       this.clientViews.get(clientId),
@@ -850,6 +904,14 @@ export class DaemonClientViewCoordinator {
         if (ownerClientId !== undefined) {
           this.interactionResponseStates.set(event.request.interactionId, {
             kind: "owned",
+            ...(event.request.clientInvocationId &&
+            this.permissionInvocations.has(event.request.clientInvocationId)
+              ? {
+                  bindingGeneration: this.commandBindingGenerations.get(
+                    event.request.clientInvocationId,
+                  ),
+                }
+              : {}),
             ownerClientId,
           });
         }
@@ -961,6 +1023,7 @@ export class DaemonClientViewCoordinator {
 
   completeCommandInvocation(clientInvocationId: string): void {
     const runId = this.commandRunsByInvocationId.get(clientInvocationId);
+    this.permissionInvocations.delete(clientInvocationId);
     this.commandOwnersByInvocationId.delete(clientInvocationId);
     this.commandBindingGenerations.delete(clientInvocationId);
     this.commandRunsByInvocationId.delete(clientInvocationId);
@@ -1005,6 +1068,7 @@ export class DaemonClientViewCoordinator {
   }
 
   resetRuntimeState(): void {
+    this.permissionInvocations.clear();
     this.commandOwnersByInvocationId.clear();
     this.commandOwnersByRunId.clear();
     this.commandRunsByInvocationId.clear();
@@ -1025,8 +1089,15 @@ export class DaemonClientViewCoordinator {
     if (state?.kind !== "owned" || state.ownerClientId !== clientId) {
       return undefined;
     }
+    if (
+      state.bindingGeneration !== undefined &&
+      this.clientViews.get(clientId)?.bindingGeneration !==
+        state.bindingGeneration
+    )
+      return undefined;
     const claimToken = createClaimToken();
     this.interactionResponseStates.set(interactionId, {
+      ...state,
       claimToken,
       kind: "claimed",
       ownerClientId: state.ownerClientId,
@@ -1041,6 +1112,7 @@ export class DaemonClientViewCoordinator {
     }
     this.interactionResponseStates.set(interactionId, {
       kind: "owned",
+      bindingGeneration: state.bindingGeneration,
       ownerClientId: state.ownerClientId,
     });
     return true;
@@ -1145,6 +1217,7 @@ export class DaemonClientViewCoordinator {
     }
     this.provisionalPromptBindings.delete(clientId);
     view.activeSessionId = sessionId;
+    delete view.draftPermission;
     this.clearSubagentWatch(view);
     this.advanceBinding(clientId, view);
     view.pendingSessionId = undefined;

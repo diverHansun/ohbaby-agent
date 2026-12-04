@@ -1,3 +1,4 @@
+import { isUiInitialPermission } from "ohbaby-sdk";
 import {
   inferConnectModelInterfaceProvider,
   isConnectModelInterfaceProvider,
@@ -180,6 +181,11 @@ export function permissionResponseFromBody(
 export function slashCommandInvocationFromBody(
   value: Record<string, unknown>,
 ): UiSlashCommandInvocation | undefined {
+  if (
+    value.initialPermission !== undefined &&
+    !isUiInitialPermission(value.initialPermission)
+  )
+    return undefined;
   const clientInvocationId = asNonEmptyString(value.clientInvocationId);
   const commandId = asNonEmptyString(value.commandId);
   const path = asStringArray(value.path);
@@ -210,6 +216,9 @@ export function slashCommandInvocationFromBody(
     argv,
     commandId,
     clientInvocationId,
+    ...(value.initialPermission && {
+      initialPermission: value.initialPermission,
+    }),
     ...(asNonEmptyString(value.clientRequestId)
       ? { clientRequestId: asNonEmptyString(value.clientRequestId) }
       : {}),

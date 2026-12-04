@@ -21,6 +21,7 @@ export type InProcessSessionManager = Pick<
       | "findReusableEmptyPrimary"
       | "incrementStats"
       | "recordWorkingDirectory"
+      | "readSettings"
       | "rename"
     >
   >;
@@ -49,6 +50,8 @@ export function sessionMetadataToUiSession(session: CoreSession): UiSession {
     id: session.id,
     messages: [],
     ...(session.sideChat ? { isSideChat: true } : {}),
+    executionMode: session.executionMode ?? "auto",
+    permissionLevel: session.permissionLevel ?? "default",
     reasoning: session.reasoning,
     modelEntryId: session.modelEntryId,
     workingDirectory: session.workingDirectory,
@@ -97,6 +100,8 @@ export function isReusableUiSession(
 ): boolean {
   return (
     !session.isSideChat &&
+    session.executionMode !== "plan" &&
+    session.permissionLevel !== "full-access" &&
     session.messages.length === 0 &&
     sameSessionDirectory(session.workingDirectory, projectRoot)
   );
@@ -111,6 +116,8 @@ function isReusableCoreSession(
     session !== undefined &&
     isUserFacingSession(session) &&
     session.status === "active" &&
+    session.executionMode !== "plan" &&
+    session.permissionLevel !== "full-access" &&
     session.stats.messageCount === 0 &&
     sameSessionDirectory(session.workingDirectory, projectRoot)
   );

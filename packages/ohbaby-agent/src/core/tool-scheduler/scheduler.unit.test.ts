@@ -37,6 +37,7 @@ import type {
   PermissionPort,
   Tool,
   ToolCallRequest,
+  ToolCallResult,
   ToolCallStatus,
   ToolExecutionContext,
   ToolExecutionEnvironment,
@@ -248,6 +249,73 @@ function createScheduler(
 }
 
 describe("ToolScheduler", () => {
+  it("executes A's file write while B in the same workspace still needs approval", async () => {
+    const workspace = await fs.mkdtemp(
+      path.join(os.tmpdir(), "ohbaby-session-write-"),
+    );
+    const sandbox = createHostLocalSandboxManager(workspace);
+    const [a, b] = await Promise.all([
+      sandbox.acquire("A"),
+      sandbox.acquire("B"),
+    ]);
+    const ask = vi.fn<PermissionPort["ask"]>().mockResolvedValue("reject");
+    const { scheduler } = createScheduler({
+      permission: { ask },
+      permissionState: createPermissionState({
+        bus: createBus(),
+        readSessionSettings: (id) => ({
+          mode: "auto",
+          level: id === "A" ? "full-access" : "default",
+        }),
+      }),
+    });
+    for (const tool of createBuiltinTools())
+      if (tool.name === "write") scheduler.register(tool);
+    function write(
+      sessionId: "A" | "B",
+      callId: string,
+    ): Promise<ToolCallResult> {
+      return scheduler.execute({
+        runId: "run-" + sessionId,
+        sessionId,
+        callId,
+        messageId: "message-" + callId,
+        toolName: "write",
+        environment: sessionId === "A" ? a : b,
+        params: {
+          file_path: path.join(workspace, sessionId),
+          content: sessionId,
+        },
+      });
+    }
+    try {
+      const [full, restricted] = await Promise.all([
+        write("A", "a"),
+        write("B", "b"),
+      ]);
+      expect(full.status).toBe("success");
+      expect(restricted.status).toBe("rejected");
+      expect(ask.mock.calls.map(([request]) => request.sessionId)).toEqual([
+        "B",
+      ]);
+      expect(await fs.readFile(path.join(workspace, "A"), "utf8")).toBe("A");
+      await expect(fs.access(path.join(workspace, "B"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      ask.mockResolvedValueOnce("once");
+      expect((await write("B", "retry")).status).toBe("success");
+      expect(await fs.readFile(path.join(workspace, "B"), "utf8")).toBe("B");
+      expect(ask.mock.calls.map(([request]) => request.sessionId)).toEqual([
+        "B",
+        "B",
+      ]);
+    } finally {
+      await Promise.all([a.release(), b.release()]);
+      await sandbox.dispose();
+      await fs.rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("spills oversized success and escaped failures, retaining available files and source metadata", async () => {
     const directory = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-result-")),

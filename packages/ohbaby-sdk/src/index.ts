@@ -1,4 +1,8 @@
-export type { DaemonStartupIntent } from "./contract/daemon-startup-intent.js";
+export {
+  isUiInitialPermission,
+  type UiInitialPermission,
+  type DaemonStartupIntent,
+} from "./contract/daemon-startup-intent.js";
 export type {
   UiSessionCreationResult,
   UiOpenedSideChat,

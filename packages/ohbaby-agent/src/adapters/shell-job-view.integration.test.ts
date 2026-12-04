@@ -81,8 +81,22 @@ describe("real persisted shell projections", () => {
       enableSnapshots: false,
     });
     try {
-      await client.setPermission({ level: "full-access" });
-      const { prompt } = await client.submitPromptAndWait("Create a child");
+      const childRequests: string[] = [];
+      client.subscribePermissionEvents((event) => {
+        if (event.type !== "permission.requested") return;
+        childRequests.push(event.request.sessionId);
+        void client.respondPermission(
+          event.request.id,
+          { choiceId: "allow_once" },
+          {
+            permissionEpoch: event.permissionEpoch,
+            rootSessionId: event.rootSessionId,
+          },
+        );
+      });
+      const { prompt } = await client.submitPromptAndWait("Create a child", {
+        initialPermission: { level: "full-access" },
+      });
       const root = prompt.sessionId;
       let subagentId = "";
       await vi.waitFor(
@@ -102,11 +116,15 @@ describe("real persisted shell projections", () => {
         },
         { timeout: 10000 },
       );
+      expect(childRequests).toHaveLength(1);
+      expect(childRequests).not.toContain(root);
       const conversation = await client.getSubagentConversationView({
         rootSessionId: root,
         subagentId,
       });
-      const find = (messages: typeof conversation.messages) =>
+      const find = (
+        messages: typeof conversation.messages,
+      ): (typeof conversation.messages)[number]["parts"] =>
         messages
           .flatMap((message) => message.parts)
           .filter(
@@ -199,8 +217,9 @@ describe("real persisted shell projections", () => {
       enableSnapshots: false,
     });
     try {
-      await client.setPermission({ level: "full-access" });
-      const { prompt } = await client.submitPromptAndWait("Run shell");
+      const { prompt } = await client.submitPromptAndWait("Run shell", {
+        initialPermission: { level: "full-access" },
+      });
       const root = prompt.sessionId;
       await vi.waitFor(
         async () => {

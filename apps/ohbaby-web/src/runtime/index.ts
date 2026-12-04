@@ -616,11 +616,13 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     readonly text: string;
   }): Promise<UiCommandCompletion> {
     const client = this.instance.requireClient();
+    const selection = this.instance.selection;
     const binding = this.store.getSnapshot().permissionSync.binding;
     const sessionId = input.sessionId ?? binding?.rootSessionId ?? undefined;
     const catalog = await client.listWebCommandsForRuntime();
     if (
       this.instance.client !== client ||
+      this.instance.selection !== selection ||
       this.store.getSnapshot().permissionSync.binding?.bindingGeneration !==
         binding?.bindingGeneration ||
       this.store.getSnapshot().permissionSync.binding?.permissionEpoch !==
@@ -647,7 +649,14 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     if (resolved.command.id === "new" || resolved.command.id === "resume") {
       this.instance.beginUserSelection();
     }
+    const initialPermission =
+      sessionId === undefined &&
+      (resolved.command.id.startsWith("skill.") ||
+        resolved.command.id === "status")
+        ? this.store.getSnapshot().draftPermission
+        : undefined;
     const invocation = {
+      ...(initialPermission ? { initialPermission } : {}),
       argumentMode: resolved.command.argumentMode,
       argv: resolved.argv,
       body: resolved.body,

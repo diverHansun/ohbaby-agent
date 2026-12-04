@@ -282,11 +282,21 @@ export class ClientSync {
     this.store.setConnectionState("connecting");
     this.store.setError(null);
     try {
-      await this.http.registerClient(
+      const registration = await this.http.registerClient(
         { startupIntent: this.config.startupIntent },
         { signal: this.lifecycleController.signal },
       );
       if (this.isClosed()) return;
+      this.store.setSessionSettingsSupported(
+        registration.sessionSettings === true,
+      );
+      if (
+        registration.rootSessionId === null &&
+        this.config.startupIntent?.initialPermission
+      )
+        this.store.setDraftPermission(
+          this.config.startupIntent.initialPermission,
+        );
       await this.events.start({
         onConnectionState: (state) => {
           if (this.closedValue) return;
@@ -477,6 +487,7 @@ export class ClientSync {
     binding: UiPermissionBinding & {
       readonly runtimeEpoch?: string;
       readonly sessionRecoveryVersion?: number;
+      readonly sessionSettings?: boolean;
       readonly subagentConversationVersion?: number;
     },
     fromHello = false,
@@ -501,6 +512,8 @@ export class ClientSync {
           previous.bindingGeneration > binding.bindingGeneration))
     )
       return;
+    if (fromHello)
+      this.store.setSessionSettingsSupported(binding.sessionSettings === true);
     const changed =
       previous?.rootSessionId !== binding.rootSessionId ||
       previous.bindingGeneration !== binding.bindingGeneration ||

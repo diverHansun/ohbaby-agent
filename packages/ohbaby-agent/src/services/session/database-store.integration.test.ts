@@ -58,6 +58,37 @@ afterEach(async () => {
 });
 
 describe("createDatabaseSessionStore", () => {
+  it("keeps settings by session across concurrent patches, renaming and restart", async () => {
+    const store = createDatabaseSessionStore();
+    await store.insert(createSession({ id: "A" }));
+    await store.insert(createSession({ id: "B" }));
+    expect(store.readSettings("A")).toEqual({ mode: "auto", level: "default" });
+    await Promise.all([
+      store.update("A", { executionMode: "plan" }),
+      store.update("A", { permissionLevel: "full-access" }),
+      store.update("A", { title: "renamed" }),
+    ]);
+    closeDatabase();
+    initDatabase({ dbPath: join(cleanupPaths[0], "agent.db") });
+    const reopened = createDatabaseSessionStore();
+    expect(reopened.readSettings("A")).toEqual({
+      mode: "plan",
+      level: "full-access",
+    });
+    expect(reopened.readSettings("B")).toEqual({
+      mode: "auto",
+      level: "default",
+    });
+    expect(() => reopened.readSettings("missing")).toThrow(
+      SessionNotFoundError,
+    );
+    await expect(reopened.get("A")).resolves.toMatchObject({
+      title: "renamed",
+      executionMode: "plan",
+      permissionLevel: "full-access",
+    });
+  });
+
   it("persists and clones sessions", async () => {
     const store = createDatabaseSessionStore();
     await store.insert(createSession());

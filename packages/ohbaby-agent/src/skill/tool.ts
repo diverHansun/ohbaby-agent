@@ -99,7 +99,7 @@ export function createFindSkillsTool(
       async execute(params, context): Promise<ToolExecutionResult> {
         const query = requiredString(params, "query");
         await registry.refresh?.();
-        const state = permissions?.getState();
+        const state = permissions?.getState(context.sessionId);
         const skills = (await registry.listModelInvocable()).filter(
           ({ name, disableModelInvocation }) =>
             !disableModelInvocation &&

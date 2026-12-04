@@ -879,11 +879,40 @@ export class BrowserDaemonClient implements UiBackendClient {
   async setPermission(
     input: Parameters<UiBackendClient["setPermission"]>[0],
   ): ReturnType<UiBackendClient["setPermission"]> {
+    const binding = this.sync.binding;
     const scope = this.sync.scopeTicket;
-    const { permission } = await this.http.setPermission(input);
-    if (!this.sync.closed && scope === this.sync.scopeTicket)
-      this.sync.store.setPermission(permission);
-    return permission;
+    const state = this.sync.sessionSync.getState();
+    if (!this.sync.store.getSnapshot().sessionSettingsSupported)
+      throw new Error("Update the daemon to change session settings");
+    if (
+      !binding ||
+      !input.sessionId ||
+      input.sessionId !== binding.rootSessionId ||
+      state.status !== "ready" ||
+      state.view?.session.id !== input.sessionId ||
+      state.view.bindingGeneration !== binding.bindingGeneration ||
+      state.view.version.runtimeEpoch !== binding.permissionEpoch ||
+      (input.mode !== undefined && !state.view.session.executionMode) ||
+      (input.level !== undefined && !state.view.session.permissionLevel)
+    )
+      throw new Error("Session permissions are unavailable for this selection");
+    try {
+      const { permission } = await this.http.setPermission({
+        ...input,
+        sessionId: input.sessionId,
+        context: {
+          permissionEpoch: binding.permissionEpoch,
+          rootSessionId: binding.rootSessionId,
+          bindingGeneration: binding.bindingGeneration,
+        },
+      });
+      return permission;
+    } finally {
+      // Only the versioned session view can change what the composer displays.
+      // If the event or write response was lost, read the scope again, once.
+      if (!this.sync.closed && scope === this.sync.scopeTicket)
+        this.sync.sessionSync.resync();
+    }
   }
 
   async abortRun(runId: string): ReturnType<UiBackendClient["abortRun"]> {

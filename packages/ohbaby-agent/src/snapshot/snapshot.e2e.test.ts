@@ -7,7 +7,6 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { config as loadDotenv } from "dotenv";
 import { afterEach, describe, expect, it } from "vitest";
-import type { UiEvent, UiSnapshot } from "ohbaby-sdk";
 import { createPersistentUiBackendClient } from "../adapters/ui-persistent.js";
 import {
   closeDatabase,
@@ -65,21 +64,6 @@ function readApiKeyEnvName(): string | undefined {
 
 function hasUsableApiKey(envName: string | undefined): boolean {
   return envName !== undefined && (process.env[envName]?.trim() ?? "") !== "";
-}
-
-function initialSnapshot(): UiSnapshot {
-  return {
-    activeSessionId: null,
-    permission: {
-      level: "full-access",
-      mode: "auto",
-      sessionRules: [],
-    },
-    permissions: [],
-    runs: [],
-    sessions: [],
-    status: { kind: "idle" },
-  };
 }
 
 async function tempDir(prefix: string): Promise<string> {
@@ -154,18 +138,9 @@ describeIfApiKey("snapshot API-backed E2E", () => {
     const client = createPersistentUiBackendClient({
       dbPath,
       enableSnapshots: true,
-      initialSnapshot: initialSnapshot(),
       snapshotService: service,
       storageRoot: path.join(root, "storage"),
       workdir,
-    });
-
-    client.subscribeEvents((event: UiEvent) => {
-      if (event.type === "permission.requested") {
-        void client.respondPermission(event.request.id, {
-          choiceId: "allow_once",
-        });
-      }
     });
 
     await client.submitPromptAndWait(
@@ -175,6 +150,7 @@ describeIfApiKey("snapshot API-backed E2E", () => {
         TARGET_CONTENT,
         "Do not create any other files. After the tool succeeds, reply with done.",
       ].join("\n"),
+      { initialPermission: { level: "full-access" } },
     );
 
     await expect(

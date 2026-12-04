@@ -167,7 +167,6 @@ describe("conversation copies through the persistent backend", () => {
   it.skipIf(process.platform === "win32")(
     "wakes an idle session once with the persisted background result",
     async () => {
-      await client.setPermission({ level: "full-access" });
       calls.push({
         name: "bash",
         args: {
@@ -177,6 +176,7 @@ describe("conversation copies through the persistent backend", () => {
       });
       const { prompt } = await client.submitPromptAndWait(
         "start background task",
+        { initialPermission: { level: "full-access" } },
       );
       await vi.waitFor(
         () => {
@@ -217,7 +217,6 @@ describe("conversation copies through the persistent backend", () => {
   it.skipIf(process.platform === "win32")(
     "wakes the owning session after another session becomes active",
     async () => {
-      await client.setPermission({ level: "full-access" });
       calls.push({
         name: "bash",
         args: {
@@ -227,6 +226,7 @@ describe("conversation copies through the persistent backend", () => {
       });
       const { prompt } = await client.submitPromptAndWait(
         "start background job",
+        { initialPermission: { level: "full-access" } },
       );
       const other = await client.createSession();
       await client.submitPromptAndWait("switch session", {
@@ -253,7 +253,6 @@ describe("conversation copies through the persistent backend", () => {
   it.skipIf(process.platform === "win32")(
     "delivers a result into an already running turn without an extra wake",
     async () => {
-      await client.setPermission({ level: "full-access" });
       let release!: () => void;
       holdNextAnswer = new Promise<void>((resolve) => {
         release = resolve;
@@ -267,6 +266,7 @@ describe("conversation copies through the persistent backend", () => {
       });
       const prompt = await client.submitPromptAccepted(
         "start and keep working",
+        { initialPermission: { level: "full-access" } },
       );
       try {
         await vi.waitFor(
@@ -689,7 +689,6 @@ describe("conversation copies through the persistent backend", () => {
   it.skipIf(process.platform === "win32")(
     "leaves history visible on cleanup failure and retries after stopping the detached process",
     async () => {
-      await client.setPermission({ level: "full-access" });
       calls.push({
         name: "bash",
         args: {
@@ -699,6 +698,7 @@ describe("conversation copies through the persistent backend", () => {
       });
       const { prompt } = await client.submitPromptAndWait(
         "start a background process",
+        { initialPermission: { level: "full-access" } },
       );
       const { runId, promptId, sessionId } = prompt;
       if (!runId) throw new Error("Expected a completed turn");
@@ -755,12 +755,13 @@ describe("conversation copies through the persistent backend", () => {
   it.skipIf(process.platform === "win32")(
     "records rewound when an active foreground bash is interrupted by rewind",
     async () => {
-      await client.setPermission({ level: "full-access" });
       calls.push({
         name: "bash",
         args: { command: "echo $$ > foreground-rewind.pid; exec sleep 30" },
       });
-      const prompt = await client.submitPromptAccepted("run foreground");
+      const prompt = await client.submitPromptAccepted("run foreground", {
+        initialPermission: { level: "full-access" },
+      });
       const readPid = async (): Promise<number> =>
         Number(
           await readFile(join(directory, "foreground-rewind.pid"), "utf8"),
@@ -1311,7 +1312,6 @@ describe("conversation copies through the persistent backend", () => {
   it("writes relative files into the main owner's scratch for two unbound sessions and a side chat", async () => {
     const defaultDirectory = await ensureDefaultDirectory();
     const backend = (peer = open(defaultDirectory));
-    await backend.setPermission({ level: "full-access" });
     const writeRelative = async (
       sessionId: string,
       file: string,
@@ -1319,6 +1319,7 @@ describe("conversation copies through the persistent backend", () => {
     ): Promise<void> => {
       calls.push({ name: "write", args: { file_path: file, content } });
       const { prompt } = await backend.submitPromptAndWait("write the file", {
+        initialPermission: { level: "full-access" },
         sessionId,
       });
       expect(prompt.status).toBe("succeeded");
@@ -1328,6 +1329,10 @@ describe("conversation copies through the persistent backend", () => {
     await writeRelative(a, "result.csv", "first");
     await writeRelative(b, "result.csv", "second");
     const { sideChatId } = await backend.openSideChat({ mainSessionId: a });
+    await backend.setPermission({
+      sessionId: sideChatId,
+      level: "full-access",
+    });
     await writeRelative(sideChatId, "side.txt", "from side");
 
     const scratchA = join(resolveSessionStorageDir(a), "scratch");
@@ -1389,7 +1394,7 @@ describe("conversation copies through the persistent backend", () => {
         ),
       ).toBe(true);
       expect(view.todos).toContainEqual(expect.objectContaining({ sessionId }));
-      expect(view.permission?.sessionRules).toContainEqual(
+      expect(view.permission?.sessionRules).not.toContainEqual(
         expect.objectContaining({ sessionId }),
       );
       expect(
@@ -1411,7 +1416,7 @@ describe("conversation copies through the persistent backend", () => {
       );
   });
 
-  it("inherits approvals and archives open side chats in their owning workspaces after a move", async () => {
+  it("asks separately and archives open side chats in their owning workspaces after a move", async () => {
     for (const subdir of ["shared", "private"])
       await mkdir(join(directory, subdir));
     const write = (dir: string): void => {
@@ -1438,10 +1443,15 @@ describe("conversation copies through the persistent backend", () => {
       mainSessionId: main.sessionId,
     });
     write("shared");
-    expect(
-      (await client.submitPromptAndWait("repeat write", { sessionId })).prompt
-        .status,
-    ).toBe("succeeded");
+    const repeated = await client.submitPromptAccepted("repeat write", {
+      sessionId,
+    });
+    const sideApproval = await waitApproval();
+    expect(sideApproval.sessionId).toBe(sessionId);
+    await client.respondPermission(sideApproval.id, { choiceId: "allow_once" });
+    expect((await client.waitForPrompt(repeated.promptId)).prompt.status).toBe(
+      "succeeded",
+    );
     let sideShellPid: number | undefined;
     if (process.platform !== "win32") {
       calls.push({
@@ -1565,7 +1575,6 @@ describe("conversation copies through the persistent backend", () => {
   it.skipIf(process.platform === "win32")(
     "does not stop main jobs when a side chat has a foreign owner",
     async () => {
-      await client.setPermission({ level: "full-access" });
       calls.push({
         name: "bash",
         args: {
@@ -1574,7 +1583,9 @@ describe("conversation copies through the persistent backend", () => {
         },
       });
       const mainSessionId = (
-        await client.submitPromptAndWait("start main shell")
+        await client.submitPromptAndWait("start main shell", {
+          initialPermission: { level: "full-access" },
+        })
       ).prompt.sessionId;
       const readPid = async (): Promise<number> =>
         Number(await readFile(join(directory, "preflight-shell.pid"), "utf8"));

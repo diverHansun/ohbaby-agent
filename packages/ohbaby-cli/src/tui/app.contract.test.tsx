@@ -65,6 +65,8 @@ function snapshot(): UiSnapshot {
       {
         createdAt: "2026-05-14T00:00:00.000Z",
         id: "session_1",
+        executionMode: "auto",
+        permissionLevel: "default",
         messages: [
           {
             createdAt: "2026-05-14T00:00:01.000Z",
@@ -1516,31 +1518,36 @@ describe("OhbabyTerminalApp", () => {
     );
 
     await flush();
-    expect(app.lastFrame()).toContain("auto/default");
+    expect(app.lastFrame()).toContain("Auto · Ask");
     expect(app.lastFrame()).not.toContain("session_1");
     expect(app.lastFrame()).toContain("4% 38.4k/1m");
     expect(app.lastFrame()).not.toContain("status: idle | session:");
 
+    if (!client.getSessionView) throw new Error("Missing session view");
+    const view = await client.getSessionView({ sessionId: "session_1" });
     client.emit({
-      permission: {
-        level: "full-access",
-        mode: "plan",
-        sessionRules: [],
+      type: "session.changed",
+      version: {
+        ...view.version,
+        sessionRevision: view.version.sessionRevision + 1,
       },
-      previousPermission: {
-        level: "default",
-        mode: "auto",
-        sessionRules: [],
+      session: {
+        ...view.session,
+        executionMode: "plan",
+        permissionLevel: "full-access",
       },
-      timestamp: 1,
+    });
+    client.emit({
       type: "permission.updated",
+      sessionId: "session_1",
+      permission: { level: "default", mode: "auto", sessionRules: [] },
     });
     await flush();
 
-    expect(app.lastFrame()).toContain("plan/full-access");
+    expect(app.lastFrame()).toContain("Plan · Full access");
   });
 
-  it("toggles permission mode with Shift+Tab", async () => {
+  it("toggles execution mode with Shift+Tab", async () => {
     const client = createFakeClient({
       ...snapshot(),
       permission: {
@@ -1563,8 +1570,8 @@ describe("OhbabyTerminalApp", () => {
     expect(client.executeCommand).toHaveBeenCalledWith(
       expect.objectContaining({
         argv: [],
-        commandId: "permission.toggle-mode",
-        path: ["permission", "toggle-mode"],
+        commandId: "mode.toggle",
+        path: ["mode", "toggle"],
         raw: "<shift-tab>",
         sessionId: "session_1",
         surface: "tui",
@@ -1592,6 +1599,8 @@ describe("OhbabyTerminalApp", () => {
       session: {
         createdAt: "2026-05-14T00:00:00.000Z",
         id: "session_stream",
+        executionMode: "auto",
+        permissionLevel: "default",
         messages: [],
         title: "Streaming",
         updatedAt: "2026-05-14T00:00:00.000Z",
@@ -1657,7 +1666,7 @@ describe("OhbabyTerminalApp", () => {
     expect(app.lastFrame()).toContain("Hello");
     expect(app.lastFrame()).not.toContain("Hellolo");
     expect(app.lastFrame()).not.toContain("ohbaby");
-    expect(app.lastFrame()).toContain("auto/default");
+    expect(app.lastFrame()).toContain("Auto · Ask");
     expect(app.lastFrame()).not.toContain("session_stream");
     expect(app.lastFrame()).not.toContain("status: idle | session:");
   });
@@ -1842,7 +1851,7 @@ describe("OhbabyTerminalApp", () => {
     );
 
     await flush();
-    expect(app.lastFrame()).toContain("auto/default");
+    expect(app.lastFrame()).toContain("Auto · Ask");
     expect(app.lastFrame()).not.toContain("session_1");
     expect(app.lastFrame()).not.toContain("status: running");
     expect(app.lastFrame()).not.toContain("run_raw_123");
@@ -1916,7 +1925,7 @@ describe("OhbabyTerminalApp", () => {
 
     await waitForFrame(app, (frame) => frame.includes("provider failed"));
     expect(app.lastFrame()).toContain("PROVIDER_FAILED");
-    expect(app.lastFrame()).toContain("auto/default");
+    expect(app.lastFrame()).toContain("Auto · Ask");
     expect(app.lastFrame()).not.toContain("session_1");
   });
 
@@ -2980,7 +2989,7 @@ describe("OhbabyTerminalApp", () => {
     expect(app.lastFrame()).not.toContain(
       "Source history before failed switch",
     );
-    expect(app.lastFrame()).toContain("auto/default");
+    expect(app.lastFrame()).not.toContain("Auto · Ask");
     expect(client.getSessionView).toHaveBeenLastCalledWith(
       expect.objectContaining({ sessionId: "session_2" }),
     );
@@ -3064,7 +3073,7 @@ describe("OhbabyTerminalApp", () => {
     expect(app.lastFrame()).not.toContain(
       "Source history before mismatched switch",
     );
-    expect(app.lastFrame()).toContain("auto/default");
+    expect(app.lastFrame()).not.toContain("Auto · Ask");
     expect(client.getSessionView).toHaveBeenLastCalledWith(
       expect.objectContaining({ sessionId: "session_2" }),
     );
@@ -3495,11 +3504,8 @@ describe("OhbabyTerminalApp", () => {
             label: "GLM 5.1",
             provider: "zhipu",
           },
-          permission: {
-            level: "default",
-            mode: "auto",
-            sessionRules: [],
-          },
+          executionMode: "plan",
+          permissionLevel: "full-access",
           promptCacheUsage: {
             accountedInputTokens: 2_000,
             cacheReadShare: 0.4,
@@ -3527,6 +3533,8 @@ describe("OhbabyTerminalApp", () => {
         nextFrame.includes("Runtime") &&
         nextFrame.includes("idle"),
     );
+    expect(frame).toMatch(/Mode\s+Plan/);
+    expect(frame).toMatch(/Permission\s+Full access/);
     expect(frame).toContain("38.4K / 1M (4%)");
     expect(frame).toContain("Cache      last request 0% · session 40%");
     expect(frame).toContain("Log");
@@ -4495,19 +4503,19 @@ describe("OhbabyTerminalApp", () => {
     await sendConnectKey(app, "\r");
     await sendConnectKey(app, "s");
     expect(app.lastFrame() ?? "").toMatch(/API key value\s+optional \*/u);
-    await sendConnectKey(app, "k");
+    await sendConnectKey(app, "q");
     expect(app.lastFrame() ?? "").toMatch(/API key value\s+optional \*{2}/u);
     await sendConnectKey(app, "1");
 
     const typedFrame = app.lastFrame() ?? "";
     expect(typedFrame).toMatch(/API key value\s+optional \*{3}/u);
-    expect(typedFrame).not.toContain("sk1");
+    expect(typedFrame).not.toContain("sq1");
 
     await sendConnectKey(app, "\b");
     const deletedFrame = app.lastFrame() ?? "";
     expect(deletedFrame).toMatch(/API key value\s+optional \*{2}/u);
     expect(deletedFrame).not.toMatch(/API key value\s+optional \*{3}/u);
-    expect(deletedFrame).not.toContain("sk");
+    expect(deletedFrame).not.toContain("sq");
     app.unmount();
   });
 

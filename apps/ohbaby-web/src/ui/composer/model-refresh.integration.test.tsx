@@ -7,7 +7,7 @@ import { createMockSettingsApi } from "../../dev/mock-settings.js";
 import { SettingsLayer } from "../../runtime/settings-layer.js";
 import { AUTO_LIMITS } from "../../runtime/model-limits.test-support.js";
 import { resolveModelEntry, useSettingsModels } from "./model-choice.js";
-import { ComposerMoreMenu } from "./ComposerMoreMenu.js";
+import { PermissionPolicyControl } from "../permissions/PermissionPolicyControl.js";
 import { ModelMenu } from "./ModelMenu.js";
 import {
   useReasoning,
@@ -470,10 +470,10 @@ it.each(["detecting", "unknown"] as const)(
       return (
         <>
           {menu(settings, { reasoning: state })}
-          <ComposerMoreMenu
-            permissionLevel="default"
-            permissionDisabled={false}
-            onSetPermission={() => undefined}
+          <PermissionPolicyControl
+            level="default"
+            disabled={false}
+            onSelectLevel={() => undefined}
           />
         </>
       );
@@ -496,7 +496,7 @@ it.each(["detecting", "unknown"] as const)(
         );
     });
     expect(document.querySelector(".ohb-model-menu")).toBeNull();
-    // Phones keep only Full access in More (D37).
+    // More opens the same permission card on phones.
     act(() => {
       document
         .querySelector<HTMLButtonElement>("[aria-label='More controls']")

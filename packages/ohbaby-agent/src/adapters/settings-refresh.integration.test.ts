@@ -615,8 +615,8 @@ describe("settings propagation through the shared production backend", () => {
       clients.push(client);
       let other: Promise<unknown> | undefined;
       try {
-        await client.setPermission({ level: "full-access" });
         const b = await client.submitPromptAndWait("Start task", {
+          initialPermission: { level: "full-access" },
           sessionId: "session-b",
         });
         expect(b.prompt.status).toBe("succeeded");
@@ -737,8 +737,8 @@ describe("settings propagation through the shared production backend", () => {
       llmClient: scripted,
     });
     clients.push(client);
-    await client.setPermission({ level: "full-access" });
     const first = await client.submitPromptAndWait("Start a background job", {
+      initialPermission: { level: "full-access" },
       sessionId: "normal",
     });
     expect(first.prompt.status).toBe("succeeded");

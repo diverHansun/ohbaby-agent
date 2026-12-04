@@ -1,4 +1,4 @@
-import { isUserFacingSession } from "./types.js";
+import { effectiveSessionSettings, isUserFacingSession } from "./types.js";
 import {
   getDatabase,
   runWriteTransaction,
@@ -21,6 +21,7 @@ import type {
   ListSessionOptions,
   Session,
   SessionWorkingDirectoryInput,
+  SessionSettings,
   SessionStore,
 } from "./types.js";
 
@@ -41,7 +42,7 @@ export interface SessionRow {
   readonly data: string;
 }
 
-export interface SessionData {
+export interface SessionData extends SessionSettings {
   readonly fork?: Session["fork"];
   readonly sideChat?: Session["sideChat"];
   readonly reasoning?: Session["reasoning"];
@@ -203,6 +204,8 @@ function encodeData(session: Session): string {
   const data: SessionData = {
     fork: session.fork,
     sideChat: session.sideChat,
+    executionMode: session.executionMode,
+    permissionLevel: session.permissionLevel,
     reasoning: session.reasoning,
     modelEntryId: session.modelEntryId,
     childrenIds: session.childrenIds,
@@ -211,7 +214,7 @@ function encodeData(session: Session): string {
   return JSON.stringify(data);
 }
 
-function decodeData(row: SessionRow): SessionData {
+function decodeData(row: Pick<SessionRow, "data">): SessionData {
   return JSON.parse(row.data) as SessionData;
 }
 
@@ -239,6 +242,8 @@ export function rowToSession(row: SessionRow): Session {
     parentId: row.parent_id ?? undefined,
     ...(data.fork ? { fork: data.fork } : {}),
     ...(data.sideChat ? { sideChat: data.sideChat } : {}),
+    executionMode: data.executionMode,
+    permissionLevel: data.permissionLevel,
     reasoning: data.reasoning,
     modelEntryId: data.modelEntryId,
     childrenIds: data.childrenIds ?? [],
@@ -270,6 +275,9 @@ export function createDatabaseSessionStore(
 ): SessionStore {
   const db = options.db ?? getDatabase();
   let activeTransaction = false;
+  const settingsRow = db.prepare<Pick<SessionRow, "data">>(
+    `SELECT data FROM ${schema.session.tableName} WHERE id = ?`,
+  );
 
   function insertRow(session: Session): void {
     try {
@@ -462,6 +470,17 @@ export function createDatabaseSessionStore(
 
   function createStore(transaction?: SessionTransactionState): SessionStore {
     const store: SessionStore = {
+      readSettings(sessionId) {
+        if (transaction) {
+          const session = getTransactionSession(transaction, sessionId);
+          if (!session) throw new SessionNotFoundError(sessionId);
+          return effectiveSessionSettings(session);
+        }
+        const row = settingsRow.get(sessionId);
+        if (!row) throw new SessionNotFoundError(sessionId);
+        return effectiveSessionSettings(decodeData(row));
+      },
+
       insert(session: Session): Promise<void> {
         return withWriteBoundary(() => {
           if (transaction) {

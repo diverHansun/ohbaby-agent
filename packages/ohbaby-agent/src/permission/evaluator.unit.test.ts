@@ -1,24 +1,23 @@
 import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { assert, describe, expect, it, vi } from "vitest";
 import { createBuiltinTools } from "../tools/builtin.js";
+import { createBus } from "../bus/index.js";
+import { createPermissionState } from "./state.js";
 import { evaluatePermission } from "./evaluator.js";
 import type {
   Level,
-  Mode,
   PermissionCall,
   PermissionRule,
   PermissionState,
 } from "./types.js";
 
 function state(input: {
-  readonly mode: Mode;
   readonly level: Level;
   readonly rules?: readonly PermissionRule[];
   readonly sessionId?: string;
 }): PermissionState {
   return {
     level: input.level,
-    mode: input.mode,
     sessionRules: new Map(
       input.rules ? [[input.sessionId ?? "session_1", input.rules]] : [],
     ),
@@ -76,7 +75,7 @@ describe("permission evaluator", () => {
       const tool = registeredTools.find((candidate) => candidate.name === name);
       assert(tool?.category === category);
       const request = { ...call(tool.name), category: tool.category };
-      const defaults = { level: "default", mode: "auto" } as const;
+      const defaults = { level: "default" } as const;
       expect(evaluatePermission(request, state(defaults)).type).toBe("allow");
       expect(
         evaluatePermission(
@@ -92,10 +91,7 @@ describe("permission evaluator", () => {
 
   it("requires approval for an unknown tool at the default level", () => {
     expect(
-      evaluatePermission(
-        call("custom_tool"),
-        state({ level: "default", mode: "auto" }),
-      ),
+      evaluatePermission(call("custom_tool"), state({ level: "default" })),
     ).toMatchObject({
       type: "ask",
       reason: "Write tool requires confirmation: custom_tool",
@@ -108,7 +104,7 @@ describe("permission evaluator", () => {
       const permissionCall = { ...call("task"), category: "write" as const };
       const permissionState = state({
         level: "default",
-        mode: "auto",
+
         rules: [rule({ tool: legacyName })],
       });
       // A category requiring approval makes an accidental migrated allow observable.
@@ -120,7 +116,7 @@ describe("permission evaluator", () => {
           permissionCall,
           state({
             level: "default",
-            mode: "auto",
+
             rules: [rule({ tool: "task" })],
           }),
           legacyName,
@@ -164,8 +160,15 @@ describe("permission evaluator", () => {
   ] as const)(
     "mode=%s level=%s call=%j -> %s",
     (mode, level, permissionCall, expected) => {
+      const settings = createPermissionState({
+        bus: createBus(),
+        readSessionSettings: () => ({ level, mode }),
+      });
       expect(
-        evaluatePermission(permissionCall, state({ level, mode })).type,
+        evaluatePermission(
+          permissionCall,
+          settings.getState(permissionCall.sessionId),
+        ).type,
       ).toBe(expected);
     },
   );
@@ -182,7 +185,6 @@ describe("permission evaluator", () => {
         evaluatePermission(
           resource,
           state({
-            mode: "auto",
             level: "default",
             rules: [
               { tool, pattern: "review", scope: "session", decision: "deny" },
@@ -205,7 +207,6 @@ describe("permission evaluator", () => {
         evaluatePermission(
           read,
           state({
-            mode: "auto",
             level: "default",
             rules: [
               { tool: "read", pattern, scope: "session", decision: "deny" },
@@ -217,7 +218,7 @@ describe("permission evaluator", () => {
   );
 
   it("allows complete readonly commands, respects deny rules and keeps incomplete commands one-shot", async () => {
-    const defaults = { level: "default", mode: "auto" } as const;
+    const defaults = { level: "default" } as const;
     const readonly = {
       ...call("bash", { command: "ls" }),
       shellAnalysis: await analyzeShellCommand("ls", "bash"),
@@ -261,7 +262,7 @@ describe("permission evaluator", () => {
   it("includes actionable reasons for skill and shell asks", async () => {
     const skillDecision = evaluatePermission(
       call("skill", { name: "review" }),
-      state({ level: "default", mode: "auto" }),
+      state({ level: "default" }),
     );
     expect(skillDecision.type).toBe("ask");
     expect(skillDecision.reason).toMatch(/review/);
@@ -271,7 +272,7 @@ describe("permission evaluator", () => {
         ...call("bash", { command: "rm -rf foo" }),
         shellAnalysis: await analyzeShellCommand("rm -rf foo", "bash"),
       },
-      state({ level: "default", mode: "auto" }),
+      state({ level: "default" }),
     );
     expect(bashDecision.type).toBe("ask");
     expect(bashDecision.reason).toMatch(/dangerous/i);
@@ -289,13 +290,13 @@ describe("permission evaluator", () => {
     expect(
       evaluatePermission(
         call("edit", { file_path: "src/a.ts" }),
-        state({ level: "default", mode: "auto", rules: [allowSrc] }),
+        state({ level: "default", rules: [allowSrc] }),
       ),
     ).toEqual({ type: "allow" });
     expect(
       evaluatePermission(
         call("edit", { file_path: "lib/a.ts" }),
-        state({ level: "default", mode: "auto", rules: [allowSrc] }),
+        state({ level: "default", rules: [allowSrc] }),
       ).type,
     ).toBe("ask");
     expect(
@@ -304,13 +305,13 @@ describe("permission evaluator", () => {
           ...call("bash", { command: "rm -rf foo" }),
           shellAnalysis: await analyzeShellCommand("rm -rf foo", "bash"),
         },
-        state({ level: "full-access", mode: "auto", rules: [denyRm] }),
+        state({ level: "full-access", rules: [denyRm] }),
       ),
     ).toEqual({ reason: "blocked rm", type: "deny" });
     expect(
       evaluatePermission(
         call("edit", { file_path: "src/a.ts" }),
-        state({ level: "full-access", mode: "plan", rules: [allowSrc] }),
+        state({ level: "full-access", rules: [allowSrc] }),
       ).type,
     ).toBe("allow");
   });
@@ -320,7 +321,7 @@ describe("permission evaluator", () => {
       call("sensitive_path", { path: "C:/Windows/System32/config/SAM" }),
       state({
         level: "default",
-        mode: "auto",
+
         rules: [rule({ tool: "sensitive_path" })],
       }),
     );
@@ -335,7 +336,7 @@ describe("permission evaluator", () => {
   it("keeps session rules isolated by session id", () => {
     const permissionState = state({
       level: "default",
-      mode: "auto",
+
       rules: [rule({ pattern: "src/**", tool: "edit" })],
       sessionId: "session_a",
     });

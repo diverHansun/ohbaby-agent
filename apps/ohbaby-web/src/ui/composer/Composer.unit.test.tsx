@@ -83,7 +83,7 @@ function fixture(overrides: Partial<ComponentProps<typeof Composer>> = {}): {
         },
       ],
     }),
-    onSetPermission: vi.fn(),
+    onChangeMode: vi.fn(),
     onStructuredCommand: vi.fn(),
     onStop: vi.fn(),
     onOpenModelSettings: vi.fn(),

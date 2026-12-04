@@ -542,7 +542,7 @@ it("interrupts a blocking task output wait and keeps its result before the user 
   const client = open(directory);
   try {
     const { id: sessionId } = await client.createSession();
-    await client.setPermission({ level: "full-access" });
+    await client.setPermission({ sessionId, level: "full-access" });
     const start = await client.submitPromptAccepted(
       "wait for a background job",
       { sessionId },

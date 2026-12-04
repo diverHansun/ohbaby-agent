@@ -18,7 +18,6 @@ export function renderStatusPanel(data: Record<string, unknown>): string {
     row("Runtime", getString(data, "status") ?? "unknown"),
   ];
   const sessionId = getString(data, "sessionId");
-  const permission = formatPermission(getRecord(data, "permission"));
   const model = formatModelLabel(getRecord(data, "model"));
   const tools = formatTools(getRecord(data, "tools"));
   const mcps = formatMcps(getRecord(data, "mcps"));
@@ -28,12 +27,14 @@ export function renderStatusPanel(data: Record<string, unknown>): string {
     getRecord(data, "promptCacheUsage"),
   );
 
-  if (sessionId) {
-    rows.push(row("Session", sessionId));
-  }
-  if (permission) {
-    rows.push(row("Permission", permission));
-  }
+  rows.push(
+    row(
+      "Session",
+      sessionId ?? (data.sessionId === null ? "Draft" : "Unavailable"),
+    ),
+  );
+  rows.push(row("Mode", executionModeLabel(data.executionMode)));
+  rows.push(row("Permission", permissionLevelLabel(data.permissionLevel)));
   if (model) {
     rows.push(row("Model", model));
   }
@@ -182,15 +183,16 @@ function formatModelLabel(
   return getString(model, "label") ?? getString(model, "id");
 }
 
-function formatPermission(
-  permission: Record<string, unknown> | undefined,
-): string | undefined {
-  if (!permission) {
-    return undefined;
-  }
-  const mode = getString(permission, "mode");
-  const level = getString(permission, "level");
-  return mode && level ? `${mode} / ${level}` : undefined;
+export function executionModeLabel(mode: unknown): string {
+  if (mode === "auto") return "Auto";
+  if (mode === "plan") return "Plan";
+  return "Unavailable";
+}
+
+export function permissionLevelLabel(level: unknown): string {
+  if (level === "default") return "Ask";
+  if (level === "full-access") return "Full access";
+  return "Unavailable";
 }
 
 function formatTools(

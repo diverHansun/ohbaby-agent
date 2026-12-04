@@ -205,6 +205,9 @@ async function executeSkillCommand(
     sessionId: invocation.sessionId,
     clientRequestId: invocation.clientRequestId,
     namingSource,
+    ...(invocation.initialPermission
+      ? { initialPermission: invocation.initialPermission }
+      : {}),
   });
 }
 

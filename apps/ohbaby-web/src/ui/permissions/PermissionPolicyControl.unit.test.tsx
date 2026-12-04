@@ -19,13 +19,13 @@ it("closes on a second pointer click on the permission trigger", () => {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  const onSetPermission = vi.fn();
+  const onSelectLevel = vi.fn();
   act(() => {
     root?.render(
       <PermissionPolicyControl
         level="default"
         disabled={false}
-        onSetPermission={onSetPermission}
+        onSelectLevel={onSelectLevel}
       />,
     );
   });
@@ -48,7 +48,7 @@ it("closes on a second pointer click on the permission trigger", () => {
   clickTrigger();
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  expect(onSetPermission).not.toHaveBeenCalled();
+  expect(onSelectLevel).not.toHaveBeenCalled();
 
   clickTrigger();
   expect(document.querySelector('[role="menu"]')).not.toBeNull();

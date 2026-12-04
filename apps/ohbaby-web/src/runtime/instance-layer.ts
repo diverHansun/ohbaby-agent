@@ -94,6 +94,8 @@ export class InstanceLayer {
   /** An explicit user selection wins over any pending restore. */
   beginUserSelection(): number {
     this.selectionGeneration += 1;
+    if (this.store.getSnapshot().draftPermission)
+      this.store.setDraftPermission(undefined);
     this.startupIntentSpent = true;
     this.pendingRestore = null;
     return this.selectionGeneration;

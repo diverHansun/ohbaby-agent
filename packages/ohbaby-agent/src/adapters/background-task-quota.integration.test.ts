@@ -156,9 +156,21 @@ it.skipIf(process.platform === "win32")(
         llmClient,
         enableSnapshots: false,
       });
-      await client.setPermission({ level: "full-access" });
+      const backend = client;
+      backend.subscribePermissionEvents((event) => {
+        if (event.type === "permission.requested")
+          void backend.respondPermission(
+            event.request.id,
+            { choiceId: "allow_once" },
+            {
+              rootSessionId: event.rootSessionId,
+              permissionEpoch: event.permissionEpoch,
+            },
+          );
+      });
       const { prompt } = await client.submitPromptAndWait(
         "Exercise configured background limits and start both children.",
+        { initialPermission: { level: "full-access" } },
       );
       const store = new DatabaseShellJobStore();
       await vi.waitFor(

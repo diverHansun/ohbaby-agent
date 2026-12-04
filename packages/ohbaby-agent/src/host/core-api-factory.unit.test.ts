@@ -216,18 +216,7 @@ describe("buildCoreAPIImpl", () => {
     const result = api.callbacks.subscribeEvents(handler);
 
     expect(createPersistentUiBackendClient).toHaveBeenCalledWith({
-      initialSnapshot: {
-        activeSessionId: null,
-        permission: {
-          level: "full-access",
-          mode: "plan",
-          sessionRules: [],
-        },
-        permissions: [],
-        runs: [],
-        sessions: [],
-        status: { kind: "idle" },
-      },
+      startupPermission: { level: "full-access", mode: "plan" },
     });
     expect(submitPromptAccepted).toHaveBeenCalledWith("hello", {});
     expect(waitForPrompt).toHaveBeenCalledWith("prompt_1", {

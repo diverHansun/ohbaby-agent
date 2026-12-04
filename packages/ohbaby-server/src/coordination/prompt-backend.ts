@@ -305,6 +305,7 @@ export async function executeCommandForClient(input: {
       options: {
         sessionId: invocation.sessionId,
         clientRequestId: invocation.clientRequestId,
+        initialPermission: invocation.initialPermission,
       },
       text: invocation.raw,
     });
@@ -312,6 +313,7 @@ export async function executeCommandForClient(input: {
       const completion = await input.backend.executeCommand({
         ...invocation,
         sessionId: started.options?.sessionId,
+        initialPermission: started.options?.initialPermission,
       });
       const receipt = completion.promptReceipt;
       started.finishAdmission(receipt !== undefined);

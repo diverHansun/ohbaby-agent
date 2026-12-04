@@ -67,7 +67,19 @@ export class ClientCommands {
       throw Object.assign(new Error(message), { commandFeedback: true });
     };
     if (skill && clientRequestId) {
-      if (!binding || !this.sync.recoverySupported)
+      if (
+        invocation.initialPermission &&
+        !invocation.sessionId &&
+        !store.getSnapshot().sessionSettingsSupported
+      )
+        return rejectLocally(
+          "Update the daemon to apply this draft's settings",
+        );
+      if (
+        store.getSnapshot().connectionState !== "live" ||
+        !binding ||
+        !this.sync.recoverySupported
+      )
         return rejectLocally("Session is not synchronized");
       if (
         this.prompts.isUnknown(clientRequestId) ||

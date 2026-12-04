@@ -1,7 +1,7 @@
 import { unwatchFile, watchFile, type Stats } from "node:fs";
 import { getModelJsonPath } from "../config/llm/loaders.js";
 import type { UiCommandRecorder } from "./command-record.js";
-import type { CoreAPI, SDKAPI, UiSnapshot } from "ohbaby-sdk";
+import type { CoreAPI, SDKAPI } from "ohbaby-sdk";
 import {
   closePersistentUiBackendDatabase,
   createPersistentUiBackendClient,
@@ -53,27 +53,6 @@ export interface CoreApiHost {
   readonly dispose: (options?: ShutdownOptions) => Promise<void>;
 }
 
-function initialSnapshotFromOptions(
-  options: CoreApiFactoryOptions,
-): UiSnapshot | undefined {
-  if (!options.mode && !options.permission) {
-    return undefined;
-  }
-
-  return {
-    activeSessionId: null,
-    permission: {
-      level: options.permission ?? "default",
-      mode: options.mode ?? "auto",
-      sessionRules: [],
-    },
-    permissions: [],
-    runs: [],
-    sessions: [],
-    status: { kind: "idle" },
-  };
-}
-
 function assertStartupOptions(options: CoreApiFactoryOptions): void {
   if (options.resume !== undefined && options.continue === true) {
     throw new Error("--resume and --continue cannot be used together");
@@ -83,9 +62,15 @@ function assertStartupOptions(options: CoreApiFactoryOptions): void {
 function createCoreAPIHost(options: CoreApiFactoryOptions): CoreApiHost {
   assertStartupOptions(options);
 
-  const initialSnapshot = initialSnapshotFromOptions(options);
   const rawClient = createPersistentUiBackendClient({
-    ...(initialSnapshot === undefined ? {} : { initialSnapshot }),
+    ...(options.mode || options.permission
+      ? {
+          startupPermission: {
+            ...(options.mode ? { mode: options.mode } : {}),
+            ...(options.permission ? { level: options.permission } : {}),
+          },
+        }
+      : {}),
     ...(options.continue === true
       ? { startupSessionMode: { type: "continue" as const } }
       : {}),

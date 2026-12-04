@@ -63,7 +63,6 @@ export type PermissionToolCategory =
   | "subagent";
 
 export interface PermissionState {
-  readonly mode: Mode;
   readonly level: Level;
   readonly sessionRules: Map<string, readonly PermissionRule[]>;
 }
@@ -78,11 +77,11 @@ export interface UiPermissionState {
 }
 
 export interface PermissionStateStore {
-  getState(): PermissionState;
-  getMode(): Mode;
+  getState(sessionId?: string): PermissionState;
+  getMode(sessionId?: string): Mode;
   setMode(mode: Mode): void;
   toggleMode(): Mode;
-  getLevel(): Level;
+  getLevel(sessionId?: string): Level;
   setLevel(level: Level): void;
   getSessionRules(sessionId: string): readonly PermissionRule[];
   addSessionRule(
@@ -91,7 +90,7 @@ export interface PermissionStateStore {
     options?: { readonly silent?: boolean },
   ): void;
   clearSession(sessionId: string): void;
-  toSnapshot(): UiPermissionState;
+  toSnapshot(sessionId?: string): UiPermissionState;
 }
 
 export interface PermissionCall {

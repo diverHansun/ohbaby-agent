@@ -1,6 +1,7 @@
 import { permissionStateForRoot } from "../../../coordination/permission-router.js";
 import { Hono } from "hono";
 import {
+  setPermissionForClient,
   parsePermissionBinding,
   permissionSnapshotForClient,
   respondPermissionForClient,
@@ -56,20 +57,23 @@ export function registerPermissionRoutes(
       return context.json(webErrorBody("mode or level is required"), 400);
     }
 
-    const permission = await ctx
-      .commandBackend("server-rest", {
-        clientId,
-      })
-      .setPermission({
-        ...(level === undefined ? {} : { level }),
-        ...(mode === undefined ? {} : { mode }),
-      });
+    if (typeof body.sessionId !== "string" || !body.sessionId)
+      return context.json(webErrorBody("sessionId is required"), 400);
+    const permission = await setPermissionForClient(
+      ctx.commandBackend("server-rest", { clientId }),
+      ctx.clientViews,
+      clientId,
+      {
+        sessionId: body.sessionId,
+        ...(level && { level }),
+        ...(mode && { mode }),
+      },
+      parsePermissionBinding(body.context),
+      ctx.permissionEpoch,
+    );
     return context.json({
       ok: true,
-      permission: permissionStateForRoot(
-        permission,
-        ctx.clientViews.binding(clientId, ctx.permissionEpoch).rootSessionId,
-      ),
+      permission: permissionStateForRoot(permission, body.sessionId),
     });
   });
 

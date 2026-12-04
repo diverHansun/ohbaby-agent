@@ -163,38 +163,6 @@
   transform: rotate(45deg);
 }
 
-/* A read-only switch drawn inside a menu item. */
-.ohb-switch {
-  background: var(--border-strong);
-  border-radius: var(--radius-pill);
-  flex: none;
-  height: 18px;
-  position: relative;
-  transition: background var(--duration-fast) var(--ease);
-  width: 30px;
-}
-
-.ohb-switch::after {
-  background: var(--accent-contrast);
-  border-radius: 50%;
-  box-shadow: var(--shadow-sm);
-  content: "";
-  height: 14px;
-  left: 2px;
-  position: absolute;
-  top: 2px;
-  transition: transform var(--duration-fast) var(--ease);
-  width: 14px;
-}
-
-.ohb-switch.is-on {
-  background: var(--accent);
-}
-
-.ohb-switch.is-on::after {
-  transform: translateX(12px);
-}
-
 .ohb-menu-back {
   color: var(--text-muted);
 }

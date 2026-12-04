@@ -27,8 +27,7 @@ export class PermissionRouter {
     rootSessionId: string | null,
   ): UiEvent | null {
     if (event.type === "permission.updated") {
-      if (event.sessionId !== undefined && event.sessionId !== rootSessionId)
-        return null;
+      if (!event.sessionId || event.sessionId !== rootSessionId) return null;
       return {
         ...event,
         permission: permissionStateForRoot(event.permission, rootSessionId),

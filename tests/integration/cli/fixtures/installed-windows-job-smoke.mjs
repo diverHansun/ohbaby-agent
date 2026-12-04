@@ -86,10 +86,13 @@ const backend = createInProcessUiBackendClient({
 });
 const sessionId = "installed-windows-job";
 try {
-  await backend.setPermission({ level: "full-access" });
   const first = await backend.submitPromptAndWait(
     "Run the short shell command",
-    { sessionId, signal: AbortSignal.timeout(15000) },
+    {
+      sessionId,
+      initialPermission: { level: "full-access" },
+      signal: AbortSignal.timeout(15000),
+    },
   );
   assert.equal(first.prompt.status, "succeeded");
   assert.match(delivered.get("pack-job-bash") ?? "", /PACKAGED_JOB_BASH_OK/u);

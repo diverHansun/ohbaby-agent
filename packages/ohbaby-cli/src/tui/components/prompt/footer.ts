@@ -1,3 +1,7 @@
+import {
+  executionModeLabel,
+  permissionLevelLabel,
+} from "../../render/status-panel.js";
 import { homedir } from "node:os";
 import type {
   UiCurrentModelConfig,
@@ -66,7 +70,7 @@ export function formatFooterRows(input: {
         ? `~${path.slice(home.length)}`
         : path;
   const permission = input.permission
-    ? `${input.permission.mode}/${input.permission.level}`
+    ? `${executionModeLabel(input.permission.mode)} · ${permissionLevelLabel(input.permission.level)}`
     : "unknown";
   const effort = footerEffort(input.model, input.reasoning);
   return [

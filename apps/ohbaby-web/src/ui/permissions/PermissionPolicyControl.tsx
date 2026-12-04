@@ -1,12 +1,12 @@
-import { Check, Hand, ShieldAlert } from "lucide-react";
+import { Check, Ellipsis, Hand, ShieldAlert } from "lucide-react";
 import type { UiPermissionLevel } from "ohbaby-sdk";
-import type { ReactElement } from "react";
+import type { MouseEvent, ReactElement } from "react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { IconButton } from "../shared/IconButton.js";
 import { Menu, type MenuAnchor } from "../shared/Menu.js";
 
-/** The existing full-access confirmation; the phone More menu reuses it (D29). */
-export function FullAccessConfirmDialog(props: {
+function FullAccessConfirmDialog(props: {
   readonly onConfirm: () => void;
   readonly onDismiss: () => void;
 }): ReactElement {
@@ -103,7 +103,7 @@ export function FullAccessConfirmDialog(props: {
   );
 }
 
-const PERMISSION_MODES = [
+const PERMISSION_LEVELS = [
   {
     level: "default",
     label: "Ask for approval",
@@ -123,25 +123,20 @@ const PERMISSION_MODES = [
   readonly Icon: typeof Hand;
 }[];
 
-/**
- * The permission pill in the composer row: it names the current mode, and
- * opens a small card listing each mode with one line on what it allows
- * (after the Codex and Claude app pickers). Full access still asks first.
- */
+/** The desktop permission button and the phone's More button open the same card. */
 export function PermissionPolicyControl(props: {
-  readonly level: UiPermissionLevel;
+  readonly level: UiPermissionLevel | undefined;
+  readonly unavailable?: string;
   readonly disabled: boolean;
-  readonly onSetPermission: (input: {
-    readonly level: UiPermissionLevel;
-  }) => void;
+  readonly onSelectLevel: (level: UiPermissionLevel) => void;
 }): ReactElement {
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const [fullAccessConfirmOpen, setFullAccessConfirmOpen] = useState(false);
   const permissionButtonRef = useRef<HTMLButtonElement | null>(null);
   const returnPermissionFocusRef = useRef(false);
   const current =
-    PERMISSION_MODES.find((mode) => mode.level === props.level) ??
-    PERMISSION_MODES[0];
+    PERMISSION_LEVELS.find((option) => option.level === props.level) ??
+    PERMISSION_LEVELS[0];
 
   const closeMenu = useCallback((restoreFocus: boolean): void => {
     setAnchor(null);
@@ -150,6 +145,22 @@ export function PermissionPolicyControl(props: {
     }
   }, []);
 
+  const openCard = (event: MouseEvent<HTMLButtonElement>): void => {
+    if (anchor) {
+      closeMenu(false);
+      return;
+    }
+    const button = event.currentTarget;
+    permissionButtonRef.current = button;
+    const bounds = button.getBoundingClientRect();
+    setAnchor({
+      x: bounds.left,
+      y: bounds.bottom + 6,
+      aboveY: bounds.top - 6,
+      alignRight: false,
+    });
+  };
+
   const choose = (level: UiPermissionLevel): void => {
     if (level === "full-access" && props.level !== level) {
       closeMenu(false);
@@ -157,7 +168,7 @@ export function PermissionPolicyControl(props: {
       return;
     }
     closeMenu(true);
-    if (level !== props.level) props.onSetPermission({ level });
+    if (level === "default") props.onSelectLevel(level);
   };
 
   const dismissFullAccessConfirm = useCallback((): void => {
@@ -168,8 +179,8 @@ export function PermissionPolicyControl(props: {
   const confirmFullAccess = useCallback((): void => {
     returnPermissionFocusRef.current = true;
     setFullAccessConfirmOpen(false);
-    props.onSetPermission({ level: "full-access" });
-  }, [props.onSetPermission]);
+    props.onSelectLevel("full-access");
+  }, [props.onSelectLevel]);
 
   useLayoutEffect(() => {
     if (!fullAccessConfirmOpen && returnPermissionFocusRef.current) {
@@ -183,29 +194,27 @@ export function PermissionPolicyControl(props: {
       <button
         aria-expanded={anchor !== null}
         aria-haspopup="menu"
-        aria-label={`Permissions: ${current.label}`}
-        className={`ohb-permission-button ohb-permission-${props.level}`}
-        disabled={props.disabled}
-        onClick={(event) => {
-          if (anchor) {
-            closeMenu(false);
-            return;
-          }
-          const bounds = event.currentTarget.getBoundingClientRect();
-          setAnchor({
-            x: bounds.left,
-            y: bounds.bottom + 6,
-            aboveY: bounds.top - 6,
-            alignRight: false,
-          });
-        }}
-        ref={permissionButtonRef}
-        title={current.description}
+        aria-label={props.unavailable ?? `Permissions: ${current.label}`}
+        className={`ohb-permission-button ohb-permission-${props.level ?? "unavailable"}`}
+        disabled={props.disabled || !!props.unavailable}
+        onClick={openCard}
+        title={props.unavailable ?? current.description}
         type="button"
       >
         <current.Icon aria-hidden="true" size={14} strokeWidth={1.75} />
-        <span>{current.label}</span>
+        <span>{props.unavailable ?? current.label}</span>
       </button>
+      <IconButton
+        label="More controls"
+        className="ohb-composer-more"
+        aria-haspopup="menu"
+        aria-expanded={anchor !== null}
+        disabled={props.disabled || !!props.unavailable}
+        title={props.unavailable ?? "More controls"}
+        onClick={openCard}
+      >
+        <Ellipsis aria-hidden="true" size={17} />
+      </IconButton>
       {anchor ? (
         <Menu
           anchor={anchor}
@@ -218,22 +227,22 @@ export function PermissionPolicyControl(props: {
           <div className="ohb-permission-menu-heading" aria-hidden="true">
             Permissions · this chat
           </div>
-          {PERMISSION_MODES.map((mode) => {
-            const active = mode.level === props.level;
+          {PERMISSION_LEVELS.map((option) => {
+            const active = option.level === props.level;
             return (
               <button
                 aria-current={active ? "true" : undefined}
                 className={
-                  mode.level === "full-access" ? "is-danger" : undefined
+                  option.level === "full-access" ? "is-danger" : undefined
                 }
-                key={mode.level}
+                key={option.level}
                 onClick={() => {
-                  choose(mode.level);
+                  choose(option.level);
                 }}
                 role="menuitem"
                 type="button"
               >
-                <mode.Icon
+                <option.Icon
                   aria-hidden="true"
                   className="ohb-permission-menu-icon"
                   size={15}
@@ -241,10 +250,10 @@ export function PermissionPolicyControl(props: {
                 />
                 <span className="ohb-permission-menu-text">
                   <span className="ohb-permission-menu-label">
-                    {mode.label}
+                    {option.label}
                   </span>
                   <span className="ohb-permission-menu-description">
-                    {mode.description}
+                    {option.description}
                   </span>
                 </span>
                 {active ? (

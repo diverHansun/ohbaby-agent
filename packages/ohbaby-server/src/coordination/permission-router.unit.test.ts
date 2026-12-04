@@ -18,7 +18,7 @@ describe("PermissionRouter", () => {
     expect(router.filterEventForClient(event, "other")).toBeNull();
     expect(router.filterEventForClient(event, null)).toBeNull();
   });
-  it("keeps side-chat rules private on rule changes and global mode updates", () => {
+  it("routes settings to their session and drops unscoped updates", () => {
     const router = new PermissionRouter();
     const update: UiPermissionUpdatedEvent = {
       type: "permission.updated",
@@ -49,10 +49,7 @@ describe("PermissionRouter", () => {
           { ...update, previousPermission: update.permission },
           other,
         ),
-      ).toMatchObject({
-        permission: { mode: "plan", sessionRules: [] },
-        previousPermission: { sessionRules: [] },
-      });
+      ).toBeNull();
     }
   });
   it("limits root failures while delivering a runtime failure to every binding", () => {

@@ -54,47 +54,47 @@ const fullAccess: UiPermissionState = {
   sessionRules: [],
 };
 
-it("shows acknowledged and streamed permission changes before a draft has a session", async () => {
-  const daemon = fakeDaemon();
-  const runtime = await start(async (input, init) => {
-    if (
-      new URL(input instanceof Request ? input.url : input).pathname ===
-      "/v1/permission"
-    )
-      return Response.json({ ok: true, permission: fullAccess });
-    return daemon.fetch(input, init);
-  });
-  expect(runtime.store.getSnapshot().view.snapshot).toBeNull();
-  await connectedClient(runtime).setPermission({ level: "full-access" });
-  expect(
-    selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel,
-  ).toBe("full-access");
-  daemon.emit(
-    DEFAULT,
-    {
-      type: "permission.updated",
-      permission: { ...fullAccess, level: "default" },
-    },
-    10,
-  );
+const sessions = ["A", "B"].map((id) => ({
+  id,
+  title: id,
+  updatedAt: "2026-12-04",
+  workspaceDirectory: DEFAULT,
+  workingDirectory: DEFAULT,
+  executionMode: "auto" as const,
+  permissionLevel: id === "A" ? ("full-access" as const) : ("default" as const),
+}));
+
+it("uses the bound session's settings and ignores instance-level updates", async () => {
+  const daemon = fakeDaemon(sessions);
+  const runtime = await start(daemon.fetch);
+  const level = (): UiPermissionState["level"] | undefined =>
+    selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel;
+  await runtime.openSession("A", DEFAULT);
   await vi.waitFor(() => {
-    expect(
-      selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel,
-    ).toBe("default");
+    expect(level()).toBe("full-access");
+  });
+  await runtime.openSession("B", DEFAULT);
+  await vi.waitFor(() => {
+    expect(level()).toBe("default");
   });
   daemon.emit(
     DEFAULT,
     { type: "permission.updated", permission: fullAccess },
-    9,
+    10,
   );
   await connectedClient(runtime).getCurrentModel();
-  expect(
-    selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel,
-  ).toBe("default");
+  expect(level()).toBe("default");
+  await expect(
+    connectedClient(runtime).setPermission({
+      sessionId: "A",
+      level: "full-access",
+    }),
+  ).rejects.toThrow();
+  expect(daemon.requests.some((r) => r.path === "/v1/permission")).toBe(false);
 });
 
-it("ignores a permission acknowledgment after leaving its client", async () => {
-  const daemon = fakeDaemon();
+it("a late permission acknowledgment cannot update the next session", async () => {
+  const daemon = fakeDaemon(sessions);
   let resolve!: (response: Response) => void;
   const runtime = await start(async (input, init) => {
     if (
@@ -106,15 +106,134 @@ it("ignores a permission acknowledgment after leaving its client", async () => {
       });
     return daemon.fetch(input, init);
   });
-  const pending = connectedClient(runtime).setPermission({
-    level: "full-access",
+  await runtime.openSession("A", DEFAULT);
+  await vi.waitFor(() => {
+    expect(
+      selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel,
+    ).toBe("full-access");
   });
-  await runtime.openDraft();
+  const pending = connectedClient(runtime).setPermission({
+    sessionId: "A",
+    level: "default",
+  });
+  await runtime.openSession("B", DEFAULT);
   resolve(Response.json({ ok: true, permission: fullAccess }));
   await pending;
+  await vi.waitFor(() => {
+    expect(
+      selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel,
+    ).toBe("default");
+  });
+});
+
+it("recovers a committed change after a lost response without repeating the write", async () => {
+  const daemon = fakeDaemon(sessions.map((session) => ({ ...session })));
+  let writes = 0;
+  const runtime = await start(async (input, init) => {
+    if (
+      new URL(input instanceof Request ? input.url : input).pathname ===
+      "/v1/permission"
+    ) {
+      writes++;
+      const session = daemon.sessions.get("A");
+      if (!session) throw new Error("Missing test session A");
+      session.permissionLevel = "default";
+      throw new TypeError("Failed to fetch");
+    }
+    return daemon.fetch(input, init);
+  });
+  await runtime.openSession("A", DEFAULT);
+  const currentLevel = (): UiPermissionState["level"] | undefined =>
+    selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel;
+  await vi.waitFor(() => {
+    expect(currentLevel()).toBe("full-access");
+  });
+  await expect(
+    connectedClient(runtime).setPermission({
+      sessionId: "A",
+      level: "default",
+    }),
+  ).rejects.toThrow();
+  await vi.waitFor(() => {
+    expect(currentLevel()).toBe("default");
+  });
+  expect(writes).toBe(1);
+});
+
+it("only includes draft choices on a new session's admission", async () => {
+  const daemon = fakeDaemon();
+  const runtime = await start(daemon.fetch);
+  runtime.store.setDraftPermission({ level: "full-access", mode: "plan" });
+  const receipt = await runtime.submitPrompt("first", {
+    clientRequestId: "draft-first",
+  });
+  expect(
+    daemon.requests.find((request) => request.path === "/v1/prompts")?.body,
+  ).toMatchObject({
+    initialPermission: { level: "full-access", mode: "plan" },
+  });
+  await vi.waitFor(() => {
+    expect(
+      selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel,
+    ).toBe("full-access");
+  });
+  await runtime.submitPrompt("second", {
+    sessionId: receipt.sessionId,
+    clientRequestId: "existing",
+  });
+  expect(
+    daemon.requests.filter((request) => request.path === "/v1/prompts").at(-1)
+      ?.body,
+  ).not.toHaveProperty("initialPermission");
+  await runtime.openDraft();
   expect(
     selectViewModel(runtime.store.getSnapshot()).composer.permissionLevel,
   ).toBe("default");
+});
+
+it("keeps an old daemon from silently ignoring draft Ask on both admission paths", async () => {
+  const daemon = fakeDaemon();
+  const runtime = await start((input, init) => {
+    // Even if registration advertised support, the current hello is authoritative.
+    if (
+      new URL(input instanceof Request ? input.url : input).pathname ===
+      "/v1/events"
+    )
+      daemon.sessionSettingsSupported = false;
+    return daemon.fetch(input, init);
+  });
+  const composer = selectViewModel(runtime.store.getSnapshot()).composer;
+  expect(composer.permissionLevel).toBeUndefined();
+  expect(composer.mode).toBeUndefined();
+  expect(composer.permissionUnavailable).toMatch(/update the daemon/i);
+  const initialPermission = { level: "default" } as const;
+  await expect(
+    runtime.submitPrompt("first", {
+      clientRequestId: "first",
+      initialPermission,
+    }),
+  ).rejects.toThrow(/update the daemon/i);
+  await expect(
+    connectedClient(runtime).executeCommand({
+      commandId: "skill.review",
+      clientInvocationId: "check",
+      clientRequestId: "skill-first",
+      path: ["review"],
+      argv: [],
+      raw: "/review",
+      rawArgs: "",
+      surface: "tui",
+      initialPermission,
+    }),
+  ).rejects.toThrow(/update the daemon/i);
+  expect(
+    daemon.requests.filter(
+      (req) =>
+        req.method === "POST" &&
+        ["/v1/prompts", "/v1/commands"].includes(req.path),
+    ),
+  ).toEqual([]);
+  expect(runtime.store.getSnapshot().unknownPromptRequests).toEqual([]);
 });
 
 it("shares an invalidation read with model subscribers and refreshes on focus without SSE", async () => {

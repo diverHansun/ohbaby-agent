@@ -3,8 +3,6 @@ import type {
   UiContextWindowUsage,
   UiGoal,
   UiMessage,
-  UiPermissionLevel,
-  UiPermissionMode,
   UiPermissionRequest,
   UiPromptSubmission,
   UiRun,
@@ -55,9 +53,6 @@ export interface ViewModel {
   readonly snapshot: UiSnapshot | null;
 }
 
-const DEFAULT_MODE: UiPermissionMode = "auto";
-const DEFAULT_PERMISSION_LEVEL: UiPermissionLevel = "default";
-
 export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
   const daemonSnapshot = snapshot.view.snapshot;
   const selectedRoot = snapshot.permissionSync.binding
@@ -101,7 +96,25 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
     : coreReady && daemonSnapshot?.activeSessionId === activeSessionId
       ? (snapshotStatus ?? { kind: "idle" })
       : { kind: "idle" };
-  const permission = snapshot.permission ?? daemonSnapshot?.permission;
+  const live = snapshot.connectionState === "live";
+  const draft = live && snapshot.permissionSync.binding?.rootSessionId === null;
+  const draftSettingsAvailable = draft && snapshot.sessionSettingsSupported;
+  const binding = snapshot.permissionSync.binding;
+  const confirmed =
+    live &&
+    snapshot.sessionSettingsSupported &&
+    viewMatches &&
+    binding &&
+    binding.bindingGeneration === sessionView.bindingGeneration &&
+    binding.permissionEpoch === sessionView.version.runtimeEpoch
+      ? sessionView.session
+      : undefined;
+  const mode = draftSettingsAvailable
+    ? (snapshot.draftPermission?.mode ?? "auto")
+    : confirmed?.executionMode;
+  const permissionLevel = draftSettingsAvailable
+    ? (snapshot.draftPermission?.level ?? "default")
+    : confirmed?.permissionLevel;
   // After a failed sync these requests cannot be answered. Give the screen back
   // to the composer so the run can still be stopped.
   const { status: permissionStatus, requests } = snapshot.permissionSync;
@@ -152,8 +165,18 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
         activeRunId !== undefined,
       disabled: false,
       isRunning,
-      mode: permission?.mode ?? DEFAULT_MODE,
-      permissionLevel: permission?.level ?? DEFAULT_PERMISSION_LEVEL,
+      mode,
+      permissionLevel,
+      ...(permissionLevel
+        ? {}
+        : {
+            permissionUnavailable:
+              (draft || viewMatches) && !snapshot.sessionSettingsSupported
+                ? "Update the daemon to configure permissions"
+                : confirmed || snapshot.sessionSync.status === "error"
+                  ? "Permissions unavailable"
+                  : "Loading permissions…",
+          }),
     },
     error:
       snapshot.error ??

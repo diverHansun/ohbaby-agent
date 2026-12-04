@@ -268,16 +268,6 @@ export function SessionConversation(props: {
             props.onInsertSkill(name);
             runtime.store.consumeCommand(commandModalNotice.id);
           }}
-          view={{
-            activeSession: view.activeSession
-              ? { title: view.activeSession.title }
-              : null,
-            composer: {
-              activeSessionId: view.composer.activeSessionId,
-              mode: view.composer.mode,
-              permissionLevel: view.composer.permissionLevel,
-            },
-          }}
         />
       ) : null}
     </div>

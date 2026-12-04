@@ -11,6 +11,9 @@ import type {
 
 export interface PermissionStateOptions {
   readonly bus: BusInstance;
+  readonly readSessionSettings?: (
+    sessionId: string,
+  ) => Pick<UiPermissionState, "mode" | "level">;
   readonly initialMode?: Mode;
   readonly initialLevel?: Level;
 }
@@ -34,16 +37,26 @@ export function createPermissionState(
   let level: Level = options.initialLevel ?? "default";
   const sessionRules = new Map<string, readonly PermissionRule[]>();
 
-  function getState(): PermissionState {
-    return {
-      level,
-      mode,
-      sessionRules: cloneRules(sessionRules),
-    };
+  function settings(
+    sessionId?: string,
+  ): Pick<UiPermissionState, "mode" | "level"> {
+    return sessionId !== undefined && options.readSessionSettings
+      ? options.readSessionSettings(sessionId)
+      : { mode, level };
   }
 
-  function getMode(): Mode {
-    return mode;
+  function rulesFor(sessionId?: string): PermissionState["sessionRules"] {
+    if (sessionId === undefined) return cloneRules(sessionRules);
+    const rules = sessionRules.get(sessionId);
+    return new Map(rules ? [[sessionId, [...rules]]] : []);
+  }
+
+  function getState(sessionId?: string): PermissionState {
+    return { level: getLevel(sessionId), sessionRules: rulesFor(sessionId) };
+  }
+
+  function getMode(sessionId?: string): Mode {
+    return settings(sessionId).mode;
   }
 
   function setMode(nextMode: Mode): void {
@@ -60,8 +73,8 @@ export function createPermissionState(
     return mode;
   }
 
-  function getLevel(): Level {
-    return level;
+  function getLevel(sessionId?: string): Level {
+    return settings(sessionId).level;
   }
 
   function setLevel(nextLevel: Level): void {
@@ -92,17 +105,13 @@ export function createPermissionState(
     sessionRules.delete(sessionId);
   }
 
-  function toSnapshot(): UiPermissionState {
+  function toSnapshot(sessionId?: string): UiPermissionState {
     return {
-      level,
-      mode,
-      sessionRules: Array.from(
-        sessionRules.entries(),
-        ([sessionId, rules]) => ({
-          rules: [...rules],
-          sessionId,
-        }),
-      ),
+      ...settings(sessionId),
+      sessionRules: Array.from(rulesFor(sessionId), ([id, entries]) => ({
+        sessionId: id,
+        rules: entries,
+      })),
     };
   }
 

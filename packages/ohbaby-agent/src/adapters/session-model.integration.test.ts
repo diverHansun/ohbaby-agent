@@ -219,7 +219,7 @@ describe("session model integration", () => {
         "PROJECT_INSTRUCTION_MARKER",
       );
       requests.length = 0;
-      await persistent.setPermission({ level: "full-access" });
+      await persistent.setPermission({ sessionId, level: "full-access" });
       delegate = true;
       await run("after detaching");
       const second = requests.find(

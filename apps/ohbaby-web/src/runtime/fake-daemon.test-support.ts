@@ -1,4 +1,8 @@
-import type { UiGlobalSession, UiSnapshot } from "ohbaby-sdk";
+import type {
+  UiGlobalSession,
+  UiInitialPermission,
+  UiSnapshot,
+} from "ohbaby-sdk";
 import {
   recoveryBinding,
   sessionViewFromSnapshot,
@@ -22,6 +26,8 @@ export interface WorldSession {
   workingDirectory: string;
   pendingWorkingDirectory?: string;
   archived?: boolean;
+  executionMode?: "auto" | "plan";
+  permissionLevel?: "default" | "full-access";
 }
 
 interface LoggedRequest {
@@ -40,6 +46,7 @@ interface LoggedRequest {
 export function fakeDaemon(initial: readonly WorldSession[] = []): {
   readonly fetch: typeof fetch;
   readonly sessions: Map<string, WorldSession>;
+  sessionSettingsSupported: boolean;
   readonly requests: LoggedRequest[];
   readonly abortedStreams: string[];
   /** Overrides the directory a prompt for this session must move to. */
@@ -93,6 +100,9 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
       ? [
           {
             id: sessionId,
+            executionMode: sessions.get(sessionId)?.executionMode ?? "auto",
+            permissionLevel:
+              sessions.get(sessionId)?.permissionLevel ?? "default",
             title: sessions.get(sessionId)?.title ?? sessionId,
             createdAt: "2026-10-01",
             updatedAt: "2026-10-01",
@@ -107,6 +117,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
   });
   const daemon: ReturnType<typeof fakeDaemon> = {
     sessions,
+    sessionSettingsSupported: true,
     requests,
     abortedStreams,
     movedTo: null as
@@ -161,8 +172,18 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
           { status: 500 },
         );
       const client = clientId ? clients.get(clientId) : undefined;
-      const binding = (): ReturnType<typeof recoveryBinding> =>
-        recoveryBinding(client?.selected ?? null, client?.generation ?? 1);
+      const binding = (): Omit<
+        ReturnType<typeof recoveryBinding>,
+        "sessionSettings"
+      > & { sessionSettings?: true } => {
+        const { sessionSettings, ...scope } = recoveryBinding(
+          client?.selected ?? null,
+          client?.generation ?? 1,
+        );
+        return daemon.sessionSettingsSupported
+          ? { ...scope, sessionSettings }
+          : scope;
+      };
 
       if (path === "/v1/scopes")
         return Response.json({
@@ -358,6 +379,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
         });
       if (path === "/v1/prompts" && client) {
         const prompt = body as {
+          initialPermission?: UiInitialPermission;
           clientRequestId: string;
           sessionId?: string;
           text: string;
@@ -387,6 +409,8 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
           sessionId = `created-${String(created)}`;
           sessions.set(sessionId, {
             id: sessionId,
+            executionMode: prompt.initialPermission?.mode ?? "auto",
+            permissionLevel: prompt.initialPermission?.level ?? "default",
             title: prompt.text,
             updatedAt: `2026-10-24T00:00:0${String(created)}.000Z`,
             workspaceDirectory:

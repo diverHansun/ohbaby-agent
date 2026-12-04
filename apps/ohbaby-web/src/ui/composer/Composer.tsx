@@ -82,8 +82,9 @@ export interface ComposerModel {
   readonly canStop: boolean;
   readonly disabled: boolean;
   readonly isRunning: boolean;
-  readonly mode: UiPermissionMode;
-  readonly permissionLevel: UiPermissionLevel;
+  readonly mode: UiPermissionMode | undefined;
+  readonly permissionLevel: UiPermissionLevel | undefined;
+  readonly permissionUnavailable?: string;
 }
 
 const TEXTAREA_FIT = { lineHeight: 24, maxLines: 7 } as const;
@@ -114,10 +115,7 @@ export function Composer(props: {
   readonly draftScopeKey: string;
   readonly isPromptAdmitting: boolean;
   readonly onListCommands: () => Promise<UiWebCommandCatalog>;
-  readonly onSetPermission: (input: {
-    readonly level?: UiPermissionLevel;
-    readonly mode?: UiPermissionMode;
-  }) => void;
+  readonly onChangeMode: (mode: UiPermissionMode) => void;
   readonly onStructuredCommand: (request: StructuredCommandRequest) => void;
   readonly onStop: () => void;
   readonly stopLabel?: string;
@@ -472,11 +470,9 @@ export function Composer(props: {
         queue.releaseQueuedEdit();
         return;
       }
-      if (event.key === "Tab" && event.shiftKey) {
+      if (event.key === "Tab" && event.shiftKey && props.model.mode) {
         event.preventDefault();
-        props.onSetPermission({
-          mode: props.model.mode === "auto" ? "plan" : "auto",
-        });
+        props.onChangeMode(props.model.mode === "auto" ? "plan" : "auto");
         return;
       }
       if (event.key === "Escape" && props.model.canStop) {
@@ -543,7 +539,11 @@ export function Composer(props: {
           compact={props.compact === true}
           draft={draft}
           skillName={skillName}
-          ariaLabel={`Message, ${props.model.mode} mode, ${props.model.permissionLevel} permission`}
+          ariaLabel={
+            props.model.mode && props.model.permissionLevel
+              ? `Message, ${props.model.mode} mode, ${props.model.permissionLevel} permission`
+              : "Message"
+          }
           placeholder={composerPlaceholder(
             props.connectionKind,
             props.model.isRunning,
@@ -590,11 +590,6 @@ export function Composer(props: {
               client={props.client}
               session={props.activeSession}
               permissionControl={props.permissionControl}
-              permission={{
-                level: props.model.permissionLevel,
-                disabled: props.model.disabled,
-                onSet: props.onSetPermission,
-              }}
               modelControl={props.modelControl}
               modelEntry={props.modelEntry}
               onReasoningChange={(reasoning) => {

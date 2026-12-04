@@ -1307,11 +1307,8 @@ describe("CommandService", () => {
           failed: 1,
           total: 4,
         },
-        permission: {
-          level: "default",
-          mode: "auto",
-          sessionRules: [],
-        },
+        executionMode: "auto",
+        permissionLevel: "default",
         promptCacheUsage,
         projectRoot: "D:/Projects/app",
         sessionId: "session_1",
@@ -1346,11 +1343,8 @@ describe("CommandService", () => {
           total: 0,
         },
         projectRoot: null,
-        permission: {
-          level: "default",
-          mode: "auto",
-          sessionRules: [],
-        },
+        executionMode: "auto",
+        permissionLevel: "default",
         sessionId: "session_1",
         skillsCount: 0,
         tools: {
@@ -1377,11 +1371,8 @@ describe("CommandService", () => {
     expect(dataOutputFrom(events.at(-1))).toMatchObject({
       data: {
         contextWindow: null,
-        permission: {
-          level: "default",
-          mode: "auto",
-          sessionRules: [],
-        },
+        executionMode: "auto",
+        permissionLevel: "default",
         sessionId: "session_1",
         status: "idle",
       },
@@ -2034,12 +2025,6 @@ describe("CommandService", () => {
       };
       return permissionState.mode;
     });
-    const setMode = vi.fn<(mode: UiPermissionState["mode"]) => void>((mode) => {
-      permissionState = {
-        ...permissionState,
-        mode,
-      };
-    });
     const setLevel = vi.fn<(level: UiPermissionState["level"]) => void>(
       (level) => {
         permissionState = {
@@ -2054,44 +2039,34 @@ describe("CommandService", () => {
           return permissionState;
         },
         setLevel,
-        setMode,
         toggleMode,
       },
     });
 
     await service.executeCommand(
-      makeInvocation("permission.toggle-mode", ["permission", "toggle-mode"]),
+      makeInvocation("mode.toggle", ["mode", "toggle"]),
     );
 
     expect(toggleMode).toHaveBeenCalledOnce();
-    expect(setMode).not.toHaveBeenCalled();
     expect(setLevel).not.toHaveBeenCalled();
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           output: {
             data: {
-              permission: {
-                level: "default",
-                mode: "plan",
-                sessionRules: [],
-              },
+              executionMode: "plan",
             },
             kind: "data",
-            subject: "permission.mode",
+            subject: "mode",
           },
           type: "result",
         }),
         expect.objectContaining({
           action: {
             data: {
-              permission: {
-                level: "default",
-                mode: "plan",
-                sessionRules: [],
-              },
+              executionMode: "plan",
             },
-            kind: "permission.mode.updated",
+            kind: "mode.updated",
           },
           type: "result",
         }),
@@ -2123,7 +2098,6 @@ describe("CommandService", () => {
           return permissionState;
         },
         setLevel,
-        setMode: vi.fn<(mode: UiPermissionState["mode"]) => void>(),
         toggleMode() {
           return permissionState.mode;
         },
@@ -2144,15 +2118,11 @@ describe("CommandService", () => {
       },
       expect.objectContaining({ commandRunId: "command_1" }),
     );
-    expect(setLevel).toHaveBeenCalledWith("full-access");
+    expect(setLevel).toHaveBeenCalledWith("full-access", "session_1");
     expect(events.at(-1)).toMatchObject({
       action: {
         data: {
-          permission: {
-            level: "full-access",
-            mode: "auto",
-            sessionRules: [],
-          },
+          permissionLevel: "full-access",
         },
         kind: "permission.level.updated",
       },

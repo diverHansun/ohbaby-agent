@@ -48,7 +48,7 @@ export interface UiRuntimeUpdatedEvent {
 
 export interface UiPermissionUpdatedEvent {
   readonly type: "permission.updated";
-  /** A remembered-rule change belongs to this session; mode/level changes are global. */
+  /** Session whose settings or remembered rules changed. */
   readonly sessionId?: string;
   readonly permission: UiPermissionState;
   readonly previousPermission?: UiPermissionState;

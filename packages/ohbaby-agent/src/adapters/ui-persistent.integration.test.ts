@@ -785,6 +785,63 @@ afterEach(() => {
 });
 
 describe("createPersistentUiBackendClient", () => {
+  it("applies partial startup flags to one resumed session and preserves independent fields on reconnect", async () => {
+    const directory = await tempDir("ohbaby-session-settings-");
+    const config = {
+      dbPath: join(directory, "agent.db"),
+      workdir: join(directory, "workspace"),
+      enableSnapshots: false,
+    };
+    let client = createPersistentUiBackendClient(config);
+    try {
+      const a = await client.createSession();
+      const b = await client.createSession();
+      await Promise.all([
+        client.setPermission({ sessionId: a.id, mode: "plan" }),
+        client.setPermission({ sessionId: a.id, level: "full-access" }),
+      ]);
+      const read = async (
+        sessionId: string,
+      ): Promise<import("ohbaby-sdk").UiSession | undefined> =>
+        (await client.getSessionView?.({ sessionId }))?.session;
+      expect(await read(a.id)).toMatchObject({
+        executionMode: "plan",
+        permissionLevel: "full-access",
+      });
+      await client.dispose();
+      closeDatabase();
+      client = createPersistentUiBackendClient({
+        ...config,
+        resumeSessionId: a.id,
+        startupPermission: { mode: "auto" },
+      });
+      expect(await read(a.id)).toMatchObject({
+        executionMode: "auto",
+        permissionLevel: "full-access",
+      });
+      await client.selectSession(b.id);
+      expect(await read(b.id)).toMatchObject({
+        executionMode: "auto",
+        permissionLevel: "default",
+      });
+      await client.dispose();
+      closeDatabase();
+      client = createPersistentUiBackendClient({
+        ...config,
+        resumeSessionId: a.id,
+        startupPermission: { level: "default" },
+      });
+      expect(await read(a.id)).toMatchObject({
+        executionMode: "auto",
+        permissionLevel: "default",
+      });
+    } finally {
+      await client.dispose();
+      closeDatabase();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("persists image-only submissions and reconstructs the same model input after a restart", async () => {
     const directory = await tempDir("ohbaby-prompt-images-");
     vi.stubEnv("OHBABY_HOME", directory);
@@ -5487,7 +5544,7 @@ describe("persistent conversation rewind", () => {
       throw new Error("Expected persistent session recovery support");
     const { prompt: first } = await client.submitPromptAndWait("auto turn");
     const { sessionId } = first;
-    await client.setPermission({ mode: "plan" });
+    await client.setPermission({ sessionId, mode: "plan" });
     const { prompt: second } = await client.submitPromptAndWait("plan turn", {
       sessionId,
     });
@@ -5519,7 +5576,7 @@ describe("persistent conversation rewind", () => {
     );
     // The visible history last reported auto mode. A surviving plan reminder
     // would make the next turn announce that plan mode has ended.
-    await client.setPermission({ mode: "auto" });
+    await client.setPermission({ sessionId, mode: "auto" });
     await client.submitPromptAndWait("auto again", { sessionId });
     const sent = JSON.stringify(requests.at(-1)?.messages);
     expect(sent).toContain("Current mode: auto.");

@@ -344,9 +344,36 @@ describe("real command acceptance and Web consumers", () => {
       await f.dispose();
     }
   });
+  it("reports the draft's mode and permission without creating a session", async () => {
+    const f = await fixture();
+    try {
+      f.runtime.store.setDraftPermission({
+        mode: "plan",
+        level: "full-access",
+      });
+      const result = await f.runtime.executeSlashCommand({ text: "/status" });
+      expect(result.status).toBe("completed");
+      await vi.waitFor(() => {
+        expect(
+          f.runtime.store.getSnapshot().view.commandNotices.at(-1)?.output,
+        ).toMatchObject({
+          kind: "data",
+          subject: "status",
+          data: { executionMode: "plan", permissionLevel: "full-access" },
+        });
+      });
+      expect(
+        f.runtime.store.getSnapshot().permissionSync.binding?.rootSessionId,
+      ).toBeNull();
+      expect((await f.backend.getSnapshot()).sessions).toEqual([]);
+    } finally {
+      await f.dispose();
+    }
+  });
   it("accepts an implicit skill once, routes approval and Stop to its original client and preserves receipt identity", async () => {
     const f = await fixture();
     try {
+      f.runtime.store.setDraftPermission({ mode: "plan", level: "default" });
       const completion = await f.runtime.executeSlashCommand({
         text: "/review inspect scope",
         clientRequestId: "stable-skill-request",
@@ -362,6 +389,15 @@ describe("real command acceptance and Web consumers", () => {
           f.runtime.store.getSnapshot().permissionSync.requests.length === 1,
         "skill approval not routed to original owner",
       );
+      await vi.waitFor(() => {
+        expect(
+          f.runtime.store.getSnapshot().sessionSync.view?.session,
+        ).toMatchObject({
+          id: receipt.sessionId,
+          executionMode: "plan",
+          permissionLevel: "default",
+        });
+      });
       expect(
         f.runtime.store.getSnapshot().permissionSync.binding?.rootSessionId,
       ).toBe(receipt.sessionId);

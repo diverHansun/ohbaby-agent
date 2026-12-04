@@ -6,7 +6,7 @@ import type { TuiInteractionRequest } from "../store/snapshot.js";
 import { useTheme } from "../theme/index.js";
 
 export interface ConfirmDialogProps {
-  readonly client: CoreAPI;
+  readonly client: Pick<CoreAPI, "respondInteraction">;
   readonly interaction: TuiInteractionRequest;
 }
 

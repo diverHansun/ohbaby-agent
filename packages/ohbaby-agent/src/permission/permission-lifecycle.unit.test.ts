@@ -54,6 +54,47 @@ function harness(
 }
 
 describe("permission lifecycle", () => {
+  it("uses the tool's session when two chats request the same write", async () => {
+    const state = createPermissionState({
+      bus: createBus(),
+      readSessionSettings: (id) => ({
+        mode: "auto",
+        level: id === "A" ? "full-access" : "default",
+      }),
+    });
+    const { manager } = harness({ state });
+    const a = manager.ask(input({ sessionId: "A" }));
+    const b = manager.ask(input({ sessionId: "B" }));
+    expect(manager.listPending().map((request) => request.sessionId)).toEqual([
+      "B",
+    ]);
+    await expect(a).resolves.toBe("once");
+    const rejected = expect(b).rejects.toThrow("Permission rejected");
+    expect(
+      manager.respond("B", manager.listPending()[0].id, { type: "reject" }),
+    ).toBe("accepted");
+    await rejected;
+  });
+
+  it("revokes a pending approval if its session settings become unavailable", async () => {
+    const readSessionSettings = vi.fn(
+      () => ({ mode: "auto", level: "default" }) as const,
+    );
+    const { manager } = harness({
+      state: createPermissionState({ bus: createBus(), readSessionSettings }),
+    });
+    const wait = manager.ask(input());
+    readSessionSettings.mockImplementation(() => {
+      throw new Error("unavailable session");
+    });
+    expect(() => manager.respond("child", "p1", { type: "always" })).toThrow(
+      "unavailable session",
+    );
+    await expect(wait).resolves.toBe("cancel");
+    expect(manager.state.getSessionRules("child")).toEqual([]);
+    await expect(manager.ask(input())).rejects.toThrow("unavailable session");
+  });
+
   it("publishes all requests and lets a later request finish independently", async () => {
     const { manager, commits } = harness();
     const a = manager.ask(input());

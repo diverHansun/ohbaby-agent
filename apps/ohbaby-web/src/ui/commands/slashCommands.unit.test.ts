@@ -11,7 +11,6 @@ import {
   statusPromptCacheUsage,
   statusRows,
   type CommandStatusHeader,
-  type CommandStatusContext,
 } from "./slashCommands.js";
 
 function commandCatalog(): UiWebCommandCatalog {
@@ -79,26 +78,12 @@ function commandCatalog(): UiWebCommandCatalog {
   };
 }
 
-function statusModels(): {
-  readonly header: CommandStatusHeader;
-  readonly view: CommandStatusContext;
-} {
-  return {
-    header: {
-      connectionKind: "idle",
-      contextLabel: "38k / 100k",
-      contextWindowUsage: null,
-      modelLabel: "model-a",
-    },
-    view: {
-      activeSession: null,
-      composer: {
-        mode: "auto",
-        permissionLevel: "default",
-      },
-    },
-  };
-}
+const header: CommandStatusHeader = {
+  connectionKind: "idle",
+  contextLabel: "38k / 100k",
+  contextWindowUsage: null,
+  modelLabel: "model-a",
+};
 
 describe("ohbaby-web slash commands UI helpers", () => {
   it("builds palette rows from web-safe passthrough, overlay and skill commands", () => {
@@ -274,8 +259,23 @@ describe("ohbaby-web slash commands UI helpers", () => {
     expect(usage).not.toHaveProperty("composition");
   });
 
+  it.each([
+    ["auto", "default", "Auto", "Ask"],
+    ["plan", "default", "Plan", "Ask"],
+    ["auto", "full-access", "Auto", "Full access"],
+    ["plan", "full-access", "Plan", "Full access"],
+    [undefined, undefined, "Unavailable", "Unavailable"],
+  ])(
+    "shows independent status rows for %s and %s",
+    (executionMode, permissionLevel, mode, permission) => {
+      const rows = statusRows({ executionMode, permissionLevel }, header);
+      expect(rows).toContainEqual({ label: "session", value: "Draft" });
+      expect(rows).toContainEqual({ label: "mode", value: mode });
+      expect(rows).toContainEqual({ label: "permission", value: permission });
+    },
+  );
+
   it("inserts a cache row after context with rounded latest and session shares", () => {
-    const { header, view } = statusModels();
     const rows = statusRows(
       {
         promptCacheUsage: {
@@ -287,7 +287,6 @@ describe("ohbaby-web slash commands UI helpers", () => {
         },
       },
       header,
-      view,
     );
 
     expect(rows.find((row) => row.label === "cache")).toEqual({
@@ -379,12 +378,12 @@ describe("ohbaby-web slash commands UI helpers", () => {
     "accepts cache usage state $expectedLatest / $expectedShare",
     ({ expectedLatest, expectedShare, expectedValue, input }) => {
       const data = { promptCacheUsage: input };
-      const { header, view } = statusModels();
+
       expect(statusPromptCacheUsage(data)?.cacheReadShare).toBe(expectedShare);
       expect(statusPromptCacheUsage(data)?.latestCacheReadShare).toBe(
         expectedLatest,
       );
-      expect(statusRows(data, header, view)).toContainEqual({
+      expect(statusRows(data, header)).toContainEqual({
         label: "cache",
         value: expectedValue,
       });
@@ -435,10 +434,9 @@ describe("ohbaby-web slash commands UI helpers", () => {
       },
     },
   ])("fails closed for absent or malformed cache usage", (data) => {
-    const { header, view } = statusModels();
     expect(statusPromptCacheUsage(data)).toBeNull();
-    expect(
-      statusRows(data, header, view).map((row) => row.label),
-    ).not.toContain("cache");
+    expect(statusRows(data, header).map((row) => row.label)).not.toContain(
+      "cache",
+    );
   });
 });

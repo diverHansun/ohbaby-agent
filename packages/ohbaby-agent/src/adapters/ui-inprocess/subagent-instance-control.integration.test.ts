@@ -126,6 +126,7 @@ function required(value: string | undefined): string {
 async function fixture(
   child: (request: InterfaceProviderRequest) => Response,
   retainedRelease?: { entered: () => void; gate: Promise<void> },
+  useRuntimeSessionManager = false,
 ): Promise<Fixture> {
   const directory = await mkdtemp(join(tmpdir(), "ohbaby-instance-control-"));
   const bus = createBus();
@@ -207,7 +208,7 @@ async function fixture(
     bus,
     llmClient,
     messageManager: messages,
-    sessionManager,
+    sessionManager: useRuntimeSessionManager ? undefined : sessionManager,
     sandboxManager,
     subagentInstanceStore: instances,
     subagentExecutionStore: executions,
@@ -622,76 +623,87 @@ describe("actual in-process subagent instance control", () => {
     }
   });
 
-  it("allows a background child to start a new bash approval after its parent has completed", async () => {
-    const gate = deferred();
-    let childStep = 0;
-    const f = await fixture((request) => {
-      if (childStep++ > 0) return text("bash completed");
-      return (async function* (): Response {
-        // Delay the first child operation until the original parent has ended.
-        for await (const _ of held(request, gate.promise, "")) {
-          /* wait only */
-        }
-        yield* toolCalls(
-          [
-            {
-              name: "bash",
-              input: {
-                command:
-                  "node -e \"require('node:fs').writeFileSync('after-parent.txt','ran')\"",
-              },
-            },
-          ],
-          901,
-        );
-      })();
-    });
-    const approval = deferred<UiPermissionRequest>();
-    const unsubscribe = f.client.subscribePermissionEvents((event) => {
-      if (event.type === "permission.requested")
-        approval.resolve(event.request);
-    });
-    try {
-      const receipt = await f.submit([spawn("A")]);
-      expect(
-        (await f.client.waitForPrompt(receipt.promptId)).prompt.status,
-      ).toBe("succeeded");
-      const a = await f.row("A");
-      gate.resolve();
-      const request = await approval.promise;
-      expect(request.rootSessionId).toBe("root");
-      expect(request.sessionId).not.toBe("root");
-      await eventually(async () => {
-        expect(await f.row("A")).toMatchObject({
-          approvalBlocked: true,
-          status: "running",
-        });
-      });
-      const snapshot = await f.client.getPermissionSnapshot({
-        rootSessionId: "root",
-      });
-      await f.client.respondPermission(
-        request.id,
-        { choiceId: "allow_once" },
-        { rootSessionId: "root", permissionEpoch: snapshot.permissionEpoch },
+  it.each([false, true])(
+    "keeps a background child at Ask after its full-access parent completed (runtime-owned sessions=%s)",
+    async (useRuntimeSessionManager) => {
+      const gate = deferred();
+      let childStep = 0;
+      const f = await fixture(
+        (request) => {
+          if (childStep++ > 0) return text("bash completed");
+          return (async function* (): Response {
+            // Delay the first child operation until the original parent has ended.
+            for await (const _ of held(request, gate.promise, "")) {
+              /* wait only */
+            }
+            yield* toolCalls(
+              [
+                {
+                  name: "bash",
+                  input: {
+                    command:
+                      "node -e \"require('node:fs').writeFileSync('after-parent.txt','ran')\"",
+                  },
+                },
+              ],
+              901,
+            );
+          })();
+        },
+        undefined,
+        useRuntimeSessionManager,
       );
-      await eventually(async () => {
-        expect(await f.row("A")).toMatchObject({
-          status: "completed",
-          approvalBlocked: false,
-          subagentId: a.subagentId,
-        });
+      const approval = deferred<UiPermissionRequest>();
+      const unsubscribe = f.client.subscribePermissionEvents((event) => {
+        if (event.type === "permission.requested")
+          approval.resolve(event.request);
       });
-      expect(
-        await readFile(join(f.directory, "after-parent.txt"), "utf8"),
-      ).toBe("ran");
-      expect(
-        (await f.client.waitForPrompt(receipt.promptId)).prompt.status,
-      ).toBe("succeeded");
-    } finally {
-      unsubscribe();
-      gate.resolve();
-      await f.dispose();
-    }
-  });
+      try {
+        await f.client.setPermission({
+          sessionId: "root",
+          level: "full-access",
+        });
+        const receipt = await f.submit([spawn("A")]);
+        expect(
+          (await f.client.waitForPrompt(receipt.promptId)).prompt.status,
+        ).toBe("succeeded");
+        const a = await f.row("A");
+        gate.resolve();
+        const request = await approval.promise;
+        expect(request.rootSessionId).toBe("root");
+        expect(request.sessionId).not.toBe("root");
+        await eventually(async () => {
+          expect(await f.row("A")).toMatchObject({
+            approvalBlocked: true,
+            status: "running",
+          });
+        });
+        const snapshot = await f.client.getPermissionSnapshot({
+          rootSessionId: "root",
+        });
+        await f.client.respondPermission(
+          request.id,
+          { choiceId: "allow_once" },
+          { rootSessionId: "root", permissionEpoch: snapshot.permissionEpoch },
+        );
+        await eventually(async () => {
+          expect(await f.row("A")).toMatchObject({
+            status: "completed",
+            approvalBlocked: false,
+            subagentId: a.subagentId,
+          });
+        });
+        expect(
+          await readFile(join(f.directory, "after-parent.txt"), "utf8"),
+        ).toBe("ran");
+        expect(
+          (await f.client.waitForPrompt(receipt.promptId)).prompt.status,
+        ).toBe("succeeded");
+      } finally {
+        unsubscribe();
+        gate.resolve();
+        await f.dispose();
+      }
+    },
+  );
 });

@@ -1,12 +1,6 @@
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
-import type {
-  UiPermissionLevel,
-  UiReasoningConfig,
-  UiSession,
-  UiSettingsModel,
-} from "ohbaby-sdk";
+import type { UiReasoningConfig, UiSession, UiSettingsModel } from "ohbaby-sdk";
 import type { ReactElement, ReactNode } from "react";
-import { ComposerMoreMenu } from "./ComposerMoreMenu.js";
 import {
   useReasoning,
   type ReasoningClient,
@@ -25,11 +19,6 @@ export function ComposerControls(props: {
   /** The settings entry this chat's next turn uses, once the list loads. */
   readonly modelEntry?: UiSettingsModel;
   readonly permissionControl: ReactNode;
-  readonly permission: {
-    readonly level: UiPermissionLevel;
-    readonly disabled: boolean;
-    readonly onSet: (input: { readonly level: UiPermissionLevel }) => void;
-  };
   /** The model menu, given this chat's Reasoning Effort; absent while no settings are reachable. */
   readonly modelControl?: (reasoning: ReasoningState) => ReactNode;
   readonly onReasoningChange: (
@@ -55,11 +44,6 @@ export function ComposerControls(props: {
   return (
     <div className="ohb-composer-bar">
       {props.attachControl}
-      <ComposerMoreMenu
-        permissionLevel={props.permission.level}
-        permissionDisabled={props.permission.disabled}
-        onSetPermission={props.permission.onSet}
-      />
       {props.permissionControl}
       <div className="ohb-composer-bar-spacer" />
       {props.modelControl?.(reasoning)}

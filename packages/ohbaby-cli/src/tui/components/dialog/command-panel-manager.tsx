@@ -13,6 +13,8 @@ import { useRef, useState } from "react";
 import { useTuiLayout } from "../../layout/context.js";
 import { formatContextWindowUsage } from "../../render/usage.js";
 import {
+  executionModeLabel,
+  permissionLevelLabel,
   formatPromptCacheUsage,
   toPromptCacheUsage,
 } from "../../render/status-panel.js";
@@ -284,7 +286,6 @@ function StatusPanel({
 }: {
   readonly data: Record<string, unknown>;
 }): ReactElement {
-  const permission = getRecord(data, "permission");
   const model = getRecord(data, "model");
   const tools = getRecord(data, "tools");
   const mcps = getRecord(data, "mcps");
@@ -300,8 +301,15 @@ function StatusPanel({
         label="Runtime"
         value={getString(data, "status") ?? "unknown"}
       />
-      <PanelRow label="Session" value={getString(data, "sessionId")} />
-      <PanelRow label="Permission" value={formatPermission(permission)} />
+      <PanelRow
+        label="Session"
+        value={data.sessionId === null ? "Draft" : getString(data, "sessionId")}
+      />
+      <PanelRow label="Mode" value={executionModeLabel(data.executionMode)} />
+      <PanelRow
+        label="Permission"
+        value={permissionLevelLabel(data.permissionLevel)}
+      />
       <PanelRow label="Model" value={formatModelLabel(model)} />
       <PanelRow
         label="Context"
@@ -481,14 +489,6 @@ function panelTitle(kind: CommandPanelState["kind"]): string {
     case "effort":
       return "Reasoning Effort";
   }
-}
-
-function formatPermission(
-  permission: Record<string, unknown> | undefined,
-): string | undefined {
-  const mode = permission ? getString(permission, "mode") : undefined;
-  const level = permission ? getString(permission, "level") : undefined;
-  return mode && level ? `${mode} / ${level}` : undefined;
 }
 
 function formatTools(

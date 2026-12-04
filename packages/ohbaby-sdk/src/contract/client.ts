@@ -66,6 +66,7 @@ import type {
 } from "./prompt.js";
 
 export interface SubmitPromptOptions {
+  readonly initialPermission?: import("./daemon-startup-intent.js").UiInitialPermission;
   readonly images?: readonly import("./prompt-images.js").UiPromptImage[];
   readonly namingSource?: import("./prompt.js").UiPromptNamingSource;
   readonly reasoning?: UiReasoningConfig;
@@ -161,6 +162,7 @@ export interface UiSessionExport {
 }
 
 export interface UiPermissionUpdate {
+  readonly sessionId: string;
   readonly level?: UiPermissionLevel;
   readonly mode?: UiPermissionMode;
 }

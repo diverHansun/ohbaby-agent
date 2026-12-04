@@ -27,6 +27,8 @@ function sessionWithMessages(
   return {
     createdAt: timestamp,
     id,
+    executionMode: "auto",
+    permissionLevel: "default",
     messages,
     title: id,
     updatedAt,
@@ -266,6 +268,27 @@ function commandInvocation(commandId = "status"): ExecuteCommandInvocation {
 }
 
 describe("DaemonClientViewCoordinator", () => {
+  it("expires a permission confirmation when its originating binding is replaced", () => {
+    const coordinator = new DaemonClientViewCoordinator();
+    coordinator.initializeClient("client_a", snapshotWithSessions(), {
+      resumeSessionId: "session_1",
+    });
+    coordinator.prepareCommandInvocation("client_a", {
+      ...commandInvocation("permission"),
+      sessionId: "session_1",
+    });
+    coordinator.observeEvent(commandStarted());
+    coordinator.observeEvent(interactionRequested());
+    const before = coordinator.binding("client_a", "epoch");
+    coordinator.selectSession(
+      "client_a",
+      "session_2",
+      before.bindingGeneration,
+    );
+    expect(
+      coordinator.claimInteractionResponse("interaction_1", "client_a"),
+    ).toBeUndefined();
+  });
   it("preserves ordinary transcripts and selection for legacy snapshot readers when a side chat opens", () => {
     const coordinator = new DaemonClientViewCoordinator();
     const base = snapshotWithSessions();
@@ -424,7 +447,7 @@ describe("DaemonClientViewCoordinator", () => {
     expect(coordinator.projectSnapshot("client_a", snapshot)).toMatchObject({
       activeSessionId: "session_1",
       contextWindowUsages: [{ sessionId: "session_1" }],
-      permission: { level: "full-access", mode: "plan" },
+      permission: { level: "default", mode: "auto" },
       permissions: [{ id: "permission_1" }],
       runs: [{ id: "run_1" }],
       status: { kind: "waiting-for-permission", requestId: "permission_1" },

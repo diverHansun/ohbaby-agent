@@ -1241,7 +1241,7 @@ describe("composer controls", () => {
     expect(submit.mock.calls[1]?.[1]).not.toHaveProperty("modelEntryId");
   });
 
-  it("keeps only full access in the phone More menu", async () => {
+  it("opens the permission card from More and returns focus to More after cancellation", async () => {
     const runtime = createMockRuntime("settings");
     const container = mount(runtime);
     const more = button(container, "More controls");
@@ -1250,7 +1250,14 @@ describe("composer controls", () => {
     if (!menu) throw new Error("More menu not found");
     // Reasoning Effort moved to the model menu (D37).
     expect(menu.textContent).not.toContain("Reasoning Effort");
-    const fullAccess = button(menu, "Full access: off");
+    expect(
+      [...menu.querySelectorAll(".ohb-permission-menu-label")].map(
+        (row) => row.textContent,
+      ),
+    ).toEqual(["Ask for approval", "Full access"]);
+    const fullAccess =
+      menu.querySelector<HTMLButtonElement>("button.is-danger");
+    if (!fullAccess) throw new Error("Full access option missing");
     await click(fullAccess);
     expect(document.body.textContent).toContain("Enable full access?");
     await click(button(document.body, "Not now"));

@@ -165,6 +165,7 @@ export class ClientPrompts {
   ): Promise<UiPromptReceipt> {
     const binding = this.sync.binding;
     if (
+      this.sync.store.getSnapshot().connectionState !== "live" ||
       !this.sync.recoverySupported ||
       !binding ||
       (binding.rootSessionId !== null &&
@@ -185,6 +186,16 @@ export class ClientPrompts {
       throw new Error(
         "A prompt result is unknown for this session; query its receipt before submitting again",
       );
+    const initialPermission =
+      sessionId === undefined
+        ? (options?.initialPermission ??
+          this.sync.store.getSnapshot().draftPermission)
+        : undefined;
+    if (
+      initialPermission &&
+      !this.sync.store.getSnapshot().sessionSettingsSupported
+    )
+      throw new Error("Update the daemon to apply this draft's settings");
     this.track(binding, clientRequestId, sessionId);
     try {
       const { ok: _ok, ...receipt } = await this.sync.http.submitPromptAccepted(
@@ -192,6 +203,7 @@ export class ClientPrompts {
           clientRequestId,
           sessionId,
           text,
+          ...(initialPermission ? { initialPermission } : {}),
           ...(options?.namingSource === undefined
             ? {}
             : { namingSource: options.namingSource }),

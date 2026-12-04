@@ -593,7 +593,11 @@ describe("global single serve across real processes", () => {
       const permission = await fetch(`${origin}/v1/permission`, {
         method: "PATCH",
         headers: next.headers,
-        body: JSON.stringify({ level: "full-access" }),
+        body: JSON.stringify({
+          sessionId,
+          context: next.binding,
+          level: "full-access",
+        }),
       });
       expect(permission.status).toBe(200);
       const followup = await submit(next.headers, "WRITE_NEXT_IN_B");

@@ -10,7 +10,7 @@ export function createModeReminderProvider(
     kind: "snapshot",
     audience: "primary",
     collect(context): ReminderBody {
-      const mode = permissionState.getMode();
+      const mode = permissionState.getMode(context.sessionId);
       let previousMode: unknown;
       for (const message of context.history) {
         if (!isSystemReminderMessage(message)) continue;

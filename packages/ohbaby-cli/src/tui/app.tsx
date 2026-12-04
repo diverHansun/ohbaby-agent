@@ -27,6 +27,7 @@ import type {
   CoreAPI,
   UiCommandInvocation,
   UiCommandOutput,
+  UiInitialPermission,
   UiEvent,
   UiEventHandler,
   UiPromptImage,
@@ -49,6 +50,7 @@ import {
 } from "./session-export/run-export.js";
 import { parseSlashInput, resolveCommand } from "./slash-commands/runtime.js";
 import { formatError } from "./format-error.js";
+import { DraftPermissionCard } from "./dialogs/draft-permission-card.js";
 import { DialogManager } from "./dialogs/manager.js";
 import { CommandPanelManager } from "./components/dialog/command-panel-manager.js";
 import {
@@ -102,6 +104,7 @@ const EMPTY_INITIAL_NOTICES: readonly string[] = [];
 type TranscriptSurfaceResetReason = "new-session" | "switch-session";
 
 export interface TerminalUiOptions {
+  readonly initialPermission?: UiInitialPermission;
   /** Internal exit snapshot; emitted after pending stream events are flushed. */
   readonly onExitTranscript?: (transcript: ExitTranscript) => void;
   /** A fixed transcript viewport and dock, owned by Ink alternate screen. */
@@ -124,6 +127,7 @@ export interface TerminalUiOptions {
 }
 
 export function OhbabyTerminalApp({
+  initialPermission,
   fullscreen = false,
   onExitTranscript,
   clearOnStart = false,
@@ -168,6 +172,10 @@ export function OhbabyTerminalApp({
   const [pendingModelEntryId, setPendingModelEntryId] = useState<string | null>(
     null,
   );
+  const [draftPermission, setDraftPermission] = useState<
+    UiInitialPermission | undefined
+  >(initialPermission);
+  const [draftPermissionCardOpen, setDraftPermissionCardOpen] = useState(false);
   const [commandPanel, setCommandPanel] = useState<CommandPanelState | null>(
     null,
   );
@@ -401,6 +409,24 @@ export function OhbabyTerminalApp({
   );
   const executePromptCommand = useCallback<CoreAPI["executeCommand"]>(
     async (invocation) => {
+      if (activeSessionIdRef.current === null) {
+        if (invocation.commandId === "permission") {
+          setDraftPermissionCardOpen(true);
+          return {
+            status: "completed",
+            commandRunId: invocation.clientInvocationId,
+            clientInvocationId: invocation.clientInvocationId,
+            eventCount: 0,
+            outputCount: 0,
+          };
+        }
+        if (
+          draftPermission &&
+          (invocation.commandId === "status" ||
+            invocation.commandId.startsWith("skill."))
+        )
+          invocation = { ...invocation, initialPermission: draftPermission };
+      }
       // /export runs locally so the file lands on this machine, even with a remote backend.
       if (invocation.commandId === "export")
         return runExportCommand(invocation);
@@ -421,7 +447,7 @@ export function OhbabyTerminalApp({
           compactCommandRef.current = null;
       }
     },
-    [client, runExportCommand, runSessionAction],
+    [client, draftPermission, runExportCommand, runSessionAction],
   );
   const footerModel = useFooterModel(
     client,
@@ -451,6 +477,8 @@ export function OhbabyTerminalApp({
     if (activeSessionId === null) return;
     setPendingReasoning(null);
     setPendingModelEntryId(null);
+    setDraftPermission(undefined);
+    setDraftPermissionCardOpen(false);
   }, [activeSessionId]);
   const toolsExpanded =
     toolView.sessionId === activeSessionId && toolView.expanded;
@@ -494,7 +522,22 @@ export function OhbabyTerminalApp({
     store,
     (state) => state.interactions,
   );
-  const permission = useTuiStoreSelector(store, (state) => state.permission);
+  const savedPermission = useTuiStoreSelector(
+    store,
+    (state) => state.permission,
+  );
+  const permission =
+    activeSessionId === null
+      ? {
+          mode: "auto" as const,
+          level: "default" as const,
+          ...draftPermission,
+          sessionRules: [],
+        }
+      : savedPermission;
+  useEffect(() => {
+    if (recoveryState.connected === false) setDraftPermissionCardOpen(false);
+  }, [recoveryState.connected]);
   const pendingPermissions = useTuiStoreSelector(
     store,
     (state) => state.permissions,
@@ -547,7 +590,11 @@ export function OhbabyTerminalApp({
   const runtimeErrorFromRun =
     runtimeErrorRunId !== undefined && turnErrorRunIds.has(runtimeErrorRunId);
   const hasBackendDialog = permissions.length > 0 || interactions.length > 0;
-  const hasDialog = hasBackendDialog || commandPanel !== null || rewindOpen;
+  const hasDialog =
+    hasBackendDialog ||
+    commandPanel !== null ||
+    rewindOpen ||
+    draftPermissionCardOpen;
   const rewindPrompts = useMemo(
     () => rewindablePrompts(prompts, activeSessionId),
     [prompts, activeSessionId],
@@ -820,9 +867,15 @@ export function OhbabyTerminalApp({
         return Promise.reject(
           new Error("Submission cancelled because the session changed"),
         );
-      return recoveryRef.current.submit(text, reasoning, modelEntryId, images);
+      return recoveryRef.current.submit(
+        text,
+        reasoning,
+        modelEntryId,
+        images,
+        activeSessionIdRef.current === null ? draftPermission : undefined,
+      );
     },
-    [],
+    [draftPermission],
   );
   const closeSubagentBrowser = useCallback((): void => {
     subagents.select();
@@ -1040,9 +1093,16 @@ export function OhbabyTerminalApp({
       }
 
       if (key.tab && key.shift && permissions.length === 0) {
-        const command = nextPermissionModeCommand(
+        if (activeSessionId === null) {
+          setDraftPermission((prev) => ({
+            ...prev,
+            mode: prev?.mode === "plan" ? "auto" : "plan",
+          }));
+          return;
+        }
+        const command = nextExecutionModeCommand(
           permission,
-          activeSessionId ?? undefined,
+          activeSessionId,
           () => {
             keyboardCommandSequenceRef.current += 1;
             return `tui_key_${String(keyboardCommandSequenceRef.current)}`;
@@ -1129,7 +1189,12 @@ export function OhbabyTerminalApp({
 
       exit();
     },
-    { isActive: interactions.length === 0 && commandPanel === null },
+    {
+      isActive:
+        interactions.length === 0 &&
+        commandPanel === null &&
+        !draftPermissionCardOpen,
+    },
   );
 
   const loadCatalog = useCallback(async (): Promise<TuiCommandCatalog> => {
@@ -1473,6 +1538,15 @@ export function OhbabyTerminalApp({
                 }}
                 onClose={() => {
                   setRewindOpen(false);
+                }}
+              />
+            ) : null}
+            {activeSessionId === null && draftPermissionCardOpen ? (
+              <DraftPermissionCard
+                onClose={(level) => {
+                  if (level && activeSessionIdRef.current === null)
+                    setDraftPermission((prev) => ({ ...prev, level }));
+                  setDraftPermissionCardOpen(false);
                 }}
               />
             ) : null}
@@ -1839,7 +1913,8 @@ function sanitizeStatusPanelData(
     "contextWindow",
     "diagnosticsFilePath",
     "mcps",
-    "permission",
+    "executionMode",
+    "permissionLevel",
     "promptCacheUsage",
     "projectRoot",
     "sessionId",
@@ -1959,21 +2034,21 @@ function trimLabel(value: string): string {
   return `${normalized.slice(0, maxLength - 3)}...`;
 }
 
-function nextPermissionModeCommand(
+function nextExecutionModeCommand(
   permission: UiSnapshot["permission"],
-  sessionId: string | undefined,
+  sessionId: string,
   createInvocationId: () => string,
 ): UiCommandInvocation | null {
   if (permission === undefined) {
     return null;
   }
 
-  const path = ["permission", "toggle-mode"] as const;
+  const path = ["mode", "toggle"] as const;
 
   return {
     argv: [],
     clientInvocationId: createInvocationId(),
-    commandId: "permission.toggle-mode",
+    commandId: "mode.toggle",
     path,
     raw: "<shift-tab>",
     rawArgs: "",

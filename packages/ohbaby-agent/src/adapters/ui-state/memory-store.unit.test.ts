@@ -134,6 +134,8 @@ it("reads only lightweight session metadata for approval recovery", async () => 
   const index = await store.getSessionIndex();
   expect(index).toEqual([
     {
+      executionMode: "auto",
+      permissionLevel: "default",
       id: "root",
       title: "Root",
       createdAt: "2026-09-24",

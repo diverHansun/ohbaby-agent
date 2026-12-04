@@ -30,11 +30,8 @@ describe("renderStatusPanel", () => {
       model: {
         label: "GPT-5.5",
       },
-      permission: {
-        level: "default",
-        mode: "auto",
-        sessionRules: [],
-      },
+      executionMode: "auto",
+      permissionLevel: "default",
       promptCacheUsage: {
         accountedInputTokens: 10_000,
         cacheReadShare: 0.614,
@@ -56,7 +53,8 @@ describe("renderStatusPanel", () => {
     expect(panel).toContain("╭─ Status");
     expect(panel).toContain("│ Runtime  idle");
     expect(panel).toContain("│ Session  session_1");
-    expect(panel).toContain("│ Permission auto / default");
+    expect(panel).toContain("│ Mode     Auto");
+    expect(panel).toContain("│ Permission Ask");
     expect(panel).toContain("│ Model    GPT-5.5");
     expect(panel).toContain("│ Context  38.4K / 1M (4%)");
     expect(panel).toContain("│ Cache    last request 80% · session 61%");
@@ -71,6 +69,25 @@ describe("renderStatusPanel", () => {
     expect(panel).toContain("│ Project  D:/Projects/app");
     expect(panel).toContain("╰");
   });
+
+  it.each([
+    ["auto", "default", "Auto", "Ask"],
+    ["plan", "default", "Plan", "Ask"],
+    ["auto", "full-access", "Auto", "Full access"],
+    ["plan", "full-access", "Plan", "Full access"],
+  ])(
+    "displays draft mode %s independently of level %s",
+    (executionMode, permissionLevel, modeLabel, levelLabel) => {
+      const lines = renderStatusPanel({
+        sessionId: null,
+        executionMode,
+        permissionLevel,
+      }).split("\n");
+      expect(lines).toContain("│ Session  Draft");
+      expect(lines).toContain(`│ Mode     ${modeLabel}`);
+      expect(lines).toContain(`│ Permission ${levelLabel}`);
+    },
+  );
 
   it("uses the unavailable label when context window usage is missing", () => {
     const panel = renderStatusPanel({

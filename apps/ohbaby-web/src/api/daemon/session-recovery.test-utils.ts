@@ -9,11 +9,13 @@ export function recoveryBinding(
 ): UiPermissionBinding & {
   runtimeEpoch: string;
   sessionRecoveryVersion: number;
+  sessionSettings: true;
 } {
   return {
     runtimeEpoch: "epoch",
     permissionEpoch: "epoch",
     sessionRecoveryVersion: 1,
+    sessionSettings: true,
     rootSessionId,
     bindingGeneration,
   };

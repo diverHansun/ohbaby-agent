@@ -87,6 +87,8 @@ function createSessionRecord(input: {
   return {
     id: input.id,
     projectId: input.project.id,
+    executionMode: input.options.executionMode,
+    permissionLevel: input.options.permissionLevel,
     workingDirectory: input.project.rootPath,
     ...(workspaceDirectory === undefined ? {} : { workspaceDirectory }),
     title: input.options.title ?? defaultTitle(input.now),
@@ -155,6 +157,7 @@ export function createSessionManager(
 
   return {
     create,
+    readSettings: (sessionId) => options.store.readSettings(sessionId),
 
     async findReusableEmptyPrimary(directory: string): Promise<Session | null> {
       const project = await options.projectResolver.fromDirectory(directory);
@@ -168,6 +171,8 @@ export function createSessionManager(
           (session) =>
             isUserFacingSession(session) &&
             session.stats.messageCount === 0 &&
+            (session.executionMode ?? "auto") === "auto" &&
+            (session.permissionLevel ?? "default") === "default" &&
             sameSessionDirectory(session.workingDirectory, project.rootPath),
         ) ?? null
       );
@@ -183,6 +188,8 @@ export function createSessionManager(
         agentName: input.agentName,
         id: input.id,
         title: input.title,
+        executionMode: input.executionMode,
+        permissionLevel: input.permissionLevel,
       });
     },
 

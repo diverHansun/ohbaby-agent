@@ -1331,7 +1331,20 @@ describe("createDaemonHttpServer", () => {
   });
 
   it("dispatches rpc requests to the backend", async () => {
-    const snapshot = emptySnapshot();
+    const snapshot: UiSnapshot = {
+      ...emptySnapshot(),
+      sessions: [
+        {
+          id: "session_1",
+          title: "Chat",
+          messages: [],
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          executionMode: "auto",
+          permissionLevel: "default",
+        },
+      ],
+    };
     await withServer(new FakeBackend(snapshot), async (url) => {
       const response = await postRpc(url, {
         clientId: "client_1",

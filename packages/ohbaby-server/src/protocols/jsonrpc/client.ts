@@ -189,6 +189,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     (event: UiPermissionEvent) => void,
     ((error: unknown) => void) | undefined
   >();
+  private sessionSettingsSupported = false;
   private permissionBinding: UiPermissionBinding | undefined;
   private connectionGeneration = 0;
   private sessionRecoveryVersion = 0;
@@ -476,6 +477,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     options?: Parameters<UiBackendClient["submitPromptAccepted"]>[1],
   ): ReturnType<UiBackendClient["submitPromptAccepted"]> {
     await this.ensureInitialized();
+    if (options?.initialPermission) this.assertSessionSettingsSupported();
     const epoch = this.permissionBinding?.permissionEpoch;
     const result = await this.rpc<
       Awaited<ReturnType<UiBackendClient["submitPromptAccepted"]>> &
@@ -656,19 +658,41 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     return this.rpc("setSearchApiKey", [input]);
   }
 
-  setPermission(
+  private assertSessionSettingsSupported(): void {
+    if (!this.sessionSettingsSupported)
+      throw new Error("Update the daemon to use session settings");
+  }
+
+  async setPermission(
     input: Parameters<UiBackendClient["setPermission"]>[0],
   ): ReturnType<UiBackendClient["setPermission"]> {
-    return this.rpc("setPermission", [input]);
+    await this.ensureInitialized();
+    this.assertSessionSettingsSupported();
+    return this.rpc("setPermission", [input, this.permissionBinding]);
   }
 
   async executeCommand(
     invocation: Parameters<UiBackendClient["executeCommand"]>[0],
     options?: Parameters<UiBackendClient["executeCommand"]>[1],
   ): ReturnType<UiBackendClient["executeCommand"]> {
-    const completion = await this.rpc("executeCommand", [invocation], {
-      signal: options?.signal,
-    });
+    const scopedSetting =
+      invocation.commandId === "permission" ||
+      invocation.commandId === "mode.toggle";
+    if (
+      scopedSetting ||
+      (invocation.initialPermission &&
+        invocation.commandId.startsWith("skill."))
+    ) {
+      await this.ensureInitialized();
+      this.assertSessionSettingsSupported();
+    }
+    const completion = await this.rpc(
+      "executeCommand",
+      scopedSetting ? [invocation, this.permissionBinding] : [invocation],
+      {
+        signal: options?.signal,
+      },
+    );
     if (
       !isUiCommandCompletion(completion) ||
       completion.clientInvocationId !== invocation.clientInvocationId ||
@@ -833,6 +857,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
       }, 10_000);
       this.initializePromise = this.rpc<
         | (UiPermissionBinding & {
+            sessionSettings?: boolean;
             runtimeEpoch?: string;
             sessionRecoveryVersion?: number;
           })
@@ -843,6 +868,9 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
       })
         .then((binding) => {
           this.permissionBinding = binding;
+          this.sessionSettingsSupported = binding?.sessionSettings === true;
+          if (this.startupIntent?.initialPermission)
+            this.assertSessionSettingsSupported();
           this.sessionRecoveryVersion =
             binding?.runtimeEpoch === binding?.permissionEpoch
               ? (binding?.sessionRecoveryVersion ?? 0)
@@ -1011,6 +1039,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
         event.bindingGeneration < this.permissionBinding.bindingGeneration
       )
         return;
+      this.sessionSettingsSupported = event.sessionSettings === true;
       this.permissionBinding = {
         permissionEpoch: event.permissionEpoch,
         rootSessionId: event.rootSessionId,

@@ -8,7 +8,7 @@ import { useTheme } from "../theme/index.js";
 const SELECT_ONE_PAGE_SIZE = 6;
 
 export interface SelectOneDialogProps {
-  readonly client: CoreAPI;
+  readonly client: Pick<CoreAPI, "respondInteraction">;
   readonly interaction: TuiInteractionRequest;
   readonly title: string;
 }

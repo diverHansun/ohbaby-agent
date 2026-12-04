@@ -184,6 +184,7 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
   const store = createOhbabyWebStore();
   installSnapshot(store, scenario.snapshot);
   store.setCurrentModel(scenario.model);
+  store.setSessionSettingsSupported(true);
   store.setConnectionState("live");
   if (name === "markdown") startMarkdownReplay(store, scenario.snapshot);
   let sessions = [...scenario.sessions];
@@ -630,13 +631,18 @@ function installSnapshot(
     ...(session
       ? {
           view: {
+            bindingGeneration: 1,
             version: {
               sessionId: session.id,
               runtimeEpoch: "mock",
               viewGeneration: "mock",
               sessionRevision: 1,
             },
-            session,
+            session: {
+              ...session,
+              executionMode: session.executionMode ?? "auto",
+              permissionLevel: session.permissionLevel ?? "default",
+            },
             runs: snapshot.runs.filter((run) => run.sessionId === sessionId),
             prompts: (snapshot.prompts ?? []).filter(
               (prompt) => prompt.sessionId === sessionId,
@@ -650,7 +656,9 @@ function installSnapshot(
         }
       : {}),
     status: sessionId ? "ready" : "idle",
-    scope: sessionId ? { sessionId, runtimeEpoch: "mock" } : null,
+    scope: sessionId
+      ? { sessionId, runtimeEpoch: "mock", bindingGeneration: 1 }
+      : null,
     attempts: 1,
   });
   store.setSessionControl(
@@ -659,6 +667,7 @@ function installSnapshot(
           sessionId,
           rootSessionId: sessionId,
           runtimeEpoch: "mock",
+          bindingGeneration: 1,
           runId:
             snapshot.status.kind === "running" ? snapshot.status.runId : null,
           driver: "user",

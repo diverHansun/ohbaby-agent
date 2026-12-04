@@ -6,6 +6,7 @@ import type {
   CoreAPI,
   SDKAPI,
   UiEventHandler,
+  UiInitialPermission,
   UiUnsubscribe,
 } from "ohbaby-sdk";
 import type { createStdoutRenderer } from "../stdout-renderer.js";
@@ -125,6 +126,7 @@ export interface CliCommandRuntime {
   /** Terminal capability probes that must finish before Ink owns stdin. */
   readonly prepareTerminalUi?: () => Promise<void>;
   readonly renderTerminalUi: (options: {
+    readonly initialPermission?: UiInitialPermission;
     /** Connected to a daemon with --remote-port. */
     readonly remote?: boolean;
     readonly reportDurationClockAnomaly?: (identity: string) => void;

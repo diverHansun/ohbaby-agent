@@ -1,9 +1,5 @@
-import type {
-  UiContextWindowUsage,
-  UiPromptCacheUsage,
-  UiPermissionMode,
-  UiPermissionLevel,
-} from "ohbaby-sdk";
+import { statusSettingsRows } from "../../api/daemon/status-settings.js";
+import type { UiContextWindowUsage, UiPromptCacheUsage } from "ohbaby-sdk";
 import {
   filterSlashCommandCatalog,
   isWebPassthroughCommandId,
@@ -188,21 +184,10 @@ export interface CommandStatusHeader {
   readonly connectionKind: string;
 }
 
-export interface CommandStatusContext {
-  readonly activeSession: { readonly title: string } | null;
-  readonly composer: {
-    readonly activeSessionId?: string;
-    readonly mode: UiPermissionMode;
-    readonly permissionLevel: UiPermissionLevel;
-  };
-}
-
 export function statusRows(
   data: Record<string, unknown> | null,
   header: CommandStatusHeader,
-  view: CommandStatusContext,
 ): readonly { readonly label: string; readonly value: string }[] {
-  const permission = isRecord(data?.permission) ? data.permission : undefined;
   const contextWindow = isRecord(data?.contextWindow)
     ? data.contextWindow
     : undefined;
@@ -211,11 +196,7 @@ export function statusRows(
   const rows = [
     {
       label: "session",
-      value:
-        stringValue(data?.sessionId) ??
-        view.activeSession?.title ??
-        view.composer.activeSessionId ??
-        "none",
+      value: stringValue(data?.sessionId) ?? "Draft",
     },
     {
       label: "model",
@@ -239,12 +220,7 @@ export function statusRows(
           },
         ]),
     { label: "connection", value: header.connectionKind },
-    {
-      label: "permission",
-      value: `${stringValue(permission?.mode) ?? view.composer.mode} · ${
-        stringValue(permission?.level) ?? view.composer.permissionLevel
-      }`,
-    },
+    ...statusSettingsRows(data),
     {
       label: "working dir",
       value: stringValue(data?.projectRoot) ?? "unknown",

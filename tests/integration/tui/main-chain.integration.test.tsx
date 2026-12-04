@@ -64,7 +64,7 @@ describe("TUI main chain with real in-process backend", () => {
 
     expect(frame).not.toContain("██╔═══██╗"); // Empty-state logo is gone; the project path may contain ohbaby.
     expect(frame).not.toContain("Hellolo");
-    expect(frame).toContain("auto/default");
+    expect(frame).toContain("Auto · Ask");
     expect(await client.getSelectedSessionId()).toBe("session_1");
     expect(frame).not.toContain("session_1");
     app.unmount();
@@ -121,7 +121,7 @@ describe("TUI main chain with real in-process backend", () => {
     expect(completedFrame).not.toContain("tool write");
     expect(completedFrame).not.toContain("tool result");
     expect(completedFrame).not.toContain("result hidden");
-    expect(completedFrame).toContain("auto/default");
+    expect(completedFrame).toContain("Auto · Ask");
     expect(await client.getSelectedSessionId()).toBe("session_1");
     expect(completedFrame).not.toContain("session_1");
 
@@ -131,7 +131,7 @@ describe("TUI main chain with real in-process backend", () => {
       frame.includes("Second prompt works."),
     );
 
-    expect(secondFrame).toContain("auto/default");
+    expect(secondFrame).toContain("Auto · Ask");
     expect(await client.getSelectedSessionId()).toBe("session_1");
     expect(secondFrame).not.toContain("session_1");
     expect(client.submitPromptAccepted).toHaveBeenCalledTimes(2);
@@ -253,14 +253,14 @@ describe("TUI main chain with real in-process backend", () => {
       frame.includes("After abort works."),
     );
 
-    expect(recoveredFrame).toContain("auto/default");
+    expect(recoveredFrame).toContain("Auto · Ask");
     expect(await realClient.getSelectedSessionId()).toBe("session_1");
     expect(recoveredFrame).not.toContain("session_1");
     expect(recoveredFrame).not.toContain("Permission:");
     app.unmount();
   });
 
-  it("switches permission mode with Shift+Tab and level with slash commands", async () => {
+  it("uses Shift+Tab for execution mode and the /permission card for level", async () => {
     const client = createInProcessUiBackendClient({
       llmClient: createFakeLLMClient([]),
     });
@@ -271,23 +271,33 @@ describe("TUI main chain with real in-process backend", () => {
       />,
     );
 
-    await waitForFrame(app, (frame) => frame.includes("auto/default"));
+    await waitForFrame(app, (frame) => frame.includes("Auto · Ask"));
     app.stdin.write("\u001B[Z");
-    await waitForFrame(app, (frame) => frame.includes("plan/default"));
+    await waitForFrame(app, (frame) => frame.includes("Plan · Ask"));
     app.stdin.write("\u001B[Z");
-    await waitForFrame(app, (frame) => frame.includes("auto/default"));
+    await waitForFrame(app, (frame) => frame.includes("Auto · Ask"));
     app.stdin.write("/permission");
     app.stdin.write("\r");
     await waitForFrame(app, (nextFrame) =>
-      nextFrame.includes("Permission level:"),
+      nextFrame.includes("Permission: Permission level"),
     );
-    app.stdin.write("\u001B[B");
+    await flush();
+    app.stdin.write("2");
+    await waitForFrame(app, (frame) => frame.includes("> 2. Full access"));
+    app.stdin.write("\r");
+    await waitForFrame(app, (frame) =>
+      frame.includes("Allow full access for this chat?"),
+    );
     app.stdin.write("\r");
     const frame = await waitForFrame(app, (nextFrame) =>
-      nextFrame.includes("auto/full-access"),
+      nextFrame.includes("Auto · Full access"),
     );
 
-    expect(frame).toContain("auto/full-access");
+    expect(frame).toContain("Auto · Full access");
+    app.stdin.write("\u001B[Z");
+    await waitForFrame(app, (current) =>
+      current.includes("Plan · Full access"),
+    );
     expect(frame).not.toContain("status: idle");
     app.unmount();
   });
@@ -305,7 +315,7 @@ describe("TUI main chain with real in-process backend", () => {
 
     await waitForFrame(app, promptIsReady);
     app.stdin.write("\u001B[Z");
-    await waitForFrame(app, (frame) => frame.includes("plan/default"));
+    await waitForFrame(app, (frame) => frame.includes("Plan · Ask"));
 
     app.stdin.write("/status");
     app.stdin.write("\r");
@@ -319,7 +329,9 @@ describe("TUI main chain with real in-process backend", () => {
         !nextFrame.includes("Unknown command"),
     );
 
-    expect(frame).toContain("plan/default");
+    expect(frame).toContain("Plan · Ask");
+    expect(frame).toMatch(/Mode\s+Plan/);
+    expect(frame).toMatch(/Permission\s+Ask/);
     expect(frame).not.toContain("status: idle");
 
     app.stdin.write("\u001B");
@@ -353,9 +365,9 @@ describe("TUI main chain with real in-process backend", () => {
       />,
     );
 
-    await waitForFrame(app, (frame) => frame.includes("auto/default"));
+    await waitForFrame(app, (frame) => frame.includes("Auto · Ask"));
     app.stdin.write("\u001B[Z");
-    await waitForFrame(app, (frame) => frame.includes("plan/default"));
+    await waitForFrame(app, (frame) => frame.includes("Plan · Ask"));
 
     app.stdin.write("try to write");
     app.stdin.write("\r");
@@ -401,10 +413,18 @@ describe("TUI main chain with real in-process backend", () => {
     await waitForFrame(app, promptIsReady);
     app.stdin.write("/permission");
     app.stdin.write("\r");
-    await waitForFrame(app, (frame) => frame.includes("Permission level:"));
-    app.stdin.write("\u001B[B");
+    await waitForFrame(app, (frame) =>
+      frame.includes("Permission: Permission level"),
+    );
+    await flush();
+    app.stdin.write("2");
+    await waitForFrame(app, (frame) => frame.includes("> 2. Full access"));
     app.stdin.write("\r");
-    await waitForFrame(app, (frame) => frame.includes("auto/full-access"));
+    await waitForFrame(app, (frame) =>
+      frame.includes("Allow full access for this chat?"),
+    );
+    app.stdin.write("\r");
+    await waitForFrame(app, (frame) => frame.includes("Auto · Full access"));
 
     app.stdin.write("write automatically");
     app.stdin.write("\r");
@@ -423,18 +443,6 @@ describe("TUI main chain with real in-process backend", () => {
   it("renders submitted user prompt and assistant tool parts in event order", async () => {
     const workdir = await tempWorkspace("ohbaby-cli-transcript-order");
     const client = createInProcessUiBackendClient({
-      initialSnapshot: {
-        activeSessionId: null,
-        permission: {
-          level: "full-access",
-          mode: "auto",
-          sessionRules: [],
-        },
-        permissions: [],
-        runs: [],
-        sessions: [],
-        status: { kind: "idle" },
-      },
       llmClient: createSequentialFakeLLMClient([
         [
           { textDelta: "Before tool. " },
@@ -451,6 +459,7 @@ describe("TUI main chain with real in-process backend", () => {
     const app = render(
       <OhbabyTerminalApp
         client={client}
+        initialPermission={{ level: "full-access" }}
         subscribeEvents={client.subscribeEvents}
       />,
     );

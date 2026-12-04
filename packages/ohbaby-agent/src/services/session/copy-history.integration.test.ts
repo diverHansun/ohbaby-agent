@@ -314,9 +314,18 @@ describe("copySessionHistory", () => {
     run("new-turn", 3);
     message("new-answer", "new-turn", 3, "assistant");
     part("new-answer", "text", { text: "replacement" });
+    const store = createDatabaseSessionStore({ db });
+    await store.update(main, {
+      executionMode: "plan",
+      permissionLevel: "full-access",
+    });
     const fork = await forkSession(db, { sessionId: main }, "/next");
     const side = await openSideChat(db, main, "/next", Date.now);
     for (const copy of [fork, side]) {
+      expect(store.readSettings(copy.id)).toEqual({
+        mode: "auto",
+        level: "default",
+      });
       const history = await createDatabaseMessageStore({ db }).listBySession(
         copy.id,
       );

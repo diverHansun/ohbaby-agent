@@ -5,6 +5,7 @@ import {
   sameSessionGeneration,
   type CoreAPI,
   type SessionSyncState,
+  type UiInitialPermission,
   type UiEvent,
   type UiPromptReceipt,
   type UiPromptImage,
@@ -88,6 +89,7 @@ export interface TuiSessionRecovery {
     reasoning?: UiReasoningConfig,
     modelEntryId?: string,
     images?: readonly UiPromptImage[],
+    initialPermission?: UiInitialPermission,
   ): Promise<UiPromptReceipt>;
   dispose(): void;
 }
@@ -647,6 +649,7 @@ export function createTuiSessionRecovery(options: {
       }
       // Core chat state has one source and one revision stream. Legacy producers cannot overwrite it.
       return [
+        "permission.updated",
         "session.updated",
         "message.appended",
         "message.updated",
@@ -777,6 +780,7 @@ export function createTuiSessionRecovery(options: {
       reasoning?: UiReasoningConfig,
       modelEntryId?: string,
       images?: readonly UiPromptImage[],
+      initialPermission?: UiInitialPermission,
     ): Promise<UiPromptReceipt> {
       if (
         state.pending.some((item) =>
@@ -809,6 +813,7 @@ export function createTuiSessionRecovery(options: {
           clientRequestId: pending.clientRequestId,
           sessionId: pending.sessionId,
           reasoning,
+          ...(current === null && initialPermission && { initialPermission }),
           ...(modelEntryId ? { modelEntryId } : {}),
           // Bytes travel only in this request; pending receipts keep identity alone.
           ...(images && images.length > 0 ? { images } : {}),

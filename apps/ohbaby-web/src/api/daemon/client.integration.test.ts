@@ -133,7 +133,17 @@ describe("ohbaby-web daemon client", () => {
               },
               permissions: [],
               runs: [],
-              sessions: [],
+              sessions: [
+                {
+                  id: "session_1",
+                  title: "Session",
+                  createdAt: "2026",
+                  updatedAt: "2026",
+                  messages: [],
+                  executionMode: "auto",
+                  permissionLevel: "default",
+                },
+              ],
               status: { kind: "idle" },
             }),
           }),
@@ -433,13 +443,23 @@ describe("ohbaby-web daemon client", () => {
     });
 
     await client.setPermission({
+      sessionId: "session_1",
       level: "full-access",
       mode: "plan",
     });
-    expect(requests.at(-1)).toMatchObject({
-      body: JSON.stringify({ level: "full-access", mode: "plan" }),
-      method: "PATCH",
-      url: "http://127.0.0.1:4096/v1/permission",
+    const patch = requests.find(
+      (request) =>
+        request.method === "PATCH" && request.url.endsWith("/v1/permission"),
+    );
+    expect(JSON.parse(patch?.body ?? "null")).toEqual({
+      sessionId: "session_1",
+      level: "full-access",
+      mode: "plan",
+      context: {
+        permissionEpoch: "epoch",
+        rootSessionId: "session_1",
+        bindingGeneration: 1,
+      },
     });
 
     const catalog = await runtime.listWebCommands();
@@ -449,10 +469,12 @@ describe("ohbaby-web daemon client", () => {
       sessionId: "session_1",
       text: "/status",
     });
-    expect(requests.at(-2)).toMatchObject({
-      method: "GET",
-      url: "http://127.0.0.1:4096/v1/commands?surface=web",
-    });
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        url: "http://127.0.0.1:4096/v1/commands?surface=web",
+      }),
+    );
     expect(requests.at(-1)).toMatchObject({
       method: "POST",
       url: "http://127.0.0.1:4096/v1/commands",

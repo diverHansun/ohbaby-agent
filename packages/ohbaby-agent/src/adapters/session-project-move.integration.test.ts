@@ -179,6 +179,23 @@ describe("moving a session between workspaces", () => {
       release = resolve;
     });
     const logA: ProviderLog = { turns: [] };
+    function approveChildWrites(client: ReturnType<typeof createClient>): void {
+      client.subscribePermissionEvents((event) => {
+        if (
+          event.type === "permission.requested" &&
+          event.request.sessionId !== sessionId
+        ) {
+          void client.respondPermission(
+            event.request.id,
+            { choiceId: "allow_once" },
+            {
+              rootSessionId: event.rootSessionId,
+              permissionEpoch: event.permissionEpoch,
+            },
+          );
+        }
+      });
+    }
     const clientA = createClient(
       await ensureDefaultDirectory(),
       createLLM({
@@ -192,11 +209,11 @@ describe("moving a session between workspaces", () => {
           ).shift(),
       }),
     );
-    await clientA.setPermission({ level: "full-access" });
+    approveChildWrites(clientA);
     try {
       const first = await clientA.submitPromptAccepted(
         "delegate after the move",
-        { sessionId },
+        { sessionId, initialPermission: { level: "full-access" } },
       );
       await vi.waitFor(() => {
         expect(logA.turns).toHaveLength(1);
@@ -246,7 +263,7 @@ describe("moving a session between workspaces", () => {
           },
         }),
       );
-      await clientB.setPermission({ level: "full-access" });
+      approveChildWrites(clientB);
       const second = await clientB.submitPromptAndWait(
         "delegate in the target",
         { sessionId },

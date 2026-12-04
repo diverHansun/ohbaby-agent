@@ -100,6 +100,8 @@ function sessionUpdated(
     session: {
       createdAt: timestamp,
       id,
+      executionMode: "auto",
+      permissionLevel: "default",
       messages: [],
       title: "Session",
       updatedAt: timestamp,
@@ -647,6 +649,50 @@ async function withRemoteClient<T>(
 }
 
 describe("createRemoteUiBackendClient", () => {
+  it("rejects draft prompt and skill settings before sending them to an older daemon", async () => {
+    const calls: string[] = [];
+    const client = createRemoteUiBackendClient({
+      port: 4096,
+      fetch: (_url, init) => {
+        if (typeof init?.body !== "string")
+          throw new Error("Expected RPC body");
+        const { method, id } = JSON.parse(init.body) as {
+          method: string;
+          id: string;
+        };
+        calls.push(method);
+        return Promise.resolve(
+          Response.json({
+            ok: true,
+            id,
+            result: {
+              permissionEpoch: "epoch",
+              bindingGeneration: 1,
+              rootSessionId: null,
+            },
+          }),
+        );
+      },
+    });
+    const initialPermission = { level: "default" as const };
+    await expect(
+      client.submitPromptAccepted("hello", { initialPermission }),
+    ).rejects.toThrow("Update the daemon");
+    await expect(
+      client.executeCommand({
+        clientInvocationId: "skill",
+        commandId: "skill.test",
+        path: ["test"],
+        raw: "/test",
+        rawArgs: "",
+        argv: [],
+        surface: "tui",
+        initialPermission,
+      }),
+    ).rejects.toThrow("Update the daemon");
+    expect(calls).toEqual(["initializeClient"]);
+    await client.dispose();
+  });
   it("returns snapshots through the daemon rpc endpoint", async () => {
     const snapshot = {
       ...emptySnapshot(),
@@ -963,6 +1009,7 @@ describe("createRemoteUiBackendClient", () => {
       provider: "example",
     };
     const permissionInput = {
+      sessionId: "session_1",
       level: "full-access" as const,
       mode: "plan" as const,
     };

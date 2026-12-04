@@ -3316,16 +3316,18 @@ describe("createInProcessUiBackendClient", () => {
         workdir: directory,
       });
 
+      const { id: sessionId } = await client.createSession();
       await client.executeCommand({
+        sessionId,
         argv: [],
         clientInvocationId: "inv_mode_toggle_prompt",
-        commandId: "permission.toggle-mode",
-        path: ["permission", "toggle-mode"],
+        commandId: "mode.toggle",
+        path: ["mode", "toggle"],
         raw: "<shift-tab>",
         rawArgs: "",
         surface: "tui",
       });
-      await client.submitPromptAndWait("Plan this task");
+      await client.submitPromptAndWait("Plan this task", { sessionId });
 
       const systemContent =
         typeof requests[0]?.messages[0]?.content === "string"
@@ -5508,18 +5510,6 @@ describe("createInProcessUiBackendClient", () => {
       const outsidePath = join(outsideDirectory, "outside.txt");
       const secondOutsidePath = join(outsideDirectory, "outside-2.txt");
       const client = createInProcessUiBackendClient({
-        initialSnapshot: {
-          activeSessionId: null,
-          permission: {
-            level: "full-access",
-            mode: "auto",
-            sessionRules: [],
-          },
-          permissions: [],
-          runs: [],
-          sessions: [],
-          status: { kind: "idle" },
-        },
         llmClient: createSequentialFakeLLMClient(
           [
             [
@@ -5545,7 +5535,9 @@ describe("createInProcessUiBackendClient", () => {
 
       const approvalEvents: UiEvent[] = [];
       client.subscribePermissionEvents((event) => approvalEvents.push(event));
-      await client.submitPromptAndWait("Write outside the workspace");
+      await client.submitPromptAndWait("Write outside the workspace", {
+        initialPermission: { level: "full-access" },
+      });
       expect(approvalEvents).toEqual([]);
       expect((await client.getSnapshot()).permission?.sessionRules).toEqual([]);
       await expect(readFile(outsidePath, "utf8")).resolves.toBe("external");
@@ -9316,6 +9308,63 @@ describe("createInProcessUiBackendClient", () => {
     }
   });
 
+  it("does not reuse cached full access after the authoritative memory row is removed", async () => {
+    const stateStore = createInMemoryUiStateStore({
+      sessions: [],
+      activeSessionId: null,
+      runs: [],
+      permissions: [],
+      status: { kind: "idle" },
+    });
+    const client = createInProcessUiBackendClient({
+      stateStore,
+      llmClient: createFakeLLMClient([]),
+    });
+    try {
+      const { id } = await client.createSession();
+      await client.setPermission({ sessionId: id, level: "full-access" });
+      await stateStore.removeSession?.(id);
+      const result = await client.executeCommand({
+        clientInvocationId: "removed",
+        sessionId: id,
+        commandId: "status",
+        path: ["status"],
+        argv: [],
+        raw: "/status",
+        rawArgs: "",
+        surface: "tui",
+      });
+      expect(result.status).toBe("failed");
+    } finally {
+      await client.dispose();
+    }
+  });
+
+  it("consumes fresh CLI flags once when two different sessions submit concurrently", async () => {
+    const client = createInProcessUiBackendClient({
+      llmClient: createFakeLLMClient([
+        { textDelta: "OK", finishReason: "stop" },
+      ]),
+      startupPermission: { level: "full-access" },
+    });
+    try {
+      const receipts = await Promise.all(
+        ["first", "second"].map((sessionId) =>
+          client.submitPromptAccepted("hello", { sessionId }),
+        ),
+      );
+      await Promise.all(
+        receipts.map((receipt) => client.waitForPrompt(receipt.promptId)),
+      );
+      const levels = (await client.getSnapshot()).sessions
+        .map((session) => session.permissionLevel)
+        .sort();
+      expect(levels).toEqual(["default", "full-access"]);
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it("exposes permission state in SDK snapshots", async () => {
     const client = createInProcessUiBackendClient({
       llmClient: createFakeLLMClient([]),
@@ -9330,34 +9379,39 @@ describe("createInProcessUiBackendClient", () => {
     });
   });
 
-  it("publishes permission.updated when mode and level interactions change backend permission", async () => {
+  it("publishes the changed session when mode and level interactions change backend permission", async () => {
     const client = createInProcessUiBackendClient({
       llmClient: createFakeLLMClient([]),
     });
+    const { id: sessionId } = await client.createSession();
+    await client.selectSession(sessionId);
     const events: UiEvent[] = [];
     client.subscribeEvents((event) => {
       events.push(event);
     });
 
     await client.executeCommand({
+      sessionId,
       argv: [],
       clientInvocationId: "inv_mode_toggle",
-      commandId: "permission.toggle-mode",
-      path: ["permission", "toggle-mode"],
+      commandId: "mode.toggle",
+      path: ["mode", "toggle"],
       raw: "<shift-tab>",
       rawArgs: "",
       surface: "tui",
     });
     await client.executeCommand({
+      sessionId,
       argv: [],
       clientInvocationId: "inv_mode_toggle_back",
-      commandId: "permission.toggle-mode",
-      path: ["permission", "toggle-mode"],
+      commandId: "mode.toggle",
+      path: ["mode", "toggle"],
       raw: "<shift-tab>",
       rawArgs: "",
       surface: "tui",
     });
     const permissionExecution = client.executeCommand({
+      sessionId,
       argv: [],
       clientInvocationId: "inv_level_full_access",
       commandId: "permission",
@@ -9385,28 +9439,32 @@ describe("createInProcessUiBackendClient", () => {
         kind: "accepted",
       },
     );
+    const confirm = await vi.waitFor(() => {
+      const confirmation = events.find(
+        (event) =>
+          event.type === "interaction.requested" &&
+          event.request.prompt === "Enable full access for this chat?",
+      );
+      if (confirmation?.type !== "interaction.requested")
+        throw new Error("Waiting for confirmation");
+      return confirmation.request;
+    });
+    await client.respondInteraction(confirm.interactionId, {
+      kind: "accepted",
+      choiceId: "full-access",
+    });
     await permissionExecution;
 
-    const permissionEvents = events.filter(
-      (event): event is Extract<UiEvent, { type: "permission.updated" }> =>
-        event.type === "permission.updated",
-    );
-    expect(permissionEvents.map((event) => event.permission)).toEqual([
-      {
-        level: "default",
-        mode: "plan",
-        sessionRules: [],
-      },
-      {
-        level: "default",
-        mode: "auto",
-        sessionRules: [],
-      },
-      {
-        level: "full-access",
-        mode: "auto",
-        sessionRules: [],
-      },
+    expect(
+      events.flatMap((event) =>
+        event.type === "session.updated" && event.session.id === sessionId
+          ? [[event.session.executionMode, event.session.permissionLevel]]
+          : [],
+      ),
+    ).toEqual([
+      ["plan", "default"],
+      ["auto", "default"],
+      ["auto", "full-access"],
     ]);
     await expect(client.getSnapshot()).resolves.toMatchObject({
       permission: {
@@ -9421,9 +9479,10 @@ describe("createInProcessUiBackendClient", () => {
     const client = createInProcessUiBackendClient({
       llmClient: createFakeLLMClient([]),
     });
+    const { id: sessionId } = await client.createSession();
     const events: UiEvent[] = [];
     client.subscribeEvents((event) => {
-      events.push(event);
+      if (event.type.startsWith("command.")) events.push(event);
     });
 
     await client.executeCommand({
@@ -9433,7 +9492,7 @@ describe("createInProcessUiBackendClient", () => {
       path: ["status"],
       raw: "/status",
       rawArgs: "",
-      sessionId: "session_1",
+      sessionId,
       surface: "tui",
     });
 

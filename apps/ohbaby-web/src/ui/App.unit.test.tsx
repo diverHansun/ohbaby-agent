@@ -15,6 +15,7 @@ import { createSessionSync, type UiSessionView } from "ohbaby-sdk";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sessionViewFromSnapshot } from "../api/daemon/session-recovery.test-utils.js";
 import type { OhbabyWebRuntime } from "../runtime/index.js";
 import type { OhbabyWebStore } from "../store/store.js";
 import { createMockSettingsApi } from "../dev/mock-settings.js";
@@ -3627,8 +3628,73 @@ describe("OhbabyWebApp slash command interactions", () => {
     });
 
     expect(fake.setPermission).toHaveBeenCalledTimes(1);
-    expect(fake.setPermission).toHaveBeenCalledWith({ level: "full-access" });
+    expect(fake.setPermission).toHaveBeenCalledWith({
+      sessionId: "session_1",
+      level: "full-access",
+    });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("writes only mode for Shift+Tab and only permission for a card selection", async () => {
+    const fake = createFakeRuntime({
+      snapshot: snapshotWithStatus({ kind: "idle" }),
+    });
+    const app = mountApp(fake.runtime);
+    await pressTextareaKey(app.container, "Tab", true);
+    expect(fake.setPermission.mock.calls).toEqual([
+      [{ sessionId: "session_1", mode: "plan" }],
+    ]);
+    await clickButton(app.container, "More controls");
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu?.textContent).toContain("Ask for approval");
+    expect(menu?.textContent).toContain("Full access");
+    expect(fake.setPermission).toHaveBeenCalledTimes(1);
+    await choosePermissionMode("Full access");
+    await clickButton(document, "Use full access");
+    expect(fake.setPermission.mock.calls.at(-1)).toEqual([
+      { sessionId: "session_1", level: "full-access" },
+    ]);
+  });
+
+  it("submits an explicit Ask selection even when the current view already says Ask", async () => {
+    const fake = createFakeRuntime({
+      snapshot: snapshotWithStatus({ kind: "idle" }),
+    });
+    const app = mountApp(fake.runtime);
+    await clickButton(app.container, "Permissions: Ask for approval");
+    await choosePermissionMode("Ask for approval");
+    expect(fake.setPermission).toHaveBeenCalledWith({
+      sessionId: "session_1",
+      level: "default",
+    });
+  });
+
+  it("discards a full-access confirmation when the session changes", async () => {
+    const snapshot = snapshotWithStatus({ kind: "idle" });
+    const fake = createFakeRuntime({ snapshot });
+    const app = mountApp(fake.runtime);
+    await clickButton(app.container, "Permissions: Ask for approval");
+    await choosePermissionMode("Full access");
+    const confirm = document.querySelector<HTMLButtonElement>(
+      '[title="Use full access"]',
+    );
+    expect(confirm).not.toBeNull();
+    act(() => {
+      fake.store.replaceSnapshot(
+        {
+          ...snapshot,
+          activeSessionId: "B",
+          sessions: snapshot.sessions.map((session) => ({
+            ...session,
+            id: "B",
+          })),
+        },
+        2,
+      );
+    });
+    expect(document.querySelector('[title="Use full access"]')).toBeNull();
+    confirm?.click();
+    expect(fake.setPermission).not.toHaveBeenCalled();
   });
 
   it("shows an empty context ring in the main header", () => {
@@ -3793,11 +3859,10 @@ describe("OhbabyWebApp slash command interactions", () => {
     const fake = createFakeRuntime({
       snapshot: {
         ...snapshot,
-        permission: {
-          level: "full-access",
-          mode: "auto",
-          sessionRules: [],
-        },
+        sessions: snapshot.sessions.map((session) => ({
+          ...session,
+          permissionLevel: "full-access",
+        })),
       },
     });
     const app = mountApp(fake.runtime);
@@ -3805,7 +3870,10 @@ describe("OhbabyWebApp slash command interactions", () => {
     await clickButton(app.container, "Permissions: Full access");
     await choosePermissionMode("Ask for approval");
 
-    expect(fake.setPermission).toHaveBeenCalledWith({ level: "default" });
+    expect(fake.setPermission).toHaveBeenCalledWith({
+      sessionId: "session_1",
+      level: "default",
+    });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
@@ -5059,16 +5127,26 @@ function createFakeRuntime(input: {
   readonly snapshot: UiSnapshot;
 }): FakeRuntime {
   const store = createOhbabyWebStore();
+  store.setSessionSettingsSupported(true);
   const replaceFixture = store.replaceSnapshot.bind(store);
   store.replaceSnapshot = (snapshot, seq): void => {
     store.setSessionIndex(
       snapshot.sessions.map(({ messages: _messages, ...session }) => session),
     );
+    const bindingGeneration =
+      (store.getSnapshot().permissionSync.binding?.bindingGeneration ?? 0) + 1;
     store.setSessionSync({
       status: snapshot.activeSessionId ? "ready" : "idle",
       scope: snapshot.activeSessionId
-        ? { sessionId: snapshot.activeSessionId, runtimeEpoch: "epoch" }
+        ? {
+            sessionId: snapshot.activeSessionId,
+            runtimeEpoch: "epoch",
+            bindingGeneration,
+          }
         : null,
+      ...(snapshot.activeSessionId
+        ? { view: sessionViewFromSnapshot(snapshot, seq, bindingGeneration) }
+        : {}),
       attempts: 1,
     });
     store.setSessionControl(
@@ -5077,6 +5155,7 @@ function createFakeRuntime(input: {
             sessionId: snapshot.activeSessionId,
             rootSessionId: snapshot.activeSessionId,
             runtimeEpoch: "epoch",
+            bindingGeneration,
             runId:
               snapshot.status.kind === "running"
                 ? snapshot.status.runId
@@ -5518,6 +5597,8 @@ function snapshotWithStatus(status: UiRunStatus): UiSnapshot {
       {
         createdAt: timestamp,
         id: "session_1",
+        executionMode: "auto",
+        permissionLevel: "default",
         messages:
           status.kind === "running"
             ? [
@@ -5831,7 +5912,8 @@ async function showStatusModal(fake: FakeRuntime): Promise<void> {
               modelId: "model-a",
               sessionId: "session_1",
             },
-            permission: { level: "default", mode: "auto" },
+            executionMode: "auto",
+            permissionLevel: "default",
             promptCacheUsage: {
               accountedInputTokens: 2_000,
               cacheReadShare: 0.4,
@@ -5998,6 +6080,7 @@ function selectedSlashText(container: ParentNode): string {
 async function pressTextareaKey(
   container: ParentNode,
   key: string,
+  shiftKey = false,
 ): Promise<void> {
   const textarea = container.querySelector("textarea");
   if (!(textarea instanceof HTMLTextAreaElement)) {
@@ -6005,7 +6088,7 @@ async function pressTextareaKey(
   }
   await act(async () => {
     textarea.dispatchEvent(
-      new KeyboardEvent("keydown", { bubbles: true, key }),
+      new KeyboardEvent("keydown", { bubbles: true, key, shiftKey }),
     );
     await Promise.resolve();
   });
@@ -6430,6 +6513,7 @@ it.each([false, true])(
     });
     const fake = createFakeRuntime({ snapshot: initial });
     const baseline: UiSessionView = {
+      bindingGeneration: 1,
       version: {
         runtimeEpoch: "epoch",
         sessionId: "session_1",
@@ -6468,7 +6552,10 @@ it.each([false, true])(
       );
     const app = mountApp(fake.runtime);
     await act(async () => {
-      sync.begin({ sessionId: "session_1", runtimeEpoch: "epoch" }, 1);
+      sync.begin(
+        { sessionId: "session_1", runtimeEpoch: "epoch", bindingGeneration: 1 },
+        1,
+      );
       await Promise.resolve();
     });
     if (pendingAdmission) {
@@ -6488,6 +6575,7 @@ it.each([false, true])(
       for (let offset = 0; offset < 400; offset++) {
         sync.receive({
           type: "session.changed",
+          bindingGeneration: 1,
           version: { ...baseline.version, sessionRevision: offset + 1 },
           textAppends: [
             { messageId: "streamed", partId: "part", offset, text: "x" },

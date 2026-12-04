@@ -362,12 +362,48 @@ export function SessionScreen({
     latestRun?.outcome === "interrupted" &&
     latestRun.inputsCloseReason === "user-stop" &&
     remainingChildren > 0;
-  const setPermission = (
-    input: Parameters<UiBackendClient["setPermission"]>[0],
+  const selection = runtime.getSelectionGeneration();
+  const binding = storeSnapshot.permissionSync.binding;
+  const permissionScopeKey = JSON.stringify([
+    selection,
+    binding?.rootSessionId,
+    binding?.bindingGeneration,
+    binding?.permissionEpoch,
+    storeSnapshot.connectionState,
+  ]);
+  const updateSessionSettings = (
+    input: Pick<
+      Parameters<UiBackendClient["setPermission"]>[0],
+      "level" | "mode"
+    >,
   ): void => {
-    void runAction(async () => {
-      await client.setPermission(input);
-    });
+    const isCurrent = (): boolean => {
+      const latest = runtime.store.getSnapshot();
+      return (
+        runtime.client === client &&
+        runtime.getSelectionGeneration() === selection &&
+        latest.connectionState === "live" &&
+        !!binding &&
+        latest.permissionSync.binding === binding
+      );
+    };
+    if (!isCurrent()) return;
+    if (!activeSessionId) {
+      runtime.store.setDraftPermission({
+        ...runtime.store.getSnapshot().draftPermission,
+        ...input,
+      });
+      return;
+    }
+    clearActionError();
+    void client
+      .setPermission({ sessionId: activeSessionId, ...input })
+      .catch((error: unknown) => {
+        if (isCurrent())
+          setActionError(
+            error instanceof Error ? error.message : String(error),
+          );
+      });
   };
 
   return (
@@ -504,7 +540,9 @@ export function SessionScreen({
           isPromptAdmitting={isPromptAdmitting}
           prefill={overlays.composerPrefill}
           onListCommands={listCommands}
-          onSetPermission={setPermission}
+          onChangeMode={(mode) => {
+            updateSessionSettings({ mode });
+          }}
           onStructuredCommand={overlays.openStructuredCommand}
           onSubmit={submit}
           onResendAccepted={follow}
@@ -572,9 +610,13 @@ export function SessionScreen({
           }
           permissionControl={
             <PermissionPolicyControl
+              key={permissionScopeKey}
+              unavailable={view.composer.permissionUnavailable}
               level={view.composer.permissionLevel}
               disabled={view.composer.disabled}
-              onSetPermission={setPermission}
+              onSelectLevel={(level) => {
+                updateSessionSettings({ level });
+              }}
             />
           }
         />

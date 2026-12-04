@@ -1500,13 +1500,22 @@ describe("createDaemonServerApp", () => {
       });
       expect(rpc.status).toBe(200);
 
-      await handle.app.request("/v1/clients", {
-        body: JSON.stringify({ clientId: "client_web" }),
+      const registered = await handle.app.request("/v1/clients", {
+        body: JSON.stringify({
+          clientId: "client_web",
+          startupIntent: { resumeSessionId: "session_1" },
+        }),
         headers: { ...authHeaders(), "content-type": "application/json" },
         method: "POST",
       });
+      const context = await registered.json();
       const rest = await handle.app.request("/v1/permission", {
-        body: JSON.stringify({ level: "full-access", mode: "plan" }),
+        body: JSON.stringify({
+          sessionId: "session_1",
+          context,
+          level: "full-access",
+          mode: "plan",
+        }),
         headers: {
           ...authHeaders(),
           "content-type": "application/json",
@@ -2101,16 +2110,25 @@ describe("createDaemonServerApp", () => {
     });
     await handle.start();
     try {
-      await handle.app.request("/v1/clients", {
-        body: JSON.stringify({ clientId: "client_web" }),
+      const registered = await handle.app.request("/v1/clients", {
+        body: JSON.stringify({
+          clientId: "client_web",
+          startupIntent: { resumeSessionId: "session_1" },
+        }),
         headers: {
           ...authHeaders(),
           "content-type": "application/json",
         },
         method: "POST",
       });
+      const context = await registered.json();
       const response = await handle.app.request("/v1/permission", {
-        body: JSON.stringify({ level: "full-access", mode: "plan" }),
+        body: JSON.stringify({
+          sessionId: "session_1",
+          context,
+          level: "full-access",
+          mode: "plan",
+        }),
         headers: {
           ...authHeaders(),
           "content-type": "application/json",

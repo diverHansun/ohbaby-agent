@@ -1,3 +1,4 @@
+import { statusSettingsRows } from "./status-settings.js";
 import {
   isWebPassthroughCommandId,
   type UiEvent,
@@ -298,19 +299,11 @@ function formatSessionCreatedOutput(data: Record<string, unknown>): string {
 }
 
 function formatStatusOutput(data: Record<string, unknown>): string {
-  const permission = isRecord(data.permission) ? data.permission : undefined;
-  const sessionId = data.sessionId;
-  const lines = ["status"];
-  if (typeof sessionId === "string") {
-    lines.push(`session: ${sessionId}`);
-  }
-  if (permission) {
-    const mode = typeof permission.mode === "string" ? permission.mode : "auto";
-    const level =
-      typeof permission.level === "string" ? permission.level : "default";
-    lines.push(`permission: ${mode} · ${level}`);
-  }
-  return lines.length > 1 ? lines.join("\n") : JSON.stringify(data, null, 2);
+  return [
+    "status",
+    `session: ${typeof data.sessionId === "string" ? data.sessionId : "Draft"}`,
+    ...statusSettingsRows(data).map(({ label, value }) => `${label}: ${value}`),
+  ].join("\n");
 }
 
 function formatKeyValueOutput(label: string, value: unknown): string {

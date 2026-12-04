@@ -117,6 +117,12 @@ export function createTerminalCommand(
       try {
         await runtime.prepareTerminalUi?.();
         const instance = runtime.renderTerminalUi({
+          ...((args.mode ?? args.permission) && {
+            initialPermission: {
+              ...(args.mode && { mode: args.mode }),
+              ...(args.permission && { level: args.permission }),
+            },
+          }),
           reportDurationClockAnomaly: host.reportDurationClockAnomaly,
           clearOnStart: resume === undefined && args.continue !== true,
           client: host.core,

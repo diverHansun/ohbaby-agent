@@ -1,4 +1,4 @@
-import { isUserFacingSession } from "./types.js";
+import { effectiveSessionSettings, isUserFacingSession } from "./types.js";
 import {
   DuplicateSessionError,
   InvalidSessionLimitError,
@@ -50,6 +50,12 @@ export function createInMemorySessionStore(): SessionStore {
   }
 
   const store: SessionStore = {
+    readSettings(sessionId) {
+      const session = sessions.get(sessionId);
+      if (!session) throw new SessionNotFoundError(sessionId);
+      return effectiveSessionSettings(session);
+    },
+
     insert(session: Session): Promise<void> {
       if (sessions.has(session.id)) {
         return Promise.reject(new DuplicateSessionError(session.id));
