@@ -340,6 +340,22 @@ export function renderMessageParts(
     });
   }
 
+  if (message.runtimeInputKind === "user-steer" && !message.deliveryPending) {
+    const time = new Date(message.createdAt);
+    if (Number.isFinite(time.getTime())) {
+      rendered.push({
+        color: undefined,
+        dimColor: true,
+        indent: 0,
+        index: message.parts.length,
+        kind: "text",
+        text: time.toLocaleTimeString(undefined, {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      });
+    }
+  }
   if (shouldRenderOutputTruncated(message)) {
     rendered.push({
       color: undefined,

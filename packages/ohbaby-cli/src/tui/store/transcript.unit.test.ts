@@ -4,6 +4,7 @@ import type { TuiRuntimeStatus } from "./snapshot.js";
 import {
   advanceTranscriptCommit,
   appendTurnCompletions,
+  pendingSteerMessages,
   splitTranscript,
 } from "./transcript.js";
 
@@ -13,6 +14,75 @@ describe("splitTranscript", () => {
       committedMessages: [],
       liveMessage: null,
     });
+  });
+
+  it("keeps an accepted steer out of scrollback even before an assistant exists", () => {
+    const pending = {
+      ...userMessage("steer", "change direction"),
+      deliveryPending: true,
+    };
+    const prompt = userMessage("initial", "start");
+    const messages = [prompt, pending];
+    expect(pendingSteerMessages(messages)).toEqual([pending]);
+    const previous = advanceTranscriptCommit(undefined, messages, running());
+    expect(previous.committedItems.map((item) => item.id)).toEqual(["initial"]);
+    const reply = assistantMessage("previous", "done", { status: "completed" });
+    const next = advanceTranscriptCommit(
+      previous,
+      [prompt, reply, { ...pending, deliveryPending: undefined }],
+      idle(),
+    );
+    expect(next.committedItems.map((item) => item.id)).toEqual([
+      "initial",
+      "previous",
+      "steer",
+    ]);
+  });
+
+  it("restores a stopped steer before every frozen fragment of the later step", () => {
+    const start = userMessage("start", "run");
+    const steer: UiMessage = {
+      ...userMessage("steer", "stop here"),
+      runId: "run_1",
+      runtimeInputKind: "user-steer",
+      deliveryPending: true,
+      createdAt: "2026-06-07T00:00:00.500Z",
+    };
+    const reply = assistantMessage("reply", "", {
+      runId: "run_1",
+      status: "streaming",
+      parts: [
+        { type: "text", text: "already printed" },
+        {
+          type: "tool-call",
+          call: { id: "call", name: "read", input: {}, status: "running" },
+        },
+      ],
+    });
+    const before = [start, reply, steer];
+    const active = advanceTranscriptCommit(undefined, before, running());
+    expect(active.committedItems.map((item) => item.messageId)).toEqual([
+      "start",
+      "reply",
+    ]);
+    const closed = advanceTranscriptCommit(
+      active,
+      [
+        start,
+        { ...steer, deliveryPending: undefined },
+        { ...reply, status: "completed" },
+      ],
+      idle(),
+      before,
+    );
+    expect(closed.committedItems.map((item) => item.messageId)).toEqual([
+      "start",
+      "steer",
+      "reply",
+      "reply",
+    ]);
+    expect(closed.committedItems[0]).toBe(active.committedItems[0]);
+    expect(closed.committedItems[2]).toBe(active.committedItems[1]);
   });
 
   it("keeps completed messages committed while idle", () => {

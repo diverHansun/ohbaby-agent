@@ -282,6 +282,12 @@ export function ConversationStream(props: {
     })),
   ].sort((left, right) => {
     if (props.preserveMessageOrder) return 0;
+    const pendingOrder =
+      Number(left.kind === "message" && left.message.deliveryPending === true) -
+      Number(
+        right.kind === "message" && right.message.deliveryPending === true,
+      );
+    if (pendingOrder !== 0) return pendingOrder;
     const createdAtOrder = left.createdAt.localeCompare(right.createdAt);
     if (createdAtOrder !== 0) return createdAtOrder;
     if (left.kind !== right.kind) return left.kind === "message" ? -1 : 1;
@@ -484,7 +490,7 @@ export function ConversationStream(props: {
       answerRun && !answerRun.timing.recovered
         ? answerRun.timing.endedAt
         : message.createdAt;
-    const time = formatMessageTime(at, today);
+    const time = message.deliveryPending ? "" : formatMessageTime(at, today);
     const timeAction: readonly MessageAction[] = time
       ? [
           {

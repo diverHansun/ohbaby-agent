@@ -25,6 +25,60 @@ function message(
 }
 
 describe("shared conversation visibility", () => {
+  it("keeps a pending steer at the live edge and dates the same bubble on admission", () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const steer = message("change direction", "user", "user-steer");
+    const last = {
+      ...message("prior reply", "assistant"),
+      createdAt: "2026-09-28T00:01:00Z",
+    };
+    const rows = (): Element[] => [
+      ...container.querySelectorAll("[data-message-id]"),
+    ];
+    const render = (messages: UiMessage[]): void => {
+      act(() => {
+        root.render(
+          <ConversationStream
+            historyState="ready"
+            historyHasMore={false}
+            historyStale={false}
+            onLoadHistory={() => Promise.resolve(false)}
+            promptRows={[]}
+            messages={messages}
+            sessionId="session"
+            prompts={[]}
+            activeRun={undefined}
+            isRunning={false}
+            reasoningByMessageId={{}}
+            commandNotices={null}
+          />,
+        );
+      });
+    };
+    try {
+      render([{ ...steer, deliveryPending: true }, last]);
+      const bubble = rows()[1];
+      expect(bubble.getAttribute("data-message-id")).toBe(steer.id);
+      expect(bubble.querySelector("time")).toBeNull();
+      expect(bubble.querySelector('[role="status"]')).toBeNull();
+      const deliveredAt = "2026-09-28T00:02:00Z";
+      render([
+        last,
+        { ...steer, createdAt: deliveredAt },
+        { ...last, id: "next reply", createdAt: "2026-09-28T00:02:01Z" },
+      ]);
+      expect(rows()[1]).toBe(bubble);
+      expect(bubble.querySelector("time")?.getAttribute("datetime")).toBe(
+        deliveredAt,
+      );
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+    }
+  });
+
   it.each([false, true])(
     "hides internal inputs on history and live updates (child=%s)",
     (child) => {

@@ -1,4 +1,5 @@
 import {
+  compareUiMessages,
   isPromptPending,
   type UiCommandCompletion,
   type UiCommandError,
@@ -236,17 +237,7 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     const messages = new Map(loaded);
     for (const message of view.session.messages)
       messages.set(message.id, message);
-    const ordered = [...messages.values()].sort((a, b) =>
-      a.createdAt < b.createdAt
-        ? -1
-        : a.createdAt > b.createdAt
-          ? 1
-          : a.id < b.id
-            ? -1
-            : a.id > b.id
-              ? 1
-              : 0,
-    );
+    const ordered = [...messages.values()].sort(compareUiMessages);
     // Remembered turns count only while a shown message still belongs to them,
     // the rule the server's view follows. A run reached only through its
     // prompt is left out there too; that turn still comes from the prompt.
