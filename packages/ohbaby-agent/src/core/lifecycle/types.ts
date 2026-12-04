@@ -22,7 +22,6 @@ import type {
   ContextManager,
   ContextOccupancyComposition,
   ContextUsage,
-  PreparedStep,
 } from "../context/index.js";
 import type { MessageManager, MessageWithParts } from "../message/index.js";
 import type {
@@ -103,43 +102,6 @@ export interface LifecycleRunInputPort {
     signal?: AbortSignal,
   ): Promise<void>;
   confirmRequestSuccess(requestId: string): Promise<void>;
-}
-
-export interface StepContext {
-  readonly sessionId: string;
-  readonly contextScopeId?: string;
-  readonly step: number;
-  readonly prepared: PreparedStep;
-  readonly finishReason?: ModelFinishReason | "error";
-  readonly finalResponse: string;
-  readonly toolResults?: readonly ToolCallResult[];
-}
-
-export interface ToolCallContext {
-  readonly sessionId: string;
-  readonly contextScopeId?: string;
-  readonly step: number;
-  readonly callId: string;
-  readonly toolName: string;
-  readonly params: Record<string, unknown>;
-}
-
-export interface BeforeToolCallResult {
-  readonly note?: string;
-}
-
-export interface AfterToolCallResult {
-  readonly note?: string;
-}
-
-export interface LifecycleConfig {
-  readonly shouldStopAfterTurn?: (ctx: StepContext) => boolean;
-  readonly beforeToolCall?: (
-    ctx: ToolCallContext,
-  ) => Promise<BeforeToolCallResult | undefined>;
-  readonly afterToolCall?: (
-    ctx: ToolCallContext & { readonly result: ToolCallResult },
-  ) => Promise<AfterToolCallResult | undefined>;
 }
 
 export type AgentTerminalReason =

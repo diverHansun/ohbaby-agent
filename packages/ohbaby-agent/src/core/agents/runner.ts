@@ -7,7 +7,6 @@ import type {
   AgentRunEventSource,
   AgentRunInput,
   AgentRunResult,
-  AgentToolCallSummary,
 } from "./types.js";
 
 interface ResolvedRunScope {
@@ -305,8 +304,6 @@ export async function runAgent(
         ? {}
         : { terminalReason: completion.terminalReason }),
       sessionId: scope.sessionId,
-      steps: 0,
-      toolCalls: [] satisfies readonly AgentToolCallSummary[],
     };
     if (success) {
       return {

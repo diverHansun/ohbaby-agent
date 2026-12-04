@@ -104,7 +104,6 @@ export const PermissionConfigSchema = z
       .optional(),
     web: PermissionValueSchema.optional(),
     externalDirectory: PermissionValueSchema.optional(),
-    doomLoop: PermissionValueSchema.optional(),
     critical: CriticalOperationsConfigSchema.optional(),
   })
   .strict();
@@ -120,7 +119,6 @@ export const AgentConfigSchema = z
     disabled: z.boolean().optional().default(false),
     maxSteps: z.number().int().positive().optional(),
     timeout: z.number().int().positive().optional(),
-    allowDoomLoop: z.boolean().optional().default(false),
     tools: ToolsConfigSchema.optional(),
     permission: PermissionConfigSchema.optional(),
     prompt: z.string().trim().min(1).optional(),

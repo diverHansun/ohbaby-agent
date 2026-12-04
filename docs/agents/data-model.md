@@ -109,7 +109,6 @@ interface AgentConfig {
   timeout?: number
 
   /** 是否允许 doom loop */
-  allowDoomLoop?: boolean
 
   // ==================== 工具配置 ====================
 
@@ -159,7 +158,6 @@ interface PermissionConfig {
   externalDirectory?: PermissionValue
 
   /** Doom loop 权限 */
-  doomLoop?: PermissionValue
 }
 ```
 

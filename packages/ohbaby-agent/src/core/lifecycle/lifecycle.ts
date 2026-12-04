@@ -50,15 +50,13 @@ import type {
   ToolCallResult,
 } from "../tool-scheduler/index.js";
 import type {
-  LifecycleConfig,
   LifecycleDeps,
   LifecycleEvent,
   LifecycleResult,
   LifecycleSessionParams,
-  StepContext,
 } from "./types.js";
 import { mergeReasoningIntent } from "ohbaby-llm";
-import type { ModelState } from "ohbaby-llm";
+import type { ModelFinishReason, ModelState } from "ohbaby-llm";
 import { aggregateTokenUsage } from "./token-usage.js";
 import { ensureInterruptionFact } from "../message/interruption.js";
 
@@ -274,8 +272,13 @@ function normalizeToolCalls(
   });
 }
 
-function canRunToolHooks(call: ResolvedToolCall): boolean {
-  return call.parseError === undefined && call.name.trim() !== "";
+interface StepContext {
+  readonly sessionId: string;
+  readonly contextScopeId?: string;
+  readonly step: number;
+  readonly prepared: PreparedStep;
+  readonly finishReason?: ModelFinishReason | "error";
+  readonly toolResults?: readonly ToolCallResult[];
 }
 
 function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
@@ -458,7 +461,6 @@ export class Lifecycle {
 
   async *run(
     params: LifecycleSessionParams,
-    config: LifecycleConfig = {},
   ): AsyncGenerator<LifecycleEvent, LifecycleResult, void> {
     const controller = new AbortController();
     const signal = params.signal
@@ -484,7 +486,7 @@ export class Lifecycle {
     const throwIfDeliveryFailed = (): void => {
       if (failure) throw failure;
     };
-    const loop = this.runTurn({ ...params, signal }, config, onDeliveryError);
+    const loop = this.runTurn({ ...params, signal }, onDeliveryError);
     let latestContext:
       | Extract<LifecycleEvent, { type: "context:prepared" | "turn:start" }>
       | undefined;
@@ -547,7 +549,6 @@ export class Lifecycle {
 
   private async *runTurn(
     params: LifecycleSessionParams,
-    config: LifecycleConfig,
     onDeliveryError: (error: Error) => void,
   ): AsyncGenerator<LifecycleEvent, LifecycleResult, void> {
     params = {
@@ -605,7 +606,6 @@ export class Lifecycle {
           await recordRetryInterruption(pendingStepRetry.assistantMessageId);
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse,
             finishReason: "error",
             prepared: pendingStepRetry.prepared,
             sessionId: params.sessionId,
@@ -740,7 +740,6 @@ export class Lifecycle {
         finalResponse = preparationFailure.message;
         yield this.createTurnEndEvent({
           contextScopeId: params.contextScopeId,
-          finalResponse,
           finishReason: "error",
           prepared,
           sessionId: params.sessionId,
@@ -801,7 +800,6 @@ export class Lifecycle {
           finalResponse = failure?.finalResponse ?? getErrorMessage(error);
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse,
             finishReason: "error",
             prepared,
             sessionId: params.sessionId,
@@ -823,7 +821,6 @@ export class Lifecycle {
             "Context overflow after forced compaction retry";
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse: overflowMessage,
             finishReason: "error",
             prepared,
             sessionId: params.sessionId,
@@ -860,7 +857,6 @@ export class Lifecycle {
           finalResponse = recoveryFailure.message;
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse,
             finishReason: "error",
             prepared,
             sessionId: params.sessionId,
@@ -905,7 +901,6 @@ export class Lifecycle {
               failure?.finalResponse ?? getErrorMessage(retryError);
             yield this.createTurnEndEvent({
               contextScopeId: params.contextScopeId,
-              finalResponse,
               finishReason: "error",
               prepared,
               sessionId: params.sessionId,
@@ -926,7 +921,6 @@ export class Lifecycle {
             "Context overflow after forced compaction retry";
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse: overflowMessage,
             finishReason: "error",
             prepared,
             sessionId: params.sessionId,
@@ -970,7 +964,6 @@ export class Lifecycle {
         );
         yield this.createTurnEndEvent({
           contextScopeId: params.contextScopeId,
-          finalResponse,
           finishReason: "error",
           prepared,
           sessionId: params.sessionId,
@@ -994,7 +987,6 @@ export class Lifecycle {
         );
         yield this.createTurnEndEvent({
           contextScopeId: params.contextScopeId,
-          finalResponse: "",
           finishReason: "error",
           prepared,
           sessionId: params.sessionId,
@@ -1064,7 +1056,6 @@ export class Lifecycle {
           });
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse: "Model response could not be saved",
             finishReason: "error",
             prepared,
             sessionId: params.sessionId,
@@ -1119,7 +1110,6 @@ export class Lifecycle {
         }
         yield this.createTurnEndEvent({
           contextScopeId: params.contextScopeId,
-          finalResponse: failureMessage,
           finishReason: "error",
           prepared,
           sessionId: params.sessionId,
@@ -1148,7 +1138,6 @@ export class Lifecycle {
         );
         yield this.createTurnEndEvent({
           contextScopeId: params.contextScopeId,
-          finalResponse: MAX_STEPS_FINALIZATION_TOOL_MESSAGE,
           finishReason: "error",
           prepared,
           sessionId: params.sessionId,
@@ -1202,7 +1191,6 @@ export class Lifecycle {
           });
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse: "Model response could not be saved",
             finishReason: "error",
             prepared,
             sessionId: params.sessionId,
@@ -1229,7 +1217,6 @@ export class Lifecycle {
           );
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
-            finalResponse: "Model requested tool calls but none were parsed",
             finishReason: "error",
             prepared,
             sessionId: params.sessionId,
@@ -1245,14 +1232,6 @@ export class Lifecycle {
           };
         }
 
-        const turn = this.createStepContext({
-          contextScopeId: params.contextScopeId,
-          finalResponse,
-          finishReason: finalEvent.finishReason ?? "stop",
-          prepared,
-          sessionId: params.sessionId,
-          step,
-        });
         if (
           !isFinalStep &&
           ((await params.currentRunInputs?.beforeFinish(params.signal)) ===
@@ -1262,7 +1241,13 @@ export class Lifecycle {
           parentMessageId = assistantMessage?.id ?? parentMessageId;
           continue;
         }
-        yield this.createTurnEndEvent(turn);
+        yield this.createTurnEndEvent({
+          contextScopeId: params.contextScopeId,
+          finishReason: finalEvent.finishReason ?? "stop",
+          prepared,
+          sessionId: params.sessionId,
+          step,
+        });
         return {
           success: true,
           finishReason: finalEvent.finishReason ?? "stop",
@@ -1300,7 +1285,6 @@ export class Lifecycle {
         });
         yield this.createTurnEndEvent({
           contextScopeId: params.contextScopeId,
-          finalResponse: "Model response could not be saved",
           finishReason: "error",
           prepared,
           sessionId: params.sessionId,
@@ -1318,15 +1302,6 @@ export class Lifecycle {
       }
 
       for (const toolCall of toolCalls) {
-        if (canRunToolHooks(toolCall))
-          await config.beforeToolCall?.({
-            callId: toolCall.id,
-            contextScopeId: params.contextScopeId,
-            params: toolCall.arguments,
-            sessionId: params.sessionId,
-            step,
-            toolName: toolCall.name,
-          });
         yield {
           type: "tool:start",
           runId: params.runId,
@@ -1355,7 +1330,6 @@ export class Lifecycle {
       } catch (error) {
         yield this.createTurnEndEvent({
           contextScopeId: params.contextScopeId,
-          finalResponse: "Tool observations could not be saved",
           finishReason: "error",
           prepared,
           sessionId: params.sessionId,
@@ -1371,24 +1345,6 @@ export class Lifecycle {
           toolCalls: allToolCalls,
         };
       }
-      const resultByCallId = new Map(
-        toolResults.map((result) => [result.callId, result] as const),
-      );
-
-      for (const toolCall of toolCalls) {
-        const result = resultByCallId.get(toolCall.id);
-        if (!result || !canRunToolHooks(toolCall)) continue;
-        await config.afterToolCall?.({
-          callId: result.callId,
-          contextScopeId: params.contextScopeId,
-          params: toolCall.arguments,
-          result,
-          sessionId: params.sessionId,
-          step,
-          toolName: toolCall.name,
-        });
-      }
-
       yield {
         type: "step:complete",
         contextScopeId: params.contextScopeId,
@@ -1400,15 +1356,6 @@ export class Lifecycle {
       };
 
       parentMessageId = assistantMessage?.id ?? parentMessageId;
-      const turn = this.createStepContext({
-        contextScopeId: params.contextScopeId,
-        finalResponse,
-        finishReason: finalEvent.finishReason,
-        prepared,
-        sessionId: params.sessionId,
-        step,
-        toolResults,
-      });
 
       if (params.signal?.aborted) {
         let failureCause: unknown;
@@ -1424,8 +1371,12 @@ export class Lifecycle {
           failureCause = error;
         }
         yield this.createTurnEndEvent({
-          ...turn,
+          contextScopeId: params.contextScopeId,
           finishReason: "error",
+          prepared,
+          sessionId: params.sessionId,
+          step,
+          toolResults,
         });
         return {
           success: false,
@@ -1436,24 +1387,6 @@ export class Lifecycle {
               ? "cancelled"
               : "model_state_persistence_failure",
           ...(failureCause === undefined ? {} : { failureCause }),
-          toolCalls: allToolCalls,
-          usage,
-        };
-      }
-
-      if (config.shouldStopAfterTurn?.(turn) === true) {
-        if (
-          (await params.currentRunInputs?.beforeFinish(params.signal)) ===
-            "continue" ||
-          params.signal?.aborted
-        )
-          continue;
-        yield this.createTurnEndEvent(turn);
-        return {
-          success: true,
-          finishReason: finalEvent.finishReason ?? "stop",
-          finalResponse,
-          terminalReason: "completed",
           toolCalls: allToolCalls,
           usage,
         };
@@ -1871,26 +1804,6 @@ export class Lifecycle {
           : getTextContent(finalEvent.messageSnapshot)
         : previousContent,
       reasoning: previousReasoning === "" ? undefined : previousReasoning,
-    };
-  }
-
-  private createStepContext(input: {
-    readonly contextScopeId?: string;
-    readonly finalResponse: string;
-    readonly finishReason?: StepContext["finishReason"];
-    readonly prepared: StepContext["prepared"];
-    readonly sessionId: string;
-    readonly step: number;
-    readonly toolResults?: readonly ToolCallResult[];
-  }): StepContext {
-    return {
-      contextScopeId: input.contextScopeId,
-      finalResponse: input.finalResponse,
-      finishReason: input.finishReason,
-      prepared: input.prepared,
-      sessionId: input.sessionId,
-      step: input.step,
-      toolResults: input.toolResults,
     };
   }
 

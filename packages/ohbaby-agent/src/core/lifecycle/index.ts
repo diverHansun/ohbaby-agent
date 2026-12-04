@@ -1,7 +1,6 @@
 export { DEFAULT_MAX_STEPS, Lifecycle } from "./lifecycle.js";
 export type {
   AgentTerminalReason,
-  LifecycleConfig,
   LifecycleDeps,
   LifecycleEvent,
   LifecycleResult,
@@ -9,7 +8,6 @@ export type {
   StepUsageObservation,
   LifecycleTokenUsage,
   ResolvedStepTools,
-  StepContext,
 } from "./types.js";
 
 export { DisplayReasoningOwner } from "./display-reasoning.js";

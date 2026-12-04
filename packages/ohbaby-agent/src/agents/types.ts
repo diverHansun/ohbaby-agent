@@ -19,7 +19,6 @@ export interface PermissionConfig {
   readonly bash?: PermissionValue | Readonly<Record<string, PermissionValue>>;
   readonly web?: PermissionValue;
   readonly externalDirectory?: PermissionValue;
-  readonly doomLoop?: PermissionValue;
 }
 
 export interface AgentConfig {
@@ -32,7 +31,6 @@ export interface AgentConfig {
   readonly disabled?: boolean;
   readonly maxSteps?: number;
   readonly timeout?: number;
-  readonly allowDoomLoop?: boolean;
   readonly tools?: ToolsConfig;
   readonly permission?: PermissionConfig;
   /**

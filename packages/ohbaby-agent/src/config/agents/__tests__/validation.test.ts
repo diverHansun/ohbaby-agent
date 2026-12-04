@@ -20,7 +20,6 @@ const VALID_PRIMARY_AGENT = {
     },
     web: "allow",
     externalDirectory: "ask",
-    doomLoop: "deny",
     critical: {
       bashPatterns: ["git push *"],
     },
@@ -37,7 +36,6 @@ describe("AgentConfigSchema", () => {
       hidden: false,
       default: false,
       disabled: false,
-      allowDoomLoop: false,
     });
   });
 

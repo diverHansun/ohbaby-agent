@@ -136,8 +136,6 @@ interface Harness {
   events: LifecycleEvent[];
   execute: Mock<(params: Record<string, unknown>) => { output: string }>;
   executeBatch: MockInstance<ToolSchedulerInstance["executeBatch"]>;
-  beforeToolCall: Mock<() => Promise<undefined>>;
-  afterToolCall: Mock<() => Promise<undefined>>;
   create: MockInstance<OpenAI["responses"]["create"]>;
   chat: MockInstance<OpenAI["chat"]["completions"]["create"]>;
   messageManager: MessageManager;
@@ -220,8 +218,6 @@ async function setup(
       ) as never;
     });
   const chat = vi.spyOn(provider.client.chat.completions, "create");
-  const beforeToolCall = vi.fn(() => Promise.resolve(undefined));
-  const afterToolCall = vi.fn(() => Promise.resolve(undefined));
   const executeBatch = vi.spyOn(scheduler, "executeBatch");
   const lifecycle = new Lifecycle({
     contextManager,
@@ -252,24 +248,21 @@ async function setup(
   });
   const events: LifecycleEvent[] = [];
   async function run(): Promise<LifecycleResult> {
-    const loop = lifecycle.run(
-      {
-        sessionId: "session",
-        directory: "/workspace/test",
-        modelId: "responses-test",
-        signal: abort?.signal,
-        tools: [
-          {
-            name: "lookup",
-            inputSchema: {
-              type: "object",
-              properties: { q: { type: "string" } },
-            },
+    const loop = lifecycle.run({
+      sessionId: "session",
+      directory: "/workspace/test",
+      modelId: "responses-test",
+      signal: abort?.signal,
+      tools: [
+        {
+          name: "lookup",
+          inputSchema: {
+            type: "object",
+            properties: { q: { type: "string" } },
           },
-        ],
-      },
-      { beforeToolCall, afterToolCall },
-    );
+        },
+      ],
+    });
     for (;;) {
       const next = await loop.next();
       if (next.done) return next.value;
@@ -281,8 +274,6 @@ async function setup(
     events,
     execute,
     executeBatch,
-    beforeToolCall,
-    afterToolCall,
     create,
     chat,
     messageManager,
@@ -311,7 +302,6 @@ describe("Responses adapter through llm-client and Lifecycle", () => {
         finishReason: "error",
         terminalReason: "provider_stream_interrupted",
       });
-      expect(harness.beforeToolCall).not.toHaveBeenCalled();
       expect(harness.executeBatch).not.toHaveBeenCalled();
       expect(harness.execute).not.toHaveBeenCalled();
       expect(
@@ -349,7 +339,6 @@ describe("Responses adapter through llm-client and Lifecycle", () => {
         failed = true;
       }
       expect(failed).toBe(true);
-      expect(harness.beforeToolCall).not.toHaveBeenCalled();
       expect(harness.executeBatch).not.toHaveBeenCalled();
       expect(harness.execute).not.toHaveBeenCalled();
       expect(
@@ -378,7 +367,6 @@ describe("Responses adapter through llm-client and Lifecycle", () => {
       success: false,
       terminalReason: "cancelled",
     });
-    expect(harness.beforeToolCall).not.toHaveBeenCalled();
     expect(harness.executeBatch).not.toHaveBeenCalled();
     expect(harness.execute).not.toHaveBeenCalled();
     expect(harness.create).toHaveBeenCalledTimes(1);
@@ -471,8 +459,6 @@ describe("Responses adapter through llm-client and Lifecycle", () => {
       await expect(harness.run()).resolves.toMatchObject({ success: true });
       expect(harness.execute).toHaveBeenCalledOnce();
       expect(harness.execute.mock.calls[0][0]).toEqual({ q: "b" });
-      expect(harness.beforeToolCall).toHaveBeenCalledOnce();
-      expect(harness.afterToolCall).toHaveBeenCalledOnce();
       const input = harness.create.mock.calls[1][0].input;
       if (!Array.isArray(input)) throw new Error("expected structured replay");
       expect(

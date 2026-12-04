@@ -2118,7 +2118,7 @@ describe("Lifecycle.run", () => {
     ).toBe(false);
   });
 
-  it("stops after a turn through the injected turn policy", async () => {
+  it("preserves the subagent scope across tool steps and the final reply", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const messageManager = createMessageManager({
       bus: createBus(),
@@ -2169,6 +2169,7 @@ describe("Lifecycle.run", () => {
               finishReason: "tool_calls",
             },
           ],
+          [{ textDelta: "done", finishReason: "stop" }],
         ],
         requests,
       ),
@@ -2186,12 +2187,10 @@ describe("Lifecycle.run", () => {
     };
 
     const { events, result } = await consumeLifecycleEvents(
-      lifecycle.run(params, {
-        shouldStopAfterTurn: ({ step }) => step >= 2,
-      }),
+      lifecycle.run(params),
     );
 
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
     expect(events.filter((event) => event === "turn:start")).toHaveLength(1);
     expect(events.filter((event) => event === "turn:end")).toHaveLength(1);
     expect(executeBatch.mock.calls.flatMap(([batch]) => batch.calls)).toEqual([
@@ -2199,7 +2198,7 @@ describe("Lifecycle.run", () => {
       expect.objectContaining({ contextScopeId: "subagent_1" }),
     ]);
     expect(result).toMatchObject({
-      finishReason: "tool_calls",
+      finishReason: "stop",
       success: true,
     });
   });
@@ -2572,6 +2571,7 @@ describe("Lifecycle.run", () => {
               finishReason: "tool_calls",
             },
           ],
+          [{ textDelta: "cancelled tool", finishReason: "stop" }],
         ],
         requests,
       ),
@@ -2592,14 +2592,11 @@ describe("Lifecycle.run", () => {
     });
 
     const { result } = await consumeLifecycleEvents(
-      lifecycle.run(
-        {
-          directory: "D:/repo",
-          modelId: "fake-model",
-          sessionId: "session_test",
-        },
-        { shouldStopAfterTurn: () => true },
-      ),
+      lifecycle.run({
+        directory: "D:/repo",
+        modelId: "fake-model",
+        sessionId: "session_test",
+      }),
     );
     const messages = await messageManager.listBySession("session_test");
     const toolPart = messages
@@ -2615,7 +2612,7 @@ describe("Lifecycle.run", () => {
       status: "aborted",
     });
     expect(result).toMatchObject({
-      finishReason: "tool_calls",
+      finishReason: "stop",
       success: true,
     });
   });
@@ -3454,7 +3451,15 @@ describe("native model acceptance boundary", () => {
       ),
     );
     const lifecycle = new Lifecycle({
-      llmClient: createSequentialFakeLLMClient([[toolStep], [toolStep]], []),
+      llmClient: createSequentialFakeLLMClient(
+        [
+          [toolStep],
+          [{ textDelta: "done", finishReason: "stop" }],
+          [toolStep],
+          [{ textDelta: "done", finishReason: "stop" }],
+        ],
+        [],
+      ),
       messageManager: manager,
       contextManager: createContextManagerMock(
         vi
@@ -3466,14 +3471,11 @@ describe("native model acceptance boundary", () => {
     const generated = new Set<string>();
     for (let turn = 0; turn < 2; turn++) {
       const { result } = await consumeLifecycleEvents(
-        lifecycle.run(
-          {
-            sessionId: "same-session",
-            modelId: "fake-model",
-            directory: "/test",
-          },
-          { shouldStopAfterTurn: () => true },
-        ),
+        lifecycle.run({
+          sessionId: "same-session",
+          modelId: "fake-model",
+          directory: "/test",
+        }),
       );
       expect(result.success).toBe(true);
       const ids = executeBatch.mock.calls[turn][0].calls.map(
@@ -3483,7 +3485,9 @@ describe("native model acceptance boundary", () => {
       expect(ids[0]).toBeTruthy();
       generated.add(ids[0]);
       const messages = await manager.listBySession("same-session");
-      const storedTools = messages[turn].parts.filter((p) => p.type === "tool");
+      const storedTools = messages
+        .filter((message) => message.parts.some((part) => part.type === "tool"))
+        [turn].parts.filter((p) => p.type === "tool");
       expect(storedTools.map((p) => p.callId)).toEqual(ids);
       expect(storedTools.every((p) => p.state.status === "completed")).toBe(
         true,
@@ -3529,6 +3533,7 @@ describe("native model acceptance boundary", () => {
               },
             },
           ],
+          [{ textDelta: "done", finishReason: "stop" }],
         ],
         requests,
       );
@@ -3578,15 +3583,12 @@ describe("native model acceptance boundary", () => {
         toolScheduler: { executeBatch } as unknown as ToolSchedulerInstance,
       });
       const { result } = await consumeLifecycleEvents(
-        lifecycle.run(
-          {
-            sessionId: "session_test",
-            directory: "/test",
-            modelId: "fake-model",
-            onStepUsage: observed,
-          },
-          { shouldStopAfterTurn: () => true },
-        ),
+        lifecycle.run({
+          sessionId: "session_test",
+          directory: "/test",
+          modelId: "fake-model",
+          onStepUsage: observed,
+        }),
       );
       expect(tracker.get("session_test")).toMatchObject({
         accountedInputTokens: 1000,

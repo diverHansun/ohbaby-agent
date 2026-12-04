@@ -990,31 +990,38 @@ export async function runNativeProfile(
           type: "text",
           text: prompt,
         });
-        const loop = runtime.lifecycle.run(
-          {
-            runModel,
-            agent: "build",
-            directory: workdir,
-            environment,
-            initiatingUserMessageId: user.id,
-            maxSteps: 2,
-            modelId: profile.model,
-            sessionId,
-            signal: AbortSignal.timeout(100000),
-            tools: toModelTools(await runtime.scheduler.getAvailableTools()),
-            onStepUsage: (observation) => {
-              if (observation.tokenUsage)
-                mode.acceptedSteps.push(observation.tokenUsage);
-              tracker.record(sessionId, observation.tokenUsage);
-            },
+        const controller = new AbortController();
+        const loop = runtime.lifecycle.run({
+          runModel,
+          agent: "build",
+          directory: workdir,
+          environment,
+          initiatingUserMessageId: user.id,
+          maxSteps: 2,
+          modelId: profile.model,
+          sessionId,
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(100000),
+          ]),
+          tools: toModelTools(await runtime.scheduler.getAvailableTools()),
+          onStepUsage: (observation) => {
+            if (observation.tokenUsage)
+              mode.acceptedSteps.push(observation.tokenUsage);
+            tracker.record(sessionId, observation.tokenUsage);
           },
-          {
-            shouldStopAfterTurn: (turn) =>
-              stopAfterTool && (turn.toolResults?.length ?? 0) > 0,
-          },
-        );
+        });
         let next = await loop.next();
-        while (!next.done) next = await loop.next();
+        while (!next.done) {
+          if (stopAfterTool && next.value.type === "step:complete") {
+            check(
+              next.value.step === 1 && next.value.finishReason === "tool_calls",
+              "INITIAL_TOOL_STEP_INCOMPLETE",
+            );
+            controller.abort();
+          }
+          next = await loop.next();
+        }
         return next.value;
       };
       try {
@@ -1022,14 +1029,14 @@ export async function runNativeProfile(
           `This is a synthetic tool-continuation test. Before acting, check the consistency of these constraints: A before C, B after A, D before B, C after D. Then call ${NATIVE_PROBE_TOOL} exactly once with no arguments. After receiving its result, reply with exactly that result.`,
           true,
         );
-        if (!first.success)
+        if (first.terminalReason !== "cancelled")
           mode.failureDetails = failureDetails(
             first.failureCause,
             options.apiKey,
           );
         check(
-          first.success &&
-            first.finishReason === "tool_calls" &&
+          !first.success &&
+            first.terminalReason === "cancelled" &&
             executionCount() === 1,
           "INITIAL_TOOL_STEP_INCOMPLETE",
         );

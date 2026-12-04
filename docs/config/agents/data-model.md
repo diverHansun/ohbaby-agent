@@ -130,7 +130,6 @@ interface AgentConfig {
    *
    * 默认：false（检测到 doom loop 时会警告并中止）
    */
-  allowDoomLoop?: boolean
 
   // ==================== 工具配置 ====================
 
@@ -225,7 +224,6 @@ interface PermissionConfig {
    * Doom loop 权限
    * 检测到循环时是否允许继续执行
    */
-  doomLoop?: PermissionValue
 
   /**
    * 关键操作配置
@@ -326,7 +324,6 @@ export const PermissionConfigSchema = z.object({
   web: PermissionValueSchema.optional(),
   mcp: PermissionValueSchema.optional(),
   externalDirectory: PermissionValueSchema.optional(),
-  doomLoop: PermissionValueSchema.optional(),
   critical: CriticalOperationsConfigSchema.optional(),
 }).strict()
 ```
@@ -349,7 +346,6 @@ export const AgentConfigSchema = z.object({
   // 执行配置
   maxSteps: z.number().int().positive().optional(),
   timeout: z.number().int().positive().optional(),
-  allowDoomLoop: z.boolean().optional().default(false),
 
   // 工具配置
   tools: ToolsConfigSchema.optional(),
@@ -404,7 +400,6 @@ export type AgentsConfig = z.infer<typeof AgentsConfigSchema>
 |------|------|------|--------|------|
 | maxSteps | number | 否 | 主代理50/子代理20 | 最大执行步数 |
 | timeout | number | 否 | 无 runtime 默认值 | 旧配置字段；当前 subagent deadline 由 `subagent_run.timeout_ms`/host 管理 |
-| allowDoomLoop | boolean | 否 | false | 是否允许循环检测 |
 
 ### 4.4 已删除的模型字段
 
@@ -427,7 +422,6 @@ export type AgentsConfig = z.infer<typeof AgentsConfigSchema>
 | permission.bash | PermissionValue 或 Record | 否 | Bash 命令权限 |
 | permission.web | PermissionValue | 否 | Web 请求权限 |
 | permission.externalDirectory | PermissionValue | 否 | 外部目录访问权限 |
-| permission.doomLoop | PermissionValue | 否 | Doom loop 权限 |
 | permission.critical | CriticalOperationsConfig | 否 | 关键操作配置 |
 | permission.critical.bashPatterns | string[] | 否 | 额外的关键 bash 命令模式 |
 | permission.critical.disableDefaults | boolean | 否 | 禁用默认关键操作检查（危险） |

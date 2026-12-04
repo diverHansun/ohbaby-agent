@@ -30,7 +30,7 @@ RunWorker 按运行结果和取消 signal 结束 UI 等待；UI 不能等待一�
 
 ## 边界调用
 
-- 输入：LifecycleSessionParams 与可选 LifecycleConfig。
+- 输入：LifecycleSessionParams。
 - 输出：AsyncGenerator<LifecycleEvent, LifecycleResult>。
 - Context：createRunPromptSnapshot、prepareStep、updateCalibrationFactor。
 - Message：createMessage、updateMessage、appendPart、updatePart、commitModelStep。

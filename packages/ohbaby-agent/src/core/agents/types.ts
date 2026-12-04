@@ -22,13 +22,6 @@ export type AgentRunFinishReason =
   | "content_filter"
   | "error";
 
-export interface AgentToolCallSummary {
-  readonly id: string;
-  readonly tool: string;
-  readonly status: "completed" | "error";
-  readonly title?: string;
-}
-
 export interface AgentRunInput {
   /** What started the run; recorded on the ledger row. */
   readonly triggerSource: TriggerSource;
@@ -71,8 +64,6 @@ interface AgentRunWaitResultBase {
   readonly runId?: string;
   readonly runStatus?: AgentRunCompletion["status"];
   readonly finishReason?: AgentRunFinishReason;
-  readonly steps?: number;
-  readonly toolCalls?: readonly AgentToolCallSummary[];
 }
 
 export type AgentRunResult =
