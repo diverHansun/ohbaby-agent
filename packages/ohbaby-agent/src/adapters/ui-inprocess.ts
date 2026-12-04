@@ -145,6 +145,7 @@ import {
   parseSlashCommandInput,
   resolveSlashCommand,
   REWIND_SKILL_UNAVAILABLE_ERROR_CODE,
+  REWIND_TARGET_INVALID_ERROR_CODE,
   submitPromptAndWait as composeSubmitPromptAndWait,
 } from "ohbaby-sdk";
 import type {
@@ -2327,7 +2328,10 @@ export function createInProcessUiBackendClient(
                 await promptImageOwner(sessionId),
                 images,
                 config.interfaceProvider,
-              );
+              ).catch((error: unknown) => {
+                // The durable admission has not started, including on a coded filesystem error.
+                throw new PromptSubmissionRejectedError(error);
+              });
               return { refs, discard: () => discardPromptImages(refs) };
             }
           : undefined,
@@ -4485,6 +4489,12 @@ export function createInProcessUiBackendClient(
     text: string,
     rewind = false,
   ) {
+    if (!text.trim() && !prompt.images?.length) {
+      const message = "Enter a message or attach an image.";
+      if (rewind)
+        throw permissionError(REWIND_TARGET_INVALID_ERROR_CODE, message);
+      throw new PromptSubmissionRejectedError(message);
+    }
     const plain = { text, namingSource: undefined };
     const parsed = parseSlashCommandInput(text);
     if (!parsed) {

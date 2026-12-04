@@ -4,7 +4,14 @@ import { DatabaseCurrentRunInputStore } from "../runtime/prompt-scheduler/curren
 import { DatabaseSubagentExecutionStore } from "../agents/subagents/execution-store.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -806,6 +813,7 @@ describe("createPersistentUiBackendClient", () => {
       const opts = { images: [image], clientRequestId: "image-request" };
       const { prompt } = await client.submitPromptAndWait("", opts);
       expect(prompt.status).toBe("succeeded");
+      expect(prompt.imageNames).toEqual(["shape.png"]);
       const { sessionId, userMessageId } = prompt;
       expect(
         (await client.submitPromptAccepted("", { ...opts, sessionId }))
@@ -890,6 +898,87 @@ describe("createPersistentUiBackendClient", () => {
       };
       expect(turns[0]?.messages).toContainEqual(imageMessage);
       expect(turns.at(-1)?.messages).toContainEqual(imageMessage);
+      await expect(
+        client.rewindSession({
+          sessionId,
+          promptId: answer.prompt.promptId,
+          text: " ",
+        }),
+      ).rejects.toMatchObject({ code: "REWIND_TARGET_INVALID" });
+      expect(
+        (await client.getSessionView?.({ sessionId }))?.session.messages.some(
+          (message) => message.id === answer.prompt.userMessageId,
+        ),
+      ).toBe(true);
+      const edit = await client.rewindSession({
+        sessionId,
+        promptId: prompt.promptId,
+        text: "",
+      });
+      if (!edit.prompt) throw new Error("Expected the image-only replacement");
+      expect(
+        (await client.waitForPrompt(edit.prompt.promptId)).prompt.status,
+      ).toBe("succeeded");
+      expect(stream.mock.calls.at(-1)?.[0].messages).toContainEqual(
+        imageMessage,
+      );
+    } finally {
+      await client.dispose();
+      closeDatabase();
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it("can retry the same image request after snapshot storage becomes writable", async () => {
+    const directory = await tempDir("ohbaby-prompt-image-retry-");
+    vi.stubEnv("OHBABY_HOME", directory);
+    const client = createPersistentUiBackendClient({
+      dbPath: join(directory, "agent.db"),
+      workdir: join(directory, "workspace"),
+      llmClient: createFakeLLMClient([
+        { textDelta: "OK", finishReason: "stop" },
+      ]),
+    });
+    try {
+      const { id: sessionId } = await client.createSession();
+      const { default: sharp } = await import("sharp");
+      const bytes = await sharp({
+        create: { width: 2, height: 2, channels: 3, background: "red" },
+      })
+        .png()
+        .toBuffer();
+      const options = {
+        sessionId,
+        clientRequestId: "write-retry",
+        images: [
+          {
+            name: "retry.png",
+            mimeType: "image/png",
+            data: bytes.toString("base64"),
+          },
+        ],
+      };
+      const toolResults = join(
+        directory,
+        "sessions",
+        sessionId,
+        "tool-results",
+      );
+      await mkdir(toolResults, { recursive: true });
+      const obstruction = join(toolResults, "images");
+      await writeFile(obstruction, "occupied");
+      await expect(
+        client.submitPromptAccepted("", options),
+      ).rejects.toMatchObject({ code: "PROMPT_SUBMISSION_REJECTED" });
+      expect(
+        getDatabase()
+          .prepare("SELECT 1 FROM prompt_submission WHERE client_request_id=?")
+          .get(options.clientRequestId),
+      ).toBeUndefined();
+      await rename(obstruction, join(directory, "obstruction"));
+      expect(
+        (await client.submitPromptAndWait("", options)).prompt.status,
+      ).toBe("succeeded");
     } finally {
       await client.dispose();
       closeDatabase();
