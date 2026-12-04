@@ -46,6 +46,14 @@
 
 工具快照保存实际发送的版本。本地 `view_image` 单次读取上限为 64 MiB，一般图片快照上限沿用会话文件的 10 MiB。Messages 路线按单图长边 8000 像素、二进制 7,500,000 字节准备图片，给 Base64 编码留出空间。超限按比例缩放。APNG 专门测了封面和第一帧不同的样本，实际回传的是动画第一帧。当前按媒体块估算上下文用量，精确用量以供应商返回值为准。[Anthropic 图片限制](https://platform.claude.com/docs/en/build-with-claude/vision)
 
+## 审查与回归
+
+Opus 5.5 high 在后端端到端测试之后查出，历史录音和视频在切换模型时还会发给已知不支持它们的路线。现已按媒体种类过滤本轮重放，保留快照。SQLite 和上面的真实模型切换用例都已通过，Opus 已复核修复。工具本身的失败只记录在实际调用上。
+
+修复后的全仓常规测试为 9,874 项通过、28 项跳过。生产构建和全仓类型检查通过，ESLint 为 0 个错误。上述 10 组真实 daemon 场景另行运行。
+
+仓库另有一项独立的 daemon E2E 用例 `model-idle.e2e.test.ts`，期待模型中途停流后 Goal 立即进入 `paused`，实测读取到 `active`。同一台机器在分支及其起点 `main@1f869ed9` 均复现。此次在 macOS 跑过后端实测，原生 Windows 路径验收留待 Windows 环境。
+
 ## 如何复测
 
 在工作树根目录执行。生成样本的脚本适用于装有 Swift 和 ffmpeg 的 macOS。也可自行准备测试目录，包含 `card0.png`、`card1.png`、`fixture.wav`、`fixture.mp4` 和 `expected.json`。JSON 中 `audio` 是录音念出的数字，`video` 是以空格分隔的两个四位数，两张图片分别写有这两个数。
