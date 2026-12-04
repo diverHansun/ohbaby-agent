@@ -19,6 +19,20 @@ export const PROMPT_IMAGE_TYPES = [
 export type PromptImageMimeType = (typeof PROMPT_IMAGE_TYPES)[number];
 export const PROMPT_IMAGE_ACCEPT = PROMPT_IMAGE_TYPES.join(",");
 
+/** Clipboard items and files can describe the same screenshot. Read one list. */
+export function clipboardImages(data: DataTransfer): File[] {
+  const images: File[] = [];
+  for (const item of Array.from(data.items)) {
+    if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+    const file = item.getAsFile();
+    if (file) images.push(file);
+  }
+  if (images.length) return images;
+  return Array.from(data.files).filter((file) =>
+    file.type.startsWith("image/"),
+  );
+}
+
 export interface DraftImage extends UiPromptImage {
   readonly id: string;
   readonly size: number;

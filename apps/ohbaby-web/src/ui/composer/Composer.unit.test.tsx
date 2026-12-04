@@ -155,6 +155,79 @@ describe("image draft ownership", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["items only", "files only", "both"])(
+    "attaches a pasted screenshot once and sends it with the draft (%s)",
+    async (source) => {
+      const onSubmit = vi.fn().mockResolvedValue(true);
+      const f = fixture({ onSubmit });
+      f.type("Read this screenshot");
+      const screenshot = new File(
+        [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])],
+        "screenshot.png",
+        { type: "image/png" },
+      );
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", {
+        value: {
+          files: source === "items only" ? [] : [screenshot],
+          items:
+            source === "files only"
+              ? []
+              : [
+                  {
+                    kind: "file",
+                    type: "image/png",
+                    getAsFile: (): File => screenshot,
+                  },
+                ],
+        },
+      });
+      act(() => {
+        f.input().dispatchEvent(paste);
+      });
+      expect(paste.defaultPrevented).toBe(true);
+      await act(async () => {
+        await vi.waitFor(() => {
+          expect(draftImages(scope)).toHaveLength(1);
+        });
+      });
+      expect(f.input().value).toBe("Read this screenshot");
+      await act(async () => {
+        send(f.input());
+        await Promise.resolve();
+      });
+      expect(onSubmit).toHaveBeenCalledWith(
+        "Read this screenshot",
+        expect.any(String),
+        undefined,
+        [
+          {
+            name: "screenshot.png",
+            mimeType: "image/png",
+            data: "iVBORw0KGgo=",
+          },
+        ],
+      );
+    },
+  );
+
+  it("leaves a pasted Windows path to the textarea", () => {
+    const f = fixture();
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: {
+        files: [],
+        items: [{ kind: "string", type: "text/plain" }],
+        getData: () => String.raw`C:\screenshots\one.png`,
+      },
+    });
+    act(() => {
+      f.input().dispatchEvent(paste);
+    });
+    expect(paste.defaultPrevented).toBe(false);
+    expect(draftImages(scope)).toHaveLength(0);
+  });
+
   it("waits for the selected image before allowing another pick or sending its caption", async () => {
     let finish = (): void => {
       throw new Error("File was not opened");

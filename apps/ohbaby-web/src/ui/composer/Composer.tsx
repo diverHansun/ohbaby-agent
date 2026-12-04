@@ -30,9 +30,9 @@ import { IconButton } from "../shared/IconButton.js";
 import { PreviewableImageCards } from "../shared/ImageCards.js";
 import {
   type DraftImage,
+  clipboardImages,
   draftImages,
   PROMPT_IMAGE_ACCEPT,
-  PROMPT_IMAGE_TYPES,
   promptImagePayload,
   promptRequestFingerprint,
   attachDraftImages,
@@ -224,9 +224,7 @@ export function Composer(props: {
   );
   const onPaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>): void => {
-      const files = Array.from(event.clipboardData.files).filter((file) =>
-        (PROMPT_IMAGE_TYPES as readonly string[]).includes(file.type),
-      );
+      const files = clipboardImages(event.clipboardData);
       if (files.length === 0) return;
       event.preventDefault();
       attachFiles(files);
