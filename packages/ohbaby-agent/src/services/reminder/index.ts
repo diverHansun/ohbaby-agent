@@ -12,6 +12,7 @@ export const REMINDER_ORDER = [
   "mcp-catalog",
   "todo",
   "skill-usage",
+  "repeat-tool",
 ] as const;
 export type ReminderType = (typeof REMINDER_ORDER)[number];
 
@@ -23,6 +24,7 @@ export interface ReminderContext {
   readonly scratchIsWorkingDirectory?: boolean;
   readonly environment?: EnvironmentInfo;
   readonly sessionId: string;
+  readonly runId?: string;
   readonly contextScopeId?: string;
   readonly isSubagent: boolean;
   readonly agentName?: string;

@@ -45,6 +45,7 @@ import { createEnvironmentReminderProvider } from "../../services/reminder/envir
 import { createMcpCatalogReminderProvider } from "../../services/reminder/mcp-catalog.js";
 import { createReminderCollector } from "../../services/reminder/index.js";
 import { createModeReminderProvider } from "../../services/reminder/mode.js";
+import { createRepeatToolReminderProvider } from "../../services/reminder/repeat-tool.js";
 import { createTodoReminderProvider } from "../../services/reminder/todo.js";
 import { randomUUID } from "node:crypto";
 import { mergeReasoningIntent, type ReasoningIntent } from "ohbaby-llm";
@@ -1168,6 +1169,7 @@ export async function createUiRuntimeComposition(
               (tool) => tool.name === "skill" && tool.source === "skill",
             ),
         }),
+        createRepeatToolReminderProvider(),
       ]),
       filterModelHistory: options.currentRunInputStore?.filterModelHistory.bind(
         options.currentRunInputStore,

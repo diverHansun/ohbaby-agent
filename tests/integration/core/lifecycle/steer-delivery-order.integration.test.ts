@@ -65,7 +65,7 @@ function open(
             mode: "primary",
             description: "Main agent",
             default: true,
-            tools: { include: ["agent", "UpdateGoal", "bash", "task"] },
+            tools: { include: ["agent", "UpdateGoal", "bash", "task", "read"] },
           },
           {
             name: "generic",
@@ -281,6 +281,116 @@ function toolCompletion(id: string, name: string, args: object): Response {
     "tool_calls",
   );
 }
+
+it("delivers each repeat reminder after the tool result and starts fresh after a steer or a new run", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "repeat-tool-history-"));
+  const file = join(directory, "note.txt");
+  await writeFile(file, "repeat fixture");
+  vi.stubEnv("OHBABY_HOME", join(directory, "home"));
+  const calls: WireMessage[][] = [];
+  const secondRead = deferred();
+  const resumeRead = deferred();
+  let step = 0;
+  let nextRun = false;
+  serve(async (messages) => {
+    calls.push(messages);
+    step++;
+    if (nextRun && step === 2) {
+      secondRead.resolve();
+      await resumeRead.promise;
+    }
+    if (step <= (nextRun ? 5 : 4)) {
+      return toolCompletion("read-" + String(step), "read", {
+        file_path: file,
+      });
+    }
+    return textCompletion("read complete");
+  });
+  const client = open(directory);
+  const reminders = (messages: WireMessage[]): WireMessage[] =>
+    messages.filter(
+      (message) =>
+        message.role === "user" &&
+        JSON.stringify(message.content).includes("with the same arguments"),
+    );
+  try {
+    const first = await client.submitPromptAndWait(
+      "read the fixture four times",
+    );
+    expect(first.prompt.status).toBe("succeeded");
+    const sessionId = first.prompt.sessionId;
+    expect(calls).toHaveLength(5);
+    expect(reminders(calls[2])).toHaveLength(0);
+    expect(
+      reminders(calls[3]),
+      JSON.stringify(calls[3].slice(-4)).slice(-2200),
+    ).toHaveLength(1);
+    expect(calls[3].at(-2)?.role).toBe("tool");
+    expect(calls[3].at(-1)).toEqual(reminders(calls[3])[0]);
+    expect(calls[4].slice(0, calls[3].length)).toEqual(calls[3]);
+    expect(reminders(calls[4])).toHaveLength(1);
+    const view = await client.getSessionView?.({ sessionId });
+    expect(view?.session.messages.length).toBeGreaterThan(0);
+    expect(JSON.stringify(view?.session.messages)).not.toContain(
+      "with the same arguments",
+    );
+    const stored = getDatabase()
+      .prepare<{
+        anchor: string;
+      }>(
+        "SELECT json_extract(data, '$.metadata.anchorAssistantId') AS anchor FROM part WHERE json_extract(data, '$.metadata.reminderType') = 'repeat-tool'",
+      )
+      .all();
+    expect(stored).toHaveLength(1);
+    expect(
+      getDatabase()
+        .prepare("SELECT id FROM message WHERE role = 'assistant' AND id = ?")
+        .get(stored[0].anchor),
+    ).toBeDefined();
+
+    step = 0;
+    nextRun = true;
+    const second = await client.submitPromptAccepted("repeat again", {
+      sessionId,
+    });
+    await secondRead.promise;
+    const queued = await client.submitPromptAccepted("changed instructions", {
+      sessionId,
+    });
+    const running = (await client.getSnapshot()).runs.find(
+      (run) => run.sessionId === sessionId && run.status.kind === "running",
+    );
+    assert(running);
+    const steer = await client.steerQueuedPrompt({
+      promptId: queued.promptId,
+      expectedRunId: running.id,
+      clientRequestId: "repeat-steer",
+    });
+    expect(steer.status).toBe("steered");
+    resumeRead.resolve();
+    expect((await client.waitForPrompt(second.promptId)).prompt.status).toBe(
+      "succeeded",
+    );
+    expect(calls).toHaveLength(11);
+    expect(calls[7]).toContainEqual({
+      role: "user",
+      content: "changed instructions",
+    });
+    // The first run's reminder stays in replay. A second appears only after
+    // three calls made with the new instructions in the second run.
+    for (const request of calls.slice(5, 10))
+      expect(reminders(request)).toHaveLength(1);
+    expect(reminders(calls[10])).toHaveLength(2);
+    expect(calls[10].at(-1)).toEqual(reminders(calls[10])[1]);
+  } finally {
+    resumeRead.resolve();
+    await client.dispose();
+    closeDatabase();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 15_000);
 
 it.each(["active", "idle"] as const)(
   "delivers parent instructions to the child and its final result to an %s parent",

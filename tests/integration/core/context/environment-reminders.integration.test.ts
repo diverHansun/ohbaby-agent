@@ -14,6 +14,7 @@ import {
 } from "../../../../packages/ohbaby-agent/src/services/reminder/index.js";
 import { createEnvironmentReminderProvider } from "../../../../packages/ohbaby-agent/src/services/reminder/environment.js";
 
+import { createRepeatToolReminderProvider } from "../../../../packages/ohbaby-agent/src/services/reminder/repeat-tool.js";
 import type {
   AgentRunPromptSnapshot,
   PreparedModelRequest,
@@ -49,12 +50,13 @@ function fixture(
   options: {
     failDetection?: boolean;
     changeClockDuringSummary?: boolean;
+    store?: ReturnType<typeof createInMemoryMessageStore>;
   } = {},
 ): EnvironmentFixture {
   const bus = createBus();
   const messageManager = createMessageManager({
     bus,
-    store: createInMemoryMessageStore(),
+    store: options.store ?? createInMemoryMessageStore(),
   });
   const clock = { value: new Date(2026, 9, 19, 23, 59, 59).getTime() };
   const detections: string[] = [];
@@ -62,6 +64,7 @@ function fixture(
   const measurements: PreparedModelRequest[] = [];
   const collect = createReminderCollector([
     createEnvironmentReminderProvider(),
+    createRepeatToolReminderProvider(),
   ]);
   const manager = createContextManager({
     bus,
@@ -115,6 +118,7 @@ function fixture(
     force = false,
   ): Promise<PreparedStep> =>
     manager.prepareStep({
+      runId: "run",
       sessionId: "session",
       contextScopeId: scope,
       directory: "/execution/child",
@@ -351,5 +355,90 @@ describe("environment reminders", () => {
     expect(request).toContain("/a&amp;b/&lt;system-reminder&gt;");
     expect(request).not.toContain("&amp;amp;");
     expect(request).not.toContain("&amp;lt;");
+  });
+});
+
+describe("repeat-tool reminders", () => {
+  async function recordRead(
+    f: EnvironmentFixture,
+    anchor: string,
+    scope?: string,
+  ): Promise<void> {
+    const assistant = await f.messageManager.createMessage({
+      id: anchor,
+      runId: "run",
+      role: "assistant",
+      agent: "build",
+      sessionId: "session",
+      contextScopeId: scope,
+    });
+    await f.messageManager.appendPart(assistant.id, {
+      type: "tool",
+      tool: "read",
+      callId: anchor,
+      state: {
+        status: "completed",
+        input: { path: "note.txt" },
+        output: "hello",
+      },
+    });
+  }
+
+  it("recovers the previous tier and continues counting after reopening the same history", async () => {
+    const store = createInMemoryMessageStore();
+    const first = fixture({ store });
+    const snapshot = await first.snapshot();
+    for (const id of ["one", "two", "three"]) await recordRead(first, id);
+    await first.prepare("four", snapshot);
+    const reminder = first.drafts
+      .at(-1)
+      ?.find((draft) => draft.type === "repeat-tool");
+    expect(reminder?.text).toContain("3 times in a row");
+    await recordRead(first, "four");
+
+    const reopened = fixture({ store });
+    const beforeFifth = await reopened.prepare("five", snapshot);
+    expect(reopened.drafts.at(-1)).toEqual([]);
+    expect(
+      JSON.stringify(beforeFifth.request.messages).match(/3 times in a row/g),
+    ).toHaveLength(1);
+    await recordRead(reopened, "five");
+    const beforeSixth = await reopened.prepare("six", snapshot);
+    expect(reopened.drafts.at(-1)).toHaveLength(1);
+    expect(
+      JSON.stringify(beforeSixth.request.messages).match(/5 times in a row/g),
+    ).toHaveLength(1);
+  });
+
+  it("keeps a child's repeated calls and reminder out of the primary context", async () => {
+    const f = fixture();
+    const primary = await f.snapshot();
+    const child = await f.snapshot("child");
+    // Use the same run id so the scope itself must separate these histories.
+    await recordRead(f, "parent-one");
+    await recordRead(f, "parent-two");
+    for (const id of ["child-one", "child-two", "child-three"])
+      await recordRead(f, id, "child");
+    const childStep = await f.prepare("child-four", child, "child");
+    expect(JSON.stringify(childStep.request.messages)).toContain(
+      "3 times in a row",
+    );
+    await recordRead(f, "child-four", "child");
+
+    const primaryStep = await f.prepare("parent-three", primary);
+    expect(JSON.stringify(primaryStep.request.messages)).not.toContain(
+      "times in a row",
+    );
+    const parentHistory = await f.messageManager.listBySession("session", {
+      contextScopeId: undefined,
+    });
+    expect(
+      parentHistory
+        .flatMap((m) => m.parts)
+        .filter((p) => p.metadata?.reminderType === "repeat-tool"),
+    ).toHaveLength(0);
+    await recordRead(f, "parent-three");
+    const next = await f.prepare("parent-four", primary);
+    expect(JSON.stringify(next.request.messages)).toContain("3 times in a row");
   });
 });

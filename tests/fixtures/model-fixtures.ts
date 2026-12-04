@@ -147,14 +147,11 @@ export class TestLifecycle extends LifecycleImpl {
   }
   override run(
     params: TestLifecycleSessionParams,
-    ...rest: Parameters<LifecycleImpl["run"]> extends [unknown, ...infer R]
-      ? R
-      : never
   ): ReturnType<LifecycleImpl["run"]> {
-    return super.run(
-      { ...params, runModel: params.runModel ?? this.fixtureModel },
-      ...rest,
-    );
+    return super.run({
+      ...params,
+      runModel: params.runModel ?? this.fixtureModel,
+    });
   }
 }
 

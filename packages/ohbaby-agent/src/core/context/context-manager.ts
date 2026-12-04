@@ -1814,6 +1814,7 @@ function bindModel(
       ),
       fullHistory: context.fullHistory ?? context.history,
       protectedInputs: input.protectedInputs ?? [],
+      runId: input.runId,
       isSubagent: input.isSubagent ?? false,
       sessionId: input.sessionId,
     });

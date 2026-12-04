@@ -20,3 +20,5 @@ system-reminder 把服务已有的状态补给模型。有内容才提醒，不�
 | [05](./05-review-records.md) | 历史评审与本轮取舍 |
 | [06](./06-implementation-acceptance.md) | 分批实施、测试和审查记录 |
 | [07](./07-live-acceptance.md) | 全仓回归、浏览器、压缩与缓存真实验收 |
+
+[Agent loop 第一轮](../2026-12-01-agent-loop-hardening/improve-1/02-optimization-plan-and-change-scope.md) 增加了第七类提醒 `repeat-tool`，用于提示主代理或子代理检查连续重复的工具调用。
