@@ -61,7 +61,9 @@ describe("tool display output persistence", () => {
     expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(65_536);
     return file;
   }
-  it("saves a binary MCP resource byte-for-byte in owner storage and skips the image beside it", async () => {
+  it("saves an MCP image snapshot and the adjacent binary resource byte-for-byte in owner storage", async () => {
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
     const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]);
     const tool = createMcpResourceTool({
       readResource: () =>
@@ -70,9 +72,7 @@ describe("tool display output persistence", () => {
             {
               uri: "memo://picture",
               mimeType: "image/png",
-              get blob(): string {
-                throw Error("Unexpected image decode");
-              },
+              blob: png,
             },
             {
               uri: "memo://../invalid.pdf",
@@ -88,14 +88,23 @@ describe("tool display output persistence", () => {
     );
     const dir = path.join(storage, "tool-results");
     const files = await fs.readdir(dir);
-    expect(files).toHaveLength(1);
-    const file = path.join(dir, files[0]);
+    expect(files).toContain("images");
+    const pdfFiles = files.filter((name) => name.endsWith(".pdf"));
+    expect(pdfFiles).toHaveLength(1);
+    const file = path.join(dir, pdfFiles[0]);
+    const snapshot = result.media?.[0];
+    if (!snapshot) throw new Error("Expected an MCP image snapshot");
+    expect(path.dirname(snapshot.path)).toBe(path.join(dir, "images"));
+    expect(snapshot.mimeType).toBe("image/png");
+    expect(await fs.readFile(snapshot.path)).toEqual(
+      Buffer.from(png, "base64"),
+    );
     expect(path.extname(file)).toBe(".pdf");
     expect(await fs.readFile(file)).toEqual(pdf);
     if (process.platform !== "win32")
       expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
     expect(result.output).toBe(
-      `[Image omitted: this agent cannot view images.]\n[Binary resource saved: ${file}]`,
+      `[Media: ${snapshot.path}]\n[Binary resource saved: ${file}]`,
     );
   });
   it("saves list's acquired entries before display clipping, without overriding its entry limit", async () => {
