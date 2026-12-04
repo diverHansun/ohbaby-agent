@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createLLMClientFromConfig,
+  modelProfileRouteKey,
   type InterfaceProviderKind,
 } from "../../packages/ohbaby-llm/src/index.js";
 import {
@@ -25,9 +26,16 @@ import {
 
 const [protocol, model, directory, mode] = process.argv.slice(2);
 assert.ok(
-  ["view", "compact", "image", "audio", "video", "links", "smoke"].includes(
-    mode,
-  ),
+  [
+    "view",
+    "compact",
+    "image",
+    "audio",
+    "audio-switch",
+    "video",
+    "links",
+    "smoke",
+  ].includes(mode),
 );
 const fixtures = resolve(directory);
 const project = mkdtempSync(join(tmpdir(), "ohbaby-live-media-"));
@@ -98,6 +106,64 @@ llmClient.provider.streamResponse = async (request) => {
     }
   })();
 };
+// Use the real model library and session switch RPC for this scenario.
+const textModel = process.env.MEDIA_SWITCH_MODEL ?? "copilot/gpt-4.1";
+const wireAudio: { model: string; hasAudio: boolean }[] = [];
+if (mode === "audio-switch") {
+  assert.equal(protocol, "openai-compatible");
+  const profiles = [model, textModel].map((name, index) => {
+    const route = {
+      provider: process.env.MEDIA_PROVIDER!,
+      baseUrl: process.env.MEDIA_BASE_URL!,
+      interfaceProvider: "openai-compatible" as const,
+      model: name,
+    };
+    return {
+      ...route,
+      id: index === 0 ? "omni" : "text",
+      apiKeyEnv: process.env.MEDIA_KEY_ENV,
+      maxOutputTokens: 1600,
+      detectedRouteKey: modelProfileRouteKey(route, route.provider),
+      mediaCapabilities: {
+        audio: index === 0 ? "supported" : "unsupported",
+        image: "unknown",
+        video: "unknown",
+      },
+    };
+  });
+  writeFileSync(
+    join(process.env.OHBABY_HOME!, "model.json"),
+    JSON.stringify({ activeProfileId: "omni", models: profiles }),
+  );
+  const fixtureAudio = readFileSync(join(fixtures, "fixture.wav")).toString(
+    "base64",
+  );
+  const send = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init);
+    if (
+      req.method === "POST" &&
+      req.url ===
+        new URL(process.env.MEDIA_BASE_URL! + "/chat/completions").href
+    ) {
+      const b = await req.clone().json();
+      const blocks = b.messages.flatMap((m: { content: unknown }) =>
+        Array.isArray(m.content)
+          ? m.content.filter((p) => p.type === "input_audio")
+          : [],
+      );
+      for (const part of blocks) {
+        const data = part.input_audio.data.replace(/^data:[^,]+,/, "");
+        assert.ok(
+          data === fixtureAudio,
+          "wire audio differs from original WAV",
+        );
+      }
+      wireAudio.push({ model: b.model, hasAudio: blocks.length > 0 });
+    }
+    return send(req);
+  };
+}
 async function start() {
   const daemon = await startDaemonServer({
     host: "127.0.0.1",
@@ -105,7 +171,7 @@ async function start() {
     authToken,
     dbPath: join(project, "agent.db"),
     workdir,
-    llmClient,
+    ...(mode === "audio-switch" ? {} : { llmClient }),
     pidFilePath: join(project, "daemon.pid"),
     stateFilePath: join(project, "daemon.json"),
   });
@@ -250,6 +316,50 @@ try {
       );
 
     assert.equal(next.answer.replace(/\D/g, ""), digits.slice(0, 2));
+  } else if (mode === "audio-switch") {
+    await live.client.updateSessionModel({
+      sessionId: id,
+      modelEntryId: "omni",
+    });
+    const initial = await ask(
+      "Use only the media MCP audio tool. Listen to the recording and return ONLY the last two digits. Do not transcribe any other digits or use local tools.",
+    );
+    assert.ok(
+      initial.tools.some(
+        (t) => t.name === "mcp_s5_media_t5_audio" && t.status === "completed",
+      ),
+    );
+    assert.equal(initial.answer.replace(/\D/g, ""), expected.audio.slice(-2));
+    assert.ok(wireAudio.some((w) => w.model === model && w.hasAudio));
+    const beforeSwitch = wireAudio.length;
+    await live.client.updateSessionModel({
+      sessionId: id,
+      modelEntryId: "text",
+    });
+    const text = await ask(
+      "What is two plus five? Answer with one digit only.",
+    );
+    assert.equal(text.answer.replace(/\D/g, ""), "7");
+    const textRequests = wireAudio
+      .slice(beforeSwitch)
+      .filter((w) => w.model === textModel);
+    assert.ok(textRequests.length && textRequests.every((w) => !w.hasAudio));
+    const beforeReturn = wireAudio.length;
+    await live.client.updateSessionModel({
+      sessionId: id,
+      modelEntryId: "omni",
+    });
+    const replay = await ask(
+      "Listen to the previous recording already in this conversation. Return ONLY the FIRST two digits. Do not call any tool.",
+    );
+    assert.deepEqual(replay.tools, []);
+    assert.equal(replay.answer.replace(/\D/g, ""), expected.audio.slice(0, 2));
+    assert.ok(
+      wireAudio
+        .slice(beforeReturn)
+        .some((w) => w.model === model && w.hasAudio),
+    );
+    observations.push({ textModel, textRequests, restoredAudio: true });
   } else {
     const name = "mcp_s5_media_t" + mode.length + "_" + mode;
     const request = {
@@ -303,7 +413,9 @@ try {
   }
   if (mode !== "smoke") {
     assert.ok(
-      steps.some((s) => s.roles.some((r) => r.startsWith("tool/"))),
+      mode === "audio-switch"
+        ? wireAudio.some((w) => w.hasAudio)
+        : steps.some((s) => s.roles.some((r) => r.startsWith("tool/"))),
       "model request contains inline tool media",
     );
     const db = new DatabaseSync(join(project, "agent.db"), { readOnly: true });
@@ -329,7 +441,7 @@ try {
         "snapshot file exists after reply",
       );
       const file =
-        mode === "audio"
+        mode === "audio" || mode === "audio-switch"
           ? "fixture.wav"
           : mode === "video"
             ? "fixture.mp4"

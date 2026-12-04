@@ -37,6 +37,7 @@
 - **读图和重开。** OpenAI 直连 GPT-4.1 Chat、Magpie GPT-4.1 Responses 和 Messages 均调用了内置 `view_image`。第一次只答图片末两位 65。随后把原文件替换成内容 8749 的另一张图，关闭 daemon，重开同一会话，再问原图的前两位。三条线路都直接回答 24。这轮的缓存读取分别为 9728、0、8704。
 - **压缩后的追问。** OpenAI 直连 GPT-4.1 在一段超过 2 万 token 的会话里完成压缩。存入 SQLite 的摘要含旧图的快照路径。模型按路径调用 `view_image`，调度器沿用现有会话系统目录的读权限，测试客户端只为这份快照选择“允许一次”。模型读回 24，该步缓存读取 8704 token。首次无人回应审批时，请求等到测试超时。
 - **MCP 回图与音视频。** Magpie GPT-4.1 Responses 读对 MCP 图。百炼 Qwen Omni Chat、Magpie Gemini Argon Chat 都直接读对 MCP 返回的 WAV。Magpie Gemini Argon Messages 读对内嵌 MP4 的两个画面。已通过的用例均检查 SQLite 中原工具结果有快照引用，文件确实存在，数据库没有媒体正文。
+- **同一会话切换模型。** 通过远程客户端的模型切换接口，先用 Magpie Gemini Argon 听 MCP 录音，只回答末两位 79。切到 Magpie Copilot GPT-4.1 后问一道算术题，答 7，这一轮实际 HTTP 请求里没有音频块。切回 Argon 后，模型直接从原录音答出此前没有写进聊天的前两位 99，全程只有一份 WAV 快照。两次发给 Argon 的音频字节都与原始 WAV 完全一致。此用例在隔离的后端模型库分别写入“支持音频”和“不支持音频”的路由声明，两个模型调用和协议请求都走真实网关。
 - **MCP 按需读。** Magpie GPT-4.1 Chat 收到 chosen、other 两个资源链接时，MCP 服务端记录的读取次数是 0。下一轮用户只选 chosen，模型显式调用 `mcp_resource`，读对图上的 2465。服务端最终只收到一次 chosen 读取。
 
 ## 本批实现的范围
@@ -60,4 +61,4 @@ node --import tsx tests/diagnostics/multimodal-stream.ts openai-compatible copil
 node --import tsx tests/diagnostics/multimodal-daemon.ts openai-compatible copilot/gpt-4.1 /tmp/ohbaby-media-samples view
 ```
 
-直连时选择自己的供应商地址、协议、模型和凭据环境变量。每个命令都走真实计费端点。流式诊断每行一个 JSON，对照 `correct`、`error`、`prefix` 和缓存用量读取结果，方便同一次运行记录明确拒绝或答错的线路。daemon 用例失败时退出码为 1。重开测试使用的 `view` 可替换成 `compact`、`image`、`audio`、`video` 或 `links`。
+直连时选择自己的供应商地址、协议、模型和凭据环境变量。每个命令都走真实计费端点。流式诊断每行一个 JSON，对照 `correct`、`error`、`prefix` 和缓存用量读取结果，方便同一次运行记录明确拒绝或答错的线路。daemon 用例失败时退出码为 1。重开测试使用的 `view` 可替换成 `compact`、`image`、`audio`、`video` 或 `links`。同会话切换用例使用 `audio-switch`，启动模型选择 Magpie 的 `auto/gemini-4-argon`，第二个模型默认为 `copilot/gpt-4.1`。
