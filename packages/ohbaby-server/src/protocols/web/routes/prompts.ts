@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import {
+  parsePromptImages,
   isUiPromptNamingSource,
   isUiReasoningConfig,
   type UiCancelQueuedPromptInput,
@@ -19,6 +20,7 @@ import {
   sessionRecoveryCapability,
 } from "../../../coordination/session-access.js";
 import {
+  MAX_IMAGE_PROMPT_BODY_BYTES,
   asNonEmptyString,
   isRecord,
   promptAdmissionStatus,
@@ -63,7 +65,7 @@ export function registerPromptMutationRoutes(
   app: Hono,
   ctx: DaemonRouteContext,
 ): void {
-  app.post("/v1/prompts", async (context) => {
+  app.on("POST", ["/v1/prompts", "/v1/prompts/images"], async (context) => {
     if (!ctx.isAuthorized(context.req.header("authorization"))) {
       return context.json(promptRejectionBody("Unauthorized"), 401);
     }
@@ -75,7 +77,11 @@ export function registerPromptMutationRoutes(
       return context.json(promptRejectionBody("client is not registered"), 409);
     }
 
-    const parsed = await readJsonWithLimit(context.req.raw);
+    const imageSubmit = context.req.path.endsWith("/images");
+    const parsed = await readJsonWithLimit(
+      context.req.raw,
+      imageSubmit ? MAX_IMAGE_PROMPT_BODY_BYTES : undefined,
+    );
     if (!parsed.ok) {
       return context.json(
         promptRejectionBody(parsed.message),
@@ -98,8 +104,18 @@ export function registerPromptMutationRoutes(
       !isUiPromptNamingSource(body.namingSource)
     )
       return context.json(promptRejectionBody("Invalid naming source"), 400);
-    const text = asNonEmptyString(body.text);
-    if (!text) {
+    let images;
+    try {
+      images = parsePromptImages(body.images);
+    } catch (error) {
+      return context.json(promptErrorBody(error), 400);
+    }
+    if (imageSubmit && !images)
+      return context.json(promptRejectionBody("images are required"), 400);
+    const text =
+      asNonEmptyString(body.text) ??
+      (images && typeof body.text === "string" ? "" : undefined);
+    if (text === undefined) {
       return context.json(promptRejectionBody("text is required"), 400);
     }
     const sessionId = asNonEmptyString(body.sessionId);
@@ -130,6 +146,7 @@ export function registerPromptMutationRoutes(
         createSessionId: ctx.createSessionId,
         options: {
           clientRequestId,
+          ...(images ? { images } : {}),
           ...(body.namingSource === undefined
             ? {}
             : { namingSource: body.namingSource }),
@@ -181,9 +198,9 @@ export function registerPromptMutationRoutes(
       );
     }
     const body = isRecord(parsed.value) ? parsed.value : {};
-    const text = asNonEmptyString(body.text);
+    const text = typeof body.text === "string" ? body.text.trim() : undefined;
     const editLeaseId = asNonEmptyString(body.editLeaseId);
-    if (!text || !editLeaseId) {
+    if (text === undefined || !editLeaseId) {
       return context.json(
         webErrorBody("text and editLeaseId are required"),
         400,
@@ -259,10 +276,10 @@ export function registerPromptMutationRoutes(
         parsed.status as 400 | 413,
       );
     const body = isRecord(parsed.value) ? parsed.value : {};
-    const text = asNonEmptyString(body.text);
+    const text = typeof body.text === "string" ? body.text.trim() : undefined;
     const editLeaseId = asNonEmptyString(body.editLeaseId);
     const operationId = asNonEmptyString(body.operationId);
-    if (!text || !editLeaseId || !operationId)
+    if (text === undefined || !editLeaseId || !operationId)
       return context.json(
         webErrorBody("text, editLeaseId and operationId are required"),
         400,

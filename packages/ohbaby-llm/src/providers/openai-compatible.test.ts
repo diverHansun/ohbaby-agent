@@ -47,6 +47,76 @@ async function drainRequest(request: IncomingMessage): Promise<void> {
 
 describe("openai-compatible provider", () => {
   it.each([
+    [
+      "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "data:audio/wav;base64,AAAA",
+    ],
+    ["http://localhost:1/v1", "AAAA"],
+  ])(
+    "keeps media paired after all tool results on %s",
+    async (baseUrl, encodedAudio) => {
+      const provider = createOpenAICompatibleProvider({
+        id: "test",
+        apiKey: "test",
+        baseUrl,
+      });
+      const create = vi
+        .spyOn(provider.client.chat.completions, "create")
+        .mockResolvedValue(createChunkStream([]) as never);
+      const image = {
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,AQ==" },
+      } as const;
+      const video = {
+        type: "video_url",
+        video_url: { url: "data:video/mp4;base64,Ag==" },
+      } as const;
+      const audio = {
+        type: "input_audio",
+        input_audio: { format: "wav", data: "AAAA" },
+      } as const;
+      const history: ModelMessage[] = [
+        { role: "user", content: [video, audio] },
+        {
+          role: "tool",
+          callId: "left",
+          content: [{ type: "text", text: "left.png" }, image],
+        },
+        { role: "tool", callId: "right", content: [video, audio] },
+      ];
+      const encoded = {
+        ...audio,
+        input_audio: { format: "wav", data: encodedAudio },
+      };
+      await provider.streamResponse({
+        model: "test",
+        messages: history,
+        maxTokens: 32,
+        promptCache: { strategy: "observe-only", reason: "test" },
+      });
+      expect(create.mock.calls[0]?.[0].messages).toEqual([
+        { role: "user", content: [video, encoded] },
+        {
+          role: "tool",
+          tool_call_id: "left",
+          content: [{ type: "text", text: "left.png" }],
+        },
+        { role: "tool", tool_call_id: "right", content: "(no tool output)" },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Media returned by tool call left:" },
+            image,
+            { type: "text", text: "Media returned by tool call right:" },
+            video,
+            encoded,
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each([
     ["openai", "gpt-4.1", "agent-step", 8192, "max_completion_tokens"],
     ["openai", "o3", "context-summary", 32768, "max_completion_tokens"],
     ["deepseek", "deepseek-flash", "agent-step", 8192, "max_tokens"],

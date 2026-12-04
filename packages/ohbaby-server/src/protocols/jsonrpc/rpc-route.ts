@@ -1,3 +1,4 @@
+import { parsePromptImages } from "ohbaby-sdk";
 import { MAINTENANCE_ADMISSION_MESSAGE } from "../../coordination/maintenance-admission.js";
 import { shellJobForClient } from "../../coordination/session-access.js";
 import { globalSessionErrorStatus } from "../global-sessions.js";
@@ -77,6 +78,7 @@ import {
   sessionExportErrorStatus,
 } from "../session-export.js";
 import {
+  MAX_IMAGE_PROMPT_BODY_BYTES,
   MAX_REQUEST_BODY_BYTES,
   readRequestTextWithLimit,
   requestTooLargeBody,
@@ -151,7 +153,9 @@ function submitPromptOptions(value: unknown): SubmitPromptOptions | undefined {
     throw Object.assign(new Error("Invalid naming source"), {
       code: "INVALID_NAMING_SOURCE",
     });
+  const images = parsePromptImages(value.images);
   return {
+    ...(images ? { images } : {}),
     ...(value.namingSource !== undefined
       ? { namingSource: value.namingSource }
       : {}),
@@ -168,12 +172,18 @@ function submitPromptOptions(value: unknown): SubmitPromptOptions | undefined {
   };
 }
 
-export function parseDaemonRpcBody(body: string): {
+export function parseDaemonRpcBody(
+  body: string,
+  imageSubmit = false,
+): {
   readonly failure?: DaemonRpcResponse;
   readonly request?: DaemonRpcRequest;
   readonly status: number;
 } {
-  if (Buffer.byteLength(body, "utf8") > MAX_REQUEST_BODY_BYTES) {
+  if (
+    Buffer.byteLength(body, "utf8") >
+    (imageSubmit ? MAX_IMAGE_PROMPT_BODY_BYTES : MAX_REQUEST_BODY_BYTES)
+  ) {
     return {
       failure: createDaemonRpcFailure(
         "unknown",
@@ -186,8 +196,17 @@ export function parseDaemonRpcBody(body: string): {
   let parsedBody: unknown;
   try {
     parsedBody = body.length > 0 ? (JSON.parse(body) as unknown) : {};
+    const request = parseDaemonRpcRequest(parsedBody);
+    if (
+      imageSubmit &&
+      (request.method !== "submitPromptAccepted" ||
+        !isRecord(request.params[1]) ||
+        !Array.isArray(request.params[1].images) ||
+        !request.params[1].images.length)
+    )
+      throw new Error("Expected a prompt with images");
     return {
-      request: parseDaemonRpcRequest(parsedBody),
+      request,
       status: 200,
     };
   } catch (error) {
@@ -502,6 +521,10 @@ export async function callDaemonBackend(input: {
     }
     case "editQueuedPrompt": {
       const input = request.params[0] as UiEditQueuedPromptInput;
+      if (!isRecord(input) || typeof input.text !== "string")
+        throw Object.assign(new Error("text is required"), {
+          code: "INVALID_ARGUMENT",
+        });
       if (
         !clientViews.canAccessPrompt(
           request.clientId,
@@ -517,7 +540,8 @@ export async function callDaemonBackend(input: {
       const input = request.params[0] as UiResubmitRetainedPromptInput;
       if (
         !isRecord(input) ||
-        [input.promptId, input.editLeaseId, input.operationId, input.text].some(
+        typeof input.text !== "string" ||
+        [input.promptId, input.editLeaseId, input.operationId].some(
           (value) => typeof value !== "string" || !value.trim(),
         )
       ) {
@@ -1015,17 +1039,21 @@ const methodsWithoutAdmission = new Set([
 ]);
 
 export function registerRpcRoute(app: Hono, ctx: DaemonRouteContext): void {
-  app.post("/api/rpc", async (context) => {
+  app.on("POST", ["/api/rpc", "/api/rpc/prompt-images"], async (context) => {
     if (!ctx.isAuthorized(context.req.header("authorization"))) {
       return context.json(unauthorizedBody(), 401);
     }
 
-    const body = await readRequestTextWithLimit(context.req.raw);
+    const imageSubmit = context.req.path.endsWith("/prompt-images");
+    const body = await readRequestTextWithLimit(
+      context.req.raw,
+      imageSubmit ? MAX_IMAGE_PROMPT_BODY_BYTES : undefined,
+    );
     if (!body.ok) {
       return context.json(requestTooLargeBody(), 413);
     }
 
-    const parsed = parseDaemonRpcBody(body.body);
+    const parsed = parseDaemonRpcBody(body.body, imageSubmit);
     if (parsed.failure || !parsed.request) {
       return context.json(parsed.failure, 400);
     }

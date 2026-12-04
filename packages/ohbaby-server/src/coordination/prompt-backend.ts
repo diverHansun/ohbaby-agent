@@ -122,29 +122,29 @@ function beginPromptOwnership(input: {
   readonly permissionRouter: PermissionRouter;
   readonly text: string;
 }): {
-  readonly item: DaemonPromptItem;
+  readonly options?: SubmitPromptOptions;
   readonly release: () => void;
   readonly finishAdmission: (accepted: boolean) => void;
 } {
-  const prepared = input.clientViews.preparePromptSubmit(
+  const { clientViews } = input;
+  const prepared = clientViews.preparePromptSubmit(
     input.clientId,
     input.options,
     input.createSessionId,
   );
   const item: DaemonPromptItem = {
     clientId: input.clientId,
-    ...(prepared.options === undefined ? {} : { options: prepared.options }),
     ...(prepared.sessionId === undefined
       ? {}
       : { sessionId: prepared.sessionId }),
     text: input.text,
   };
-  input.clientViews.promptStarted(item);
+  clientViews.promptStarted(item);
   return {
-    item,
+    options: prepared.options,
     finishAdmission: prepared.finishAdmission,
     release: (): void => {
-      input.clientViews.promptSettled(item);
+      clientViews.promptSettled(item);
     },
   };
 }
@@ -189,14 +189,12 @@ export async function acceptDaemonPrompt(input: {
     try {
       const receipt = await input.backend.submitPromptAccepted(
         input.text,
-        started.item.options,
+        started.options,
       );
       started.finishAdmission(true);
       const completion = input.backend
         .waitForPrompt(receipt.promptId)
-        .finally(() => {
-          started.release();
-        });
+        .finally(started.release);
       // Accepted transports may intentionally not await completion. Attach a
       // rejection observer so a disposal/network failure cannot become an
       // unhandled rejection; submit-and-wait callers still receive the original
@@ -313,7 +311,7 @@ export async function executeCommandForClient(input: {
     try {
       const completion = await input.backend.executeCommand({
         ...invocation,
-        sessionId: started.item.sessionId,
+        sessionId: started.options?.sessionId,
       });
       const receipt = completion.promptReceipt;
       started.finishAdmission(receipt !== undefined);

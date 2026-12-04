@@ -6,6 +6,7 @@ import type {
 import {
   displayResourceUri,
   McpContentRenderer,
+  joinedMcpContent,
   persistMcpBinaries,
 } from "./content-renderer.js";
 import type { McpGetPromptResult, McpReadResourceResult } from "../types.js";
@@ -72,10 +73,10 @@ export function createMcpResourceTool(manager: McpResourceReader): Tool {
       const serverName = requiredString(params, "server");
       const uri = requiredString(params, "uri");
       const result = await manager.readResource(serverName, uri);
-      const renderer = new McpContentRenderer();
+      const renderer = new McpContentRenderer(Boolean(context.environment));
       const rendered = await persistMcpBinaries(
         result.contents.map((resource) => renderer.resource(resource)),
-        context.environment,
+        context,
       );
       return {
         metadata: {
@@ -84,7 +85,7 @@ export function createMcpResourceTool(manager: McpResourceReader): Tool {
           source: "mcp",
           uri: displayResourceUri(uri),
         },
-        output: rendered.map((block) => block.text).join("\n"),
+        ...joinedMcpContent(rendered, true),
       };
     },
   };
@@ -118,10 +119,10 @@ export function createMcpPromptTool(manager: McpPromptReader): Tool {
       const name = requiredString(params, "name");
       const args = optionalStringRecord(params.args);
       const result = await manager.getPrompt(serverName, name, args);
-      const renderer = new McpContentRenderer();
+      const renderer = new McpContentRenderer(Boolean(context.environment));
       const rendered = await persistMcpBinaries(
         result.messages.map((message) => renderer.block(message.content)),
-        context.environment,
+        context,
       );
       return {
         metadata: {
@@ -130,6 +131,10 @@ export function createMcpPromptTool(manager: McpPromptReader): Tool {
           server: serverName,
           source: "mcp",
         },
+        // Prompt entries retain their original roles and list each snapshot in order.
+        ...(rendered.some((block) => block.media) && {
+          media: rendered.flatMap((block) => block.media ?? []),
+        }),
         output: JSON.stringify(
           result.messages.map((message, i) => ({
             content: { text: rendered[i].text, type: "text" },

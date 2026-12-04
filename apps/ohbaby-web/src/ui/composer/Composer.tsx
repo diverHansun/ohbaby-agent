@@ -3,6 +3,7 @@ import type {
   UiGoal,
   UiPermissionLevel,
   UiPermissionMode,
+  UiPromptImage,
   UiPromptSubmission,
   UiReasoningConfig,
   UiSession,
@@ -10,8 +11,37 @@ import type {
   UiUnconsumedSteer,
   UiWebCommandCatalog,
 } from "ohbaby-sdk";
-import type { KeyboardEvent, ReactElement, ReactNode } from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { Paperclip } from "lucide-react";
+import type {
+  ClipboardEvent,
+  KeyboardEvent,
+  ReactElement,
+  ReactNode,
+} from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { IconButton } from "../shared/IconButton.js";
+import { PreviewableImageCards } from "../shared/ImageCards.js";
+import {
+  type DraftImage,
+  clipboardImages,
+  draftImages,
+  PROMPT_IMAGE_ACCEPT,
+  promptImagePayload,
+  promptRequestFingerprint,
+  attachDraftImages,
+  isReadingDraftImages,
+  releaseImages,
+  removeDraftImage,
+  setDraftImages,
+  subscribeDraftImages,
+} from "./prompt-images.js";
 import {
   type ExecuteGoalCommand,
   GoalComposerStrip,
@@ -95,6 +125,8 @@ export function Composer(props: {
     text: string,
     clientRequestId?: string,
     reasoning?: UiReasoningConfig,
+    /** Images read in this browser; the daemon never sees a client path. */
+    images?: readonly UiPromptImage[],
   ) => Promise<boolean>;
   /** A recovered steer was resent and accepted: it is a send like onSubmit. */
   readonly onResendAccepted?: () => void;
@@ -161,12 +193,56 @@ export function Composer(props: {
     textareaRef,
   });
 
+  // Images are this tab's memory only, one set per draft scope.
+  const scopeKey = props.draftScopeKey;
+  const images = useSyncExternalStore(subscribeDraftImages, () =>
+    draftImages(scopeKey),
+  );
+  const readingImages = useSyncExternalStore(subscribeDraftImages, () =>
+    isReadingDraftImages(scopeKey),
+  );
+  const currentScope = useRef<string | null>(scopeKey);
+  useLayoutEffect(() => {
+    currentScope.current = scopeKey;
+    return (): void => {
+      currentScope.current = null;
+    };
+  }, [scopeKey]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  useEffect(() => {
+    setAttachError(null);
+  }, [scopeKey]);
+  const attachFiles = useCallback(
+    (files: readonly File[]): void => {
+      if (!files.length || isReadingDraftImages(scopeKey)) return;
+      void attachDraftImages(scopeKey, files).then((error) => {
+        if (currentScope.current === scopeKey) setAttachError(error ?? null);
+      });
+    },
+    [scopeKey],
+  );
+  const onPaste = useCallback(
+    (event: ClipboardEvent<HTMLTextAreaElement>): void => {
+      const files = clipboardImages(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      attachFiles(files);
+    },
+    [attachFiles],
+  );
+
   const tokenBudgetIssue = props.modelEntry?.tokenBudgetIssue;
-  // A skill token alone is something to send (skill UX frontend 06 §3.1).
-  const hasContent = skillName !== null || draft.trim().length > 0;
+  // A skill token alone is something to send (skill UX frontend 06 §3.1),
+  // and so are images alone.
+  const hasContent =
+    skillName !== null ||
+    draft.trim().length > 0 ||
+    (queuedEdit ? queuedEdit.hasImages === true : images.length > 0);
   const canSend =
     props.model.canSend &&
     !tokenBudgetIssue &&
+    !readingImages &&
     (!queuedEdit?.leaseLost || queuedEdit.retainedSendText !== undefined) &&
     hasContent &&
     !isSubmitting &&
@@ -243,76 +319,115 @@ export function Composer(props: {
 
   const send = useCallback(() => {
     // State keeps the token and the request apart; they join only here.
+    if (isReadingDraftImages(scopeKey)) return;
     const skill = skillName;
     const request = draft.trim();
     const text = composeSkillText(skill, request);
-    if (!text || !canSend) {
-      return;
-    }
     if (queuedEdit) {
-      queue.finishQueuedEdit();
+      if (canSend) queue.finishQueuedEdit();
       return;
     }
+    const sentImages: readonly DraftImage[] = images;
+    if ((!text && sentImages.length === 0) || !canSend) {
+      return;
+    }
+    const scope = props.draftScopeKey;
     const generation = draftScopeGeneration.current;
     const revision = editRevision.current;
     const clientRequestId = pendingRequestId ?? globalThis.crypto.randomUUID();
+    // Stored with the request id: text and image ids, never image bytes.
+    const fingerprint = promptRequestFingerprint(text, sentImages);
     setPendingRequestId(clientRequestId);
-    setPendingText(text);
+    setPendingText(fingerprint);
     draftRef.current = "";
     setDraft("");
     setSkillName(null);
-    persistDraft("", clientRequestId, text);
-    void props
-      .onSubmit(text, clientRequestId, selectedReasoning.current)
-      .then((sent) => {
-        if (generation !== draftScopeGeneration.current) {
-          const key = composerDraftKey(props.draftScopeKey);
-          const stored = readSessionValue(key) as StoredComposerDraft | null;
-          if (stored?.clientRequestId === clientRequestId) {
-            const storedEmpty = !stored.text && stored.skill === undefined;
-            if (sent && storedEmpty) removeSessionValue(key);
-            else
-              writeSessionValue(
-                key,
-                (storedEmpty
-                  ? { text: request, ...(skill === null ? {} : { skill }) }
-                  : {
-                      text: stored.text,
-                      ...(stored.skill === undefined
-                        ? {}
-                        : { skill: stored.skill }),
-                    }) satisfies StoredComposerDraft,
-              );
+    setAttachError(null);
+    if (sentImages.length > 0) setDraftImages(scope, []);
+    persistDraft("", clientRequestId, fingerprint);
+    const submission = sentImages.length
+      ? props.onSubmit(
+          text,
+          clientRequestId,
+          selectedReasoning.current,
+          promptImagePayload(sentImages),
+        )
+      : props.onSubmit(text, clientRequestId, selectedReasoning.current);
+    void submission.then((sent) => {
+      // A failed caption and its images return together, only to the original draft.
+      const newerImages =
+        draftImages(scope).length > 0 || isReadingDraftImages(scope);
+      const finishImages = (restore: boolean): void => {
+        if (!sentImages.length) return;
+        if (restore) setDraftImages(scope, sentImages);
+        else releaseImages(sentImages);
+      };
+      if (generation !== draftScopeGeneration.current) {
+        const key = composerDraftKey(props.draftScopeKey);
+        const stored = readSessionValue(key) as StoredComposerDraft | null;
+        const pending = stored?.clientRequestId === clientRequestId;
+        const storedEmpty =
+          pending && !stored.text && stored.skill === undefined && !newerImages;
+        finishImages(!sent && storedEmpty);
+        if (pending) {
+          if (
+            sentImages.length &&
+            currentScope.current === scope &&
+            storedEmpty
+          ) {
+            setPendingRequestId(null);
+            setPendingText(null);
+            if (!sent) {
+              draftRef.current = request;
+              setDraft(request);
+              setSkillName(skill);
+            }
           }
-          return;
-        }
-        setPendingRequestId(null);
-        setPendingText(null);
-        const empty =
-          draftRef.current.length === 0 && skillNameRef.current === null;
-        if (sent) {
-          if (empty) {
-            removeSessionValue(composerDraftKey(props.draftScopeKey));
-          } else {
-            persistDraft(
-              draftRef.current,
-              undefined,
-              undefined,
-              skillNameRef.current,
+          if (sent && storedEmpty) removeSessionValue(key);
+          else
+            writeSessionValue(
+              key,
+              (storedEmpty
+                ? { text: request, ...(skill === null ? {} : { skill }) }
+                : {
+                    text: stored.text,
+                    ...(stored.skill === undefined
+                      ? {}
+                      : { skill: stored.skill }),
+                  }) satisfies StoredComposerDraft,
             );
-          }
-          return;
         }
-        // A failed send comes back, token and all, unless the user has
-        // started the next message.
-        const restore = editRevision.current === revision && empty;
-        const restored = restore ? request : draftRef.current;
-        const restoredSkill = restore ? skill : skillNameRef.current;
-        draftRef.current = restored;
-        setDraft(restored);
-        setSkillName(restoredSkill);
-        persistDraft(restored, undefined, undefined, restoredSkill);
-      });
+        return;
+      }
+      setPendingRequestId(null);
+      setPendingText(null);
+      const empty =
+        draftRef.current.length === 0 && skillNameRef.current === null;
+      const restore =
+        !sent && editRevision.current === revision && empty && !newerImages;
+      finishImages(restore);
+      if (sent) {
+        if (empty) {
+          removeSessionValue(composerDraftKey(props.draftScopeKey));
+        } else {
+          persistDraft(
+            draftRef.current,
+            undefined,
+            undefined,
+            skillNameRef.current,
+          );
+        }
+        return;
+      }
+      // A failed send comes back, token and all, unless the user has
+      // started the next message.
+      const restored = restore ? request : draftRef.current;
+      const restoredSkill = restore ? skill : skillNameRef.current;
+      draftRef.current = restored;
+      setDraft(restored);
+      setSkillName(restoredSkill);
+      persistDraft(restored, undefined, undefined, restoredSkill);
+    });
   }, [
     canSend,
     draft,
@@ -323,6 +438,8 @@ export function Composer(props: {
     persistDraft,
     props.draftScopeKey,
     props.onSubmit,
+    scopeKey,
+    images,
     queue,
     queuedEdit,
     setDraft,
@@ -492,6 +609,25 @@ export function Composer(props: {
           }}
           queueError={state.queueError}
           queuedEdit={queuedEdit}
+          attachError={attachError}
+          onPaste={queuedEdit ? undefined : onPaste}
+          attachments={
+            queuedEdit ? null : (
+              <PreviewableImageCards
+                className="ohb-composer-images"
+                images={images.map((image) => ({
+                  key: image.id,
+                  name: image.name,
+                  url: image.url,
+                }))}
+                label="Images to send"
+                onRemove={(image) => {
+                  removeDraftImage(scopeKey, image.key);
+                  setAttachError(null);
+                }}
+              />
+            )
+          }
           controls={
             <ComposerControls
               client={props.client}
@@ -515,6 +651,40 @@ export function Composer(props: {
               sendLabel={sendLabel(queuedEdit)}
               admitting={props.isPromptAdmitting}
               onSend={send}
+              attachControl={
+                <>
+                  <input
+                    ref={fileInputRef}
+                    accept={PROMPT_IMAGE_ACCEPT}
+                    className="ohb-visually-hidden"
+                    hidden
+                    multiple
+                    onChange={(event) => {
+                      const files = Array.from(event.target.files ?? []);
+                      // The same file may be picked again after a remove.
+                      event.target.value = "";
+                      attachFiles(files);
+                    }}
+                    tabIndex={-1}
+                    type="file"
+                  />
+                  <IconButton
+                    className="ohb-attach-button"
+                    disabled={
+                      readingImages ||
+                      queuedEdit !== null ||
+                      props.model.disabled ||
+                      isSubmitting
+                    }
+                    label="Attach images"
+                    onClick={() => {
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <Paperclip aria-hidden="true" size={16} />
+                  </IconButton>
+                </>
+              }
             />
           }
         />

@@ -51,6 +51,12 @@ export type {
   UiSessionSearchPage,
   UiSessionSearchResult,
 } from "./contract/global-sessions.js";
+export {
+  parsePromptImages,
+  PROMPT_IMAGE_MAX_BYTES,
+  PROMPT_IMAGES_TOTAL_MAX_BYTES,
+  type UiPromptImage,
+} from "./contract/prompt-images.js";
 export { isUiPromptNamingSource } from "./contract/prompt.js";
 export type {
   UiAcceptedSteerOutcome,

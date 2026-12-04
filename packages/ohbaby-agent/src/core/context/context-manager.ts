@@ -21,6 +21,7 @@ import { projectConversation } from "./conversation-projection.js";
 import { ContextEvent } from "./events.js";
 import { appendFileOpsSummary, extractFileOps } from "./file-ops.js";
 import { isActivePart } from "./filters.js";
+import { resolveHistoryMedia, partMedia } from "./session-media-projection.js";
 import { serializeForLlm, serializeHistoryMessages } from "./serializer.js";
 import { createScopedExclusiveLane } from "./scoped-exclusive-lane.js";
 import { isSummaryMessage, partitionSummary } from "./summary.js";
@@ -106,6 +107,7 @@ type SummaryCandidate =
       readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
       readonly preparedRequest: PreparedModelRequest;
       readonly sourceHistory: readonly MessageWithParts[];
+      readonly media?: AssembledContext["media"];
       readonly expectedMessages: readonly MessageWithParts[];
       readonly historyToCompress: readonly MessageWithParts[];
       readonly compactedPartSnapshot: readonly Part[];
@@ -499,6 +501,7 @@ function bindModel(
       ? new Map<string, { before: number; after: number }>()
       : undefined;
     const messages = serializeForLlm({
+      media: input.context.media,
       messageRanges: ranges,
       activeReasoningByMessageId: input.activeReasoningByMessageId,
       history: input.context.history,
@@ -612,6 +615,8 @@ function bindModel(
   }
 
   function assembleFromRawHistory(input: {
+    readonly initiatingUserMessageId?: string;
+    readonly media?: AssembledContext["media"];
     readonly assembledAt: number;
     readonly modelOrigin?: AssembledContext["modelOrigin"];
     readonly isSubagent: boolean;
@@ -629,6 +634,10 @@ function bindModel(
 
     return {
       systemPrompt: input.systemPrompt,
+      ...(input.media ? { media: input.media } : {}),
+      ...(input.initiatingUserMessageId
+        ? { initiatingUserMessageId: input.initiatingUserMessageId }
+        : {}),
       fullHistory: input.rawHistory,
       modelOrigin: input.modelOrigin,
       history,
@@ -662,6 +671,14 @@ function bindModel(
       }),
     ]);
     return assembleFromRawHistory({
+      initiatingUserMessageId: input.promptSnapshot?.initiatingUserMessageId,
+      media: await resolveHistoryMedia(
+        getActiveHistory(rawHistory),
+        sessionId,
+        options.resolveStorageOwnerId,
+        runModel.mediaCapabilities,
+        input.promptSnapshot?.initiatingUserMessageId,
+      ),
       modelOrigin: input.modelOrigin,
       activeReasoningByMessageId: input.activeReasoningByMessageId,
       assembledAt: now(),
@@ -699,6 +716,9 @@ function bindModel(
       // Optional environment detection must not prevent a run from preparing.
     }
     return deepFreeze({
+      ...(input.initiatingUserMessageId
+        ? { initiatingUserMessageId: input.initiatingUserMessageId }
+        : {}),
       systemPrompt,
       ...(environment === undefined ? {} : { environment }),
     });
@@ -774,12 +794,42 @@ function bindModel(
     );
   }
 
+  function imageSnapshotPaths(history: readonly MessageWithParts[]): string[] {
+    const paths = new Set<string>();
+    for (const message of history) {
+      for (const part of message.parts) {
+        for (const ref of partMedia(part)) {
+          if (ref.mimeType.startsWith("image/")) paths.add(ref.path);
+        }
+        if (part.type === "text" && isSummaryMessage(message)) {
+          const prior = part.metadata?.imageSnapshots;
+          if (Array.isArray(prior))
+            for (const path of prior)
+              if (typeof path === "string") paths.add(path);
+        }
+      }
+    }
+    return [...paths];
+  }
+
   function candidateText(
     body: string,
     historyToCompress: readonly MessageWithParts[],
     omittedPartIds: readonly string[],
   ): string {
-    const text = appendFileOpsSummary(body, extractFileOps(historyToCompress));
+    const fileSummary = appendFileOpsSummary(
+      body,
+      extractFileOps(historyToCompress),
+    );
+    const snapshots = imageSnapshotPaths(historyToCompress);
+    const text = snapshots.length
+      ? [
+          fileSummary,
+          "<image-snapshots>",
+          ...snapshots,
+          "</image-snapshots>",
+        ].join("\n")
+      : fileSummary;
     return omittedPartIds.length === 0
       ? text
       : `${text}\n\n[Capacity limit: ${String(omittedPartIds.length)} earlier parts were omitted without being summarized.]`;
@@ -814,6 +864,7 @@ function bindModel(
       runModel.tokenCounter,
       candidate.modelOrigin,
       candidate.activeReasoningByMessageId,
+      candidate.media,
     );
     const newTokens = tokenCount(runModel.tokenCounter, snapshot);
     return {
@@ -859,6 +910,7 @@ function bindModel(
     const { summaries, nonSummary } = partitionSummary(sourceHistory);
     const cut = findCutPoint({
       history: nonSummary,
+      media: req.assembled.media,
       keepRecentTokens: KEEP_RECENT_TOKENS,
       modelOrigin: req.assembled.modelOrigin,
       activeReasoningByMessageId: req.activeReasoningByMessageId,
@@ -902,6 +954,7 @@ function bindModel(
       modelOrigin: req.assembled.modelOrigin,
       activeReasoningByMessageId: req.activeReasoningByMessageId,
       sourceHistory,
+      media: req.assembled.media,
       expectedMessages: structuredClone(expectedMessages),
       historyToCompress: [],
       compactedPartSnapshot: [],
@@ -920,6 +973,7 @@ function bindModel(
     candidate = reviseCandidate(candidate, candidate.keptIds);
     const minimumKeptIds = findCutPoint({
       history: cut.keptMessages,
+      media: req.assembled.media,
       keepRecentTokens: 0,
       modelOrigin: req.assembled.modelOrigin,
       activeReasoningByMessageId: req.activeReasoningByMessageId,
@@ -1024,6 +1078,7 @@ function bindModel(
             runModel.tokenCounter,
             req.assembled.modelOrigin,
             req.activeReasoningByMessageId,
+            req.assembled.media,
           ) * getCalibrationFactor(req.sessionId, req.contextScopeId);
         if (removedTokens >= gap) break;
       }
@@ -1086,6 +1141,7 @@ function bindModel(
           runModel.tokenCounter,
           req.assembled.modelOrigin,
           req.activeReasoningByMessageId,
+          req.assembled.media,
         ),
       });
       try {
@@ -1202,6 +1258,7 @@ function bindModel(
     signal?: AbortSignal,
   ): Promise<CompressionResult | undefined> {
     const compactedAt = now();
+    const imageSnapshots = imageSnapshotPaths(candidate.historyToCompress);
     const commit = await options.messageManager.commitCompaction({
       compactedAt,
       expectedParts: candidate.compactedPartSnapshot,
@@ -1219,6 +1276,7 @@ function bindModel(
           (record) => record.outcome === "success",
         ),
         metadata: {
+          ...(imageSnapshots.length ? { imageSnapshots } : {}),
           compactionId: candidate.compactionId,
           readIds: candidate.readIds,
           keptIds: candidate.keptIds,
@@ -1292,6 +1350,8 @@ function bindModel(
     ];
 
     return assembleFromRawHistory({
+      initiatingUserMessageId: input.assembled.initiatingUserMessageId,
+      media: input.assembled.media,
       modelOrigin: input.assembled.modelOrigin,
       activeReasoningByMessageId: input.candidate.activeReasoningByMessageId,
       assembledAt: input.assembled.assembledAt,
@@ -1367,6 +1427,14 @@ function bindModel(
       contextScopeId: req.contextScopeId,
     });
     const context = assembleFromRawHistory({
+      initiatingUserMessageId: req.assembled.initiatingUserMessageId,
+      media: await resolveHistoryMedia(
+        getActiveHistory(rawHistory),
+        req.sessionId,
+        options.resolveStorageOwnerId,
+        runModel.mediaCapabilities,
+        req.assembled.initiatingUserMessageId,
+      ),
       modelOrigin: req.assembled.modelOrigin,
       activeReasoningByMessageId: req.activeReasoningByMessageId,
       assembledAt: now(),
@@ -1519,6 +1587,7 @@ function bindModel(
       );
       const cut = findCutPoint({
         history: keptHistory,
+        media: req.assembled.media,
         keepRecentTokens: Math.min(
           KEEP_RECENT_TOKENS,
           available / getCalibrationFactor(req.sessionId, req.contextScopeId),
@@ -2006,6 +2075,12 @@ function bindModel(
         [message],
         undefined,
         input.modelOrigin,
+        await resolveHistoryMedia(
+          [message],
+          input.sessionId,
+          options.resolveStorageOwnerId,
+          undefined,
+        ),
       );
       if (!projected.length || inputIds.includes(origin.inputId))
         throw new Error(

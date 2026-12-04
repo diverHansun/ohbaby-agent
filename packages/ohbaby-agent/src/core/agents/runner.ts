@@ -74,7 +74,7 @@ async function writeInitialUserMessage(
     | "sessionId"
   >,
 ): Promise<string | undefined> {
-  if (!input.initialUserPrompt) {
+  if (!input.initialUserPrompt && !input.initialUserParts?.length) {
     return undefined;
   }
 
@@ -92,7 +92,7 @@ async function writeInitialUserMessage(
   const parts = input.initialUserParts ?? [
     {
       type: "text" as const,
-      text: input.initialUserPrompt,
+      text: input.initialUserPrompt ?? "",
       ...(input.displayUserText === undefined
         ? {}
         : { metadata: { displayText: input.displayUserText } }),

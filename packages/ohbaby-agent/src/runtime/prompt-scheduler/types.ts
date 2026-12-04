@@ -13,6 +13,7 @@ export type PromptSubmissionStatus =
   | "interrupted";
 
 export interface PromptSubmissionRecord {
+  readonly images?: readonly import("../../services/prompt-images.js").PromptImageRef[];
   readonly rewoundAt?: string;
   readonly resendOfPromptId?: string;
   readonly namingSource?: import("ohbaby-sdk").UiPromptNamingSource;
@@ -46,6 +47,7 @@ export interface PromptSubmissionRecord {
 }
 
 export interface AcceptPromptSubmissionInput {
+  readonly images?: readonly import("../../services/prompt-images.js").PromptImageRef[];
   readonly resendOfPromptId?: string;
   readonly namingSource?: import("ohbaby-sdk").UiPromptNamingSource;
   /** Admission-created temporary title; preserved when the queued text changes. */

@@ -658,7 +658,9 @@ export class DaemonHttpClient {
   submitPromptAccepted(
     input: SubmitPromptRequest,
   ): Promise<PromptAcceptedResponse> {
-    return this.request("/v1/prompts", {
+    // Image prompts take the larger-body route; a text prompt keeps its own.
+    const path = input.images?.length ? "/v1/prompts/images" : "/v1/prompts";
+    return this.request(path, {
       body: input,
       method: "POST",
     });
@@ -672,6 +674,28 @@ export class DaemonHttpClient {
       `/v1/prompts/${encodeURIComponent(promptId)}/completion`,
       { signal: options.signal },
     );
+  }
+
+  /** A sent prompt image, read with the session binding; 404 is `undefined`. */
+  async readPromptImage(input: {
+    readonly sessionId: string;
+    readonly messageId: string;
+    readonly imageId: string;
+    readonly runtimeEpoch?: string;
+    readonly bindingGeneration?: number;
+    readonly signal?: AbortSignal;
+  }): Promise<Blob | undefined> {
+    let response: Response;
+    try {
+      response = await this.send(
+        `/v1/sessions/${encodeURIComponent(input.sessionId)}/messages/${encodeURIComponent(input.messageId)}/images/${encodeURIComponent(input.imageId)}?${scopeQuery(input)}`,
+        { accept: "image/*", signal: input.signal },
+      );
+    } catch (error) {
+      if ((error as { status?: unknown }).status === 404) return undefined;
+      throw error;
+    }
+    return response.blob();
   }
 
   acquirePromptEditLease(promptId: string): Promise<PromptLeaseResponse> {

@@ -1,4 +1,9 @@
-import type { ToolExecutionEnvironment } from "../../core/tool-scheduler/types.js";
+import type { ToolExecutionContext } from "../../core/tool-scheduler/types.js";
+import { imageLimitsFor, prepareImage } from "../../services/prepare-image.js";
+import {
+  writeSessionMedia,
+  type SessionMediaRef,
+} from "../../services/session-media.js";
 import { writeToolBinaryOutput } from "../../services/session-storage.js";
 import { sanitizeToolText } from "../../utils/truncate.js";
 import type { McpContentBlock, McpResourceReadContent } from "../types.js";
@@ -10,6 +15,7 @@ export interface RenderedMcpBlock {
   readonly text: string;
   /** Only actual text content participates in structuredContent deduplication. */
   readonly contentText?: string;
+  readonly media?: SessionMediaRef;
   readonly binary?: { readonly bytes: Buffer; readonly mime: string };
 }
 
@@ -80,6 +86,8 @@ function isTextMime(mime: string): boolean {
 export class McpContentRenderer {
   private remaining = RESPONSE_BYTES;
 
+  constructor(private readonly sessionMedia = false) {}
+
   resource(
     resource: McpResourceReadContent,
     withHeading = false,
@@ -88,10 +96,19 @@ export class McpContentRenderer {
     if (resource.text !== undefined)
       return asText(resource.text, withHeading ? heading : undefined);
     const mime = resource.mimeType?.split(";", 1)[0].trim().toLowerCase() ?? "";
-    if (mime.startsWith("image/")) return mediaNotice("image");
-    if (mime.startsWith("audio/")) return mediaNotice("audio");
+    if (!this.sessionMedia && mime.startsWith("image/"))
+      return mediaNotice("image");
+    if (!this.sessionMedia && mime.startsWith("audio/"))
+      return mediaNotice("audio");
     if (resource.blob === undefined) return { text: heading };
-    const encoded = resource.blob;
+    return this.binary(resource.blob, mime, withHeading ? heading : undefined);
+  }
+
+  private binary(
+    encoded: string,
+    mime: string,
+    heading?: string,
+  ): RenderedMcpBlock {
     const size = base64Bytes(encoded);
     if (size === undefined)
       return { text: "[Resource omitted: invalid base64.]" };
@@ -101,10 +118,11 @@ export class McpContentRenderer {
       return { text: "[Resource omitted: exceeds 32 MiB response limit.]" };
     this.remaining -= size;
     const bytes = Buffer.from(encoded, "base64");
-    if (isTextMime(mime))
-      return asText(bytes.toString("utf8"), withHeading ? heading : undefined);
+    if (isTextMime(mime)) return asText(bytes.toString("utf8"), heading);
     return {
-      text: "[Binary resource could not be saved.]",
+      text: this.sessionMedia
+        ? (heading ?? "")
+        : "[Binary resource could not be saved.]",
       binary: { bytes, mime },
     };
   }
@@ -114,8 +132,15 @@ export class McpContentRenderer {
       case "text":
         return asText(block.text);
       case "image":
-      case "audio":
-        return mediaNotice(block.type);
+      case "audio": {
+        if (!this.sessionMedia) return mediaNotice(block.type);
+        const mime = block.mimeType.split(";", 1)[0].trim().toLowerCase();
+        if (!mime.startsWith(`${block.type}/`))
+          return {
+            text: "[Media omitted: MIME type does not match the content block.]",
+          };
+        return this.binary(block.data, mime);
+      }
       case "resource":
         return this.resource(block.resource, true);
       case "resource_link":
@@ -137,18 +162,62 @@ export class McpContentRenderer {
 
 export async function persistMcpBinaries(
   blocks: readonly RenderedMcpBlock[],
-  environment: ToolExecutionEnvironment | undefined,
+  context: ToolExecutionContext,
 ): Promise<readonly RenderedMcpBlock[]> {
+  const { environment, mediaProtocol } = context;
   const result: RenderedMcpBlock[] = [];
   for (const block of blocks) {
-    const file =
-      block.binary &&
-      (await writeToolBinaryOutput(
-        environment,
-        block.binary.bytes,
-        block.binary.mime,
-      ));
-    result.push(file ? { text: `[Binary resource saved: ${file}]` } : block);
+    if (!block.binary) {
+      result.push(block);
+      continue;
+    }
+    const { bytes, mime } = block.binary;
+    if (environment && /^(image|audio|video)\//u.test(mime)) {
+      try {
+        const prepared = mime.startsWith("image/")
+          ? await prepareImage(bytes, imageLimitsFor(mediaProtocol))
+          : { bytes, mimeType: mime };
+        const media = await writeSessionMedia(
+          environment,
+          prepared.bytes,
+          prepared.mimeType,
+        );
+        const text = [block.text, `[Media: ${media.path}]`, prepared.note]
+          .filter(Boolean)
+          .join("\n");
+        result.push({ text, media });
+      } catch {
+        result.push({
+          text: "[Media omitted: could not decode or save the media.]",
+        });
+      }
+    } else {
+      const file = await writeToolBinaryOutput(environment, bytes, mime);
+      result.push({
+        text: file
+          ? `[Binary resource saved: ${file}]`
+          : "[Binary resource could not be saved.]",
+      });
+    }
   }
   return result;
+}
+
+/** Offsets point into the exact joined tool text, even for a mixed MCP result. */
+export function joinedMcpContent(
+  blocks: readonly RenderedMcpBlock[],
+  keepEmpty = false,
+): { output: string; media?: SessionMediaRef[] } {
+  const text: string[] = [];
+  const media: SessionMediaRef[] = [];
+  let length = 0;
+  for (const block of blocks) {
+    if (block.text || keepEmpty) {
+      if (text.length) length++;
+      text.push(block.text);
+      length += block.text.length;
+    }
+    if (block.media) media.push({ ...block.media, afterText: length });
+  }
+  return { output: text.join("\n"), ...(media.length && { media }) };
 }

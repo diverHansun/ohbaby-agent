@@ -312,6 +312,63 @@ describe("Responses request projection", () => {
     });
   });
 
+  it("keeps native images inside function results and puts source-labelled audio/video after the batch", async () => {
+    const { provider, create } = setup();
+    const image = {
+      type: "image_url",
+      image_url: { url: "data:image/png;base64,AQ==" },
+    } as const;
+    const video = {
+      type: "video_url",
+      video_url: { url: "data:video/mp4;base64,Ag==" },
+    } as const;
+    const audio = {
+      type: "input_audio",
+      input_audio: { format: "wav", data: "Aw==" },
+    } as const;
+    await provider.streamResponse({
+      ...request,
+      messages: [
+        { role: "user", content: [image, audio, video] },
+        { role: "tool", callId: "one", content: [audio, image] },
+        { role: "tool", callId: "two", content: [video] },
+      ],
+    });
+    const imageBlock = {
+      type: "input_image",
+      image_url: image.image_url.url,
+      detail: "auto",
+    };
+    const audioBlock = {
+      type: "input_audio",
+      format: "wav",
+      data: "data:audio/wav;base64,Aw==",
+    };
+    const videoBlock = { type: "input_video", video_url: video.video_url.url };
+    const one = {
+      type: "input_text",
+      text: "Media returned by tool call one:",
+    };
+    const two = {
+      type: "input_text",
+      text: "Media returned by tool call two:",
+    };
+    expect(create.mock.calls[0]?.[0].input).toEqual([
+      { role: "user", content: [imageBlock, audioBlock, videoBlock] },
+      {
+        type: "function_call_output",
+        call_id: "one",
+        output: [one, imageBlock],
+      },
+      {
+        type: "function_call_output",
+        call_id: "two",
+        output: "(no tool output)",
+      },
+      { role: "user", content: [one, audioBlock, two, videoBlock] },
+    ]);
+  });
+
   const messages = [
     { role: "developer", content: "unsupported" },
     { role: "function", name: "legacy", content: "x" },
@@ -319,8 +376,8 @@ describe("Responses request projection", () => {
       role: "user",
       content: [
         {
-          type: "image_url",
-          image_url: { url: "https://example.invalid/image.png" },
+          type: "file",
+          file: { filename: "future.pdf" },
         },
       ],
     },

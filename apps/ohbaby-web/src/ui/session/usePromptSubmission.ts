@@ -1,4 +1,4 @@
-import type { UiReasoningConfig } from "ohbaby-sdk";
+import type { UiPromptImage, UiReasoningConfig } from "ohbaby-sdk";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
@@ -50,6 +50,8 @@ export function usePromptSubmission(input: {
     reasoning?: UiReasoningConfig,
     /** A draft's model choice, saved on the session its first prompt opens. */
     modelEntryId?: string,
+    /** Images the browser read; their bytes go only to the daemon. */
+    images?: readonly UiPromptImage[],
   ) => Promise<boolean>;
 } {
   const {
@@ -185,8 +187,10 @@ export function usePromptSubmission(input: {
       clientRequestId?: string,
       reasoning?: UiReasoningConfig,
       modelEntryId?: string,
+      images?: readonly UiPromptImage[],
     ): Promise<boolean> => {
-      if (text.startsWith("/")) {
+      // A message with images is a prompt; only bare text runs a command.
+      if (text.startsWith("/") && !images?.length) {
         return submitSlashCommand(text, clientRequestId);
       }
       if (!followOnReceipt) onSend();
@@ -224,11 +228,15 @@ export function usePromptSubmission(input: {
             placement,
             selectionGeneration: submittingSelection,
             ...(submittedSessionId === undefined ? {} : { submittedSessionId }),
+            ...(images?.length
+              ? { imageNames: images.map((image) => image.name) }
+              : {}),
             text,
           },
         ]);
         const receipt = await runtime.submitPrompt(text, {
           ...(reasoning === undefined ? {} : { reasoning }),
+          ...(images?.length ? { images } : {}),
           ...(modelEntryId === undefined || submittedSessionId !== undefined
             ? {}
             : { modelEntryId }),

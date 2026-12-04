@@ -1,4 +1,5 @@
 import {
+  type SubmitPromptOptions,
   FILE_GENERATION_HEADER,
   FILE_MTIME_HEADER,
   FILE_SIZE_HEADER,
@@ -9,7 +10,6 @@ import {
   type FileContentResult,
   type FileImageMimeType,
   type FilesSseEvent,
-  type SubmitPromptOptions,
   type UiBackendClient,
   type UiEventHandler,
   type UiPermissionEvent,
@@ -333,6 +333,27 @@ export class BrowserDaemonClient implements UiBackendClient {
     if (binding !== this.sync.permissionSync.getState().binding)
       throw new Error("Session binding changed during instance query");
     return result.result;
+  }
+  /** A sent prompt image, read under the current session binding. */
+  async readPromptImage(
+    sessionId: string,
+    messageId: string,
+    imageId: string,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<
+    { readonly mimeType: string; readonly bytes: Uint8Array } | undefined
+  > {
+    const binding = this.sync.permissionSync.getState().binding;
+    const blob = await this.http.readPromptImage({
+      sessionId,
+      messageId,
+      imageId,
+      runtimeEpoch: binding?.permissionEpoch,
+      bindingGeneration: binding?.bindingGeneration,
+      signal: options.signal,
+    });
+    if (!blob) return undefined;
+    return { mimeType: blob.type, bytes: new Uint8Array(await blob.arrayBuffer()) };
   }
   /** Background tasks of the bound root session tree (Background tasks page). */
   async listShellJobs(input: UiShellJobListQuery): Promise<UiShellJobList> {

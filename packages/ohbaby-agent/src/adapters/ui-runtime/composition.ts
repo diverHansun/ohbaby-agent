@@ -1141,6 +1141,14 @@ export async function createUiRuntimeComposition(
   const contextManager =
     options.contextManager ??
     createContextManager({
+      resolveStorageOwnerId: async (id) => {
+        const session = await sessionManager.get(id);
+        return session
+          ? resolveSessionOwnerId(session, (parent) =>
+              sessionManager.get(parent),
+            )
+          : id;
+      },
       collectReminders: createReminderCollector([
         createInstructionsReminderProvider({
           onSecurityFinding: (finding) =>

@@ -259,6 +259,7 @@ export function useSteerQueue(input: {
             editLeaseId: lease.editLeaseId,
             expiresAt: lease.expiresAt,
             status: lease.prompt.status === "retained" ? "retained" : "queued",
+            ...(lease.prompt.imageNames?.length ? { hasImages: true } : {}),
             operationId: globalThis.crypto.randomUUID(),
             originalDraft: draftRef.current,
             ...(skillNameRef.current === null
@@ -328,7 +329,7 @@ export function useSteerQueue(input: {
     if (
       !queuedEdit ||
       (queuedEdit.leaseLost && queuedEdit.retainedSendText === undefined) ||
-      !draft.trim() ||
+      (!draft.trim() && queuedEdit.hasImages !== true) ||
       isSubmitting
     )
       return;

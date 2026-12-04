@@ -96,6 +96,12 @@ export interface ModelAudioPart extends ModelCacheBreakpoint {
     readonly format: "wav" | "mp3";
   };
 }
+export interface ModelVideoPart extends ModelCacheBreakpoint {
+  readonly type: "video_url";
+  readonly video_url: { readonly url: string };
+}
+export type ModelMediaPart = ModelImagePart | ModelAudioPart | ModelVideoPart;
+export type ModelToolPart = ModelTextPart | ModelMediaPart;
 export interface ModelFilePart extends ModelCacheBreakpoint {
   readonly type: "file";
   readonly file: {
@@ -148,12 +154,7 @@ export type ModelMessage =
       readonly role: "user";
       readonly content:
         | string
-        | readonly (
-            | ModelTextPart
-            | ModelImagePart
-            | ModelAudioPart
-            | ModelFilePart
-          )[];
+        | readonly (ModelTextPart | ModelMediaPart | ModelFilePart)[];
       readonly name?: string;
     }
   | {
@@ -173,7 +174,7 @@ export type ModelMessage =
       readonly role: "tool";
       readonly isError?: boolean;
       readonly callId: string;
-      readonly content: string | readonly ModelTextPart[];
+      readonly content: string | readonly ModelToolPart[];
     };
 
 export interface InterfaceProviderStreamEvent {

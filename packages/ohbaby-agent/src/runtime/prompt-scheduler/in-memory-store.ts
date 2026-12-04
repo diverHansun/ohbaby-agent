@@ -1,3 +1,4 @@
+import { samePromptImages } from "../../services/prompt-images.js";
 import { editedNamingSource } from "./types.js";
 import { sameReasoning } from "./types.js";
 /* eslint-disable @typescript-eslint/require-await -- The in-memory store intentionally implements the same async contract as SQLite. */
@@ -38,6 +39,7 @@ export interface InMemoryPromptSubmissionStoreOptions {
 function clone(record: PromptSubmissionRecord): PromptSubmissionRecord {
   return {
     ...record,
+    ...(record.images && { images: structuredClone(record.images) }),
     steerReceipt: record.steerReceipt ? { ...record.steerReceipt } : undefined,
     namingSource: record.namingSource ? { ...record.namingSource } : undefined,
     reasoning: record.reasoning ? { ...record.reasoning } : undefined,
@@ -125,6 +127,10 @@ export class InMemoryPromptSubmissionStore implements PromptSubmissionStore {
       if (
         existing.sessionId !== input.sessionId ||
         existing.text !== input.text ||
+        !samePromptImages(
+          existing.images,
+          input.images?.map((image) => image.sourceDigest),
+        ) ||
         existing.resendOfPromptId !== input.resendOfPromptId ||
         (input.modelEntryIdExplicit !== false &&
           existing.modelEntryId !== input.modelEntryId) ||
@@ -159,6 +165,7 @@ export class InMemoryPromptSubmissionStore implements PromptSubmissionStore {
       sessionId: input.sessionId,
       userMessageId: input.userMessageId,
       text: input.text,
+      ...(input.images?.length && { images: structuredClone(input.images) }),
       resendOfPromptId: input.resendOfPromptId,
       titleExpected: input.titleExpected,
       namingSource: input.namingSource ? { ...input.namingSource } : undefined,
@@ -599,7 +606,8 @@ export class InMemoryPromptSubmissionStore implements PromptSubmissionStore {
     if (current.scopeKey !== input.scopeKey || current.status !== "retained")
       throw new PromptVersionConflictError(input.promptId);
     this.assertLease(current, input.editLeaseId, input.ownerClientId);
-    if (!input.text.trim()) throw new Error("Prompt text must not be empty");
+    if (!input.text.trim() && !current.images?.length)
+      throw new Error("Prompt text must not be empty");
     const count = [...this.records.values()].filter(
       (r) => r.scopeKey === input.scopeKey && r.status === "queued",
     ).length;

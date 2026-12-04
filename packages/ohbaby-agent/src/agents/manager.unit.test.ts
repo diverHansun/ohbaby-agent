@@ -76,6 +76,7 @@ describe("AgentManager", () => {
       grep: true,
       list: true,
       read: true,
+      view_image: true,
       select_tools: true,
       skill: true,
       skill_resource: true,

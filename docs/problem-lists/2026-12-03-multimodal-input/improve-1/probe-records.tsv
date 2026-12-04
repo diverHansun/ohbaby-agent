@@ -1,0 +1,237 @@
+date	provider	model	protocol	sample	modality	origin	variant	stream	real_call	first_http	final_http	verdict	expected	observed
+2026-12-03	openai	gpt-6.1-terra	chat	multimodal-api-probes#1	video	user	first	False			400	http-error	09AABD80 B4983BD4	—
+2026-12-03	openai	gpt-6.1-terra	chat	multimodal-api-probes#2	audio	user	first	False			400	http-error	989494	—
+2026-12-03	openai	gpt-6.1-terra	responses	multimodal-api-probes#3	audio	user	first	False			400	http-error	989494	—
+2026-12-03	openai	gpt-6.1-terra	responses	multimodal-api-probes#4	video	user	first	False			400	http-error	09AABD80 B4983BD4	—
+2026-12-03	openai	gpt-6.1-sol	responses	multimodal-api-probes#5	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-6-astra	responses	multimodal-api-probes#6	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-audio-1.5	chat	multimodal-api-probes#7	audio	user	first	False			200	pass	989494	989494
+2026-12-03	deepseek	deepseek-flash	chat	multimodal-api-probes#8	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-6.1-terra	chat	multimodal-api-probes#9	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-6.1-terra	responses	multimodal-api-probes#10	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-6.1-terra	responses	multimodal-api-probes#11	tool-native	tool	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	deepseek	deepseek-flash	responses	multimodal-api-probes#12	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zenmux	deepseek/deepseek-v4.1-flash	responses	multimodal-api-probes#13	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zenmux	deepseek/deepseek-v4.1-flash	chat	multimodal-api-probes#14	image	user	first	False			200	pass	D0DE5F40	—
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#15	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	deepseek	deepseek-flash	anthropic	multimodal-api-probes#16	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zenmux	deepseek/deepseek-v4.1-flash	anthropic	multimodal-api-probes#17	image	user	first	False			200	pass	D0DE5F40	—
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#18	audio	user	first	False			200	pass	989494	989494
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#19	video	user	first	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/gemini-4-neon	responses	multimodal-api-probes#20	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	deepseek	deepseek-v4-pro	chat	multimodal-api-probes#21	image	user	first	False			200	mismatch	D0DE5F40	NO_MEDIA
+2026-12-03	magpie	auto/gemini-4-neon	responses	multimodal-api-probes#22	audio	user	first	False			200	mismatch	989494	NO_MEDIA
+2026-12-03	zenmux	anthropic/claude-sonnet-5	anthropic	multimodal-api-probes#23	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zenmux	anthropic/claude-sonnet-5	anthropic	multimodal-api-probes#24	tool-native	tool	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zenmux	openai/gpt-5.6-luna	chat	multimodal-api-probes#25	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zenmux	openai/gpt-5.6-luna	responses	multimodal-api-probes#26	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zhipu	glm-5.3-flash	chat	multimodal-api-probes#27	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	responses	multimodal-api-probes#28	video	user	first	False			200	mismatch	09AABD80 B4983BD4	NO_MEDIA
+2026-12-03	zhipu	glm-5.3-flash	chat	multimodal-api-probes#29	audio	user	first	False			400	http-error	989494	—
+2026-12-03	dashscope	qwen3.8-flash	chat	multimodal-api-probes#30	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	dashscope	qwen3.8-flash	chat	multimodal-api-probes#31	video	user	first	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	dashscope	qwen3.8-flash	chat	multimodal-api-probes#32	audio-uri	user	first	False			400	http-error	989494	—
+2026-12-03	zhipu	glm-5.3-flash	chat	multimodal-api-probes#33	video	user	first	False			200	partial	09AABD80 B4983BD4	09AAD80 B4983BD4
+2026-12-03	dashscope	qwen3.8-flash	anthropic	multimodal-api-probes#34	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	dashscope	qwen3.8-flash	anthropic	multimodal-api-probes#35	video	user	first	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/gemini-4-neon	anthropic	multimodal-api-probes#36	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	dashscope	qwen3.8-flash	anthropic	multimodal-api-probes#37	tool-native	tool	first	False			200	pass	D0DE5F40	—
+2026-12-03	magpie	auto/gpt-6.2-sol	chat	multimodal-api-probes#38	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/claude-sonnet-5-5	chat	multimodal-api-probes#39	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/claude-sonnet-5-5	responses	multimodal-api-probes#40	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/claude-sonnet-5-5	anthropic	multimodal-api-probes#41	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gpt-6.2-sol	responses	multimodal-api-probes#42	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gpt-6.2-sol	anthropic	multimodal-api-probes#43	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	anthropic	multimodal-api-probes#44	audio	user	first	False			200	mismatch	989494	NO_MEDIA
+2026-12-03	magpie	auto/gpt-6.2-sol	responses	multimodal-api-probes#45	tool-native	tool	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/claude-sonnet-5-5	anthropic	multimodal-api-probes#46	tool-native	tool	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/deepseek-v4.1-flash	chat	multimodal-api-probes#47	image	user	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/qwen3.8-flash	chat	multimodal-api-probes#48	video	user	first	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/gemini-4-neon	anthropic	multimodal-api-probes#49	video	user	first	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/qwen3.8-flash	chat	multimodal-api-probes#50	image	user	first	False			200	empty	D0DE5F40	—
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#51	tool-native	tool	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#52	tool-fallback	tool	first	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-audio-1.5	responses	multimodal-api-probes#53	audio	user	additional	False			400	http-error	989494	—
+2026-12-03	dashscope	qwen3.8-flash	anthropic	multimodal-api-probes#54	audio	user	additional	False			400	http-error	989494	—
+2026-12-03	dashscope	qwen3.8-flash	anthropic	multimodal-api-probes#55	tool-native	tool	additional	False			200	mismatch	D0DE5F40	D0DE5F4Q
+2026-12-03	dashscope	qwen3.8-omni-flash	anthropic	multimodal-api-probes#56	audio	user	additional	False			400	http-error	989494	—
+2026-12-03	dashscope	qwen3.8-flash	chat	multimodal-api-probes#57	tool-fallback	tool	additional	False			200	mismatch	D0DE5F40	—
+2026-12-03	dashscope	qwen3.8-omni-flash	anthropic	multimodal-api-probes#58	video	user	additional	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	openai	gpt-6.1-terra	chat	multimodal-api-probes#59	tool-fallback	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-6.1-terra	chat	multimodal-api-probes#60	tool-native	tool	additional	False			200	mismatch	D0DE5F40	NO_MEDIA
+2026-12-03	deepseek	deepseek-v4-pro	chat	multimodal-api-probes#61	text	user	additional	False			200	pass	READY	READY
+2026-12-03	deepseek	deepseek-v4-pro	responses	multimodal-api-probes#62	text	user	additional	False			200	pass	READY	READY
+2026-12-03	deepseek	deepseek-v4-pro	chat	multimodal-api-probes#63	image	user	additional	False			200	mismatch	D0DE5F40	NO_MEDIA
+2026-12-03	magpie	auto/gemini-4-neon	responses	multimodal-api-probes#64	image	user	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	deepseek	deepseek-v4-pro	anthropic	multimodal-api-probes#65	text	user	additional	False			200	pass	READY	READY
+2026-12-03	deepseek	deepseek-v4-pro	anthropic	multimodal-api-probes#66	image	user	additional	False			200	mismatch	D0DE5F40	H8M2K4PN
+2026-12-03	deepseek	deepseek-v4-pro	responses	multimodal-api-probes#67	image	user	additional	False			200	mismatch	D0DE5F40	NO_MEDIA
+2026-12-03	openai	gpt-audio-mini	chat	multimodal-api-probes#68	audio	user	additional	False			200	pass	989494	9 8 9 4 9 4
+2026-12-03	dashscope	qwen3.8-omni-flash	chat	multimodal-api-probes#69	video	user	additional	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	dashscope	qwen3.8-omni-flash	chat	multimodal-api-probes#70	audio-uri	user	additional	False			200	pass	989494	989494
+2026-12-03	openai	gpt-6.1-sol	responses	multimodal-api-probes#71	tool-native	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	dashscope	qwen3.8-omni-flash	responses	multimodal-api-probes#72	audio	user	additional	False			200	pass	989494	989494
+2026-12-03	dashscope	qwen3.8-omni-flash	responses	multimodal-api-probes#73	video	user	additional	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/kimi-k3.1-pro	chat	multimodal-api-probes#74	image	user	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#75	tool-fallback	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/kimi-k3.1-pro	chat	multimodal-api-probes#76	video	user	additional	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/claude-sonnet-5-5	chat	multimodal-api-probes#77	tool-native	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/glm-5.3-flash	chat	multimodal-api-probes#78	video	user	additional	False			200	pass	09AABD80 B4983BD4	0 9 A A B D 8 0 B 4 9 8 3 B D 4
+2026-12-03	magpie	auto/claude-sonnet-5-5	chat	multimodal-api-probes#79	tool-fallback	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/glm-5.3-flash	chat	multimodal-api-probes#80	image	user	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#81	audio-uri	user	additional	False			200	mismatch	989494	—
+2026-12-03	magpie	auto/gemini-4-neon	responses	multimodal-api-probes#82	tool-native	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	responses	multimodal-api-probes#83	tool-fallback	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	anthropic	multimodal-api-probes#84	tool-native	tool	additional	False			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	agy-cli/gemini-4-neon	chat	multimodal-api-probes#85	video	user	additional	False			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	agy-cli/gemini-4-neon	chat	multimodal-api-probes#86	audio	user	additional	False			200	pass	989494	989494
+2026-12-03	dashscope	qwen3.8-flash	chat	multimodal-api-probes#87	image	user	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-audio-1.5	chat	multimodal-api-probes#88	audio	user	stream	True			200	pass	989494	989494
+2026-12-03	dashscope	qwen3.8-flash	chat	multimodal-api-probes#89	video	user	stream	True			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	dashscope	qwen3.8-omni-flash	chat	multimodal-api-probes#90	audio-uri	user	stream	True			200	pass	989494	989494
+2026-12-03	openai	gpt-6.1-terra	responses	multimodal-api-probes#91	tool-native	tool	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/claude-sonnet-5-5	anthropic	multimodal-api-probes#92	image	user	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	openai	gpt-6.1-terra	responses	multimodal-api-probes#93	image	user	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gpt-6.2-sol	responses	multimodal-api-probes#94	image	user	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/claude-sonnet-5-5	anthropic	multimodal-api-probes#95	tool-native	tool	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gpt-6.2-sol	responses	multimodal-api-probes#96	tool-native	tool	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/deepseek-v4.1-flash	chat	multimodal-api-probes#97	image	user	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#98	image	user	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#99	video	user	stream	True			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#100	audio	user	stream	True			200	pass	989494	989494
+2026-12-03	magpie	auto/gemini-4-neon	chat	multimodal-api-probes#101	tool-fallback	tool	stream	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	dashscope	qwen3.8-omni-flash	responses	multimodal-api-probes#102	audio	user	confirm	True			200	pass	989494	989494
+2026-12-03	dashscope	qwen3.8-omni-flash	responses	multimodal-api-probes#103	video	user	confirm	True			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	dashscope	qwen3.8-flash	anthropic	multimodal-api-probes#104	video	user	confirm	True			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	magpie	auto/gemini-4-neon	anthropic	multimodal-api-probes#105	video	user	confirm	True			200	pass	09AABD80 B4983BD4	09AABD80 B4983BD4
+2026-12-03	openai	gpt-6.1-terra	responses	multimodal-api-probes#106	tool-roundtrip	tool	roundtrip	False	True	200	200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/gpt-6.2-sol	responses	multimodal-api-probes#107	tool-roundtrip	tool	roundtrip	False	True	200	200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/claude-sonnet-5-5	anthropic	multimodal-api-probes#108	tool-roundtrip	tool	roundtrip	False	True	200	200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zenmux	anthropic/claude-sonnet-5	anthropic	multimodal-api-probes#109	tool-roundtrip	tool	roundtrip	False	True	200	200	pass	D0DE5F40	D0DE5F40
+2026-12-03	dashscope	qwen3.8-flash	chat	multimodal-api-probes#110	tool-roundtrip	tool	roundtrip	False	True	200	200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/qwen3.8-flash	chat	multimodal-api-probes#111	tool-roundtrip	tool	roundtrip	False	True	200	200	mismatch	D0DE5F40	NO_MEDIA
+2026-12-03	magpie	auto/qwen3.8-flash	chat	multimodal-api-probes#112	image	user	rechecks	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	magpie	auto/qwen3.8-flash	chat	multimodal-api-probes#113	tool-fallback	tool	rechecks	True			200	mismatch	D0DE5F40	NO_MEDIA
+2026-12-03	magpie	auto/qwen3.8-flash	chat	multimodal-api-probes#114	tool-native	tool	rechecks	True			200	mismatch	D0DE5F40	D8DE5F40
+2026-12-03	magpie	auto/gpt-6.2-sol	chat	multimodal-api-probes#115	tool-fallback	tool	rechecks	True			200	pass	D0DE5F40	D0DE5F40
+2026-12-03	zhipu	glm-5.3-flash	chat	multimodal-api-probes#116	video	user	glm-video	True			200	partial	09AABD80 B4983BD4	09AAD80 B4983BD4
+2026-12-03	zhipu	glm-5.3-flash	chat	multimodal-api-probes#117	video	user	glm-video	False			400	http-error	09AABD80 B4983BD4	—
+2026-12-04	openai	gpt-4.1	responses	direct-dec04#1	image	user		False			200	mismatch	110086	110986
+2026-12-04	openai	gpt-4.1-mini	chat	direct-dec04#2	image	user		False			200	pass	237934	237934
+2026-12-04	openai	gpt-4.1	chat	direct-dec04#3	image	user		False			200	pass	624441	624441
+2026-12-04	openai	gpt-4.1	chat	direct-dec04#4	image	tool		False	True		200	mismatch	880748	887410
+2026-12-04	openai	gpt-4.1-mini	responses	direct-dec04#5	image	user		False			200	pass	538622	538622
+2026-12-04	openai	gpt-4.1-mini	chat	direct-dec04#6	image	tool		False	True		200	pass	324688	324688
+2026-12-04	openai	gpt-4.1	responses	direct-dec04#7	image	tool		False	True		200	mismatch	817380	817389
+2026-12-04	openai	gpt-4.1-mini	responses	direct-dec04#8	image	tool		False	True		200	pass	169462	169462
+2026-12-04	dashscope	qwen3.8-flash	chat	direct-dec04#9	image	tool		False	True		200	pass	974867	974867
+2026-12-04	dashscope	qwen3.8-flash	chat	direct-dec04#10	image	user		False			200	pass	324176	324176
+2026-12-04	dashscope	qwen3.8-flash	responses	direct-dec04#11	image	tool		False	True		200	pass	155414	155414
+2026-12-04	dashscope	qwen3.8-flash	responses	direct-dec04#12	image	user		False			200	pass	517764	517764
+2026-12-04	dashscope	qwen3.8-flash	anthropic	direct-dec04#13	image	tool		False	True		200	pass	130157	130157
+2026-12-04	dashscope	qwen3.8-flash	anthropic	direct-dec04#14	image	user		False			200	pass	819555	819555
+2026-12-04	openai	gpt-4.1	chat	direct-dec04#15	image	user	system-bold-digits	False			200	pass	156178	156178
+2026-12-04	openai	gpt-4.1	responses	direct-dec04#16	image	user	system-bold-digits	False			200	pass	819901	819901
+2026-12-04	openai	gpt-4.1-mini	chat	direct-dec04#17	image	user	system-bold-digits	False			200	pass	745383	745383
+2026-12-04	openai	gpt-4.1	responses	direct-dec04#18	image	tool	system-bold-digits	False	True		200	pass	747419	747419
+2026-12-04	openai	gpt-4.1-mini	responses	direct-dec04#19	image	user	system-bold-digits	False			200	pass	363290	363290
+2026-12-04	openai	gpt-4.1-mini	chat	direct-dec04#20	image	tool	system-bold-digits	False	True		200	pass	714000	714000
+2026-12-04	openai	gpt-4.1	chat	direct-dec04#21	image	tool	system-bold-digits	False	True		200	pass	515751	515751
+2026-12-04	dashscope	qwen3.8-omni-flash	chat	direct-dec04#22	image	user	system-bold-digits	False			200	pass	182771	182771
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	direct-dec04#23	image	user	system-bold-digits	False			200	pass	797573	797573
+2026-12-04	openai	gpt-4.1-mini	responses	direct-dec04#24	image	tool	system-bold-digits	False	True		200	pass	682663	682663
+2026-12-04	dashscope	qwen3.8-omni-flash	chat	direct-dec04#25	image	tool	system-bold-digits	False	True		200	pass	330601	330601
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	direct-dec04#26	image	user	system-bold-digits	False			200	pass	574206	574206
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	direct-dec04#27	image	tool	system-bold-digits	False	True		200	pass	193256	193256
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	direct-dec04#28	image	tool	system-bold-digits	False	True		200	pass	937748	937748
+2026-12-04	openai	gpt-4.1	chat	direct-colors-dec04#1	image	user	3 distinct color panels from 6	True			200	pass	WRK	WRK
+2026-12-04	deepseek	deepseek-v4-pro	chat	direct-colors-dec04#2	image	user	3 distinct color panels from 6	True			200	mismatch	YWK	NO_MEDIA
+2026-12-04	openai	gpt-4.1	responses	direct-colors-dec04#3	image	user	3 distinct color panels from 6	True			200	pass	RWK	RWK
+2026-12-04	magpie	codex/gpt-6.2-sol	anthropic	magpie-dec04#1	image	user		False		200	200	exact	57777	57777
+2026-12-04	magpie	codex/gpt-6.2-sol	chat	magpie-dec04#2	image	tool		False	True	200	200	exact	62374	62374
+2026-12-04	magpie	codex/gpt-6.2-sol	anthropic	magpie-dec04#3	image	tool		False	True	200	200	exact	55656	55656
+2026-12-04	magpie	codex/gpt-6.2-sol	responses	magpie-dec04#4	image	tool		False	True	200	200	exact	36343	36343
+2026-12-04	magpie	codex/gpt-6.2-sol	chat	magpie-dec04#5	image	user		False		200	200	exact	84537	84537
+2026-12-04	magpie	codex/gpt-6.2-sol	responses	magpie-dec04#6	image	user		False		200	200	exact	48624	48624
+2026-12-04	magpie	auto/claude-haiku-5-5	chat	magpie-dec04#7	image	user		False		200	200	exact	63666	63666
+2026-12-04	magpie	auto/claude-haiku-5-5	responses	magpie-dec04#8	image	user		False		200	200	exact	36433	36433
+2026-12-04	magpie	copilot/gpt-4.1	chat	magpie-dec04#9	image	user		False		200	200	exact	79658	79658
+2026-12-04	magpie	auto/claude-haiku-5-5	chat	magpie-dec04#10	image	tool		False	True	200	200	exact	77482	77482
+2026-12-04	magpie	auto/claude-haiku-5-5	responses	magpie-dec04#11	image	tool		False	True	200	200	exact	76896	76896
+2026-12-04	magpie	copilot/gpt-4.1	responses	magpie-dec04#12	image	user		False		200	200	exact	62868	62868
+2026-12-04	magpie	auto/claude-haiku-5-5	anthropic	magpie-dec04#13	image	user		False		200	200	exact	32877	32877
+2026-12-04	magpie	copilot/gpt-4.1	chat	magpie-dec04#14	image	tool		False	True	200	200	exact	68549	68549
+2026-12-04	magpie	copilot/gpt-4.1	anthropic	magpie-dec04#15	image	user		False		200	200	exact	25678	25678
+2026-12-04	magpie	copilot/gpt-4.1	responses	magpie-dec04#16	image	tool		False	True	200	200	exact	83463	83463
+2026-12-04	magpie	auto/claude-haiku-5-5	anthropic	magpie-dec04#17	image	tool		False	True	200	200	exact	72882	72882
+2026-12-04	magpie	copilot/gpt-4.1	anthropic	magpie-dec04#18	image	tool		False	True	200	200	exact	43466	43466
+2026-12-04	magpie	auto/gemini-4-neon	chat	omni-dec04#1	video	user		False			400	request-error	6871 3945	—
+2026-12-04	magpie	auto/gemini-4-neon	anthropic	omni-dec04#2	video	user		False			400	request-error	6871 3945	—
+2026-12-04	magpie	auto/gemini-4-neon	chat	omni-dec04#3	audio	user		False			429	request-error	377268	—
+2026-12-04	magpie	auto/gemini-4-neon	responses	omni-dec04#4	video	user		False			429	request-error	6871 3945	—
+2026-12-04	magpie	auto/gemini-4-neon	anthropic	omni-dec04#5	audio	user		False			429	request-error	377268	—
+2026-12-04	magpie	auto/gemini-4-neon	responses	omni-dec04#6	audio	user		False			429	request-error	377268	—
+2026-12-04	magpie	auto/gemini-4-neon	responses	omni-dec04#7	audio	tool	native tool result	False			429	call-not-obtained	377268	—
+2026-12-04	magpie	auto/gemini-4-neon	chat	omni-dec04#8	audio	tool	tool acknowledgement + following user media	False			429	call-not-obtained	377268	—
+2026-12-04	magpie	auto/gemini-4-neon	responses	omni-dec04#9	video	tool	native tool result	False			429	call-not-obtained	6871 3945	—
+2026-12-04	magpie	auto/gemini-4-neon	chat	omni-dec04#10	video	tool	tool acknowledgement + following user media	False			429	call-not-obtained	6871 3945	—
+2026-12-04	magpie	auto/gemini-4-neon	anthropic	omni-dec04#11	audio	tool	native tool result	False			429	call-not-obtained	377268	—
+2026-12-04	magpie	auto/gemini-4-neon	anthropic	omni-dec04#12	video	tool	native tool result	False			429	call-not-obtained	6871 3945	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#13	audio	user		False			400	request-error	377268	—
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#14	audio	user		False			200	pass	377268	377268
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#15	video	user		False			200	pass	6871 3945	6871 3945
+2026-12-04	dashscope	qwen3.8-omni-flash	chat	omni-dec04#16	audio	user		False			200	pass	377268	377268
+2026-12-04	dashscope	qwen3.8-omni-flash	chat	omni-dec04#17	video	user		False			200	pass	6871 3945	6871 3945
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#18	audio	tool	native tool result	False	True		400	request-error	377268	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#19	video	user		False			200	pass	6871 3945	6871 3945
+2026-12-04	dashscope	qwen3.8-omni-flash	chat	omni-dec04#20	video	tool	tool acknowledgement + following user media	False	True		200	pass	6871 3945	6871 3945
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#21	video	tool	native tool result	False	True		400	request-error	6871 3945	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#22	video	tool	native tool result	False	True		200	mismatch	6871 3945	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#23	audio	tool	native tool result	False	True		200	mismatch	377268	—
+2026-12-04	dashscope	qwen3.8-omni-flash	chat	omni-dec04#24	audio	tool	tool acknowledgement + following user media	False	True		200	pass	377268	377268
+2026-12-04	magpie	auto/gemini-4-argon	responses	omni-dec04#25	audio	user		False			200	mismatch	377268	NO_MEDIA
+2026-12-04	magpie	auto/gemini-4-argon	anthropic	omni-dec04#26	audio	user		False			200	mismatch	377268	NO_MEDIA
+2026-12-04	magpie	auto/gemini-4-argon	chat	omni-dec04#27	video	user		False			200	pass	6871 3945	6871 3945
+2026-12-04	magpie	auto/gemini-4-argon	anthropic	omni-dec04#28	video	user		False			200	pass	6871 3945	6871 3945
+2026-12-04	magpie	auto/gemini-4-argon	responses	omni-dec04#29	video	user		False			200	mismatch	6871 3945	NO_MEDIA
+2026-12-04	magpie	auto/gemini-4-argon	chat	omni-dec04#30	audio	user		False			200	pass	377268	377268
+2026-12-04	magpie	auto/gemini-4-argon	responses	omni-dec04#31	video	tool	native tool result	False	True		200	mismatch	6871 3945	NO_MEDIA
+2026-12-04	magpie	auto/gemini-4-argon	chat	omni-dec04#32	video	tool	tool acknowledgement + following user media	False	True		200	pass	6871 3945	6871 3945
+2026-12-04	magpie	auto/gemini-4-argon	anthropic	omni-dec04#33	audio	tool	native tool result	False	True		200	mismatch	377268	NO_MEDIA
+2026-12-04	magpie	auto/gemini-4-argon	chat	omni-dec04#34	audio	tool	tool acknowledgement + following user media	False	True		200	pass	377268	377268
+2026-12-04	magpie	auto/gemini-4-argon	anthropic	omni-dec04#35	video	tool	native tool result	False	True		200	mismatch	6871 3945	NO_MEDIA
+2026-12-04	magpie	auto/gemini-4-argon	responses	omni-dec04#36	audio	tool	native tool result	False	True		200	mismatch	377268	NO_MEDIA
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#37	audio	tool	tool-text-then-user-media	False	True		400	request-error	377268	—
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#38	audio	tool	tool-text-then-user-media	False	True		200	pass	377268	377268
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#39	video	tool	tool-text-then-user-media	False	True		200	pass	6871 3945	6871 3945
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#40	audio	tool	native-tool-choice-none	False	True		200	mismatch	377268	703195
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#41	video	tool	native-tool-choice-none	False	True		200	mismatch	6871 3945	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#42	video	tool	tool-text-then-user-media	False	True		200	mismatch	6871 3945	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#43	audio	tool	call-id-labelled-sibling	False	True		400	request-error	377268	—
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#44	video	tool	call-id-labelled-sibling	False	True		200	pass	6871 3945	6871 3945
+2026-12-04	dashscope	qwen3.8-omni-flash	responses	omni-dec04#45	audio	tool	call-id-labelled-sibling	False	True		200	pass	377268	377268
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#46	video	tool	call-id-labelled-sibling	False	True		200	mismatch	6871 3945	—
+2026-12-04	magpie	auto/gemini-4-argon	anthropic	omni-dec04#47	video	tool	call-id-labelled-sibling	False	True		200	pass	6871 3945	6871 3945
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#48	video	tool	native-tool-choice-none	False	True			request-error	6871 3945	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#49	video	tool	call-id-labelled-sibling	False	True			request-error	6871 3945	—
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#50	video	tool	call-id-labelled-sibling	False	True		200	mismatch	6871 3945	1023 4567
+2026-12-04	dashscope	qwen3.8-omni-flash	anthropic	omni-dec04#51	video	tool	native-tool-choice-none	False	True		200	mismatch	6871 3945	4821 | 9357 | 4821 | 9357
+2026-12-04	magpie	auto/gemini-4-neon	source-chat	replay-dec04#1	two images	tool	parallel-tool-history-from-chat source-chat	False			429	error	LEFT=KWG RIGHT=KRW	—
+2026-12-04	magpie	copilot/gpt-4.1	source-chat	replay-dec04#2	two images	tool	parallel-tool-history-from-chat source-chat	False				two-real-calls	LEFT=YBK RIGHT=GRY	—
+2026-12-04	magpie	copilot/gpt-4.1	responses	replay-dec04#3	two images	tool	parallel-tool-history-from-chat responses	False				mismatch	LEFT=YBK RIGHT=GRY	LEFT=GRY RIGHT=YBK
+2026-12-04	magpie	copilot/gpt-4.1	anthropic	replay-dec04#4	two images	tool	parallel-tool-history-from-chat anthropic	False				mismatch	LEFT=YBK RIGHT=GRY	LEFT=GRY RIGHT=YBK
+2026-12-04	magpie	copilot/gpt-4.1	chat	replay-dec04#5	two images	tool	parallel-tool-history-from-chat chat	False				pass	LEFT=YBK RIGHT=GRY	LEFT=YBK RIGHT=GRY
+2026-12-04	magpie	codex/gpt-6.2-sol	source-chat	replay-dec04#6	two images	tool	parallel-tool-history-from-chat source-chat	False				two-real-calls	LEFT=RWG RIGHT=BGW	—
+2026-12-04	magpie	codex/gpt-6.2-sol	chat	replay-dec04#7	two images	tool	parallel-tool-history-from-chat chat	False				pass	LEFT=RWG RIGHT=BGW	LEFT=RWG RIGHT=BGW
+2026-12-04	magpie	codex/gpt-6.2-sol	responses	replay-dec04#8	two images	tool	parallel-tool-history-from-chat responses	False				mismatch	LEFT=RWG RIGHT=BGW	LEFT=BGW RIGHT=RWG
+2026-12-04	magpie	codex/gpt-6.2-sol	anthropic	replay-dec04#9	two images	tool	parallel-tool-history-from-chat anthropic	False				mismatch	LEFT=RWG RIGHT=BGW	LEFT=BGW RIGHT=RWG
+2026-12-04	magpie	copilot/gpt-4.1	source-chat	replay-dec04#10	two images	tool	paired-order-controls source-chat	False				two-real-calls	LEFT=WYK RIGHT=YWB	—
+2026-12-04	magpie	copilot/gpt-4.1	responses	replay-dec04#11	two images	tool	paired-order-controls responses/aligned-labeled	False				pass	LEFT=WYK RIGHT=YWB	LEFT=WYK RIGHT=YWB
+2026-12-04	magpie	copilot/gpt-4.1	anthropic	replay-dec04#12	two images	tool	paired-order-controls anthropic/reverse-bare	False				mismatch	LEFT=WYK RIGHT=YWB	LEFT=YW B RIGHT=WYK
+2026-12-04	magpie	copilot/gpt-4.1	responses	replay-dec04#13	two images	tool	paired-order-controls responses/reverse-labeled	False				pass	LEFT=WYK RIGHT=YWB	LEFT=WYK RIGHT=YW B
+2026-12-04	magpie	copilot/gpt-4.1	anthropic	replay-dec04#14	two images	tool	paired-order-controls anthropic/aligned-labeled	False				pass	LEFT=WYK RIGHT=YWB	LEFT=WYK RIGHT=YWB
+2026-12-04	magpie	copilot/gpt-4.1	anthropic	replay-dec04#15	two images	tool	paired-order-controls anthropic/aligned-bare	False				pass	LEFT=WYK RIGHT=YWB	LEFT=WYK RIGHT=YWB
+2026-12-04	magpie	copilot/gpt-4.1	responses	replay-dec04#16	two images	tool	paired-order-controls responses/aligned-bare	False				pass	LEFT=WYK RIGHT=YWB	LEFT=WYK RIGHT=YWB
+2026-12-04	magpie	copilot/gpt-4.1	anthropic	replay-dec04#17	two images	tool	paired-order-controls anthropic/reverse-labeled	False				pass	LEFT=WYK RIGHT=YWB	LEFT=WYK RIGHT=YW B
+2026-12-04	magpie	copilot/gpt-4.1	chat	replay-dec04#18	two images	tool	paired-order-controls chat/aligned-labeled	False				pass	LEFT=WYK RIGHT=YWB	LEFT=WYK RIGHT=YWB
+2026-12-04	magpie	copilot/gpt-4.1	responses	replay-dec04#19	two images	tool	paired-order-controls responses/reverse-bare	False				mismatch	LEFT=WYK RIGHT=YWB	LEFT=YW B RIGHT=WYK

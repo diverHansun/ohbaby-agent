@@ -50,6 +50,22 @@ export interface EstimateContextOccupancyCompositionInput {
 
 /** Select the self-owned request material; native reasoning is counted separately. */
 function messageForEstimation(message: ModelMessage): object {
+  // A data URL is transport encoding. Count the media separately from its surrounding text.
+  if (
+    (message.role === "tool" || message.role === "user") &&
+    typeof message.content !== "string"
+  ) {
+    return {
+      ...message,
+      content: message.content.map((block) =>
+        block.type === "image_url" ||
+        block.type === "input_audio" ||
+        block.type === "video_url"
+          ? { type: block.type }
+          : block,
+      ),
+    };
+  }
   if (message.role !== "assistant") return message;
   const { modelState, reasoningText, ...content } = message;
   return {
@@ -58,6 +74,25 @@ function messageForEstimation(message: ModelMessage): object {
       ? { reasoningText }
       : {}),
   };
+}
+
+// A conservative per-item starting estimate; normal provider usage calibration applies.
+function mediaTokens(message: ModelMessage): number {
+  if (
+    (message.role !== "user" && message.role !== "tool") ||
+    typeof message.content === "string"
+  )
+    return 0;
+  return message.content.reduce(
+    (sum, block) =>
+      sum +
+      (block.type === "image_url" ||
+      block.type === "input_audio" ||
+      block.type === "video_url"
+        ? 1024
+        : 0),
+    0,
+  );
 }
 
 export function estimatePreparedRequestHeuristic(
@@ -83,6 +118,7 @@ export function estimatePreparedRequestHeuristic(
     request.messages.reduce(
       (sum, message) =>
         sum +
+        mediaTokens(message) +
         (message.role === "assistant" && message.modelState !== undefined
           ? estimateNativeStateTokens(message.modelState, tokenCounter)
           : 0),
@@ -99,6 +135,7 @@ export function estimateContextOccupancyComposition(
   const reconstructedMessages = serializeForLlm({
     activeReasoningByMessageId: input.activeReasoningByMessageId,
     history: input.context.history,
+    media: input.context.media,
     modelOrigin: input.context.modelOrigin,
     systemPrompt: input.context.systemPrompt,
   });
@@ -132,7 +169,12 @@ export function estimateContextOccupancyComposition(
   );
 
   for (const message of input.context.history) {
-    addHistoryMessagePayloads(payloads, message, input.context.modelOrigin);
+    addHistoryMessagePayloads(
+      payloads,
+      message,
+      input.context.modelOrigin,
+      input.context.media,
+    );
     const reasoning = input.activeReasoningByMessageId?.get(message.info.id);
     if (
       message.info.role === "assistant" &&
@@ -180,6 +222,7 @@ export function estimateContextOccupancyComposition(
       input.request.messages.reduce(
         (sum, message) =>
           sum +
+          mediaTokens(message) +
           (message.role === "assistant" && message.modelState !== undefined
             ? estimateNativeStateTokens(message.modelState, tokenCounter)
             : 0),
@@ -200,6 +243,7 @@ function addHistoryMessagePayloads(
   payloads: CompositionPayloads,
   message: MessageWithParts,
   modelOrigin?: AssembledContext["modelOrigin"],
+  media?: AssembledContext["media"],
 ): void {
   if (message.info.role === "assistant" && message.info.finish === "error") {
     // Attribute the complete projection once; splitting its carrier into
@@ -215,6 +259,7 @@ function addHistoryMessagePayloads(
       [message],
       undefined,
       modelOrigin,
+      media,
     );
     const subagentCallIds = new Set(
       message.parts.flatMap((part) =>
@@ -277,6 +322,7 @@ function addHistoryMessagePayloads(
     message.info.role === "system" ? "system-prompt" : "conversation",
     message,
     conversationParts,
+    media,
   );
 }
 
@@ -285,14 +331,18 @@ function addSerializedParts(
   key: CompositionKey,
   message: MessageWithParts,
   parts: readonly Part[],
+  media?: AssembledContext["media"],
 ): void {
   if (parts.length === 0) {
     return;
   }
   payloads[key].push(
-    ...serializeHistoryMessages([{ info: message.info, parts }]).map(
-      messageForEstimation,
-    ),
+    ...serializeHistoryMessages(
+      [{ info: message.info, parts }],
+      undefined,
+      undefined,
+      media,
+    ).map(messageForEstimation),
   );
 }
 

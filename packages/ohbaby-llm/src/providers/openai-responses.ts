@@ -4,11 +4,15 @@ import { sanitizeReplayToolName } from "./tool-name.js";
 import { normalizeReplayToolCallIds } from "./tool-call-id.js";
 import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import OpenAI, { APIUserAbortError } from "openai";
+import { audioDataUrl, toolMediaLabel } from "./media-parts.js";
 import { toolResultText } from "./tool-result-text.js";
 import { ModelRequestValidationError } from "./request-validation-error.js";
 import type {
   ResponseCreateParamsStreaming,
   ResponseInput,
+  ResponseInputContent,
+  ResponseInputText,
+  ResponseInputImage,
   FunctionTool,
 } from "openai/resources/responses/responses";
 import type {
@@ -17,6 +21,8 @@ import type {
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
   ModelToolDefinition,
+  ModelToolPart,
+  ModelFilePart,
   ConversationUpdate,
 } from "./types.js";
 import {
@@ -70,6 +76,44 @@ function convertTool(rawTool: ModelToolDefinition): FunctionTool {
       ? {}
       : { description: string(tool.description, "description") }),
   };
+}
+
+// Compatible Responses endpoints additionally accept these two user input blocks.
+type InputMediaExtension =
+  | { type: "input_audio"; format: string; data: string }
+  | { type: "input_video"; video_url: string };
+
+function inputPart(
+  part: ModelToolPart | ModelFilePart,
+): ResponseInputText | ResponseInputImage | InputMediaExtension {
+  switch (part.type) {
+    case "text":
+      allowedKeys(
+        object(part, "text part"),
+        ["type", "text", "source"],
+        "text part",
+      );
+      return { type: "input_text", text: string(part.text, "input text") };
+    case "image_url":
+      return {
+        type: "input_image",
+        image_url: string(part.image_url.url, "image URL", true),
+        detail: part.image_url.detail ?? "auto",
+      };
+    case "input_audio":
+      return {
+        type: "input_audio",
+        format: part.input_audio.format,
+        data: audioDataUrl(part),
+      };
+    case "video_url":
+      return {
+        type: "input_video",
+        video_url: string(part.video_url.url, "video URL", true),
+      };
+    default:
+      return rejectRequest("unsupported input content part");
+  }
 }
 
 type ResponsesEffort = NonNullable<
@@ -130,9 +174,17 @@ function buildRequestParams(
   const usesDeveloperPrefix =
     modelName === "gpt-6.2-sol" || modelName === "gpt-6.2-astra";
   const messages = normalizeReplayToolCallIds(request.messages, origin);
+  let sidecar: (ResponseInputText | InputMediaExtension)[] = [];
+  const flushSidecar = (): void => {
+    if (sidecar.length) {
+      input.push({ role: "user", content: sidecar as ResponseInputContent[] });
+      sidecar = [];
+    }
+  };
   for (const [index, replayMessage] of messages.entries()) {
-    appendUpdate(input, updates.get(index), declaredNames);
     const message = object(request.messages[index], "message");
+    if (replayMessage.role !== "tool" || updates.has(index)) flushSidecar();
+    appendUpdate(input, updates.get(index), declaredNames);
     switch (replayMessage.role) {
       case "system": {
         allowedKeys(message, ["role", "content"], "system message");
@@ -147,18 +199,12 @@ function buildRequestParams(
         allowedKeys(message, ["role", "content"], "user message");
         input.push({
           role: "user",
-          content: Array.isArray(message.content)
-            ? message.content.map((rawPart) => {
-                const part = object(rawPart, "user text part");
-                allowedKeys(part, ["type", "text", "source"], "user text part");
-                if (part.type !== "text")
-                  rejectRequest("user content must contain text parts");
-                return {
-                  type: "input_text" as const,
-                  text: string(part.text, "user text"),
-                };
-              })
-            : string(message.content, "user content"),
+          content:
+            typeof replayMessage.content === "string"
+              ? replayMessage.content
+              : (replayMessage.content.map(
+                  inputPart,
+                ) as ResponseInputContent[]),
         });
         break;
       case "assistant": {
@@ -220,7 +266,7 @@ function buildRequestParams(
           rejectRequest("assistant requires text or tool calls");
         break;
       }
-      case "tool":
+      case "tool": {
         allowedKeys(
           message,
           ["role", "content", "callId", "isError"],
@@ -232,16 +278,39 @@ function buildRequestParams(
         )
           rejectRequest("tool isError must be a boolean");
         string(message.callId, "callId", true);
+        let output: string | (ResponseInputImage | ResponseInputText)[];
+        if (typeof replayMessage.content === "string") {
+          output = toolResultText(replayMessage.content);
+        } else {
+          const native: (ResponseInputImage | ResponseInputText)[] = [];
+          const extensions: InputMediaExtension[] = [];
+          for (const part of replayMessage.content) {
+            const block = inputPart(part);
+            if (block.type === "input_audio" || block.type === "input_video")
+              extensions.push(block);
+            else native.push(block);
+          }
+          const label: ResponseInputText = {
+            type: "input_text",
+            text: toolMediaLabel(replayMessage.callId).text,
+          };
+          if (extensions.length) sidecar.push(label, ...extensions);
+          if (native.some((block) => block.type === "input_image"))
+            native.unshift(label);
+          output = native.length ? native : toolResultText("");
+        }
         input.push({
           type: "function_call_output",
           call_id: replayMessage.callId,
-          output: toolResultText(string(message.content, "tool content")),
+          output,
         });
         break;
+      }
       default:
         rejectRequest(`unsupported message role ${String(message.role)}`);
     }
   }
+  flushSidecar();
   appendUpdate(input, updates.get(request.messages.length), declaredNames);
   const reasoningWire = toResponsesReasoningWire(request.reasoning);
   const effort = projection

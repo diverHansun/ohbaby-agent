@@ -301,6 +301,7 @@ function resultToToolState(
       input,
       ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
       output: result.output ?? toolResultBaseContent(result),
+      ...(result.media?.length ? { media: result.media } : {}),
       status: "completed",
     };
   }
@@ -315,8 +316,24 @@ function resultToToolState(
     };
   }
 
+  const error = toolResultBaseContent(result);
+  const message = result.error?.message ?? "";
+  // MCP positions refer to its message; tool errors are stored in a JSON envelope.
+  const position = error.indexOf('"message":') + '"message":'.length;
+  const media = result.media?.map((ref) =>
+    ref.afterText === undefined
+      ? ref
+      : {
+          ...ref,
+          afterText:
+            position +
+            JSON.stringify(message.slice(0, ref.afterText)).length -
+            1,
+        },
+  );
   return {
-    error: toolResultBaseContent(result),
+    error,
+    ...(media?.length ? { media } : {}),
     input,
     ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
     ...(result.output === undefined ? {} : { output: result.output }),
@@ -2010,6 +2027,8 @@ export class Lifecycle {
       configScope: input.params.configScope,
       contextScopeId: input.params.contextScopeId,
       environment: input.params.environment,
+      mediaCapabilities: input.params.runModel.mediaCapabilities,
+      mediaProtocol: input.params.runModel.client.config.interfaceProvider,
       agentName: input.params.agent,
       isSubagent: input.params.isSubagent,
       messageId,

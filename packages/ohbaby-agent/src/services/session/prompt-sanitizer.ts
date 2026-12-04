@@ -22,10 +22,11 @@ export function sanitizePromptForSessionTitle(
 export function sessionTitleIntent(
   text: string,
   namingSource?: import("ohbaby-sdk").UiPromptNamingSource,
+  firstImageName?: string,
 ): string {
   return namingSource
     ? namingSource.request.trim() || namingSource.skillName
-    : text;
+    : text.trim() || firstImageName || text;
 }
 
 export function createTemporarySessionTitle(

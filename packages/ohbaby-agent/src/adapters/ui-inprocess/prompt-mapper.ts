@@ -44,6 +44,9 @@ export function promptRecordToUi(
     sessionId: record.sessionId,
     userMessageId: record.userMessageId,
     text: promptInputText(record),
+    ...(record.images?.length && {
+      imageNames: record.images.map((image) => image.name),
+    }),
     reasoning: record.reasoning,
     status: record.status,
     runId: record.runId,

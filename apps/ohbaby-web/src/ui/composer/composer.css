@@ -730,3 +730,35 @@ details.ohb-unsent-steer[open] > summary .ohb-unsent-steer-chevron {
     position: absolute;
   }
 }
+
+/* Images to send: one row above the text, inside the card. The top inset
+   leaves room for each card's remove dot. */
+.ohb-composer-images {
+  margin: -6px -2px 0 -6px;
+  padding: 6px 2px 0 6px;
+}
+
+.ohb-attach-button {
+  margin-right: 2px;
+}
+
+.ohb-attach-button:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.ohb-attach-button:disabled {
+  opacity: 0.45;
+}
+
+.ohb-prompt-queue-images svg {
+  vertical-align: -2px;
+}
+
+/* Phones: a 40px target for the paperclip next to the keyboard. */
+@media (max-width: 639px) {
+  .ohb-attach-button {
+    height: 36px;
+    width: 36px;
+  }
+}

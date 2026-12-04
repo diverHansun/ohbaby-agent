@@ -29,6 +29,7 @@ import type {
   UiCommandOutput,
   UiEvent,
   UiEventHandler,
+  UiPromptImage,
   UiSnapshot,
   UiUnsubscribe,
 } from "ohbaby-sdk";
@@ -806,6 +807,7 @@ export function OhbabyTerminalApp({
       reasoning?: PendingReasoningSelection["reasoning"],
       source?: { sessionId: string | null; creationGeneration: number },
       modelEntryId?: string,
+      images?: readonly UiPromptImage[],
     ) => {
       if (!recoveryRef.current)
         return Promise.reject(new Error("Session recovery unavailable"));
@@ -818,7 +820,7 @@ export function OhbabyTerminalApp({
         return Promise.reject(
           new Error("Submission cancelled because the session changed"),
         );
-      return recoveryRef.current.submit(text, reasoning, modelEntryId);
+      return recoveryRef.current.submit(text, reasoning, modelEntryId, images);
     },
     [],
   );

@@ -11,6 +11,8 @@ export interface LocalPromptAttempt {
   readonly placement: "conversation" | "queue";
   readonly submittedSessionId?: string;
   readonly text: string;
+  /** Names only: the bytes are never kept once sent. */
+  readonly imageNames?: readonly string[];
   readonly userMessageId?: string;
 }
 
@@ -83,6 +85,12 @@ export function isExpectedPromptInterruption(
   );
 }
 
+function imageNames(
+  names: readonly string[] | undefined,
+): { readonly imageNames?: readonly string[] } {
+  return names?.length ? { imageNames: names } : {};
+}
+
 export function selectPromptProjection(input: {
   readonly attempts: readonly LocalPromptAttempt[];
   readonly view: ViewModel;
@@ -110,6 +118,7 @@ export function selectPromptProjection(input: {
           clientRequestId: prompt.clientRequestId,
           createdAt: prompt.createdAt,
           id: prompt.userMessageId,
+          ...imageNames(prompt.imageNames),
           text: prompt.text,
         },
       ];
@@ -127,6 +136,7 @@ export function selectPromptProjection(input: {
                 : "Prompt was interrupted before completion.")),
           id: prompt.userMessageId,
           label: prompt.status === "failed" ? "Failed" : "Interrupted",
+          ...imageNames(prompt.imageNames),
           text: prompt.text,
         },
       ];
@@ -164,6 +174,7 @@ export function selectPromptProjection(input: {
           clientRequestId: attempt.clientRequestId,
           createdAt: attempt.createdAt,
           id: attempt.userMessageId ?? `pending:${attempt.clientRequestId}`,
+          ...imageNames(attempt.imageNames),
           text: attempt.text,
         },
       ];

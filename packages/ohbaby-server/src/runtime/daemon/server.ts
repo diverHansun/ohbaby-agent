@@ -515,6 +515,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     const dispatch = (context: Context): Promise<Response> =>
       this.dispatchWorkspaceRequest(context);
     this.app.all("/api/rpc", dispatch);
+    this.app.all("/api/rpc/prompt-images", dispatch);
     this.app.all("/api/events", dispatch);
     this.app.all("/v1", dispatch);
     this.app.all("/v1/*", dispatch);

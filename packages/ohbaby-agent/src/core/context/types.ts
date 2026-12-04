@@ -79,6 +79,9 @@ export interface ContextLLMClient {
 }
 
 export interface AssembledContext {
+  readonly initiatingUserMessageId?: string;
+  /** Resolved only for the current request and storage owner. Never persisted. */
+  readonly media?: import("./session-media-projection.js").ResolvedMedia;
   /** Shared ledger-filtered records, including retired parts for reminder event facts. */
   readonly fullHistory?: readonly MessageWithParts[];
   readonly modelOrigin?: ModelOrigin;
@@ -106,6 +109,7 @@ export interface ContextAssemblyOptions {
 }
 
 export interface AgentRunPromptSnapshot {
+  readonly initiatingUserMessageId?: string;
   readonly systemPrompt: string;
   readonly environment?: EnvironmentInfo;
 }
@@ -285,6 +289,7 @@ export interface ContextManager {
 }
 
 export interface ContextManagerOptions {
+  readonly resolveStorageOwnerId?: (sessionId: string) => Promise<string>;
   readonly logger?: Logger;
   /** Ledger-backed projection: pending/unsent runtime inputs cannot enter summaries. */
   readonly filterModelHistory?: (

@@ -80,7 +80,20 @@ export interface ModelJsonConfig {
   models?: readonly ModelJsonModelProfile[];
 }
 
+export type MediaSupport = "supported" | "unsupported" | "unknown";
+export type MediaCapabilities = Readonly<
+  Record<"image" | "audio" | "video", MediaSupport>
+>;
+
+export const UNKNOWN_MEDIA_CAPABILITIES: MediaCapabilities = Object.freeze({
+  image: "unknown",
+  audio: "unknown",
+  video: "unknown",
+});
+
 export interface ModelJsonModelProfile {
+  /** Input modalities declared by the directory for this exact route. */
+  mediaCapabilities?: MediaCapabilities;
   /** Stable profile id; defaults to '<provider>:<model>' */
   id?: string;
 

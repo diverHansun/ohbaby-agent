@@ -1,3 +1,7 @@
+import {
+  contentWithMedia,
+  type ResolvedMedia,
+} from "./session-media-projection.js";
 import { shortenMcpToolName } from "../../mcp/tool-name.js";
 import {
   ModelStateSchema,
@@ -22,6 +26,7 @@ const INTERRUPTED_TOOL_RESULT =
   "Tool execution was interrupted before a durable result was recorded. Side effects may have occurred; verify before retrying.";
 
 export function serializeForLlm(input: {
+  readonly media?: ResolvedMedia;
   readonly modelOrigin?: ModelOrigin;
   readonly messageRanges?: Map<string, { before: number; after: number }>;
   readonly systemPrompt: string;
@@ -38,6 +43,7 @@ export function serializeForLlm(input: {
         message,
         input.activeReasoningByMessageId,
         input.modelOrigin,
+        input.media,
       ),
     );
     if (messages.length > before)
@@ -53,9 +59,15 @@ export function serializeHistoryMessages(
   history: readonly MessageWithParts[],
   activeReasoningByMessageId?: ReadonlyMap<string, string>,
   modelOrigin?: ModelOrigin,
+  media?: ResolvedMedia,
 ): ModelMessage[] {
   return history.flatMap((message) =>
-    serializeMessageForLlm(message, activeReasoningByMessageId, modelOrigin),
+    serializeMessageForLlm(
+      message,
+      activeReasoningByMessageId,
+      modelOrigin,
+      media,
+    ),
   );
 }
 
@@ -63,6 +75,7 @@ function serializeMessageForLlm(
   message: MessageWithParts,
   activeReasoningByMessageId?: ReadonlyMap<string, string>,
   modelOrigin?: ModelOrigin,
+  media?: ResolvedMedia,
 ): ModelMessage[] {
   if (message.info.role === "assistant" && message.info.finish === "error") {
     const content = selectFailedHistoryText(message);
@@ -93,6 +106,7 @@ function serializeMessageForLlm(
       parts.filter((part) => !isInterruptionFactPart(part)),
       activeReasoningByMessageId,
       modelOrigin,
+      media,
     );
     const interruption = selectActiveInterruptionText(parts);
     // The accepted native body and tool roundtrip remain intact. A later
@@ -121,6 +135,24 @@ function serializeMessageForLlm(
     ];
   }
 
+  if (
+    message.info.role === "user" &&
+    media?.size &&
+    parts.some(
+      (part) => part.type === "text" && !part.ignored && media.has(part.id),
+    )
+  ) {
+    const content = parts.flatMap((part) => {
+      if (part.type !== "text" || part.ignored) return [];
+      const value = contentWithMedia(part.text, part, media);
+      return typeof value === "string"
+        ? value
+          ? [{ type: "text" as const, text: value }]
+          : []
+        : value;
+    });
+    return [{ role: "user", content }];
+  }
   const content = textContentFromParts(parts);
   if (content === "") {
     return [];
@@ -134,6 +166,7 @@ function serializeAssistantMessage(
   parts: readonly Part[],
   activeReasoningByMessageId?: ReadonlyMap<string, string>,
   modelOrigin?: ModelOrigin,
+  media?: ResolvedMedia,
 ): ModelMessage[] {
   const projectedToolParts = parts.filter(isToolPart);
   const content = textContentFromParts(parts);
@@ -215,7 +248,7 @@ function serializeAssistantMessage(
     ...projectedToolParts.map((part) => ({
       role: "tool" as const,
       callId: part.callId,
-      content: toolResultContent(part),
+      content: contentWithMedia(toolResultContent(part), part, media),
       ...(part.state.status === "completed" ? {} : { isError: true }),
     })),
   ];

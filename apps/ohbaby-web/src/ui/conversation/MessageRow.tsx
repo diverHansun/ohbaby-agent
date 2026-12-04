@@ -9,6 +9,7 @@ import { isCompactionMessage } from "./message-text.js";
 import { OrphanToolResultCard, pairToolParts, ToolCard } from "./tool-card.js";
 import { BackgroundTaskEntry, backgroundJobId } from "./BackgroundTaskEntry.js";
 import { CollapsibleUserText } from "./CollapsibleUserText.js";
+import { MessageImages, messageImageParts } from "./MessageImages.js";
 import { SkillToken } from "../shared/SkillToken.js";
 import { skillMarkerName, splitSkillText } from "./skill-text.js";
 
@@ -51,7 +52,10 @@ export function MessageRow(props: {
         part.metadata?.kind === "lifecycle-interruption"
       ),
   );
-  const pairedParts = pairToolParts(visibleParts);
+  const imageParts = messageImageParts(props.message);
+  const pairedParts = pairToolParts(
+    visibleParts.filter((part) => part.type !== "image"),
+  );
   const firstText = pairedParts.findIndex(
     (entry) => entry.kind === "part" && entry.part.type === "text",
   );
@@ -59,127 +63,140 @@ export function MessageRow(props: {
   if (props.reasoning === undefined && visibleParts.length === 0) {
     return null;
   }
+  // Images alone: the cards, with no empty bubble under them.
+  const imagesOnly =
+    imageParts.length > 0 &&
+    plainUser &&
+    props.reasoning === undefined &&
+    props.steerState === undefined &&
+    presentation.fromParent !== true &&
+    !visibleParts.some((part) => part.type === "text" && part.text !== "");
   return (
     <article
       aria-label={`${messageRoleLabel(props.message.role)} message`}
       className={`ohb-message ohb-message-${props.message.role}${isCompaction ? " ohb-message-compaction" : ""}`}
     >
-      <div
-        className={`ohb-message-body ${
-          isUser ? "ohb-message-user-bubble" : "ohb-message-assistant-bare"
-        }`}
-      >
-        {props.steerState ? (
-          <small role="status">
-            {props.steerState === "unconfirmed"
-              ? "Processing unconfirmed"
-              : "Not processed"}
-          </small>
-        ) : null}
-        {isUser && presentation.fromParent ? (
-          <div className="ohb-parent-source">
-            From parent
-            {delegation?.status === "queued" ? <span>Queued</span> : null}
-          </div>
-        ) : null}
-        {props.reasoning ? (
-          <ReasoningDetails
-            open={!props.reasoning.folded}
-            label="Thought"
-            hidden={props.reasoningHidden}
-            id={
-              props.reasoningIdPrefix
-                ? `${props.reasoningIdPrefix}-live`
-                : undefined
-            }
-            text={props.reasoning.content}
-          />
-        ) : null}
-        {plainUser ? (
-          <CollapsibleUserText
-            expandSignal={props.expandSignal}
-            rich={presentation.fromParent === true}
-          >
-            {presentation.fromParent ? (
-              visibleParts.map((part, index) =>
-                part.type === "text" ? (
-                  <MarkdownBlock
-                    key={`${props.message.id}-${messagePartKey(visibleParts, index)}`}
-                    text={part.text}
-                    fileLinks
-                    loadImage={props.loadImage}
-                    remoteImages
-                  />
-                ) : null,
-              )
-            ) : (
-              <UserText parts={visibleParts} />
-            )}
-          </CollapsibleUserText>
-        ) : null}
-        {(plainUser ? [] : pairedParts).map((entry, index) => {
-          if (entry.kind === "tool") {
-            const custom = presentation.renderTool?.(
-              props.message,
-              entry.call,
-              entry.result,
-            );
-            if (custom !== undefined)
-              return (
-                <div key={`${props.message.id}-tool-${entry.call.id}`}>
-                  {custom}
-                </div>
-              );
-            const jobId = backgroundJobId(entry.call, entry.result);
-            if (jobId)
-              return (
-                <div
-                  className="ohb-delegation"
-                  key={`${props.message.id}-tool-${entry.call.id}`}
-                >
-                  <ToolCard call={entry.call} result={entry.result} />
-                  <BackgroundTaskEntry jobId={jobId} />
-                </div>
-              );
-            return (
-              <ToolCard
-                call={entry.call}
-                key={`${props.message.id}-tool-${entry.call.id}`}
-                result={entry.result}
-              />
-            );
-          }
-          if (entry.kind === "orphan-result") {
-            return (
-              <OrphanToolResultCard
-                key={`${props.message.id}-orphan-result-${entry.result.callId}`}
-                result={entry.result}
-              />
-            );
-          }
-          return (
-            <Fragment
-              key={`${props.message.id}-${messagePartKey(visibleParts, entry.sourceIndex)}`}
+      {imageParts.length === 0 ? null : (
+        <MessageImages messageId={props.message.id} parts={imageParts} />
+      )}
+      {imagesOnly ? null : (
+        <div
+          className={`ohb-message-body ${
+            isUser ? "ohb-message-user-bubble" : "ohb-message-assistant-bare"
+          }`}
+        >
+          {props.steerState ? (
+            <small role="status">
+              {props.steerState === "unconfirmed"
+                ? "Processing unconfirmed"
+                : "Not processed"}
+            </small>
+          ) : null}
+          {isUser && presentation.fromParent ? (
+            <div className="ohb-parent-source">
+              From parent
+              {delegation?.status === "queued" ? <span>Queued</span> : null}
+            </div>
+          ) : null}
+          {props.reasoning ? (
+            <ReasoningDetails
+              open={!props.reasoning.folded}
+              label="Thought"
+              hidden={props.reasoningHidden}
+              id={
+                props.reasoningIdPrefix
+                  ? `${props.reasoningIdPrefix}-live`
+                  : undefined
+              }
+              text={props.reasoning.content}
+            />
+          ) : null}
+          {plainUser ? (
+            <CollapsibleUserText
+              expandSignal={props.expandSignal}
+              rich={presentation.fromParent === true}
             >
-              {index === firstText ? props.beforeText : null}
-              <MessagePart
-                isStreaming={isStreaming}
-                rich={props.message.role === "assistant" && !isCompaction}
-                part={entry.part}
-                loadImage={props.loadImage}
-                hidden={
-                  entry.part.type === "reasoning" && props.reasoningHidden
-                }
-                id={
-                  entry.part.type === "reasoning" && props.reasoningIdPrefix
-                    ? `${props.reasoningIdPrefix}-${String(entry.sourceIndex)}`
-                    : undefined
-                }
-              />
-            </Fragment>
-          );
-        })}
-      </div>
+              {presentation.fromParent ? (
+                visibleParts.map((part, index) =>
+                  part.type === "text" ? (
+                    <MarkdownBlock
+                      key={`${props.message.id}-${messagePartKey(visibleParts, index)}`}
+                      text={part.text}
+                      fileLinks
+                      loadImage={props.loadImage}
+                      remoteImages
+                    />
+                  ) : null,
+                )
+              ) : (
+                <UserText parts={visibleParts} />
+              )}
+            </CollapsibleUserText>
+          ) : null}
+          {(plainUser ? [] : pairedParts).map((entry, index) => {
+            if (entry.kind === "tool") {
+              const custom = presentation.renderTool?.(
+                props.message,
+                entry.call,
+                entry.result,
+              );
+              if (custom !== undefined)
+                return (
+                  <div key={`${props.message.id}-tool-${entry.call.id}`}>
+                    {custom}
+                  </div>
+                );
+              const jobId = backgroundJobId(entry.call, entry.result);
+              if (jobId)
+                return (
+                  <div
+                    className="ohb-delegation"
+                    key={`${props.message.id}-tool-${entry.call.id}`}
+                  >
+                    <ToolCard call={entry.call} result={entry.result} />
+                    <BackgroundTaskEntry jobId={jobId} />
+                  </div>
+                );
+              return (
+                <ToolCard
+                  call={entry.call}
+                  key={`${props.message.id}-tool-${entry.call.id}`}
+                  result={entry.result}
+                />
+              );
+            }
+            if (entry.kind === "orphan-result") {
+              return (
+                <OrphanToolResultCard
+                  key={`${props.message.id}-orphan-result-${entry.result.callId}`}
+                  result={entry.result}
+                />
+              );
+            }
+            return (
+              <Fragment
+                key={`${props.message.id}-${messagePartKey(visibleParts, entry.sourceIndex)}`}
+              >
+                {index === firstText ? props.beforeText : null}
+                <MessagePart
+                  isStreaming={isStreaming}
+                  rich={props.message.role === "assistant" && !isCompaction}
+                  part={entry.part}
+                  loadImage={props.loadImage}
+                  hidden={
+                    entry.part.type === "reasoning" && props.reasoningHidden
+                  }
+                  id={
+                    entry.part.type === "reasoning" && props.reasoningIdPrefix
+                      ? `${props.reasoningIdPrefix}-${String(entry.sourceIndex)}`
+                      : undefined
+                  }
+                />
+              </Fragment>
+            );
+          })}
+        </div>
+      )}
       {props.actions}
     </article>
   );
@@ -280,8 +297,11 @@ function MessagePart(props: {
   readonly loadImage?: MarkdownImageLoader;
   readonly hidden?: boolean;
   readonly id?: string;
-}): ReactElement {
+}): ReactElement | null {
   switch (props.part.type) {
+    case "image":
+      // Shown as cards above the message body (MessageImages).
+      return null;
     case "text":
       return props.isStreaming ? (
         <StreamingMarkdown text={props.part.text} math={props.rich} fileLinks />

@@ -636,3 +636,14 @@
 .ohb-fork-icon {
   transform: rotate(90deg);
 }
+
+/* A sent message's images: cards above its bubble, right-aligned with it. */
+.ohb-message-images {
+  justify-content: flex-end;
+  margin-bottom: 6px;
+  max-width: 76%;
+}
+
+.ohb-message-pending > .ohb-message-images {
+  margin-left: auto;
+}

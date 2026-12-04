@@ -736,4 +736,8 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
     version: "033_shell_job_promoted_at",
     sql: `ALTER TABLE shell_job ADD COLUMN promoted_at INTEGER;`,
   },
+  {
+    version: "034_prompt_images",
+    sql: "ALTER TABLE prompt_submission ADD COLUMN images TEXT;",
+  },
 ];

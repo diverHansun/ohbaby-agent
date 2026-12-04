@@ -9,6 +9,7 @@ import { createEditTool } from "./edit.js";
 import { createGlobTool } from "./glob.js";
 import { createGrepTool } from "./grep.js";
 import { createListTool } from "./list.js";
+import { createViewImageTool } from "./view-image.js";
 import { createReadTool } from "./read.js";
 import { createWriteTool } from "./write.js";
 import {
@@ -49,6 +50,7 @@ export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
     });
   const tools = [
     createReadTool(versions),
+    createViewImageTool(),
     createListTool(),
     createGlobTool(),
     createGrepTool(),

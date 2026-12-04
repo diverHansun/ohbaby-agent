@@ -66,6 +66,7 @@ import type {
 } from "./prompt.js";
 
 export interface SubmitPromptOptions {
+  readonly images?: readonly import("./prompt-images.js").UiPromptImage[];
   readonly namingSource?: import("./prompt.js").UiPromptNamingSource;
   readonly reasoning?: UiReasoningConfig;
   readonly modelEntryId?: string;
@@ -179,6 +180,18 @@ export interface UiQueryClient
     Partial<UiSessionRecoveryClient>,
     Partial<UiSubagentReadClient>,
     Partial<Pick<UiSubagentInstanceClient, "listSubagentInstances">> {
+  /** Local daemon source for the authenticated, message-scoped image preview. */
+  readPromptImage?(
+    sessionId: string,
+    messageId: string,
+    imageId: string,
+  ): Promise<
+    | {
+        readonly mimeType: string;
+        readonly bytes: Uint8Array;
+      }
+    | undefined
+  >;
   listSideChats(input: { readonly mainSessionId: string }): Promise<{
     readonly sideChats: readonly UiSideChatEntry[];
   }>;

@@ -30,6 +30,8 @@ export function UserMessageEditor(props: {
   readonly initialSkill: string | null;
   /** The request after the token, or the whole text without one. */
   readonly initialText: string;
+  /** Rewinding preserves the original image attachments. */
+  readonly hasImages?: boolean;
   /** What Send will do besides sending, joined by " · ". */
   readonly hints: readonly string[];
   /** The command catalog, for the skills-only palette. */
@@ -65,8 +67,9 @@ export function UserMessageEditor(props: {
   useLayoutEffect(() => {
     if (textarea.current) fitComposerTextarea(textarea.current, TEXTAREA_FIT);
   }, [text, skill]);
-  // A token alone is something to send.
-  const canSend = (skill !== null || text.trim() !== "") && !sending;
+  const canSend =
+    (skill !== null || text.trim() !== "" || props.hasImages === true) &&
+    !sending;
   const send = (): void => {
     if (!canSend) return;
     setSending(true);

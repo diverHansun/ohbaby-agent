@@ -1,5 +1,6 @@
 import type {
   ChangeEvent,
+  ClipboardEvent,
   KeyboardEvent,
   ReactElement,
   ReactNode,
@@ -41,6 +42,10 @@ export function ComposerInput(props: {
   readonly queueError: string | null;
   readonly queuedEdit: QueuedEditState | null;
   readonly controls: ReactNode;
+  /** Attached images, above the text. */
+  readonly attachments?: ReactNode;
+  readonly attachError?: string | null;
+  readonly onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
 }): ReactElement {
   const { slash, queuedEdit } = props;
   return (
@@ -57,6 +62,7 @@ export function ComposerInput(props: {
           selectedIndex={slash.selectedIndex}
         />
       ) : null}
+      {props.attachments}
       <div className="ohb-composer-text">
         <SkillTokenField skillName={props.skillName ?? null}>
           <textarea
@@ -67,6 +73,7 @@ export function ComposerInput(props: {
               props.onChange(event.target.value);
             }}
             onKeyDown={props.onKeyDown}
+            onPaste={props.onPaste}
             placeholder={props.skillName ? "" : props.placeholder}
             ref={props.textareaRef}
             rows={1}
@@ -74,7 +81,7 @@ export function ComposerInput(props: {
           />
         </SkillTokenField>
       </div>
-      {slash.error || props.queueError || queuedEdit ? (
+      {slash.error || props.queueError || props.attachError || queuedEdit ? (
         <div className="ohb-composer-feedback">
           {slash.error ? (
             <span className="ohb-slash-error">
@@ -84,6 +91,11 @@ export function ComposerInput(props: {
           {props.queueError ? (
             <span className="ohb-slash-error">
               {readableError(props.queueError)}
+            </span>
+          ) : null}
+          {props.attachError ? (
+            <span className="ohb-slash-error" role="alert">
+              {props.attachError}
             </span>
           ) : null}
           {queuedEdit ? (

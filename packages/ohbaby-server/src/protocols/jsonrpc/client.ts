@@ -480,7 +480,9 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     const result = await this.rpc<
       Awaited<ReturnType<UiBackendClient["submitPromptAccepted"]>> &
         UiPermissionBinding
-    >("submitPromptAccepted", [text, options]);
+    >("submitPromptAccepted", [text, options], {
+      imageSubmit: !!options?.images?.length,
+    });
     this.adoptPermissionBinding(result, epoch);
     return result;
   }
@@ -738,6 +740,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     options: {
       readonly signal?: AbortSignal;
       readonly skipInitialize?: boolean;
+      readonly imageSubmit?: boolean;
     } = {},
   ): Promise<T> {
     this.assertOpen();
@@ -753,12 +756,15 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     });
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.baseUrl}/api/rpc`, {
-        body: JSON.stringify(request),
-        headers: this.requestHeaders({ "content-type": "application/json" }),
-        method: "POST",
-        signal: options.signal,
-      });
+      response = await this.fetchImpl(
+        `${this.baseUrl}/api/rpc${options.imageSubmit ? "/prompt-images" : ""}`,
+        {
+          body: JSON.stringify(request),
+          headers: this.requestHeaders({ "content-type": "application/json" }),
+          method: "POST",
+          signal: options.signal,
+        },
+      );
     } catch (error) {
       if (
         (method === "executeCommand" ||

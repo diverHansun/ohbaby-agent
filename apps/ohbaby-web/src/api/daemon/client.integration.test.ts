@@ -139,7 +139,7 @@ describe("ohbaby-web daemon client", () => {
           }),
         );
       }
-      if (url.endsWith("/v1/prompts")) {
+      if (url.endsWith("/v1/prompts") || url.endsWith("/v1/prompts/images")) {
         return Promise.resolve(
           Response.json(
             {
@@ -393,6 +393,21 @@ describe("ohbaby-web daemon client", () => {
     expect(requests.at(-1)?.headers.get("authorization")).toBe(
       "Bearer token_1",
     );
+    // Browser-read images travel inline as raw base64; no client path.
+    await client.submitPromptAccepted("", {
+      clientRequestId: "request_1",
+      sessionId: "session_1",
+      images: [{ name: "a.png", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+    });
+    expect(new URL(String(requests.at(-1)?.url)).pathname).toBe(
+      "/v1/prompts/images",
+    );
+    expect(JSON.parse(String(requests.at(-1)?.body))).toEqual({
+      clientRequestId: "request_1",
+      sessionId: "session_1",
+      text: "",
+      images: [{ name: "a.png", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+    });
     await expect(client.waitForPrompt(receipt.promptId)).resolves.toMatchObject(
       { prompt: { status: "succeeded" } },
     );

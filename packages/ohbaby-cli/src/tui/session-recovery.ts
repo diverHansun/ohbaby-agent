@@ -7,6 +7,7 @@ import {
   type SessionSyncState,
   type UiEvent,
   type UiPromptReceipt,
+  type UiPromptImage,
   type UiReasoningConfig,
   type UiSessionControl,
   type UiSessionScope,
@@ -86,6 +87,7 @@ export interface TuiSessionRecovery {
     text: string,
     reasoning?: UiReasoningConfig,
     modelEntryId?: string,
+    images?: readonly UiPromptImage[],
   ): Promise<UiPromptReceipt>;
   dispose(): void;
 }
@@ -774,6 +776,7 @@ export function createTuiSessionRecovery(options: {
       text: string,
       reasoning?: UiReasoningConfig,
       modelEntryId?: string,
+      images?: readonly UiPromptImage[],
     ): Promise<UiPromptReceipt> {
       if (
         state.pending.some((item) =>
@@ -807,6 +810,8 @@ export function createTuiSessionRecovery(options: {
           sessionId: pending.sessionId,
           reasoning,
           ...(modelEntryId ? { modelEntryId } : {}),
+          // Bytes travel only in this request; pending receipts keep identity alone.
+          ...(images && images.length > 0 ? { images } : {}),
         });
         submissionsInFlight.delete(pending.clientRequestId);
         submissionSelections.delete(pending.clientRequestId);

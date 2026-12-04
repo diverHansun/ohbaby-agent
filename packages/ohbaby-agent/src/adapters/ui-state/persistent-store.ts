@@ -1,3 +1,4 @@
+import { uiPromptImageParts } from "../../services/prompt-images.js";
 import { isLocalPrimarySession } from "../../services/session/types.js";
 import { projectToolResultDetails } from "./tool-result-details.js";
 import {
@@ -164,6 +165,7 @@ function partToUiParts(part: Part): UiMessagePart[] {
         type: "text",
         metadata: part.metadata,
       },
+      ...uiPromptImageParts(part.media),
     ];
   }
   if (part.type === "reasoning") {

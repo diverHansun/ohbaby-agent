@@ -228,6 +228,7 @@ export const schema = {
     sessionId: "session_id",
     userMessageId: "user_message_id",
     text: "text",
+    images: "images",
     namingSource: "naming_source",
     titleExpected: "title_expected",
     status: "status",

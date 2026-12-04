@@ -616,6 +616,8 @@ function renderSingleMessagePart(
         : wrapAnsi(part.text, partWidth).join("\n");
     case "reasoning":
       return part.saveState === "failed" ? "Reasoning could not be saved" : "";
+    case "image":
+      return wrapAnsi(`[image: ${part.name}]`, partWidth).join("\n");
     case "tool-call":
     case "tool-result":
       return wrapAnsi(renderToolPart(part), partWidth).join("\n");
@@ -644,6 +646,7 @@ function pairedPartColor(
         ? theme.status.error
         : theme.reasoning;
     case "text":
+    case "image":
       return undefined;
   }
 }

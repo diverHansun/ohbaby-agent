@@ -73,10 +73,10 @@ export function parseRewindSessionInput(
       "promptId must be a nonempty string",
     );
   if (body.text === undefined) return { sessionId, promptId: body.promptId };
-  if (typeof body.text !== "string" || !body.text.trim())
+  if (typeof body.text !== "string")
     return invalidSessionInput(
       REWIND_TARGET_INVALID_ERROR_CODE,
-      "text must be a nonempty string",
+      "text must be a string",
     );
   return { sessionId, promptId: body.promptId, text: body.text };
 }

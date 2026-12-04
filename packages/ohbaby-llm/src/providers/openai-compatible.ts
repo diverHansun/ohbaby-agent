@@ -4,6 +4,7 @@ import { sanitizeReplayToolName } from "./tool-name.js";
 import { normalizeReplayToolCallIds } from "./tool-call-id.js";
 import { sanitizeWirePayload } from "./sanitize-unicode.js";
 import { ProviderStreamEofError } from "./stream-errors.js";
+import { audioDataUrl, toolMediaLabel } from "./media-parts.js";
 import { toolResultText } from "./tool-result-text.js";
 import { ModelRequestValidationError } from "./request-validation-error.js";
 import OpenAI, { APIUserAbortError } from "openai";
@@ -19,6 +20,7 @@ import type {
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
   ModelMessage,
+  ModelToolPart,
 } from "./types.js";
 import {
   nativeOutputForMessage,
@@ -81,9 +83,7 @@ function buildRequestParams(
   const opaque = new Map<object, true>();
   const params: PromptCacheWireParams = {
     model: request.model,
-    messages: normalizeReplayToolCallIds(request.messages, origin).map(
-      (message) => projectMessage(message, origin, opaque, declaredNames),
-    ),
+    messages: projectMessages(request.messages, origin, opaque, declaredNames),
     ...(request.temperature !== undefined
       ? { temperature: request.temperature }
       : {}),
@@ -114,6 +114,51 @@ function buildRequestParams(
   return sanitizeWirePayload(params, opaque);
 }
 
+function projectMessages(
+  history: readonly ModelMessage[],
+  origin: ModelOrigin,
+  opaque: Map<object, true>,
+  declaredNames: ReadonlySet<string>,
+): ChatCompletionMessageParam[] {
+  const result: ChatCompletionMessageParam[] = [];
+  let sidecar: ModelToolPart[] = [];
+  const flush = (): void => {
+    if (sidecar.length) {
+      result.push(
+        projectMessage(
+          { role: "user", content: sidecar },
+          origin,
+          opaque,
+          declaredNames,
+        ),
+      );
+      sidecar = [];
+    }
+  };
+  for (const message of normalizeReplayToolCallIds(history, origin)) {
+    if (message.role !== "tool") flush();
+    if (message.role === "tool" && typeof message.content !== "string") {
+      const media = message.content.filter((part) => part.type !== "text");
+      if (media.length) {
+        const text = message.content.filter((part) => part.type === "text");
+        result.push(
+          projectMessage(
+            { ...message, content: text.length ? text : toolResultText("") },
+            origin,
+            opaque,
+            declaredNames,
+          ),
+        );
+        sidecar.push(toolMediaLabel(message.callId), ...media);
+        continue;
+      }
+    }
+    result.push(projectMessage(message, origin, opaque, declaredNames));
+  }
+  flush();
+  return result;
+}
+
 function projectMessage(
   message: ModelMessage,
   origin: ModelOrigin,
@@ -131,16 +176,30 @@ function projectMessage(
     throw new Error("Unsupported legacy model message for Chat provider.");
   }
   const content = Array.isArray(message.content)
-    ? message.content.map((part: object) =>
-        Object.fromEntries(
+    ? message.content.map((part: ModelToolPart | object) => {
+        // DashScope's compatible endpoint expects the audio MIME in a data URL.
+        if (
+          "type" in part &&
+          part.type === "input_audio" &&
+          /^dashscope(?:-[a-z0-9-]+)?\.aliyuncs\.com$/u.test(
+            new URL(origin.endpoint).hostname,
+          )
+        ) {
+          const audio = part;
+          return {
+            type: audio.type,
+            input_audio: { ...audio.input_audio, data: audioDataUrl(audio) },
+          };
+        }
+        return Object.fromEntries(
           Object.entries(part)
             .filter(([key]) => key !== "source")
             .map(([key, value]) => [
               key === "cacheControl" ? "cache_control" : key,
               value,
             ]),
-        ),
-      )
+        );
+      })
     : message.content;
   if (message.role === "tool")
     return {

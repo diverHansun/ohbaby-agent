@@ -462,6 +462,14 @@ function withStartupRecovery(
       await ready();
       return client.listCommands(query);
     },
+    async readPromptImage(
+      sessionId,
+      messageId,
+      imageId,
+    ): ReturnType<NonNullable<UiBackendClient["readPromptImage"]>> {
+      await ready();
+      return client.readPromptImage(sessionId, messageId, imageId);
+    },
     async submitPromptAccepted(
       text,
       submitOptions,

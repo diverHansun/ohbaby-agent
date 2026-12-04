@@ -1,5 +1,6 @@
 import {
   activeModelBudgetProfiles,
+  mediaCapabilitiesFor,
   normalizedEndpoint,
   type LLMClientInstance,
 } from "ohbaby-llm";
@@ -55,6 +56,7 @@ export function createRunModel(
     client,
     tokenCounter,
     summaryClient: createContextSummaryClient(client),
+    mediaCapabilities: mediaCapabilitiesFor(client.config),
     ...(summaryOutputLimit === undefined ? {} : { summaryOutputLimit }),
     modelOrigin: Object.freeze({
       provider: client.config.provider,

@@ -184,7 +184,20 @@ describe("anthropic provider", () => {
       model: "test",
       system: "first\n\nsecond",
       messages: [
-        { role: "user", content: "keep" },
+        {
+          role: "user",
+          content: [
+            {
+              type: "image",
+              source: { type: "url", url: "https://example.test/a.png" },
+            },
+            { type: "text", text: "keep" },
+            {
+              type: "audio",
+              source: { type: "base64", media_type: "audio/wav", data: "AA==" },
+            },
+          ],
+        },
         {
           role: "assistant",
           content: [
@@ -202,6 +215,75 @@ describe("anthropic provider", () => {
     expect(messages).toEqual(before);
   });
 
+  it("puts tool images inside the originating result and extended media after all tool_result blocks", async () => {
+    const provider = createAnthropicProvider({
+      id: "test",
+      apiKey: "test",
+      baseUrl: "http://localhost:1",
+    });
+    const create = vi
+      .spyOn(provider.client.messages, "create")
+      .mockResolvedValue(createRawStream([]));
+    const image = {
+      type: "image_url",
+      image_url: { url: "data:image/png;base64,AQ==" },
+    } as const;
+    const video = {
+      type: "video_url",
+      video_url: { url: "data:video/mp4;base64,Ag==" },
+    } as const;
+    const audio = {
+      type: "input_audio",
+      input_audio: { format: "wav", data: "Aw==" },
+    } as const;
+    await provider.streamResponse({
+      model: "test",
+      maxTokens: 32,
+      promptCache: { strategy: "observe-only", reason: "test" },
+      messages: [
+        { role: "user", content: [image, audio, video] },
+        { role: "tool", callId: "one", content: [image, audio] },
+        { role: "tool", callId: "two", content: [video] },
+      ],
+    });
+    const imageBlock = {
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data: "AQ==" },
+    };
+    const audioBlock = {
+      type: "audio",
+      source: { type: "base64", media_type: "audio/wav", data: "Aw==" },
+    };
+    const videoBlock = {
+      type: "video",
+      source: { type: "base64", media_type: "video/mp4", data: "Ag==" },
+    };
+    const one = { type: "text", text: "Media returned by tool call one:" };
+    const two = { type: "text", text: "Media returned by tool call two:" };
+    expect(create.mock.calls[0]?.[0].messages).toEqual([
+      { role: "user", content: [imageBlock, audioBlock, videoBlock] },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "one",
+            content: [one, imageBlock],
+          },
+          {
+            type: "tool_result",
+            tool_use_id: "two",
+            content: "(no tool output)",
+          },
+          one,
+          audioBlock,
+          two,
+          videoBlock,
+        ],
+      },
+    ]);
+  });
+
   it.each<ModelMessage>([
     { role: "system", content: [] },
     { role: "developer", content: [] },
@@ -209,9 +291,7 @@ describe("anthropic provider", () => {
     { role: "assistant", content: [] },
     {
       role: "user",
-      content: [
-        { type: "image_url", image_url: { url: "https://example.test/a.png" } },
-      ],
+      content: [{ type: "file", file: {} }],
     },
     { role: "assistant", content: [{ type: "refusal", refusal: "no" }] },
   ])("still rejects non-tool arrays without a text block: %j", (message) => {

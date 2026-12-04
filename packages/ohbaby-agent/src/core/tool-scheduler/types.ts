@@ -1,3 +1,4 @@
+import type { SessionMediaRef } from "../message/types.js";
 import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { ToolCleanupState } from "./run-cleanup.js";
 import type { ShellAnalysisResult } from "../../shell/analysis/types.js";
@@ -93,6 +94,8 @@ export interface ToolExecutionEnvironment {
 }
 
 export interface ToolExecutionContext {
+  readonly mediaCapabilities?: import("ohbaby-llm").MediaCapabilities;
+  readonly mediaProtocol?: import("ohbaby-llm").InterfaceProviderKind;
   /** Available to registered Bash after the role's task controls are resolved. */
   readonly canManageBackgroundShellJobs?: boolean;
   /** Registered Bash calls this when the job belongs to the background registry. */
@@ -117,6 +120,7 @@ export interface ToolExecutionContext {
 }
 
 export interface ToolExecutionResult {
+  readonly media?: readonly SessionMediaRef[];
   /** Actual invocation outcome supplied by a tool that owns its terminal lifecycle. */
   readonly executionOutcome?: ToolExecutionObservation["outcome"];
   readonly output?: string;
@@ -160,6 +164,8 @@ export interface ToolResolutionScope {
 }
 
 export interface ToolCallRequest {
+  readonly mediaCapabilities?: import("ohbaby-llm").MediaCapabilities;
+  readonly mediaProtocol?: import("ohbaby-llm").InterfaceProviderKind;
   readonly parseError?: string;
   readonly rawArgumentsExcerpt?: string;
   /** Actual execution identity; absent only for standalone noninteractive calls. */
@@ -228,6 +234,7 @@ export interface BatchToolCallRequest {
 }
 
 export interface ToolCallResult {
+  readonly media?: readonly SessionMediaRef[];
   readonly executionOutcome?: ToolExecutionObservation["outcome"];
   readonly callId: string;
   readonly status: FinalToolCallStatus;
