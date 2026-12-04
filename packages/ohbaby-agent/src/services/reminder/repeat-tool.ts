@@ -41,8 +41,8 @@ function hasUnparseableArguments(part: ToolPart): boolean {
 }
 
 const advice = {
-  3: ". Before calling it again, state in one sentence what new information you expect the next call to give you. If it would not tell you anything the previous result did not, use the result you already have and take a different next step.",
-  5: ", and it is not making progress. Pick exactly one of the following and say which before acting: (1) Run the cheapest check that could prove your current approach wrong. (2) Ask the user for the specific information or decision you need. (3) Finish with your best answer from the evidence you already have, and list what is still uncertain.",
+  3: ". Check the last result. Repeat the call only if the task requires it or you expect a different result.",
+  5: ". Review the results so far. If you have met the user's requirements, answer as requested. If more repetitions are required, continue. Otherwise, try a different approach or tell the user what is blocking you.",
   8: ". Stop calling tools and write your final response now. Cover what is blocking you, each approach you tried and what it showed, and what you need from the user to continue.",
 } as const;
 

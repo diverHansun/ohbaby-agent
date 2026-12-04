@@ -47,7 +47,7 @@ Context 不访问 MCP registry、UI state 或 Provider transport；这些 adapte
 8. Lifecycle 更新 scoped calibration；adapter 更新 primary UI tracker
 ```
 
-主代理和子代理在准备下一步时都会检查本 run 的工具调用。相同调用连续出现 3、5、8 次时，`repeat-tool` 各提醒一次。去重依据是本 run、这一串调用的首个工具部分 ID 和提醒档位。
+主代理和子代理在准备下一步时都会检查本 run 的工具调用。相同调用连续出现 3、5、8 次时，`repeat-tool` 各提醒一次。第 3 次请模型先检查上次结果，第 5 次请它判断是否已经满足用户要求。需要继续就执行下一步，满足要求就按用户指定的格式回答。第 8 次要求停止调用工具并收尾。去重依据是本 run、这一串调用的首个工具部分 ID 和提醒档位。
 
 关键不变量：步骤 5 与 6 的 `{ messages, tools }` 深等价；步骤 3 的 snapshot 在同一 run 内不刷新。
 

@@ -154,9 +154,11 @@ describe("repeated tool calls", () => {
           `\`A\` with the same arguments ${String(count)} times in a row`,
         );
         expect(actual[0].text).toContain(
-          { 3: "one sentence", 5: "Pick exactly one", 8: "Stop calling tools" }[
-            tier
-          ],
+          {
+            3: "Check the last result",
+            5: "answer as requested",
+            8: "Stop calling tools",
+          }[tier],
         );
       }
     },
