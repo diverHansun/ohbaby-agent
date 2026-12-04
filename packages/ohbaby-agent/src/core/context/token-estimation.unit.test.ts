@@ -87,7 +87,16 @@ it("records canonical totals and all seven buckets after retiring Chat measureme
     1,
     -1,
   );
-  const preambleTokens = estimateTokensForText(preamble);
+  // The counter rounds the entire text once, including the checkpoint.
+  const wireText = [...request.messages, request.tools]
+    .map((item) => JSON.stringify(item))
+    .join("\n");
+  const summary = request.messages.find(
+    (m) =>
+      typeof m.content === "string" &&
+      m.content.startsWith(CONTEXT_SUMMARY_PREAMBLE),
+  );
+  if (!summary) throw new Error("expected a rendered checkpoint");
   expect(estimatePreparedRequestHeuristic(request, characterCounter())).toBe(
     1233 + preamble.length,
   );
@@ -106,7 +115,7 @@ it("records canonical totals and all seven buckets after retiring Chat measureme
     estimatePreparedRequestHeuristic(request, {
       estimateTokens: estimateTokensForText,
     }),
-  ).toBe(317 + preambleTokens);
+  ).toBe(estimateTokensForText(wireText));
   expect(
     estimateContextOccupancyComposition(input, {
       estimateTokens: estimateTokensForText,
@@ -117,7 +126,7 @@ it("records canonical totals and all seven buckets after retiring Chat measureme
     mcp: 37,
     skills: 35,
     conversation: 80,
-    "summarized-conversation": 21 + preambleTokens,
+    "summarized-conversation": estimateTokensForText(JSON.stringify(summary)),
     "subagent-exchanges": 56,
   });
 });

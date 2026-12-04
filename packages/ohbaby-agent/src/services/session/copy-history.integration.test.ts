@@ -730,6 +730,82 @@ describe("copySessionHistory", () => {
       expect(copied).not.toContain(old);
   });
 
+  it("restores earlier user quotes on upgrading a legacy summary and preserves them only in forks after compaction", async () => {
+    run("original-run", 1);
+    message("original", "original-run", 1);
+    part("original", "text", {
+      text: "Keep the public interface unchanged.",
+      time: { compacted: 3 },
+    });
+    message("old-summary", null, 3, "assistant", { agent: "context" });
+    part("old-summary", "text", {
+      text: "Legacy checkpoint",
+      synthetic: true,
+      metadata: { kind: "context-summary" },
+    });
+    const before = JSON.stringify(await modelMessages(main));
+    expect(before).toContain("Legacy checkpoint");
+    expect(before).not.toContain("<earlier_user_messages>");
+    expect(before).not.toContain("Keep the public interface unchanged.");
+
+    for (let i = 0; i < 8; i++) {
+      const id = "old-output-" + String(i);
+      message(id, null, i + 4, "assistant");
+      part(id, "text", { text: id + "x".repeat(5500) });
+    }
+    const bus = createBus();
+    const manager = createContextManager({
+      bus,
+      messageManager: createMessageManager({
+        bus,
+        store: createDatabaseMessageStore(),
+        now: () => 100,
+      }),
+      systemPromptProvider: { build: () => Promise.resolve("system") },
+      now: () => 100,
+    });
+    const result = await manager.compact(main, {
+      modelId: "test-model",
+      toolNames: [],
+      tools: undefined,
+      isSubagent: false,
+      directory: "/work",
+      force: true,
+      runModel: {
+        entryId: "test-model",
+        tokenCounter: {
+          estimateTokens: (text) => text.length,
+          getLimit: () => 128000,
+        },
+        summaryClient: {
+          generateSummary: (input) =>
+            Promise.resolve({
+              text: "Current checkpoint",
+              summaryMessageId: input.summaryMessageId,
+              requests: [],
+            }),
+        },
+      },
+    });
+    expect(result.status).toBe("compacted");
+    run("after-checkpoint", 120);
+    message("later-question", "after-checkpoint", 120);
+    part("later-question", "text", { text: "Continue the work" });
+    const current = await modelMessages(main);
+    expect(JSON.stringify(current)).toContain("<earlier_user_messages>");
+    expect(
+      JSON.stringify(current).split("Keep the public interface unchanged."),
+    ).toHaveLength(2);
+    expect(
+      await modelMessages((await copy("after-checkpoint")).sessionId),
+    ).toEqual(current);
+    const older = JSON.stringify(
+      await modelMessages((await copy("original-run")).sessionId),
+    );
+    expect(older).toContain("Keep the public interface unchanged.");
+    expect(older).not.toContain("<earlier_user_messages>");
+  });
+
   it("restores only compaction marks committed by the cut, keeping summaries in model order", async () => {
     run("early", 1);
     message("m1", "early", 1);

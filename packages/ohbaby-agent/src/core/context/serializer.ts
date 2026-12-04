@@ -28,7 +28,7 @@ import {
   selectActiveInterruptionText,
   selectFailedHistoryText,
 } from "./failed-history.js";
-import { isSummaryMessage } from "./summary.js";
+import { isSummaryMessage, summaryUserTrailText } from "./summary.js";
 import { formatToolResultContentForModel } from "./tool-metadata-projection.js";
 
 const INTERRUPTED_TOOL_RESULT =
@@ -139,10 +139,11 @@ function serializeMessageForLlm(
     if (summary === "") {
       return [];
     }
+    const trail = summaryUserTrailText({ info: message.info, parts });
     return [
       {
         role: "user",
-        content: `${CONTEXT_SUMMARY_PREAMBLE}\n\n<context_summary>\n${summary}\n</context_summary>`,
+        content: `${CONTEXT_SUMMARY_PREAMBLE}\n\n${trail ? trail + "\n\n" : ""}<context_summary>\n${summary}\n</context_summary>`,
       },
     ];
   }

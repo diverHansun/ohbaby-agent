@@ -573,7 +573,11 @@ describe("ContextManager", () => {
     );
     expect(prepared.composition?.["system-prompt"]).toBeGreaterThan(0);
     expect(prepared.composition?.["subagent-exchanges"]).toBe(0);
-    expect(JSON.stringify(prepared.request)).not.toContain(
+    const wire = JSON.stringify(prepared.request.messages);
+    const trail =
+      /<earlier_user_messages>([\s\S]*?)<\/earlier_user_messages>/u.exec(wire);
+    expect(trail?.[1]).toContain(oldConversationMarker);
+    expect(wire.replace(trail?.[0] ?? "", "")).not.toContain(
       oldConversationMarker,
     );
     expect(JSON.stringify(prepared.request)).not.toContain(oldSubagentMarker);

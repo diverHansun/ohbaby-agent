@@ -24,7 +24,12 @@ import { isActivePart } from "./filters.js";
 import { resolveHistoryMedia, partMedia } from "./session-media-projection.js";
 import { serializeForLlm, serializeHistoryMessages } from "./serializer.js";
 import { createScopedExclusiveLane } from "./scoped-exclusive-lane.js";
-import { isSummaryMessage, partitionSummary } from "./summary.js";
+import { selectUserTrail, type UserTrail } from "./user-trail.js";
+import {
+  isSummaryMessage,
+  partitionSummary,
+  summaryUserTrailText,
+} from "./summary.js";
 import {
   estimateContextOccupancyComposition,
   estimatePreparedRequestHeuristic,
@@ -106,6 +111,7 @@ type SummaryCandidate =
       readonly modelOrigin?: AssembledContext["modelOrigin"];
       readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
       readonly preparedRequest: PreparedModelRequest;
+      readonly userTrail?: UserTrail;
       readonly sourceHistory: readonly MessageWithParts[];
       readonly media?: AssembledContext["media"];
       readonly expectedMessages: readonly MessageWithParts[];
@@ -136,6 +142,7 @@ interface RequestTail {
 }
 
 interface CompactionRequest {
+  readonly manual?: boolean;
   readonly instructions?: string;
   readonly promptCacheSessionId?: string;
   readonly request: PreparedModelRequest;
@@ -905,6 +912,7 @@ function bindModel(
 
   async function generateSummaryCandidate(
     req: AcceptedCompactionRequest,
+    keepPreviousTrail: boolean,
   ): Promise<SummaryCandidate> {
     const sourceHistory = structuredClone(req.assembled.history);
     const { summaries, nonSummary } = partitionSummary(sourceHistory);
@@ -916,7 +924,14 @@ function bindModel(
       activeReasoningByMessageId: req.activeReasoningByMessageId,
       tokenCounter: runModel.tokenCounter,
     });
-    if (cut.firstKeptIndex === 0 && summaries.length < 2)
+    const hasOldTrail = summaries.some(
+      (message) => !!summaryUserTrailText(message),
+    );
+    if (
+      cut.firstKeptIndex === 0 &&
+      summaries.length < 2 &&
+      (!hasOldTrail || keepPreviousTrail)
+    )
       return {
         status: "skipped",
         reason: "too-short",
@@ -990,6 +1005,7 @@ function bindModel(
       };
     };
     let readHistory = sourceHistory;
+    let releasedOldTrail = false;
     const reasoning = req.request.settings?.reasoning;
     const routeLimit = runModel.summaryOutputLimit;
     const outputLimit =
@@ -1015,7 +1031,7 @@ function bindModel(
       if (bodyTokens <= 0) return false;
       // Preserve the ordinary prepared bytes when no history was removed.
       const preparedRequest =
-        readHistory.length === sourceHistory.length
+        readHistory.length === sourceHistory.length && !releasedOldTrail
           ? summaryRequest(req.request, bodyTokens, req.instructions)
           : requestForSummaryHistory(req, readHistory, bodyTokens);
       const settings = preparedRequest.settings;
@@ -1082,17 +1098,38 @@ function bindModel(
           ) * getCalibrationFactor(req.sessionId, req.contextScopeId);
         if (removedTokens >= gap) break;
       }
-      if (removed.size === 0) return false;
-      readHistory = readHistory.filter(
-        (message) => !removed.has(message.info.id),
-      );
-      return (
+      const fitsSummary = (): boolean =>
         prepare() &&
         fitsRequest(
           summaryUsage(candidate.preparedRequest, req),
           candidate.preparedRequest.settings?.maxTokens ?? SUMMARY_BODY_TOKENS,
-        )
+        );
+      if (removed.size > 0) {
+        readHistory = readHistory.filter(
+          (message) => !removed.has(message.info.id),
+        );
+        if (fitsSummary()) return true;
+      }
+      if (!hasOldTrail || releasedOldTrail) return false;
+      // Rebuild only the summary request. Storage and optimistic commit checks
+      // retain the exact original parts until the replacement is committed.
+      releasedOldTrail = true;
+      readHistory = readHistory.map((message) =>
+        summaryUserTrailText(message)
+          ? {
+              ...message,
+              parts: message.parts.map((part) =>
+                part.metadata?.kind === "context-summary"
+                  ? {
+                      ...part,
+                      metadata: { ...part.metadata, userTrail: undefined },
+                    }
+                  : part,
+              ),
+            }
+          : message,
       );
+      return fitsSummary();
     };
     if (!prepare() || !trimForCapacity())
       return fail(
@@ -1277,6 +1314,7 @@ function bindModel(
         ),
         metadata: {
           ...(imageSnapshots.length ? { imageSnapshots } : {}),
+          ...(candidate.userTrail ? { userTrail: candidate.userTrail } : {}),
           compactionId: candidate.compactionId,
           readIds: candidate.readIds,
           keptIds: candidate.keptIds,
@@ -1338,7 +1376,12 @@ function bindModel(
             id: `projected_summary_part_${String(input.compactedAt)}`,
             messageId: `projected_summary_${String(input.compactedAt)}`,
             contextScopeId: input.assembled.contextScopeId,
-            metadata: { kind: "context-summary" },
+            metadata: {
+              kind: "context-summary",
+              ...(input.candidate.userTrail
+                ? { userTrail: input.candidate.userTrail }
+                : {}),
+            },
             orderIndex: 0,
             sessionId: input.assembled.sessionId,
             synthetic: true,
@@ -1514,7 +1557,16 @@ function bindModel(
       };
     }
     req.onCompactionStarted?.();
-    let candidate = await generateSummaryCandidate(req);
+    // A repeated manual compact has nothing to replace when the previous
+    // checkpoint still fits at the same floor and there is no new group.
+    // Provider overflow recovery must still be able to release its trail.
+    const keepPreviousTrail =
+      req.manual === true &&
+      !req.instructions &&
+      !capacityPressure &&
+      floor?.capacity === capacity &&
+      req.usageBefore.currentTokens <= floor.tokens;
+    let candidate = await generateSummaryCandidate(req, keepPreviousTrail);
     if (req.signal?.aborted) {
       if (candidate.status === "candidate")
         logUnusedSummaryRequests(candidate.requests, "aborted");
@@ -1625,6 +1677,34 @@ function bindModel(
           savedTokens: 0,
         },
       };
+    }
+    const remaining =
+      projectedUsage.contextLimit -
+      ordinaryOutput -
+      (projectedUsage.safetyMarginTokens ?? 0) -
+      projectedUsage.currentTokens;
+    const userTrail = selectUserTrail({
+      fullHistory: req.assembled.fullHistory ?? req.assembled.history,
+      compactedPartSnapshot: candidate.compactedPartSnapshot,
+      initiatingUserMessageId: req.assembled.initiatingUserMessageId,
+      isSubagent: req.isSubagent,
+      estimateTokens: (text) => tokenCount(runModel.tokenCounter, text),
+      budget: Math.floor(
+        remaining / getCalibrationFactor(req.sessionId, req.contextScopeId),
+      ),
+    });
+    if (userTrail) {
+      const withTrail = { ...candidate, userTrail };
+      const usage = measureCandidate(withTrail);
+      // Reuse the already measured plain candidate if the rendered quotes
+      // exceed capacity or erase the net savings of this compaction.
+      if (
+        fitsRequest(usage, ordinaryOutput) &&
+        usage.currentTokens < req.usageBefore.currentTokens
+      ) {
+        candidate = withTrail;
+        projectedUsage = usage;
+      }
     }
     if (projectedUsage.currentTokens >= req.usageBefore.currentTokens) {
       logUnusedSummaryRequests(candidate.requests, "inflated");
@@ -1766,6 +1846,7 @@ function bindModel(
     const usageBefore = preparedBefore.usage;
     const outcome = await runCompaction({
       request: preparedBefore.request,
+      manual: true,
       instructions: input.instructions?.trim() || undefined,
       reasoning: input.reasoning,
       assembled,

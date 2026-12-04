@@ -1,8 +1,15 @@
 import {
   createTestContextManager as createContextManager,
+  TestLifecycle,
+  testRunModel,
   type TestPrepareStepInput as PrepareStepInput,
 } from "../../../fixtures/model-fixtures.js";
 import { describe, expect, it, vi, type Mock } from "vitest";
+import { createToolScheduler } from "../../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
+import type {
+  InterfaceProviderRequest,
+  InterfaceProviderStreamEvent,
+} from "ohbaby-llm";
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
 import { createHeuristicTokenCounter } from "../../../../packages/ohbaby-agent/src/services/llm-model/tokenCounting.js";
 import {
@@ -36,6 +43,7 @@ async function fixture(
   sizes = Array<number>(8).fill(6000),
   compressionThreshold?: number,
   contextScopeId?: string,
+  onRequestMeasured?: (request: PreparedModelRequest) => void,
 ): Promise<{
   manager: ReturnType<typeof createContextManager>;
   messages: MessageManager;
@@ -95,6 +103,7 @@ async function fixture(
   const manager = createContextManager({
     bus,
     compressionThreshold,
+    onRequestMeasured,
     messageManager: messages,
     llmClient: { generateSummary: generate },
     systemPromptProvider: { build: () => Promise.resolve("SYSTEM") },
@@ -167,6 +176,372 @@ async function invokeCompaction(
     throw new Error(`${entry} did not attempt compaction`);
   return result.compaction;
 }
+
+async function addUser(
+  f: Awaited<ReturnType<typeof fixture>>,
+  text: string,
+): Promise<string> {
+  const info = await f.messages.createMessage({
+    sessionId: "s",
+    agent: "primary",
+    role: "user",
+  });
+  await f.messages.appendPart(info.id, { type: "text", text });
+  return info.id;
+}
+
+describe("compaction user quotes", () => {
+  it.each(entries)(
+    "keeps eligible quotes on the %s path and replays the same measured request",
+    async (entry) => {
+      const measures: PreparedModelRequest[] = [];
+      const f = await fixture(128000, [], 0, undefined, (request) =>
+        measures.push(request),
+      );
+      const id = await addUser(f, 'ORIGINAL_CALL: keep "A"\nand B');
+      await f.append("older".repeat(5000));
+      await addUser(f, "other requests ".repeat(1900));
+      await f.append("latest".repeat(4000));
+      const promptSnapshot = await f.manager.createRunPromptSnapshot({
+        sessionId: "s",
+        directory: "/repo",
+        isSubagent: false,
+        toolNames: [],
+        initiatingUserMessageId: id,
+      });
+      const compacted = await invokeCompaction(
+        f,
+        entry,
+        entry === "manual" ? {} : { promptSnapshot },
+      );
+      expect(compacted.status).toEqual("compacted");
+      const prepared = await f.manager.prepareStep({
+        ...f.input,
+        force: false,
+      });
+      const checkpoint = prepared.request.messages.find(
+        (m) =>
+          typeof m.content === "string" &&
+          m.content.includes("<context_summary>"),
+      );
+      if (!checkpoint || typeof checkpoint.content !== "string")
+        throw new Error("missing rendered checkpoint");
+      const firstProjection = measures
+        .flatMap((r) => r.messages)
+        .find(
+          (m) =>
+            typeof m.content === "string" &&
+            m.content.includes("<earlier_user_messages>"),
+        );
+      expect(firstProjection).toEqual(checkpoint);
+      const block =
+        /<earlier_user_messages>[\s\S]*?<\/earlier_user_messages>/.exec(
+          checkpoint.content,
+        )?.[0];
+      if (!block) throw new Error("missing user trail");
+      if (entry !== "manual")
+        expect(block.match(/ORIGINAL_CALL/g)).toHaveLength(1);
+      const stored = (await f.history())
+        .flatMap((m) => m.parts)
+        .findLast(isContextSummaryPart);
+      if (!stored) throw new Error("missing persisted checkpoint");
+      expect(stored.metadata?.userTrail).toMatchObject({ text: block });
+      expect(stored.metadata?.usageAfterTokens).toBe(
+        compacted.usageAfter.currentTokens,
+      );
+      const again = await f.manager.prepareStep({ ...f.input, force: false });
+      expect(again.request.messages).toEqual(prepared.request.messages);
+      const plain = {
+        ...checkpoint,
+        content: checkpoint.content.replace(block + "\n\n", ""),
+      };
+      const delta =
+        JSON.stringify(checkpoint).length - JSON.stringify(plain).length;
+      expect(delta).toBeGreaterThan(0);
+      await f.messages.updatePart(stored.id, {
+        metadata: { ...stored.metadata, userTrail: undefined },
+      });
+      const plainStep = await f.manager.prepareStep({
+        ...f.input,
+        force: false,
+      });
+      expect(plainStep.request.messages).toContainEqual(plain);
+      if (!prepared.composition || !plainStep.composition)
+        throw new Error("missing occupancy composition");
+      expect(
+        prepared.composition["summarized-conversation"] -
+          plainStep.composition["summarized-conversation"],
+      ).toBe(delta);
+      if (entry === "force") {
+        await f.append("next tail".repeat(3100));
+        const migrated = await f.manager.prepareStep({
+          ...f.input,
+          promptSnapshot,
+        });
+        expect(migrated.compaction?.status).toBe("compacted");
+        const rebuilt = migrated.request.messages.find(
+          (m) =>
+            typeof m.content === "string" &&
+            m.content.includes("<earlier_user_messages>"),
+        );
+        expect(JSON.stringify(rebuilt)).toContain("ORIGINAL_CALL");
+      }
+    },
+  );
+
+  it.each([1, 2])(
+    "fits leftover space at calibration %i without shortening the ordinary tail",
+    async (factor) => {
+      const f = await fixture(64000, []);
+      if (factor === 2) f.manager.updateCalibrationFactor("s", 3, 1);
+      await addUser(f, "SOURCE " + "u".repeat(35000));
+      await f.append("discardable".repeat(3000));
+      const tail = "KEEP " + "v".repeat(9000);
+      await f.append(tail);
+      const step = await f.manager.prepareStep({
+        ...f.input,
+        requestSettings: { model: "m", maxTokens: 32000 },
+      });
+      expect(step.compaction?.status).toBe("compacted");
+      expect(step.request.messages).toContainEqual({
+        role: "assistant",
+        content: tail,
+      });
+      const summary = (await f.history())
+        .flatMap((m) => m.parts)
+        .findLast(isContextSummaryPart);
+      const trail = summary?.metadata?.userTrail as
+        | { tokens: number }
+        | undefined;
+      expect(trail?.tokens ?? 0).toBeLessThanOrEqual(
+        factor === 2 ? 8000 : 20000,
+      );
+      expect(
+        step.usage.currentTokens + (step.usage.safetyMarginTokens ?? 0) + 32000,
+      ).toBeLessThanOrEqual(64000);
+    },
+  );
+
+  it("keeps the plain candidate when copying the quote would erase its savings", async () => {
+    const f = await fixture(128000, []);
+    await addUser(f, "x".repeat(18000));
+    await f.append("tail".repeat(4800));
+    const step = await f.manager.prepareStep(f.input);
+    expect(step.compaction?.status).toBe("compacted");
+    const summary = (await f.history())
+      .flatMap((m) => m.parts)
+      .findLast(isContextSummaryPart);
+    expect(summary?.metadata?.userTrail).toBeUndefined();
+    expect(summary?.metadata?.usageAfterTokens).toBe(step.usage.currentTokens);
+  });
+
+  it("allows a near-limit checkpoint body and stores its quotes separately", async () => {
+    const f = await fixture(128000, []);
+    await addUser(f, "user words ".repeat(300));
+    await f.append("old noise".repeat(5500));
+    await f.append("tail".repeat(5600));
+    const original = f.generate.getMockImplementation();
+    if (!original) throw new Error("missing summary fixture");
+    f.generate.mockImplementation(async (request) => ({
+      ...(await original(request)),
+      text: "S".repeat(16200),
+    }));
+    const step = await f.manager.prepareStep(f.input);
+    expect(step.compaction?.status).toBe("compacted");
+    const summary = (await f.history())
+      .flatMap((m) => m.parts)
+      .findLast(isContextSummaryPart);
+    expect(summary?.metadata?.userTrail).toMatchObject({ messageCount: 1 });
+    expect(step.compaction?.compression?.newTokens).toBeLessThanOrEqual(16384);
+  });
+
+  it("preserves earlier user requirements when a background result wakes a run with no initiating user", async () => {
+    const f = await fixture(128000, []);
+    await addUser(f, "keep the original requirement");
+    await f.append("older step ".repeat(2800));
+    await f.append("latest step ".repeat(1800));
+    const wake = await f.messages.createMessage({
+      role: "user",
+      agent: "primary",
+      sessionId: "s",
+      runId: "run-wake",
+      runtimeInput: {
+        kind: "background-task-result",
+        inputId: "job-result",
+        sourceId: "job",
+        targetRunId: "run-wake",
+      },
+    });
+    await f.messages.appendPart(wake.id, {
+      type: "text",
+      text: "job has completed",
+    });
+    const protectedInput = (await f.history()).find(
+      (m) => m.info.id === wake.id,
+    );
+    if (!protectedInput) throw new Error("missing wake input");
+    const prepared = await f.manager.prepareStep({
+      ...f.input,
+      runId: "run-wake",
+      protectedInputs: [protectedInput],
+    });
+    expect(prepared.compaction?.status).toBe("compacted");
+    const checkpoint = prepared.request.messages.find(
+      (m) =>
+        typeof m.content === "string" &&
+        m.content.includes("<earlier_user_messages>"),
+    );
+    expect(JSON.stringify(checkpoint)).toContain(
+      "keep the original requirement",
+    );
+    expect(JSON.stringify(checkpoint)).not.toContain("job has completed");
+    expect(JSON.stringify(prepared.request.messages)).toContain(
+      "job has completed",
+    );
+  });
+
+  it("quotes only the parent instructions from this child scope", async () => {
+    const f = await fixture(128000, [], undefined, "child");
+    await addUser(f, "other scope chatter");
+    const parent = await f.messages.createMessage({
+      role: "user",
+      agent: "explore",
+      sessionId: "s",
+      contextScopeId: "child",
+    });
+    await f.messages.appendPart(parent.id, {
+      type: "text",
+      text: "child specific assignment",
+    });
+    await f.append("older child work ".repeat(1800));
+    await f.append("latest child work ".repeat(1400));
+    const step = await f.manager.prepareStep(f.input);
+    expect(step.compaction?.status).toBe("compacted");
+    const checkpoint = step.request.messages.find(
+      (m) =>
+        typeof m.content === "string" &&
+        m.content.includes("<earlier_user_messages>"),
+    );
+    expect(JSON.stringify(checkpoint)).toContain("parent agent:");
+    expect(JSON.stringify(checkpoint)).toContain("child specific assignment");
+    expect(JSON.stringify(step.request.messages)).not.toContain(
+      "other scope chatter",
+    );
+  });
+
+  it("sends the initiating user's exact words once after a real lifecycle input rejection", async () => {
+    const f = await fixture(256000, []);
+    const first = await addUser(f, "INITIAL_CONSTRAINT unchanged");
+    await f.append("old material ".repeat(2500));
+    await addUser(f, "newer words ".repeat(2400));
+    await f.append("current result ".repeat(1500));
+    const captured: InterfaceProviderRequest[] = [];
+    const client = testRunModel("m").client;
+    const lifecycle = new TestLifecycle({
+      contextManager: f.manager,
+      messageManager: f.messages,
+      toolScheduler: createToolScheduler({ bus: f.bus }),
+      llmClient: {
+        ...client,
+        provider: {
+          ...client.provider,
+          streamResponse(
+            request: InterfaceProviderRequest,
+          ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> {
+            captured.push(request);
+            if (captured.length === 1)
+              return Promise.reject(new Error("prompt is too long"));
+            return Promise.resolve(
+              (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
+                yield await Promise.resolve({
+                  textDelta: "done",
+                  finishReason: "stop",
+                } as const);
+              })(),
+            );
+          },
+        },
+      },
+    });
+    const loop = lifecycle.run({
+      sessionId: "s",
+      directory: "/repo",
+      modelId: "m",
+      initiatingUserMessageId: first,
+    });
+    let next = await loop.next();
+    while (!next.done) next = await loop.next();
+    expect(next.value.success).toBe(true);
+    expect(captured).toHaveLength(2);
+    const checkpoint = captured[1].messages.find(
+      (m) =>
+        typeof m.content === "string" &&
+        m.content.includes("<earlier_user_messages>"),
+    );
+    expect(
+      JSON.stringify(checkpoint).match(/INITIAL_CONSTRAINT unchanged/g),
+    ).toHaveLength(1);
+    expect(
+      JSON.stringify(captured[1].messages).match(
+        /INITIAL_CONSTRAINT unchanged/g,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("rebuilds a second trail from archived inputs while preserving its first checkpoint in the next summary request", async () => {
+    const f = await fixture(128000, []);
+    await addUser(f, "first user request");
+    await f.append("old".repeat(10000));
+    await f.append("tail".repeat(5000));
+    const first = await f.manager.prepareStep(f.input);
+    expect(first.compaction?.status).toBe("compacted");
+    const oldCheckpoint = first.request.messages.find(
+      (m) =>
+        typeof m.content === "string" &&
+        m.content.includes("<earlier_user_messages>"),
+    );
+    expect(oldCheckpoint).toBeDefined();
+    await addUser(f, "newer changed requirement");
+    await f.append("new tail".repeat(3000));
+    const second = await f.manager.prepareStep(f.input);
+    expect(second.compaction?.status).toBe("compacted");
+    expect(f.requests.at(-1)?.messages).toContainEqual(oldCheckpoint);
+    const wire = JSON.stringify(second.request.messages);
+    expect(wire.match(/first user request/g)).toHaveLength(1);
+    expect(wire.match(/newer changed requirement/g)).toHaveLength(1);
+  });
+
+  it("releases an old trail to fit the summary request without changing stored history before commit", async () => {
+    const f = await fixture(64000, []);
+    const persisted = await f.messages.createMessage({
+      sessionId: "s",
+      role: "assistant",
+      agent: "primary",
+    });
+    const oldTrail =
+      "<earlier_user_messages>" +
+      "old-quote".repeat(6200) +
+      "</earlier_user_messages>";
+    await f.messages.appendPart(persisted.id, {
+      type: "text",
+      synthetic: true,
+      text: "previous checkpoint",
+      metadata: { kind: "context-summary", userTrail: { text: oldTrail } },
+    });
+    await f.append("recent assistant");
+    const original = f.generate.getMockImplementation();
+    if (!original) throw new Error("missing summary implementation");
+    f.generate.mockImplementation(async (req) => {
+      expect(JSON.stringify(req.request.messages)).not.toContain("old-quote");
+      expect(JSON.stringify(await f.history())).toContain("old-quote");
+      return original(req);
+    });
+    const step = await f.manager.prepareStep(f.input);
+    expect(step.compaction?.status).toBe("compacted");
+    expect(f.generate).toHaveBeenCalledOnce();
+    expect(JSON.stringify(step.request.messages)).not.toContain("old-quote");
+  });
+});
 
 describe("compaction candidate plan", () => {
   it("leaves low-pressure history unchanged when manual force is explicitly false", async () => {
@@ -478,14 +853,15 @@ describe("compaction candidate plan", () => {
     async ({ entry, scope }) => {
       const f = await fixture(128000, Array<number>(8).fill(6000), 0, scope);
       const before = await f.history();
+      const outputReservation = 113_500;
       const result = await invokeCompaction(f, entry, {
         ...f.input,
-        requestSettings: { model: "m", maxTokens: 114000 },
+        requestSettings: { model: "m", maxTokens: outputReservation },
       });
       expect(result.status).toBe("compacted");
       expect(f.requests).toHaveLength(1);
       expect(
-        result.usageAfter.currentTokens + 114000 + 1024,
+        result.usageAfter.currentTokens + outputReservation + 1024,
       ).toBeLessThanOrEqual(128000);
       const active = (await f.history())
         .flatMap((message) => message.parts)

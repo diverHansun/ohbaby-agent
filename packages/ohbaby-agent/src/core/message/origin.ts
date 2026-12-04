@@ -1,5 +1,6 @@
 import type { MessageWithParts, Part, TextPart } from "./types.js";
 
+export const SIDE_CHAT_BOUNDARY_MESSAGE_PREFIX = "message_-side_";
 export const MODEL_CONTEXT_RUNTIME_KIND = "model-context:runtime:v1";
 export const SKILL_BODY_KIND = "skill-body:v1";
 

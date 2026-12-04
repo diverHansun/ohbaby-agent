@@ -55,6 +55,7 @@ describe("conversation copies through the persistent backend", () => {
   const summaries: InterfaceProviderRequest[] = [];
   let overflowNext = false;
   let truncateOnUserText: string | undefined;
+  let nextReply: string | undefined;
   let titleRequests = 0;
   let holdNextAnswer: Promise<void> | undefined;
 
@@ -69,6 +70,7 @@ describe("conversation copies through the persistent backend", () => {
     summaries.length = 0;
     overflowNext = false;
     truncateOnUserText = undefined;
+    nextReply = undefined;
     titleRequests = 0;
     holdNextAnswer = undefined;
     requests.length = 0;
@@ -120,6 +122,9 @@ describe("conversation copies through the persistent backend", () => {
               );
             }
           }
+          const reply =
+            request.purpose === "agent-step" ? nextReply : undefined;
+          if (reply !== undefined) nextReply = undefined;
           const triggerText = truncateOnUserText;
           const truncate =
             request.purpose === "agent-step" &&
@@ -149,7 +154,7 @@ describe("conversation copies through the persistent backend", () => {
                   : {
                       textDelta: truncate
                         ? "partial fixture reply"
-                        : "Backend fixture reply",
+                        : (reply ?? "Backend fixture reply"),
                       finishReason: truncate
                         ? ("length" as const)
                         : ("stop" as const),
@@ -1065,6 +1070,137 @@ describe("conversation copies through the persistent backend", () => {
       sessionId: source,
     });
     expect(approvals).toEqual([]);
+  });
+
+  it("I16/I17 quotes ordinary and steered image captions without side-chat or image preparation notes", async () => {
+    const ordinary = "Check the blue channel first.";
+    const steered = "Keep the outline visible.";
+    const pressure = "earlier assistant work ".repeat(10_000);
+    nextReply = pressure;
+    const main = await client.submitPromptAndWait(
+      "Retain my image instructions.",
+    );
+    const { sideChatId: sessionId, boundaryMessageId } =
+      await client.openSideChat({
+        mainSessionId: main.prompt.sessionId,
+      });
+    const gif = await readFile(
+      new URL(
+        "../../../../tests/fixtures/media/first-red.gif",
+        import.meta.url,
+      ),
+    );
+    const images = [
+      {
+        name: "first-red.gif",
+        mimeType: "image/gif",
+        data: gif.toString("base64"),
+      },
+    ];
+    const pure = await client.submitPromptAndWait("", { sessionId, images });
+    let release!: () => void;
+    holdNextAnswer = new Promise<void>((done) => {
+      release = done;
+    });
+    const start = await client.submitPromptAccepted(ordinary, {
+      sessionId,
+      images,
+    });
+    let steerId: string;
+    try {
+      await vi.waitFor(() => {
+        expect(holdNextAnswer).toBeUndefined();
+      });
+      const run = (await client.getSnapshot()).runs.find(
+        (r) => r.sessionId === sessionId && r.status.kind === "running",
+      );
+      if (!run) throw new Error("missing side run");
+      const queued = await client.submitPromptAccepted(steered, {
+        sessionId,
+        images,
+      });
+      const result = await client.steerQueuedPrompt({
+        promptId: queued.promptId,
+        expectedRunId: run.id,
+        clientRequestId: "steer-image",
+      });
+      if (result.status !== "steered") throw new Error("image steer rejected");
+      steerId = result.receipt.userMessageId;
+    } finally {
+      release();
+    }
+    const captioned = await client.waitForPrompt(start.promptId);
+    expect(captioned.prompt.status).toBe("succeeded");
+
+    // Side chat has no manual compact command. A provider rejection exercises
+    // its ordinary forced-compaction and rebuild path after these images.
+    nextReply = pressure;
+    await client.submitPromptAndWait("Check my last instruction.", {
+      sessionId,
+    });
+    overflowNext = true;
+    const after = await client.submitPromptAndWait("Report the result.", {
+      sessionId,
+    });
+    expect(after.prompt.status).toBe("succeeded");
+    expect(summaries.length).toBeGreaterThan(0);
+    const checkpoint = requests
+      .at(-1)
+      ?.messages.find(
+        (m) =>
+          typeof m.content === "string" &&
+          m.content.includes("\n<context_summary>"),
+      )?.content;
+    const trail =
+      typeof checkpoint === "string"
+        ? checkpoint
+            .split("\n<earlier_user_messages>\n")[1]
+            ?.split("\n</earlier_user_messages>")[0]
+        : undefined;
+    expect(trail).toBeDefined();
+    // Exact quoted bodies also exclude a blank pure-image quote, filenames,
+    // the host's animation note and the otherwise user-role side-chat boundary.
+    expect(
+      trail
+        ?.split(/\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] /u)
+        .slice(1)
+        .map((entry) => entry.trim()),
+    ).toEqual([
+      "user:\nRetain my image instructions.",
+      `user:\n${ordinary}`,
+      `user (steer):\n${steered}`,
+      "user:\nCheck my last instruction.",
+    ]);
+    const view = await client.getSessionView?.({ sessionId });
+    const db = getDatabase();
+    const oldPart = db.prepare<{ text: string; compacted: number }>(
+      "SELECT json_extract(data, '$.text') AS text, json_extract(data, '$.time.compacted') AS compacted FROM part WHERE message_id = ? AND type = 'text' ORDER BY order_index LIMIT 1",
+    );
+    expect(oldPart.get(boundaryMessageId)?.compacted).toBeTypeOf("number");
+    for (const id of [
+      pure.prompt.userMessageId,
+      captioned.prompt.userMessageId,
+      steerId,
+    ]) {
+      const stored = oldPart.get(id);
+      expect(stored?.text).toContain(
+        "automatically extracted the first animation frame",
+      );
+      expect(stored?.compacted).toBeTypeOf("number");
+      const image = view?.session.messages
+        .find((m) => m.id === id)
+        ?.parts.find((p) => p.type === "image");
+      if (!image || !client.readPromptImage)
+        throw new Error("missing saved image preview");
+      const preview = await client.readPromptImage(
+        sessionId,
+        id,
+        image.imageId,
+      );
+      expect(preview && Buffer.from(preview.bytes).toString("hex", 0, 8)).toBe(
+        "89504e470d0a1a0a",
+      );
+    }
   });
 
   it("replays the same admitted steer after forced compaction in side chat", async () => {

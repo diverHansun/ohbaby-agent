@@ -43,7 +43,7 @@ function latestUserText(request: InterfaceProviderRequest): string {
   return typeof content === "string" ? content : JSON.stringify(content);
 }
 
-it("U2/U13 preserves goal text, display and runtime context across automatic and manual compaction", async () => {
+it("I16/U2/U13 preserves goal text, display and runtime context across automatic and manual compaction", async () => {
   const directory = await mkdtemp(join(tmpdir(), "goal-context-"));
   const sessionId = "goal-context";
   const objective = "Keep Cedar in TypeScript; never replace it with Rust.";
@@ -163,7 +163,8 @@ it("U2/U13 preserves goal text, display and runtime context across automatic and
       });
       await messages.appendPart(message.id, {
         type: "text",
-        text: `${label} ${role} `.repeat(repetitions),
+        text:
+          role === "assistant" ? `${label} `.repeat(repetitions * 4) : label,
       });
     }
   }
@@ -254,6 +255,21 @@ it("U2/U13 preserves goal text, display and runtime context across automatic and
       expect(latest).not.toContain("<system-reminder>");
     }
     expect(JSON.stringify(goalRequests[2]?.messages)).toContain(wrongSummary);
+    const checkpoint = goalRequests[2].messages.find(
+      (m) =>
+        typeof m.content === "string" &&
+        m.content.includes("\n<context_summary>"),
+    )?.content;
+    const trail =
+      typeof checkpoint === "string"
+        ? checkpoint
+            .split("\n<earlier_user_messages>\n")[1]
+            ?.split("\n</earlier_user_messages>")[0]
+        : undefined;
+    expect(trail).toContain("Before goal mode");
+    expect(trail).not.toContain(objective);
+    expect(trail).not.toContain("<untrusted_objective>");
+    expect(trail).not.toContain("Goal auto-continue");
     const systemMessages = (request: InterfaceProviderRequest): unknown =>
       request.messages.filter((message) => message.role === "system");
     expect(systemMessages(agentRequests[0])).not.toEqual([]);
@@ -288,7 +304,7 @@ it("U2/U13 preserves goal text, display and runtime context across automatic and
     expect(
       goalMessages
         .slice(0, 2)
-        .some((message) =>
+        .every((message) =>
           message.parts.some((part) => part.time?.compacted !== undefined),
         ),
     ).toBe(true);

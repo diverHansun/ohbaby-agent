@@ -13,6 +13,7 @@ import {
   nextHistoryCreatedAt,
 } from "../../core/message/database-store.js";
 import { createMessage, createPart } from "../../core/message/factory.js";
+import { SIDE_CHAT_BOUNDARY_MESSAGE_PREFIX } from "../../core/message/origin.js";
 import { createMessageIdGenerator } from "../../core/message/id-generator.js";
 import type { TriggerSource } from "../../runtime/run-ledger/types.js";
 import {
@@ -164,7 +165,7 @@ export function openSideChat(
     )
       throw new SideChatUnsupportedError("Send a message first");
     const ids = createMessageIdGenerator();
-    const boundaryMessageId = `message_-side_${randomUUID()}`;
+    const boundaryMessageId = SIDE_CHAT_BOUNDARY_MESSAGE_PREFIX + randomUUID();
     const { sessionId } = copySessionHistory(tx, {
       sourceSessionId: mainId,
       destinationSessionId: SIDE_CHAT_ID_PREFIX + randomUUID(),
