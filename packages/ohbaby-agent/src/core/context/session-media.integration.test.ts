@@ -228,6 +228,107 @@ it("reopens actual SQLite media references and preserves the prefix, tool ID and
   }
 });
 
+it("filters historical MCP audio and video independently and restores them from SQLite", async () => {
+  const root = await ensureSessionStorage(id);
+  const environment = {
+    trustedRoots: (): { kind: "session-storage"; path: string }[] => [
+      { kind: "session-storage", path: root },
+    ],
+  };
+  const media = await Promise.all(
+    ["audio/wav", "video/mp4"].map((mime) =>
+      writeSessionMedia(environment, Buffer.from(mime), mime),
+    ),
+  );
+  const db = openSession();
+  const assistant = await db.messages.createMessage({
+    role: "assistant",
+    agent: "default",
+    sessionId: id,
+  });
+  await db.messages.appendPart(assistant.id, {
+    type: "tool",
+    callId: "mcp_1",
+    tool: "mcp_media",
+    state: {
+      status: "completed",
+      input: {},
+      output: "Two clips",
+      media,
+    },
+  });
+  closeDatabase();
+  initDatabase({ dbPath: join(home, "state.db") });
+  const reopened = openSession();
+  const base = await reopened.turn();
+  const text = { type: "text", text: "Two clips" };
+  expect(base.request.messages.at(-1)).toMatchObject({
+    role: "tool",
+    callId: "mcp_1",
+    content: [text, { type: "input_audio" }, { type: "video_url" }],
+  });
+  const cases = [
+    ["unknown", "unsupported", [text, { type: "input_audio" }]],
+    ["unsupported", "supported", [text, { type: "video_url" }]],
+    ["unsupported", "unsupported", "Two clips"],
+  ] as const;
+  for (const [audio, video, content] of cases) {
+    const model: ContextModel = {
+      ...config,
+      mediaCapabilities: { image: "supported", audio, video },
+    };
+    const turn = await reopened.turn(model);
+    expect(turn.request.messages.at(-1)).toMatchObject({
+      role: "tool",
+      callId: "mcp_1",
+      content,
+    });
+  }
+  expect((await reopened.turn()).request.messages).toEqual(
+    base.request.messages,
+  );
+  const fresh = await reopened.messages.createMessage({
+    role: "user",
+    agent: "default",
+    sessionId: id,
+  });
+  await reopened.messages.appendPart(fresh.id, {
+    type: "text",
+    text: "Send both",
+    media,
+  });
+  const explicit = await reopened.context.prepareTurn({
+    runModel: {
+      ...config,
+      mediaCapabilities: {
+        image: "supported",
+        audio: "unsupported",
+        video: "unsupported",
+      },
+    },
+    promptSnapshot: {
+      systemPrompt: "stable system",
+      initiatingUserMessageId: fresh.id,
+    },
+    sessionId: id,
+    directory: home,
+    modelId: "fixture",
+    toolNames: [],
+    tools: [],
+  });
+  expect(explicit.request.messages.slice(-2)).toMatchObject([
+    { role: "tool", callId: "mcp_1", content: "Two clips" },
+    {
+      role: "user",
+      content: [
+        { text: "Send both" },
+        { type: "input_audio" },
+        { type: "video_url" },
+      ],
+    },
+  ]);
+});
+
 it("sends the snapshot to the existing summary client and durably retains its path through repeated compaction", async () => {
   const root = await ensureSessionStorage(id);
   const ref = await writeSessionMedia(

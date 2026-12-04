@@ -67,10 +67,11 @@ export async function resolveHistoryMedia(
   for (const { part, newInput } of parts) {
     const blocks: (Content | undefined)[] = [];
     for (const ref of partMedia(part)) {
+      const [kind] = ref.mimeType.split("/", 1);
       if (
         !newInput &&
-        ref.mimeType.startsWith("image/") &&
-        capabilities?.image === "unsupported"
+        (kind === "image" || kind === "audio" || kind === "video") &&
+        capabilities?.[kind] === "unsupported"
       ) {
         blocks.push(undefined);
         continue;
