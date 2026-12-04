@@ -85,19 +85,18 @@
 - 操作：调用 write({ file_path, content })
 - 预期结果：创建文件，metadata.created = true
 
-**场景 10：覆盖现有文件必须携带 mtime**
-- 前置条件：文件已存在
-- 操作：调用 write({ file_path, content })
-- 预期结果：缺少 expected_mtime_ms 时拒绝覆盖，文件内容不变
+**场景 10：直接整份覆盖已有文本**
 
-**场景 10.1：mtime 匹配时覆盖现有文件**
-- 前置条件：先通过 read 或 stat 获取文件 mtimeMs
-- 操作：调用 write({ file_path, content, expected_mtime_ms })
-- 预期结果：覆盖文件内容，保留既有 UTF-8 BOM，原子写入成功
+- 对已有 UTF-8 文本调用 `write({ file_path, content })`，检查内容和 BOM。
+- 对含非法 UTF-8 或二进制内容的旧文件发起相同调用，检查旧字节完整保留。
+
+**场景 10.1：保留其他写入方的改动**
+
+- 在当前会话读取文件，再从外部修改。调用 `edit` 或 `write` 时应提示重读；重新读取后可以继续修改。
 
 **场景 10.2：dry_run 预览写入**
 - 前置条件：文件可存在或不存在
-- 操作：调用 write({ file_path, content, expected_mtime_ms?, dry_run: true })
+- 操作：调用 write({ file_path, content, dry_run: true })
 - 预期结果：返回 Unified Diff，文件内容与目录结构不变
 
 **场景 11：创建文件到不存在的目录**

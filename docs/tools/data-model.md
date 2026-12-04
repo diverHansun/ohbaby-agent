@@ -119,7 +119,6 @@ const ReadParams = z.object({
 const WriteParams = z.object({
   file_path: z.string().describe('要写入的文件的绝对路径'),
   content: z.string().describe('要写入的内容'),
-  expected_mtime_ms: z.number().optional().describe('覆盖既有文件时必须提供的 mtime 校验值'),
   dry_run: z.boolean().optional().describe('仅返回 Unified Diff 预览，不写入文件'),
 })
 ```
@@ -133,7 +132,6 @@ const EditParams = z.object({
   new_string: z.string().describe('替换后的新文本'),
   replace_all: z.boolean().optional().describe('是否替换所有匹配'),
   dry_run: z.boolean().optional().describe('仅返回 Unified Diff 预览，不写入文件'),
-  expected_mtime_ms: z.number().optional().describe('deprecated；兼容旧调用；edit 不使用该值'),
 })
 ```
 

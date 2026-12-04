@@ -150,96 +150,15 @@ const result = await ReadTool.execute(
 
 **名称**：`read`
 
-**描述**：读取文件内容，支持文本、图片、PDF
-
-**参数**：
-```typescript
-{
-  file_path: string      // 必需，绝对路径
-  offset?: number        // 可选，起始行号
-  limit?: number         // 可选，读取行数
-}
-```
-
-**返回**：
-```typescript
-{
-  content: string        // 文件内容（带行号）或 base64
-  metadata: {
-    lineCount: number
-    fileSize: number
-    fileType: 'text' | 'image' | 'pdf'
-    truncated?: boolean
-  }
-}
-```
-
-**错误场景**：
-- FileNotFoundError：文件不存在
-- PermissionDeniedError：无读取权限
-- BinaryFileError：二进制文件
-
----
+读取 UTF-8 文本并显示行号。必填参数为 `file_path`，可选 `limit` 和 `offset`，也可以用返回的 `cursor` 续读。单次最多返回 50 KiB。结果的 `output` 为正文，`metadata` 包含路径、大小、显示行数及续页信息。成功读到的版本供当前代理后续修改时核对。
 
 ### 4.2 write 工具
 
-**名称**：`write`
-
-**描述**：将内容写入文件，创建不存在的目录
-
-**参数**：
-```typescript
-{
-  file_path: string      // 必需，绝对路径
-  content: string        // 必需，要写入的内容
-}
-```
-
-**返回**：
-```typescript
-{
-  content: string        // 确认信息
-  metadata: {
-    created: boolean     // 是否新创建
-    bytesWritten: number
-  }
-}
-```
-
----
+调用 `write({ file_path, content, dry_run? })` 新建文件或整份重写已有文本。模型无需提供修改时间。旧文件读不了、是二进制或已知版本有变化时，原文件保留。返回的 `output` 确认写入，`metadata` 包含 `created`、`bytes` 和差异预览信息。
 
 ### 4.3 edit 工具
 
-**名称**：`edit`
-
-**描述**：替换文件中的文本
-
-**参数**：
-```typescript
-{
-  file_path: string      // 必需，绝对路径
-  old_string: string     // 必需，要替换的文本
-  new_string: string     // 必需，替换后的文本
-  replace_all?: boolean  // 可选，替换所有匹配
-}
-```
-
-**返回**：
-```typescript
-{
-  content: string        // diff 输出
-  metadata: {
-    replacementCount: number
-    diff: string
-  }
-}
-```
-
-**错误场景**：
-- FileNotFoundError：文件不存在
-- NoMatchFoundError：未找到匹配文本
-
----
+调用 `edit({ file_path, old_string, new_string, replace_all?, dry_run? })` 替换选定文本。模型可用 `read` 或 Bash 先查看相关内容。工具校验已知版本并在当前文件中匹配旧文本；版本变化或匹配失败时，返回原因。成功结果包含 `replacementCount` 和可用的差异预览。
 
 ### 4.4 glob 工具
 

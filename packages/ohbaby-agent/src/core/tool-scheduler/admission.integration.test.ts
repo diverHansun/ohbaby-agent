@@ -40,13 +40,13 @@ describe("C2 resource admission", () => {
     const scheduler = fixture();
     const gate = deferred();
     const entered = deferred();
-    const rename = fs.rename.bind(fs);
-    const spy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    const link = fs.link.bind(fs);
+    const spy = vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
       if (String(to) === path.join(root, "a.txt")) {
         entered.resolve();
         await gate.promise;
       }
-      await rename(from, to);
+      await link(from, to);
     });
     const batch = scheduler.executeBatch({
       calls: ["a", "b"].map((id) => ({
@@ -178,13 +178,13 @@ it("waits for an in-flight creation before checking that the read target exists"
   });
   for (const tool of createBuiltinTools()) scheduler.register(tool);
   const environment = createHostLocalEnvironment(root);
-  const rename = fs.rename.bind(fs);
-  const spy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+  const link = fs.link.bind(fs);
+  const spy = vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
     if (String(to) === path.join(root, "new.txt")) {
       entered.resolve();
       await gate.promise;
     }
-    await rename(from, to);
+    await link(from, to);
   });
   const write = scheduler.execute({
     callId: "create",
