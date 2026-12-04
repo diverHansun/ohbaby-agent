@@ -184,6 +184,17 @@ requests: readonly SummaryRequestRecord[]
 
 Message port 一次提交上述摘要状态与退场标记；`metadata.kind` 固定为 `context-summary`，遗漏原因用 `summary-capacity`。`ModelRequestRecord` 由 `purpose` 判别：普通 `agent-step` 保留必填 `runId/messageId/step`，`context-summary` 使用 `compactionId` 与预分配摘要 `messageId`，不伪造 run。成功记录随摘要落库，失败、中断和未应用记录只留日志，usage 缺失不补零。Context 不接管数据库事务细节；历史 compacted marks 仍正常读取。
 
+摘要正文保存在 text part 的 `text`。同一 part 可带 `metadata.userTrail`，包含四个字段：
+
+| 字段 | 含义 |
+|---|---|
+| `text` | 已脱敏、转义并按时间排列的完整 `<earlier_user_messages>` 块 |
+| `messageCount` | 写进该块的消息条数，一条消息中的多段文字合并计一次 |
+| `omittedCount` | 符合收录条件、因预算整条省略的消息数 |
+| `tokens` | 渲染后整块的 token 估算，包含标签、时间、来源和省略说明 |
+
+轨迹随摘要与退场标记一起提交。重开会话或重放请求时直接使用保存的文本。旧摘要没有这个字段，仍可读取；下次压缩时，Context 会从原历史重新选取引文。原来的 `newTokens` 和 `savedTokens` 继续按摘要正文计算，含轨迹的实际占用见整份请求的压缩前后测量。
+
 ## 五、Ephemeral scoped state
 
 | 状态 | Key | 重启语义 |

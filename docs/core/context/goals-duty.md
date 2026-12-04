@@ -50,6 +50,8 @@ currentTokens / contextLimit >= 0.90
 
 summary、abort、retry 和 restart 后，模型只看到一个合法视图：被 summary 替代的原文与 summary 不得同时 active；tool call/result 必须配对，或显式投影为 interrupted/unknown。
 
+压缩后，模型先读检查点，再读最近的原始消息。检查点里的摘要交代已完成的工作、改动和撤回的要求；有余量时，Context 还会从已压缩部分选出用户原话，供模型核对。子代理的引文来自父代理交给它的任务。旧引文只供回看，后续更正和停工要求继续生效。
+
 ### G4：主/子代理同契约、按 scope 隔离
 
 primary 与 subagent 都通过同一 `ContextManager`/Lifecycle 链路。隔离身份是 `sessionId + contextScopeId`：

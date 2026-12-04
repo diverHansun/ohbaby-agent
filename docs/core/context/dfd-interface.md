@@ -210,6 +210,13 @@ compact(sessionId: string, options: CompactOptions): Promise<CompactResult>
 
 manual 与 automatic 共用 projection/measurement。手动请求可附说明，容量检查、发送和裁剪后的重建都把同一条说明放进本次提示词。下一次自动或空说明手动请求使用默认提示词。公开 UI manual compact 当前只允许 primary，但 core contract 同样携带可选 `contextScopeId`，供内部对称测试。
 
+### 压缩后模型怎样看到早期原话
+
+1. Context 先确定旧消息和保留尾段的切点。如果摘要请求超窗，先按原有规则裁剪可放弃的历史；仍装不下时，在本次请求副本里去掉旧摘要中的引文块，再测一次。
+2. 摘要返回后，Context 先测一遍没有新轨迹的请求，必要时收缩尾段。切点确定后，从完整历史中读取此前已退场、本次即将退场的用户文字。Goal 自动提示、旁聊边界、图片处理说明和纯图片不进入引文。图文取用户配文，运行中补充的消息标为 `user (steer)`。
+3. 如果本次任务的起始要求已经退场，`req.assembled.initiatingUserMessageId` 让这条要求先占一个位置；其余引文从近到远选，再按时间正序排好。预算取普通请求剩余空间，按当前校准系数换算，上限为 20,000 tokens。
+4. Context 用实际发送的序列化器复测整份请求。附上引文会超窗或抵消压缩收益时，沿用先前验证过的无轨迹候选。成功提交后，模型看到同一条检查点消息，依次是续接说明、可选的 `<earlier_user_messages>` 块和 `<context_summary>` 摘要。保留的原始消息排在检查点之后。
+
 ### 7.5.1 Atomic compaction commit
 
 ```typescript

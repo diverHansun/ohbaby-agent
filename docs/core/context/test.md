@@ -75,6 +75,12 @@ E2E 不替代 unit/contract/fault；real-provider skip 不等于 pass。
 - 既有 mutation lane 等待期间 Stop 零写入，手动／自动都能在摘要网络重试等待中取消；提交后 Stop 保留成功；退场 parts 或相关工具组变化时冲突失败，新输入消息保持 active；
 - 同一 run 随占用增长连续成功三次，无增长不重复触发；不展开已经退场的旧 summary。
 
+### 用户原话随摘要保留
+
+- 单测检查消息来源、按 part 合并、技能调用、图片配文和脱敏，覆盖起始要求优先、整块预算、截断、转义和时间顺序。
+- 压缩链路测试检查普通请求和摘要请求的实际投影、旧引文占满窗口时的释放，以及复测超窗或抵消收益时的回退。重开会话、复制会话、子作用域隔离和旧摘要兼容也要覆盖。
+- 真实入口集成测试把 Goal 首轮、续跑提示、旁聊边界、普通图文、运行中补充的图文和纯图片送入压缩区。直接检查压缩后发给模型的请求，并重新读取图片快照。各场景的通过条件见 [agent loop 第三轮验收标准](../../problem-lists/2026-12-01-agent-loop-hardening/improve-3/04-test-and-acceptance.md)。
+
 ### 4.4 Scope/event/replay
 
 - primary 缺省 scope 只归一为 primary；child 带精确 scope；
