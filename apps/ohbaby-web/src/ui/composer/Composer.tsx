@@ -23,6 +23,7 @@ import { ComposerControls } from "./ComposerControls.js";
 import { ComposerInput } from "./ComposerInput.js";
 import { fitComposerTextarea } from "./composerTextarea.js";
 import {
+  queuedSendLabel,
   composerDraftKey,
   readSessionValue,
   removeSessionValue,
@@ -35,8 +36,7 @@ import {
   placeCaretAtStart,
   shouldRemoveSkillToken,
 } from "../shared/SkillTokenField.js";
-import { PromptQueue } from "./PromptQueue.js";
-import { UnconsumedSteers } from "./UnconsumedSteers.js";
+import { ComposerQueue } from "./ComposerQueue.js";
 import { useComposerDraft } from "./useComposerDraft.js";
 import type { ReasoningState } from "./useReasoning.js";
 import { useSlashPalette } from "./useSlashPalette.js";
@@ -384,61 +384,18 @@ export function Composer(props: {
     >
       <div className="ohb-composer-content">
         {props.topContent}
-        <div className="ohb-steer-recovery">
-          <UnconsumedSteers
-            inputs={props.unconsumedSteers ?? []}
-            disabled={props.model.disabled || tokenBudgetIssue !== undefined}
-            scopeKey={props.draftScopeKey}
-            resend={async (input) => {
-              const generation = draftScopeGeneration.current;
-              state.setResendError(null);
-              let receipt: Awaited<
-                ReturnType<typeof props.client.resendSteerInput>
-              >;
-              try {
-                receipt = await props.client.resendSteerInput(input);
-              } catch (caught: unknown) {
-                // Kept here, not on the row: SSE may remove the row first.
-                if (generation === draftScopeGeneration.current)
-                  state.setResendError(
-                    caught instanceof Error ? caught.message : String(caught),
-                  );
-                throw caught;
-              }
-              // Another session's late receipt must not move this stream.
-              if (generation !== draftScopeGeneration.current) return receipt;
-              props.onResendAccepted?.();
-              if (receipt.steer?.status === "error") {
-                state.setResendError(
-                  `Accepted in queue · ${receipt.steer.error.message}`,
-                );
-              }
-              return receipt;
-            }}
-          />
-          {state.resendError ? (
-            <p
-              className="ohb-unsent-steer ohb-resend-error ohb-slash-error"
-              role="alert"
-              tabIndex={0}
-            >
-              {state.resendError}
-            </p>
-          ) : null}
-        </div>
-        <PromptQueue
-          prompts={props.queuedPrompts}
-          expanded={state.queueExpanded}
-          onToggleExpanded={() => {
-            state.setQueueExpanded((expanded) => !expanded);
-          }}
-          editingPromptId={queuedEdit?.promptId}
-          busy={isSubmitting || state.queueAcquirePending}
-          disabled={props.model.disabled}
+        <ComposerQueue
+          state={state}
+          queue={queue}
+          client={props.client}
+          queuedPrompts={props.queuedPrompts}
+          unconsumedSteers={props.unconsumedSteers}
+          draftScopeKey={props.draftScopeKey}
           activeRunId={props.model.activeRunId}
-          steer={(input) => props.client.steerQueuedPrompt(input)}
-          onEdit={queue.beginQueuedEdit}
-          onCancel={queue.cancelQueuedPrompt}
+          disabled={props.model.disabled || !props.model.canSend}
+          recoveryDisabled={tokenBudgetIssue !== undefined}
+          busy={isSubmitting || props.isPromptAdmitting}
+          onResendAccepted={props.onResendAccepted}
         />
         <GoalComposerStrip
           disabled={
@@ -512,7 +469,7 @@ export function Composer(props: {
               canStop={props.model.canStop}
               onStop={props.onStop}
               canSend={canSend}
-              sendLabel={sendLabel(queuedEdit)}
+              sendLabel={queuedSendLabel(queuedEdit)}
               admitting={props.isPromptAdmitting}
               onSend={send}
             />
@@ -521,16 +478,6 @@ export function Composer(props: {
       </div>
     </section>
   );
-}
-
-function sendLabel(
-  queuedEdit: import("./draft-storage.js").QueuedEditState | null,
-): string {
-  if (!queuedEdit) return "Send message";
-  if (queuedEdit.retainedSendText !== undefined) return "Retry retained send";
-  return queuedEdit.status === "retained"
-    ? "Send retained prompt"
-    : "Save queued prompt";
 }
 
 function composerPlaceholder(

@@ -45,7 +45,8 @@ export function useSteerQueue(input: {
     queuedEdit,
     queuedEditRef,
     setQueuedEdit,
-    setDraft,
+    setEditText,
+    restoreDraftAfterEdit,
     setSkillName,
     skillNameRef,
     setPendingRequestId,
@@ -81,7 +82,7 @@ export function useSteerQueue(input: {
   const restoreOriginalDraft = useCallback(
     (edit: QueuedEditState): void => {
       setQueuedEdit(null);
-      setDraft(edit.originalDraft);
+      restoreDraftAfterEdit(edit.originalDraft);
       setSkillName(edit.originalSkill ?? null);
       setPendingRequestId(edit.originalPendingRequestId ?? null);
       setPendingText(edit.originalPendingText ?? null);
@@ -96,7 +97,7 @@ export function useSteerQueue(input: {
     [
       draftScopeKey,
       persistDraft,
-      setDraft,
+      restoreDraftAfterEdit,
       setSkillName,
       setPendingRequestId,
       setPendingText,
@@ -277,7 +278,7 @@ export function useSteerQueue(input: {
           setQueuedEdit(next);
           // The queued text is plain: no token over it.
           setSkillName(null);
-          setDraft(lease.prompt.text);
+          setEditText(lease.prompt.text);
           setPendingRequestId(null);
           setPendingText(null);
           writeSessionValue(composerLeaseKey(draftScopeKey), {
@@ -311,7 +312,7 @@ export function useSteerQueue(input: {
       queueAcquireGenerationRef,
       queueAcquirePendingRef,
       queuedEdit,
-      setDraft,
+      setEditText,
       setSkillName,
       skillNameRef,
       setLeaseActivityVersion,

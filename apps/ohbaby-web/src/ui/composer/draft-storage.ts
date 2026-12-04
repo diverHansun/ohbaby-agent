@@ -117,3 +117,11 @@ export function migrateLegacyComposerKeys(): string | null {
   }
   return draftDirectory;
 }
+
+export function queuedSendLabel(queuedEdit: QueuedEditState | null): string {
+  if (!queuedEdit) return "Send message";
+  if (queuedEdit.retainedSendText !== undefined) return "Retry retained send";
+  return queuedEdit.status === "retained"
+    ? "Send retained prompt"
+    : "Save queued prompt";
+}

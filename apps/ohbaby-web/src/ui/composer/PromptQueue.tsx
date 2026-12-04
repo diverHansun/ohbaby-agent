@@ -15,8 +15,7 @@ export function PromptQueue(props: {
   readonly disabled: boolean;
   readonly activeRunId: string | undefined;
   readonly steer: UiBackendClient["steerQueuedPrompt"];
-  /** Without it the rows have no Edit button (side chat). */
-  readonly onEdit?: (prompt: UiPromptSubmission) => void;
+  readonly onEdit: (prompt: UiPromptSubmission) => void;
   readonly onCancel: (promptId: string) => void;
 }): ReactElement | null {
   if (props.prompts.length === 0) return null;
@@ -63,24 +62,22 @@ export function PromptQueue(props: {
                 disabled={props.busy || editing || props.disabled}
                 steer={props.steer}
               />
-              {props.onEdit ? (
-                <button
-                  aria-label={`Edit prompt: ${prompt.text}`}
-                  title="Edit prompt"
-                  className="ohb-prompt-queue-edit"
-                  disabled={props.busy}
-                  onClick={() => {
-                    props.onEdit?.(prompt);
-                  }}
-                  type="button"
-                >
-                  <Pencil size={13} />
-                </button>
-              ) : null}
+              <button
+                aria-label={`Edit prompt: ${prompt.text}`}
+                title="Edit prompt"
+                className="ohb-prompt-queue-edit"
+                disabled={props.busy || props.disabled}
+                onClick={() => {
+                  props.onEdit(prompt);
+                }}
+                type="button"
+              >
+                <Pencil size={13} />
+              </button>
               <button
                 aria-label={`Delete prompt: ${prompt.text}`}
                 className="ohb-prompt-queue-cancel"
-                disabled={props.busy}
+                disabled={props.busy || props.disabled}
                 onClick={() => {
                   props.onCancel(prompt.promptId);
                 }}
