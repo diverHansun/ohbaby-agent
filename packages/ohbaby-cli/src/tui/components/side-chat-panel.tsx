@@ -2,6 +2,7 @@ import chalk, { type ForegroundColorName } from "chalk";
 import { Box, Text, useInput } from "ink";
 import {
   applySessionChange,
+  compareUiPromptQueueOrder,
   listEndedTurns,
   type CoreAPI,
   type UiPromptError,
@@ -115,11 +116,42 @@ export function SideChatPanel(props: {
     });
   }, [view, props.firstQuestion]);
 
+  // Only this side chat's own run: Stop, Steer and Resend never reach the
+  // main session.
   const running = view?.runs.find(
     (run) =>
-      run.status.kind === "running" ||
-      run.status.kind === "waiting-for-permission",
+      run.sessionId === sideChatId &&
+      (run.status.kind === "running" ||
+        run.status.kind === "waiting-for-permission"),
   );
+  // A message sent during a turn waits in the queue, as in the main chat;
+  // Ctrl+S steers it into the running turn (steer delivery improve-2).
+  const queuedPrompts = useMemo(
+    () =>
+      (view?.prompts ?? [])
+        .filter(
+          (prompt) =>
+            prompt.sessionId === sideChatId &&
+            !prompt.clientRequestId.startsWith("copy:") &&
+            (prompt.status === "queued" || prompt.status === "retained"),
+        )
+        .sort(compareUiPromptQueueOrder),
+    [view, sideChatId],
+  );
+  // Steers left in the copied history belong to the main chat.
+  const unconsumedSteers = useMemo(() => {
+    const messages = view?.session.messages ?? [];
+    const boundary = messages.findIndex(
+      (message) => message.id === props.boundaryMessageId,
+    );
+    const inherited = new Set(
+      messages.slice(0, boundary + 1).map((message) => message.id),
+    );
+    return (view?.session.unconsumedSteers ?? []).filter(
+      (input) =>
+        !inherited.has(input.messageId) && !input.messageId.includes("_-copy_"),
+    );
+  }, [view, props.boundaryMessageId]);
   const stop = (): void => {
     if (!running) return;
     void client.abortRun(running.id).catch((caught: unknown) => {
@@ -142,6 +174,8 @@ export function SideChatPanel(props: {
     const boundary = messages.findIndex(
       (message) => message.id === props.boundaryMessageId,
     );
+    // An accepted Steer is the session's own deliveryPending message, kept
+    // last by the view's order and shown without a time, as in the main chat.
     const shown = withoutRetriedAttempts(
       messages.slice(boundary + 1).filter(isVisibleTranscriptMessage),
     );
@@ -178,10 +212,27 @@ export function SideChatPanel(props: {
             { hyperlinks: true },
           ),
       );
+      // An undelivered Steer says so above it, as in the main transcript.
+      const steerState = unconsumedSteers.find(
+        (input) => input.messageId === message.id,
+      )?.state;
       const body = parts.every((line) => line.trim() === "")
         ? []
         : message.role === "user"
-          ? parts.map((line, index) => `${index === 0 ? "› " : "  "}${line}`)
+          ? [
+              ...(steerState
+                ? [
+                    chalk.dim(
+                      steerState === "unconfirmed"
+                        ? "Processing unconfirmed"
+                        : "Not processed",
+                    ),
+                  ]
+                : []),
+              ...parts.map(
+                (line, index) => `${index === 0 ? "› " : "  "}${line}`,
+              ),
+            ]
           : parts.map((line) => `  ${line}`);
       const error = errorAfter.get(message.id);
       const errorLines = error
@@ -196,7 +247,14 @@ export function SideChatPanel(props: {
       if (body.length === 0 && errorLines.length === 0) return [];
       return [...body, ...errorLines, ""];
     });
-  }, [view, props.boundaryMessageId, width, theme, sideChatId]);
+  }, [
+    view,
+    unconsumedSteers,
+    props.boundaryMessageId,
+    width,
+    theme,
+    sideChatId,
+  ]);
   const height = Math.max(3, layout.rows - 10);
   const rule = "─".repeat(width);
 
@@ -241,6 +299,8 @@ export function SideChatPanel(props: {
         plainText
         activeSessionId={sideChatId}
         activeRunId={running?.id}
+        queuedPrompts={queuedPrompts}
+        unconsumedSteers={unconsumedSteers}
         catalog={null}
         client={client}
         disabled={permissions.length > 0}

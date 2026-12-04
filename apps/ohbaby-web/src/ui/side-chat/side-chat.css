@@ -125,3 +125,18 @@
 .ohb-side-panel-entry > button:disabled:hover {
   background: none;
 }
+
+/* The queue and steer recovery sit on the input card, as in the main chat;
+   the column gap would otherwise open a seam under the queue. */
+.ohb-side-chat-composer .ohb-prompt-queue {
+  margin-bottom: -13px;
+  width: calc(100% - 24px);
+}
+
+.ohb-side-chat-composer .ohb-steer-recovery {
+  background: none;
+}
+
+.ohb-side-chat-composer .ohb-steer-recovery:empty {
+  display: none;
+}

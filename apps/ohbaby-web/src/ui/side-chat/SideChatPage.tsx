@@ -1,4 +1,5 @@
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
+import { compareUiPromptQueueOrder } from "ohbaby-sdk";
 import {
   type ReactElement,
   useCallback,
@@ -16,17 +17,15 @@ import type {
 import { ComposerInput } from "../composer/ComposerInput.js";
 import { fitComposerTextarea } from "../composer/composerTextarea.js";
 import { isImeComposing } from "../composer/ime.js";
+import { PromptQueue } from "../composer/PromptQueue.js";
+import { UnconsumedSteers } from "../composer/UnconsumedSteers.js";
 import { ConversationPresentation } from "../conversation/ConversationPresentation.js";
-import {
-  ConversationStream,
-  type PromptProjectionModel,
-} from "../conversation/ConversationStream.js";
+import { ConversationStream } from "../conversation/ConversationStream.js";
 import { DurationSampleContext } from "../conversation/use-execution-duration.js";
 import { ApprovalPanel } from "../permissions/ApprovalPanel.js";
 import {
   hasActiveTurnForSession,
   type LocalPromptAttempt,
-  promptMatchesAttempt,
   selectPromptProjection,
   shouldKeepPromptAttempt,
 } from "../session/prompt-projection.js";
@@ -81,44 +80,33 @@ export function SideChatPage(props: {
     () => selectPromptProjection({ attempts, view }),
     [attempts, view],
   );
-  // A message sent during a turn waits its turn; it shows at the end, marked.
-  const queuedRows = useMemo((): readonly PromptProjectionModel[] => {
-    const queued = view.queuedPrompts.map((prompt) => ({
-      clientRequestId: prompt.clientRequestId,
-      createdAt: prompt.createdAt,
-      id: prompt.userMessageId,
-      label: "Queued",
-      text: prompt.text,
-    }));
-    const waiting = attempts
-      .filter(
-        (attempt) =>
-          attempt.placement === "queue" &&
-          !view.snapshot?.prompts?.some((prompt) =>
-            promptMatchesAttempt(prompt, attempt),
-          ),
-      )
-      .map((attempt) => ({
-        clientRequestId: attempt.clientRequestId,
-        createdAt: attempt.createdAt,
-        id: attempt.userMessageId ?? `pending:${attempt.clientRequestId}`,
-        label: "Queued",
-        text: attempt.text,
-      }));
-    return [...queued, ...waiting];
-  }, [attempts, view.queuedPrompts, view.snapshot]);
-  const rows = useMemo(
-    () => [
-      ...projection.rows,
-      ...queuedRows.filter(
-        (queued) =>
-          !projection.rows.some(
-            (row) => row.clientRequestId === queued.clientRequestId,
-          ),
-      ),
-    ],
-    [projection.rows, queuedRows],
+  // Everything below acts on this side chat's own session and run only.
+  const ownSession = view.activeSession?.id === sideChatId;
+  const activeRunId = view.snapshot?.runs.some(
+    (run) =>
+      run.id === view.composer.activeRunId && run.sessionId === sideChatId,
+  )
+    ? view.composer.activeRunId
+    : undefined;
+  // A message sent during a turn waits in the queue above the input, as in
+  // the main chat (steer delivery improve-2).
+  const queuedPrompts = useMemo(
+    () =>
+      ownSession
+        ? view.queuedPrompts
+            .filter((prompt) => prompt.sessionId === sideChatId)
+            .sort(compareUiPromptQueueOrder)
+        : [],
+    [ownSession, view.queuedPrompts, sideChatId],
   );
+  const unconsumedSteers = ownSession
+    ? (view.activeSession.unconsumedSteers ?? [])
+    : [];
+  // An accepted Steer is the server's own message, marked deliveryPending in
+  // the session view; the stream orders and renders it as in the main chat.
+  const rows = projection.rows;
+  const [queueExpanded, setQueueExpanded] = useState(false);
+  const [resendError, setResendError] = useState<string | null>(null);
 
   const submit = useCallback(
     async (text: string): Promise<boolean> => {
@@ -176,6 +164,7 @@ export function SideChatPage(props: {
   const empty =
     view.isEmpty && rows.length === 0 && !view.composer.isRunning && !approving;
   const offline = isConnectionAbnormal(view.header.connectionKind);
+  const queueDisabled = offline || !view.composer.canSend;
   const shownError = error ?? (offline ? null : view.error);
   return (
     <div className="ohb-side-chat">
@@ -203,6 +192,7 @@ export function SideChatPage(props: {
               promptRows={rows}
               startupThinkingAt={projection.startupThinkingAt}
               messages={view.activeSession?.messages ?? []}
+              unconsumedSteers={unconsumedSteers}
               sessionId={sideChatId}
               prompts={(view.snapshot?.prompts ?? []).filter(
                 (prompt) => prompt.sessionId === sideChatId,
@@ -256,6 +246,66 @@ export function SideChatPage(props: {
         inert={approving}
         hidden={approving}
       >
+        <div className="ohb-steer-recovery">
+          <UnconsumedSteers
+            inputs={unconsumedSteers}
+            disabled={queueDisabled}
+            scopeKey={sideChatId}
+            resend={async (input) => {
+              setResendError(null);
+              let receipt: Awaited<
+                ReturnType<typeof connection.client.resendSteerInput>
+              >;
+              try {
+                receipt = await connection.client.resendSteerInput(input);
+              } catch (caught: unknown) {
+                // Kept here, not on the row: the row may leave first.
+                setResendError(
+                  caught instanceof Error ? caught.message : String(caught),
+                );
+                throw caught;
+              }
+              setFollowToken((token) => token + 1);
+              if (receipt.steer?.status === "error") {
+                setResendError(
+                  `Accepted in queue · ${receipt.steer.error.message}`,
+                );
+              }
+              return receipt;
+            }}
+          />
+          {resendError ? (
+            <p
+              className="ohb-unsent-steer ohb-resend-error ohb-slash-error"
+              role="alert"
+              tabIndex={0}
+            >
+              {resendError}
+            </p>
+          ) : null}
+        </div>
+        <PromptQueue
+          prompts={queuedPrompts}
+          expanded={queueExpanded}
+          onToggleExpanded={() => {
+            setQueueExpanded((expanded) => !expanded);
+          }}
+          editingPromptId={undefined}
+          busy={false}
+          disabled={queueDisabled}
+          activeRunId={offline ? undefined : activeRunId}
+          steer={(input) => connection.client.steerQueuedPrompt(input)}
+          onCancel={(promptId) => {
+            setError(null);
+            void connection.client
+              .cancelQueuedPrompt({ promptId })
+              .catch((caught: unknown) => {
+                setError(
+                  caught instanceof Error ? caught.message : String(caught),
+                );
+              });
+          }}
+        />
         <Banner
           tone="error"
           message={shownError ? readableError(shownError) : null}
