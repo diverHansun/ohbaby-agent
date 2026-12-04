@@ -198,9 +198,9 @@ export function registerPromptMutationRoutes(
       );
     }
     const body = isRecord(parsed.value) ? parsed.value : {};
-    const text = asNonEmptyString(body.text);
+    const text = typeof body.text === "string" ? body.text.trim() : undefined;
     const editLeaseId = asNonEmptyString(body.editLeaseId);
-    if (!text || !editLeaseId) {
+    if (text === undefined || !editLeaseId) {
       return context.json(
         webErrorBody("text and editLeaseId are required"),
         400,
@@ -276,10 +276,10 @@ export function registerPromptMutationRoutes(
         parsed.status as 400 | 413,
       );
     const body = isRecord(parsed.value) ? parsed.value : {};
-    const text = asNonEmptyString(body.text);
+    const text = typeof body.text === "string" ? body.text.trim() : undefined;
     const editLeaseId = asNonEmptyString(body.editLeaseId);
     const operationId = asNonEmptyString(body.operationId);
-    if (!text || !editLeaseId || !operationId)
+    if (text === undefined || !editLeaseId || !operationId)
       return context.json(
         webErrorBody("text, editLeaseId and operationId are required"),
         400,

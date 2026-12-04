@@ -3919,6 +3919,110 @@ describe("createDaemonServerApp", () => {
     }
   });
 
+  it.each(["REST", "RPC"] as const)(
+    "forwards empty captions for queued edits, retained resubmissions and rewind through %s",
+    async (transport) => {
+      const backend = new DurablePromptFakeBackend();
+      const handle = createApp(backend, {
+        createSessionId: () => "session_generated",
+      });
+      const headers = {
+        ...authHeaders(),
+        "content-type": "application/json",
+        "x-ohbaby-client-id": "client_web",
+      };
+      const cases = [
+        [
+          "editQueuedPrompt",
+          "/v1/prompts/prompt_1",
+          "PATCH",
+          { editLeaseId: "lease" },
+          vi.spyOn(backend, "editQueuedPromptForOwner"),
+        ],
+        [
+          "resubmitRetainedPrompt",
+          "/v1/prompts/prompt_1/resubmit",
+          "POST",
+          { editLeaseId: "lease", operationId: "again" },
+          vi.spyOn(backend, "resubmitRetainedPromptForOwner"),
+        ],
+        [
+          "rewindSession",
+          "/v1/sessions/session_generated/rewind",
+          "POST",
+          {},
+          vi.spyOn(backend, "rewindSessionForOwner"),
+        ],
+      ] as const;
+      await handle.start();
+      try {
+        await handle.app.request("/v1/clients", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ clientId: "client_web" }),
+        });
+        await handle.app.request("/v1/prompts/images", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            clientRequestId: "with-image",
+            text: "",
+            images: [
+              { name: "image.png", mimeType: "image/png", data: "AQ==" },
+            ],
+          }),
+        });
+        for (const [method, path, verb, fields, source] of cases) {
+          const input = {
+            promptId: "prompt_1",
+            ...fields,
+            ...(method === "rewindSession"
+              ? { sessionId: "session_generated" }
+              : {}),
+          };
+          // The source checks the stored attachments. These routes may only validate the wire shape.
+          source.mockRejectedValue(
+            Object.assign(new Error("Domain checked the stored prompt"), {
+              code: "PROMPT_VERSION_CONFLICT",
+            }),
+          );
+          for (const text of [undefined, "", "edited"]) {
+            const body = { ...input, text };
+            await handle.app.request(transport === "REST" ? path : "/api/rpc", {
+              method: transport === "REST" ? verb : "POST",
+              headers,
+              body: JSON.stringify(
+                transport === "REST"
+                  ? {
+                      ...fields,
+                      ...(method === "rewindSession"
+                        ? { promptId: input.promptId }
+                        : {}),
+                      text,
+                    }
+                  : {
+                      id: "command",
+                      clientId: "client_web",
+                      method,
+                      params: [body],
+                    },
+              ),
+            });
+            if (text === undefined && method !== "rewindSession")
+              expect(source).not.toHaveBeenCalled();
+            else
+              expect(source).toHaveBeenLastCalledWith(
+                text === undefined ? input : { ...input, text },
+                "client_web",
+              );
+          }
+        }
+      } finally {
+        await handle.dispose();
+      }
+    },
+  );
+
   it("routes retained resubmission with trusted ownership and preserves domain conflict status", async () => {
     const backend = new DurablePromptFakeBackend();
     const steer = vi

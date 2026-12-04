@@ -1568,7 +1568,11 @@ export function createOpenApiDocument(
                   additionalProperties: false,
                   properties: {
                     promptId: { type: "string", minLength: 1 },
-                    text: { type: "string", pattern: "\\S" },
+                    text: {
+                      type: "string",
+                      description:
+                        "Empty text resends the original images. Omit text to rewind without sending.",
+                    },
                   },
                 },
               },

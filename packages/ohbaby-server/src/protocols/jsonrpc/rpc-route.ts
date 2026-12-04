@@ -521,6 +521,10 @@ export async function callDaemonBackend(input: {
     }
     case "editQueuedPrompt": {
       const input = request.params[0] as UiEditQueuedPromptInput;
+      if (!isRecord(input) || typeof input.text !== "string")
+        throw Object.assign(new Error("text is required"), {
+          code: "INVALID_ARGUMENT",
+        });
       if (
         !clientViews.canAccessPrompt(
           request.clientId,
@@ -536,7 +540,8 @@ export async function callDaemonBackend(input: {
       const input = request.params[0] as UiResubmitRetainedPromptInput;
       if (
         !isRecord(input) ||
-        [input.promptId, input.editLeaseId, input.operationId, input.text].some(
+        typeof input.text !== "string" ||
+        [input.promptId, input.editLeaseId, input.operationId].some(
           (value) => typeof value !== "string" || !value.trim(),
         )
       ) {

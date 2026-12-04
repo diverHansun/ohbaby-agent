@@ -52,6 +52,7 @@ export interface UiPromptSubmission {
   readonly scopeKey: string;
   readonly sessionId: string;
   readonly userMessageId: string;
+  readonly imageNames?: readonly string[];
   readonly text: string;
   readonly status: UiPromptSubmissionStatus;
   readonly runId?: string;
