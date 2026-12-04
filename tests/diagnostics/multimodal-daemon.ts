@@ -122,13 +122,48 @@ const observations: unknown[] = [];
 try {
   const { id } = await live.client.createSession();
   await live.client.setPermission({
-    sessionId: id,
     mode: "auto",
     level: "full-access",
   });
+  let authorizedSnapshot: string | undefined;
   async function ask(prompt: string) {
     const signal = AbortSignal.timeout(110000);
-    await live.client.submitPromptAndWait(prompt, { sessionId: id, signal });
+    let finished = false;
+    const completion = live.client
+      .submitPromptAndWait(prompt, { sessionId: id, signal })
+      .finally(() => {
+        finished = true;
+      });
+    async function approveFixtureRead() {
+      if (!authorizedSnapshot) return;
+      while (!finished && !signal.aborted) {
+        const pending = await live.client.getPermissionSnapshot({
+          rootSessionId: id,
+        });
+        for (const req of pending.requests) {
+          const view = await live.client.getSessionView({ sessionId: id });
+          const parts = view.session.messages.flatMap((m) => m.parts);
+          const call = parts.find(
+            (p) => p.type === "tool-call" && p.call.id === req.callId,
+          );
+          assert.ok(
+            call?.type === "tool-call" &&
+              call.call.name === "view_image" &&
+              call.call.input.file_path === authorizedSnapshot,
+            "Only allow a view_image read of this test's original snapshot",
+          );
+          await live.client.respondPermission(
+            req.id,
+            { choiceId: "allow_once" },
+            pending,
+          );
+          observations.push({ allowedRead: "own test snapshot" });
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    await Promise.all([completion, approveFixtureRead()]);
     const { session } = await live.client.getSessionView({ sessionId: id });
     const lastUser = session.messages.findLastIndex((m) => m.role === "user");
     const turns = session.messages.slice(lastUser + 1);
@@ -192,6 +227,12 @@ try {
           summary.length > 0,
           "saved summary contains snapshot reference",
         );
+        const tool = db
+          .prepare(
+            "SELECT data FROM part WHERE session_id=? AND type='tool' ORDER BY created_at LIMIT 1",
+          )
+          .get(id);
+        authorizedSnapshot = JSON.parse(String(tool?.data)).state.media[0].path;
       } finally {
         db.close();
       }
