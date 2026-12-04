@@ -36,6 +36,7 @@ it("retains every published migration identifier", () => {
     "031_shell_job",
     "032_background_task_input",
     "033_shell_job_promoted_at",
+    "034_prompt_images",
   ];
   expect(INITIAL_MIGRATIONS.map(({ version }) => version)).toEqual(
     expect.arrayContaining(published),

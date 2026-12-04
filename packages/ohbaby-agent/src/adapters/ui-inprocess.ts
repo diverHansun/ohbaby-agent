@@ -1,3 +1,13 @@
+import { parsePromptImages } from "ohbaby-sdk";
+import {
+  attachPromptImages,
+  discardPromptImages,
+  promptImageDigest,
+  savePromptImages,
+  uiPromptImageParts,
+  type PromptImageRef,
+} from "../services/prompt-images.js";
+import { readSessionMedia } from "../services/session-media.js";
 import { overlayShellJobFacts } from "./ui-state/persistent-store.js";
 import { ShellJobProjection } from "./ui-inprocess/shell-jobs.js";
 import { ShellJobReader } from "../shell-jobs/reader.js";
@@ -363,6 +373,7 @@ type UiPermissionState = NonNullable<UiSnapshot["permission"]>;
 type PromptOwner = "user" | "goal" | "subagent" | "background-task";
 
 type InternalSubmitPromptOptions = SubmitPromptOptions & {
+  readonly imageRefs?: readonly PromptImageRef[];
   readonly expectedTemporaryTitle?: string;
   readonly hasModelSnapshot?: boolean;
   readonly signal?: AbortSignal;
@@ -504,6 +515,7 @@ export interface InProcessUiBackendClient
     UiSessionRecoveryClient,
     InstanceSettingsReader,
     InstanceSettingsControl {
+  readPromptImage: NonNullable<UiBackendClient["readPromptImage"]>;
   listShellJobs: NonNullable<UiBackendClient["listShellJobs"]>;
   getShellJobOutput: NonNullable<UiBackendClient["getShellJobOutput"]>;
   readShellJobLog: NonNullable<UiBackendClient["readShellJobLog"]>;
@@ -1614,6 +1626,7 @@ export function createInProcessUiBackendClient(
       async execute(prompt, controls): Promise<PromptExecutionResult> {
         let executedRunId: string | undefined;
         const completion = await submitPromptInternal(prompt.text, {
+          imageRefs: prompt.images,
           owner: "user",
           signal: controls.signal,
           sessionId: prompt.sessionId,
@@ -2261,10 +2274,20 @@ export function createInProcessUiBackendClient(
     });
   }
 
+  async function promptImageOwner(sessionId: string): Promise<string> {
+    const session = await options.sessionManager?.get(sessionId);
+    return session
+      ? resolveSessionOwnerId(session, async (id) =>
+          options.sessionManager?.get(id),
+        )
+      : sessionId;
+  }
+
   async function submitPromptAcceptedWork(
     text: string,
     submitOptions?: SubmitPromptOptions,
     admission: {
+      imageRefs?: readonly PromptImageRef[];
       admittedSessionId?: string;
       resendOfPromptId?: string;
       rewindReplacement?: boolean;
@@ -2286,8 +2309,28 @@ export function createInProcessUiBackendClient(
     let submissionSession: Promise<UiSession> | undefined;
     const snapshotSession = (sessionId: string): Promise<UiSession> =>
       (submissionSession ??= requireOwnedSession(sessionId));
+    const images = parsePromptImages(submitOptions?.images);
+    const reused = admission.imageRefs;
     const { record: accepted, steer } = await promptScheduler.accept(
       {
+        imageDigests:
+          reused?.map((ref) => ref.sourceDigest) ??
+          images?.map(promptImageDigest),
+        imageRefs: reused,
+        prepareImages: images
+          ? async (sessionId, modelEntryId) => {
+              const { config } = await modelClients.read(
+                await modelConfigDirectory(sessionId),
+                modelEntryId,
+              );
+              const refs = await savePromptImages(
+                await promptImageOwner(sessionId),
+                images,
+                config.interfaceProvider,
+              );
+              return { refs, discard: () => discardPromptImages(refs) };
+            }
+          : undefined,
         resendOfPromptId: admission.resendOfPromptId,
         reasoning:
           submitOptions?.reasoning ??
@@ -4640,7 +4683,7 @@ export function createInProcessUiBackendClient(
             modelEntryId: cut.target.modelEntryId,
             reasoning: cut.target.reasoning,
           },
-          { rewindReplacement: true },
+          { rewindReplacement: true, imageRefs: cut.target.images },
         );
         return { ...result, prompt };
       } catch (error) {
@@ -5068,12 +5111,16 @@ export function createInProcessUiBackendClient(
       if (submitOptions?.reservedUserMessageId) {
         messageIds.reserve(submitOptions.reservedUserMessageId);
       }
-      const initialUserParts = await expandSlashSkill(
-        { text, namingSource: submitOptions?.namingSource },
-        () =>
-          sessionConfigScope === "global"
-            ? getGlobalSkillRegistry()
-            : getSkillRegistry(),
+      const initialUserParts = attachPromptImages(
+        text,
+        await expandSlashSkill(
+          { text, namingSource: submitOptions?.namingSource },
+          () =>
+            sessionConfigScope === "global"
+              ? getGlobalSkillRegistry()
+              : getSkillRegistry(),
+        ),
+        submitOptions?.imageRefs,
       );
       const userMessage: UiMessage = {
         ...createTextMessage({
@@ -5087,14 +5134,17 @@ export function createInProcessUiBackendClient(
         ...(initialUserParts && {
           parts: initialUserParts
             .filter((part) => !part.synthetic)
-            .map((part) => ({
-              type: "text" as const,
-              text:
-                typeof part.metadata?.displayText === "string"
-                  ? part.metadata.displayText
-                  : part.text,
-              metadata: part.metadata,
-            })),
+            .flatMap((part) => [
+              {
+                type: "text" as const,
+                text:
+                  typeof part.metadata?.displayText === "string"
+                    ? part.metadata.displayText
+                    : part.text,
+                metadata: part.metadata,
+              },
+              ...uiPromptImageParts(part.media),
+            ]),
         }),
         ...(submitOptions?.runtimeInput
           ? { runtimeInputKind: submitOptions.runtimeInput.kind }
@@ -6368,6 +6418,36 @@ export function createInProcessUiBackendClient(
       });
     },
 
+    async readPromptImage(
+      sessionId,
+      messageId,
+      imageId,
+    ): ReturnType<NonNullable<UiBackendClient["readPromptImage"]>> {
+      if (options.sessionManager)
+        await assertCanUseAsPrimarySession(sessionId, "view");
+      else await requireOwnedSession(sessionId);
+      const message = (
+        await messageManager.listByIds(sessionId, [messageId])
+      ).at(0);
+      if (
+        message?.info.role !== "user" ||
+        message.info.contextScopeId !== undefined
+      )
+        return undefined;
+      const ref = message.parts
+        .flatMap((part) => (part.type === "text" ? (part.media ?? []) : []))
+        .find(
+          (ref) =>
+            ref.name &&
+            ref.mimeType.startsWith("image/") &&
+            path.basename(ref.path) === imageId,
+        );
+      if (!ref) return undefined;
+      return {
+        mimeType: ref.mimeType,
+        bytes: await readSessionMedia(ref, await promptImageOwner(sessionId)),
+      };
+    },
     submitPromptAccepted(
       text: string,
       submitOptions?: SubmitPromptOptions,
@@ -6485,7 +6565,7 @@ export function createInProcessUiBackendClient(
             clientRequestId,
             namingSource: original.namingSource,
           },
-          { resendOfPromptId: source.sourceId },
+          { resendOfPromptId: source.sourceId, imageRefs: original.images },
         );
       });
     },

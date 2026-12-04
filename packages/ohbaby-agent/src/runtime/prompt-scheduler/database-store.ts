@@ -1,3 +1,4 @@
+import { samePromptImages } from "../../services/prompt-images.js";
 import { editedNamingSource } from "./types.js";
 import { assertActiveSessionForWork } from "../../services/session/work-admission.js";
 import { sameReasoning } from "./types.js";
@@ -47,6 +48,7 @@ export interface PromptSubmissionRow {
   readonly session_id: string;
   readonly user_message_id: string;
   readonly text: string;
+  readonly images: string | null;
   readonly reasoning_data: string | null;
   readonly model_entry_id: string | null;
   readonly naming_source: string | null;
@@ -134,6 +136,9 @@ export function promptSubmissionRowToRecord(
     sessionId: row.session_id,
     userMessageId: row.user_message_id,
     text: row.text,
+    ...(row.images && {
+      images: JSON.parse(row.images) as PromptSubmissionRecord["images"],
+    }),
     titleExpected: row.title_expected ?? undefined,
     namingSource: row.naming_source
       ? (JSON.parse(
@@ -262,6 +267,10 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
         if (
           existing.sessionId !== input.sessionId ||
           existing.text !== input.text ||
+          !samePromptImages(
+            existing.images,
+            input.images?.map((image) => image.sourceDigest),
+          ) ||
           existing.resendOfPromptId !== input.resendOfPromptId ||
           (input.modelEntryIdExplicit !== false &&
             existing.modelEntryId !== input.modelEntryId) ||
@@ -301,9 +310,9 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
       db.prepare(
         `INSERT INTO ${this.tableName}
           (prompt_id, client_request_id, scope_key, session_id,
-           user_message_id, text, reasoning_data, model_entry_id, naming_source, title_expected, resend_of_prompt_id, status,
+           user_message_id, text, images, reasoning_data, model_entry_id, naming_source, title_expected, resend_of_prompt_id, status,
            created_at, updated_at, owner_id, owner_pid, accepted_at, admission_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
       ).run(
         input.promptId,
         input.clientRequestId,
@@ -311,6 +320,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
         input.sessionId,
         input.userMessageId,
         input.text,
+        input.images?.length ? JSON.stringify(input.images) : null,
         input.reasoning ? JSON.stringify(input.reasoning) : null,
         input.modelEntryId ?? null,
         input.namingSource ? JSON.stringify(input.namingSource) : null,
@@ -867,7 +877,8 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
       if (current.scopeKey !== input.scopeKey || current.status !== "retained")
         throw new PromptVersionConflictError(input.promptId);
       this.assertLease(current, input.editLeaseId, input.ownerClientId);
-      if (!input.text.trim()) throw new Error("Prompt text must not be empty");
+      if (!input.text.trim() && !current.images?.length)
+        throw new Error("Prompt text must not be empty");
       const count =
         db
           .prepare<{

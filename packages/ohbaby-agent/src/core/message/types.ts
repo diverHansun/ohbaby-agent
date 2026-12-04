@@ -146,6 +146,10 @@ export interface PartMetadata {
 
 /** The immutable bytes are stored under the owning session, outside SQLite. */
 export interface SessionMediaRef {
+  /** Original storage owner of a snapshot inherited from a copied history. */
+  readonly originSessionId?: string;
+  /** Original display name of a user upload. Never used to construct a path. */
+  readonly name?: string;
   readonly path: string;
   readonly mimeType: string;
   readonly byteLength: number;

@@ -4,6 +4,10 @@ import {
   withDatabaseWriteBudget,
 } from "../../services/database/write-budget.js";
 import { SteerPromptChangedError } from "./current-run-inputs.js";
+import {
+  samePromptImages,
+  type PromptImageRef,
+} from "../../services/prompt-images.js";
 import type { UserTextPartInput } from "../../skill/slash-expansion.js";
 import type {
   CurrentRunInputStore,
@@ -119,6 +123,15 @@ export interface AcceptedWorkspacePrompt {
 }
 
 export interface AcceptWorkspacePromptInput {
+  readonly imageRefs?: readonly PromptImageRef[];
+  readonly imageDigests?: readonly string[];
+  readonly prepareImages?: (
+    sessionId: string,
+    modelEntryId?: string,
+  ) => Promise<{
+    readonly refs: readonly PromptImageRef[];
+    readonly discard?: () => Promise<void>;
+  }>;
   readonly modelEntryId?:
     | string
     | ((sessionId: string) => Promise<string | undefined>);
@@ -281,6 +294,7 @@ export class WorkspacePromptScheduler {
           (typeof input.sessionId === "string" ? input.sessionId : undefined);
         if (
           existing.text !== input.text ||
+          !samePromptImages(existing.images, input.imageDigests) ||
           existing.resendOfPromptId !== input.resendOfPromptId ||
           (typeof input.modelEntryId === "string" &&
             existing.modelEntryId !== input.modelEntryId) ||
@@ -332,29 +346,40 @@ export class WorkspacePromptScheduler {
             this.pendingFinalizations.get(sessionId)?.error ??
             this.entryFailures.get(sessionId);
           if (blocked) throw blocked;
-          knownUnaccepted = false;
-          const accepted = await this.options.store.accept({
-            clientRequestId,
-            maxQueuedPrompts: this.maxQueuedPrompts,
-            promptId:
-              this.options.createPromptId?.() ?? `prompt_${randomUUID()}`,
-            scopeKey: this.options.scopeKey,
+          const preparedImages = await input.prepareImages?.(
             sessionId,
-            text: input.text,
-            resendOfPromptId: input.resendOfPromptId,
-            namingSource: input.namingSource,
-            titleExpected: input.titleExpected?.(sessionId),
-            reasoning,
-            reasoningExplicit:
-              input.reasoning !== undefined &&
-              typeof input.reasoning !== "function",
             modelEntryId,
-            modelEntryIdExplicit: typeof input.modelEntryId === "string",
-            userMessageId:
-              input.userMessageId ??
-              this.options.createUserMessageId?.() ??
-              `message_${randomUUID()}`,
-          });
+          );
+          knownUnaccepted = false;
+          const accepted = await this.options.store
+            .accept({
+              images: preparedImages?.refs ?? input.imageRefs,
+              clientRequestId,
+              maxQueuedPrompts: this.maxQueuedPrompts,
+              promptId:
+                this.options.createPromptId?.() ?? `prompt_${randomUUID()}`,
+              scopeKey: this.options.scopeKey,
+              sessionId,
+              text: input.text,
+              resendOfPromptId: input.resendOfPromptId,
+              namingSource: input.namingSource,
+              titleExpected: input.titleExpected?.(sessionId),
+              reasoning,
+              reasoningExplicit:
+                input.reasoning !== undefined &&
+                typeof input.reasoning !== "function",
+              modelEntryId,
+              modelEntryIdExplicit: typeof input.modelEntryId === "string",
+              userMessageId:
+                input.userMessageId ??
+                this.options.createUserMessageId?.() ??
+                `message_${randomUUID()}`,
+            })
+            .catch(async (error: unknown) => {
+              await preparedImages?.discard?.();
+              throw error;
+            });
+          if (!accepted.inserted) await preparedImages?.discard?.();
           // The durable receipt survives projection failures and shutdown races.
           if (!accepted.inserted)
             return this.existingAcceptance(accepted.record);

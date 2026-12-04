@@ -1,4 +1,5 @@
 import { SUBAGENT_RESULT_SOURCE_PREFIX } from "../../agents/subagents/execution-store.js";
+import { attachPromptImages } from "../../services/prompt-images.js";
 import type { UserTextPartInput } from "../../skill/slash-expansion.js";
 import { legacySlashBody, slashSkillUsage } from "../../skill/usage.js";
 import { RuntimeInputSnapshotChangedError } from "../../core/lifecycle/runtime-input-error.js";
@@ -274,7 +275,8 @@ abstract class CurrentInputs implements CurrentRunInputStore {
       .map((p) => p.text)
       .join("");
     if (
-      !text.trim() ||
+      (!text.trim() &&
+        !message.parts.some((p) => p.type === "text" && p.media?.length)) ||
       message.parts.some(
         (p) =>
           p.messageId !== message.info.id ||
@@ -459,7 +461,7 @@ abstract class CurrentInputs implements CurrentRunInputStore {
         throw new SteerPromptChangedError();
       const inputId = `steer:${prompt.promptId}`;
       const acceptedAt = this.nextAcceptedAt(input.expectedRunId);
-      const parts = input.parts ?? [
+      const expanded = input.parts ?? [
         {
           type: "text" as const,
           text: prompt.text,
@@ -468,6 +470,8 @@ abstract class CurrentInputs implements CurrentRunInputStore {
           }),
         },
       ];
+      const parts =
+        attachPromptImages(prompt.text, expanded, prompt.images) ?? expanded;
       const message: MessageWithParts = {
         info: {
           id: prompt.userMessageId,

@@ -240,6 +240,7 @@ describe("services/database", () => {
       { version: "031_shell_job" },
       { version: "032_background_task_input" },
       { version: "033_shell_job_promoted_at" },
+      { version: "034_prompt_images" },
     ]);
   });
 

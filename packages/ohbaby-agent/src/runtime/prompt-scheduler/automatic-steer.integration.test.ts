@@ -126,6 +126,37 @@ for (const backend of ["memory", "sqlite"] as const)
       clientRequestId: "submit",
     };
 
+    it("preserves an image-only steer in the queue and message, and checks its retry payload", async () => {
+      const f = await fixture();
+      const ref = {
+        path: "/session/tool-results/images/fixture.png",
+        name: "fixture.png",
+        mimeType: "image/png",
+        byteLength: 123,
+        sourceDigest: "fixture-digest",
+      };
+      const prepareImages = vi.fn(() => Promise.resolve({ refs: [ref] }));
+      const input = {
+        ...submit,
+        text: "",
+        imageDigests: [ref.sourceDigest],
+        prepareImages,
+      };
+      const accepted = await f.scheduler.accept(input);
+      expect(accepted.steer.status).toBe("steered");
+      expect((await f.queue.get(accepted.record.promptId))?.images).toEqual([
+        ref,
+      ]);
+      expect(await f.messages.listBySession("session")).toMatchObject([
+        { parts: [{ text: "", media: [ref] }] },
+      ]);
+      expect(await f.scheduler.accept(input)).toEqual(accepted);
+      expect(prepareImages).toHaveBeenCalledTimes(1);
+      await expect(
+        f.scheduler.accept({ ...input, imageDigests: [] }),
+      ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    });
+
     it("automatically steers the durable prompt and publishes its final state without starting another run", async () => {
       const updated: string[] = [];
       const steered: string[] = [];
