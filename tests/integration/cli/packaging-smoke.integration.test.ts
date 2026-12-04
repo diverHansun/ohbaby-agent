@@ -19,16 +19,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
-import { acquireCliPackageBuildLock } from "./package-build-lock";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { withCliPackageBuildLock } from "./package-build-lock";
 
 interface CommandResult {
   readonly code: number | null;
@@ -76,7 +68,7 @@ const pinnedRuntimeDependencies = ["ink", "ink-gradient", "react"] as const;
 const repoRoot = process.cwd();
 const cleanupDirectories: string[] = [];
 const closeRegistries: (() => Promise<void>)[] = [];
-let releasePackageBuildLock: (() => Promise<void>) | undefined;
+const npmInstallTimeoutMs = 360_000;
 
 afterEach(async () => {
   await Promise.all(closeRegistries.splice(0).map((close) => close()));
@@ -699,63 +691,29 @@ describe("local npm registry fixture", () => {
 });
 
 describe("npm packed CLI smoke", () => {
-  beforeAll(async () => {
-    const lock = await acquireCliPackageBuildLock();
-    releasePackageBuildLock = lock.release;
-  }, 420_000);
-
-  afterAll(async () => {
-    await releasePackageBuildLock?.();
-    releasePackageBuildLock = undefined;
-  }, 30_000);
-
-  it("installs the packed ohbaby-cli tarball globally and exposes ohbaby help and version", async () => {
-    const tempRoot = await tempDirectory("ohbaby-packaging-smoke-");
-    try {
-      await runPackedCliSmoke(tempRoot);
-    } catch (error) {
-      const index = cleanupDirectories.indexOf(tempRoot);
-      if (index !== -1) cleanupDirectories.splice(index, 1);
-      throw new Error(
-        `Packed CLI smoke failed; diagnostic files retained at ${tempRoot}`,
-        {
-          cause: error,
-        },
-      );
-    }
-  }, 600_000);
+  // Includes the shared build-lock wait, packing, two real installs, and CLI checks.
+  it(
+    "installs the packed ohbaby-cli tarball globally and exposes ohbaby help and version",
+    async () => {
+      const tempRoot = await tempDirectory("ohbaby-packaging-smoke-");
+      try {
+        await runPackedCliSmoke(tempRoot);
+      } catch (error) {
+        const index = cleanupDirectories.indexOf(tempRoot);
+        if (index !== -1) cleanupDirectories.splice(index, 1);
+        throw new Error(
+          `Packed CLI smoke failed; diagnostic files retained at ${tempRoot}`,
+          {
+            cause: error,
+          },
+        );
+      }
+    },
+    25 * 60_000,
+  );
 });
 
-async function runPackedCliSmoke(tempRoot: string): Promise<void> {
-  const packDestination = join(tempRoot, "pack");
-  // Opt-in reuse avoids re-downloading large registry dependencies on retries.
-  // The install prefix and locally packed workspace artifacts remain fresh.
-  const npmCache = process.env.OHBABY_PACKAGING_NPM_CACHE
-    ? resolve(process.env.OHBABY_PACKAGING_NPM_CACHE)
-    : join(tempRoot, "npm-cache");
-  const npmTmp = join(tempRoot, "npm-tmp");
-  const prefix = join(tempRoot, "prefix");
-  const npm = npmCommand();
-  const ohbabyHome = join(tempRoot, "ohbaby-home");
-  const xdgDataHome = join(tempRoot, "xdg-data");
-  const cliCwd = join(tempRoot, "cli-cwd");
-  const isolatedEnv = {
-    ...process.env,
-    // pnpm's Vitest launcher exposes workspace dependencies through NODE_PATH.
-    // Installed-package checks must resolve only their installed dependency tree.
-    NODE_PATH: "",
-    OHBABY_HOME: ohbabyHome,
-    OHBABY_DB_PATH: join(xdgDataHome, "ohbaby-test.db"),
-    OHBABY_NO_UPDATE_CHECK: "1",
-    XDG_DATA_HOME: xdgDataHome,
-  };
-  await mkdir(packDestination, { recursive: true });
-  await mkdir(npmCache, { recursive: true });
-  await mkdir(npmTmp, { recursive: true });
-  await mkdir(ohbabyHome, { recursive: true });
-  await mkdir(xdgDataHome, { recursive: true });
-  await mkdir(cliCwd, { recursive: true });
-
+async function buildAndPackWorkspace(packDestination: string) {
   if (process.env.OHBABY_TEST_SKIP_PACKAGE_BUILD !== "1") {
     const buildResult = await runCommand({
       command: pnpmCommand(),
@@ -806,6 +764,42 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
     packageDirectory: join(repoRoot, "packages", "ohbaby-cli"),
   });
   expectCliPackIncludesWebAssets(cliPack.entry);
+  return { sdkPack, llmPack, agentPack, serverPack, cliPack };
+}
+
+async function runPackedCliSmoke(tempRoot: string): Promise<void> {
+  const packDestination = join(tempRoot, "pack");
+  // Opt-in reuse avoids re-downloading large registry dependencies on retries.
+  // The install prefix and locally packed workspace artifacts remain fresh.
+  const npmCache = process.env.OHBABY_PACKAGING_NPM_CACHE
+    ? resolve(process.env.OHBABY_PACKAGING_NPM_CACHE)
+    : join(tempRoot, "npm-cache");
+  const npmTmp = join(tempRoot, "npm-tmp");
+  const prefix = join(tempRoot, "prefix");
+  const npm = npmCommand();
+  const ohbabyHome = join(tempRoot, "ohbaby-home");
+  const xdgDataHome = join(tempRoot, "xdg-data");
+  const cliCwd = join(tempRoot, "cli-cwd");
+  const isolatedEnv = {
+    ...process.env,
+    // pnpm's Vitest launcher exposes workspace dependencies through NODE_PATH.
+    // Installed-package checks must resolve only their installed dependency tree.
+    NODE_PATH: "",
+    OHBABY_HOME: ohbabyHome,
+    OHBABY_DB_PATH: join(xdgDataHome, "ohbaby-test.db"),
+    OHBABY_NO_UPDATE_CHECK: "1",
+    XDG_DATA_HOME: xdgDataHome,
+  };
+  await mkdir(packDestination, { recursive: true });
+  await mkdir(npmCache, { recursive: true });
+  await mkdir(npmTmp, { recursive: true });
+  await mkdir(ohbabyHome, { recursive: true });
+  await mkdir(xdgDataHome, { recursive: true });
+  await mkdir(cliCwd, { recursive: true });
+
+  // Only building and packing touch the shared workspace output.
+  const { sdkPack, llmPack, agentPack, serverPack, cliPack } =
+    await withCliPackageBuildLock(() => buildAndPackWorkspace(packDestination));
   const cliPackageJson = cliPack.packageJson;
   const target = await repackCliVersion(cliPack, packDestination);
 
@@ -845,7 +839,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
       cwd: cliCwd,
       // A clean cache downloads every transitive/platform manifest and tarball.
       // Keep this network-install budget separate from runtime search deadlines.
-      timeoutMs: 360_000,
+      timeoutMs: npmInstallTimeoutMs,
     });
     expectSuccess(installResult, "npm install global packed ohbaby-cli");
   } catch (error) {
@@ -1074,6 +1068,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
       npm_config_registry: registry.url,
       npm_config_prefer_offline: "true",
       npm_config_loglevel: "verbose",
+      npm_config_timing: "true",
       npm_config_cache: npmCache,
       npm_config_tmp: npmTmp,
       npm_config_ignore_scripts: "true",
@@ -1111,6 +1106,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
     const updateResult = await runCommand({
       ...verifyUpdate,
       args: ["-r", probe, entrypoint, "update", "-y"],
+      timeoutMs: npmInstallTimeoutMs,
     });
     expectSuccess(updateResult, "ohbaby update from local registry");
     expect(updateResult.stdout).toContain(
