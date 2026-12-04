@@ -23,14 +23,15 @@
 | improve-1 | 2026-12-01 | 首轮 | turn/step 命名纠正；重复调用提醒；删除 `doomLoop` 配置、`LifecycleConfig` 钩子和 `AgentRunResult` 死字段 | [已验收](improve-1/05-implementation-acceptance.md) |
 | improve-2 | 2026-12-03 | 主动切割（用户要求提前规划） | 回复撞上输出上限时，不论有正文、带工具调用还是没有正文，都紧跟一条系统通知让模型接着做，连续 3 次才失败；规则只在 lifecycle，所有 agent 实例共用，Goal 不另做处理；连续续写的几段拼接成最终正文，子代理失败时也交回已写出的正文；输入超窗被拒绝时压缩重试原步，生成中填满窗口时保留半篇，压缩后续写。2026-12-04 由"有正文的记为成功"改为统一续写 | [已验收](improve-2/05-implementation-acceptance.md) |
 | improve-3 | 2026-12-03 | 主动切割（用户要求提前规划） | 压缩时保留用户消息轨迹：已压缩部分里用户亲口说的话，从新到旧取、总量最多 20K、按时间展示；缺本 run 起始要求时补上；扩写摘要前言作为续接说明。改动落在 context 模块。2026-12-04 按 Neon、Astra 审查修订 | [已验收](improve-3/05-implementation-acceptance.md) |
+| improve-4 | 2026-12-04 | 前三轮验收后的四项跟进 | 仅实施 P3，调整重复工具调用提醒。P1 留待后续调研，P2 按实观察，P4 保留现有兜底 | [P3 已验收](improve-4/05-implementation-acceptance.md) |
 
-原先登记的 improve-4（Goal 目标进入用户消息轨迹）已于 2026-12-04 取消：Goal 是大方向、很少改，有自己的通道，不进轨迹。压缩后重新放回目标改由 Goal 模块负责，见 [Goal 模式优化](../2026-12-03-goal-mode-optimization/README.md)。
+原先占用第四轮编号的另一个候选（Goal 目标进入用户消息轨迹）已于 2026-12-04 取消：Goal 是大方向、很少改，有自己的通道，不进轨迹。压缩后重新放回目标改由 Goal 模块负责，见 [Goal 模式优化](../2026-12-03-goal-mode-optimization/README.md)。
 
 ## 文档地图
 
 | 文档 | 内容 |
 |---|---|
-| [问题总览与同类项目对比](overview-problems-and-references.md) | ohbaby 的循环结构、三个问题的现状与代码锚点、7 个参考项目的做法、各轮待讨论的问题 |
+| [问题总览与同类项目对比](overview-problems-and-references.md) | ohbaby 的循环结构、开轮时的痛点与参考项目，以及前三轮验收后新增的四个问题（§7） |
 | [improve-1 / 00 讨论记录](improve-1/00-discussion.md) | 本轮已确认的决定 |
 | [improve-1 / 01 现状与问题](improve-1/01-problem-analysis-and-current-state.md) | 命名、重复调用、没人用的配置和接口的现状与代码锚点 |
 | [improve-1 / 02 方案与改动面](improve-1/02-optimization-plan-and-change-scope.md) | 交给实施会话的契约：Stage 1 改名，Stage 2 清理与重复调用提醒 |
@@ -49,6 +50,8 @@
 | [improve-3 / 03 参考项目](improve-3/03-reference-projects.md) | codex、kimi-code、opencode、pi、claude-code 的原话保留与取舍 |
 | [improve-3 / 04 测试与验收](improve-3/04-test-and-acceptance.md) | 验收契约 |
 | [improve-3 / 05 实施验收](improve-3/05-implementation-acceptance.md) | 实现、回归测试、真实模型结果和审查结论 |
+| [improve-4 / 00 讨论入口](improve-4/00-discussion.md) · [01 问题与归因](improve-4/01-problem-analysis-and-current-state.md) | 四个问题的证据、出现时间和待确认的选择 |
+| [improve-4 / 02 方案](improve-4/02-optimization-plan-and-change-scope.md) · [03 同行源码](improve-4/03-reference-projects.md) · [04 验收](improve-4/04-test-and-acceptance.md) | 每个问题分别查了哪些项目、建议怎么做、怎么验证 |
 | [context improve-9](../../core/context/improve-9/01-current-state.md) | improve-3 在 context 模块的投影：现状、改动说明、测试标准 |
 
 ## 不在本议题内
