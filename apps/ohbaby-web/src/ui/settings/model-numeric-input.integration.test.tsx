@@ -37,7 +37,10 @@ const fields = [
   { label: "Max output", key: "maxOutputTokens" },
 ] as const;
 
-async function renderModelEditor(saved: UiSettingsModel = entry): Promise<{
+/** `null` opens Add model. */
+async function renderModelEditor(
+  saved: UiSettingsModel | null = entry,
+): Promise<{
   field(label: string): HTMLInputElement;
   save(): HTMLButtonElement;
   updateModel: Mock<SettingsLayer["updateModel"]>;
@@ -53,9 +56,9 @@ async function renderModelEditor(saved: UiSettingsModel = entry): Promise<{
   await act(async () => {
     root.render(
       <ModelEditor
-        entry={saved}
+        entry={saved ?? undefined}
         settings={settings}
-        models={{ active: null, subagent: null, models: [saved] }}
+        models={{ active: null, subagent: null, models: saved ? [saved] : [] }}
         onBack={() => undefined}
         onSaved={() => undefined}
         onMissing={() => undefined}
@@ -204,6 +207,124 @@ it("keeps both automatic numeric fields empty and omits them from an unrelated e
     label: "Research",
   });
 });
+
+const CONTEXT_HINT = "No context reported. Enter your server’s context window.";
+const {
+  contextWindowTokens: _savedContext,
+  ...automaticContext
+}: UiSettingsModel = entry;
+const contextHintShown = (): boolean =>
+  [...document.querySelectorAll(".ohb-field-note")].some(
+    (note) => note.textContent === CONTEXT_HINT,
+  );
+
+it.each([
+  {
+    id: "W1",
+    saved: {
+      ...automaticContext,
+      contextDiscovery: { status: "unknown", reason: "missing-fields" },
+    },
+    shown: true,
+  },
+  { id: "W2", saved: entry, shown: false },
+  {
+    id: "W3",
+    saved: {
+      ...automaticContext,
+      detectedContextWindowTokens: 262_144,
+      contextDiscovery: { status: "identified" },
+    },
+    shown: false,
+    placeholder: "262,144 (detected)",
+  },
+  {
+    id: "W4",
+    saved: { ...automaticContext, contextDiscovery: { status: "detecting" } },
+    shown: false,
+  },
+  {
+    id: "W5 authentication",
+    saved: {
+      ...automaticContext,
+      contextDiscovery: { status: "unknown", reason: "authentication" },
+    },
+    shown: false,
+    note: "Context window: Check API key.",
+  },
+  {
+    id: "W5 rate limit",
+    saved: {
+      ...automaticContext,
+      contextDiscovery: { status: "unknown", reason: "rate-limit" },
+    },
+    shown: false,
+    note: "Context window: Rate limited. Try again.",
+  },
+  {
+    id: "W7",
+    saved: { ...automaticContext, contextDiscovery: { status: "unknown" } },
+    shown: true,
+  },
+  {
+    id: "W8",
+    saved: {
+      ...automaticContext,
+      contextDiscovery: { status: "unknown", reason: "model-not-found" },
+    },
+    shown: true,
+  },
+] satisfies readonly {
+  id: string;
+  saved: UiSettingsModel;
+  shown: boolean;
+  placeholder?: string;
+  note?: string;
+}[])(
+  "$id: shows the context hint only when the endpoint reported none: $shown",
+  async ({ saved, shown, ...expected }) => {
+    const editor = await renderModelEditor(saved);
+    expect(contextHintShown()).toBe(shown);
+    if ("placeholder" in expected)
+      expect(editor.field("Context window").placeholder).toBe(
+        expected.placeholder,
+      );
+    if ("note" in expected)
+      expect(document.body.textContent).toContain(expected.note);
+  },
+);
+
+it("W6: hides the context hint while adding a model", async () => {
+  await renderModelEditor(null);
+  expect(contextHintShown()).toBe(false);
+});
+
+it.each([
+  { label: "Provider", value: "other" },
+  { label: "Model", value: "other-model" },
+  { label: "Base URL", value: "https://other.invalid/v1" },
+  { label: "Protocol", value: "anthropic" },
+])(
+  "W6: hides the context hint once $label changes",
+  async ({ label, value }) => {
+    const editor = await renderModelEditor(automaticContext);
+    expect(contextHintShown()).toBe(true);
+    if (label === "Protocol") {
+      const row = [...document.querySelectorAll("label")].find(
+        (element) => element.textContent === label,
+      );
+      const select = row ? document.getElementById(row.htmlFor) : null;
+      if (!(select instanceof HTMLSelectElement))
+        throw new Error("Missing Protocol select");
+      await act(async () => {
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await Promise.resolve();
+      });
+    } else await input(editor.field(label), value);
+    expect(contextHintShown()).toBe(false);
+  },
+);
 
 it.each(fields)(
   "associates the $label input with its visible label",

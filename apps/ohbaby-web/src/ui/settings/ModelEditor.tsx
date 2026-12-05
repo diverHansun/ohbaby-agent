@@ -465,6 +465,16 @@ export function ModelEditor(props: {
                   contextEvidence,
                 ),
               })}
+              {form.contextWindowTokens.trim() === "" &&
+              contextEvidence &&
+              contextEvidence.detectedContextWindowTokens === undefined &&
+              contextEvidence.contextDiscovery.status !== "detecting" &&
+              detectionFailure(contextEvidence.contextDiscovery.reason) ===
+                undefined ? (
+                <p className="ohb-field-note">
+                  No context reported. Enter your server’s context window.
+                </p>
+              ) : null}
             </FieldRow>
             <FieldRow
               id={id("maxOutputTokens")}
