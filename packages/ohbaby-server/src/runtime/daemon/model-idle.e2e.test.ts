@@ -12,7 +12,10 @@ import {
 import { createInterfaceProvider } from "ohbaby-llm";
 import type { LLMClientInstance } from "ohbaby-llm";
 import type { InterfaceProviderStreamEvent } from "ohbaby-llm";
-import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from "ohbaby-llm";
+import {
+  DEFAULT_PROVIDER_RETRY_POLICY,
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+} from "ohbaby-llm";
 import { loadEnvFile } from "../../../../ohbaby-agent/src/config/llm/loaders.js";
 import { createDaemonHttpServer } from "./server.js";
 import { createRemoteUiBackendClient } from "../../protocols/jsonrpc/client.js";
@@ -164,7 +167,8 @@ describe("request idle failure through the HTTP daemon", () => {
       });
       expect(command.status).toBe("completed");
       let snapshot = await client.getSnapshot();
-      const deadline = Date.now() + 10_000;
+      // Allow the model step to exhaust its production retry backoff.
+      const deadline = Date.now() + 30_000;
       while (
         snapshot.goals?.find((row) => row.sessionId === session.id)?.goal
           .status !== "paused" &&
@@ -184,7 +188,7 @@ describe("request idle failure through the HTTP daemon", () => {
         ),
       ).toBe(true);
       expect(providerSignal?.aborted).toBe(true);
-      expect(calls).toBe(1);
+      expect(calls).toBe(1 + DEFAULT_PROVIDER_RETRY_POLICY.maxRetriesPerStep);
       expect((await client.createSession()).id).not.toBe(session.id);
     });
   });
