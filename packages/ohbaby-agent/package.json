@@ -1,6 +1,6 @@
 {
   "name": "ohbaby-agent",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "description": "Backend runtime for ohbaby-agent",
   "type": "module",
   "publishConfig": {

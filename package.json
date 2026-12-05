@@ -1,6 +1,6 @@
 {
   "name": "ohbaby-agent-workspace",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "description": "Workspace for the ohbaby CLI, web UI, runtime, LLM clients, server, and SDK",
   "private": true,
   "type": "module",
