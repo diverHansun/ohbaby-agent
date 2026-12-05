@@ -84,6 +84,39 @@ describe("context window metadata probe helpers", () => {
     expect(extractContextWindowTokens({ max_tokens: 16_384 })).toBeUndefined();
   });
 
+  // oMLX and vLLM report context in the standard catalog as max_model_len.
+  it.each([
+    { entry: { max_model_len: 262_144 }, expected: 262_144 },
+    { entry: { max_model_len: "262144" }, expected: 262_144 },
+    {
+      entry: { context_length: 128_000, max_model_len: 262_144 },
+      expected: 128_000,
+    },
+    { entry: { max_model_len: 0 }, expected: undefined },
+    { entry: { max_model_len: -1 }, expected: undefined },
+    { entry: { max_model_len: "abc" }, expected: undefined },
+  ])("reads catalog entry $entry as $expected", async ({ entry, expected }) => {
+    expect(extractContextWindowTokens(entry)).toBe(expected);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ data: [{ id: "local", ...entry }] })),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const result = await probeContextWindow({
+        apiKey: "secret",
+        baseUrl: "https://api.example.com/v1",
+        interfaceProvider: "openai-compatible",
+        model: "local",
+      });
+      expect(result.contextWindowTokens).toBe(expected);
+      expect(result.warning === undefined).toBe(expected !== undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("prefers an exact model id over an earlier fuzzy match", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(

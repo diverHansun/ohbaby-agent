@@ -15,6 +15,7 @@ const CONTEXT_WINDOW_FIELDS = [
   "contextWindowTokens",
   "max_input_tokens",
   "max_context_tokens",
+  "max_model_len",
 ] as const;
 const PROBE_TIMEOUT_MS = 15_000;
 
