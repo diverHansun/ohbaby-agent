@@ -141,7 +141,7 @@ it("reopens actual SQLite media references and preserves the prefix, tool ID and
   expect(first.sentHeuristic).toBeLessThan(bytes.length / 10);
   expect(first.composition?.conversation).toBeGreaterThanOrEqual(2048);
   const history = JSON.stringify(await db.messages.listBySession(id));
-  expect(history).toContain(ref.path);
+  expect(history).toContain(JSON.stringify(ref.path));
   expect(history).not.toContain("base64,");
 
   closeDatabase();
@@ -390,7 +390,9 @@ it("sends the snapshot to the existing summary client and durably retains its pa
     });
     expect(result.status, result.error).toBe("compacted");
     const live = await openSession().turn(model);
-    expect(JSON.stringify(live.request.messages)).toContain(ref.path);
+    expect(JSON.stringify(live.request.messages)).toContain(
+      JSON.stringify(ref.path).slice(1, -1),
+    );
     expect(JSON.stringify(live.request.messages)).not.toContain("data:image");
   }
   await compact();

@@ -325,19 +325,22 @@ describe("goal execution through the HTTP daemon", () => {
           expect(typeof initial?.wallClockMs).toBe("number");
           expect(initial).not.toHaveProperty("turnBudget");
           releaseFirst.resolve();
-          await vi.waitFor(async () => {
-            expect(
-              (await persistence.list(session.id)).filter(
-                (record) => record.tokensUsed !== undefined,
-              ),
-            ).toHaveLength(2);
-            expect(
-              (await client.getSessionView({ sessionId: session.id })).goal,
-            ).toMatchObject({
-              status: "ready",
-              value: { status: "blocked", turnsUsed: 2, turnBudget: 2 },
-            });
-          });
+          await vi.waitFor(
+            async () => {
+              expect(
+                (await persistence.list(session.id)).filter(
+                  (record) => record.tokensUsed !== undefined,
+                ),
+              ).toHaveLength(2);
+              expect(
+                (await client.getSessionView({ sessionId: session.id })).goal,
+              ).toMatchObject({
+                status: "ready",
+                value: { status: "blocked", turnsUsed: 2, turnBudget: 2 },
+              });
+            },
+            { timeout: 10_000 },
+          );
           const view = await client.getSessionView({ sessionId: session.id });
           const replayUserMessages = view.session.messages.filter(
             (message) => message.role === "user",
@@ -846,13 +849,16 @@ describe("goal execution through the HTTP daemon", () => {
     await withDaemon(llmClient, async ({ client, events, persistence }) => {
       const session = await client.createSession();
       await createGoal(client, session.id, "Resolve the database choice");
-      await vi.waitFor(async () => {
-        expect(
-          (await persistence.list(session.id)).filter(
-            (row) => row.tokensUsed !== undefined,
-          ),
-        ).toHaveLength(3);
-      });
+      await vi.waitFor(
+        async () => {
+          expect(
+            (await persistence.list(session.id)).filter(
+              (row) => row.tokensUsed !== undefined,
+            ),
+          ).toHaveLength(3);
+        },
+        { timeout: 10_000 },
+      );
       const stopped = await persistence.list(session.id);
       expect(
         stopped
@@ -889,9 +895,14 @@ describe("goal execution through the HTTP daemon", () => {
         surface: "web",
       });
       expect(resume.status).toBe("completed");
-      await vi.waitFor(async () => {
-        expect((await persistence.list(session.id)).at(-1)?.type).toBe("clear");
-      });
+      await vi.waitFor(
+        async () => {
+          expect((await persistence.list(session.id)).at(-1)?.type).toBe(
+            "clear",
+          );
+        },
+        { timeout: 10_000 },
+      );
       const records = await persistence.list(session.id);
       expect(records.filter((row) => row.status === "blocked")).toHaveLength(1);
       expect(records.filter((row) => row.status === "active")).toContainEqual(

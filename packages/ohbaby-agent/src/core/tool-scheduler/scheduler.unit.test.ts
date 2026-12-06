@@ -3274,7 +3274,9 @@ describe("ToolScheduler", () => {
       const params =
         toolName === "write"
           ? { file_path: externalFile, content: "full access" }
-          : { command: `printf 'full access' > "${externalFile}"` };
+          : {
+              command: `node -e "require('node:fs').writeFileSync(process.argv[1], 'full access')" "${externalFile}"`,
+            };
       const call = {
         runId: "test_run",
         environment,

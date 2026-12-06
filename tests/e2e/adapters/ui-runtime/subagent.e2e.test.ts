@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
   createTestUiRuntimeComposition as createUiRuntimeCompositionImpl,
   type TestUiRuntimeCompositionOptions as UiRuntimeCompositionOptions,
@@ -979,7 +980,7 @@ describe("subagent runtime e2e", () => {
       expect(sandboxManager.destroyedSessions).toEqual([]);
       const secondLease = sandboxManager.acquired.get(secondScope);
       expect(secondLease?.resolvePath("still-running.txt")).toBe(
-        `${workdir}/still-running.txt`,
+        join(workdir, "still-running.txt"),
       );
 
       researchGate.release.resolve(undefined);
