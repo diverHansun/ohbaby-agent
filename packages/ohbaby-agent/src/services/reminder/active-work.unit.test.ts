@@ -112,6 +112,19 @@ describe("active work", () => {
       }
     },
   );
+  it("excludes rewound in-memory executions before counting the active page", async () => {
+    class MemoryFixture extends InMemorySubagentExecutionStore {
+      rewind(record: SubagentExecutionRecord): void {
+        this.persist({ ...record, rewoundAt: "then" });
+      }
+    }
+    const store = new MemoryFixture();
+    await accept(store, "active", 1);
+    store.rewind(await accept(store, "rewound", 2));
+    const page = await store.listActiveByRequester({ ...scope, limit: 1 });
+    expect(page.executions.map((r) => r.executionId)).toEqual(["active"]);
+    expect(page.hasMore).toBe(false);
+  });
   it("uses the scoped registry page, including terminal cleanup and unique pending registrations", async () => {
     const { store, registry } = shellRegistry();
     const list = vi.spyOn(registry, "list");

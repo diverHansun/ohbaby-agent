@@ -14,12 +14,14 @@ export function resolveSubagentHandoffDirectory(
 ): string | undefined {
   if (!scratch || !executionId) return undefined;
   // Hash lossy conversions, including Windows device names, to keep distinct IDs distinct.
+  // Reserve ten bytes for "handoffs/" and the trailing separator. The hashed form
+  // uses 76 portable characters plus "~", "-", and 32 hex digits.
   const portable =
-    /^[a-zA-Z0-9_-]{1,120}$/u.test(executionId) &&
+    /^[a-zA-Z0-9_-]{1,110}$/u.test(executionId) &&
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(executionId);
   const safeId = portable
     ? executionId
-    : `~${executionId.slice(0, 86).replace(/[^A-Za-z0-9_-]/gu, "_")}-${createHash("sha256").update(executionId).digest("hex").slice(0, 32)}`;
+    : `~${executionId.slice(0, 76).replace(/[^A-Za-z0-9_-]/gu, "_")}-${createHash("sha256").update(executionId).digest("hex").slice(0, 32)}`;
   return path.join(scratch, "handoffs", safeId) + path.sep;
 }
 

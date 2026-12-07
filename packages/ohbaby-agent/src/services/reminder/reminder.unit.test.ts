@@ -639,6 +639,11 @@ it("derives stable, distinct, portable handoff paths for hostile or oversized ex
   const scratch = join(tmpdir(), "scratch");
   const ids = [
     "normal-id_1",
+    "x".repeat(110),
+    "x".repeat(120),
+    "x".repeat(119) + "y",
+    "x".repeat(200),
+    "x".repeat(199) + "y",
     "../a/b",
     "../a?b",
     "CON",
@@ -651,7 +656,11 @@ it("derives stable, distinct, portable handoff paths for hostile or oversized ex
     if (!dir) throw new Error("Missing handoff directory");
     const component = dir.slice(join(scratch, "handoffs").length + 1, -1);
     expect(component).toMatch(/^[A-Za-z0-9_~-]+$/u);
-    expect(Buffer.byteLength(component)).toBeLessThanOrEqual(120);
+    expect(Buffer.byteLength(component)).toBeLessThanOrEqual(110);
+    expect(
+      Buffer.byteLength(dir.slice(scratch.length + 1)),
+    ).toBeLessThanOrEqual(120);
+    if (id === "x".repeat(110)) expect(component).toBe(id);
     expect(dir).toBe(resolveSubagentHandoffDirectory(scratch, id));
     return dir;
   });

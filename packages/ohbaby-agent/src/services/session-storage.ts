@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { canonicalizeResourcePath } from "../utils/path-canonicalize.js";
+import { createResourcePathCanonicalizer } from "../utils/path-canonicalize.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -197,14 +197,20 @@ function invalidPath(): never {
 }
 
 /** Canonicalize the configured home alias, but never accept redirects below it. */
-async function sessionScratch(ownerSessionId: string): Promise<string> {
+async function sessionScratch(
+  ownerSessionId: string,
+  checkBudget?: () => void,
+): Promise<string> {
   resolveSessionStorageDir(ownerSessionId);
+  checkBudget?.();
   let current = await fs.realpath(resolveOhbabyHome());
   for (const part of ["sessions", ownerSessionId, SCRATCH_DIR]) {
     current = path.join(current, part);
+    checkBudget?.();
     const stats = await fs.lstat(current);
-    if (!stats.isDirectory() || (await fs.realpath(current)) !== current)
-      invalidPath();
+    if (!stats.isDirectory()) invalidPath();
+    checkBudget?.();
+    if ((await fs.realpath(current)) !== current) invalidPath();
   }
   return current;
 }
@@ -384,9 +390,21 @@ export async function listSessionScratchManifest(
   let scannedCount = 0;
   const state = { truncated: false, partialFailure: false };
 
-  function withinBudget(): boolean {
+  function timeRemaining(): boolean {
     if (input.signal?.aborted) return false;
-    if (performance.now() >= deadline || scannedCount >= visitLimit) {
+    if (performance.now() >= deadline) {
+      state.truncated = true;
+      return false;
+    }
+    return true;
+  }
+  const stopped = new Error("Scratch manifest scan stopped");
+  function checkTime(): void {
+    if (!timeRemaining()) throw stopped;
+  }
+  function withinBudget(): boolean {
+    if (!timeRemaining()) return false;
+    if (scannedCount >= visitLimit) {
       state.truncated = true;
       return false;
     }
@@ -408,12 +426,12 @@ export async function listSessionScratchManifest(
       path.isAbsolute(input.cwd)
     ) {
       try {
-        const [cwd, scratch] = await Promise.all([
-          canonicalizeResourcePath(input.cwd),
-          canonicalizeResourcePath(root),
-        ]);
+        const canonicalize = createResourcePathCanonicalizer(checkTime);
+        const cwd = await canonicalize(input.cwd);
+        const scratch = await canonicalize(root);
         restricted = cwd === scratch;
-      } catch {
+      } catch (error) {
+        if (error === stopped) return;
         // An unknown identity must never authorize enumeration of the workspace.
         state.partialFailure = true;
       }
@@ -465,7 +483,9 @@ export async function listSessionScratchManifest(
       depth: number,
       optional = false,
     ): Promise<void> {
-      if (!withinBudget()) return;
+      // Once an unvisited entry is known, no further EOF check is needed at the limit.
+      if (state.truncated && scannedCount >= visitLimit) return;
+      if (!timeRemaining()) return;
       const directory = path.join(root, relative);
       try {
         const before = await fs.lstat(directory).catch((error: unknown) => {
@@ -477,20 +497,28 @@ export async function listSessionScratchManifest(
           (await fs.realpath(directory)) !== directory
         )
           return;
-        if (depth >= depthLimit) {
-          state.truncated = true;
-          return;
-        }
-        if (!withinBudget()) return;
+        if (!timeRemaining()) return;
         const handle = await fs.opendir(directory);
         try {
-          while (withinBudget()) {
+          while (
+            !(state.truncated && scannedCount >= visitLimit) &&
+            timeRemaining()
+          ) {
             const entry = await handle.read().catch(() => {
               state.partialFailure = true;
               return null;
             });
             if (!entry) break;
+            // At the visit limit, distinguish EOF from a pending entry before processing it.
+            if (scannedCount >= visitLimit) {
+              state.truncated = true;
+              break;
+            }
             scannedCount++;
+            if (depth >= depthLimit) {
+              state.truncated = true;
+              break;
+            }
             if (
               entry.isSymbolicLink() ||
               (!relative && entry.name === "handoffs" && entry.isDirectory())
@@ -537,13 +565,12 @@ export async function listSessionScratchManifest(
   }
   if (withinBudget()) {
     try {
-      const root = await sessionScratch(input.ownerSessionId);
+      const root = await sessionScratch(input.ownerSessionId, checkTime);
       await sample(root);
     } catch (error) {
-      if (!missing(error)) state.partialFailure = true;
+      if (error !== stopped && !missing(error)) state.partialFailure = true;
     }
   }
-  withinBudget();
   const all = [
     ...priority.values(),
     ...[...sampled.values()].sort(
