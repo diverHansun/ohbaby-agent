@@ -84,7 +84,7 @@
 | 攻击面 | 风险场景 | 防御设计 | 残余风险 |
 |---|---|---|---|
 | **静默异常吞没** | `createReminderCollector` 捕获并吞掉 provider 异常（`services/reminder/index.ts:122-126`），若 `composition.ts` 闭包或方法名写错，单测全绿但线上静默失效 | T8a 走真实 `composition.ts` 装配断言请求体中存在 `goal` reminder 补回块 | 若未来有人绕过 `composition.ts` 新建 `ContextManager`，需自行决定是否注册 `goal` provider |
-| **子代理结果正文冒充权威 Goal** | 短子代理报告存为 `role: "user"` 文本，若引用当前目标标签块会骗过宽松扫描导致漏补 | 扫描对 `runtimeInput` 仅认 `sourceId?.startsWith("goal-reminder:")`，拒绝 `subagent-result` / 普通 `background-task-result` / `subagent-status` | 若用户自己在 steer 中原样粘贴完全一致的转义标签块，仍视为已可见（符合“用户刚贴过原文”语义，可接受） |
+| **子代理结果正文冒充权威 Goal** | 短子代理报告存为 `role: "user"` 文本，若引用当前目标标签块会骗过宽松扫描导致漏补 | 扫描对 `runtimeInput` 仅认 `sourceId?.startsWith("goal-reminder:")`，拒绝 `subagent-result` / 普通 `background-task-result` / `subagent-status` | 用户在 Run 中插话（`user-steer`）时，即使原样粘贴目标标签块，也不算宿主已交付目标。如果压缩后只剩这条插话，宿主仍会补回目标。 |
 | **子代理唤醒目标随 `subagent-status` 被关闭** | 有待交付子代理结果时，`dismissObservations` 关闭未发送的 `subagent-status`，把拼在其正文里的 Goal 一并丢弃 | 改走 `runtime-opening.ts` 独立的 `goalReminder`（`goal-reminder:<runId>`），并用 T5 真实唤醒测试锁死 | 无残余风险 |
 | **非 Goal Run 串味 & 热路径副作用** | 普通用户 Run 误发 Goal 提醒，或热路径误调异步 `getSnapshot` 触发 `active → paused` 归一化 | 先查 `compactionId` 短路，再经 `activeGoalForRun`（仅用同步 `peekSnapshot` + `isExecutionCurrent`）强校验 | `/goal replace` 不撤回已经准备好的 in-flight 请求，仅阻止失效后的新收集（与既有 `G26/G27` 契约一致） |
 | **小窗口补回后预检超限** | 压缩基于旧 tail 测量（且 `userTrail` 可能吃掉余量），补回长目标后最终请求越线，lifecycle 预检直接返回 `context_overflow` 不走供应商溢出重试 | T9 显式验证放得下与超限两类结果，保证不发送超限请求、不打转 | 若未来要求小窗口下压缩必须主动缩减保留历史为长目标留空间，需在后续迭代调整压缩候选计量，本轮保持 KISS 不改压缩器 |
