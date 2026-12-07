@@ -187,5 +187,6 @@ export function createEditTool(versions = new FileVersions()): Tool {
       },
     },
     "write",
+    { fileOpKind: "modified" },
   );
 }

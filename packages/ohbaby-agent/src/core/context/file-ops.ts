@@ -1,81 +1,212 @@
-import type { MessageWithParts } from "../message/index.js";
+import path from "node:path";
+import {
+  isContextSummaryPart,
+  type MessageWithParts,
+  type ToolPart,
+} from "../message/index.js";
+import { isActivePart } from "./filters.js";
+import { partitionSummary } from "./summary.js";
 
-export interface FileOpsExtract {
+export const FILE_OPS_MAX_ENTRIES = 50;
+export const FILE_OPS_MAX_BYTES = 8 * 1024;
+const omission = "- ... and earlier files omitted";
+type Kind = "read" | "modified";
+export interface PersistedFileOps {
+  readonly version: 1;
   readonly read: readonly string[];
   readonly modified: readonly string[];
+  readonly readOmitted?: boolean;
+  readonly modifiedOmitted?: boolean;
+  readonly renderedOmitted?: boolean;
+}
+interface FileOpsSummary {
+  readonly fileOps: PersistedFileOps;
+  readonly renderedText: string;
 }
 
-const READ_TOOLS = new Set(["cat", "read", "read_file", "view"]);
-const MODIFIED_TOOLS = new Set([
-  "apply_patch",
-  "edit",
-  "edit_file",
-  "str_replace",
-  "write",
-  "write_file",
-]);
-
-export function extractFileOps(
-  history: readonly MessageWithParts[],
-): FileOpsExtract {
-  const read = new Set<string>();
-  const modified = new Set<string>();
-
-  for (const message of history) {
-    for (const part of message.parts) {
-      if (part.type !== "tool") {
-        continue;
-      }
-      const path = pathFromInput(part.state.input);
-      if (!path) {
-        continue;
-      }
-      if (READ_TOOLS.has(part.tool)) {
-        read.add(path);
-      }
-      if (MODIFIED_TOOLS.has(part.tool)) {
-        modified.add(path);
-      }
-    }
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function validPath(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+function fileFact(part: ToolPart): { kind: Kind; path: string } | undefined {
+  const { state } = part;
+  if (
+    state.status !== "completed" ||
+    state.input.dry_run === true ||
+    state.metadata?.dryRun === true
+  )
+    return;
+  const fact = state.metadata?.__hostFileOp;
+  if (fact !== undefined) {
+    if (
+      record(fact) &&
+      fact.version === 1 &&
+      (fact.kind === "read" || fact.kind === "modified") &&
+      validPath(fact.path)
+    )
+      return { kind: fact.kind, path: fact.path };
+    return;
   }
-
-  return { read: [...read].sort(), modified: [...modified].sort() };
+  if (part.tool !== "read" && part.tool !== "write" && part.tool !== "edit")
+    return;
+  const recorded = state.metadata?.path;
+  const file = validPath(recorded) ? recorded : state.input.file_path;
+  if (!validPath(file)) return;
+  return {
+    kind: part.tool === "read" ? "read" : "modified",
+    path: path.normalize(file),
+  };
 }
 
-export function appendFileOpsSummary(
-  summary: string,
-  fileOps: FileOpsExtract,
-): string {
-  const blocks = [
-    formatBlock("read-files", fileOps.read),
-    formatBlock("modified-files", fileOps.modified),
-  ].filter(Boolean);
-
-  if (blocks.length === 0) {
-    return summary;
-  }
-
-  return [summary.trimEnd(), ...blocks].join("\n\n");
+function line(file: string): string {
+  return (
+    "- " +
+    file
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll("\r", "\\r")
+      .replaceAll("\n", "\\n")
+  );
 }
-
-function formatBlock(label: string, paths: readonly string[]): string {
-  if (paths.length === 0) {
-    return "";
-  }
-
+function block(kind: Kind, paths: readonly string[], omitted: boolean): string {
+  if (!paths.length && !omitted) return "";
+  // Count the paragraph separator as part of the suffix's byte budget.
   return [
-    `<${label}>`,
-    ...paths.map((path) => `- ${path}`),
-    `</${label}>`,
+    "",
+    "",
+    "<" + kind + "-files>",
+    ...paths.map(line),
+    ...(omitted ? [omission] : []),
+    "</" + kind + "-files>",
   ].join("\n");
 }
 
-function pathFromInput(input: Record<string, unknown>): string | undefined {
-  for (const key of ["path", "file_path", "filename", "file", "target_file"]) {
-    const value = input[key];
-    if (typeof value === "string" && value.trim() !== "") {
-      return value;
+// The source is already bounded at 8 KiB. Keep that recoverable baseline if even
+// the omission markers cannot be displayed in this particular request.
+export function fitFileOps(
+  source: PersistedFileOps,
+  maxBytes: number,
+): FileOpsSummary {
+  const read = [...source.read];
+  const modified = [...source.modified];
+  let readOmitted = source.readOmitted === true;
+  let modifiedOmitted = source.modifiedOmitted === true;
+  const render = (): string =>
+    block("read", read, readOmitted) +
+    block("modified", modified, modifiedOmitted);
+  let renderedText = render();
+  let bytes = Buffer.byteLength(renderedText);
+  if (bytes > maxBytes) {
+    // Removing a line saves its UTF-8 bytes and newline. The first removal in
+    // each block also adds the omission line; thereafter its tags stay present.
+    const trimTail = (paths: string[], omitted: boolean): boolean => {
+      while (bytes > maxBytes && paths.length) {
+        bytes -= Buffer.byteLength(line(paths[paths.length - 1])) + 1;
+        paths.pop();
+        if (!omitted) bytes += Buffer.byteLength(omission) + 1;
+        omitted = true;
+      }
+      return omitted;
+    };
+    readOmitted = trimTail(read, readOmitted);
+    modifiedOmitted = trimTail(modified, modifiedOmitted);
+    if (bytes > maxBytes)
+      return {
+        fileOps: { ...source, renderedOmitted: true },
+        renderedText: "",
+      };
+    renderedText = render();
+  }
+  return {
+    fileOps: {
+      version: 1,
+      read,
+      modified,
+      ...(readOmitted && { readOmitted }),
+      ...(modifiedOmitted && { modifiedOmitted }),
+    },
+    renderedText,
+  };
+}
+
+export function extractFileOps(
+  history: readonly MessageWithParts[],
+  options: { readonly maxEntries?: number; readonly maxBytes?: number } = {},
+): FileOpsSummary {
+  const read = new Map<string, string>();
+  const modified = new Map<string, string>();
+  const omitted = { read: false, modified: false };
+  function remember(kind: Kind, file: string): void {
+    // Preserve spelling for display. Drive and UNC paths can survive a move to another host.
+    const windows =
+      process.platform === "win32" || /^(?:[a-z]:[\\/]|\\\\)/iu.test(file);
+    const key = windows ? path.win32.normalize(file).toLowerCase() : file;
+    if (kind === "read" && modified.has(key)) return;
+    read.delete(key);
+    const items = kind === "read" ? read : modified;
+    items.delete(key);
+    items.set(key, file);
+  }
+  const { summaries, nonSummary } = partitionSummary(history);
+  for (const message of summaries) {
+    for (const part of message.parts) {
+      if (!isActivePart(part) || !isContextSummaryPart(part)) continue;
+      const prior = part.metadata?.fileOps;
+      if (!record(prior) || prior.version !== 1) continue;
+      for (const kind of ["read", "modified"] as const) {
+        omitted[kind] ||= prior[kind + "Omitted"] === true;
+        const paths = prior[kind];
+        if (Array.isArray(paths)) {
+          for (let i = paths.length - 1; i >= 0; i--) {
+            const file: unknown = paths[i];
+            if (validPath(file)) remember(kind, file);
+          }
+        }
+      }
     }
   }
-  return undefined;
+  for (const message of nonSummary) {
+    for (const part of message.parts) {
+      if (part.type !== "tool" || !isActivePart(part)) continue;
+      const fact = fileFact(part);
+      if (fact) remember(fact.kind, fact.path);
+    }
+  }
+  const maxEntries = Math.min(
+    FILE_OPS_MAX_ENTRIES,
+    Math.max(0, options.maxEntries ?? FILE_OPS_MAX_ENTRIES),
+  );
+  function newest(kind: Kind, entries: Map<string, string>): string[] {
+    const paths: string[] = [];
+    for (const file of [...entries.values()].reverse()) {
+      if (paths.length >= maxEntries) {
+        omitted[kind] = true;
+        break;
+      }
+      if (
+        file.length > FILE_OPS_MAX_BYTES ||
+        Buffer.byteLength(block(kind, [file], false)) > FILE_OPS_MAX_BYTES
+      ) {
+        omitted[kind] = true;
+      } else paths.push(file);
+    }
+    return paths;
+  }
+  const bounded = fitFileOps(
+    {
+      version: 1,
+      read: newest("read", read),
+      modified: newest("modified", modified),
+      ...(omitted.read && { readOmitted: true }),
+      ...(omitted.modified && { modifiedOmitted: true }),
+    },
+    FILE_OPS_MAX_BYTES,
+  );
+  return options.maxBytes !== undefined &&
+    options.maxBytes < Buffer.byteLength(bounded.renderedText)
+    ? fitFileOps(bounded.fileOps, Math.max(0, options.maxBytes))
+    : bounded;
 }

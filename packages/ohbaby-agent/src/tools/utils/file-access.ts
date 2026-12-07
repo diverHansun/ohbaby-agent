@@ -48,7 +48,8 @@ type FileAccessKind = "read" | "write" | "tree" | "search";
 export function withFileAccess(
   tool: Tool,
   kind: FileAccessKind,
-  options: FileReadOptions & Pick<ToolAdmission, "cleanupOwner"> = {},
+  options: FileReadOptions &
+    Pick<ToolAdmission, "cleanupOwner" | "fileOpKind"> = {},
 ): Tool {
   const param = kind === "read" || kind === "write" ? "file_path" : "path";
   function input(params: Record<string, unknown>): string {

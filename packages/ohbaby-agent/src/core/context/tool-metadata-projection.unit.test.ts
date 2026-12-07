@@ -7,6 +7,22 @@ import {
 } from "./tool-metadata-projection.js";
 
 describe("tool metadata projection", () => {
+  it.each(["read", "write", "edit", "bash", "custom"])(
+    "keeps host file tracking off the %s wire",
+    (tool) => {
+      const metadata = {
+        __hostFileOp: { version: 1, kind: "read", path: "secret" },
+        observedReadPath: "secret",
+      };
+      const format = (values: Record<string, unknown>): string =>
+        formatToolResultContentForModel({
+          content: "done",
+          tool,
+          metadata: values,
+        });
+      expect(format(metadata)).toBe(format({}));
+    },
+  );
   it("projects new agent execution receipts while withholding raw task text", () => {
     expect(
       projectToolMetadataForModel("agent", {

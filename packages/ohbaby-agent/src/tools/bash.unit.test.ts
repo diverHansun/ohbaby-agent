@@ -119,6 +119,90 @@ async function waitForSpawn(spawn: ReturnType<typeof vi.fn>): Promise<void> {
 }
 
 describe("bash builtin tool", () => {
+  it.each([
+    "complete",
+    "incomplete",
+    "truncated",
+    "failed",
+    "pipeline",
+    "changed",
+    "promoted",
+  ] as const)(
+    "records only a stable foreground single-file read (%s), without FileVersions",
+    async (scenario) => {
+      const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "bash-read-"));
+      const target = path.join(cwd, "source.txt");
+      const child = new FakeChildProcess();
+      const registry = new ShellJobRegistry({
+        probeTree: (): FakeChildProcess["treeState"] => child.treeState,
+        killTree: vi.fn(),
+      });
+      if (scenario === "incomplete") {
+        const wait = registry.waitForForeground.bind(registry);
+        vi.spyOn(registry, "waitForForeground").mockImplementation(
+          async (...args) => {
+            const outcome = await wait(...args);
+            return {
+              ...outcome,
+              snapshot: {
+                ...outcome.snapshot,
+                metadata: {
+                  ...outcome.snapshot.metadata,
+                  outputComplete: false,
+                },
+              },
+            };
+          },
+        );
+      }
+      const spawn = vi.fn<SpawnCommand>(() => child as unknown as ChildProcess);
+      const bash = createBashTool({
+        shell: { acceptable: () => "/bin/bash", killTree: vi.fn() },
+        registry,
+        spawn,
+      });
+      try {
+        await fs.writeFile(target, "data");
+        const context = {
+          ...createContext({}, { cwd, env: {}, kind: "host-local" }),
+          resolvePathForExisting: (p: string): Promise<string> =>
+            Promise.resolve(p),
+        };
+        const result = bash.execute(
+          {
+            command:
+              scenario === "pipeline"
+                ? "cat source.txt | cat"
+                : "cat source.txt",
+            ...(scenario === "promoted"
+              ? { wait_ms: 1 }
+              : { auto_background: false }),
+          },
+          context,
+        );
+        await waitForSpawn(spawn);
+        if (scenario === "changed") await fs.writeFile(target, "different");
+        if (scenario !== "promoted") {
+          child.stdout.emit(
+            "data",
+            scenario === "truncated" ? "x".repeat(50000) : "data",
+          );
+          child.emitExit(scenario === "failed" ? 1 : 0, null);
+        }
+        const receipt = await result;
+        if (scenario === "promoted")
+          expect(receipt.metadata?.mode).toBe("background");
+        expect(receipt.metadata?.observedReadPath).toBe(
+          scenario === "complete" ? target : undefined,
+        );
+      } finally {
+        if (child.treeState === "running") child.emitExit(0, null);
+        await registry.dispose();
+        await fs.rm(cwd, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("keeps failed-spawn resource ownership when release rejects", async () => {
     const store = new InMemoryShellJobStore();
     const release = vi.fn(() => Promise.reject(new Error("release failed")));
@@ -858,7 +942,7 @@ describe("bash builtin tool", () => {
       const store = new InMemoryShellJobStore();
       const jobId = `timeout-case-${String(index)}`;
       const registry = new ShellJobRegistry({
-        probeTree: () => child.treeState,
+        probeTree: (): FakeChildProcess["treeState"] => child.treeState,
         store,
         createJobId: (): string => jobId,
         killTree: vi.fn(),
@@ -895,7 +979,7 @@ describe("bash builtin tool", () => {
   it("returns a single dispatch receipt when the promoted command has no output", async () => {
     const child = new FakeChildProcess();
     const registry = new ShellJobRegistry({
-      probeTree: () => child.treeState,
+      probeTree: (): FakeChildProcess["treeState"] => child.treeState,
       killTree: vi.fn(),
     });
     const bash = createBashTool({
@@ -929,7 +1013,7 @@ describe("bash builtin tool", () => {
         throw new Error("write failed" + "x".repeat(units));
       });
       const registry = new ShellJobRegistry({
-        probeTree: () => child.treeState,
+        probeTree: (): FakeChildProcess["treeState"] => child.treeState,
         store,
         killTree: (): void => {
           child.emitExit(null, "SIGTERM");

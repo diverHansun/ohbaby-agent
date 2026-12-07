@@ -1024,7 +1024,7 @@ describe("compaction candidate plan", () => {
       callId: "read-file",
       state: {
         status: "completed",
-        input: { path: "source.ts" },
+        input: { file_path: "source.ts" },
         output: "done",
       },
     });
@@ -1057,7 +1057,7 @@ describe("compaction candidate plan", () => {
       callId: "read-tail-file",
       state: {
         status: "completed",
-        input: { path: "tail-source.ts" },
+        input: { file_path: "tail-source.ts" },
         output: "done",
       },
     });

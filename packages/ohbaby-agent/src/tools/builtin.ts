@@ -48,6 +48,7 @@ export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
       killTree: (child): ReturnType<BashShell["killTree"]> =>
         (options.shell ?? Shell).killTree(child),
     });
+  // Shared permission for tool-results/. Only read itself admits a file read fact.
   const readOptions = { toolResultsReadOnly: true };
   const tools = [
     createReadTool(versions, readOptions),

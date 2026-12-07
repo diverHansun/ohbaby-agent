@@ -353,10 +353,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         const outputDirectory = await prepareToolOutputDirectory(
           context.environment,
         );
-        const readPath =
-          !runInBackground && options.fileVersions
-            ? binding.readPath
-            : undefined;
+        const readPath = !runInBackground ? binding.readPath : undefined;
         const before = readPath
           ? await observeShellFile(context, binding.cwd, readPath)
           : undefined;
@@ -463,6 +460,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             output: `${receipt}${outputSuffix}`,
           };
         }
+        let observedReadPath: string | undefined;
         if (
           readPath &&
           before &&
@@ -475,11 +473,16 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           if (
             after?.path === before.path &&
             before.version.every((field, i) => field === after.version[i])
-          )
+          ) {
+            observedReadPath = after.path;
             options.fileVersions?.remember(context, after.path, after.version);
+          }
         }
         return {
-          metadata: result.metadata,
+          metadata:
+            observedReadPath === undefined
+              ? result.metadata
+              : { ...result.metadata, observedReadPath },
           output: result.output,
           executionOutcome:
             result.status === "timed_out"
@@ -494,6 +497,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     },
     {
       cleanupOwner: "tool",
+      fileOpKind: "bash-read",
       bashBackground: { registry, describe },
       prepareShell,
     },

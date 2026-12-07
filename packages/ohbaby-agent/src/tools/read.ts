@@ -93,6 +93,6 @@ export function createReadTool(
       },
     },
     "read",
-    options,
+    { ...options, fileOpKind: "read" },
   );
 }

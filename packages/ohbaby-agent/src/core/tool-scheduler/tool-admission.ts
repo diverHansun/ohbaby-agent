@@ -13,6 +13,7 @@ export interface ResolvedToolAccess {
   readonly params?: Record<string, unknown>;
 }
 export interface ToolAdmission {
+  readonly fileOpKind?: "read" | "modified" | "bash-read";
   readonly toolResultsReadOnly?: boolean;
   readonly pathParam?: "file_path" | "path";
   readonly readsRegisteredSkill?: true;

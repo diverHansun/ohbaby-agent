@@ -1078,6 +1078,7 @@ describe("lifecycle tool scheduler integration", () => {
               metadata: {
                 mtimeMs: 456,
                 internalSecret: "new-storage-only",
+                __hostFileOp: { version: 1, kind: "none" },
                 uiToolSource: "builtin",
               },
             },

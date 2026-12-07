@@ -4,6 +4,7 @@ import {
   type TestPrepareStepInput as PrepareStepInput,
   type TestCompactOptions as CompactOptions,
 } from "../../../fixtures/model-fixtures.js";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CONTEXT_SUMMARY_PREAMBLE } from "../../../../packages/ohbaby-agent/src/core/context/compression-prompt.js";
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
@@ -2088,10 +2089,10 @@ describe("ContextManager", () => {
     await messageManager.appendPart(oldMessage.id, {
       type: "tool",
       callId: "old_call",
-      tool: "read_file",
+      tool: "read",
       state: {
         status: "completed",
-        input: { path: "old-pruned.txt" },
+        input: { file_path: "old-pruned.txt" },
         output: "x".repeat(80),
       },
     });
@@ -2571,17 +2572,17 @@ describe("ContextManager", () => {
     await messageManager.appendPart(assistant.id, {
       type: "tool",
       callId: "call_read",
-      tool: "read_file",
+      tool: "read",
       state: {
         status: "completed",
-        input: { path: "src/a.ts" },
+        input: { file_path: "src/a.ts" },
         output: "a".repeat(200),
       },
     });
     await messageManager.appendPart(assistant.id, {
       type: "tool",
       callId: "call_edit",
-      tool: "edit_file",
+      tool: "edit",
       state: {
         status: "completed",
         input: { file_path: "src/b.ts" },
@@ -2620,9 +2621,9 @@ describe("ContextManager", () => {
       .find(isContextSummaryPart);
     const summaryText = summaryPart?.type === "text" ? summaryPart.text : "";
 
-    expect(summaryText).toContain("src/a.ts");
+    expect(summaryText).toContain(path.normalize("src/a.ts"));
     expect(summaryText).toContain(
-      "<modified-files>\n- src/b.ts\n</modified-files>",
+      `<modified-files>\n- ${path.normalize("src/b.ts")}\n</modified-files>`,
     );
   });
 
@@ -2636,10 +2637,10 @@ describe("ContextManager", () => {
     const oldPart = await messageManager.appendPart(oldAssistant.id, {
       type: "tool",
       callId: "call_old",
-      tool: "read_file",
+      tool: "read",
       state: {
         status: "completed",
-        input: { path: "old-compacted.txt" },
+        input: { file_path: "old-compacted.txt" },
         output: "old".repeat(100),
       },
     });

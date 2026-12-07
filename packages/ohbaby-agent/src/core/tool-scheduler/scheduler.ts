@@ -188,6 +188,47 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const fileToolNames = new Set(["read", "write", "edit", "bash"]);
+
+function hostResultMetadata(
+  { tool, call, request }: PreparedCall,
+  returned: Record<string, unknown> | undefined,
+  succeeded: boolean,
+): Record<string, unknown> {
+  const metadata: Record<string, unknown> = {
+    ...returned,
+    uiToolSource: tool.source,
+  };
+  delete metadata.__hostFileOp;
+  const role = trustedToolAdmission(tool)?.fileOpKind;
+  if (!role) {
+    // A durable sentinel distinguishes an override from an unmarked legacy call.
+    if (fileToolNames.has(call.toolName))
+      metadata.__hostFileOp = { version: 1, kind: "none" };
+  } else if (
+    succeeded &&
+    metadata.dryRun !== true &&
+    call.params.dry_run !== true
+  ) {
+    const filePath =
+      typeof metadata.path === "string" && metadata.path.trim()
+        ? metadata.path
+        : call.params.file_path;
+    const rawPath = role === "bash-read" ? metadata.observedReadPath : filePath;
+    if (typeof rawPath === "string" && rawPath.trim()) {
+      const workdir = request.environment?.workdir;
+      metadata.__hostFileOp = {
+        version: 1,
+        kind: role === "modified" ? "modified" : "read",
+        path: workdir
+          ? path.resolve(workdir, rawPath)
+          : path.normalize(rawPath),
+      };
+    }
+  }
+  return metadata;
+}
+
 function normalizeForBoundary(inputPath: string): string {
   const resolved = path.resolve(inputPath);
   const root = path.parse(resolved).root;
@@ -1041,10 +1082,7 @@ export function createToolScheduler(
     const observed = operation.then(
       (value) => {
         finish();
-        return {
-          ...value,
-          metadata: { ...value.metadata, uiToolSource: tool.source },
-        };
+        return value;
       },
       (error: unknown) => {
         finish();
@@ -1819,10 +1857,20 @@ export function createToolScheduler(
           spillExempt: Boolean(prepared.permissionContext.toolResultsReadPath),
         },
       );
-      if (isStopped(call, controller))
-        return makeCancelledResult(call, undefined, bounded);
+      const stopped = isStopped(call, controller);
+      const result = {
+        ...bounded,
+        metadata: hostResultMetadata(
+          prepared,
+          bounded.metadata,
+          !stopped &&
+            (bounded.executionOutcome === undefined ||
+              bounded.executionOutcome === "success"),
+        ),
+      };
+      if (stopped) return makeCancelledResult(call, undefined, result);
       transition(call, "success");
-      return makeResult(call, "success", bounded);
+      return makeResult(call, "success", result);
     } catch (error) {
       if (error instanceof ToolDeliveryError) throw error;
       if (error instanceof AdmissionChangedError) throw error;
@@ -1862,7 +1910,7 @@ export function createToolScheduler(
             : {}),
           metadata:
             isRecord(error) && isRecord(error.metadata)
-              ? { ...error.metadata, uiToolSource: tool.source }
+              ? hostResultMetadata(prepared, error.metadata, false)
               : undefined,
           error: createError(
             "ExecutionError",
