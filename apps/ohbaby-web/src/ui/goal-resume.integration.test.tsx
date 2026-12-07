@@ -263,6 +263,9 @@ async function submit(container: ParentNode, text: string): Promise<void> {
 }
 
 async function click(container: ParentNode, selector: string): Promise<void> {
+  await waitFor(() => {
+    expect(container.querySelector(selector)?.matches(":disabled")).toBe(false);
+  });
   const button = container.querySelector(selector);
   if (!(button instanceof HTMLElement))
     throw new Error(`Missing button ${selector}`);
