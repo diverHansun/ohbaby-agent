@@ -64,6 +64,7 @@ export interface StepUsageObservation {
 }
 
 export interface LifecycleSessionParams {
+  readonly executionId?: string;
   readonly runModel: RunModel;
   readonly promptCacheSessionId?: string;
   readonly currentRunInputs?: LifecycleRunInputPort;

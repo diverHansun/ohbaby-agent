@@ -196,6 +196,8 @@ describe("system prompt template assets", () => {
     }
 
     for (const rule of [
+      "after context compaction, a host reminder lists existing scratch files",
+      "Each subagent execution gets its own `handoffs/<executionId>/` directory",
       "Keep scratch tidy",
       "lightweight housekeeping rather than a rigid ceremony",
       "user-requested deliverables or answer attachments saved in scratch (including when no workspace is bound)",
@@ -216,6 +218,9 @@ describe("system prompt template assets", () => {
     );
     expect(SUBAGENT_BASE_PROMPT).toContain(
       "Do not leave standalone assets, throwaway scripts, logs, or unsolicited report files there, or create folders to hold them",
+    );
+    expect(SUBAGENT_BASE_PROMPT).toContain(
+      "If your role is read-only (such as `explore`) or your task forbids edits, do not write files to the workspace or session scratch, including the handoff directory.",
     );
     expect(SUBAGENT_BASE_PROMPT).toContain(
       "Before returning, clean up your own throwaway files under your prefix or subdirectory",

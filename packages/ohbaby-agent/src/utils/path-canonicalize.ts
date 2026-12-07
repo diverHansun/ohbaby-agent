@@ -27,12 +27,14 @@ function isMissingPathError(error: unknown): boolean {
 
 export async function canonicalizePathTarget(
   inputPath: string,
+  checkBudget?: () => void,
 ): Promise<string> {
   const absolutePath = path.resolve(inputPath);
   const suffix: string[] = [];
   let current = absolutePath;
 
   for (;;) {
+    checkBudget?.();
     try {
       const realPath = await fs.realpath(current);
       return suffix.length > 0
@@ -53,20 +55,19 @@ export async function canonicalizePathTarget(
   }
 }
 
-// Only resource keys use this cache; execution and permission paths retain their
-// real spelling. Unknown volume behavior stays conservative for this process.
-const caseSensitiveVolumes = new Map<number, Promise<boolean>>();
-
 async function resourceCaseSensitive(
   device: number,
   existingPath: string,
+  volumes: Map<number, Promise<boolean>>,
+  checkBudget?: () => void,
 ): Promise<boolean> {
-  const cached = caseSensitiveVolumes.get(device);
+  const cached = volumes.get(device);
   if (cached) return cached;
   const probe = (async (): Promise<boolean> => {
     let current = existingPath;
     while (path.dirname(current) !== current) {
       const parent = path.dirname(current);
+      checkBudget?.();
       const parentStat = await fs.stat(parent);
       const name = path.basename(current);
       const alternate = name.replace(/[a-zA-Z]/u, (letter) =>
@@ -75,7 +76,9 @@ async function resourceCaseSensitive(
           : letter.toLowerCase(),
       );
       if (parentStat.dev === device && alternate !== name) {
+        checkBudget?.();
         const original = await fs.stat(current);
+        checkBudget?.();
         try {
           const alias = await fs.stat(path.join(parent, alternate));
           return alias.dev !== original.dev || alias.ino !== original.ino;
@@ -88,16 +91,31 @@ async function resourceCaseSensitive(
       current = parent;
     }
     return false;
-  })().catch(() => false);
-  caseSensitiveVolumes.set(device, probe);
+  })().catch(() => {
+    checkBudget?.();
+    return false;
+  });
+  volumes.set(device, probe);
   return probe;
 }
 
+/** Share volume probes only between resource keys governed by the same I/O budget. */
+export function createResourcePathCanonicalizer(
+  checkBudget?: () => void,
+): (inputPath: string) => Promise<string> {
+  const volumes = new Map<number, Promise<boolean>>();
+  return (inputPath) => resourcePath(inputPath, volumes, checkBudget);
+}
+
 /** Canonical resource identity, never a path to pass to filesystem operations. */
-export async function canonicalizeResourcePath(
+export const canonicalizeResourcePath = createResourcePathCanonicalizer();
+
+async function resourcePath(
   inputPath: string,
+  volumes: Map<number, Promise<boolean>>,
+  checkBudget?: () => void,
 ): Promise<string> {
-  const target = await canonicalizePathTarget(inputPath);
+  const target = await canonicalizePathTarget(inputPath, checkBudget);
   if (process.platform === "win32") return target.toLowerCase();
   if (process.platform !== "darwin") return target;
 
@@ -105,6 +123,7 @@ export async function canonicalizeResourcePath(
   const missing: string[] = [];
   let existingStat;
   for (;;) {
+    checkBudget?.();
     try {
       existingStat = await fs.stat(existing);
       break;
@@ -116,15 +135,23 @@ export async function canonicalizeResourcePath(
       existing = parent;
     }
   }
-  const sensitive = await resourceCaseSensitive(existingStat.dev, existing);
+  const sensitive = await resourceCaseSensitive(
+    existingStat.dev,
+    existing,
+    volumes,
+    checkBudget,
+  );
   const parts = missing.map((part) => (sensitive ? part : part.toLowerCase()));
   let current = existing;
   while (path.dirname(current) !== current) {
     const parent = path.dirname(current);
+    checkBudget?.();
     const parentStat = await fs.stat(parent);
     const parentSensitive = await resourceCaseSensitive(
       parentStat.dev,
       current,
+      volumes,
+      checkBudget,
     );
     const name = path.basename(current);
     parts.unshift(parentSensitive ? name : name.toLowerCase());

@@ -7,6 +7,7 @@ import {
   type UnusedSummaryReason,
 } from "../../observability/events.js";
 import { estimateHistoryForCompaction } from "./compaction-policy.js";
+import { resolveSubagentHandoffDirectory } from "../../services/reminder/environment.js";
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_COMPACTION_THRESHOLDS,
@@ -1931,6 +1932,15 @@ function bindModel(
     )
       return [];
     return options.collectReminders({
+      subagentHandoffDirectory: input.isSubagent
+        ? resolveSubagentHandoffDirectory(
+            input.sessionScratchDirectory,
+            input.executionId,
+          )
+        : undefined,
+      sessionOwnerId: input.sessionOwnerId,
+      signal: input.signal,
+      reminderAnchorId: input.reminderAnchorId,
       directory: input.directory,
       projectRoot: input.projectRoot,
       configScope: input.configScope,

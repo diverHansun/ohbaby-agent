@@ -467,6 +467,7 @@ export interface InProcessUiBackendOptions {
   readonly sandboxManager?: HostLocalSandboxManager;
   readonly streamBridge?: StreamBridge;
   readonly subagentInstanceStore?: SubagentInstanceStore;
+  readonly reminderEmptySampleStore?: import("../services/reminder/empty-sample-store.js").ReminderEmptySampleStore;
   readonly subagentExecutionStore?: import("../agents/index.js").SubagentExecutionStore;
   readonly shellJobStore?: import("../shell-jobs/store.js").ShellJobStore;
   readonly subagentOwnerId?: string;
@@ -1425,6 +1426,7 @@ export function createInProcessUiBackendClient(
         streamBridge: options.streamBridge,
         subagentInstanceStore,
         subagentExecutionStore,
+        reminderEmptySampleStore: options.reminderEmptySampleStore,
         shellJobStore,
         shellAdmission: (owner) =>
           !shellAdmissionFences.has(owner.sessionId) &&

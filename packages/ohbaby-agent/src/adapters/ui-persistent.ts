@@ -1,3 +1,4 @@
+import { DatabaseReminderEmptySampleStore } from "../services/reminder/empty-sample-store.js";
 import {
   isOwnerProcessAlive,
   isValidOwnerPid,
@@ -89,6 +90,7 @@ export interface PersistentUiBackendOptions extends Omit<
   | "bus"
   | "beforePromptSubmit"
   | "goalPersistence"
+  | "reminderEmptySampleStore"
   | "hookExecutor"
   | "messageManager"
   | "runLedger"
@@ -1019,6 +1021,7 @@ export function createPersistentUiBackendClient(
     stateStore,
     streamBridge: options.streamBridge,
     subagentInstanceStore,
+    reminderEmptySampleStore: new DatabaseReminderEmptySampleStore(db),
     subagentExecutionStore,
     shellJobStore,
     subagentOwnerId: backendOwnerId,

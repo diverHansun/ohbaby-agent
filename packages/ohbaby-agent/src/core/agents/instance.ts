@@ -48,6 +48,7 @@ class DefaultAgentInstance implements AgentInstance {
       sessionId: this.contextScope.sessionId,
       waitMode: input.waitMode,
       workdir: input.workdir,
+      executionId: input.executionId,
       scratchIsWorkingDirectory: input.scratchIsWorkingDirectory,
       configScope: input.configScope,
     });

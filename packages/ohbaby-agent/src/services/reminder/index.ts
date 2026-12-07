@@ -1,7 +1,10 @@
 import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { EnvironmentInfo } from "../../core/system-prompt/types.js";
 import type { MessageWithParts } from "../../core/message/index.js";
-import { isSystemReminderMessage } from "../../core/message/origin.js";
+import {
+  escapeReminderValue,
+  isSystemReminderMessage,
+} from "../../core/message/origin.js";
 import { arrangeReminderHistory } from "../../core/context/reminder-history.js";
 
 export type ReminderAudience = "primary" | "subagent" | "both";
@@ -12,12 +15,22 @@ export const REMINDER_ORDER = [
   "mcp-catalog",
   "goal",
   "todo",
+  "scratch-manifest",
+  "active-work",
   "skill-usage",
   "repeat-tool",
 ] as const;
 export type ReminderType = (typeof REMINDER_ORDER)[number];
 
+export function sanitizeReminderLine(text: string): string {
+  return escapeReminderValue(text.replace(/[\p{Cc}\u2028\u2029]+/gu, " "));
+}
+
 export interface ReminderContext {
+  readonly sessionOwnerId?: string;
+  readonly subagentHandoffDirectory?: string;
+  readonly reminderAnchorId?: string;
+  readonly signal?: AbortSignal;
   readonly directory?: string;
   readonly projectRoot?: string;
   readonly configScope?: SessionConfigScope;

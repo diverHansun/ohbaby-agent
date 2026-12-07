@@ -51,6 +51,7 @@ export interface CreateRunOptions {
   readonly parentMessageId?: string;
   readonly maxSteps?: number;
   readonly directory: string;
+  readonly executionId?: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
   readonly configScope?: SessionConfigScope;
@@ -121,6 +122,7 @@ export interface RunContext {
   readonly parentMessageId?: string;
   readonly maxSteps?: number;
   readonly directory: string;
+  readonly executionId?: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
   readonly configScope?: SessionConfigScope;

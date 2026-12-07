@@ -41,6 +41,12 @@ import { createSubagentMonitor } from "../../agents/subagents/monitor.js";
 import { collectExecutionFacts } from "../../agents/subagents/execution-facts.js";
 import { createStorage } from "../../services/storage/index.js";
 import { createInstructionsReminderProvider } from "../../services/instructions/index.js";
+import { createScratchManifestReminderProvider } from "../../services/reminder/scratch-manifest.js";
+import { createActiveWorkReminderProvider } from "../../services/reminder/active-work.js";
+import {
+  InMemoryReminderEmptySampleStore,
+  type ReminderEmptySampleStore,
+} from "../../services/reminder/empty-sample-store.js";
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import { createGoalReminderProvider } from "../../services/reminder/goal.js";
 import { createMcpCatalogReminderProvider } from "../../services/reminder/mcp-catalog.js";
@@ -238,6 +244,7 @@ export interface UiRuntimeCompositionOptions {
   readonly onGoalChange?: GoalServiceDeps["onChange"];
   readonly onTodoWrite?: (event: TodoWriteEvent) => void;
   readonly subagentInstanceStore?: SubagentInstanceStore;
+  readonly reminderEmptySampleStore?: ReminderEmptySampleStore;
   readonly subagentExecutionStore?: SubagentExecutionStore;
   readonly shellAdmission?: (
     owner: import("../../core/tool-scheduler/types.js").ToolExecutionOwner,
@@ -817,7 +824,7 @@ export async function createUiRuntimeComposition(
         const scratch = await fs.realpath(path.join(directory, SCRATCH_DIR));
         return [
           { kind: "session-storage", path: directory },
-          { kind: "session-scratch", path: scratch },
+          { kind: "session-scratch", path: scratch, source: ownerId },
         ];
       },
       onInitialTrustedRootsError: (error, scope) => {
@@ -1121,6 +1128,8 @@ export async function createUiRuntimeComposition(
       return resolveSubagentTaskKind(agentName);
     },
   });
+  const emptySamples =
+    options.reminderEmptySampleStore ?? new InMemoryReminderEmptySampleStore();
   const contextManager =
     options.contextManager ??
     createContextManager({
@@ -1146,6 +1155,12 @@ export async function createUiRuntimeComposition(
           goalService.activeGoalForRun(sessionId, runId),
         ),
         createTodoReminderProvider(todoWorkScopes),
+        createScratchManifestReminderProvider(emptySamples),
+        createActiveWorkReminderProvider(
+          emptySamples,
+          subagentExecutionStore,
+          shellJobRegistry,
+        ),
         createSkillUsageReminderProvider({
           getSkill: (name, configScope) =>
             skillRegistryFor(configScope).get(name),

@@ -1892,6 +1892,7 @@ export class SessionSubagentHost {
       let turnPromise: Promise<AgentRunResult>;
       try {
         turnPromise = instance.turn({
+          executionId: input.executionId,
           triggerSource: "user",
           runModel,
           ...(input.reasoning === undefined
