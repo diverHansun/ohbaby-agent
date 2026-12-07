@@ -1015,7 +1015,7 @@ describe("compaction candidate plan", () => {
     },
   );
 
-  it("reserves file-operation text before asking the model for a body", async () => {
+  it("keeps file operations in metadata when the body fills its output budget", async () => {
     const f = await fixture();
     const old = (await f.messages.listBySession("s"))[0];
     await f.messages.appendPart(old.info.id, {
@@ -1037,18 +1037,25 @@ describe("compaction candidate plan", () => {
     );
     const result = await f.manager.compact("s", input);
     expect(result.status).toBe("compacted");
-    const cap = f.generate.mock.calls[0][0].request.settings?.maxTokens ?? 0;
-    expect(cap).toBeLessThan(16384);
+    expect(f.generate.mock.calls[0][0].request.settings?.maxTokens).toBe(16384);
     const part = (await f.messages.listBySession("s"))
       .flatMap((message) => message.parts)
       .find(isContextSummaryPart);
-    expect(
-      part?.type === "text" ? part.text.length : Infinity,
-    ).toBeLessThanOrEqual(16384);
-    expect(part?.type === "text" ? part.text : "").toContain("source.ts");
+    expect(part).toMatchObject({
+      type: "text",
+      text: "s".repeat(16384),
+      metadata: {
+        fileOps: {
+          version: 1,
+          read: ["source.ts"],
+          modified: [],
+          renderedOmitted: true,
+        },
+      },
+    });
   });
 
-  it("reserves file-operation text for tail groups that Mode B may retire", async () => {
+  it("retains file operations from a group retired by Mode B when the body fills its budget", async () => {
     const f = await fixture();
     const tail = (await f.messages.listBySession("s"))[6];
     await f.messages.appendPart(tail.info.id, {
@@ -1074,15 +1081,22 @@ describe("compaction candidate plan", () => {
     });
     expect(result.status).toBe("compacted");
     expect(f.generate).toHaveBeenCalledTimes(1);
-    const cap = f.generate.mock.calls[0][0].request.settings?.maxTokens ?? 0;
-    expect(cap).toBeLessThan(16384);
+    expect(f.generate.mock.calls[0][0].request.settings?.maxTokens).toBe(16384);
     const part = (await f.messages.listBySession("s"))
       .flatMap((message) => message.parts)
       .find(isContextSummaryPart);
-    expect(part?.type === "text" ? part.text : "").toContain("tail-source.ts");
-    expect(
-      part?.type === "text" ? part.text.length : Infinity,
-    ).toBeLessThanOrEqual(16384);
+    expect(part).toMatchObject({
+      type: "text",
+      text: "s".repeat(16384),
+      metadata: {
+        fileOps: {
+          version: 1,
+          read: ["tail-source.ts"],
+          modified: [],
+          renderedOmitted: true,
+        },
+      },
+    });
   });
 
   it.each(entries)(

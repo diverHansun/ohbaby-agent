@@ -4,6 +4,10 @@ import {
   type MessageWithParts,
   type ToolPart,
 } from "../message/index.js";
+import {
+  FILE_PATH_TOOL_NAMES,
+  HOST_FILE_OP_KEY,
+} from "../tool-scheduler/constants.js";
 import { isActivePart } from "./filters.js";
 import { partitionSummary } from "./summary.js";
 
@@ -38,7 +42,7 @@ function fileFact(part: ToolPart): { kind: Kind; path: string } | undefined {
     state.metadata?.dryRun === true
   )
     return;
-  const fact = state.metadata?.__hostFileOp;
+  const fact = state.metadata?.[HOST_FILE_OP_KEY];
   if (fact !== undefined) {
     if (
       record(fact) &&
@@ -49,8 +53,7 @@ function fileFact(part: ToolPart): { kind: Kind; path: string } | undefined {
       return { kind: fact.kind, path: fact.path };
     return;
   }
-  if (part.tool !== "read" && part.tool !== "write" && part.tool !== "edit")
-    return;
+  if (!FILE_PATH_TOOL_NAMES.has(part.tool)) return;
   const recorded = state.metadata?.path;
   const file = validPath(recorded) ? recorded : state.input.file_path;
   if (!validPath(file)) return;

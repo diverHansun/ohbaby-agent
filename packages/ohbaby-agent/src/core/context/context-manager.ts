@@ -865,7 +865,6 @@ function bindModel(
       )
       .flatMap((message) => message.parts.map((part) => part.id));
     const images = imageSnapshotPaths(historyToCompress);
-    const full = extractFileOps(historyToCompress);
     const originalTokens = estimateHistoryForCompaction(
       historyToCompress,
       runModel.tokenCounter,
@@ -876,7 +875,7 @@ function bindModel(
     function render({
       fileOps,
       renderedText,
-    }: typeof full): CommittableSummaryCandidate {
+    }: ReturnType<typeof extractFileOps>): CommittableSummaryCandidate {
       const snapshot = candidateText(
         summaryBody,
         renderedText,
@@ -899,10 +898,13 @@ function bindModel(
         savedTokens: originalTokens - newTokens,
       };
     }
-    // During request preparation the host suffix must leave room for a model body.
-    const limit = summaryBody ? SUMMARY_BODY_TOKENS : SUMMARY_BODY_TOKENS - 1;
+    // Only mandatory host text reserves model output. Fit file tags once the body is known.
+    if (!summaryBody)
+      return render({ fileOps: candidate.fileOps, renderedText: "" });
+    const full = extractFileOps(historyToCompress);
     const fits = (value: CommittableSummaryCandidate): boolean =>
-      value.newTokens <= limit && (fitsProjection?.(value) ?? true);
+      value.newTokens <= SUMMARY_BODY_TOKENS &&
+      (fitsProjection?.(value) ?? true);
     const initial = render(full);
     if (!full.renderedText || fits(initial)) return initial;
     let best = render(fitFileOps(full.fileOps, 0));
@@ -1058,7 +1060,7 @@ function bindModel(
         candidate.keptIds,
         readHistory.map((message) => message.info.id),
       );
-      // Mode B can retire more of the tail, so reserve its possible file-operation suffix now.
+      // Mode B can retire more of the tail, adding image paths or a capacity notice.
       const hostText = reviseCandidate(candidate, minimumKeptIds).snapshot;
       const bodyTokens =
         SUMMARY_BODY_TOKENS - tokenCount(runModel.tokenCounter, hostText);
@@ -1899,11 +1901,10 @@ function bindModel(
       tools: input.tools,
     });
     const usageBefore = preparedBefore.usage;
-    const instructions = input.instructions?.trim();
     const outcome = await runCompaction({
       request: preparedBefore.request,
       manual: true,
-      instructions: instructions === "" ? undefined : instructions,
+      instructions: input.instructions?.trim() || undefined,
       reasoning: input.reasoning,
       assembled,
       contextScopeId: input.contextScopeId,

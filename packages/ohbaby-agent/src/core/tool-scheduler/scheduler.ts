@@ -34,7 +34,11 @@ import {
   canonicalizePathTarget,
   resolveToolPath,
 } from "../../utils/path-canonicalize.js";
-import { DEFAULT_TOOL_SCHEDULER_CONFIG } from "./constants.js";
+import {
+  DEFAULT_TOOL_SCHEDULER_CONFIG,
+  FILE_PATH_TOOL_NAMES,
+  HOST_FILE_OP_KEY,
+} from "./constants.js";
 import { ConcurrencyController, type CapacityLease } from "./concurrency.js";
 import {
   acquireResources,
@@ -188,8 +192,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const fileToolNames = new Set(["read", "write", "edit", "bash"]);
-
 function hostResultMetadata(
   { tool, call, request }: PreparedCall,
   returned: Record<string, unknown> | undefined,
@@ -199,12 +201,12 @@ function hostResultMetadata(
     ...returned,
     uiToolSource: tool.source,
   };
-  delete metadata.__hostFileOp;
+  Reflect.deleteProperty(metadata, HOST_FILE_OP_KEY);
   const role = trustedToolAdmission(tool)?.fileOpKind;
   if (!role) {
     // A durable sentinel distinguishes an override from an unmarked legacy call.
-    if (fileToolNames.has(call.toolName))
-      metadata.__hostFileOp = { version: 1, kind: "none" };
+    if (call.toolName === "bash" || FILE_PATH_TOOL_NAMES.has(call.toolName))
+      metadata[HOST_FILE_OP_KEY] = { version: 1, kind: "none" };
   } else if (
     succeeded &&
     metadata.dryRun !== true &&
@@ -217,7 +219,7 @@ function hostResultMetadata(
     const rawPath = role === "bash-read" ? metadata.observedReadPath : filePath;
     if (typeof rawPath === "string" && rawPath.trim()) {
       const workdir = request.environment?.workdir;
-      metadata.__hostFileOp = {
+      metadata[HOST_FILE_OP_KEY] = {
         version: 1,
         kind: role === "modified" ? "modified" : "read",
         path: workdir

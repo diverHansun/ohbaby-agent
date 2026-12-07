@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { InterfaceProviderStreamEvent } from "ohbaby-llm";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import { createHostLocalSandboxManager } from "../../adapters/ui-runtime/host-local-environment.js";
+import { createContextSummaryClient } from "../../adapters/ui-runtime/prompt-context.js";
 import { createBus } from "../../bus/index.js";
 import { closeDatabase, initDatabase } from "../../services/database/index.js";
 import {
@@ -312,33 +314,77 @@ it("records genuine file operations at execution and ignores untrusted names aft
   }
 });
 
-it("omits the block when the body alone reaches 16384 tokens and restores it after restart", async () => {
-  await append("older".repeat(6000), operation("read", "early"));
-  await append("latest".repeat(3700));
-  const body = "s".repeat(16384);
-  f.generate.mockImplementationOnce(({ summaryMessageId }) =>
-    Promise.resolve({ text: body, summaryMessageId, requests: [] }),
-  );
-  const result = await f.manager.compact(sessionId, f.input);
-  expect(result.status).toBe("compacted");
-  expect(result.compression?.newTokens).toBe(body.length);
-  const summary = await activeSummary();
-  expect(summary.text).toBe(body);
-  expect(summary.metadata?.fileOps).toEqual({
-    version: 1,
-    read: ["early"],
-    modified: [],
-    renderedOmitted: true,
-  });
-  restart();
-  await append("latest".repeat(3700));
-  expect((await f.manager.compact(sessionId, f.input)).status).toBe(
-    "compacted",
-  );
-  expect((await activeSummary()).text).toBe(
-    "checkpoint\n\n<read-files>\n- early\n</read-files>",
-  );
-});
+it.each([16383, 16384])(
+  "omits file tags for a %i-token body and restores them after restart",
+  async (size) => {
+    await append("older".repeat(6000), {
+      type: "tool",
+      tool: "read",
+      callId: "early",
+      state: {
+        status: "completed",
+        input: { file_path: "early" },
+        output: "done",
+        metadata: {
+          __hostFileOp: { version: 1, kind: "read", path: "/early" },
+        },
+      },
+    });
+    await append("latest".repeat(3700));
+    const body = "s".repeat(size);
+    const limits: number[] = [];
+    const summaryClient = createContextSummaryClient({
+      config: {
+        provider: "fixture",
+        interfaceProvider: "openai-compatible",
+        baseUrl: "https://fixture.invalid",
+        model: "m",
+        maxTokens: 4096,
+      },
+      provider: {
+        id: "fixture",
+        kind: "openai-compatible",
+        client: {},
+        isAbortError: () => false,
+        streamResponse({ maxTokens }) {
+          limits.push(maxTokens);
+          return Promise.resolve(
+            (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
+              yield Promise.resolve({
+                textDelta: body.slice(0, maxTokens),
+                finishReason: size > maxTokens ? "length" : "stop",
+              } as const);
+            })(),
+          );
+        },
+      },
+    });
+    const result = await f.manager.compact(sessionId, {
+      ...f.input,
+      runModel: { ...f.input.runModel, summaryClient },
+    });
+    expect(result.status, result.error).toBe("compacted");
+    expect(limits).toEqual([16384]);
+    expect(result.compression?.newTokens).toBe(size);
+    const summary = await activeSummary();
+    expect(summary.text).toBe(body);
+    const fileOps = { version: 1, read: ["/early"], modified: [] };
+    expect(summary.metadata?.fileOps).toEqual({
+      ...fileOps,
+      renderedOmitted: true,
+    });
+    restart();
+    await append("latest".repeat(3700));
+    expect((await f.manager.compact(sessionId, f.input)).status).toBe(
+      "compacted",
+    );
+    const next = await activeSummary();
+    expect(next.text).toBe(
+      "checkpoint\n\n<read-files>\n- /early\n</read-files>",
+    );
+    expect(next.metadata?.fileOps).toEqual(fileOps);
+  },
+);
 
 it("reserves a body token during summary request preparation when host image paths fill the window", async () => {
   const imagePath = "p".repeat(
@@ -451,9 +497,10 @@ it("revises the file snapshot when Mode B retires another tail group", async () 
     ids.push(
       await append("x".repeat(6000), operation("read", "file-" + String(i))),
     );
-  f.generate.mockImplementationOnce(({ summaryMessageId, request }) =>
+  // Leave room for the file tags while forcing the ordinary request to shrink its tail.
+  f.generate.mockImplementationOnce(({ summaryMessageId }) =>
     Promise.resolve({
-      text: "s".repeat(request.settings?.maxTokens ?? 0),
+      text: "s".repeat(16000),
       summaryMessageId,
       requests: [],
     }),

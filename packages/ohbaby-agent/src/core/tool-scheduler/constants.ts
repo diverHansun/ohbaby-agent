@@ -27,4 +27,11 @@ export const BUILTIN_TOOL_CATEGORIES: Record<string, ToolCategory> = {
   agent: "subagent",
 };
 
+export const HOST_FILE_OP_KEY = "__hostFileOp";
+export const FILE_PATH_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "read",
+  "write",
+  "edit",
+]);
+
 export const SUBAGENT_DISABLED_TOOLS = new Set(["agent"]);
