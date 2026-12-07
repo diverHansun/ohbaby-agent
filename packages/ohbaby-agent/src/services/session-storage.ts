@@ -25,7 +25,9 @@ import {
   type OutputFileSnapshot,
 } from "../utils/capped-output-file.js";
 
-export const realpathNative = promisify(realpath.native);
+export function realpathNative(target: string): Promise<string> {
+  return promisify(realpath.native)(target);
+}
 
 type StorageEnvironment = Pick<ToolExecutionEnvironment, "trustedRoots">;
 

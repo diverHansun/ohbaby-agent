@@ -257,7 +257,9 @@ it("recovers two parallel writers after five compactions and SQLite reopen, keep
       return getDatabase()
         .prepare<{
           anchor: string;
-        }>("SELECT json_extract(value,'$.anchorAssistantId') AS anchor FROM app_state WHERE scope='reminder-empty-sample' AND json_extract(key,'$[0]')=? AND json_extract(key,'$[3]')='active-work' ORDER BY updated_at DESC LIMIT 1")
+        }>(
+          "SELECT json_extract(value,'$.anchorAssistantId') AS anchor FROM app_state WHERE scope='reminder-empty-sample' AND json_extract(key,'$[0]')=? AND json_extract(key,'$[3]')='active-work' ORDER BY updated_at DESC LIMIT 1",
+        )
         .get(sessionId)?.anchor;
     }
     for (let generation = 1; generation <= 5; generation++) {

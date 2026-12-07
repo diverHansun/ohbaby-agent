@@ -2802,7 +2802,9 @@ it("shares prepared scratch and fixed rules across actual generic, explore and r
         "experimental scripts, investigation drafts, and handoff artifacts",
       );
       expect(text).toContain("for assigned project deliverables only");
-      expect(text).toContain("Save a file only when the task needs it");
+      expect(text).toContain(
+        "Save a file only when your role allows writing and the task needs it",
+      );
       expect(text).toContain("do not guess a path");
       expect(text).not.toContain(
         "Write full logs or lengthy analysis to a file",
