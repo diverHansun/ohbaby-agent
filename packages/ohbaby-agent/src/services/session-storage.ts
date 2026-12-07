@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { canonicalizeResourcePath } from "../utils/path-canonicalize.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -337,6 +338,225 @@ export async function listSessionFiles(
     signal,
   );
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+export interface ScratchManifestInput {
+  readonly ownerSessionId: string;
+  readonly cwd?: string;
+  readonly scratchIsWorkingDirectory?: boolean;
+  readonly priorityRelativePaths?: readonly string[];
+  readonly maxEntries?: number;
+  readonly maxVisited?: number;
+  readonly maxDepth?: number;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface ScratchManifestEntry {
+  readonly path: string;
+  readonly size: number;
+  readonly mtimeMs: number;
+}
+
+export interface ScratchManifest {
+  readonly entries: readonly ScratchManifestEntry[];
+  readonly truncated: boolean;
+  readonly partialFailure: boolean;
+  readonly aborted: boolean;
+  readonly scannedCount: number;
+}
+
+/** A bounded metadata sample. One outstanding OS call may finish after the deadline. */
+export async function listSessionScratchManifest(
+  input: ScratchManifestInput,
+): Promise<ScratchManifest> {
+  function limit(value: number | undefined, maximum: number): number {
+    return value === undefined || !Number.isFinite(value)
+      ? maximum
+      : Math.max(0, Math.min(Math.floor(value), maximum));
+  }
+  const deadline = performance.now() + limit(input.timeoutMs, 50);
+  const visitLimit = limit(input.maxVisited, 128);
+  const depthLimit = limit(input.maxDepth, 4);
+  const entryLimit = limit(input.maxEntries, 20);
+  const priority = new Map<string, ScratchManifestEntry>();
+  const sampled = new Map<string, ScratchManifestEntry>();
+  let scannedCount = 0;
+  const state = { truncated: false, partialFailure: false };
+
+  function withinBudget(): boolean {
+    if (input.signal?.aborted) return false;
+    if (performance.now() >= deadline || scannedCount >= visitLimit) {
+      state.truncated = true;
+      return false;
+    }
+    return true;
+  }
+  function missing(error: unknown): boolean {
+    return (
+      !!error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    );
+  }
+  async function sample(root: string): Promise<void> {
+    let restricted = input.scratchIsWorkingDirectory ?? true;
+    if (
+      input.scratchIsWorkingDirectory === undefined &&
+      input.cwd &&
+      path.isAbsolute(input.cwd)
+    ) {
+      try {
+        const [cwd, scratch] = await Promise.all([
+          canonicalizeResourcePath(input.cwd),
+          canonicalizeResourcePath(root),
+        ]);
+        restricted = cwd === scratch;
+      } catch {
+        // An unknown identity must never authorize enumeration of the workspace.
+        state.partialFailure = true;
+      }
+    }
+
+    for (const candidate of input.priorityRelativePaths ?? []) {
+      if (!withinBudget()) break;
+      scannedCount++;
+      try {
+        const relative = relativeFilePath(candidate);
+        if (relative.split("/").length > depthLimit) {
+          state.truncated = true;
+          continue;
+        }
+        let target = root;
+        let stats: Stats | undefined;
+        for (const [index, part] of relative.split("/").entries()) {
+          if (index > 0) {
+            if (!withinBudget()) {
+              stats = undefined;
+              break;
+            }
+            scannedCount++;
+          }
+          target = path.join(target, part);
+          stats = await fs.lstat(target);
+          if (
+            stats.isSymbolicLink() ||
+            (await fs.realpath(target)) !== target
+          ) {
+            stats = undefined;
+            break;
+          }
+        }
+        if (stats?.isFile())
+          priority.set(relative, {
+            path: relative,
+            size: stats.size,
+            mtimeMs: stats.mtimeMs,
+          });
+      } catch (error) {
+        if (!missing(error) && !(error instanceof SessionFileError))
+          state.partialFailure = true;
+      }
+    }
+
+    async function visit(
+      relative: string,
+      depth: number,
+      optional = false,
+    ): Promise<void> {
+      if (!withinBudget()) return;
+      const directory = path.join(root, relative);
+      try {
+        const before = await fs.lstat(directory).catch((error: unknown) => {
+          if (optional && missing(error)) return undefined;
+          throw error;
+        });
+        if (
+          !before?.isDirectory() ||
+          (await fs.realpath(directory)) !== directory
+        )
+          return;
+        if (depth >= depthLimit) {
+          state.truncated = true;
+          return;
+        }
+        if (!withinBudget()) return;
+        const handle = await fs.opendir(directory);
+        try {
+          while (withinBudget()) {
+            const entry = await handle.read().catch(() => {
+              state.partialFailure = true;
+              return null;
+            });
+            if (!entry) break;
+            scannedCount++;
+            if (
+              entry.isSymbolicLink() ||
+              (!relative && entry.name === "handoffs" && entry.isDirectory())
+            )
+              continue;
+            const name = relative ? relative + "/" + entry.name : entry.name;
+            if (entry.isDirectory()) {
+              await visit(name, depth + 1);
+            } else if (entry.isFile() && !priority.has(name)) {
+              const target = path.join(root, name);
+              try {
+                const stat = await fs.lstat(target);
+                if (stat.isFile() && (await fs.realpath(target)) === target)
+                  sampled.set(name, {
+                    path: name,
+                    size: stat.size,
+                    mtimeMs: stat.mtimeMs,
+                  });
+              } catch {
+                state.partialFailure = true;
+              }
+            }
+          }
+        } finally {
+          await handle.close();
+        }
+        if (
+          !sameFile(before, await fs.lstat(directory)) ||
+          (await fs.realpath(directory)) !== directory
+        )
+          invalidPath();
+      } catch {
+        state.partialFailure = true;
+        for (const key of sampled.keys()) {
+          if (!relative || key.startsWith(relative + "/")) sampled.delete(key);
+        }
+      }
+    }
+    if (withinBudget()) {
+      scannedCount++;
+      await visit("handoffs", 1, true);
+    }
+    if (!restricted) await visit("", 0);
+  }
+  if (withinBudget()) {
+    try {
+      const root = await sessionScratch(input.ownerSessionId);
+      await sample(root);
+    } catch (error) {
+      if (!missing(error)) state.partialFailure = true;
+    }
+  }
+  withinBudget();
+  const all = [
+    ...priority.values(),
+    ...[...sampled.values()].sort(
+      (a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path),
+    ),
+  ];
+  return {
+    entries: all.slice(0, entryLimit),
+    truncated: state.truncated || all.length > entryLimit,
+    partialFailure: state.partialFailure,
+    aborted: input.signal?.aborted ?? false,
+    scannedCount,
+  };
 }
 
 function imageContentType(bytes: Buffer): string | undefined {

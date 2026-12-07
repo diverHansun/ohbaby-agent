@@ -162,6 +162,11 @@ describe("archived session lifecycle", () => {
       db.prepare(
         "INSERT INTO snapshot_patch (patch_id, checkpoint_id, created_at) VALUES (?, ?, 1)",
       ).run(id, id);
+      for (const provider of ["active-work", "scratch-manifest"]) {
+        db.prepare(
+          "INSERT INTO app_state(scope,key,value,updated_at) VALUES('reminder-empty-sample',?,'{}',1)",
+        ).run(JSON.stringify([id, null, "c1", provider]));
+      }
       db.prepare("INSERT INTO goal_record VALUES (?, 1, 1, '{}')").run(id);
       db.prepare(
         `INSERT INTO prompt_submission (prompt_id, scope_key, session_id, user_message_id, text, status, created_at, updated_at, accepted_at, admission_order) VALUES (?, '/work', ?, ?, 'hello', 'retained', 1, 1, 1, 1)`,
@@ -190,6 +195,17 @@ describe("archived session lifecycle", () => {
       "root",
     ]);
     expect(result.checkpoints).toHaveLength(3);
+    expect(
+      db
+        .prepare<{ key: string }>(
+          "SELECT key FROM app_state WHERE scope='reminder-empty-sample' ORDER BY key",
+        )
+        .all()
+        .map((row) => JSON.parse(row.key) as unknown),
+    ).toEqual([
+      ["unrelated", null, "c1", "active-work"],
+      ["unrelated", null, "c1", "scratch-manifest"],
+    ]);
     for (const table of [
       "session",
       "message",

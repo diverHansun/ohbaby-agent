@@ -212,7 +212,9 @@ export interface CompactResult {
 }
 
 export interface PrepareStepInput {
+  readonly executionId?: string;
   readonly promptCacheSessionId?: string;
+  readonly sessionOwnerId?: string;
   readonly sessionScratchDirectory?: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly runModel: ContextModel;

@@ -47,6 +47,21 @@ export interface ChildRunLookup {
   readonly contextScopeId: string;
   readonly runId: string;
 }
+export interface ActiveRequesterQuery {
+  readonly parentSessionId: string;
+  readonly requesterScopeId: string;
+  readonly limit: number;
+}
+export type ActiveExecution = Pick<
+  SubagentExecutionRecord,
+  "executionId" | "subagentId"
+> & {
+  readonly status: "queued" | "running";
+};
+export interface ActiveExecutionPage {
+  readonly executions: readonly ActiveExecution[];
+  readonly hasMore: boolean;
+}
 export type ExecutionHistory = (
   | { readonly parentSessionId: string; readonly rootSessionId?: string }
   | { readonly parentSessionId?: string; readonly rootSessionId: string }
@@ -129,6 +144,9 @@ export interface SubagentExecutionRecord extends AcceptSubagentExecution {
   readonly lateResult?: ExecutionTerminalResult;
 }
 export interface SubagentExecutionStore {
+  listActiveByRequester(
+    input: ActiveRequesterQuery,
+  ): Promise<ActiveExecutionPage>;
   subscribe(listener: (record: SubagentExecutionRecord) => void): () => void;
   accept(
     input: AcceptSubagentExecution,
@@ -252,6 +270,9 @@ function finishRecord(
 }
 /** Shared transitions run synchronously inside each backend's write transaction. */
 abstract class ExecutionStore implements SubagentExecutionStore {
+  abstract listActiveByRequester(
+    input: ActiveRequesterQuery,
+  ): Promise<ActiveExecutionPage>;
   private readonly listeners = new Set<
     (record: SubagentExecutionRecord) => void
   >();
@@ -700,6 +721,38 @@ abstract class ExecutionStore implements SubagentExecutionStore {
   }
 }
 export class InMemorySubagentExecutionStore extends ExecutionStore {
+  listActiveByRequester(
+    input: ActiveRequesterQuery,
+  ): Promise<ActiveExecutionPage> {
+    const limit = limitFor(input);
+    const executions = [...this.records.values()]
+      .filter(
+        (r): r is SubagentExecutionRecord & ActiveExecution =>
+          r.rewoundAt === undefined &&
+          r.parentSessionId === input.parentSessionId &&
+          r.requesterScopeId === input.requesterScopeId &&
+          (r.status === "running" || r.status === "queued"),
+      )
+      .sort(
+        (a, b) =>
+          Number(b.status === "running") - Number(a.status === "running") ||
+          b.createdAt - a.createdAt ||
+          Buffer.compare(
+            Buffer.from(a.executionId),
+            Buffer.from(b.executionId),
+          ),
+      )
+      .slice(0, limit + 1)
+      .map(({ status, subagentId, executionId }) => ({
+        status,
+        subagentId,
+        executionId,
+      }));
+    return Promise.resolve({
+      executions: executions.slice(0, limit),
+      hasMore: executions.length > limit,
+    });
+  }
   private readonly records = new Map<string, SubagentExecutionRecord>();
   protected childRunRecords(
     input: ChildRunLookup,
@@ -895,6 +948,23 @@ function fromRow(row: Row): SubagentExecutionRecord {
   return record as unknown as SubagentExecutionRecord;
 }
 export class DatabaseSubagentExecutionStore extends ExecutionStore {
+  listActiveByRequester(
+    input: ActiveRequesterQuery,
+  ): Promise<ActiveExecutionPage> {
+    const limit = limitFor(input);
+    const executions = this.db
+      .prepare<ActiveExecution>(
+        `SELECT execution_id AS executionId, subagent_id AS subagentId, status
+      FROM subagent_execution WHERE parent_session_id = ? AND requester_scope_id = ?
+      AND rewound_at IS NULL AND status IN ('queued','running')
+      ORDER BY (status = 'running') DESC, created_at DESC, execution_id LIMIT ?`,
+      )
+      .all(input.parentSessionId, input.requesterScopeId, limit + 1);
+    return Promise.resolve({
+      executions: executions.slice(0, limit),
+      hasMore: executions.length > limit,
+    });
+  }
   private readonly db: DatabaseConnection;
   constructor(options: { db?: DatabaseConnection } = {}) {
     super();

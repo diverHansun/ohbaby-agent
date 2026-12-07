@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   listSessionFiles,
+  listSessionScratchManifest,
   readSessionFile,
   writeToolOutput,
 } from "./session-storage.js";
@@ -398,5 +399,140 @@ describe("session scratch files", () => {
     });
     expect(largestRead).toBeGreaterThan(0);
     expect(largestRead).toBeLessThanOrEqual(1024 * 1024 + 1);
+  });
+});
+
+describe("bounded scratch manifest", () => {
+  const scan = (
+    options: Omit<
+      Parameters<typeof listSessionScratchManifest>[0],
+      "ownerSessionId"
+    > = {},
+  ): ReturnType<typeof listSessionScratchManifest> =>
+    listSessionScratchManifest({ ownerSessionId: "root", ...options });
+
+  it("samples a 10,001-file directory within a shared 128-entry budget, including priority probes", async () => {
+    await put("keep.md", "priority");
+    for (let batch = 0; batch < 100; batch++) {
+      await Promise.all(
+        Array.from({ length: 100 }, (_, i) =>
+          fs.writeFile(
+            path.join(scratch, `file-${String(batch)}-${String(i)}`),
+            "",
+          ),
+        ),
+      );
+    }
+    const times: number[] = [];
+    const readdir = vi.spyOn(fs, "readdir");
+    for (let i = 0; i < 20; i++) {
+      const start = performance.now();
+      const result = await scan({
+        scratchIsWorkingDirectory: false,
+        priorityRelativePaths: ["missing", "keep.md"],
+      });
+      times.push(performance.now() - start);
+      expect(result.entries[0].path).toBe("keep.md");
+      expect(result.entries.length).toBeLessThanOrEqual(20);
+      expect(result.scannedCount).toBeLessThanOrEqual(128);
+      expect(result).toMatchObject({
+        truncated: true,
+        partialFailure: false,
+        aborted: false,
+      });
+    }
+    expect(readdir).not.toHaveBeenCalled();
+    const p95 = times.sort((a, b) => a - b)[18];
+    expect(Number.isFinite(p95)).toBe(true);
+    expect(p95).toBeLessThanOrEqual(50);
+  }, 30000);
+  it("restricts unknown, aliased and unbound cwd to handoffs and explicit paths, skipping ancestor and leaf symlinks", async () => {
+    await put("source.ts", "private");
+    await put("docs/note.md", "note");
+    await put("handoffs/child/note.md", "handoff");
+    const alias = path.join(home, "work-alias");
+    await fs.symlink(scratch, alias, "junction");
+    await fs.symlink(
+      path.join(scratch, "docs"),
+      path.join(scratch, "handoffs", "link"),
+      "junction",
+    );
+    await fs.symlink(
+      path.join(scratch, "source.ts"),
+      path.join(scratch, "handoffs", "leaf"),
+    );
+    const opendir = vi.spyOn(fs, "opendir");
+    for (const options of [
+      { scratchIsWorkingDirectory: true, cwd: home },
+      { cwd: alias },
+      {},
+    ]) {
+      const result = await scan({
+        ...options,
+        priorityRelativePaths: [
+          "docs/note.md",
+          "handoffs/link/note.md",
+          "../source.ts",
+        ],
+      });
+      expect(result.entries.map((e) => e.path)).toEqual([
+        "docs/note.md",
+        "handoffs/child/note.md",
+      ]);
+    }
+    const root = await fs.realpath(scratch);
+    expect(opendir.mock.calls.some(([dir]) => dir === root)).toBe(false);
+    expect((await scan({ cwd: home })).entries.map((e) => e.path)).toContain(
+      "source.ts",
+    );
+  });
+  it("marks depth, deadline and shared visit cuts, and sorts sampled files by modification time", async () => {
+    await put("a/b/c/d/deep", "no");
+    await put("old", "old");
+    await fs.utimes(path.join(scratch, "old"), 1, 1);
+    await put("new", "new");
+    const result = await scan({ scratchIsWorkingDirectory: false });
+    expect(result.truncated).toBe(true);
+    expect(result.entries.map((e) => e.path)).toEqual(["new", "old"]);
+    expect(await scan({ timeoutMs: 0 })).toMatchObject({
+      scannedCount: 0,
+      truncated: true,
+    });
+    const budget = await scan({
+      priorityRelativePaths: ["a/b/c/d", "missing", "new"],
+      maxVisited: 2,
+    });
+    expect(budget).toMatchObject({
+      entries: [],
+      scannedCount: 2,
+      truncated: true,
+    });
+  });
+  it("distinguishes missing scratch, a failed directory read, and cancellation during iteration; closes the directory", async () => {
+    expect(await scan()).toMatchObject({
+      entries: [],
+      truncated: false,
+      partialFailure: false,
+      aborted: false,
+    });
+    await put("handoffs/file", "x");
+    vi.spyOn(fs, "opendir").mockRejectedValueOnce(new Error("read failed"));
+    expect(await scan()).toMatchObject({
+      entries: [],
+      partialFailure: true,
+      aborted: false,
+    });
+    vi.restoreAllMocks();
+    const ctrl = new AbortController();
+    const dir = await fs.opendir(path.join(scratch, "handoffs"));
+    const closed = vi.spyOn(dir, "close");
+    vi.spyOn(fs, "opendir").mockImplementationOnce(() => {
+      ctrl.abort();
+      return Promise.resolve(dir);
+    });
+    expect(await scan({ signal: ctrl.signal })).toMatchObject({
+      aborted: true,
+    });
+    expect(closed).toHaveBeenCalledOnce();
   });
 });

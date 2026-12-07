@@ -1,3 +1,4 @@
+import { DatabaseReminderEmptySampleStore } from "../reminder/empty-sample-store.js";
 import { randomUUID } from "node:crypto";
 import { DatabaseShellJobStore } from "../../shell-jobs/store.js";
 import { ShellJobRecovery } from "../../shell-jobs/recovery.js";
@@ -203,6 +204,7 @@ function deleteTree(
     .prepare<{ id: string }>(`${SESSION_TREE} SELECT id FROM tree`)
     .all(sessionId)
     .map((row) => row.id);
+  new DatabaseReminderEmptySampleStore(db).deleteBySessions(sessionIds);
   const checkpoints = db
     .prepare<{
       checkpointId: string;

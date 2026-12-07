@@ -51,6 +51,7 @@ export interface AgentRunInput {
   readonly preparationSignal?: AbortSignal;
   readonly environment?: ToolExecutionEnvironment;
   readonly workdir?: string;
+  readonly executionId?: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly configScope?: SessionConfigScope;
   readonly maxSteps?: number;
@@ -105,6 +106,7 @@ export interface AgentRunCreateOptions {
   readonly parentMessageId?: string;
   readonly maxSteps?: number;
   readonly directory: string;
+  readonly executionId?: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly projectRoot?: string;
   readonly configScope?: SessionConfigScope;
@@ -203,6 +205,7 @@ export interface AgentTurnInput {
   readonly environment?: ToolExecutionEnvironment;
   readonly runId?: string;
   readonly workdir?: string;
+  readonly executionId?: string;
   readonly scratchIsWorkingDirectory?: boolean;
   readonly configScope?: SessionConfigScope;
 }

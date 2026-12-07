@@ -1,32 +1,12 @@
 import { isActivePart } from "../../core/context/filters.js";
 import { isSummaryMessage } from "../../core/context/summary.js";
-import type { MessageWithParts } from "../../core/message/index.js";
+import { latestActiveCompactionId } from "./compaction-id.js";
 import {
   renderGoalCompactionReminder,
   renderGoalUntrustedDataTags,
 } from "../../goals/injection.js";
 import type { GoalSnapshot } from "../../goals/types.js";
 import type { ReminderProvider } from "./index.js";
-
-function latestCompactionId(
-  history: readonly MessageWithParts[],
-): string | undefined {
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    for (const part of history[index].parts) {
-      if (
-        isActivePart(part) &&
-        part.type === "text" &&
-        !part.ignored &&
-        part.text.trim() !== "" &&
-        part.metadata?.kind === "context-summary" &&
-        typeof part.metadata.compactionId === "string" &&
-        part.metadata.compactionId.trim() !== ""
-      )
-        return part.metadata.compactionId;
-    }
-  }
-  return undefined;
-}
 
 export function createGoalReminderProvider(
   getActiveGoalForRun: (
@@ -40,7 +20,7 @@ export function createGoalReminderProvider(
     audience: "primary",
     collect(context) {
       if (!context.runId) return undefined;
-      const compactionId = latestCompactionId(context.history);
+      const compactionId = latestActiveCompactionId(context.history);
       if (compactionId === undefined) return undefined;
       const snapshot = getActiveGoalForRun(context.sessionId, context.runId);
       if (snapshot === undefined) return undefined;

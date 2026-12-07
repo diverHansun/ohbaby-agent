@@ -216,6 +216,7 @@ export async function runAgent(
       ...(scope.contextScopeId === undefined
         ? {}
         : { contextScopeId: scope.contextScopeId }),
+      executionId: input.executionId,
       scratchIsWorkingDirectory: input.scratchIsWorkingDirectory,
       directory:
         input.workdir ??

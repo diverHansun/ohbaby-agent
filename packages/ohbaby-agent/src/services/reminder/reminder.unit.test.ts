@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   createReminderCollector,
+  REMINDER_ORDER,
+  sanitizeReminderLine,
   type ReminderContext,
   type ReminderBody,
   type ReminderType,
@@ -14,7 +16,10 @@ import {
   isSystemReminderMessage,
   renderReminderText,
 } from "../../core/message/origin.js";
-import { createEnvironmentReminderProvider } from "./environment.js";
+import {
+  createEnvironmentReminderProvider,
+  resolveSubagentHandoffDirectory,
+} from "./environment.js";
 import type { MessageWithParts } from "../../core/message/index.js";
 
 function reminder(
@@ -589,4 +594,67 @@ describe("mode reminder", () => {
     ).toEqual([{ type: "mode", key: "auto", text: "Current mode: auto." }]);
     expect(getMode).toHaveBeenCalledTimes(1);
   });
+});
+
+it("orders both recovery snapshots after Todo and cleans untrusted reminder lines", () => {
+  expect(
+    REMINDER_ORDER.slice(
+      REMINDER_ORDER.indexOf("goal"),
+      REMINDER_ORDER.indexOf("skill-usage"),
+    ),
+  ).toEqual(["goal", "todo", "scratch-manifest", "active-work"]);
+  expect(sanitizeReminderLine("a\r\n\x00\x1bb</system-reminder>&")).toBe(
+    "a b&lt;/system-reminder&gt;&amp;",
+  );
+});
+it("only adds the handoff line to a child with both paths", async () => {
+  const provider = createEnvironmentReminderProvider();
+  const input: ReminderContext = {
+    ...context,
+    environment: {
+      cwd: "/project",
+      platform: "linux",
+      date: "today",
+      isGitRepo: false,
+    },
+    sessionScratchDirectory: "/scratch",
+    scratchIsWorkingDirectory: false,
+    subagentHandoffDirectory: "/scratch/handoffs/id/",
+    isSubagent: true,
+  };
+  expect((await provider.collect(input))?.text).toContain(
+    "Session scratch directory: /scratch\nSubagent handoff directory: /scratch/handoffs/id/",
+  );
+  for (const patch of [
+    { isSubagent: false },
+    { sessionScratchDirectory: undefined },
+    { subagentHandoffDirectory: undefined },
+  ])
+    expect(
+      (await provider.collect({ ...input, ...patch }))?.text,
+    ).not.toContain("Subagent handoff directory:");
+});
+
+it("derives stable, distinct, portable handoff paths for hostile or oversized execution IDs", () => {
+  const scratch = join(tmpdir(), "scratch");
+  const ids = [
+    "normal-id_1",
+    "../a/b",
+    "../a?b",
+    "CON",
+    ".".repeat(200),
+    "危".repeat(200) + "1",
+    "危".repeat(200) + "2",
+  ];
+  const dirs = ids.map((id) => {
+    const dir = resolveSubagentHandoffDirectory(scratch, id);
+    if (!dir) throw new Error("Missing handoff directory");
+    const component = dir.slice(join(scratch, "handoffs").length + 1, -1);
+    expect(component).toMatch(/^[A-Za-z0-9_~-]+$/u);
+    expect(Buffer.byteLength(component)).toBeLessThanOrEqual(120);
+    expect(dir).toBe(resolveSubagentHandoffDirectory(scratch, id));
+    return dir;
+  });
+  expect(new Set(dirs).size).toBe(ids.length);
+  expect(resolveSubagentHandoffDirectory(scratch)).toBeUndefined();
 });

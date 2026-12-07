@@ -697,6 +697,9 @@ export class Lifecycle {
         const tailDirectives = isFinalStep
           ? [buildMaxStepsFinalizationMessage()]
           : undefined;
+        const scratchRoot = params.environment
+          ?.trustedRoots?.()
+          .find((root) => root.kind === "session-scratch");
         stepInput = {
           projectRoot: params.projectRoot,
           configScope: params.configScope,
@@ -718,10 +721,10 @@ export class Lifecycle {
           isSubagent: params.isSubagent,
           modelId: params.modelId,
           promptSnapshot,
+          executionId: params.executionId,
           scratchIsWorkingDirectory: params.scratchIsWorkingDirectory,
-          sessionScratchDirectory: params.environment
-            ?.trustedRoots?.()
-            .find((root) => root.kind === "session-scratch")?.path,
+          sessionScratchDirectory: scratchRoot?.path,
+          sessionOwnerId: scratchRoot?.source,
           sessionId: params.sessionId,
           ...(params.signal === undefined ? {} : { signal: params.signal }),
           step,
