@@ -281,6 +281,117 @@ describe("tool metadata projection", () => {
       }
     },
   );
+  it.each([33_157, 150_000])(
+    "keeps a %i-byte historical error parseable when metadata overflows",
+    (bytes) => {
+      const file = {
+        status: "full" as const,
+        path: "/session/saved.log",
+        sizeBytes: 75000,
+      };
+      const oldNotice =
+        "Full output (75000 bytes) saved to /session/saved.log. Use read or grep to inspect it.";
+      const historical = (text: string): string =>
+        JSON.stringify({
+          status: "error",
+          error: { type: "ExecutionError", message: text + "\n\n" + oldNotice },
+        });
+      const start = 'failed "quoted"\n界';
+      const content = historical(
+        start + "x".repeat(bytes - Buffer.byteLength(historical(start))),
+      );
+      expect(Buffer.byteLength(content)).toBe(bytes);
+      const model = formatToolResultContentForModel({
+        tool: "mcp_result",
+        content,
+        metadata: {
+          source: "mcp",
+          outputFile: file,
+          structuredContent: "界".repeat(40000),
+        },
+      });
+      const body = model.split("\n\n<tool_metadata>")[0];
+      const envelope = JSON.parse(body) as {
+        status: string;
+        error: { type: string; message: string };
+      };
+      expect(envelope).toMatchObject({
+        status: "error",
+        error: { type: "ExecutionError" },
+      });
+      expect(envelope.error.message.startsWith(start)).toBe(true);
+      expect(envelope.error.message.endsWith(modelOutputFileNotice(file))).toBe(
+        true,
+      );
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(32768);
+      expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
+      expect(model.split(file.path)).toHaveLength(2);
+    },
+  );
+  it("bounds escaped messages when an old error also carries oversized details", () => {
+    const file = {
+      status: "full" as const,
+      path: "/session/error.log",
+      sizeBytes: 80000,
+    };
+    const content = JSON.stringify({
+      status: "error",
+      error: {
+        type: "ExecutionError",
+        message:
+          "start" + '"\n'.repeat(30000) + "\n\n" + modelOutputFileNotice(file),
+        details: "x".repeat(80000),
+      },
+    });
+    const model = formatToolResultContentForModel({
+      tool: "mcp_result",
+      content,
+      metadata: {
+        source: "mcp",
+        outputFile: file,
+        structuredContent: "界".repeat(40000),
+      },
+    });
+    const body = model.split("\n\n<tool_metadata>")[0];
+    const parsed = JSON.parse(body) as {
+      error: { type: string; message: string };
+    };
+    expect(parsed.error.type).toBe("ExecutionError");
+    expect(parsed.error.message.startsWith("start")).toBe(true);
+    expect(parsed.error.message.endsWith(modelOutputFileNotice(file))).toBe(
+      true,
+    );
+    expect(model.split(file.path)).toHaveLength(2);
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(32768);
+    expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
+  });
+  it("preserves foreground error JSON within the shell character budget", () => {
+    const file = {
+      status: "full" as const,
+      path: "/session/shell.log",
+      sizeBytes: 90000,
+    };
+    const content = JSON.stringify({
+      status: "error",
+      error: {
+        type: "ExecutionError",
+        message: "x".repeat(35000) + "\n\n" + modelOutputFileNotice(file),
+      },
+    });
+    const model = formatToolResultContentForModel({
+      tool: "bash",
+      content,
+      metadata: { mode: "foreground", exitCode: 1, outputFile: file },
+    });
+    const body = model.split("\n\nExit code: 1")[0];
+    expect(JSON.parse(body)).toMatchObject({
+      status: "error",
+      error: { type: "ExecutionError" },
+    });
+    expect(model.split(file.path)).toHaveLength(2);
+    expect(model.length).toBeLessThanOrEqual(32000);
+    expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
+  });
   it("reserves the cancellation notice when preserving a bounded error envelope", () => {
     const outputFile = {
       status: "full",

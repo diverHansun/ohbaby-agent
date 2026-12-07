@@ -868,3 +868,52 @@ it("applies a path deny to the caller's relative spelling as well as the resolve
     await sandbox.dispose();
   }
 });
+
+it("applies subtree denies to directory grep and exact-file denies to single-file grep", async () => {
+  const { records, marker, call, sandbox, policy } = await ownerFixture();
+  try {
+    await fs.writeFile(path.join(records, "hidden.txt"), "recorded line");
+    policy.state.addSessionRule("owner", {
+      tool: "external_directory_read",
+      scope: "session",
+      decision: "deny",
+      pattern: "**/hidden.txt",
+    });
+    const grep = (target: string): Promise<ToolCallResult> =>
+      call("grep", { path: target, pattern: "recorded" });
+    expect((await grep(marker)).output).toContain("recorded line");
+    expect((await grep(records)).error?.type).toBe("PermissionDeniedError");
+    expect((await grep(path.join(records, "hidden.txt"))).error?.type).toBe(
+      "PermissionDeniedError",
+    );
+    expect(policy.requests).toHaveLength(0);
+  } finally {
+    await sandbox.dispose();
+  }
+});
+
+it("reads dot-prefixed owner result names while traversal out of that owner still needs approval", async () => {
+  const { records, call, sandbox, policy } = await ownerFixture();
+  try {
+    await fs.mkdir(path.join(records, "..notes"));
+    for (const name of ["..report.txt", "..notes/result.txt"]) {
+      const target = path.join(records, name);
+      await fs.writeFile(target, "owner record");
+      expect(await call("read", { file_path: target })).toMatchObject({
+        status: "success",
+        output: "1: owner record",
+      });
+    }
+    expect(policy.requests).toHaveLength(0);
+    const outside = path.join(records, "..", "escape");
+    await fs.writeFile(outside, "other record");
+    expect((await call("read", { file_path: outside })).status).toBe(
+      "rejected",
+    );
+    expect(policy.requests.map((r) => r.name)).toEqual([
+      "external_directory_read",
+    ]);
+  } finally {
+    await sandbox.dispose();
+  }
+});

@@ -162,6 +162,8 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             : new Error("Search cancelled.");
         const resolvedPath = await resolvePathForExisting(context, inputPath);
         const stats = await fs.stat(resolvedPath);
+        if (context.singleFileSearch && !stats.isFile())
+          throw new Error("Search target is no longer a regular file.");
         if (!stats.isDirectory() && !stats.isFile())
           throw new Error(
             "Search failed: path must be a regular file or directory.",
@@ -185,6 +187,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           executablePath: resolveBundledRipgrepPath(),
           cwd: stats.isDirectory() ? resolvedPath : path.dirname(resolvedPath),
           target: resolvedPath,
+          fileOnly: stats.isFile(),
           pattern,
           include,
           signal: context.signal,

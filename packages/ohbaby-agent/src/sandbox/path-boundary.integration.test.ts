@@ -167,7 +167,12 @@ describe("Sandbox path boundaries", () => {
     try {
       await lease.trustPath({ kind: "session-storage", path: owner });
       expect(resolveSessionToolResultsDir(lease.trustedRoots())).toBe(root);
-      for (const target of [root, path.join(root, "item")]) {
+      for (const target of [
+        root,
+        path.join(root, "item"),
+        path.join(root, "..report.txt"),
+        path.join(root, "..notes", "result.txt"),
+      ]) {
         expect(isInsideSessionToolResults(lease.trustedRoots(), target)).toBe(
           true,
         );
@@ -181,6 +186,7 @@ describe("Sandbox path boundaries", () => {
         path.join(owner, "subagents", "x"),
         path.join(workspace, "other", "tool-results", "x"),
         root + "/../outside",
+        path.join(root, "..", "escape"),
       ]) {
         expect(isInsideSessionToolResults(lease.trustedRoots(), target)).toBe(
           false,
@@ -191,8 +197,14 @@ describe("Sandbox path boundaries", () => {
       expect(await fs.readdir(owner)).toEqual([]);
       await fs.mkdir(root);
       const controlled = createToolResultsReadEnvironment(lease, root);
-      const missing = path.join(root, "missing", "deeper");
-      expect(controlled.resolvePath(missing)).toBe(missing);
+      const existingParent = path.join(root, "existing");
+      await fs.mkdir(existingParent);
+      const physicalParent = await fs.realpath(existingParent);
+      expect(controlled.resolvePath(existingParent)).toBe(physicalParent);
+      const missing = path.join(existingParent, "missing", "deeper");
+      expect(controlled.resolvePath(missing)).toBe(
+        path.join(physicalParent, "missing", "deeper"),
+      );
       await expect(
         controlled.resolvePathForExisting(missing),
       ).rejects.toMatchObject({ code: "ENOENT" });

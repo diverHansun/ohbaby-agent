@@ -97,6 +97,8 @@ export interface ToolExecutionEnvironment {
 export interface ToolExecutionContext {
   /** Host decision for this invocation only. */
   readonly spillExempt?: boolean;
+  /** A grep admitted for one file must never traverse a directory. */
+  readonly singleFileSearch?: boolean;
   readonly mediaCapabilities?: import("ohbaby-llm").MediaCapabilities;
   readonly mediaProtocol?: import("ohbaby-llm").InterfaceProviderKind;
   /** Available to registered Bash after the role's task controls are resolved. */

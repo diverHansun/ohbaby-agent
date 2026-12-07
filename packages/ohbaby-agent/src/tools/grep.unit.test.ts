@@ -67,6 +67,12 @@ describe("grep file tool", () => {
     await fs.rm(tempRoot, { force: true, recursive: true });
   });
 
+  it("rejects a directory when admission restricted the search to one regular file", async () => {
+    const context = { ...createTestContext(tempRoot), singleFileSearch: true };
+    await expect(
+      createGrepTool().execute({ path: tempRoot, pattern: "example" }, context),
+    ).rejects.toThrow("no longer a regular file");
+  });
   it("counts pattern occurrences separately from matching output locations", async () => {
     await writeFile(tempRoot, "a.txt", "foo foo\nfoo\n");
     const result = await createGrepTool().execute(

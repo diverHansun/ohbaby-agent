@@ -168,6 +168,12 @@ export function legacyOutputFileNotice(file: OutputFileSnapshot): string {
   }
 }
 
+export const SPILL_EXEMPT_DISPLAY_NOTICE =
+  "Output truncated to fit the context limit; not saved to a new file because it already comes from tool-results/. Narrow your grep/glob/list target or page the file with read(file_path, offset, limit).";
+
+export const SPILL_EXEMPT_GUARD_NOTICE =
+  "Output truncated to fit the context limit; not saved to a new file because this read already targets tool-results/. Narrow grep(pattern, path) or page the original file with read(file_path, offset, limit).";
+
 const INSPECT_SAVED_FILE_HINT =
   "Search with grep(pattern, path), then page with read(file_path, offset, limit).";
 

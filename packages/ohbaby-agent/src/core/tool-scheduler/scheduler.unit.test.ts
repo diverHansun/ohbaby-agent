@@ -1,4 +1,5 @@
 import * as sessionStorage from "../../services/session-storage.js";
+import { guardToolOutput } from "./output-guard.js";
 import { toolResultBaseContent } from "./result-content.js";
 import { formatToolResultContentForModel } from "../context/tool-metadata-projection.js";
 import { createTaskTool } from "../../tools/task.js";
@@ -4318,4 +4319,57 @@ it("keeps scoped replacements and external tool implementations on the ordinary 
   } finally {
     await fs.rm(storage, { recursive: true, force: true });
   }
+});
+
+it("replaces the display footer in an oversized error even when the thrown error has no display metadata", async () => {
+  const display =
+    "Output truncated to fit the context limit; not saved to a new file because it already comes from tool-results/. Narrow your grep/glob/list target or page the file with read(file_path, offset, limit).";
+  const message = "x".repeat(70000) + "\n\n" + display;
+  const bounded = await guardToolOutput(
+    "list",
+    {
+      callId: "error",
+      status: "error",
+      error: { type: "ExecutionError", message },
+    },
+    undefined,
+    { spillExempt: true },
+  );
+  expect(bounded.error?.message).not.toContain(display);
+  expect(bounded.error?.message.split("not saved to a new file")).toHaveLength(
+    2,
+  );
+  expect(bounded.error?.message).toContain(
+    "this read already targets tool-results/",
+  );
+  expect(Buffer.byteLength(toolResultBaseContent(bounded))).toBeLessThanOrEqual(
+    32768,
+  );
+});
+
+it("preserves omission of an optional file_path in permission parameters", async () => {
+  const ask = vi.fn<PermissionPort["ask"]>().mockResolvedValue("reject");
+  const scheduler = createToolScheduler({
+    bus: createBus(),
+    permission: { ask },
+  });
+  scheduler.register(
+    createTool({
+      name: "reader",
+      category: "readonly",
+      requireExplicitApproval: true,
+      admission: { toolResultsReadOnly: true, pathParam: "file_path" },
+    }),
+  );
+  const result = await scheduler.execute({
+    sessionId: "s",
+    messageId: "m",
+    callId: "c",
+    runId: "r",
+    environment: createFakeEnvironment(process.cwd()),
+    toolName: "reader",
+    params: { limit: 1 },
+  });
+  expect(result.status).toBe("rejected");
+  expect(ask.mock.calls[0][0].params).toStrictEqual({ limit: 1 });
 });

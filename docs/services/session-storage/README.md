@@ -45,7 +45,7 @@
 | 提示词 | 固定规则分别写进主、子代理基础提示词；环境提醒给出 scratch 绝对路径，覆盖主代理和全部子代理角色 | 用户在 2026-11-05 实施前复查中确认；第一期完成，详见 dfd-interface §2.2 |
 | 默认目录 | 没选工作区的会话仍在共用的 `~/.ohbaby/workspace/default` 运行，规则不变 | 用户确认 |
 | 子代理结果 | 搬进存储区的 `subagents/`，由单独的议题 [子代理结果搬迁](../../problem-lists/2026-11-05-subagent-results-location/README.md) 负责；本模块只提供目录和只读权限 | 用户 2026-11-05 确认。目录名照 claude-code 叫 `subagents/` |
-| 权限分两档 | 默认 `default` 权限档位下，`scratch/` 可读写；`subagents/`、`tool-results/` 默认只读，`read`、`grep` 读取不弹审批，模型改写需弹审批。Bash 访问系统文件仍按外部路径审批 | 用户在 2026-11-05 实施前复查中确认。这是模型工具调用的权限规则，不是操作系统层面的不可写属性 |
+| 工具访问权限 | 默认权限下，`scratch/` 可读写。同 owner 的 `tool-results/` 仅对显式传入路径的内建 `read`、`view_image`、`grep`、`glob`、`list` 免默认外部读询问。单文件读取检查文件自身的拒绝规则，目录读取命中目录或子项拒绝规则时整次拒绝。显式审批仍生效。`subagents/` 的读取、系统目录的写入及 Bash 访问沿用各自的外部路径审批规则 | [tool-results 只读权限规格](improve-1/02-change-spec.md) |
 | 权限优先级与授权范围 | 系统文件审批优先于普通 workspace 或上级可信目录的自动放行；读取授权不能授予写入或 Bash 目录访问权限。可信路径与记住的审批规则都要区分，第一期一起修正 | 用户确认不再接受原方案的两项例外；复用现有审批机制，不新增权限服务或数据库 |
 | 子文件夹 | 一种内容一个文件夹：`scratch/`、`subagents/`、`tool-results/`；不合并成笼统的 `system/` | 用户 2026-11-05 确认。参考项目都按内容分名字明确的文件夹 |
 | 工具输出目录名 | `tool-results/`（原定 `tool-output/`） | 用户 2026-11-05 确认。和 claude-code、kimi-code 一致，与 `subagents/` 同属一套命名 |

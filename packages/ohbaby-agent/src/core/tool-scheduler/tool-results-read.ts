@@ -76,8 +76,9 @@ export function createToolResultsReadEnvironment(
         if (current === root) changed();
         current = path.dirname(current);
       }
-      if (realpathSync.native(current) !== current) changed();
-      return target;
+      const physical = realpathSync.native(current);
+      if (physical !== current) changed();
+      return path.join(physical, path.relative(current, target));
     },
     async resolvePathForExisting(input): Promise<string> {
       if ((await verifyToolResultsDirectory(environment)) !== root) changed();

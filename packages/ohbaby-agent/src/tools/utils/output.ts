@@ -9,10 +9,10 @@ import type {
   ToolExecutionResult,
 } from "../../core/tool-scheduler/types.js";
 import { writeToolOutput } from "../../services/session-storage.js";
-import { outputFileNotice } from "../../utils/capped-output-file.js";
-
-export const SPILL_EXEMPT_DISPLAY_NOTICE =
-  "Output truncated to fit the context limit; not saved to a new file because it already comes from tool-results/. Narrow your grep/glob/list target or page the file with read(file_path, offset, limit).";
+import {
+  outputFileNotice,
+  SPILL_EXEMPT_DISPLAY_NOTICE,
+} from "../../utils/capped-output-file.js";
 
 const DEFAULT_OUTPUT_TOKEN_LIMIT = 8_000;
 

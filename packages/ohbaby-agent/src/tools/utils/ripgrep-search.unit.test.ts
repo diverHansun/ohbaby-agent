@@ -66,6 +66,26 @@ describe("bounded ripgrep process receiver", () => {
     });
   }
 
+  it("limits a file-only rg invocation to depth zero", async () => {
+    await fs.writeFile(path.join(root, "item.txt"), "needle");
+    const onMatch = vi.fn(() => undefined);
+    const options = {
+      executablePath: resolveBundledRipgrepPath(),
+      cwd: root,
+      target: root,
+      pattern: "needle",
+      signal: new AbortController().signal,
+      fileOnly: true,
+      onMatch,
+    };
+    await searchWithRipgrep(options);
+    expect(onMatch).not.toHaveBeenCalled();
+    await searchWithRipgrep({
+      ...options,
+      target: path.join(root, "item.txt"),
+    });
+    expect(onMatch).toHaveBeenCalledOnce();
+  });
   it("fails explicitly if the executable is missing", async () => {
     await expect(run(path.join(root, "missing"))).rejects.toThrow(
       /Search unavailable/,

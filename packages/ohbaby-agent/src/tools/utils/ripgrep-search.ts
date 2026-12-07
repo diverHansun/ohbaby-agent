@@ -39,6 +39,7 @@ interface SearchOptions {
   ) => SearchStopReason | undefined;
   readonly executablePath: string;
   readonly target: string;
+  readonly fileOnly?: boolean;
   readonly cwd: string;
   readonly pattern: string;
   readonly include?: string;
@@ -102,6 +103,7 @@ export async function searchWithRipgrep(
     "--no-require-git",
     "--threads=1",
   ];
+  if (options.fileOnly) args.push("--max-depth=0");
   if (options.before) args.push("--before-context", String(options.before));
   if (options.after) args.push("--after-context", String(options.after));
   if (options.ignoreCase) args.push("--ignore-case");

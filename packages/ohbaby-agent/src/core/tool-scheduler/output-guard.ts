@@ -1,5 +1,8 @@
-import { SPILL_EXEMPT_DISPLAY_NOTICE } from "../../tools/utils/output.js";
-import type { OutputFileSnapshot } from "../../utils/capped-output-file.js";
+import {
+  SPILL_EXEMPT_DISPLAY_NOTICE,
+  SPILL_EXEMPT_GUARD_NOTICE,
+  type OutputFileSnapshot,
+} from "../../utils/capped-output-file.js";
 import {
   formatToolResultContentForModel,
   modelOutputFileNotice,
@@ -13,9 +16,6 @@ import {
 } from "../../utils/truncate.js";
 import { toolResultBaseContent } from "./result-content.js";
 import type { ToolCallResult, ToolExecutionEnvironment } from "./types.js";
-
-export const SPILL_EXEMPT_GUARD_NOTICE =
-  "Output truncated to fit the context limit; not saved to a new file because this read already targets tool-results/. Narrow grep(pattern, path) or page the original file with read(file_path, offset, limit).";
 
 const PREVIEW_MAX_BYTES = 32 * 1024;
 
@@ -58,7 +58,11 @@ export async function guardToolOutput(
     previous && (existing || sourceTruncated)
       ? knownModelOutputFileNotices(previous)
       : [];
-  if (options.spillExempt && result.metadata?.displayLimited === true)
+  // Thrown errors can carry the clipped display text without its metadata.
+  if (
+    options.spillExempt &&
+    (result.error || result.metadata?.displayLimited === true)
+  )
     notices.push(SPILL_EXEMPT_DISPLAY_NOTICE);
   const previousNotice = notices
     .map((notice) => "\n\n" + notice)

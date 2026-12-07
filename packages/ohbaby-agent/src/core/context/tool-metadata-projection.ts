@@ -520,6 +520,59 @@ interface ModelToolResult {
   readonly tool: string;
 }
 
+// Only clip decoded message text. Cutting the serialized JSON can split an
+// escape sequence or a string, and the old receipt is inside that string.
+function replayErrorBody(
+  content: string,
+  notices: readonly string[],
+  maxBytes: number,
+  requireReceipt: boolean,
+): string | undefined {
+  if (!content.startsWith("{")) return undefined;
+  let envelope: {
+    status?: unknown;
+    error?: { type?: unknown; message?: unknown };
+  } | null;
+  try {
+    envelope = JSON.parse(content) as typeof envelope;
+  } catch {
+    return undefined;
+  }
+  if (
+    envelope?.status !== "error" ||
+    typeof envelope.error?.message !== "string"
+  )
+    return undefined;
+  const original = envelope.error.message;
+  const previous = notices.find((notice) => original.endsWith("\n\n" + notice));
+  if (requireReceipt && !previous) return undefined;
+  if ((!notices.length || previous) && Buffer.byteLength(content) <= maxBytes)
+    return content;
+
+  const text = previous ? original.slice(0, -(2 + previous.length)) : original;
+  const suffix = notices.length ? "\n\n" + notices[0] : "";
+  let error = { ...envelope.error, message: suffix };
+  let result = { ...envelope, error };
+  let overhead = Buffer.byteLength(JSON.stringify(result));
+  if (overhead > maxBytes) {
+    // Historical output or details can themselves exceed the entire preview.
+    error = { type: envelope.error.type, message: suffix };
+    result = { status: "error", error };
+    if (Buffer.byteLength(JSON.stringify(result)) > maxBytes) delete error.type;
+    overhead = Buffer.byteLength(JSON.stringify(result));
+  }
+  let budget = maxBytes - overhead;
+  for (;;) {
+    error.message =
+      truncateHeadTailSafe(text, { maxUnits: Infinity, maxBytes: budget })
+        .text + suffix;
+    const json = JSON.stringify(result);
+    if (Buffer.byteLength(json) <= maxBytes) return json;
+    // JSON escaping of quotes and control characters also counts in the budget.
+    budget = Math.floor(budget / 2);
+  }
+}
+
 /** Compose exactly what chat and summary read, including JSON escaping and tags. */
 export function formatToolResultContentForModel(
   input: ModelToolResult,
@@ -556,33 +609,27 @@ export function formatToolResultContentForModel(
       )
     : [];
   const fileNotice = notices[0];
-  const bodyBytes = Buffer.byteLength(input.content);
-  // New bounded error envelopes carry the file notice inside error.message.
-  // Keep the JSON intact when only the projected metadata needs shortening.
-  if (!bash && bodyBytes <= 32 * 1024 && input.content.startsWith("{")) {
-    try {
-      const envelope = JSON.parse(input.content) as {
-        status?: unknown;
-        error?: { message?: unknown };
-      } | null;
-      const message = envelope?.error?.message;
-      if (
-        envelope?.status === "error" &&
-        typeof message === "string" &&
-        (!file || notices.some((notice) => message.endsWith("\n\n" + notice)))
-      ) {
-        const abortBytes = input.abortedError
-          ? Buffer.byteLength(input.abortedError) + 2
-          : 0;
-        const block = boundedMetadataBlock(
-          projected,
-          TOOL_OUTPUT_MAX_BYTES - bodyBytes - abortBytes - 2,
-        );
-        return [input.content, footerFor(block)].filter(Boolean).join("\n\n");
-      }
-    } catch {
-      /* A tool can return arbitrary text beginning with a brace. */
-    }
+  // A foreground command may itself print JSON. Only treat it as an error
+  // receipt if its message ends in the recorded notice.
+  const statusFooter = footerFor(undefined);
+  const statusSuffix = statusFooter ? "\n\n" + statusFooter : "";
+  const bodyLimit = Math.min(32 * 1024, maxUnits - statusSuffix.length - 2);
+  const errorBody = replayErrorBody(
+    input.content,
+    notices,
+    bodyLimit,
+    Boolean(bash),
+  );
+  if (errorBody !== undefined) {
+    const reserved = errorBody + statusSuffix + "\n\n";
+    const block = boundedMetadataBlock(
+      projected,
+      Math.min(
+        TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(reserved),
+        maxUnits - reserved.length,
+      ),
+    );
+    return [errorBody, footerFor(block)].filter(Boolean).join("\n\n");
   }
   const log = fileNotice;
   const logSuffix = log ? "\n\n" + log : "";

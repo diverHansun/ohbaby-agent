@@ -134,6 +134,7 @@ interface ToolPermissionContext {
   readonly toolResultsReadPath?: string;
   readonly toolResultsRootDir?: string;
   readonly directoryDeny?: string;
+  readonly singleFileSearch?: boolean;
   readonly externalRead: boolean;
   readonly externalReadAskPattern?: string;
   readonly externalReadPath?: string;
@@ -924,6 +925,7 @@ export function createToolScheduler(
     try {
       operation = Promise.resolve(
         tool.execute(params, {
+          singleFileSearch: prepared.permissionContext.singleFileSearch,
           spillExempt: Boolean(prepared.permissionContext.toolResultsReadPath),
           mediaCapabilities: prepared.request.mediaCapabilities,
           mediaProtocol: prepared.request.mediaProtocol,
@@ -2026,7 +2028,7 @@ export function createToolScheduler(
         delete permissionParams.file_path;
         delete permissionParams.filePath;
         delete permissionParams.path;
-        permissionParams[pathParam] = filePath;
+        if (filePath !== undefined) permissionParams[pathParam] = filePath;
       }
       if (!filePath) {
         return {
@@ -2056,8 +2058,18 @@ export function createToolScheduler(
         !toolResultsRootDir &&
         (Boolean(candidate) ||
           isOutsideTrustedEnvironment(environment, canonicalPath));
+      // grep also accepts individual files. Keep that scope through execution
+      // so a late type change cannot turn file approval into a directory scan.
+      const singleFileSearch =
+        pathParam === "path" &&
+        tool.name === "grep" &&
+        !(await fs.stat(canonicalPath).then(
+          (stat) => stat.isDirectory(),
+          () => false,
+        ));
       const directoryDeny =
         pathParam === "path" &&
+        !singleFileSearch &&
         permissionState
           .getState(request.sessionId)
           .sessionRules.get(request.sessionId)
@@ -2082,6 +2094,7 @@ export function createToolScheduler(
         externalRead,
         toolResultsRootDir,
         toolResultsReadPath: toolResultsRootDir ? lexical : undefined,
+        singleFileSearch,
         directoryDeny: directoryDeny
           ? (directoryDeny.reason ??
             "A session permission rule denies this directory or one of its entries")
@@ -2506,7 +2519,9 @@ export function createToolScheduler(
             current.accessIdentity !==
               prepared.permissionContext.accessIdentity ||
             current.toolResultsRootDir !==
-              prepared.permissionContext.toolResultsRootDir
+              prepared.permissionContext.toolResultsRootDir ||
+            current.singleFileSearch !==
+              prepared.permissionContext.singleFileSearch
           )
             continue;
         }
