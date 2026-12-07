@@ -163,6 +163,23 @@ export class GoalService {
     );
   }
 
+  activeGoalForRun(
+    sessionId: string,
+    runId?: string,
+  ): GoalSnapshot | undefined {
+    if (!runId) return undefined;
+    const ticket = this.getTicketForRun(sessionId, runId);
+    if (
+      !ticket ||
+      !this.isExecutionCurrent(sessionId, ticket.goalId, ticket.executionEpoch)
+    )
+      return undefined;
+    const snapshot = this.peekSnapshot(sessionId);
+    return snapshot?.status === "active" && snapshot.goalId === ticket.goalId
+      ? snapshot
+      : undefined;
+  }
+
   bindTicketRun(ticket: GoalTurnTicket, runId: string): void {
     ticket.runId = runId;
     const roots = this.ownedRuns.get(ticket.goalId) ?? new Set<string>();

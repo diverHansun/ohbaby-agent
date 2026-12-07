@@ -10,6 +10,7 @@ export const REMINDER_ORDER = [
   "environment",
   "mode",
   "mcp-catalog",
+  "goal",
   "todo",
   "skill-usage",
   "repeat-tool",

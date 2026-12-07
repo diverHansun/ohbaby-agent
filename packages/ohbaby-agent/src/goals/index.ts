@@ -17,7 +17,9 @@ export { GoalError, type GoalErrorCode } from "./errors.js";
 export {
   escapeUntrustedText,
   formatGoalStatusLines,
+  renderGoalCompactionReminder,
   renderGoalTurnPrompt,
+  renderGoalUntrustedDataTags,
 } from "./injection.js";
 export {
   createSqliteGoalPersistence,

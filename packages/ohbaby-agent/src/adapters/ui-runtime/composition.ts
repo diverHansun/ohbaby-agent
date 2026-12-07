@@ -42,6 +42,7 @@ import { collectExecutionFacts } from "../../agents/subagents/execution-facts.js
 import { createStorage } from "../../services/storage/index.js";
 import { createInstructionsReminderProvider } from "../../services/instructions/index.js";
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
+import { createGoalReminderProvider } from "../../services/reminder/goal.js";
 import { createMcpCatalogReminderProvider } from "../../services/reminder/mcp-catalog.js";
 import { createReminderCollector } from "../../services/reminder/index.js";
 import { createModeReminderProvider } from "../../services/reminder/mode.js";
@@ -642,16 +643,7 @@ export async function createUiRuntimeComposition(
         runs: runLedger,
         goalHistory: goalPersistence,
         receivingGoal(sessionId, runId) {
-          const ticket = goalService.getTicketForRun(sessionId, runId);
-          return ticket &&
-            goalService.isExecutionCurrent(
-              sessionId,
-              ticket.goalId,
-              ticket.executionEpoch,
-            ) &&
-            goalService.peekSnapshot(sessionId)?.status === "active"
-            ? ticket.goalId
-            : undefined;
+          return goalService.activeGoalForRun(sessionId, runId)?.goalId;
         },
         now: options.now,
       })
@@ -773,19 +765,9 @@ export async function createUiRuntimeComposition(
       if (!source) throw new Error("Tool owner resolution was cancelled");
       const rootRunId = request.runId;
       let executionId: string | undefined;
-      const ticket = request.runId
-        ? goalService.getTicketForRun(request.sessionId, request.runId)
-        : undefined;
       let goalId =
-        ticket &&
-        goalService.isExecutionCurrent(
-          request.sessionId,
-          ticket.goalId,
-          ticket.executionEpoch,
-        ) &&
-        goalService.peekSnapshot(request.sessionId)?.status === "active"
-          ? ticket.goalId
-          : null;
+        goalService.activeGoalForRun(request.sessionId, request.runId)
+          ?.goalId ?? null;
       if (
         request.contextScopeId !== undefined ||
         source.rootSessionId !== request.sessionId
@@ -1160,6 +1142,9 @@ export async function createUiRuntimeComposition(
         createEnvironmentReminderProvider(),
         createModeReminderProvider(options.permissionState),
         createMcpCatalogReminderProvider(resolveMcpToolNames),
+        createGoalReminderProvider((sessionId, runId) =>
+          goalService.activeGoalForRun(sessionId, runId),
+        ),
         createTodoReminderProvider(todoWorkScopes),
         createSkillUsageReminderProvider({
           getSkill: (name, configScope) =>
@@ -1306,22 +1291,14 @@ export async function createUiRuntimeComposition(
                       "user"
                   )
                     return {};
-                  const ticket = goalService.getTicketForRun(
+                  const snapshot = goalService.activeGoalForRun(
                     identity.sessionId,
                     identity.runId,
                   );
-                  const goalId =
-                    ticket &&
-                    goalService.isExecutionCurrent(
-                      identity.sessionId,
-                      ticket.goalId,
-                      ticket.executionEpoch,
-                    ) &&
-                    goalService.peekSnapshot(identity.sessionId)?.status ===
-                      "active"
-                      ? ticket.goalId
-                      : null;
-                  return { deliveryGoalId: goalId, includeLost: false };
+                  return {
+                    deliveryGoalId: snapshot?.goalId ?? null,
+                    includeLost: false,
+                  };
                 },
                 identity: {
                   sessionId: identity.sessionId,

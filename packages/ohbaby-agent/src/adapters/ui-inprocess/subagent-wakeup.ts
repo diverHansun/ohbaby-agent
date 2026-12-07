@@ -97,6 +97,7 @@ export interface SubagentWakeupSubmission {
     readonly kind: "subagent-status";
     readonly sourceId: string;
     readonly body: string;
+    readonly goalReminder?: string;
   };
 }
 interface SubagentWakeupOptions {
@@ -234,7 +235,8 @@ export function createSubagentWakeup(
       runtimeInput: {
         kind: "subagent-status",
         sourceId,
-        body: goalTicket ? `${goalTicket.modelText}\n${body}` : body,
+        body,
+        goalReminder: goalTicket?.modelText,
       },
     };
     const admittedGoal = goalTicket;
