@@ -1,5 +1,7 @@
 # goals 模块 architecture.md
 
+> 压缩后如何补回活跃目标，以及子代理唤醒时如何独立交付目标，见 [improve-6 改动规格](./improve-6/02-change-spec.md)。
+
 > 本批最终正文/展示、criterion 与数字投影见 [improve-5](./improve-5/architecture.md)。下文保留原始设计，其中 light note、token 预算等历史口径由分批升级记录取代。
 
 > 本文保留原始设计。2026-10-15 分批升级后的实际架构见 [improve-2](./improve-2/architecture.md)、[improve-3](./improve-3/architecture.md)、[improve-4](./improve-4/architecture.md)；最新自动插话、输入恢复与验收见 [第 4 批实施记录](../problem-lists/2026-10-13-goals-upgrade/improve-4/05-implementation-acceptance.md)。
