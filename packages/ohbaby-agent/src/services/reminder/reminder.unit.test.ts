@@ -135,6 +135,37 @@ describe("reminder collector", () => {
     ).toEqual(["instructions", "environment", "mode", "skill-usage"]);
     expect(seen).toEqual(["primary", "child"]);
   });
+  it("T7: orders Goal between MCP and Todo and never collects it for a subagent", async () => {
+    const goal = vi.fn(() => ({ key: "goal", text: "active goal" }));
+    const collect = createReminderCollector([
+      {
+        type: "todo",
+        kind: "snapshot",
+        audience: "primary",
+        collect: () => ({ key: "todo", text: "next step" }),
+      },
+      { type: "goal", kind: "snapshot", audience: "primary", collect: goal },
+      {
+        type: "mcp-catalog",
+        kind: "snapshot",
+        audience: "both",
+        collect: () => ({ key: "mcp", text: "tools" }),
+      },
+    ]);
+    expect((await collect(context)).map((draft) => draft.type)).toEqual([
+      "mcp-catalog",
+      "goal",
+      "todo",
+    ]);
+    goal.mockClear();
+    expect(
+      (await collect({ ...context, isSubagent: true })).map(
+        (draft) => draft.type,
+      ),
+    ).toEqual(["mcp-catalog"]);
+    expect(goal).not.toHaveBeenCalled();
+  });
+
   it("keeps applied event facts across compaction but ignores orphaned and invisible failure owners", async () => {
     const collect = createReminderCollector([
       {

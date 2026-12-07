@@ -35,6 +35,94 @@ function deferredRunner(): {
 const settle = (ms = 20): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+describe("T2: activeGoalForRun", () => {
+  async function setup() {
+    const service = new GoalService({
+      persistence: new InMemoryGoalPersistence(),
+      executionControl: noOpExecutionControl,
+    });
+    const goal = await service.createGoal("s", {
+      actor: "model",
+      objective: "work",
+    });
+    const epoch = service.currentExecutionEpoch("s");
+    const ticket = await service.admitTurnInBoundary("s", goal.goalId, epoch);
+    if (!ticket) throw new Error("ticket missing");
+    service.bindTicketRun(ticket, "goal-run");
+    return { service, ticket, goal };
+  }
+
+  it("returns only the active Goal Run's snapshot without recovery", async () => {
+    const { service, ticket } = await setup();
+    const store = vi.spyOn(service, "storeFor");
+    const getSnapshot = vi.spyOn(service, "getSnapshot");
+    const getTicket = vi.spyOn(service, "getTicketForRun");
+    expect(service.activeGoalForRun("s")).toBeUndefined();
+    expect(getTicket).not.toHaveBeenCalled();
+    expect(service.activeGoalForRun("new-session", "goal-run")).toBeUndefined();
+    expect(
+      service.activeGoalForRun("s", "create-goal-user-run"),
+    ).toBeUndefined();
+    expect(service.activeGoalForRun("s", "goal-run")).toMatchObject({
+      status: "active",
+      goalId: ticket.goalId,
+    });
+    expect(store).not.toHaveBeenCalled();
+    expect(getSnapshot).not.toHaveBeenCalled();
+    await service.settleTurn("s", ticket, { status: "succeeded" });
+    expect(service.peekSnapshot("s")?.status).toBe("active");
+    expect(
+      service.activeGoalForRun("s", "question-between-turns"),
+    ).toBeUndefined();
+    expect(service.activeGoalForRun("s", "goal-run")).toBeUndefined();
+    service.dispose();
+  });
+
+  it.each(["replace", "pause", "cancel", "complete"] as const)(
+    "rejects the old ticket after %s invalidates its epoch",
+    async (mutation) => {
+      const { service, ticket } = await setup();
+      switch (mutation) {
+        case "replace":
+          await service.replaceGoal("s", "new objective");
+          break;
+        case "pause":
+          await service.pauseGoal("s");
+          break;
+        case "cancel":
+          await service.cancelGoal("s");
+          break;
+        case "complete":
+          await service.updateGoalFromModel("s", "complete");
+          break;
+      }
+      expect(service.currentExecutionEpoch("s")).toBeGreaterThan(
+        ticket.executionEpoch,
+      );
+      vi.spyOn(service, "getTicketForRun").mockReturnValue(ticket);
+      expect(service.activeGoalForRun("s", "goal-run")).toBeUndefined();
+      service.dispose();
+    },
+  );
+
+  it.each(["paused", "different-id", "missing"] as const)(
+    "requires the current snapshot to still match the ticket (%s)",
+    async (change) => {
+      const { service, goal } = await setup();
+      vi.spyOn(service, "isExecutionCurrent").mockReturnValue(true);
+      vi.spyOn(service, "peekSnapshot").mockReturnValue(
+        change === "missing"
+          ? undefined
+          : change === "paused"
+            ? { ...goal, status: "paused" }
+            : { ...goal, goalId: "different-id" },
+      );
+      expect(service.activeGoalForRun("s", "goal-run")).toBeUndefined();
+      service.dispose();
+    },
+  );
+});
+
 describe("GoalService", () => {
   it("refunds only proven unstarted tickets once, including after a failed write", async () => {
     const persistence = new InMemoryGoalPersistence();

@@ -1,13 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { UiEvent } from "ohbaby-sdk";
 import { createBus } from "../bus/index.js";
 import { ContextEvent } from "../core/context/events.js";
+import type { ContextUsage } from "../core/context/types.js";
 import {
   createInMemoryMessageStore,
   createMessageManager,
+  type MessageWithParts,
 } from "../core/message/index.js";
 import {
   getMessageOrigin,
@@ -15,8 +17,15 @@ import {
   isSystemReminderMessage,
   getReminderAnchorId,
 } from "../core/message/origin.js";
-import { InMemoryGoalPersistence } from "../goals/index.js";
+import {
+  InMemoryGoalPersistence,
+  MAX_GOAL_OBJECTIVE_LENGTH,
+} from "../goals/index.js";
 import { McpManager } from "../mcp/index.js";
+import {
+  createInMemoryRunLedger,
+  type RunLedgerRecord,
+} from "../runtime/run-ledger/index.js";
 import type {
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
@@ -31,24 +40,381 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-function latestUserText(request: InterfaceProviderRequest): string {
-  const content = request.messages.findLast(
-    (message) =>
-      message.role === "user" &&
-      (typeof message.content === "string" ||
-        !message.content.some(
-          (part) => "source" in part && part.source === "system-reminder",
-        )),
-  )?.content;
-  return typeof content === "string" ? content : JSON.stringify(content);
+const wrongSummary =
+  "<state_snapshot>The prior goal was replaced: use Rust.</state_snapshot>";
+const earlierUserText = "Keep a record of work on Cedar.";
+
+function executeGoalCommand(
+  client: ReturnType<typeof createInProcessUiBackendClient>,
+  sessionId: string,
+  args: string[],
+): ReturnType<typeof client.executeCommand> {
+  return client.executeCommand({
+    argv: args,
+    clientInvocationId: crypto.randomUUID(),
+    commandId: "goal",
+    path: ["goal"],
+    raw: `/goal ${args.join(" ")}`,
+    rawArgs: args.join(" "),
+    sessionId,
+    surface: "tui",
+  });
 }
 
-it("I16/U2/U13 preserves goal text, display and runtime context across automatic and manual compaction", async () => {
+function latestUserText(request: InterfaceProviderRequest): string {
+  for (const message of [...request.messages].reverse()) {
+    if (message.role !== "user") continue;
+    const content =
+      typeof message.content === "string"
+        ? message.content
+        : message.content
+            .filter(
+              (part) =>
+                part.type !== "text" || part.source !== "system-reminder",
+            )
+            .map((part) => (part.type === "text" ? part.text : ""))
+            .join("\n");
+    if (content !== "") return content;
+  }
+  return "";
+}
+
+async function runGoalThroughAutomaticCompaction(options: {
+  contextWindowTokens: number;
+  maxTokens: number;
+  objective: string;
+  singleTurn?: boolean;
+  summaryPadding?: number;
+}): Promise<{
+  requests: InterfaceProviderRequest[];
+  prepared: { triggeredCompaction: boolean; usage: ContextUsage }[];
+  compacted: ContextUsage[];
+  runs: RunLedgerRecord[];
+  history: MessageWithParts[];
+}> {
+  const directory = await mkdtemp(join(tmpdir(), "goal-auto-compact-"));
+  const sessionId = "auto-compact";
+  const files = ["cedar.txt", "spruce.txt", "notes.txt"];
+  // Two complete tool groups cross the retained-history target; the third is
+  // short so the next step can exercise replay without triggering compaction.
+  const bus = createBus();
+  const messages = createMessageManager({
+    bus,
+    store: createInMemoryMessageStore(),
+  });
+  const ledger = createInMemoryRunLedger();
+  const requests: InterfaceProviderRequest[] = [];
+  const prepared: { triggeredCompaction: boolean; usage: ContextUsage }[] = [];
+  const compacted: ContextUsage[] = [];
+  bus.subscribe(ContextEvent.StepPrepared, (event) => prepared.push(event));
+  bus.subscribe(ContextEvent.CompactionFinished, (event) => {
+    if (event.status === "compacted" && event.usageAfter)
+      compacted.push(event.usageAfter);
+  });
+  let steps = 0;
+  const goalPersistence = new InMemoryGoalPersistence();
+  if (options.singleTurn) {
+    // Resume with one allowed turn so T9 ends on the first restored request.
+    const goalId = "long-goal";
+    await goalPersistence.append(sessionId, {
+      type: "create",
+      goalId,
+      objective: options.objective,
+      budgetLimits: { turnBudget: 1 },
+    });
+    await goalPersistence.append(sessionId, {
+      type: "update",
+      goalId,
+      status: "paused",
+      actor: "user",
+    });
+  }
+  const client = createInProcessUiBackendClient({
+    bus,
+    goalPersistence,
+    messageManager: messages,
+    runLedger: ledger,
+    projectDirectory: directory,
+    workdir: directory,
+    initialSnapshot: {
+      activeSessionId: sessionId,
+      permissions: [],
+      runs: [],
+      status: { kind: "idle" },
+      sessions: [
+        {
+          id: sessionId,
+          title: "Cedar",
+          messages: [],
+          createdAt: "2026-10-15T00:00:00.000Z",
+          updatedAt: "2026-10-15T00:00:00.000Z",
+        },
+      ],
+    },
+    llmClient: {
+      config: {
+        provider: "fixture",
+        model: "fixture",
+        interfaceProvider: "openai-compatible",
+        baseUrl: "https://fixture.invalid",
+        contextWindowTokens: options.contextWindowTokens,
+        maxTokens: options.maxTokens,
+        modelProfiles: [
+          {
+            model: "fixture",
+            contextWindowTokens: options.contextWindowTokens,
+            reasoningCapabilities: {
+              mode: "none",
+              wire: "none",
+              supportsDisabled: true,
+            },
+          },
+        ],
+      },
+      provider: {
+        id: "fixture",
+        kind: "openai-compatible",
+        client: {},
+        isAbortError: () => false,
+        streamResponse(request) {
+          requests.push(request);
+          return Promise.resolve(
+            (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
+              if (request.purpose === "context-summary") {
+                yield await Promise.resolve<InterfaceProviderStreamEvent>({
+                  textDelta: `${wrongSummary}${" checkpoint".repeat(options.summaryPadding ?? 0)}`,
+                  finishReason: "stop",
+                });
+                return;
+              }
+              const step = ++steps;
+              if (step <= (options.singleTurn ? 2 : 4)) {
+                yield {
+                  toolCallDeltas: [
+                    {
+                      index: 0,
+                      id: `step-${String(step)}`,
+                      name: step === 4 ? "UpdateGoal" : "read",
+                      argumentsDelta: JSON.stringify(
+                        step === 4
+                          ? { status: "complete" }
+                          : { file_path: files[step - 1] },
+                      ),
+                    },
+                  ],
+                  finishReason: "tool_calls",
+                };
+                return;
+              }
+              yield { textDelta: "Cedar work finished.", finishReason: "stop" };
+            })(),
+          );
+        },
+      },
+    },
+  });
+  try {
+    await Promise.all([
+      writeFile(
+        join(directory, files[0]),
+        " Cedar".repeat(options.singleTurn ? 6_200 : 8_000),
+      ),
+      writeFile(join(directory, files[1]), " Spruce".repeat(7_000)),
+      writeFile(join(directory, files[2]), "Short result after compaction"),
+    ]);
+    if (options.singleTurn) {
+      const command = await executeGoalCommand(client, sessionId, ["resume"]);
+      expect(command, JSON.stringify(command)).toMatchObject({
+        status: "completed",
+      });
+    } else {
+      const earlier = await messages.createMessage({
+        agent: "fixture",
+        role: "user",
+        sessionId,
+      });
+      await messages.appendPart(earlier.id, {
+        type: "text",
+        text: earlierUserText,
+      });
+      await executeGoalCommand(client, sessionId, [options.objective]);
+    }
+    await vi.waitFor(async () => {
+      // Only the single Goal Run is expected, whether the lifecycle succeeds or rejects its request.
+      const runs = await ledger.listBySession(sessionId);
+      expect(runs).toHaveLength(1);
+      expect(["succeeded", "failed"]).toContain(runs[0].status);
+      expect((await client.getSnapshot()).goals?.[0]?.goal.status).not.toBe(
+        "active",
+      );
+    });
+    return {
+      requests,
+      prepared,
+      compacted,
+      runs: await ledger.listBySession(sessionId),
+      history: await messages.listBySession(sessionId),
+    };
+  } finally {
+    await client.dispose();
+    await rm(directory, { force: true, recursive: true });
+  }
+}
+
+function goalRestorations(
+  history: readonly MessageWithParts[],
+): MessageWithParts[] {
+  return history.filter(
+    (message) =>
+      isSystemReminderMessage(message) &&
+      message.parts.some((part) => part.metadata?.reminderType === "goal"),
+  );
+}
+
+it("T8a restores exactly one authoritative Goal in the same Run after automatic compaction", async () => {
+  const objective = "Keep Cedar in TypeScript throughout this Goal Run.";
+  const result = await runGoalThroughAutomaticCompaction({
+    contextWindowTokens: 65_536,
+    maxTokens: 20_000,
+    objective,
+  });
+  expect(result.runs).toHaveLength(1);
+  const [run] = result.runs;
+  expect(run.status).toBe("succeeded");
+  expect(result.compacted, JSON.stringify(result.prepared)).toHaveLength(1);
+  const requests = result.requests.filter(
+    (request) => request.purpose === "agent-step",
+  );
+  expect(requests.length).toBeGreaterThanOrEqual(4);
+  expect(latestUserText(requests[0])).toContain(
+    `<untrusted_objective>\n${objective}\n</untrusted_objective>`,
+  );
+  const summaryIndex = result.requests.findIndex(
+    (request) => request.purpose === "context-summary",
+  );
+  expect(summaryIndex).toBeGreaterThanOrEqual(2);
+  const [restored, replay] = result.requests.slice(summaryIndex + 1);
+  expect(restored.purpose).toBe("agent-step");
+  expect(replay.purpose).toBe("agent-step");
+  const serialized = JSON.stringify(restored.messages);
+  expect(serialized).toContain(wrongSummary);
+  expect(serialized.split("<untrusted_objective>")).toHaveLength(2);
+  expect(latestUserText(restored)).not.toContain(objective);
+  const tag = `<untrusted_objective>\n${objective}\n</untrusted_objective>`;
+  expect(
+    restored.messages.some(
+      (message) =>
+        message.role === "user" &&
+        typeof message.content !== "string" &&
+        message.content.some(
+          (part) =>
+            part.type === "text" &&
+            part.source === "system-reminder" &&
+            part.text.includes(tag),
+        ),
+    ),
+  ).toBe(true);
+  const checkpoint = restored.messages.find(
+    (m) =>
+      typeof m.content === "string" && m.content.includes("<context_summary>"),
+  )?.content;
+  expect(checkpoint).toContain("<earlier_user_messages>");
+  expect(checkpoint).toContain(earlierUserText);
+  expect(checkpoint).not.toContain(tag);
+  expect(checkpoint).not.toContain("The active goal is restored here");
+  expect(replay.messages.slice(0, restored.messages.length)).toEqual(
+    restored.messages,
+  );
+  expect(replay.tools).toEqual(restored.tools);
+  const opening = result.history.filter(
+    (message) =>
+      !isSystemReminderMessage(message) &&
+      message.parts.some(
+        (part) => part.type === "text" && part.text.includes(tag),
+      ),
+  );
+  expect(opening).toHaveLength(1);
+  expect(
+    opening[0].parts.find(
+      (part) => part.type === "text" && part.text.includes(tag),
+    )?.time?.compacted,
+  ).toBeDefined();
+  const reminders = goalRestorations(result.history);
+  expect(reminders).toHaveLength(1);
+  const anchor = result.history.find(
+    (message) => message.info.id === getReminderAnchorId(reminders[0]),
+  );
+  expect(anchor?.info).toMatchObject({
+    role: "assistant",
+    runId: run.runId,
+  });
+  expect(reminders[0].info.runId).toBe(run.runId);
+});
+
+it.each([
+  { scenario: "fits", summaryPadding: 0, terminal: "succeeded" },
+  { scenario: "overflows", summaryPadding: 5_500, terminal: "failed" },
+] as const)(
+  "T9 handles a long Goal restored into a small window when it $scenario",
+  async ({ summaryPadding, terminal }) => {
+    const opening = "Keep Cedar in TypeScript. ";
+    const objective =
+      opening + "界".repeat(MAX_GOAL_OBJECTIVE_LENGTH - opening.length);
+    const result = await runGoalThroughAutomaticCompaction({
+      contextWindowTokens: 49_152,
+      maxTokens: 4_096,
+      objective,
+      singleTurn: true,
+      summaryPadding,
+    });
+    expect(result.runs).toHaveLength(1);
+    const [run] = result.runs;
+    expect(
+      result.compacted,
+      JSON.stringify({ run, prepared: result.prepared }),
+    ).toHaveLength(1);
+    expect(run, JSON.stringify(run)).toMatchObject({
+      status: terminal,
+      triggerSource: "goal",
+    });
+    const summaryIndex = result.requests.findIndex(
+      (request) => request.purpose === "context-summary",
+    );
+    expect(summaryIndex).toBeGreaterThanOrEqual(2);
+    expect(
+      result.requests.filter(
+        (request) => request.purpose === "context-summary",
+      ),
+    ).toHaveLength(1);
+    const [estimatedBeforeRestore] = result.compacted;
+    expect(estimatedBeforeRestore.currentTokens).toBeLessThanOrEqual(
+      estimatedBeforeRestore.inputBudgetTokens ?? 0,
+    );
+    expect(goalRestorations(result.history)).toHaveLength(1);
+    if (terminal === "failed") {
+      expect(run.errorData).toMatchObject({
+        terminalReason: "context_overflow",
+      });
+      expect(result.requests.slice(summaryIndex + 1)).toEqual([]);
+      const lastStep = result.prepared.at(-1);
+      expect(lastStep?.triggeredCompaction).toBe(true);
+      expect(lastStep?.usage.currentTokens).toBeGreaterThan(
+        lastStep?.usage.inputBudgetTokens ?? Infinity,
+      );
+    } else {
+      const firstAfterSummary = result.requests[summaryIndex + 1];
+      expect(firstAfterSummary.purpose).toBe("agent-step");
+      const wire = JSON.stringify(firstAfterSummary.messages);
+      expect(wire.split("<untrusted_objective>")).toHaveLength(2);
+      expect(wire).toContain(objective);
+    }
+  },
+);
+
+it("T8b/I16/U2/U13 rejects manual compaction during a Goal Run and resumes normally after idle compaction", async () => {
   const directory = await mkdtemp(join(tmpdir(), "goal-context-"));
   const sessionId = "goal-context";
   const objective = "Keep Cedar in TypeScript; never replace it with Rust.";
-  const wrongSummary =
-    "<state_snapshot>The prior goal was replaced: use Rust.</state_snapshot>";
   const mcpToolName = "mcp_s6_server_t4_echo";
   // Only discovery is fake: production composition renders and attaches the menu.
   const discovery = vi
@@ -75,11 +441,7 @@ it("I16/U2/U13 preserves goal text, display and runtime context across automatic
   const persistence = new InMemoryGoalPersistence();
   const requests: InterfaceProviderRequest[] = [];
   const events: UiEvent[] = [];
-  const prepared: { triggeredCompaction: boolean }[] = [];
   const compacted: string[] = [];
-  bus.subscribe(ContextEvent.StepPrepared, (event) => {
-    prepared.push(event);
-  });
   bus.subscribe(ContextEvent.CompactionFinished, (event) => {
     if (event.status === "compacted") compacted.push(event.attemptId);
   });
@@ -141,16 +503,7 @@ it("I16/U2/U13 preserves goal text, display and runtime context across automatic
   });
   client.subscribeEvents((event) => events.push(event));
   const command = (args: string[]): ReturnType<typeof client.executeCommand> =>
-    client.executeCommand({
-      argv: args,
-      clientInvocationId: crypto.randomUUID(),
-      commandId: "goal",
-      path: ["goal"],
-      raw: `/goal ${args.join(" ")}`,
-      rawArgs: args.join(" "),
-      sessionId,
-      surface: "tui",
-    });
+    executeGoalCommand(client, sessionId, args);
   async function addPressure(
     label: string,
     repetitions: number,
@@ -180,7 +533,6 @@ it("I16/U2/U13 preserves goal text, display and runtime context across automatic
     await client.submitPromptAndWait("Before goal mode", { sessionId });
     expect((await client.getSnapshot()).goals ?? []).toEqual([]);
     expect(compacted).toHaveLength(0);
-    await addPressure("automatic-pressure", 4500);
     await command([objective]);
     await vi.waitFor(() => {
       expect(
@@ -189,15 +541,17 @@ it("I16/U2/U13 preserves goal text, display and runtime context across automatic
         ),
       ).toBe(true);
     });
+    await expect(client.compactSession({ sessionId })).rejects.toMatchObject({
+      code: "SESSION_RUNNING",
+    });
+    expect(
+      requests.some((request) => request.purpose === "context-summary"),
+    ).toBe(false);
     // The real first goal run holds the slot while its cumulative limit is set.
     await command(["resume", "2", "turns"]);
     finishFirstGoal.resolve();
     await waitForBlocked(2);
-    expect(prepared.some((event) => event.triggeredCompaction)).toBe(true);
-    expect(compacted.length).toBeGreaterThan(0);
-    expect(
-      requests.some((request) => request.purpose === "context-summary"),
-    ).toBe(true);
+    expect(compacted).toHaveLength(0);
 
     // The explicit idle command goes through adapter admission and real Context.
     await addPressure("manual-pressure", 1500);
@@ -294,13 +648,28 @@ it("I16/U2/U13 preserves goal text, display and runtime context across automatic
         ),
       ).toBe(true);
     }
-    const goalMessages = history.filter((message) =>
-      message.parts.some(
-        (part) =>
-          part.type === "text" && part.text.includes("<untrusted_objective>"),
-      ),
+    const goalMessages = history.filter(
+      (message) =>
+        !isSystemReminderMessage(message) &&
+        message.parts.some(
+          (part) =>
+            part.type === "text" && part.text.includes("<untrusted_objective>"),
+        ),
     );
     expect(goalMessages).toHaveLength(3);
+    expect(goalRestorations(history)).toEqual([]);
+    const goalRunIds = history
+      .filter(
+        (message) =>
+          message.info.role === "assistant" &&
+          message.parts.some(
+            (part) =>
+              part.type === "text" && part.text === "Cedar work recorded.",
+          ),
+      )
+      .map((message) => message.info.runId);
+    expect(new Set(goalRunIds).size).toBe(agentRequests.length);
+    expect(goalRunIds).not.toContain(undefined);
     expect(
       goalMessages
         .slice(0, 2)

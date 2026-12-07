@@ -79,6 +79,12 @@ describe("system prompt template assets", () => {
     );
   });
 
+  it("T10: documents Goal restoration when compaction hides the objective", () => {
+    expect(PRIMARY_BASE_PROMPT).toContain(
+      "also restored after context compaction if the goal is no longer visible",
+    );
+  });
+
   it("preserves D41 lifecycle, D43 ownership, D47 delegation and D48 snapshot guidance", () => {
     for (const rule of [
       "Keep completed instances for related follow-ups",

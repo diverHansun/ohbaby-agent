@@ -15,6 +15,8 @@ import { AgentManager } from "../../agents/manager.js";
 import { createInMemoryRunLedger } from "../../runtime/run-ledger/index.js";
 import { InMemoryGoalPersistence } from "../../goals/index.js";
 import { AgentRegistry } from "../../agents/registry.js";
+import { InMemoryCurrentRunInputStore } from "../../runtime/prompt-scheduler/current-run-inputs.js";
+import { InMemoryPromptSubmissionStore } from "../../runtime/prompt-scheduler/in-memory-store.js";
 
 function stream(
   events: InterfaceProviderStreamEvent[],
@@ -57,8 +59,12 @@ describe("background subagent wakeup through the main session execution gate", (
       exhaustBudget: true,
     },
   ])(
-    "delivers a child result in a later main run after the original main run ends ($stopParent Stop; $goal Goal; $failFinalization finalization failure; $exhaustBudget budget exhausted)",
+    "T5: delivers a child result in a later main run after the original main run ends ($stopParent Stop; $goal Goal; $failFinalization finalization failure; $exhaustBudget budget exhausted)",
     async ({ stopParent, goal, failFinalization, exhaustBudget }) => {
+      const verifyGoalReminder = goal && !failFinalization && !exhaustBudget;
+      const objective = "Run an independent child";
+      const objectiveTags = `<untrusted_objective>\n${objective}\n</untrusted_objective>`;
+      const wakeupCheckpoint = "Previous Goal opening is no longer visible.";
       let releaseChild!: () => void;
       const childGate = new Promise<void>((resolve) => {
         releaseChild = resolve;
@@ -78,6 +84,12 @@ describe("background subagent wakeup through the main session execution gate", (
       const messages = createMessageManager({
         bus: createBus(),
         store: createInMemoryMessageStore(),
+      });
+      const promptSubmissionStore = new InMemoryPromptSubmissionStore();
+      const currentRunInputStore = new InMemoryCurrentRunInputStore({
+        runLedger,
+        promptStore: promptSubmissionStore,
+        messageManager: messages,
       });
       const parents: InterfaceProviderRequest[] = [];
       let childSignal: AbortSignal | undefined;
@@ -264,6 +276,8 @@ describe("background subagent wakeup through the main session execution gate", (
         goalPersistence,
         runLedger,
         messageManager: messages,
+        promptSubmissionStore,
+        currentRunInputStore,
         subagentExecutionStore: executions,
         agentManager: new AgentManager({
           registry: new AgentRegistry({
@@ -298,12 +312,12 @@ describe("background subagent wakeup through the main session execution gate", (
         }
         const original = goal
           ? client.executeCommand({
-              argv: ["Run an independent child"],
+              argv: [objective],
               clientInvocationId: "start-goal",
               commandId: "goal",
               path: ["goal"],
-              raw: "/goal Run an independent child",
-              rawArgs: "Run an independent child",
+              raw: `/goal ${objective}`,
+              rawArgs: objective,
               sessionId: "session_1",
               surface: "tui",
             })
@@ -336,6 +350,34 @@ describe("background subagent wakeup through the main session execution gate", (
         expect(
           await executions.list({ rootSessionId: "session_1" }),
         ).toMatchObject([{ status: "running" }]);
+        if (verifyGoalReminder) {
+          // T5 exercises deduplication with an active checkpoint and without the
+          // old Goal opening. Only the checkpoint is seeded, not the wakeup inputs.
+          const history = await messages.listBySession("session_1");
+          const opening = history.find(
+            (message) =>
+              message.info.role === "user" &&
+              message.parts.some(
+                (part) =>
+                  part.type === "text" && part.text.includes(objectiveTags),
+              ),
+          );
+          if (!opening) throw new Error("Missing original Goal opening");
+          const checkpoint = await messages.commitCompaction({
+            sessionId: "session_1",
+            compactedAt: Date.now(),
+            expectedMessages: [opening],
+            expectedParts: opening.parts,
+            summary: {
+              messageId: "t5-checkpoint",
+              agent: "context",
+              text: wakeupCheckpoint,
+              metadata: { compactionId: "t5-compaction" },
+              modelRequests: [],
+            },
+          });
+          expect(checkpoint?.summary?.message.id).toBe("t5-checkpoint");
+        }
         releaseChild();
         await vi.waitFor(async () => {
           expect(parents).toHaveLength(goal && !failFinalization ? 4 : 3);
@@ -419,6 +461,50 @@ describe("background subagent wakeup through the main session execution gate", (
           (message) => message.info.runtimeInput?.kind === "subagent-result",
         );
         expect(resultMessage?.info.runId).not.toBe(childRecord?.rootRunId);
+        if (verifyGoalReminder) {
+          const wakeRunId = resultMessage?.info.runId;
+          if (!wakeRunId) throw new Error("Missing child-result wake Run");
+          const inputs = await currentRunInputStore.listByRun(wakeRunId);
+          const observation = inputs.find(
+            ({ source }) => source === "subagent-status",
+          );
+          expect(observation?.closeReason).toBe("subagent facts changed");
+          expect(observation?.closedAt).toEqual(expect.any(Number));
+          expect(observation?.firstAttemptRequestId).toBeUndefined();
+          const observationText = saved
+            .find((message) => message.info.id === observation?.messageId)
+            ?.parts.find((part) => part.type === "text")?.text;
+          expect(observationText).toContain("Runtime subagent result wake-up.");
+          expect(observationText).not.toContain(objectiveTags);
+          const goalInput = inputs.find(
+            ({ sourceId }) => sourceId === `goal-reminder:${wakeRunId}`,
+          );
+          const resultInput = inputs.find(
+            ({ source }) => source === "subagent-result",
+          );
+          expect(goalInput?.firstAttemptRequestId).toEqual(expect.any(String));
+          expect(goalInput?.firstAttemptRequestId).toBe(
+            resultInput?.firstAttemptRequestId,
+          );
+          const goalMessage = saved.find(
+            (message) => message.info.id === goalInput?.messageId,
+          );
+          const goalText = goalMessage?.parts.find(
+            (part) => part.type === "text",
+          )?.text;
+          if (!goalText) throw new Error("Missing independent Goal input");
+          expect(goalText).toContain(objectiveTags);
+          expect(goalText).toContain("Progress: 2 continuation");
+          const firstWake = JSON.stringify(parents[2]?.messages);
+          expect(firstWake).toContain(wakeupCheckpoint);
+          expect(firstWake).toContain(JSON.stringify(goalText).slice(1, -1));
+          expect(firstWake.split("<untrusted_objective>")).toHaveLength(2);
+          expect(
+            saved
+              .flatMap((message) => message.parts)
+              .filter((part) => part.metadata?.reminderType === "goal"),
+          ).toEqual([]);
+        }
       } finally {
         finalizationWritable = true;
         releaseChild();

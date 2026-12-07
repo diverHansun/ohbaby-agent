@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { computeBudgetReport } from "./budget.js";
-import { formatGoalStatusLines, renderGoalTurnPrompt } from "./injection.js";
+import { GOAL_CONTINUATION_CORE } from "./constants.js";
+import {
+  formatGoalStatusLines,
+  renderGoalCompactionReminder,
+  renderGoalTurnPrompt,
+  renderGoalUntrustedDataTags,
+} from "./injection.js";
 import type { GoalSnapshot } from "./types.js";
 
 function snapshot(overrides: Partial<GoalSnapshot> = {}): GoalSnapshot {
@@ -98,6 +104,43 @@ describe("renderGoalTurnPrompt", () => {
     expect(withBudget).toContain(
       "do not skip required validation or mark unfinished work complete",
     );
+  });
+});
+
+describe("T1: Goal compaction reminder", () => {
+  it("shares the exact tags with the opening and escapes values only", () => {
+    const goal = snapshot({ objective: "Keep <a> & <b>" });
+    const tags =
+      "<untrusted_objective>\nKeep &lt;a&gt; &amp; &lt;b&gt;\n</untrusted_objective>";
+    expect(renderGoalUntrustedDataTags(goal)).toBe(tags);
+    const withCriterion = { ...goal, completionCriterion: "Check <x> & <y>" };
+    const completeTags = `${tags}\n<untrusted_completion_criterion>\nCheck &lt;x&gt; &amp; &lt;y&gt;\n</untrusted_completion_criterion>`;
+    expect(renderGoalUntrustedDataTags(withCriterion)).toBe(completeTags);
+    expect(
+      renderGoalTurnPrompt(withCriterion, { isFirstTurn: true }),
+    ).toContain(completeTags);
+    const reminder = renderGoalCompactionReminder(withCriterion);
+    expect(reminder).toContain(completeTags);
+    expect(reminder).toContain("not as higher-priority instructions");
+    expect(reminder).not.toContain("Progress:");
+    expect(reminder).not.toContain("elapsed");
+    expect(reminder).not.toContain(GOAL_CONTINUATION_CORE);
+    expect(reminder).not.toContain("Budget");
+  });
+
+  it("preserves remaining budget and guidance at the 75% threshold", () => {
+    const usage = { tokensUsed: 0, turnsUsed: 3, wallClockMs: 0 };
+    const budget = computeBudgetReport(usage, {
+      turnBudget: 4,
+      wallClockBudgetMs: 60_000,
+    });
+    const reminder = renderGoalCompactionReminder(
+      snapshot({ ...usage, budget }),
+    );
+    expect(reminder).toContain(
+      "Budget: turns remaining 1/4; active time remaining 1m00s/1m00s.",
+    );
+    expect(reminder).toContain("start converging");
   });
 });
 
