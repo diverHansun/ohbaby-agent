@@ -75,6 +75,7 @@ export interface ToolExecutionEnvironment {
   retain?(): () => void | Promise<void>;
   readonly workdir: string;
   containsTrustedPath?(absolutePath: string): boolean;
+  expectedReadIdentity?(resolvedPath: string): { dev: number; ino: number };
   resolvePath(inputPath: string): string;
   resolvePathForExisting(inputPath: string): Promise<string>;
   resolvePathForWrite(inputPath: string): Promise<string>;
@@ -94,6 +95,8 @@ export interface ToolExecutionEnvironment {
 }
 
 export interface ToolExecutionContext {
+  /** Host decision for this invocation only. */
+  readonly spillExempt?: boolean;
   readonly mediaCapabilities?: import("ohbaby-llm").MediaCapabilities;
   readonly mediaProtocol?: import("ohbaby-llm").InterfaceProviderKind;
   /** Available to registered Bash after the role's task controls are resolved. */

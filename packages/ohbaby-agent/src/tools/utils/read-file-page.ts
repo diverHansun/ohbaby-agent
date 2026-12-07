@@ -3,12 +3,15 @@ import {
   type FileVersion as Version,
 } from "./file-versions.js";
 import { createHash } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { ToolExecutionResult } from "../../core/tool-scheduler/index.js";
 import { ToolParameterError } from "./params.js";
 import {
+  assertOpenedIdentity,
+  regularReadFlags,
+  type FileOpenOptions,
   BinaryTextFileError,
   isProbablyBinaryTextFile,
   TEXT_FILE_SAMPLE_BYTES,
@@ -90,6 +93,7 @@ function assertVersion(actual: BigIntStats, expected: Version): void {
 /** Each call owns one handle; no file content or paging session survives the call. */
 export async function readFilePage(options: {
   filePath: string;
+  expectedDeviceInode?: FileOpenOptions["expectedDeviceInode"];
   offset: number;
   limit: number;
   cursor?: string;
@@ -107,14 +111,12 @@ export async function readFilePage(options: {
   // POSIX FIFOs can replace a checked regular file before open. O_NONBLOCK
   // prevents waiting for a writer so the opened-handle type check can reject it.
   // Windows has no POSIX FIFO paths and does not support this flag.
-  const flags =
-    process.platform === "win32"
-      ? constants.O_RDONLY
-      : constants.O_RDONLY | constants.O_NONBLOCK;
+  const flags = regularReadFlags(options.expectedDeviceInode !== undefined);
   const handle = await fs.open(filePath, flags);
   try {
     const initial = await handle.stat({ bigint: true });
     if (!initial.isFile()) throw new Error(`Path is not a file: ${filePath}`);
+    assertOpenedIdentity(initial, options.expectedDeviceInode);
     assertVersion(initial, version(beforeOpen));
     if (initial.size > BigInt(Number.MAX_SAFE_INTEGER))
       throw new Error("File size exceeds the supported safe byte range.");

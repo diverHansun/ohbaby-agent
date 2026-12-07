@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatToolResultContentForModel,
   modelOutputFileNotice,
+  knownModelOutputFileNotices,
   projectToolMetadataForModel,
 } from "./tool-metadata-projection.js";
 
@@ -231,6 +232,55 @@ describe("tool metadata projection", () => {
     expect(model).toContain("only the first 10 MiB");
     expect(model).toContain("Exit code: 1");
   });
+  it("deduplicates the bounded fallback shared by long historical and current receipts", () => {
+    const outputFile = {
+      status: "full" as const,
+      path: "界".repeat(200),
+      sizeBytes: 5,
+    };
+    expect(knownModelOutputFileNotices(outputFile, 100)).toEqual([
+      "The recorded output path is too long to display.",
+    ]);
+  });
+  it.each(["text", "error"])(
+    "replays a legacy %s receipt exactly once under metadata pressure",
+    (kind) => {
+      const file = {
+        status: "full" as const,
+        path: "/session/legacy.log",
+        sizeBytes: 105000,
+      };
+      const historical =
+        "Full output (105000 bytes) saved to /session/legacy.log. Use read or grep to inspect it.";
+      const content =
+        kind === "error"
+          ? JSON.stringify({
+              status: "error",
+              error: {
+                type: "ExecutionError",
+                message: "failed\n\n" + historical,
+              },
+            })
+          : "x".repeat(110_000) + "\n\n" + historical;
+      const model = formatToolResultContentForModel({
+        tool: "mcp_result",
+        content,
+        metadata: {
+          source: "mcp",
+          structuredContent: "界".repeat(40_000),
+          outputFile: file,
+        },
+      });
+      expect(model.split(file.path)).toHaveLength(2);
+      expect(Buffer.byteLength(model)).toBeLessThanOrEqual(65536);
+      if (kind === "error")
+        expect(model.split("\n\n<tool_metadata>")[0]).toBe(content);
+      else {
+        expect(model).toContain(modelOutputFileNotice(file));
+        expect(model).not.toContain(historical);
+      }
+    },
+  );
   it("reserves the cancellation notice when preserving a bounded error envelope", () => {
     const outputFile = {
       status: "full",

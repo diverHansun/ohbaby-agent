@@ -11,6 +11,9 @@ import type {
 import { writeToolOutput } from "../../services/session-storage.js";
 import { outputFileNotice } from "../../utils/capped-output-file.js";
 
+export const SPILL_EXEMPT_DISPLAY_NOTICE =
+  "Output truncated to fit the context limit; not saved to a new file because it already comes from tool-results/. Narrow your grep/glob/list target or page the file with read(file_path, offset, limit).";
+
 const DEFAULT_OUTPUT_TOKEN_LIMIT = 8_000;
 
 /** Persist only acquired content that the caller's existing display limit omitted. */
@@ -38,19 +41,23 @@ export async function persistDisplayedOutput(input: {
     displayed === toUSVString(acquired) + notice
   )
     return { output: displayed, metadata: input.metadata(false) };
-  const outputFile = await writeToolOutput({
-    environment: input.context.environment,
-    callId: input.context.callId,
-    text: acquired + notice,
-  });
-  const fileNotice = "\n\n" + outputFileNotice(outputFile);
+  const outputFile = input.context.spillExempt
+    ? undefined
+    : await writeToolOutput({
+        environment: input.context.environment,
+        callId: input.context.callId,
+        text: acquired + notice,
+      });
+  const fileNotice =
+    "\n\n" +
+    (outputFile ? outputFileNotice(outputFile) : SPILL_EXEMPT_DISPLAY_NOTICE);
   const remaining = TOOL_OUTPUT_MAX_BYTES - Buffer.byteLength(fileNotice);
   return {
     output:
       (Buffer.byteLength(displayed) <= remaining
         ? displayed
         : render(remaining)) + fileNotice,
-    metadata: { ...input.metadata(true), outputFile },
+    metadata: { ...input.metadata(true), ...(outputFile && { outputFile }) },
   };
 }
 

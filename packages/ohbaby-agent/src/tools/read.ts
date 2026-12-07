@@ -1,4 +1,4 @@
-import { withFileAccess } from "./utils/file-access.js";
+import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
   Tool,
   ToolExecutionResult,
@@ -18,7 +18,10 @@ import {
 
 import { FileVersions } from "./utils/file-versions.js";
 
-export function createReadTool(versions = new FileVersions()): Tool {
+export function createReadTool(
+  versions = new FileVersions(),
+  options: FileReadOptions = {},
+): Tool {
   return withFileAccess(
     {
       name: "read",
@@ -77,6 +80,8 @@ export function createReadTool(versions = new FileVersions()): Tool {
         const resolvedPath = await resolvePathForExisting(context, inputPath);
         return readFilePage({
           filePath: resolvedPath,
+          expectedDeviceInode:
+            context.environment?.expectedReadIdentity?.(resolvedPath),
           offset,
           limit,
           cursor,
@@ -88,5 +93,6 @@ export function createReadTool(versions = new FileVersions()): Tool {
       },
     },
     "read",
+    options,
   );
 }

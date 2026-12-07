@@ -1,3 +1,16 @@
+import {
+  type TrustedRoot,
+  resolveSessionToolResultsDir,
+  isInsideSessionToolResults,
+} from "./trusted-roots.js";
+import {
+  createToolResultsReadEnvironment,
+  verifiedToolResultsRoot,
+} from "../core/tool-scheduler/tool-results-read.js";
+import {
+  verifyToolResultsDirectory,
+  verifyToolResultsDirectorySync,
+} from "../services/session-storage.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -138,5 +151,86 @@ describe("Sandbox path boundaries", () => {
       readOnly: false,
       supportsGit: true,
     });
+  });
+
+  it("keeps the owner results subtree outside generic trust and validates both resolvers without creating paths", async () => {
+    const workspace = await fs.realpath(tempRoot);
+    const owner = path.join(workspace, "owner");
+    const root = path.join(owner, "tool-results");
+    await fs.mkdir(owner);
+    const manager = createHostLocalManager();
+    await manager.createContext("owner", {
+      adapterId: "host-local",
+      workdir: workspace,
+    });
+    const lease = await manager.acquire("owner");
+    try {
+      await lease.trustPath({ kind: "session-storage", path: owner });
+      expect(resolveSessionToolResultsDir(lease.trustedRoots())).toBe(root);
+      for (const target of [root, path.join(root, "item")]) {
+        expect(isInsideSessionToolResults(lease.trustedRoots(), target)).toBe(
+          true,
+        );
+        expect(lease.containsTrustedPath(target)).toBe(false);
+        await expect(lease.resolvePathForWrite(target)).rejects.toBeInstanceOf(
+          SandboxBoundaryError,
+        );
+      }
+      for (const target of [
+        root + "-evil/a",
+        path.join(owner, "subagents", "x"),
+        path.join(workspace, "other", "tool-results", "x"),
+        root + "/../outside",
+      ]) {
+        expect(isInsideSessionToolResults(lease.trustedRoots(), target)).toBe(
+          false,
+        );
+      }
+      await expect(verifyToolResultsDirectory(lease)).rejects.toThrow();
+      expect(() => verifyToolResultsDirectorySync(lease)).toThrow();
+      expect(await fs.readdir(owner)).toEqual([]);
+      await fs.mkdir(root);
+      const controlled = createToolResultsReadEnvironment(lease, root);
+      const missing = path.join(root, "missing", "deeper");
+      expect(controlled.resolvePath(missing)).toBe(missing);
+      await expect(
+        controlled.resolvePathForExisting(missing),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      const redirect = path.join(root, "alias");
+      await fs.symlink(workspace, redirect, "junction");
+      expect(() =>
+        controlled.resolvePath(path.join(redirect, "missing-child")),
+      ).toThrow();
+      await expect(
+        controlled.resolvePathForExisting(redirect),
+      ).rejects.toThrow();
+      await expect(
+        controlled.resolvePathForWrite(path.join(root, "new")),
+      ).rejects.toBeInstanceOf(SandboxBoundaryError);
+      await fs.rename(root, root + "-old");
+      await fs.symlink(workspace, root, "junction");
+      expect(() => controlled.resolvePath(root)).toThrow();
+      await expect(controlled.resolvePathForExisting(root)).rejects.toThrow();
+      await expect(
+        verifiedToolResultsRoot(lease, root),
+      ).resolves.toBeUndefined();
+    } finally {
+      await lease.release();
+    }
+  });
+
+  it("requires matching native case for a controlled root and target", async () => {
+    const storage = await fs.realpath(tempRoot);
+    const dir = path.join(storage, "tool-results");
+    await fs.mkdir(dir);
+    const environment = {
+      trustedRoots: (): readonly TrustedRoot[] => [
+        { kind: "session-storage", path: storage },
+      ],
+    };
+    await expect(verifiedToolResultsRoot(environment, dir)).resolves.toBe(dir);
+    await expect(
+      verifiedToolResultsRoot(environment, path.join(storage, "TOOL-RESULTS")),
+    ).resolves.toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { withFileAccess } from "./utils/file-access.js";
+import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import fs from "node:fs/promises";
 import type {
   Tool,
@@ -13,7 +13,7 @@ import { persistDisplayedOutput } from "./utils/output.js";
 import { resolvePathForExisting } from "./utils/context.js";
 import { DEFAULT_SEARCH_LIMIT, FILE_PATH_SCHEMA } from "./utils/text-files.js";
 
-export function createListTool(): Tool {
+export function createListTool(options: FileReadOptions = {}): Tool {
   return withFileAccess(
     {
       name: "list",
@@ -54,7 +54,11 @@ export function createListTool(): Tool {
         const resolvedPath = await resolvePathForExisting(context, inputPath);
         const entries = await fs.readdir(resolvedPath, { withFileTypes: true });
         const visible = entries
-          .filter((entry) => !ignore.has(entry.name))
+          .filter(
+            (entry) =>
+              !ignore.has(entry.name) &&
+              !(context.spillExempt && entry.isSymbolicLink()),
+          )
           .filter(
             (entry) => ![".git", "node_modules", "dist"].includes(entry.name),
           )
@@ -82,5 +86,6 @@ export function createListTool(): Tool {
       },
     },
     "tree",
+    options,
   );
 }

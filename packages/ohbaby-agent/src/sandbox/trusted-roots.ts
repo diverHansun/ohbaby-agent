@@ -1,3 +1,4 @@
+import { TOOL_RESULTS_DIR } from "../paths/session-storage.js";
 import path from "node:path";
 import { canonicalizePathTarget } from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
@@ -80,6 +81,21 @@ export class TrustedRootRegistry {
     this.roots.set(rootKey(resolved.path, resolved.kind), resolved);
     return resolved;
   }
+}
+
+export function resolveSessionToolResultsDir(
+  roots: readonly TrustedRoot[],
+): string | undefined {
+  const storage = roots.find((root) => root.kind === "session-storage");
+  return storage && path.join(storage.path, TOOL_RESULTS_DIR);
+}
+
+export function isInsideSessionToolResults(
+  roots: readonly TrustedRoot[],
+  target: string,
+): boolean {
+  const dir = resolveSessionToolResultsDir(roots);
+  return dir !== undefined && containsOrEqualPath(dir, target);
 }
 
 /** Shell directory access needs its own approval; file reads/writes do not grant it. */

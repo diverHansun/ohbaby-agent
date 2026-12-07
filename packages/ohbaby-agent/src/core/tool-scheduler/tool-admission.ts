@@ -13,6 +13,8 @@ export interface ResolvedToolAccess {
   readonly params?: Record<string, unknown>;
 }
 export interface ToolAdmission {
+  readonly toolResultsReadOnly?: boolean;
+  readonly pathParam?: "file_path" | "path";
   readonly readsRegisteredSkill?: true;
   /** Builtin Bash only: bind its actual injected interpreter and mature analysis. */
   readonly prepareShell?: (

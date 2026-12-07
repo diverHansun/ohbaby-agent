@@ -48,12 +48,13 @@ export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
       killTree: (child): ReturnType<BashShell["killTree"]> =>
         (options.shell ?? Shell).killTree(child),
     });
+  const readOptions = { toolResultsReadOnly: true };
   const tools = [
-    createReadTool(versions),
-    createViewImageTool(),
-    createListTool(),
-    createGlobTool(),
-    createGrepTool(),
+    createReadTool(versions, readOptions),
+    createViewImageTool(readOptions),
+    createListTool(readOptions),
+    createGlobTool(readOptions),
+    createGrepTool(readOptions),
     createWriteTool(versions),
     createEditTool(versions),
     ...createTodoTools(todoStore, options.todoToolOptions),

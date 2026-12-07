@@ -200,7 +200,7 @@ describe("shell output files", () => {
       reason: "size-limit",
     });
     expect(result.output).toContain("Partial output");
-    expect(result.output).toContain("only the first 10 MiB were saved");
+    expect(result.output).toContain("only the first 10 MiB were kept");
     expect(result.output).toContain("unpersisted-tail");
     const bytes = await fsp.readFile(path.join(directory, "job.log"));
     expect(bytes.length).toBeLessThanOrEqual(10_485_760);

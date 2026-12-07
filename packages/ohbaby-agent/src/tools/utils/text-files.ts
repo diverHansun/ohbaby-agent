@@ -270,9 +270,34 @@ export function decodeUtf8(buffer: Buffer): string {
   }
 }
 
+export interface FileOpenOptions {
+  readonly noFollow?: boolean;
+  readonly expectedDeviceInode?: { readonly dev: number; readonly ino: number };
+}
+
+export function regularReadFlags(noFollow = false): number {
+  return process.platform === "win32"
+    ? constants.O_RDONLY
+    : constants.O_RDONLY |
+        constants.O_NONBLOCK |
+        (noFollow ? constants.O_NOFOLLOW : 0);
+}
+
+export function assertOpenedIdentity(
+  stats: BigIntStats,
+  expected?: FileOpenOptions["expectedDeviceInode"],
+): void {
+  if (
+    expected &&
+    (stats.dev !== BigInt(expected.dev) || stats.ino !== BigInt(expected.ino))
+  )
+    throw new Error("Session output file changed before it could be opened");
+}
+
 async function openRegularFile(
   filePath: string,
   signal?: AbortSignal,
+  options?: FileOpenOptions,
 ): Promise<{ handle: FileHandle; stats: BigIntStats }> {
   signal?.throwIfAborted();
   const beforeOpen = await fs.stat(filePath);
@@ -280,16 +305,13 @@ async function openRegularFile(
   signal?.throwIfAborted();
   // A FIFO may replace the regular path between stat and open. On POSIX,
   // nonblocking open lets fstat reject it without waiting for an external writer.
-  const flags =
-    process.platform === "win32"
-      ? constants.O_RDONLY
-      : constants.O_RDONLY | constants.O_NONBLOCK;
-  const handle = await fs.open(filePath, flags);
+  const handle = await fs.open(filePath, regularReadFlags(options?.noFollow));
   try {
     signal?.throwIfAborted();
     const stats = await handle.stat({ bigint: true });
     if (!stats.isFile()) throw new Error(`Path is not a file: ${filePath}`);
     signal?.throwIfAborted();
+    assertOpenedIdentity(stats, options?.expectedDeviceInode);
     return { handle, stats };
   } catch (error) {
     await handle.close();
@@ -303,8 +325,9 @@ export async function readBoundedFile(
   label: string,
   signal?: AbortSignal,
   expected?: FileVersion,
+  options?: FileOpenOptions,
 ): Promise<Buffer> {
-  const { handle, stats } = await openRegularFile(filePath, signal);
+  const { handle, stats } = await openRegularFile(filePath, signal, options);
   const size = Number(stats.size);
   try {
     if (expected) assertFileVersion(filePath, fileVersion(stats), expected);

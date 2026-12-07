@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { ShellAnalysisResult } from "../shell/analysis/types.js";
 import { matchesPattern } from "../utils/index.js";
 import { parsePermissionPattern } from "./rule.js";
@@ -92,6 +93,54 @@ function globToRegex(pattern: string): RegExp {
     regex += escapeRegex(char);
   }
   return new RegExp(`^${regex}$`, "u");
+}
+
+// Does the rule match the directory, or can a path starting with directory/
+// complete the rule? Consume that fixed prefix with the same * and ** grammar
+// as globToRegex, without enumerating the directory or guessing child names.
+function intersectsDirectory(pattern: string, directory: string): boolean {
+  if (globToRegex(pattern).test(directory)) return true;
+  const tokens = pattern.match(/\*\*|[\s\S]/gu) ?? [];
+  let positions = new Set([0]);
+  for (const char of directory.replace(/\/$/u, "") + "/") {
+    const next = new Set<number>();
+    for (const i of positions) {
+      const token = tokens[i];
+      if (token === "*" || token === "**") {
+        positions.add(i + 1); // Either wildcard can consume zero characters.
+        if (token === "**" || char !== "/") next.add(i);
+      } else if (token === char) next.add(i + 1);
+    }
+    if (!next.size) return false;
+    positions = next;
+  }
+  return positions.size > 0;
+}
+
+export function deniesDirectoryRead(
+  rule: PermissionRule,
+  tool: string,
+  directory: string,
+  workdir: string,
+): boolean {
+  if (
+    rule.decision !== "deny" ||
+    ![tool, "external_directory_read", "external_directory"].includes(
+      canonicalToolName(rule.tool),
+    )
+  )
+    return false;
+  if (!rule.pattern?.trim()) return true;
+  const pattern = canonicalPath(rule.pattern);
+  const target = canonicalPath(directory);
+  return (
+    intersectsDirectory(pattern, target) ||
+    (!path.isAbsolute(pattern) &&
+      intersectsDirectory(
+        canonicalPath(path.resolve(workdir, pattern)),
+        target,
+      ))
+  );
 }
 
 function canonicalToolName(toolName: string): string {

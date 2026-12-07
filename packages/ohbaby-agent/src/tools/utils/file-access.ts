@@ -42,11 +42,13 @@ async function readTarget(
   }
 }
 
+export type FileReadOptions = Pick<ToolAdmission, "toolResultsReadOnly">;
+
 type FileAccessKind = "read" | "write" | "tree" | "search";
 export function withFileAccess(
   tool: Tool,
   kind: FileAccessKind,
-  lifecycle: Pick<ToolAdmission, "cleanupOwner"> = {},
+  options: FileReadOptions & Pick<ToolAdmission, "cleanupOwner"> = {},
 ): Tool {
   const param = kind === "read" || kind === "write" ? "file_path" : "path";
   function input(params: Record<string, unknown>): string {
@@ -63,7 +65,8 @@ export function withFileAccess(
     };
   }
   return withToolAdmission(tool, {
-    ...lifecycle,
+    ...options,
+    pathParam: param,
     async plan(params, context) {
       const value = input(params);
       // This permissive identity lookup tolerates targets created by predecessors.

@@ -18,7 +18,15 @@ import type {
   PreflightResult,
   PreflightSensitivePath,
 } from "../../sandbox/index.js";
-import { isSessionSystemPath } from "../../sandbox/trusted-roots.js";
+import { deniesDirectoryRead } from "../../permission/matcher.js";
+import {
+  createToolResultsReadEnvironment,
+  verifiedToolResultsRoot,
+} from "./tool-results-read.js";
+import {
+  isInsideSessionToolResults,
+  isSessionSystemPath,
+} from "../../sandbox/trusted-roots.js";
 import { ShellPreflightError } from "../../shell/preflight.js";
 import type { ShellAnalysisResult } from "../../shell/analysis/types.js";
 import type { BashPreparation } from "../../shell/execution.js";
@@ -123,6 +131,9 @@ interface ToolPermissionContext {
   readonly shellAnalysis?: ShellAnalysisResult;
   readonly accessIdentity?: string;
   readonly environment?: ToolExecutionEnvironment;
+  readonly toolResultsReadPath?: string;
+  readonly toolResultsRootDir?: string;
+  readonly directoryDeny?: string;
   readonly externalRead: boolean;
   readonly externalReadAskPattern?: string;
   readonly externalReadPath?: string;
@@ -913,6 +924,7 @@ export function createToolScheduler(
     try {
       operation = Promise.resolve(
         tool.execute(params, {
+          spillExempt: Boolean(prepared.permissionContext.toolResultsReadPath),
           mediaCapabilities: prepared.request.mediaCapabilities,
           mediaProtocol: prepared.request.mediaProtocol,
           callId: call.callId,
@@ -1652,6 +1664,7 @@ export function createToolScheduler(
     environment = prepared.request.environment,
   ): ToolExecutionContext {
     return {
+      spillExempt: Boolean(prepared.permissionContext.toolResultsReadPath),
       callId: prepared.call.callId,
       runId: prepared.call.runId,
       sessionId: prepared.call.sessionId,
@@ -1800,6 +1813,9 @@ export function createToolScheduler(
           status: "success",
         },
         environment,
+        {
+          spillExempt: Boolean(prepared.permissionContext.toolResultsReadPath),
+        },
       );
       if (isStopped(call, controller))
         return makeCancelledResult(call, undefined, bounded);
@@ -1855,6 +1871,9 @@ export function createToolScheduler(
           ),
         },
         environment,
+        {
+          spillExempt: Boolean(prepared.permissionContext.toolResultsReadPath),
+        },
       );
       if (isStopped(call, controller))
         return makeCancelledResult(
@@ -1986,27 +2005,87 @@ export function createToolScheduler(
     }
 
     if (category === "readonly") {
-      const filePath = getFilePathParam(request.params);
+      const environment = request.environment;
+      const admission = trustedToolAdmission(tool);
+      const pathParam = admission?.toolResultsReadOnly
+        ? admission.pathParam
+        : undefined;
+      const supplied = pathParam
+        ? request.params[pathParam]
+        : getFilePathParam(request.params);
+      const filePath =
+        typeof supplied === "string"
+          ? supplied
+          : pathParam === "path"
+            ? "."
+            : undefined;
+      // Keep the spelling the caller supplied for relative permission rules.
+      // The legacy matcher considers aliases, so expose only the tool's actual field.
+      const permissionParams = { ...request.params };
+      if (pathParam) {
+        delete permissionParams.file_path;
+        delete permissionParams.filePath;
+        delete permissionParams.path;
+        permissionParams[pathParam] = filePath;
+      }
       if (!filePath) {
         return {
-          environment: request.environment,
+          environment,
           externalRead: false,
           externalWrite: false,
           requireExplicitApproval,
-          params: request.params,
+          params: permissionParams,
         };
       }
       const canonicalPath = await canonicalizeForPermission(
-        request.environment,
+        environment,
         filePath,
       );
-      const externalRead = isOutsideTrustedEnvironment(
-        request.environment,
-        canonicalPath,
-      );
+      const lexical = resolveToolPath(environment.workdir, filePath);
+      const candidate =
+        pathParam &&
+        supplied !== undefined &&
+        filePath !== "." &&
+        tool.source === "builtin" &&
+        registry.get(tool.name) === tool &&
+        isInsideSessionToolResults(environment.trustedRoots?.() ?? [], lexical);
+      const toolResultsRootDir = candidate
+        ? await verifiedToolResultsRoot(environment, lexical)
+        : undefined;
+      const externalRead =
+        !toolResultsRootDir &&
+        (Boolean(candidate) ||
+          isOutsideTrustedEnvironment(environment, canonicalPath));
+      const directoryDeny =
+        pathParam === "path" &&
+        permissionState
+          .getState(request.sessionId)
+          .sessionRules.get(request.sessionId)
+          ?.find(
+            (rule) =>
+              deniesDirectoryRead(
+                rule,
+                tool.name,
+                canonicalPath,
+                environment.workdir,
+              ) ||
+              (canonicalPath !== lexical &&
+                deniesDirectoryRead(
+                  rule,
+                  tool.name,
+                  lexical,
+                  environment.workdir,
+                )),
+          );
       return {
-        environment: request.environment,
+        environment,
         externalRead,
+        toolResultsRootDir,
+        toolResultsReadPath: toolResultsRootDir ? lexical : undefined,
+        directoryDeny: directoryDeny
+          ? (directoryDeny.reason ??
+            "A session permission rule denies this directory or one of its entries")
+          : undefined,
         externalReadAskPattern: externalRead
           ? await externalPermissionAskPattern(canonicalPath)
           : undefined,
@@ -2014,9 +2093,10 @@ export function createToolScheduler(
         externalWrite: false,
         requireExplicitApproval,
         accessIdentity: canonicalPath,
-        params: externalRead
-          ? paramsWithCanonicalPath(request.params, canonicalPath)
-          : request.params,
+        params:
+          externalRead && !pathParam
+            ? paramsWithCanonicalPath(permissionParams, canonicalPath)
+            : permissionParams,
       };
     }
 
@@ -2067,6 +2147,9 @@ export function createToolScheduler(
     prepared: PreparedCall,
   ): ToolExecutionEnvironment | undefined {
     const environment = prepared.request.environment;
+    const resultsRoot = prepared.permissionContext.toolResultsRootDir;
+    if (environment && resultsRoot)
+      return createToolResultsReadEnvironment(environment, resultsRoot);
     const externalReadPath = prepared.permissionContext.externalReadPath;
     const externalWritePath = prepared.permissionContext.externalWritePath;
     if (
@@ -2087,10 +2170,11 @@ export function createToolScheduler(
   }
 
   function executionParamsFor(prepared: PreparedCall): Record<string, unknown> {
-    return prepared.permissionContext.externalWrite ||
-      prepared.permissionContext.externalRead
-      ? prepared.permissionContext.params
-      : prepared.call.params;
+    const { externalReadPath, externalWrite, params } =
+      prepared.permissionContext;
+    if (externalReadPath)
+      return paramsWithCanonicalPath(params, externalReadPath);
+    return externalWrite ? params : prepared.call.params;
   }
 
   async function prepareCall(
@@ -2240,6 +2324,16 @@ export function createToolScheduler(
     if (isCancelled(prepared.call)) {
       return makeCancelledResult(prepared.call);
     }
+    if (prepared.permissionContext.directoryDeny !== undefined) {
+      transition(prepared.call, "checking_permission");
+      transition(prepared.call, "rejected");
+      return makeResult(prepared.call, "rejected", {
+        error: createError(
+          "PermissionDeniedError",
+          prepared.permissionContext.directoryDeny,
+        ),
+      });
+    }
     const permissionDecision = await evaluatePermissionOnly(
       prepared.call,
       prepared.permissionContext,
@@ -2268,12 +2362,18 @@ export function createToolScheduler(
           ]
         : [];
     for (const check of pathChecks) {
+      const builtinRead =
+        check.toolName === "external_directory_read" &&
+        trustedToolAdmission(prepared.tool)?.toolResultsReadOnly === true;
       const decision = evaluatePermission(
         {
           ...prepared.call,
           toolName: check.toolName,
-          category: "dangerous",
-          params: { path: check.path },
+          category: builtinRead ? "readonly" : "dangerous",
+          resolvedPath: check.path,
+          params: builtinRead
+            ? prepared.permissionContext.params
+            : { path: check.path },
         },
         permissionState.getState(prepared.call.sessionId),
       );
@@ -2403,7 +2503,10 @@ export function createToolScheduler(
             prepared.controller.signal,
           );
           if (
-            current.accessIdentity !== prepared.permissionContext.accessIdentity
+            current.accessIdentity !==
+              prepared.permissionContext.accessIdentity ||
+            current.toolResultsRootDir !==
+              prepared.permissionContext.toolResultsRootDir
           )
             continue;
         }

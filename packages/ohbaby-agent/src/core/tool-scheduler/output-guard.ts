@@ -1,7 +1,9 @@
+import { SPILL_EXEMPT_DISPLAY_NOTICE } from "../../tools/utils/output.js";
 import type { OutputFileSnapshot } from "../../utils/capped-output-file.js";
 import {
   formatToolResultContentForModel,
   modelOutputFileNotice,
+  knownModelOutputFileNotices,
   recordedOutputFile,
 } from "../context/tool-metadata-projection.js";
 import { writeToolOutput } from "../../services/session-storage.js";
@@ -12,12 +14,16 @@ import {
 import { toolResultBaseContent } from "./result-content.js";
 import type { ToolCallResult, ToolExecutionEnvironment } from "./types.js";
 
+export const SPILL_EXEMPT_GUARD_NOTICE =
+  "Output truncated to fit the context limit; not saved to a new file because this read already targets tool-results/. Narrow grep(pattern, path) or page the original file with read(file_path, offset, limit).";
+
 const PREVIEW_MAX_BYTES = 32 * 1024;
 
 export async function guardToolOutput(
   tool: string,
   result: ToolCallResult,
   environment?: ToolExecutionEnvironment,
+  options: { readonly spillExempt?: boolean } = {},
 ): Promise<ToolCallResult> {
   let body: string;
   try {
@@ -48,17 +54,21 @@ export async function guardToolOutput(
   const sourceTruncated =
     (result.metadata?.displayLimited ?? result.metadata?.truncated) === true;
   const original = result.error?.message ?? body;
-  const previousNotice =
+  const notices =
     previous && (existing || sourceTruncated)
-      ? "\n\n" + modelOutputFileNotice(previous)
-      : undefined;
-  const text =
-    previousNotice && original.endsWith(previousNotice)
-      ? original.slice(0, -previousNotice.length)
-      : original;
+      ? knownModelOutputFileNotices(previous)
+      : [];
+  if (options.spillExempt && result.metadata?.displayLimited === true)
+    notices.push(SPILL_EXEMPT_DISPLAY_NOTICE);
+  const previousNotice = notices
+    .map((notice) => "\n\n" + notice)
+    .find((notice) => original.endsWith(notice));
+  const text = previousNotice
+    ? original.slice(0, -previousNotice.length)
+    : original;
 
   let file: OutputFileSnapshot | undefined = existing;
-  if (!file) {
+  if (!file && !options.spillExempt) {
     // Keep the original error envelope and model-only metadata in the saved copy.
     const cleanedBody = result.error
       ? toolResultBaseContent({
@@ -76,8 +86,11 @@ export async function guardToolOutput(
         ? { ...saved, status: "partial", reason: "source-truncated" }
         : saved;
   }
-  const suffix = "\n\n" + modelOutputFileNotice(file);
-  const metadata = { ...result.metadata, outputFile: file };
+  const suffix =
+    "\n\n" + (file ? modelOutputFileNotice(file) : SPILL_EXEMPT_GUARD_NOTICE);
+  const metadata = file
+    ? { ...result.metadata, outputFile: file }
+    : result.metadata;
   let maxBytes = PREVIEW_MAX_BYTES - Buffer.byteLength(suffix);
   for (;;) {
     const preview =

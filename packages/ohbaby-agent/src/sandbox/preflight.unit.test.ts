@@ -408,3 +408,24 @@ describe("sandbox preflight facts", () => {
     expect(result.overallDanger).toBe("dangerous");
   });
 });
+
+it("requires external shell access for tool-results even inside a wider workspace", async () => {
+  const workdir = await fs.realpath(tempRoot);
+  const storage = path.join(workdir, "session");
+  const dir = path.join(storage, "tool-results");
+  await fs.mkdir(dir, { recursive: true });
+  const target = path.join(dir, "saved.txt");
+  const facts = await preflightSandboxCommand({
+    command: `cat "${target}"`,
+    shellKind: "bash",
+    workdir,
+    sessionRoots: [
+      { kind: "workspace", path: workdir },
+      { kind: "session-storage", path: storage },
+    ],
+    trustedRoots: [workdir],
+  });
+  expect(facts.externalPaths.map((item) => item.absolutePath)).toEqual([
+    target,
+  ]);
+});

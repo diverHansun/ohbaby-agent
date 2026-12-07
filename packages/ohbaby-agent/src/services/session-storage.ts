@@ -1,7 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { promisify } from "node:util";
+import { resolveSessionToolResultsDir } from "../sandbox/trusted-roots.js";
+import {
+  constants,
+  lstatSync,
+  realpath,
+  realpathSync,
+  type Stats,
+} from "node:fs";
 import type { ToolExecutionEnvironment } from "../core/tool-scheduler/types.js";
 import {
   InvalidSessionStorageIdError,
@@ -15,6 +23,45 @@ import {
   CappedOutputFile,
   type OutputFileSnapshot,
 } from "../utils/capped-output-file.js";
+
+export const realpathNative = promisify(realpath.native);
+
+type StorageEnvironment = Pick<ToolExecutionEnvironment, "trustedRoots">;
+
+function toolResultsDirectory(environment: StorageEnvironment): string {
+  const dir = resolveSessionToolResultsDir(environment.trustedRoots?.() ?? []);
+  if (!dir) throw new Error("Session storage is unavailable");
+  return dir;
+}
+
+/** Read admission must never create a missing directory or follow a redirected owner. */
+export async function verifyToolResultsDirectory(
+  environment: StorageEnvironment,
+): Promise<string> {
+  const dir = toolResultsDirectory(environment);
+  for (const component of [path.dirname(dir), dir]) {
+    if (
+      !(await fs.lstat(component)).isDirectory() ||
+      (await realpathNative(component)) !== component
+    )
+      throw new Error("Session output directory is redirected");
+  }
+  return dir;
+}
+
+export function verifyToolResultsDirectorySync(
+  environment: StorageEnvironment,
+): string {
+  const dir = toolResultsDirectory(environment);
+  for (const component of [path.dirname(dir), dir]) {
+    if (
+      !lstatSync(component).isDirectory() ||
+      realpathSync.native(component) !== component
+    )
+      throw new Error("Session output directory is redirected");
+  }
+  return dir;
+}
 
 /** Use the already prepared owner root; execution session IDs can belong to a child. */
 export async function prepareToolOutputDirectory(

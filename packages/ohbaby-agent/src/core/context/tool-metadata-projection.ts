@@ -2,6 +2,7 @@ import { isStructuredContentText } from "../../utils/structured-content.js";
 import { BASH_OUTPUT_MAX_UNITS } from "../../shell-jobs/foreground-output.js";
 import {
   outputFileNotice,
+  legacyOutputFileNotice,
   type OutputFileSnapshot,
 } from "../../utils/capped-output-file.js";
 import {
@@ -548,27 +549,27 @@ export function formatToolResultContentForModel(
     return full;
 
   const file = recordedOutputFile(input.metadata?.outputFile);
-  const fileNotice =
-    file &&
-    modelOutputFileNotice(file, Math.min(32 * 1024 - 256, maxUnits - 512));
+  const notices = file
+    ? knownModelOutputFileNotices(
+        file,
+        Math.min(32 * 1024 - 256, maxUnits - 512),
+      )
+    : [];
+  const fileNotice = notices[0];
   const bodyBytes = Buffer.byteLength(input.content);
   // New bounded error envelopes carry the file notice inside error.message.
   // Keep the JSON intact when only the projected metadata needs shortening.
-  if (
-    !bash &&
-    bodyBytes <= 32 * 1024 &&
-    fileNotice &&
-    input.content.startsWith("{")
-  ) {
+  if (!bash && bodyBytes <= 32 * 1024 && input.content.startsWith("{")) {
     try {
       const envelope = JSON.parse(input.content) as {
         status?: unknown;
         error?: { message?: unknown };
       } | null;
+      const message = envelope?.error?.message;
       if (
         envelope?.status === "error" &&
-        typeof envelope.error?.message === "string" &&
-        envelope.error.message.endsWith("\n\n" + fileNotice)
+        typeof message === "string" &&
+        (!file || notices.some((notice) => message.endsWith("\n\n" + notice)))
       ) {
         const abortBytes = input.abortedError
           ? Buffer.byteLength(input.abortedError) + 2
@@ -585,10 +586,12 @@ export function formatToolResultContentForModel(
   }
   const log = fileNotice;
   const logSuffix = log ? "\n\n" + log : "";
-  const body =
-    logSuffix && input.content.endsWith(logSuffix)
-      ? input.content.slice(0, -logSuffix.length)
-      : input.content;
+  const oldFooter = notices.find((notice) =>
+    input.content.endsWith("\n\n" + notice),
+  );
+  const body = oldFooter
+    ? input.content.slice(0, -(2 + oldFooter.length))
+    : input.content;
   // Keep scalar cursors and IDs even when a legacy list or structured value is large.
   const reserved = logSuffix + "\n\n" + footerFor(undefined) + "\n\n";
   const block = boundedMetadataBlock(
@@ -684,7 +687,22 @@ export function modelOutputFileNotice(
   file: OutputFileSnapshot,
   maxBytes = 32 * 1024 - 256,
 ): string {
-  const notice = outputFileNotice(file);
+  return boundedNotice(outputFileNotice(file), maxBytes);
+}
+
+export function knownModelOutputFileNotices(
+  file: OutputFileSnapshot,
+  maxBytes = 32 * 1024 - 256,
+): string[] {
+  return [
+    ...new Set([
+      modelOutputFileNotice(file, maxBytes),
+      boundedNotice(legacyOutputFileNotice(file), maxBytes),
+    ]),
+  ];
+}
+
+function boundedNotice(notice: string, maxBytes: number): string {
   return Buffer.byteLength(JSON.stringify(notice)) <= maxBytes
     ? notice
     : "The recorded output path is too long to display.";

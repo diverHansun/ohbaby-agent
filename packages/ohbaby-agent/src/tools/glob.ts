@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { withFileAccess } from "./utils/file-access.js";
+import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
   Tool,
   ToolExecutionResult,
@@ -20,7 +20,7 @@ import {
   normalizeGlobPattern,
 } from "./utils/ripgrep-files.js";
 
-export function createGlobTool(): Tool {
+export function createGlobTool(options: FileReadOptions = {}): Tool {
   return withFileAccess(
     {
       name: "glob",
@@ -117,6 +117,6 @@ export function createGlobTool(): Tool {
       },
     },
     "tree",
-    { cleanupOwner: "tool" },
+    { ...options, cleanupOwner: "tool" },
   );
 }

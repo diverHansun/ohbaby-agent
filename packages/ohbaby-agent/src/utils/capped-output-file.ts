@@ -152,7 +152,8 @@ export class CappedOutputFile {
   }
 }
 
-export function outputFileNotice(file: OutputFileSnapshot): string {
+/** Historical transcript format. Keep byte-for-byte stable. */
+export function legacyOutputFileNotice(file: OutputFileSnapshot): string {
   switch (file.status) {
     case "full":
       return `Full output (${String(file.sizeBytes)} bytes) saved to ${file.path}. Use read or grep to inspect it.`;
@@ -164,5 +165,30 @@ export function outputFileNotice(file: OutputFileSnapshot): string {
       return `Partial output saved to ${file.path} (${file.reason === "size-limit" ? "only the first 10 MiB were saved; output beyond 10 MiB is not in this file" : "stdio capture is incomplete"}). Use read or grep to inspect it.`;
     case "unavailable":
       return "Full output could not be saved; only the displayed output is available.";
+  }
+}
+
+const INSPECT_SAVED_FILE_HINT =
+  "Search with grep(pattern, path), then page with read(file_path, offset, limit).";
+
+const INSPECT_SAVED_PORTION_HINT =
+  "Search the saved portion with grep(pattern, path) or page with read(file_path, offset, limit).";
+
+export function outputFileNotice(file: OutputFileSnapshot): string {
+  switch (file.status) {
+    case "full":
+      return `Full output (${String(file.sizeBytes)} bytes) saved to ${file.path}. ${INSPECT_SAVED_FILE_HINT}`;
+    case "in-progress":
+      return `Output so far (${String(file.sizeBytes)} bytes) is in ${file.path}, and capture is still running. Search with grep(pattern, path) or page with read(file_path, offset, limit), then re-check once it finishes.`;
+    case "partial":
+      if (file.reason === "source-truncated") {
+        return `Partial output (${String(file.sizeBytes)} bytes) saved to ${file.path}; only the tool's truncated preview was available, not the full output. ${INSPECT_SAVED_PORTION_HINT}`;
+      }
+      if (file.reason === "size-limit") {
+        return `Partial output (${String(file.sizeBytes)} bytes) saved to ${file.path}; only the first 10 MiB were kept, and output past 10 MiB is not in this file. ${INSPECT_SAVED_PORTION_HINT}`;
+      }
+      return `Partial output (${String(file.sizeBytes)} bytes) saved to ${file.path}; stdio capture ended early, so later output may be missing. ${INSPECT_SAVED_PORTION_HINT}`;
+    case "unavailable":
+      return "Full output could not be saved. Only the displayed output above is available; do not try to read an output file for this call.";
   }
 }

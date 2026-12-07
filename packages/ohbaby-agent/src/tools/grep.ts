@@ -1,4 +1,4 @@
-import { withFileAccess } from "./utils/file-access.js";
+import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -61,7 +61,7 @@ const STOP_NOTICE: Record<SearchStopReason | "file-limit", string> = {
   "stdout-limit": "Raw ripgrep output exceeded the 16 MiB receive budget.",
 };
 
-export function createGrepTool(): Tool {
+export function createGrepTool(options: FileReadOptions = {}): Tool {
   return withFileAccess(
     {
       name: "grep",
@@ -290,5 +290,6 @@ export function createGrepTool(): Tool {
       },
     },
     "search",
+    options,
   );
 }

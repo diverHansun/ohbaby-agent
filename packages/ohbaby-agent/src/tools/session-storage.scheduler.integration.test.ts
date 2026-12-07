@@ -1,7 +1,8 @@
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBus } from "../bus/index.js";
 import type { ToolCallResult } from "../core/tool-scheduler/types.js";
 import type { TrustPathInput } from "../sandbox/types.js";
@@ -25,7 +26,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-function approvals(): {
+function approvals(tools = createBuiltinTools()): {
   scheduler: ReturnType<typeof createToolScheduler>;
   state: ReturnType<typeof createPermissionState>;
   requests: PermissionInfo[];
@@ -56,7 +57,7 @@ function approvals(): {
         }),
     },
   });
-  for (const tool of createBuiltinTools()) scheduler.register(tool);
+  for (const tool of tools) scheduler.register(tool);
   return {
     scheduler,
     state,
@@ -67,7 +68,7 @@ function approvals(): {
   };
 }
 
-it("lets a child tool persist into the registered owner root and request read approval for its generated output", async () => {
+it("lets a child tool persist into the registered owner root and read its generated output without approval", async () => {
   const workspace = path.join(root, "workspace");
   const storage = path.join(root, "owner");
   const scratch = path.join(storage, "scratch");
@@ -115,9 +116,7 @@ it("lets a child tool persist into the registered owner root and request read ap
     });
     expect(read.status).toBe("success");
     expect(read.output).toContain(names[179]);
-    expect(policy.requests.map((request) => request.name)).toEqual([
-      "external_directory_read",
-    ]);
+    expect(policy.requests).toHaveLength(0);
   } finally {
     await environment.release();
     await sandbox.dispose();
@@ -259,8 +258,9 @@ it.each(["home", "ohbaby", "workspace"])(
         const target = path.join(storage, relative);
         await fs.writeFile(target, "original");
         policy.respond("reject");
+        const controlled = relative.startsWith("tool-results/");
         expect((await run("read", { file_path: target })).status).toBe(
-          "rejected",
+          controlled ? "success" : "rejected",
         );
         expect(
           (
@@ -269,11 +269,12 @@ it.each(["home", "ohbaby", "workspace"])(
               pattern: "original",
             })
           ).status,
-        ).toBe("rejected");
-        expect(policy.requests.map((request) => request.name)).toEqual([
-          "external_directory_read",
-          "external_directory_read",
-        ]);
+        ).toBe(controlled ? "success" : "rejected");
+        expect(policy.requests.map((request) => request.name)).toEqual(
+          controlled
+            ? []
+            : ["external_directory_read", "external_directory_read"],
+        );
         const linked = path.join(scratch, `link_${String(next)}`);
         await fs.symlink(target, linked);
         for (const location of [target, linked]) {
@@ -351,7 +352,7 @@ it.each(["home", "ohbaby", "workspace"])(
             file_path: path.join(storage, "tool-results", "x.txt"),
           })
         ).status,
-      ).toBe("rejected");
+      ).toBe("success");
       expect(
         (
           await run("write", {
@@ -560,6 +561,310 @@ it("shares read approvals for view_image and records a tool failure on a text-on
     expect(failed.media).toBeUndefined();
   } finally {
     await environment.release();
+    await sandbox.dispose();
+  }
+});
+
+async function ownerFixture(): Promise<{
+  workspace: string;
+  records: string;
+  marker: string;
+  sandbox: ReturnType<typeof createHostLocalSandboxManager>;
+  policy: ReturnType<typeof approvals>;
+  tools: ReturnType<typeof createBuiltinTools>;
+  call: (
+    tool: string,
+    params: Record<string, unknown>,
+    session?: string,
+    contextScopeId?: string,
+  ) => Promise<ToolCallResult>;
+}> {
+  const workspace = path.join(root, "workspace");
+  const owner = path.join(root, "owner");
+  const fork = path.join(root, "fork");
+  const records = path.join(owner, "tool-results");
+  const marker = path.join(records, "marker.txt");
+  await fs.mkdir(workspace);
+  await fs.mkdir(path.join(fork, "tool-results"), { recursive: true });
+  await fs.mkdir(records, { recursive: true });
+  await fs.writeFile(marker, "recorded line");
+  const sandbox = createHostLocalSandboxManager(workspace, {
+    initialTrustedRoots: ({ sessionId }) =>
+      Promise.resolve([
+        { kind: "session-storage", path: sessionId === "fork" ? fork : owner },
+      ]),
+  });
+  const tools = createBuiltinTools();
+  const policy = approvals(tools);
+  policy.respond("reject");
+  let counter = 0;
+  async function call(
+    toolName: string,
+    params: Record<string, unknown>,
+    sessionId = "owner",
+    contextScopeId?: string,
+  ): Promise<ToolCallResult> {
+    const environment = await sandbox.acquire({ sessionId, contextScopeId });
+    try {
+      return await policy.scheduler.execute({
+        toolName,
+        params,
+        environment,
+        sessionId,
+        contextScopeId,
+        runId: "run",
+        messageId: "message",
+        callId: String(++counter),
+      });
+    } finally {
+      await environment.release();
+    }
+  }
+  return { workspace, records, marker, sandbox, policy, tools, call };
+}
+
+it("returns 100 correct owner, child and side-chat reads without external approval, while a fork retains its own root", async () => {
+  const { records, marker, call, sandbox, policy } = await ownerFixture();
+  try {
+    for (let i = 0; i < 100; i++) {
+      const session = i % 3 === 1 ? "child" : "owner";
+      const scope = i % 3 === 2 ? "side-chat" : undefined;
+      const result = await call("read", { file_path: marker }, session, scope);
+      expect(result).toMatchObject({
+        status: "success",
+        output: "1: recorded line",
+      });
+    }
+    for (const [name, params] of [
+      ["list", { path: records }],
+      ["glob", { path: records, pattern: "*.txt" }],
+      ["grep", { path: records, pattern: "recorded" }],
+    ] as const) {
+      const result = await call(name, params);
+      expect(result.status).toBe("success");
+      expect(result.output).toContain("marker.txt");
+    }
+    const picture = path.join(records, "input.gif");
+    await fs.copyFile(
+      new URL(
+        "../../../../tests/fixtures/media/first-red.gif",
+        import.meta.url,
+      ),
+      picture,
+    );
+    const photo = await call("view_image", { file_path: picture });
+    expect(photo.status).toBe("success");
+    expect(photo.media).toHaveLength(1);
+    const media = photo.media?.[0];
+    if (!media) throw new Error("Missing image snapshot");
+    expect(path.dirname(media.path)).toBe(path.join(records, "images"));
+    expect((await fs.stat(media.path)).size).toBe(media.byteLength);
+    expect((await fs.readdir(records)).sort()).toEqual([
+      "images",
+      "input.gif",
+      "marker.txt",
+    ]);
+    expect(policy.requests).toHaveLength(0);
+    expect((await call("read", { file_path: marker }, "fork")).status).toBe(
+      "rejected",
+    );
+    expect(policy.requests.map((r) => r.name)).toEqual([
+      "external_directory_read",
+    ]);
+  } finally {
+    await sandbox.dispose();
+  }
+});
+
+it("uses each builtin's consumed field for approval, deny and the omitted search root", async () => {
+  const { marker, records, workspace, call, sandbox, policy } =
+    await ownerFixture();
+  const outside = path.join(root, "outside");
+  try {
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(workspace, "local.txt"), "local");
+    for (const name of ["read", "view_image"]) {
+      expect(
+        (await call(name, { path: marker, file_path: outside })).status,
+      ).toBe("rejected");
+    }
+    for (const name of ["list", "glob", "grep"]) {
+      const pattern = name === "glob" ? "*.txt" : "local";
+      expect(
+        (await call(name, { path: outside, file_path: marker, pattern }))
+          .status,
+      ).toBe("rejected");
+      const result = await call(name, { file_path: records, pattern });
+      expect(result.status).toBe("success");
+      expect(result.output).toContain("local.txt");
+      policy.state.addSessionRule("owner", {
+        tool: name,
+        scope: "session",
+        decision: "deny",
+        pattern: records,
+      });
+      expect(
+        (await call(name, { path: records, file_path: outside, pattern })).error
+          ?.type,
+      ).toBe("PermissionDeniedError");
+    }
+    expect(policy.requests.map((r) => r.name)).toEqual(
+      Array(5).fill("external_directory_read"),
+    );
+  } finally {
+    await sandbox.dispose();
+  }
+});
+
+it.each(["external_directory_read", "external_directory"])(
+  "rejects recursive reads covered by a %s descendant deny after prior parent approval",
+  async (tool) => {
+    const { records, marker, call, sandbox, policy } = await ownerFixture();
+    try {
+      const lease = await sandbox.acquire("owner");
+      await lease.trustPath({ kind: "external-read-approved", path: records });
+      await lease.release();
+      for (const suffix of [
+        "-other/**",
+        "/**/private/*.txt",
+        "/secret*",
+        "/**",
+      ]) {
+        policy.state.clearSession("owner");
+        policy.state.addSessionRule("owner", {
+          tool,
+          scope: "session",
+          decision: "allow",
+          pattern: records + "/**",
+        });
+
+        policy.state.addSessionRule("owner", {
+          tool,
+          scope: "session",
+          decision: "deny",
+          pattern: records + suffix,
+        });
+        for (const name of ["list", "grep", "glob"]) {
+          const result = await call(name, {
+            path: records,
+            pattern: name === "grep" ? "recorded" : "*.txt",
+          });
+          if (suffix.startsWith("-")) expect(result.status).toBe("success");
+          else
+            expect(result).toMatchObject({
+              status: "rejected",
+              error: { type: "PermissionDeniedError" },
+            });
+        }
+        const single = await call("read", { file_path: marker });
+        expect(single.status).toBe(suffix === "/**" ? "rejected" : "success");
+      }
+      expect(policy.requests).toHaveLength(0);
+    } finally {
+      await sandbox.dispose();
+    }
+  },
+);
+
+it("still enforces explicit approval and tool-level deny on a registered owner read", async () => {
+  const { marker, call, sandbox, policy, tools } = await ownerFixture();
+  try {
+    const read = tools.find((t) => t.name === "read");
+    if (!read) throw new Error("Missing builtin read");
+    Object.defineProperty(read, "requireExplicitApproval", { value: true });
+    expect((await call("read", { file_path: marker })).status).toBe("rejected");
+    expect(policy.requests.map((info) => info.name)).toEqual(["read"]);
+    policy.state.addSessionRule("owner", {
+      tool: "read",
+      scope: "session",
+      decision: "deny",
+    });
+    expect((await call("read", { file_path: marker })).error?.type).toBe(
+      "PermissionDeniedError",
+    );
+    expect(policy.requests).toHaveLength(1);
+  } finally {
+    await sandbox.dispose();
+  }
+});
+
+it.each(["read", "view_image"])(
+  "%s validates the opened handle before consuming any bytes",
+  async (name) => {
+    const { marker, records, call, sandbox, policy } = await ownerFixture();
+    const other = path.join(records, "other");
+    await fs.writeFile(other, "different file");
+    // Simulate the OS returning a different file identity at open. This keeps the
+    // test deterministic and exercises the actual tool's opened-handle check.
+    const handle = await fs.open(other, "r");
+    const close = vi.spyOn(handle, "close");
+    const read = vi.spyOn(handle, "read");
+    const open = vi.spyOn(fs, "open").mockResolvedValueOnce(handle);
+    try {
+      const result = await call(name, { file_path: marker });
+      expect(result.error?.message).toContain(
+        "changed before it could be opened",
+      );
+      const flags = open.mock.calls[0]?.[1];
+      expect(typeof flags).toBe("number");
+      if (process.platform !== "win32")
+        expect(Number(flags) & constants.O_NOFOLLOW).toBe(constants.O_NOFOLLOW);
+      expect(read).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(policy.requests).toHaveLength(0);
+    } finally {
+      open.mockRestore();
+      await handle.close();
+      await sandbox.dispose();
+    }
+  },
+);
+
+it("asks before following file and directory redirects or an unverified results root", async () => {
+  const { records, workspace, call, sandbox, policy } = await ownerFixture();
+  try {
+    const external = path.join(workspace, "example.txt");
+    await fs.writeFile(external, "workspace fixture");
+    const alias = path.join(records, "linked.txt");
+    await fs.symlink(external, alias);
+    for (const name of ["read", "view_image"]) {
+      const result = await call(name, { file_path: alias });
+      expect(result.status).toBe("rejected");
+    }
+    expect((await call("list", { path: records })).output).not.toContain(
+      "linked.txt",
+    );
+    await fs.rename(records, records + "-original");
+    await fs.symlink(workspace, records, "junction");
+    const result = await call("list", { path: records });
+    expect(result.status).toBe("rejected");
+    expect(policy.requests.map((r) => r.name)).toEqual(
+      Array(3).fill("external_directory_read"),
+    );
+  } finally {
+    await sandbox.dispose();
+  }
+});
+
+it("applies a path deny to the caller's relative spelling as well as the resolved owner file", async () => {
+  const { marker, workspace, policy, call, sandbox } = await ownerFixture();
+  const relative = path.relative(workspace, marker);
+  try {
+    for (const pattern of [relative, marker]) {
+      policy.state.clearSession("owner");
+      policy.state.addSessionRule("owner", {
+        tool: "external_directory_read",
+        scope: "session",
+        decision: "deny",
+        pattern: pattern.replaceAll("\\", "/"),
+      });
+      expect(
+        (await call("read", { file_path: relative, path: workspace })).error
+          ?.type,
+      ).toBe("PermissionDeniedError");
+    }
+    expect(policy.requests).toHaveLength(0);
+  } finally {
     await sandbox.dispose();
   }
 });

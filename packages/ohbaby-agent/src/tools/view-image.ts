@@ -2,11 +2,11 @@ import type { Tool } from "../core/tool-scheduler/index.js";
 import { imageLimitsFor, prepareImage } from "../services/prepare-image.js";
 import { writeSessionMedia } from "../services/session-media.js";
 import { resolvePathForExisting } from "./utils/context.js";
-import { withFileAccess } from "./utils/file-access.js";
+import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import { getStringParam } from "./utils/params.js";
 import { FILE_PATH_SCHEMA, readBoundedFile } from "./utils/text-files.js";
 
-export function createViewImageTool(): Tool {
+export function createViewImageTool(options: FileReadOptions = {}): Tool {
   return withFileAccess(
     {
       name: "view_image",
@@ -28,11 +28,14 @@ export function createViewImageTool(): Tool {
           context,
           getStringParam(params, "file_path"),
         );
+        const identity = context.environment?.expectedReadIdentity?.(path);
         const bytes = await readBoundedFile(
           path,
           64 * 1024 * 1024,
           "Image input",
           context.signal,
+          undefined,
+          identity && { noFollow: true, expectedDeviceInode: identity },
         );
         const image = await prepareImage(
           bytes,
@@ -51,5 +54,6 @@ export function createViewImageTool(): Tool {
       },
     },
     "read",
+    options,
   );
 }

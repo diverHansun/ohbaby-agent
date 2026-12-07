@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  Tool,
   ToolCommandContext,
   ToolExecutionContext,
   ToolExecutionResult,
@@ -10,6 +11,9 @@ import type {
 import type { TrustedRoot } from "../sandbox/trusted-roots.js";
 import type { SearchProvider } from "../services/search-providers/index.js";
 import { createMcpResourceTool } from "../mcp/integration/resource-prompt-tools.js";
+import { createBuiltinTools } from "./builtin.js";
+import { createToolScheduler } from "../core/tool-scheduler/index.js";
+import { createBus } from "../bus/index.js";
 import { createListTool } from "./list.js";
 import { createGlobTool } from "./glob.js";
 import { createWebTools } from "./web.js";
@@ -53,6 +57,43 @@ describe("tool display output persistence", () => {
     vi.restoreAllMocks();
     await fs.rm(root, { recursive: true, force: true });
   });
+  async function executeAfterOwnerRead(
+    tool: Tool,
+    params: Record<string, unknown>,
+  ): Promise<ToolExecutionResult> {
+    const directory = path.join(storage, "tool-results");
+    await fs.mkdir(directory);
+    const marker = path.join(directory, "prior.txt");
+    await fs.writeFile(marker, "previous result");
+    const scheduler = createToolScheduler({
+      bus: createBus(),
+      permission: { ask: () => Promise.resolve("once") },
+    });
+    for (const builtin of createBuiltinTools()) scheduler.register(builtin);
+    scheduler.register(tool);
+    const request = {
+      sessionId: context.sessionId,
+      runId: "run",
+      messageId: context.messageId,
+      environment: context.environment,
+    };
+    const read = await scheduler.execute({
+      ...request,
+      callId: "prior",
+      toolName: "read",
+      params: { file_path: marker },
+    });
+    expect(read.output).toBe("1: previous result");
+    const result = await scheduler.execute({
+      ...request,
+      callId: "next",
+      toolName: tool.name,
+      params,
+    });
+    expect(result.status).toBe("success");
+    return result;
+  }
+
   function savedPath(result: ToolExecutionResult): string {
     expect(result.metadata?.outputFile).toMatchObject({ status: "full" });
     const file = (result.metadata?.outputFile as { path: string }).path;
@@ -82,10 +123,10 @@ describe("tool display output persistence", () => {
           ],
         }),
     });
-    const result = await tool.execute(
-      { server: "docs", uri: "memo://files" },
-      context,
-    );
+    const result = await executeAfterOwnerRead(tool, {
+      server: "docs",
+      uri: "memo://files",
+    });
     const dir = path.join(storage, "tool-results");
     const files = await fs.readdir(dir);
     expect(files).toContain("images");
@@ -161,6 +202,88 @@ describe("tool display output persistence", () => {
       stopReason: "match-limit",
     });
   });
+  it(
+    "clips 100 glob and list previews only for the explicit owner root",
+    { timeout: 30000 },
+    async () => {
+      const directory = path.join(storage, "tool-results");
+      await fs.mkdir(directory);
+      const names = Array.from(
+        { length: 350 },
+        (_, i) => String(i).padStart(3, "0") + "A".repeat(182),
+      );
+      for (const parent of [directory, workspace]) {
+        await Promise.all(
+          names.map((name) => fs.writeFile(path.join(parent, name), "")),
+        );
+      }
+      const scheduler = createToolScheduler({ bus: createBus() });
+      for (const tool of createBuiltinTools()) scheduler.register(tool);
+      const expectedNotice =
+        "Output truncated to fit the context limit; not saved to a new file because it already comes from tool-results/. Narrow your grep/glob/list target or page the file with read(file_path, offset, limit).";
+      for (let i = 0; i < 100; i++) {
+        const toolName = i % 2 === 0 ? "glob" : "list";
+        const request = {
+          sessionId: "child",
+          messageId: "m",
+          callId: String(i),
+          toolName,
+          environment: context.environment,
+          params: { path: directory, pattern: "*", limit: 350 },
+        };
+        const bounded = await scheduler.execute(request);
+        expect(bounded.status).toBe("success");
+        expect(bounded.metadata).toMatchObject({ displayLimited: true });
+        expect(bounded.metadata?.outputFile).toBeUndefined();
+        expect(bounded.output?.endsWith("\n\n" + expectedNotice)).toBe(true);
+        expect(Buffer.byteLength(bounded.output ?? "")).toBeLessThanOrEqual(
+          65536,
+        );
+      }
+      expect((await fs.readdir(directory)).sort()).toEqual(names);
+      for (const toolName of ["glob", "list"]) {
+        // An ignored alias does not turn an omitted search root into an exempt call.
+        const result = await scheduler.execute({
+          sessionId: "child",
+          messageId: "m",
+          callId: "ordinary-" + toolName,
+          toolName,
+          environment: context.environment,
+          params: { file_path: directory, limit: 350, pattern: "*" },
+        });
+        expect(result.status).toBe("success");
+        expect(await fs.readFile(savedPath(result), "utf8")).toContain(
+          names[349],
+        );
+      }
+    },
+  );
+  it("replaces the display note when adding metadata pushes a list preview past the outer limit", async () => {
+    const dir = path.join(storage, "tool-results");
+    await fs.mkdir(dir);
+    const names = Array.from(
+      { length: 350 },
+      (_, i) => String(i).padStart(3, "0") + "路".repeat(65),
+    );
+    await Promise.all(
+      names.map((name) => fs.writeFile(path.join(dir, name), "")),
+    );
+    const scheduler = createToolScheduler({ bus: createBus() });
+    for (const tool of createBuiltinTools()) scheduler.register(tool);
+    const result = await scheduler.execute({
+      sessionId: "s",
+      messageId: "m",
+      callId: "double",
+      toolName: "list",
+      params: { path: dir, limit: 350 },
+      environment: context.environment,
+    });
+    expect(result.metadata?.displayLimited).toBe(true);
+    expect(result.output).toContain("this read already targets tool-results/");
+    expect(result.output?.split("not saved to a new file")).toHaveLength(2);
+    expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(32768);
+    expect((await fs.readdir(dir)).sort()).toEqual(names);
+  });
   it.each(["web_search", "web_fetch"])(
     "saves %s provider-acquired content exactly",
     async (name) => {
@@ -183,11 +306,11 @@ describe("tool display output persistence", () => {
         loadConfig: () => ({ providerId: "fixture", apiKey: "fixture" }),
       }).find((tool) => tool.name === name);
       if (!tool) throw new Error("Missing web tool");
-      const result = await tool.execute(
+      const result = await executeAfterOwnerRead(
+        tool,
         name === "web_search"
           ? { query: "fixture" }
           : { urls: ["https://example.com"] },
-        context,
       );
       expect(await fs.readFile(savedPath(result), "utf8")).toBe(
         (name === "web_search"
@@ -226,7 +349,7 @@ describe("tool display output persistence", () => {
       status: "partial",
       reason: "size-limit",
     });
-    expect(result.output).toContain("Partial output saved");
+    expect(result.output).toContain("Partial output (10485760 bytes) saved");
     expect(result.output).not.toContain("Full output");
     const file = (result.metadata?.outputFile as { path: string }).path;
     const bytes = await fs.readFile(file);

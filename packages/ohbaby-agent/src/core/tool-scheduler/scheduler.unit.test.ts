@@ -20,7 +20,11 @@ import { createBus, type BusInstance } from "../../bus/index.js";
 import type { SpawnCommand } from "../../tools/bash.js";
 import { createBuiltinTools } from "../../tools/index.js";
 import type { ResourceAccess } from "./resources.js";
-import { withToolAdmission, type ToolAdmission } from "./tool-admission.js";
+import {
+  trustedToolAdmission,
+  withToolAdmission,
+  type ToolAdmission,
+} from "./tool-admission.js";
 import { DEFAULT_TOOL_SCHEDULER_CONFIG } from "./constants.js";
 import { ShellJobRegistry } from "../../shell-jobs/registry.js";
 import type { PreflightResult } from "../../sandbox/index.js";
@@ -337,6 +341,7 @@ describe("ToolScheduler", () => {
         ["mcp_failing", "small error", true, false],
       ] as const) {
         const metadata = {
+          spillExempt: true,
           source: "mcp",
           server: "s",
           outputFile: reuse
@@ -4160,4 +4165,157 @@ describe("ToolScheduler", () => {
     expect(execute).toHaveBeenCalledTimes(1);
     expect(started).toEqual(["write_1"]);
   });
+});
+
+function builtinRead(tools = createBuiltinTools()): Tool {
+  const read = tools.find((tool) => tool.name === "read");
+  if (!read) throw new Error("Missing builtin read");
+  return read;
+}
+
+it("limits 100 oversized owner output previews, including escaped errors, without a second text file", async () => {
+  const storage = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "owner-output-")),
+  );
+  const dir = path.join(storage, "tool-results");
+  const target = path.join(dir, "source.txt");
+  const environment: ToolExecutionEnvironment = {
+    ...createFakeEnvironment(storage),
+    trustedRoots: () => [{ kind: "session-storage" as const, path: storage }],
+  };
+  const notice =
+    "Output truncated to fit the context limit; not saved to a new file because this read already targets tool-results/. Narrow grep(pattern, path) or page the original file with read(file_path, offset, limit).";
+  try {
+    await fs.mkdir(dir);
+    await fs.writeFile(target, "original");
+    const { scheduler } = createScheduler();
+    const read = builtinRead();
+    // Force sizes a real paged read deliberately avoids. Keep actual admission and scheduler wiring.
+    const oversized = '界"\\\n'.repeat(30_000);
+    read.execute = (_params, context): ToolExecutionResult => {
+      expect(context.spillExempt).toBe(true);
+      if (Number(context.callId) % 2) throw new Error(oversized);
+      return { output: oversized };
+    };
+    scheduler.register(read);
+    for (let i = 0; i < 100; i++) {
+      const result = await scheduler.execute({
+        sessionId: "owner",
+        runId: "run",
+        callId: String(i),
+        messageId: "m",
+        toolName: "read",
+        params: { file_path: target },
+        environment,
+      });
+      expect(result.status).toBe(i % 2 ? "error" : "success");
+      const body = toolResultBaseContent(result);
+      expect(
+        (result.error?.message ?? result.output)?.endsWith("\n\n" + notice),
+      ).toBe(true);
+      expect(result.metadata?.outputFile).toBeUndefined();
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(32 * 1024);
+      expect(
+        Buffer.byteLength(
+          formatToolResultContentForModel({
+            tool: "read",
+            content: body,
+            metadata: result.metadata,
+          }),
+        ),
+      ).toBeLessThanOrEqual(64 * 1024);
+    }
+    expect(await fs.readdir(dir)).toEqual(["source.txt"]);
+  } finally {
+    await fs.rm(storage, { recursive: true, force: true });
+  }
+});
+
+it("limits the owner capability to the five registered implementations and resolves standalone read access once", async () => {
+  const workspace = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "file-admission-")),
+  );
+  try {
+    const builtin = createBuiltinTools();
+    expect(
+      builtin
+        .filter((tool) => trustedToolAdmission(tool)?.toolResultsReadOnly)
+        .map((tool) => [tool.name, trustedToolAdmission(tool)?.pathParam]),
+    ).toEqual([
+      ["read", "file_path"],
+      ["view_image", "file_path"],
+      ["list", "path"],
+      ["glob", "path"],
+      ["grep", "path"],
+    ]);
+    const read = builtinRead(builtin);
+    expect(trustedToolAdmission({ ...read })).toBeUndefined();
+    const environment = createFakeEnvironment(workspace);
+    const resolve = vi.spyOn(environment, "resolvePathForExisting");
+    await fs.writeFile(path.join(workspace, "file"), "body");
+    expect(
+      (
+        await read.execute(
+          { file_path: "file" },
+          {
+            callId: "1",
+            sessionId: "s",
+            messageId: "m",
+            signal: new AbortController().signal,
+            environment,
+          },
+        )
+      ).output,
+    ).toBe("1: body");
+    expect(resolve).toHaveBeenCalledTimes(2); // One access resolution and one actual read.
+  } finally {
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("keeps scoped replacements and external tool implementations on the ordinary approval path", async () => {
+  const storage = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "scoped-results-")),
+  );
+  const target = path.join(storage, "tool-results", "a");
+  const environment: ToolExecutionEnvironment = {
+    ...createFakeEnvironment(storage),
+    trustedRoots: () => [{ kind: "session-storage" as const, path: storage }],
+  };
+  const genuine = builtinRead();
+  let override: Tool | undefined;
+  const ask = vi.fn<PermissionPort["ask"]>().mockResolvedValue("reject");
+  const scheduler = createToolScheduler({
+    bus: createBus(),
+    resolveScopedTool: () => override,
+    permission: { ask },
+  });
+  scheduler.register(genuine);
+  try {
+    await fs.mkdir(path.dirname(target));
+    await fs.writeFile(target, "a");
+    const sources = ["module", "skill", "builtin", "mcp"] as const;
+    const replacements = [
+      ...sources.map((source) =>
+        createTool({ name: "read", source, category: "readonly" }),
+      ),
+      builtinRead(),
+    ];
+    for (const [i, replacement] of replacements.entries()) {
+      override = replacement;
+      const result = await scheduler.execute({
+        sessionId: "owner",
+        runId: "run",
+        callId: String(i),
+        messageId: "m",
+        toolName: "read",
+        params: { file_path: target },
+        environment,
+      });
+      expect(result.status).toBe("rejected");
+      expect(ask.mock.lastCall?.[0].toolName).toBe("external_directory_read");
+    }
+  } finally {
+    await fs.rm(storage, { recursive: true, force: true });
+  }
 });
