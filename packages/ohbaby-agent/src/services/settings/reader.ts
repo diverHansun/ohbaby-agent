@@ -7,7 +7,10 @@ import type {
 import type { AgentManager } from "../../agents/manager.js";
 import { redactSettingsError } from "../../config/secrets/redaction.js";
 export { redactSettingsError } from "../../config/secrets/redaction.js";
-import type { McpManager } from "../../mcp/index.js";
+import {
+  placeholderMcpToolDescription,
+  type McpManager,
+} from "../../mcp/index.js";
 import type { SkillRegistry } from "../../skill/registry.js";
 
 /** Internal backend capability; HTTP only, outside the UI/JSON-RPC client contract. */
@@ -31,7 +34,12 @@ export async function readSettingsMcpStatus(
       .filter((tool) => tool.mcpServer === name)
       .map((tool) => ({
         name: tool.name,
-        description: tool.description,
+        // The page shows nothing rather than the placeholder the model gets.
+        description:
+          tool.description ===
+          placeholderMcpToolDescription(name, tool.mcpToolName)
+            ? ""
+            : tool.description,
         mcpToolName: tool.mcpToolName,
       }));
     return {

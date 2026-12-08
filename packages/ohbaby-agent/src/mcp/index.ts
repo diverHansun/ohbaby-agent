@@ -8,6 +8,7 @@ export {
 } from "./errors.js";
 export {
   adaptMcpTool,
+  placeholderMcpToolDescription,
   transformMcpResult,
 } from "./integration/tool-adapter.js";
 export {

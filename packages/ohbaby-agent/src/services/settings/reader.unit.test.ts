@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { redactSettingsError } from "./reader.js";
+import { readSettingsMcpStatus, redactSettingsError } from "./reader.js";
 import type { McpServerConfig } from "../../config/mcp/types.js";
+import {
+  placeholderMcpToolDescription,
+  type McpManager,
+} from "../../mcp/index.js";
 
 const common = { enabled: true, trust: false, timeout: 1000 };
 
@@ -151,4 +155,45 @@ describe("settings error redaction", () => {
       expect(message).toMatch(/Failed request|Authentication rejected/);
     },
   );
+});
+
+function mcpManager(
+  tools: readonly { mcpToolName: string; description: string }[],
+): McpManager {
+  const stub = {
+    getAllTools: (): Promise<unknown> =>
+      Promise.resolve(
+        tools.map((tool) => ({
+          ...tool,
+          name: `time__${tool.mcpToolName}`,
+          mcpServer: "time",
+        })),
+      ),
+    getStatus: (): Promise<unknown> =>
+      Promise.resolve({ time: { status: "connected" } }),
+    getServerDetails: (): Promise<unknown> =>
+      Promise.resolve([
+        { name: "time", origin: "global", config: { enabled: true } },
+      ]),
+    getUnsupportedServerDetails: (): Promise<unknown> => Promise.resolve([]),
+  };
+  return stub as unknown as McpManager;
+}
+
+describe("readSettingsMcpStatus", () => {
+  it("leaves out the placeholder a tool without a description gets", async () => {
+    const [server] = await readSettingsMcpStatus(
+      mcpManager([
+        { mcpToolName: "now", description: "Current time." },
+        {
+          mcpToolName: "convert",
+          description: placeholderMcpToolDescription("time", "convert"),
+        },
+      ]),
+    );
+    expect(server.tools.map((tool) => tool.description)).toEqual([
+      "Current time.",
+      "",
+    ]);
+  });
 });

@@ -308,7 +308,7 @@
 |                                                                             [x]  |
 +-----------------------------+----------------------------------------------------+
 |                             |  Models                            [Add model]     |
-| | Models                    |   MY-PROVIDER                              [..]  |  <- provider 组标题：小号大写，hover 出现组菜单
+| | Models                    |   my-provider                              [..]  |  <- provider 组标题：12px 常规大小写，hover 出现组菜单
 |   MCP                       |   model-x  Work                       Default    |  <- 模型名 + 备注（--text-muted）；当前默认写 Default
 |   Skills                    |   ---------------------------------------------- |
 |   Web search                |   model-x  Personal                        [..]  |  <- hover 出现行菜单
@@ -351,8 +351,12 @@ MCP 列表与只读详情：
 | > local-tool                          Off       |
 +--------------------------------------------------+
 
-原地展开的详情按行显示：Transport、Command + Args 或已脱敏 URL、Environment / Headers 名称、
-Start in、Timeout (ms)、Trust、Include / Exclude tools，以及实际连接的 Status、失败原因和 Tools。
+原地展开的详情按行显示：失败时最先一行 Reason（去掉"Failed to connect to MCP server"前缀），
+然后是 Transport、Command（command 与 args 拼成一整行，只在参数之间换行）或已脱敏 URL、Start in、
+Environment / Headers 名称、Include / Exclude tools、Timeout（秒）、Approval（Ask every time /
+Follows permission mode，对应 trust），最后是 Tools。行上已有状态，详情不再重复 Status。
+Tools 每个工具一行：名字加描述第一行，超出用省略号；点一个工具原地展开完整描述，没有描述的只显示名字。
+超过 10 个工具时先显示 10 个，下面一个纯文字 Show all（悬停只加深字色，无背景）。
 没有值的可选项不显示。配置使用普通文本，不使用输入框或开关；详情不用额外卡片包裹。
 ```
 

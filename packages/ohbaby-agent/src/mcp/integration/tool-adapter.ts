@@ -145,6 +145,14 @@ function finishResult(
   return { metadata, ...joinedMcpContent(blocksWithStructuredText) };
 }
 
+/** What a tool without its own description tells the model. */
+export function placeholderMcpToolDescription(
+  serverName: string,
+  toolName: string,
+): string {
+  return `MCP tool ${serverName}.${toolName}`;
+}
+
 export function adaptMcpTool(
   mcpTool: McpToolDefinition,
   client: McpClientLike,
@@ -158,7 +166,8 @@ export function adaptMcpTool(
     },
     category,
     description:
-      mcpTool.description ?? `MCP tool ${client.name}.${mcpTool.name}`,
+      mcpTool.description ??
+      placeholderMcpToolDescription(client.name, mcpTool.name),
     isTrusted: client.config.trust,
     mcpAnnotations: mcpTool.annotations,
     mcpServer: client.name,

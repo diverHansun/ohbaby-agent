@@ -193,7 +193,7 @@
   outline-offset: 2px;
 }
 
-/* Provider groups: a small uppercase label, its menu revealed on hover. */
+/* Provider groups: a small sentence-case label, its menu revealed on hover. */
 .ohb-settings-group {
   margin-top: 16px;
 }
@@ -202,12 +202,10 @@
   align-items: center;
   color: var(--text-dim);
   display: flex;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   height: 28px;
   justify-content: space-between;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
 .ohb-settings-hover-action {
@@ -686,7 +684,7 @@
 .ohb-mcp-config {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   margin: 0;
 }
 
@@ -694,6 +692,7 @@
   display: grid;
   font-size: 13px;
   gap: 12px;
+  line-height: 1.5;
   grid-template-columns: 120px minmax(0, 1fr);
 }
 
@@ -720,41 +719,103 @@
   overflow-wrap: anywhere;
 }
 
+/* Lines break between arguments, not after the "-" inside one; a word
+   longer than the line still wraps inside itself. */
+.ohb-mcp-command > span {
+  display: inline-block;
+  max-width: 100%;
+}
+
 .ohb-mcp-error {
   color: var(--danger-ink);
   overflow-wrap: anywhere;
 }
 
 .ohb-mcp-tools {
-  margin-top: 12px;
+  margin-top: 18px;
 }
 
 .ohb-mcp-tools h4 {
-  color: var(--text-dim);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.05em;
   margin: 0 0 6px;
-  text-transform: uppercase;
 }
 
 .ohb-mcp-tools ul {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   list-style: none;
-  margin: 0;
+  margin: 0 0 0 -6px;
   padding: 0;
 }
 
-.ohb-mcp-tools li {
+/* One line per tool: name, then the first line of its description. */
+.ohb-mcp-tool {
+  align-items: baseline;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: inherit;
   display: flex;
-  flex-direction: column;
+  font: inherit;
   font-size: 13px;
-  gap: 1px;
+  gap: 12px;
+  min-height: 28px;
+  padding: 5px 6px;
+  text-align: left;
+  width: 100%;
 }
 
-.ohb-mcp-tools li span,
+button.ohb-mcp-tool {
+  cursor: pointer;
+}
+
+button.ohb-mcp-tool:hover {
+  background: var(--bg-hover);
+}
+
+.ohb-mcp-tool-name {
+  color: var(--text);
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ohb-mcp-tool-description {
+  color: var(--text-muted);
+  flex: 1;
+  line-height: 1.45;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ohb-mcp-tool.is-open .ohb-mcp-tool-description {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+/* Plain text: the label only darkens a little on hover, no background. */
+.ohb-mcp-show-all {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  margin-top: 4px;
+  padding: 2px 0;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.ohb-mcp-show-all:hover {
+  color: var(--text-muted);
+}
+
 .ohb-skill-details p {
   color: var(--text-muted);
   font-size: 13px;
@@ -774,6 +835,20 @@
   .ohb-mcp-config-row {
     gap: 2px;
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Too narrow for both on one line: the description goes underneath. */
+  .ohb-mcp-tool {
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .ohb-mcp-tool-name {
+    max-width: 100%;
+  }
+
+  .ohb-mcp-tool-description {
+    width: 100%;
   }
 
   .ohb-about-value {

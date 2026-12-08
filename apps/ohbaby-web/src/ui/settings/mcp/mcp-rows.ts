@@ -82,3 +82,46 @@ export function transportLabel(
 ): string {
   return TRANSPORTS[transport];
 }
+
+/**
+ * The stdio launch as one command line, the way it would be typed. An
+ * argument with spaces or quotes is single-quoted so its bounds stay visible.
+ */
+export function commandLine(
+  command: string,
+  args: readonly string[] = [],
+): string {
+  return commandWords(command, args).join(" ");
+}
+
+/** The words of `commandLine`, each already quoted. */
+export function commandWords(
+  command: string,
+  args: readonly string[] = [],
+): string[] {
+  return [command, ...args].map(shellWord);
+}
+
+function shellWord(word: string): string {
+  if (word !== "" && !/[\s'"\\]/u.test(word)) return word;
+  return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/** Milliseconds as seconds: 60000 → `60 s`, 1500 → `1.5 s`. */
+export function timeoutLabel(ms: number): string {
+  return `${String(Number((ms / 1000).toFixed(2)))} s`;
+}
+
+/** What `trust` means for tool calls (`requireExplicitApproval: !trust`). */
+export function approvalLabel(trust: boolean): string {
+  return trust ? "Follows permission mode" : "Ask every time";
+}
+
+/**
+ * The failure without the "Failed to connect to MCP server "x":" lead-in;
+ * the row already says the server failed.
+ */
+export function failureReason(name: string, error: string): string {
+  const lead = `Failed to connect to MCP server "${name}": `;
+  return error.startsWith(lead) ? error.slice(lead.length) : error;
+}

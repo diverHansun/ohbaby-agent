@@ -268,10 +268,9 @@
 .ohb-tool-details section > span {
   color: var(--text-dim);
   display: block;
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
+  font-weight: 500;
   margin-bottom: 4px;
-  text-transform: uppercase;
 }
 
 .ohb-tool-details pre {
