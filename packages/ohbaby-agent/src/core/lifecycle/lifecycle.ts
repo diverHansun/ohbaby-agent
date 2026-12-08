@@ -20,11 +20,14 @@ import {
   ProviderStreamInterruptedError,
   ToolCallParseError,
   providerErrorDetail,
+  rejectedMediaKind,
   streamResponse,
   resolvePreparedRequestSettings,
 } from "ohbaby-llm";
 import type {
+  MediaCapabilities,
   ModelMessage,
+  ModelOrigin,
   ModelResponseSnapshot,
   ParsedToolCall,
   TokenUsage,
@@ -111,6 +114,33 @@ interface ModelStepParams {
   readonly environment?: LifecycleSessionParams["environment"];
   readonly isSubagent?: boolean;
   readonly maxSteps?: number;
+}
+
+function modelOriginFor(
+  runModel: ModelStepParams["runModel"],
+  model: string,
+): ModelOrigin {
+  const config = runModel.client.config;
+  return {
+    provider: config.provider,
+    model,
+    protocol: config.interfaceProvider,
+    endpoint: config.baseUrl,
+  };
+}
+
+function requestHasMediaKind(
+  request: PreparedModelRequest,
+  kind: keyof MediaCapabilities,
+): boolean {
+  const type = { image: "image_url", audio: "input_audio", video: "video_url" }[
+    kind
+  ];
+  return request.messages.some(
+    ({ content }) =>
+      typeof content !== "string" &&
+      content?.some((part) => part.type === type),
+  );
 }
 
 function getTextContent(message: ModelResponseSnapshot): string {
@@ -618,10 +648,11 @@ export class Lifecycle {
         "MessageStreamInterruptedError",
       );
     let forceRecoveryStep: number | undefined;
+    const recoveredMediaKinds = new Set<keyof MediaCapabilities>();
     let promptSnapshot: AgentRunPromptSnapshot | undefined;
     const activeReasoningByMessageId = new Map<string, string>();
 
-    for (let step = 1; step <= maxSteps; step += 1) {
+    steps: for (let step = 1; step <= maxSteps; step += 1) {
       if (params.signal?.aborted) {
         if (pendingStepRetry) {
           await recordRetryInterruption(pendingStepRetry.assistantMessageId);
@@ -814,107 +845,7 @@ export class Lifecycle {
         signal: params.signal,
       };
       let stepResult: StepResult;
-      try {
-        stepResult = yield* this.runModelStep({
-          assistantMessageId,
-          request: prepared.request,
-          params: runParams,
-          parentMessageId,
-          step,
-          priorFailedAttempts: failedStepAttempts,
-          onRetry,
-        });
-      } catch (error) {
-        if (await waitForStepRetry(error, params.signal)) {
-          pendingStepRetry = { prepared, assistantMessageId };
-          step -= 1;
-          continue;
-        }
-        if (isRuntimeInputSnapshotChanged(error) && ++staleInputRetries <= 3) {
-          step -= 1;
-          continue;
-        }
-        const failure = providerFailure(error);
-        if (failure || !isContextOverflowError(error)) {
-          usage = aggregateTokenUsage(usage, undefined);
-          finalResponse = failure?.finalResponse ?? getErrorMessage(error);
-          yield this.createTurnEndEvent({
-            contextScopeId: params.contextScopeId,
-            finishReason: "error",
-            prepared,
-            sessionId: params.sessionId,
-            step,
-          });
-          return {
-            success: false,
-            failureCause: error,
-            finishReason: "error",
-            finalResponse,
-            terminalReason: failure?.terminalReason,
-            toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
-            usage,
-          };
-        }
-
-        if (forceRecoveryStep === step) {
-          const overflowMessage =
-            "Context overflow after forced compaction retry";
-          yield this.createTurnEndEvent({
-            contextScopeId: params.contextScopeId,
-            finishReason: "error",
-            prepared,
-            sessionId: params.sessionId,
-            step,
-          });
-          return {
-            success: false,
-            finishReason: "error",
-            finalResponse: overflowMessage,
-            terminalReason: "context_overflow",
-            ...savedPartial,
-            toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
-            usage,
-          };
-        }
-        // Input admission may restart this step; it must not renew recovery.
-        forceRecoveryStep = step;
-
-        assistantMessageId = randomUUID();
-        prepared = yield* this.prepareStepWithProgress({
-          ...stepInput,
-          reminderAnchorId: assistantMessageId,
-          force: true,
-        });
-        yield this.createContextPreparedEvent({
-          contextScopeId: params.contextScopeId,
-          prepared,
-          sessionId: params.sessionId,
-          step,
-        });
-        const recoveryFailure = params.signal?.aborted
-          ? { message: finalResponse, terminalReason: "cancelled" as const }
-          : contextPreparationFailure(prepared, true);
-        if (recoveryFailure) {
-          finalResponse = recoveryFailure.message;
-          yield this.createTurnEndEvent({
-            contextScopeId: params.contextScopeId,
-            finishReason: "error",
-            prepared,
-            sessionId: params.sessionId,
-            step,
-          });
-          return {
-            success: false,
-            finishReason: "error",
-            finalResponse,
-            terminalReason: recoveryFailure.terminalReason,
-            ...(recoveryFailure.terminalReason === "cancelled"
-              ? {}
-              : savedPartial),
-            toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
-            usage,
-          };
-        }
+      for (;;) {
         try {
           stepResult = yield* this.runModelStep({
             assistantMessageId,
@@ -925,44 +856,96 @@ export class Lifecycle {
             priorFailedAttempts: failedStepAttempts,
             onRetry,
           });
-        } catch (retryError) {
-          if (await waitForStepRetry(retryError, params.signal)) {
+          break;
+        } catch (error) {
+          if (await waitForStepRetry(error, params.signal)) {
             pendingStepRetry = { prepared, assistantMessageId };
             step -= 1;
-            continue;
+            continue steps;
           }
           if (
-            isRuntimeInputSnapshotChanged(retryError) &&
+            isRuntimeInputSnapshotChanged(error) &&
             ++staleInputRetries <= 3
           ) {
             step -= 1;
-            continue;
+            continue steps;
           }
-          const failure = providerFailure(retryError);
-          if (failure || !isContextOverflowError(retryError)) {
-            usage = aggregateTokenUsage(usage, undefined);
-            finalResponse =
-              failure?.finalResponse ?? getErrorMessage(retryError);
-            yield this.createTurnEndEvent({
-              contextScopeId: params.contextScopeId,
-              finishReason: "error",
-              prepared,
-              sessionId: params.sessionId,
-              step,
+          const failure = providerFailure(error);
+          const overflow = !failure && isContextOverflowError(error);
+          const rejected = rejectedMediaKind(error);
+          const recoverMedia =
+            rejected !== undefined &&
+            !params.signal?.aborted &&
+            !recoveredMediaKinds.has(rejected) &&
+            requestHasMediaKind(prepared.request, rejected);
+          const recoverOverflow = overflow && forceRecoveryStep !== step;
+          if (recoverMedia || recoverOverflow) {
+            if (recoverMedia) {
+              contextManager.recordMediaRejection(
+                modelOriginFor(
+                  params.runModel,
+                  prepared.request.settings?.model ?? params.modelId,
+                ),
+                rejected,
+              );
+              recoveredMediaKinds.add(rejected);
+            } else {
+              // Input admission may restart this step; it must not renew recovery.
+              forceRecoveryStep = step;
+            }
+            const retryMessageId = randomUUID();
+            const retryPrepared = yield* this.prepareStepWithProgress({
+              ...stepInput,
+              reminderAnchorId: retryMessageId,
+              ...(recoverOverflow ? { force: true } : {}),
             });
-            return {
-              success: false,
-              failureCause: retryError,
-              finishReason: "error",
-              finalResponse,
-              terminalReason: failure?.terminalReason,
-              toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
-              usage,
-            };
+            // A fresh explicit attachment remains in the request. Don't resend
+            // that upload or silently answer without it.
+            if (
+              !recoverMedia ||
+              !requestHasMediaKind(retryPrepared.request, rejected)
+            ) {
+              assistantMessageId = retryMessageId;
+              prepared = retryPrepared;
+              yield this.createContextPreparedEvent({
+                contextScopeId: params.contextScopeId,
+                prepared,
+                sessionId: params.sessionId,
+                step,
+              });
+              const recoveryFailure = params.signal?.aborted
+                ? {
+                    message: finalResponse,
+                    terminalReason: "cancelled" as const,
+                  }
+                : contextPreparationFailure(prepared, recoverOverflow);
+              if (!recoveryFailure) continue;
+              finalResponse = recoveryFailure.message;
+              yield this.createTurnEndEvent({
+                contextScopeId: params.contextScopeId,
+                finishReason: "error",
+                prepared,
+                sessionId: params.sessionId,
+                step,
+              });
+              return {
+                success: false,
+                finishReason: "error",
+                finalResponse,
+                terminalReason: recoveryFailure.terminalReason,
+                ...(recoveryFailure.terminalReason === "cancelled"
+                  ? {}
+                  : savedPartial),
+                toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
+                usage,
+              };
+            }
           }
 
-          const overflowMessage =
-            "Context overflow after forced compaction retry";
+          if (!overflow) usage = aggregateTokenUsage(usage, undefined);
+          finalResponse = overflow
+            ? "Context overflow after forced compaction retry"
+            : (failure?.finalResponse ?? getErrorMessage(error));
           yield this.createTurnEndEvent({
             contextScopeId: params.contextScopeId,
             finishReason: "error",
@@ -972,10 +955,12 @@ export class Lifecycle {
           });
           return {
             success: false,
+            ...(overflow ? savedPartial : { failureCause: error }),
             finishReason: "error",
-            finalResponse: overflowMessage,
-            terminalReason: "context_overflow",
-            ...savedPartial,
+            finalResponse,
+            terminalReason: overflow
+              ? "context_overflow"
+              : failure?.terminalReason,
             toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
             usage,
           };
@@ -1950,12 +1935,7 @@ export class Lifecycle {
         modelId: input.modelId,
         reasoning: input.reasoning,
       }),
-      modelOrigin: {
-        provider: input.runModel.client.config.provider,
-        model: input.modelId,
-        protocol: input.runModel.client.config.interfaceProvider,
-        endpoint: input.runModel.client.config.baseUrl,
-      },
+      modelOrigin: modelOriginFor(input.runModel, input.modelId),
       onCompactionStarted: notifyCompactionStarted,
     });
     const first = await Promise.race([
@@ -2028,14 +2008,23 @@ export class Lifecycle {
       ? AbortSignal.any([input.params.signal, controller.signal])
       : controller.signal;
     const queue = new ToolBatchEventQueue();
+    const modelOrigin = modelOriginFor(
+      input.params.runModel,
+      input.params.modelId,
+    );
+    const mediaCapabilities =
+      this.deps.contextManager.effectiveMediaCapabilities(
+        modelOrigin,
+        input.params.runModel.mediaCapabilities,
+      );
     const requests: ToolCallRequest[] = input.toolCalls.map((toolCall) => ({
       callId: toolCall.id,
       runId: input.params.runId,
       configScope: input.params.configScope,
       contextScopeId: input.params.contextScopeId,
       environment: input.params.environment,
-      mediaCapabilities: input.params.runModel.mediaCapabilities,
-      mediaProtocol: input.params.runModel.client.config.interfaceProvider,
+      mediaCapabilities,
+      mediaProtocol: modelOrigin.protocol,
       agentName: input.params.agent,
       isSubagent: input.params.isSubagent,
       messageId,

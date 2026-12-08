@@ -36,6 +36,9 @@ export const PROVIDER_ERROR_KINDS = [
   "unavailable",
   "tools_reasoning_chat_unsupported",
   "temperature_deprecated",
+  "image_input_unsupported",
+  "audio_input_unsupported",
+  "video_input_unsupported",
   "invalid_request",
   "context_overflow",
   "connection",
@@ -50,6 +53,9 @@ export const SAFE_PROVIDER_ERROR_CODES = [
   "invalid_request_error",
   "invalid_request",
   "invalid_prompt",
+  "audio_input_unavailable",
+  "image_input_unavailable",
+  "invalid_value",
   "unsupported_parameter",
   "unsupported_value",
   "invalid_parameter",
@@ -189,6 +195,12 @@ const MESSAGES: Readonly<Record<ProviderErrorKind, string>> = {
     "This model's tool requests require the Responses interface. Switch the model configuration to Responses.",
   temperature_deprecated:
     "This model no longer accepts temperature. Remove it from the model configuration.",
+  image_input_unsupported:
+    "This model or endpoint does not support image input.",
+  audio_input_unsupported:
+    "This model or endpoint does not support audio input.",
+  video_input_unsupported:
+    "This model or endpoint does not support video input.",
   invalid_request:
     "The model rejected the request. Check the model configuration.",
   context_overflow:
@@ -284,6 +296,9 @@ const INVALID_REQUEST_ERRORS = [
   "invalid_request",
   "invalid_request_error",
   "invalid_prompt",
+  "audio_input_unavailable",
+  "image_input_unavailable",
+  "invalid_value",
   "unsupported_parameter",
   "unsupported_value",
   "invalid_parameter",
@@ -292,6 +307,89 @@ const INVALID_REQUEST_ERRORS = [
   "not_found_error",
   "content_policy_violation",
 ];
+
+const VIDEO_BLOCK_PARAM =
+  /^(?:(?:input|messages)\[\d+\]\.)?(?:content\[\d+\]\.)?(?:input_video|video_url)$/u;
+
+function mediaRejectionPatterns(
+  kind: string,
+  wire: string,
+  input: string,
+): RegExp[] {
+  const phraseEnd = String.raw`(?=$|[.,:;!?'"\x29]|\s+(?:for|with|by|in|on)\b)`;
+  const block = `(?:${wire})`;
+  const modality = `(?:${input}|${wire})`;
+  const patterns = [
+    // Match the offending enum value, not the subsequent list of valid types.
+    String.raw`\b(?:invalid|unsupported) value:\s*['"]${block}['"]`,
+    String.raw`\b(?:unsupported|unknown|invalid) (?:content (?:block )?type\s*:?\s*['"]?(?:${wire}|${kind})|type\s*:\s*['"]?${block})\b`,
+    String.raw`\b(?:does not|doesn't|cannot|can't) (?:support|accept) ['"]?${modality}${phraseEnd}`,
+    String.raw`\b${modality}['"]? (?:is |are )?(?:not supported|unsupported|not available)\b`,
+    String.raw`\bunsupported ['"]?${modality}${phraseEnd}`,
+  ];
+  return patterns.map((pattern) => new RegExp(pattern, "iu"));
+}
+
+const MEDIA_REJECTIONS = {
+  image: mediaRejectionPatterns(
+    "image",
+    "input_image|image_url",
+    "images?|image inputs?|image content blocks?|vision",
+  ),
+  audio: mediaRejectionPatterns(
+    "audio",
+    "input_audio",
+    "audio|audio inputs?|audio content blocks?",
+  ),
+  video: mediaRejectionPatterns(
+    "video",
+    "input_video|video_url",
+    "video|video inputs?|video content blocks?",
+  ),
+} as const;
+
+type RejectedMediaKind = keyof typeof MEDIA_REJECTIONS;
+
+function mediaRejection(
+  evidence: readonly Record<string, unknown>[],
+): `${RejectedMediaKind}_input_unsupported` | undefined {
+  if (evidence.some(({ code }) => code === "audio_input_unavailable"))
+    return "audio_input_unsupported";
+  if (evidence.some(({ code }) => code === "image_input_unavailable"))
+    return "image_input_unsupported";
+  if (
+    evidence.some(
+      ({ param, message }) =>
+        (typeof param === "string" &&
+          /^(?:tools|functions)(?:\[|\.|$)/u.test(param)) ||
+        (typeof message === "string" &&
+          /\binvalid (?:tool |function )?schema\b/iu.test(
+            message.slice(0, 4096),
+          )),
+    )
+  )
+    return undefined;
+  if (
+    evidence.some(
+      ({ code, param }) =>
+        code === "invalid_value" &&
+        typeof param === "string" &&
+        VIDEO_BLOCK_PARAM.test(param),
+    )
+  )
+    return "video_input_unsupported";
+  for (const kind of ["image", "audio", "video"] as const) {
+    if (
+      evidence.some(({ message }) => {
+        if (typeof message !== "string") return false;
+        const excerpt = message.slice(0, 4096);
+        return MEDIA_REJECTIONS[kind].some((pattern) => pattern.test(excerpt));
+      })
+    )
+      return `${kind}_input_unsupported`;
+  }
+  return undefined;
+}
 
 function matchesErrorLabel(
   value: Record<string, unknown>,
@@ -416,6 +514,14 @@ function classify(
   if (statusCode === 403 || has(["permission_denied", "permission_error"]))
     return "permission";
   if (statusCode === 429 || has(RATE_LIMIT_ERRORS)) return "rate_limit";
+  if (
+    statusCode === 400 ||
+    statusCode === 422 ||
+    (statusCode === undefined && has(INVALID_REQUEST_ERRORS))
+  ) {
+    const rejection = mediaRejection(evidence);
+    if (rejection) return rejection;
+  }
   if (networkCode === "OHBABY_PROXY_CONFIG") return "proxy";
   if (isPermanentNetworkCode(networkCode)) return "tls";
   if (
@@ -490,6 +596,10 @@ export function providerErrorDetail(
         code: value.code,
         type: value.type,
         message: value.message,
+        param:
+          typeof value.param === "string" && value.param.length <= 256
+            ? value.param
+            : undefined,
       }));
     const statusCode = chain.map(status).find((value) => value !== undefined);
     const upstreamCode = evidence
@@ -546,5 +656,20 @@ export function providerErrorDetail(
     if (!knownProvider) return undefined;
     const kind = interrupted ? "stream_interrupted" : "unknown";
     return { kind, message: MESSAGES[kind], retryable: exhausted };
+  }
+}
+
+export function rejectedMediaKind(
+  error: unknown,
+): RejectedMediaKind | undefined {
+  switch (providerErrorDetail(error)?.kind) {
+    case "image_input_unsupported":
+      return "image";
+    case "audio_input_unsupported":
+      return "audio";
+    case "video_input_unsupported":
+      return "video";
+    default:
+      return undefined;
   }
 }

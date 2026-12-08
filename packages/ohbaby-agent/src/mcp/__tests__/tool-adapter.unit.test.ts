@@ -1,5 +1,11 @@
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { McpContentRenderer } from "../integration/content-renderer.js";
+import {
+  McpContentRenderer,
+  persistMcpBinaries,
+} from "../integration/content-renderer.js";
 import type {
   McpCallToolResult,
   McpClientLike,
@@ -43,6 +49,43 @@ function createMockClient(
 }
 
 describe("adaptMcpTool", () => {
+  it("saves undecodable MCP images as binary files with the reason and no model media ref", async () => {
+    const root = await mkdtemp(
+      join(await realpath(tmpdir()), "mcp-invalid-image-"),
+    );
+    try {
+      const bytes = Buffer.from("not a valid image");
+      const [saved] = await persistMcpBinaries(
+        [{ text: "An image resource", binary: { bytes, mime: "image/png" } }],
+        {
+          callId: "call",
+          messageId: "message",
+          sessionId: "session",
+          signal: new AbortController().signal,
+          environment: {
+            workdir: root,
+            resolvePath: vi.fn(),
+            resolvePathForExisting: vi.fn(),
+            resolvePathForWrite: vi.fn(),
+            resolveCommandContext: vi.fn(),
+            trustedRoots: () => [{ kind: "session-storage", path: root }],
+          },
+        },
+      );
+      expect(saved.media).toBeUndefined();
+      expect(saved.text).toContain("An image resource");
+      expect(saved.text).toContain(
+        "[Image not sent: Input buffer contains unsupported image format]",
+      );
+      const path = /\[Binary resource saved: ([^\n]+)\]/u.exec(saved.text)?.[1];
+      expect(path).toMatch(/\.bin$/u);
+      if (!path) throw new Error("Expected a fallback file");
+      expect(await readFile(path)).toEqual(bytes);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("shares the decoded byte budget across inline image/audio and embedded video", () => {
     const renderer = new McpContentRenderer(true);
     const mib = 1024 * 1024;

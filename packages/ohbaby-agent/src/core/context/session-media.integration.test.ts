@@ -2,6 +2,7 @@ import { mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import sharp from "sharp";
 import { createBus } from "../../bus/index.js";
 import { ensureSessionStorage } from "../../paths/session-storage.js";
 import {
@@ -29,6 +30,8 @@ import { createContextManager } from "./context-manager.js";
 
 let home: string;
 const id = "media-session";
+const omitted = (kind: string): string =>
+  `[Saved media omitted: the current model does not support ${kind} input.]`;
 const config = {
   entryId: "vision",
   tokenCounter: {
@@ -170,10 +173,19 @@ it("reopens actual SQLite media references and preserves the prefix, tool ID and
   });
   expect(textOnly.request.messages).toMatchObject([
     { role: "system" },
+    {
+      role: "user",
+      content: `[Saved media ${ref.path} omitted: the current model does not support image input.]`,
+    },
     { role: "assistant", toolCalls: [{ callId: "tool_123" }] },
-    { role: "tool", callId: "tool_123", content: "leftright" },
+    {
+      role: "tool",
+      callId: "tool_123",
+      content: `left\n${omitted("image")}\nright`,
+    },
     { role: "user", content: "Again?" },
   ]);
+  expect(await readSessionMedia(ref, id)).toEqual(bytes);
   expect((await reopened.turn()).request.messages.slice(0, -1)).toEqual(
     first.request.messages,
   );
@@ -268,9 +280,21 @@ it("filters historical MCP audio and video independently and restores them from 
     content: [text, { type: "input_audio" }, { type: "video_url" }],
   });
   const cases = [
-    ["unknown", "unsupported", [text, { type: "input_audio" }]],
-    ["unsupported", "supported", [text, { type: "video_url" }]],
-    ["unsupported", "unsupported", "Two clips"],
+    [
+      "unknown",
+      "unsupported",
+      [text, { type: "input_audio" }, { text: omitted("video") }],
+    ],
+    [
+      "unsupported",
+      "supported",
+      [text, { text: omitted("audio") }, { type: "video_url" }],
+    ],
+    [
+      "unsupported",
+      "unsupported",
+      `Two clips\n${omitted("audio")}\n${omitted("video")}`,
+    ],
   ] as const;
   for (const [audio, video, content] of cases) {
     const model: ContextModel = {
@@ -317,7 +341,11 @@ it("filters historical MCP audio and video independently and restores them from 
     tools: [],
   });
   expect(explicit.request.messages.slice(-2)).toMatchObject([
-    { role: "tool", callId: "mcp_1", content: "Two clips" },
+    {
+      role: "tool",
+      callId: "mcp_1",
+      content: `Two clips\n${omitted("audio")}\n${omitted("video")}`,
+    },
     {
       role: "user",
       content: [
@@ -327,6 +355,81 @@ it("filters historical MCP audio and video independently and restores them from 
       ],
     },
   ]);
+});
+
+it.each(["bytes", "PNG edge"] as const)(
+  "resizes a historical image over the %s limit only for the lower-limit protocol",
+  async (limit) => {
+    const root = await ensureSessionStorage(id);
+    const width = limit === "bytes" ? 1600 : 8100;
+    const height = limit === "bytes" ? 1600 : 10;
+    const pixels = Buffer.alloc(width * height * 3, 0x96);
+    const bytes = await sharp(pixels, { raw: { width, height, channels: 3 } })
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    if (limit === "bytes") expect(bytes.length).toBeGreaterThan(7_500_000);
+    else expect(bytes.length).toBeLessThan(7_500_000);
+    const ref = await writeSessionMedia(
+      { trustedRoots: () => [{ kind: "session-storage", path: root }] },
+      bytes,
+      "image/png",
+    );
+    const db = openSession();
+    const user = await db.messages.createMessage({
+      role: "user",
+      sessionId: id,
+      agent: "default",
+    });
+    await db.messages.appendPart(user.id, {
+      type: "text",
+      text: "",
+      media: [ref],
+    });
+    async function projectedImage(
+      protocol: "openai-responses" | "anthropic",
+    ): Promise<Buffer> {
+      const { request } = await db.turn({ ...config, mediaProtocol: protocol });
+      const content = request.messages.at(-1)?.content;
+      const image =
+        typeof content === "object" && content !== null
+          ? content.find((block) => block.type === "image_url")
+          : undefined;
+      if (image?.type !== "image_url")
+        throw new Error("Expected an image block");
+      return Buffer.from(image.image_url.url.split(",")[1], "base64");
+    }
+    expect(
+      Buffer.compare(await projectedImage("openai-responses"), bytes),
+    ).toBe(0);
+    const smaller = await projectedImage("anthropic");
+    expect(smaller.length).toBeLessThanOrEqual(7_500_000);
+    expect(await sharp(smaller).metadata()).toMatchObject({ format: "png" });
+    if (limit === "PNG edge")
+      expect((await sharp(smaller).metadata()).width).toBe(8000);
+    expect(
+      Buffer.compare(await projectedImage("openai-responses"), bytes),
+    ).toBe(0);
+    expect(Buffer.compare(await readSessionMedia(ref, id), bytes)).toBe(0);
+  },
+);
+
+it.each([
+  ["audio/ogg", ".ogg"],
+  ["audio/flac", ".flac"],
+  ["audio/webm", ".webm"],
+  ["audio/mp4", ".m4a"],
+  ["audio/aac", ".aac"],
+  ["video/quicktime", ".mov"],
+  ["video/x-matroska", ".mkv"],
+])("saves %s snapshots with the %s extension", async (mime, extension) => {
+  const root = await ensureSessionStorage(id);
+  const ref = await writeSessionMedia(
+    { trustedRoots: () => [{ kind: "session-storage", path: root }] },
+    Buffer.from(mime),
+    mime,
+  );
+  expect(ref.path.endsWith(extension)).toBe(true);
+  expect(await readSessionMedia(ref, id)).toEqual(Buffer.from(mime));
 });
 
 it("sends the snapshot to the existing summary client and durably retains its path through repeated compaction", async () => {

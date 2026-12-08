@@ -1,4 +1,5 @@
 import {
+  collapseTextContent,
   contentWithMedia,
   type ResolvedMedia,
 } from "./session-media-projection.js";
@@ -199,7 +200,7 @@ function serializeMessageForLlm(
           : []
         : value;
     });
-    return [{ role: "user", content }];
+    return [{ role: "user", content: collapseTextContent(content) }];
   }
   const content = textContentFromParts(parts);
   if (content === "") {

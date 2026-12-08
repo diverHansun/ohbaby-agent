@@ -23,8 +23,15 @@ const extensions: Record<string, string> = {
   "audio/wave": "wav",
   "audio/mpeg": "mp3",
   "audio/mp3": "mp3",
+  "audio/ogg": "ogg",
+  "audio/flac": "flac",
+  "audio/webm": "webm",
+  "audio/mp4": "m4a",
+  "audio/aac": "aac",
   "video/mp4": "mp4",
   "video/webm": "webm",
+  "video/quicktime": "mov",
+  "video/x-matroska": "mkv",
 };
 
 function mediaDirectory(mimeType: string): string {

@@ -3,6 +3,7 @@ export * from "./providers/index.js";
 export * from "./config/types.js";
 export * from "./config/validation.js";
 export * from "./config/model-profile.js";
+export { rejectedMediaKind } from "./client/provider-error.js";
 export {
   createScopedPromptCacheKey,
   resolvePromptCacheRequest,

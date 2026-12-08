@@ -65,9 +65,15 @@ export async function prepareImage(
 ): Promise<PreparedImage> {
   const { default: sharp } = await import("sharp");
   const metadata = await sharp(bytes).metadata();
-  const mimeType = mimeTypes[metadata.format];
+  // libvips reports AVIF as HEIF with AV1 compression. Do not accept HEIC.
+  const convertToPng =
+    metadata.format === "tiff" ||
+    (metadata.format === "heif" && metadata.compression === "av1");
+  const mimeType = convertToPng ? "image/png" : mimeTypes[metadata.format];
   if (!mimeType)
-    throw new Error("Supported image formats are PNG, JPEG, WebP and GIF.");
+    throw new Error(
+      "Supported image formats are PNG, JPEG, WebP, GIF, TIFF and AVIF.",
+    );
   const pngFrame =
     metadata.format === "png" ? await firstApngFrame(bytes) : undefined;
   const animated = pngFrame !== undefined || (metadata.pages ?? 1) > 1;
@@ -75,13 +81,14 @@ export async function prepareImage(
   const maxBytes = limits.maxBytes ?? SESSION_IMAGE_FILE_MAX_BYTES;
   const originalEdge = Math.max(width, height);
   let edge = Math.min(originalEdge, limits.maxEdge ?? originalEdge);
-  if (!animated && bytes.length <= maxBytes && originalEdge === edge) {
+  const encodePng = animated || convertToPng;
+  if (!encodePng && bytes.length <= maxBytes && originalEdge === edge) {
     await sharp(bytes).stats();
     return { bytes, mimeType };
   }
 
   const source = pngFrame ?? bytes;
-  const outputType = animated ? "image/png" : mimeType;
+  const outputType = encodePng ? "image/png" : mimeType;
   for (;;) {
     const resized = sharp(source, { page: 0, pages: 1 }).autoOrient().resize({
       width: edge,
@@ -89,12 +96,12 @@ export async function prepareImage(
       fit: "inside",
       withoutEnlargement: true,
     });
-    const encoded = await (animated ? resized.png() : resized).toBuffer({
+    const encoded = await (encodePng ? resized.png() : resized).toBuffer({
       resolveWithObject: true,
     });
     if (encoded.data.length <= maxBytes) {
       const notes = [];
-      if (animated)
+      if (animated && !convertToPng)
         notes.push(
           "The system automatically extracted the first animation frame as a PNG.",
         );

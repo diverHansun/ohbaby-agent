@@ -858,6 +858,9 @@ describe("createUiRuntimeComposition skill tools", () => {
       .mockReturnValue(subagentCleanupGate.promise);
     const disposeSession = vi.fn<ContextManager["disposeSession"]>();
     const contextManager = {
+      recordMediaRejection: vi.fn<ContextManager["recordMediaRejection"]>(),
+      effectiveMediaCapabilities:
+        vi.fn<ContextManager["effectiveMediaCapabilities"]>(),
       assemble: vi.fn<ContextManager["assemble"]>(),
       compact: vi.fn<ContextManager["compact"]>(),
       createRunPromptSnapshot:
@@ -945,6 +948,9 @@ describe("createUiRuntimeComposition skill tools", () => {
       updatedAt: 1,
     };
     const contextManager = {
+      recordMediaRejection: vi.fn<ContextManager["recordMediaRejection"]>(),
+      effectiveMediaCapabilities:
+        vi.fn<ContextManager["effectiveMediaCapabilities"]>(),
       assemble,
       compact,
       createRunPromptSnapshot:
@@ -1057,6 +1063,9 @@ describe("createUiRuntimeComposition skill tools", () => {
   it("rejects static usage and manual compaction for subagent sessions", async () => {
     const bus = createBus();
     const contextManager = {
+      recordMediaRejection: vi.fn<ContextManager["recordMediaRejection"]>(),
+      effectiveMediaCapabilities:
+        vi.fn<ContextManager["effectiveMediaCapabilities"]>(),
       assemble: vi.fn<ContextManager["assemble"]>(),
       compact: vi.fn<ContextManager["compact"]>(),
       createRunPromptSnapshot:
@@ -1174,6 +1183,9 @@ describe("createUiRuntimeComposition skill tools", () => {
     const disposeMcpScope = vi.spyOn(McpToolMenu.prototype, "disposeScope");
     const disposeContextScope = vi.fn<ContextManager["disposeScope"]>();
     const contextManager = {
+      recordMediaRejection: vi.fn<ContextManager["recordMediaRejection"]>(),
+      effectiveMediaCapabilities:
+        vi.fn<ContextManager["effectiveMediaCapabilities"]>(),
       assemble: vi.fn<ContextManager["assemble"]>(),
       compact: vi.fn<ContextManager["compact"]>(),
       createRunPromptSnapshot:

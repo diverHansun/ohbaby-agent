@@ -5,18 +5,71 @@ import {
   type MediaCapabilities,
 } from "./types.js";
 
+type MediaRoute = Pick<LLMConfig, "model" | "baseUrl" | "interfaceProvider">;
+
+const OPENAI_VISION_MODELS = new Set([
+  "gpt-6.1-terra",
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
+  "gpt-5.2",
+  "gpt-5.2-2025-12-11",
+  "gpt-5",
+  "gpt-5-mini",
+  "gpt-5-nano",
+  "gpt-4.1",
+  "gpt-4.1-mini",
+  "gpt-4.1-nano",
+  "gpt-4o",
+  "gpt-4o-mini",
+  "o3",
+  "o4-mini",
+]);
+
+function builtinMediaCapabilitiesFor(config: MediaRoute): MediaCapabilities {
+  const endpoint = normalizedEndpoint(config.baseUrl);
+  if (
+    endpoint === "https://api.openai.com/v1" &&
+    config.interfaceProvider !== "anthropic"
+  ) {
+    const vision = OPENAI_VISION_MODELS.has(config.model);
+    return {
+      image: vision ? "supported" : "unknown",
+      audio: vision ? "unsupported" : "unknown",
+      video: "unsupported",
+    };
+  }
+  if (
+    config.interfaceProvider === "anthropic" &&
+    (endpoint === "https://api.anthropic.com" ||
+      endpoint === "https://api.anthropic.com/v1")
+  ) {
+    return { image: "unknown", audio: "unsupported", video: "unsupported" };
+  }
+  return UNKNOWN_MEDIA_CAPABILITIES;
+}
+
 export function mediaCapabilitiesFor(
-  config: Pick<
-    LLMConfig,
-    "provider" | "model" | "baseUrl" | "interfaceProvider" | "modelProfiles"
-  >,
+  config: MediaRoute & Pick<LLMConfig, "provider" | "modelProfiles">,
 ): MediaCapabilities {
   const route = modelProfileRouteKey(config, config.provider);
-  return (
-    config.modelProfiles?.findLast(
-      (profile) => modelProfileRouteKey(profile, config.provider) === route,
-    )?.mediaCapabilities ?? UNKNOWN_MEDIA_CAPABILITIES
-  );
+  const profile = config.modelProfiles?.findLast(
+    (profile) => modelProfileRouteKey(profile, config.provider) === route,
+  )?.mediaCapabilities;
+  const builtin = builtinMediaCapabilitiesFor(config);
+  if (!profile) return builtin;
+  const modality = (
+    kind: keyof MediaCapabilities,
+  ): MediaCapabilities[typeof kind] =>
+    profile[kind] === "supported" || profile[kind] === "unsupported"
+      ? profile[kind]
+      : builtin[kind];
+  return {
+    image: modality("image"),
+    audio: modality("audio"),
+    video: modality("video"),
+  };
 }
 
 /** Trailing route separators are equivalent; retain path/query/model case. */

@@ -1,6 +1,7 @@
 import { APIError as AnthropicAPIError } from "@anthropic-ai/sdk/error";
 import { APIConnectionError, APIError, APIUserAbortError } from "openai";
 import { describe, expect, it } from "vitest";
+import { rejectedMediaKind } from "../index.js";
 import { providerErrorDetail } from "./index.js";
 import { ProviderStreamIdleTimeoutError } from "./idle-watchdog.js";
 import {
@@ -19,6 +20,96 @@ const incompatibleTools = {
 };
 
 describe("providerErrorDetail", () => {
+  it.each([
+    [400, { code: "audio_input_unavailable" }, "audio"],
+    [400, { code: "image_input_unavailable" }, "image"],
+    [422, { message: "This model does not support image input." }, "image"],
+    [
+      400,
+      { message: "Unsupported content block type: 'input_audio'." },
+      "audio",
+    ],
+    [400, { message: "This model does not support input_audio." }, "audio"],
+    [400, { message: "This model does not support vision." }, "image"],
+    [
+      400,
+      {
+        code: "invalid_value",
+        param: "input[3].content[1].type",
+        message:
+          "Invalid value: 'input_video'. Supported values are: 'input_text', 'input_image'.",
+      },
+      "video",
+    ],
+    [
+      400,
+      { code: "invalid_value", param: "messages[2].content[0].video_url" },
+      "video",
+    ],
+    [
+      422,
+      { message: "This endpoint does not support video content blocks." },
+      "video",
+    ],
+    [422, { message: "Unsupported content type: 'video'." }, "video"],
+  ] as const)(
+    "classifies only the rejected modality on HTTP %i (%j)",
+    (status, error, kind) => {
+      const failure = { status, error };
+      expect(providerErrorDetail(failure)).toMatchObject({
+        kind: `${kind}_input_unsupported`,
+        message: `This model or endpoint does not support ${kind} input.`,
+        retryable: false,
+      });
+      expect(rejectedMediaKind(failure)).toBe(kind);
+      expect(providerErrorDetail(failure)).not.toHaveProperty("param");
+    },
+  );
+
+  it.each([
+    {
+      code: "invalid_value",
+      param: "tools[0].parameters",
+      message: "Invalid value for tool schema",
+    },
+    {
+      code: "invalid_value",
+      param: "tools[0].name",
+      message: "Invalid value: 'input_video'.",
+    },
+    {
+      code: "invalid_value",
+      param: "input[0].content[0].type",
+      message:
+        "Invalid value: 'nonsense'. Supported values are: 'input_image', 'input_video'.",
+    },
+    {
+      code: "invalid_value",
+      param: "messages[0].content[0].image_url.url",
+      message: "Invalid image URL.",
+    },
+    {
+      code: "invalid_value",
+      param: "messages[0].content[0].video_url.url",
+      message: "Invalid video URL.",
+    },
+    {
+      code: "invalid_value",
+      param: "tools[0].function.parameters.properties.video_url",
+    },
+    { message: "Invalid schema for tool 'input_video'." },
+    {
+      message:
+        "Invalid schema for tool 'record': Invalid value: 'input_video'.",
+    },
+    { message: "Unsupported image format. Use JPEG or PNG." },
+    { message: "This model does not support audio input at this sample rate." },
+  ])("leaves generic request failures alone (%j)", (error) => {
+    const failure = { status: 400, error };
+    expect(providerErrorDetail(failure)?.kind).toBe("invalid_request");
+    expect(rejectedMediaKind(failure)).toBeUndefined();
+  });
+
   it("preserves the underlying reason after retry exhaustion and stream interruption", () => {
     expect(providerErrorDetail).toBeTypeOf("function");
     for (const [cause, kind, statusCode] of [

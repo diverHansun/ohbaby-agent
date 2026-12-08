@@ -1,4 +1,5 @@
 import type {
+  InterfaceProviderKind,
   MediaCapabilities,
   ModelMediaPart,
   ModelTextPart,
@@ -8,14 +9,12 @@ import type {
   Part,
   SessionMediaRef,
 } from "../message/types.js";
+import { imageLimitsFor, prepareImage } from "../../services/prepare-image.js";
 import { readSessionMedia } from "../../services/session-media.js";
 import { isActivePart } from "./filters.js";
 
 type Content = ModelMediaPart | ModelTextPart;
-export type ResolvedMedia = ReadonlyMap<
-  string,
-  readonly (Content | undefined)[]
->;
+export type ResolvedMedia = ReadonlyMap<string, readonly Content[]>;
 
 export function partMedia(part: Part): readonly SessionMediaRef[] {
   if (part.type === "text" && !part.ignored) return part.media ?? [];
@@ -43,6 +42,23 @@ function mediaBlock(mime: string, bytes: Buffer): ModelMediaPart {
   return { type: "input_audio", input_audio: { format, data } };
 }
 
+function exceedsImageLimits(
+  bytes: Buffer,
+  mimeType: string,
+  limits: ReturnType<typeof imageLimitsFor>,
+): boolean {
+  if (limits.maxBytes !== undefined && bytes.length > limits.maxBytes)
+    return true;
+  // PNG stores both edges in its fixed header. Don't decode ordinary replays.
+  return (
+    limits.maxEdge !== undefined &&
+    mimeType === "image/png" &&
+    bytes.length >= 24 &&
+    bytes.toString("ascii", 12, 16) === "IHDR" &&
+    Math.max(bytes.readUInt32BE(16), bytes.readUInt32BE(20)) > limits.maxEdge
+  );
+}
+
 /** Load each selected snapshot once for the assembled context, outside SQLite. */
 export async function resolveHistoryMedia(
   history: readonly MessageWithParts[],
@@ -50,6 +66,7 @@ export async function resolveHistoryMedia(
   ownerFor: ((sessionId: string) => Promise<string>) | undefined,
   capabilities: MediaCapabilities | undefined,
   initiatingUserMessageId?: string,
+  mediaProtocol?: InterfaceProviderKind,
 ): Promise<ResolvedMedia | undefined> {
   const parts = history.flatMap((message) =>
     message.parts
@@ -62,10 +79,11 @@ export async function resolveHistoryMedia(
   );
   if (!parts.length) return undefined;
   const owner = ownerFor ? await ownerFor(sessionId) : sessionId;
+  const limits = imageLimitsFor(mediaProtocol);
   const loaded = new Map<string, Content>();
-  const result = new Map<string, (Content | undefined)[]>();
+  const result = new Map<string, Content[]>();
   for (const { part, newInput } of parts) {
-    const blocks: (Content | undefined)[] = [];
+    const blocks: Content[] = [];
     for (const ref of partMedia(part)) {
       const [kind] = ref.mimeType.split("/", 1);
       if (
@@ -73,13 +91,26 @@ export async function resolveHistoryMedia(
         (kind === "image" || kind === "audio" || kind === "video") &&
         capabilities?.[kind] === "unsupported"
       ) {
-        blocks.push(undefined);
+        const snapshot = part.type === "text" ? ` ${ref.path}` : "";
+        blocks.push({
+          type: "text",
+          text: `[Saved media${snapshot} omitted: the current model does not support ${kind} input.]`,
+        });
         continue;
       }
       let block = loaded.get(ref.path);
       if (!block) {
         try {
-          block = mediaBlock(ref.mimeType, await readSessionMedia(ref, owner));
+          const bytes = await readSessionMedia(ref, owner);
+          if (
+            kind === "image" &&
+            exceedsImageLimits(bytes, ref.mimeType, limits)
+          ) {
+            const prepared = await prepareImage(bytes, limits);
+            block = mediaBlock(prepared.mimeType, prepared.bytes);
+          } else {
+            block = mediaBlock(ref.mimeType, bytes);
+          }
         } catch (error) {
           block = {
             type: "text",
@@ -90,7 +121,7 @@ export async function resolveHistoryMedia(
       }
       blocks.push(block);
     }
-    if (blocks.some(Boolean)) result.set(part.id, blocks);
+    result.set(part.id, blocks);
   }
   return result;
 }
@@ -107,7 +138,6 @@ export function contentWithMedia(
   let offset = 0;
   for (const [index, ref] of partMedia(part).entries()) {
     const block = media[index];
-    if (!block) continue;
     const end = Math.min(
       text.length,
       Math.max(offset, ref.afterText ?? text.length),
@@ -120,5 +150,19 @@ export function contentWithMedia(
   if (!blocks.length) return text;
   if (offset < text.length)
     blocks.push({ type: "text", text: text.slice(offset) });
-  return blocks;
+  return collapseTextContent(blocks);
+}
+
+export function collapseTextContent(blocks: Content[]): string | Content[] {
+  return blocks.every((block) => block.type === "text")
+    ? blocks
+        .map((block) => block.text)
+        .reduce(
+          (text, fragment) =>
+            !text || text.endsWith("\n") || fragment.startsWith("\n")
+              ? text + fragment
+              : `${text}\n${fragment}`,
+          "",
+        )
+    : blocks;
 }

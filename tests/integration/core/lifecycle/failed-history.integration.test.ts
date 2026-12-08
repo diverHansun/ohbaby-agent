@@ -79,6 +79,8 @@ function fixture(
     },
   };
   const context: ContextManager = {
+    recordMediaRejection: vi.fn(),
+    effectiveMediaCapabilities: (_origin, capabilities) => capabilities,
     assemble: vi.fn(),
     compact: vi.fn(),
     disposeScope: vi.fn(),

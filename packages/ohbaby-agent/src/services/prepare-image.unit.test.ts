@@ -3,6 +3,21 @@ import sharp from "sharp";
 import { expect, it } from "vitest";
 import { prepareImage } from "./prepare-image.js";
 
+it.each(["tiff", "avif"] as const)("converts %s to PNG", async (format) => {
+  const source = await sharp({
+    create: { width: 20, height: 10, channels: 3, background: "red" },
+  })
+    .toFormat(format)
+    .toBuffer();
+  const result = await prepareImage(source);
+  expect(result.mimeType).toBe("image/png");
+  expect(await sharp(result.bytes).metadata()).toMatchObject({
+    format: "png",
+    width: 20,
+    height: 10,
+  });
+});
+
 it.each(["jpeg", "png", "webp", "gif"] as const)(
   "preserves in-budget static %s bytes",
   async (format) => {

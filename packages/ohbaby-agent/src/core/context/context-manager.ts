@@ -76,7 +76,13 @@ import {
   nextRetryDelayMs,
   DEFAULT_PROVIDER_RETRY_POLICY,
 } from "ohbaby-llm";
-import type { ModelMessage } from "ohbaby-llm";
+import {
+  modelProfileRouteKey,
+  UNKNOWN_MEDIA_CAPABILITIES,
+  type MediaCapabilities,
+  type ModelMessage,
+  type ModelOrigin,
+} from "ohbaby-llm";
 import {
   SYSTEM_REMINDER_KIND,
   renderReminderText,
@@ -96,6 +102,18 @@ export type { CompactionRung, ContextCutPoint } from "./compaction-policy.js";
 const CALIBRATION_EMA_ALPHA = 0.5;
 const CALIBRATION_FACTOR_MIN = 0.5;
 const CALIBRATION_FACTOR_MAX = 3.0;
+const MAX_MEDIA_REJECTION_ROUTES = 128;
+
+function mediaRouteKey(origin: ModelOrigin): string {
+  return modelProfileRouteKey(
+    {
+      model: origin.model,
+      interfaceProvider: origin.protocol,
+      baseUrl: origin.endpoint,
+    },
+    origin.provider,
+  );
+}
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
   if (value === null || typeof value !== "object" || seen.has(value)) {
@@ -312,7 +330,39 @@ export function createContextManager(
       inspectionModel?: ContextModel;
     }
   >();
-  const boundManagers = new WeakMap<ContextModel, ContextManager>();
+  const boundManagers = new WeakMap<
+    ContextModel,
+    ReturnType<typeof bindModel>
+  >();
+  // Unlike model bindings, these facts survive new client/model objects on later turns.
+  const mediaRejections = new Map<string, Set<keyof MediaCapabilities>>();
+
+  function recordMediaRejection(
+    origin: ModelOrigin,
+    kind: keyof MediaCapabilities,
+  ): void {
+    const key = mediaRouteKey(origin);
+    const rejections =
+      mediaRejections.get(key) ?? new Set<keyof MediaCapabilities>();
+    rejections.add(kind);
+    mediaRejections.delete(key);
+    mediaRejections.set(key, rejections);
+    if (mediaRejections.size > MAX_MEDIA_REJECTION_ROUTES) {
+      const oldest = mediaRejections.keys().next().value;
+      if (oldest !== undefined) mediaRejections.delete(oldest);
+    }
+  }
+
+  function effectiveMediaCapabilities(
+    origin: ModelOrigin | undefined,
+    capabilities: MediaCapabilities | undefined,
+  ): MediaCapabilities | undefined {
+    const rejected = origin && mediaRejections.get(mediaRouteKey(origin));
+    if (!rejected) return capabilities;
+    const effective = { ...(capabilities ?? UNKNOWN_MEDIA_CAPABILITIES) };
+    for (const kind of rejected) effective[kind] = "unsupported";
+    return effective;
+  }
 
   function scopeState(key: string): NonNullable<ReturnType<typeof scopes.get>> {
     let scope = scopes.get(key);
@@ -341,7 +391,7 @@ export function createContextManager(
     sessionId: string,
     contextScopeId: string | undefined,
     mode: "executionModel" | "inspectionModel",
-  ): ContextManager {
+  ): ReturnType<typeof bindModel> {
     const key = scopedSessionKey({ sessionId, contextScopeId });
     const scope = scopeState(key);
     if (
@@ -358,6 +408,7 @@ export function createContextManager(
     let manager = boundManagers.get(runModel);
     if (!manager) {
       manager = bindModel(options, runModel, {
+        effectiveMediaCapabilities,
         now,
         compactionThresholds,
         summaryAgentName,
@@ -418,6 +469,8 @@ export function createContextManager(
   }
 
   return {
+    recordMediaRejection,
+    effectiveMediaCapabilities,
     assemble(
       sessionId,
       directory,
@@ -474,6 +527,7 @@ function bindModel(
   options: ContextManagerOptions,
   runModel: ContextModel,
   state: {
+    effectiveMediaCapabilities: ContextManager["effectiveMediaCapabilities"];
     now: () => number;
     compactionThresholds: CompactionThresholds;
     summaryAgentName: string;
@@ -488,8 +542,9 @@ function bindModel(
     disposeScope: ContextManager["disposeScope"];
     disposeSession: ContextManager["disposeSession"];
   },
-): ContextManager {
+): Omit<ContextManager, "recordMediaRejection" | "effectiveMediaCapabilities"> {
   const {
+    effectiveMediaCapabilities,
     now,
     compactionThresholds,
     summaryAgentName,
@@ -689,8 +744,12 @@ function bindModel(
         getActiveHistory(rawHistory),
         sessionId,
         options.resolveStorageOwnerId,
-        runModel.mediaCapabilities,
+        effectiveMediaCapabilities(
+          input.modelOrigin,
+          runModel.mediaCapabilities,
+        ),
         input.promptSnapshot?.initiatingUserMessageId,
+        input.modelOrigin?.protocol ?? runModel.mediaProtocol,
       ),
       modelOrigin: input.modelOrigin,
       activeReasoningByMessageId: input.activeReasoningByMessageId,
@@ -1514,8 +1573,12 @@ function bindModel(
         getActiveHistory(rawHistory),
         req.sessionId,
         options.resolveStorageOwnerId,
-        runModel.mediaCapabilities,
+        effectiveMediaCapabilities(
+          req.assembled.modelOrigin,
+          runModel.mediaCapabilities,
+        ),
         req.assembled.initiatingUserMessageId,
+        req.assembled.modelOrigin?.protocol ?? runModel.mediaProtocol,
       ),
       modelOrigin: req.assembled.modelOrigin,
       activeReasoningByMessageId: req.activeReasoningByMessageId,
@@ -2229,6 +2292,8 @@ function bindModel(
           input.sessionId,
           options.resolveStorageOwnerId,
           undefined,
+          undefined,
+          input.modelOrigin?.protocol ?? runModel.mediaProtocol,
         ),
       );
       if (!projected.length || inputIds.includes(origin.inputId))

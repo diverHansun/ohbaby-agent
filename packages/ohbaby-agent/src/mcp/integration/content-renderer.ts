@@ -164,7 +164,7 @@ export async function persistMcpBinaries(
   blocks: readonly RenderedMcpBlock[],
   context: ToolExecutionContext,
 ): Promise<readonly RenderedMcpBlock[]> {
-  const { environment, mediaProtocol } = context;
+  const { environment, mediaCapabilities, mediaProtocol } = context;
   const result: RenderedMcpBlock[] = [];
   for (const block of blocks) {
     if (!block.binary) {
@@ -172,23 +172,62 @@ export async function persistMcpBinaries(
       continue;
     }
     const { bytes, mime } = block.binary;
-    if (environment && /^(image|audio|video)\//u.test(mime)) {
+    const [kind, subtype] = mime.split("/", 2);
+    if (
+      environment &&
+      subtype &&
+      (kind === "image" || kind === "audio" || kind === "video")
+    ) {
+      let prepared: Awaited<ReturnType<typeof prepareImage>> = {
+        bytes,
+        mimeType: mime,
+      };
+      if (kind === "image") {
+        try {
+          prepared = await prepareImage(bytes, imageLimitsFor(mediaProtocol));
+        } catch (error) {
+          const file = await writeToolBinaryOutput(environment, bytes, mime);
+          const reason = sanitizeToolText(
+            error instanceof Error ? error.message : String(error),
+          )
+            .split(/\r?\n/u, 1)[0]
+            .slice(0, 200);
+          result.push({
+            text: [
+              block.text,
+              `[Image not sent: ${reason}]`,
+              file
+                ? `[Binary resource saved: ${file}]`
+                : "[Binary resource could not be saved.]",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          });
+          continue;
+        }
+      }
       try {
-        const prepared = mime.startsWith("image/")
-          ? await prepareImage(bytes, imageLimitsFor(mediaProtocol))
-          : { bytes, mimeType: mime };
         const media = await writeSessionMedia(
           environment,
           prepared.bytes,
           prepared.mimeType,
         );
-        const text = [block.text, `[Media: ${media.path}]`, prepared.note]
+        const omitted =
+          mediaCapabilities?.[kind] === "unsupported"
+            ? `Saved; not sent to the active model for this call (${kind} input unsupported).`
+            : undefined;
+        const text = [
+          block.text,
+          `[Media: ${media.path}]`,
+          prepared.note,
+          omitted,
+        ]
           .filter(Boolean)
           .join("\n");
         result.push({ text, media });
       } catch {
         result.push({
-          text: "[Media omitted: could not decode or save the media.]",
+          text: "[Media omitted: could not save the media.]",
         });
       }
     } else {
