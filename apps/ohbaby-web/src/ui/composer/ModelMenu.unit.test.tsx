@@ -197,3 +197,22 @@ it("A-8: a save error shows under the Effort row and turns the effort red", () =
   expect(alert?.textContent).toBe("Couldn't save Reasoning Effort.");
   expect(effortRow()?.getAttribute("aria-invalid")).toBe("true");
 });
+
+it("stays open while the chat auto-scrolls during a reply and closes when its own scroller moves", () => {
+  render(choice());
+  const chat = document.createElement("div");
+  chat.className = "ohb-stream";
+  document.body.append(chat);
+
+  click(trigger());
+  act(() => {
+    chat.dispatchEvent(new Event("scroll"));
+  });
+  expect(trigger().getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector(".ohb-menu")).not.toBeNull();
+
+  act(() => {
+    document.dispatchEvent(new Event("scroll"));
+  });
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+});

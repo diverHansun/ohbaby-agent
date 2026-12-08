@@ -128,7 +128,11 @@ export function Menu(props: {
   readonly focusSelector?: string;
   /** The trigger handles its own toggle; its pointerdown is not an outside click. */
   readonly triggerRef?: RefObject<HTMLElement | null>;
-  /** Dismiss only for document scroll or scroll of an ancestor of this anchor. */
+  /**
+   * Dismiss only for document scroll or scroll of an ancestor of this anchor.
+   * Defaults to `triggerRef`, so a streaming chat that auto-scrolls beside the
+   * composer does not close its menus.
+   */
   readonly scrollAnchorRef?: RefObject<HTMLElement | null>;
   /** Escape goes back one level when provided; otherwise it closes the menu. */
   readonly onEscape?: () => void;
@@ -209,6 +213,7 @@ export function Menu(props: {
     setNoMatches(visible === 0);
   }, [query, props.filterable, props.children]);
 
+  const scrollAnchorRef = props.scrollAnchorRef ?? props.triggerRef;
   useEffect(() => {
     const close = (): void => {
       onCloseRef.current(false);
@@ -224,17 +229,14 @@ export function Menu(props: {
     const scroll = (event: Event): void => {
       const { target } = event;
       if (inAnyMenu(target)) return;
-      if (props.scrollAnchorRef) {
+      if (scrollAnchorRef) {
         // The sheet is viewport-fixed. On desktop only a scroller that owns
         // the anchor can move it, so unrelated auto-scrolls are ignored.
         if (sheet) return;
         if (
           target !== window &&
           target !== document &&
-          !(
-            target instanceof Node &&
-            target.contains(props.scrollAnchorRef.current)
-          )
+          !(target instanceof Node && target.contains(scrollAnchorRef.current))
         )
           return;
       }
@@ -251,7 +253,7 @@ export function Menu(props: {
       window.removeEventListener("scroll", scroll, true);
       window.removeEventListener("resize", close);
     };
-  }, [sheet, props.triggerRef, props.scrollAnchorRef]);
+  }, [sheet, props.triggerRef, scrollAnchorRef]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     const inFilter = event.target === filterRef.current;
