@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { BadRequestError } from "openai";
 import sharp from "sharp";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { modelProfileRouteKey } from "ohbaby-llm";
 import type { InterfaceProviderStreamEvent, ModelMessage } from "ohbaby-llm";
 import type { UiPromptImage } from "ohbaby-sdk";
+import * as contextModule from "../core/context/index.js";
 import { McpManager, type McpClientLike } from "../mcp/index.js";
 import { createBus } from "../bus/index.js";
 import {
@@ -23,6 +25,7 @@ let root: string;
 let workdir: string;
 let home: string;
 let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
+const firstRunId = "media-run-1";
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "ohbaby-media-recovery-"));
@@ -44,6 +47,7 @@ afterEach(async () => {
   await client?.dispose();
   client = undefined;
   await McpManager.disposeAll();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
@@ -51,7 +55,22 @@ afterEach(async () => {
 type Reply = (
   messages: readonly ModelMessage[],
   baseUrl: string,
-) => InterfaceProviderStreamEvent | undefined;
+) => InterfaceProviderStreamEvent | undefined | Promise<undefined>;
+
+function observePreparations(): ReturnType<
+  typeof vi.fn<contextModule.ContextManager["prepareStep"]>
+> {
+  const prepare = vi.fn<contextModule.ContextManager["prepareStep"]>();
+  const create = contextModule.createContextManager;
+  vi.spyOn(contextModule, "createContextManager").mockImplementation(
+    (options) => {
+      const context = create(options);
+      prepare.mockImplementation((input) => context.prepareStep(input));
+      return { ...context, prepareStep: prepare };
+    },
+  );
+  return prepare;
+}
 
 async function fixture(
   reply: Reply,
@@ -88,6 +107,10 @@ async function fixture(
     ...(index === 0
       ? {}
       : {
+          detectedRouteKey: modelProfileRouteKey(
+            { model, baseUrl, interfaceProvider: "openai-responses" },
+            "fixture",
+          ),
           mediaCapabilities: {
             image: "supported",
             audio: "supported",
@@ -147,11 +170,13 @@ async function fixture(
     JSON.stringify({ mcpServers: { local: config } }),
   );
   const requests: (readonly ModelMessage[])[] = [];
+  let runNumber = 0;
   const backend = createInProcessUiBackendClient({
     bus,
     workdir,
     projectDirectory: workdir,
     messageManager,
+    createRunId: () => `media-run-${String(++runNumber)}`,
     startupPermission: { level: "full-access" },
     createLLMClient: (config) =>
       Promise.resolve({
@@ -161,7 +186,7 @@ async function fixture(
           kind: config.interfaceProvider,
           client: {},
           isAbortError: () => false,
-          streamResponse(
+          async streamResponse(
             request,
           ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> {
             let response: InterfaceProviderStreamEvent | undefined;
@@ -197,7 +222,7 @@ async function fixture(
                             },
                       ],
                     }
-                  : reply(request.messages, config.baseUrl);
+                  : await reply(request.messages, config.baseUrl);
             }
             return Promise.resolve(
               (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
@@ -304,6 +329,7 @@ it("recovers WAV then MP4 without replaying the tool or poisoning a subsequent s
 });
 
 it("keeps the fresh explicit upload, reports rejection once and allows a text follow-up", async () => {
+  const prepare = observePreparations();
   const { backend, requests } = await fixture((messages) => {
     if (has(messages, "image_url"))
       throw badRequest({ code: "image_input_unavailable" });
@@ -321,6 +347,7 @@ it("keeps the fresh explicit upload, reports rejection once and allows a text fo
     error: { message: "This model or endpoint does not support image input." },
   });
   expect(requests).toHaveLength(1);
+  expect(prepare).toHaveBeenCalledTimes(1);
   expect(has(requests[0], "image_url")).toBe(true);
   expect(
     (await backend.submitPromptAndWait("2+5", { sessionId })).prompt.status,
@@ -328,6 +355,50 @@ it("keeps the fresh explicit upload, reports rejection once and allows a text fo
   expect(requests).toHaveLength(2);
   expect(has(requests[1], "image_url")).toBe(false);
   expect(JSON.stringify(requests[1])).toContain("does not support image input");
+});
+
+it("does not retry or record a tool-media rejection after the run is aborted", async () => {
+  const prepare = observePreparations();
+  const { backend, requests, callTool } = await fixture(async (messages) => {
+    if (has(messages, "input_audio") && requests.length === 3) {
+      await backend.abortRun(firstRunId);
+      throw audioFailure;
+    }
+    return undefined;
+  });
+  expect(
+    (await backend.submitPromptAndWait("Capture files", { sessionId })).prompt
+      .status,
+  ).toBe("interrupted");
+  expect(requests).toHaveLength(3);
+  expect(prepare).toHaveBeenCalledTimes(3);
+  expect(callTool).toHaveBeenCalledTimes(1);
+  expect(
+    (await backend.submitPromptAndWait("2+5", { sessionId })).prompt.status,
+  ).toBe("succeeded");
+  expect(has(requests[3], "input_audio")).toBe(true);
+});
+
+it("surfaces an upstream rejection on an explicitly supported route without retrying or filtering later media", async () => {
+  const prepare = observePreparations();
+  const { backend, requests } = await fixture((messages) => {
+    if (has(messages, "input_audio") && requests.length === 3)
+      throw audioFailure;
+    return undefined;
+  });
+  const route = { sessionId, modelEntryId: "capable" };
+  expect(
+    (await backend.submitPromptAndWait("Capture files", route)).prompt,
+  ).toMatchObject({
+    status: "failed",
+    error: { message: "This model or endpoint does not support audio input." },
+  });
+  expect(requests).toHaveLength(3);
+  expect(prepare).toHaveBeenCalledTimes(3);
+  expect((await backend.submitPromptAndWait("2+5", route)).prompt.status).toBe(
+    "succeeded",
+  );
+  expect(has(requests[3], "input_audio")).toBe(true);
 });
 
 it("does not replay or learn a rejection for a generic 400 when the request contains media", async () => {
@@ -356,7 +427,7 @@ it("does not replay or learn a rejection for a generic 400 when the request cont
   expect(has(requests[1], "image_url")).toBe(true);
 });
 
-it("saves all mixed MCP media with a tool-card notice on the official route and replays the bytes on a capable route", async () => {
+it("saves all mixed MCP media, with omission notices only in the unsupported route's projection", async () => {
   const { backend, callTool, messageManager, requests } = await fixture(
     () => undefined,
     true,
@@ -385,12 +456,8 @@ it("saves all mixed MCP media with a tool-card notice on the official route and 
   if (stored?.type !== "tool" || stored.state.status !== "completed")
     throw new Error("Expected completed tool");
   const { output, media } = stored.state;
-  expect(output).toContain(
-    "Saved; not sent to the active model for this call (audio input unsupported).",
-  );
-  expect(output).toContain(
-    "Saved; not sent to the active model for this call (video input unsupported).",
-  );
+  expect(output).toContain("[Media: ");
+  expect(output).not.toMatch(/omitted|not sent/u);
   expect(media?.map(({ mimeType }) => mimeType)).toEqual([
     "image/png",
     "audio/wav",
@@ -425,6 +492,10 @@ it("saves all mixed MCP media with a tool-card notice on the official route and 
       },
     ]),
   );
-  expect(JSON.stringify(requests[3])).not.toContain("Saved media omitted");
+  const replayedTool = requests[3].find(
+    (message) => message.role === "tool" && message.callId === "capture-1",
+  );
+  expect(replayedTool).toBeDefined();
+  expect(JSON.stringify(replayedTool)).not.toMatch(/omitted|not sent/u);
   expect(callTool).toHaveBeenCalledTimes(1);
 });

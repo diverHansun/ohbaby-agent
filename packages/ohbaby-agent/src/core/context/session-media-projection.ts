@@ -42,21 +42,16 @@ function mediaBlock(mime: string, bytes: Buffer): ModelMediaPart {
   return { type: "input_audio", input_audio: { format, data } };
 }
 
-function exceedsImageLimits(
+async function exceedsImageLimits(
   bytes: Buffer,
-  mimeType: string,
   limits: ReturnType<typeof imageLimitsFor>,
-): boolean {
+): Promise<boolean> {
   if (limits.maxBytes !== undefined && bytes.length > limits.maxBytes)
     return true;
-  // PNG stores both edges in its fixed header. Don't decode ordinary replays.
-  return (
-    limits.maxEdge !== undefined &&
-    mimeType === "image/png" &&
-    bytes.length >= 24 &&
-    bytes.toString("ascii", 12, 16) === "IHDR" &&
-    Math.max(bytes.readUInt32BE(16), bytes.readUInt32BE(20)) > limits.maxEdge
-  );
+  if (limits.maxEdge === undefined) return false;
+  const { default: sharp } = await import("sharp");
+  const { width, height } = (await sharp(bytes).metadata()).autoOrient;
+  return Math.max(width, height) > limits.maxEdge;
 }
 
 /** Load each selected snapshot once for the assembled context, outside SQLite. */
@@ -104,7 +99,8 @@ export async function resolveHistoryMedia(
           const bytes = await readSessionMedia(ref, owner);
           if (
             kind === "image" &&
-            exceedsImageLimits(bytes, ref.mimeType, limits)
+            (limits.maxBytes !== undefined || limits.maxEdge !== undefined) &&
+            (await exceedsImageLimits(bytes, limits))
           ) {
             const prepared = await prepareImage(bytes, limits);
             block = mediaBlock(prepared.mimeType, prepared.bytes);
@@ -150,19 +146,10 @@ export function contentWithMedia(
   if (!blocks.length) return text;
   if (offset < text.length)
     blocks.push({ type: "text", text: text.slice(offset) });
-  return collapseTextContent(blocks);
-}
-
-export function collapseTextContent(blocks: Content[]): string | Content[] {
   return blocks.every((block) => block.type === "text")
     ? blocks
         .map((block) => block.text)
-        .reduce(
-          (text, fragment) =>
-            !text || text.endsWith("\n") || fragment.startsWith("\n")
-              ? text + fragment
-              : `${text}\n${fragment}`,
-          "",
-        )
+        .filter(Boolean)
+        .join("\n")
     : blocks;
 }

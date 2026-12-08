@@ -308,24 +308,22 @@ const INVALID_REQUEST_ERRORS = [
   "content_policy_violation",
 ];
 
-const VIDEO_BLOCK_PARAM =
-  /^(?:(?:input|messages)\[\d+\]\.)?(?:content\[\d+\]\.)?(?:input_video|video_url)$/u;
-
 function mediaRejectionPatterns(
   kind: string,
   wire: string,
-  input: string,
+  explicitInput: string,
 ): RegExp[] {
   const phraseEnd = String.raw`(?=$|[.,:;!?'"\x29]|\s+(?:for|with|by|in|on)\b)`;
   const block = `(?:${wire})`;
-  const modality = `(?:${input}|${wire})`;
+  const modality = `(?:${wire}|${explicitInput}|${kind} content blocks?|${kind}s?)`;
   const patterns = [
     // Match the offending enum value, not the subsequent list of valid types.
     String.raw`\b(?:invalid|unsupported) value:\s*['"]${block}['"]`,
-    String.raw`\b(?:unsupported|unknown|invalid) (?:content (?:block )?type\s*:?\s*['"]?(?:${wire}|${kind})|type\s*:\s*['"]?${block})\b`,
+    String.raw`\b(?:unsupported|unknown|invalid) (?:content (?:block |part )?type\s*:?\s*['"]?(?:${wire}|${kind})|type\s*:\s*['"]?${block})\b`,
+    String.raw`\b['"]?${block}['"]? is only supported by certain models\b`,
+    String.raw`\binput tag ['"](?:${wire}|${kind})['"][^\n]{0,120}\bdoes not match\b`,
     String.raw`\b(?:does not|doesn't|cannot|can't) (?:support|accept) ['"]?${modality}${phraseEnd}`,
-    String.raw`\b${modality}['"]? (?:is |are )?(?:not supported|unsupported|not available)\b`,
-    String.raw`\bunsupported ['"]?${modality}${phraseEnd}`,
+    String.raw`\b(?:${wire}|${explicitInput})['"]? (?:is |are )?(?:not supported|unsupported|not available|unavailable)\b`,
   ];
   return patterns.map((pattern) => new RegExp(pattern, "iu"));
 }
@@ -334,17 +332,13 @@ const MEDIA_REJECTIONS = {
   image: mediaRejectionPatterns(
     "image",
     "input_image|image_url",
-    "images?|image inputs?|image content blocks?|vision",
+    "image inputs?|vision",
   ),
-  audio: mediaRejectionPatterns(
-    "audio",
-    "input_audio",
-    "audio|audio inputs?|audio content blocks?",
-  ),
+  audio: mediaRejectionPatterns("audio", "input_audio", "audio inputs?"),
   video: mediaRejectionPatterns(
     "video",
     "input_video|video_url",
-    "video|video inputs?|video content blocks?",
+    "video inputs?",
   ),
 } as const;
 
@@ -369,15 +363,6 @@ function mediaRejection(
     )
   )
     return undefined;
-  if (
-    evidence.some(
-      ({ code, param }) =>
-        code === "invalid_value" &&
-        typeof param === "string" &&
-        VIDEO_BLOCK_PARAM.test(param),
-    )
-  )
-    return "video_input_unsupported";
   for (const kind of ["image", "audio", "video"] as const) {
     if (
       evidence.some(({ message }) => {

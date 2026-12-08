@@ -11,11 +11,32 @@ it.each(["tiff", "avif"] as const)("converts %s to PNG", async (format) => {
     .toBuffer();
   const result = await prepareImage(source);
   expect(result.mimeType).toBe("image/png");
+  expect(result.note).toBeUndefined();
   expect(await sharp(result.bytes).metadata()).toMatchObject({
     format: "png",
     width: 20,
     height: 10,
   });
+});
+
+it("reports first-frame extraction when converting a multi-page TIFF", async () => {
+  const width = 20;
+  const pageHeight = 10;
+  const pixels = Buffer.concat([
+    Buffer.alloc(width * pageHeight * 3, 80),
+    Buffer.alloc(width * pageHeight * 3, 160),
+  ]);
+  const source = await sharp(pixels, {
+    raw: { width, height: 2 * pageHeight, channels: 3, pageHeight },
+  })
+    .tiff({ compression: "none" })
+    .toBuffer();
+  expect((await sharp(source).metadata()).pages).toBe(2);
+  const result = await prepareImage(source);
+  expect(result.mimeType).toBe("image/png");
+  expect(result.note).toContain("automatically extracted the first");
+  const frame = await sharp(result.bytes).raw().toBuffer();
+  expect(frame).toEqual(pixels.subarray(0, width * pageHeight * 3));
 });
 
 it.each(["jpeg", "png", "webp", "gif"] as const)(

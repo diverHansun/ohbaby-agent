@@ -25,7 +25,6 @@ import {
   resolvePreparedRequestSettings,
 } from "ohbaby-llm";
 import type {
-  MediaCapabilities,
   ModelMessage,
   ModelOrigin,
   ModelResponseSnapshot,
@@ -38,10 +37,14 @@ import type {
   PreparedStep,
   PrepareStepInput,
 } from "../context/index.js";
+import type { MediaKind } from "../context/media-rejections.js";
+import { partMedia } from "../context/session-media-projection.js";
+import { isActivePart } from "../context/filters.js";
 import { createTokenUsageMetadata } from "../message/index.js";
 import type {
   CoreMessage,
   MessageManager,
+  MessageWithParts,
   MessageError,
   Part,
   ToolPart,
@@ -131,7 +134,7 @@ function modelOriginFor(
 
 function requestHasMediaKind(
   request: PreparedModelRequest,
-  kind: keyof MediaCapabilities,
+  kind: MediaKind,
 ): boolean {
   const type = { image: "image_url", audio: "input_audio", video: "video_url" }[
     kind
@@ -140,6 +143,19 @@ function requestHasMediaKind(
     ({ content }) =>
       typeof content !== "string" &&
       content?.some((part) => part.type === type),
+  );
+}
+
+function messageHasMediaKind(
+  message: MessageWithParts | undefined,
+  kind: MediaKind,
+): boolean {
+  return (
+    message?.parts.some(
+      (part) =>
+        isActivePart(part) &&
+        partMedia(part).some(({ mimeType }) => mimeType.startsWith(`${kind}/`)),
+    ) ?? false
   );
 }
 
@@ -597,7 +613,8 @@ export class Lifecycle {
               params.reasoning,
             ),
     };
-    const contextManager = this.deps.contextManager;
+    const { contextManager, mediaRejections } = this.deps;
+    const modelOrigin = modelOriginFor(params.runModel, params.modelId);
 
     // Clamp so the loop always runs at least one step and `step === maxSteps`
     // is reachable for non-integer overrides; otherwise the loop could exit
@@ -648,7 +665,7 @@ export class Lifecycle {
         "MessageStreamInterruptedError",
       );
     let forceRecoveryStep: number | undefined;
-    const recoveredMediaKinds = new Set<keyof MediaCapabilities>();
+    const recoveredMediaKinds = new Set<MediaKind>();
     let promptSnapshot: AgentRunPromptSnapshot | undefined;
     const activeReasoningByMessageId = new Map<string, string>();
 
@@ -873,23 +890,34 @@ export class Lifecycle {
           const failure = providerFailure(error);
           const overflow = !failure && isContextOverflowError(error);
           const rejected = rejectedMediaKind(error);
-          const recoverMedia =
+          let recoverMedia = false;
+          if (
+            mediaRejections &&
             rejected !== undefined &&
             !params.signal?.aborted &&
             !recoveredMediaKinds.has(rejected) &&
-            requestHasMediaKind(prepared.request, rejected);
+            requestHasMediaKind(prepared.request, rejected) &&
+            (mediaRejections.effectiveCapabilities(
+              modelOrigin,
+              params.runModel.mediaCapabilities,
+            )?.[rejected] ?? "unknown") === "unknown"
+          ) {
+            mediaRejections.record(modelOrigin, rejected);
+            recoveredMediaKinds.add(rejected);
+            const context = prepared.context;
+            const initiatingUser = context?.history.find(
+              ({ info }) => info.id === context.initiatingUserMessageId,
+            );
+            // Preserve an explicit upload, without preparing a second request.
+            recoverMedia =
+              !messageHasMediaKind(initiatingUser, rejected) &&
+              !stepInput.protectedInputs?.some((message) =>
+                messageHasMediaKind(message, rejected),
+              );
+          }
           const recoverOverflow = overflow && forceRecoveryStep !== step;
           if (recoverMedia || recoverOverflow) {
-            if (recoverMedia) {
-              contextManager.recordMediaRejection(
-                modelOriginFor(
-                  params.runModel,
-                  prepared.request.settings?.model ?? params.modelId,
-                ),
-                rejected,
-              );
-              recoveredMediaKinds.add(rejected);
-            } else {
+            if (recoverOverflow) {
               // Input admission may restart this step; it must not renew recovery.
               forceRecoveryStep = step;
             }
@@ -899,9 +927,9 @@ export class Lifecycle {
               reminderAnchorId: retryMessageId,
               ...(recoverOverflow ? { force: true } : {}),
             });
-            // A fresh explicit attachment remains in the request. Don't resend
-            // that upload or silently answer without it.
+            // Do not resend the rejected media if a custom context still includes it.
             if (
+              rejected === undefined ||
               !recoverMedia ||
               !requestHasMediaKind(retryPrepared.request, rejected)
             ) {
@@ -2012,11 +2040,10 @@ export class Lifecycle {
       input.params.runModel,
       input.params.modelId,
     );
+    const declared = input.params.runModel.mediaCapabilities;
     const mediaCapabilities =
-      this.deps.contextManager.effectiveMediaCapabilities(
-        modelOrigin,
-        input.params.runModel.mediaCapabilities,
-      );
+      this.deps.mediaRejections?.effectiveCapabilities(modelOrigin, declared) ??
+      declared;
     const requests: ToolCallRequest[] = input.toolCalls.map((toolCall) => ({
       callId: toolCall.id,
       runId: input.params.runId,

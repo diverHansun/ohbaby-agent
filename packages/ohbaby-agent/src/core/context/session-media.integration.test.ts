@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import sharp from "sharp";
+import type { ModelOrigin } from "ohbaby-llm";
 import { createBus } from "../../bus/index.js";
 import { ensureSessionStorage } from "../../paths/session-storage.js";
 import {
@@ -43,7 +44,10 @@ const config = {
 function openSession(): {
   messages: MessageManager;
   context: ContextManager;
-  turn(runModel?: ContextModel): Promise<PreparedStep>;
+  turn(
+    runModel?: ContextModel,
+    modelOrigin?: ModelOrigin,
+  ): Promise<PreparedStep>;
 } {
   const bus = createBus();
   const messages = createMessageManager({
@@ -60,12 +64,13 @@ function openSession(): {
   return {
     messages,
     context,
-    turn: (runModel: ContextModel = config) =>
+    turn: (runModel: ContextModel = config, modelOrigin?: ModelOrigin) =>
       context.prepareStep({
         sessionId: id,
         modelId: "fixture",
         directory: home,
         runModel,
+        modelOrigin,
         toolNames: [],
         tools: [],
       }),
@@ -357,22 +362,58 @@ it("filters historical MCP audio and video independently and restores them from 
   ]);
 });
 
-it.each(["bytes", "PNG edge"] as const)(
+it("keeps the original joining semantics across parts of a user message with omitted media", async () => {
+  const root = await ensureSessionStorage(id);
+  const ref = await writeSessionMedia(
+    { trustedRoots: () => [{ kind: "session-storage", path: root }] },
+    Buffer.from("snapshot"),
+    "image/png",
+  );
+  const db = openSession();
+  const user = await db.messages.createMessage({
+    role: "user",
+    sessionId: id,
+    agent: "default",
+  });
+  await db.messages.appendPart(user.id, { type: "text", text: "Before " });
+  await db.messages.appendPart(user.id, {
+    type: "text",
+    text: "",
+    media: [ref],
+  });
+  await db.messages.appendPart(user.id, { type: "text", text: " after" });
+  const result = await db.turn({
+    ...config,
+    mediaCapabilities: {
+      image: "unsupported",
+      audio: "unknown",
+      video: "unknown",
+    },
+  });
+  expect(result.request.messages.at(-1)).toEqual({
+    role: "user",
+    content: `Before [Saved media ${ref.path} omitted: the current model does not support image input.] after`,
+  });
+});
+
+it.each(["bytes", "JPEG edge"] as const)(
   "resizes a historical image over the %s limit only for the lower-limit protocol",
   async (limit) => {
     const root = await ensureSessionStorage(id);
     const width = limit === "bytes" ? 1600 : 8100;
     const height = limit === "bytes" ? 1600 : 10;
     const pixels = Buffer.alloc(width * height * 3, 0x96);
-    const bytes = await sharp(pixels, { raw: { width, height, channels: 3 } })
-      .png({ compressionLevel: 0 })
-      .toBuffer();
+    const source = sharp(pixels, { raw: { width, height, channels: 3 } });
+    const format = limit === "bytes" ? "png" : "jpeg";
+    const bytes = await (
+      format === "png" ? source.png({ compressionLevel: 0 }) : source.jpeg()
+    ).toBuffer();
     if (limit === "bytes") expect(bytes.length).toBeGreaterThan(7_500_000);
     else expect(bytes.length).toBeLessThan(7_500_000);
     const ref = await writeSessionMedia(
       { trustedRoots: () => [{ kind: "session-storage", path: root }] },
       bytes,
-      "image/png",
+      `image/${format}`,
     );
     const db = openSession();
     const user = await db.messages.createMessage({
@@ -388,7 +429,12 @@ it.each(["bytes", "PNG edge"] as const)(
     async function projectedImage(
       protocol: "openai-responses" | "anthropic",
     ): Promise<Buffer> {
-      const { request } = await db.turn({ ...config, mediaProtocol: protocol });
+      const { request } = await db.turn(config, {
+        model: "fixture",
+        provider: "fixture",
+        endpoint: "https://fixture.invalid/v1",
+        protocol,
+      });
       const content = request.messages.at(-1)?.content;
       const image =
         typeof content === "object" && content !== null
@@ -403,9 +449,9 @@ it.each(["bytes", "PNG edge"] as const)(
     ).toBe(0);
     const smaller = await projectedImage("anthropic");
     expect(smaller.length).toBeLessThanOrEqual(7_500_000);
-    expect(await sharp(smaller).metadata()).toMatchObject({ format: "png" });
-    if (limit === "PNG edge")
-      expect((await sharp(smaller).metadata()).width).toBe(8000);
+    const metadata = await sharp(smaller).metadata();
+    expect(metadata.format).toBe(format);
+    if (limit === "JPEG edge") expect(metadata.width).toBe(8000);
     expect(
       Buffer.compare(await projectedImage("openai-responses"), bytes),
     ).toBe(0);

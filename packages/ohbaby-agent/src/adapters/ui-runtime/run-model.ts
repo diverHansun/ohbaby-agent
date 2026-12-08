@@ -57,7 +57,6 @@ export function createRunModel(
     tokenCounter,
     summaryClient: createContextSummaryClient(client),
     mediaCapabilities: mediaCapabilitiesFor(client.config),
-    mediaProtocol: interfaceProvider,
     ...(summaryOutputLimit === undefined ? {} : { summaryOutputLimit }),
     modelOrigin: Object.freeze({
       provider: client.config.provider,

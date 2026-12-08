@@ -86,8 +86,6 @@ function createContextManagerMock(
   prepareStep: ContextManager["prepareStep"],
 ): ContextManager {
   return {
-    recordMediaRejection: vi.fn(),
-    effectiveMediaCapabilities: (_origin, capabilities) => capabilities,
     assemble: vi.fn(),
     compact: vi.fn(),
     createRunPromptSnapshot: vi.fn().mockResolvedValue({

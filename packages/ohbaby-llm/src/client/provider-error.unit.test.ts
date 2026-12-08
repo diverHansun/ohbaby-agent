@@ -34,16 +34,36 @@ describe("providerErrorDetail", () => {
     [
       400,
       {
-        code: "invalid_value",
-        param: "input[3].content[1].type",
         message:
-          "Invalid value: 'input_video'. Supported values are: 'input_text', 'input_image'.",
+          "Invalid content type. image_url is only supported by certain models.",
+      },
+      "image",
+    ],
+    [400, { message: "Invalid content part type: image_url" }, "image"],
+    [
+      422,
+      {
+        message:
+          "Input tag 'input_audio' found using 'type' does not match any of the expected tags",
+      },
+      "audio",
+    ],
+    [
+      422,
+      {
+        message:
+          "Input tag 'video' found using 'type' does not match any of the expected tags",
       },
       "video",
     ],
     [
       400,
-      { code: "invalid_value", param: "messages[2].content[0].video_url" },
+      {
+        code: "invalid_value",
+        param: "input[3].content[1].type",
+        message:
+          "Invalid value: 'input_video'. Supported values are: 'input_text', 'input_image'.",
+      },
       "video",
     ],
     [
@@ -103,6 +123,15 @@ describe("providerErrorDetail", () => {
         "Invalid schema for tool 'record': Invalid value: 'input_video'.",
     },
     { message: "Unsupported image format. Use JPEG or PNG." },
+    {
+      message: "unsupported image: could not process image url https://x/y.png",
+    },
+    { message: "Invalid URL: audio is not available" },
+    {
+      code: "invalid_value",
+      param: "messages[0].content[1].video_url",
+      message: "Invalid URL format",
+    },
     { message: "This model does not support audio input at this sample rate." },
   ])("leaves generic request failures alone (%j)", (error) => {
     const failure = { status: 400, error };

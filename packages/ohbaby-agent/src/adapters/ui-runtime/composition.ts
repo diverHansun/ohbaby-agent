@@ -73,6 +73,7 @@ import {
   type ContextUsage,
   type ContextOccupancyComposition,
 } from "../../core/context/index.js";
+import { createMediaRejectionStore } from "../../core/context/media-rejections.js";
 import {
   Lifecycle,
   type DisplayReasoningOwner,
@@ -1130,9 +1131,11 @@ export async function createUiRuntimeComposition(
   });
   const emptySamples =
     options.reminderEmptySampleStore ?? new InMemoryReminderEmptySampleStore();
+  const mediaRejections = createMediaRejectionStore();
   const contextManager =
     options.contextManager ??
     createContextManager({
+      mediaRejections,
       resolveStorageOwnerId: async (id) => {
         const session = await sessionManager.get(id);
         return session
@@ -1191,6 +1194,7 @@ export async function createUiRuntimeComposition(
       systemPromptProvider,
     });
   const lifecycle = new Lifecycle({
+    mediaRejections,
     logger: options.logger,
     displayReasoning: options.displayReasoning,
     contextManager,

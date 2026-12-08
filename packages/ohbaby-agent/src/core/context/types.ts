@@ -6,7 +6,8 @@ import type {
   SummaryRequestRecord,
 } from "../message/types.js";
 import type { ReasoningIntent } from "ohbaby-llm";
-import type { MediaCapabilities, ModelOrigin } from "ohbaby-llm";
+import type { ModelOrigin } from "ohbaby-llm";
+import type { MediaRejectionStore } from "./media-rejections.js";
 import type { BusInstance } from "../../bus/index.js";
 import type { ModelMessage, ModelToolDefinition } from "ohbaby-llm";
 import type { MessageManager, MessageWithParts } from "../message/index.js";
@@ -252,6 +253,11 @@ export interface PrepareStepInput {
 export interface PreparedStep {
   /** The immutable prepared request actually consumed by the provider call. */
   readonly request: PreparedModelRequest;
+  /** Message identity for recognizing the initiating upload before recovery. */
+  readonly context?: Pick<
+    AssembledContext,
+    "initiatingUserMessageId" | "history"
+  >;
   readonly usage: ContextUsage;
   readonly composition?: ContextOccupancyComposition;
   readonly compaction?: CompactResult;
@@ -262,14 +268,6 @@ export interface PreparedStep {
 }
 
 export interface ContextManager {
-  recordMediaRejection(
-    origin: ModelOrigin,
-    kind: keyof MediaCapabilities,
-  ): void;
-  effectiveMediaCapabilities(
-    origin: ModelOrigin | undefined,
-    capabilities: MediaCapabilities | undefined,
-  ): MediaCapabilities | undefined;
   assemble(
     sessionId: string,
     directory: string,
@@ -299,6 +297,7 @@ export interface ContextManager {
 }
 
 export interface ContextManagerOptions {
+  readonly mediaRejections?: MediaRejectionStore;
   readonly resolveStorageOwnerId?: (sessionId: string) => Promise<string>;
   readonly logger?: Logger;
   /** Ledger-backed projection: pending/unsent runtime inputs cannot enter summaries. */

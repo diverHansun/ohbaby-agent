@@ -1,5 +1,4 @@
 import type {
-  InterfaceProviderKind,
   LLMClientInstance,
   MediaCapabilities,
   ModelOrigin,
@@ -10,7 +9,6 @@ import type { ContextLLMClient, TokenCounter } from "./context/types.js";
 export interface ContextModel {
   readonly entryId: string;
   readonly mediaCapabilities?: MediaCapabilities;
-  readonly mediaProtocol?: InterfaceProviderKind;
   readonly tokenCounter: TokenCounter;
   readonly summaryClient: ContextLLMClient;
   readonly summaryOutputLimit?: {

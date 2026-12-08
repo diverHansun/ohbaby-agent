@@ -101,7 +101,7 @@ export async function prepareImage(
     });
     if (encoded.data.length <= maxBytes) {
       const notes = [];
-      if (animated && !convertToPng)
+      if (animated)
         notes.push(
           "The system automatically extracted the first animation frame as a PNG.",
         );

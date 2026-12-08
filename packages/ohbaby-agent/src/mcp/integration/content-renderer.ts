@@ -164,7 +164,7 @@ export async function persistMcpBinaries(
   blocks: readonly RenderedMcpBlock[],
   context: ToolExecutionContext,
 ): Promise<readonly RenderedMcpBlock[]> {
-  const { environment, mediaCapabilities, mediaProtocol } = context;
+  const { environment, mediaProtocol } = context;
   const result: RenderedMcpBlock[] = [];
   for (const block of blocks) {
     if (!block.binary) {
@@ -212,16 +212,7 @@ export async function persistMcpBinaries(
           prepared.bytes,
           prepared.mimeType,
         );
-        const omitted =
-          mediaCapabilities?.[kind] === "unsupported"
-            ? `Saved; not sent to the active model for this call (${kind} input unsupported).`
-            : undefined;
-        const text = [
-          block.text,
-          `[Media: ${media.path}]`,
-          prepared.note,
-          omitted,
-        ]
+        const text = [block.text, `[Media: ${media.path}]`, prepared.note]
           .filter(Boolean)
           .join("\n");
         result.push({ text, media });
