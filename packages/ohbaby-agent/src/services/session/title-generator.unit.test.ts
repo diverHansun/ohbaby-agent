@@ -254,6 +254,50 @@ describe("session title generator", () => {
     }
   });
 
+  it("handles a late provider AbortError silently after external cancellation", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const client = createFakeLLMClient([], []);
+      const providerAbort = vi.fn(
+        () => new DOMException("Provider aborted", "AbortError"),
+      );
+      vi.spyOn(client.provider, "streamResponse").mockImplementation(
+        ({ signal }) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => {
+                setImmediate(() => {
+                  reject(providerAbort());
+                });
+              },
+              { once: true },
+            );
+          }),
+      );
+      const controller = new AbortController();
+      const emit = vi.fn();
+      const title = generateSessionTitle({
+        firstUserMessage: "Name it",
+        llmClient: client,
+        logger: { emit },
+        signal: controller.signal,
+      });
+      controller.abort();
+      await expect(title).resolves.toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(providerAbort).toHaveBeenCalledOnce();
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+      vi.useRealTimers();
+    }
+  });
+
   it("returns null when title generation times out", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const client = createNeverResolvingLLMClient(requests);

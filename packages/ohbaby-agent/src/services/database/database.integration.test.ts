@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   closeDatabase,
+  closeDatabaseIfCurrent,
   type DatabaseConnection,
   DatabaseBusyError,
   DatabaseNotInitializedError,
@@ -42,18 +43,25 @@ describe("services/database", () => {
     expect(() => getDatabase()).toThrow(DatabaseNotInitializedError);
   });
 
+  it("closes the active database when a test hook passes its context", (context) => {
+    initDatabase({ dbPath: ":memory:" });
+    const cleanup: (task: typeof context) => void = closeDatabase;
+    cleanup(context);
+    expect(() => getDatabase()).toThrow(DatabaseNotInitializedError);
+  });
+
   it("only closes the expected connection, even after reopening the same path", async () => {
     const dbPath = await tempDbPath();
     initDatabase({ dbPath });
     const first = getDatabase();
-    closeDatabase(first);
+    closeDatabaseIfCurrent(first);
     expect(() => getDatabase()).toThrow(DatabaseNotInitializedError);
     initDatabase({ dbPath });
     const second = getDatabase();
-    closeDatabase(first);
+    closeDatabaseIfCurrent(first);
     expect(getDatabase()).toBe(second);
     expect(second.prepare("SELECT 1 AS value").get()).toEqual({ value: 1 });
-    closeDatabase(second);
+    closeDatabaseIfCurrent(second);
     expect(() => getDatabase()).toThrow(DatabaseNotInitializedError);
   });
 

@@ -22,9 +22,7 @@ const directory = "/workspace";
 beforeEach(() => {
   initDatabase({ dbPath: ":memory:" });
 });
-afterEach(() => {
-  closeDatabase();
-});
+afterEach(closeDatabase);
 
 function createSession(
   id: string,

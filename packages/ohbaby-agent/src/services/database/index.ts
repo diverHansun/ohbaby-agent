@@ -327,13 +327,12 @@ export function getDatabase(): DatabaseConnection {
   return currentConnection;
 }
 
-export function closeDatabase(expected?: DatabaseConnection): void {
-  if (
-    !currentConnection ||
-    (expected !== undefined && expected !== currentConnection)
-  ) {
-    return;
-  }
+export function closeDatabaseIfCurrent(expected: DatabaseConnection): void {
+  if (currentConnection === expected) closeDatabase();
+}
+
+export function closeDatabase(): void {
+  if (!currentConnection) return;
   beginDatabaseShutdown(Date.now(), currentConnection);
   currentConnection.close();
   currentConnection = undefined;

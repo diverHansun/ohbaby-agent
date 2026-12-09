@@ -9,9 +9,7 @@ import { shellJobFixture } from "./fixtures/shell-job.js";
 import { ShellJobRegistry } from "./registry.js";
 import { SHELL_JOB_STATUSES } from "./query.js";
 
-afterEach(() => {
-  closeDatabase();
-});
+afterEach(closeDatabase);
 describe.each(["memory", "sqlite"] as const)(
   "%s shell job pages",
   (backend) => {

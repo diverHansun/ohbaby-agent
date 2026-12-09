@@ -37,7 +37,10 @@ import {
   isSystemReminderMessage,
   getReminderAnchorId,
 } from "../core/message/origin.js";
-import { closeDatabase, initDatabase } from "../services/database/index.js";
+import {
+  closeDatabaseIfCurrent,
+  initDatabase,
+} from "../services/database/index.js";
 import {
   createDatabaseSessionStore,
   createInMemorySessionStore,
@@ -2244,7 +2247,7 @@ describe("createInProcessUiBackendClient", () => {
       );
     } finally {
       await client?.dispose();
-      closeDatabase(db);
+      closeDatabaseIfCurrent(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -6694,7 +6697,7 @@ describe("createInProcessUiBackendClient", () => {
       } finally {
         controlled.releaseTitle();
         await client.dispose();
-        closeDatabase(db);
+        closeDatabaseIfCurrent(db);
         await rm(directory, { recursive: true, force: true });
       }
     },
@@ -6770,7 +6773,7 @@ describe("createInProcessUiBackendClient", () => {
         expect((await store.get(first.promptId))?.status).toBe("cancelled");
         if (restart) {
           expect(await client.dispose()).toMatchObject({ status: "confirmed" });
-          closeDatabase(db);
+          closeDatabaseIfCurrent(db);
           db = initDatabase({ dbPath });
           client = create();
           await client.getSnapshot();
@@ -6802,7 +6805,7 @@ describe("createInProcessUiBackendClient", () => {
       } finally {
         await client.dispose();
         pausedQueue.mockRestore();
-        closeDatabase(db);
+        closeDatabaseIfCurrent(db);
         await rm(directory, { recursive: true, force: true });
       }
     },
@@ -6854,7 +6857,7 @@ describe("createInProcessUiBackendClient", () => {
         maxQueuedPrompts: 100,
       });
       await initialStore.retainOwnedQueued();
-      closeDatabase(db);
+      closeDatabaseIfCurrent(db);
       db = initDatabase({ dbPath });
       const sessionManager = manager();
       if (scenario === "manual")
@@ -6944,7 +6947,7 @@ describe("createInProcessUiBackendClient", () => {
       } finally {
         controlled.releaseTitle();
         await client.dispose();
-        closeDatabase(db);
+        closeDatabaseIfCurrent(db);
         await rm(projectRoot, { recursive: true, force: true });
       }
     },
@@ -10490,7 +10493,7 @@ describe("createInProcessUiBackendClient", () => {
       });
     } finally {
       await client?.dispose();
-      closeDatabase(db);
+      closeDatabaseIfCurrent(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -10663,7 +10666,7 @@ describe("createInProcessUiBackendClient", () => {
         expect((await sessionManager.get(root.id))?.status).toBe("archived");
       } finally {
         await client.dispose();
-        closeDatabase(db);
+        closeDatabaseIfCurrent(db);
         await rm(directory, { recursive: true, force: true });
       }
     },
@@ -10941,7 +10944,7 @@ describe("createInProcessUiBackendClient", () => {
       });
     } finally {
       await client?.dispose();
-      closeDatabase(db);
+      closeDatabaseIfCurrent(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -11429,7 +11432,7 @@ describe("createInProcessUiBackendClient", () => {
       });
     } finally {
       await client?.dispose();
-      closeDatabase(db);
+      closeDatabaseIfCurrent(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -11477,7 +11480,7 @@ describe("createInProcessUiBackendClient", () => {
       ).rejects.toThrow(/requires injected sessionManager and messageManager/i);
     } finally {
       await client?.dispose();
-      closeDatabase(db);
+      closeDatabaseIfCurrent(db);
       await rm(directory, { force: true, recursive: true });
     }
   });

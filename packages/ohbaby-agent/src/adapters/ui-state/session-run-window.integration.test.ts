@@ -52,9 +52,7 @@ beforeEach(() => {
     )
     .run(sessionId);
 });
-afterEach(() => {
-  closeDatabase();
-});
+afterEach(closeDatabase);
 
 it("only invalidates main history when saved reasoning is outside the main live window", async () => {
   let clock = 0;

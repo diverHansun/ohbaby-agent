@@ -18,9 +18,7 @@ import {
 } from "./store.js";
 import { renderShellJobNoticeBatch } from "./notice.js";
 
-afterEach(() => {
-  closeDatabase();
-});
+afterEach(closeDatabase);
 describe.each(["memory", "database"] as const)("%s shell notices", (kind) => {
   function setup(): ShellJobStore {
     if (kind === "memory") return new InMemoryShellJobStore();

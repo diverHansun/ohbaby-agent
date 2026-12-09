@@ -76,24 +76,29 @@ export async function generateSessionTitle({
       resolve(null);
     };
   });
+  let externallyAborted = false;
+  const onExternalAbort = (): void => {
+    externallyAborted = true;
+    cancel();
+  };
   const timeoutId = setTimeout(cancel, Math.max(0, timeoutMs));
-  signal?.addEventListener("abort", cancel, { once: true });
+  signal?.addEventListener("abort", onExternalAbort, { once: true });
   try {
-    return await Promise.race([
-      cancelled,
-      collectGeneratedTitle(
-        llmClient,
-        messages,
-        abortController.signal,
-        sessionId,
-      ),
-    ]);
-  } catch (error) {
-    emitDiagnostic(logger, sessionTitleGenerationFailed, { error });
-    return null;
+    const generation = collectGeneratedTitle(
+      llmClient,
+      messages,
+      abortController.signal,
+      sessionId,
+    ).catch((caught: unknown) => {
+      if (!externallyAborted) {
+        emitDiagnostic(logger, sessionTitleGenerationFailed, { error: caught });
+      }
+      return null;
+    });
+    return await Promise.race([cancelled, generation]);
   } finally {
     clearTimeout(timeoutId);
-    signal?.removeEventListener("abort", cancel);
+    signal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
