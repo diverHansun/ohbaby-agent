@@ -6,7 +6,10 @@ import {
 } from "../core/context/tool-metadata-projection.js";
 import type { MessageWithParts } from "../core/message/types.js";
 import { formatEnvironmentDate } from "../core/system-prompt/layers/environment.js";
-import type { Tool } from "../core/tool-scheduler/index.js";
+import type {
+  Tool,
+  ToolExecutionResult,
+} from "../core/tool-scheduler/index.js";
 import { getDatabase } from "../services/database/index.js";
 import {
   countCompactions,
@@ -76,18 +79,32 @@ function renderMessage(
     return `[${info.id} · ${label} · use full=true to expand]`;
 
   const lines = [`[${info.id} · ${label} · ${localTime(info.time.created)}]`];
-  let textLength = 0;
-  const bodyLimit = 2000;
-  const bodies = parts.map((part) =>
-    part.type === "text" ? historyText(part, info.role) : undefined,
-  );
-  const totalLength = full
-    ? 0
-    : bodies.reduce((total, text) => total + Array.from(text ?? "").length, 0);
-  let remaining = bodyLimit;
+  const bodies = parts.map((part) => {
+    const text =
+      part.type === "text" ? historyText(part, info.role) : undefined;
+    return text?.trim() ? text : undefined;
+  });
+  if (!full) {
+    const chars = Array.from(bodies.filter(Boolean).join("\n"));
+    const bodyLimit = 2000;
+    if (chars.length > bodyLimit) {
+      const separator = chars[bodyLimit] === "\n" ? "\n" : "";
+      lines.push(
+        chars.slice(0, bodyLimit).join("") +
+          separator +
+          `… [+${String(chars.length - bodyLimit)} chars, full=true]`,
+      );
+    } else if (chars.length) {
+      lines.push(chars.join(""));
+    }
+    for (const part of parts) {
+      if (part.type === "tool") lines.push(formatHistoryToolLine(part));
+    }
+    return lines.join("\n");
+  }
   for (const [index, part] of parts.entries()) {
     if (part.type === "tool") {
-      const expand = full && part.tool !== "history";
+      const expand = part.tool !== "history";
       lines.push(formatHistoryToolLine(part, expand));
       if (expand) {
         const result = toolResultContent(part);
@@ -108,22 +125,7 @@ function renderMessage(
       continue;
     }
     const body = bodies[index];
-    if (!body) continue;
-    if (full) {
-      lines.push(body);
-      continue;
-    }
-    if (!remaining) continue;
-    const chars = Array.from(body);
-    const take = Math.min(remaining, chars.length);
-    textLength += take;
-    remaining -= take;
-    lines.push(
-      chars.slice(0, take).join("") +
-        (!remaining && textLength < totalLength
-          ? `… [+${String(totalLength - textLength)} chars, full=true]`
-          : ""),
-    );
+    if (body) lines.push(body);
   }
   return lines.join("\n");
 }
@@ -170,14 +172,38 @@ export function createHistoryTool(): Tool {
         },
       },
     },
-    async execute(params, context) {
+    async execute(params, context): Promise<ToolExecutionResult> {
+      if (params.action !== "search" && params.action !== "read")
+        return { output: 'action must be "search" or "read".' };
       const search = params.action === "search";
-      const query = typeof params.query === "string" ? params.query.trim() : "";
+      const direction = params.direction;
+      if (
+        direction !== undefined &&
+        direction !== "around" &&
+        direction !== "before" &&
+        direction !== "after"
+      )
+        return { output: 'direction must be "around", "before", or "after".' };
+      const queryInput = typeof params.query === "string" ? params.query : "";
+      const query = queryInput.trim();
       const anchor =
-        typeof params.anchor === "string" ? params.anchor.trim() : undefined;
+        (typeof params.anchor === "string" ? params.anchor.trim() : "") ||
+        undefined;
       const limit = typeof params.limit === "number" ? params.limit : undefined;
       const full = params.full === true;
+      if (limit !== undefined && limit < 1)
+        return { output: "limit must be at least 1." };
+      if (limit !== undefined && limit > (search ? 20 : 50))
+        return {
+          output: search
+            ? "Search accepts a limit of at most 20."
+            : "Read accepts a limit of at most 50.",
+        };
       if (search) {
+        if (Array.from(queryInput).length > 1000)
+          return {
+            output: "Search accepts a query of at most 1,000 characters.",
+          };
         if (!query || query.includes("\0"))
           return {
             output: "Search requires a non-empty query without NUL characters.",
@@ -186,8 +212,6 @@ export function createHistoryTool(): Tool {
           return {
             output: `Search accepts at most ${String(MAX_HISTORY_KEYWORDS)} keywords.`,
           };
-        if (limit !== undefined && limit > 20)
-          return { output: "Search accepts a limit of at most 20." };
         if (full)
           return { output: "Use full=true only with read and an anchor." };
       } else if (full && !anchor) {
@@ -229,10 +253,6 @@ export function createHistoryTool(): Tool {
           ]),
         };
       }
-      const direction =
-        params.direction === "before" || params.direction === "after"
-          ? params.direction
-          : "around";
       const page = await readHistory(db, {
         sessionId,
         anchor,

@@ -33,6 +33,7 @@ const excludedKinds = SEARCH_EXCLUDED_PART_KINDS.map(
 ).join(", ");
 // Mirror only userPartText's nonblank check here. Projection still calls
 // userPartText for the original wording, never the generated image notes.
+// ECMAScript WhiteSpace and LineTerminator code points used by String.trim().
 const whitespace =
   "char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)";
 const displayText = "p.data ->> '$.metadata.displayText'";
@@ -115,6 +116,13 @@ const columns = [
 ] as const;
 type HistoryColumn = (typeof columns)[number];
 
+// Older stored tool parts need not have the input field expected by today's type.
+function stringifyHistoryToolInput(
+  input: ToolPart["state"]["input"] | null | undefined,
+): string {
+  return JSON.stringify(input ?? {});
+}
+
 function projectMessage(message: MessageWithParts): string[] {
   const text: Record<HistoryColumn, string[]> = {
     user_text: [],
@@ -124,7 +132,9 @@ function projectMessage(message: MessageWithParts): string[] {
   };
   for (const part of message.parts) {
     if (part.type === "tool" && part.tool !== "history") {
-      text.tool_text.push(part.tool + " " + JSON.stringify(part.state.input));
+      text.tool_text.push(
+        part.tool + " " + stringifyHistoryToolInput(part.state.input),
+      );
     } else if (part.type === "text") {
       const body = historyText(part, message.info.role);
       if (body?.trim()) {
@@ -161,12 +171,10 @@ async function catchUpIndex(
       sessionId,
       missing.slice(offset, offset + INDEX_BATCH).map(({ id }) => id),
     );
-    const rows = batch
-      .map((message) => ({
-        id: message.info.id,
-        text: projectMessage(message),
-      }))
-      .filter(({ text }) => text.some(Boolean));
+    const rows = batch.map((message) => ({
+      id: message.info.id,
+      text: projectMessage(message),
+    }));
     signal?.throwIfAborted();
     if (rows.length)
       await runWriteTransaction(db, (tx) => {
@@ -365,7 +373,18 @@ export async function searchHistory(
 }
 
 function historyToolStatus(part: ToolPart): string {
-  const status = part.metadata?.execution?.outcome ?? part.state.status;
+  const { state } = part;
+  const outcome = part.metadata?.execution?.outcome;
+  const exitCode = "metadata" in state ? state.metadata?.exitCode : undefined;
+  if (
+    outcome === "error" ||
+    outcome === "timed-out" ||
+    state.status === "error" ||
+    (part.tool === "bash" && typeof exitCode === "number" && exitCode !== 0)
+  )
+    return "error";
+  const status = outcome ?? state.status;
+  if (status === "cancelled") return "aborted";
   if (status === "completed" || status === "success") return "ok";
   if (status === "pending" || status === "running") return "interrupted";
   return status;
@@ -373,22 +392,7 @@ function historyToolStatus(part: ToolPart): string {
 
 function errorHeadline(part: ToolPart): string {
   const { state } = part;
-  if (state.status === "completed" && part.tool === "bash") {
-    const exitCode = state.metadata?.exitCode;
-    const file = recordedOutputFile(state.metadata?.outputFile);
-    let output = state.output.trimEnd();
-    // The stored shell preview can end with a host receipt, not a shell line.
-    const notice =
-      file &&
-      knownModelOutputFileNotices(file).find(
-        (value) => output === value || output.endsWith("\n\n" + value),
-      );
-    if (notice) output = output.slice(0, -notice.length).trimEnd();
-    const line = output.split(/\r?\n/u).at(-1)?.trim();
-    if (typeof exitCode === "number")
-      return "exit " + String(exitCode) + (line ? " · " + line : "");
-    return line ?? "";
-  }
+  let headline = "";
   if (state.status === "error") {
     let error = state.error;
     try {
@@ -400,23 +404,42 @@ function errorHeadline(part: ToolPart): string {
     } catch {
       /* Legacy errors are stored as plain text. */
     }
-    return error.split(/\r?\n/u, 1)[0].trim();
+    headline = error.split(/\r?\n/u, 1)[0].trim();
+  } else if (state.status === "completed") {
+    const file = recordedOutputFile(state.metadata?.outputFile);
+    let output = state.output.trimEnd();
+    // The stored shell preview can end with a host receipt, not a shell line.
+    const notice =
+      file &&
+      knownModelOutputFileNotices(file).find(
+        (value) => output === value || output.endsWith("\n\n" + value),
+      );
+    if (notice) output = output.slice(0, -notice.length).trimEnd();
+    const line = output.split(/\r?\n/u).at(-1)?.trim() ?? "";
+    const exitCode = state.metadata?.exitCode;
+    headline =
+      typeof exitCode === "number"
+        ? "exit " + String(exitCode) + (line ? " · " + line : "")
+        : line;
   }
-  return "";
+  return part.metadata?.execution?.outcome === "timed-out"
+    ? "timed out" + (headline ? " · " + headline : "")
+    : headline;
 }
 
 export function formatHistoryToolLine(part: ToolPart, full = false): string {
-  const input = JSON.stringify(part.state.input);
+  const input = stringifyHistoryToolInput(part.state.input);
   const args = full ? input : Array.from(input).slice(0, 120).join("");
   const status = historyToolStatus(part);
   const headline =
     status === "error"
       ? Array.from(errorHeadline(part)).slice(0, 100).join("")
       : "";
-  const saved =
-    "metadata" in part.state && part.state.metadata?.outputFile
-      ? " [saved]"
-      : "";
+  const file =
+    "metadata" in part.state
+      ? recordedOutputFile(part.state.metadata?.outputFile)
+      : undefined;
+  const saved = file && file.status !== "unavailable" ? " [saved]" : "";
   return `  ${part.tool}(${args}) → ${status}${headline ? ": " + headline : ""}${saved}`;
 }
 

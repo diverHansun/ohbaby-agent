@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBus } from "../../bus/index.js";
 import { createContextManager } from "../../core/context/context-manager.js";
 import type { ContextLLMClient } from "../../core/context/types.js";
+import { userPartText } from "../../core/context/user-trail.js";
 import { createMessageManager } from "../../core/message/index.js";
 import {
   createDatabaseMessageStore,
@@ -10,7 +11,7 @@ import {
   markMessagesRewound,
 } from "../../core/message/database-store.js";
 import { SIDE_CHAT_BOUNDARY_MESSAGE_PREFIX } from "../../core/message/origin.js";
-import type { CreatePartInput } from "../../core/message/types.js";
+import type { CreatePartInput, TextPart } from "../../core/message/types.js";
 import {
   closeDatabase,
   getDatabase,
@@ -99,15 +100,19 @@ function seed(input: {
   }
 }
 
-function search(query: string, sid = sessionId, signal?: AbortSignal) {
+function search(
+  query: string,
+  sid = sessionId,
+  signal?: AbortSignal,
+): ReturnType<typeof searchHistory> {
   return searchHistory(db, { sessionId: sid, query, signal });
 }
 
-async function read(
+function read(
   anchor?: string,
   direction?: "around" | "before" | "after",
   limit = 3,
-) {
+): ReturnType<typeof readHistory> {
   return readHistory(db, { sessionId, anchor, direction, limit });
 }
 
@@ -166,7 +171,7 @@ it("T1/T2 uses real compactions, excludes incomplete and hidden messages, and co
     id: string,
     role: "user" | "assistant",
     ...parts: CreatePartInput[]
-  ) => {
+  ): Promise<void> => {
     const message = await messages.createMessage({
       sessionId,
       id,
@@ -348,7 +353,8 @@ it("T3 searches literal trigrams and short LIKE terms, across columns with stric
   seed({ sid: "other", id: "other-words", at: 1, parts: [text("alpha beta")] });
   await search("alpha", "other");
 
-  const ids = async (q: string) => (await search(q)).hits.map(({ id }) => id);
+  const ids = async (q: string): Promise<string[]> =>
+    (await search(q)).hits.map(({ id }) => id);
   for (const query of ["记忆丢失", '"quote"', "a_b%", "_%"])
     expect(await ids(query), query).toEqual(["source"]);
   expect(await ids('"')).toEqual(["assistant", "source"]);
@@ -401,7 +407,7 @@ it("T5a pages only displayable retired messages and exposes chronological bounda
       },
     ],
   });
-  const ids = (page: Awaited<ReturnType<typeof read>>) =>
+  const ids = (page: Awaited<ReturnType<typeof read>>): string[] =>
     page.messages.map(({ message }) => message.info.id);
   for (const direction of ["around", "before"] as const) {
     const tail = await read(undefined, direction);
@@ -457,6 +463,22 @@ function docCount(): number {
 it("T4 catches up once, resumes after cancellation, and converges across concurrent searches", async () => {
   for (let i = 0; i < 250; i++)
     seed({ id: String(i), at: i, parts: [text("catchup")] });
+  seed({
+    id: "history-only",
+    at: 250,
+    parts: [
+      {
+        type: "tool",
+        tool: "history",
+        callId: "prior",
+        state: {
+          status: "completed",
+          input: { query: "historyonly" },
+          output: "not indexed",
+        },
+      },
+    ],
+  });
   const controller = new AbortController();
   const timer = setImmediate(() => {
     controller.abort();
@@ -471,7 +493,19 @@ it("T4 catches up once, resumes after cancellation, and converges across concurr
   expect(docCount()).toBeGreaterThan(0);
   expect(docCount()).toBeLessThan(250);
   await Promise.all([search("catchup"), search("catchup")]);
-  expect(docCount()).toBe(250);
+  expect(docCount()).toBe(251);
+  expect(
+    db
+      .prepare(
+        "SELECT user_text, assistant_text, tool_text, summary_text FROM history_doc WHERE message_id = ?",
+      )
+      .get("history-only"),
+  ).toEqual({
+    user_text: "",
+    assistant_text: "",
+    tool_text: "",
+    summary_text: "",
+  });
   expect(
     db
       .prepare(
@@ -483,6 +517,7 @@ it("T4 catches up once, resumes after cancellation, and converges across concurr
     `CREATE TRIGGER no_reinsertion BEFORE INSERT ON history_doc BEGIN SELECT raise(ABORT, 'unexpected insert'); END;`,
   );
   expect((await search("catchup")).hits).toHaveLength(5);
+  expect((await search("historyonly")).hits).toEqual([]);
 });
 
 it("T4 meets the cold-search and warm search/read P95 budgets with other indexed sessions", async () => {
@@ -543,10 +578,10 @@ it("T4 meets the cold-search and warm search/read P95 budgets with other indexed
     pages.push(performance.now() - readAt);
     expect(page.messages).toHaveLength(50);
   }
-  const p95 = (times: number[]) =>
+  const p95 = (times: number[]): number =>
     times.sort((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1];
-  console.info(
-    `T4 cold=${cold.toFixed(1)} ms, FTS P95=${p95(fts).toFixed(1)} ms, LIKE P95=${p95(like).toFixed(1)} ms, read P95=${p95(pages).toFixed(1)} ms`,
+  process.stdout.write(
+    `T4 cold=${cold.toFixed(1)} ms, FTS P95=${p95(fts).toFixed(1)} ms, LIKE P95=${p95(like).toFixed(1)} ms, read P95=${p95(pages).toFixed(1)} ms\n`,
   );
   expect(cold).toBeLessThan(3000);
   for (const times of [fts, like, pages]) expect(p95(times)).toBeLessThan(100);
@@ -584,7 +619,7 @@ it("T6 keeps the FTS cache complete across fork, archive/restore, message deleti
   session("child", sessionId);
   seed({ id: "child-message", sid: "child", at: 1, parts: [text("common")] });
   await search("common", "child");
-  const integrity = () => {
+  const integrity = (): void => {
     db.exec("INSERT INTO history_fts(history_fts) VALUES('integrity-check')");
     db.exec(
       "INSERT INTO history_fts(history_fts, rank) VALUES('integrity-check', 1)",
@@ -625,4 +660,98 @@ it("T6 keeps the FTS cache complete across fork, archive/restore, message deleti
       .all(),
   ).toEqual([]);
   integrity();
+});
+
+it("uses the same user text eligibility in the SQL read scope and JS projection", async () => {
+  const media = [
+    { path: "archived.png", mimeType: "image/png", byteLength: 1 },
+  ];
+  const cases: [
+    string,
+    Omit<TextPart, "id" | "messageId" | "sessionId" | "orderIndex">,
+  ][] = [
+    ["ordinary", { type: "text", text: "original words" }],
+    [
+      "skill-marker",
+      {
+        type: "text",
+        text: "host expansion",
+        metadata: {
+          skillMarker: { name: "learn" },
+          displayText: "/learn original phrasing",
+        },
+      },
+    ],
+    [
+      "skill-no-original",
+      { type: "text", text: "host expansion", metadata: { skillMarker: true } },
+    ],
+    [
+      "legacy-skill",
+      {
+        type: "text",
+        text: "legacy expansion",
+        metadata: { skillUsage: { source: "slash", name: "learn" } },
+      },
+    ],
+    [
+      "blank-legacy-skill",
+      {
+        type: "text",
+        text: "　\u2028 ",
+        metadata: { skillUsage: { source: "slash", name: "learn" } },
+      },
+    ],
+    [
+      "caption",
+      {
+        type: "text",
+        text: "host-generated image note",
+        media,
+        metadata: { displayText: "original caption" },
+      },
+    ],
+    [
+      "empty-caption",
+      {
+        type: "text",
+        text: "host-generated image note",
+        media,
+        metadata: { displayText: "" },
+      },
+    ],
+    [
+      "host-label",
+      {
+        type: "text",
+        text: "internal words",
+        metadata: { displayText: "Goal label" },
+      },
+    ],
+    ["blank", { type: "text", text: "\uFEFF　\u2029" }],
+  ];
+  const expected = [];
+  for (const [at, [id, part]] of cases.entries()) {
+    seed({ id, at, role: "user", parts: [part] });
+    const original = userPartText({
+      ...part,
+      id: id + ".0",
+      messageId: id,
+      sessionId,
+      orderIndex: 0,
+    });
+    if (original?.trim())
+      expected.push({ message_id: id, user_text: original });
+  }
+  const page = await read(undefined, "after", cases.length);
+  expect(page.messages.map(({ message }) => message.info.id)).toEqual(
+    expected.map(({ message_id }) => message_id),
+  );
+  expect(page.total).toBe(expected.length);
+  expect((await search("no_fixture_match")).hits).toEqual([]);
+  expect(
+    db
+      .prepare("SELECT message_id, user_text FROM history_doc ORDER BY id")
+      .all(),
+  ).toEqual(expected);
 });

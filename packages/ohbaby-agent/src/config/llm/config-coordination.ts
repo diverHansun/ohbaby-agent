@@ -10,6 +10,7 @@ import {
 import { getModelJsonPath } from "./loaders.js";
 import { getGlobalEnvPath } from "../../utils/project-env.js";
 import { getSearchJsonPath } from "../tools/search/loaders.js";
+import { getHistoryJsonPath } from "../tools/history/paths.js";
 
 // Coordination is process-local. Atomic file replacement protects each file;
 // cross-process writers and crashes across two files are not transactions.
@@ -126,7 +127,7 @@ export function settingsConfigVersion(
         readOptionalConfigFile(getSearchJsonPath()).then((value) =>
           hash([value]),
         ),
-        readOptionalConfigFile(join(globalRoot, "tools", "history.json")).then(
+        readOptionalConfigFile(getHistoryJsonPath()).then(
           (value) => hash([value]),
           // An optional tool must not block admission. The runtime loader
           // logs the read failure and leaves recall disabled.

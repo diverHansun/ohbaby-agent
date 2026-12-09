@@ -1,21 +1,16 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { z } from "zod";
 import type { Logger } from "../../../observability/logger.js";
 import { historyConfigReadFailed } from "../../../observability/events.js";
-import { resolveOhbabyHome } from "../../../paths/index.js";
 import { coordinateModelConfig } from "../../llm/config-coordination.js";
 import { writeFileAtomically } from "../../secrets/atomic-file.js";
 import type { UiSettingsHistory } from "ohbaby-sdk";
+import { getHistoryJsonPath } from "./paths.js";
 
 const HistoryFileSchema = z.object({ enabled: z.boolean().default(false) });
 export const HistorySettingsPatchSchema = z
   .object({ enabled: z.boolean() })
   .strict();
-
-function historyConfigPath(): string {
-  return join(resolveOhbabyHome(), "tools", "history.json");
-}
 
 async function readHistoryFile(file: string): Promise<UiSettingsHistory> {
   let content: string;
@@ -36,6 +31,7 @@ async function readHistoryFile(file: string): Promise<UiSettingsHistory> {
   }
 }
 
+// runtime-controller.ts builds runtimes outside the settings-publication lock.
 export async function loadHistoryConfig(logger?: Logger): Promise<boolean> {
   try {
     return (await readHistorySettings()).enabled;
@@ -46,14 +42,14 @@ export async function loadHistoryConfig(logger?: Logger): Promise<boolean> {
 }
 
 export function readHistorySettings(): Promise<UiSettingsHistory> {
-  const file = historyConfigPath();
+  const file = getHistoryJsonPath();
   return coordinateModelConfig(file, () => readHistoryFile(file));
 }
 
 export function updateHistorySettings(
   patch: UiSettingsHistory,
 ): Promise<UiSettingsHistory> {
-  const file = historyConfigPath();
+  const file = getHistoryJsonPath();
   return coordinateModelConfig(file, async () => {
     const settings = { enabled: patch.enabled };
     await writeFileAtomically(file, JSON.stringify(settings, null, 2) + "\n");
