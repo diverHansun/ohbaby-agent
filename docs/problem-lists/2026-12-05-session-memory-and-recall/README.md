@@ -82,7 +82,7 @@
 
 ## 5. 不在本批次实施内（明确界定）
 
-- **核心新增 · 会话内回忆（`history_search` + `history_read`）**：已由 Codex GPT-6.2-Astra 完成 A1–A6 初审并归档于 `overview-direction-and-decisions.md`，后续需进一步调研，独立通过 `plan-module-design` + `plan-code-improvement` 立项设计（后端先行，Web/TUI 暂缓），不在 `improve-1` ~ `improve-3` 实施范围内。
+- **核心新增 · 会话内回忆（`history_search` + `history_read`）**：已由 Codex GPT-6.2-Astra 完成 A1–A6 初审并归档于 `overview-direction-and-decisions.md`，后续需进一步调研，独立通过 `plan-module-design` + `plan-code-improvement` 立项设计（后端先行，Web/TUI 暂缓），不在 `improve-1` ~ `improve-3` 实施范围内。2026-12-08 已拆出为独立议题 [会话内历史回忆（`history` 工具）](../2026-12-08-in-session-history-recall/README.md)，以该议题的讨论结论为准。
 - **`/rewind files`（文件撤销回滚）**：与 `<modified-files>` 压缩清单彻底解耦，后续独立开题。
 - **通用 `bash` 命令路径解析**：误报漏报严重，已明确否决。
 - **跨会话记忆与跨会话检索**：不在本议题内。
@@ -100,3 +100,4 @@
 | [压缩摘要质量优化](../2026-12-01-compact-summary-quality/README.md) | 确立了 6 节滚动摘要与摘要前言，`improve-2` 在此基础上补跨代文件轨迹 |
 | [Agent Loop 加固](../2026-12-01-agent-loop-hardening/README.md) | 落地了 `<earlier_user_messages>` 用户原话轨迹 |
 | [对话撤销](../2026-11-04-conversation-undo/README.md) | 实现了基于 `rewound_at` 的消息撤销 |
+| [会话内历史回忆](../2026-12-08-in-session-history-recall/README.md) | 本议题「后续独立批次」拆出的独立议题 |
