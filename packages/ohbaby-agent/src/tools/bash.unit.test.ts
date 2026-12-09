@@ -561,7 +561,12 @@ describe("bash builtin tool", () => {
 
   it("uses PowerShell arguments for PowerShell command shells", async () => {
     const child = new FakeChildProcess();
-    const spawn = vi.fn<SpawnCommand>(() => child as unknown as ChildProcess);
+    const spawn = vi.fn<SpawnCommand>(() => {
+      queueMicrotask(() => {
+        child.emitExit(0, null);
+      });
+      return child as unknown as ChildProcess;
+    });
     const bash = getBashTool({
       shell: {
         acceptable: () =>
@@ -572,14 +577,9 @@ describe("bash builtin tool", () => {
     });
 
     expect(bash.description).toContain("Get-Content -> read");
-    const resultPromise = bash.execute(
-      { command: "Write-Host hello" },
-      createContext(),
-    );
-    await waitForSpawn(spawn);
-    child.emit("exit", 0, null);
-    await resultPromise;
+    await bash.execute({ command: "Write-Host hello" }, createContext());
 
+    expect(spawn).toHaveBeenCalledTimes(1);
     expect(spawn.mock.calls[0]?.[1]).toEqual([
       "-NoLogo",
       "-NoProfile",
