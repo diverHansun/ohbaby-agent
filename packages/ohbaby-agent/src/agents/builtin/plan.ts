@@ -31,6 +31,7 @@ export const planAgent: AgentConfig = {
       "skill",
       "skill_resource",
       "select_tools",
+      "history",
     ],
   },
 };

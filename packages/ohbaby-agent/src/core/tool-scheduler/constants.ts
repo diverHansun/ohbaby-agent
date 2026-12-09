@@ -34,4 +34,4 @@ export const FILE_PATH_TOOL_NAMES: ReadonlySet<string> = new Set([
   "edit",
 ]);
 
-export const SUBAGENT_DISABLED_TOOLS = new Set(["agent"]);
+export const SUBAGENT_DISABLED_TOOLS = new Set(["agent", "history"]);

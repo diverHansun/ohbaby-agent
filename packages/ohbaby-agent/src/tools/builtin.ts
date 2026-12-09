@@ -8,6 +8,7 @@ import {
 import { createEditTool } from "./edit.js";
 import { createGlobTool } from "./glob.js";
 import { createGrepTool } from "./grep.js";
+import { createHistoryTool } from "./history.js";
 import { createListTool } from "./list.js";
 import { createViewImageTool } from "./view-image.js";
 import { createReadTool } from "./read.js";
@@ -30,6 +31,7 @@ export interface BuiltinToolsOptions extends Pick<
   "autoBackground" | "defaultForegroundWaitMs" | "shell" | "spawn"
 > {
   readonly fileVersions?: FileVersions;
+  readonly history?: boolean;
   readonly searchProvider?: WebToolsOptions;
   readonly todoStore?: TodoStore;
   readonly todoToolOptions?: TodoToolOptions;
@@ -76,6 +78,7 @@ export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
   if (options.goalBackend) {
     tools.push(...createGoalTools(options.goalBackend));
   }
+  if (options.history) tools.push(createHistoryTool());
   return tools;
 }
 

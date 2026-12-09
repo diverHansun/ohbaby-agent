@@ -324,7 +324,7 @@ function isToolPart(part: Part): part is ToolPart {
   return part.type === "tool";
 }
 
-function toolResultContent(part: ToolPart): string {
+export function toolResultContent(part: ToolPart): string {
   switch (part.state.status) {
     case "completed":
       return formatToolResultContentForModel({

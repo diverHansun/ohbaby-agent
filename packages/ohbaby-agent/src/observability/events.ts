@@ -192,6 +192,13 @@ export const sessionStoragePreparationFailed = defineDiagnosticEvent({
   level: "warn",
 });
 
+export const historyConfigReadFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.history.config_read_failed",
+  fields: { error: diagnosticField.externalError() },
+  level: "warn",
+});
+
 /** Per-attempt facts only. Local IDs use stable fingerprints; upstreamId is a validated support reference. */
 export const modelRequestFailed = defineDiagnosticEvent({
   component: "llm",

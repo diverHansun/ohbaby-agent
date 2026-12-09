@@ -48,7 +48,7 @@ describe("AgentManager", () => {
     });
   });
 
-  it("forces recursive tools off for subagents", async () => {
+  it("forces recursive tools and session recall off for subagents", async () => {
     const manager = await createManager();
 
     expect(manager.getAgentToolsConfig("audit")).toEqual({
@@ -56,6 +56,7 @@ describe("AgentManager", () => {
       grep: true,
       read: true,
       agent: false,
+      history: false,
     });
   });
 
@@ -81,6 +82,7 @@ describe("AgentManager", () => {
       skill: true,
       skill_resource: true,
       agent: false,
+      history: false,
       task: true,
       todo_read: true,
       todo_write: true,

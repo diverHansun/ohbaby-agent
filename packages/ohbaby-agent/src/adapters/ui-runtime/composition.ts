@@ -6,6 +6,7 @@ import { isShellJobUnsettled } from "../../shell-jobs/query.js";
 import { createRunInputCoordinator } from "../../runtime/prompt-scheduler/run-input-coordinator.js";
 import { createBackgroundTaskInputSource } from "./background-task-inputs.js";
 import { loadShellConfig } from "../../config/tools/shell/index.js";
+import { loadHistoryConfig } from "../../config/tools/history/index.js";
 import {
   ShellJobRecovery,
   syncUnconfirmedSourceCleanup,
@@ -859,7 +860,10 @@ export async function createUiRuntimeComposition(
   });
   const todoWorkScopes = new TodoWorkScopeRegistry();
   const shellJobStore = options.shellJobStore ?? new InMemoryShellJobStore();
-  const shellConfig = await loadShellConfig();
+  const [shellConfig, historyEnabled] = await Promise.all([
+    loadShellConfig(),
+    loadHistoryConfig(options.logger),
+  ]);
   const shellIdentity = await readProcessIdentity(process.pid);
   const shellRecovery = options.subagentOwnerId
     ? new ShellJobRecovery({
@@ -1643,6 +1647,7 @@ export async function createUiRuntimeComposition(
 
   for (const tool of createBuiltinTools({
     fileVersions,
+    history: historyEnabled,
     autoBackground: shellConfig.autoBackground,
     defaultForegroundWaitMs: shellConfig.defaultForegroundWaitMs,
     goalBackend: goalService,
