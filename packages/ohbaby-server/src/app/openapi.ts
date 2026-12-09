@@ -354,6 +354,17 @@ export function createOpenApiDocument(
         unset: strings,
       },
     },
+    SettingsHistory: {
+      type: "object",
+      additionalProperties: false,
+      required: ["enabled"],
+      properties: { enabled: { type: "boolean" } },
+    },
+    SettingsHistoryResponse: {
+      type: "object",
+      required: ["ok", "enabled"],
+      properties: { ok: { const: true }, enabled: { type: "boolean" } },
+    },
     SettingsMcpServerUpdate: {
       type: "object",
       additionalProperties: false,
@@ -675,6 +686,19 @@ export function createOpenApiDocument(
         "Save search settings; next rounds use the new values",
         "SettingsSearchResponse",
         { request: "SettingsSearchUpdate" },
+      ),
+    },
+    "/v1/settings/history": {
+      get: settingsOperation(
+        "Read the global session recall setting",
+        "SettingsHistoryResponse",
+      ),
+      put: settingsOperation(
+        "Set session recall for the next new run",
+        "SettingsHistoryResponse",
+        {
+          request: "SettingsHistory",
+        },
       ),
     },
     "/v1/settings/mcp/servers": {

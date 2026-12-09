@@ -28,6 +28,8 @@ import * as compositionModule from "./ui-runtime/composition.js";
 import type { UiEvent } from "ohbaby-sdk";
 import { RuntimeSwitchPendingError } from "./ui-inprocess/runtime-controller.js";
 import { coordinateModelConfig } from "../config/llm/config-coordination.js";
+import { updateHistorySettings } from "../config/tools/history/index.js";
+import { historyConfigReadFailed } from "../observability/events.js";
 
 async function json(file: string, value: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
@@ -158,6 +160,75 @@ describe("settings propagation through the shared production backend", () => {
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   });
+  it.each(["corrupt JSON", "unreadable file"] as const)(
+    "T12 recovers from %s and applies history only at new run admission",
+    async (invalid) => {
+      const workdir = join(root, "history-project");
+      await mkdir(workdir);
+      const file = join(globalRoot, "tools", "history.json");
+      await mkdir(dirname(file), { recursive: true });
+      if (invalid === "unreadable file") await mkdir(file);
+      else await writeFile(file, "{");
+      const requests: InterfaceProviderRequest[] = [];
+      const emit = vi.fn();
+      let enter!: () => void;
+      let release!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let hold = false;
+      const client = createInProcessUiBackendClient({
+        workdir,
+        logger: { emit },
+        llmClient: recordingClient(requests, {
+          entered: () => {
+            if (hold) enter();
+          },
+          get wait() {
+            return hold ? wait : Promise.resolve();
+          },
+        }),
+      });
+      clients.push(client);
+      const options = { sessionId: "settings-history" };
+      const hasHistory = (request: InterfaceProviderRequest): boolean =>
+        request.tools?.some(({ name }) => name === "history") ?? false;
+      expect(
+        (await client.submitPromptAndWait("First turn", options)).prompt.status,
+      ).toBe("succeeded");
+      expect(requests.map(hasHistory)).toEqual([false]);
+      expect(emit).toHaveBeenCalledWith(
+        historyConfigReadFailed,
+        expect.anything(),
+      );
+
+      await rm(file, { recursive: true });
+      await json(file, { enabled: true }); // No notification.
+      hold = true;
+      const inFlight = client.submitPromptAndWait(
+        "Find installed skills",
+        options,
+      );
+      try {
+        await entered;
+        expect(requests.map(hasHistory)).toEqual([false, true]);
+        await updateHistorySettings({ enabled: false });
+        await client.notifySettingsChanged(["history"]);
+      } finally {
+        hold = false;
+        release();
+        expect((await inFlight).prompt.status).toBe("succeeded");
+      }
+      expect(requests.map(hasHistory)).toEqual([false, true, true]);
+      expect(
+        (await client.submitPromptAndWait("Next turn", options)).prompt.status,
+      ).toBe("succeeded");
+      expect(requests.map(hasHistory)).toEqual([false, true, true, false]);
+    },
+  );
   async function skill(
     directory: string,
     name: string,

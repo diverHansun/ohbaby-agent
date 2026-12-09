@@ -3,6 +3,7 @@ import type {
   UiSettingsModelsResponse,
   UiSettingsModelProbeResponse,
   UiSettingsSearchResponse,
+  UiSettingsHistoryResponse,
   UiSettingsGlobalMcpServersResponse,
   UiSettingsMcpServerUpdateResponse,
   UiSettingsMcpServerDeleteResponse,
@@ -24,6 +25,9 @@ import {
   readSearchSettings,
   updateSearchSettings,
   SearchSettingsPatchSchema,
+  readHistorySettings,
+  updateHistorySettings,
+  HistorySettingsPatchSchema,
   readGlobalMcpServers,
   updateGlobalMcpServer,
   deleteGlobalMcpServer,
@@ -214,6 +218,30 @@ export function registerGlobalSettingsRoutes(
         ok: true,
         ...settings,
       } satisfies UiSettingsSearchResponse);
+    }),
+  );
+  app.get(
+    "/v1/settings/history",
+    handle(async (context) =>
+      context.json({
+        ok: true,
+        ...(await readHistorySettings()),
+      } satisfies UiSettingsHistoryResponse),
+    ),
+  );
+  app.put(
+    "/v1/settings/history",
+    handle(async (context) => {
+      const parsed = await readJsonWithLimit(context.req.raw);
+      if (!parsed.ok) return unreadableBody(context, parsed);
+      const settings = await updateHistorySettings(
+        HistorySettingsPatchSchema.parse(parsed.value),
+      );
+      await ctx.notify(["history"]);
+      return context.json({
+        ok: true,
+        ...settings,
+      } satisfies UiSettingsHistoryResponse);
     }),
   );
   app.get(

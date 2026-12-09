@@ -86,6 +86,7 @@ export type SettingsDomain =
   | "model"
   | "env"
   | "search"
+  | "history"
   | "mcp"
   | "agents"
   | "skills";
@@ -114,17 +115,28 @@ export function settingsConfigVersion(
               ),
         ]),
       );
-    const [model, env, search, mcp, agents, skills] = await Promise.all([
-      readOptionalConfigFile(getModelJsonPath()).then((value) => hash([value])),
-      readOptionalConfigFile(getGlobalEnvPath()).then((value) => hash([value])),
-      readOptionalConfigFile(getSearchJsonPath()).then((value) =>
-        hash([value]),
-      ),
-      layered("mcp"),
-      layered("agents"),
-      layered("skills"),
-    ]);
-    return { model, env, search, mcp, agents, skills };
+    const [model, env, search, history, mcp, agents, skills] =
+      await Promise.all([
+        readOptionalConfigFile(getModelJsonPath()).then((value) =>
+          hash([value]),
+        ),
+        readOptionalConfigFile(getGlobalEnvPath()).then((value) =>
+          hash([value]),
+        ),
+        readOptionalConfigFile(getSearchJsonPath()).then((value) =>
+          hash([value]),
+        ),
+        readOptionalConfigFile(join(globalRoot, "tools", "history.json")).then(
+          (value) => hash([value]),
+          // An optional tool must not block admission. The runtime loader
+          // logs the read failure and leaves recall disabled.
+          () => "unreadable",
+        ),
+        layered("mcp"),
+        layered("agents"),
+        layered("skills"),
+      ]);
+    return { model, env, search, history, mcp, agents, skills };
   });
 }
 

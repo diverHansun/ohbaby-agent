@@ -244,6 +244,7 @@ it("admits another session after model-only edits without rebuilding an active r
         model,
         env: "same",
         search: "same",
+        history: "same",
         mcp: "same",
         agents: "same",
         skills: "same",

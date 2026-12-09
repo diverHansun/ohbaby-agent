@@ -161,6 +161,54 @@ function request(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
+it("T11 reads and atomically sets global history, broadcasting only successful writes", async () => {
+  const directory = join(root, "a");
+  const events: UiEvent[] = [];
+  required(backends.get(directory)).subscribeEvents((event) => {
+    if (event.type === "settings.changed") events.push(event);
+  });
+  const file = join(home, "tools", "history.json");
+  const get = async (enabled: boolean): Promise<void> => {
+    const response = await request("history");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, enabled });
+  };
+  await get(false);
+  await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+  const result = await request("history", "PUT", { enabled: true });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ ok: true, enabled: true });
+  await get(true);
+  const saved = await readFile(file, "utf8");
+  expect(JSON.parse(saved)).toEqual({ enabled: true });
+  for (const invalid of [
+    {},
+    "true",
+    { enabled: "true" },
+    { enabled: true, extra: true },
+  ]) {
+    expect((await request("history", "PUT", invalid)).status).toBe(400);
+    expect(await readFile(file, "utf8")).toBe(saved);
+  }
+  expect(events).toEqual([{ type: "settings.changed", domains: ["history"] }]);
+  await writeFile(file, "{");
+  const corrupt = await request("history");
+  expect(corrupt.status).toBe(500);
+  expect(await corrupt.json()).toMatchObject({
+    error: { code: "SETTINGS_ACCESS_FAILED" },
+  });
+  const repaired = await request("history", "PUT", { enabled: false });
+  expect(repaired.status).toBe(200);
+  expect(await repaired.json()).toEqual({ ok: true, enabled: false });
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ enabled: false });
+  expect(events).toEqual(
+    Array.from({ length: 2 }, () => ({
+      type: "settings.changed",
+      domains: ["history"],
+    })),
+  );
+  await get(false);
+});
 async function eventStream(
   directory: string,
   clientId: string,

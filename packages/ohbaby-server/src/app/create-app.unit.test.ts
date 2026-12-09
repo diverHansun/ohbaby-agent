@@ -1851,6 +1851,7 @@ describe("createDaemonServerApp", () => {
       const globalRoutes = {
         "/v1/settings/about": ["get"],
         "/v1/settings/search": ["get", "put"],
+        "/v1/settings/history": ["get", "put"],
         "/v1/settings/mcp/servers": ["get"],
         "/v1/settings/mcp/servers/{name}": ["put", "delete"],
         "/v1/settings/models": ["get"],

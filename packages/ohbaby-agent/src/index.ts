@@ -233,6 +233,11 @@ export {
   SearchSettingsPatchSchema,
 } from "./config/tools/search/writer.js";
 export {
+  readHistorySettings,
+  updateHistorySettings,
+  HistorySettingsPatchSchema,
+} from "./config/tools/history/index.js";
+export {
   readGlobalMcpServers,
   updateGlobalMcpServer,
   deleteGlobalMcpServer,

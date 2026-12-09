@@ -12,6 +12,7 @@ function versions(env: string): SettingsConfigVersions {
     model: "model",
     env,
     search: "search",
+    history: "history",
     mcp: "mcp",
     agents: "agents",
     skills: "skills",

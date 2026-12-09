@@ -30,6 +30,7 @@ const DOMAIN_KINDS: Readonly<Record<SettingsDomain, readonly SettingsKind[]>> =
     // A key written to `.env` can change whether a model or search key is set.
     env: ["models", "search"],
     search: ["search"],
+    history: [],
     mcp: ["mcpServers", "mcpStatus"],
     skills: ["skills"],
     agents: [],

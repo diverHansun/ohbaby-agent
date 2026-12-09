@@ -329,6 +329,8 @@ export type {
   UiSettingsSearch,
   UiSettingsSearchUpdate,
   UiSettingsSearchResponse,
+  UiSettingsHistory,
+  UiSettingsHistoryResponse,
   UiSettingsSecretPatch,
   UiSettingsMcpProtocolMode,
   UiSettingsMcpTransport,

@@ -235,6 +235,7 @@ export interface UiSettingsChangedEvent {
     | "model"
     | "env"
     | "search"
+    | "history"
     | "mcp"
     | "agents"
     | "skills"

@@ -82,6 +82,12 @@ export interface UiSettingsSearchUpdate {
 export interface UiSettingsSearchResponse extends UiSettingsSearch {
   readonly ok: true;
 }
+export interface UiSettingsHistory {
+  readonly enabled: boolean;
+}
+export interface UiSettingsHistoryResponse extends UiSettingsHistory {
+  readonly ok: true;
+}
 export interface UiSettingsSecretPatch {
   readonly set?: Readonly<Record<string, string>>;
   readonly unset?: readonly string[];
