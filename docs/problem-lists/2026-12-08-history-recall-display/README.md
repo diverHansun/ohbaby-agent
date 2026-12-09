@@ -28,7 +28,7 @@
 
 | 轮次 | 开启日期 | 触发方式 | 聚焦范围 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [improve-1](./improve-1/00-discussion.md) | 2026-12-08 | 首轮 | `history` 调用的活动状态槽显示与 Memory 设置页 | 已通过 Neon + Opus-5-5 High 联合预审并经用户拍板定稿，待后端完成后由 Opus-5-5 High 独立实施 |
+| [improve-1](./improve-1/00-discussion.md) | 2026-12-08 | 首轮 | `history` 调用的活动状态槽显示与 Memory 设置页 | 已由 Opus-5-5 High 实施并自测，见 [05](./improve-1/05-implementation-acceptance.md) |
 
 ---
 
@@ -41,7 +41,7 @@
 | [02-optimization-plan-and-change-scope.md](./improve-1/02-optimization-plan-and-change-scope.md) | 方案与改动面 |
 | [03-reference-projects.md](./improve-1/03-reference-projects.md) | 参考项目的显示方式 |
 | [04-test-and-acceptance.md](./improve-1/04-test-and-acceptance.md) | 测试与验收 |
-| `05-implementation-acceptance.md` | 预留：实施完成后由验收模式写入 |
+| [05-implementation-acceptance.md](./improve-1/05-implementation-acceptance.md) | 实施验收：测试结果与浏览器走查截图 |
 
 ---
 

@@ -5,6 +5,7 @@ import {
   type UiReasoningConfig,
   type UiSettingsChangedEvent,
   type UiSettingsGlobalMcpServer,
+  type UiSettingsHistory,
   type UiSettingsMcpServer,
   type UiSettingsModel,
   type UiSettingsModelCreate,
@@ -354,7 +355,8 @@ export interface MockSettingsEvents {
 /**
  * In-memory settings for `?mock=settings`, `settings-empty` and
  * `settings-errors` (06 §5). The errors scenario rejects model and search
- * saves with field errors and fails the MCP status read. Like the server,
+ * saves with field errors and fails the MCP status read; the session recall
+ * switch fails its first read (Retry then works) and every save. Like the server,
  * a save returns at once and detection finishes in the background; a newer
  * detection of the same entry replaces an older one.
  */
@@ -374,6 +376,9 @@ export function createMockSettingsApi(
             ? manyState()
             : fullState();
   const failing = scenario === "settings-errors";
+  // Global like the search settings; off until turned on (backend default).
+  let history: UiSettingsHistory = { enabled: false };
+  let historyReadFailures = failing ? 1 : 0;
   let nextId = 100;
   let subagent: { id: string; reasoning?: UiReasoningConfig } | null = null;
   const models = (): UiSettingsModels => {
@@ -657,6 +662,20 @@ export function createMockSettingsApi(
           defaults: { ...state.search.defaults, ...defaults },
         };
         return state.search;
+      }),
+    getHistory: () =>
+      after(() => {
+        if (historyReadFailures > 0) {
+          historyReadFailures -= 1;
+          throw new Error("Settings reads are unavailable");
+        }
+        return history;
+      }),
+    updateHistory: (patch) =>
+      after(() => {
+        if (failing) throw new Error("Could not save the setting");
+        history = { enabled: patch.enabled };
+        return history;
       }),
     getMcpServers: () => after(() => state.mcpServers),
     getAbout: () => after(() => ABOUT),

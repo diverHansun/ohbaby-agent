@@ -1,6 +1,8 @@
 import type {
   UiSettingsAboutResponse,
   UiSettingsGlobalMcpServer,
+  UiSettingsHistory,
+  UiSettingsHistoryResponse,
   UiSettingsMcpServer,
   UiSettingsModelCreate,
   UiSettingsModelPatch,
@@ -38,6 +40,9 @@ export interface SettingsApi {
   probeModel(id: string): Promise<UiSettingsModelProbeResponse["reasoning"]>;
   getSearch(signal?: AbortSignal): Promise<UiSettingsSearch>;
   updateSearch(patch: UiSettingsSearchUpdate): Promise<UiSettingsSearch>;
+  /** The global session recall switch (history recall display F10). */
+  getHistory(signal?: AbortSignal): Promise<UiSettingsHistory>;
+  updateHistory(patch: UiSettingsHistory): Promise<UiSettingsHistory>;
   getMcpServers(
     signal?: AbortSignal,
   ): Promise<readonly UiSettingsGlobalMcpServer[]>;
@@ -145,6 +150,24 @@ export class SettingsClient implements SettingsApi {
     return body(
       await this.global.request<UiSettingsSearch & { ok: true }>(
         "/v1/settings/search",
+        { body: patch, includeDirectory: false, method: "PUT" },
+      ),
+    );
+  }
+
+  async getHistory(signal?: AbortSignal): Promise<UiSettingsHistory> {
+    return body(
+      await this.global.request<UiSettingsHistoryResponse>(
+        "/v1/settings/history",
+        { includeDirectory: false, signal },
+      ),
+    );
+  }
+
+  async updateHistory(patch: UiSettingsHistory): Promise<UiSettingsHistory> {
+    return body(
+      await this.global.request<UiSettingsHistoryResponse>(
+        "/v1/settings/history",
         { body: patch, includeDirectory: false, method: "PUT" },
       ),
     );

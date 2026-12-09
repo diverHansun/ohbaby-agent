@@ -1025,3 +1025,98 @@ button.ohb-mcp-tool:hover {
   line-height: 1.4;
   min-width: 0;
 }
+
+/* Memory: a label and its description on the left, a switch on the right.
+   No card and no rules; the row is the whole page (history recall F10). */
+.ohb-memory-row {
+  align-items: flex-start;
+  display: flex;
+  gap: 32px;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+
+.ohb-memory-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 480px;
+  min-width: 0;
+}
+
+.ohb-memory-label {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.ohb-memory-description {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.ohb-memory-text .ohb-field-error {
+  margin-top: 2px;
+}
+
+/* A small pill switch, centred on the label's line. */
+.ohb-switch {
+  background: var(--switch-off);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  flex: none;
+  height: 16px;
+  margin-top: 2px;
+  padding: 0;
+  position: relative;
+  transition: background 150ms var(--ease);
+  width: 28px;
+}
+
+.ohb-switch:hover {
+  background: var(--switch-off-hover);
+}
+
+.ohb-switch[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.ohb-switch[aria-checked="true"]:hover {
+  background: var(--accent-hover);
+}
+
+.ohb-switch[aria-disabled="true"] {
+  cursor: progress;
+}
+
+.ohb-switch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ohb-switch-thumb {
+  background: var(--accent-contrast);
+  border-radius: 50%;
+  box-shadow: var(--shadow-switch-thumb);
+  height: 12px;
+  left: 2px;
+  position: absolute;
+  top: 2px;
+  transition: transform 150ms var(--ease);
+  width: 12px;
+}
+
+.ohb-switch[aria-checked="true"] .ohb-switch-thumb {
+  transform: translateX(12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ohb-switch,
+  .ohb-switch-thumb {
+    transition: none;
+  }
+}

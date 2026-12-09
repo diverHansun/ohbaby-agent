@@ -12,6 +12,7 @@ import {
   type ArchivedSessionsApi,
 } from "./ArchivedSection.js";
 import { McpSection } from "./mcp/McpSection.js";
+import { MemorySection } from "./MemorySection.js";
 import { ModelsSection } from "./ModelsSection.js";
 import { SearchSection } from "./SearchSection.js";
 import { SkillsSection } from "./SkillsSection.js";
@@ -175,6 +176,8 @@ function Section(props: {
   switch (props.section) {
     case "models":
       return <ModelsSection settings={settings} visible={visible} />;
+    case "memory":
+      return <MemorySection settings={settings} visible={visible} />;
     case "mcp":
       return <McpSection settings={settings} visible={visible} />;
     case "skills":

@@ -1,5 +1,6 @@
 import type {
   UiSettingsGlobalMcpServer,
+  UiSettingsHistory,
   UiSettingsMcpServer,
   UiSettingsModels,
   UiSettingsSearch,
@@ -11,6 +12,8 @@ import type { SettingsAbout } from "../api/daemon/settings-client.js";
 export interface SettingsData {
   readonly models: UiSettingsModels;
   readonly search: UiSettingsSearch;
+  /** Global: the session recall switch. */
+  readonly history: UiSettingsHistory;
   readonly mcpServers: readonly UiSettingsGlobalMcpServer[];
   readonly about: SettingsAbout;
   /** Instance reads, cached per settings directory. */

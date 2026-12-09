@@ -1,17 +1,22 @@
 export type SettingsSection =
   | "models"
+  | "memory"
   | "mcp"
   | "skills"
   | "search"
   | "archived"
   | "about";
 
-/** The six sections in navigation order (D12, archived-sessions D9). */
+/**
+ * The seven sections in navigation order (D12, archived-sessions D9, history
+ * recall display F10).
+ */
 export const SETTINGS_SECTIONS: readonly {
   readonly id: SettingsSection;
   readonly label: string;
 }[] = [
   { id: "models", label: "Models" },
+  { id: "memory", label: "Memory" },
   { id: "mcp", label: "MCP" },
   { id: "skills", label: "Skills" },
   { id: "search", label: "Web search" },

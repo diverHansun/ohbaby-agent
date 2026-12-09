@@ -110,4 +110,35 @@ describe("settings layer", () => {
     layer.reactivate();
     expect(servers).toHaveBeenCalledTimes(2);
   });
+
+  it("rereads the recall switch only for history changes", async () => {
+    vi.useFakeTimers();
+    const api = createMockSettingsApi("settings", () => Promise.resolve());
+    const history = vi.spyOn(api, "getHistory");
+    const search = vi.spyOn(api, "getSearch");
+    const layer = new SettingsLayer(api, () => "/a");
+    const stop = layer.watch("history");
+    layer.invalidate(["search", "mcp", "model", "skills", "agents"]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(history).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+    layer.invalidate(["history"]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(selectSettings(layer.cache.getSnapshot(), "history").data).toEqual({
+      enabled: false,
+    });
+    stop();
+  });
+
+  it("writes the recall switch and caches the server's answer", async () => {
+    const api = createMockSettingsApi("settings", () => Promise.resolve());
+    const layer = new SettingsLayer(api, () => "/a");
+    await expect(layer.updateHistory({ enabled: true })).resolves.toEqual({
+      enabled: true,
+    });
+    expect(selectSettings(layer.cache.getSnapshot(), "history").data).toEqual({
+      enabled: true,
+    });
+  });
 });

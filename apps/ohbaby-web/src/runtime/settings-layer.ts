@@ -1,5 +1,6 @@
 import type {
   UiSettingsChangedEvent,
+  UiSettingsHistory,
   UiSettingsModelCreate,
   UiSettingsModelPatch,
   UiSettingsModelSubagentSelect,
@@ -20,6 +21,9 @@ import {
 
 type SettingsDomain = UiSettingsChangedEvent["domains"][number];
 
+/** Sections whose writes return their new state. */
+type WritableKind = "models" | "search" | "history";
+
 /** Change events arriving this close together cause one reread. */
 const INVALIDATE_GATHER_MS = 50;
 
@@ -30,7 +34,7 @@ const DOMAIN_KINDS: Readonly<Record<SettingsDomain, readonly SettingsKind[]>> =
     // A key written to `.env` can change whether a model or search key is set.
     env: ["models", "search"],
     search: ["search"],
-    history: [],
+    history: ["history"],
     mcp: ["mcpServers", "mcpStatus"],
     skills: ["skills"],
     agents: [],
@@ -45,6 +49,7 @@ const READERS: {
 } = {
   models: (api, _directory, signal) => api.getModels(signal),
   search: (api, _directory, signal) => api.getSearch(signal),
+  history: (api, _directory, signal) => api.getHistory(signal),
   mcpServers: (api, _directory, signal) => api.getMcpServers(signal),
   about: (api, _directory, signal) => api.getAbout(signal),
   mcpStatus: (api, directory, signal) => api.getMcpStatus(directory, signal),
@@ -71,6 +76,7 @@ export class SettingsLayer {
   private readonly writes = {
     models: Promise.resolve(),
     search: Promise.resolve(),
+    history: Promise.resolve(),
   };
   private flush: ReturnType<typeof setTimeout> | null = null;
 
@@ -208,8 +214,12 @@ export class SettingsLayer {
     return this.enqueueWrite("search", () => this.api.updateSearch(patch));
   }
 
+  updateHistory(patch: UiSettingsHistory): Promise<UiSettingsHistory> {
+    return this.enqueueWrite("history", () => this.api.updateHistory(patch));
+  }
+
   /** Keep writes and their cache updates in user order within each section. */
-  private enqueueWrite<K extends "models" | "search">(
+  private enqueueWrite<K extends WritableKind>(
     kind: K,
     action: () => Promise<SettingsData[K]>,
   ): Promise<SettingsData[K]> {
@@ -225,7 +235,7 @@ export class SettingsLayer {
   }
 
   /** A confirmed write wins over every read that started before it. */
-  private write<K extends "models" | "search">(
+  private write<K extends WritableKind>(
     kind: K,
     data: SettingsData[K],
   ): SettingsData[K] {

@@ -176,6 +176,7 @@ describe("settings dialog", () => {
     ].map((item) => item.textContent.trim());
     expect(nav).toEqual([
       "Models",
+      "Memory",
       "MCP",
       "Skills",
       "Web search",
@@ -995,6 +996,135 @@ describe("settings dialog", () => {
     await until(() => !field("Timeout").matches(":disabled"), "the saved form");
     expect(field("Timeout").value).toBe("120");
     expect(button(dialog(), "Save").disabled).toBe(true);
+  });
+
+  describe("Memory", () => {
+    function recallSwitch(): HTMLButtonElement {
+      const element = dialog().querySelector<HTMLButtonElement>(
+        'button[role="switch"]',
+      );
+      if (!element) throw new Error("session recall switch not found");
+      return element;
+    }
+
+    async function openMemory(scenario: string): Promise<OhbabyWebRuntime> {
+      const runtime = createMockRuntime(scenario);
+      const container = mount(runtime);
+      await openSettings(container);
+      await click(button(dialog(), "Memory"));
+      return runtime;
+    }
+
+    it("reads the switch and labels it from its row", async () => {
+      const runtime = await openMemory("settings");
+      await until(
+        () => dialog().querySelector('button[role="switch"]') !== null,
+        "the session recall switch",
+      );
+      const control = recallSwitch();
+      expect(control.type).toBe("button");
+      expect(control.getAttribute("aria-checked")).toBe(
+        String(
+          selectSettings(runtime.settings.cache.getSnapshot(), "history").data
+            ?.enabled,
+        ),
+      );
+      expect(control.getAttribute("aria-checked")).toBe("false");
+      const label = document.getElementById(
+        control.getAttribute("aria-labelledby") ?? "",
+      );
+      expect(label?.textContent).toBe("Session recall");
+      const description = document.getElementById(
+        control.getAttribute("aria-describedby") ?? "",
+      );
+      expect(description?.textContent).toBe(
+        "After a session has been compacted twice, the agent can look back at its earlier work. Takes effect the next time the agent starts working.",
+      );
+      expect(control.textContent).toBe("");
+    });
+
+    it("shows a failed read with Retry like other sections", async () => {
+      await openMemory("settings-errors");
+      await until(
+        () => dialog().querySelector(".ohb-settings-status.is-error") !== null,
+        "the read failure",
+      );
+      expect(dialog().querySelector('button[role="switch"]')).toBeNull();
+      await click(button(dialog(), "Retry"));
+      await until(
+        () => dialog().querySelector('button[role="switch"]') !== null,
+        "the switch after Retry",
+      );
+      expect(recallSwitch().getAttribute("aria-checked")).toBe("false");
+    });
+
+    it("saves on click, holds the switch while saving, and keeps it on", async () => {
+      const runtime = await openMemory("settings");
+      await until(
+        () => dialog().querySelector('button[role="switch"]') !== null,
+        "the session recall switch",
+      );
+      const original = runtime.settings.updateHistory.bind(runtime.settings);
+      let release: (() => void) | undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const update = vi
+        .spyOn(runtime.settings, "updateHistory")
+        .mockImplementation(async (patch) => {
+          await gate;
+          return original(patch);
+        });
+      await click(recallSwitch());
+      expect(update).toHaveBeenCalledWith({ enabled: true });
+      expect(recallSwitch().getAttribute("aria-checked")).toBe("true");
+      expect(recallSwitch().getAttribute("aria-disabled")).toBe("true");
+      // A second click while saving sends nothing.
+      await click(recallSwitch());
+      expect(update).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        release?.();
+        await gate;
+      });
+      await until(
+        () => !recallSwitch().hasAttribute("aria-disabled"),
+        "the saved switch",
+      );
+      expect(recallSwitch().getAttribute("aria-checked")).toBe("true");
+      expect(
+        selectSettings(runtime.settings.cache.getSnapshot(), "history").data,
+      ).toEqual({ enabled: true });
+      expect(dialog().querySelector(".ohb-memory-text .ohb-field-error")).toBe(
+        null,
+      );
+    });
+
+    it("springs back and says why when a save fails", async () => {
+      await openMemory("settings-errors");
+      await until(
+        () => dialog().querySelector(".ohb-settings-status.is-error") !== null,
+        "the read failure",
+      );
+      await click(button(dialog(), "Retry"));
+      await until(
+        () => dialog().querySelector('button[role="switch"]') !== null,
+        "the switch after Retry",
+      );
+      await click(recallSwitch());
+      await until(
+        () =>
+          dialog().querySelector(".ohb-memory-text .ohb-field-error") !== null,
+        "the save error",
+      );
+      const control = recallSwitch();
+      expect(control.getAttribute("aria-checked")).toBe("false");
+      expect(control.hasAttribute("aria-disabled")).toBe(false);
+      const error = dialog().querySelector(".ohb-memory-text .ohb-field-error");
+      expect(error?.textContent).toBe("Could not save the setting");
+      expect(control.getAttribute("aria-describedby")).toContain(
+        error?.id ?? "missing",
+      );
+    });
   });
 
   it("shows MCP config with the actual status and never writes", async () => {
