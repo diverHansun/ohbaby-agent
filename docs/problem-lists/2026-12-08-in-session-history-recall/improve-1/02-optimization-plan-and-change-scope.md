@@ -2,6 +2,7 @@
 
 > 本文是交给后续开发会话的执行契约。规划会话不写代码。路径除注明外，均相对 `packages/ohbaby-agent/src/`。
 > 决定编号（C1–C28）见 [00](./00-discussion.md)，现状依据见 [01](./01-problem-analysis-and-current-state.md)。
+> Stage 1–3 已完成，评审修正和真实模型 T9 结果见 [05 实施验收](./05-implementation-acceptance.md)。
 
 ---
 
@@ -107,7 +108,7 @@ SQLite：message / part（原表）  +  history_doc（实体索引表） + histo
     - 复用 `search-visibility.ts` 里的 `NOT_RETRIED`，以及 `runtimeInput` 只保留 user-steer 的条件；
     - 消息至少有一个 part，且没有任何未被压缩的 part；
     - 排除 side chat 边界消息：按 `m.id` 的前缀 `SIDE_CHAT_BOUNDARY_MESSAGE_PREFIX` 判断，用 `substr(m.id, 1, length(?)) = ?` 比较（前缀里的 `_` 在 LIKE 中是通配符，不用 LIKE）；
-    - **至少有一个可显示的 part**：用户或 assistant 的普通文本、旧摘要、工具调用。纯提醒、纯推理的消息不在范围内，不占 read 的页长，也不进入补建的候选。只含 `history` 调用的消息仍可读（显示一行），但投影后四列为空，不写入索引。
+    - **至少有一个可显示的 part**：用户或 assistant 的普通文本、旧摘要、工具调用。纯提醒、纯推理的消息不在范围内，不占 read 的页长，也不进入补建的候选。只含 `history` 调用的消息仍可读（显示一行），投影后四列为空，记为已处理但没有可匹配词。
   - `countCompactions(db, sessionId)`：SQL 与 2.2 一致，包含最新摘要。
   - `projectMessage(message)`：把一条消息投影成索引的四列。
     - `user_text`：user 消息的文本，取值规则见 2.2「用户原话的取值」；
@@ -115,8 +116,7 @@ SQLite：message / part（原表）  +  history_doc（实体索引表） + histo
     - `tool_text`：每个工具 part 拼成 `name + " " + JSON.stringify(input)`，**跳过 `history` 自己的 part**（C23）；
     - `summary_text`：`context-summary` part 的正文；
     - 排除 synthetic（摘要除外）、ignored、提醒类 part（`SEARCH_EXCLUDED_PART_KINDS` 中除摘要以外的种类）以及 reasoning；
-    - 四列全空的消息不写入。
-  - `catchUpIndex(db, sessionId, signal)`：先取符合 `compactedScope` 的消息 id，通过 `idx_history_doc_session` 减去 `history_doc` 里本会话已有的 `message_id`，在写事务之外完成投影（四列全空的消息也可写入空列行作为已处理标记，避免下次重复投影），再按每批 100 条走 `runWriteTransaction` 写入。插入语句用 `INSERT INTO history_doc (...) SELECT ... WHERE EXISTS (SELECT 1 FROM message WHERE id = ? AND session_id = ?) ON CONFLICT(message_id) DO NOTHING`（严禁 `INSERT OR REPLACE` / `UPDATE`）。
+  - `catchUpIndex(db, sessionId, signal)`：先取符合 `compactedScope` 的消息 id，通过 `idx_history_doc_session` 减去 `history_doc` 里本会话已有的 `message_id`，在写事务之外完成投影（四列全空时也写入空列行作为已处理标记，避免下次重复投影），再按每批 100 条走 `runWriteTransaction` 写入。插入语句用 `INSERT INTO history_doc (...) SELECT ... WHERE EXISTS (SELECT 1 FROM message WHERE id = ? AND session_id = ?) ON CONFLICT(message_id) DO NOTHING`（严禁 `INSERT OR REPLACE` / `UPDATE`）。
   - `searchHistory(db, input)`：按 2.2 的检索语法（关键词最多 8 个）和排序返回命中列表，每条包含消息 id、类型（user / assistant / tool / 第 N 次压缩的摘要）、时间、片段，以及若命中消息含失败工具时的紧凑错误折叠行。当 `keywords.length >= 2` 且严格 AND 返回 0 条时，在 `history_doc` 上按本会话统计每个词的命中次数返回给调用方。
   - `readHistory(db, input)`：按 2.5 的分页规则返回消息列表，以及总压缩消息数、当前范围（1-based 序号区间）、`older` / `newer` 锚点（单条 CTE 使用 `ROW_NUMBER() OVER (ORDER BY created_at, id)` 与 `COUNT(*) OVER ()`）。
 
@@ -211,7 +211,7 @@ SQLite：message / part（原表）  +  history_doc（实体索引表） + histo
 }
 ```
 
-缺少 `action`、字段类型不对等 schema 层面的错误，由 scheduler 在执行前统一返回 `ValidationError`，工具不另做处理。工具只做按 action 的业务校验，出错时返回一句说明，不报异常。例如：search 缺少 `query`、search 的 `limit` 超过 20、`full=true` 但没有 `anchor`。
+缺少 `action` 或字段类型不对时，由 scheduler 在执行前返回 `ValidationError`。由于 scheduler 不检查枚举与数值范围，工具自己检查 `action`、`direction`、对应动作的 `limit` 及必填参数，错误返回一句纯文本。搜索词最多 1,000 个 Unicode 码点。空白 `anchor` 等同于未传，`read(full=true)` 仍必须传有效锚点。
 
 ### 工具描述（英文原文，写进 schema）
 
@@ -262,9 +262,9 @@ older: msg_a1   newer: msg_b2
 
 - 非 `full` 模式下，单条消息正文超过 2,000 码点时截断至 2,000 码点，末尾附加 `… [+N chars, full=true]`；`full=true` 时原样输出全文。
 - 工具调用折成一行：`name(JSON.stringify(input) 的前 120 个码点) → 状态`。
-  - 状态取 `part.metadata?.execution?.outcome ?? state.status`，再将 `completed` / `success` 归一为 `ok`，`pending` / `running` 归一为 `interrupted`，其余保留 `error` / `aborted`。
-  - 当状态为 `error` 时，追加简短摘要（≤100 码点）：抛错调用先解析 `state.error` JSON 信封取 `error.message` 首行；`bash` 非零退出（`status === "completed"` 且 `execution.outcome === "error"`）取 `exit N · <输出最后一个非空行>`。
-  - 若 `state.metadata.outputFile` 有记录，在行尾标 `[saved]`。
+  - 抛错、超时、执行失败及 bash 非零退出（含没有执行状态的旧记录）都标为 `error`。其他状态取 `part.metadata?.execution?.outcome ?? state.status`，将 `completed` / `success` 映射为 `ok`，`pending` / `running` 映射为 `interrupted`，`cancelled` 映射为 `aborted`，保留 `aborted` / `rejected`。
+  - 当状态为 `error` 时，追加简短摘要（≤100 码点）：抛错先解析 JSON 信封取 `error.message` 首行；工具执行完但结果失败时，先去掉末尾的落盘提示，再取输出最后一个非空行。有退出码时加 `exit N`，超时时加 `timed out`。
+  - 若 `state.metadata.outputFile` 记录了可用文件，在行尾标 `[saved]`。
   - `history` 自己的调用也按此格式折叠。
 - 摘要折成一行：`[消息 id · summary #N · use full=true to expand]`（C21）。
 - `full=true` 时忽略 `direction` 和 `limit`，只返回锚点这一条消息，并完整展开：
