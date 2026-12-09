@@ -3357,17 +3357,26 @@ export function createInProcessUiBackendClient(
     };
   }
 
-  function projectDirectory(): string {
-    return options.workdir ?? options.projectDirectory ?? process.cwd();
-  }
+  let cachedProjectRoot:
+    | { directory: string; root: Promise<string> }
+    | undefined;
 
   async function resolveProjectRoot(): Promise<string> {
-    const directory = projectDirectory();
-    const project = await Project.fromDirectory(directory);
+    const directory = path.resolve(
+      options.workdir ?? options.projectDirectory ?? process.cwd(),
+    );
+    if (options.workdir || options.projectDirectory) return directory;
 
-    return options.workdir || options.projectDirectory
-      ? path.resolve(directory)
-      : project.rootPath;
+    if (cachedProjectRoot?.directory === directory)
+      return cachedProjectRoot.root;
+    const root = Project.fromDirectory(directory)
+      .then((project) => project.rootPath)
+      .catch((error: unknown) => {
+        if (cachedProjectRoot?.root === root) cachedProjectRoot = undefined;
+        throw error;
+      });
+    cachedProjectRoot = { directory, root };
+    return root;
   }
 
   async function mcpSettingsVersion(directory: string | null): Promise<string> {
@@ -4472,15 +4481,18 @@ export function createInProcessUiBackendClient(
     return updatedSession;
   }
 
+  const titleGeneration = new AbortController();
+  const pendingTitles = new Set<Promise<void>>();
+
   function scheduleSessionTitleGeneration(input: {
     readonly runModel: RunModel;
     readonly expectedTitle: string;
     readonly firstUserMessage: string;
     readonly namingSource?: import("ohbaby-sdk").UiPromptNamingSource;
-    readonly projectRoot: string;
     readonly sessionId: string;
   }): void {
-    void (async (): Promise<void> => {
+    if (disposed) return;
+    const task = (async (): Promise<void> => {
       const llmClient = input.runModel.client;
       const generatedTitle = await generateSessionTitle({
         firstUserMessage: input.firstUserMessage,
@@ -4488,6 +4500,7 @@ export function createInProcessUiBackendClient(
         llmClient,
         logger: options.logger ?? NOOP_LOGGER,
         sessionId: input.sessionId,
+        signal: titleGeneration.signal,
       });
       if (!generatedTitle || generatedTitle === input.expectedTitle) {
         return;
@@ -4498,6 +4511,8 @@ export function createInProcessUiBackendClient(
         title: generatedTitle,
       });
     })().catch(() => undefined);
+    pendingTitles.add(task);
+    void task.then(() => pendingTitles.delete(task));
   }
 
   async function applyGeneratedSessionTitleIfUnchanged(input: {
@@ -4505,8 +4520,10 @@ export function createInProcessUiBackendClient(
     readonly sessionId: string;
     readonly title: string;
   }): Promise<void> {
+    if (disposed) return;
     if (options.sessionManager?.update) {
       const coreSession = await options.sessionManager.get(input.sessionId);
+      titleGeneration.signal.throwIfAborted();
       if (coreSession?.title !== input.expectedTitle) {
         return;
       }
@@ -4515,12 +4532,14 @@ export function createInProcessUiBackendClient(
         { title: input.title },
         { expectedTitle: input.expectedTitle },
       );
+      titleGeneration.signal.throwIfAborted();
       if (
         updatedCoreSession.title !== input.title ||
         updatedCoreSession.status !== "active"
       )
         return;
       const uiSession = await stateStore.getSession(input.sessionId);
+      titleGeneration.signal.throwIfAborted();
       if (
         uiSession &&
         (uiSession.title === input.expectedTitle ||
@@ -4532,6 +4551,7 @@ export function createInProcessUiBackendClient(
         };
         if (uiSession.title === input.expectedTitle)
           await upsertSession(updatedUiSession);
+        titleGeneration.signal.throwIfAborted();
         publish({
           type: "session.updated",
           session: cloneSession(updatedUiSession),
@@ -4542,6 +4562,7 @@ export function createInProcessUiBackendClient(
     }
 
     const uiSession = await stateStore.getSession(input.sessionId);
+    titleGeneration.signal.throwIfAborted();
     if (uiSession?.title !== input.expectedTitle) {
       return;
     }
@@ -4551,6 +4572,7 @@ export function createInProcessUiBackendClient(
       updatedAt: timestamp(),
     };
     await upsertSession(updatedUiSession);
+    titleGeneration.signal.throwIfAborted();
     publish({
       type: "session.updated",
       session: cloneSession(updatedUiSession),
@@ -5499,7 +5521,6 @@ export function createInProcessUiBackendClient(
           expectedTitle: temporaryTitle,
           firstUserMessage: text,
           namingSource: submitOptions?.namingSource,
-          projectRoot: resolvedProjectRoot,
           sessionId: session.id,
         });
       }
@@ -6145,6 +6166,7 @@ export function createInProcessUiBackendClient(
   function closeAdmission(): void {
     if (disposed) return;
     disposed = true;
+    titleGeneration.abort();
     shellJobs.dispose();
     subagentInstances.dispose();
     subagentSupervisor.dispose();
@@ -6509,6 +6531,9 @@ export function createInProcessUiBackendClient(
       if (disposal) return disposal;
       permission.dispose();
       disposal = collectCleanup(shutdown, {
+        titles: async () => {
+          await Promise.all(pendingTitles);
+        },
         runtime: () => runtimeController.resetRuntime(shutdown),
         prompts: async () => {
           // Goal settlement can register recovery after the runtime has finished.

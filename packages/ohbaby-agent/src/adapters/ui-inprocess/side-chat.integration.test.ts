@@ -21,7 +21,9 @@ beforeEach(() => {
     )
     .run(main, scope);
 });
-afterEach(closeDatabase);
+afterEach(() => {
+  closeDatabase();
+});
 
 function run(session: string, id: string, trigger = "user"): void {
   getDatabase()

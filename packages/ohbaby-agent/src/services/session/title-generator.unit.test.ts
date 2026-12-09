@@ -234,6 +234,26 @@ describe("session title generator", () => {
     }
   });
 
+  it("clears the timeout on external abort even if the provider never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      const requests: InterfaceProviderRequest[] = [];
+      const controller = new AbortController();
+      const title = generateSessionTitle({
+        firstUserMessage: "Name it",
+        llmClient: createNeverResolvingLLMClient(requests),
+        signal: controller.signal,
+      });
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      controller.abort();
+      expect(requests[0]?.signal?.aborted).toBe(true);
+      await expect(title).resolves.toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns null when title generation times out", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const client = createNeverResolvingLLMClient(requests);

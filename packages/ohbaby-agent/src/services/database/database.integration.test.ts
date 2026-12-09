@@ -42,6 +42,21 @@ describe("services/database", () => {
     expect(() => getDatabase()).toThrow(DatabaseNotInitializedError);
   });
 
+  it("only closes the expected connection, even after reopening the same path", async () => {
+    const dbPath = await tempDbPath();
+    initDatabase({ dbPath });
+    const first = getDatabase();
+    closeDatabase(first);
+    expect(() => getDatabase()).toThrow(DatabaseNotInitializedError);
+    initDatabase({ dbPath });
+    const second = getDatabase();
+    closeDatabase(first);
+    expect(getDatabase()).toBe(second);
+    expect(second.prepare("SELECT 1 AS value").get()).toEqual({ value: 1 });
+    closeDatabase(second);
+    expect(() => getDatabase()).toThrow(DatabaseNotInitializedError);
+  });
+
   it("refuses to apply any migrations when the database records an unknown version", async () => {
     const dbPath = await tempDbPath();
     initDatabase({ dbPath, migrations: INITIAL_MIGRATIONS.slice(0, 1) });

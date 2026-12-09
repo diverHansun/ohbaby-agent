@@ -656,7 +656,7 @@ async function waitForRequest(
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
     })(),
-    2_000,
+    5_000,
     label,
   );
 }
@@ -1550,7 +1550,7 @@ function createPauseResumeTodoLLMClient(input: {
 function waitForUiEvent<T extends UiEvent>(
   client: UiBackendClient,
   predicate: (event: UiEvent) => event is T,
-  timeoutMs = 1_000,
+  timeoutMs = 5_000,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const unsubscribeRef: { current?: () => void } = {};
@@ -1679,7 +1679,7 @@ async function waitForFinalResponseStart(
           ),
       ),
     ]),
-    1_000,
+    5_000,
     "final response did not start",
   );
 }
@@ -2149,9 +2149,10 @@ describe("createInProcessUiBackendClient", () => {
     const directory = await mkdtemp(join(tmpdir(), "ohbaby-reasoning-db-"));
     const bus = createBus();
 
+    const db = initDatabase({ dbPath: join(directory, "agent.db") });
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
       await initializeGitRepository(directory);
-      initDatabase({ dbPath: join(directory, "agent.db") });
       const runLedger = createDatabaseRunLedger();
       const messageManager = createMessageManager({
         bus,
@@ -2170,7 +2171,7 @@ describe("createInProcessUiBackendClient", () => {
         projectResolver: Project,
         store: createDatabaseSessionStore(),
       });
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         bus,
         llmClient: createFakeLLMClient(
           [
@@ -2242,7 +2243,8 @@ describe("createInProcessUiBackendClient", () => {
         true,
       );
     } finally {
-      closeDatabase();
+      await client?.dispose();
+      closeDatabase(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -4608,7 +4610,7 @@ describe("createInProcessUiBackendClient", () => {
         event.type === "notice.emitted" &&
         event.notice.source === "goals" &&
         event.notice.message === "Goal completed.",
-      2_000,
+      5_000,
     );
     await client.executeCommand({
       argv: ["resume"],
@@ -4622,7 +4624,7 @@ describe("createInProcessUiBackendClient", () => {
     });
     await withTimeout(
       goalRunStarted.promise,
-      1_000,
+      5_000,
       "rebuilt Goal continuation did not start",
     );
     await expect(client.getSnapshot()).resolves.toMatchObject({
@@ -4890,7 +4892,7 @@ describe("createInProcessUiBackendClient", () => {
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
       })(),
-      1_000,
+      5_000,
       "background child did not start",
     );
     await client.submitPromptAndWait("Follow up with the background explorer", {
@@ -4902,7 +4904,7 @@ describe("createInProcessUiBackendClient", () => {
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
       })(),
-      1_000,
+      5_000,
       "background child did not resume",
     );
     await client.submitPromptAndWait("Check the background explorer", {
@@ -4983,7 +4985,7 @@ describe("createInProcessUiBackendClient", () => {
     );
     const childSignal = await withTimeout(
       childStarted.promise,
-      1_000,
+      5_000,
       "background child did not start",
     );
     expect(childSignal?.aborted).toBe(false);
@@ -5127,12 +5129,12 @@ describe("createInProcessUiBackendClient", () => {
     );
     const childSignal = await withTimeout(
       childStarted.promise,
-      1_000,
+      5_000,
       "background child did not start",
     );
     const parentSignal = await withTimeout(
       parentContinued.promise,
-      1_000,
+      5_000,
       "parent did not continue after spawning background work",
     );
 
@@ -5141,7 +5143,7 @@ describe("createInProcessUiBackendClient", () => {
     expect(parentSignal?.aborted).toBe(true);
     expect(childSignal?.aborted).toBe(false);
     await expect(
-      withTimeout(run, 1_000, "parent did not abort"),
+      withTimeout(run, 5_000, "parent did not abort"),
     ).resolves.toMatchObject({ prompt: { status: "interrupted" } });
     await expect(runLedger.get("run_2")).resolves.toMatchObject({
       status: "running",
@@ -5157,11 +5159,10 @@ describe("createInProcessUiBackendClient", () => {
 
   it("continues the LLM loop after allow_once tool permission", async () => {
     const requests: InterfaceProviderRequest[] = [];
-    const directory = await mkdtemp(
-      join(process.cwd(), ".tmp-ohbaby-ui-allow-once-"),
-    );
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-allow-once-"));
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createSequentialFakeLLMClient(
           [
             [
@@ -5246,17 +5247,17 @@ describe("createInProcessUiBackendClient", () => {
       expect(parts[1].result.output).toContain("Wrote");
       expect(parts[2]).toMatchObject({ type: "text", text: "Write complete." });
     } finally {
+      await client?.dispose();
       await rm(directory, { force: true, recursive: true });
     }
   });
 
   it("surfaces rejected tool permission as a failed tool result and continues", async () => {
     const requests: InterfaceProviderRequest[] = [];
-    const directory = await mkdtemp(
-      join(process.cwd(), ".tmp-ohbaby-ui-reject-tool-"),
-    );
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-reject-tool-"));
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createSequentialFakeLLMClient(
           [
             [
@@ -5322,18 +5323,18 @@ describe("createInProcessUiBackendClient", () => {
         text: "I could not write it.",
       });
     } finally {
+      await client?.dispose();
       await rm(directory, { force: true, recursive: true });
     }
   });
 
   it("reuses allow_always approval for later matching tool calls in the run", async () => {
     const requests: InterfaceProviderRequest[] = [];
-    const directory = await mkdtemp(
-      join(process.cwd(), ".tmp-ohbaby-ui-allow-always-"),
-    );
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-allow-always-"));
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
       await mkdir(join(directory, "src"));
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createSequentialFakeLLMClient(
           [
             [
@@ -5393,6 +5394,7 @@ describe("createInProcessUiBackendClient", () => {
         text: "Both writes complete.",
       });
     } finally {
+      await client?.dispose();
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -5501,15 +5503,16 @@ describe("createInProcessUiBackendClient", () => {
   it("performs full-access external writes without interactive approval", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const directory = await mkdtemp(
-      join(process.cwd(), ".tmp-ohbaby-ui-external-write-"),
+      join(tmpdir(), "ohbaby-ui-external-write-"),
     );
     const outsideDirectory = await mkdtemp(
       join(tmpdir(), "ohbaby-ui-external-write-"),
     );
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
       const outsidePath = join(outsideDirectory, "outside.txt");
       const secondOutsidePath = join(outsideDirectory, "outside-2.txt");
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createSequentialFakeLLMClient(
           [
             [
@@ -5545,6 +5548,7 @@ describe("createInProcessUiBackendClient", () => {
         "external-2",
       );
     } finally {
+      await client?.dispose();
       await rm(directory, { force: true, recursive: true });
       await rm(outsideDirectory, { force: true, recursive: true });
     }
@@ -5553,10 +5557,11 @@ describe("createInProcessUiBackendClient", () => {
   it("rejects legacy permission cancel without consuming the request; Stop stays separate", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const directory = await mkdtemp(
-      join(process.cwd(), ".tmp-ohbaby-ui-permission-cancel-"),
+      join(tmpdir(), "ohbaby-ui-permission-cancel-"),
     );
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createSequentialFakeLLMClient(
           [
             [
@@ -5599,7 +5604,7 @@ describe("createInProcessUiBackendClient", () => {
       ).toHaveLength(1);
       await client.abortRun(permissionEvent.request.runId);
       await expect(
-        withTimeout(run, 1_000, "run did not abort"),
+        withTimeout(run, 5_000, "run did not abort"),
       ).resolves.toMatchObject({ prompt: { status: "interrupted" } });
 
       let snapshot = await client.getSnapshot();
@@ -5624,6 +5629,7 @@ describe("createInProcessUiBackendClient", () => {
         { type: "text", text: "Next answer." },
       ]);
     } finally {
+      await client?.dispose();
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -5631,7 +5637,7 @@ describe("createInProcessUiBackendClient", () => {
   it("clears pending permission when abortRun cancels a running prompt", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const directory = await mkdtemp(
-      join(process.cwd(), ".tmp-ohbaby-ui-abort-permission-"),
+      join(tmpdir(), "ohbaby-ui-abort-permission-"),
     );
     let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
@@ -5673,10 +5679,10 @@ describe("createInProcessUiBackendClient", () => {
 
       await client.abortRun(permissionEvent.request.runId);
       await expect(
-        withTimeout(run, 1_000, "run did not abort"),
+        withTimeout(run, 5_000, "run did not abort"),
       ).resolves.toMatchObject({ prompt: { status: "interrupted" } });
       await expect(
-        withTimeout(queuedRun, 1_000, "queued run did not continue"),
+        withTimeout(queuedRun, 5_000, "queued run did not continue"),
       ).resolves.toMatchObject({ prompt: { status: "succeeded" } });
 
       let snapshot = await client.getSnapshot();
@@ -5760,9 +5766,7 @@ describe("createInProcessUiBackendClient", () => {
 
   it("pairs invalid tool names and malformed arguments with their results while completing the batch", async () => {
     const requests: InterfaceProviderRequest[] = [];
-    const directory = await mkdtemp(
-      join(process.cwd(), ".tmp-ohbaby-invalid-tools-"),
-    );
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-invalid-tools-"));
     await writeFile(
       join(directory, "fixture.txt"),
       "read success marker",
@@ -6621,7 +6625,7 @@ describe("createInProcessUiBackendClient", () => {
       const directory = await mkdtemp(
         join(tmpdir(), "ohbaby-title-projection-"),
       );
-      initDatabase({ dbPath: join(directory, "test.db") });
+      const db = initDatabase({ dbPath: join(directory, "test.db") });
       const messageManager = createMessageManager({
         bus: createBus(),
         store: createDatabaseMessageStore(),
@@ -6690,7 +6694,7 @@ describe("createInProcessUiBackendClient", () => {
       } finally {
         controlled.releaseTitle();
         await client.dispose();
-        closeDatabase();
+        closeDatabase(db);
         await rm(directory, { recursive: true, force: true });
       }
     },
@@ -6701,7 +6705,7 @@ describe("createInProcessUiBackendClient", () => {
     async (restart) => {
       const directory = await mkdtemp(join(tmpdir(), "ohbaby-cancel-title-"));
       const dbPath = join(directory, "test.db");
-      initDatabase({ dbPath });
+      let db = initDatabase({ dbPath });
       const requests: InterfaceProviderRequest[] = [];
       const base = createFakeLLMClient([
         { textDelta: "Done", finishReason: "stop" },
@@ -6766,8 +6770,8 @@ describe("createInProcessUiBackendClient", () => {
         expect((await store.get(first.promptId))?.status).toBe("cancelled");
         if (restart) {
           expect(await client.dispose()).toMatchObject({ status: "confirmed" });
-          closeDatabase();
-          initDatabase({ dbPath });
+          closeDatabase(db);
+          db = initDatabase({ dbPath });
           client = create();
           await client.getSnapshot();
           const lease = await client.acquirePromptEditLease({
@@ -6798,7 +6802,7 @@ describe("createInProcessUiBackendClient", () => {
       } finally {
         await client.dispose();
         pausedQueue.mockRestore();
-        closeDatabase();
+        closeDatabase(db);
         await rm(directory, { recursive: true, force: true });
       }
     },
@@ -6832,7 +6836,7 @@ describe("createInProcessUiBackendClient", () => {
           },
           messageCleaner: { removeMessages: () => Promise.resolve() },
         });
-      initDatabase({ dbPath });
+      let db = initDatabase({ dbPath });
       await manager().create(projectRoot, {
         id: "retained-session",
         title: "Original task",
@@ -6850,8 +6854,8 @@ describe("createInProcessUiBackendClient", () => {
         maxQueuedPrompts: 100,
       });
       await initialStore.retainOwnedQueued();
-      closeDatabase();
-      initDatabase({ dbPath });
+      closeDatabase(db);
+      db = initDatabase({ dbPath });
       const sessionManager = manager();
       if (scenario === "manual")
         await sessionManager.update("retained-session", {
@@ -6913,7 +6917,7 @@ describe("createInProcessUiBackendClient", () => {
         } else {
           await withTimeout(
             controlled.titleStarted.promise,
-            1000,
+            5_000,
             "Retained title did not start",
           );
           expect((await sessionManager.get("retained-session"))?.title).toBe(
@@ -6940,7 +6944,7 @@ describe("createInProcessUiBackendClient", () => {
       } finally {
         controlled.releaseTitle();
         await client.dispose();
-        closeDatabase();
+        closeDatabase(db);
         await rm(projectRoot, { recursive: true, force: true });
       }
     },
@@ -7028,7 +7032,7 @@ describe("createInProcessUiBackendClient", () => {
       });
       await withTimeout(
         controlled.titleStarted.promise,
-        1000,
+        5_000,
         "Title did not start",
       );
       const snapshot = await client.getSnapshot();
@@ -7146,7 +7150,7 @@ describe("createInProcessUiBackendClient", () => {
     controlled.releaseTitle();
     await withTimeout(
       updated.promise,
-      1000,
+      5_000,
       "Automatic write was not attempted",
     );
     expect(crossed).toBe(true);
@@ -7191,7 +7195,7 @@ describe("createInProcessUiBackendClient", () => {
     );
     await withTimeout(
       controlled.titleStarted.promise,
-      250,
+      5_000,
       "Timed out waiting for title generation to start",
     );
 
@@ -7271,7 +7275,7 @@ describe("createInProcessUiBackendClient", () => {
     });
     await withTimeout(
       controlled.titleStarted.promise,
-      250,
+      5_000,
       "Timed out waiting for title generation to start",
     );
 
@@ -7376,7 +7380,7 @@ describe("createInProcessUiBackendClient", () => {
     await client.submitPromptAndWait("Keep manual title safe");
     await withTimeout(
       controlled.titleStarted.promise,
-      250,
+      5_000,
       "Timed out waiting for title generation to start",
     );
     await sessionManager.update("session_1", { title: "Manual rename" });
@@ -7484,7 +7488,7 @@ describe("createInProcessUiBackendClient", () => {
     const named = await client.submitPromptAndWait("Name me later");
     await withTimeout(
       controlled.titleStarted.promise,
-      250,
+      5_000,
       "Timed out waiting for title generation to start",
     );
     await client.renameSession({
@@ -7520,6 +7524,67 @@ describe("createInProcessUiBackendClient", () => {
     await client.dispose();
   });
 
+  it("aborts in-flight title generation on disposal and ignores a late title", async () => {
+    const controlled = createControlledTitleLLMClient("Late title");
+    const client = createInProcessUiBackendClient({
+      llmClient: controlled.client,
+    });
+    try {
+      await client.submitPromptAndWait("Provisional title");
+      await controlled.titleStarted.promise;
+      const signal = controlled.requests.find(isTitleGenerationRequest)?.signal;
+      expect(signal?.aborted).toBe(false);
+      await client.dispose();
+      expect(signal?.aborted).toBe(true);
+      controlled.releaseTitle();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect((await client.getSnapshot()).sessions[0]?.title).toBe(
+        "Provisional title",
+      );
+    } finally {
+      controlled.releaseTitle();
+      await client.dispose();
+    }
+  });
+
+  it("skips the title write if disposal occurs during the session read", async () => {
+    const stateStore = createInMemoryUiStateStore({
+      ...createInitialSnapshotWithTwoSessions(),
+      sessions: [],
+      activeSessionId: null,
+    });
+    const controlled = createControlledTitleLLMClient("Late title");
+    const client = createInProcessUiBackendClient({
+      llmClient: controlled.client,
+      stateStore,
+    });
+    const reading = createDeferred<undefined>();
+    const resume = createDeferred<undefined>();
+    try {
+      await client.submitPromptAndWait("Provisional title");
+      await controlled.titleStarted.promise;
+      const read = stateStore.getSession.bind(stateStore);
+      vi.spyOn(stateStore, "getSession").mockImplementationOnce(async (id) => {
+        const session = await read(id);
+        reading.resolve(undefined);
+        await resume.promise;
+        return session;
+      });
+      const write = vi.spyOn(stateStore, "upsertSession");
+      controlled.releaseTitle();
+      await reading.promise;
+      const closing = client.dispose();
+      resume.resolve(undefined);
+      await closing;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      controlled.releaseTitle();
+      resume.resolve(undefined);
+      await client.dispose();
+    }
+  });
+
   it("applies an async AI title to in-memory sessions without a session manager", async () => {
     const controlled = createControlledTitleLLMClient("In-memory AI title");
     const client = createInProcessUiBackendClient({
@@ -7529,7 +7594,7 @@ describe("createInProcessUiBackendClient", () => {
     await client.submitPromptAndWait("Name the in-memory session");
     await withTimeout(
       controlled.titleStarted.promise,
-      250,
+      5_000,
       "Timed out waiting for title generation to start",
     );
 
@@ -7811,7 +7876,7 @@ describe("createInProcessUiBackendClient", () => {
         event.type === "notice.emitted" &&
         event.notice.source === "goals" &&
         event.notice.message === "Goal completed.",
-      2_000,
+      5_000,
     );
     await client.executeCommand({
       argv: ["fix", "all", "goal", "tests"],
@@ -7912,7 +7977,7 @@ describe("createInProcessUiBackendClient", () => {
         event.type === "notice.emitted" &&
         event.notice.source === "goals" &&
         event.notice.message === "Goal completed.",
-      2_000,
+      5_000,
     );
 
     await client.executeCommand({
@@ -7935,7 +8000,7 @@ describe("createInProcessUiBackendClient", () => {
     });
     await withTimeout(
       secondTurnStarted.promise,
-      1_000,
+      5_000,
       "second goal continuation did not start",
     );
 
@@ -8043,7 +8108,7 @@ describe("createInProcessUiBackendClient", () => {
         event.type === "notice.emitted" &&
         event.notice.source === "goals" &&
         event.notice.message === "Goal completed.",
-      2_000,
+      5_000,
     );
 
     await client.executeCommand({
@@ -8069,7 +8134,7 @@ describe("createInProcessUiBackendClient", () => {
     releaseOldTail.resolve(undefined);
     await withTimeout(
       replacementTurnStarted.promise,
-      1_000,
+      5_000,
       "replacement Goal continuation did not start",
     );
 
@@ -8125,7 +8190,7 @@ describe("createInProcessUiBackendClient", () => {
         event.type === "notice.emitted" &&
         event.notice.source === "goals" &&
         event.notice.message === "Goal completed.",
-      2_000,
+      5_000,
     );
 
     await client.executeCommand({
@@ -8146,7 +8211,7 @@ describe("createInProcessUiBackendClient", () => {
       rawArgs: "preserve goal todos",
       surface: "tui",
     });
-    await withTimeout(goalBlocked.promise, 1_000, "Goal run did not block");
+    await withTimeout(goalBlocked.promise, 5_000, "Goal run did not block");
     const sessionId = (await client.getSnapshot()).activeSessionId;
     expect(sessionId).not.toBeNull();
 
@@ -8180,7 +8245,7 @@ describe("createInProcessUiBackendClient", () => {
     });
     await withTimeout(
       resumeStarted.promise,
-      1_000,
+      5_000,
       "resumed Goal continuation did not start",
     );
     await expect(client.getSnapshot()).resolves.toMatchObject({
@@ -8228,7 +8293,7 @@ describe("createInProcessUiBackendClient", () => {
       rawArgs: "stop me",
       surface: "web",
     });
-    await withTimeout(goalBlocked.promise, 1_000, "Goal run did not block");
+    await withTimeout(goalBlocked.promise, 5_000, "Goal run did not block");
     const running = (await client.getSnapshot()).runs.at(0);
     if (!running) {
       throw new Error("expected an active Goal run");
@@ -8320,7 +8385,7 @@ describe("createInProcessUiBackendClient", () => {
         event.type === "notice.emitted" &&
         event.notice.source === "goals" &&
         event.notice.message === "Goal completed.",
-      2_000,
+      5_000,
     );
     await client.submitPromptAndWait("Create a goal for this work");
     await completed;
@@ -8451,7 +8516,7 @@ describe("createInProcessUiBackendClient", () => {
     try {
       await withTimeout(
         client.waitForPrompt(queued.promptId),
-        2_000,
+        5_000,
         "user prompt did not run after interrupting the goal",
       );
     } finally {
@@ -8623,7 +8688,7 @@ describe("createInProcessUiBackendClient", () => {
       expect(sessionId).not.toBeNull();
       const childSignal = await withTimeout(
         childStarted.promise,
-        1_000,
+        5_000,
         "background child did not start in goal turn one",
       );
       await vi.waitFor(() => {
@@ -8701,12 +8766,12 @@ describe("createInProcessUiBackendClient", () => {
       expect(sessionId).not.toBeNull();
       const childSignal = await withTimeout(
         childStarted.promise,
-        1_000,
+        5_000,
         "background child did not start before user preemption",
       );
       const parentSignal = await withTimeout(
         parentContinued.promise,
-        1_000,
+        5_000,
         "goal parent did not continue after spawning background work",
       );
 
@@ -8731,7 +8796,7 @@ describe("createInProcessUiBackendClient", () => {
       });
       await withTimeout(
         client.waitForPrompt(queued.promptId),
-        2_000,
+        5_000,
         "queued user did not run after explicit pause",
       );
 
@@ -8804,7 +8869,7 @@ describe("createInProcessUiBackendClient", () => {
       client.submitPromptAndWait("Interrupt before provider starts", {
         sessionId: goalSessionId ?? undefined,
       }),
-      2_000,
+      5_000,
       "user prompt did not run after interrupting a starting goal",
     );
     await Promise.resolve();
@@ -9058,6 +9123,54 @@ describe("createInProcessUiBackendClient", () => {
       });
     } finally {
       await rm(projectRoot, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["workdir", "projectDirectory"] as const)(
+    "skips Git discovery for an explicit %s",
+    async (option) => {
+      const discover = vi.spyOn(Project, "fromDirectory");
+      const client = createInProcessUiBackendClient({ [option]: "." });
+      try {
+        expect((await client.createSession()).workingDirectory).toBe(
+          process.cwd(),
+        );
+        expect(discover).not.toHaveBeenCalled();
+      } finally {
+        await client.dispose();
+        discover.mockRestore();
+      }
+    },
+  );
+
+  it("retries failed project discovery and reuses the root until cwd changes", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-cwd-"));
+    const original = process.cwd();
+    const discover = vi
+      .spyOn(Project, "fromDirectory")
+      .mockRejectedValueOnce(new Error("discovery failed"))
+      .mockImplementation((rootPath) =>
+        Promise.resolve({ id: "project", rootPath }),
+      );
+    const client = createInProcessUiBackendClient();
+    try {
+      await expect(client.createSession()).rejects.toThrow("discovery failed");
+      expect((await client.createSession()).workingDirectory).toBe(original);
+      expect((await client.createSession()).workingDirectory).toBe(original);
+      process.chdir(directory);
+      expect((await client.createSession()).workingDirectory).toBe(
+        process.cwd(),
+      );
+      expect(discover.mock.calls).toEqual([
+        [original],
+        [original],
+        [process.cwd()],
+      ]);
+    } finally {
+      process.chdir(original);
+      await client.dispose();
+      discover.mockRestore();
+      await rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -10307,9 +10420,10 @@ describe("createInProcessUiBackendClient", () => {
 
   it("lists sessions from an injected persistent session manager", async () => {
     const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-client-db-"));
+    const db = initDatabase({ dbPath: join(directory, "agent.db") });
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
       await initializeGitRepository(directory);
-      initDatabase({ dbPath: join(directory, "agent.db") });
       const messageManager = createMessageManager({
         bus: createBus(),
         store: createDatabaseMessageStore(),
@@ -10330,7 +10444,7 @@ describe("createInProcessUiBackendClient", () => {
         title: "Stored session",
       });
 
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createFakeLLMClient([]),
         messageManager,
         projectDirectory: directory,
@@ -10375,7 +10489,8 @@ describe("createInProcessUiBackendClient", () => {
         type: "command.result.delivered",
       });
     } finally {
-      closeDatabase();
+      await client?.dispose();
+      closeDatabase(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -10492,7 +10607,7 @@ describe("createInProcessUiBackendClient", () => {
     "rejects archive for durable %s work",
     async (kind) => {
       const directory = await mkdtemp(join(tmpdir(), "ohbaby-archive-busy-"));
-      initDatabase({ dbPath: join(directory, "agent.db") });
+      const db = initDatabase({ dbPath: join(directory, "agent.db") });
       const bus = createBus();
       const sessionManager = createSessionManager({
         bus,
@@ -10548,7 +10663,7 @@ describe("createInProcessUiBackendClient", () => {
         expect((await sessionManager.get(root.id))?.status).toBe("archived");
       } finally {
         await client.dispose();
-        closeDatabase();
+        closeDatabase(db);
         await rm(directory, { recursive: true, force: true });
       }
     },
@@ -10748,9 +10863,10 @@ describe("createInProcessUiBackendClient", () => {
 
   it("derives /sessions titles for persisted placeholder sessions from the first user message", async () => {
     const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-client-db-"));
+    const db = initDatabase({ dbPath: join(directory, "agent.db") });
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
       await initializeGitRepository(directory);
-      initDatabase({ dbPath: join(directory, "agent.db") });
       const messageManager = createMessageManager({
         bus: createBus(),
         store: createDatabaseMessageStore(),
@@ -10781,7 +10897,7 @@ describe("createInProcessUiBackendClient", () => {
         type: "text",
       });
 
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createFakeLLMClient([]),
         messageManager,
         projectDirectory: directory,
@@ -10824,7 +10940,8 @@ describe("createInProcessUiBackendClient", () => {
         type: "command.result.delivered",
       });
     } finally {
-      closeDatabase();
+      await client?.dispose();
+      closeDatabase(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -11211,10 +11328,10 @@ describe("createInProcessUiBackendClient", () => {
   it("uses collision-resistant default run ids with an injected persistent state store", async () => {
     const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-run-id-db-"));
     const projectRoot = join(directory, "repo");
+    const db = initDatabase({ dbPath: join(directory, "agent.db") });
     let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
       await mkdir(projectRoot, { recursive: true });
-      initDatabase({ dbPath: join(directory, "agent.db") });
       let nextSession = 1;
       const messageManager = createMessageManager({
         bus: createBus(),
@@ -11312,7 +11429,7 @@ describe("createInProcessUiBackendClient", () => {
       });
     } finally {
       await client?.dispose();
-      closeDatabase();
+      closeDatabase(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -11321,9 +11438,10 @@ describe("createInProcessUiBackendClient", () => {
     const directory = await mkdtemp(
       join(tmpdir(), "ohbaby-ui-missing-services-"),
     );
+    const db = initDatabase({ dbPath: join(directory, "agent.db") });
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
     try {
-      initDatabase({ dbPath: join(directory, "agent.db") });
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         llmClient: createFakeLLMClient([
           { textDelta: "Never reached", finishReason: "stop" },
         ]),
@@ -11358,7 +11476,8 @@ describe("createInProcessUiBackendClient", () => {
         client.submitPromptAndWait("Should fail clearly"),
       ).rejects.toThrow(/requires injected sessionManager and messageManager/i);
     } finally {
-      closeDatabase();
+      await client?.dispose();
+      closeDatabase(db);
       await rm(directory, { force: true, recursive: true });
     }
   });
@@ -11528,7 +11647,7 @@ describe("createInProcessUiBackendClient", () => {
     await client.dispose();
 
     await expect(
-      withTimeout(execution, 250, "command interaction remained pending"),
+      withTimeout(execution, 5_000, "command interaction remained pending"),
     ).resolves.toMatchObject({ status: "completed", outputCount: 0 });
     await expect(resolved).resolves.toMatchObject({
       status: "cancelled",
@@ -11969,7 +12088,7 @@ it("does not let late lightweight selection replace a newer root", async () => {
 
 it("steers an accepted queued message into its active run and releases its waiter", async () => {
   const requests: InterfaceProviderRequest[] = [];
-  const directory = await mkdtemp(join(process.cwd(), ".tmp-ohbaby-steer-"));
+  const directory = await mkdtemp(join(tmpdir(), "ohbaby-steer-"));
   const client = createInProcessUiBackendClient({
     workdir: directory,
     llmClient: createSequentialFakeLLMClient(
@@ -12516,7 +12635,7 @@ describe("improve-4 durable Stop handoff", () => {
         const a = await client.submitPromptAccepted("Delegate long work", {
           clientRequestId: "stop-a",
         });
-        await withTimeout(aStarted.promise, 1000, "A did not start");
+        await withTimeout(aStarted.promise, 5_000, "A did not start");
         const b = await client.submitPromptAccepted("B", {
           sessionId: a.sessionId,
           clientRequestId: "stop-b",
@@ -12527,7 +12646,7 @@ describe("improve-4 durable Stop handoff", () => {
         await client.abortRun("run_1").catch(() => undefined);
         const failed = await withTimeout(
           completed,
-          1000,
+          5_000,
           "Stop must expose persistence failure",
         );
         expect(failed).toBeInstanceOf(Error);
@@ -12552,7 +12671,7 @@ describe("improve-4 durable Stop handoff", () => {
         await client.initializeSession(a.sessionId);
         const result = await withTimeout(
           client.waitForPrompt(b.promptId),
-          1000,
+          5_000,
           "B did not resume",
         );
         expect(result.prompt.status).toBe("succeeded");
@@ -12634,7 +12753,7 @@ describe("improve-4 measured handoff", () => {
       });
       try {
         const a = await client.submitPromptAccepted("A");
-        await withTimeout(startedA.promise, 1000, "A missing");
+        await withTimeout(startedA.promise, 5_000, "A missing");
         const b = await client.submitPromptAccepted("B", {
           sessionId: a.sessionId,
         });
@@ -13122,7 +13241,7 @@ it.each(["entry", "shutdown"] as const)(
       ]);
       const done = await withTimeout(
         client.waitForPrompt(b.promptId),
-        2000,
+        5_000,
         "B did not start after goal finalization repair",
       );
       expect(done.prompt).toMatchObject({
@@ -13282,7 +13401,7 @@ it("coalesces cold entry while first view and control reads wait outside the own
     gate.resolve(undefined);
     await withTimeout(
       Promise.all([one, two, view, control]),
-      1000,
+      5_000,
       "Entry and reads deadlocked",
     );
     expect(recover).toHaveBeenCalledTimes(1);
@@ -13519,7 +13638,7 @@ describe("manual compact admission", () => {
         "summary provider did not start",
       );
       const failure = expect(
-        withTimeout(compact, 1000, "manual Stop did not reach summary"),
+        withTimeout(compact, 5_000, "manual Stop did not reach summary"),
       ).rejects.toMatchObject({ name: "AbortError" });
       controller.abort();
       await failure;

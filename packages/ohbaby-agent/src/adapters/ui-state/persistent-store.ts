@@ -480,7 +480,7 @@ function isSessionTransactionActiveError(error: unknown): boolean {
 
 async function afterAsyncBoundary(): Promise<void> {
   await new Promise<void>((resolve) => {
-    setTimeout(resolve, 0);
+    setImmediate(resolve);
   });
 }
 

@@ -70,7 +70,9 @@ beforeEach(() => {
       JSON.stringify({ modelEntryId: "test-model", childrenIds: ["child"] }),
     );
 });
-afterEach(closeDatabase);
+afterEach(() => {
+  closeDatabase();
+});
 
 function run(
   id: string,

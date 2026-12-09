@@ -765,11 +765,9 @@ async function resolvePersistentProjectRoot(
   options: PersistentUiBackendOptions,
 ): Promise<string> {
   const directory = persistentProjectDirectory(options);
-  const project = await Project.fromDirectory(directory);
-
-  return options.workdir || options.projectDirectory
-    ? path.resolve(directory)
-    : project.rootPath;
+  if (options.workdir || options.projectDirectory)
+    return path.resolve(directory);
+  return (await Project.fromDirectory(directory)).rootPath;
 }
 
 async function resolvePersistentStartupSession(input: {

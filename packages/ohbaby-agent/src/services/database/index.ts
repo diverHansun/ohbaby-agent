@@ -284,7 +284,9 @@ function runMigrations(
   }
 }
 
-export function initDatabase(options: InitDatabaseOptions = {}): void {
+export function initDatabase(
+  options: InitDatabaseOptions = {},
+): DatabaseConnection {
   const dbPath = resolveDatabasePath(options.dbPath);
   const migrations = options.migrations ?? INITIAL_MIGRATIONS;
   const now = options.now ?? Date.now;
@@ -297,7 +299,7 @@ export function initDatabase(options: InitDatabaseOptions = {}): void {
       } finally {
         currentConnection.exec("PRAGMA busy_timeout = 25");
       }
-      return;
+      return currentConnection;
     }
     closeDatabase();
   }
@@ -315,6 +317,7 @@ export function initDatabase(options: InitDatabaseOptions = {}): void {
 
   currentConnection = connection;
   currentPath = dbPath;
+  return connection;
 }
 
 export function getDatabase(): DatabaseConnection {
@@ -324,8 +327,11 @@ export function getDatabase(): DatabaseConnection {
   return currentConnection;
 }
 
-export function closeDatabase(): void {
-  if (!currentConnection) {
+export function closeDatabase(expected?: DatabaseConnection): void {
+  if (
+    !currentConnection ||
+    (expected !== undefined && expected !== currentConnection)
+  ) {
     return;
   }
   beginDatabaseShutdown(Date.now(), currentConnection);
@@ -414,7 +420,7 @@ export async function runWriteTransaction<T>(
       if (timer !== undefined) clearTimeout(timer);
     }
     // Yield even between uncontended writes so a long FIFO cannot starve Stop.
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => setImmediate(resolve));
     let attempts = 0;
     let lastBusy: unknown;
     for (;;) {

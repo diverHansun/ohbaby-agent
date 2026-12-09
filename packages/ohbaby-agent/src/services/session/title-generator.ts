@@ -42,6 +42,7 @@ export interface GenerateSessionTitleInput {
   readonly logger?: Logger;
   readonly sessionId?: string;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 export async function generateSessionTitle({
@@ -50,10 +51,11 @@ export async function generateSessionTitle({
   llmClient,
   logger = NOOP_LOGGER,
   sessionId,
+  signal,
   timeoutMs = DEFAULT_TITLE_GENERATION_TIMEOUT_MS,
 }: GenerateSessionTitleInput): Promise<string | null> {
+  if (signal?.aborted) return null;
   const abortController = new AbortController();
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const messages: ModelMessage[] = [
     {
       content: TITLE_GENERATION_SYSTEM_PROMPT,
@@ -67,31 +69,31 @@ export async function generateSessionTitle({
     },
   ];
 
-  const generation = collectGeneratedTitle(
-    llmClient,
-    messages,
-    abortController.signal,
-    sessionId,
-  ).catch((caught: unknown) => {
-    emitDiagnostic(logger, sessionTitleGenerationFailed, { error: caught });
-    return null;
+  let cancel!: () => void;
+  const cancelled = new Promise<null>((resolve) => {
+    cancel = () => {
+      abortController.abort();
+      resolve(null);
+    };
   });
-  const timeout = new Promise<null>((resolve) => {
-    timeoutId = setTimeout(
-      () => {
-        abortController.abort();
-        resolve(null);
-      },
-      Math.max(0, timeoutMs),
-    );
-  });
-
+  const timeoutId = setTimeout(cancel, Math.max(0, timeoutMs));
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
-    return await Promise.race([generation, timeout]);
+    return await Promise.race([
+      cancelled,
+      collectGeneratedTitle(
+        llmClient,
+        messages,
+        abortController.signal,
+        sessionId,
+      ),
+    ]);
+  } catch (error) {
+    emitDiagnostic(logger, sessionTitleGenerationFailed, { error });
+    return null;
   } finally {
-    if (timeoutId !== undefined) {
-      clearTimeout(timeoutId);
-    }
+    clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
