@@ -218,6 +218,7 @@ function createScheduler(
     readonly permissionState?: PermissionStateStore;
     readonly config?: ToolSchedulerOptions["config"];
     readonly now?: () => number;
+    readonly onExecutionFact?: ToolSchedulerOptions["onExecutionFact"];
   } = {},
 ): SchedulerFixture {
   const bus = createBus();
@@ -230,6 +231,7 @@ function createScheduler(
     bus,
     config: options.config,
     now: options.now ?? Date.now,
+    onExecutionFact: options.onExecutionFact,
     permission:
       options.permission ??
       ({
@@ -3836,16 +3838,29 @@ describe("ToolScheduler", () => {
   it("returns timed-out tool capacity while retaining its resource until settlement", async () => {
     const started: string[] = [];
     const slow = deferred<ToolExecutionResult>();
+    const slowStarted = deferred<undefined>();
+    const writeWaitingForResource = deferred<undefined>();
+    const timeoutMs = 10;
     const { scheduler } = createScheduler({
       config: {
         concurrency: { maxConcurrency: 1 },
-        timeout: { defaultTimeout: 10 },
+        timeout: { defaultTimeout: timeoutMs },
+      },
+      onExecutionFact(fact) {
+        if (
+          fact.owner.callId === "write_2" &&
+          fact.phase === "waiting" &&
+          fact.reason === "resource"
+        ) {
+          writeWaitingForResource.resolve(undefined);
+        }
       },
     });
     scheduler.register(
       createTool({
         execute: (_params, context) => {
           started.push(context.callId);
+          slowStarted.resolve(undefined);
           return slow.promise;
         },
         admission: resourceAdmission("/scheduler-unit-resource-4", "write"),
@@ -3863,50 +3878,60 @@ describe("ToolScheduler", () => {
       }),
     );
 
-    await expect(
-      scheduler.execute({
+    vi.useFakeTimers();
+    try {
+      const first = scheduler.execute({
         runId: "test_run",
         callId: "slow_1",
         messageId: "message_1",
         params: {},
         sessionId: "session_1",
         toolName: "slow_write",
-      }),
-    ).resolves.toMatchObject({
-      error: { type: "TimeoutError" },
-      status: "error",
-    });
+      });
+      // The scheduler starts the deadline before the tool rechecks its file lease.
+      await slowStarted.promise;
+      await vi.advanceTimersByTimeAsync(timeoutMs);
+      await expect(first).resolves.toMatchObject({
+        error: { type: "TimeoutError" },
+        status: "error",
+      });
 
-    const second = scheduler.execute({
-      runId: "test_run",
-      callId: "write_2",
-      messageId: "message_1",
-      params: {},
-      sessionId: "session_1",
-      toolName: "edit",
-    });
-    await vi.waitFor(() => {
-      expect(scheduler.getStatus("write_2")).toBe("queued");
-    });
-    scheduler.register(
-      createTool({ name: "independent", admission: { plan: () => [] } }),
-    );
-    await expect(
-      scheduler.execute({
+      const second = scheduler.execute({
         runId: "test_run",
-        callId: "independent",
+        callId: "write_2",
         messageId: "message_1",
         params: {},
         sessionId: "session_1",
-        toolName: "independent",
-      }),
-    ).resolves.toMatchObject({ status: "success" });
-    slow.resolve({ output: "late slow" });
-    await expect(second).resolves.toMatchObject({
-      output: "after timeout",
-      status: "success",
-    });
-    expect(started).toEqual(["slow_1", "write_2"]);
+        toolName: "edit",
+      });
+      await Promise.race([writeWaitingForResource.promise, second]);
+      expect(scheduler.getStatus("write_2")).toBe("queued");
+      scheduler.register(
+        createTool({ name: "independent", admission: { plan: () => [] } }),
+      );
+      await expect(
+        scheduler.execute({
+          runId: "test_run",
+          callId: "independent",
+          messageId: "message_1",
+          params: {},
+          sessionId: "session_1",
+          toolName: "independent",
+        }),
+      ).resolves.toMatchObject({ status: "success" });
+      expect(scheduler.getStatus("write_2")).toBe("queued");
+
+      slow.resolve({ output: "late slow" });
+      await expect(second).resolves.toMatchObject({
+        output: "after timeout",
+        status: "success",
+      });
+      expect(started).toEqual(["slow_1", "write_2"]);
+    } finally {
+      slow.resolve({ output: "late slow" });
+      scheduler.cancelAll();
+      vi.useRealTimers();
+    }
   });
 
   it("returns cancelled tool capacity while retaining its resource until settlement", async () => {
