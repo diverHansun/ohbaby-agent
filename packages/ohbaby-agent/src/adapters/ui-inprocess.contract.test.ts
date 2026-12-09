@@ -2258,7 +2258,7 @@ describe("createInProcessUiBackendClient", () => {
       bus,
       store: createInMemoryMessageStore(),
     });
-    const retryStarted = createDeferred<undefined>();
+    const retryProjected = createDeferred<string>();
     const releaseReasoning = createDeferred<undefined>();
     const reasoningCommitted = createDeferred<undefined>();
     const releaseFinish = createDeferred<undefined>();
@@ -2284,7 +2284,6 @@ describe("createInProcessUiBackendClient", () => {
               );
             return Promise.resolve(
               (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
-                retryStarted.resolve(undefined);
                 await releaseReasoning.promise;
                 yield { reasoningTextDelta: "Checking the request" };
                 reasoningCommitted.resolve(undefined);
@@ -2296,9 +2295,22 @@ describe("createInProcessUiBackendClient", () => {
         },
       },
     });
+    // The provider iterator can start before the request reaches the live view.
+    const unsubscribe = client.subscribeEvents((event) => {
+      if (
+        event.type === "session.changed" &&
+        event.runs?.some(
+          (run) =>
+            run.modelActivity?.attempt === 2 &&
+            run.modelActivity.outcome === "running",
+        )
+      ) {
+        retryProjected.resolve(event.version.sessionId);
+      }
+    });
     try {
       const receipt = await client.submitPromptAccepted("Recover the request");
-      await retryStarted.promise;
+      expect(await retryProjected.promise).toBe(receipt.sessionId);
       const waiting = await client.getSessionView({
         sessionId: receipt.sessionId,
       });
@@ -2340,6 +2352,7 @@ describe("createInProcessUiBackendClient", () => {
         (await client.getSnapshot()).runs[0].modelActivity,
       ).toBeUndefined();
     } finally {
+      unsubscribe();
       releaseReasoning.resolve(undefined);
       releaseFinish.resolve(undefined);
       await client.dispose();
@@ -12607,7 +12620,11 @@ describe("improve-4 durable Stop handoff", () => {
       const ledger = createInMemoryRunLedger();
       const original = ledger.markRunInterrupted.bind(ledger);
       let writable = false;
-      ledger.markRunInterrupted = (runId, reason, terminal) => {
+      ledger.markRunInterrupted = (
+        runId,
+        reason,
+        terminal,
+      ): Promise<RunLedgerRecord> => {
         if (runId === "run_1" && !writable)
           return Promise.reject(new Error("root terminal unavailable"));
         return original(runId, reason, terminal);
@@ -12616,7 +12633,9 @@ describe("improve-4 durable Stop handoff", () => {
       // A's own model request stays open until Stop aborts it.
       const llm = createAbortableSubagentLLMClient(requests, createDeferred());
       const provider = llm.provider.streamResponse.bind(llm.provider);
-      llm.provider.streamResponse = (request) => {
+      llm.provider.streamResponse = (
+        request,
+      ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> => {
         if (isTitleGenerationRequest(request)) return provider(request);
         requests.push(request);
         if (requests.length === 1) {
@@ -12724,7 +12743,9 @@ describe("improve-4 measured handoff", () => {
       const llm = createFakeLLMClient([]);
       const titleResponse = llm.provider.streamResponse.bind(llm.provider);
       let mainRequests = 0;
-      llm.provider.streamResponse = (request) => {
+      llm.provider.streamResponse = (
+        request,
+      ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> => {
         if (isTitleGenerationRequest(request)) return titleResponse(request);
         if (++mainRequests === 1) {
           startedA.resolve(undefined);
@@ -13036,7 +13057,9 @@ it("S4-10/12 keeps recovery across runs and resends with a new idempotent prompt
   const llm = createFakeLLMClient([]);
   const titleResponse = llm.provider.streamResponse.bind(llm.provider);
   const starts: string[] = [];
-  llm.provider.streamResponse = (request) => {
+  llm.provider.streamResponse = (
+    request,
+  ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> => {
     if (isTitleGenerationRequest(request)) return titleResponse(request);
     starts.push("request");
     return Promise.resolve(createAbortableProviderStream(request.signal));
