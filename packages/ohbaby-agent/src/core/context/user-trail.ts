@@ -24,7 +24,7 @@ interface Quote {
   readonly body: string;
 }
 
-function userPartText(part: TextPart): string | undefined {
+export function userPartText(part: TextPart): string | undefined {
   const metadata = part.metadata;
   if (metadata?.skillMarker)
     return typeof metadata.displayText === "string"

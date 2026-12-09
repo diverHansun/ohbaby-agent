@@ -264,6 +264,7 @@ describe("services/database", () => {
       { version: "032_background_task_input" },
       { version: "033_shell_job_promoted_at" },
       { version: "034_prompt_images" },
+      { version: "035_history_fts" },
     ]);
   });
 

@@ -740,4 +740,38 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
     version: "034_prompt_images",
     sql: "ALTER TABLE prompt_submission ADD COLUMN images TEXT;",
   },
+  {
+    version: "035_history_fts",
+    sql: `
+      -- Rebuildable derived cache for compacted main-agent history.
+      -- Rows are immutable: only INSERT ... ON CONFLICT(message_id) DO NOTHING.
+      -- Never REPLACE or UPDATE; REPLACE bypasses deletes with recursive_triggers=0.
+      CREATE TABLE IF NOT EXISTS history_doc (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        message_id TEXT NOT NULL UNIQUE,
+        user_text TEXT,
+        assistant_text TEXT,
+        tool_text TEXT,
+        summary_text TEXT,
+        FOREIGN KEY (message_id, session_id)
+          REFERENCES message(id, session_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_history_doc_session ON history_doc(session_id);
+      CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(
+        user_text, assistant_text, tool_text, summary_text,
+        content='history_doc',
+        content_rowid='id',
+        tokenize='trigram'
+      );
+      CREATE TRIGGER IF NOT EXISTS history_doc_ai AFTER INSERT ON history_doc BEGIN
+        INSERT INTO history_fts(rowid, user_text, assistant_text, tool_text, summary_text)
+        VALUES (new.id, new.user_text, new.assistant_text, new.tool_text, new.summary_text);
+      END;
+      CREATE TRIGGER IF NOT EXISTS history_doc_ad AFTER DELETE ON history_doc BEGIN
+        INSERT INTO history_fts(history_fts, rowid, user_text, assistant_text, tool_text, summary_text)
+        VALUES ('delete', old.id, old.user_text, old.assistant_text, old.tool_text, old.summary_text);
+      END;
+    `,
+  },
 ];
