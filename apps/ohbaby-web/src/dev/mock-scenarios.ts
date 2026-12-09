@@ -8,6 +8,7 @@ import type {
 } from "ohbaby-sdk";
 import type { WorkspaceSnapshot } from "../api/daemon/wire.js";
 import { markdownMessages } from "./mock-markdown.js";
+import { recallStep } from "./mock-recall.js";
 import { skillMessages, skillPrompts } from "./mock-skill-messages.js";
 
 /**
@@ -304,6 +305,21 @@ print('\\n'.join(lines[1139:1750]))" | grep -v "^\\s*$" | head -400`,
         },
         estimatedAt: iso(0),
       },
+    ],
+  };
+}
+
+/** The running chat, its latest step recalling `count` memories. */
+function recalling(count: number, status: "pending" | "running"): UiSnapshot {
+  const [prompt, step] = runningMessages;
+  return {
+    ...running(false),
+    sessions: [
+      session("session_1", runningSession.title, 1, [
+        prompt,
+        recallStep(step, count, status),
+      ]),
+      ...history,
     ],
   };
 }
@@ -818,6 +834,35 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
     sessions: [...typicalSessions(), ...manySessions()],
   }),
   running: () => ({
+    snapshot: running(false),
+    workspace,
+    model,
+    sessions: byRecency([
+      globalRow("session_1", runningSession.title, 1, agentWorkspace),
+      ...typicalSessions(),
+    ]),
+  }),
+  /** History recall in the activity slot (history recall display 04 E1). */
+  recall: () => ({
+    snapshot: recalling(1, "pending"),
+    workspace,
+    model,
+    sessions: byRecency([
+      globalRow("session_1", runningSession.title, 1, agentWorkspace),
+      ...typicalSessions(),
+    ]),
+  }),
+  "recall-multi": () => ({
+    snapshot: recalling(3, "running"),
+    workspace,
+    model,
+    sessions: byRecency([
+      globalRow("session_1", runningSession.title, 1, agentWorkspace),
+      ...typicalSessions(),
+    ]),
+  }),
+  /** Loops Thinking → two recalls ending → Thinking (mock-recall). */
+  "recall-replay": () => ({
     snapshot: running(false),
     workspace,
     model,

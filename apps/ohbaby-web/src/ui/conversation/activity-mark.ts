@@ -3,7 +3,11 @@
  * sampled into CSS keyframes, so the browser runs the animation on transform
  * and opacity alone. All units live in a 16-unit box.
  */
-export type ActivityMotion = "thinking" | "compacting" | "running";
+export type ActivityMotion =
+  | "thinking"
+  | "compacting"
+  | "recalling"
+  | "running";
 
 export interface ActivityPose {
   readonly x: number;
@@ -121,6 +125,36 @@ function compactingPose(progress: number, dot: number): ActivityPose {
   );
 }
 
+const RECALL_RING = 6;
+
+/**
+ * Compacting in reverse: a core breathes out a ring of six dots that drifts
+ * open and fades at the rim, and a second ring, turned half a petal, follows
+ * half a loop later. Each ring is born and retired while nearly invisible.
+ */
+function recallingPose(progress: number, dot: number): ActivityPose {
+  if (dot === 0)
+    return pose(0, 0, 1.02 + 0.16 * Math.cos(TAU * 2 * progress), 0.9);
+  const ring = Math.floor((dot - 1) / RECALL_RING);
+  const slot = (dot - 1) % RECALL_RING;
+  const q = frac(progress + ring / 2);
+  const opened = 1 - (1 - q) * (1 - q);
+  const radius = 0.4 + 5.8 * opened;
+  const angle =
+    TAU * (slot / RECALL_RING + ring / (RECALL_RING * 2)) - TAU / 4 + 0.35 * q;
+  const scale =
+    lerp(0.35, 1.05, smooth(span(q, 0, 0.35))) *
+    (1 - 0.4 * smooth(span(q, 0.45, 1)));
+  const visible =
+    smooth(span(q, 0.04, 0.26)) * (1 - smooth(span(q, 0.5, 0.92)));
+  return pose(
+    radius * Math.cos(angle),
+    radius * Math.sin(angle),
+    scale,
+    visible,
+  );
+}
+
 const cellX = (cell: number): number => ((cell % 3) - 1) * GRID_PITCH;
 const cellY = (cell: number): number => (Math.floor(cell / 3) - 1) * GRID_PITCH;
 
@@ -158,6 +192,15 @@ const MOTIONS: Readonly<Record<ActivityMotion, MotionSpec>> = {
     steps: 48,
     restAt: 0.35,
     pose: compactingPose,
+  },
+  recalling: {
+    loopMs: 2600,
+    dots: 1 + RECALL_RING * 2,
+    dotSize: 2.3,
+    steps: 60,
+    // One ring resting open around the core, the other already gone.
+    restAt: 0.45,
+    pose: recallingPose,
   },
   running: {
     loopMs: 5200,

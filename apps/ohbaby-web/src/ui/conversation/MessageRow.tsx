@@ -248,42 +248,57 @@ function messagePartKey(
   return `${part.type}-${String(typeIndex)}`;
 }
 
-function filterTodoToolParts(
+/**
+ * Tools the transcript never shows: todo calls live in the dock, and history
+ * recalls show only in the activity slot while they run (history recall
+ * display 02 §2.1).
+ */
+const HIDDEN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "todo_read",
+  "todo_write",
+  "history",
+]);
+
+function hiddenToolCallIds(
   parts: readonly UiMessagePart[],
-): readonly UiMessagePart[] {
-  const hiddenCallIds = new Set(
-    parts
-      .filter(
-        (part) =>
-          part.type === "tool-call" &&
-          (part.call.name === "todo_read" || part.call.name === "todo_write"),
-      )
-      .map((part) => (part.type === "tool-call" ? part.call.id : "")),
-  );
-  if (hiddenCallIds.size === 0) {
-    return parts;
-  }
-  return parts.filter(
-    (part) =>
-      !(
-        (part.type === "tool-call" && hiddenCallIds.has(part.call.id)) ||
-        (part.type === "tool-result" && hiddenCallIds.has(part.result.callId))
-      ),
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const part of parts)
+    if (part.type === "tool-call" && HIDDEN_TOOL_NAMES.has(part.call.name))
+      ids.add(part.call.id);
+  return ids;
+}
+
+function isHiddenToolPart(
+  part: UiMessagePart,
+  hiddenCallIds: ReadonlySet<string>,
+): boolean {
+  return (
+    (part.type === "tool-call" && hiddenCallIds.has(part.call.id)) ||
+    (part.type === "tool-result" && hiddenCallIds.has(part.result.callId))
   );
 }
 
+function filterTodoToolParts(
+  parts: readonly UiMessagePart[],
+): readonly UiMessagePart[] {
+  const hiddenCallIds = hiddenToolCallIds(parts);
+  if (hiddenCallIds.size === 0) {
+    return parts;
+  }
+  return parts.filter((part) => !isHiddenToolPart(part, hiddenCallIds));
+}
+
+/**
+ * Drops hidden tool calls and their results from the transcript. A step that
+ * lost a call is marked `hiddenToolCalls`, so its text never reads as the
+ * turn's final answer; a step left with nothing to show is dropped.
+ */
 export function filterTodoToolMessages(
   messages: readonly UiMessage[],
 ): readonly UiMessage[] {
-  const hiddenCallIds = new Set(
-    messages
-      .flatMap((message) => message.parts)
-      .filter(
-        (part) =>
-          part.type === "tool-call" &&
-          (part.call.name === "todo_read" || part.call.name === "todo_write"),
-      )
-      .map((part) => (part.type === "tool-call" ? part.call.id : "")),
+  const hiddenCallIds = hiddenToolCallIds(
+    messages.flatMap((message) => message.parts),
   );
   if (hiddenCallIds.size === 0) {
     return messages;
@@ -291,15 +306,18 @@ export function filterTodoToolMessages(
 
   return messages.flatMap((message) => {
     const parts = message.parts.filter(
-      (part) =>
-        !(
-          (part.type === "tool-call" && hiddenCallIds.has(part.call.id)) ||
-          (part.type === "tool-result" && hiddenCallIds.has(part.result.callId))
-        ),
+      (part) => !isHiddenToolPart(part, hiddenCallIds),
     );
-    return parts.length === 0 && !message.outputLimit
-      ? []
-      : [{ ...message, parts }];
+    if (parts.length === message.parts.length) return [message];
+    if (parts.length === 0 && !message.outputLimit) return [];
+    const hidCall = message.parts.some(
+      (part) => part.type === "tool-call" && hiddenCallIds.has(part.call.id),
+    );
+    return [
+      hidCall
+        ? { ...message, parts, hiddenToolCalls: true as const }
+        : { ...message, parts },
+    ];
   });
 }
 

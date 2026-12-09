@@ -21,6 +21,7 @@ import { createMockShellJobs, isTaskScenario } from "./mock-shell-jobs.js";
 import { createMockSettingsApi } from "./mock-settings.js";
 import { mockSessionFiles } from "./mock-files.js";
 import { startMarkdownReplay } from "./mock-markdown.js";
+import { startRecallReplay } from "./mock-recall.js";
 
 const SEARCH_BODY =
   "A previous message about sidebar layout. <img src=x onerror=alert(1)> stays plain text.";
@@ -187,6 +188,7 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
   store.setSessionSettingsSupported(true);
   store.setConnectionState("live");
   if (name === "markdown") startMarkdownReplay(store, scenario.snapshot);
+  if (name === "recall-replay") startRecallReplay(store, scenario.snapshot);
   let sessions = [...scenario.sessions];
   let workspace = scenario.workspace;
   const hidden = new Set<string>();

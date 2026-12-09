@@ -26,6 +26,7 @@ import { listRetriedAttemptIds, turnTriggerLabel } from "ohbaby-sdk";
 import type { ReactNode } from "react";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import {
+  activeRecallCount,
   Compacting,
   ModelWaiting,
   TurnError,
@@ -1155,6 +1156,7 @@ export function ConversationStream(props: {
             run={props.activeRun}
             messages={messages}
             reasoningByMessageId={props.reasoningByMessageId}
+            recalling={activeRecallCount(props.activeRun, messages)}
           />
         ) : null}
         {props.compacting ? <Compacting /> : null}

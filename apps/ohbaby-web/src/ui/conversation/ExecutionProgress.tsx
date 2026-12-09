@@ -5,29 +5,102 @@ import type {
   UiPromptError,
   UiRun,
 } from "ohbaby-sdk";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import { ActivityMark } from "./ActivityMark.js";
 import type { TurnTiming } from "./run-process.js";
 import { useExecutionDuration } from "./use-execution-duration.js";
 
+/** How long a finished recall stays up while the next request starts. */
+export const RECALL_HOLD_MS = 300;
+
+export function recallLabel(count: number): string {
+  return `Recalling ${String(count)} ${count === 1 ? "session memory" : "session memories"}`;
+}
+
+/**
+ * History recalls still out in the running run's latest step: calls whose
+ * result has not arrived. Ended runs and orphaned calls never count, so a
+ * recall cut off by a crash cannot shimmer forever (history recall display
+ * 00 F6-F7).
+ */
+export function activeRecallCount(
+  run: UiRun | undefined,
+  messages: readonly UiMessage[],
+): number {
+  if (run?.status.kind !== "running" || run.outcome !== undefined) return 0;
+  const owned = messages.filter((message) => message.runId === run.id);
+  const step = owned.filter((message) => message.role === "assistant").at(-1);
+  if (!step) return 0;
+  const answered = new Set(
+    owned.flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "tool-result" ? [part.result.callId] : [],
+      ),
+    ),
+  );
+  return step.parts.filter(
+    (part) =>
+      part.type === "tool-call" &&
+      part.call.name === "history" &&
+      (part.call.status === "pending" || part.call.status === "running") &&
+      part.endReason === undefined &&
+      !answered.has(part.call.id),
+  ).length;
+}
+
+/**
+ * The recall count to show: the live count, or for a moment after the last
+ * recall ends, the count that just ended, so the row does not blink out
+ * before the next request's Thinking arrives.
+ */
+function useHeldRecallCount(runId: string | undefined, count: number): number {
+  const [seen, setSeen] = useState({ runId, count, held: 0 });
+  if (seen.runId !== runId || seen.count !== count) {
+    setSeen({
+      runId,
+      count,
+      held:
+        seen.runId === runId && count === 0 && seen.count > 0 ? seen.count : 0,
+    });
+  }
+  const held = seen.held;
+  useEffect(() => {
+    if (held === 0) return;
+    const timer = setTimeout(() => {
+      setSeen((current) =>
+        current.held === held ? { ...current, held: 0 } : current,
+      );
+    }, RECALL_HOLD_MS);
+    return (): void => {
+      clearTimeout(timer);
+    };
+  }, [held]);
+  return count > 0 ? count : held;
+}
+
 /**
  * The model step's wait, one row for its whole request chain: Thinking while
  * a request is out, `Retrying #n` while the service retries a request that
  * failed before any output. It steps aside when the current step shows
- * something the reader can see.
+ * something the reader can see. History recalls take the same row while they
+ * run, ahead of Thinking, since their calls never show in the transcript.
  */
 export function ModelWaiting({
   run,
   messages,
   reasoningByMessageId,
+  recalling = 0,
 }: {
   readonly run: UiRun | undefined;
   readonly messages: readonly UiMessage[];
   readonly reasoningByMessageId: Readonly<
     Partial<Record<string, ReasoningViewState>>
   >;
+  /** History calls still out in the active run's latest step. */
+  readonly recalling?: number;
 }): ReactElement | null {
+  const recallCount = useHeldRecallCount(run?.id, recalling);
   const activity = run?.modelActivity;
   const waiting =
     run !== undefined &&
@@ -47,6 +120,15 @@ export function ModelWaiting({
     `${activity?.messageId ?? "model"}:${String(startedAt)}`,
     waiting && retry === undefined ? startedAt : undefined,
   );
+  if (recalling > 0 || (recallCount > 0 && !waiting)) {
+    const recall = recallLabel(recallCount);
+    return (
+      <div className="ohb-thinking" role="status" aria-label={recall}>
+        <ActivityMark motion="recalling" />
+        <span className="ohb-activity-label">{recall}</span>
+      </div>
+    );
+  }
   if (!waiting) return null;
   const label = retry === undefined ? "Thinking" : `Retrying #${String(retry)}`;
   // Screen readers hear the label when it changes, never the ticking timer.
@@ -117,7 +199,7 @@ function hasVisibleProgress(
         return false;
       if (part.type === "text" || part.type === "reasoning")
         return part.text.trim().length > 0;
-      return part.type === "tool-call";
+      return part.type === "tool-call" && part.call.name !== "history";
     }) === true
   );
 }

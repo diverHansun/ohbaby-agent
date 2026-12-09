@@ -11,11 +11,13 @@ const SAMPLES = 480;
 const motions: readonly ActivityMotion[] = [
   "thinking",
   "compacting",
+  "recalling",
   "running",
 ];
 const dotSize: Readonly<Record<ActivityMotion, number>> = {
   thinking: 3.2,
   compacting: 2.5,
+  recalling: 2.3,
   running: 2.8,
 };
 const RUNNING_BEATS = 20;
@@ -71,6 +73,35 @@ describe("activity mark motion", () => {
         0.01,
       );
     }
+  });
+
+  it("only births or retires a recalling ring while it is invisible", () => {
+    for (let dot = 1; dot < activityDotCount("recalling"); dot += 1) {
+      const birth = dot <= 6 ? 0 : 0.5;
+      expect(activityPose("recalling", birth, dot).opacity).toBeLessThan(0.01);
+      expect(
+        activityPose("recalling", (birth + 0.9999) % 1, dot).opacity,
+      ).toBeLessThan(0.01);
+    }
+  });
+
+  it("opens the recalling rings outward, unlike compacting", () => {
+    for (let dot = 1; dot <= 6; dot += 1) {
+      const early = activityPose("recalling", 0.1, dot);
+      const late = activityPose("recalling", 0.5, dot);
+      expect(Math.hypot(late.x, late.y)).toBeGreaterThan(
+        Math.hypot(early.x, early.y),
+      );
+    }
+  });
+
+  it("rests recalling as one clear ring of six around its core", () => {
+    const resting = dots("recalling").map((dot) =>
+      Number(activityDotStyle("recalling", dot).opacity),
+    );
+    expect(resting[0]).toBeGreaterThan(0.5);
+    expect(resting.slice(1, 7).every((opacity) => opacity > 0.95)).toBe(true);
+    expect(resting.slice(7).every((opacity) => opacity < 0.1)).toBe(true);
   });
 
   it("lands the running dots on separate cells that cover the 3x3 grid", () => {
