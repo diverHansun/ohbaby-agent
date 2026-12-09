@@ -1627,10 +1627,13 @@ function noticeSessionId(notice: UiNotice): string | undefined {
   return undefined;
 }
 
+// `history` never shows as a tool row, not even while it runs: the working
+// spinner says "Recalling …" instead (history recall display 02 §2.1).
 const HIDDEN_TRANSCRIPT_TOOLS = new Set([
   "select_tools",
   "todo_read",
   "todo_write",
+  "history",
 ]);
 
 function filterHiddenTodoMessages(

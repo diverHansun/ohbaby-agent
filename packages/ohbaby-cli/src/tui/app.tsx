@@ -73,6 +73,7 @@ import { useSubagentState } from "./use-subagent-state.js";
 import { createTuiStore } from "./store/events.js";
 import {
   selectActiveGoal,
+  selectActiveRecallCount,
   selectActiveRawTodoList,
   selectActiveContextWindowUsage,
   useTuiStoreSelector,
@@ -1777,6 +1778,7 @@ function TranscriptViewportContainer({
         run.id === state.runtime.runId,
     ),
   );
+  const recalling = useTuiStoreSelector(store, selectActiveRecallCount);
   return (
     <DurationSampleContext.Provider value={sample}>
       <TranscriptViewport
@@ -1792,6 +1794,7 @@ function TranscriptViewportContainer({
         runtime={runtime}
         // Waiting on subagents has its own status; so does a lost connection.
         run={waitingForSubagents || offline ? undefined : activeRun}
+        recalling={recalling}
       />
     </DurationSampleContext.Provider>
   );

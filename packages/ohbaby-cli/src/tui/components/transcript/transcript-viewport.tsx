@@ -31,6 +31,8 @@ export interface TranscriptViewportProps {
   readonly runtime: TuiRuntimeStatus;
   /** The run behind `runtime`, when the status slot may show it. */
   readonly run?: UiRun;
+  /** History recalls still out in `run`'s latest step. */
+  readonly recalling?: number;
 }
 
 export function TranscriptViewport({
@@ -44,6 +46,7 @@ export function TranscriptViewport({
   notices,
   runtime,
   run,
+  recalling,
 }: TranscriptViewportProps): ReactElement {
   const { stdout } = useStdout();
   const fullDocument = useContext(TranscriptDocumentContext);
@@ -96,7 +99,7 @@ export function TranscriptViewport({
         </>
       )}
       <PendingSteers messages={pendingSteers} />
-      <WorkingSpinner runtime={runtime} run={run} />
+      <WorkingSpinner runtime={runtime} run={run} recalling={recalling} />
       <NoticeLane notices={notices} />
     </Box>
   );

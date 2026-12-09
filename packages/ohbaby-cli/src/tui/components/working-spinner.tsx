@@ -12,16 +12,24 @@ export interface WorkingSpinnerProps {
   readonly runtime: TuiRuntimeStatus;
   /** The active session's run behind `runtime`; command runs have none. */
   readonly run?: UiRun;
+  /** History recalls still out in the run's latest step. */
+  readonly recalling?: number;
+}
+
+export function recallLabel(count: number): string {
+  return `Recalling ${String(count)} ${count === 1 ? "session memory" : "session memories"}`;
 }
 
 /**
  * One status slot with a phrase fixed for the whole turn. While model
  * activity is available, the timer follows the current step's request chain.
- * A retry before any output uses the same slot for `Retrying #n`.
+ * A retry before any output uses the same slot for `Retrying #n`, and history
+ * recalls use it for `Recalling n session memories` while they run.
  */
 export function WorkingSpinner({
   runtime,
   run,
+  recalling = 0,
 }: WorkingSpinnerProps): ReactElement | null {
   // Call the hook unconditionally; an empty runId while idle keeps order stable.
   const runId = runtime.kind === "running" ? runtime.runId : "";
@@ -38,7 +46,12 @@ export function WorkingSpinner({
   }
   const retry = retryNumber(run.modelActivity);
   // Real state titles take precedence temporarily; they do not replace the run phrase.
-  const text = runtime.title?.trim() ? runtime.title : phrase;
+  const text =
+    recalling > 0
+      ? recallLabel(recalling)
+      : runtime.title?.trim()
+        ? runtime.title
+        : phrase;
   return retry === undefined ? (
     <VisibleWorkingPhrase text={text} run={run} />
   ) : (

@@ -3,6 +3,8 @@ import { formatError } from "../format-error.js";
 import type {
   UiContextWindowUsage,
   UiGoal,
+  UiMessage,
+  UiRun,
   UiSessionTodoList,
 } from "ohbaby-sdk";
 import type {
@@ -30,6 +32,50 @@ export function selectEffectiveRuntime(state: TuiStoreState): TuiRuntimeStatus {
     };
   }
   return state.runtime;
+}
+
+/**
+ * History recalls still out in the running run's latest step: calls whose
+ * result has not arrived. Ended runs and orphaned calls never count, so a
+ * recall cut off by a crash cannot hold the spinner's label.
+ */
+export function activeRecallCount(
+  run: UiRun | undefined,
+  messages: readonly UiMessage[],
+): number {
+  if (run?.status.kind !== "running" || run.outcome !== undefined) return 0;
+  const owned = messages.filter((message) => message.runId === run.id);
+  const step = owned.filter((message) => message.role === "assistant").at(-1);
+  if (!step) return 0;
+  const answered = new Set(
+    owned.flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "tool-result" ? [part.result.callId] : [],
+      ),
+    ),
+  );
+  return step.parts.filter(
+    (part) =>
+      part.type === "tool-call" &&
+      part.call.name === "history" &&
+      (part.call.status === "pending" || part.call.status === "running") &&
+      part.endReason === undefined &&
+      !answered.has(part.call.id),
+  ).length;
+}
+
+/** The active session's live recall count; the transcript hides the calls. */
+export function selectActiveRecallCount(state: TuiStoreState): number {
+  if (state.runtime.kind !== "running") return 0;
+  const runId = state.runtime.runId;
+  const run = state.runs.find(
+    (candidate) =>
+      candidate.id === runId && candidate.sessionId === state.activeSessionId,
+  );
+  const session = state.sessions.find(
+    (candidate) => candidate.id === state.activeSessionId,
+  );
+  return activeRecallCount(run, session?.messages ?? []);
 }
 
 export function selectActiveContextWindowUsage(
