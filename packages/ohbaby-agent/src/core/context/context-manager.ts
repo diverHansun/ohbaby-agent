@@ -1075,7 +1075,7 @@ function bindModel(
           promptCacheSessionId: req.promptCacheSessionId,
           ...scopedEventIdentity(req.sessionId, req.contextScopeId),
           request: preparedRequest,
-          summaryMessageId: summaryMessageId,
+          summaryMessageId,
           compactionId: req.attemptId,
           attempt,
           onRequestRecord: observe,

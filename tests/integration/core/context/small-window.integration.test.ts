@@ -7,6 +7,7 @@ import type {
   InterfaceProviderStreamEvent,
   LLMClientInstance,
 } from "ohbaby-llm";
+import type { UiPromptCompletion } from "ohbaby-sdk";
 import { createInProcessUiBackendClient } from "../../../../packages/ohbaby-agent/src/adapters/ui-inprocess.js";
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
 import { ContextEvent } from "../../../../packages/ohbaby-agent/src/core/context/events.js";
@@ -26,6 +27,15 @@ interface Checkpoint {
   omitted: number;
 }
 
+interface Conversation {
+  readonly checkpoints: Checkpoint[];
+  readonly summaries: { target: number; maxTokens: number }[];
+  readonly ordinaryInputs: number[];
+  readonly messages: ReturnType<typeof createMessageManager>;
+  readonly sessionId: string;
+  send(prompt?: string): Promise<UiPromptCompletion["prompt"]>;
+}
+
 async function conversation(
   window: number,
   thinking = false,
@@ -39,7 +49,7 @@ async function conversation(
       estimated: number,
     ) => InterfaceProviderStreamEvent | undefined;
   } = {},
-) {
+): Promise<Conversation> {
   const directory = await mkdtemp(join(tmpdir(), "ohbaby-window-"));
   const bus = createBus();
   const messages = createMessageManager({
@@ -120,7 +130,7 @@ async function conversation(
           estimateTokensForText(text) +
           (thinking && request.purpose === "context-summary" ? 3000 : 0);
         return Promise.resolve(
-          (async function* () {
+          (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
             yield Promise.resolve(
               custom ??
                 ({
@@ -176,7 +186,7 @@ async function conversation(
     ordinaryInputs,
     messages,
     sessionId,
-    async send(prompt?: string) {
+    async send(prompt?: string): Promise<UiPromptCompletion["prompt"]> {
       turn++;
       return (
         await client.submitPromptAndWait(

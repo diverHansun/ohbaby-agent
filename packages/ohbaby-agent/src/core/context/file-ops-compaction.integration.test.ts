@@ -570,8 +570,9 @@ it("omits file tags once if they push the projected ordinary request over its bu
   const body = "s".repeat(15000);
   const generateBody = ({
     summaryMessageId,
-  }: Parameters<ContextLLMClient["generateSummary"]>[0]) =>
-    Promise.resolve({ text: body, summaryMessageId, requests: [] });
+  }: Parameters<ContextLLMClient["generateSummary"]>[0]): ReturnType<
+    ContextLLMClient["generateSummary"]
+  > => Promise.resolve({ text: body, summaryMessageId, requests: [] });
   f.generate.mockImplementation(generateBody);
   await append("old".repeat(10000));
   await append(latest);

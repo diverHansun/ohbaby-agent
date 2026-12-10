@@ -12,13 +12,26 @@ import type { CompactionThresholds } from "./constants.js";
 import type { MessageWithParts } from "../message/index.js";
 import type { ContextUsage, TokenCounter } from "./types.js";
 
+export interface CompactionBudget {
+  readonly ordinaryInputBudget: number;
+  readonly available: number;
+  readonly quarter: number;
+  readonly summaryOutput: number;
+  readonly bodyTarget: number;
+  readonly keepRecent: number;
+  readonly trailLimit: number;
+  readonly lookahead: number;
+  readonly error: string | undefined;
+}
+
+/** Pure per-compaction budget: every derived limit comes from W, O, M and F. */
 export function compactionBudget(input: {
   readonly window: number;
   readonly output: number;
   readonly margin: number;
   readonly fixedWithInput: number;
   readonly reasoning?: PreparedRequestSettings["reasoning"];
-}) {
+}): CompactionBudget {
   const { output, reasoning } = input;
   const ordinaryInputBudget = input.window - output - input.margin;
   const available = Math.max(0, ordinaryInputBudget - input.fixedWithInput);
@@ -57,8 +70,6 @@ export function compactionBudget(input: {
         : undefined,
   };
 }
-
-export type CompactionBudget = ReturnType<typeof compactionBudget>;
 
 /** Count only the history projection that a normal model request would replay. */
 export function estimateHistoryForCompaction(

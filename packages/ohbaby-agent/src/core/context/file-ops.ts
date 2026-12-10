@@ -89,7 +89,7 @@ function block(kind: Kind, paths: readonly string[], omitted: boolean): string {
 
 // The source is already bounded at 8 KiB. Keep that recoverable baseline if even
 // the omission markers cannot be displayed in this particular request.
-export function fitFileOps(
+function fitFileOps(
   source: PersistedFileOps,
   maxBytes: number,
 ): FileOpsSummary {
