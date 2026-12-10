@@ -106,6 +106,7 @@ export interface ProbeActiveModelContextWindowResult {
   readonly reasoning?: UiReasoningCapabilityView;
   readonly contextWindowTokens: number;
   readonly contextWindowSource: ContextWindowSource;
+  readonly maxOutputTokens?: number;
   readonly warning?: string;
 }
 
@@ -234,6 +235,9 @@ export async function probeActiveModelContextWindow(
       }),
       apiKey.warning,
     ),
+    ...(probe.maxOutputTokens === undefined
+      ? {}
+      : { maxOutputTokens: probe.maxOutputTokens }),
     reasoning,
   };
 }
@@ -634,12 +638,10 @@ export async function startModelEntryDiscovery(
             data,
             options,
           );
-        if (
-          metadata.contextWindowTokens !== undefined ||
-          metadata.mediaCapabilities
-        )
+        if (metadata.matchedModel)
           await write({
             contextWindowTokens: metadata.contextWindowTokens,
+            maxOutputTokens: metadata.maxOutputTokens ?? null,
             mediaCapabilities: metadata.mediaCapabilities,
           });
         if (!current()) return { reasoningReason: "cancelled" };

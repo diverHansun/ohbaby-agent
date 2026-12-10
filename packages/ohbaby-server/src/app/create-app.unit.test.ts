@@ -110,6 +110,7 @@ function currentModelConfig(): UiCurrentModelConfig {
     source: "default",
     effectiveContextWindowTokens: 100,
     effectiveMaxOutputTokens: 10,
+    detectedMaxOutputTokens: 10,
     contextDiscovery: { status: "unknown" },
     apiKeyEnv: "FAKE_API_KEY",
     baseUrl: "https://example.invalid/v1",
@@ -124,6 +125,7 @@ function probeModelContextWindowResult(): UiProbeModelContextWindowResult {
   return {
     contextWindowSource: "detected",
     contextWindowTokens: 100,
+    maxOutputTokens: 33,
   };
 }
 
@@ -1808,6 +1810,37 @@ describe("createDaemonServerApp", () => {
         };
       };
       expect(body.openapi).toBe("3.1.0");
+      const numericView = body.components.schemas.CurrentModelConfig;
+      expect(numericView.properties.detectedMaxOutputTokens).toEqual({
+        type: "integer",
+        minimum: 1,
+      });
+      expect(numericView.required).not.toContain("detectedMaxOutputTokens");
+      expect(body.paths["/v1/model/context-window-probe"]).toMatchObject({
+        post: {
+          responses: {
+            "200": {
+              content: {
+                "application/json": {
+                  schema: {
+                    properties: {
+                      probe: {
+                        required: [
+                          "contextWindowTokens",
+                          "contextWindowSource",
+                        ],
+                        properties: {
+                          maxOutputTokens: { type: "integer", minimum: 1 },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
       expect(Object.keys(body.paths)).toEqual(
         expect.arrayContaining([
           "/v1/clients",

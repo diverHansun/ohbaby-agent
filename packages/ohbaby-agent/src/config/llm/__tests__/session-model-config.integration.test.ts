@@ -2,7 +2,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { modelProfileRouteKey, resolveRequestReasoning } from "ohbaby-llm";
+import {
+  createInterfaceProvider,
+  modelProfileRouteKey,
+  resolveRequestReasoning,
+} from "ohbaby-llm";
 import {
   readModelDocument,
   projectModelDocument,
@@ -10,6 +14,7 @@ import {
 } from "../model-document.js";
 import {
   createModelEntry,
+  probeModelEntry,
   selectModelEntry,
   updateModelEntry,
   writeModelEntryMetadata,
@@ -34,9 +39,122 @@ beforeEach(async () => {
   };
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await rm(dir, { recursive: true, force: true });
 });
+
+it.each(["low", "high"] as const)(
+  "clears a fixed budget above the discovered output without rewriting the %s default",
+  async (defaultEffort) => {
+    const entry = {
+      ...route,
+      id: "a",
+      interfaceProvider: "anthropic" as const,
+      reasoning: { effort: "high" },
+      reasoningCapabilities: {
+        mode: "effort",
+        wire: "anthropic-budget",
+        efforts: ["low", "high"],
+        budgets: { low: 4_000, high: 16_000 },
+        defaultEffort,
+        supportsDisabled: true,
+      },
+    };
+    await writeFile(
+      options.modelJsonPath,
+      JSON.stringify({
+        schemaVersion: 2,
+        activeProfileId: "a",
+        models: [entry],
+      }),
+    );
+    const requests: unknown[] = [];
+    vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
+      if (init?.method !== "POST") {
+        return Promise.resolve(
+          Response.json({
+            data: [
+              { id: route.model, max_tokens: 8_192, max_input_tokens: 128_000 },
+            ],
+          }),
+        );
+      }
+      requests.push(JSON.parse(init.body as string));
+      const events = [
+        {
+          type: "message_start",
+          message: {
+            id: "msg_fixture",
+            type: "message",
+            role: "assistant",
+            model: entry.model,
+            content: [],
+            usage: { input_tokens: 10, output_tokens: 0 },
+          },
+        },
+        {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { output_tokens: 1 },
+        },
+        { type: "message_stop" },
+      ];
+      return Promise.resolve(
+        new Response(
+          events
+            .map(
+              (event) =>
+                "event: " +
+                event.type +
+                "\ndata: " +
+                JSON.stringify(event) +
+                "\n\n",
+            )
+            .join(""),
+          {
+            headers: { "content-type": "text/event-stream" },
+          },
+        ),
+      );
+    });
+
+    await probeModelEntry("a", options);
+    expect(
+      (await readModelDocument(options)).models[0].reasoning,
+    ).toBeUndefined();
+    const config = await loadModelEntryConfig(options, "a");
+    expect(config.maxTokens).toBe(8_192);
+    if (defaultEffort === "high") {
+      expect(() => resolveRequestReasoning(config)).toThrow(/budget/i);
+      expect(requests).toHaveLength(0);
+      await updateModelEntry("a", { reasoning: { effort: "low" } }, options);
+    }
+    const low = await loadModelEntryConfig(options, "a");
+    const provider = createInterfaceProvider({
+      id: "fixture-provider",
+      apiKey: low.apiKey,
+      baseUrl: low.baseUrl,
+      interfaceProvider: low.interfaceProvider,
+    });
+    const stream = await provider.streamResponse({
+      model: low.model,
+      messages: [{ role: "user", content: "Reply OK." }],
+      maxTokens: low.maxTokens,
+      promptCache: { strategy: "observe-only", reason: "fixture" },
+      reasoning: resolveRequestReasoning(low),
+    });
+    for await (const _event of stream) {
+      /* Consume the SDK stream. */
+    }
+    expect(requests).toEqual([
+      expect.objectContaining({
+        max_tokens: 8_192,
+        thinking: { type: "enabled", budget_tokens: 4_000 },
+      }),
+    ]);
+  },
+);
 
 it("migrates parameters per entry without inheriting a mixed-format global output value", async () => {
   const original = {

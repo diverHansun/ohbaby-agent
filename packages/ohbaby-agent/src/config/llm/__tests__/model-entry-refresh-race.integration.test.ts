@@ -90,7 +90,11 @@ it.each(["context", "reasoning"] as const)(
             {
               id: "unknown",
               ...(stage === "context"
-                ? { context_length: 111111, reasoning: false }
+                ? {
+                    context_length: 111111,
+                    max_output_tokens: 4_096,
+                    reasoning: false,
+                  }
                 : {
                     reasoning_capabilities: {
                       mode: "effort",
@@ -110,15 +114,35 @@ it.each(["context", "reasoning"] as const)(
       await expect(oldTask).resolves.toMatchObject({
         reasoningReason: "cancelled",
       });
-      replacementResponse.resolve(new Response("", { status: 401 }));
+      expect(await readFile(options.modelJsonPath, "utf8")).toBe(original);
+      replacementResponse.resolve(
+        stage === "reasoning"
+          ? new Response("", { status: 401 })
+          : Response.json({
+              data: [
+                {
+                  id: "unknown",
+                  context_length: 128_000,
+                  max_output_tokens: 16_384,
+                  reasoning: false,
+                },
+              ],
+            }),
+      );
       await replacementTask;
 
-      expect(await readFile(options.modelJsonPath, "utf8")).toBe(original);
       const entry = (await writer.readModelSettings(options)).models[0];
+      if (stage === "context") {
+        expect(entry).toMatchObject({
+          detectedContextWindowTokens: 128_000,
+          detectedMaxOutputTokens: 16_384,
+          contextDiscovery: { status: "identified" },
+        });
+        return;
+      }
+      expect(await readFile(options.modelJsonPath, "utf8")).toBe(original);
       expect(entry.detectedContextWindowTokens).toBeUndefined();
-      expect(entry.reasoningDefault?.effort).toBe(
-        stage === "reasoning" ? "minimal" : "high",
-      );
+      expect(entry.reasoningDefault?.effort).toBe("minimal");
       expect(entry.reasoningNotice).toBeUndefined();
       expect(entry.contextDiscovery).toMatchObject({
         status: "unknown",

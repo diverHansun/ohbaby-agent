@@ -39,6 +39,7 @@ export interface ModelEntry extends Omit<
   provider: string;
   contextWindowTokens?: number;
   detectedContextWindowTokens?: number;
+  detectedMaxOutputTokens?: number;
   detectedRouteKey?: string;
   apiKeyEnv?: string;
   promptCache?: PromptCachePolicy;
@@ -125,14 +126,17 @@ export function resolveEntryTokenLimits(
   | "effectiveMaxOutputTokens"
   | "tokenBudgetIssue"
 > {
+  const currentDetection = hasCurrentDetection(entry);
   const contextWindowTokens =
     entry.contextWindowTokens ??
-    (hasCurrentDetection(entry)
-      ? entry.detectedContextWindowTokens
-      : undefined) ??
+    (currentDetection ? entry.detectedContextWindowTokens : undefined) ??
     DEFAULT_CONTEXT_WINDOW_TOKENS;
   const maxOutputTokens =
-    entry.maxOutputTokens ?? defaultMaxOutputTokens(contextWindowTokens);
+    entry.maxOutputTokens ??
+    defaultMaxOutputTokens(
+      contextWindowTokens,
+      currentDetection ? entry.detectedMaxOutputTokens : undefined,
+    );
   const budget = calculateTokenBudget({
     id: entry.id,
     provider: entry.provider,
@@ -163,8 +167,12 @@ export function modelEntryNumericView(
     reason?: string;
   },
 ): UiModelSettingsNumericView {
-  const detected = hasCurrentDetection(entry)
+  const currentDetection = hasCurrentDetection(entry);
+  const detected = currentDetection
     ? entry.detectedContextWindowTokens
+    : undefined;
+  const detectedMaxOutputTokens = currentDetection
+    ? entry.detectedMaxOutputTokens
     : undefined;
   const notice = modelReasoningNotice(entry.id, modelJsonPath);
   return {
@@ -177,6 +185,9 @@ export function modelEntryNumericView(
     ...(detected === undefined
       ? {}
       : { detectedContextWindowTokens: detected }),
+    ...(detectedMaxOutputTokens === undefined
+      ? {}
+      : { detectedMaxOutputTokens }),
     ...resolveEntryTokenLimits(entry),
     contextDiscovery: contextDiscovery ?? {
       status:
@@ -194,6 +205,7 @@ export function projectModelEntry(
     promptCache: _cache,
     needsConfiguration: _needs,
     detectedContextWindowTokens: _detected,
+    detectedMaxOutputTokens: _detectedOutput,
     detectedRouteKey: _route,
     reasoning: _reasoning,
     temperature: _temperature,
@@ -495,6 +507,7 @@ function validateEntry(entry: ModelEntry): void {
     entry.contextWindowTokens,
     entry.maxOutputTokens,
     entry.detectedContextWindowTokens,
+    entry.detectedMaxOutputTokens,
   ]) {
     if (
       value !== undefined &&

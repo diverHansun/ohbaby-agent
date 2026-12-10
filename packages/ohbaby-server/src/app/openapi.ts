@@ -50,6 +50,7 @@ export function createOpenApiDocument(
     detectedContextWindowTokens: positiveInteger,
     effectiveContextWindowTokens: positiveInteger,
     maxOutputTokens: positiveInteger,
+    detectedMaxOutputTokens: positiveInteger,
     effectiveMaxOutputTokens: positiveInteger,
     contextDiscovery: {
       type: "object",
@@ -1368,6 +1369,33 @@ export function createOpenApiDocument(
           responses: {
             "200": {
               description: "Context window probe result",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["ok", "probe"],
+                    properties: {
+                      ok: { const: true },
+                      probe: {
+                        type: "object",
+                        required: [
+                          "contextWindowTokens",
+                          "contextWindowSource",
+                        ],
+                        properties: {
+                          contextWindowTokens: positiveInteger,
+                          contextWindowSource: {
+                            enum: ["detected", "user", "default"],
+                          },
+                          maxOutputTokens: positiveInteger,
+                          reasoning: ref("ReasoningCapabilityView"),
+                          warning: string,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
             },
           },
           summary: "Probe model context window",

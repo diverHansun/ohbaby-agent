@@ -85,6 +85,88 @@ describe("context window metadata probe helpers", () => {
   });
 
   it.each([
+    [{ max_output_tokens: 16_384 }, 16_384],
+    [{ max_output_tokens: 16_384, max_completion_tokens: 8_192 }, 16_384],
+    [{ max_completion_tokens: 8_192 }, 8_192],
+    [{ max_output_tokens: 0, max_completion_tokens: 8_192 }, 8_192],
+    [{ max_output_tokens: null, max_completion_tokens: 8_192 }, 8_192],
+    [{ max_tokens: 16_384 }, undefined],
+    [{ max_output_tokens: 0 }, undefined],
+    [{ max_output_tokens: -1 }, undefined],
+    [{ max_output_tokens: 1.5 }, undefined],
+    [{ max_output_tokens: null }, undefined],
+    [{ max_output_tokens: "none" }, undefined],
+    [{ max_output_tokens: "16384" }, 16_384],
+    [
+      {
+        top_provider: { max_completion_tokens: 8_192 },
+        limit: { output: 8_192 },
+      },
+      undefined,
+    ],
+  ] as const)(
+    "reads only positive top-level OpenAI output limits from %j",
+    async (fields, output) => {
+      for (const interfaceProvider of [
+        "openai-compatible",
+        "openai-responses",
+      ] as const) {
+        vi.stubGlobal("fetch", () =>
+          Promise.resolve(
+            Response.json({
+              data: [{ id: "fixture", ...fields }],
+            }),
+          ),
+        );
+        try {
+          const probe = await probeContextWindow({
+            apiKey: "fixture",
+            baseUrl: "https://example.invalid/v1",
+            interfaceProvider,
+            model: "fixture",
+          });
+          expect(probe.maxOutputTokens).toBe(output);
+          expect(probe.contextWindowTokens).toBeUndefined();
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      }
+    },
+  );
+
+  it("reads Anthropic input and output limits independently", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        Response.json({
+          data: [
+            {
+              id: "fixture",
+              max_tokens: 64_000,
+              max_input_tokens: 200_000,
+              max_output_tokens: 1,
+            },
+          ],
+        }),
+      ),
+    );
+    try {
+      await expect(
+        probeContextWindow({
+          apiKey: "fixture",
+          baseUrl: "https://example.invalid/v1",
+          interfaceProvider: "anthropic",
+          model: "fixture",
+        }),
+      ).resolves.toMatchObject({
+        contextWindowTokens: 200_000,
+        maxOutputTokens: 64_000,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
     { meta: { n_ctx: 16_384 } },
     { meta: { n_ctx: 16_384 }, context_length: 1_048_576 },
     { meta: { n_ctx: "16384" } },
@@ -153,8 +235,16 @@ describe("context window metadata probe helpers", () => {
       new Response(
         JSON.stringify({
           data: [
-            { context_length: 128_000, id: "openai/gpt-4o-2024-11-20" },
-            { context_length: 1_000_000, id: "openai/gpt-4.1" },
+            {
+              context_length: 128_000,
+              max_output_tokens: 4_096,
+              id: "openai/gpt-4o-2024-11-20",
+            },
+            {
+              context_length: 1_000_000,
+              max_output_tokens: 16_384,
+              id: "openai/gpt-4.1",
+            },
           ],
         }),
         { status: 200 },
@@ -170,7 +260,10 @@ describe("context window metadata probe helpers", () => {
           interfaceProvider: "openai-compatible",
           model: "openai/gpt-4.1",
         }),
-      ).resolves.toMatchObject({ contextWindowTokens: 1_000_000 });
+      ).resolves.toMatchObject({
+        contextWindowTokens: 1_000_000,
+        maxOutputTokens: 16_384,
+      });
     } finally {
       vi.unstubAllGlobals();
     }

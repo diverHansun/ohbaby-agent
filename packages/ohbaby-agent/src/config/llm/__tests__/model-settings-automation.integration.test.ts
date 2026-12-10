@@ -2,6 +2,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { modelProfileRouteKey } from "ohbaby-llm";
+import { automaticTokenLimitText } from "ohbaby-sdk";
+import {
+  probeActiveModelContextWindow,
+  startModelEntryDiscovery,
+} from "../apply-active-model-config.js";
 import {
   readModelDocument,
   projectModelDocument,
@@ -9,7 +15,9 @@ import {
 } from "../model-document.js";
 import {
   createModelEntry,
+  probeModelEntry,
   readModelSettings,
+  setActiveLLMConfig,
   updateModelEntry,
   writeModelEntryMetadata,
   modelEntryGeneration,
@@ -38,8 +46,215 @@ const route = {
   provider: "custom",
   model: "unknown",
   baseUrl: "https://model.example/v1",
-  interfaceProvider: "openai-compatible",
+  interfaceProvider: "openai-compatible" as const,
 };
+
+async function seedCatalogRoute(): Promise<string> {
+  const entry = {
+    ...route,
+    reasoningCapabilities: {
+      mode: "none",
+      wire: "none",
+      supportsDisabled: true,
+    },
+  };
+  const raw = JSON.stringify({
+    schemaVersion: 2,
+    activeProfileId: "one",
+    models: [entry],
+  });
+  await writeFile(options.modelJsonPath, raw);
+  return raw;
+}
+
+function mockCatalog(data: Record<string, unknown>[]): void {
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ data })));
+}
+
+it("writes output-only metadata and retains the context fallback", async () => {
+  await seedCatalogRoute();
+  mockCatalog([{ id: route.model, max_output_tokens: 16_384 }]);
+  await probeModelEntry(route.id, options);
+  const saved = (await readModelSettings(options)).models[0];
+  expect(saved).toMatchObject({
+    detectedMaxOutputTokens: 16_384,
+    effectiveMaxOutputTokens: 16_384,
+    effectiveContextWindowTokens: 1_000_000,
+    contextDiscovery: { status: "unknown" },
+  });
+  expect(saved).not.toHaveProperty("detectedContextWindowTokens");
+});
+
+it.each(["missing", "invalid"] as const)(
+  "refreshes output evidence and clears it when the matching row reports a %s limit",
+  async (kind) => {
+    await seedCatalogRoute();
+    mockCatalog([
+      { id: route.model, context_length: 128_000, max_output_tokens: 16_384 },
+    ]);
+    await probeModelEntry(route.id, options);
+    mockCatalog([{ id: route.model, max_output_tokens: 8_192 }]);
+    await probeModelEntry(route.id, options);
+    expect((await readModelSettings(options)).models[0]).toMatchObject({
+      detectedMaxOutputTokens: 8_192,
+      effectiveMaxOutputTokens: 8_192,
+    });
+    mockCatalog([
+      {
+        id: route.model,
+        ...(kind === "invalid" ? { max_output_tokens: 0 } : {}),
+      },
+    ]);
+    await probeModelEntry(route.id, options);
+    const settings = (await readModelSettings(options)).models[0];
+    expect(settings).not.toHaveProperty("detectedMaxOutputTokens");
+    expect(settings).toMatchObject({
+      detectedContextWindowTokens: 128_000,
+      effectiveMaxOutputTokens: 32_000,
+    });
+    expect((await readModelDocument(options)).models[0]).not.toHaveProperty(
+      "detectedMaxOutputTokens",
+    );
+  },
+);
+
+it.each([401, 429, "no matching row", "timeout"] as const)(
+  "preserves current evidence after a refresh returns %s",
+  async (failure) => {
+    await seedCatalogRoute();
+    mockCatalog([
+      { id: route.model, context_length: 128_000, max_output_tokens: 16_384 },
+    ]);
+    await probeModelEntry(route.id, options);
+    const raw = await readFile(options.modelJsonPath, "utf8");
+
+    if (typeof failure === "number") {
+      vi.stubGlobal("fetch", () =>
+        Promise.resolve(new Response(null, { status: failure })),
+      );
+      await probeModelEntry(route.id, options);
+    } else if (failure === "no matching row") {
+      mockCatalog([{ id: `other/${route.model}`, max_output_tokens: 4_096 }]);
+      await probeModelEntry(route.id, options);
+    } else {
+      vi.useFakeTimers();
+      try {
+        let started!: () => void;
+        const requested = new Promise<void>((resolve) => {
+          started = resolve;
+        });
+        vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
+          started();
+          const signal = init?.signal;
+          if (!signal) throw new Error("Expected the probe timeout signal");
+          return new Promise<Response>((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () => {
+                reject(new Error("Probe timed out"));
+              },
+              { once: true },
+            );
+          });
+        });
+        const refresh = startModelEntryDiscovery(route.id, {
+          ...options,
+          forceActiveProbe: true,
+        });
+        await requested;
+        await vi.advanceTimersByTimeAsync(15_000);
+        await refresh;
+        expect(
+          (await readModelSettings(options)).models[0].contextDiscovery.reason,
+        ).toBe("timeout");
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+    expect((await readModelSettings(options)).models[0]).toMatchObject({
+      detectedMaxOutputTokens: 16_384,
+      effectiveMaxOutputTokens: 16_384,
+    });
+    expect(await readFile(options.modelJsonPath, "utf8")).toBe(raw);
+  },
+);
+
+it.each([
+  ["provider", { provider: "another" }],
+  ["model", { model: "another" }],
+  ["base URL", { baseUrl: "https://other.example/v1" }],
+  ["protocol", { interfaceProvider: "openai-responses" as const }],
+  ["protocol via connect", { interfaceProvider: "anthropic" as const }],
+] as const)(
+  "clears both detected limits on a %s change",
+  async (change, patch) => {
+    await seedCatalogRoute();
+    mockCatalog([
+      { id: route.model, context_length: 128_000, max_output_tokens: 16_384 },
+    ]);
+    await probeModelEntry(route.id, options);
+    expect((await readModelDocument(options)).models[0]).toMatchObject({
+      detectedContextWindowTokens: 128_000,
+      detectedMaxOutputTokens: 16_384,
+      detectedRouteKey: modelProfileRouteKey(route, route.provider),
+    });
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response(null, { status: 401 })),
+    );
+    if (change === "protocol via connect") {
+      await setActiveLLMConfig({ ...options, ...route, ...patch });
+    } else {
+      await updateModelEntry(route.id, patch, options);
+    }
+    const entry = (await readModelDocument(options)).models[0];
+    expect(entry).not.toHaveProperty("detectedContextWindowTokens");
+    expect(entry).not.toHaveProperty("detectedMaxOutputTokens");
+    expect(entry).not.toHaveProperty("detectedRouteKey");
+  },
+);
+
+it("returns the raw output limit for a non-current draft without writing it back", async () => {
+  const raw = await seedCatalogRoute();
+  mockCatalog([
+    { id: "draft", context_length: 128_000, max_output_tokens: 65_536 },
+  ]);
+  const probe = await probeActiveModelContextWindow({
+    ...options,
+    ...route,
+    model: "draft",
+    maxOutputTokens: 4_096,
+    contextWindowTokens: 16_384,
+  });
+  expect(probe).toMatchObject({
+    maxOutputTokens: 65_536,
+    contextWindowTokens: 16_384,
+    contextWindowSource: "user",
+  });
+  expect(await readFile(options.modelJsonPath, "utf8")).toBe(raw);
+});
+
+it("keeps the Basalt fixture's automatic output when the catalog ceiling does not bind", async () => {
+  await seedCatalogRoute();
+  mockCatalog([
+    { id: route.model, context_length: 1_048_576, max_output_tokens: 65_536 },
+  ]);
+  await probeModelEntry(route.id, options);
+  const automatic = (await readModelSettings(options)).models[0];
+  expect(automatic).toMatchObject({
+    detectedMaxOutputTokens: 65_536,
+    effectiveMaxOutputTokens: 32_768,
+  });
+  expect(automaticTokenLimitText("maxOutputTokens", automatic)).toBe(
+    "32,768 (default)",
+  );
+  const manualWindow = (
+    await updateModelEntry(route.id, { contextWindowTokens: 16_384 }, options)
+  ).models[0];
+  expect(manualWindow.effectiveMaxOutputTokens).toBe(4_096);
+  expect(automaticTokenLimitText("maxOutputTokens", manualWindow)).toBe(
+    "4,096 (default)",
+  );
+});
 it("keeps new numeric intent empty while projecting usable runtime limits", async () => {
   const settings = await createModelEntry(
     {

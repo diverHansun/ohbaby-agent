@@ -535,6 +535,7 @@ class FakeBackend implements UiBackendClient {
     return Promise.resolve({
       contextWindowSource: "default",
       contextWindowTokens: 128_000,
+      maxOutputTokens: 16_384,
     });
   }
 
@@ -1062,7 +1063,13 @@ describe("createRemoteUiBackendClient", () => {
         tui.createProxy(client).selectSubagentModel(subagentChoice),
       ).resolves.toMatchObject({ ok: true, subagent: null });
       await client.getCurrentModel({ modelEntryId: "entry_b" });
-      await client.probeModelContextWindow(probeInput);
+      await expect(client.probeModelContextWindow(probeInput)).resolves.toEqual(
+        {
+          contextWindowSource: "default",
+          contextWindowTokens: 128_000,
+          maxOutputTokens: 16_384,
+        },
+      );
       await client.connectModel(connectInput);
       await client.setSearchApiKey(searchInput);
       await client.setPermission(permissionInput);

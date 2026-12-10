@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   capabilitiesFor,
   createInterfaceProvider,
+  modelProfileRouteKey,
   resolveRequestReasoning,
 } from "ohbaby-llm";
 import { loadModelEntryConfig } from "../manager.js";
@@ -17,6 +18,7 @@ let options: { modelJsonPath: string; envPath: string };
 let posts: Record<string, unknown>[];
 let accepted: string[];
 let model: string;
+let catalogLimits: { context_length: number; max_output_tokens?: number };
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "responses-max-"));
   options = {
@@ -27,10 +29,11 @@ beforeEach(async () => {
   posts = [];
   accepted = ["medium", "max"];
   model = "fixture-model";
+  catalogLimits = { context_length: 100_000 };
   vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
     if (init?.method !== "POST")
       return Promise.resolve(
-        Response.json({ data: [{ id: model, context_length: 100000 }] }),
+        Response.json({ data: [{ id: model, ...catalogLimits }] }),
       );
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     posts.push(body);
@@ -197,4 +200,35 @@ it("rejects max without supporting capability and rejects arbitrary strengths wi
   const config = await loadModelEntryConfig(options, id);
   expect(config.reasoning).toBeUndefined();
   expect(resolveRequestReasoning(config).effort).toBe("medium");
+});
+
+it("preserves catalog output through active reasoning discovery and sends it on the Responses wire", async () => {
+  catalogLimits = { context_length: 128_000, max_output_tokens: 16_384 };
+  const id = await discover("https://fixture.invalid/v1");
+  const entry = (await readModelDocument(options)).models[0];
+  expect(entry).toMatchObject({
+    detectedMaxOutputTokens: 16_384,
+    detectedRouteKey: modelProfileRouteKey(entry, entry.provider),
+    reasoningCapabilitySource: "active-probe",
+  });
+  const config = await loadModelEntryConfig(options, id);
+  const provider = createInterfaceProvider({
+    id: "fixture-provider",
+    apiKey: config.apiKey,
+    baseUrl: config.baseUrl,
+    interfaceProvider: config.interfaceProvider,
+  });
+  const stream = await provider.streamResponse({
+    model: config.model,
+    messages: [{ role: "user", content: "Reply OK." }],
+    maxTokens: config.maxTokens,
+    promptCache: { strategy: "observe-only", reason: "fixture" },
+    reasoning: resolveRequestReasoning(config),
+  });
+  for await (const _event of stream) {
+    /* Consume the SDK stream. */
+  }
+  expect(posts.filter((body) => body.stream === true)).toEqual([
+    expect.objectContaining({ max_output_tokens: 16_384 }),
+  ]);
 });

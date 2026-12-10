@@ -33,8 +33,10 @@ export interface ProbeContextWindowInput {
 }
 
 export interface ProbeContextWindowResult {
+  readonly matchedModel?: true;
   readonly mediaCapabilities?: MediaCapabilities;
   readonly contextWindowTokens?: number;
+  readonly maxOutputTokens?: number;
   readonly warning?: string;
   readonly reasoningCapabilities?: ReasoningCapabilities;
   readonly reasoningReason?:
@@ -106,12 +108,18 @@ export async function probeContextWindow(
       );
       if (isRecord(exact)) {
         const contextWindowTokens = extractContextWindowTokens(exact);
+        const maxOutputTokens = extractMaxOutputTokens(
+          exact,
+          input.interfaceProvider,
+        );
         const reasoningCapabilities = catalogReasoning(exact, input);
         return {
+          matchedModel: true,
           mediaCapabilities: catalogMediaInputs(exact),
           ...(contextWindowTokens === undefined
             ? { warning: detectionWarning() }
             : { contextWindowTokens }),
+          ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
           ...(reasoningCapabilities
             ? { reasoningCapabilities }
             : { reasoningReason: "missing-fields" }),
@@ -298,6 +306,16 @@ export function extractContextWindowTokens(
     }
   }
   return undefined;
+}
+
+function extractMaxOutputTokens(
+  metadata: Record<string, unknown>,
+  interfaceProvider: InterfaceProviderKind,
+): number | undefined {
+  return interfaceProvider === "anthropic"
+    ? parsePositiveInteger(metadata.max_tokens)
+    : (parsePositiveInteger(metadata.max_output_tokens) ??
+        parsePositiveInteger(metadata.max_completion_tokens));
 }
 
 function anthropicModelsPath(path: string): string {

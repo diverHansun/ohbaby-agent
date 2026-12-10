@@ -8,7 +8,9 @@ import type {
   UiConnectModelInput,
   UiConnectModelInterfaceProvider,
   UiCurrentModelInterfaceProvider,
+  UiModelSettingsNumericView,
   UiProbeModelContextWindowInput,
+  UiProbeModelContextWindowResult,
   UiReasoningConfig,
 } from "./connect-model.js";
 
@@ -24,6 +26,39 @@ describe("automatic token limits", () => {
   ])("defaults a %i context window to %i output tokens", (context, output) => {
     expect(defaultMaxOutputTokens(context)).toBe(output);
   });
+
+  it.each([
+    [128_000, 16_384, 16_384],
+    [128_000, undefined, 32_000],
+    [16_384, 65_536, 4_096],
+    [1_000_000, 8_192, 8_192],
+    [128_000, 0, 32_000],
+    [128_000, -10, 32_000],
+    [128_000, 1.5, 32_000],
+    [128_000, Number.NaN, 32_000],
+  ])(
+    "defaults context %i with detected output %s to %i",
+    (context, detected, expected) => {
+      expect(defaultMaxOutputTokens(context, detected)).toBe(expected);
+    },
+  );
+
+  it.each([
+    [16_384, "16,384 (detected)"],
+    [32_000, "32,000 (detected)"],
+    [65_536, "32,000 (default)"],
+    [undefined, "32,000 (default)"],
+  ])(
+    "labels output evidence %s by whether it sets the automatic limit",
+    (detectedMaxOutputTokens, expected) => {
+      expect(
+        automaticTokenLimitText("maxOutputTokens", {
+          effectiveContextWindowTokens: 128_000,
+          detectedMaxOutputTokens,
+        }),
+      ).toBe(expected);
+    },
+  );
 
   it("formats the output default from effective, detected or fallback context", () => {
     const view = {
@@ -44,6 +79,14 @@ describe("automatic token limits", () => {
 });
 
 describe("model interface-provider UI boundary", () => {
+  it("makes raw output evidence optional in settings and draft probes", () => {
+    expectTypeOf<
+      Pick<UiModelSettingsNumericView, "detectedMaxOutputTokens">
+    >().toEqualTypeOf<{ readonly detectedMaxOutputTokens?: number }>();
+    expectTypeOf<
+      Pick<UiProbeModelContextWindowResult, "maxOutputTokens">
+    >().toEqualTypeOf<{ readonly maxOutputTokens?: number }>();
+  });
   it("lets connect set model reasoning without accepting null", () => {
     expectTypeOf<UiConnectModelInput["reasoning"]>().toEqualTypeOf<
       UiReasoningConfig | undefined

@@ -437,6 +437,7 @@ export function updateModelEntry(
     if (connectionChanged) clearAutomaticCapabilities(entry);
     if (previousRoute !== modelProfileRouteKey(entry, entry.provider)) {
       delete entry.detectedContextWindowTokens;
+      delete entry.detectedMaxOutputTokens;
       delete entry.detectedRouteKey;
       if (patch.conversationUpdates === undefined)
         delete entry.conversationUpdates;
@@ -673,6 +674,7 @@ export async function setActiveLLMConfig(
     if (changed) clearAutomaticCapabilities(entry);
     if (previousRoute !== modelProfileRouteKey(entry, entry.provider)) {
       delete entry.detectedContextWindowTokens;
+      delete entry.detectedMaxOutputTokens;
       delete entry.detectedRouteKey;
       if (patch.conversationUpdates === undefined)
         delete entry.conversationUpdates;
@@ -735,6 +737,8 @@ export function writeModelEntryMetadata(
   },
   metadata: {
     contextWindowTokens?: number;
+    /** A matched row without a valid output limit clears it; omission preserves it. */
+    maxOutputTokens?: number | null;
     mediaCapabilities?: ModelEntry["mediaCapabilities"];
     reasoningCapabilities?: ReasoningCapabilities;
     reasoningCapabilitySource?: "model-metadata" | "active-probe";
@@ -756,10 +760,14 @@ export function writeModelEntryMetadata(
       return false;
     if (entry.detectedRouteKey !== expected.routeKey) {
       delete entry.detectedContextWindowTokens;
+      delete entry.detectedMaxOutputTokens;
       clearAutomaticCapabilities(entry);
     }
     if (metadata.contextWindowTokens !== undefined)
       entry.detectedContextWindowTokens = metadata.contextWindowTokens;
+    if (metadata.maxOutputTokens === null) delete entry.detectedMaxOutputTokens;
+    else if (metadata.maxOutputTokens !== undefined)
+      entry.detectedMaxOutputTokens = metadata.maxOutputTokens;
     if (metadata.mediaCapabilities)
       entry.mediaCapabilities = metadata.mediaCapabilities;
     entry.detectedRouteKey = expected.routeKey;

@@ -8,10 +8,21 @@ export type UiCurrentModelInterfaceProvider = UiConnectModelInterfaceProvider;
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 1_000_000;
 export const DEFAULT_MAX_OUTPUT_TOKENS = 32_768;
 
-export function defaultMaxOutputTokens(contextWindowTokens: number): number {
+export function defaultMaxOutputTokens(
+  contextWindowTokens: number,
+  detectedMaxOutputTokens?: number,
+): number {
   return Math.max(
     1,
-    Math.min(DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(contextWindowTokens / 4)),
+    Math.min(
+      DEFAULT_MAX_OUTPUT_TOKENS,
+      Math.floor(contextWindowTokens / 4),
+      detectedMaxOutputTokens !== undefined &&
+        Number.isInteger(detectedMaxOutputTokens) &&
+        detectedMaxOutputTokens > 0
+        ? detectedMaxOutputTokens
+        : Infinity,
+    ),
   );
 }
 
@@ -22,6 +33,7 @@ export function automaticTokenLimitText(
     Pick<
       UiModelSettingsNumericView,
       | "detectedContextWindowTokens"
+      | "detectedMaxOutputTokens"
       | "contextDiscovery"
       | "effectiveContextWindowTokens"
     >
@@ -33,7 +45,9 @@ export function automaticTokenLimitText(
       view?.effectiveContextWindowTokens ??
       view?.detectedContextWindowTokens ??
       DEFAULT_CONTEXT_WINDOW_TOKENS;
-    return `${amount(defaultMaxOutputTokens(contextWindow))} (default)`;
+    const detected = view?.detectedMaxOutputTokens;
+    const value = defaultMaxOutputTokens(contextWindow, detected);
+    return `${amount(value)} (${detected === value ? "detected" : "default"})`;
   }
   const detected = view?.detectedContextWindowTokens;
   if (detected !== undefined) return `${amount(detected)} (detected)`;
@@ -84,6 +98,7 @@ export interface UiModelSettingsNumericView {
   readonly detectedContextWindowTokens?: number;
   readonly effectiveContextWindowTokens: number;
   readonly maxOutputTokens?: number;
+  readonly detectedMaxOutputTokens?: number;
   readonly effectiveMaxOutputTokens: number;
   readonly contextDiscovery: {
     readonly status: "detecting" | "identified" | "unknown";
@@ -123,6 +138,7 @@ export interface UiProbeModelContextWindowResult {
   readonly reasoning?: UiReasoningCapabilityView;
   readonly contextWindowTokens: number;
   readonly contextWindowSource: "detected" | "user" | "default";
+  readonly maxOutputTokens?: number;
   readonly warning?: string;
 }
 
