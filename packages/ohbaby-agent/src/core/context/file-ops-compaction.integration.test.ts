@@ -423,7 +423,7 @@ it("reserves a body token during summary request preparation when host image pat
   });
 });
 
-it("uses the remaining body tokens for the newest reads and all modifications", async () => {
+it("omits the whole file list when only part would fit and recovers every entry after restart", async () => {
   const files = ["first", "second", "third"].map(
     (name) => name + "-".repeat(90),
   );
@@ -434,33 +434,34 @@ it("uses the remaining body tokens for the newest reads and all modifications", 
     operation("edit", modified),
   );
   await append("latest".repeat(3700));
-  const suffix = [
-    "",
-    "",
-    "<read-files>",
-    "- " + files[2],
-    "- ... and earlier files omitted",
-    "</read-files>",
-    "",
-    "<modified-files>",
-    "- important",
-    "</modified-files>",
-  ].join("\n");
-  const body = "s".repeat(16384 - suffix.length);
+  // One rendered path would fit, but the full list would cross the hard body limit.
+  const body = "s".repeat(16384 - 220);
   f.generate.mockImplementationOnce(({ summaryMessageId }) =>
     Promise.resolve({ text: body, summaryMessageId, requests: [] }),
   );
   const result = await f.manager.compact(sessionId, f.input);
   expect(result.status).toBe("compacted");
   const summary = await activeSummary();
-  expect(summary.text).toBe(body + suffix);
-  expect(summary.metadata?.fileOps).toEqual({
+  expect(summary.text).toBe(body);
+  const expected = {
     version: 1,
-    read: [files[2]],
+    read: [...files].reverse(),
     modified: [modified],
-    readOmitted: true,
+  };
+  expect(summary.metadata?.fileOps).toEqual({
+    ...expected,
+    renderedOmitted: true,
   });
-  expect(result.compression?.newTokens).toBe(16384);
+  expect(result.compression?.newTokens).toBe(body.length);
+  restart();
+  await append("latest".repeat(3700));
+  expect((await f.manager.compact(sessionId, f.input)).status).toBe(
+    "compacted",
+  );
+  const restored = await activeSummary();
+  expect(restored.metadata?.fileOps).toEqual(expected);
+  for (const name of [...files, modified])
+    expect(restored.text).toContain("- " + name);
 });
 
 it("retains file tags when the scaled tail frees ordinary request space", async () => {

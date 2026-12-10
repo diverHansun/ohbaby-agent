@@ -20,11 +20,7 @@ import type { CompactionThresholds } from "./constants.js";
 import { buildCompressionPrompt } from "./compression-prompt.js";
 import { projectConversation } from "./conversation-projection.js";
 import { ContextEvent } from "./events.js";
-import {
-  extractFileOps,
-  fitFileOps,
-  type PersistedFileOps,
-} from "./file-ops.js";
+import { extractFileOps, type PersistedFileOps } from "./file-ops.js";
 import { isActivePart } from "./filters.js";
 import { resolveHistoryMedia, partMedia } from "./session-media-projection.js";
 import { serializeForLlm, serializeHistoryMessages } from "./serializer.js";
@@ -894,21 +890,10 @@ function bindModel(
       (fitsProjection?.(value) ?? true);
     const initial = render(full);
     if (!full.renderedText || fits(initial)) return initial;
-    let best = render(fitFileOps(full.fileOps, 0));
-    if (!fits(best)) return best;
-    // Search the actual rendered byte budget, measuring complete snapshots with the
-    // model counter and (for ordinary requests) the real projected request.
-    let low = 1;
-    let high = Buffer.byteLength(full.renderedText) - 1;
-    while (low <= high) {
-      const bytes = Math.floor((low + high) / 2);
-      const trial = render(fitFileOps(full.fileOps, bytes));
-      if (fits(trial)) {
-        best = trial;
-        low = bytes + 1;
-      } else high = bytes - 1;
-    }
-    return best;
+    return render({
+      fileOps: { ...full.fileOps, renderedOmitted: true },
+      renderedText: "",
+    });
   }
 
   function requestForSummaryHistory(
