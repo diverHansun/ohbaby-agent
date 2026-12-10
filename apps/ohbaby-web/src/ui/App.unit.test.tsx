@@ -8292,7 +8292,12 @@ it("opens model settings instead of losing a draft to incompatible token limits"
   const fake = createFakeRuntime({
     snapshot: snapshotWithStatus({ kind: "idle" }),
   });
-  await fake.runtime.settings.updateModel("m1", { contextWindowTokens: 16384 });
+  // An output limit that can't fit the window is the only way left to make
+  // an entry incompatible; a 16,384 window alone now gets a 4,096 default.
+  await fake.runtime.settings.updateModel("m1", {
+    contextWindowTokens: 16384,
+    maxOutputTokens: 32768,
+  });
   const app = mountApp(fake.runtime);
   await flushTimers();
   await setTextareaValue(app.container, "Keep this small-model draft");

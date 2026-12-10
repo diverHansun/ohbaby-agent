@@ -1,5 +1,6 @@
 import { ArrowLeft } from "lucide-react";
 import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
   automaticTokenLimitText,
   type UiSettingsModel,
   type UiSettingsModels,
@@ -24,6 +25,7 @@ import {
   reasoningFrom,
   reasoningValue,
   thinkingOptions,
+  tokenOverride,
   UNCLEARABLE,
   TOKEN_FIELDS,
   validateModelForm,
@@ -133,6 +135,12 @@ export function ModelEditor(props: {
     form.interfaceProvider === (entry.interfaceProvider ?? "")
       ? entry
       : undefined;
+  // What an empty Max output falls back to: the context typed here, else what
+  // was detected for this route, else the default.
+  const effectiveContextWindowTokens =
+    tokenOverride(form.contextWindowTokens) ??
+    contextEvidence?.detectedContextWindowTokens ??
+    DEFAULT_CONTEXT_WINDOW_TOKENS;
   const [touched, setTouched] = useState<ReadonlySet<ModelField>>(new Set());
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [moreOpen, setMoreOpen] = useState(
@@ -484,7 +492,9 @@ export function ModelEditor(props: {
             >
               {input("maxOutputTokens", {
                 type: "number",
-                placeholder: automaticTokenLimitText("maxOutputTokens"),
+                placeholder: automaticTokenLimitText("maxOutputTokens", {
+                  effectiveContextWindowTokens,
+                }),
               })}
             </FieldRow>
             <FieldRow

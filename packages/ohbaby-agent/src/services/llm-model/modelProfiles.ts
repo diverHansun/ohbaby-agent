@@ -71,7 +71,7 @@ export function createModelProfileRegistry(
   );
   const fallbackMaxOutputTokens = normalizePositiveInteger(
     options.fallbackMaxOutputTokens,
-    DEFAULT_MAX_OUTPUT_TOKENS,
+    defaultMaxOutputTokens(fallbackContextWindowTokens),
   );
   const userProfiles = new Map<string, ModelProfile>();
   const bareUserProfiles = new Map<string, ModelProfile | null>();

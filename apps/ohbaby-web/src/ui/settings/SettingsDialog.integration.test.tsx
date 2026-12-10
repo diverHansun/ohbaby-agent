@@ -533,7 +533,46 @@ describe("settings dialog", () => {
       "128,000 (detected)",
     );
     expect((field("Max output") as HTMLInputElement).placeholder).toBe(
-      "32,768 (default)",
+      "32,000 (default)",
+    );
+  });
+
+  it("T10: saves a small context window with a usable default output", async () => {
+    const runtime = createMockRuntime("settings");
+    const update = vi.spyOn(runtime.settings, "updateModel");
+    const container = mount(runtime);
+    await openSettings(container);
+    await until(
+      () => dialog().textContent.includes("deepseek-v4.1-flash"),
+      "the model list",
+    );
+    await click(button(dialog(), "Edit deepseek-v4.1-flash Work"));
+    await click(button(dialog(), "More options"));
+    const context = field("Context window") as HTMLInputElement;
+    const output = field("Max output") as HTMLInputElement;
+    expect(output.value).toBe("");
+    expect(output.placeholder).toBe("32,000 (default)");
+    await type(context, "16384");
+    // Before saving, the placeholder already shows what the entry will use.
+    expect(output.placeholder).toBe("4,096 (default)");
+    expect(dialog().textContent).not.toContain(
+      "doesn't fit the context window",
+    );
+    await click(button(dialog(), "Save"));
+    expect(update).toHaveBeenCalledWith("m1", { contextWindowTokens: 16384 });
+    await until(
+      () => dialog().querySelector(".ohb-settings-editor") === null,
+      "the list after saving",
+    );
+    await click(button(dialog(), "Edit deepseek-v4.1-flash Work"));
+    await click(button(dialog(), "More options"));
+    expect((field("Context window") as HTMLInputElement).value).toBe("16384");
+    expect((field("Max output") as HTMLInputElement).value).toBe("");
+    expect((field("Max output") as HTMLInputElement).placeholder).toBe(
+      "4,096 (default)",
+    );
+    expect(dialog().textContent).not.toContain(
+      "doesn't fit the context window",
     );
   });
 

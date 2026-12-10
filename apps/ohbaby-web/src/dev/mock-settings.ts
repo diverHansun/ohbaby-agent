@@ -1,6 +1,6 @@
 import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
-  DEFAULT_MAX_OUTPUT_TOKENS,
+  defaultMaxOutputTokens,
   type UiReasoningCapabilityView,
   type UiReasoningConfig,
   type UiSettingsChangedEvent,
@@ -40,7 +40,6 @@ const effortReasoning: UiReasoningCapabilityView = {
  * context. The page never computes these; it reads `effective*` fields.
  */
 const MOCK_DEFAULT_CONTEXT = DEFAULT_CONTEXT_WINDOW_TOKENS;
-const MOCK_DEFAULT_MAX_OUTPUT = DEFAULT_MAX_OUTPUT_TOKENS;
 const MOCK_SAFETY_MARGIN = 1_024;
 const MOCK_DETECTED_CONTEXT = 128_000;
 
@@ -56,7 +55,8 @@ function withLimits(model: UiSettingsModel): UiSettingsModel {
     model.contextWindowTokens ??
     model.detectedContextWindowTokens ??
     MOCK_DEFAULT_CONTEXT;
-  const maxOutputTokens = model.maxOutputTokens ?? MOCK_DEFAULT_MAX_OUTPUT;
+  const maxOutputTokens =
+    model.maxOutputTokens ?? defaultMaxOutputTokens(contextWindowTokens);
   return {
     ...rest,
     effectiveContextWindowTokens: contextWindowTokens,
@@ -90,7 +90,7 @@ function entry(
     configurationComplete: true,
     detectedContextWindowTokens: MOCK_DETECTED_CONTEXT,
     effectiveContextWindowTokens: MOCK_DETECTED_CONTEXT,
-    effectiveMaxOutputTokens: MOCK_DEFAULT_MAX_OUTPUT,
+    effectiveMaxOutputTokens: defaultMaxOutputTokens(MOCK_DETECTED_CONTEXT),
     contextDiscovery: { status: "identified" },
     reasoning,
     ...extra,
@@ -492,7 +492,8 @@ export function createMockSettingsApi(
               configurationComplete: true,
               // As the server: no override and no detection yet.
               effectiveContextWindowTokens: MOCK_DEFAULT_CONTEXT,
-              effectiveMaxOutputTokens: MOCK_DEFAULT_MAX_OUTPUT,
+              effectiveMaxOutputTokens:
+                defaultMaxOutputTokens(MOCK_DEFAULT_CONTEXT),
               contextDiscovery: { status: "unknown" },
               reasoning,
               ...(reasoningDefault === undefined ? {} : { reasoningDefault }),

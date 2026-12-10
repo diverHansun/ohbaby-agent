@@ -326,6 +326,78 @@ it.each([
   },
 );
 
+// T10: Max output previews the default for the context window in effect,
+// before anything is saved.
+const {
+  contextWindowTokens: _overrideContext,
+  maxOutputTokens: _overrideOutput,
+  ...automaticEntry
+}: UiSettingsModel = entry;
+
+it("T10: previews Max output from the typed context window before saving", async () => {
+  const editor = await renderModelEditor(automaticEntry);
+  const context = editor.field("Context window");
+  const output = editor.field("Max output");
+  expect(output.placeholder).toBe("32,768 (default)");
+  await input(context, "16384");
+  expect(output.placeholder).toBe("4,096 (default)");
+  // Nothing was saved: the override is only in the form.
+  expect(editor.updateModel).not.toHaveBeenCalled();
+  await input(context, "");
+  expect(output.placeholder).toBe("32,768 (default)");
+  await input(context, " 16384 ");
+  expect(output.placeholder).toBe("4,096 (default)");
+  await clickSave(editor);
+  expect(editor.updateModel).toHaveBeenCalledWith(entry.id, {
+    contextWindowTokens: 16384,
+  });
+});
+
+it("T10: previews Max output from the detected context window", async () => {
+  const editor = await renderModelEditor({
+    ...automaticEntry,
+    detectedContextWindowTokens: 65_536,
+    contextDiscovery: { status: "identified" },
+  });
+  const context = editor.field("Context window");
+  const output = editor.field("Max output");
+  expect(output.placeholder).toBe("16,384 (default)");
+  await input(context, "16384");
+  expect(output.placeholder).toBe("4,096 (default)");
+  await input(context, "");
+  expect(output.placeholder).toBe("16,384 (default)");
+  // A route change drops the detection; the typed value still wins.
+  await input(editor.field("Model"), "other-model");
+  expect(output.placeholder).toBe("32,768 (default)");
+  await input(context, "16384");
+  expect(output.placeholder).toBe("4,096 (default)");
+});
+
+it.each(["abc", "0", "-1", "1.5", "1e3", "9007199254740992"])(
+  "T10: keeps the last usable context for Max output while %s is typed",
+  async (raw) => {
+    const editor = await renderModelEditor({
+      ...automaticEntry,
+      detectedContextWindowTokens: 65_536,
+      contextDiscovery: { status: "identified" },
+    });
+    await input(editor.field("Context window"), raw);
+    expect(editor.field("Max output").placeholder).toBe("16,384 (default)");
+  },
+);
+
+it("T10: an explicit Max output override is what gets saved", async () => {
+  const editor = await renderModelEditor(automaticEntry);
+  await input(editor.field("Context window"), "16384");
+  await input(editor.field("Max output"), "8000");
+  expect(editor.field("Max output").value).toBe("8000");
+  await clickSave(editor);
+  expect(editor.updateModel).toHaveBeenCalledWith(entry.id, {
+    contextWindowTokens: 16384,
+    maxOutputTokens: 8000,
+  });
+});
+
 it.each(fields)(
   "associates the $label input with its visible label",
   async ({ label }) => {

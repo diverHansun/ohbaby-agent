@@ -40,7 +40,7 @@ const model: UiCurrentModelConfig = {
   model: "deepseek-v4.1-flash",
   detectedContextWindowTokens: 128_000,
   effectiveContextWindowTokens: 128_000,
-  effectiveMaxOutputTokens: 32_768,
+  effectiveMaxOutputTokens: 32_000,
   contextDiscovery: { status: "identified" },
 };
 

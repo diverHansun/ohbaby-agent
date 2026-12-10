@@ -104,12 +104,28 @@ describe("modelProfiles", () => {
       });
       expect(registry.resolve(model)).toMatchObject({
         contextWindowTokens: 96_000,
-        maxOutputTokens: 32_768,
+        maxOutputTokens: 24_000,
         provider: "custom",
         source: "fallback",
       });
     },
   );
+
+  it("defaults an unregistered model's output from its fallback window", () => {
+    const registry = createModelProfileRegistry({
+      fallbackContextWindowTokens: 16_384,
+    });
+    expect(registry.resolve("unknown")).toMatchObject({
+      contextWindowTokens: 16_384,
+      maxOutputTokens: 4_096,
+    });
+    expect(
+      createModelProfileRegistry({
+        fallbackContextWindowTokens: 16_384,
+        fallbackMaxOutputTokens: 8_000,
+      }).resolve("unknown").maxOutputTokens,
+    ).toBe(8_000);
+  });
 
   it.each([
     { kind: "no thinking", requested: 16_384, inputBudget: 82_592 },

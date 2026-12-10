@@ -36,6 +36,25 @@ it("keeps a cleanup notice across probes and label saves, then clears it on a ma
   ).toEqual({ enabled: true, effort: "high" });
 });
 
+it("defaults the output of a small window to a quarter of it", async () => {
+  const api = createMockSettingsApi("settings", immediately);
+  const saved = await api.updateModel("m1", { contextWindowTokens: 16384 });
+  const model = saved.models.find((entry) => entry.id === "m1");
+  expect(model).toMatchObject({
+    contextWindowTokens: 16384,
+    effectiveContextWindowTokens: 16_384,
+    effectiveMaxOutputTokens: 4_096,
+  });
+  expect(model).not.toHaveProperty("maxOutputTokens");
+  expect(model).not.toHaveProperty("tokenBudgetIssue");
+  // An explicit output limit still wins over the default.
+  const explicit = await api.updateModel("m1", { maxOutputTokens: 8000 });
+  expect(
+    explicit.models.find((entry) => entry.id === "m1")
+      ?.effectiveMaxOutputTokens,
+  ).toBe(8000);
+});
+
 it("includes the safety reserve when marking an incompatible token budget", async () => {
   const api = createMockSettingsApi("settings", immediately);
   const invalid = await api.updateModel("m3", {

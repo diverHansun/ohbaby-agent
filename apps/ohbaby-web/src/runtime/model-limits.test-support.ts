@@ -1,4 +1,7 @@
-import type { UiModelSettingsNumericView } from "ohbaby-sdk";
+import {
+  defaultMaxOutputTokens,
+  type UiModelSettingsNumericView,
+} from "ohbaby-sdk";
 
 /**
  * Fixture numbers for a model with no overrides and nothing detected. The
@@ -6,6 +9,6 @@ import type { UiModelSettingsNumericView } from "ohbaby-sdk";
  */
 export const AUTO_LIMITS: UiModelSettingsNumericView = {
   effectiveContextWindowTokens: 1_000_000,
-  effectiveMaxOutputTokens: 32_768,
+  effectiveMaxOutputTokens: defaultMaxOutputTokens(1_000_000),
   contextDiscovery: { status: "unknown" },
 };

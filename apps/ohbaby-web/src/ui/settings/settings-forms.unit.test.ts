@@ -8,6 +8,7 @@ import {
   modelFormFrom,
   modelFormSavable,
   modelPatchRequest,
+  tokenOverride,
   validateModelForm,
 } from "./model-form.js";
 import {
@@ -112,6 +113,15 @@ describe("model form", () => {
         automatic,
       ),
     ).toEqual({ contextWindowTokens: 1_000_000 });
+  });
+
+  it("reads a typed token override only when it can be sent", () => {
+    expect(tokenOverride("")).toBeUndefined();
+    expect(tokenOverride("  ")).toBeUndefined();
+    expect(tokenOverride("16384")).toBe(16_384);
+    expect(tokenOverride(" 16384 ")).toBe(16_384);
+    for (const raw of ["0", "-1", "1.5", "1e3", "abc", "9007199254740992"])
+      expect(tokenOverride(raw)).toBeUndefined();
   });
 
   it("clears token overrides with null and keeps Save off without changes", () => {

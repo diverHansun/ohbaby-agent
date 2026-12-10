@@ -134,6 +134,11 @@ export function validateModelForm(
   return errors;
 }
 
+/** A typed token override as the number it sends, or undefined when it can't. */
+export function tokenOverride(value: string): number | undefined {
+  return tokenError(value) === undefined ? count(value) : undefined;
+}
+
 function text(value: string): string | undefined {
   const trimmed = value.trim();
   return trimmed === "" ? undefined : trimmed;
