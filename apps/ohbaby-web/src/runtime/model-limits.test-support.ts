@@ -12,3 +12,8 @@ export const AUTO_LIMITS: UiModelSettingsNumericView = {
   effectiveMaxOutputTokens: defaultMaxOutputTokens(1_000_000),
   contextDiscovery: { status: "unknown" },
 };
+
+export const DETECTED_OUTPUT_LIMITS = {
+  detectedMaxOutputTokens: 16_384,
+  effectiveMaxOutputTokens: 16_384,
+} satisfies Partial<UiModelSettingsNumericView>;

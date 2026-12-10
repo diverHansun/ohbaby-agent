@@ -18,7 +18,7 @@ import type {
   SettingsAbout,
   SettingsApi,
 } from "../api/daemon/settings-client.js";
-import { DEFAULT_WORKSPACE } from "./mock-scenarios.js";
+import { DEFAULT_WORKSPACE, MOCK_DETECTED_OUTPUT } from "./mock-scenarios.js";
 
 const reasoning: UiReasoningCapabilityView = {
   status: "unknown",
@@ -56,7 +56,8 @@ function withLimits(model: UiSettingsModel): UiSettingsModel {
     model.detectedContextWindowTokens ??
     MOCK_DEFAULT_CONTEXT;
   const maxOutputTokens =
-    model.maxOutputTokens ?? defaultMaxOutputTokens(contextWindowTokens);
+    model.maxOutputTokens ??
+    defaultMaxOutputTokens(contextWindowTokens, model.detectedMaxOutputTokens);
   return {
     ...rest,
     effectiveContextWindowTokens: contextWindowTokens,
@@ -123,6 +124,7 @@ function fullState(): MockSettingsState {
     models: [
       entry("m1", "deepseek", "deepseek-v4.1-flash", { label: "Work" }),
       entry("m2", "deepseek", "deepseek-v4.1-pro", {
+        detectedMaxOutputTokens: MOCK_DETECTED_OUTPUT,
         reasoning: effortReasoning,
         reasoningDefault: { enabled: true, effort: "high" },
       }),
@@ -509,6 +511,7 @@ export function createMockSettingsApi(
     replace(id, (model) => ({
       ...model,
       detectedContextWindowTokens: MOCK_DETECTED_CONTEXT,
+      detectedMaxOutputTokens: MOCK_DETECTED_OUTPUT,
       contextDiscovery: { status: "identified" },
       // Detecting again finds the same shape; only new entries get levels.
       reasoning:
@@ -576,8 +579,11 @@ export function createMockSettingsApi(
             fields[field] !== undefined && fields[field] !== current[field],
         );
         const keyChanged = apiKey !== undefined || apiKeyEnv !== undefined;
-        const { detectedContextWindowTokens: _detected, ...undetected } =
-          current;
+        const {
+          detectedContextWindowTokens: _detected,
+          detectedMaxOutputTokens: _detectedOutput,
+          ...undetected
+        } = current;
         const base: UiSettingsModel = routeChanged
           ? {
               ...undetected,

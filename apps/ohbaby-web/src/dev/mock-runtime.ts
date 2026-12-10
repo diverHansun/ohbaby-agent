@@ -152,6 +152,7 @@ function currentModelFrom(
     detectedContextWindowTokens,
     effectiveContextWindowTokens,
     maxOutputTokens,
+    detectedMaxOutputTokens,
     effectiveMaxOutputTokens,
     contextDiscovery,
     tokenBudgetIssue,
@@ -172,6 +173,9 @@ function currentModelFrom(
       : { detectedContextWindowTokens }),
     effectiveContextWindowTokens,
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    ...(detectedMaxOutputTokens === undefined
+      ? {}
+      : { detectedMaxOutputTokens }),
     effectiveMaxOutputTokens,
     contextDiscovery,
     ...(tokenBudgetIssue === undefined ? {} : { tokenBudgetIssue }),

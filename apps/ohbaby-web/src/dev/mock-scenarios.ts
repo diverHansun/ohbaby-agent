@@ -26,6 +26,7 @@ export interface MockScenario {
 }
 
 export const DEFAULT_WORKSPACE = "/Users/demo/.ohbaby/workspace";
+export const MOCK_DETECTED_OUTPUT = 16_384;
 
 const now = Date.now();
 const iso = (minutesAgo: number): string =>
@@ -40,7 +41,8 @@ const model: UiCurrentModelConfig = {
   model: "deepseek-v4.1-flash",
   detectedContextWindowTokens: 128_000,
   effectiveContextWindowTokens: 128_000,
-  effectiveMaxOutputTokens: 32_000,
+  detectedMaxOutputTokens: MOCK_DETECTED_OUTPUT,
+  effectiveMaxOutputTokens: MOCK_DETECTED_OUTPUT,
   contextDiscovery: { status: "identified" },
 };
 

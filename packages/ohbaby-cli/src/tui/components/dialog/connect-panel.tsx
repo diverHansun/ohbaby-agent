@@ -520,6 +520,7 @@ function ConnectFieldRow({
         "Context window",
       );
       automatic = automaticTokenLimitText(field.key, {
+        detectedMaxOutputTokens: contextModel?.detectedMaxOutputTokens,
         effectiveContextWindowTokens:
           (context.kind === "ok" ? context.value : undefined) ??
           contextModel?.detectedContextWindowTokens ??

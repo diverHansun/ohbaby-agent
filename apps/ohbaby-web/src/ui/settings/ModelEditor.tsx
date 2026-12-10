@@ -55,6 +55,10 @@ function tokens(value: number): string {
   return `${value.toLocaleString("en-US")} tokens`;
 }
 
+function normalizedEndpoint(value: string): string {
+  return /[?#]/u.test(value) ? value : value.replace(/\/+$/u, "");
+}
+
 function detectionFailure(reason: string | undefined): string | undefined {
   if (
     !reason ||
@@ -133,7 +137,8 @@ export function ModelEditor(props: {
   const contextEvidence =
     form.provider.trim() === entry?.provider &&
     form.model.trim() === entry.model &&
-    form.baseUrl.trim() === (entry.baseUrl ?? "") &&
+    normalizedEndpoint(form.baseUrl.trim()) ===
+      normalizedEndpoint(entry.baseUrl ?? "") &&
     form.interfaceProvider === (entry.interfaceProvider ?? "")
       ? entry
       : undefined;
@@ -506,6 +511,8 @@ export function ModelEditor(props: {
                 type: "number",
                 placeholder: automaticTokenLimitText("maxOutputTokens", {
                   effectiveContextWindowTokens,
+                  detectedMaxOutputTokens:
+                    contextEvidence?.detectedMaxOutputTokens,
                 }),
               })}
             </FieldRow>

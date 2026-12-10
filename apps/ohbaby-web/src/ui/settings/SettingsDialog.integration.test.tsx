@@ -538,7 +538,7 @@ describe("settings dialog", () => {
       "128,000 (detected)",
     );
     expect((field("Max output") as HTMLInputElement).placeholder).toBe(
-      "32,000 (default)",
+      "16,384 (detected)",
     );
   });
 
@@ -610,6 +610,36 @@ describe("settings dialog", () => {
       contextWindowTokens: 64000,
       maxOutputTokens: null,
     });
+  });
+
+  it("shows the reread output limit after Detect again only for the saved route", async () => {
+    const runtime = createMockRuntime("settings");
+    const probe = vi.spyOn(runtime.settings, "probeModel");
+    const update = vi.spyOn(runtime.settings, "updateModel");
+    const container = mount(runtime);
+    await openSettings(container);
+    await until(
+      () => dialog().textContent.includes("gpt-5.2"),
+      "the model list",
+    );
+    await click(button(dialog(), "Edit gpt-5.2"));
+    await click(button(dialog(), "More options"));
+    const output = field("Max output") as HTMLInputElement;
+    await type(output, "");
+    expect(output.placeholder).toBe("32,000 (default)");
+    await click(button(dialog(), "Detect again"));
+    await until(
+      () => output.placeholder === "16,384 (detected)",
+      "the detected output limit",
+    );
+    expect(probe).toHaveBeenCalledWith("m3");
+
+    const baseUrl = field("Base URL") as HTMLInputElement;
+    await type(baseUrl, `${baseUrl.value}/`);
+    expect(output.placeholder).toBe("16,384 (detected)");
+    await type(field("Model") as HTMLInputElement, "other-model");
+    expect(output.placeholder).toBe("32,768 (default)");
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("shows the cleared Reasoning Effort notice and a repairable token budget", async () => {

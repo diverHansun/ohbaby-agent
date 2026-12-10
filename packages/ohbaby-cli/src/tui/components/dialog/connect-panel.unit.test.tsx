@@ -58,7 +58,7 @@ describe("ConnectPanel protocols", () => {
     }
   });
   it.each(["baseUrl", "model"] as const)(
-    "keeps Thinking on its own route when editing %s",
+    "keeps Thinking and detected output on their own route when editing %s",
     async (field) => {
       let handler: UiEventHandler = () => undefined;
       let current: UiCurrentModelConfig = {
@@ -68,8 +68,10 @@ describe("ConnectPanel protocols", () => {
         model: "model",
         baseUrl: "https://fixture.test/v1",
         interfaceProvider: "openai-compatible",
-        effectiveContextWindowTokens: 100000,
-        effectiveMaxOutputTokens: 32768,
+        detectedContextWindowTokens: 128_000,
+        effectiveContextWindowTokens: 128_000,
+        detectedMaxOutputTokens: 16_384,
+        effectiveMaxOutputTokens: 16_384,
         contextDiscovery: { status: "identified" },
         reasoning: {
           mode: "effort",
@@ -101,6 +103,9 @@ describe("ConnectPanel protocols", () => {
       );
       try {
         await until(() => /Thinking\s+On/.test(app.lastFrame() ?? ""));
+        expect(app.lastFrame()).toMatch(
+          /Max output tokens\s+16,384 \(detected\)/,
+        );
         if (field === "model") {
           // An explicit switch edit on the old route must not leak either.
           await key(app, "\u001b[A");
@@ -129,6 +134,9 @@ describe("ConnectPanel protocols", () => {
         await key(app, "\r");
         await key(app, field === "baseUrl" ? "/next" : "-next");
         expect(app.lastFrame()).not.toContain("Thinking");
+        expect(app.lastFrame()).toMatch(
+          /Max output tokens\s+32,768 \(default\)/,
+        );
         await key(app, "\r");
         const routed = connectModel.mock.lastCall?.[0];
         expect(routed).not.toHaveProperty("reasoning");

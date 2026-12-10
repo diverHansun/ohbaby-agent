@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { UiSettingsModel } from "ohbaby-sdk";
 import { afterEach, expect, it, vi, type Mock } from "vitest";
+import { DETECTED_OUTPUT_LIMITS } from "../../runtime/model-limits.test-support.js";
 import type { SettingsLayer } from "../../runtime/settings-layer.js";
 import { ModelEditor } from "./ModelEditor.js";
 
@@ -372,6 +373,42 @@ it("T10: previews Max output from the detected context window", async () => {
   await input(context, "16384");
   expect(output.placeholder).toBe("4,096 (default)");
 });
+
+it("restores detected output text when an override is cleared", async () => {
+  const editor = await renderModelEditor({
+    ...entry,
+    ...DETECTED_OUTPUT_LIMITS,
+    effectiveMaxOutputTokens: 4_096,
+  });
+  const output = editor.field("Max output");
+  expect(output.value).toBe("4096");
+  await input(output, "");
+  expect(output.value).toBe("");
+  expect(output.placeholder).toBe("16,384 (detected)");
+  await input(editor.field("Context window"), "16384");
+  expect(output.placeholder).toBe("4,096 (default)");
+  await clickSave(editor);
+  expect(editor.updateModel).toHaveBeenCalledWith(entry.id, {
+    maxOutputTokens: null,
+    contextWindowTokens: 16_384,
+  });
+});
+
+it.each(["?route=x", "#route"] as const)(
+  "does not normalize a trailing slash on a URL containing %s",
+  async (suffix) => {
+    const baseUrl = `https://model.invalid/v1${suffix}`;
+    const editor = await renderModelEditor({
+      ...automaticEntry,
+      baseUrl,
+      ...DETECTED_OUTPUT_LIMITS,
+    });
+    const output = editor.field("Max output");
+    expect(output.placeholder).toBe("16,384 (detected)");
+    await input(editor.field("Base URL"), `${baseUrl}/`);
+    expect(output.placeholder).toBe("32,768 (default)");
+  },
+);
 
 it.each(["abc", "0", "-1", "1.5", "1e3", "9007199254740992"])(
   "T10: keeps the last usable context for Max output while %s is typed",
