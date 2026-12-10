@@ -35,7 +35,7 @@
 
 | 轮次 | 开启日期 | 触发方式 | 聚焦范围 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [improve-1](./improve-1/00-discussion.md) | 2026-12-10 | 首轮 | 运行下限报错，压缩预算按可用空间缩放，删除多余机制 | 规划完成，待用户审查 |
+| [improve-1](./improve-1/00-discussion.md) | 2026-12-10 | 首轮 | 运行下限报错，压缩预算按可用空间缩放，删除多余机制 | 已实施，本地验收见 05，待架构评审与 Basalt 实测 |
 
 ---
 
@@ -48,7 +48,7 @@
 | [02-optimization-plan-and-change-scope.md](./improve-1/02-optimization-plan-and-change-scope.md) | 方案与改动面（Stage 1、Stage 2） | 已完成 |
 | [03-reference-projects.md](./improve-1/03-reference-projects.md) | 参考项目的压缩预算做法 | 已完成 |
 | [04-test-and-acceptance.md](./improve-1/04-test-and-acceptance.md) | 测试与验收 | 已完成 |
-| 05-implementation-acceptance.md | 实施验收，实施完成后由验收模式写入 | 预留 |
+| [05-implementation-acceptance.md](./improve-1/05-implementation-acceptance.md) | 本地实现、重切门槛与多轮压缩实测记录 | 待补真实后端结果 |
 
 ---
 

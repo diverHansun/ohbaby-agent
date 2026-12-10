@@ -30,7 +30,7 @@ E2E 不替代 unit/contract/fault；real-provider skip 不等于 pass。
 
 - measured `{ messages, tools }` 与 adapter 实际输入深等价。
 - `PreparedModelRequest` 创建后不可被 MCP load、permission change、retry 或调用方 mutation 改写。
-- `ContextUsage.usageRatio` 使用完整输出预留后的 input budget；无半窗触发计算。summary 使用 `currentTokens / contextLimit >= 0.90`，并验证 `ordinaryInput >= ordinaryInputBudget || summaryInput + ordinaryMaxTokens >= summaryInputBudget`；成功地板只抑制相同容量且未增长的自动重复触发。
+- `ContextUsage.usageRatio` 使用完整输出预留后的 input budget；无半窗触发计算。summary 使用 `currentTokens / contextLimit >= 0.90`，并验证 `ordinaryInput > ordinaryInputBudget || summaryInput + min(ordinaryMaxTokens, bodyTarget) >= summaryInputBudget`；成功地板只抑制相同容量且未增长的自动重复触发。
 - cache read/write/uncached 是 inclusive input breakdown，不改变窗口占用总量。
 - summary 与被替代原文不同时 active；失败不声称成功。
 - 同 initiating message 的 runtime part 基数不超过 1，包括并发/多 manager/restart。
@@ -52,20 +52,20 @@ E2E 不替代 unit/contract/fault；real-provider skip 不等于 pass。
 
 | 输入 | 预期 |
 |---|---|
-| 完整窗口占用 `0.89999` 且普通输入、摘要输入加普通 maxTokens 均未到边界 | 不进入 summary |
+| 完整窗口占用 `0.89999` 且普通输入不超过预算、摘要输入加提前量低于摘要预算 | 不进入 summary |
 | 完整窗口占用 `0.90`，无成功地板抑制 | `summary` |
-| 占用 `<0.90`、普通输入到自身预算或摘要输入加普通 maxTokens 到摘要预算 | `summary`，仍检查同容量成功地板 |
+| 占用 `<0.90`、普通输入超过自身预算或摘要输入加提前量达到摘要预算 | `summary`，仍检查同容量成功地板 |
 | 成功后仍高于触发线，相同容量且占用未高于地板 | `none`，不重复调用摘要 |
 | 占用严格高于地板或窗口／输出预留等容量条件变化 | 重新判断触发与完整容量，不受旧地板阻挡 |
-| ordinaryMaxTokens 小于 summaryMaxTokens，当前输入均放得下但摘要输入加普通 maxTokens 到界 | 在发送普通请求前触发 summary |
-| 摘要完整输入已超过自身可用容量 | 模式 A 只裁请求副本的较老可裁完整组；仍放不下则 Provider 零调用、原历史不变 |
+| 普通输入恰好等于自身预算，且摘要输入加提前量低于边界、完整窗口占用低于阈值 | 普通请求可发送 |
+| 摘要完整输入已超过自身可用容量 | 模式 A 先释放请求副本里的旧引文，再裁较老完整组；仍放不下则 Provider 零调用、原历史不变 |
 | 手动 compact／显式 `force=true` | 豁免成功地板，但仍受容量、收益、保护集合及请求总额度约束 |
 
 ### 4.3 Compaction/failure
 
-- 64K／200K／1M 窗口均使用固定 20,000-token 尾段，保留完整组、未闭合依赖和至少最近一组；全部活动旧摘要进入新的单滚动摘要；
+- 尾段按 `min(20000, floor(A/4))` 选择，A 为扣除固定材料和受保护输入后的可用历史空间，保留完整组、未闭合依赖和至少最近一组；全部活动旧摘要进入新的单滚动摘要；
 - 模式 A 的本地超窗与 Provider overflow、transient/overflow 混合顺序共用最多两次实际请求；保护旧摘要、近期内容与新输入，不拆工具配对；
-- 模式 B 覆盖输入单独可放、加普通输出才超窗，固定材料及受保护输入只计一次；不另发摘要，最近完整组仍装不下则零提交；
+- 模式 B 验证完整普通请求中固定材料及受保护输入只计一次。文件标签放不下时整块省略，验证数据库重开后仍可恢复；原切点下的请求仍装不下则零提交；
 - 最终正文包含宿主文件操作和遗漏说明，合计不超过 16,384 tokens；遗漏精确 part IDs、原因和成功 request ownership 随摘要同事务保存，SQLite 重开可查；
 - 无旧段不请求摘要但检查普通容量；摘要失败、无收益、abort 不提交候选，自动最终失败终止运行，保留原历史与已完成工具结果；
 - create summary、append part、第 N 个 compacted update、commit 后 event 前故障；
@@ -167,7 +167,7 @@ test:context:eval
 ## improve-1 新增回归（2026-10-13）（历史记录）
 
 - 尾段计数严格对照正式请求投影，覆盖工具 metadata、活动 reasoning、展示副本和原生 opaque 状态；逐消息切点也接受同一 Map。
-- 输出超过半窗与输入预算为零时，完整预留不缩小，mask/thrash 仍按旧阈值触发和解锁。
+- 普通输出按本次请求的最大值计入。去掉历史和本次受保护输入后的固定开销若超过普通输入预算，应在模型调用前通过发送入口报窗口太小，结束原因为不可重试的 `context_overflow`。单次大输入保持原有容量错误。
 - 正常摘要成功后的精确退场 part IDs 等于发送历史；超窗失败没有缩水请求或摘要提交。
 - usage reasoning 保持可选、缺失不填零、总量不重复相加；本批真实三协议服务结果见[验收](../../problem-lists/2026-10-10-compact-cache-and-tool-output/improve-1/05-implementation-acceptance.md)。
 
@@ -178,12 +178,12 @@ test:context:eval
 ## Compact 议题 improve-3 回归职责（历史记录）
 
 - 验证摘要派生自普通 prepared：system、tools、model、reasoning、tail directives、native state 和同一 mask 投影保持，只有追加 user 指令、输出预算与 purpose 为允许差异；不使用 transcript 重建。
-- 容量测试同时覆盖等于边界、比边界少 1、普通输出小于摘要输出，以及 thrash/cap 不被容量压力绕过；摘要实际发送只按独立 summaryInputBudget 校验，单次巨型输入跨窗时零 Provider 调用。提前预留仅使用已申请普通 maxTokens，不引入预测增长或新 ratio。
-- 三协议最终 wire 断言 cache key／标记及 thinking 字段稳定；正文 16,384 与数字 B／effort 预留分别验证，budget 大于半窗也不得静默缩小。
+- 容量测试覆盖触发线前后各一 token。普通输入恰好占满时可发送，摘要输入加提前量恰好达到摘要输入预算时触发。发送摘要时只核对 S 与安全余量。
+- 三协议验证 cache key／标记及 thinking 字段。固定预算 B 纳入摘要总输出 S，剩余 1,024 tokens 可供正文，少一 token 即失败。覆盖不发请求、原历史保留。
 - Context transient 首次失败可再试一次，总实际 HTTP 请求最多两次；第三次预设成功不能调用。overflow、abort、空白、length、工具调用、协议缺终态不重试；三个 SDK `maxRetries: 0`。
 - 逐次 requests records 保留 usage、attempt 和 compaction／summary identity；成功仅随结果返回，SQLite 不新增摘要 assistant.modelRequests。失败、无收益和 stale 不提交摘要，不把日志观测当作持久化。
 - prune 返回值、事件、bridge、UI／SDK 消费链均不再存在；已有 compacted marks 仍正常读取。mask 本批保留并验证普通／摘要一致性；旧尾段算法与次数规则不按第 4 批目标冒写为已完成。
 
 本节列出本批测试职责，不代表实网验收已通过。实际执行与三协议证据由 Compact 议题第 3 批验收文档记录。
 
-- 摘要预算测试覆盖 32K、45K 和 64K 的实际请求、端点限幅、无扩额路由，以及扩额超窗后用同一输入退回基准。
+- 用默认主代理和假 provider 在 32K、48K、64K、128K 分别运行 40 轮，思考开关分别验证。每轮回复约 2,500 tokens，摘要约占正文目标的 70%。记录触发轮次、压缩前后占用和遗漏片段；正常负载遗漏为零，48K／64K 平均间隔至少三轮。另测 100% 正文、临界处增加 20K 工具结果、强制续写、子代理和 16K 真实发送入口报错。

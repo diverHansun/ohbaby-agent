@@ -120,35 +120,40 @@ interface PreparedModelRequest {
 
 ## 五、预算与 compaction ladder
 
-自动压缩继续用原基准判断是否触发。实际发送摘要时，已知单次输出能力且思考和正文共享额度的高思考档，可使用完整输入和安全余量之外的空间，最多申请 65,536 token。固定预算档沿用已配置的思考预算。最终写入上下文的摘要最多 16,384 token，含附加文件清单。
-
-`getContextUsage()` 优先使用 `TokenCounter.getBudget()`：
+每次准备压缩时，`compactionBudget` 使用本次模型窗口 W、普通请求的实际最大输出 O 和安全余量 M（默认 1,024 tokens）。去掉历史的普通请求仍包含系统提示、工具、提醒和本次受保护输入，其校准后估算为 F。若去掉受保护输入后的固定开销仍大于普通输入预算，准备步骤直接返回窗口太小的错误，运行以不可重试的 `context_overflow` 结束。单次输入超限仍使用原有的输入容量错误。
 
 ```text
-inputBudget = contextWindow - reservedOutput - safetyMargin
-usageRatio = currentInput / inputBudget
-remainingInput = inputBudget - currentInput
+ordinaryInputBudget = W - O - M
+A = max(0, ordinaryInputBudget - F)
+q = floor(A / 4)
 ```
+
+`getContextUsage()` 优先采用 `TokenCounter.getBudget()`。普通请求的 `usageRatio` 为当前输入除以普通输入预算，`remainingInput` 为预算剩余空间。压缩的 0.90 阈值按完整窗口占用率计算。
+
+摘要总输出 S 同时容纳思考和正文，并受 O 限制。
+
+| 思考设置 | S |
+|---|---|
+| 关闭 | `min(O, 16384)` |
+| effort、binary、service-default，无固定预算 | `min(O, 32768)` |
+| 固定预算 B | `min(O, B + 16384)`，若 `S − B < 1024` 则明确失败 |
+
+正文目标为 `min(16384, q, S − B)`，无固定预算时 B 取零。提示词从该目标扣除宿主必须追加的图片路径和遗漏说明。含宿主文字的最终正文硬上限为 16,384 tokens。尾段目标为 `min(20000, q)`，从最近一组向前保留完整组，并始终保护最近一组和未闭合依赖。
 
 ```text
-force=true                           → force
-相同容量条件且占用不高于成功地板         → none
-capacityPressure 或完整窗口占用>=0.90   → summary
-otherwise                            → none
+lookahead = min(O, bodyTarget)
+summaryInputBudget = W - S - M
+capacityPressure = ordinaryInput > ordinaryInputBudget
+                || summaryInput + lookahead >= summaryInputBudget
 ```
 
-```text
-ordinaryInputBudget = contextWindow - ordinaryMaxTokens - safetyMargin
-summaryInputBudget = contextWindow - summaryMaxTokens - safetyMargin
-capacityPressure = ordinaryInput >= ordinaryInputBudget
-                || summaryInput + ordinaryMaxTokens >= summaryInputBudget
-```
+普通输入等于预算时可以发送。第二个条件在等号处触发。`summaryInput` 包含普通请求和追加的摘要指令。自动压缩还会在完整窗口占用率达到 0.90 时触发。成功后按 scope 记录绝对占用地板，容量条件相同且占用未增长时跳过自动压缩。容量变化重新判断，手动和强制压缩可越过地板。
 
-`summaryInput` 包含普通 prepared 的同一完整历史投影、system/tools、历史和追加摘要指令。加上 `ordinaryMaxTokens` 是提前预留已申请的普通输出，不是预测增长。摘要实际发送只按自身完整输出预留和 safety margin 检查容量，不再扣一次普通输出；超窗时进入模式 A，而不是立即提交裁剪或直接调用装不下的请求。
+模式 A 按摘要请求自身的输入预算复核。超窗时先从请求副本释放旧摘要引文，再按需移除最旧的可裁完整组。原件保存在库中。全部活动旧摘要进入单滚动摘要，传输重试与 provider overflow 恢复共用最多两次实际请求。
 
-尾段从最近完整交互组向前累计，目标固定为 20,000 tokens，不按窗口比例缩放；至少保留最近一组，并保护未闭合依赖。全部活动旧摘要参与新摘要，提交后只保留一份滚动摘要。模式 A 只裁摘要请求副本中的较老可裁组；transient retry 与 overflow 恢复共用最多两次实际请求额度。模式 B 在摘要成功后按普通请求的完整输入、输出预留和安全余量计算一次尾段预算，不另发摘要；最近完整组仍放不下则失败。
+模式 B 用原切点投影完整普通请求。如果文件列表使正文超限、请求超窗或抵消节省的空间，可以整块省略展示文字；结构化文件列表和省略标记仍随摘要保存。若完整请求仍超窗，则压缩失败。提交要求普通请求可发送且占用严格下降。
 
-成功必须同时满足最终正文不超过 16,384 tokens、完整普通请求可发送、占用严格下降。成功后按 scope 记录绝对占用地板；相同容量条件且占用未增长时抑制自动重复压缩，容量变化重新判断，手动与 force 豁免。无可压旧段不调用模型，但仍做普通容量检查。自动失败或无收益由 Lifecycle 终止本次运行；普通 overflow 仅允许每个 model step 一次 force 恢复，输入快照重入不重新获额。
+旧用户引文优先保留起始请求。预算取 20,000、`floor(A / 8)` 和「压缩后距最近触发线的余量减去 lookahead」三者中的最小值。尾段和引文选择前均换算为选择器的计量单位。回填引文后复核完整请求，超窗或失去净收益时采用无引文候选。普通请求发生 provider overflow 时，每个模型步骤最多强制恢复一次。
 
 ## 六、主/子代理 scope
 
