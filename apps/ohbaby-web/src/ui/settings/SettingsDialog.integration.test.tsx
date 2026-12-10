@@ -140,6 +140,11 @@ function subagentSelect(label: string): HTMLSelectElement {
   return found;
 }
 
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("not found");
+  return value;
+}
+
 function optionTexts(control: HTMLSelectElement): string[] {
   return [...control.options].map((option) => option.textContent);
 }
@@ -733,6 +738,91 @@ describe("settings dialog", () => {
         ) === null && !subagentSelect("Subagent model").disabled,
       "Follow chat",
     );
+  });
+
+  it("saves the subagent's Thinking switch and effort, and returns to the model default", async () => {
+    const runtime = createMockRuntime("settings-thinking");
+    const select = vi.spyOn(runtime.settings, "selectSubagentModel");
+    const container = mount(runtime);
+    await openSettings(container);
+    await until(
+      () =>
+        dialog().querySelector("select[aria-label='Subagent model']") !== null,
+      "the subagent row",
+    );
+    const thinking = (): HTMLButtonElement | null =>
+      dialog().querySelector<HTMLButtonElement>(
+        "[role='switch'][aria-label='Subagent Thinking']",
+      );
+    const effort = (): HTMLSelectElement | null =>
+      dialog().querySelector<HTMLSelectElement>(
+        "select[aria-label='Subagent Reasoning Effort']",
+      );
+    const idle = (): boolean => !subagentSelect("Subagent model").disabled;
+    const useDefault = (): HTMLButtonElement | undefined =>
+      [...dialog().querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === "Use model default",
+      );
+
+    await change(subagentSelect("Subagent model"), "t1");
+    expect(select).toHaveBeenLastCalledWith({ id: "t1" });
+    await until(() => effort() !== null && idle(), "the subagent Thinking");
+    expect(thinking()?.getAttribute("aria-checked")).toBe("true");
+    expect(effort()?.value).toBe("");
+    expect(optionTexts(present(effort()))).toEqual([
+      "Model default (xhigh)",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+
+    // T3: Off keeps the shown effort, so the request matches the page.
+    await click(present(thinking()));
+    expect(select).toHaveBeenLastCalledWith({
+      id: "t1",
+      reasoning: { enabled: false, effort: "xhigh" },
+    });
+    await until(
+      () => effort() === null && useDefault() !== undefined && idle(),
+      "Thinking off",
+    );
+    expect(thinking()?.getAttribute("aria-checked")).toBe("false");
+
+    // D7: back to following the entry.
+    await click(present(useDefault()));
+    expect(select).toHaveBeenLastCalledWith({ id: "t1" });
+    await until(
+      () => effort()?.value === "" && useDefault() === undefined && idle(),
+      "the model default",
+    );
+    expect(thinking()?.getAttribute("aria-checked")).toBe("true");
+
+    // T6
+    await change(present(effort()), "low");
+    expect(select).toHaveBeenLastCalledWith({
+      id: "t1",
+      reasoning: { enabled: true, effort: "low" },
+    });
+    await until(() => effort()?.value === "low" && idle(), "the saved effort");
+
+    // T9 and T7: a binary model follows its entry and saves no effort.
+    await change(subagentSelect("Subagent model"), "t3");
+    expect(select).toHaveBeenLastCalledWith({ id: "t3" });
+    await until(
+      () => effort() === null && thinking() !== null && idle(),
+      "the binary model",
+    );
+    await click(present(thinking()));
+    expect(select).toHaveBeenLastCalledWith({
+      id: "t3",
+      reasoning: { enabled: false },
+    });
+    await until(
+      () => thinking()?.getAttribute("aria-checked") === "false" && idle(),
+      "binary Thinking off",
+    );
+    expect(dialog().querySelector("[role='alert']")).toBeNull();
   });
 
   it("says subagents follow the chat when their model or provider is deleted", async () => {

@@ -510,7 +510,11 @@ export function createMockSettingsApi(
       ...model,
       detectedContextWindowTokens: MOCK_DETECTED_CONTEXT,
       contextDiscovery: { status: "identified" },
-      reasoning: effortReasoning,
+      // Detecting again finds the same shape; only new entries get levels.
+      reasoning:
+        model.reasoning.mode === undefined
+          ? effortReasoning
+          : { ...model.reasoning, status: "identified" },
     }));
     notify(["model"]);
   };

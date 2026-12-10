@@ -216,5 +216,5 @@
 - **侧栏搜索切换**：`Sidebar` 根据搜索框是否有内容，在会话树和 `SidebarSearch` 之间切换。
 - **撤销提示**：不做。服务端没有取消归档的接口；归档后行直接消失，不另外提示（D16）。
 - **列表加编辑子页**：`ModelsSection` + `ModelEditor` 由设置弹窗按内存里的状态切换，不进 URL；编辑子页返回所属列表，× 或 Esc 关闭整个弹窗。
-- **思考开关与强度**：`ModelEditor` 用 `model-form.ts` 的 `reasoningControlState(view, saved, draft)` 决定显示 Thinking 开关（`ohb-switch`，`role="switch"`）还是 Reasoning Effort 下拉，草稿是 `{ enabled, effort }`。保存时发送完整的 `entry.reasoning`：关闭时是 `{ enabled: false, effort }`；打开时如果档位已经失效就丢掉。子代理行暂时保留带 `Off` 的 `subagent*` 函数，等子代理思考配置改用这个开关后删除。
+- **思考开关与强度**：`ModelEditor` 用 `model-form.ts` 的 `reasoningControlState(view, saved, draft)` 决定显示 Thinking 开关（`ohb-switch`，`role="switch"`）还是 Reasoning Effort 下拉，草稿是 `{ enabled, effort }`。保存时发送完整的 `entry.reasoning`：关闭时是 `{ enabled: false, effort }`；打开时如果档位已经失效就丢掉。`SubagentModelRow` 用同一个函数，按相同规则显示 Thinking 开关和 Reasoning Effort（[子代理思考配置](../../problem-lists/2026-12-10-subagent-reasoning-config/README.md) D1、D5）：没有单独设置时显示模型条目的值；拨动开关保存完整的 `{ enabled, effort }`，binary 模型只存 `{ enabled }`，失效档位退回能力默认（`subagentThinking`）；选「Model default」或 `Use model default` 清除子代理的 `reasoning`，回到跟随模型条目。
 - **只读列表与详情**：`McpSection` + `McpDetails`，详情原地展开，展开状态留在组件内，不新增编辑路由。

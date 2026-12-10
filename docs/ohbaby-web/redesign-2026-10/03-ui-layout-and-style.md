@@ -320,6 +320,8 @@
 +-----------------------------+--------------------------------------------------+
 ```
 
+列表上方是一行 Subagent model：`[模型 v]  Thinking (o—)  [Model default (high) v]`。选 Follow chat 时只有模型下拉；选了具体模型后，开关和强度的显示规则与模型编辑子页相同。第一项「Model default (X)」的 X 取模型条目的值，条目关闭了思考时写 `Model default (Off)`。强度下拉不可见、子代理又有自己的设置时（binary 模型，或开关关闭），开关旁出现文字按钮 `Use model default`。窄屏时开关和强度作为一组换到模型下拉下方（[子代理思考配置](../../problem-lists/2026-12-10-subagent-reasoning-config/README.md) D1–D8）。
+
 模型编辑子页（新增和编辑共用）：
 
 ```

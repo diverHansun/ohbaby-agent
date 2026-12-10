@@ -10,7 +10,7 @@ import {
   modelPatchRequest,
   reasoningControlState,
   sameReasoning,
-  subagentThinkingOptions,
+  subagentThinking,
   toggleThinking,
   tokenOverride,
   validateModelForm,
@@ -452,12 +452,34 @@ describe("Thinking and Reasoning Effort (D5, D2)", () => {
     ).toBe(true);
   });
 
-  it("keeps Off in the temporary subagent choices (R11)", () => {
-    expect(subagentThinkingOptions(switchable)?.map((o) => o.value)).toEqual([
-      "off",
-      "low",
-      "high",
-      "xhigh",
-    ]);
+  it("saves the whole subagent preference when its switch flips (D3, T12)", () => {
+    expect(subagentThinking(switchable, "low", false)).toEqual({
+      enabled: false,
+      effort: "low",
+    });
+    expect(subagentThinking(switchable, "xhigh", true)).toEqual({
+      enabled: true,
+      effort: "xhigh",
+    });
+    // An effort no longer offered falls back to the capability default.
+    expect(subagentThinking(switchable, "max", true)).toEqual({
+      enabled: true,
+      effort: "high",
+    });
+    expect(subagentThinking(switchable, undefined, true)).toEqual({
+      enabled: true,
+      effort: "high",
+    });
+    expect(
+      subagentThinking({ ...switchable, default: {} }, "max", true),
+    ).toEqual({ enabled: true });
+    // Binary models reject an explicit effort.
+    expect(
+      subagentThinking(
+        { ...switchable, mode: "binary", efforts: [], default: {} },
+        "high",
+        false,
+      ),
+    ).toEqual({ enabled: false });
   });
 });

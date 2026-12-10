@@ -262,10 +262,40 @@
   width: auto;
 }
 
+/* Thinking and its effort wrap together under the model when space runs out (D6). */
+.ohb-subagent-reasoning {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ohb-subagent-thinking {
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.ohb-subagent-reasoning .ohb-switch {
+  margin: 0 4px 0 -2px;
+}
+
+/* On and fixed: the model can't turn thinking off (D8). */
+.ohb-subagent-reasoning .ohb-switch:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 @media (max-width: 639px) {
   .ohb-subagent-model-row .ohb-settings-row-control {
     padding-bottom: 8px;
     width: 100%;
+  }
+
+  .ohb-subagent-reasoning {
+    flex: 1 1 100%;
   }
 
   /* Fill the row, but wrap rather than clip the selected text. */

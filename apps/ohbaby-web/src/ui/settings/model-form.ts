@@ -394,40 +394,19 @@ export function toggleThinking(
 }
 
 /**
- * Temporary: the subagent row keeps its Off and On choices until
- * 2026-12-10-subagent-reasoning-config moves it to the Thinking switch (R11).
- * `""` keeps the model's own default.
+ * What the subagent Thinking switch saves (subagent-reasoning-config D3): the
+ * whole preference, since an explicit choice replaces the entry's as a unit.
+ * Binary models take no effort. An effort the model no longer offers falls
+ * back to the capability default, so the save is not rejected (T12).
  */
-export function subagentReasoningValue(
-  reasoning: UiReasoningConfig | undefined,
-): string {
-  if (!reasoning) return "";
-  if (reasoning.enabled === false) return "off";
-  return reasoning.effort ?? "on";
-}
-
-/** Temporary subagent choices, Off included (R11); `null` until known. */
-export function subagentThinkingOptions(
+export function subagentThinking(
   view: UiSettingsModel["reasoning"],
-): readonly { readonly value: string; readonly label: string }[] | null {
-  if (
-    view.status === "unknown" ||
-    view.mode === undefined ||
-    view.mode === "none"
-  )
-    return null;
-  return [
-    ...(view.supportsDisabled ? [{ value: "off", label: "Off" }] : []),
-    ...(view.mode === "binary"
-      ? [{ value: "on", label: "On" }]
-      : view.efforts.map((effort) => ({ value: effort, label: effort }))),
-  ];
-}
-
-/** Temporary subagent choice as the preference it saves (R11). */
-export function subagentReasoningFrom(value: string): UiReasoningConfig | null {
-  if (value === "") return null;
-  if (value === "off") return { enabled: false };
-  if (value === "on") return { enabled: true };
-  return { enabled: true, effort: value };
+  effort: string | undefined,
+  on: boolean,
+): UiReasoningConfig {
+  if (view.mode !== "effort") return { enabled: on };
+  const kept = [effort, view.default?.effort].find(
+    (level) => level !== undefined && view.efforts.includes(level),
+  );
+  return kept ? { enabled: on, effort: kept } : { enabled: on };
 }

@@ -1,4 +1,4 @@
-import type { UiSettingsModels } from "ohbaby-sdk";
+import type { UiReasoningConfig, UiSettingsModels } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { useId, useState } from "react";
 import { isDaemonRequestError } from "../../api/daemon/http.js";
@@ -7,22 +7,23 @@ import { SettingsRow } from "../shared/SettingsRow.js";
 import { Spinner } from "../shared/Spinner.js";
 import {
   modelTitle,
-  subagentReasoningFrom,
-  subagentReasoningValue,
-  subagentThinkingOptions,
+  reasoningControlState,
+  subagentThinking,
 } from "./model-form.js";
 import { errorText } from "./useSettingsResource.js";
 
-/** `""` is Follow chat for the model and Model default for the level. */
 interface Choice {
+  /** `""` is Follow chat. */
   readonly id: string;
-  readonly level: string;
+  /** The subagent's own preference; `null` follows the model entry (D2). */
+  readonly reasoning: UiReasoningConfig | null;
 }
 
 /**
  * The one global subagent model (subagent-model 00 D3, D5): Follow chat or any
- * complete entry, then a Reasoning Effort level once the entry's levels are
- * identified. Each change saves at once, like Set as default.
+ * complete entry, then its Thinking switch and Reasoning Effort, shown by the
+ * same rules as the model's own settings (subagent-reasoning-config D1). Each
+ * change saves at once, like Set as default.
  */
 export function SubagentModelRow(props: {
   readonly settings: SettingsLayer;
@@ -32,40 +33,27 @@ export function SubagentModelRow(props: {
 }): ReactElement {
   const { models } = props;
   const baseId = useId();
+  const subagent = models.subagent;
   const saved: Choice = {
-    id: models.subagent?.id ?? "",
-    level: subagentReasoningValue(models.subagent?.reasoning),
+    id: subagent?.id ?? "",
+    reasoning: subagent?.reasoning ?? null,
   };
   const [pending, setPending] = useState<Choice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const shown = pending ?? saved;
-  const subagent = models.subagent;
   const needsSetup = subagent !== null && !subagent.configurationComplete;
   const entry = models.models.find(
     (model) => model.id === shown.id && model.configurationComplete,
   );
-  // Known levels stay usable while detection runs again, as in the editor.
-  const levels = entry ? subagentThinkingOptions(entry.reasoning) : null;
-  const levelUnavailable =
-    levels !== null &&
-    shown.level !== "" &&
-    !levels.some((option) => option.value === shown.level);
-  const modelDefault =
-    entry && levels
-      ? subagentReasoningValue({
-          ...entry.reasoning.default,
-          ...entry.reasoningDefault,
-        })
-      : "";
+  const busy = pending !== null;
 
   const save = async (next: Choice): Promise<void> => {
     setPending(next);
     setError(null);
-    const reasoning = subagentReasoningFrom(next.level);
     try {
       await props.settings.selectSubagentModel({
         id: next.id === "" ? null : next.id,
-        ...(reasoning ? { reasoning } : {}),
+        ...(next.reasoning ? { reasoning: next.reasoning } : {}),
       });
     } catch (failure) {
       if (isDaemonRequestError(failure)) {
@@ -84,7 +72,124 @@ export function SubagentModelRow(props: {
     }
   };
 
-  const busy = pending !== null;
+  let reasoning: ReactElement | null = null;
+  if (entry) {
+    const view = entry.reasoning;
+    const own = shown.reasoning;
+    // "Model default (X)": the entry's preference over the capability default.
+    const follow: UiReasoningConfig = {
+      ...view.default,
+      ...entry.reasoningDefault,
+    };
+    // An own choice replaces the entry's whole; a missing effort is the
+    // capability default, as the server resolves it (D2).
+    const effort = own ? (own.effort ?? view.default?.effort) : follow.effort;
+    const value: UiReasoningConfig = {
+      enabled: (own ?? follow).enabled !== false,
+      ...(effort === undefined ? {} : { effort }),
+    };
+    // A stale Off keeps the switch where the model can't turn thinking off.
+    const staleOff =
+      entry.reasoningDefault?.enabled === false ||
+      (subagent?.id === entry.id && subagent.reasoning?.enabled === false);
+    const control = reasoningControlState(
+      view,
+      staleOff ? { enabled: false } : undefined,
+      value,
+    );
+    // Turned on, it stays on: the server rejects Off there (D8).
+    const lockedOn = control.thinkingOn && view.supportsDisabled !== true;
+    const selected = own ? (effort ?? "") : "";
+    const unavailable = own ? control.unavailableEffort : undefined;
+    const switchId = `${baseId}-thinking`;
+    if (control.showSwitch || control.showEffort || own) {
+      reasoning = (
+        <span className="ohb-subagent-reasoning">
+          {control.showSwitch ? (
+            <>
+              <label className="ohb-subagent-thinking" htmlFor={switchId}>
+                Thinking
+              </label>
+              <button
+                id={switchId}
+                type="button"
+                role="switch"
+                className="ohb-switch"
+                aria-label="Subagent Thinking"
+                aria-checked={control.thinkingOn}
+                aria-disabled={busy ? true : undefined}
+                disabled={lockedOn}
+                title={
+                  lockedOn ? "This model can't turn thinking off" : undefined
+                }
+                onClick={() => {
+                  if (busy) return;
+                  void save({
+                    id: shown.id,
+                    reasoning: subagentThinking(
+                      view,
+                      effort,
+                      !control.thinkingOn,
+                    ),
+                  });
+                }}
+              >
+                <span className="ohb-switch-thumb" aria-hidden="true" />
+              </button>
+            </>
+          ) : null}
+          {own && !control.showEffort ? (
+            <button
+              type="button"
+              className="ohb-text-button"
+              disabled={busy}
+              onClick={() => {
+                void save({ id: shown.id, reasoning: null });
+              }}
+            >
+              Use model default
+            </button>
+          ) : null}
+          {control.showEffort ? (
+            <select
+              id={`${baseId}-level`}
+              className="ohb-settings-select"
+              aria-label="Subagent Reasoning Effort"
+              disabled={busy}
+              value={selected}
+              onChange={(event) => {
+                const level = event.target.value;
+                void save({
+                  id: shown.id,
+                  reasoning:
+                    level === "" ? null : { enabled: true, effort: level },
+                });
+              }}
+            >
+              <option value="">
+                {follow.enabled === false
+                  ? "Model default (Off)"
+                  : follow.effort
+                    ? `Model default (${follow.effort})`
+                    : "Model default"}
+              </option>
+              {unavailable ? (
+                <option value={unavailable} disabled>
+                  {unavailable} (unavailable)
+                </option>
+              ) : null}
+              {control.efforts.map((level) => (
+                <option key={level} value={level}>
+                  {level}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </span>
+      );
+    }
+  }
+
   return (
     <div className="ohb-settings-row-wrap ohb-subagent-model">
       <SettingsRow
@@ -112,7 +217,7 @@ export function SubagentModelRow(props: {
               disabled={busy}
               value={shown.id}
               onChange={(event) => {
-                void save({ id: event.target.value, level: "" });
+                void save({ id: event.target.value, reasoning: null });
               }}
             >
               <option value="">Follow chat</option>
@@ -129,34 +234,7 @@ export function SubagentModelRow(props: {
                   </option>
                 ))}
             </select>
-            {levels ? (
-              <select
-                id={`${baseId}-level`}
-                className="ohb-settings-select"
-                aria-label="Subagent Reasoning Effort"
-                disabled={busy}
-                value={shown.level}
-                onChange={(event) => {
-                  void save({ id: shown.id, level: event.target.value });
-                }}
-              >
-                <option value="">
-                  {modelDefault
-                    ? `Model default (${modelDefault})`
-                    : "Model default"}
-                </option>
-                {levelUnavailable ? (
-                  <option value={shown.level} disabled>
-                    {shown.level} (unavailable)
-                  </option>
-                ) : null}
-                {levels.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            ) : null}
+            {reasoning}
           </>
         }
       />
