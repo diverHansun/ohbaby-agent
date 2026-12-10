@@ -1018,6 +1018,11 @@ button.ohb-mcp-tool:hover {
   min-width: 0;
 }
 
+/* The Thinking switch keeps Detect again at the row's end, like the select. */
+.ohb-thinking-row .ohb-switch {
+  margin: 0 auto 0 0;
+}
+
 .ohb-thinking-status {
   color: var(--text-dim);
   flex: 1;

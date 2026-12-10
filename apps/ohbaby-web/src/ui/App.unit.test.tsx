@@ -6273,7 +6273,7 @@ it("shows raw reasoning labels inside the input and persists session preference"
   await pickEffort(app.container, "max");
   expect(fake.client.updateSessionReasoning).toHaveBeenCalledWith({
     sessionId: "session_1",
-    reasoning: { enabled: true, effort: "max" },
+    reasoning: { effort: "max" },
   });
   // A choice closes the menu (A6) and the button shows it.
   expect(document.querySelector(".ohb-model-menu")).toBeNull();
@@ -6356,7 +6356,7 @@ it("shows a disabled Detecting Effort row while reasoning capability is detectin
   expect(document.body.textContent).not.toContain("推理默认");
   closeMenu();
 });
-it("keeps the reasoning selector for an identified model that cannot disable reasoning", async () => {
+it("hides Effort for a model that only switches thinking on and off (D7)", async () => {
   const fake = createFakeRuntime({
     snapshot: snapshotWithStatus({ kind: "idle" }),
   });
@@ -6377,9 +6377,17 @@ it("keeps the reasoning selector for an identified model that cannot disable rea
     },
   });
   const app = mountApp(fake.runtime);
-  await waitFor(() => buttonEffort(app.container) === "on");
-  expect(openEffortLevel(app.container)).toEqual(["on"]);
-  closeMenu();
+  await waitFor(
+    () => vi.mocked(fake.client.getCurrentModel).mock.calls.length > 0,
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(buttonEffort(app.container)).toBe("");
+  openModelMenu(app.container);
+  expect(
+    document.querySelector("[role='menuitem'][aria-label^='Effort, ']"),
+  ).toBeNull();
   closeMenu();
 });
 it("clears old workspace reasoning while the new client metadata is pending", async () => {
@@ -6457,7 +6465,7 @@ it.each(["pending", "acknowledged"])(
       await act(async () => {
         save.resolve({
           ...snapshot.sessions[0],
-          reasoning: { enabled: true, effort: "high" },
+          reasoning: { effort: "high" },
         });
         await Promise.resolve();
       });
@@ -6480,12 +6488,12 @@ it.each(["pending", "acknowledged"])(
     await pressTextareaKey(app.container, "Enter");
     expect(fake.submitPromptAccepted).toHaveBeenCalledWith(
       "use high",
-      expect.objectContaining({ reasoning: { enabled: true, effort: "high" } }),
+      expect.objectContaining({ reasoning: { effort: "high" } }),
     );
     await act(async () => {
       save.resolve({
         ...snapshot.sessions[0],
-        reasoning: { enabled: true, effort: "high" },
+        reasoning: { effort: "high" },
       });
       await Promise.resolve();
     });
@@ -6496,7 +6504,7 @@ it.each(["pending", "acknowledged"])(
           ...snapshot,
           sessions: snapshot.sessions.map((session) => ({
             ...session,
-            reasoning: { enabled: true, effort: "high" },
+            reasoning: { effort: "high" },
           })),
         },
         3,

@@ -435,7 +435,7 @@ it.each(["identified", "unknown"] as const)(
       status === "identified" ? "medium" : "high",
     );
     expect(onChange).toHaveBeenLastCalledWith(
-      status === "identified" ? undefined : { enabled: true, effort: "high" },
+      status === "identified" ? undefined : { effort: "high" },
     );
     expect(client.updateSessionReasoning).not.toHaveBeenCalled();
   },

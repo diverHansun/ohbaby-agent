@@ -178,7 +178,7 @@
   - 草稿态顶栏只有侧栏开关。
 - 当前会话行左侧有一条 3px 的 `--accent` 竖条（`|`）。标题左侧固定留一列状态位，和工作区文件夹图标对齐；运行中时，4 个点在 3×3 点阵里跳动；等待审批时，这一列显示一个 `--attention` 橙黄圆点，在行内上下居中；别的会话的回复已结束、用户还没打开看过时，同一位置显示一个同样大小的 `--unread` 蓝点，打开这个会话后消失。行尾不显示时间（会话仍按最近活跃排序，时间改在消息的操作栏里显示），只为 hover 出现的按钮留位。
 - 输入框（结构照 Codex / Cursor，细节参考 pi-web `ChatInput.tsx`）：一张玻璃卡片，上半部分是输入区，底部一行是控制按钮（D22）。
-  - 底部一行左边是权限模式；右边是模型按钮和深色圆形发送按钮。模型按钮显示模型名，后面跟一个灰色的思考强度（D37），空间不够时只截模型名，强度完整显示；保存强度失败时强度变成 `--danger-ink`。选择控件都是无边框文字按钮。附件暂不显示，范围见 README。
+  - 底部一行左边是权限模式；右边是模型按钮和深色圆形发送按钮。模型按钮显示模型名，后面跟一个灰色的思考强度（D37）；模型在设置里关闭了思考，或模型只有开和关两种状态时，不显示强度。空间不够时只截模型名，强度完整显示；保存强度失败时强度变成 `--danger-ink`。选择控件都是无边框文字按钮。附件暂不显示，范围见 README。
   - 运行中，卡片描边变成浅琥珀色，表示现在可以插话；发送按钮旁出现插话和排队按钮。
   - 运行中且草稿为空时主位是 Stop，有草稿时保留现有插话/排队发送规则。Stop 和发送一样是黑色圆钮（D32）。
   - Todo 放在卡片上方，是和卡片同宽的悬浮玻璃面板：无边框（细描边用 outline）、16px 圆角、与下方元素间隔 8px；进行中的任务左侧是淡蓝 spinner，不加底色。面板下方的缝隙和卡片上圆角垫一条底色，滚动的文字不会从缝里露出来。
@@ -332,11 +332,15 @@
 |   Protocol        [OpenAI-compatible        v]   |  <- OpenAI-compatible / OpenAI Responses / Anthropic
 |   API key         Configured   Replace  Clear    |  <- 未配置时显示 Not set 和 Add key；没有 key 即无 key 模式
 |   Label           [Work                     ]    |
+|   Thinking        (o—)          Detect again     |  <- 开关复用 ohb-switch；只在模型能关闭思考，或条目里残留关闭时显示
+|   Reasoning Effort [Model default (high)  v]     |  <- 只列档位，没有 Off；Thinking 关闭时整行隐藏
 |   > More options                                 |  <- 折叠：Key variable、Context window、Max output、Prompt cache
 |   ---------------------------------------------- |
 |   Delete                                  [Save] |  <- Delete 是 --danger-ink 文字按钮；新增时没有 Delete
 +--------------------------------------------------+
 ```
+
+思考开关是模型设置（reasoning-toggle D2、D5）：Thinking 和 Reasoning Effort 两行只在编辑已配置完整的条目时出现。`Detect again` 和检测中的转圈放在第一个可见的行上。一直思考的模型只有 Reasoning Effort；只有开和关的模型只有 Thinking；不支持思考的模型和能力未识别时，只有 Reasoning Effort 行和状态文字（`Not supported`、`Not detected` 等）。关闭时记住所选档位，重新打开后恢复。
 
 MCP 列表与只读详情：
 

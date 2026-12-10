@@ -38,12 +38,11 @@ export type ReasoningState =
       readonly select: (value: string) => void;
     };
 
-function levelLabel(chosen: UiReasoningConfig | undefined): string | undefined {
-  if (chosen === undefined) return undefined;
-  return chosen.enabled === false ? "off" : (chosen.effort ?? "on");
-}
-
 /**
+ * The chat's Reasoning Effort. Thinking itself is a model setting (D6): when
+ * the model has it off, or only switches it on and off (D7), nothing shows
+ * and a choice saves only `{ effort }`.
+ *
  * The chat's model's reasoning capability (from `GET /v1/model?sessionId`,
  * reread on `model.invalidated`) and the session's preference, saved per
  * session. `entry` is the settings entry the chat resolves to: a draft reads
@@ -96,9 +95,7 @@ export function useReasoning(
       view?.status === "identified" &&
       preference &&
       (view.mode === "none" ||
-        (preference.enabled === false && !view.supportsDisabled) ||
-        (preference.enabled !== false &&
-          preference.effort !== undefined &&
+        (preference.effort !== undefined &&
           !view.efforts.includes(preference.effort)))
     ) {
       // Clear the displayed preference as well as the submitted value. A
@@ -114,8 +111,7 @@ export function useReasoning(
     if (
       local?.client === client &&
       local.sessionId === session?.id &&
-      (local.reasoning.enabled !== session?.reasoning?.enabled ||
-        local.reasoning.effort !== session?.reasoning?.effort)
+      local.reasoning.effort !== session?.reasoning?.effort
     )
       return;
     localPreference.current = undefined;
@@ -185,11 +181,20 @@ export function useReasoning(
           );
       });
   };
-  if (!view || (view.status !== "unknown" && view.mode === "none"))
+  // The entry's saved switch counts during detection and for drafts, where
+  // `view.default` does not carry it yet (T28).
+  const thinkingOff =
+    { ...view?.default, ...entry?.reasoningDefault }.enabled === false;
+  if (
+    !view ||
+    thinkingOff ||
+    view.mode === "binary" ||
+    (view.status !== "unknown" && view.mode === "none")
+  )
     return { kind: "hidden" };
   // Levels already found stay in effect while detection runs again.
   if (view.status === "unknown" || view.mode === undefined) {
-    const inactive = levelLabel(preference ?? entry?.reasoningDefault);
+    const inactive = (preference ?? entry?.reasoningDefault)?.effort;
     const pending: PendingReasoning = {
       ...(view.reason === undefined ? {} : { reason: view.reason }),
       ...(inactive === undefined ? {} : { inactive }),
@@ -199,36 +204,19 @@ export function useReasoning(
       : { kind: "unknown", ...pending };
   }
   const compatible =
-    preference &&
-    (preference.enabled !== false || view.supportsDisabled) &&
-    (preference.effort === undefined ||
-      view.efforts.includes(preference.effort));
-  const fallback = entry?.reasoningDefault ?? view.default;
-  const effective = compatible ? preference : fallback;
-  const options = [
-    ...(view.supportsDisabled ? [{ value: "off", label: "off" }] : []),
-    ...(view.mode === "binary"
-      ? [{ value: "on", label: "on" }]
-      : view.efforts.map((effort) => ({ value: effort, label: effort }))),
-  ];
+    preference?.effort === undefined ||
+    view.efforts.includes(preference.effort);
   return {
     kind: "choice",
     value:
-      effective?.enabled === false
-        ? "off"
-        : view.mode === "binary"
-          ? "on"
-          : (effective?.effort ?? fallback?.effort ?? ""),
-    options,
+      (compatible ? preference?.effort : undefined) ??
+      entry?.reasoningDefault?.effort ??
+      view.default?.effort ??
+      "",
+    options: view.efforts.map((effort) => ({ value: effort, label: effort })),
     ...(error === undefined ? {} : { error }),
     select: (value): void => {
-      update(
-        value === "off"
-          ? { enabled: false }
-          : value === "on"
-            ? { enabled: true }
-            : { enabled: true, effort: value },
-      );
+      update({ effort: value });
     },
   };
 }

@@ -318,8 +318,87 @@ export function modelTitle(
   return model.label ? `${model.model} · ${model.label}` : model.model;
 }
 
-/** `""` keeps the model's own default; the rest map to a saved preference. */
-export function reasoningValue(
+/** What a model's Thinking switch and Reasoning Effort show (D5). */
+export interface ReasoningControlState {
+  readonly showSwitch: boolean;
+  readonly thinkingOn: boolean;
+  /** The effort select is offered: known levels, and Thinking on or fixed. */
+  readonly showEffort: boolean;
+  readonly efforts: readonly string[];
+  /** A chosen effort the identified capability no longer offers. */
+  readonly unavailableEffort?: string;
+}
+
+/**
+ * One source for the Thinking switch and the effort levels. `saved` is the
+ * entry's stored preference; `draft` is what is shown now, `null` when it
+ * follows the model. Levels already
+ * found stay usable while detection runs again. A saved `enabled: false`
+ * keeps the switch even where the model can't turn thinking off, so it can
+ * be turned back on (T24).
+ */
+export function reasoningControlState(
+  view: UiSettingsModel["reasoning"],
+  saved: UiReasoningConfig | undefined,
+  draft: UiReasoningConfig | null | undefined = saved,
+): ReasoningControlState {
+  const known =
+    view.status !== "unknown" &&
+    view.mode !== undefined &&
+    view.mode !== "none";
+  const showSwitch =
+    known && (view.supportsDisabled === true || saved?.enabled === false);
+  const thinkingOn = { ...view.default, ...draft }.enabled !== false;
+  const efforts = known && view.mode === "effort" ? view.efforts : [];
+  const effort = draft?.effort;
+  const unavailable =
+    view.status === "identified" &&
+    thinkingOn &&
+    effort !== undefined &&
+    !efforts.includes(effort);
+  return {
+    showSwitch,
+    thinkingOn,
+    showEffort: efforts.length > 0 && (thinkingOn || !showSwitch),
+    efforts,
+    ...(unavailable ? { unavailableEffort: effort } : {}),
+  };
+}
+
+/** Same effect when saved: an explicit `enabled: true` is the default. */
+export function sameReasoning(
+  a: UiReasoningConfig | null | undefined,
+  b: UiReasoningConfig | null | undefined,
+): boolean {
+  return (
+    (a?.enabled !== false) === (b?.enabled !== false) && a?.effort === b?.effort
+  );
+}
+
+/**
+ * The draft after the Thinking switch flips (D2). Off remembers the effort;
+ * On brings it back. An effort the model no longer offers is dropped so
+ * Save is not rejected (T8). `null` follows the model's default.
+ */
+export function toggleThinking(
+  draft: UiReasoningConfig | null,
+  on: boolean,
+  efforts: readonly string[],
+): UiReasoningConfig | null {
+  const effort =
+    draft?.effort !== undefined && efforts.includes(draft.effort)
+      ? draft.effort
+      : undefined;
+  if (!on) return { enabled: false, ...(effort ? { effort } : {}) };
+  return effort ? { enabled: true, effort } : null;
+}
+
+/**
+ * Temporary: the subagent row keeps its Off and On choices until
+ * 2026-12-10-subagent-reasoning-config moves it to the Thinking switch (R11).
+ * `""` keeps the model's own default.
+ */
+export function subagentReasoningValue(
   reasoning: UiReasoningConfig | undefined,
 ): string {
   if (!reasoning) return "";
@@ -327,11 +406,8 @@ export function reasoningValue(
   return reasoning.effort ?? "on";
 }
 
-/**
- * The levels a capability offers, or `null` while there is nothing to pick.
- * Levels already found stay usable while detection runs again.
- */
-export function thinkingOptions(
+/** Temporary subagent choices, Off included (R11); `null` until known. */
+export function subagentThinkingOptions(
   view: UiSettingsModel["reasoning"],
 ): readonly { readonly value: string; readonly label: string }[] | null {
   if (
@@ -348,7 +424,8 @@ export function thinkingOptions(
   ];
 }
 
-export function reasoningFrom(value: string): UiReasoningConfig | null {
+/** Temporary subagent choice as the preference it saves (R11). */
+export function subagentReasoningFrom(value: string): UiReasoningConfig | null {
   if (value === "") return null;
   if (value === "off") return { enabled: false };
   if (value === "on") return { enabled: true };

@@ -1393,7 +1393,7 @@ describe("composer controls", () => {
     await until(() => submit.mock.calls.length === 1, "the first prompt");
     expect(submit.mock.calls[0]?.[1]).toMatchObject({
       modelEntryId: "m5",
-      reasoning: { enabled: true, effort: "high" },
+      reasoning: { effort: "high" },
     });
 
     // A pick deleted meanwhile falls back to the default and is not sent.
@@ -1489,7 +1489,7 @@ describe("composer controls", () => {
     await key(menu(), "Escape");
     await click(button(menu(), "Effort, low"));
     await click(button(menu(), "high"));
-    expect(updates).toEqual([{ enabled: true, effort: "high" }]);
+    expect(updates).toEqual([{ effort: "high" }]);
     // A choice closes the menu and returns focus to the model button.
     expect(document.querySelector(".ohb-menu")).toBeNull();
     expect(document.activeElement).toBe(trigger());

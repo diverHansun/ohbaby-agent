@@ -7,9 +7,9 @@ import { SettingsRow } from "../shared/SettingsRow.js";
 import { Spinner } from "../shared/Spinner.js";
 import {
   modelTitle,
-  reasoningFrom,
-  reasoningValue,
-  thinkingOptions,
+  subagentReasoningFrom,
+  subagentReasoningValue,
+  subagentThinkingOptions,
 } from "./model-form.js";
 import { errorText } from "./useSettingsResource.js";
 
@@ -34,7 +34,7 @@ export function SubagentModelRow(props: {
   const baseId = useId();
   const saved: Choice = {
     id: models.subagent?.id ?? "",
-    level: reasoningValue(models.subagent?.reasoning),
+    level: subagentReasoningValue(models.subagent?.reasoning),
   };
   const [pending, setPending] = useState<Choice | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,14 +45,14 @@ export function SubagentModelRow(props: {
     (model) => model.id === shown.id && model.configurationComplete,
   );
   // Known levels stay usable while detection runs again, as in the editor.
-  const levels = entry ? thinkingOptions(entry.reasoning) : null;
+  const levels = entry ? subagentThinkingOptions(entry.reasoning) : null;
   const levelUnavailable =
     levels !== null &&
     shown.level !== "" &&
     !levels.some((option) => option.value === shown.level);
   const modelDefault =
     entry && levels
-      ? reasoningValue({
+      ? subagentReasoningValue({
           ...entry.reasoning.default,
           ...entry.reasoningDefault,
         })
@@ -61,7 +61,7 @@ export function SubagentModelRow(props: {
   const save = async (next: Choice): Promise<void> => {
     setPending(next);
     setError(null);
-    const reasoning = reasoningFrom(next.level);
+    const reasoning = subagentReasoningFrom(next.level);
     try {
       await props.settings.selectSubagentModel({
         id: next.id === "" ? null : next.id,

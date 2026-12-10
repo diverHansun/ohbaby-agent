@@ -8,6 +8,10 @@ import {
   modelFormFrom,
   modelFormSavable,
   modelPatchRequest,
+  reasoningControlState,
+  sameReasoning,
+  subagentThinkingOptions,
+  toggleThinking,
   tokenOverride,
   validateModelForm,
 } from "./model-form.js";
@@ -338,5 +342,122 @@ describe("search form", () => {
         "fallback",
       ),
     ).toEqual({ timeout: "Must be at most 600" });
+  });
+});
+
+describe("Thinking and Reasoning Effort (D5, D2)", () => {
+  type View = UiSettingsModel["reasoning"];
+  const switchable: View = {
+    status: "identified",
+    mode: "effort",
+    supportsDisabled: true,
+    efforts: ["low", "high", "xhigh"],
+    default: { enabled: true, effort: "high" },
+  };
+
+  it.each<[string, View, UiSettingsModel["reasoningDefault"], object]>([
+    [
+      "an effort model that can turn off",
+      switchable,
+      undefined,
+      { showSwitch: true, thinkingOn: true, showEffort: true },
+    ],
+    [
+      "the same model with Thinking off",
+      switchable,
+      { enabled: false, effort: "high" },
+      { showSwitch: true, thinkingOn: false, showEffort: false },
+    ],
+    [
+      "an always-on effort model (T12)",
+      { ...switchable, supportsDisabled: false },
+      undefined,
+      { showSwitch: false, thinkingOn: true, showEffort: true },
+    ],
+    [
+      "a binary model (T12)",
+      { ...switchable, mode: "binary", efforts: [] },
+      undefined,
+      { showSwitch: true, showEffort: false, efforts: [] },
+    ],
+    [
+      "a model without thinking (T12)",
+      { status: "identified", mode: "none", efforts: [], default: {} },
+      undefined,
+      { showSwitch: false, showEffort: false },
+    ],
+    [
+      "unknown capability (T12)",
+      { status: "unknown", efforts: [] },
+      { enabled: false },
+      { showSwitch: false, showEffort: false },
+    ],
+    [
+      "a stale Off on a model that can't turn off (T24)",
+      { ...switchable, supportsDisabled: false },
+      { enabled: false },
+      { showSwitch: true, thinkingOn: false, showEffort: false },
+    ],
+    [
+      "known levels while detecting again",
+      { ...switchable, status: "detecting" },
+      undefined,
+      { showSwitch: true, showEffort: true, efforts: switchable.efforts },
+    ],
+  ])("shows %s", (_name, view, saved, expected) => {
+    expect(reasoningControlState(view, saved)).toMatchObject(expected);
+  });
+
+  it("keeps the switch for a stale Off while the draft turns it on (T24)", () => {
+    const view = { ...switchable, supportsDisabled: false };
+    expect(reasoningControlState(view, { enabled: false }, null)).toMatchObject(
+      { showSwitch: true, thinkingOn: true, showEffort: true },
+    );
+  });
+
+  it("marks an effort the identified model no longer offers", () => {
+    expect(
+      reasoningControlState(switchable, { effort: "max" }).unavailableEffort,
+    ).toBe("max");
+    expect(
+      reasoningControlState(switchable, { enabled: false, effort: "max" })
+        .unavailableEffort,
+    ).toBeUndefined();
+  });
+
+  it("remembers the effort across Off and On, dropping one no longer offered (T8)", () => {
+    const efforts = ["low", "high", "xhigh"];
+    const off = toggleThinking(
+      { enabled: true, effort: "xhigh" },
+      false,
+      efforts,
+    );
+    expect(off).toEqual({ enabled: false, effort: "xhigh" });
+    expect(toggleThinking(off, true, efforts)).toEqual({
+      enabled: true,
+      effort: "xhigh",
+    });
+    expect(toggleThinking(null, false, efforts)).toEqual({ enabled: false });
+    expect(toggleThinking({ enabled: false }, true, efforts)).toBeNull();
+    expect(
+      toggleThinking({ enabled: false, effort: "xhigh" }, true, ["low"]),
+    ).toBeNull();
+  });
+
+  it("treats an explicit On without an effort as the model default", () => {
+    expect(sameReasoning({ enabled: true }, null)).toBe(true);
+    expect(sameReasoning({ enabled: false }, null)).toBe(false);
+    expect(
+      sameReasoning({ effort: "low" }, { enabled: true, effort: "low" }),
+    ).toBe(true);
+  });
+
+  it("keeps Off in the temporary subagent choices (R11)", () => {
+    expect(subagentThinkingOptions(switchable)?.map((o) => o.value)).toEqual([
+      "off",
+      "low",
+      "high",
+      "xhigh",
+    ]);
   });
 });

@@ -31,7 +31,9 @@ function inactiveReasoningText(level: string): string {
  *
  * Reasoning Effort lives here too (D37): the button reads "model Effort" with
  * the effort dimmed, and an Effort row above `Manage models…` opens the
- * levels in place. Detecting and unknown states only show on that row.
+ * levels in place. Detecting and unknown states only show on that row. When
+ * the model has Thinking off, or only switches it on and off, neither the
+ * effort nor the row shows (D6, D7); Thinking itself is set in Settings.
  */
 export function ModelMenu(props: {
   readonly settings: SettingsLayer;

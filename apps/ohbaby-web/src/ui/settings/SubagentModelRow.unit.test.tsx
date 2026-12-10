@@ -111,3 +111,40 @@ it("shows the model entry's saved effort as the subagent model default", () => {
   );
   expect(select?.selectedOptions[0]?.textContent).toBe("Model default (low)");
 });
+
+it("still offers Off for the subagent until its own Thinking switch lands (R11)", () => {
+  const entry: UiSettingsModel = {
+    ...model("a", true),
+    reasoning: {
+      status: "identified",
+      mode: "effort",
+      efforts: ["low", "high"],
+      supportsDisabled: true,
+      default: { enabled: true, effort: "high" },
+    },
+  };
+  const container = mountRow(
+    {
+      active: null,
+      subagent: {
+        id: entry.id,
+        model: entry.model,
+        provider: entry.provider,
+        configurationComplete: true,
+        reasoning: { enabled: false },
+      },
+      models: [entry],
+    },
+    vi.fn(),
+  );
+  const select = container.querySelector<HTMLSelectElement>(
+    "select[aria-label='Subagent Reasoning Effort']",
+  );
+  expect([...(select?.options ?? [])].map((option) => option.text)).toEqual([
+    "Model default (high)",
+    "Off",
+    "low",
+    "high",
+  ]);
+  expect(select?.value).toBe("off");
+});

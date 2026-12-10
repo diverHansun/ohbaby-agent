@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { UiSettingsModel } from "ohbaby-sdk";
-import { afterEach, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { SettingsLayer } from "../../runtime/settings-layer.js";
 import { ModelEditor } from "./ModelEditor.js";
 
@@ -216,3 +216,167 @@ it.each(["high", ""])(
     );
   },
 );
+
+describe("Thinking switch", () => {
+  const effortEntry: UiSettingsModel = {
+    ...cleanedEntry(),
+    reasoningNotice: undefined,
+    reasoning: {
+      status: "identified",
+      mode: "effort",
+      efforts: ["low", "high", "xhigh"],
+      supportsDisabled: true,
+      default: { enabled: true, effort: "high" },
+    },
+  };
+  const thinking = (container: HTMLElement): HTMLButtonElement | null =>
+    container.querySelector<HTMLButtonElement>("[role='switch']");
+  const labels = (container: HTMLElement): string[] =>
+    [...container.querySelectorAll(".ohb-field-label")].map(
+      (label) => label.textContent,
+    );
+  async function flip(container: HTMLElement): Promise<void> {
+    await act(async () => {
+      thinking(container)?.click();
+      await Promise.resolve();
+    });
+  }
+  async function save(editor: EditorHarness): Promise<void> {
+    await act(async () => {
+      editor.save().click();
+      await Promise.resolve();
+    });
+  }
+
+  it("hides Reasoning Effort while off and brings the effort back on (T11)", async () => {
+    const editor = setup();
+    await editor.render({
+      ...effortEntry,
+      reasoningDefault: { enabled: true, effort: "xhigh" },
+    });
+    const select = editor.field("Reasoning Effort") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.value)).toEqual([
+      "",
+      "low",
+      "high",
+      "xhigh",
+    ]);
+    expect(thinking(editor.container)?.getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    // Detect again sits on the first row shown, the switch.
+    expect(thinking(editor.container)?.parentElement?.textContent).toContain(
+      "Detect again",
+    );
+    await flip(editor.container);
+    expect(labels(editor.container)).not.toContain("Reasoning Effort");
+    expect(editor.save().disabled).toBe(false);
+    await flip(editor.container);
+    expect((editor.field("Reasoning Effort") as HTMLSelectElement).value).toBe(
+      "xhigh",
+    );
+    expect(editor.save().disabled).toBe(true);
+    await flip(editor.container);
+    await save(editor);
+    expect(editor.updateModel).toHaveBeenCalledWith(effortEntry.id, {
+      reasoning: { enabled: false, effort: "xhigh" },
+    });
+  });
+
+  it("sends only enabled: false when the effort is Model default (T8)", async () => {
+    const editor = setup();
+    await editor.render({ ...effortEntry, reasoningDefault: undefined });
+    await flip(editor.container);
+    await save(editor);
+    expect(editor.updateModel).toHaveBeenCalledWith(effortEntry.id, {
+      reasoning: { enabled: false },
+    });
+  });
+
+  it.each([
+    [["low", "high", "xhigh"], { enabled: true, effort: "xhigh" }],
+    [["low", "high"], null],
+  ])(
+    "turns a saved Off back on with levels %j (T8)",
+    async (efforts, expected) => {
+      const editor = setup();
+      await editor.render({
+        ...effortEntry,
+        reasoning: { ...effortEntry.reasoning, efforts },
+        reasoningDefault: { enabled: false, effort: "xhigh" },
+      });
+      expect(labels(editor.container)).not.toContain("Reasoning Effort");
+      await flip(editor.container);
+      await save(editor);
+      expect(editor.updateModel).toHaveBeenCalledWith(effortEntry.id, {
+        reasoning: expected,
+      });
+    },
+  );
+
+  it("offers the switch to undo a stale Off the model can't use (T24)", async () => {
+    const editor = setup();
+    await editor.render({
+      ...effortEntry,
+      reasoning: { ...effortEntry.reasoning, supportsDisabled: false },
+      reasoningDefault: { enabled: false },
+    });
+    expect(thinking(editor.container)?.getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    await flip(editor.container);
+    expect(thinking(editor.container)).not.toBeNull();
+    expect(labels(editor.container)).toContain("Reasoning Effort");
+    await save(editor);
+    expect(editor.updateModel).toHaveBeenCalledWith(effortEntry.id, {
+      reasoning: null,
+    });
+  });
+
+  it.each<[string, UiSettingsModel["reasoning"], string[], string]>([
+    [
+      "always-on effort",
+      { ...effortEntry.reasoning, supportsDisabled: false },
+      ["Reasoning Effort"],
+      "",
+    ],
+    [
+      "binary",
+      { ...effortEntry.reasoning, mode: "binary", efforts: [] },
+      ["Thinking"],
+      "",
+    ],
+    [
+      "no thinking",
+      { status: "identified", mode: "none", efforts: [], default: {} },
+      ["Reasoning Effort"],
+      "Not supported",
+    ],
+    [
+      "unknown",
+      { status: "unknown", efforts: [] },
+      ["Reasoning Effort"],
+      "Not detected",
+    ],
+  ])(
+    "shows the rows for a %s model (T12)",
+    async (_name, reasoning, rows, status) => {
+      const editor = setup();
+      await editor.render({ ...effortEntry, reasoning });
+      expect(
+        labels(editor.container).filter((label) =>
+          ["Thinking", "Reasoning Effort"].includes(label),
+        ),
+      ).toEqual(rows);
+      if (status)
+        expect(
+          editor.container.querySelector(".ohb-thinking-status")?.textContent,
+        ).toBe(status);
+      expect(
+        [...editor.container.querySelectorAll("button")].filter(
+          (button) => button.textContent === "Detect again",
+        ),
+      ).toHaveLength(1);
+    },
+  );
+});

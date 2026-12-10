@@ -976,6 +976,14 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
     model,
     sessions: typicalSessions(),
   }),
+  // Settings › Models: one model per Thinking shape (reasoning-toggle).
+  "settings-thinking": () => ({
+    snapshot: { ...base, activeSessionId: null, sessions: history },
+    workspace,
+    model,
+    sessions: typicalSessions(),
+    pins: typicalPins,
+  }),
   // Settings › Archived (D9): restore, delete, and a folder that is gone.
   archived: () => ({
     snapshot: { ...base, activeSessionId: null, sessions: history },

@@ -276,6 +276,50 @@ function manyState(): MockSettingsState {
   };
 }
 
+/** One model per Thinking shape, for the Settings switch (reasoning-toggle T11–T15, T24). */
+function thinkingState(): MockSettingsState {
+  const switchable: UiReasoningCapabilityView = {
+    ...effortReasoning,
+    efforts: ["low", "medium", "high", "xhigh"],
+  };
+  const alwaysOn = { ...effortReasoning, supportsDisabled: false };
+  return {
+    ...fullState(),
+    models: [
+      entry("t1", "magpie", "basalt-switchable", {
+        reasoning: switchable,
+        reasoningDefault: { enabled: true, effort: "xhigh" },
+      }),
+      entry("t2", "openai", "always-on-effort", { reasoning: alwaysOn }),
+      entry("t3", "openai", "binary-thinker", {
+        reasoning: {
+          status: "identified",
+          mode: "binary",
+          supportsDisabled: true,
+          efforts: [],
+          default: { enabled: true },
+        },
+      }),
+      entry("t4", "openai", "plain-chat", {
+        reasoning: {
+          status: "identified",
+          mode: "none",
+          supportsDisabled: false,
+          efforts: [],
+          default: {},
+        },
+      }),
+      entry("t5", "openai", "undetected"),
+      entry("t6", "anthropic", "stale-off", {
+        interfaceProvider: "anthropic",
+        reasoning: alwaysOn,
+        reasoningDefault: { enabled: false },
+      }),
+    ],
+    activeId: "t1",
+  };
+}
+
 /** An old history entry with a URL and protocol but no key reference, and no default. */
 function legacyState(): MockSettingsState {
   return {
@@ -374,7 +418,9 @@ export function createMockSettingsApi(
           ? { ...fullState(), activeId: null, models: [] }
           : scenario === "models-many"
             ? manyState()
-            : fullState();
+            : scenario === "settings-thinking"
+              ? thinkingState()
+              : fullState();
   const failing = scenario === "settings-errors";
   // Global like the search settings; off until turned on (backend default).
   let history: UiSettingsHistory = { enabled: false };

@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   automaticTokenLimitText,
+  type UiReasoningConfig,
   type UiSettingsModel,
   type UiSettingsModels,
 } from "ohbaby-sdk";
@@ -22,9 +23,9 @@ import {
   modelDeleteDescription,
   modelPatchRequest,
   PROTOCOLS,
-  reasoningFrom,
-  reasoningValue,
-  thinkingOptions,
+  reasoningControlState,
+  sameReasoning,
+  toggleThinking,
   tokenOverride,
   UNCLEARABLE,
   TOKEN_FIELDS,
@@ -32,6 +33,7 @@ import {
   type FieldErrors,
   type ModelField,
   type ModelForm,
+  type ReasoningControlState,
 } from "./model-form.js";
 import { SecretField } from "./SecretField.js";
 import { errorText } from "./useSettingsResource.js";
@@ -106,8 +108,8 @@ const REASONING_NOTICE: Record<
  * Key variable, Context window, Max output and Prompt cache sit under More
  * options. Only changed fields are sent. The server makes the first complete
  * entry the default when there is none (session-model 02 P16). Editing a
- * complete entry also shows its Reasoning Effort levels, with Detect again
- * and the level its chats start from (D13). The two token fields hold the
+ * complete entry also shows its Thinking switch and Reasoning Effort levels,
+ * with Detect again and the level its chats start from (D13). The two token fields hold the
  * user's overrides only. Detection is shown as a placeholder.
  */
 export function ModelEditor(props: {
@@ -150,19 +152,22 @@ export function ModelEditor(props: {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [baselineReasoning] = useState(() =>
-    reasoningValue(entry?.reasoningDefault),
+  // The entry's preference as `{ enabled, effort }`; `null` follows the model.
+  const [baselineReasoning] = useState(() => entry?.reasoningDefault ?? null);
+  const [draft, setDraft] = useState<UiReasoningConfig | null>(
+    baselineReasoning,
   );
-  const [picked, setReasoning] = useState(baselineReasoning);
   // Display compatibility does not change the user's draft or its baseline.
-  const offered = entry ? thinkingOptions(entry.reasoning) : null;
-  const reasoningChanged = picked !== baselineReasoning;
-  const unavailablePick =
-    entry?.reasoning.status === "identified" &&
-    picked !== "" &&
-    !offered?.some((option) => option.value === picked);
-  const invalidReasoningDraft = reasoningChanged && unavailablePick;
-  const reasoning = unavailablePick && !reasoningChanged ? "" : picked;
+  const control = entry
+    ? reasoningControlState(entry.reasoning, entry.reasoningDefault, draft)
+    : null;
+  const reasoningChanged = !sameReasoning(draft, baselineReasoning);
+  const invalidReasoningDraft =
+    reasoningChanged && control?.unavailableEffort !== undefined;
+  const effort =
+    control?.unavailableEffort !== undefined && !reasoningChanged
+      ? ""
+      : (draft?.effort ?? "");
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
   // Detect again may be pressed again; the server cancels the older task,
@@ -233,7 +238,7 @@ export function ModelEditor(props: {
             // A refresh may have supplied a key reference during this edit.
             needsSetup && entry.apiKeyEnv === undefined,
           ),
-          ...(reasoningChanged ? { reasoning: reasoningFrom(picked) } : {}),
+          ...(reasoningChanged ? { reasoning: draft } : {}),
         });
       }
       props.onSaved();
@@ -423,18 +428,25 @@ export function ModelEditor(props: {
           <FieldRow id={id("label")} label="Label" error={errorFor("label")}>
             {input("label", { placeholder: "Optional" })}
           </FieldRow>
-          {entry?.configurationComplete ? (
-            <ReasoningEffortRow
+          {entry?.configurationComplete && control ? (
+            <ReasoningRows
               id={`${baseId}-reasoning`}
               entry={entry}
-              value={reasoning}
-              onChange={setReasoning}
+              control={control}
+              effort={effort}
+              unavailable={invalidReasoningDraft}
+              onThinking={(on) => {
+                setDraft((current) =>
+                  toggleThinking(current, on, entry.reasoning.efforts),
+                );
+              }}
+              onEffort={(value) => {
+                setDraft(
+                  value === "" ? null : { enabled: true, effort: value },
+                );
+              }}
               probing={probing}
-              error={
-                invalidReasoningDraft
-                  ? "Choose an available effort."
-                  : probeError
-              }
+              probeError={probeError}
               onProbe={() => {
                 void probe();
               }}
@@ -576,100 +588,148 @@ export function ModelEditor(props: {
 }
 
 /**
- * Reasoning Effort for a complete entry: what detection found, Detect again,
- * and, once levels are known, the level its chats start from. Known levels
- * stay usable while detection runs again.
+ * Thinking and Reasoning Effort for a complete entry (D5): the switch where
+ * the model can turn thinking off, the effort select while thinking is on,
+ * and a status line until levels are known. Detect again, its spinner and
+ * notes sit on the first row shown.
  */
-function ReasoningEffortRow(props: {
+function ReasoningRows(props: {
   readonly id: string;
   readonly entry: UiSettingsModel;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
+  readonly control: ReasoningControlState;
+  /** The effort shown in the select; `""` is Model default. */
+  readonly effort: string;
+  /** The edited effort is no longer offered; Save waits for another. */
+  readonly unavailable: boolean;
+  readonly onThinking: (on: boolean) => void;
+  readonly onEffort: (value: string) => void;
   readonly probing: boolean;
-  readonly error: string | null;
+  readonly probeError: string | null;
   readonly onProbe: () => void;
 }): ReactElement {
-  const view = props.entry.reasoning;
+  const { control, entry } = props;
+  const view = entry.reasoning;
   const detecting = props.probing || view.status === "detecting";
-  const options = thinkingOptions(view);
-  const modelDefault = options ? reasoningValue(view.default) : "";
-  const unavailable =
-    view.status === "identified" &&
-    props.value !== "" &&
-    !options?.some((option) => option.value === props.value);
-  // Without known levels a saved level is kept but not sent (D3).
-  const saved = reasoningValue(props.entry.reasoningDefault);
+  const switchId = `${props.id}-thinking`;
+  const select = control.showEffort || props.unavailable;
   const status = detecting
     ? "Detecting…"
     : view.status === "identified"
       ? view.mode === "none"
         ? "Not supported"
-        : null
+        : "Always on"
       : (detectionFailure(view.reason) ?? "Not detected");
+  // Without known levels a saved effort is kept but not sent (D3).
+  const saved = entry.reasoningDefault?.effort;
+  const offered =
+    view.mode !== undefined &&
+    view.mode !== "none" &&
+    view.status !== "unknown";
   const note =
-    !options && saved !== ""
+    !offered && saved !== undefined
       ? `Saved ${saved} is inactive.`
-      : options && view.reason && !detecting
+      : offered && view.reason && !detecting
         ? "Couldn’t refresh. Using previous levels."
         : null;
   const contextFailure = detecting
     ? undefined
-    : detectionFailure(props.entry.contextDiscovery.reason);
+    : detectionFailure(entry.contextDiscovery.reason);
   const contextNote =
     contextFailure && contextFailure !== status
       ? `Context window: ${contextFailure}`
       : undefined;
   const notes = [note, contextNote].filter(Boolean).join(" ");
+  const detect = (
+    <>
+      {detecting ? (
+        <Spinner size={12} label="Detecting Reasoning Effort" />
+      ) : null}
+      <button type="button" className="ohb-text-button" onClick={props.onProbe}>
+        Detect again
+      </button>
+    </>
+  );
+  const notesLine = notes ? <p className="ohb-field-note">{notes}</p> : null;
+  const first = control.showSwitch ? "switch" : "effort";
+  const effortError = props.unavailable
+    ? "Choose an available effort."
+    : first === "effort"
+      ? props.probeError
+      : null;
   return (
-    <FieldRow
-      id={props.id}
-      label="Reasoning Effort"
-      error={props.error ?? undefined}
-    >
-      <div className="ohb-thinking-row">
-        {options || unavailable ? (
-          <select
-            id={props.id}
-            className="ohb-settings-select"
-            aria-describedby={props.error ? fieldErrorId(props.id) : undefined}
-            value={props.value}
-            onChange={(event) => {
-              props.onChange(event.target.value);
-            }}
-          >
-            <option value="">
-              {modelDefault
-                ? `Model default (${modelDefault})`
-                : "Model default"}
-            </option>
-            {unavailable ? (
-              <option value={props.value} disabled>
-                {props.value} (unavailable)
-              </option>
-            ) : null}
-            {options?.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <span id={props.id} className="ohb-thinking-status" role="status">
-            {status}
-          </span>
-        )}
-        {detecting ? (
-          <Spinner size={12} label="Detecting Reasoning Effort" />
-        ) : null}
-        <button
-          type="button"
-          className="ohb-text-button"
-          onClick={props.onProbe}
+    <>
+      {control.showSwitch ? (
+        <FieldRow
+          id={switchId}
+          label="Thinking"
+          error={props.probeError ?? undefined}
         >
-          Detect again
-        </button>
-      </div>
-      {notes ? <p className="ohb-field-note">{notes}</p> : null}
-    </FieldRow>
+          <div className="ohb-thinking-row">
+            <button
+              id={switchId}
+              type="button"
+              role="switch"
+              className="ohb-switch"
+              aria-checked={control.thinkingOn}
+              aria-describedby={
+                props.probeError ? fieldErrorId(switchId) : undefined
+              }
+              onClick={() => {
+                props.onThinking(!control.thinkingOn);
+              }}
+            >
+              <span className="ohb-switch-thumb" aria-hidden="true" />
+            </button>
+            {detect}
+          </div>
+          {notesLine}
+        </FieldRow>
+      ) : null}
+      {first === "effort" || select ? (
+        <FieldRow
+          id={props.id}
+          label="Reasoning Effort"
+          error={effortError ?? undefined}
+        >
+          <div className="ohb-thinking-row">
+            {select ? (
+              <select
+                id={props.id}
+                className="ohb-settings-select"
+                aria-describedby={
+                  effortError ? fieldErrorId(props.id) : undefined
+                }
+                value={props.effort}
+                onChange={(event) => {
+                  props.onEffort(event.target.value);
+                }}
+              >
+                <option value="">
+                  {view.default?.effort
+                    ? `Model default (${view.default.effort})`
+                    : "Model default"}
+                </option>
+                {props.unavailable ? (
+                  <option value={props.effort} disabled>
+                    {props.effort} (unavailable)
+                  </option>
+                ) : null}
+                {control.efforts.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span id={props.id} className="ohb-thinking-status" role="status">
+                {status}
+              </span>
+            )}
+            {first === "effort" ? detect : null}
+          </div>
+          {first === "effort" ? notesLine : null}
+        </FieldRow>
+      ) : null}
+    </>
   );
 }
