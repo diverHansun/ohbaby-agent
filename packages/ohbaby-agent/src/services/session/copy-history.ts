@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { normalizeSessionReasoning } from "../../adapters/ui-inprocess/session-reasoning.js";
+import { normalizeSessionReasoning } from "./session-reasoning.js";
 import { SUMMARY_AGENT_NAME } from "../../core/context/constants.js";
 import {
   isContextSummaryPart,

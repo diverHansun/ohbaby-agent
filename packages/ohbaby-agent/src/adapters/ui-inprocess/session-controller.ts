@@ -5,7 +5,7 @@ import type {
   SessionManager,
 } from "../../services/session/index.js";
 import { sameSessionDirectory } from "../../services/session/index.js";
-import { normalizeSessionReasoning } from "./session-reasoning.js";
+import { normalizeSessionReasoning } from "../../services/session/session-reasoning.js";
 
 export type InProcessSessionManager = Pick<
   SessionManager,

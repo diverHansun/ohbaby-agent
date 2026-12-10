@@ -1,5 +1,5 @@
 import { uiPromptImageParts } from "../../services/prompt-images.js";
-import { normalizeSessionReasoning } from "../ui-inprocess/session-reasoning.js";
+import { normalizeSessionReasoning } from "../../services/session/session-reasoning.js";
 import { isLocalPrimarySession } from "../../services/session/types.js";
 import { projectToolResultDetails } from "./tool-result-details.js";
 import {

@@ -9,7 +9,7 @@ import type {
   UiSessionTodoList,
 } from "ohbaby-sdk";
 import type { UiStateStore } from "./types.js";
-import { normalizeSessionReasoning } from "../ui-inprocess/session-reasoning.js";
+import { normalizeSessionReasoning } from "../../services/session/session-reasoning.js";
 
 interface MutableUiSnapshot {
   sessions: UiSession[];

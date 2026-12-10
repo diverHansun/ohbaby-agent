@@ -118,7 +118,7 @@ import type { ResolveRequestReasoningOptions } from "ohbaby-llm";
 import { validateReasoningConfig, modelProfileRouteKey } from "ohbaby-llm";
 import type { ReasoningConfig } from "ohbaby-llm";
 import { resolveRequestReasoning } from "ohbaby-llm";
-import { normalizeSessionReasoning } from "./ui-inprocess/session-reasoning.js";
+import { normalizeSessionReasoning } from "../services/session/session-reasoning.js";
 import { reasoningCapabilityView } from "../services/llm-model/reasoning-view.js";
 import {
   currentDiscoveryState,
