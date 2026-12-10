@@ -18,15 +18,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { OverlayBodyRowsContext } from "./overlay-card.js";
 import { useTheme } from "../../theme/index.js";
 
-type ConnectFieldKey =
-  | "provider"
-  | "baseUrl"
-  | "apiKeyEnv"
-  | "apiKey"
-  | "model"
-  | "contextWindowTokens"
-  | "maxOutputTokens"
-  | "interfaceProvider";
+type ConnectFieldKey = keyof ConnectDraft | "thinking";
 
 interface ConnectField {
   readonly key: ConnectFieldKey;
@@ -68,6 +60,7 @@ const CONNECT_FIELDS: readonly ConnectField[] = [
   { key: "maxOutputTokens", label: "Max output tokens", optional: true },
   { key: "interfaceProvider", label: "Protocol" },
 ];
+const THINKING_FIELD: ConnectField = { key: "thinking", label: "Thinking" };
 
 const PROTOCOLS: readonly UiConnectModelInterfaceProvider[] = [
   "openai-compatible",
@@ -130,6 +123,32 @@ export function ConnectPanel({
     editingField === "interfaceProvider"
       ? PROTOCOLS.find((protocol) => protocol === editValue)
       : draft.interfaceProvider || inferInterfaceProvider(visibleUrl);
+  const contextModel =
+    currentModel &&
+    matchesDraftRoute(currentModel, {
+      ...draft,
+      provider: editingField === "provider" ? editValue : draft.provider,
+      baseUrl: visibleUrl,
+      model: visibleModel,
+      interfaceProvider: visibleProtocol ?? "",
+    })
+      ? currentModel
+      : undefined;
+  const reasoning = contextModel?.reasoning;
+  const thinkingValue =
+    reasoning?.mode !== undefined &&
+    reasoning.mode !== "none" &&
+    (reasoning.supportsDisabled === true ||
+      reasoning.default?.enabled === false)
+      ? reasoning.default?.enabled === false
+        ? "Off"
+        : "On"
+      : undefined;
+  const fields =
+    thinkingValue === undefined
+      ? CONNECT_FIELDS
+      : [...CONNECT_FIELDS, THINKING_FIELD];
+  const visibleSelectedIndex = Math.min(selectedIndex, fields.length - 1);
   const urlPathWarning =
     visibleProtocol === undefined
       ? undefined
@@ -227,7 +246,10 @@ export function ConnectPanel({
       });
   };
 
-  const maybeSave = (nextDraft: ConnectDraft): void => {
+  const maybeSave = (
+    nextDraft: ConnectDraft,
+    thinkingEnabled?: boolean,
+  ): void => {
     const payload = buildPayload(nextDraft, clearedOverridesRef.current);
     if (payload.kind === "incomplete") {
       latestSaveKeyRef.current = null;
@@ -244,16 +266,27 @@ export function ConnectPanel({
       return;
     }
 
-    const payloadKey = JSON.stringify(payload.input);
+    const queued = pendingSaveRef.current?.input;
+    const reasoning =
+      thinkingEnabled !== undefined
+        ? { enabled: thinkingEnabled }
+        : queued && matchesDraftRoute(queued, nextDraft)
+          ? queued.reasoning
+          : undefined;
+    const input = reasoning ? { ...payload.input, reasoning } : payload.input;
+    const payloadKey = JSON.stringify(input);
     latestSaveKeyRef.current = payloadKey;
-    if (payloadKey === lastSavedPayloadKeyRef.current) {
+    if (
+      thinkingEnabled === undefined &&
+      payloadKey === lastSavedPayloadKeyRef.current
+    ) {
       pendingSaveRef.current = null;
       setSaveState(savedState(lastSavedWarningRef.current));
       return;
     }
 
     const save = {
-      input: payload.input,
+      input,
       key: payloadKey,
       ...(payload.input.apiKey === undefined
         ? {}
@@ -278,6 +311,23 @@ export function ConnectPanel({
         if (key.escape) {
           replaceEditingField(null);
           replaceEditValue("");
+          return;
+        }
+        if (activeEditingField === "thinking") {
+          if (isReturn) {
+            const nextValue = editValueRef.current;
+            replaceEditingField(null);
+            replaceEditValue("");
+            if (thinkingValue !== undefined && nextValue !== thinkingValue)
+              maybeSave(draftRef.current, nextValue === "On");
+          } else if (
+            key.upArrow ||
+            key.downArrow ||
+            key.pageUp ||
+            key.pageDown
+          ) {
+            replaceEditValue(editValueRef.current === "On" ? "Off" : "On");
+          }
           return;
         }
         if (isReturn) {
@@ -335,27 +385,20 @@ export function ConnectPanel({
         onClose();
         return;
       }
+      const index = Math.min(selectedIndexRef.current, fields.length - 1);
       if (key.downArrow || key.pageDown) {
-        replaceSelectedIndex(
-          (selectedIndexRef.current + 1) % CONNECT_FIELDS.length,
-        );
+        replaceSelectedIndex((index + 1) % fields.length);
         return;
       }
       if (key.upArrow || key.pageUp) {
-        replaceSelectedIndex(
-          (selectedIndexRef.current - 1 + CONNECT_FIELDS.length) %
-            CONNECT_FIELDS.length,
-        );
+        replaceSelectedIndex((index - 1 + fields.length) % fields.length);
         return;
       }
       if (isReturn) {
-        const selectedField = CONNECT_FIELDS[selectedIndexRef.current];
+        const selectedField = fields[index];
         replaceEditingField(selectedField.key);
         replaceEditValue(
-          selectedField.key === "interfaceProvider"
-            ? draftRef.current.interfaceProvider ||
-                inferInterfaceProvider(draftRef.current.baseUrl)
-            : draftRef.current[selectedField.key],
+          fieldValue(draftRef.current, selectedField.key, thinkingValue),
         );
       }
     },
@@ -364,7 +407,7 @@ export function ConnectPanel({
 
   const fieldRows =
     bodyRows === undefined
-      ? CONNECT_FIELDS.length
+      ? fields.length
       : Math.max(
           1,
           bodyRows -
@@ -373,35 +416,24 @@ export function ConnectPanel({
             (urlPathWarning ? 1 : 0) -
             (currentModel?.reasoningNotice ? 1 : 0),
         );
-  const fieldStart = Math.max(0, selectedIndex - fieldRows + 1);
-  const normalizedDraftUrl = /[?#]/u.test(draft.baseUrl)
-    ? draft.baseUrl
-    : draft.baseUrl.replace(/\/+$/u, "");
-  const contextModel =
-    currentModel?.model === draft.model &&
-    currentModel.provider === draft.provider &&
-    (currentModel.baseUrl === draft.baseUrl ||
-      currentModel.baseUrl === normalizedDraftUrl) &&
-    currentModel.interfaceProvider ===
-      (draft.interfaceProvider || inferInterfaceProvider(draft.baseUrl))
-      ? currentModel
-      : undefined;
+  const fieldStart = Math.max(0, visibleSelectedIndex - fieldRows + 1);
   return (
     <Box flexDirection="column">
       <Box flexDirection="column" marginTop={bodyRows === undefined ? 1 : 0}>
-        {CONNECT_FIELDS.slice(fieldStart, fieldStart + fieldRows).map(
-          (field, index) => (
+        {fields
+          .slice(fieldStart, fieldStart + fieldRows)
+          .map((field, index) => (
             <ConnectFieldRow
               draft={draft}
               contextModel={contextModel}
               editValue={editValue}
               editingField={editingField}
               field={field}
-              isSelected={fieldStart + index === selectedIndex}
+              isSelected={fieldStart + index === visibleSelectedIndex}
               key={field.key}
+              thinkingValue={thinkingValue}
             />
-          ),
-        )}
+          ))}
       </Box>
       {editingField === "interfaceProvider" ? (
         <Box flexDirection="column" marginLeft={2}>
@@ -437,8 +469,7 @@ export function ConnectPanel({
       {bodyRows !== undefined ? (
         <Text dimColor wrap="truncate-end">
           ↑↓ fields · Enter edit · Esc back · {fieldStart + 1}–
-          {Math.min(CONNECT_FIELDS.length, fieldStart + fieldRows)}/
-          {CONNECT_FIELDS.length}
+          {Math.min(fields.length, fieldStart + fieldRows)}/{fields.length}
         </Text>
       ) : null}
       <Box
@@ -459,6 +490,7 @@ function ConnectFieldRow({
   editingField,
   field,
   isSelected,
+  thinkingValue,
 }: {
   readonly draft: ConnectDraft;
   readonly contextModel?: UiCurrentModelConfig;
@@ -466,15 +498,14 @@ function ConnectFieldRow({
   readonly editingField: ConnectFieldKey | null;
   readonly field: ConnectField;
   readonly isSelected: boolean;
+  readonly thinkingValue?: string;
 }): ReactElement {
   const theme = useTheme();
   const compact = useContext(OverlayBodyRowsContext) !== undefined;
   const isEditing = editingField === field.key;
   const rawValue = isEditing
     ? editValue
-    : field.key === "interfaceProvider"
-      ? draft.interfaceProvider || inferInterfaceProvider(draft.baseUrl)
-      : draft[field.key];
+    : fieldValue(draft, field.key, thinkingValue);
   const displayValue = field.secret ? maskSecret(rawValue) : rawValue;
   // An empty token field shows what it falls back to, like a placeholder.
   let automatic: string | undefined;
@@ -517,7 +548,8 @@ function ConnectFieldRow({
         </>
       )}
       {isEditing ? <Text>▏ [editing]</Text> : null}
-      {isEditing && field.key === "interfaceProvider" ? (
+      {isEditing &&
+      (field.key === "interfaceProvider" || field.key === "thinking") ? (
         <Text dimColor> ↑/↓ choose · Enter commit · Esc cancel</Text>
       ) : null}
     </Text>
@@ -660,7 +692,7 @@ function parseOptionalPositiveInteger(
 
 function updateDraft(
   draft: ConnectDraft,
-  field: ConnectFieldKey,
+  field: keyof ConnectDraft,
   value: string,
 ): ConnectDraft {
   const trimmedValue = value.trim();
@@ -677,6 +709,35 @@ function updateDraft(
     ...draft,
     [field]: trimmedValue,
   };
+}
+
+function fieldValue(
+  draft: ConnectDraft,
+  field: ConnectFieldKey,
+  thinkingValue?: string,
+): string {
+  if (field === "thinking") return thinkingValue ?? "";
+  if (field === "interfaceProvider")
+    return draft.interfaceProvider || inferInterfaceProvider(draft.baseUrl);
+  return draft[field];
+}
+
+function matchesDraftRoute(
+  current: Pick<
+    UiConnectModelInput,
+    "provider" | "baseUrl" | "model" | "interfaceProvider"
+  >,
+  draft: ConnectDraft,
+): boolean {
+  const normalize = (url: string): string =>
+    /[?#]/u.test(url) ? url : url.replace(/\/+$/u, "");
+  return (
+    current.model === draft.model &&
+    current.provider === draft.provider &&
+    normalize(current.baseUrl) === normalize(draft.baseUrl) &&
+    current.interfaceProvider ===
+      (draft.interfaceProvider || inferInterfaceProvider(draft.baseUrl))
+  );
 }
 
 function inferInterfaceProvider(

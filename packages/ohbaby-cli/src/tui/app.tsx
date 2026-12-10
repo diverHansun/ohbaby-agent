@@ -1595,7 +1595,8 @@ export function OhbabyTerminalApp({
               client={client}
               contextWindowUsage={activeContextWindowUsage}
               onClose={closeCommandPanel}
-              onEffortSelect={async (reasoning) => {
+              onEffortSelect={async ({ effort }) => {
+                const reasoning = { effort };
                 if (activeSessionId === null) {
                   const model = await client.getCurrentModel(
                     pendingModelEntryId === null

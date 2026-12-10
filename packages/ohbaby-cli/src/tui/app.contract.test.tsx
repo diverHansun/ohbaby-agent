@@ -3882,7 +3882,7 @@ describe("OhbabyTerminalApp", () => {
     await flush();
     expect(client.updateSessionReasoning).toHaveBeenCalledWith({
       sessionId: "session_1",
-      reasoning: { enabled: true, effort: "high" },
+      reasoning: { effort: "high" },
     });
     expect(client.executeCommand).not.toHaveBeenCalled();
     app.unmount();
@@ -3940,7 +3940,7 @@ describe("OhbabyTerminalApp", () => {
     });
     expect(client.submitPromptAccepted).toHaveBeenCalledWith(
       "hello",
-      expect.objectContaining({ reasoning: { enabled: true, effort: "high" } }),
+      expect.objectContaining({ reasoning: { effort: "high" } }),
     );
     app.unmount();
   });
@@ -3987,7 +3987,7 @@ describe("OhbabyTerminalApp", () => {
     await flush();
     expect(client.updateSessionReasoning).toHaveBeenCalledWith({
       sessionId: "session_1",
-      reasoning: { enabled: true, effort: "medium" },
+      reasoning: { effort: "medium" },
     });
     app.unmount();
   });
@@ -3997,19 +3997,19 @@ describe("OhbabyTerminalApp", () => {
       name: "the entry's high default",
       entryDefault: { enabled: true, effort: "high" },
       preference: undefined,
-      expected: { enabled: true, effort: "high" },
+      expected: { effort: "high" },
     },
     {
       name: "the entry's disabled default",
       entryDefault: { enabled: false, effort: "high" },
       preference: undefined,
-      expected: { enabled: false },
+      expected: undefined,
     },
     {
-      name: "the session's enabled override of the disabled entry",
+      name: "the disabled entry even with a legacy session enable override",
       entryDefault: { enabled: false, effort: "high" },
-      preference: { enabled: true },
-      expected: { enabled: true, effort: "high" },
+      preference: { enabled: true, effort: "low" },
+      expected: undefined,
     },
   ])(
     "/effort starts at $name",
@@ -4048,15 +4048,24 @@ describe("OhbabyTerminalApp", () => {
       await flush();
       app.stdin.write("/effort");
       app.stdin.write("\r");
-      await waitForFrame(app, (frame) => frame.includes("Enter save"));
+      await waitForFrame(app, (frame) =>
+        frame.includes(
+          expected ? "Enter save" : "Thinking is off for this model.",
+        ),
+      );
       await settleConnectInput();
       app.stdin.write("\r");
-      await vi.waitFor(() => {
-        expect(client.updateSessionReasoning).toHaveBeenCalledWith({
-          sessionId: "session_1",
-          reasoning: expected,
+      if (expected) {
+        await vi.waitFor(() => {
+          expect(client.updateSessionReasoning).toHaveBeenCalledWith({
+            sessionId: "session_1",
+            reasoning: expected,
+          });
         });
-      });
+      } else {
+        await flush();
+        expect(client.updateSessionReasoning).not.toHaveBeenCalled();
+      }
       app.unmount();
     },
   );

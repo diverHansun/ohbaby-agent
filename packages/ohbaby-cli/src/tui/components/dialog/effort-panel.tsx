@@ -10,7 +10,7 @@ import { useTheme } from "../../theme/index.js";
 
 interface EffortChoice {
   readonly label: string;
-  readonly reasoning: UiReasoningConfig;
+  readonly reasoning: { readonly effort: string };
 }
 
 export interface EffortPanelProps {
@@ -25,17 +25,16 @@ export interface EffortPanelProps {
 }
 
 function choicesFor(view: UiReasoningCapabilityView): readonly EffortChoice[] {
-  if (view.status !== "identified" || view.mode === "none") return [];
-  const choices: EffortChoice[] =
-    view.mode === "effort"
-      ? view.efforts.map((effort) => ({
-          label: effort,
-          reasoning: { enabled: true, effort },
-        }))
-      : [{ label: "On", reasoning: { enabled: true } }];
-  if (view.supportsDisabled)
-    choices.push({ label: "Off", reasoning: { enabled: false } });
-  return choices;
+  if (
+    view.status !== "identified" ||
+    view.mode !== "effort" ||
+    view.default?.enabled === false
+  )
+    return [];
+  return view.efforts.map((effort) => ({
+    label: effort,
+    reasoning: { effort },
+  }));
 }
 
 export function EffortPanel({
@@ -49,6 +48,7 @@ export function EffortPanel({
 }: EffortPanelProps): ReactElement {
   const theme = useTheme();
   const [notice, setNotice] = useState<string | undefined>();
+  const [canTurnOnInConnect, setCanTurnOnInConnect] = useState(false);
   const [view, setView] = useState<UiReasoningCapabilityView | null>(null);
   const [current, setCurrent] = useState<UiReasoningConfig | null>(
     pendingReasoning,
@@ -82,15 +82,25 @@ export function EffortPanel({
           const preference = sessionId
             ? (sessionReasoning ?? null)
             : pendingReasoning;
-          const active = { ...capability.default, ...preference };
+          const effort = preference?.effort ?? capability.default?.effort;
           const options = choicesFor(capability);
-          const index = options.findIndex((option) =>
-            active.enabled === false
-              ? option.reasoning.enabled === false
-              : option.reasoning.enabled !== false &&
-                option.reasoning.effort === active.effort,
+          const index = options.findIndex(
+            (option) => option.reasoning.effort === effort,
           );
           setView(capability);
+          setCanTurnOnInConnect(model?.source === "default");
+          if (
+            model?.source === "explicit" &&
+            capability.default?.enabled === false
+          ) {
+            void client.getCurrentModel().then(
+              (active) => {
+                if (!cancelled && request === generation)
+                  setCanTurnOnInConnect(active?.id === model.id);
+              },
+              () => undefined,
+            );
+          }
           setNotice(model?.reasoningNotice);
           setCurrent(preference);
           selectedIndexRef.current = Math.max(0, index);
@@ -160,7 +170,13 @@ export function EffortPanel({
         <Text dimColor>Loading reasoning options...</Text>
       ) : null}
       {view?.status === "unknown" ? <Text dimColor>unknown</Text> : null}
-      {view?.status === "identified" && choices.length === 0 ? (
+      {view?.default?.enabled === false ? (
+        <Text dimColor>
+          Thinking is off for this model.
+          {canTurnOnInConnect ? " Turn it on in /connect." : ""}
+        </Text>
+      ) : view?.mode === "binary" ||
+        (view?.status === "identified" && choices.length === 0) ? (
         <Text dimColor>No reasoning levels for this model.</Text>
       ) : null}
       {choices.map((choice, index) => (
@@ -170,10 +186,7 @@ export function EffortPanel({
         >
           {index === selectedIndex ? "> " : "  "}
           {choice.label}
-          {current?.enabled === choice.reasoning.enabled &&
-          current?.effort === choice.reasoning.effort
-            ? " (saved)"
-            : ""}
+          {current?.effort === choice.reasoning.effort ? " (saved)" : ""}
         </Text>
       ))}
       {choices.length > 0 ? (

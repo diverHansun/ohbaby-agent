@@ -1,5 +1,10 @@
 import { render } from "ink-testing-library";
-import type { CoreAPI, UiEventHandler } from "ohbaby-sdk";
+import type {
+  CoreAPI,
+  UiConnectModelInput,
+  UiCurrentModelConfig,
+  UiEventHandler,
+} from "ohbaby-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectPanel } from "./connect-panel.js";
 
@@ -52,6 +57,103 @@ describe("ConnectPanel protocols", () => {
       app.unmount();
     }
   });
+  it.each(["baseUrl", "model"] as const)(
+    "keeps Thinking on its own route when editing %s",
+    async (field) => {
+      let handler: UiEventHandler = () => undefined;
+      let current: UiCurrentModelConfig = {
+        id: "fixture",
+        source: "default",
+        provider: "fixture",
+        model: "model",
+        baseUrl: "https://fixture.test/v1",
+        interfaceProvider: "openai-compatible",
+        effectiveContextWindowTokens: 100000,
+        effectiveMaxOutputTokens: 32768,
+        contextDiscovery: { status: "identified" },
+        reasoning: {
+          mode: "effort",
+          status: "identified",
+          supportsDisabled: true,
+          efforts: ["low", "high"],
+          default: { enabled: true },
+        },
+      };
+      const connectModel = vi.fn((_input: UiConnectModelInput) =>
+        Promise.resolve({ saved: true }),
+      );
+      const probeModelContextWindow = vi.fn();
+      const client = {
+        connectModel,
+        getCurrentModel: () => Promise.resolve(current),
+        probeModelContextWindow,
+      } as unknown as CoreAPI;
+      const app = render(
+        <ConnectPanel
+          client={client}
+          subscribeEvents={(next) => {
+            handler = next;
+            return (): void => undefined;
+          }}
+          onClose={vi.fn()}
+          runtime={{ kind: "idle" }}
+        />,
+      );
+      try {
+        await until(() => /Thinking\s+On/.test(app.lastFrame() ?? ""));
+        if (field === "model") {
+          // An explicit switch edit on the old route must not leak either.
+          await key(app, "\u001b[A");
+          await key(app, "\r");
+          await key(app, "\u001b[B");
+          await key(app, "\r");
+          expect(connectModel.mock.calls[0]?.[0].reasoning).toEqual({
+            enabled: false,
+          });
+          current = {
+            ...current,
+            reasoning: {
+              status: "identified",
+              mode: "effort",
+              supportsDisabled: true,
+              efforts: ["low", "high"],
+              default: { enabled: false },
+            },
+          };
+          handler({ type: "model.invalidated" });
+          await until(() => /Thinking\s+Off/.test(app.lastFrame() ?? ""));
+          for (let index = 0; index < 4; index++) await key(app, "\u001b[A");
+        } else {
+          await key(app, "\u001b[B");
+        }
+        await key(app, "\r");
+        await key(app, field === "baseUrl" ? "/next" : "-next");
+        expect(app.lastFrame()).not.toContain("Thinking");
+        await key(app, "\r");
+        const routed = connectModel.mock.lastCall?.[0];
+        expect(routed).not.toHaveProperty("reasoning");
+        expect(routed?.[field]).toBe(
+          field === "baseUrl" ? "https://fixture.test/v1/next" : "model-next",
+        );
+        current = {
+          ...current,
+          [field]: routed?.[field],
+          reasoning: {
+            status: "detecting",
+            mode: "binary",
+            supportsDisabled: false,
+            efforts: [],
+            default: { enabled: false },
+          },
+        };
+        handler({ type: "model.invalidated" });
+        await until(() => /Thinking\s+Off/.test(app.lastFrame() ?? ""));
+        expect(probeModelContextWindow).not.toHaveBeenCalled();
+      } finally {
+        app.unmount();
+      }
+    },
+  );
 
   it("refreshes automatic evidence without replacing an in-progress override draft", async () => {
     let handler: UiEventHandler = () => undefined;

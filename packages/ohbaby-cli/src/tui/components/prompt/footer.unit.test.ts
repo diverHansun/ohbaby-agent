@@ -42,57 +42,40 @@ describe("footer current configuration", () => {
       footerEffort(
         {
           ...model,
-          reasoning: {
-            status: "identified",
-            mode: "binary",
-            efforts: [],
-            supportsDisabled: true,
-          },
-        },
-        { enabled: false },
-      ),
-    ).toBe("off");
-    expect(
-      footerEffort(
-        {
-          ...model,
-          reasoning: { status: "identified", mode: "binary", efforts: [] },
-        },
-        { enabled: true },
-      ),
-    ).toBe("on");
-    expect(
-      footerEffort(
-        {
-          ...model,
           reasoning: { status: "identified", mode: "effort", efforts: ["low"] },
         },
         { effort: "high" },
       ),
     ).toBe("unknown");
   });
-  it("does not claim incompatible explicit effort is binary on", () => {
-    const binary = {
-      ...model,
-      reasoning: {
-        status: "identified" as const,
-        mode: "binary" as const,
-        efforts: [],
-      },
-    };
-    expect(footerEffort(binary, { enabled: true, effort: "high" })).toBe(
-      "unknown",
-    );
-    expect(
-      footerEffort(
-        {
-          ...binary,
-          reasoning: { ...binary.reasoning, default: { enabled: true } },
-        },
-        { enabled: true, effort: "high" },
-      ),
-    ).toBe("on");
-  });
+  it.each([
+    {
+      status: "identified",
+      mode: "effort",
+      efforts: ["low", "high"],
+      default: { enabled: false, effort: "low" },
+    },
+    {
+      status: "identified",
+      mode: "binary",
+      efforts: [],
+      default: { enabled: true },
+    },
+  ] as const)(
+    "omits the effort and separator when the model has no active effort setting",
+    (reasoning) => {
+      const current = { ...model, reasoning };
+      const preference = { effort: "high" };
+      expect(footerEffort(current, preference)).toBeUndefined();
+      expect(
+        formatFooterRows({
+          width: 80,
+          model: current,
+          reasoning: preference,
+        })[1],
+      ).toMatch(/^claude-opus-5\.5\s+—$/);
+    },
+  );
   it.each([120, 80, 60, 12])("bounds both rows at %i columns", (width) => {
     const rows = formatFooterRows({
       width,

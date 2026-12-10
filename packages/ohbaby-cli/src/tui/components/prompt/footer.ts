@@ -28,18 +28,14 @@ export function sameFooterModel(
 export function footerEffort(
   model: UiCurrentModelConfig | null | undefined,
   preference?: UiReasoningConfig | null,
-): string {
+): string | undefined {
   const view = model?.reasoning;
+  if (view?.default?.enabled === false || view?.mode === "binary")
+    return undefined;
   if (view?.status !== "identified") return "unknown";
   if (view.mode === "none") return "n/a";
   const resolve = (choice?: UiReasoningConfig | null): string | undefined => {
     if (!choice) return undefined;
-    if (choice.enabled === false)
-      return view.supportsDisabled ? "off" : undefined;
-    if (view.mode === "binary")
-      return choice.effort === undefined && choice.enabled === true
-        ? "on"
-        : undefined;
     if (
       view.mode === "effort" &&
       choice.effort &&
@@ -73,14 +69,15 @@ export function formatFooterRows(input: {
     ? `${executionModeLabel(input.permission.mode)} · ${permissionLevelLabel(input.permission.level)}`
     : "unknown";
   const effort = footerEffort(input.model, input.reasoning);
+  const effortSuffix = effort ? ` · ${effort}` : "";
   return [
     pair(project, permission, width, true),
     pair(
-      `${input.model?.model.trim() ? input.model.model : "unknown"} · ${effort}`,
+      `${input.model?.model.trim() ? input.model.model : "unknown"}${effortSuffix}`,
       input.usage?.trim() ? input.usage : "—",
       width,
       false,
-      ` · ${effort}`,
+      effortSuffix,
     ),
   ];
 }
