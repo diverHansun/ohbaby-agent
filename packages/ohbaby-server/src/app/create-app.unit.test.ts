@@ -3613,6 +3613,7 @@ describe("createDaemonServerApp", () => {
           baseUrl: "https://open.bigmodel.cn/api/paas/v4",
           model: "glm-4.7",
           provider: "zhipu",
+          reasoning: { enabled: false },
         }),
         headers: clientHeaders,
         method: "POST",
@@ -3632,6 +3633,7 @@ describe("createDaemonServerApp", () => {
           interfaceProvider: "openai-compatible",
           model: "glm-4.7",
           provider: "zhipu",
+          reasoning: { enabled: false },
         },
       ]);
 
@@ -5413,7 +5415,7 @@ it("validates session reasoning and forwards raw choices through REST", async ()
       headers,
       body: JSON.stringify({ clientId: "reasoning-client" }),
     });
-    for (const reasoning of [{ effort: "medium" }, null]) {
+    for (const reasoning of [{ enabled: false, effort: "low" }, null]) {
       const response = await handle.app.request("/v1/sessions/s/reasoning", {
         method: "PATCH",
         headers,
@@ -5435,7 +5437,7 @@ it("validates session reasoning and forwards raw choices through REST", async ()
       expect(response.status).toBe(400);
     }
     expect(update.mock.calls).toEqual([
-      [{ sessionId: "s", reasoning: { effort: "medium" } }],
+      [{ sessionId: "s", reasoning: { enabled: false, effort: "low" } }],
       [{ sessionId: "s", reasoning: null }],
     ]);
   } finally {

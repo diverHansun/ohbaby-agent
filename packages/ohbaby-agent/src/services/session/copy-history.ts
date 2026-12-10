@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { normalizeSessionReasoning } from "../../adapters/ui-inprocess/session-reasoning.js";
 import { SUMMARY_AGENT_NAME } from "../../core/context/constants.js";
 import {
   isContextSummaryPart,
@@ -318,7 +319,7 @@ export function copySessionHistory(
     messages.length,
     lastMessageAt,
     JSON.stringify({
-      reasoning,
+      reasoning: normalizeSessionReasoning(reasoning),
       modelEntryId,
       childrenIds: [],
       isSubagent: false,

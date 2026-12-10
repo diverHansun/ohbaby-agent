@@ -62,6 +62,24 @@ describe("shared exact metadata discovery", () => {
     expect(urls[1]).toContain("after=other");
   });
   const full = { mode: "binary", wire: "thinking", supportsDisabled: true };
+  it("detects Magpie's Off value without an active request", async () => {
+    const fetch = vi.fn(async () =>
+      Response.json({
+        data: [
+          { id: "exact", reasoning_levels: ["none", "low", "high", "xhigh"] },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    expect((await probeContextWindow(input)).reasoningCapabilities).toEqual({
+      mode: "effort",
+      wire: "openai",
+      supportsDisabled: true,
+      efforts: ["low", "high", "xhigh"],
+      effortOrder: ["low", "high", "xhigh"],
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it.each([
     [
       {
@@ -69,6 +87,7 @@ describe("shared exact metadata discovery", () => {
         supported_reasoning_levels: [{ effort: "other" }],
       },
       ["Flash", "high"],
+      true,
     ],
     [
       {
@@ -77,10 +96,19 @@ describe("shared exact metadata discovery", () => {
           "wrong",
           {},
           { effort: " ULTra " },
-          { effort: "off" },
+          { effort: " OFF " },
         ],
       },
       ["ULTra"],
+      true,
+    ],
+    [
+      {
+        reasoning_levels: ["none", "DISABLED"],
+        supported_reasoning_levels: [{ effort: "low" }],
+      },
+      ["low"],
+      false,
     ],
     [
       {
@@ -88,10 +116,11 @@ describe("shared exact metadata discovery", () => {
         supported_reasoning_levels: [{ effort: "high" }],
       },
       ["minimal"],
+      false,
     ],
   ] as const)(
     "reads the first usable catalog list in upstream order",
-    async (fields, efforts) => {
+    async (fields, efforts, supportsDisabled) => {
       vi.stubGlobal("fetch", async () =>
         Response.json({ data: [{ id: "exact", ...fields }] }),
       );
@@ -101,7 +130,7 @@ describe("shared exact metadata discovery", () => {
       ).toEqual({
         mode: "effort",
         wire: "anthropic-adaptive",
-        supportsDisabled: false,
+        supportsDisabled,
         efforts,
         effortOrder: efforts,
       });

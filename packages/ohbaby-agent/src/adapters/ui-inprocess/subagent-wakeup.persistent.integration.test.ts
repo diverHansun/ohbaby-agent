@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { DatabaseSubagentExecutionStore } from "../../agents/subagents/execution
 import { closeDatabase, getDatabase } from "../../services/database/index.js";
 import { createPersistentUiBackendClient } from "../ui-persistent.js";
 import { DatabaseCurrentRunInputStore } from "../../runtime/prompt-scheduler/current-run-inputs.js";
+import { createDatabaseSessionStore } from "../../services/session/database-store.js";
 
 function stream(
   events: InterfaceProviderStreamEvent[],
@@ -36,7 +37,10 @@ it.each([
     const directory = await mkdtemp(join(tmpdir(), "subagent-delivery-"));
     const workdir = join(directory, "current-project");
     await mkdir(workdir);
-    vi.stubEnv("OHBABY_HOME", join(directory, "home"));
+    const home = join(directory, "home");
+    await mkdir(home);
+    vi.stubEnv("OHBABY_HOME", home);
+    vi.stubEnv("SUBAGENT_WAKEUP_FIXTURE_KEY", "fake");
     let releaseChild!: () => void;
     const childGate = new Promise<void>((resolve) => {
       releaseChild = resolve;
@@ -47,6 +51,7 @@ it.each([
     });
     let preparing = false;
     const parentRequests: InterfaceProviderRequest[] = [];
+    const childRequests: InterfaceProviderRequest[] = [];
     const llm: LLMClientInstance<{ kind: "fake" }> = {
       config: {
         provider: "fake",
@@ -61,9 +66,10 @@ it.each([
             model: "fake-model",
             contextWindowTokens: 128000,
             reasoningCapabilities: {
-              mode: "none",
-              wire: "none",
+              mode: "effort",
+              wire: "openai",
               supportsDisabled: true,
+              efforts: ["medium", "high"],
             },
           },
         ],
@@ -80,7 +86,8 @@ it.each([
             return stream([
               { textDelta: "Background delivery", finishReason: "stop" },
             ]);
-          if (prompt.includes("You are a focused subagent"))
+          if (prompt.includes("You are a focused subagent")) {
+            childRequests.push(request);
             return (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
               await new Promise<void>((resolve, reject) => {
                 void childGate.then(resolve);
@@ -98,6 +105,7 @@ it.each([
                 finishReason: "stop" as const,
               };
             })();
+          }
           parentRequests.push(request);
           if (parentRequests.length === 1)
             return stream([
@@ -129,13 +137,35 @@ it.each([
         },
       },
     };
+    await writeFile(
+      join(home, "model.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        activeProfileId: "fake",
+        subagentModel: { entryId: "fake", reasoning: { enabled: false } },
+        models: [
+          {
+            id: "fake",
+            provider: llm.config.provider,
+            model: llm.config.model,
+            apiKeyEnv: "SUBAGENT_WAKEUP_FIXTURE_KEY",
+            baseUrl: llm.config.baseUrl,
+            interfaceProvider: llm.config.interfaceProvider,
+            contextWindowTokens: 128000,
+            maxOutputTokens: llm.config.maxTokens,
+            reasoningCapabilities:
+              llm.config.modelProfiles?.[0].reasoningCapabilities,
+          },
+        ],
+      }),
+    );
     const open = (): ReturnType<typeof createPersistentUiBackendClient> =>
       createPersistentUiBackendClient({
         dbPath: join(directory, "agent.db"),
         storageRoot: join(directory, "storage"),
         workdir,
         enableSnapshots: false,
-        llmClient: llm,
+        createLLMClient: (config) => Promise.resolve({ ...llm, config }),
         agentManager: new AgentManager({
           registry: new AgentRegistry({
             configLoader: (): { agents: Record<string, never> } => ({
@@ -183,6 +213,12 @@ it.each([
       expect(parentRequests).toHaveLength(2);
       const initialSessionId = (await client.getSnapshot()).activeSessionId;
       assert(initialSessionId);
+      await vi.waitFor(() => {
+        expect(childRequests[0]?.reasoning?.mode).toBe("disabled");
+      });
+      await createDatabaseSessionStore({ db }).update(initialSessionId, {
+        reasoning: { enabled: false, effort: "high" },
+      });
       if (stopAt === "shutdown") {
         const rootSessionId = (await client.getSnapshot()).activeSessionId;
         assert(rootSessionId);
@@ -301,6 +337,10 @@ it.each([
       expect(JSON.stringify(parentRequests[2]?.messages)).toContain(
         stopAt === "shutdown" ? "service-shutdown" : "CHILD-DELIVERY-RESULT",
       );
+      expect(parentRequests[2]?.reasoning).toMatchObject({
+        mode: "effort",
+        effort: "high",
+      });
       const rootSessionId = initialSessionId;
       const executions = new DatabaseSubagentExecutionStore({ db });
       await vi.waitFor(async () => {

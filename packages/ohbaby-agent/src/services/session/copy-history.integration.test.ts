@@ -318,10 +318,12 @@ describe("copySessionHistory", () => {
     await store.update(main, {
       executionMode: "plan",
       permissionLevel: "full-access",
+      reasoning: { enabled: false, effort: "high" },
     });
     const fork = await forkSession(db, { sessionId: main }, "/next");
     const side = await openSideChat(db, main, "/next", Date.now);
     for (const copy of [fork, side]) {
+      expect((await store.get(copy.id))?.reasoning).toEqual({ effort: "high" });
       expect(store.readSettings(copy.id)).toEqual({
         mode: "auto",
         level: "default",

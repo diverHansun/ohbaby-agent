@@ -186,6 +186,7 @@ export function createOpenApiDocument(
         apiKey,
         contextWindowTokens: nullableOverride,
         maxOutputTokens: nullableOverride,
+        reasoning: ref("ReasoningConfig"),
       },
     },
     CurrentModelConfig: {
@@ -863,7 +864,11 @@ export function createOpenApiDocument(
                   description:
                     "Overrides this submission; a new session also saves it as its model.",
                 },
-                reasoning: ref("ReasoningConfig"),
+                reasoning: {
+                  ...ref("ReasoningConfig"),
+                  description:
+                    "Overrides effort only. enabled is ignored; thinking is controlled by the model setting.",
+                },
               },
             },
           },
@@ -1201,6 +1206,8 @@ export function createOpenApiDocument(
       "/v1/sessions/{id}/reasoning": {
         patch: {
           summary: "Save session reasoning preference",
+          description:
+            "Saves effort only. enabled is ignored; thinking is controlled by the model setting.",
           requestBody: {
             content: {
               "application/json": {

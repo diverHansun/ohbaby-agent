@@ -75,7 +75,10 @@ import { createInProcessUiBackendClient } from "./ui-inprocess.js";
 import { noticeFromInstructionWarning } from "./ui-runtime/prompt-context.js";
 import { InMemoryCurrentRunInputStore } from "../runtime/prompt-scheduler/current-run-inputs.js";
 import { createHostLocalSandboxManager } from "./ui-runtime/host-local-environment.js";
+import { InMemoryShellJobStore } from "../shell-jobs/store.js";
+import { shellJobFixture } from "../shell-jobs/fixtures/shell-job.js";
 import { reloadLLMConfig } from "../config/index.js";
+import type { ModelDocument } from "../config/llm/model-document.js";
 import * as contextModule from "../core/context/index.js";
 import type { ContextManager, PreparedStep } from "../core/context/index.js";
 import {
@@ -2366,6 +2369,7 @@ describe("createInProcessUiBackendClient", () => {
     const previousUserProfile = process.env.USERPROFILE;
     const previousApiKey = process.env.ZENMUX_API_KEY;
     const previousFetch = globalThis.fetch;
+    let client: ReturnType<typeof createInProcessUiBackendClient> | undefined;
 
     try {
       process.env.HOME = homeDir;
@@ -2389,7 +2393,7 @@ describe("createInProcessUiBackendClient", () => {
         "utf-8",
       );
 
-      const client = createInProcessUiBackendClient({
+      client = createInProcessUiBackendClient({
         projectDirectory: projectRoot,
       });
       const events: UiEvent[] = [];
@@ -2397,14 +2401,18 @@ describe("createInProcessUiBackendClient", () => {
         events.push(event);
       });
 
-      const result = await client.connectModel({
+      const connection = {
         apiKey: "sk-connect-contract",
         apiKeyEnv: "ZENMUX_API_KEY",
         baseUrl: "https://zenmux.example/v1/",
-        interfaceProvider: "openai-compatible",
+        interfaceProvider: "openai-compatible" as const,
         maxOutputTokens: 8192,
         model: "anthropic/claude-sonnet-4.6",
         provider: "zenmux",
+      };
+      const result = await client.connectModel({
+        ...connection,
+        reasoning: { enabled: false },
       });
 
       const globalEnvPath = join(homeDir, ".ohbaby", ".env");
@@ -2437,6 +2445,7 @@ describe("createInProcessUiBackendClient", () => {
         model: "anthropic/claude-sonnet-4.6",
         maxOutputTokens: 8192,
         provider: "zenmux",
+        reasoning: { enabled: false },
       });
       expect(
         (modelJson.models as Record<string, unknown>[]).find(
@@ -2463,7 +2472,38 @@ describe("createInProcessUiBackendClient", () => {
       expect(events.some((event) => event.type === "model.invalidated")).toBe(
         true,
       );
+      await client.connectModel(connection);
+      const readModels = async (): Promise<ModelDocument> =>
+        JSON.parse(await readFile(modelJsonPath, "utf-8")) as ModelDocument;
+      const activeEntry = (
+        document: ModelDocument,
+      ): ModelDocument["models"][number] => {
+        const entry = document.models.find(
+          ({ id }) => id === document.activeProfileId,
+        );
+        if (!entry) throw new Error("Expected active connection");
+        return entry;
+      };
+      const afterReconnect = await readModels();
+      const saved = activeEntry(afterReconnect);
+      expect(saved.reasoning).toEqual({ enabled: false });
+      saved.reasoning = { enabled: false, effort: "stale" };
+      saved.reasoningCapabilities = {
+        mode: "effort",
+        wire: "openai",
+        supportsDisabled: true,
+        efforts: ["low", "high"],
+      };
+      await writeFile(modelJsonPath, JSON.stringify(afterReconnect));
+      await client.connectModel({
+        ...connection,
+        reasoning: { enabled: true },
+      });
+      expect(activeEntry(await readModels()).reasoning).toEqual({
+        enabled: true,
+      });
     } finally {
+      await client?.dispose();
       if (previousHome === undefined) {
         delete process.env.HOME;
       } else {
@@ -7858,7 +7898,13 @@ describe("createInProcessUiBackendClient", () => {
 
   it("executes /goal through the in-process command bridge and goal driver", async () => {
     const requests: InterfaceProviderRequest[] = [];
+    const stateStore = createInMemoryUiStateStore({
+      ...createInitialSnapshotWithTwoSessions(),
+      activeSessionId: null,
+      sessions: [],
+    });
     const client = createInProcessUiBackendClient({
+      stateStore,
       llmClient: createSequentialFakeLLMClient(
         [
           [
@@ -7870,6 +7916,20 @@ describe("createInProcessUiBackendClient", () => {
           [{ textDelta: "Goal complete.", finishReason: "stop" }],
         ],
         requests,
+        {
+          modelProfiles: [
+            {
+              model: "fake-model",
+              contextWindowTokens: 128000,
+              reasoningCapabilities: {
+                mode: "effort",
+                wire: "openai",
+                supportsDisabled: true,
+                efforts: ["medium", "high"],
+              },
+            },
+          ],
+        },
       ),
     });
     const events: UiEvent[] = [];
@@ -7884,6 +7944,17 @@ describe("createInProcessUiBackendClient", () => {
       raw: "/new",
       rawArgs: "",
       surface: "tui",
+    });
+    const readSnapshot = stateStore.readSnapshot.bind(stateStore);
+    vi.spyOn(stateStore, "readSnapshot").mockImplementation(async () => {
+      const snapshot = await readSnapshot();
+      return {
+        ...snapshot,
+        sessions: snapshot.sessions.map((session) => ({
+          ...session,
+          reasoning: { enabled: false, effort: "high" },
+        })),
+      };
     });
 
     const completed = waitForUiEvent(
@@ -7905,6 +7976,10 @@ describe("createInProcessUiBackendClient", () => {
     });
     await completed;
 
+    expect(requests[0]?.reasoning).toMatchObject({
+      mode: "effort",
+      effort: "high",
+    });
     expect(requests[0]?.tools?.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["GetGoal", "UpdateGoal"]),
     );
@@ -11699,7 +11774,7 @@ function createNumericClock(startAt: number): () => number {
   };
 }
 
-it("persists explicit reasoning when the first prompt creates a session", async () => {
+it("persists only effort when the first prompt creates a session", async () => {
   const requests: InterfaceProviderRequest[] = [];
   const client = createInProcessUiBackendClient({
     initialSnapshot: {
@@ -11731,20 +11806,20 @@ it("persists explicit reasoning when the first prompt creates a session", async 
   });
   try {
     const receipt = await client.submitPromptAccepted("first", {
-      reasoning: { enabled: true, effort: "high" },
+      reasoning: { enabled: false, effort: "low" },
     });
     expect(
       (await client.getSnapshot()).sessions.find(
         (session) => session.id === receipt.sessionId,
       )?.reasoning,
-    ).toEqual({ enabled: true, effort: "high" });
+    ).toEqual({ effort: "low" });
     await client.waitForPrompt(receipt.promptId);
     await client.submitPromptAndWait("second", {
       sessionId: receipt.sessionId,
     });
     expect(requests.map((request) => request.reasoning?.effort)).toEqual([
-      "high",
-      "high",
+      "low",
+      "low",
     ]);
   } finally {
     await client.dispose();
@@ -11786,7 +11861,7 @@ it("persists first-prompt reasoning in an already created empty session", async 
       (await client.getSnapshot()).sessions.find(
         (session) => session.id === receipt.sessionId,
       )?.reasoning,
-    ).toEqual({ enabled: true, effort: "high" });
+    ).toEqual({ effort: "high" });
     await client.waitForPrompt(receipt.promptId);
     await client.submitPromptAndWait("second", {
       sessionId: receipt.sessionId,
@@ -11847,7 +11922,7 @@ it("keeps a saved empty-session preference across a one-off first-prompt overrid
       (await client.getSnapshot()).sessions.find(
         (session) => session.id === receipt.sessionId,
       )?.reasoning,
-    ).toEqual({ enabled: true, effort: "medium" });
+    ).toEqual({ effort: "medium" });
   } finally {
     await client.dispose();
   }
@@ -11898,6 +11973,8 @@ it("captures session reasoning per submission and keeps sessions independent", a
       },
     ),
   });
+  const updates: UiEvent[] = [];
+  client.subscribeEvents((event) => updates.push(event));
   try {
     await client.updateSessionReasoning({
       sessionId: "session_1",
@@ -11913,7 +11990,7 @@ it("captures session reasoning per submission and keeps sessions independent", a
     });
     await client.updateSessionReasoning({
       sessionId: "session_2",
-      reasoning: { effort: "low" },
+      reasoning: { enabled: false, effort: "low" },
     });
     await client.waitForPrompt(a.promptId);
     await client.submitPromptAndWait("second", { sessionId: "session_1" });
@@ -11929,6 +12006,13 @@ it("captures session reasoning per submission and keeps sessions independent", a
     ).toEqual({ effort: "high" });
     expect(
       snapshot.sessions.find((s) => s.id === "session_2")?.reasoning,
+    ).toEqual({ effort: "low" });
+    const updated = updates.find(
+      (event) =>
+        event.type === "session.updated" && event.session.id === "session_2",
+    );
+    expect(
+      updated?.type === "session.updated" && updated.session.reasoning,
     ).toEqual({ effort: "low" });
   } finally {
     await client.dispose();
@@ -11955,7 +12039,7 @@ it("falls back for an incompatible immutable submission and advances the queue",
     clientRequestId: "default",
     userMessageId: "ud",
     text: "new default",
-    reasoning: {},
+    reasoning: { enabled: false },
   });
   const requests: InterfaceProviderRequest[] = [];
   const client = createInProcessUiBackendClient({
@@ -11993,6 +12077,7 @@ it("falls back for an incompatible immutable submission and advances the queue",
     );
     expect(requests).toHaveLength(2);
     expect(requests[0].reasoning?.mode).toBe("binary");
+    expect(requests[1].reasoning?.mode).toBe("binary");
   } finally {
     await client.dispose();
   }
@@ -12018,13 +12103,150 @@ it("preserves unknown session preference while the request uses service default"
     ).toBe("succeeded");
     expect(requests[0].reasoning).toMatchObject({
       mode: "service-default",
-      intent: { enabled: false, effort: "high" },
+      intent: { enabled: true, effort: "high" },
     });
     expect(
       (await client.getSnapshot()).sessions.find(
         (session) => session.id === "session_1",
       )?.reasoning,
-    ).toEqual({ enabled: false, effort: "high" });
+    ).toEqual({ effort: "high" });
+  } finally {
+    await client.dispose();
+  }
+});
+
+it("keeps and accepts session effort with temperature when model thinking is off", async () => {
+  const snapshot = createInitialSnapshotWithTwoSessions();
+  const requests: InterfaceProviderRequest[] = [];
+  const client = createInProcessUiBackendClient({
+    initialSnapshot: {
+      ...snapshot,
+      sessions: snapshot.sessions.map((session) => ({
+        ...session,
+        reasoning: { enabled: true, effort: "high" },
+      })),
+    },
+    llmClient: createSequentialFakeLLMClient(
+      [[{ textDelta: "ok", finishReason: "stop" }]],
+      requests,
+      {
+        reasoning: { enabled: false },
+        temperature: 0.2,
+        modelProfiles: [
+          {
+            model: "fake-model",
+            contextWindowTokens: 128000,
+            reasoningCapabilities: {
+              mode: "effort",
+              wire: "openai",
+              supportsDisabled: true,
+              efforts: ["low", "high"],
+              temperature: "disabled-only",
+            },
+          },
+        ],
+      },
+    ),
+  });
+  const notices: string[] = [];
+  client.subscribeEvents((event) => {
+    if (event.type === "notice.emitted") notices.push(event.notice.title);
+  });
+  try {
+    const { prompt } = await client.submitPromptAndWait("one", {
+      sessionId: "session_1",
+    });
+    expect(prompt.status).toBe("succeeded");
+    expect(prompt.reasoning).toEqual({ effort: "high" });
+    expect(notices).not.toContain("Reasoning preference reset");
+    expect(requests[0].reasoning).toMatchObject({
+      mode: "disabled",
+      intent: { enabled: false, effort: "high" },
+    });
+    expect(
+      (await client.getSnapshot()).sessions.find((s) => s.id === "session_1")
+        ?.reasoning,
+    ).toEqual({ effort: "high" });
+    await expect(
+      client.updateSessionReasoning({
+        sessionId: "session_1",
+        reasoning: { enabled: true, effort: "low" },
+      }),
+    ).resolves.toMatchObject({ reasoning: { effort: "low" } });
+    await expect(
+      client.updateSessionReasoning({
+        sessionId: "session_1",
+        reasoning: { effort: "stale" },
+      }),
+    ).rejects.toThrow(/unsupported reasoning effort/i);
+  } finally {
+    await client.dispose();
+  }
+});
+
+it("wakes for a background task without letting a legacy session turn model thinking off", async () => {
+  const stores = createSteerStores();
+  const shellJobStore = new InMemoryShellJobStore();
+  const requests: InterfaceProviderRequest[] = [];
+  const snapshot = createInitialSnapshotWithTwoSessions();
+  const stateStore = createInMemoryUiStateStore(snapshot);
+  const session = snapshot.sessions[0];
+  const readSession = stateStore.getSession.bind(stateStore);
+  vi.spyOn(stateStore, "getSession").mockImplementation((id) =>
+    id === session.id
+      ? Promise.resolve({
+          ...session,
+          reasoning: { enabled: false, effort: "high" },
+        })
+      : readSession(id),
+  );
+  const client = createInProcessUiBackendClient({
+    ...stores,
+    stateStore,
+    shellJobStore,
+    llmClient: createSequentialFakeLLMClient(
+      [[{ textDelta: "result received", finishReason: "stop" }]],
+      requests,
+      {
+        modelProfiles: [
+          {
+            model: "fake-model",
+            contextWindowTokens: 128000,
+            reasoningCapabilities: {
+              mode: "effort",
+              wire: "openai",
+              supportsDisabled: true,
+              efforts: ["medium", "high"],
+            },
+          },
+        ],
+      },
+    ),
+  });
+  try {
+    await client.getSnapshot();
+    await shellJobStore.insert(
+      shellJobFixture({
+        sessionId: session.id,
+        rootSessionId: session.id,
+        status: "completed",
+        resultReadyAt: 1,
+        noticeState: "pending",
+        cleanup: "confirmed",
+        settledAt: 1,
+        outputTail: "fixture background output",
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0].messages)).toContain(
+        "fixture background output",
+      );
+      expect(requests[0].reasoning).toMatchObject({
+        mode: "effort",
+        effort: "high",
+      });
+    });
   } finally {
     await client.dispose();
   }

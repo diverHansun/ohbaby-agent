@@ -9,6 +9,7 @@ import type {
   UiConnectModelInterfaceProvider,
   UiCurrentModelInterfaceProvider,
   UiProbeModelContextWindowInput,
+  UiReasoningConfig,
 } from "./connect-model.js";
 
 describe("automatic token limits", () => {
@@ -43,6 +44,11 @@ describe("automatic token limits", () => {
 });
 
 describe("model interface-provider UI boundary", () => {
+  it("lets connect set model reasoning without accepting null", () => {
+    expectTypeOf<UiConnectModelInput["reasoning"]>().toEqualTypeOf<
+      UiReasoningConfig | undefined
+    >();
+  });
   it("accepts the same three protocols for current, connect and probe", () => {
     expectTypeOf<UiConnectModelInterfaceProvider>().toEqualTypeOf<
       "openai-compatible" | "openai-responses" | "anthropic"

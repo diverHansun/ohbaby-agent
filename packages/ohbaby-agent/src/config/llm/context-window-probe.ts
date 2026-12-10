@@ -26,7 +26,7 @@ export interface ProbeContextWindowInput {
   readonly baseUrl: string;
   readonly interfaceProvider: InterfaceProviderKind;
   readonly model: string;
-  /** Already confirmed for this exact route. A list of strengths provides no new Off evidence. */
+  /** Off support previously confirmed for this exact route, used if the catalog omits it. */
   readonly previousReasoning?: ReasoningCapabilities;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
@@ -200,7 +200,7 @@ function catalogReasoning(
     return { mode: "none", wire: "none", supportsDisabled: true };
 
   const flat = catalogEfforts(entry.reasoning_levels, false);
-  const efforts = flat.length
+  const { efforts, supportsDisabled } = flat.efforts.length
     ? flat
     : catalogEfforts(entry.supported_reasoning_levels, true);
   if (!efforts.length) return undefined;
@@ -212,22 +212,30 @@ function catalogReasoning(
     wire,
     efforts,
     effortOrder: efforts,
-    supportsDisabled: previous?.wire === wire && previous.supportsDisabled,
+    supportsDisabled:
+      supportsDisabled ||
+      (previous?.wire === wire && previous.supportsDisabled),
   };
 }
 
-function catalogEfforts(raw: unknown, objects: boolean): string[] {
-  if (!Array.isArray(raw)) return [];
+function catalogEfforts(
+  raw: unknown,
+  objects: boolean,
+): { efforts: string[]; supportsDisabled: boolean } {
+  if (!Array.isArray(raw)) return { efforts: [], supportsDisabled: false };
   const efforts = new Set<string>();
+  let supportsDisabled = false;
   for (let value of raw as unknown[]) {
     if (objects) {
       if (!isRecord(value)) continue;
       value = value.effort;
     }
     const label = typeof value === "string" ? value.trim() : undefined;
-    if (isReasoningEffort(label)) efforts.add(label);
+    if (label && ["none", "off", "disabled"].includes(label.toLowerCase()))
+      supportsDisabled = true;
+    else if (isReasoningEffort(label)) efforts.add(label);
   }
-  return [...efforts];
+  return { efforts: [...efforts], supportsDisabled };
 }
 
 async function abortable<T>(

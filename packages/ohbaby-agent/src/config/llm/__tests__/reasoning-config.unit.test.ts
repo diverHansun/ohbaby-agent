@@ -95,6 +95,28 @@ describe("reasoning configuration", () => {
         .llmParams.reasoning,
     ).toEqual({ enabled: false, effort: "low" });
   });
+  it.each([
+    ["high", { enabled: true, effort: "high" }],
+    ["stale", { enabled: true }],
+  ])("reenables thinking with saved effort %s", async (effort, reasoning) => {
+    const path = await modelPath();
+    await writeFile(
+      path,
+      JSON.stringify(config({ reasoning: { enabled: false, effort } })),
+    );
+    await setActiveLLMConfig({
+      provider: "openai",
+      model: "gpt-5.2",
+      baseUrl: "https://api.openai.com/v1",
+      interfaceProvider: "openai-responses",
+      modelJsonPath: path,
+      reasoning: { enabled: true },
+    });
+    expect(
+      (parseProjectedDocument(await readFile(path, "utf8")) as ModelJsonConfig)
+        .llmParams.reasoning,
+    ).toEqual(reasoning);
+  });
   it("rejects a strength capability whose wire can only carry a switch", () => {
     expect(() => {
       validateModelJson({

@@ -694,6 +694,16 @@ export async function setActiveLLMConfig(
       throw new ModelSettingsError("MODEL_CONFIG_INCOMPLETE");
     if (input.reasoning === undefined)
       clearIncompatibleReasoningPreference(entry, input.modelJsonPath);
+    else if (
+      input.reasoning.enabled === true &&
+      input.reasoning.effort === undefined &&
+      entry.reasoning?.effort !== undefined &&
+      !compatibleReasoningPreference(
+        entry.reasoning,
+        capabilitiesFor(entryReasoningOptions(entry)).capability,
+      )
+    )
+      entry.reasoning = { enabled: true };
     validateEntryReasoning(entry);
     await persistDocument(document, input, secret);
     if (changed) bumpGeneration(entry.id, input);

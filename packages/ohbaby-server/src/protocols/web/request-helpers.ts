@@ -2,6 +2,7 @@ import { isUiInitialPermission } from "ohbaby-sdk";
 import {
   inferConnectModelInterfaceProvider,
   isConnectModelInterfaceProvider,
+  isUiReasoningConfig,
   PROMPT_IMAGES_TOTAL_MAX_BYTES,
   SESSION_MOVED_ERROR_CODE,
   SIDE_CHAT_UNSUPPORTED_ERROR_CODE,
@@ -240,6 +241,7 @@ export function modelConnectInputFromBody(
   const apiKeyEnv = asNonEmptyString(value.apiKeyEnv);
   const apiKey = asNonEmptyString(value.apiKey);
   const model = asNonEmptyString(value.model);
+  const reasoning = value.reasoning;
   const contextWindowTokens =
     value.contextWindowTokens === null
       ? null
@@ -256,7 +258,8 @@ export function modelConnectInputFromBody(
       !isConnectModelInterfaceProvider(value.interfaceProvider)) ||
     (value.contextWindowTokens !== undefined &&
       contextWindowTokens === undefined) ||
-    (value.maxOutputTokens !== undefined && maxOutputTokens === undefined)
+    (value.maxOutputTokens !== undefined && maxOutputTokens === undefined) ||
+    (reasoning !== undefined && !isUiReasoningConfig(reasoning))
   ) {
     return undefined;
   }
@@ -271,6 +274,7 @@ export function modelConnectInputFromBody(
     model,
     ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    ...(reasoning === undefined ? {} : { reasoning }),
   };
 }
 

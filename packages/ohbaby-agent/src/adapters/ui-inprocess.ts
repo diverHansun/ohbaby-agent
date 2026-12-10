@@ -118,6 +118,7 @@ import type { ResolveRequestReasoningOptions } from "ohbaby-llm";
 import { validateReasoningConfig, modelProfileRouteKey } from "ohbaby-llm";
 import type { ReasoningConfig } from "ohbaby-llm";
 import { resolveRequestReasoning } from "ohbaby-llm";
+import { normalizeSessionReasoning } from "./ui-inprocess/session-reasoning.js";
 import { reasoningCapabilityView } from "../services/llm-model/reasoning-view.js";
 import {
   currentDiscoveryState,
@@ -2245,16 +2246,16 @@ export function createInProcessUiBackendClient(
       sessionManager: options.sessionManager,
       snapshot,
     });
-    if (
-      resolved.coreSession?.sideChat &&
-      (submitOptions?.modelEntryId || submitOptions?.reasoning)
-    )
+    const submittedReasoning = normalizeSessionReasoning(
+      submitOptions?.reasoning,
+    );
+    const modelEntryId = submitOptions?.modelEntryId;
+    if (resolved.coreSession?.sideChat && (modelEntryId || submittedReasoning))
       throw new SideChatUnsupportedError();
     await initializeSessionView(resolved.session.id, resolved.session);
     const isFirstPrompt =
       resolved.isNewSession ||
-      ((submitOptions?.reasoning !== undefined ||
-        submitOptions?.modelEntryId !== undefined) &&
+      ((submittedReasoning !== undefined || modelEntryId !== undefined) &&
         resolved.session.messages.length === 0 &&
         !(await promptSubmissionStore.hasForSession(
           promptScopeKey,
@@ -2264,19 +2265,17 @@ export function createInProcessUiBackendClient(
         (await messageManager.listBySession(resolved.session.id)).length === 0);
     if (
       resolved.isNewSession ||
-      (isFirstPrompt &&
-        (submitOptions?.reasoning || submitOptions?.modelEntryId))
+      (isFirstPrompt && (submittedReasoning || modelEntryId))
     ) {
       let session = resolved.session;
-      if (submitOptions?.reasoning || submitOptions?.modelEntryId) {
+      if (submittedReasoning || modelEntryId) {
         const reasoning =
-          submitOptions.reasoning &&
-          (resolved.isNewSession ||
-            (resolved.session.reasoning === undefined &&
-              resolved.coreSession?.reasoning === undefined))
-            ? { ...submitOptions.reasoning }
+          resolved.isNewSession ||
+          normalizeSessionReasoning(
+            resolved.coreSession?.reasoning ?? resolved.session.reasoning,
+          ) === undefined
+            ? submittedReasoning
             : undefined;
-        const modelEntryId = submitOptions.modelEntryId;
         if (modelEntryId) await assertModelEntrySelectable(modelEntryId);
         const updated = await options.sessionManager?.update(session.id, {
           ...(reasoning ? { reasoning } : {}),
@@ -2399,22 +2398,19 @@ export function createInProcessUiBackendClient(
           : undefined,
         resendOfPromptId: admission.resendOfPromptId,
         reasoning:
-          submitOptions?.reasoning ??
+          normalizeSessionReasoning(submitOptions?.reasoning) ??
           (async (sessionId) => {
+            if (admission.rewindReplacement) return undefined;
             const session = await snapshotSession(sessionId);
-            if (admission.rewindReplacement || !session.reasoning)
-              return undefined;
+            const preference = normalizeSessionReasoning(session.reasoning);
+            if (!preference) return undefined;
             const selected =
               submitOptions?.modelEntryId ?? session.modelEntryId;
             const { config } = await modelClients.read(
               await modelConfigDirectory(sessionId),
               selected,
             );
-            return filterReasoningPreference(
-              sessionId,
-              session.reasoning,
-              config,
-            );
+            return filterReasoningPreference(sessionId, preference, config);
           }),
         modelEntryId:
           submitOptions?.modelEntryId ??
@@ -3655,13 +3651,10 @@ export function createInProcessUiBackendClient(
   ): Promise<ReasoningConfig | undefined> {
     const core = await options.sessionManager?.get(sessionId);
     const session = core ?? (await stateStore.getSession(sessionId));
-    if (!session?.reasoning) return undefined;
+    const preference = normalizeSessionReasoning(session?.reasoning);
+    if (!preference) return undefined;
     const { client } = await resolveSessionModel(sessionId, modelEntryId);
-    return filterReasoningPreference(
-      sessionId,
-      session.reasoning,
-      client.config,
-    );
+    return filterReasoningPreference(sessionId, preference, client.config);
   }
 
   function filterReasoningPreference(
@@ -3684,15 +3677,27 @@ export function createInProcessUiBackendClient(
     preference: ReasoningConfig,
     config: ResolveRequestReasoningOptions,
   ): boolean {
-    validateReasoningConfig(preference);
     const view = reasoningCapabilityView(config);
     if (view.status !== "identified") return true;
     try {
-      resolveRequestReasoning({ ...config, reasoning: preference });
+      validateSessionEffort(preference, config);
       return true;
     } catch {
       return false;
     }
+  }
+
+  function validateSessionEffort(
+    preference: ReasoningConfig,
+    config: ResolveRequestReasoningOptions,
+  ): void {
+    // Resolve the effort as if thinking were on, without testing whether the
+    // model's temperature would also be allowed in that configuration.
+    resolveRequestReasoning({
+      ...config,
+      reasoning: preference,
+      temperature: undefined,
+    });
   }
 
   async function requireOwnedSession(sessionId: string): Promise<UiSession> {
@@ -3738,19 +3743,19 @@ export function createInProcessUiBackendClient(
   ): ReturnType<UiBackendClient["updateSessionReasoning"]> {
     const session = await requireOwnedSession(input.sessionId);
     if (session.isSideChat) throw new SideChatUnsupportedError();
-    const preference = input.reasoning ?? undefined;
-    validateReasoningConfig(preference);
+    validateReasoningConfig(input.reasoning ?? undefined);
+    const preference = normalizeSessionReasoning(input.reasoning);
     if (preference)
-      resolveRequestReasoning({
-        ...(await resolveSessionModel(input.sessionId)).client.config,
-        reasoning: preference,
-      });
+      validateSessionEffort(
+        preference,
+        (await resolveSessionModel(input.sessionId)).client.config,
+      );
     await options.sessionManager?.update(input.sessionId, {
       reasoning: preference,
     });
     const updated = {
       ...session,
-      reasoning: preference ? { ...preference } : undefined,
+      reasoning: preference,
       updatedAt: timestamp(),
     };
     await upsertSession(updated);
@@ -3799,7 +3804,7 @@ export function createInProcessUiBackendClient(
     if (session.isSideChat) throw new SideChatUnsupportedError();
     if (input.modelEntryId !== null)
       await assertModelEntrySelectable(input.modelEntryId);
-    let reasoning = session.reasoning;
+    let reasoning = normalizeSessionReasoning(session.reasoning);
     if (reasoning) {
       try {
         const resolved = await modelClients.resolve(
@@ -5340,9 +5345,10 @@ export function createInProcessUiBackendClient(
         });
         throw error;
       }
-      let reasoning =
+      let reasoning = normalizeSessionReasoning(
         submitOptions?.reasoning ??
-        (submitOptions?.hasModelSnapshot ? undefined : session.reasoning);
+          (submitOptions?.hasModelSnapshot ? undefined : session.reasoning),
+      );
       if (
         reasoning &&
         !compatibleReasoning(reasoning, runModel.client.config)

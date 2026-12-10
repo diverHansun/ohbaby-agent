@@ -74,3 +74,57 @@ describe("model token override contract", () => {
     );
   });
 });
+
+describe("connect reasoning", () => {
+  it("keeps a model-level reasoning change", () => {
+    const reasoning = { enabled: false };
+    expect(modelConnectInputFromBody({ ...connection, reasoning })).toEqual({
+      ...connection,
+      reasoning,
+    });
+  });
+
+  it.each([
+    null,
+    { enabled: "false" },
+    { effort: " OFF " },
+    { wire: "openai" },
+  ])("rejects invalid reasoning %j", (reasoning) => {
+    expect(
+      modelConnectInputFromBody({ ...connection, reasoning }),
+    ).toBeUndefined();
+  });
+
+  it("documents optional, non-null connect reasoning", () => {
+    const document = createOpenApiDocument("test");
+    expect(document).toHaveProperty(
+      "components.schemas.ConnectModelInput.properties.reasoning",
+      { $ref: "#/components/schemas/ReasoningConfig" },
+    );
+  });
+
+  it("documents the ignored session toggle on both prompt routes and session settings", () => {
+    const document = createOpenApiDocument("test");
+    for (const route of ["/v1/prompts", "/v1/prompts/images"]) {
+      expect(document).toHaveProperty(
+        [
+          "paths",
+          route,
+          "post",
+          "requestBody",
+          "content",
+          "application/json",
+          "schema",
+          "properties",
+          "reasoning",
+          "description",
+        ],
+        expect.stringContaining("enabled is ignored"),
+      );
+    }
+    expect(document).toHaveProperty(
+      ["paths", "/v1/sessions/{id}/reasoning", "patch", "description"],
+      expect.stringContaining("enabled is ignored"),
+    );
+  });
+});

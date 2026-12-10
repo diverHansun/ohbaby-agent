@@ -5,6 +5,7 @@ import type {
   SessionManager,
 } from "../../services/session/index.js";
 import { sameSessionDirectory } from "../../services/session/index.js";
+import { normalizeSessionReasoning } from "./session-reasoning.js";
 
 export type InProcessSessionManager = Pick<
   SessionManager,
@@ -52,7 +53,7 @@ export function sessionMetadataToUiSession(session: CoreSession): UiSession {
     ...(session.sideChat ? { isSideChat: true } : {}),
     executionMode: session.executionMode ?? "auto",
     permissionLevel: session.permissionLevel ?? "default",
-    reasoning: session.reasoning,
+    reasoning: normalizeSessionReasoning(session.reasoning),
     modelEntryId: session.modelEntryId,
     workingDirectory: session.workingDirectory,
     title: session.title,

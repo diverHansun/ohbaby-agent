@@ -9,6 +9,7 @@ import type {
   UiSessionTodoList,
 } from "ohbaby-sdk";
 import type { UiStateStore } from "./types.js";
+import { normalizeSessionReasoning } from "../ui-inprocess/session-reasoning.js";
 
 interface MutableUiSnapshot {
   sessions: UiSession[];
@@ -30,6 +31,9 @@ export function cloneMessage(message: UiMessage): UiMessage {
 export function cloneSession(session: UiSession): UiSession {
   return {
     ...session,
+    ...(session.reasoning === undefined
+      ? {}
+      : { reasoning: normalizeSessionReasoning(session.reasoning) }),
     executionMode: session.executionMode ?? "auto",
     permissionLevel: session.permissionLevel ?? "default",
     messages: session.messages.map(cloneMessage),

@@ -1,4 +1,5 @@
 import { uiPromptImageParts } from "../../services/prompt-images.js";
+import { normalizeSessionReasoning } from "../ui-inprocess/session-reasoning.js";
 import { isLocalPrimarySession } from "../../services/session/types.js";
 import { projectToolResultDetails } from "./tool-result-details.js";
 import {
@@ -380,7 +381,7 @@ function sessionToUiSession(input: {
     workingDirectory: input.session.workingDirectory,
     executionMode: input.session.executionMode ?? "auto",
     permissionLevel: input.session.permissionLevel ?? "default",
-    reasoning: input.session.reasoning,
+    reasoning: normalizeSessionReasoning(input.session.reasoning),
     modelEntryId: input.session.modelEntryId,
     title: resolveSessionDisplayTitle({
       messages: input.messages,

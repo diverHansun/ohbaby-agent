@@ -60,6 +60,7 @@ export interface UiConnectModelInput {
   readonly model: string;
   readonly contextWindowTokens?: number | null;
   readonly maxOutputTokens?: number | null;
+  readonly reasoning?: UiReasoningConfig;
 }
 
 export interface UiConnectModelResult {
@@ -207,6 +208,8 @@ export function isUiReasoningConfig(
     (record.effort === undefined ||
       (typeof record.effort === "string" &&
         record.effort.trim() !== "" &&
-        !["none", "off", "disabled"].includes(record.effort.toLowerCase())))
+        !["none", "off", "disabled"].includes(
+          record.effort.trim().toLowerCase(),
+        )))
   );
 }

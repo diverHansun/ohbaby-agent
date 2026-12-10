@@ -4588,13 +4588,16 @@ describe("persistent conversation rewind", () => {
     try {
       const running = await client.submitPromptAccepted("running question", {
         modelEntryId: "injected",
-        reasoning: { enabled: false },
       });
       const { sessionId, promptId } = running;
       await vi.waitFor(() => {
         expect(startedTexts).toContain("running question");
       });
       const db = getDatabase();
+      // Simulate a submission written before the model-owned switch.
+      db.prepare(
+        "UPDATE prompt_submission SET reasoning_data=? WHERE prompt_id=?",
+      ).run(JSON.stringify({ enabled: false }), promptId);
       const run = db
         .prepare<{
           run_id: string;
@@ -4686,7 +4689,7 @@ describe("persistent conversation rewind", () => {
       );
       expect(settings.get(response.prompt.promptId)).toEqual({
         model_entry_id: "injected",
-        reasoning_data: JSON.stringify({ enabled: false }),
+        reasoning_data: null,
       });
     } finally {
       release.resolve(undefined);
