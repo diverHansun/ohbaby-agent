@@ -115,6 +115,7 @@ export {
   DEFAULT_MAX_OUTPUT_TOKENS,
   automaticTokenLimitText,
   connectUrlPathWarning,
+  defaultMaxOutputTokens,
   inferConnectModelInterfaceProvider,
   isConnectModelInterfaceProvider,
 } from "./contract/connect-model.js";

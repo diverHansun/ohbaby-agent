@@ -84,6 +84,37 @@ describe("context window metadata probe helpers", () => {
     expect(extractContextWindowTokens({ max_tokens: 16_384 })).toBeUndefined();
   });
 
+  it.each([
+    { meta: { n_ctx: 16_384 } },
+    { meta: { n_ctx: 16_384 }, context_length: 1_048_576 },
+    { meta: { n_ctx: "16384" } },
+  ])("reads the running context window from $meta", (entry) => {
+    expect(extractContextWindowTokens(entry)).toBe(16_384);
+  });
+
+  it.each([
+    { n_ctx: 0 },
+    { n_ctx: -1 },
+    { n_ctx: 1.5 },
+    { n_ctx: "abc" },
+    Object.assign([], { n_ctx: 16_384 }),
+    null,
+    "16384",
+  ])(
+    "falls back to the top-level context for malformed metadata %j",
+    (meta) => {
+      expect(extractContextWindowTokens({ meta, max_model_len: 65_536 })).toBe(
+        65_536,
+      );
+    },
+  );
+
+  it("does not use the training context window as runtime evidence", () => {
+    expect(
+      extractContextWindowTokens({ meta: { n_ctx_train: 262_144 } }),
+    ).toBeUndefined();
+  });
+
   // oMLX and vLLM report context in the standard catalog as max_model_len.
   it.each([
     { entry: { max_model_len: 262_144 }, expected: 262_144 },

@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { automaticTokenLimitText, defaultMaxOutputTokens } from "../index.js";
 import {
   connectUrlPathWarning,
   inferConnectModelInterfaceProvider,
@@ -9,6 +10,37 @@ import type {
   UiCurrentModelInterfaceProvider,
   UiProbeModelContextWindowInput,
 } from "./connect-model.js";
+
+describe("automatic token limits", () => {
+  it.each([
+    [1, 1],
+    [2, 1],
+    [3, 1],
+    [4_096, 1_024],
+    [16_387, 4_096],
+    [131_072, 32_768],
+    [1_000_000, 32_768],
+  ])("defaults a %i context window to %i output tokens", (context, output) => {
+    expect(defaultMaxOutputTokens(context)).toBe(output);
+  });
+
+  it("formats the output default from effective, detected or fallback context", () => {
+    const view = {
+      detectedContextWindowTokens: 65_536,
+      contextDiscovery: { status: "detecting" },
+    } as const;
+    expect(
+      automaticTokenLimitText("maxOutputTokens", {
+        ...view,
+        effectiveContextWindowTokens: 16_384,
+      }),
+    ).toBe("4,096 (default)");
+    expect(automaticTokenLimitText("maxOutputTokens", view)).toBe(
+      "16,384 (default)",
+    );
+    expect(automaticTokenLimitText("maxOutputTokens")).toBe("32,768 (default)");
+  });
+});
 
 describe("model interface-provider UI boundary", () => {
   it("accepts the same three protocols for current, connect and probe", () => {

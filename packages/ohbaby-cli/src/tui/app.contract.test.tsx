@@ -4345,7 +4345,7 @@ describe("OhbabyTerminalApp", () => {
       detectedContextWindowTokens: 128_000,
       contextDiscovery: { status: "identified" },
       effectiveContextWindowTokens: 128_000,
-      effectiveMaxOutputTokens: 32768,
+      effectiveMaxOutputTokens: 32_000,
       interfaceProvider: "anthropic",
       model: "glm-5.1",
       provider: "zenmux",
@@ -4377,7 +4377,7 @@ describe("OhbabyTerminalApp", () => {
     expect(frame).toMatch(/Model name\s+glm-5\.1/u);
     expect(frame).toContain("Context window");
     expect(frame).toMatch(/Context window\s+128,000 \(detected\)/u);
-    expect(frame).toMatch(/Max output tokens\s+32,768 \(default\)/u);
+    expect(frame).toMatch(/Max output tokens\s+32,000 \(default\)/u);
     expect(client.connectModel).not.toHaveBeenCalled();
     app.unmount();
   });

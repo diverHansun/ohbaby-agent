@@ -1,6 +1,7 @@
 import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   DEFAULT_MAX_OUTPUT_TOKENS,
+  defaultMaxOutputTokens,
 } from "ohbaby-sdk";
 
 export { DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS };
@@ -89,9 +90,10 @@ export function createModelProfileRegistry(
     assertString(modelId, "modelId");
     const normalizedModel = modelId.trim();
     if (normalizedModel === "") {
+      const contextWindowTokens = 4_096;
       return fallbackProfile({
-        contextWindowTokens: 4_096,
-        maxOutputTokens: fallbackMaxOutputTokens,
+        contextWindowTokens,
+        maxOutputTokens: defaultMaxOutputTokens(contextWindowTokens),
         model: "default",
         provider: normalizeProvider(provider) ?? defaultProvider ?? "default",
       });
@@ -203,16 +205,17 @@ function normalizeUserProfile(
       ? `${provider}:${model}`
       : explicitId
   ).toLowerCase();
+  const contextWindowTokens = normalizePositiveInteger(
+    registration.contextWindowTokens,
+    DEFAULT_CONTEXT_WINDOW_TOKENS,
+  );
 
   return {
-    contextWindowTokens: normalizePositiveInteger(
-      registration.contextWindowTokens,
-      DEFAULT_CONTEXT_WINDOW_TOKENS,
-    ),
+    contextWindowTokens,
     id,
     maxOutputTokens: normalizePositiveInteger(
       registration.maxOutputTokens,
-      DEFAULT_MAX_OUTPUT_TOKENS,
+      defaultMaxOutputTokens(contextWindowTokens),
     ),
     model,
     provider,

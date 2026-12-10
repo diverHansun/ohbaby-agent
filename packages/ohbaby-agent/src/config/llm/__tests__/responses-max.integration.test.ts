@@ -84,7 +84,7 @@ async function discover(baseUrl: string): Promise<string> {
 }
 
 it.each(["active-probe", "builtin", "migrated-auto"] as const)(
-  "sends capability-confirmed max with ordinary output 32768 through the real Responses SDK (%s)",
+  "sends capability-confirmed max with ordinary output 25000 through the Responses SDK (%s)",
   async (source) => {
     let id: string;
     if (source === "migrated-auto") {
@@ -145,7 +145,7 @@ it.each(["active-probe", "builtin", "migrated-auto"] as const)(
     expect(persisted.models[0].reasoning).toEqual({ effort: "max" });
     expect(persisted.models[0]).not.toHaveProperty("maxOutputTokens");
     const config = await loadModelEntryConfig(options, id);
-    expect(config.maxTokens).toBe(32768);
+    expect(config.maxTokens).toBe(25_000);
     expect(capabilitiesFor(config).source).toBe(
       source === "builtin" ? "builtin:zenmux/gpt-5.6-luna" : "active-probe",
     );
@@ -171,7 +171,7 @@ it.each(["active-probe", "builtin", "migrated-auto"] as const)(
     expect(posts.filter((body) => body.stream === true)).toHaveLength(1);
     expect(posts.at(-1)).toMatchObject({
       reasoning: { effort: "max" },
-      max_output_tokens: 32768,
+      max_output_tokens: 25_000,
       stream: true,
       store: false,
     });

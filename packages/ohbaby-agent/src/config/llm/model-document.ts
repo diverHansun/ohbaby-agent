@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import {
+  defaultMaxOutputTokens,
   inferConnectModelInterfaceProvider,
   type UiModelSettingsNumericView,
   type UiSettingsSubagentModel,
@@ -130,7 +131,8 @@ export function resolveEntryTokenLimits(
       ? entry.detectedContextWindowTokens
       : undefined) ??
     DEFAULT_CONTEXT_WINDOW_TOKENS;
-  const maxOutputTokens = entry.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  const maxOutputTokens =
+    entry.maxOutputTokens ?? defaultMaxOutputTokens(contextWindowTokens);
   const budget = calculateTokenBudget({
     id: entry.id,
     provider: entry.provider,

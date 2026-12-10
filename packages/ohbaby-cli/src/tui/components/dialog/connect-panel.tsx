@@ -1,5 +1,9 @@
 import { Box, Text, useInput } from "ink";
-import { automaticTokenLimitText, connectUrlPathWarning } from "ohbaby-sdk";
+import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  automaticTokenLimitText,
+  connectUrlPathWarning,
+} from "ohbaby-sdk";
 import type {
   CoreAPI,
   UiCurrentModelConfig,
@@ -473,12 +477,25 @@ function ConnectFieldRow({
       : draft[field.key];
   const displayValue = field.secret ? maskSecret(rawValue) : rawValue;
   // An empty token field shows what it falls back to, like a placeholder.
-  const automatic =
-    !isEditing &&
-    rawValue === "" &&
-    (field.key === "contextWindowTokens" || field.key === "maxOutputTokens")
-      ? automaticTokenLimitText(field.key, contextModel)
-      : undefined;
+  let automatic: string | undefined;
+  if (!isEditing && rawValue === "") {
+    if (field.key === "contextWindowTokens") {
+      automatic = automaticTokenLimitText(field.key, contextModel);
+    } else if (field.key === "maxOutputTokens") {
+      const context = parseOptionalPositiveInteger(
+        editingField === "contextWindowTokens"
+          ? editValue
+          : draft.contextWindowTokens,
+        "Context window",
+      );
+      automatic = automaticTokenLimitText(field.key, {
+        effectiveContextWindowTokens:
+          (context.kind === "ok" ? context.value : undefined) ??
+          contextModel?.detectedContextWindowTokens ??
+          DEFAULT_CONTEXT_WINDOW_TOKENS,
+      });
+    }
+  }
   const prefix = isSelected ? "> " : "  ";
   const label = field.label.padEnd(18, " ");
 

@@ -5,6 +5,25 @@ import {
 } from "./modelProfiles.js";
 
 describe("modelProfiles", () => {
+  it("defaults a registered profile's output from its context window", () => {
+    const registry = createModelProfileRegistry({
+      userProfiles: [{ model: "local", contextWindowTokens: 16_384 }],
+    });
+    expect(registry.resolve("local")).toMatchObject({
+      contextWindowTokens: 16_384,
+      maxOutputTokens: 4_096,
+    });
+  });
+
+  it("leaves room for input when the model name is empty", () => {
+    const registry = createModelProfileRegistry();
+    expect(registry.calculateBudget("")).toMatchObject({
+      contextWindowTokens: 4_096,
+      maxOutputTokens: 1_024,
+      inputBudgetTokens: 2_048,
+    });
+  });
+
   it("resolves user profiles before detected or default fallback values", () => {
     const registry = createModelProfileRegistry({
       fallbackContextWindowTokens: 64_000,

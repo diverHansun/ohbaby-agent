@@ -77,6 +77,7 @@ it("keeps incompatible model settings readable, rejects its new runs, and recove
         ...common,
         model: "small",
         contextWindowTokens: 24000,
+        maxOutputTokens: 32768,
       })
     ).models.find((model) => model.model === "small");
     if (!invalid) throw new Error("Missing incompatible entry");
@@ -121,8 +122,8 @@ it("keeps incompatible model settings readable, rejects its new runs, and recove
     );
     expect(accepted.prompt.status).toBe("succeeded");
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({ model: "large", max_tokens: 32768 });
-    const fixed = await updateModelEntry(invalid.id, { maxOutputTokens: 4096 });
+    expect(requests[0]).toMatchObject({ model: "large", max_tokens: 25000 });
+    const fixed = await updateModelEntry(invalid.id, { maxOutputTokens: null });
     expect(
       fixed.models.find((model) => model.id === invalid.id),
     ).not.toHaveProperty("tokenBudgetIssue");
@@ -132,7 +133,7 @@ it("keeps incompatible model settings readable, rejects its new runs, and recove
       { sessionId: "repaired-budget" },
     );
     expect(recovered.prompt.status).toBe("succeeded");
-    expect(requests.at(-1)).toMatchObject({ model: "small", max_tokens: 4096 });
+    expect(requests.at(-1)).toMatchObject({ model: "small", max_tokens: 6000 });
   } finally {
     await client?.dispose();
     upstream.closeAllConnections();

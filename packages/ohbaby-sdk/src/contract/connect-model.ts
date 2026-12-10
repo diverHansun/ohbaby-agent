@@ -8,20 +8,36 @@ export type UiCurrentModelInterfaceProvider = UiConnectModelInterfaceProvider;
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 1_000_000;
 export const DEFAULT_MAX_OUTPUT_TOKENS = 32_768;
 
+export function defaultMaxOutputTokens(contextWindowTokens: number): number {
+  return Math.max(
+    1,
+    Math.min(DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(contextWindowTokens / 4)),
+  );
+}
+
 /** What an empty token field uses, as Settings and /connect show it. */
 export function automaticTokenLimitText(
   field: "contextWindowTokens" | "maxOutputTokens",
-  view?: Pick<
-    UiModelSettingsNumericView,
-    "detectedContextWindowTokens" | "contextDiscovery"
+  view?: Partial<
+    Pick<
+      UiModelSettingsNumericView,
+      | "detectedContextWindowTokens"
+      | "contextDiscovery"
+      | "effectiveContextWindowTokens"
+    >
   >,
 ): string {
   const amount = (value: number): string => value.toLocaleString("en-US");
-  if (field === "maxOutputTokens")
-    return `${amount(DEFAULT_MAX_OUTPUT_TOKENS)} (default)`;
+  if (field === "maxOutputTokens") {
+    const contextWindow =
+      view?.effectiveContextWindowTokens ??
+      view?.detectedContextWindowTokens ??
+      DEFAULT_CONTEXT_WINDOW_TOKENS;
+    return `${amount(defaultMaxOutputTokens(contextWindow))} (default)`;
+  }
   const detected = view?.detectedContextWindowTokens;
   if (detected !== undefined) return `${amount(detected)} (detected)`;
-  if (view?.contextDiscovery.status === "detecting") return "Detecting…";
+  if (view?.contextDiscovery?.status === "detecting") return "Detecting…";
   return `${amount(DEFAULT_CONTEXT_WINDOW_TOKENS)} (default)`;
 }
 

@@ -12,6 +12,47 @@ async function key(
 }
 
 describe("ConnectPanel protocols", () => {
+  it("previews output from the live context edit before saving", async () => {
+    const connectModel = vi.fn(() => Promise.resolve({ saved: true }));
+    const client = {
+      connectModel,
+      getCurrentModel: vi.fn(() =>
+        Promise.resolve({
+          provider: "fixture",
+          model: "model",
+          baseUrl: "https://fixture.test/v1",
+          interfaceProvider: "openai-compatible",
+          detectedContextWindowTokens: 65_536,
+          effectiveContextWindowTokens: 65_536,
+          effectiveMaxOutputTokens: 16_384,
+          contextDiscovery: { status: "identified" },
+        }),
+      ),
+    } as unknown as CoreAPI;
+    const app = render(
+      <ConnectPanel
+        client={client}
+        onClose={vi.fn()}
+        runtime={{ kind: "idle" }}
+      />,
+    );
+    try {
+      await until(() => (app.lastFrame() ?? "").includes("65,536 (detected)"));
+      for (let index = 0; index < 5; index += 1) await key(app, "\u001b[B");
+      await key(app, "\r");
+      await key(app, "0");
+      expect(app.lastFrame()).toContain("16,384 (default)");
+      await key(app, "\b");
+      await key(app, "16384");
+      expect(app.lastFrame()).toContain("4,096 (default)");
+      expect(connectModel).not.toHaveBeenCalled();
+      await key(app, "\u001b");
+      expect(app.lastFrame()).toContain("16,384 (default)");
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("refreshes automatic evidence without replacing an in-progress override draft", async () => {
     let handler: UiEventHandler = () => undefined;
     let detected = 100000;

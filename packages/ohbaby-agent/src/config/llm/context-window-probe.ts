@@ -277,6 +277,11 @@ export function extractContextWindowTokens(
   if (!isRecord(metadata)) {
     return undefined;
   }
+  const { meta } = metadata;
+  if (isRecord(meta) && !Array.isArray(meta)) {
+    const runningContext = parsePositiveInteger(meta.n_ctx);
+    if (runningContext !== undefined) return runningContext;
+  }
   for (const field of CONTEXT_WINDOW_FIELDS) {
     const value = metadata[field];
     const parsed = parsePositiveInteger(value);

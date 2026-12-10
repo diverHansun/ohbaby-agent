@@ -130,13 +130,13 @@ it("clears overrides durably without promoting detected values into user intent"
   );
   expect(saved.models[0]).toMatchObject({
     effectiveContextWindowTokens: 100000,
-    effectiveMaxOutputTokens: 32768,
+    effectiveMaxOutputTokens: 25000,
   });
   const reloaded = (await readModelSettings(options)).models[0];
   expect(reloaded.contextWindowTokens).toBeUndefined();
   expect(reloaded.maxOutputTokens).toBeUndefined();
 });
-it("keeps an incompatible small window readable and marks only that model", async () => {
+it("projects a usable default output for a manually set small window", async () => {
   await writeFile(
     options.modelJsonPath,
     JSON.stringify({
@@ -145,14 +145,15 @@ it("keeps an incompatible small window readable and marks only that model", asyn
       models: [{ ...route, contextWindowTokens: 16384 }],
     }),
   );
-  expect((await readModelSettings(options)).models[0]).toMatchObject({
-    effectiveContextWindowTokens: 16384,
-    tokenBudgetIssue: {
-      code: "MODEL_TOKEN_LIMITS_INCOMPATIBLE",
-      contextWindowTokens: 16384,
-      maxOutputTokens: 32768,
-    },
+  const entry = (await readModelSettings(options)).models[0];
+  expect(entry).toMatchObject({
+    effectiveContextWindowTokens: 16_384,
+    effectiveMaxOutputTokens: 4_096,
   });
+  expect(entry).not.toHaveProperty("tokenBudgetIssue");
+  expect(
+    projectModelDocument(await readModelDocument(options))?.llmParams,
+  ).toMatchObject({ contextWindowTokens: 16_384, maxTokens: 4_096 });
 });
 it("does not reinterpret or overwrite future document versions", async () => {
   const raw = JSON.stringify({
@@ -351,8 +352,10 @@ it.each(["context", "reasoning"] as const)(
       expect(after).toMatchObject({
         detectedContextWindowTokens: 16384,
         contextDiscovery: { status: "identified" },
-        tokenBudgetIssue: { code: "MODEL_TOKEN_LIMITS_INCOMPATIBLE" },
+        effectiveContextWindowTokens: 16_384,
+        effectiveMaxOutputTokens: 4_096,
       });
+      expect(after).not.toHaveProperty("tokenBudgetIssue");
       expect(after.reasoning.status).toBe("unknown");
     } else {
       expect(after.effectiveContextWindowTokens).toBe(1000000);
