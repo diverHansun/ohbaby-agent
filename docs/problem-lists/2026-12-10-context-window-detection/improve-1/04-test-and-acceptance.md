@@ -20,11 +20,11 @@
 | T3 | `meta.n_ctx` 为 0、负数、非数字，或 `meta` 是数组、`null`、字符串；顶层有 `max_model_len: 65536` | 单元 | 返回 65536 |
 | T4 | 只有 `meta: { n_ctx_train: 262144 }` | 单元 | 返回 `undefined`，最终按默认值 |
 | T5 | `meta.n_ctx` 是数字字符串 `"16384"` | 单元 | 返回 16384，与顶层字段的处理一致 |
-| T6 | hansun-desktop 在桌面会话里启动 Basalt，ohbaby 直连 `http://127.0.0.1:8080/v1` 添加模型 | 真实后端 | 设置页上下文显示「16,384 (detected)」，最大输出的占位文字显示「4,096 (default)」，可以正常发送。长对话的压缩表现取决于 00 Q4 的结论 |
+| T6 | hansun-desktop 在桌面会话里启动 Basalt，ohbaby 直连 `http://127.0.0.1:8080/v1` 添加模型 | 真实后端 | （a）设置页上下文显示「16,384 (detected)」，最大输出的占位文字显示「4,096 (default)」。（b）发送第一条消息：默认主代理的固定开销约 12.3K，超过 16K 窗口的输入预算 11,264，请求在本地被拦下，结束原因为 `context_overflow`，不会发到 Basalt。报错文案的改进由[小窗口下的压缩](../../2026-12-10-small-window-compaction/README.md)议题 W3 负责，本轮只要求不发出越界请求、不报 `MODEL_TOKEN_LIMITS_INCOMPATIBLE`。正常收发和长对话压缩在 32K 及以上窗口验证，不属本轮 |
 | T7 | 本机 omlx 直连 | 真实后端 | 仍识别出 `max_model_len`（如 65536），结果不变 |
 | T8 | 上下文 16,384 / 65,536 / 128,000 / 131,072 / 1,000,000，最大输出未填 | 单元 | 默认最大输出分别为 4,096 / 16,384 / 32,000 / 32,768 / 32,768，均不报 `MODEL_TOKEN_LIMITS_INCOMPATIBLE` |
 | T9 | 上下文 16,384，用户填了最大输出 8,000 | 单元 | 以用户值 8,000 为准 |
-| T10 | 用户手填上下文 16,384（网关场景），最大输出未填 | 单元 + 浏览器 | 保存前，最大输出的占位文字已按输入的 16,384 显示「4,096 (default)」；保存后可以正常发送 |
+| T10 | 用户手填上下文 16,384（网关场景），最大输出未填 | 单元 + 浏览器 | 保存前，最大输出的占位文字已按输入的 16,384 显示「4,096 (default)」；保存后不再报 `MODEL_TOKEN_LIMITS_INCOMPATIBLE`（默认主代理在 16K 下首条消息仍会因固定开销被本地拦下，见 T6） |
 | T11 | 用户填了比窗口还大的最大输出（如上下文 16,384、最大输出 32,768） | 单元 | 仍报 `MODEL_TOKEN_LIMITS_INCOMPATIBLE`，保留现有保护 |
 | T12 | `defaultMaxOutputTokens` 极小输入（如 1、2、3、4096） | 单元 | 返回正整数（下限 1，4096 返回 1,024），不算出 0 |
 | T13 | `modelProfiles.ts`：`normalizeUserProfile` 传 `contextWindowTokens: 16384` 且省略 `maxOutputTokens`，以及空模型名 fallback（4,096 窗口） | 单元 | 均按 `defaultMaxOutputTokens` 计算（4,096 / 1,024），不再出现窗口小于默认输出的不兼容预算 |

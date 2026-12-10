@@ -10,7 +10,7 @@
 2. **经网关拿到的是模型规格。** Magpie 对 Basalt 路由报告 1,048,576，ohbaby 照单全收。这是 Magpie 的问题（C4），本轮只记录。
 3. **上限识别错了，压缩就救不回来。** ohbaby 按 1M 判断「还没满」，不会提前压缩；被后端拒绝后强制压缩一次，压缩的目标仍按 1M 算，压完照样超过 16K。
 4. **识别对了也发不出去。** 上限识别成 16,384 后，默认最大输出 32,768 比整个窗口还大，输入预算为负，ohbaby 会直接拒绝运行。用户手填 16,384（C4 的方案 A）也会撞上同一个问题。
-5. **压缩在小窗口里放不下。** 生成摘要的请求不用模型的最大输出，而是自己定输出量：正文 `SUMMARY_BODY_TOKENS = 16_384`（`packages/ohbaby-agent/src/core/context/constants.ts:13`），思考模式为 effort 时再加 16,384（`context-manager.ts:750-764` 的 `summaryRequest`）。放得下的条件是「输入 + 输出 + 余量 ≤ 上限」（`fitsRequest`，L808-817；`trimForCapacity`，L1099-1108），16K 窗口在算输入之前就已经超了，压缩以「Summary request exceeds the model input budget」失败（L1180-1184），运行随即以「Context overflow could not be recovered by compaction」结束（`lifecycle.ts:252-261`）。开思考时，大约 33K 以下的窗口都有这个问题。
+5. **压缩在小窗口里放不下。** 生成摘要的请求不用模型的最大输出，而是自己定输出量：正文 `SUMMARY_BODY_TOKENS = 16_384`（`packages/ohbaby-agent/src/core/context/constants.ts:13`），思考模式为 effort 时再加 16,384（`context-manager.ts:750-764` 的 `summaryRequest`）。放得下的条件是「输入 + 输出 + 余量 ≤ 上限」（`fitsRequest`，L808-817；`trimForCapacity`，L1099-1108），16K 窗口在算输入之前就已经超了，压缩以「Summary request exceeds the model input budget」失败（L1180-1184），运行随即以「Context overflow could not be recovered by compaction」结束（`lifecycle.ts:252-261`）。开思考时，大约 33K 以下的窗口都有这个问题。本轮不处理（C8）。后续勘测修正了这个判断：16K 窗口首条消息就会因固定开销被本地拦下，根本走不到摘要请求；32K–64K 也会因 20K 尾段等原因失败，见[小窗口下的压缩](../../2026-12-10-small-window-compaction/improve-1/01-problem-analysis-and-current-state.md)。
 
 ---
 
