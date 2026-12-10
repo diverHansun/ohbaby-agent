@@ -1073,7 +1073,7 @@ describe("compaction candidate plan", () => {
     });
   });
 
-  it("retains file operations from a group retired by Mode B when the body fills its budget", async () => {
+  it("retains file operations from groups outside the scaled tail when the body fills its budget", async () => {
     const f = await fixture();
     const tail = (await f.messages.listBySession("s"))[6];
     await f.messages.appendPart(tail.info.id, {

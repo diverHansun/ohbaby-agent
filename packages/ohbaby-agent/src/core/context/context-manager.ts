@@ -111,20 +111,16 @@ type SummaryCandidate =
   | {
       readonly status: "candidate";
       readonly compactionId: string;
-      readonly modelOrigin?: AssembledContext["modelOrigin"];
       readonly activeReasoningByMessageId?: ReadonlyMap<string, string>;
-      readonly preparedRequest: PreparedModelRequest;
       readonly userTrail?: UserTrail;
-      readonly sourceHistory: readonly MessageWithParts[];
-      readonly media?: AssembledContext["media"];
       readonly expectedMessages: readonly MessageWithParts[];
-      readonly historyToCompress: readonly MessageWithParts[];
+      readonly imageSnapshots: readonly string[];
       readonly compactedPartSnapshot: readonly Part[];
       readonly keptIds: readonly string[];
       readonly protectedInputIds: readonly string[];
       readonly readIds: readonly string[];
       readonly omittedPartIds: readonly string[];
-      readonly summaryBody: string;
+      readonly snapshotWithoutFiles?: string;
       readonly fileOps: PersistedFileOps;
       readonly newTokens: number;
       readonly originalTokens: number;
@@ -277,14 +273,6 @@ function markCompactedParts(
       return part;
     }),
   }));
-}
-
-function compactedPartIdsFromHistory(
-  history: readonly MessageWithParts[],
-): ReadonlySet<string> {
-  return new Set(
-    history.flatMap((message) => message.parts.map((part) => part.id)),
-  );
 }
 
 export function createContextManager(
@@ -807,93 +795,32 @@ function bindModel(
     return [...paths];
   }
 
-  function candidateText(
-    body: string,
-    fileText: string,
-    snapshots: readonly string[],
-    omittedPartIds: readonly string[],
+  function summaryHostText(
+    images: readonly string[],
+    omittedParts: number,
   ): string {
-    const fileSummary = fileText ? body.trimEnd() + fileText : body;
-    const text = snapshots.length
-      ? [
-          fileSummary,
-          "<image-snapshots>",
-          ...snapshots,
-          "</image-snapshots>",
-        ].join("\n")
-      : fileSummary;
-    return omittedPartIds.length === 0
-      ? text
-      : `${text}\n\n[Capacity limit: ${String(omittedPartIds.length)} earlier parts were omitted without being summarized.]`;
+    const snapshots = images.length
+      ? ["", "<image-snapshots>", ...images, "</image-snapshots>"].join("\n")
+      : "";
+    return omittedParts
+      ? `${snapshots}\n\n[Capacity limit: ${String(omittedParts)} earlier parts were omitted without being summarized.]`
+      : snapshots;
   }
 
-  function reviseCandidate(
+  function withoutFileList(
     candidate: CommittableSummaryCandidate,
-    keptIds: readonly string[],
-    readIds = candidate.readIds,
-    summaryBody = candidate.summaryBody,
-    fitsProjection?: (value: CommittableSummaryCandidate) => boolean,
   ): CommittableSummaryCandidate {
-    const kept = new Set(keptIds);
-    const read = new Set(readIds);
-    const historyToCompress = candidate.sourceHistory.filter(
-      (message) => isSummaryMessage(message) || !kept.has(message.info.id),
-    );
-    const compactedPartSnapshot = historyToCompress.flatMap(
-      (message) => message.parts,
-    );
-    const omittedPartIds = historyToCompress
-      .filter(
-        (message) => !isSummaryMessage(message) && !read.has(message.info.id),
-      )
-      .flatMap((message) => message.parts.map((part) => part.id));
-    const images = imageSnapshotPaths(historyToCompress);
-    const originalTokens = estimateHistoryForCompaction(
-      historyToCompress,
-      runModel.tokenCounter,
-      candidate.modelOrigin,
-      candidate.activeReasoningByMessageId,
-      candidate.media,
-    );
-    function render({
-      fileOps,
-      renderedText,
-    }: ReturnType<typeof extractFileOps>): CommittableSummaryCandidate {
-      const snapshot = candidateText(
-        summaryBody,
-        renderedText,
-        images,
-        omittedPartIds,
-      );
-      const newTokens = tokenCount(runModel.tokenCounter, snapshot);
-      return {
-        ...candidate,
-        historyToCompress,
-        compactedPartSnapshot,
-        keptIds,
-        readIds,
-        omittedPartIds,
-        summaryBody,
-        fileOps,
-        snapshot,
-        originalTokens,
-        newTokens,
-        savedTokens: originalTokens - newTokens,
-      };
-    }
-    // Only mandatory host text reserves model output. Fit file tags once the body is known.
-    if (!summaryBody)
-      return render({ fileOps: candidate.fileOps, renderedText: "" });
-    const full = extractFileOps(historyToCompress);
-    const fits = (value: CommittableSummaryCandidate): boolean =>
-      value.newTokens <= SUMMARY_BODY_TOKENS &&
-      (fitsProjection?.(value) ?? true);
-    const initial = render(full);
-    if (!full.renderedText || fits(initial)) return initial;
-    return render({
-      fileOps: { ...full.fileOps, renderedOmitted: true },
-      renderedText: "",
-    });
+    const snapshot = candidate.snapshotWithoutFiles;
+    if (snapshot === undefined) return candidate;
+    const newTokens = tokenCount(runModel.tokenCounter, snapshot);
+    return {
+      ...candidate,
+      snapshot,
+      newTokens,
+      savedTokens: candidate.originalTokens - newTokens,
+      snapshotWithoutFiles: undefined,
+      fileOps: { ...candidate.fileOps, renderedOmitted: true },
+    };
   }
 
   function requestForSummaryHistory(
@@ -972,65 +899,46 @@ function bindModel(
         newTokens: 0,
         savedTokens: 0,
       };
+    const expectedSnapshot = structuredClone(expectedMessages);
     const requests: SummaryRequestRecord[] = [];
-    let candidate: CommittableSummaryCandidate = {
-      status: "candidate",
-      compactionId: req.attemptId,
-      preparedRequest: req.request,
-      modelOrigin: req.assembled.modelOrigin,
-      activeReasoningByMessageId: req.activeReasoningByMessageId,
-      sourceHistory,
-      media: req.assembled.media,
-      expectedMessages: structuredClone(expectedMessages),
-      historyToCompress: [],
-      compactedPartSnapshot: [],
-      keptIds: cut.keptMessages.map((message) => message.info.id),
-      protectedInputIds: req.request.inputIds ?? [],
-      readIds: sourceHistory.map((message) => message.info.id),
-      omittedPartIds: [],
-      summaryBody: "",
-      fileOps: { version: 1, read: [], modified: [] },
-      snapshot: "",
-      summaryMessageId: randomUUID(),
-      originalTokens: 0,
-      newTokens: 0,
-      savedTokens: 0,
-      requests,
-    };
-    candidate = reviseCandidate(candidate, candidate.keptIds);
-    const minimumKeptIds = findCutPoint({
-      history: cut.keptMessages,
-      media: req.assembled.media,
-      keepRecentTokens: 0,
-      modelOrigin: req.assembled.modelOrigin,
-      activeReasoningByMessageId: req.activeReasoningByMessageId,
-      tokenCounter: runModel.tokenCounter,
-    }).keptMessages.map((message) => message.info.id);
+    const summaryMessageId = randomUUID();
+    const keptIds = cut.keptMessages.map((message) => message.info.id);
+    const kept = new Set(keptIds);
+    const historyToCompress = sourceHistory.filter(
+      (message) => !kept.has(message.info.id),
+    );
+    const compactedPartSnapshot = historyToCompress.flatMap(
+      (message) => message.parts,
+    );
+    const imageSnapshots = imageSnapshotPaths(historyToCompress);
+    const originalTokens = estimateHistoryForCompaction(
+      historyToCompress,
+      runModel.tokenCounter,
+      req.assembled.modelOrigin,
+      req.activeReasoningByMessageId,
+      req.assembled.media,
+    );
     const fail = (error: string): CompressionResult => {
       logUnusedSummaryRequests(requests, "failed");
       return {
         status: "failed",
-        originalTokens: candidate.originalTokens,
-        newTokens: candidate.originalTokens,
+        originalTokens,
+        newTokens: originalTokens,
         savedTokens: 0,
         error,
       };
     };
     let readHistory = sourceHistory;
     let releasedOldTrail = false;
+    let preparedRequest = req.request;
+    const omittedPartIds: string[] = [];
+    let hostText = summaryHostText(imageSnapshots, 0);
     const prepare = (): boolean => {
-      candidate = reviseCandidate(
-        candidate,
-        candidate.keptIds,
-        readHistory.map((message) => message.info.id),
-      );
-      // Mode B can retire more of the tail, adding image paths or a capacity notice.
-      const hostText = reviseCandidate(candidate, minimumKeptIds).snapshot;
       const bodyTokens =
         budget.bodyTarget - tokenCount(runModel.tokenCounter, hostText);
       if (bodyTokens <= 0) return false;
       // Preserve the ordinary prepared bytes when no history was removed.
-      const preparedRequest =
+      preparedRequest =
         readHistory.length === sourceHistory.length && !releasedOldTrail
           ? summaryRequest(
               req.request,
@@ -1044,12 +952,11 @@ function bindModel(
               budget.summaryOutput,
               bodyTokens,
             );
-      candidate = { ...candidate, preparedRequest };
       return true;
     };
     const trimForCapacity = (providerOverflow?: unknown): boolean => {
       const usage = measureUsage(
-        candidate.preparedRequest,
+        preparedRequest,
         req,
         budget.summaryOutput,
       ).usage;
@@ -1092,25 +999,26 @@ function bindModel(
         );
         if (!prepare()) return false;
         const reduced = measureUsage(
-          candidate.preparedRequest,
+          preparedRequest,
           req,
           budget.summaryOutput,
         ).usage;
         gap -= usage.currentTokens - reduced.currentTokens;
         if (gap <= 0) return true;
       }
-      const kept = new Set(candidate.keptIds);
+      const read = new Set(readHistory.map((message) => message.info.id));
       const removable = historyGroups(nonSummary).filter((group) =>
         group.every(
-          (message) =>
-            !kept.has(message.info.id) &&
-            candidate.readIds.includes(message.info.id),
+          (message) => !kept.has(message.info.id) && read.has(message.info.id),
         ),
       );
       const removed = new Set<string>();
       let removedTokens = 0;
       for (const group of removable) {
-        for (const message of group) removed.add(message.info.id);
+        for (const message of group) {
+          removed.add(message.info.id);
+          for (const part of message.parts) omittedPartIds.push(part.id);
+        }
         removedTokens +=
           estimateHistoryForCompaction(
             group,
@@ -1122,14 +1030,14 @@ function bindModel(
         if (removedTokens >= gap) break;
       }
       if (removed.size === 0) return false;
+      hostText = summaryHostText(imageSnapshots, omittedPartIds.length);
       readHistory = readHistory.filter(
         (message) => !removed.has(message.info.id),
       );
       return (
         prepare() &&
         fitsRequest(
-          measureUsage(candidate.preparedRequest, req, budget.summaryOutput)
-            .usage,
+          measureUsage(preparedRequest, req, budget.summaryOutput).usage,
           budget.summaryOutput,
         )
       );
@@ -1166,8 +1074,8 @@ function bindModel(
         const result = await runModel.summaryClient.generateSummary({
           promptCacheSessionId: req.promptCacheSessionId,
           ...scopedEventIdentity(req.sessionId, req.contextScopeId),
-          request: candidate.preparedRequest,
-          summaryMessageId: candidate.summaryMessageId,
+          request: preparedRequest,
+          summaryMessageId: summaryMessageId,
           compactionId: req.attemptId,
           attempt,
           onRequestRecord: observe,
@@ -1179,12 +1087,31 @@ function bindModel(
           throw new Error(
             "Summary response was empty; original history remains active",
           );
-        candidate = reviseCandidate(
-          candidate,
-          candidate.keptIds,
-          candidate.readIds,
-          body,
-        );
+        const { fileOps, renderedText } = extractFileOps(historyToCompress);
+        const snapshot = body + renderedText + hostText;
+        const newTokens = tokenCount(runModel.tokenCounter, snapshot);
+        let candidate: CommittableSummaryCandidate = {
+          status: "candidate",
+          compactionId: req.attemptId,
+          summaryMessageId,
+          activeReasoningByMessageId: req.activeReasoningByMessageId,
+          expectedMessages: expectedSnapshot,
+          compactedPartSnapshot,
+          imageSnapshots,
+          keptIds,
+          protectedInputIds: req.request.inputIds ?? [],
+          readIds: readHistory.map((message) => message.info.id),
+          omittedPartIds,
+          originalTokens,
+          newTokens,
+          savedTokens: originalTokens - newTokens,
+          snapshot,
+          fileOps,
+          requests,
+          ...(renderedText && { snapshotWithoutFiles: body + hostText }),
+        };
+        if (newTokens > SUMMARY_BODY_TOKENS)
+          candidate = withoutFileList(candidate);
         if (candidate.newTokens > SUMMARY_BODY_TOKENS) {
           logUnusedSummaryRequests(requests, "summary-body-limit");
           return {
@@ -1271,7 +1198,7 @@ function bindModel(
     signal?: AbortSignal,
   ): Promise<CompressionResult | undefined> {
     const compactedAt = now();
-    const imageSnapshots = imageSnapshotPaths(candidate.historyToCompress);
+    const { imageSnapshots } = candidate;
     const commit = await options.messageManager.commitCompaction({
       compactedAt,
       expectedParts: candidate.compactedPartSnapshot,
@@ -1330,8 +1257,8 @@ function bindModel(
     readonly candidate: CommittableSummaryCandidate;
     readonly compactedAt: number;
   }): AssembledContext {
-    const compactedPartIds = compactedPartIdsFromHistory(
-      input.candidate.historyToCompress,
+    const compactedPartIds = new Set(
+      input.candidate.compactedPartSnapshot.map((part) => part.id),
     );
     const projectedHistory = [
       ...markCompactedParts(
@@ -1677,60 +1604,18 @@ function bindModel(
     const fitsOrdinary = (usage: ContextUsage): boolean =>
       fitsRequest(usage, ordinaryOutput) &&
       usage.currentTokens < req.usageBefore.currentTokens;
-    const fitsProjection = (trial: CommittableSummaryCandidate): boolean =>
-      fitsOrdinary(measureCandidate(trial));
     let projectedUsage = measureCandidate(candidate);
-    if (!fitsOrdinary(projectedUsage)) {
-      // Try dropping optional file text before retiring another complete history group.
-      candidate = reviseCandidate(
-        candidate,
-        candidate.keptIds,
-        candidate.readIds,
-        candidate.summaryBody,
-        fitsProjection,
-      );
+    if (
+      candidate.snapshotWithoutFiles !== undefined &&
+      !fitsOrdinary(projectedUsage)
+    ) {
+      candidate = withoutFileList(candidate);
       projectedUsage = measureCandidate(candidate);
     }
     if (!fitsRequest(projectedUsage, ordinaryOutput)) {
-      const keptIds = new Set(candidate.keptIds);
-      const keptHistory = candidate.sourceHistory.filter((message) =>
-        keptIds.has(message.info.id),
-      );
-      // Measure fixed material through the same request builder, including protected input and protocol overhead.
-      const fixedUsage = measureCandidate(reviseCandidate(candidate, []));
-      const available = Math.max(
-        0,
-        projectedUsage.contextLimit -
-          ordinaryOutput -
-          (projectedUsage.safetyMarginTokens ?? 0) -
-          fixedUsage.currentTokens,
-      );
-      const cut = findCutPoint({
-        history: keptHistory,
-        media: req.assembled.media,
-        keepRecentTokens: Math.min(budget.keepRecent, available) / calibration,
-        modelOrigin: req.assembled.modelOrigin,
-        activeReasoningByMessageId: req.activeReasoningByMessageId,
-        tokenCounter: runModel.tokenCounter,
-      });
-      candidate = reviseCandidate(
-        candidate,
-        cut.keptMessages.map((message) => message.info.id),
-        candidate.readIds,
-        candidate.summaryBody,
-        fitsProjection,
-      );
-      projectedUsage = measureCandidate(candidate);
-    }
-    if (
-      candidate.newTokens > SUMMARY_BODY_TOKENS ||
-      !fitsRequest(projectedUsage, ordinaryOutput)
-    ) {
       logUnusedSummaryRequests(candidate.requests, "failed");
       const error =
-        candidate.newTokens > SUMMARY_BODY_TOKENS
-          ? `Summary body exceeds ${String(SUMMARY_BODY_TOKENS)} tokens`
-          : "Compacted request exceeds the model input budget with the latest complete group preserved";
+        "Compacted request exceeds the model input budget with the latest complete group preserved";
       return {
         status: "failed",
         error,
@@ -1771,10 +1656,7 @@ function bindModel(
       const usage = measureCandidate(withTrail);
       // Reuse the already measured plain candidate if the rendered quotes
       // exceed capacity or erase the net savings of this compaction.
-      if (
-        fitsRequest(usage, ordinaryOutput) &&
-        usage.currentTokens < req.usageBefore.currentTokens
-      ) {
+      if (fitsOrdinary(usage)) {
         candidate = withTrail;
         projectedUsage = usage;
       }

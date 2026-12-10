@@ -496,13 +496,13 @@ it("retains file tags when the scaled tail frees ordinary request space", async 
   });
 });
 
-it("revises the file snapshot when Mode B retires another tail group", async () => {
+it("records every file retired at the scaled cut point", async () => {
   const ids: string[] = [];
   for (let i = 0; i < 8; i++)
     ids.push(
       await append("x".repeat(6000), operation("read", "file-" + String(i))),
     );
-  // Leave room for the file tags while forcing the ordinary request to shrink its tail.
+  // The scaled cut keeps the last group, even when the model writes past its target.
   f.generate.mockImplementationOnce(({ summaryMessageId }) =>
     Promise.resolve({
       text: "s".repeat(16000),
@@ -563,4 +563,43 @@ it("preserves the previous generation on a real optimistic commit conflict", asy
     read: ["first"],
     modified: [],
   });
+});
+
+it("omits file tags once if they push the projected ordinary request over its budget", async () => {
+  const latest = "tail".repeat(1000);
+  const body = "s".repeat(15000);
+  const generateBody = ({
+    summaryMessageId,
+  }: Parameters<ContextLLMClient["generateSummary"]>[0]) =>
+    Promise.resolve({ text: body, summaryMessageId, requests: [] });
+  f.generate.mockImplementation(generateBody);
+  await append("old".repeat(10000));
+  await append(latest);
+  const baseline = await f.manager.compact(sessionId, f.input);
+  expect(baseline.status).toBe("compacted");
+  await append("old".repeat(10000), operation("read", "recovered.ts"));
+  const kept = await append(latest);
+  const result = await f.manager.compact(sessionId, {
+    ...f.input,
+    requestSettings: {
+      model: "m",
+      maxTokens: contextLimit - baseline.usageAfter.currentTokens,
+    },
+  });
+  expect(result.status).toBe("compacted");
+  expect(result.usageAfter.currentTokens).toBe(
+    baseline.usageAfter.currentTokens,
+  );
+  const part = await activeSummary();
+  expect(part.text).toBe(body);
+  expect(part.metadata).toMatchObject({
+    keptIds: [kept],
+    fileOps: {
+      version: 1,
+      read: ["recovered.ts"],
+      modified: [],
+      renderedOmitted: true,
+    },
+  });
+  expect(f.generate).toHaveBeenCalledTimes(2);
 });
