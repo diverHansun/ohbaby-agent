@@ -1345,7 +1345,7 @@ it.each(["contextWindowTokens", "maxOutputTokens"])(
         : {
             contextWindowTokens: 48000,
             effectiveContextWindowTokens: 48000,
-            effectiveMaxOutputTokens: 32768,
+            effectiveMaxOutputTokens: 12000,
           },
     );
   },
