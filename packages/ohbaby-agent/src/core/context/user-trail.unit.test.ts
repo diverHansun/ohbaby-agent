@@ -249,7 +249,7 @@ describe("user quotes in a compaction summary", () => {
         user("new", pinned ? "unselected" : body),
       ];
       const result = trail(history, {
-        budget: 50_000,
+        budget: 20_000,
         initiatingUserMessageId: pinned ? "old" : undefined,
       });
       expect(result?.tokens).toBe(20_000);

@@ -21,7 +21,7 @@ it("specifies the structured handoff and its language", () => {
   expect(COMPRESSION_PROMPT).toMatch(/- Decided:.*\n- Open:/);
   expect(COMPRESSION_PROMPT).toContain("(none)");
   expect(COMPRESSION_PROMPT).toMatch(/latest substantive user instructions/i);
-  expect(COMPRESSION_PROMPT).toMatch(/16384.*ceiling/i);
+  expect(buildCompressionPrompt(undefined, 2876)).toMatch(/2876.*ceiling/i);
   expect(COMPRESSION_PROMPT).toMatch(/at most 15/i);
   expect(COMPRESSION_PROMPT).toMatch(/previous checkpoint/i);
 });

@@ -70,7 +70,7 @@ function open(): Fixture {
     toolNames: [],
     tools: undefined,
     force: true,
-    requestSettings: { model: "m", maxTokens: 4096 },
+    requestSettings: { model: "m", maxTokens: 16384 },
     runModel,
   };
   return { bus, messages, manager, input, generate };
@@ -339,7 +339,7 @@ it.each([16383, 16384])(
         interfaceProvider: "openai-compatible",
         baseUrl: "https://fixture.invalid",
         model: "m",
-        maxTokens: 4096,
+        maxTokens: 16384,
       },
       provider: {
         id: "fixture",
@@ -404,7 +404,8 @@ it("reserves a body token during summary request preparation when host image pat
   await append("older".repeat(6000));
   await append("latest".repeat(3700));
   f.generate.mockImplementationOnce(({ request, summaryMessageId }) => {
-    expect(request.settings?.maxTokens).toBe(1);
+    expect(request.settings?.maxTokens).toBe(16384);
+    expect(request.messages.at(-1)?.content).toContain("1 tokens is a ceiling");
     return Promise.resolve({ text: "x", summaryMessageId, requests: [] });
   });
   const result = await f.manager.compact(sessionId, f.input);
@@ -462,7 +463,7 @@ it("uses the remaining body tokens for the newest reads and all modifications", 
   expect(result.compression?.newTokens).toBe(16384);
 });
 
-it("commits only the body when the ordinary request has no space for file tags", async () => {
+it("retains file tags when the scaled tail frees ordinary request space", async () => {
   const latest = "latest".repeat(1500);
   await append("older".repeat(6000));
   await append(latest);
@@ -479,15 +480,18 @@ it("commits only the body when the ordinary request has no space for file tags",
     },
   });
   expect(result.compaction?.status).toBe("compacted");
-  expect(result.usage.currentTokens).toBe(baseline.usageAfter.currentTokens);
+  expect(result.usage.currentTokens).toBeLessThan(
+    baseline.usageAfter.currentTokens,
+  );
   const summary = await activeSummary();
-  expect(summary.metadata?.keptIds).toEqual(keptIds);
-  expect(summary.text).toBe("checkpoint");
+  expect(summary.metadata?.keptIds).toEqual(keptIds.slice(-1));
+  expect(summary.text).toBe(
+    "checkpoint\n\n<read-files>\n- ordinary-budget\n</read-files>",
+  );
   expect(summary.metadata?.fileOps).toEqual({
     version: 1,
     read: ["ordinary-budget"],
     modified: [],
-    renderedOmitted: true,
   });
 });
 

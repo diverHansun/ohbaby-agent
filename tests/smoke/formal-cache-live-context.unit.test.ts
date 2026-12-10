@@ -437,7 +437,7 @@ it.each([
         "Remember Cedar release 17 and owner Lin." + createCompactionNotes(300),
       );
       await session.submit(
-        "Confirm Cedar release 17 and owner Lin." + createCompactionNotes(600),
+        "Confirm Cedar release 17 and owner Lin." + createCompactionNotes(1200),
       );
       await session.submit(
         "Restate Cedar release 17 and owner Lin. Do not use tools.",

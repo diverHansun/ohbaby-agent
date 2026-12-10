@@ -1,3 +1,4 @@
+import { defaultMaxOutputTokens } from "ohbaby-sdk";
 import type { ContextModel } from "../run-model.js";
 import { formatEnvironmentDate } from "../system-prompt/layers/environment.js";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,7 +12,6 @@ import { resolveSubagentHandoffDirectory } from "../../services/reminder/environ
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_COMPACTION_THRESHOLDS,
-  KEEP_RECENT_TOKENS,
   SUMMARY_BODY_TOKENS,
   MAX_SUMMARY_PROVIDER_ATTEMPTS,
   SUMMARY_AGENT_NAME,
@@ -43,6 +43,8 @@ import {
   decideCompactionRung,
   findCutPoint,
   historyGroups,
+  compactionBudget,
+  type CompactionBudget,
   getContextUsage,
 } from "./compaction-policy.js";
 import {
@@ -148,6 +150,7 @@ interface RequestTail {
 }
 
 interface CompactionRequest {
+  readonly protectedMessageCount?: number;
   readonly manual?: boolean;
   readonly instructions?: string;
   readonly promptCacheSessionId?: string;
@@ -230,7 +233,7 @@ function tokenCount(
 
 function skippedReasonForCompression(
   compression: CompressionResult,
-): "inflated" | "stale" | "too-short" | undefined {
+): "inflated" | "stale" | "too-short" | "window-too-small" | undefined {
   if (compression.status === "inflated") {
     return "inflated";
   }
@@ -575,6 +578,7 @@ function bindModel(
       readonly sessionId: string;
       readonly contextScopeId?: string;
     },
+    requestedOutput = request.settings?.maxTokens,
   ): { readonly sentHeuristic: number; readonly usage: ContextUsage } {
     const sentHeuristic = estimatePreparedRequestHeuristic(
       request,
@@ -590,7 +594,7 @@ function bindModel(
         currentTokens,
         input.modelId,
         runModel.tokenCounter,
-        request.settings?.maxTokens,
+        requestedOutput,
       ),
     };
   }
@@ -749,18 +753,10 @@ function bindModel(
 
   function summaryRequest(
     request: PreparedModelRequest,
-    bodyTokens = SUMMARY_BODY_TOKENS,
+    maxTokens: number,
+    bodyTokens: number,
     instructions?: string,
   ): PreparedModelRequest {
-    const reasoning = request.settings?.reasoning;
-    const maxTokens =
-      reasoning?.budgetTokens !== undefined
-        ? bodyTokens + reasoning.budgetTokens
-        : reasoning === undefined ||
-            reasoning.mode === "none" ||
-            reasoning.mode === "disabled"
-          ? bodyTokens
-          : bodyTokens + SUMMARY_BODY_TOKENS;
     return deepFreeze({
       ...request,
       ...(request.settings === undefined
@@ -770,30 +766,10 @@ function bindModel(
         ...request.messages,
         {
           role: "user" as const,
-          content: buildCompressionPrompt(instructions),
+          content: buildCompressionPrompt(instructions, bodyTokens),
         },
       ],
     });
-  }
-
-  function summaryUsage(
-    request: PreparedModelRequest,
-    identity: {
-      readonly modelId: string;
-      readonly sessionId: string;
-      readonly contextScopeId?: string;
-    },
-  ): ContextUsage {
-    const currentTokens = Math.round(
-      estimatePreparedRequestHeuristic(request, runModel.tokenCounter) *
-        getCalibrationFactor(identity.sessionId, identity.contextScopeId),
-    );
-    return getContextUsage(
-      currentTokens,
-      identity.modelId,
-      runModel.tokenCounter,
-      request.settings?.maxTokens ?? SUMMARY_BODY_TOKENS,
-    );
   }
 
   function isRetryableSummaryError(error: unknown): boolean {
@@ -938,6 +914,7 @@ function bindModel(
   function requestForSummaryHistory(
     req: AcceptedCompactionRequest,
     history: readonly MessageWithParts[],
+    summaryOutput: number,
     bodyTokens: number,
   ): PreparedModelRequest {
     const context = { ...req.assembled, history };
@@ -951,6 +928,7 @@ function bindModel(
         isSubagent: req.isSubagent,
         tools: req.tools,
       }),
+      summaryOutput,
       bodyTokens,
       req.instructions,
     );
@@ -958,6 +936,8 @@ function bindModel(
 
   async function generateSummaryCandidate(
     req: AcceptedCompactionRequest,
+    budget: CompactionBudget,
+    calibration: number,
     keepPreviousTrail: boolean,
   ): Promise<SummaryCandidate> {
     const sourceHistory = structuredClone(req.assembled.history);
@@ -965,7 +945,7 @@ function bindModel(
     const cut = findCutPoint({
       history: nonSummary,
       media: req.assembled.media,
-      keepRecentTokens: KEEP_RECENT_TOKENS,
+      keepRecentTokens: budget.keepRecent / calibration,
       modelOrigin: req.assembled.modelOrigin,
       activeReasoningByMessageId: req.activeReasoningByMessageId,
       tokenCounter: runModel.tokenCounter,
@@ -1053,18 +1033,6 @@ function bindModel(
     };
     let readHistory = sourceHistory;
     let releasedOldTrail = false;
-    const reasoning = req.request.settings?.reasoning;
-    const routeLimit = runModel.summaryOutputLimit;
-    const outputLimit =
-      routeLimit !== undefined &&
-      req.request.settings?.model === routeLimit.model &&
-      reasoning?.mode === "effort" &&
-      reasoning.budgetTokens === undefined &&
-      (reasoning.effort === "high" ||
-        reasoning.effort === "xhigh" ||
-        reasoning.effort === "max")
-        ? routeLimit.maxTokens
-        : undefined;
     const prepare = (): boolean => {
       candidate = reviseCandidate(
         candidate,
@@ -1074,36 +1042,35 @@ function bindModel(
       // Mode B can retire more of the tail, adding image paths or a capacity notice.
       const hostText = reviseCandidate(candidate, minimumKeptIds).snapshot;
       const bodyTokens =
-        SUMMARY_BODY_TOKENS - tokenCount(runModel.tokenCounter, hostText);
+        budget.bodyTarget - tokenCount(runModel.tokenCounter, hostText);
       if (bodyTokens <= 0) return false;
       // Preserve the ordinary prepared bytes when no history was removed.
       const preparedRequest =
         readHistory.length === sourceHistory.length && !releasedOldTrail
-          ? summaryRequest(req.request, bodyTokens, req.instructions)
-          : requestForSummaryHistory(req, readHistory, bodyTokens);
-      const settings = preparedRequest.settings;
-      candidate = {
-        ...candidate,
-        preparedRequest:
-          settings !== undefined &&
-          outputLimit !== undefined &&
-          outputLimit < settings.maxTokens
-            ? deepFreeze({
-                ...preparedRequest,
-                settings: { ...settings, maxTokens: outputLimit },
-              })
-            : preparedRequest,
-      };
+          ? summaryRequest(
+              req.request,
+              budget.summaryOutput,
+              bodyTokens,
+              req.instructions,
+            )
+          : requestForSummaryHistory(
+              req,
+              readHistory,
+              budget.summaryOutput,
+              bodyTokens,
+            );
+      candidate = { ...candidate, preparedRequest };
       return true;
     };
-    const trimForCapacity = (
-      providerOverflow?: unknown,
-      releasedOutput = 0,
-    ): boolean => {
-      const usage = summaryUsage(candidate.preparedRequest, req);
+    const trimForCapacity = (providerOverflow?: unknown): boolean => {
+      const usage = measureUsage(
+        candidate.preparedRequest,
+        req,
+        budget.summaryOutput,
+      ).usage;
       let gap =
         usage.currentTokens +
-        (candidate.preparedRequest.settings?.maxTokens ?? SUMMARY_BODY_TOKENS) +
+        budget.summaryOutput +
         (usage.safetyMarginTokens ?? 0) -
         usage.contextLimit;
       if (gap <= 0 && providerOverflow === undefined) return true;
@@ -1115,14 +1082,38 @@ function bindModel(
       const anthropicGap =
         /prompt is too long:\s*(\d+) tokens\s*>\s*(\d+)/iu.exec(message);
       const reportedGap = openaiGap
-        ? Number(openaiGap[2]) - Number(openaiGap[1]) - releasedOutput
+        ? Number(openaiGap[2]) - Number(openaiGap[1])
         : anthropicGap
           ? Number(anthropicGap[1]) - Number(anthropicGap[2])
           : 0;
-      // After dropping the extra output, the original input can be retried in full.
-      if (releasedOutput > 0 && gap <= 0 && reportedGap <= 0) return true;
-      // A provider rejection of the baseline without a reported gap uses the next older group.
       gap = Math.max(1, gap, reportedGap);
+      // Release archived quotes on the request copy before dropping any source group.
+      if (hasOldTrail && !releasedOldTrail) {
+        releasedOldTrail = true;
+        readHistory = readHistory.map((message) =>
+          summaryUserTrailText(message)
+            ? {
+                ...message,
+                parts: message.parts.map((part) =>
+                  part.metadata?.kind === "context-summary"
+                    ? {
+                        ...part,
+                        metadata: { ...part.metadata, userTrail: undefined },
+                      }
+                    : part,
+                ),
+              }
+            : message,
+        );
+        if (!prepare()) return false;
+        const reduced = measureUsage(
+          candidate.preparedRequest,
+          req,
+          budget.summaryOutput,
+        ).usage;
+        gap -= usage.currentTokens - reduced.currentTokens;
+        if (gap <= 0) return true;
+      }
       const kept = new Set(candidate.keptIds);
       const removable = historyGroups(nonSummary).filter((group) =>
         group.every(
@@ -1142,68 +1133,26 @@ function bindModel(
             req.assembled.modelOrigin,
             req.activeReasoningByMessageId,
             req.assembled.media,
-          ) * getCalibrationFactor(req.sessionId, req.contextScopeId);
+          ) * calibration;
         if (removedTokens >= gap) break;
       }
-      const fitsSummary = (): boolean =>
+      if (removed.size === 0) return false;
+      readHistory = readHistory.filter(
+        (message) => !removed.has(message.info.id),
+      );
+      return (
         prepare() &&
         fitsRequest(
-          summaryUsage(candidate.preparedRequest, req),
-          candidate.preparedRequest.settings?.maxTokens ?? SUMMARY_BODY_TOKENS,
-        );
-      if (removed.size > 0) {
-        readHistory = readHistory.filter(
-          (message) => !removed.has(message.info.id),
-        );
-        if (fitsSummary()) return true;
-      }
-      if (!hasOldTrail || releasedOldTrail) return false;
-      // Rebuild only the summary request. Storage and optimistic commit checks
-      // retain the exact original parts until the replacement is committed.
-      releasedOldTrail = true;
-      readHistory = readHistory.map((message) =>
-        summaryUserTrailText(message)
-          ? {
-              ...message,
-              parts: message.parts.map((part) =>
-                part.metadata?.kind === "context-summary"
-                  ? {
-                      ...part,
-                      metadata: { ...part.metadata, userTrail: undefined },
-                    }
-                  : part,
-              ),
-            }
-          : message,
+          measureUsage(candidate.preparedRequest, req, budget.summaryOutput)
+            .usage,
+          budget.summaryOutput,
+        )
       );
-      return fitsSummary();
     };
     if (!prepare() || !trimForCapacity())
       return fail(
         "Summary request exceeds the model input budget; protected history remains active",
       );
-    const baseline = candidate.preparedRequest;
-    const baselineSettings = baseline.settings;
-    if (baselineSettings !== undefined && outputLimit !== undefined) {
-      const usage = summaryUsage(baseline, req);
-      const maxTokens = Math.min(
-        65_536,
-        outputLimit,
-        usage.contextLimit -
-          usage.currentTokens -
-          (usage.safetyMarginTokens ?? 0),
-      );
-      if (maxTokens > baselineSettings.maxTokens) {
-        candidate = {
-          ...candidate,
-          preparedRequest: deepFreeze({
-            ...baseline,
-            settings: { ...baselineSettings, maxTokens },
-          }),
-        };
-      }
-    }
-
     const observe = (record: SummaryRequestRecord): void => {
       const index = requests.findIndex(
         (existing) => existing.requestId === record.requestId,
@@ -1258,7 +1207,7 @@ function bindModel(
             originalTokens: candidate.originalTokens,
             newTokens: candidate.newTokens,
             savedTokens: 0,
-            error: "Summary body exceeds 16384 tokens",
+            error: `Summary body exceeds ${String(SUMMARY_BODY_TOKENS)} tokens`,
           };
         }
         return candidate;
@@ -1269,12 +1218,7 @@ function bindModel(
         }
         if (attempt < MAX_SUMMARY_PROVIDER_ATTEMPTS) {
           if (isContextOverflowError(error)) {
-            const releasedOutput =
-              (candidate.preparedRequest.settings?.maxTokens ?? 0) -
-              (baselineSettings?.maxTokens ?? 0);
-            if (releasedOutput > 0)
-              candidate = { ...candidate, preparedRequest: baseline };
-            if (trimForCapacity(error, releasedOutput)) continue;
+            if (trimForCapacity(error)) continue;
           }
           if (isRetryableSummaryError(error)) {
             const cause =
@@ -1555,21 +1499,74 @@ function bindModel(
   async function runCompactionCore(
     req: AcceptedCompactionRequest,
   ): Promise<CompactionOutcome> {
-    const preparedSummary = summaryRequest(
-      req.request,
-      undefined,
-      req.instructions,
-    );
-    const summaryCapacity = summaryUsage(preparedSummary, req);
+    const { contextLimit: window, safetyMarginTokens: margin = 0 } =
+      req.usageBefore;
     const ordinaryOutput =
       req.request.settings?.maxTokens ??
       req.usageBefore.reservedOutputTokens ??
-      0;
-    // Before the ordinary step, leave room for its maximum output and a later summary request.
+      defaultMaxOutputTokens(window);
+    const calibration = getCalibrationFactor(req.sessionId, req.contextScopeId);
+    const fixedTokens = (tailDirectives?: RequestTail): number => {
+      const request = assembleModelRequest({
+        requestSettings: req.request.settings,
+        tailDirectives,
+        context: { ...req.assembled, history: [] },
+        isSubagent: req.isSubagent,
+        tools: req.tools,
+      });
+      return measureUsage(request, req).usage.currentTokens;
+    };
+    const fixedWithInput = fixedTokens(req.tailDirectives);
+    const budget = compactionBudget({
+      window,
+      output: ordinaryOutput,
+      margin,
+      fixedWithInput,
+      reasoning: req.request.settings?.reasoning,
+    });
+    if (fixedWithInput > budget.ordinaryInputBudget) {
+      const protectedCount = req.protectedMessageCount ?? 0;
+      const fixed =
+        protectedCount && req.tailDirectives
+          ? fixedTokens({
+              messages: req.tailDirectives.messages.slice(protectedCount),
+            })
+          : fixedWithInput;
+      if (fixed > budget.ordinaryInputBudget) {
+        const tokens = (n: number): string => n.toLocaleString("en-US");
+        return {
+          status: "failed",
+          error: `The model's context window (${tokens(window)} tokens) is too small for this agent: the system prompt, tools and reminders need about ${tokens(fixed)} tokens, plus ${tokens(ordinaryOutput)} tokens reserved for output and a ${tokens(margin)}-token safety margin (about ${tokens(fixed + ordinaryOutput + margin)} tokens in total). Use a model with a larger context window, or lower the output limit.`,
+          compression: {
+            status: "skipped",
+            reason: "window-too-small",
+            originalTokens: 0,
+            newTokens: 0,
+            savedTokens: 0,
+          },
+          usageBefore: req.usageBefore,
+          usageAfter: req.usageBefore,
+          projectedContext: req.assembled,
+        };
+      }
+    }
+    const preparedSummary = summaryRequest(
+      req.request,
+      budget.summaryOutput,
+      budget.bodyTarget,
+      req.instructions,
+    );
+    const summaryCapacity = measureUsage(
+      preparedSummary,
+      req,
+      budget.summaryOutput,
+    ).usage;
+    // Equality fits the ordinary request but reaches the early summary trigger.
     const capacityPressure =
       !fitsRequest(req.usageBefore, ordinaryOutput) ||
-      summaryCapacity.currentTokens + ordinaryOutput >=
-        (summaryCapacity.inputBudgetTokens ?? summaryCapacity.contextLimit);
+      summaryCapacity.currentTokens + budget.lookahead >=
+        (summaryCapacity.inputBudgetTokens ??
+          window - budget.summaryOutput - margin);
     const key = scopedSessionKey(req);
     const capacity = JSON.stringify([
       req.modelId,
@@ -1577,7 +1574,7 @@ function bindModel(
       req.usageBefore.contextLimit,
       ordinaryOutput,
       req.usageBefore.safetyMarginTokens ?? 0,
-      preparedSummary.settings?.maxTokens,
+      budget.summaryOutput,
     ]);
     const floor = getCompactionFloor(key);
     const floorApplies =
@@ -1616,7 +1613,27 @@ function bindModel(
       !capacityPressure &&
       floor?.capacity === capacity &&
       req.usageBefore.currentTokens <= floor.tokens;
-    let candidate = await generateSummaryCandidate(req, keepPreviousTrail);
+    if (budget.error)
+      return {
+        status: "failed",
+        error: budget.error,
+        compression: {
+          status: "failed",
+          error: budget.error,
+          originalTokens: 0,
+          newTokens: 0,
+          savedTokens: 0,
+        },
+        usageBefore: req.usageBefore,
+        usageAfter: req.usageBefore,
+        projectedContext: req.assembled,
+      };
+    let candidate = await generateSummaryCandidate(
+      req,
+      budget,
+      calibration,
+      keepPreviousTrail,
+    );
     if (req.signal?.aborted) {
       if (candidate.status === "candidate")
         logUnusedSummaryRequests(candidate.requests, "aborted");
@@ -1706,10 +1723,7 @@ function bindModel(
       const cut = findCutPoint({
         history: keptHistory,
         media: req.assembled.media,
-        keepRecentTokens: Math.min(
-          KEEP_RECENT_TOKENS,
-          available / getCalibrationFactor(req.sessionId, req.contextScopeId),
-        ),
+        keepRecentTokens: Math.min(budget.keepRecent, available) / calibration,
         modelOrigin: req.assembled.modelOrigin,
         activeReasoningByMessageId: req.activeReasoningByMessageId,
         tokenCounter: runModel.tokenCounter,
@@ -1730,7 +1744,7 @@ function bindModel(
       logUnusedSummaryRequests(candidate.requests, "failed");
       const error =
         candidate.newTokens > SUMMARY_BODY_TOKENS
-          ? "Summary body exceeds 16384 tokens"
+          ? `Summary body exceeds ${String(SUMMARY_BODY_TOKENS)} tokens`
           : "Compacted request exceeds the model input budget with the latest complete group preserved";
       return {
         status: "failed",
@@ -1747,20 +1761,25 @@ function bindModel(
         },
       };
     }
-    const remaining =
-      projectedUsage.contextLimit -
-      ordinaryOutput -
-      (projectedUsage.safetyMarginTokens ?? 0) -
-      projectedUsage.currentTokens;
+    const summaryOverhead =
+      summaryCapacity.currentTokens - req.usageBefore.currentTokens;
+    const trigger = Math.min(
+      budget.ordinaryInputBudget,
+      window * compactionThresholds.summary,
+      window -
+        margin -
+        budget.summaryOutput -
+        summaryOverhead -
+        budget.lookahead,
+    );
+    const remaining = trigger - projectedUsage.currentTokens - budget.lookahead;
     const userTrail = selectUserTrail({
       fullHistory: req.assembled.fullHistory ?? req.assembled.history,
       compactedPartSnapshot: candidate.compactedPartSnapshot,
       initiatingUserMessageId: req.assembled.initiatingUserMessageId,
       isSubagent: req.isSubagent,
       estimateTokens: (text) => tokenCount(runModel.tokenCounter, text),
-      budget: Math.floor(
-        remaining / getCalibrationFactor(req.sessionId, req.contextScopeId),
-      ),
+      budget: Math.floor(Math.min(budget.trailLimit, remaining) / calibration),
     });
     if (userTrail) {
       const withTrail = { ...candidate, userTrail };
@@ -2100,6 +2119,7 @@ function bindModel(
     const outcome = await runCompaction({
       request: preparedBefore.request,
       reasoning: input.reasoning,
+      protectedMessageCount: input.protectedTail.messages.length,
       tailDirectives,
       activeReasoningByMessageId: input.activeReasoningByMessageId,
       assembled,
@@ -2153,6 +2173,10 @@ function bindModel(
       input.protectedInputs !== undefined &&
       input.inputIds?.length &&
       compaction?.status !== "compacted" &&
+      !(
+        compaction?.compression?.status === "skipped" &&
+        compaction.compression.reason === "window-too-small"
+      ) &&
       usage.currentTokens > (usage.inputBudgetTokens ?? usage.contextLimit)
     )
       throw new Error(

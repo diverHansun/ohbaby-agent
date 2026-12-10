@@ -3681,7 +3681,8 @@ describe("createInProcessUiBackendClient", () => {
     );
     expect(mainRequestText).toContain("fresh prompt");
     expect(mainRequestText).not.toContain(oldUserText);
-    expect(mainRequestText).toContain(oldAssistantText);
+    expect(mainRequestText).not.toContain(oldAssistantText);
+    expect(mainRequestText).toContain("recent context that should remain");
     expect(
       events.some(
         (event) =>

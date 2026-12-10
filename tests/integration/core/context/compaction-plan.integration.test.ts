@@ -1,3 +1,4 @@
+import { estimatePreparedRequestHeuristic } from "../../../../packages/ohbaby-agent/src/core/context/token-estimation.js";
 import {
   createTestContextManager as createContextManager,
   TestLifecycle,
@@ -195,7 +196,7 @@ describe("compaction user quotes", () => {
     "keeps eligible quotes on the %s path and replays the same measured request",
     async (entry) => {
       const measures: PreparedModelRequest[] = [];
-      const f = await fixture(128000, [], 0, undefined, (request) =>
+      const f = await fixture(128000, [], 0.5, undefined, (request) =>
         measures.push(request),
       );
       const id = await addUser(f, 'ORIGINAL_CALL: keep "A"\nand B');
@@ -324,7 +325,7 @@ describe("compaction user quotes", () => {
 
   it("keeps the plain candidate when copying the quote would erase its savings", async () => {
     const f = await fixture(128000, []);
-    await addUser(f, "x".repeat(18000));
+    await addUser(f, "x".repeat(12000));
     await f.append("tail".repeat(4800));
     const step = await f.manager.prepareStep(f.input);
     expect(step.compaction?.status).toBe("compacted");
@@ -512,7 +513,7 @@ describe("compaction user quotes", () => {
   });
 
   it("releases an old trail to fit the summary request without changing stored history before commit", async () => {
-    const f = await fixture(64000, []);
+    const f = await fixture(32768, [4000, 4000, 4000]);
     const persisted = await f.messages.createMessage({
       sessionId: "s",
       role: "assistant",
@@ -520,7 +521,7 @@ describe("compaction user quotes", () => {
     });
     const oldTrail =
       "<earlier_user_messages>" +
-      "old-quote".repeat(6200) +
+      "old-quote".repeat(2222) +
       "</earlier_user_messages>";
     await f.messages.appendPart(persisted.id, {
       type: "text",
@@ -533,6 +534,9 @@ describe("compaction user quotes", () => {
     if (!original) throw new Error("missing summary implementation");
     f.generate.mockImplementation(async (req) => {
       expect(JSON.stringify(req.request.messages)).not.toContain("old-quote");
+      expect(JSON.stringify(req.request.messages)).toContain(
+        "0:" + "x".repeat(4000),
+      );
       expect(JSON.stringify(await f.history())).toContain("old-quote");
       return original(req);
     });
@@ -623,7 +627,7 @@ describe("compaction candidate plan", () => {
   });
 
   it("still compacts under capacity pressure when manual force is false", async () => {
-    const f = await fixture(64000);
+    const f = await fixture(64000, Array<number>(9).fill(6000));
     const result = await f.manager.compact("s", { ...f.input, force: false });
 
     expect(result.status).toBe("compacted");
@@ -716,6 +720,17 @@ describe("compaction candidate plan", () => {
     );
     expect(f.generate).toHaveBeenCalledOnce();
     expect(f.generate.mock.calls[0][0].request.inputIds).toEqual(["new-input"]);
+    const stored = await f.history();
+    const lastOriginal = stored
+      .filter(
+        (m) =>
+          m.info.role === "assistant" && !m.parts.some(isContextSummaryPart),
+      )
+      .at(-1);
+    expect(
+      stored.flatMap((m) => m.parts).find(isContextSummaryPart)?.metadata
+        ?.keptIds,
+    ).toEqual([lastOriginal?.info.id]);
     expect(result.request.inputIds).toEqual(["new-input"]);
     expect(
       result.request.messages.filter(
@@ -793,14 +808,14 @@ describe("compaction candidate plan", () => {
       expect(f.requests).toHaveLength(1);
       const sent = JSON.stringify(f.requests[0]);
       expect(sent).toContain("inherited constraint");
-      // The fixed prompt and reservation leave room for three complete 6K
-      // groups. The newest four cannot fit with the inherited checkpoint.
+      // The fixed prompt and reservation leave room for five complete 6K
+      // groups. The oldest three cannot fit with the inherited checkpoint.
       const omitted = before
-        .slice(0, 5)
+        .slice(0, 3)
         .flatMap((message) => message.parts.map((part) => part.id));
-      for (const message of before.slice(0, 5))
+      for (const message of before.slice(0, 3))
         expect(sent).not.toContain((message.parts[0] as { text: string }).text);
-      for (const message of before.slice(5))
+      for (const message of before.slice(3))
         expect(sent).toContain((message.parts[0] as { text: string }).text);
       const history = await f.history();
       const summary = history
@@ -813,13 +828,13 @@ describe("compaction candidate plan", () => {
         metadata: {
           omittedPartIds: omitted,
           omissionReason: "summary-capacity",
-          keptIds: before.slice(5, 8).map((message) => message.info.id),
+          keptIds: before.slice(7, 8).map((message) => message.info.id),
           readIds: expect.arrayContaining(
-            before.slice(5).map((message) => message.info.id),
+            before.slice(3).map((message) => message.info.id),
           ) as unknown,
         },
       });
-      expect(summary?.metadata?.readIds).toHaveLength(4);
+      expect(summary?.metadata?.readIds).toHaveLength(6);
       expect(result).toMatchObject({ omittedParts: omitted.length });
       expectOriginalPartsPreserved(before, history);
       expect(
@@ -835,7 +850,7 @@ describe("compaction candidate plan", () => {
           .map((part) => part.id),
       ).toEqual(
         before
-          .slice(5, 8)
+          .slice(7, 8)
           .flatMap((message) => message.parts.map((part) => part.id)),
       );
       expect(summary?.type === "text" ? summary.text : "").toContain("omitted");
@@ -849,7 +864,7 @@ describe("compaction candidate plan", () => {
   );
 
   it.each(scopedEntries)(
-    "uses the full ordinary output reservation to shrink the tail once without another summary request [$entry, scope=$scope]",
+    "uses the full ordinary output reservation to budget the retained tail without another summary request [$entry, scope=$scope]",
     async ({ entry, scope }) => {
       const f = await fixture(128000, Array<number>(8).fill(6000), 0, scope);
       const before = await f.history();
@@ -871,7 +886,7 @@ describe("compaction candidate plan", () => {
         );
       expect(active.map((part) => part.id)).toEqual(
         before
-          .slice(6)
+          .slice(7)
           .flatMap((message) => message.parts.map((part) => part.id)),
       );
       const history = await f.history();
@@ -880,7 +895,7 @@ describe("compaction candidate plan", () => {
       ).toEqual(before.map((message) => message.info.id));
       expect(
         history
-          .slice(0, 6)
+          .slice(0, 7)
           .flatMap((message) => message.parts)
           .every((part) => part.time?.compacted !== undefined),
       ).toBe(true);
@@ -889,7 +904,7 @@ describe("compaction candidate plan", () => {
         history.flatMap((message) => message.parts).find(isContextSummaryPart),
       ).toMatchObject({
         metadata: {
-          keptIds: before.slice(6).map((message) => message.info.id),
+          keptIds: before.slice(7).map((message) => message.info.id),
           readIds: expect.arrayContaining(
             before.map((message) => message.info.id),
           ) as unknown,
@@ -1035,7 +1050,10 @@ describe("compaction candidate plan", () => {
         requests: [],
       }),
     );
-    const result = await f.manager.compact("s", input);
+    const result = await f.manager.compact("s", {
+      ...input,
+      requestSettings: { model: "m", maxTokens: 16384 },
+    });
     expect(result.status).toBe("compacted");
     expect(f.generate.mock.calls[0][0].request.settings?.maxTokens).toBe(16384);
     const part = (await f.messages.listBySession("s"))
@@ -1228,7 +1246,7 @@ describe("compaction candidate plan", () => {
           ),
         )
         .map((message) => message.info.id),
-    ).toEqual(scopeBBefore.slice(1).map((message) => message.info.id));
+    ).toEqual(scopeBBefore.slice(2).map((message) => message.info.id));
     expect(await f.history()).toEqual(scopeAAfter);
     const repeated = await f.manager.prepareStep({
       ...f.input,
@@ -1379,12 +1397,15 @@ describe("compaction candidate plan", () => {
         },
       });
       expect(started).toHaveBeenCalledTimes(2);
-      if (change !== "force") expect(result.compaction?.status).toBe("failed");
+      if (change !== "force")
+        expect(result.compaction?.status).toBe(
+          change === "window" ? "compacted" : "failed",
+        );
     },
   );
 
   it.each([64000, 200000, 1000000])(
-    "uses the same complete 20K tail at a %i window",
+    "keeps the newest complete 12K group at a %i window",
     async (window) => {
       const f = await fixture(window, Array<number>(6).fill(12000));
       expect((await f.manager.compact("s", input)).status).toBe("compacted");
@@ -1398,4 +1419,83 @@ describe("compaction candidate plan", () => {
       expect(active[0]).toMatchObject({ text: "5:" + "x".repeat(12000) });
     },
   );
+});
+
+it("counts 3K manual instructions in the 32K summary request before omitting whole groups", async () => {
+  const f = await fixture(32768, Array<number>(6).fill(3500));
+  const instructions = "i".repeat(3000);
+  const result = await f.manager.compact("s", {
+    ...f.input,
+    instructions,
+    requestSettings: { model: "m", maxTokens: 8192 },
+  });
+  expect(result.status).toBe("compacted");
+  expect(result.omittedParts).toBeGreaterThan(0);
+  const sent = f.requests[0];
+  expect(sent.messages.at(-1)?.content).toContain(instructions);
+  expect(
+    estimatePreparedRequestHeuristic(sent, {
+      estimateTokens: (text) => text.length,
+    }) +
+      8192 +
+      1024,
+  ).toBeLessThanOrEqual(32768);
+});
+
+it("fills the scaled quote allowance twice and leaves room for the following step", async () => {
+  const f = await fixture(32768, []);
+  const input = {
+    ...f.input,
+    requestSettings: { model: "m", maxTokens: 8192 },
+  };
+  const empty = await f.manager.prepareStep({ ...input, force: false });
+  const cap = Math.floor((32768 - 1024 - 8192 - empty.usage.currentTokens) / 8);
+  const first = await addUser(f, "ORIGINAL " + "u".repeat(8000));
+  const promptSnapshot = await f.manager.createRunPromptSnapshot({
+    sessionId: "s",
+    directory: "/repo",
+    isSubagent: false,
+    toolNames: [],
+    initiatingUserMessageId: first,
+  });
+  for (let i = 0; i < 2; i++) {
+    await f.append("a".repeat(7000));
+    await f.append("tail".repeat(600));
+    const step = await f.manager.prepareStep({ ...input, promptSnapshot });
+    expect(step.compaction?.status).toBe("compacted");
+    const part = (await f.history())
+      .flatMap((m) => m.parts)
+      .findLast(isContextSummaryPart);
+    expect(part?.metadata?.userTrail).toMatchObject({
+      tokens: cap,
+      text: expect.stringContaining("ORIGINAL") as unknown,
+    });
+    await f.append("small update");
+    expect(
+      (await f.manager.prepareStep({ ...input, promptSnapshot, force: false }))
+        .compaction,
+    ).toBeUndefined();
+    expect(f.generate).toHaveBeenCalledTimes(i + 1);
+  }
+});
+
+it("compacts multiple turns with the 32K child scope budget", async () => {
+  const f = await fixture(32768, [], undefined, "child");
+  let compacted = 0;
+  for (let turn = 0; turn < 25; turn++) {
+    await f.append("a".repeat(2500));
+    const step = await f.manager.prepareStep({
+      ...f.input,
+      force: false,
+      requestSettings: { model: "m", maxTokens: 8192 },
+    });
+    if (step.compaction) {
+      expect(step.compaction.status).toBe("compacted");
+      expect(step.compaction.omittedParts ?? 0).toBe(0);
+      compacted++;
+    }
+  }
+  expect(compacted).toBeGreaterThan(1);
+  for (const request of f.requests)
+    expect(request.settings?.maxTokens).toBe(8192);
 });

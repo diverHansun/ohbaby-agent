@@ -156,7 +156,7 @@ export type CompressionStatus =
   | "failed"
   | "inflated";
 
-export type CompressionSkipReason = "stale" | "too-short";
+export type CompressionSkipReason = "stale" | "too-short" | "window-too-small";
 
 interface CompressionMetrics {
   readonly omittedParts?: number;

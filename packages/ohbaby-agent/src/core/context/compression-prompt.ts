@@ -1,6 +1,10 @@
-const COMPRESSION_RULES = `Write a handoff checkpoint for the conversation above. Another coding agent will continue from this checkpoint, so make it self-contained and include the latest state. Respond with text only: do not call tools and do not continue the task.
+import { SUMMARY_BODY_TOKENS } from "./constants.js";
 
-Write in the language of the latest substantive user instructions. Size the checkpoint to the task: a short exchange needs a few lines, a long task needs more. Keep bullets short, but never drop exact file paths, commands, error text, identifiers, or numbers. 16384 tokens is a ceiling, not a target.
+const compressionRules = (
+  bodyTarget: number,
+): string => `Write a handoff checkpoint for the conversation above. Another coding agent will continue from this checkpoint, so make it self-contained and include the latest state. Respond with text only: do not call tools and do not continue the task.
+
+Write in the language of the latest substantive user instructions. Size the checkpoint to the task: a short exchange needs a few lines, a long task needs more. Keep bullets short, but never drop exact file paths, commands, error text, identifiers, or numbers. ${String(bodyTarget)} tokens is a ceiling, not a target.
 
 Use exactly these sections, in this order. Keep every section and write "(none)" when one is empty. Keep the section headings and the Current State labels exactly as written, in English, even when the content is in another language.
 
@@ -43,11 +47,14 @@ Rules:
 const COMPRESSION_REMINDER =
   "Reminder: respond with the checkpoint text only. Do not call tools.";
 
-export function buildCompressionPrompt(instructions?: string): string {
+export function buildCompressionPrompt(
+  instructions?: string,
+  bodyTarget = SUMMARY_BODY_TOKENS,
+): string {
   const emphasis = instructions
     ? `\n\nAdditional instructions from the user for this checkpoint. Follow them on top of the rules above, and keep the section format:\n${instructions}`
     : "";
-  return `${COMPRESSION_RULES}${emphasis}\n\n${COMPRESSION_REMINDER}`;
+  return `${compressionRules(bodyTarget)}${emphasis}\n\n${COMPRESSION_REMINDER}`;
 }
 
 export const COMPRESSION_PROMPT = buildCompressionPrompt();

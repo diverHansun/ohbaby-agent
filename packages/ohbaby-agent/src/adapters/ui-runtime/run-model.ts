@@ -1,7 +1,6 @@
 import {
   activeModelBudgetProfiles,
   mediaCapabilitiesFor,
-  normalizedEndpoint,
   type LLMClientInstance,
 } from "ohbaby-llm";
 import type { UiPromptError } from "ohbaby-sdk";
@@ -42,22 +41,12 @@ export function createRunModel(
       promptError,
     });
   }
-  const { provider, interfaceProvider, baseUrl, model } = client.config;
-  // The official Responses limit includes visible output and reasoning tokens.
-  const summaryOutputLimit =
-    provider === "openai" &&
-    interfaceProvider === "openai-responses" &&
-    normalizedEndpoint(baseUrl) === "https://api.openai.com/v1" &&
-    model === "gpt-6.1-sol"
-      ? Object.freeze({ model, maxTokens: 128_000 })
-      : undefined;
   const runModel: RunModel = Object.freeze({
     entryId,
     client,
     tokenCounter,
     summaryClient: createContextSummaryClient(client),
     mediaCapabilities: mediaCapabilitiesFor(client.config),
-    ...(summaryOutputLimit === undefined ? {} : { summaryOutputLimit }),
     modelOrigin: Object.freeze({
       provider: client.config.provider,
       model: client.config.model,

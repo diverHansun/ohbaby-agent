@@ -99,7 +99,6 @@ export function bindTestContextModel(
 export type TestContextManagerOptions = ContextManagerOptions & {
   readonly tokenCounter: TokenCounter;
   readonly llmClient: ContextLLMClient;
-  readonly summaryOutputLimit?: ContextModel["summaryOutputLimit"];
 };
 
 const fixtureModels = new WeakMap<ContextManager, ContextModel>();
@@ -107,12 +106,11 @@ const fixtureModels = new WeakMap<ContextManager, ContextModel>();
 export function createTestContextManager(
   options: TestContextManagerOptions,
 ): TestContextManager {
-  const { tokenCounter, llmClient, summaryOutputLimit, ...settings } = options;
+  const { tokenCounter, llmClient, ...settings } = options;
   return bindTestContextModel(createContextManagerImpl(settings), {
     entryId: "fixture",
     tokenCounter,
     summaryClient: llmClient,
-    ...(summaryOutputLimit === undefined ? {} : { summaryOutputLimit }),
   });
 }
 

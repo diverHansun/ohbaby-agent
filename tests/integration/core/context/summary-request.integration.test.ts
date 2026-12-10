@@ -4,7 +4,7 @@ import {
   encodeDiagnosticEvent,
   type Logger,
 } from "../../../../packages/ohbaby-agent/src/observability/logger.js";
-import { COMPRESSION_PROMPT } from "../../../../packages/ohbaby-agent/src/core/context/compression-prompt.js";
+import { buildCompressionPrompt } from "../../../../packages/ohbaby-agent/src/core/context/compression-prompt.js";
 import { estimatePreparedRequestHeuristic } from "../../../../packages/ohbaby-agent/src/core/context/token-estimation.js";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderStreamInterruptedError } from "ohbaby-llm";
@@ -76,7 +76,7 @@ async function fixture(
   return { manager, messages, input: fixtureInput };
 }
 describe("summary prepared request", () => {
-  it("forks the complete normal request and reserves its independent output", async () => {
+  it("forks the complete normal request and caps summary output at the configured ordinary limit", async () => {
     const generateSummary = vi.fn(
       (input: Parameters<ContextLLMClient["generateSummary"]>[0]) =>
         Promise.resolve({
@@ -93,7 +93,7 @@ describe("summary prepared request", () => {
     expect(summary.request.messages.slice(0, -1)).toEqual(
       normal.request.messages,
     );
-    expect(summary.request.settings?.maxTokens).toBe(16384);
+    expect(summary.request.settings?.maxTokens).toBe(4096);
     expect(summary.request.settings?.reasoning).toEqual(
       normal.request.settings?.reasoning,
     );
@@ -126,10 +126,10 @@ const successfulSummary: ContextLLMClient["generateSummary"] = (input) =>
 it.each([
   ["disabled", undefined, 16384],
   ["none", undefined, 16384],
-  ["effort", 65536, 81920],
-  ["effort", undefined, 32768],
-  ["binary", undefined, 32768],
-  ["service-default", undefined, 32768],
+  ["effort", 8192, 24576],
+  ["effort", undefined, 32000],
+  ["binary", undefined, 32000],
+  ["service-default", undefined, 32000],
 ] as const)(
   "reserves %s thinking with fixed budget %s as %s",
   async (mode, budgetTokens, expected) => {
@@ -152,7 +152,11 @@ it.each([
     };
     await manager.prepareStep({
       ...input,
-      requestSettings: { ...input.requestSettings, reasoning },
+      requestSettings: {
+        ...input.requestSettings,
+        maxTokens: 32000,
+        reasoning,
+      },
     });
     expect(generateSummary).toHaveBeenCalledOnce();
     expect(generateSummary.mock.calls[0][0].request.settings).toMatchObject({
@@ -187,16 +191,17 @@ it("compacts before 90 percent when the full ordinary output no longer fits", as
   );
 });
 
-it("rejects a locally oversized summary without invoking the provider or changing history", async () => {
+it("fits a smaller summary when the system and tools fit a 16K window", async () => {
   const generateSummary = vi.fn(successfulSummary);
-  const { manager, messages, input } = await fixture(generateSummary, {
+  const { manager, input } = await fixture(generateSummary, {
     tokenCounter: createHeuristicTokenCounter({ defaultLimit: 16000 }),
   });
-  const before = await messages.listBySession("s");
   const result = await manager.prepareStep(input);
-  expect(result.compaction?.status).toBe("failed");
-  expect(generateSummary).not.toHaveBeenCalled();
-  expect(await messages.listBySession("s")).toEqual(before);
+  expect(result.compaction?.status).toBe("compacted");
+  expect(generateSummary).toHaveBeenCalledOnce();
+  expect(generateSummary.mock.calls[0][0].request.settings?.maxTokens).toBe(
+    4096,
+  );
 });
 
 it("discards partial transport output and returns both attempts owned by the committed summary", async () => {
@@ -411,12 +416,12 @@ it.each([-1, 0, 1])(
         ...normal.request,
         messages: [
           ...normal.request.messages,
-          { role: "user", content: COMPRESSION_PROMPT },
+          { role: "user", content: buildCompressionPrompt(undefined, 4096) },
         ],
       },
       counter,
     );
-    window = summaryTokens + 16384 + 1024 + headroom;
+    window = summaryTokens + 4096 + 1024 + headroom;
     const result = await manager.prepareStep(input);
     expect(result.compaction?.status).toBe("compacted");
     expect(generateSummary).toHaveBeenCalledOnce();
@@ -453,7 +458,7 @@ it.each([
     );
     const requestSettings = {
       ...input.requestSettings,
-      maxTokens: 8192,
+      maxTokens: 32768,
       reasoning: { ...input.requestSettings.reasoning, mode },
     };
     let triggered = false;
@@ -475,7 +480,7 @@ it.each([
           estimateTokens: (content) => content.length,
         });
         expect(summaryInput).toBeLessThanOrEqual(window - summaryOutput - 1024);
-        expect(summaryInput + 8192).toBeGreaterThanOrEqual(
+        expect(summaryInput + 16384).toBeGreaterThanOrEqual(
           window - summaryOutput - 1024,
         );
         triggered = true;
@@ -518,13 +523,13 @@ it.each([-1, 0, 1])(
         ...normal.request,
         messages: [
           ...normal.request.messages,
-          { role: "user", content: COMPRESSION_PROMPT },
+          { role: "user", content: buildCompressionPrompt(undefined, 4096) },
         ],
       },
       counter,
     );
     window =
-      summaryInput + input.requestSettings.maxTokens + 16384 + 1024 + headroom;
+      summaryInput + input.requestSettings.maxTokens + 4096 + 1024 + headroom;
     const result = await manager.prepareStep({ ...input, force: false });
     expect(result.compaction?.status).toBe(
       headroom <= 0 ? "compacted" : undefined,
@@ -594,95 +599,6 @@ it("compacts retimed anchored history and persists only the final recollected re
   ).toBe(true);
 });
 
-const highEffortSettings = {
-  ...fixtureInput.requestSettings,
-  reasoning: {
-    ...fixtureInput.requestSettings.reasoning,
-    mode: "effort",
-    wire: "openai",
-    effort: "high",
-  },
-} as const;
-
-it.each([
-  [32768, 128000, 32768],
-  [45000, 128000, 45000],
-  [80000, 128000, 65536],
-  [30000, 28000, 28000],
-  [80000, undefined, 32768],
-])(
-  "uses %i remaining tokens and output limit %s to request %i tokens",
-  async (remaining, cap, expected) => {
-    let window = 128000;
-    const counter = createHeuristicTokenCounter({ defaultLimit: window });
-    const generateSummary = vi.fn(successfulSummary);
-    const { manager, input: current } = await fixture(generateSummary, {
-      tokenCounter: {
-        ...counter,
-        getBudget: (model, options) =>
-          createHeuristicTokenCounter({ defaultLimit: window }).getBudget(
-            model,
-            options,
-          ),
-        getLimit: () => window,
-      },
-      ...(cap === undefined
-        ? {}
-        : { summaryOutputLimit: { model: "m", maxTokens: cap } }),
-    });
-    const input = { ...current, requestSettings: highEffortSettings };
-    const normal = await manager.prepareStep({ ...input, force: false });
-    window =
-      estimatePreparedRequestHeuristic(
-        {
-          ...normal.request,
-          messages: [
-            ...normal.request.messages,
-            { role: "user", content: COMPRESSION_PROMPT },
-          ],
-        },
-        counter,
-      ) +
-      remaining +
-      1024;
-    const compaction = await manager.prepareStep(input);
-    expect(compaction.compaction?.status).toBe("compacted");
-    const sent = generateSummary.mock.calls[0][0].request;
-    expect(sent.settings?.maxTokens).toBe(expected);
-    expect(sent.messages.slice(0, -1)).toEqual(normal.request.messages);
-  },
-);
-
-it.each([
-  "context_length_exceeded",
-  "maximum context length is 100000 tokens, but you requested 110000 tokens",
-])(
-  "retries expanded overflow on the baseline without removing messages (%s)",
-  async (message) => {
-    const generateSummary = vi
-      .fn(successfulSummary)
-      .mockRejectedValueOnce(
-        Object.assign(new Error(message), { code: "context_length_exceeded" }),
-      );
-    const { manager, input } = await fixture(generateSummary, {
-      summaryOutputLimit: { model: "m", maxTokens: 128000 },
-    });
-    const compaction = await manager.prepareStep({
-      ...input,
-      requestSettings: highEffortSettings,
-    });
-    expect(compaction.compaction?.status).toBe("compacted");
-    expect(generateSummary).toHaveBeenCalledTimes(2);
-    const [expanded, baseline] = generateSummary.mock.calls.map(
-      ([entry]) => entry.request,
-    );
-    expect(expanded.settings?.maxTokens).toBe(65536);
-    expect(baseline.settings?.maxTokens).toBe(32768);
-    expect(baseline.messages).toEqual(expanded.messages);
-    expect(baseline.tools).toEqual(expanded.tools);
-  },
-);
-
 it("keeps manual instructions on a rebuilt request, then uses the default prompt for automatic compression", async () => {
   const generateSummary = vi
     .fn(successfulSummary)
@@ -726,5 +642,151 @@ it("keeps manual instructions on a rebuilt request, then uses the default prompt
   expect(next.compaction?.status).toBe("compacted");
   expect(
     generateSummary.mock.lastCall?.[0].request.messages.at(-1)?.content,
-  ).toBe(COMPRESSION_PROMPT);
+  ).toBe(buildCompressionPrompt(undefined, 4096));
 });
+
+it("rejects a fixed thinking budget that leaves fewer than 1024 body tokens", async () => {
+  const generateSummary = vi.fn(successfulSummary);
+  const { manager, input, messages } = await fixture(generateSummary);
+  const before = await messages.listBySession("s");
+  const result = await manager.prepareStep({
+    ...input,
+    requestSettings: {
+      ...input.requestSettings,
+      maxTokens: 16384,
+      reasoning: {
+        ...input.requestSettings.reasoning,
+        mode: "effort",
+        budgetTokens: 16000,
+      },
+    },
+  });
+  expect(result.compaction).toMatchObject({
+    status: "failed",
+    error: expect.stringMatching(/16384.*16000.*1,024/) as unknown,
+  });
+  expect(generateSummary).not.toHaveBeenCalled();
+  expect(await messages.listBySession("s")).toEqual(before);
+});
+
+it("reports the fixed overhead after switching a session with history to a smaller model", async () => {
+  const generateSummary = vi.fn(successfulSummary);
+  const { manager, input, messages } = await fixture(generateSummary, {
+    tokenCounter: createHeuristicTokenCounter({ defaultLimit: 32768 }),
+    systemPromptProvider: {
+      build: () => Promise.resolve("tool ".repeat(19000)),
+    },
+  });
+  const before = await messages.listBySession("s");
+  const step = await manager.prepareStep({
+    ...input,
+    requestSettings: { ...input.requestSettings, maxTokens: 8192 },
+  });
+  expect(step.compaction).toMatchObject({
+    status: "failed",
+    compression: { status: "skipped", reason: "window-too-small" },
+    error: expect.stringContaining(
+      "context window (32,768 tokens) is too small",
+    ) as unknown,
+  });
+  expect(generateSummary).not.toHaveBeenCalled();
+  expect(await messages.listBySession("s")).toEqual(before);
+});
+
+it("keeps an oversized latest read intact at 32K when the fixed overhead fits", async () => {
+  const generateSummary = vi.fn(successfulSummary);
+  const { manager, input, messages } = await fixture(
+    generateSummary,
+    {
+      systemPromptProvider: {
+        build: () => Promise.resolve("base".repeat(12500)),
+      },
+      tokenCounter: createHeuristicTokenCounter({ defaultLimit: 32768 }),
+    },
+    10,
+  );
+  const latest = await messages.createMessage({
+    sessionId: "s",
+    role: "assistant",
+    agent: "primary",
+  });
+  await messages.appendPart(latest.id, {
+    type: "tool",
+    tool: "read",
+    callId: "read-large",
+    state: {
+      status: "completed",
+      input: { file_path: "large.txt" },
+      output: "file".repeat(11264),
+    },
+  });
+  const before = await messages.listBySession("s");
+  const step = await manager.prepareStep({
+    ...input,
+    requestSettings: { ...input.requestSettings, maxTokens: 8192 },
+  });
+  expect(step.compaction).toMatchObject({
+    status: "failed",
+    error: expect.stringMatching(
+      /Summary request exceeds|Compacted request exceeds/,
+    ) as unknown,
+  });
+  expect(await messages.listBySession("s")).toEqual(before);
+});
+
+it.each([true, false])(
+  "classifies an oversized protected input batch using only fixed overhead (fixed overflow=%s)",
+  async (fixedOverflow) => {
+    const generateSummary = vi.fn(successfulSummary);
+    const { manager, input, messages } = await fixture(
+      generateSummary,
+      {
+        tokenCounter: createHeuristicTokenCounter({ defaultLimit: 32768 }),
+        systemPromptProvider: {
+          build: () =>
+            Promise.resolve("base".repeat(fixedOverflow ? 24000 : 12000)),
+        },
+      },
+      1,
+    );
+    const user = await messages.createMessage({
+      sessionId: "s",
+      agent: "primary",
+      role: "user",
+      runId: "run",
+      runtimeInput: {
+        inputId: "steer",
+        kind: "user-steer",
+        targetRunId: "run",
+        sourceId: "prompt",
+      },
+    });
+    await messages.appendPart(user.id, {
+      type: "text",
+      text: "word".repeat(15000),
+    });
+    const protectedInputs = (await messages.listBySession("s")).filter(
+      (m) => m.info.id === user.id,
+    );
+    const preparing = manager.prepareStep({
+      ...input,
+      requestSettings: { ...input.requestSettings, maxTokens: 8192 },
+      runId: "run",
+      protectedInputs,
+    });
+    if (fixedOverflow) {
+      const step = await preparing;
+      expect(step.compaction?.compression).toMatchObject({
+        status: "skipped",
+        reason: "window-too-small",
+      });
+      expect(step.compaction?.error).toContain(
+        "system prompt, tools and reminders need about 24,",
+      );
+    } else
+      await expect(preparing).rejects.toThrow(
+        "Current-run input batch exceeds",
+      );
+    expect(generateSummary).not.toHaveBeenCalled();
+  },
+);

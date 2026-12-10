@@ -11,10 +11,6 @@ export interface ContextModel {
   readonly mediaCapabilities?: MediaCapabilities;
   readonly tokenCounter: TokenCounter;
   readonly summaryClient: ContextLLMClient;
-  readonly summaryOutputLimit?: {
-    readonly model: string;
-    readonly maxTokens: number;
-  };
 }
 
 export interface RunModel extends ContextModel {

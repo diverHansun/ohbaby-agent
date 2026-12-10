@@ -15,7 +15,11 @@ const CompressionResultSchema = z.discriminatedUnion("status", [
   }),
   CompressionMetricsSchema.extend({
     status: z.literal("skipped"),
-    reason: z.union([z.literal("stale"), z.literal("too-short")]),
+    reason: z.union([
+      z.literal("stale"),
+      z.literal("too-short"),
+      z.literal("window-too-small"),
+    ]),
   }),
   CompressionMetricsSchema.extend({
     status: z.literal("failed"),
@@ -106,6 +110,7 @@ export const ContextEvent = {
       reason: z.union([
         z.literal("not-needed"),
         z.literal("too-short"),
+        z.literal("window-too-small"),
         z.literal("inflated"),
         z.literal("stale"),
       ]),

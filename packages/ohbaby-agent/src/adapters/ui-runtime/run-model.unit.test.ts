@@ -36,26 +36,20 @@ it("uses a corrected budget and preserves the captured model instance", () => {
   expect(createRunModel("small", configured)).toBe(first);
 });
 
-it.each([
-  ["https://api.openai.com/v1/", "gpt-6.1-sol", "openai-responses", 128000],
-  ["https://proxy.example/v1", "gpt-6.1-sol", "openai-responses", undefined],
-  ["https://api.openai.com/v1", "gpt-6.1-sol", "openai-compatible", undefined],
-  ["https://api.openai.com/v1", "gpt-6.1-terra", "openai-responses", undefined],
-] as const)(
-  "loads the verified summary output cap for %s %s %s",
-  (baseUrl, model, interfaceProvider, expected) => {
-    const configured = createLLMClientFromConfig({
-      provider: "openai",
-      baseUrl,
-      model,
-      interfaceProvider,
-      apiKey: "test",
-      contextWindowTokens: 1_050_000,
-      maxTokens: 8192,
-      promptCache: "auto",
-    });
-    const runModel = createRunModel("official", configured);
-    expect(runModel.summaryOutputLimit?.maxTokens).toBe(expected);
-    expect(runModel.client.config.maxTokens).toBe(8192);
-  },
-);
+it("keeps the configured output on the official Responses route", () => {
+  const configured = createLLMClientFromConfig({
+    provider: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-6.1-sol",
+    interfaceProvider: "openai-responses",
+    apiKey: "test",
+    contextWindowTokens: 1_050_000,
+    maxTokens: 8192,
+    promptCache: "auto",
+  });
+  const model = createRunModel("official", configured);
+  expect(
+    model.tokenCounter.getBudget?.(configured.config.model)
+      .reservedOutputTokens,
+  ).toBe(8192);
+});

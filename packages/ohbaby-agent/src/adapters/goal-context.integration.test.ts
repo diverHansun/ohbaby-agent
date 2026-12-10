@@ -275,7 +275,8 @@ it("T8a restores exactly one authoritative Goal in the same Run after automatic 
   const objective = "Keep Cedar in TypeScript throughout this Goal Run.";
   const result = await runGoalThroughAutomaticCompaction({
     contextWindowTokens: 65_536,
-    maxTokens: 20_000,
+    // The second completed read crosses the ordinary input budget.
+    maxTokens: 28_000,
     objective,
   });
   expect(result.runs).toHaveLength(1);

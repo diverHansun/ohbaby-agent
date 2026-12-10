@@ -1,12 +1,64 @@
 import { getMessageOrigin, getReminderAnchorId } from "../message/origin.js";
-import type { ModelOrigin } from "ohbaby-llm";
+import type { ModelOrigin, PreparedRequestSettings } from "ohbaby-llm";
 import { estimatePreparedRequestHeuristic } from "./token-estimation.js";
 import { serializeHistoryMessages } from "./serializer.js";
 import { hasUnfinishedNativeDependencies } from "./native-context.js";
-import { DEFAULT_COMPACTION_THRESHOLDS } from "./constants.js";
+import {
+  DEFAULT_COMPACTION_THRESHOLDS,
+  SUMMARY_BODY_TOKENS,
+  KEEP_RECENT_TOKENS,
+} from "./constants.js";
 import type { CompactionThresholds } from "./constants.js";
 import type { MessageWithParts } from "../message/index.js";
 import type { ContextUsage, TokenCounter } from "./types.js";
+
+export function compactionBudget(input: {
+  readonly window: number;
+  readonly output: number;
+  readonly margin: number;
+  readonly fixedWithInput: number;
+  readonly reasoning?: PreparedRequestSettings["reasoning"];
+}) {
+  const { output, reasoning } = input;
+  const ordinaryInputBudget = input.window - output - input.margin;
+  const available = Math.max(0, ordinaryInputBudget - input.fixedWithInput);
+  const quarter = Math.floor(available / 4);
+  const thinking =
+    reasoning !== undefined &&
+    reasoning.mode !== "none" &&
+    reasoning.mode !== "disabled";
+  const fixedThinking = reasoning?.budgetTokens;
+  const summaryOutput = Math.min(
+    output,
+    fixedThinking !== undefined
+      ? fixedThinking + SUMMARY_BODY_TOKENS
+      : thinking
+        ? 32_768
+        : SUMMARY_BODY_TOKENS,
+  );
+  const bodyRoom = summaryOutput - (fixedThinking ?? 0);
+  const bodyTarget = Math.min(
+    SUMMARY_BODY_TOKENS,
+    quarter,
+    Math.max(0, bodyRoom),
+  );
+  return {
+    ordinaryInputBudget,
+    available,
+    quarter,
+    summaryOutput,
+    bodyTarget,
+    keepRecent: Math.min(KEEP_RECENT_TOKENS, quarter),
+    trailLimit: Math.min(20_000, Math.floor(available / 8)),
+    lookahead: Math.min(output, bodyTarget),
+    error:
+      fixedThinking !== undefined && bodyRoom < 1024
+        ? `Summary output limit of ${String(summaryOutput)} tokens cannot fit the fixed thinking budget of ${String(fixedThinking)} tokens and at least 1,024 body tokens`
+        : undefined,
+  };
+}
+
+export type CompactionBudget = ReturnType<typeof compactionBudget>;
 
 /** Count only the history projection that a normal model request would replay. */
 export function estimateHistoryForCompaction(

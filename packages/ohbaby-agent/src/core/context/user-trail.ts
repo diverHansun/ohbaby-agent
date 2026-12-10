@@ -103,7 +103,7 @@ export function selectUserTrail(input: {
   readonly estimateTokens: (text: string) => number;
   readonly budget: number;
 }): UserTrail | undefined {
-  const budget = Math.min(20_000, Math.floor(input.budget));
+  const budget = Math.floor(input.budget);
   if (budget <= 0) return undefined;
   const selectedParts = new Set(
     input.compactedPartSnapshot.map((part) => part.id),

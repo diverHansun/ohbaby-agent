@@ -1509,7 +1509,7 @@ describe("ContextManager", () => {
       sessionId: "session_1",
     });
 
-    expect(wireEstimateCalls).toBe(5);
+    expect(wireEstimateCalls).toBe(6);
   });
 
   it("commits expected part snapshots without rebuilding the system prompt", async () => {
