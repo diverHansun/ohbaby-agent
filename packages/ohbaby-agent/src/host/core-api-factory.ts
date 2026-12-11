@@ -1,4 +1,8 @@
 import { unwatchFile, watchFile, type Stats } from "node:fs";
+import {
+  disposeSilentModelMetadataRefreshes,
+  refreshStaleModelMetadata,
+} from "../config/llm/metadata-refresh.js";
 import { getModelJsonPath } from "../config/llm/loaders.js";
 import type { UiCommandRecorder } from "./command-record.js";
 import type { CoreAPI, SDKAPI } from "ohbaby-sdk";
@@ -62,7 +66,18 @@ function assertStartupOptions(options: CoreApiFactoryOptions): void {
 function createCoreAPIHost(options: CoreApiFactoryOptions): CoreApiHost {
   assertStartupOptions(options);
 
+  const modelPath =
+    options.watchModelConfig === true ? getModelJsonPath() : undefined;
+  const modelRefreshController = modelPath ? new AbortController() : undefined;
   const rawClient = createPersistentUiBackendClient({
+    ...(modelRefreshController
+      ? {
+          silentModelMetadataRefresh: {
+            modelJsonPath: modelPath,
+            signal: modelRefreshController.signal,
+          },
+        }
+      : {}),
     ...(options.mode || options.permission
       ? {
           startupPermission: {
@@ -88,7 +103,6 @@ function createCoreAPIHost(options: CoreApiFactoryOptions): CoreApiHost {
   });
   // A standalone TUI has its own event bus. Observe the file by path so
   // atomic replacement, deletion and later recreation all invalidate its views.
-  const modelPath = options.watchModelConfig ? getModelJsonPath() : undefined;
   const onModelChange = (current: Stats, previous: Stats): void => {
     if (
       current.ino === previous.ino &&
@@ -100,6 +114,11 @@ function createCoreAPIHost(options: CoreApiFactoryOptions): CoreApiHost {
   };
   if (modelPath) {
     watchFile(modelPath, { persistent: false, interval: 250 }, onModelChange);
+    void refreshStaleModelMetadata({
+      modelJsonPath: modelPath,
+      selectedOnly: true,
+      signal: modelRefreshController?.signal,
+    });
   }
   let disposePromise: Promise<void> | undefined;
   const admission: { closeAdmission?(): void } = rawClient;
@@ -117,7 +136,11 @@ function createCoreAPIHost(options: CoreApiFactoryOptions): CoreApiHost {
     closeAdmission,
     dispose(options = createShutdownOptions()): Promise<void> {
       if (disposePromise) return disposePromise;
-      if (modelPath) unwatchFile(modelPath, onModelChange);
+      if (modelPath) {
+        modelRefreshController?.abort();
+        disposeSilentModelMetadataRefreshes(modelPath);
+        unwatchFile(modelPath, onModelChange);
+      }
       closeAdmission();
       try {
         beginDatabaseShutdown(options.deadlineAt);

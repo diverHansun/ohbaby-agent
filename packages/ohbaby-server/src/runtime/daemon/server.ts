@@ -40,6 +40,8 @@ import {
   createShutdownOptions,
   collectCleanup,
   ensureDefaultDirectory,
+  refreshStaleModelMetadata,
+  disposeSilentModelMetadataRefreshes,
   isDefaultDirectory,
   type CoreSession,
   type GlobalSession,
@@ -105,6 +107,9 @@ const DEFAULT_PORT = 4096;
 
 export interface DaemonHttpServerOptions {
   readonly backend: WorkspaceBackend;
+  readonly enableSilentModelMetadataRefresh?: boolean;
+  /** Shares shutdown cancellation with the execution backends in daemon/main. */
+  readonly modelMetadataRefreshController?: AbortController;
   readonly authToken?: string;
   readonly clientDisconnectRetentionMs?: number;
   readonly createSessionId?: () => string;
@@ -154,6 +159,7 @@ export interface DaemonHttpServerHandle {
   readonly port: number;
   readonly url: string;
   start(): Promise<void>;
+  notifySettingsChanged(domains: readonly SettingsDomain[]): Promise<void>;
   releaseSideChatShellInWorkspace(
     directory: string,
     sideChatId: string,
@@ -215,11 +221,15 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     string,
     ActiveDaemonConnection & { readonly count: number }
   >();
+  private readonly modelMetadataRefreshController?: AbortController;
   private closing = false;
   private stopPromise?: Promise<CleanupResult>;
   private nodeServer: NodeListenHandle | undefined;
 
   constructor(private readonly options: NormalizedDaemonHttpServerOptions) {
+    if (options.enableSilentModelMetadataRefresh)
+      this.modelMetadataRefreshController =
+        options.modelMetadataRefreshController ?? new AbortController();
     this.appHandle = this.createApp(options.backend, options.scopeRoot);
     this.instanceStore =
       options.scopeRoot === undefined ||
@@ -285,11 +295,14 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     });
   }
 
-  private async notifySettingsChanged(
+  async notifySettingsChanged(
     domains: readonly SettingsDomain[],
   ): Promise<void> {
     const store = this.instanceStore;
-    if (!store) return;
+    if (!store) {
+      await this.options.backend.notifySettingsChanged?.(domains);
+      return;
+    }
     // Failed creation/delivery must not turn a completed disk save into a failure.
     await Promise.allSettled(
       store.loadedScopeKeys().map(async (key) => {
@@ -477,6 +490,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         isAuthorizedDaemonRequest(header, this.options.authToken),
       loadedDirectories: () => this.instanceStore?.loadedScopeKeys() ?? [],
       notify: (domains) => this.notifySettingsChanged(domains),
+      modelMetadataRefreshSignal: this.modelMetadataRefreshController?.signal,
       packageVersion: this.options.packageVersion,
       diagnosticsFile: this.options.diagnosticsFile,
       logDirectory: this.options.diagnosticsFile
@@ -1324,6 +1338,12 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       throw error;
     }
     this.nodeServer = nodeServer;
+    if (this.modelMetadataRefreshController)
+      void refreshStaleModelMetadata({
+        selectedOnly: true,
+        signal: this.modelMetadataRefreshController.signal,
+        onChange: () => this.notifySettingsChanged(["model"]),
+      });
   }
 
   async loadWorkspaceScopes(scopeKeys: readonly string[]): Promise<void> {
@@ -1372,6 +1392,10 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   closeAdmission(): void {
     if (this.closing) return;
     this.closing = true;
+    if (this.modelMetadataRefreshController) {
+      this.modelMetadataRefreshController.abort();
+      disposeSilentModelMetadataRefreshes();
+    }
     this.terminalManager.closeAdmission();
     this.options.backend.closeAdmission?.();
     this.instanceStore?.closeAdmission();
@@ -1400,6 +1424,8 @@ export function createDaemonHttpServer(
 ): DaemonHttpServerHandle {
   return new DaemonHttpServer({
     backend: options.backend,
+    enableSilentModelMetadataRefresh: options.enableSilentModelMetadataRefresh,
+    modelMetadataRefreshController: options.modelMetadataRefreshController,
     authToken: options.authToken,
     clientDisconnectRetentionMs: options.clientDisconnectRetentionMs,
     createSessionId: options.createSessionId ?? createSessionIdGenerator(),

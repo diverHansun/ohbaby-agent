@@ -530,6 +530,10 @@ async function startFreshDaemon(input: {
   const supervisor = new Supervisor({
     async bootstrap(identity): Promise<DaemonRuntimeHandle> {
       await input.options.beforeBackendStart?.();
+      const modelMetadataRefreshController =
+        input.options.llmClient === undefined
+          ? new AbortController()
+          : undefined;
       const createBackend = (workdir: string): PersistentUiBackendClient =>
         createPersistentUiBackendClient({
           ...(input.options.dbPath === undefined
@@ -538,6 +542,14 @@ async function startFreshDaemon(input: {
           ...(input.options.llmClient === undefined
             ? {}
             : { llmClient: input.options.llmClient }),
+          ...(modelMetadataRefreshController
+            ? {
+                silentModelMetadataRefresh: {
+                  signal: modelMetadataRefreshController.signal,
+                  onChange: () => daemon.notifySettingsChanged(["model"]),
+                },
+              }
+            : {}),
           workdir,
           logger,
           releaseSideChatShellInWorkspace: (directory, sideChatId) =>
@@ -556,6 +568,9 @@ async function startFreshDaemon(input: {
         authToken: input.authToken,
         backend,
         createWorkspaceBackend: createBackend,
+        enableSilentModelMetadataRefresh:
+          modelMetadataRefreshController !== undefined,
+        modelMetadataRefreshController,
         host: input.options.host ?? DEFAULT_HOST,
         listKnownWorkspaceScopes: () => listKnownSessionWorkingDirectories(),
         logger,

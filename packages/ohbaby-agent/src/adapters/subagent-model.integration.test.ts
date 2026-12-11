@@ -11,6 +11,10 @@ import type {
 } from "ohbaby-llm";
 import type { UiEvent, UiSubagentInstance } from "ohbaby-sdk";
 import type { ModelEntry } from "../config/llm/model-document.js";
+import {
+  disposeSilentModelMetadataRefreshes,
+  type SilentModelMetadataRefreshOptions,
+} from "../config/llm/metadata-refresh.js";
 import { deleteModelEntry } from "../config/llm/writer.js";
 import { createInProcessUiBackendClient } from "./ui-inprocess.js";
 
@@ -163,7 +167,14 @@ beforeEach(async () => {
   beforeParentTools = (): Promise<void> => Promise.resolve();
   childResponse = (): Response =>
     respond({ textDelta: "Child done", finishReason: "stop" });
-  client = createInProcessUiBackendClient({
+  client = createClient();
+});
+
+function createClient(
+  silentModelMetadataRefresh?: SilentModelMetadataRefreshOptions,
+): Client {
+  const result = createInProcessUiBackendClient({
+    silentModelMetadataRefresh,
     workdir: directory,
     projectDirectory: directory,
     async createLLMClient(config): Promise<LLMClientInstance> {
@@ -211,11 +222,14 @@ beforeEach(async () => {
       };
     },
   });
-  client.subscribeEvents((event) => events.push(event));
-});
+  result.subscribeEvents((event) => events.push(event));
+  return result;
+}
 
 afterEach(async () => {
   await client.dispose();
+  disposeSilentModelMetadataRefreshes(join(directory, "model.json"));
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await rm(directory, { recursive: true, force: true });
 });
@@ -483,4 +497,42 @@ it("keeps the admitted model when its entry is deleted during client creation", 
   } finally {
     release.resolve();
   }
+});
+
+it("T12 refreshes an independent subagent before execution and never reprobes the inherited parent", async () => {
+  await client.dispose();
+  client = createClient({});
+  vi.stubEnv("OHBABY_TEST_UNSET_SUBAGENT_KEY", "fixture");
+  const fetchCatalog = vi.fn<typeof fetch>((url) => {
+    if (typeof url !== "string") throw new Error("Expected a catalog URL");
+    const id = new URL(url).hostname.split(".")[0];
+    return Promise.resolve(
+      Response.json({
+        data: [
+          {
+            id: `model-${id}`,
+            context_length: id === "child" ? 32_768 : 65_536,
+          },
+        ],
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchCatalog);
+  await writeModels({ entryId: "child" });
+  await submit("start with child override", spawn("Dedicated"));
+  await completed("Dedicated");
+  expect(childCalls[0]?.config).toMatchObject({
+    provider: "child",
+    contextWindowTokens: 32_768,
+  });
+  expect(fetchCatalog.mock.calls.map(([url]) => url)).toEqual([
+    "https://parent.invalid/v1/models",
+    "https://child.invalid/v1/models",
+  ]);
+
+  await writeModels(undefined);
+  await submit("start using the parent snapshot", spawn("Inherited"));
+  await completed("Inherited");
+  expect(childCalls.at(-1)?.config).toBe(parentCalls.at(-1)?.config);
+  expect(fetchCatalog).toHaveBeenCalledTimes(2);
 });

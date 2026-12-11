@@ -1,4 +1,8 @@
 import {
+  cancelSilentModelMetadataRefresh,
+  markModelEntryMetadataChecked,
+} from "./metadata-refresh.js";
+import {
   readModelDocument,
   loadProjectedModelJson,
   configurationComplete,
@@ -468,7 +472,7 @@ function validateOptionalPositiveInteger(
   return value;
 }
 
-async function resolveApiKey(input: {
+export async function resolveApiKey(input: {
   readonly apiKey?: string;
   readonly apiKeyEnv?: string;
   readonly envPath: string;
@@ -524,6 +528,37 @@ export function modelEntryDiscoveryState(
     return undefined;
   return { context: { ...state.context }, reasoning: { ...state.reasoning } };
 }
+export function isModelEntryDetecting(
+  id: string,
+  options: ModelSettingsOptions,
+  routeKey: string,
+): boolean {
+  const state = modelEntryDiscoveryState(id, options, routeKey);
+  return (
+    state?.context.status === "detecting" ||
+    state?.reasoning.status === "detecting"
+  );
+}
+
+export function clearModelEntryContextDiscoveryReason(
+  id: string,
+  options: ModelSettingsOptions,
+  expected: { generation: number; routeKey: string },
+): boolean {
+  const state = activeDiscoveries.get(discoveryKey(id, options));
+  if (
+    state?.generation === expected.generation &&
+    state.routeKey === expected.routeKey &&
+    state.context.status !== "detecting" &&
+    state.reasoning.status !== "detecting" &&
+    state.context.reason !== undefined
+  ) {
+    state.context = { status: "identified" };
+    return true;
+  }
+  return false;
+}
+
 export async function currentDiscoveryState(
   modelPath?: string,
   _envPath?: string,
@@ -559,6 +594,7 @@ export async function startModelEntryDiscovery(
         apiKeyEnv: entry.apiKeyEnv,
         envPath: options.envPath ?? getGlobalEnvPath(),
       });
+      cancelSilentModelMetadataRefresh(id, options);
       const key = discoveryKey(id, options);
       activeDiscoveries.get(key)?.controller.abort();
       const state: ActiveDiscovery = {
@@ -579,6 +615,19 @@ export async function startModelEntryDiscovery(
     activeDiscoveries.get(key) === state &&
     !state.controller.signal.aborted &&
     modelEntryGeneration(id, options) === state.generation;
+  const markPhaseOneChecked = (): Promise<void> =>
+    coordinateModelConfig(options.modelJsonPath, () => {
+      if (current())
+        markModelEntryMetadataChecked(
+          id,
+          {
+            generation: state.generation,
+            routeKey: state.routeKey,
+          },
+          options,
+        );
+      return Promise.resolve();
+    });
   const notify = async (): Promise<void> => {
     if (current()) {
       try {
@@ -600,6 +649,7 @@ export async function startModelEntryDiscovery(
     async (): Promise<ProbeContextWindowResult> => {
       await notify();
       if (credential.warning) {
+        await markPhaseOneChecked();
         state.context = finish(
           previousContext !== undefined,
           "missing-credential",
@@ -644,6 +694,8 @@ export async function startModelEntryDiscovery(
             maxOutputTokens: metadata.maxOutputTokens ?? null,
             mediaCapabilities: metadata.mediaCapabilities,
           });
+        if (!current()) return { reasoningReason: "cancelled" };
+        await markPhaseOneChecked();
         if (!current()) return { reasoningReason: "cancelled" };
         state.context = finish(
           metadata.contextWindowTokens !== undefined ||
@@ -726,11 +778,13 @@ export async function startModelEntryDiscovery(
         };
       } catch {
         if (current()) {
-          if (state.context.status === "detecting")
+          if (state.context.status === "detecting") {
+            await markPhaseOneChecked();
             state.context = finish(
               previousContext !== undefined,
               "discovery-failed",
             );
+          }
           state.reasoning = finish(
             !!previousReasoning.capability,
             "discovery-failed",

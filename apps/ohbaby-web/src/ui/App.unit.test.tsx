@@ -3761,6 +3761,31 @@ describe("OhbabyWebApp slash command interactions", () => {
         '.ohb-main-header button[aria-label^="25% context used"]',
       ),
     ).not.toBeNull();
+
+    // improve-1 T15: a silent window refresh arrives as context.window.updated.
+    act(() => {
+      fake.store.applyEvent(
+        {
+          type: "context.window.updated",
+          usage: {
+            contextWindowRatio: 50_000 / 65_536,
+            contextWindowTokens: 65_536,
+            currentTokens: 50_000,
+            estimatedAt: timestamp,
+            modelId: "fake-model",
+            sessionId: "session_1",
+          },
+        },
+        Number.MAX_SAFE_INTEGER,
+      );
+    });
+    const ring = app.container.querySelector(
+      ".ohb-main-header .ohb-context-ring-button",
+    );
+    expect(ring?.getAttribute("aria-label")).toMatch(/^76% context used/);
+    expect(ring?.closest(".ohb-context-usage-control")?.className).toContain(
+      "is-warning",
+    );
   });
 
   it("loads context usage for an opened chat without a click", async () => {

@@ -261,6 +261,14 @@ export {
   ModelEntrySubagentSelectSchema,
 } from "./config/llm/writer.js";
 
+export {
+  cancelSilentModelMetadataRefresh,
+  refreshModelEntryMetadataIfStale,
+  refreshStaleModelMetadata,
+  disposeSilentModelMetadataRefreshes,
+  type SilentModelMetadataRefreshOptions,
+} from "./config/llm/metadata-refresh.js";
+
 export { startModelEntryDiscovery } from "./config/llm/apply-active-model-config.js";
 
 export {

@@ -537,12 +537,13 @@ function validateEntry(entry: ModelEntry): void {
   });
 }
 export async function readModelDocument(
-  options: { modelJsonPath?: string } = {},
+  options: { modelJsonPath?: string; preserveUserReasoning?: boolean } = {},
 ): Promise<ModelDocument> {
   try {
     const raw = sourceRecord(await loadModelJson(options));
     const legacy = !Object.hasOwn(raw, "schemaVersion");
     const document = migrateModelDocument(raw);
+    if (options.preserveUserReasoning) return normalizeModelDocument(document);
     for (const entry of document.models) {
       clearUnsupportedAnthropicEffortPreference(entry, options.modelJsonPath);
       if (

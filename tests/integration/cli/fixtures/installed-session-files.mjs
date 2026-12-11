@@ -20,7 +20,20 @@ const root = await realpath(
   await mkdtemp(join(tmpdir(), "installed-session-files-")),
 );
 const home = join(root, "profile");
+let metadataReads = 0;
 const model = createServer(async (req, res) => {
+  if (req.method === "GET" && req.url === "/v1/models") {
+    metadataReads++;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: "fixture", context_length: 32_768, max_output_tokens: 256 },
+        ],
+      }),
+    );
+    return;
+  }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const { messages, tools } = JSON.parse(Buffer.concat(chunks).toString());
@@ -163,6 +176,7 @@ try {
     OHBABY_NO_UPDATE_CHECK: "1",
   };
   const { origin, auth, authToken, request } = await startDaemon(env);
+  await until(() => metadataReads > 0, "startup model metadata GET");
   const { defaultDirectory } = await request("/v1/scopes");
   const sessions = [];
   for (const letter of ["A", "B"]) {

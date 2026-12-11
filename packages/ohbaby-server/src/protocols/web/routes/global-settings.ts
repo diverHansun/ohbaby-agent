@@ -11,6 +11,7 @@ import type {
 import type { Hono, Context } from "hono";
 import {
   readModelSettings,
+  refreshStaleModelMetadata,
   createModelEntry,
   updateModelEntry,
   selectModelEntry,
@@ -45,6 +46,7 @@ interface GlobalSettingsRoutesContext {
   isAuthorized(header: string | undefined): boolean;
   loadedDirectories(): readonly string[];
   notify(domains: readonly SettingsDomain[]): Promise<void>;
+  readonly modelMetadataRefreshSignal?: AbortSignal;
   readonly packageVersion?: string;
   readonly diagnosticsFile?: string;
   readonly logDirectory?: string;
@@ -72,12 +74,18 @@ export function registerGlobalSettingsRoutes(
   };
   app.get(
     "/v1/settings/models",
-    handle(async (context) =>
-      context.json({
+    handle(async (context) => {
+      const models = await readModelSettings();
+      if (ctx.modelMetadataRefreshSignal)
+        void refreshStaleModelMetadata({
+          signal: ctx.modelMetadataRefreshSignal,
+          onChange: modelOptions.onDiscovery,
+        });
+      return context.json({
         ok: true,
-        ...(await readModelSettings()),
-      } satisfies UiSettingsModelsResponse),
-    ),
+        ...models,
+      } satisfies UiSettingsModelsResponse);
+    }),
   );
   app.post(
     "/v1/settings/models/profiles",

@@ -216,6 +216,63 @@ describe("ConnectPanel protocols", () => {
     app.unmount();
   });
 
+  it("T16 follows a silent window shrink while another field is being edited", async () => {
+    let handler: UiEventHandler = () => undefined;
+    let detected = { context: 1_048_576, output: 32_768 };
+    const connectModel = vi.fn((_input: UiConnectModelInput) =>
+      Promise.resolve({ saved: true }),
+    );
+    const getCurrentModel = vi.fn(() =>
+      Promise.resolve({
+        provider: "fixture",
+        model: "model",
+        baseUrl: "https://fixture.test/v1",
+        interfaceProvider: "openai-compatible",
+        detectedContextWindowTokens: detected.context,
+        detectedMaxOutputTokens: detected.output,
+        contextDiscovery: { status: "identified" },
+        effectiveContextWindowTokens: detected.context,
+        effectiveMaxOutputTokens: detected.output,
+      }),
+    );
+    const app = render(
+      <ConnectPanel
+        client={{ connectModel, getCurrentModel } as unknown as CoreAPI}
+        subscribeEvents={(next) => {
+          handler = next;
+          return (): void => undefined;
+        }}
+        onClose={vi.fn()}
+        runtime={{ kind: "idle" }}
+      />,
+    );
+    await until(() => (app.lastFrame() ?? "").includes("1,048,576 (detected)"));
+    expect(app.lastFrame()).toContain("32,768 (detected)");
+    await key(app, "\u001b[B");
+    await key(app, "\u001b[B"); // API key env
+    await key(app, "\r");
+    await key(app, "LOCAL_KEY");
+
+    // The silent refresh rewrote model.json; watchFile sends model.invalidated.
+    detected = { context: 65_536, output: 8_192 };
+    handler({ type: "model.invalidated" });
+    await until(() => (app.lastFrame() ?? "").includes("65,536 (detected)"));
+    const frame = app.lastFrame() ?? "";
+    expect(frame).toContain("8,192 (detected)");
+    expect(frame).not.toContain("1,048,576");
+    expect(frame).toContain("LOCAL_KEY");
+    expect(connectModel).not.toHaveBeenCalled();
+
+    await key(app, "\r");
+    await until(() => connectModel.mock.calls.length === 1);
+    const [saved] = connectModel.mock.calls[0] ?? [];
+    expect(saved).toMatchObject({ apiKeyEnv: "LOCAL_KEY", model: "model" });
+    // Placeholders are evidence, not overrides.
+    expect(saved).not.toHaveProperty("contextWindowTokens");
+    expect(saved).not.toHaveProperty("maxOutputTokens");
+    app.unmount();
+  });
+
   it("shows automatic capacity and cleanup notice without saving effective values", async () => {
     const connectModel = vi.fn((_input: unknown) =>
       Promise.resolve({ saved: true }),

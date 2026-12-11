@@ -4,6 +4,8 @@ import {
   modelEntryDiscoveryState,
 } from "./apply-active-model-config.js";
 import * as fs from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
+import { cancelSilentModelMetadataRefresh } from "./metadata-refresh.js";
 import { randomUUID } from "node:crypto";
 import { resolve, dirname, join } from "node:path";
 import { z } from "zod";
@@ -163,6 +165,7 @@ export function modelEntryGeneration(
   return generations.get(generationKey(id, options)) ?? 0;
 }
 function bumpGeneration(id: string, options: ModelSettingsOptions): void {
+  cancelSilentModelMetadataRefresh(id, options);
   generations.set(
     generationKey(id, options),
     modelEntryGeneration(id, options) + 1,
@@ -350,6 +353,7 @@ async function persistDocument(
   document: ModelDocument,
   options: ModelSettingsOptions,
   secret?: SecretWrite,
+  signal?: AbortSignal,
 ): Promise<void> {
   const normalized = normalizeModelDocument(document);
   const modelJsonPath = options.modelJsonPath ?? getModelJsonPath();
@@ -363,9 +367,11 @@ async function persistDocument(
     await writeFileAtomically(
       modelJsonPath,
       `${JSON.stringify(normalized, null, 2)}\n`,
+      signal,
     );
     if (secret) await writeEnvSecret(envPath, secret.apiKeyEnv, secret.apiKey);
   } catch (error) {
+    if (signal?.aborted && error === signal.reason) throw error;
     try {
       if (originalModel === undefined)
         await fs.rm(modelJsonPath, { force: true });
@@ -743,25 +749,40 @@ export function writeModelEntryMetadata(
     reasoningCapabilities?: ReasoningCapabilities;
     reasoningCapabilitySource?: "model-metadata" | "active-probe";
   },
-  options: ModelSettingsOptions = {},
+  options: ModelSettingsOptions & {
+    readonly preserveUserReasoning?: boolean;
+  } = {},
 ): Promise<boolean> {
   return coordinateModelConfig(options.modelJsonPath, async () => {
     // A replacement refresh can cancel this task while its write awaits the lock.
     if (expected.signal?.aborted) return false;
     const document = await readModelDocument(options);
-    const entry = document.models.find((e) => e.id === id);
+    const original = document.models.find((e) => e.id === id);
     if (
       expected.signal?.aborted ||
-      !entry ||
-      !configurationComplete(entry) ||
+      !original ||
+      !configurationComplete(original) ||
       modelEntryGeneration(id, options) !== expected.generation ||
-      modelProfileRouteKey(entry, entry.provider) !== expected.routeKey
+      modelProfileRouteKey(original, original.provider) !== expected.routeKey
     )
       return false;
+    const entry = structuredClone(original);
     if (entry.detectedRouteKey !== expected.routeKey) {
+      // The marker also certifies reasoning/media evidence. A token-only update
+      // must not certify capabilities from a route edited outside the writer.
+      if (
+        options.preserveUserReasoning &&
+        ((entry.reasoningCapabilities !== undefined &&
+          (entry.reasoningCapabilitySource === "model-metadata" ||
+            entry.reasoningCapabilitySource === "active-probe")) ||
+          Object.values(
+            entry.mediaCapabilities ?? UNKNOWN_MEDIA_CAPABILITIES,
+          ).some((value) => value !== "unknown"))
+      )
+        return false;
       delete entry.detectedContextWindowTokens;
       delete entry.detectedMaxOutputTokens;
-      clearAutomaticCapabilities(entry);
+      if (!options.preserveUserReasoning) clearAutomaticCapabilities(entry);
     }
     if (metadata.contextWindowTokens !== undefined)
       entry.detectedContextWindowTokens = metadata.contextWindowTokens;
@@ -779,16 +800,25 @@ export function writeModelEntryMetadata(
       entry.reasoningCapabilitySource =
         metadata.reasoningCapabilitySource ?? "model-metadata";
     }
-    clearIncompatibleReasoningPreference(entry, options.modelJsonPath);
+    if (!options.preserveUserReasoning)
+      clearIncompatibleReasoningPreference(entry, options.modelJsonPath);
     // Discovery can reveal a supported effort whose budget exceeds this entry's
     // output ceiling. Keep the capability evidence, but discard that stale default.
     try {
       validateEntryReasoning(entry);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
+      if (options.preserveUserReasoning) return false;
       delete entry.reasoning;
     }
-    await persistDocument(document, options);
+    if (isDeepStrictEqual(original, entry)) return false;
+    document.models[document.models.indexOf(original)] = entry;
+    await persistDocument(
+      document,
+      options,
+      undefined,
+      options.preserveUserReasoning ? expected.signal : undefined,
+    );
     return true;
   });
 }

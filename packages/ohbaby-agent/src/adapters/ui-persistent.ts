@@ -301,7 +301,7 @@ function withStartupRecovery(
       await ready();
       await client.preflightSideChatShell(sessionId);
     },
-    releaseSideChatShell: (sessionId) => {
+    releaseSideChatShell: (sessionId): void => {
       client.releaseSideChatShell(sessionId);
     },
     notifySettingsChanged: (domains) => client.notifySettingsChanged(domains),
@@ -309,23 +309,35 @@ function withStartupRecovery(
     getSettingsMcpStatus: () => client.getSettingsMcpStatus(),
     getSettingsSkills: () => client.getSettingsSkills(),
     getSettingsAgents: () => client.getSettingsAgents(),
-    async listShellJobs(input) {
+    async listShellJobs(
+      input,
+    ): ReturnType<InProcessUiBackendClient["listShellJobs"]> {
       await ready();
       return client.listShellJobs(input);
     },
-    async getShellJobOutput(input) {
+    async getShellJobOutput(
+      input,
+    ): ReturnType<InProcessUiBackendClient["getShellJobOutput"]> {
       await ready();
       return client.getShellJobOutput(input);
     },
-    async readShellJobLog(input) {
+    async readShellJobLog(
+      input,
+    ): ReturnType<InProcessUiBackendClient["readShellJobLog"]> {
       await ready();
       return client.readShellJobLog(input);
     },
-    async stopShellJob(input, beforeAccept?: () => void) {
+    async stopShellJob(
+      input,
+      beforeAccept?: () => void,
+    ): ReturnType<InProcessUiBackendClient["stopShellJob"]> {
       await ready();
       return client.stopShellJob(input, beforeAccept);
     },
-    async abandonShellJob(input, beforeAccept?: () => void) {
+    async abandonShellJob(
+      input,
+      beforeAccept?: () => void,
+    ): ReturnType<InProcessUiBackendClient["abandonShellJob"]> {
       await ready();
       return client.abandonShellJob(input, beforeAccept);
     },
@@ -337,23 +349,33 @@ function withStartupRecovery(
       await ready();
       return client.stopSubagent(input);
     },
-    async listSubagentExecutions(input) {
+    async listSubagentExecutions(
+      input,
+    ): ReturnType<InProcessUiBackendClient["listSubagentExecutions"]> {
       await ready();
       return client.listSubagentExecutions(input);
     },
-    async getSubagentExecutionView(input) {
+    async getSubagentExecutionView(
+      input,
+    ): ReturnType<InProcessUiBackendClient["getSubagentExecutionView"]> {
       await ready();
       return client.getSubagentExecutionView(input);
     },
-    async getSubagentConversationView(input) {
+    async getSubagentConversationView(
+      input,
+    ): ReturnType<InProcessUiBackendClient["getSubagentConversationView"]> {
       await ready();
       return client.getSubagentConversationView(input);
     },
-    async retainSubagentConversation(input) {
+    async retainSubagentConversation(
+      input,
+    ): ReturnType<InProcessUiBackendClient["retainSubagentConversation"]> {
       await ready();
       return client.retainSubagentConversation(input);
     },
-    async releaseSubagentConversation(input) {
+    async releaseSubagentConversation(
+      input,
+    ): ReturnType<InProcessUiBackendClient["releaseSubagentConversation"]> {
       await ready();
       return client.releaseSubagentConversation(input);
     },
@@ -393,7 +415,7 @@ function withStartupRecovery(
       await ready();
       await client.initialize();
     },
-    closeAdmission: () => {
+    closeAdmission: (): void => {
       client.closeAdmission();
     },
     dispose(
@@ -504,11 +526,16 @@ function withStartupRecovery(
         expectedSessionId,
       );
     },
-    async resubmitRetainedPrompt(input) {
+    async resubmitRetainedPrompt(
+      input,
+    ): ReturnType<InProcessUiBackendClient["resubmitRetainedPrompt"]> {
       await ready();
       return client.resubmitRetainedPrompt(input);
     },
-    async resubmitRetainedPromptForOwner(input, trustedOwnerClientId) {
+    async resubmitRetainedPromptForOwner(
+      input,
+      trustedOwnerClientId,
+    ): ReturnType<InProcessUiBackendClient["resubmitRetainedPromptForOwner"]> {
       await ready();
       return client.resubmitRetainedPromptForOwner(input, trustedOwnerClientId);
     },
@@ -1000,6 +1027,7 @@ export function createPersistentUiBackendClient(
     startupPermission: options.startupPermission,
     startupReady,
     llmClient: options.llmClient,
+    silentModelMetadataRefresh: options.silentModelMetadataRefresh,
     logger: options.logger,
     diagnosticsFilePath: options.diagnosticsFilePath,
     messageManager,

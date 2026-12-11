@@ -1087,17 +1087,18 @@ describe("runOhbabyCli", () => {
     const dispose = vi.fn(() => Promise.resolve());
     const unsubscribe = vi.fn();
     const subscribeEvents = vi.fn(() => unsubscribe);
+    const buildCoreAPIImpl = vi.fn(() => ({
+      callbacks: { subscribeEvents },
+      core,
+      dispose,
+    }));
     vi.doMock("ohbaby-agent", () => ({
       installSystemProxy: vi.fn(() =>
         Promise.resolve({
           dispose: (): Promise<void> => Promise.resolve(),
         }),
       ),
-      buildCoreAPIImpl: vi.fn(() => ({
-        callbacks: { subscribeEvents },
-        core,
-        dispose,
-      })),
+      buildCoreAPIImpl,
       loadRuntimeEnvIntoProcessEnv: vi.fn(() => Promise.resolve()),
     }));
     vi.doMock("ohbaby-server", () => {
@@ -1113,6 +1114,10 @@ describe("runOhbabyCli", () => {
       runOhbabyCli(["node", "ohbaby", "run", "hello", "world"]),
     ).resolves.toBe(0);
     expect(core.submitPromptAndWait).toHaveBeenCalledWith("hello world");
+    expect(buildCoreAPIImpl).toHaveBeenCalledOnce();
+    expect(buildCoreAPIImpl).not.toHaveBeenCalledWith(
+      expect.objectContaining({ watchModelConfig: true }),
+    );
     expect(subscribeEvents).toHaveBeenCalledTimes(1);
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(dispose).toHaveBeenCalledTimes(1);

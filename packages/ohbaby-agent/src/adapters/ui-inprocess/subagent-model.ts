@@ -1,6 +1,11 @@
 import type { UiNotice } from "ohbaby-sdk";
 import { ConfigError, mergeReasoningIntent } from "ohbaby-llm";
 import type { SessionSubagentHostOptions } from "../../agents/subagent-host.js";
+import {
+  MODEL_METADATA_WAIT_MS,
+  refreshModelEntryMetadataIfStale,
+  type SilentModelMetadataRefreshOptions,
+} from "../../config/llm/metadata-refresh.js";
 import { resolveSubagentReasoning } from "../../config/llm/subagent-reasoning.js";
 import { createRunModel } from "../ui-runtime/run-model.js";
 import type { createModelClientPool } from "./model-client-pool.js";
@@ -9,8 +14,15 @@ export function createSubagentModelResolver(
   resolveModel: ReturnType<typeof createModelClientPool>["resolveSubagent"],
   projectDirectory: string | null,
   publishNotice: (notice: Omit<UiNotice, "id" | "createdAt">) => void,
+  silentRefresh?: SilentModelMetadataRefreshOptions,
 ): NonNullable<SessionSubagentHostOptions["resolveSubagentSetting"]> {
   return async (scope) => {
+    if (silentRefresh)
+      await refreshModelEntryMetadataIfStale(undefined, {
+        ...silentRefresh,
+        selection: "subagent",
+        waitBudgetMs: MODEL_METADATA_WAIT_MS,
+      });
     const model = await resolveModel(
       scope === "global" ? null : projectDirectory,
     );

@@ -55,6 +55,42 @@ export interface ProbeContextWindowResult {
 export async function probeContextWindow(
   input: ProbeContextWindowInput,
 ): Promise<ProbeContextWindowResult> {
+  const { rows, reason } = await fetchModelMetadataPages({
+    ...input,
+    models: new Set([input.model]),
+  });
+  const exact = rows.get(input.model);
+  if (!exact) return { warning: detectionWarning(), reasoningReason: reason };
+  const contextWindowTokens = extractContextWindowTokens(exact);
+  const maxOutputTokens = extractMaxOutputTokens(
+    exact,
+    input.interfaceProvider,
+  );
+  const reasoningCapabilities = catalogReasoning(exact, input);
+  return {
+    matchedModel: true,
+    mediaCapabilities: catalogMediaInputs(exact),
+    ...(contextWindowTokens === undefined
+      ? { warning: detectionWarning() }
+      : { contextWindowTokens }),
+    ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    ...(reasoningCapabilities
+      ? { reasoningCapabilities }
+      : { reasoningReason: "missing-fields" }),
+  };
+}
+
+export async function fetchModelMetadataPages(
+  input: Omit<ProbeContextWindowInput, "model" | "previousReasoning"> & {
+    readonly models: ReadonlySet<string>;
+    readonly maxPages?: number;
+  },
+): Promise<{
+  rows: ReadonlyMap<string, Record<string, unknown>>;
+  reason?: ProbeContextWindowResult["reasoningReason"];
+}> {
+  const rows = new Map<string, Record<string, unknown>>();
+  if (input.models.size === 0) return { rows };
   const controller = new AbortController();
   const cancel = (): void => {
     controller.abort(input.signal?.reason);
@@ -66,12 +102,6 @@ export async function probeContextWindow(
     timedOut = true;
     controller.abort();
   }, input.timeoutMs ?? PROBE_TIMEOUT_MS);
-  const failed = (
-    reasoningReason: ProbeContextWindowResult["reasoningReason"],
-  ): ProbeContextWindowResult => ({
-    warning: detectionWarning(),
-    reasoningReason,
-  });
   const headers: Record<string, string> =
     input.interfaceProvider === "anthropic"
       ? { "anthropic-version": ANTHROPIC_VERSION, "x-api-key": input.apiKey }
@@ -79,51 +109,37 @@ export async function probeContextWindow(
   try {
     let url = buildModelMetadataUrl(input);
     const visited = new Set<string>();
-    while (!visited.has(url)) {
+    while (!visited.has(url) && visited.size < (input.maxPages ?? Infinity)) {
       visited.add(url);
       const response = await abortable(
         () => fetch(url, { headers, method: "GET", signal: controller.signal }),
         controller.signal,
       );
       if (!response.ok)
-        return failed(
-          response.status === 401 || response.status === 403
-            ? "authentication"
-            : response.status === 429
-              ? "rate-limit"
-              : "http-error",
-        );
+        return {
+          rows,
+          reason:
+            response.status === 401 || response.status === 403
+              ? "authentication"
+              : response.status === 429
+                ? "rate-limit"
+                : "http-error",
+        };
       let payload: unknown;
       try {
         payload = await abortable(() => response.json(), controller.signal);
       } catch (error) {
         if (controller.signal.aborted) throw error;
-        return failed("invalid-json");
+        return { rows, reason: "invalid-json" };
       }
       const entries = modelEntriesFromPayload(payload);
-      const exact = entries.find(
-        (entry) =>
-          isRecord(entry) &&
-          (entry.id ?? entry.model ?? entry.name) === input.model,
-      );
-      if (isRecord(exact)) {
-        const contextWindowTokens = extractContextWindowTokens(exact);
-        const maxOutputTokens = extractMaxOutputTokens(
-          exact,
-          input.interfaceProvider,
-        );
-        const reasoningCapabilities = catalogReasoning(exact, input);
-        return {
-          matchedModel: true,
-          mediaCapabilities: catalogMediaInputs(exact),
-          ...(contextWindowTokens === undefined
-            ? { warning: detectionWarning() }
-            : { contextWindowTokens }),
-          ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
-          ...(reasoningCapabilities
-            ? { reasoningCapabilities }
-            : { reasoningReason: "missing-fields" }),
-        };
+      for (const entry of entries) {
+        if (!isRecord(entry)) continue;
+        const id = entry.id ?? entry.model ?? entry.name;
+        if (typeof id !== "string" || !input.models.has(id) || rows.has(id))
+          continue;
+        rows.set(id, entry);
+        if (rows.size === input.models.size) return { rows };
       }
       if (!isRecord(payload) || payload.has_more !== true) break;
       const cursor =
@@ -139,16 +155,18 @@ export async function probeContextWindow(
       );
       url = next.toString();
     }
-    return failed("model-not-found");
+    return { rows, reason: "model-not-found" };
   } catch {
-    return failed(
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Mutated by the timeout callback while awaiting network/body reads.
-      timedOut
-        ? "timeout"
-        : input.signal?.aborted
-          ? "cancelled"
-          : "network-error",
-    );
+    return {
+      rows,
+      reason:
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- The timer can run during network/body reads.
+        timedOut
+          ? "timeout"
+          : input.signal?.aborted
+            ? "cancelled"
+            : "network-error",
+    };
   } finally {
     clearTimeout(timeout);
     input.signal?.removeEventListener("abort", cancel);
@@ -308,7 +326,7 @@ export function extractContextWindowTokens(
   return undefined;
 }
 
-function extractMaxOutputTokens(
+export function extractMaxOutputTokens(
   metadata: Record<string, unknown>,
   interfaceProvider: InterfaceProviderKind,
 ): number | undefined {

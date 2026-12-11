@@ -129,7 +129,15 @@ import {
   settingsConfigVersion,
   type SettingsConfigVersions,
 } from "../config/llm/config-coordination.js";
-import { createModelClientPool } from "./ui-inprocess/model-client-pool.js";
+import {
+  createModelClientPool,
+  type ResolvedModelClient,
+} from "./ui-inprocess/model-client-pool.js";
+import {
+  MODEL_METADATA_WAIT_MS,
+  refreshModelEntryMetadataIfStale,
+  type SilentModelMetadataRefreshOptions,
+} from "../config/llm/metadata-refresh.js";
 import { createSubagentModelResolver } from "./ui-inprocess/subagent-model.js";
 import { createRunModel } from "./ui-runtime/run-model.js";
 import type { RunModel } from "../core/run-model.js";
@@ -446,6 +454,7 @@ export interface InProcessUiBackendOptions {
     sessionId: string,
   ) => Promise<boolean> | Promise<void>;
   readonly llmClient?: LLMClientInstance;
+  readonly silentModelMetadataRefresh?: SilentModelMetadataRefreshOptions;
   readonly logger?: Logger;
   readonly diagnosticsFilePath?: string;
   readonly createLLMClient?: (config: LLMConfig) => Promise<LLMClientInstance>;
@@ -1404,6 +1413,7 @@ export function createInProcessUiBackendClient(
           (directory) => modelClients.resolveSubagent(directory),
           configProjectDirectory,
           publishNotice,
+          options.llmClient ? undefined : options.silentModelMetadataRefresh,
         ),
         messageManager,
         hookExecutor: options.hookExecutor,
@@ -1567,14 +1577,21 @@ export function createInProcessUiBackendClient(
       now: () => now().getTime(),
       isExecutionPersistenceError: (error) =>
         error instanceof RunFinalizationError,
-      async withFinalizationWriteBudget(runId, operation) {
+      async withFinalizationWriteBudget<T>(
+        runId: string,
+        operation: () => Promise<T>,
+      ): Promise<T> {
         const runtime = await (runtimeController.getRuntimeIfStarted() ??
           closingRuntime);
         return runtime
           ? runtime.runManager.withFinalizationWriteBudget(runId, operation)
           : operation();
       },
-      async recoverExecution(_prompt, error, runId) {
+      async recoverExecution(
+        _prompt,
+        error,
+        runId,
+      ): Promise<PromptExecutionResult> {
         const targetRunId =
           error instanceof RunFinalizationError ? error.runId : runId;
         if (!targetRunId) throw error;
@@ -1917,7 +1934,8 @@ export function createInProcessUiBackendClient(
     now: () => now().getTime(),
     wake: wakeFromSubagent,
     checkWakeup: subagentDelivery
-      ? (record) => subagentDelivery.checkWakeup(record)
+      ? (record): ReturnType<typeof subagentDelivery.checkWakeup> =>
+          subagentDelivery.checkWakeup(record)
       : undefined,
     onError(error): void {
       publishNotice({
@@ -2380,7 +2398,13 @@ export function createInProcessUiBackendClient(
           images?.map(promptImageDigest),
         imageRefs: reused,
         prepareImages: images
-          ? async (sessionId, modelEntryId) => {
+          ? async (
+              sessionId,
+              modelEntryId,
+            ): Promise<{
+              refs: readonly PromptImageRef[];
+              discard: () => Promise<void>;
+            }> => {
               const { config } = await modelClients.read(
                 await modelConfigDirectory(sessionId),
                 modelEntryId,
@@ -2399,7 +2423,9 @@ export function createInProcessUiBackendClient(
         resendOfPromptId: admission.resendOfPromptId,
         reasoning:
           normalizeSessionReasoning(submitOptions?.reasoning) ??
-          (async (sessionId) => {
+          (async (
+            sessionId,
+          ): Promise<import("ohbaby-llm").ReasoningConfig | undefined> => {
             if (admission.rewindReplacement) return undefined;
             const session = await snapshotSession(sessionId);
             const preference = normalizeSessionReasoning(session.reasoning);
@@ -2414,10 +2440,10 @@ export function createInProcessUiBackendClient(
           }),
         modelEntryId:
           submitOptions?.modelEntryId ??
-          (async (sessionId) =>
+          (async (sessionId): Promise<string | undefined> =>
             (await snapshotSession(sessionId)).modelEntryId),
         namingSource: submitOptions?.namingSource,
-        titleExpected: (sessionId) =>
+        titleExpected: (sessionId): string | undefined =>
           acceptedNewSessionIds.has(sessionId)
             ? createTemporarySessionTitle(
                 sessionTitleIntent(
@@ -3403,7 +3429,9 @@ export function createInProcessUiBackendClient(
     return resolveSessionConfigScope({
       instanceProjectDirectory: projectDirectory,
       sessionId,
-      lookupSession: sessions ? (id) => sessions.get(id) : undefined,
+      lookupSession: sessions
+        ? (id): ReturnType<typeof sessions.get> => sessions.get(id)
+        : undefined,
     });
   }
 
@@ -3518,7 +3546,7 @@ export function createInProcessUiBackendClient(
   async function resolveSessionModel(
     sessionId?: string,
     modelEntryId?: string,
-  ) {
+  ): Promise<ResolvedModelClient> {
     if (sessionId) await requireOwnedSession(sessionId);
     return modelClients.resolve(
       await modelConfigDirectory(sessionId),
@@ -4641,7 +4669,10 @@ export function createInProcessUiBackendClient(
     prompt: PromptSubmissionRecord,
     text: string,
     rewind = false,
-  ) {
+  ): Promise<{
+    text: string;
+    namingSource?: PromptSubmissionRecord["namingSource"];
+  }> {
     if (!text.trim() && !prompt.images?.length) {
       const message = "Enter a message or attach an image.";
       if (rewind)
@@ -4670,11 +4701,8 @@ export function createInProcessUiBackendClient(
         resolved.body,
       );
     const original = slashSkillUsage(prompt.namingSource);
-    if (
-      rewind &&
-      original &&
-      parsed.segments[0]?.toLowerCase() === original.name
-    )
+    if (!rewind || !original) return plain;
+    if (parsed.segments[0]?.toLowerCase() === original.name)
       throw permissionError(
         REWIND_SKILL_UNAVAILABLE_ERROR_CODE,
         `Skill "${original.name}" is not available`,
@@ -5328,6 +5356,20 @@ export function createInProcessUiBackendClient(
       if (submitOptions?.goalTicket)
         sharedGoalService.bindTicketRun(submitOptions.goalTicket, runId);
 
+      if (options.silentModelMetadataRefresh && !options.llmClient) {
+        const selected = submitOptions?.hasModelSnapshot
+          ? submitOptions.modelEntryId
+          : (submitOptions?.modelEntryId ??
+            (await sessionModelEntryId(session.id)));
+        await refreshModelEntryMetadataIfStale(selected, {
+          ...options.silentModelMetadataRefresh,
+          selection: "run",
+          waitBudgetMs: MODEL_METADATA_WAIT_MS,
+          waitSignal: submitOptions?.signal,
+        });
+        submitOptions?.signal?.throwIfAborted();
+      }
+
       let runModel: RunModel;
       try {
         runModel = await resolveRunModel({
@@ -5883,9 +5925,9 @@ export function createInProcessUiBackendClient(
   ): Promise<string | undefined> {
     await ready;
     const requested = explicit?.trim();
-    const sessionId = requested
-      ? requested
-      : (await stateStore.readSnapshot()).activeSessionId;
+    const selection = requested === "" ? undefined : requested;
+    const sessionId =
+      selection ?? (await stateStore.readSnapshot()).activeSessionId;
     if (!sessionId) return undefined;
     await assertCanUseAsPrimarySession(sessionId);
     if ((await options.sessionManager?.get(sessionId))?.sideChat)
@@ -6094,23 +6136,31 @@ export function createInProcessUiBackendClient(
   let shellRuntime: UiRuntimeComposition | undefined;
   const shellReader = new ShellJobReader({
     store: shellJobStore,
-    ownerName: async (row) => {
+    ownerName: async (row): Promise<string> => {
       if (row.contextScopeId === null) return "Main agent";
       const instance = (
         await subagentInstanceStore.listByParent(row.rootSessionId)
       ).find((item) => item.contextScopeId === row.contextScopeId);
       return instance?.name ?? `Subagent ${row.contextScopeId}`;
     },
-    refreshRoot: async (root) => {
+    refreshRoot: async (root): Promise<void> => {
       await shellRuntime?.refreshShellRoot?.(root);
     },
-    readCurrent: (row) =>
+    readCurrent: (
+      row,
+    ): ReturnType<NonNullable<UiRuntimeComposition["shellJobCurrent"]>> =>
       shellRuntime?.shellJobCurrent?.(row) ?? {
         record: row,
         source: "saved",
         sampledAt: Date.now(),
       },
-    management: async (row) =>
+    management: async (
+      row,
+    ): Promise<
+      Awaited<
+        ReturnType<NonNullable<UiRuntimeComposition["shellJobManagement"]>>
+      >
+    > =>
       shellRuntime?.shellJobManagement?.(row) ?? {
         managedByCurrentBackend: false,
         canStop: false,
@@ -6120,17 +6170,27 @@ export function createInProcessUiBackendClient(
     runtimeEpoch: permissionProjection.permissionEpoch,
     store: shellJobStore,
     reader: shellReader,
-    validateRoot: async (input) => {
+    validateRoot: async (input): Promise<void> => {
       await validateSessionRead({ ...input, sessionId: input.rootSessionId });
       shellRuntime = await runtimeController.getRuntime();
     },
-    readCurrent: (row) => shellRuntime?.shellJobCurrent?.(row).record ?? row,
-    stop: async (root, id, beforeAccept) => {
+    readCurrent: (row): typeof row =>
+      shellRuntime?.shellJobCurrent?.(row).record ?? row,
+    stop: async (
+      root,
+      id,
+      beforeAccept,
+    ): ReturnType<NonNullable<UiRuntimeComposition["stopShellJob"]>> => {
       if (!shellRuntime?.stopShellJob)
         throw new Error("Shell task controls unavailable");
       return shellRuntime.stopShellJob(root, id, beforeAccept);
     },
-    abandon: async (root, id, confirm, beforeAccept) => {
+    abandon: async (
+      root,
+      id,
+      confirm,
+      beforeAccept,
+    ): ReturnType<NonNullable<UiRuntimeComposition["abandonShellJob"]>> => {
       if (!shellRuntime?.abandonShellJob)
         throw new Error("Shell task controls unavailable");
       return shellRuntime.abandonShellJob(root, id, confirm, beforeAccept);
@@ -6252,7 +6312,7 @@ export function createInProcessUiBackendClient(
   return {
     async preflightSideChatShell(sessionId): Promise<void> {
       const session = readSessionRow(sideChatStorage().db, sessionId);
-      if (!session?.sideChat || session.sideChat.ownerId !== processOwnerId)
+      if (session?.sideChat?.ownerId !== processOwnerId)
         throw new SessionRunBusyError(sessionId, []);
       if (
         shellAdmissionFences.has(sessionId) ||
@@ -6389,10 +6449,14 @@ export function createInProcessUiBackendClient(
     retainSubagentConversation: (input) => subagentConversations.retain(input),
     releaseSubagentConversation: (input) =>
       subagentConversations.release(input),
-    async listSubagentExecutions(input) {
+    async listSubagentExecutions(
+      input,
+    ): ReturnType<NonNullable<UiBackendClient["listSubagentExecutions"]>> {
       return (await subagentViews()).list(input);
     },
-    async getSubagentExecutionView(input) {
+    async getSubagentExecutionView(
+      input,
+    ): ReturnType<NonNullable<UiBackendClient["getSubagentExecutionView"]>> {
       return (await subagentViews()).view(input);
     },
     async getSessionView(input): Promise<UiSessionView> {
@@ -6911,7 +6975,9 @@ export function createInProcessUiBackendClient(
     updateSessionReasoning: updateSessionReasoningInternal,
     renameSession: renameSessionInternal,
     updateSessionModel: updateSessionModelInternal,
-    async selectDefaultModel(entryId) {
+    async selectDefaultModel(
+      entryId,
+    ): ReturnType<UiBackendClient["selectDefaultModel"]> {
       const result = await selectModelEntry(entryId, {
         onDiscovery: publishModelInvalidation,
       });
