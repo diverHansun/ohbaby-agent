@@ -3,7 +3,6 @@ import type { ReactElement } from "react";
 import { useId, useState } from "react";
 import { isDaemonRequestError } from "../../api/daemon/http.js";
 import type { SettingsLayer } from "../../runtime/settings-layer.js";
-import { SettingsRow } from "../shared/SettingsRow.js";
 import { Spinner } from "../shared/Spinner.js";
 import {
   modelTitle,
@@ -153,7 +152,7 @@ export function SubagentModelRow(props: {
           {control.showEffort ? (
             <select
               id={`${baseId}-level`}
-              className="ohb-settings-select"
+              className="ohb-settings-select ohb-ghost-select"
               aria-label="Subagent Reasoning Effort"
               disabled={busy}
               value={selected}
@@ -190,59 +189,59 @@ export function SubagentModelRow(props: {
     }
   }
 
+  const titleId = `${baseId}-title`;
   return (
-    <div className="ohb-settings-row-wrap ohb-subagent-model">
-      <SettingsRow
-        label="Subagent model"
-        description="Subagents use this model. Follow chat uses the parent chat's model."
-        className="ohb-subagent-model-row"
-        control={
-          <>
-            {busy ? <Spinner size={12} label="Saving subagent model" /> : null}
-            {needsSetup && !busy ? (
-              <button
-                type="button"
-                className="ohb-text-button"
-                onClick={() => {
-                  props.onSetup(subagent.id);
-                }}
-              >
-                Needs setup
-              </button>
-            ) : null}
-            <select
-              id={`${baseId}-model`}
-              className="ohb-settings-select"
-              aria-label="Subagent model"
-              disabled={busy}
-              value={shown.id}
-              onChange={(event) => {
-                void save({ id: event.target.value, reasoning: null });
-              }}
-            >
-              <option value="">Follow chat</option>
-              {needsSetup ? (
-                <option value={subagent.id} disabled>
-                  {modelTitle(subagent)} (needs setup)
-                </option>
-              ) : null}
-              {models.models
-                .filter((model) => model.configurationComplete)
-                .map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {modelTitle(model)}
-                  </option>
-                ))}
-            </select>
-            {reasoning}
-          </>
-        }
-      />
+    <section className="ohb-settings-subsection" aria-labelledby={titleId}>
+      <h3 id={titleId} className="ohb-settings-subsection-title">
+        Subagent
+      </h3>
+      <p className="ohb-settings-intro">
+        Subagents use this model. Follow chat uses the parent chat&apos;s model.
+      </p>
+      <div className="ohb-subagent-controls">
+        <select
+          id={`${baseId}-model`}
+          className="ohb-settings-select ohb-ghost-select"
+          aria-label="Subagent model"
+          disabled={busy}
+          value={shown.id}
+          onChange={(event) => {
+            void save({ id: event.target.value, reasoning: null });
+          }}
+        >
+          <option value="">Follow chat</option>
+          {needsSetup ? (
+            <option value={subagent.id} disabled>
+              {modelTitle(subagent)} (needs setup)
+            </option>
+          ) : null}
+          {models.models
+            .filter((model) => model.configurationComplete)
+            .map((model) => (
+              <option key={model.id} value={model.id}>
+                {modelTitle(model)}
+              </option>
+            ))}
+        </select>
+        {needsSetup && !busy ? (
+          <button
+            type="button"
+            className="ohb-text-button"
+            onClick={() => {
+              props.onSetup(subagent.id);
+            }}
+          >
+            Needs setup
+          </button>
+        ) : null}
+        {reasoning}
+        {busy ? <Spinner size={12} label="Saving subagent model" /> : null}
+      </div>
       {error ? (
         <p className="ohb-settings-row-error" role="alert">
           {error}
         </p>
       ) : null}
-    </div>
+    </section>
   );
 }

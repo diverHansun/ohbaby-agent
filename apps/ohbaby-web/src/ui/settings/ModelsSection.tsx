@@ -186,12 +186,6 @@ export function ModelsSection(props: {
           </button>
         }
       />
-      {models && models.models.length > 0 ? (
-        <p className="ohb-settings-intro">
-          Default is used by new chats and chats that haven&apos;t picked a
-          model.
-        </p>
-      ) : null}
       <SectionStatus
         resource={resource}
         empty={models?.models.length === 0 ? "No models yet." : undefined}
@@ -207,6 +201,15 @@ export function ModelsSection(props: {
             void resource.reload();
           }}
         />
+      ) : null}
+      {groups.length > 0 ? (
+        <div className="ohb-settings-subsection">
+          <h3 className="ohb-settings-subsection-title">Providers</h3>
+          <p className="ohb-settings-intro">
+            Default is used by new chats and chats that haven&apos;t picked a
+            model.
+          </p>
+        </div>
       ) : null}
       {groups.map((group) => (
         <div key={group.provider} className="ohb-settings-group">

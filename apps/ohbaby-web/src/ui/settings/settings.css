@@ -238,36 +238,57 @@
   margin: 6px 0 8px;
 }
 
-/* Subagent model: keep the label readable when the controls need another line. */
-.ohb-subagent-model {
-  margin-top: 8px;
+/* Subsections inside a settings page (Models: Subagent, Providers). */
+.ohb-settings-subsection {
+  margin-top: 24px;
 }
 
-.ohb-subagent-model-row {
+.ohb-settings-subsection-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 2px;
+}
+
+.ohb-settings-subsection + .ohb-settings-group {
+  margin-top: 4px;
+}
+
+/* Subagent controls sit on their own line; they wrap together when narrow (D6). */
+.ohb-subagent-controls {
+  align-items: center;
+  display: flex;
   flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-left: -8px;
 }
 
-.ohb-subagent-model-row .ohb-settings-row-main {
-  flex-basis: 10rem;
-}
-
-.ohb-subagent-model-row .ohb-settings-row-control {
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: 100%;
-}
-
-.ohb-subagent-model-row .ohb-settings-select {
-  max-width: min(220px, 100%);
+/* A select that reads as text until hovered: no hairline box. */
+.ohb-settings-select.ohb-ghost-select {
+  background-color: transparent;
+  background-position: right 8px center;
+  border-color: transparent;
+  max-width: min(260px, 100%);
+  padding: 0 28px 0 8px;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease);
   width: auto;
 }
 
-/* Thinking and its effort wrap together under the model when space runs out (D6). */
+.ohb-settings-select.ohb-ghost-select:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.ohb-settings-select.ohb-ghost-select:focus {
+  border-color: transparent;
+}
+
 .ohb-subagent-reasoning {
   align-items: center;
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px 8px;
   max-width: 100%;
   min-width: 0;
 }
@@ -276,6 +297,7 @@
   color: var(--text-muted);
   cursor: pointer;
   font-size: 13px;
+  padding-left: 8px;
 }
 
 .ohb-subagent-reasoning .ohb-switch {
@@ -286,23 +308,6 @@
 .ohb-subagent-reasoning .ohb-switch:disabled {
   cursor: default;
   opacity: 0.5;
-}
-
-@media (max-width: 639px) {
-  .ohb-subagent-model-row .ohb-settings-row-control {
-    padding-bottom: 8px;
-    width: 100%;
-  }
-
-  .ohb-subagent-reasoning {
-    flex: 1 1 100%;
-  }
-
-  /* Fill the row, but wrap rather than clip the selected text. */
-  .ohb-subagent-model-row .ohb-settings-select {
-    flex: 1 1 auto;
-    max-width: 100%;
-  }
 }
 
 /* Model rows keep lightweight hover feedback without a full-width bar. */
