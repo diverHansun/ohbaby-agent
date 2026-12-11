@@ -78,9 +78,10 @@ async function catalogConversation(
           {
             id: model,
             context_length: 65536,
+            // Gateways can use a different field than the protocol's first choice.
             ...(interfaceProvider === "anthropic"
-              ? { max_tokens: outputLimit }
-              : { max_output_tokens: outputLimit }),
+              ? { max_output_tokens: outputLimit }
+              : { max_tokens: outputLimit }),
           },
         ],
       }),

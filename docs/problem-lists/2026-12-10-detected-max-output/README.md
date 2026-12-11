@@ -11,19 +11,21 @@
 
 ---
 
-## 1. 范围
+## 1. 首轮范围（`improve-1`）
 
-**本轮做**：
+`improve-2` 更新了首轮 M1 的字段读取规则，见[本轮讨论记录](./improve-2/00-discussion.md)。默认值、存储和界面规则不变。
+
+**首轮做**：
 
 - 探测时读取输出上限：OpenAI 兼容接口读顶层 `max_output_tokens`、`max_completion_tokens`；Anthropic 接口读官方 `max_tokens`。
 - 用户没填最大输出时，默认值改为 `min(32768, 窗口/4, 探测到的输出上限)`。
 - 探测值按路由存储和清除，规则与探测到的上下文相同。
 - Web 设置页和 TUI `/connect` 的最大输出占位文字，在探测值生效时显示「N (detected)」；Web 判断路由时与后端、TUI 一样忽略地址末尾的 `/`。
 
-**本轮不做**：
+**首轮不做**：
 
 - OpenRouter 的 `top_provider.max_completion_tokens`、models.dev 的 `limit.output` 等嵌套或第三方目录字段。
-- OpenAI 兼容接口的 `max_tokens`（各服务端含义不一）。
+- OpenAI 兼容接口的 `max_tokens`（首轮不读，已由 `improve-2` 调整为按方案 A 兜底读取）。
 - 用户手填值超过探测值时的拦截或警告。
 - 内置模型目录。
 
@@ -33,7 +35,8 @@
 
 | 轮次 | 开启日期 | 触发方式 | 聚焦范围 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [improve-1](./improve-1/00-discussion.md) | 2026-12-10 | 首轮 | 读取输出上限，用于默认最大输出 | 规划完成，待用户审查 |
+| [improve-1](./improve-1/00-discussion.md) | 2026-12-10 | 首轮 | 读取输出上限，用于默认最大输出 | 已落地（`e8aea1f2` 等） |
+| [improve-2](./improve-2/00-discussion.md) | 2026-12-11 | 实测发现首轮漏读 | 兼容跨协议网关的 maxOutputTokens 字段名（方案 A） | 已完成并验收 |
 
 ---
 
@@ -50,6 +53,15 @@
 
 ---
 
-## 4. 实施契约
+## 4. 文档地图（`improve-2/`）
+
+| 文档 | 内容 | 状态 |
+| :--- | :--- | :--- |
+| [00-discussion.md](./improve-2/00-discussion.md) | 实测发现、字段调研与方案 A | 已完成 |
+| [01-fix-and-acceptance.md](./improve-2/01-fix-and-acceptance.md) | 修复范围、评审、本地、真实 Settings 与 Web 视觉验收 | 已完成 |
+
+---
+
+## 5. 首轮实施契约（`improve-1`）
 
 用户审查通过后，由后续开发会话按 `02` 实施、按 `04` 自测，排在小窗口下的压缩议题之后。规划会话不写代码。

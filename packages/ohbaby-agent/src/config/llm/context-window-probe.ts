@@ -313,9 +313,12 @@ function extractMaxOutputTokens(
   interfaceProvider: InterfaceProviderKind,
 ): number | undefined {
   return interfaceProvider === "anthropic"
-    ? parsePositiveInteger(metadata.max_tokens)
+    ? (parsePositiveInteger(metadata.max_tokens) ??
+        parsePositiveInteger(metadata.max_output_tokens) ??
+        parsePositiveInteger(metadata.max_completion_tokens))
     : (parsePositiveInteger(metadata.max_output_tokens) ??
-        parsePositiveInteger(metadata.max_completion_tokens));
+        parsePositiveInteger(metadata.max_completion_tokens) ??
+        parsePositiveInteger(metadata.max_tokens));
 }
 
 function anthropicModelsPath(path: string): string {

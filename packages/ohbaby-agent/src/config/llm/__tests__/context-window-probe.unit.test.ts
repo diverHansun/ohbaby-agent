@@ -4,6 +4,8 @@ import {
   catalogMediaInputs,
   extractContextWindowTokens,
   probeContextWindow,
+  type ProbeContextWindowInput,
+  type ProbeContextWindowResult,
 } from "../context-window-probe.js";
 
 describe("context window metadata probe helpers", () => {
@@ -84,86 +86,157 @@ describe("context window metadata probe helpers", () => {
     expect(extractContextWindowTokens({ max_tokens: 16_384 })).toBeUndefined();
   });
 
-  it.each([
-    [{ max_output_tokens: 16_384 }, 16_384],
-    [{ max_output_tokens: 16_384, max_completion_tokens: 8_192 }, 16_384],
-    [{ max_completion_tokens: 8_192 }, 8_192],
-    [{ max_output_tokens: 0, max_completion_tokens: 8_192 }, 8_192],
-    [{ max_output_tokens: null, max_completion_tokens: 8_192 }, 8_192],
-    [{ max_tokens: 16_384 }, undefined],
-    [{ max_output_tokens: 0 }, undefined],
-    [{ max_output_tokens: -1 }, undefined],
-    [{ max_output_tokens: 1.5 }, undefined],
-    [{ max_output_tokens: null }, undefined],
-    [{ max_output_tokens: "none" }, undefined],
-    [{ max_output_tokens: "16384" }, 16_384],
-    [
-      {
-        top_provider: { max_completion_tokens: 8_192 },
-        limit: { output: 8_192 },
-      },
-      undefined,
-    ],
-  ] as const)(
-    "reads only positive top-level OpenAI output limits from %j",
-    async (fields, output) => {
-      for (const interfaceProvider of [
-        "openai-compatible",
-        "openai-responses",
-      ] as const) {
-        vi.stubGlobal("fetch", () =>
-          Promise.resolve(
-            Response.json({
-              data: [{ id: "fixture", ...fields }],
-            }),
-          ),
-        );
-        try {
-          const probe = await probeContextWindow({
-            apiKey: "fixture",
-            baseUrl: "https://example.invalid/v1",
-            interfaceProvider,
-            model: "fixture",
-          });
-          expect(probe.maxOutputTokens).toBe(output);
-          expect(probe.contextWindowTokens).toBeUndefined();
-        } finally {
-          vi.unstubAllGlobals();
-        }
-      }
-    },
-  );
-
-  it("reads Anthropic input and output limits independently", async () => {
+  async function probeCatalogEntry(
+    interfaceProvider: ProbeContextWindowInput["interfaceProvider"],
+    entry: { id: string } & Record<string, unknown>,
+  ): Promise<ProbeContextWindowResult> {
     vi.stubGlobal("fetch", () =>
-      Promise.resolve(
-        Response.json({
-          data: [
-            {
-              id: "fixture",
-              max_tokens: 64_000,
-              max_input_tokens: 200_000,
-              max_output_tokens: 1,
-            },
-          ],
-        }),
-      ),
+      Promise.resolve(Response.json({ data: [entry] })),
     );
     try {
-      await expect(
-        probeContextWindow({
-          apiKey: "fixture",
-          baseUrl: "https://example.invalid/v1",
-          interfaceProvider: "anthropic",
-          model: "fixture",
-        }),
-      ).resolves.toMatchObject({
-        contextWindowTokens: 200_000,
-        maxOutputTokens: 64_000,
+      return await probeContextWindow({
+        apiKey: "fixture",
+        baseUrl: "https://example.invalid/v1",
+        interfaceProvider,
+        model: entry.id,
       });
     } finally {
       vi.unstubAllGlobals();
     }
+  }
+
+  describe.each(["openai-compatible", "openai-responses"] as const)(
+    "%s output limits",
+    (interfaceProvider) => {
+      it.each([
+        [
+          {
+            max_output_tokens: "16384",
+            max_completion_tokens: 8_192,
+            max_tokens: 4_096,
+          },
+          16_384,
+        ],
+        [{ max_completion_tokens: "8192", max_tokens: 4_096 }, 8_192],
+        [{ max_tokens: "4096" }, 4_096],
+      ] as const)(
+        "reads a positive top-level output limit from %j",
+        async (fields, output) => {
+          const probe = await probeCatalogEntry(interfaceProvider, {
+            id: "fixture",
+            ...fields,
+          });
+          expect(probe.maxOutputTokens).toBe(output);
+          expect(probe.contextWindowTokens).toBeUndefined();
+        },
+      );
+
+      it("ignores nested output limits", async () => {
+        const probe = await probeCatalogEntry(interfaceProvider, {
+          id: "fixture",
+          top_provider: { max_completion_tokens: 8_192 },
+          limit: { output: 8_192 },
+        });
+        expect(probe.maxOutputTokens).toBeUndefined();
+      });
+
+      it.each([0, null, -1, 1.5, "none"])(
+        "skips an invalid output limit (%j) at each priority",
+        async (invalid) => {
+          const entry = {
+            id: "fixture",
+            max_output_tokens: invalid,
+            max_completion_tokens: 8_192,
+            max_tokens: 4_096,
+          };
+          const second = await probeCatalogEntry(interfaceProvider, entry);
+          expect(second.maxOutputTokens).toBe(8_192);
+
+          const third = await probeCatalogEntry(interfaceProvider, {
+            ...entry,
+            max_completion_tokens: invalid,
+          });
+          expect(third.maxOutputTokens).toBe(4_096);
+
+          const none = await probeCatalogEntry(interfaceProvider, {
+            ...entry,
+            max_completion_tokens: invalid,
+            max_tokens: invalid,
+          });
+          expect(none.maxOutputTokens).toBeUndefined();
+        },
+      );
+
+      it("reads ZenMux context and output limits independently", async () => {
+        const entry = {
+          id: "deepseek/deepseek-v4.1-flash",
+          context_length: 1_000_000,
+          max_tokens: 384_000,
+        };
+        await expect(
+          probeCatalogEntry(interfaceProvider, entry),
+        ).resolves.toMatchObject({
+          contextWindowTokens: 1_000_000,
+          maxOutputTokens: 384_000,
+        });
+      });
+    },
+  );
+
+  it.each([
+    [
+      {
+        max_tokens: "64000",
+        max_output_tokens: 32_000,
+        max_completion_tokens: 16_000,
+      },
+      64_000,
+    ],
+    [
+      {
+        max_tokens: null,
+        max_output_tokens: 32_000,
+        max_completion_tokens: 16_000,
+      },
+      32_000,
+    ],
+    [{ max_tokens: 0, max_output_tokens: 32_000 }, 32_000],
+    [{ max_tokens: -1, max_output_tokens: 32_000 }, 32_000],
+    [{ max_tokens: 1.5, max_output_tokens: 32_000 }, 32_000],
+    [{ max_tokens: "none", max_output_tokens: 32_000 }, 32_000],
+    [
+      { max_tokens: 0, max_output_tokens: null, max_completion_tokens: 16_000 },
+      16_000,
+    ],
+    [{ max_completion_tokens: 16_000 }, 16_000],
+    [
+      { max_tokens: -1, max_output_tokens: 1.5, max_completion_tokens: "none" },
+      undefined,
+    ],
+  ] as const)(
+    "reads the Anthropic output limit from %j",
+    async (fields, output) => {
+      const entry = {
+        id: "fixture",
+        max_input_tokens: 200_000,
+        ...fields,
+      };
+      const probe = await probeCatalogEntry("anthropic", entry);
+      expect(probe.contextWindowTokens).toBe(200_000);
+      expect(probe.maxOutputTokens).toBe(output);
+    },
+  );
+
+  it("reads Magpie Anthropic context and output limits independently", async () => {
+    const entry = {
+      id: "auto/claude-opus-5-5",
+      context_length: 1_000_000,
+      max_output_tokens: 128_000,
+    };
+    await expect(probeCatalogEntry("anthropic", entry)).resolves.toMatchObject({
+      contextWindowTokens: 1_000_000,
+      maxOutputTokens: 128_000,
+    });
   });
 
   it.each([
