@@ -1,3 +1,4 @@
+import { readUndo, saveUndo } from "../../services/session/rewind-undo.js";
 import { assistantUsageHistory } from "./usage-history.js";
 import { applyMessagePatch } from "./message-patch.js";
 import {
@@ -164,9 +165,14 @@ export function* readSessionMessages(
   sessionId: string,
   scope?: MessageScopeFilter,
   role?: Message["role"],
+  ids?: readonly string[],
 ): Generator<MessageWithParts> {
   const clauses = ["session_id = ?", "rewound_at IS NULL"];
   const params = [sessionId];
+  if (ids) {
+    clauses.push("id IN (SELECT value FROM json_each(?))");
+    params.push(JSON.stringify(ids));
+  }
   if (scope !== undefined) {
     if (scope.contextScopeId === undefined) {
       clauses.push("context_scope_id IS NULL");
@@ -763,6 +769,14 @@ export function createDatabaseMessageStore(
           return clone(updated);
         });
 
+        if (!input.contextScopeId) {
+          const undo = readUndo(db, input.sessionId);
+          if (undo) {
+            if (input.summary) undo.summaryIds.push(input.summary.message.id);
+            for (const part of updatedParts) undo.partIds.push(part.id);
+            saveUndo(db, input.sessionId, undo);
+          }
+        }
         return {
           ...(input.summary === undefined || summaryPart?.type !== "text"
             ? {}

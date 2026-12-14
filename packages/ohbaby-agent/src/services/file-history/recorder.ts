@@ -12,7 +12,11 @@ import { readBackupBytes } from "../../tools/utils/text-files.js";
 import type { DatabaseConnection } from "../database/index.js";
 import type { SessionManager } from "../session/index.js";
 import { contentHash, storeBlob } from "./blobs.js";
-import { hasFileHistory, recordFileWrite } from "./store.js";
+import {
+  flagIncompleteHistory,
+  hasFileHistory,
+  recordFileWrite,
+} from "./store.js";
 
 const skipped = {
   commit: (): Promise<void> => Promise.resolve(),
@@ -41,6 +45,13 @@ export function createFileHistoryRecorder({
       const { rootSessionId: sessionId, rootRunId } = owner;
       const key = { sessionId, rootRunId, path };
       const diagnostic = { sessionId, runId: rootRunId, path };
+      const markIncomplete = (): Promise<void> =>
+        flagIncompleteHistory(db, key).catch((failure: unknown) => {
+          logger?.emit(fileHistoryCommitFailed, {
+            ...diagnostic,
+            error: failure,
+          });
+        });
       let existing: boolean;
       try {
         if ((await sessionManager.get(owner.sessionId))?.sideChat)
@@ -52,7 +63,7 @@ export function createFileHistoryRecorder({
           error,
           tooLarge: false,
         });
-        return skipped;
+        return { ...skipped, commit: markIncomplete };
       }
 
       let blob: Awaited<ReturnType<typeof storeBlob>> | undefined;
@@ -90,6 +101,7 @@ export function createFileHistoryRecorder({
             );
           } catch (error) {
             logger?.emit(fileHistoryCommitFailed, { ...diagnostic, error });
+            await markIncomplete();
           } finally {
             blob?.release();
           }

@@ -1,3 +1,13 @@
+import { contentHash, storeBlob } from "../services/file-history/blobs.js";
+import {
+  recordFileWrite,
+  listFileHistory,
+} from "../services/file-history/store.js";
+import { rewindWriterReleaseFailed } from "../observability/events.js";
+import { readUndo } from "../services/session/rewind-undo.js";
+import { ensureDefaultDirectory } from "../paths/default-directory.js";
+import { ensureSessionStorage, SCRATCH_DIR } from "../paths/session-storage.js";
+import { SandboxManager } from "../sandbox/index.js";
 import { SessionSubagentHost } from "../agents/subagent-host.js";
 import { DatabasePromptSubmissionStore } from "../runtime/prompt-scheduler/database-store.js";
 import { DatabaseCurrentRunInputStore } from "../runtime/prompt-scheduler/current-run-inputs.js";
@@ -5,6 +15,10 @@ import { DatabaseSubagentExecutionStore } from "../agents/subagents/execution-st
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmod,
+  readFile,
+  realpath,
+  stat,
   mkdir,
   mkdtemp,
   readdir,
@@ -52,6 +66,12 @@ import {
 
 import * as uiInProcess from "./ui-inprocess.js";
 import { SessionViewOwner } from "./ui-state/session-view.js";
+
+function required<T>(value: T | undefined | null): T {
+  if (value === undefined || value === null)
+    throw new Error("Missing expected value");
+  return value;
+}
 
 interface FakeSdkClient {
   readonly kind: "fake";
@@ -968,6 +988,34 @@ describe("createPersistentUiBackendClient", () => {
           (message) => message.id === answer.prompt.userMessageId,
         ),
       ).toBe(true);
+      const imageTarget = { sessionId, promptId: prompt.promptId };
+      const { planHash } = await client.previewRewind(imageTarget);
+      const imageDirectory = join(
+        directory,
+        "sessions",
+        sessionId,
+        "tool-results",
+        "images",
+      );
+      const imagePath = join(
+        imageDirectory,
+        required((await readdir(imageDirectory)).at(0)),
+      );
+      await rename(imagePath, imagePath + ".moved");
+      await expect(
+        client.rewindSession({ ...imageTarget, files: "restore", planHash }),
+      ).rejects.toMatchObject({ code: "REWIND_TARGET_INVALID" });
+      await rename(imagePath + ".moved", imagePath);
+      const filled = await client.rewindSession({
+        ...imageTarget,
+        files: "restore",
+        planHash,
+      });
+      expect(filled.restoredImages).toEqual([image]);
+      await client.undoRewind({
+        sessionId,
+        revision: required(filled.undoRewindRevision),
+      });
       const edit = await client.rewindSession({
         sessionId,
         promptId: prompt.promptId,
@@ -4011,6 +4059,989 @@ describe("persistent conversation rewind", () => {
     await rm(directory, { force: true, recursive: true });
   });
 
+  async function trackedWrite(
+    prompt: { sessionId: string; runId?: string },
+    name: string,
+    before: string | null,
+    after: string,
+  ): Promise<string> {
+    const path = join(await realpath(join(directory, "workspace")), name);
+    const saved =
+      before === null ? undefined : await storeBlob(prompt.sessionId, before);
+    try {
+      await writeFile(path, after);
+      await recordFileWrite(
+        getDatabase(),
+        {
+          sessionId: prompt.sessionId,
+          rootRunId: required(prompt.runId),
+          path,
+        },
+        contentHash(after),
+        {
+          beforeHash: saved?.hash ?? null,
+          backupState: saved ? "stored" : "absent",
+          createdAt: Date.now(),
+        },
+      );
+    } finally {
+      saved?.release();
+    }
+    return path;
+  }
+
+  it("joint rewind restores earliest bytes, deletes new files and reverses after a restart", async () => {
+    client = open();
+    const { sessionId } = (await client.submitPromptAndWait("first")).prompt;
+    const { prompt: second } = await client.submitPromptAndWait(
+      "second needle",
+      { sessionId },
+    );
+    const a = await trackedWrite(second, "a", "\ufeffbefore\r\n", "middle");
+    const b = await trackedWrite(second, "b", "", "after");
+    const { prompt: third } = await client.submitPromptAndWait("third", {
+      sessionId,
+    });
+    await trackedWrite(third, "a", "middle", "last");
+    await mkdir(join(directory, "workspace", "bin"));
+    const c = await trackedWrite(third, "bin/c", null, "#!/bin/sh");
+    await chmod(c, 0o751);
+    await chmod(a, 0o744);
+    const target = { sessionId, promptId: second.promptId };
+    const preview = await client.previewRewind(target);
+    expect(preview).toEqual({
+      changedFileCount: 3,
+      planHash: expect.stringMatching(/^[0-9a-f]{64}$/u) as unknown,
+      conflicts: [],
+      unavailable: [],
+    });
+    const result = await client.rewindSession({
+      ...target,
+      planHash: preview.planHash,
+      files: "restore",
+    });
+    expect(result).toEqual({
+      sessionId,
+      restoredText: "second needle",
+      undoRewindRevision: 1,
+    });
+    expect(await readFile(a, "utf8")).toBe("\ufeffbefore\r\n");
+    expect((await stat(a)).mode & 0o777).toBe(0o744);
+    expect(await readFile(b, "utf8")).toBe("");
+    expect(await readdir(join(directory, "workspace", "bin"))).toEqual([]);
+    expect(
+      (await client.getSessionView?.({ sessionId }))?.session,
+    ).toMatchObject({ rewindRevision: 1, undoRewindRevision: 1 });
+    expect(searchGlobalSessions({ query: "second needle" }).hits).toHaveLength(
+      0,
+    );
+    const undo = { sessionId, revision: 1 };
+    await client.dispose();
+    closeDatabase();
+    client = open();
+    expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
+    expect(await client.undoRewind(undo)).toEqual({ sessionId, revision: 2 });
+    expect(
+      (await client.getSessionView?.({ sessionId }))?.session.rewindRevision,
+    ).toBe(2);
+    expect(searchGlobalSessions({ query: "second needle" }).hits).toHaveLength(
+      1,
+    );
+    expect(await readFile(a, "utf8")).toBe("last");
+    expect(await readFile(b, "utf8")).toBe("after");
+    expect(await readFile(c, "utf8")).toBe("#!/bin/sh");
+    expect((await stat(c)).mode & 0o777).toBe(0o751);
+    await expect(client.undoRewind(undo)).rejects.toMatchObject({
+      code: "REWIND_UNDO_EXPIRED",
+    });
+    const again = await client.previewRewind(target);
+    expect(again.changedFileCount).toBe(3);
+    expect(again.planHash).not.toBe(preview.planHash);
+    await client.rewindSession({
+      ...target,
+      files: "restore",
+      planHash: again.planHash,
+    });
+    await client.submitPromptAndWait("continue", { sessionId });
+    const sent = JSON.stringify(requests.at(-1)?.messages);
+    for (const file of [a, b, c]) expect(sent).toContain(file);
+    expect(sent).toContain("These files were restored");
+    expect(readUndo(getDatabase(), sessionId)).toBeUndefined();
+    expect(
+      listFileHistory(getDatabase(), sessionId, [
+        required(second.runId),
+        required(third.runId),
+      ]),
+    ).toEqual([]);
+    await client.submitPromptAndWait("next", { sessionId });
+    expect(
+      getDatabase()
+        .prepare(
+          "SELECT count(*) AS n FROM part WHERE json_extract(data,'$.metadata.reminderType')='rewind'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it("joint rewind with a replacement merges old, new and overwritten files for Undo", async () => {
+    client = open();
+    const { prompt } = await client.submitPromptAndWait("original");
+    const { sessionId, promptId } = prompt;
+    const a = await trackedWrite(prompt, "a", "white", "red");
+    const { planHash } = await client.previewRewind({ sessionId, promptId });
+    const result = await client.rewindSession({
+      sessionId,
+      promptId,
+      files: "restore",
+      planHash,
+      text: "replacement question",
+    });
+    const replacement = (
+      await client.waitForPrompt(required(result.prompt).promptId)
+    ).prompt;
+    expect(
+      (await client.getSessionView?.({ sessionId }))?.session,
+    ).toMatchObject({
+      undoRewindRunId: replacement.runId,
+      undoRewindRevision: 1,
+    });
+    await trackedWrite(replacement, "a", "white", "blue");
+    const b = await trackedWrite(replacement, "b", null, "created");
+    const c = await trackedWrite(replacement, "c", "old", "new");
+    const undo = { sessionId, revision: 1 };
+    const clientRequestId = required(result.prompt).clientRequestId;
+    await expect(
+      client.submitPromptAccepted("different", { sessionId, clientRequestId }),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(
+      (
+        await client.submitPromptAccepted("replacement question", {
+          sessionId,
+          clientRequestId,
+        })
+      ).promptId,
+    ).toBe(replacement.promptId);
+    expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
+    await writeFile(a, "green");
+    await expect(client.undoRewind(undo)).rejects.toMatchObject({
+      code: "REWIND_UNDO_EXPIRED",
+    });
+    expect(await client.checkUndoRewind(undo)).toEqual({ available: false });
+    await writeFile(a, "blue");
+    const count = requests.length;
+    await client.undoRewind(undo);
+    expect(requests).toHaveLength(count);
+    expect(await readFile(a, "utf8")).toBe("red");
+    await expect(stat(b)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(c, "utf8")).toBe("old");
+    const view = await client.getSessionView?.({ sessionId });
+    expect(view?.session.messages.map((m) => m.id)).toContain(
+      prompt.userMessageId,
+    );
+    expect(view?.session.messages.map((m) => m.id)).not.toContain(
+      replacement.userMessageId,
+    );
+    expect(view?.session.undoRewindRevision).toBeUndefined();
+    await client.submitPromptAndWait("after undo", { sessionId });
+    const sent = JSON.stringify(requests.at(-1)?.messages);
+    expect(sent).toContain("original");
+    expect(sent).not.toContain("replacement question");
+    expect(sent).not.toContain("These files were restored");
+  });
+  it("rejects stale approvals and compensates a failed database commit in both directions", async () => {
+    client = open();
+    const { prompt } = await client.submitPromptAndWait("commit fail");
+    const { sessionId, promptId } = prompt;
+    const input = { sessionId, promptId };
+    const a = await trackedWrite(prompt, "new", null, "executable");
+    await chmod(a, 0o755);
+    const stale = await client.previewRewind(input);
+    const b = await trackedWrite(prompt, "b", "old", "new");
+    for (const files of ["restore", "force"] as const)
+      await expect(
+        client.rewindSession({ ...input, files, planHash: stale.planHash }),
+      ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
+    const db = getDatabase();
+    const writer = db.prepare(
+      "SELECT rewind_writer_pid AS pid,rewind_revision AS revision FROM session WHERE id=?",
+    );
+    const fail = (): void => {
+      db.prepare(
+        "CREATE TRIGGER reject_rewind BEFORE UPDATE OF rewind_revision ON session BEGIN SELECT RAISE(ABORT,'test failure'); END",
+      ).run();
+    };
+    const retry = (): void => {
+      db.prepare("DROP TRIGGER reject_rewind").run();
+    };
+    const restore = async (): ReturnType<
+      PersistentUiBackendClient["rewindSession"]
+    > =>
+      client.rewindSession({
+        ...input,
+        files: "restore",
+        planHash: (await client.previewRewind(input)).planHash,
+      });
+    fail();
+    await expect(restore()).rejects.toMatchObject({
+      code: "REWIND_FILES_FAILED",
+    });
+    expect(writer.get(sessionId)).toEqual({ pid: null, revision: 0 });
+    expect((await stat(a)).mode & 0o777).toBe(0o755);
+    expect(await readFile(a, "utf8")).toBe("executable");
+    expect(await readFile(b, "utf8")).toBe("new");
+    retry();
+    db.prepare("UPDATE session SET rewind_writer_pid=? WHERE id=?").run(
+      process.pid,
+      sessionId,
+    );
+    await expect(restore()).rejects.toMatchObject({ code: "SESSION_RUNNING" });
+    db.prepare(
+      "UPDATE session SET rewind_writer_pid=2147483647 WHERE id=?",
+    ).run(sessionId);
+    await restore();
+    const undo = { sessionId, revision: 1 };
+    fail();
+    await expect(client.undoRewind(undo)).rejects.toMatchObject({
+      code: "REWIND_FILES_FAILED",
+    });
+    expect(writer.get(sessionId)).toEqual({ pid: null, revision: 1 });
+    expect(await readFile(b, "utf8")).toBe("old");
+    await expect(stat(a)).rejects.toMatchObject({ code: "ENOENT" });
+    retry();
+    const peer = open();
+    try {
+      await peer.initializeSession(sessionId);
+      const results = await Promise.allSettled([
+        client.undoRewind(undo),
+        peer.undoRewind(undo),
+      ]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const failed = results.find((r) => r.status === "rejected");
+      expect(failed).toMatchObject({
+        reason: {
+          code: expect.stringMatching(
+            /SESSION_RUNNING|REWIND_UNDO_EXPIRED/u,
+          ) as unknown,
+        },
+      });
+    } finally {
+      await peer.dispose();
+    }
+    expect(writer.get(sessionId)).toEqual({ pid: null, revision: 2 });
+    expect(await readFile(a, "utf8")).toBe("executable");
+    expect(await readFile(b, "utf8")).toBe("new");
+  });
+
+  it("forces only available changes and preserves the user's overwritten version for Undo", async () => {
+    client = open();
+    const { prompt } = await client.submitPromptAndWait("force test");
+    const { sessionId, promptId } = prompt;
+    const a = await trackedWrite(prompt, "a", "original", "agent");
+    await writeFile(a, "manual");
+    const b = await trackedWrite(prompt, "b", "lost", "second");
+    const c = await trackedWrite(prompt, "c", "same", "modified");
+    await writeFile(c, "same");
+    await rm(
+      join(
+        directory,
+        "home",
+        "sessions",
+        sessionId,
+        "file-history",
+        contentHash("lost"),
+      ),
+    );
+    const { planHash, ...preview } = await client.previewRewind({
+      sessionId,
+      promptId,
+    });
+    expect(preview).toEqual({
+      changedFileCount: 2,
+      conflicts: [{ path: a, reason: "modified" }],
+      unavailable: [{ path: b, reason: "backup-lost" }],
+    });
+    await expect(
+      client.rewindSession({ sessionId, promptId, files: "restore", planHash }),
+    ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
+    expect(await readFile(a, "utf8")).toBe("manual");
+    const result = await client.rewindSession({
+      sessionId,
+      promptId,
+      files: "force",
+      planHash,
+    });
+    expect(result.files?.skipped).toEqual(preview.unavailable);
+    expect(await readFile(a, "utf8")).toBe("original");
+    expect(await readFile(b, "utf8")).toBe("second");
+    expect(
+      readUndo(getDatabase(), sessionId)?.files.map((f) => f.path),
+    ).toEqual([a]);
+    await writeFile(b, "untracked");
+    await client.undoRewind({ sessionId, revision: 1 });
+    expect(await readFile(a, "utf8")).toBe("manual");
+    expect(await readFile(b, "utf8")).toBe("untracked");
+  });
+
+  it.each([true, false])(
+    "uses only visible turns after a conversation cut (replacement touched retained file = %s)",
+    async (touch) => {
+      client = open();
+      const { prompt: first } = await client.submitPromptAndWait("earlier");
+      const { sessionId } = first;
+      const b = await trackedWrite(first, "b", "original", "changed");
+      const { prompt: second } = await client.submitPromptAndWait("later", {
+        sessionId,
+      });
+      const a = await trackedWrite(second, "a", null, "kept");
+      const result = await client.rewindSession({
+        sessionId,
+        promptId: second.promptId,
+        text: "replacement",
+      });
+      const replacement = (
+        await client.waitForPrompt(required(result.prompt).promptId)
+      ).prompt;
+      expect(
+        listFileHistory(getDatabase(), sessionId, [required(second.runId)]),
+      ).toEqual([]);
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain(
+        "may still be on disk",
+      );
+      if (touch) await trackedWrite(replacement, "a", "kept", "touched");
+      const target = { sessionId, promptId: first.promptId };
+      const { planHash, changedFileCount } = await client.previewRewind(target);
+      expect(changedFileCount).toBe(touch ? 2 : 1);
+      await client.rewindSession({ ...target, planHash, files: "restore" });
+      expect(await readFile(a, "utf8")).toBe("kept");
+      expect(await readFile(b, "utf8")).toBe("original");
+      const notice = getDatabase()
+        .prepare<{
+          body: string;
+        }>("SELECT rewind_notice AS body FROM session WHERE id=?")
+        .get(sessionId);
+      expect(JSON.parse(required(notice).body)).toMatchObject({
+        retained: touch ? [] : [a],
+      });
+      await client.undoRewind({ sessionId, revision: 2 });
+      await client.submitPromptAndWait("keep going", { sessionId });
+      const keys = getDatabase()
+        .prepare(
+          "SELECT json_extract(data,'$.metadata.key') AS key FROM part WHERE json_extract(data,'$.metadata.reminderType')='rewind'",
+        )
+        .all();
+      expect(keys).toEqual([{ key: "rewind:1" }]);
+    },
+  );
+
+  it.each([true, false])(
+    "records compactions with and without summaries during Undo (undo = %s)",
+    async (undo) => {
+      client = open();
+      const { prompt: keep } = await client.submitPromptAndWait("keep");
+      const { sessionId } = keep;
+      const store = createDatabaseMessageStore();
+      const parts = (await store.listBySession(sessionId)).flatMap(
+        (m) => m.parts,
+      );
+      const compact = async (i: number, id?: string): Promise<void> => {
+        const at = Date.now() + i;
+        const result = await store.commitCompaction({
+          sessionId,
+          compactedAt: at,
+          updatedAt: at,
+          expectedParts: [parts[i]],
+          summary: id
+            ? {
+                message: {
+                  id,
+                  sessionId,
+                  role: "assistant",
+                  agent: "context-summary",
+                  time: { created: at, completed: at },
+                },
+                partId: id + "-part",
+                data: {
+                  type: "text",
+                  text: id,
+                  metadata: { kind: "context-summary" },
+                },
+              }
+            : undefined,
+        });
+        expect(result).toBeDefined();
+      };
+      await compact(0, "old-summary");
+      await expect(
+        client.previewRewind({ sessionId, promptId: keep.promptId }),
+      ).rejects.toMatchObject({ code: "REWIND_BEFORE_COMPACTION" });
+      const { prompt } = await client.submitPromptAndWait("remove", {
+        sessionId,
+      });
+      await trackedWrite(prompt, "a", "white", "red");
+      const input = { sessionId, promptId: prompt.promptId };
+      const { planHash } = await client.previewRewind(input);
+      await client.rewindSession({ ...input, files: "restore", planHash });
+      await compact(1, "new-summary");
+      await compact(2);
+      expect(readUndo(getDatabase(), sessionId)).toMatchObject({
+        summaryIds: ["new-summary"],
+        partIds: [parts[1].id, parts[2].id],
+      });
+      if (undo) await client.undoRewind({ sessionId, revision: 1 });
+      else await client.submitPromptAndWait("next user", { sessionId });
+      const history = await store.listBySession(sessionId);
+      expect(history.some((m) => m.info.id === "new-summary")).toBe(!undo);
+      expect(history.some((m) => m.info.id === "old-summary")).toBe(true);
+      const compacted = history.flatMap((m) =>
+        m.parts.filter((p) => p.time?.compacted).map((p) => p.id),
+      );
+      expect(compacted).toEqual(parts.slice(0, undo ? 1 : 3).map((p) => p.id));
+      expect(readUndo(getDatabase(), sessionId)).toBeUndefined();
+      expect(
+        listFileHistory(getDatabase(), sessionId, [required(prompt.runId)]),
+      ).toHaveLength(undo ? 1 : 0);
+    },
+  );
+  it.each(["edit", "write"] as const)(
+    "uses fresh %s versions after both kinds of rewind, then rejects stale reads",
+    async (tool) => {
+      const path = join(directory, "workspace", "note.txt");
+      const call = (
+        id: string,
+        name: string,
+        args: Record<string, string> = {},
+      ): InterfaceProviderStreamEvent[] => [
+        {
+          finishReason: "tool_calls",
+          toolCallDeltas: [
+            {
+              index: 0,
+              id,
+              name,
+              argumentsDelta: JSON.stringify({
+                file_path: "note.txt",
+                ...args,
+              }),
+            },
+          ],
+        },
+      ];
+      const reply: InterfaceProviderStreamEvent[] = [
+        { finishReason: "stop", textDelta: "Done" },
+      ];
+      const mutate = (
+        id: string,
+        from: string,
+        to: string,
+      ): InterfaceProviderStreamEvent[] =>
+        call(
+          id,
+          tool,
+          tool === "edit"
+            ? { old_string: from, new_string: to }
+            : { content: to },
+        );
+      model = createSequentialFakeLLMClient(
+        [
+          mutate("initial", "start", "agent"),
+          reply,
+          mutate("plain", "manual", "again"),
+          reply,
+          call("observe", "read"),
+          reply,
+          mutate("stale", "again", "wrong"),
+          reply,
+          mutate("fresh", "another", "final"),
+          reply,
+          call("again", "read"),
+          reply,
+          mutate("stale2", "final", "wrong"),
+          reply,
+        ],
+        requests,
+      );
+      client = open();
+      const { id: sessionId } = await client.createSession();
+      await client.setPermission({ sessionId, level: "full-access" });
+      await writeFile(path, "start");
+      const send = async (
+        text: string,
+      ): Promise<import("ohbaby-sdk").UiPromptSubmission> =>
+        (await client.submitPromptAndWait(text, { sessionId })).prompt;
+      const original = await send("first");
+      expect(await readFile(path, "utf8")).toBe("agent");
+      await client.rewindSession({ sessionId, promptId: original.promptId });
+      await writeFile(path, "manual");
+      const plain = await send("mutate after conversation rewind");
+      expect(await readFile(path, "utf8")).toBe("again");
+      await send("read");
+      await writeFile(path, "again\nappended");
+      await send("stale");
+      expect(await readFile(path, "utf8")).toBe("again\nappended");
+      const input = { sessionId, promptId: plain.promptId };
+      await client.rewindSession({
+        ...input,
+        files: "force",
+        planHash: (await client.previewRewind(input)).planHash,
+      });
+      expect(await readFile(path, "utf8")).toBe("manual");
+      await writeFile(path, "another");
+      await send("mutate after file rewind");
+      expect(await readFile(path, "utf8")).toBe("final");
+      await send("read again");
+      await writeFile(path, "final\nappended");
+      await send("stale again");
+      expect(await readFile(path, "utf8")).toBe("final\nappended");
+    },
+  );
+
+  it("disables Undo on a failed replacement write record without losing the tool write", async () => {
+    model = createSequentialFakeLLMClient(
+      [
+        [{ finishReason: "stop", textDelta: "initial" }],
+        [
+          {
+            finishReason: "tool_calls",
+            toolCallDeltas: [
+              {
+                id: "failed-record",
+                index: 0,
+                name: "write",
+                argumentsDelta: JSON.stringify({
+                  file_path: "failure.txt",
+                  content: "written",
+                }),
+              },
+            ],
+          },
+        ],
+        [{ finishReason: "stop", textDelta: "done" }],
+      ],
+      requests,
+    );
+    client = open();
+    const { prompt } = await client.submitPromptAndWait("initial");
+    const { sessionId, promptId } = prompt;
+    await client.setPermission({ sessionId, level: "full-access" });
+    const { planHash } = await client.previewRewind({ sessionId, promptId });
+    getDatabase()
+      .prepare(
+        "CREATE TRIGGER fail_record BEFORE INSERT ON file_history BEGIN SELECT RAISE(ABORT,'test'); END",
+      )
+      .run();
+    const { prompt: receipt } = await client.rewindSession({
+      sessionId,
+      promptId,
+      files: "restore",
+      planHash,
+      text: "replacement",
+    });
+    await client.waitForPrompt(required(receipt).promptId);
+    expect(
+      await readFile(join(directory, "workspace", "failure.txt"), "utf8"),
+    ).toBe("written");
+    const undo = { sessionId, revision: 1 };
+    expect(await client.checkUndoRewind(undo)).toEqual({ available: false });
+    await expect(client.undoRewind(undo)).rejects.toThrow("not recorded");
+  });
+
+  it("merges pending notices, ignores hidden records and carries only actual tools", async () => {
+    client = open();
+    const { prompt: first } = await client.submitPromptAndWait("one");
+    const { sessionId } = first;
+    const { prompt: second } = await client.submitPromptAndWait("two", {
+      sessionId,
+    });
+    const { prompt: third } = await client.submitPromptAndWait("three", {
+      sessionId,
+    });
+    const a = await trackedWrite(third, "a", null, "kept");
+    await client.rewindSession({ sessionId, promptId: third.promptId });
+    await client.rewindSession({ sessionId, promptId: second.promptId });
+    const notice = getDatabase().prepare<{ body: string | null }>(
+      "SELECT rewind_notice AS body FROM session WHERE id=?",
+    );
+    expect(JSON.parse(required(notice.get(sessionId)?.body))).toMatchObject({
+      retained: [a],
+      revision: 2,
+    });
+    const { prompt: delivered } = await client.submitPromptAndWait(
+      "received notice",
+      { sessionId },
+    );
+    const { prompt: empty } = await client.submitPromptAndWait("empty", {
+      sessionId,
+    });
+    await client.rewindSession({ sessionId, promptId: empty.promptId });
+    expect(notice.get(sessionId)?.body).toBeNull();
+    expect(
+      (await client.previewRewind({ sessionId, promptId: first.promptId }))
+        .changedFileCount,
+    ).toBe(0);
+    expect(delivered.runId).toBeDefined();
+  });
+  async function recordChild(
+    sessionId: string,
+    rootRunId: string,
+    id: string,
+  ): Promise<string> {
+    const store = new DatabaseSubagentExecutionStore({ db: getDatabase() });
+    const key = {
+      executionId: id,
+      parentSessionId: sessionId,
+      requesterScopeId: "primary",
+    };
+    await store.accept({
+      ...key,
+      requestId: id,
+      requesterRunId: rootRunId,
+      rootSessionId: sessionId,
+      rootRunId,
+      subagentId: "writer",
+      mode: "foreground",
+      prompt: "write",
+      createdAt: 1,
+    });
+    await store.bindChild(key, { sessionId, contextScopeId: "scope-" + id }, 2);
+    const childRunId = "run-" + id;
+    getDatabase()
+      .prepare(
+        "INSERT INTO run_ledger(run_id,session_id,trigger,status,created_at,context_scope_id) VALUES(?,?,'agent','succeeded',3,?)",
+      )
+      .run(childRunId, sessionId, "scope-" + id);
+    await store.start(key, childRunId, 3);
+    await store.finish(key, { status: "completed", completedAt: 4 });
+    return childRunId;
+  }
+
+  it("includes descendants and goal continuations, keeps a fork isolated, and restores only this cut even with identical timestamps", async () => {
+    client = open();
+    const { prompt: keep } = await client.submitPromptAndWait("kept");
+    const { sessionId } = keep;
+    const { prompt: origin } = await client.submitPromptAndWait("origin", {
+      sessionId,
+    });
+    const fork = await client.forkSession({ sessionId });
+    const db = getDatabase();
+    const inherited = required(
+      db
+        .prepare<{
+          promptId: string;
+        }>(
+          "SELECT prompt_id AS promptId FROM prompt_submission WHERE session_id=? AND text='origin'",
+        )
+        .get(fork.sessionId),
+    );
+    expect(inherited.promptId).not.toBe(origin.promptId);
+    const child = await recordChild(
+      sessionId,
+      required(origin.runId),
+      "initial-child",
+    );
+    const d = await trackedWrite(
+      { sessionId, runId: child },
+      "d",
+      "before",
+      "child",
+    );
+    const forkInput = {
+      sessionId: fork.sessionId,
+      promptId: inherited.promptId,
+    };
+    expect((await client.previewRewind(forkInput)).changedFileCount).toBe(0);
+    await client.rewindSession(forkInput);
+    expect(await readFile(d, "utf8")).toBe("child");
+    const { prompt: previous } = await client.submitPromptAndWait(
+      "previously hidden",
+      { sessionId },
+    );
+    await recordChild(sessionId, required(previous.runId), "old-child");
+    await client.rewindSession({ sessionId, promptId: previous.promptId });
+    const goal = (runId: string): void => {
+      const at = Date.now();
+      db.prepare(
+        "INSERT INTO run_ledger(run_id,session_id,trigger,status,created_at) VALUES(?,?,'goal','succeeded',?)",
+      ).run(runId, sessionId, at);
+      insertMessageRow(db, {
+        id: runId + "-reply",
+        sessionId,
+        role: "assistant",
+        agent: "build",
+        runId,
+        time: { created: at, completed: at },
+      });
+    };
+    goal("goal-before");
+    const g = await trackedWrite(
+      { sessionId, runId: "goal-before" },
+      "goal",
+      "zero",
+      "goal",
+    );
+    const input = { sessionId, promptId: origin.promptId };
+    const { planHash, changedFileCount } = await client.previewRewind(input);
+    expect(changedFileCount).toBe(2);
+    await client.rewindSession({ ...input, files: "restore", planHash });
+    expect(await readFile(d, "utf8")).toBe("before");
+    expect(await readFile(g, "utf8")).toBe("zero");
+    const undo = required(readUndo(db, sessionId));
+    expect(undo.executionIds).toEqual(["initial-child"]);
+    for (const table of [
+      "message",
+      "prompt_submission",
+      "subagent_execution",
+    ]) {
+      db.prepare(
+        `UPDATE ${table} SET rewound_at=? WHERE rewound_at IS NOT NULL`,
+      ).run(undo.rewoundAt);
+    }
+    goal("goal-after");
+    const afterChild = await recordChild(
+      sessionId,
+      "goal-after",
+      "after-child",
+    );
+    const extra = await trackedWrite(
+      { sessionId, runId: afterChild },
+      "extra",
+      "untouched",
+      "child",
+    );
+    const older = await trackedWrite(keep, "older", "prior", "background");
+    const n = requests.length;
+    await client.undoRewind({ sessionId, revision: 2 });
+    expect(requests).toHaveLength(n);
+    expect(await readFile(d, "utf8")).toBe("child");
+    expect(await readFile(g, "utf8")).toBe("goal");
+    expect(await readFile(extra, "utf8")).toBe("untouched");
+    expect(await readFile(older, "utf8")).toBe("background");
+    expect(
+      db
+        .prepare(
+          "SELECT execution_id FROM subagent_execution WHERE rewound_at IS NULL",
+        )
+        .all(),
+    ).toEqual([{ execution_id: "initial-child" }]);
+    const history = await client.getSessionHistory?.({ sessionId });
+    expect(history?.messages.map((m) => m.id)).toContain(origin.userMessageId);
+    expect(history?.messages.map((m) => m.id)).not.toContain(
+      previous.userMessageId,
+    );
+    expect(history?.prompts.map((p) => p.promptId)).not.toContain(
+      previous.promptId,
+    );
+    expect(history?.messages.map((m) => m.id)).not.toContain(
+      "goal-after-reply",
+    );
+  });
+
+  it("does not stop a busy replacement, and expires Undo as soon as the session admits a queued prompt", async () => {
+    const blocked = createDeferred<undefined>(),
+      release = createDeferred<undefined>();
+    const fallback = model.provider.streamResponse.bind(model.provider);
+    model.provider.streamResponse = async (
+      request,
+    ): ReturnType<typeof fallback> => {
+      if (!isSessionTitleGenerationRequest(request) && requests.length === 1) {
+        blocked.resolve(undefined);
+        await release.promise;
+      }
+      return fallback(request);
+    };
+    client = open();
+    const { prompt } = await client.submitPromptAndWait("initial");
+    const { sessionId, promptId } = prompt;
+    const { planHash } = await client.previewRewind({ sessionId, promptId });
+    const next = await client.rewindSession({
+      sessionId,
+      promptId,
+      planHash,
+      files: "restore",
+      text: "busy",
+    });
+    await blocked.promise;
+    const undo = { sessionId, revision: 1 };
+    try {
+      expect(await client.checkUndoRewind(undo)).toEqual({ available: false });
+      await expect(client.undoRewind(undo)).rejects.toMatchObject({
+        code: "SESSION_RUNNING",
+      });
+      expect(readUndo(getDatabase(), sessionId)).toBeDefined();
+      const queued = await client.submitPromptAccepted("next", {
+        sessionId,
+        clientRequestId: "window-b-next",
+      });
+      expect(queued.status).toBe("queued");
+      expect(readUndo(getDatabase(), sessionId)).toBeUndefined();
+      expect(
+        (await client.getSessionView?.({ sessionId }))?.session
+          .undoRewindRevision,
+      ).toBeUndefined();
+      release.resolve(undefined);
+      expect(
+        (await client.waitForPrompt(required(next.prompt).promptId)).prompt
+          .status,
+      ).toBe("succeeded");
+      await client.waitForPrompt(queued.promptId);
+      await expect(client.undoRewind(undo)).rejects.toMatchObject({
+        code: "REWIND_UNDO_EXPIRED",
+      });
+    } finally {
+      release.resolve(undefined);
+    }
+  });
+  it("keeps a reminder when its saved assistant anchor projects no output", async () => {
+    client = open();
+    const { prompt } = await client.submitPromptAndWait("tracked");
+    const { sessionId, promptId } = prompt;
+    const path = await trackedWrite(prompt, "pending", null, "kept");
+    await client.rewindSession({ sessionId, promptId });
+    const { prompt: failed } = await client.submitPromptAndWait(
+      "failed anchor",
+      { sessionId },
+    );
+    const db = getDatabase();
+    db.prepare(
+      `UPDATE message SET data=json_set(data,'$.finish','error','$.error',json_object('name','UnknownError'))
+      WHERE role='assistant' AND session_id=? AND json_extract(data,'$.runId')=?`,
+    ).run(sessionId, required(failed.runId));
+    // A different later turn is removed, leaving the failed anchor in visible history.
+    const { prompt: later } = await client.submitPromptAndWait("later", {
+      sessionId,
+    });
+    await client.rewindSession({ sessionId, promptId: later.promptId });
+    const row = db
+      .prepare<{
+        body: string;
+      }>("SELECT rewind_notice AS body FROM session WHERE id=?")
+      .get(sessionId);
+    expect(JSON.parse(required(row).body)).toMatchObject({
+      retained: [path],
+      revision: 2,
+    });
+  });
+
+  it("previews accessible external paths as conflicts and never forces denied paths", async () => {
+    client = open();
+    const { prompt } = await client.submitPromptAndWait("external");
+    const { sessionId, promptId } = prompt;
+    const path = await trackedWrite(prompt, "../outside", "old", "agent");
+    const input = { sessionId, promptId };
+    const denied = await client.previewRewind(input);
+    expect(denied.unavailable).toEqual([{ path, reason: "unreadable" }]);
+    await client.setPermission({ sessionId, level: "full-access" });
+    const allowed = await client.previewRewind(input);
+    expect(allowed.conflicts).toEqual([{ path, reason: "outside-workspace" }]);
+    await expect(
+      client.rewindSession({
+        ...input,
+        files: "force",
+        planHash: denied.planHash,
+      }),
+    ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
+    await client.setPermission({ sessionId, level: "default" });
+    const result = await client.rewindSession({
+      ...input,
+      files: "force",
+      planHash: denied.planHash,
+    });
+    expect(result.files?.skipped).toEqual(denied.unavailable);
+    expect(await readFile(path, "utf8")).toBe("agent");
+  });
+  it("restores and undoes a scratch-session write without replacing the idle sandbox", async () => {
+    model = createSequentialFakeLLMClient(
+      [
+        [
+          {
+            finishReason: "tool_calls",
+            toolCallDeltas: [
+              {
+                index: 0,
+                id: "scratch-write",
+                name: "write",
+                argumentsDelta: JSON.stringify({
+                  file_path: "note.txt",
+                  content: "changed",
+                }),
+              },
+            ],
+          },
+        ],
+        [{ finishReason: "stop", textDelta: "done" }],
+      ],
+      requests,
+    );
+    client = createPersistentUiBackendClient({
+      dbPath: join(directory, "agent.db"),
+      workdir: await ensureDefaultDirectory(),
+      llmClient: model,
+      enableSnapshots: false,
+    });
+    const { id: sessionId } = await client.createSession();
+    const file = join(
+      await ensureSessionStorage(sessionId),
+      SCRATCH_DIR,
+      "note.txt",
+    );
+    await writeFile(file, "before");
+    await client.setPermission({ sessionId, level: "full-access" });
+    const { prompt } = await client.submitPromptAndWait(
+      "update the scratch note",
+      { sessionId },
+    );
+    expect(await readFile(file, "utf8")).toBe("changed");
+    const destroy = vi.spyOn(SandboxManager.prototype, "destroyContext");
+    try {
+      const input = { sessionId, promptId: prompt.promptId };
+      const preview = await client.previewRewind(input);
+      expect(preview).toMatchObject({
+        changedFileCount: 1,
+        conflicts: [],
+        unavailable: [],
+      });
+      expect(destroy).not.toHaveBeenCalled();
+      const result = await client.rewindSession({
+        ...input,
+        files: "restore",
+        planHash: preview.planHash,
+      });
+      expect(await readFile(file, "utf8")).toBe("before");
+      const undo = { sessionId, revision: required(result.undoRewindRevision) };
+      expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
+      expect(destroy).not.toHaveBeenCalled();
+      await client.undoRewind(undo);
+      expect(await readFile(file, "utf8")).toBe("changed");
+    } finally {
+      destroy.mockRestore();
+    }
+  });
+  it("logs a failed writer release without masking the original conflict", async () => {
+    const emit = vi.fn();
+    client = createPersistentUiBackendClient({
+      dbPath: join(directory, "agent.db"),
+      workdir: join(directory, "workspace"),
+      llmClient: model,
+      enableSnapshots: false,
+      logger: { emit },
+    });
+    const { prompt } = await client.submitPromptAndWait("rewind target");
+    const { sessionId, promptId } = prompt;
+    getDatabase()
+      .exec(`CREATE TRIGGER reject_release BEFORE UPDATE OF rewind_writer_pid ON session
+      WHEN NEW.rewind_writer_pid IS NULL BEGIN SELECT RAISE(ABORT,'release failed'); END`);
+    await expect(
+      client.rewindSession({
+        sessionId,
+        promptId,
+        files: "restore",
+        planHash: "0".repeat(64),
+      }),
+    ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
+    expect(emit).toHaveBeenCalledWith(
+      rewindWriterReleaseFailed,
+      expect.objectContaining({ sessionId }),
+    );
+  });
   it("edits a queued prompt using its own session's slash skills while another session is selected", async () => {
     const skill = join(directory, "workspace", ".ohbaby", "skill", "review");
     await mkdir(skill, { recursive: true });

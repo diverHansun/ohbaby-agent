@@ -56,6 +56,7 @@ import {
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import { createGoalReminderProvider } from "../../services/reminder/goal.js";
 import { createMcpCatalogReminderProvider } from "../../services/reminder/mcp-catalog.js";
+import { createRewindReminderProvider } from "../../services/reminder/rewind.js";
 import { createReminderCollector } from "../../services/reminder/index.js";
 import { createModeReminderProvider } from "../../services/reminder/mode.js";
 import { createRepeatToolReminderProvider } from "../../services/reminder/repeat-tool.js";
@@ -95,6 +96,12 @@ import {
   type ToolDefinition,
   type ToolResolutionScope,
 } from "../../core/tool-scheduler/index.js";
+import {
+  externalPermissionAskPattern,
+  isOutsideWorkdir,
+  isOutsideWriteTrustedEnvironment,
+} from "../../core/tool-scheduler/scheduler.js";
+import { evaluatePermission } from "../../permission/index.js";
 import type {
   PermissionManager,
   PermissionStateStore,
@@ -1193,6 +1200,7 @@ export async function createUiRuntimeComposition(
             ),
         }),
         createRepeatToolReminderProvider(),
+        ...(fileHistoryDb ? [createRewindReminderProvider(fileHistoryDb)] : []),
       ]),
       filterModelHistory: options.currentRunInputStore?.filterModelHistory.bind(
         options.currentRunInputStore,
@@ -1845,6 +1853,56 @@ export async function createUiRuntimeComposition(
       });
     },
 
+    async rewindFileAccess(
+      sessionId,
+      workdir,
+      file,
+    ): Promise<"inside" | "outside" | "denied"> {
+      const lease = await sandboxManager.acquire({ sessionId, workdir });
+      try {
+        const state = options.permissionState.getState(sessionId);
+        const call = {
+          sessionId,
+          callId: "rewind",
+          messageId: "rewind",
+          resolvedPath: file,
+        };
+        const decisions = ["read", "write", "edit"].map((toolName) =>
+          evaluatePermission(
+            {
+              ...call,
+              toolName,
+              category: toolName === "read" ? "readonly" : "write",
+              params: { file_path: file },
+            },
+            state,
+          ),
+        );
+        if (decisions.some((decision) => decision.type === "deny"))
+          return "denied";
+        const external = evaluatePermission(
+          {
+            ...call,
+            toolName: "external_directory_write",
+            category: "dangerous",
+            params: {
+              path: file,
+              pattern: await externalPermissionAskPattern(file),
+            },
+          },
+          state,
+        );
+        if (
+          external.type === "deny" ||
+          (isOutsideWriteTrustedEnvironment(lease, file) &&
+            external.type !== "allow")
+        )
+          return "denied";
+        return isOutsideWorkdir(lease.workdir, file) ? "outside" : "inside";
+      } finally {
+        await lease.release();
+      }
+    },
     setSessionWorkdir(sessionId, workdir): Promise<void> {
       return sandboxManager.setSessionWorkdir(sessionId, workdir);
     },

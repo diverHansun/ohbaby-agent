@@ -77,6 +77,38 @@ export function recordFileWrite(
   });
 }
 
+export async function flagIncompleteHistory(
+  db: DatabaseConnection,
+  key: FileHistoryKey,
+): Promise<void> {
+  await runWriteTransaction(db, (tx) => {
+    tx.prepare(
+      `UPDATE session SET rewind_undo=json_set(rewind_undo,'$.incomplete',1)
+      WHERE id=? AND rewind_undo IS NOT NULL AND EXISTS (
+        SELECT 1 FROM run_ledger r WHERE r.session_id=session.id AND r.context_scope_id IS NULL
+          AND r.rowid > json_extract(session.rewind_undo,'$.lastRun')
+          AND (r.run_id=? OR r.run_id IN (SELECT root_run_id FROM subagent_execution
+            WHERE root_session_id=session.id AND child_run_id=?)))`,
+    ).run(key.sessionId, key.rootRunId, key.rootRunId);
+  });
+}
+
+export function affectedRuns(
+  db: DatabaseConnection,
+  sessionId: string,
+  roots: Iterable<string>,
+): string[] {
+  return db
+    .prepare<{ id: string }>(
+      `WITH roots(id) AS (SELECT value FROM json_each(?))
+    SELECT id FROM roots UNION SELECT child_run_id FROM subagent_execution
+    WHERE root_session_id = ? AND root_run_id IN roots AND child_run_id IS NOT NULL AND rewound_at IS NULL
+    ORDER BY id`,
+    )
+    .all(JSON.stringify([...roots]), sessionId)
+    .map((row) => row.id);
+}
+
 export function listFileHistory(
   db: DatabaseConnection,
   sessionId: string,

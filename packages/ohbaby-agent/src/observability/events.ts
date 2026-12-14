@@ -213,6 +213,28 @@ export const fileHistoryCommitFailed = defineDiagnosticEvent({
   level: "warn",
 });
 
+export const fileHistoryRestoreFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.file_history.restore_failed",
+  fields: {
+    sessionId: diagnosticField.externalId("session"),
+    path: diagnosticField.optional(diagnosticField.path()),
+    rollback: diagnosticField.boolean(),
+    error: diagnosticField.externalError(),
+  },
+  level: "warn",
+});
+
+export const rewindWriterReleaseFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.file_history.writer_release_failed",
+  fields: {
+    sessionId: diagnosticField.externalId("session"),
+    error: diagnosticField.externalError(),
+  },
+  level: "warn",
+});
+
 export const fileHistoryCleanupFailed = defineDiagnosticEvent({
   component: "session",
   event: "session.file_history.cleanup_failed",

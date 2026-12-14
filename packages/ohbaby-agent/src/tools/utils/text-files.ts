@@ -8,6 +8,7 @@ import {
   assertFileVersion,
   type FileVersion,
 } from "./file-versions.js";
+import { canonicalizePathTarget } from "../../utils/path-canonicalize.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
@@ -382,12 +383,25 @@ export function readBackupBytes(
   );
 }
 
+export async function verifyFileParent(filePath: string): Promise<boolean> {
+  const parent = path.dirname(filePath);
+  try {
+    return (await canonicalizePathTarget(parent)) === parent;
+  } catch (error) {
+    if (isNodeErrorCode(error, "ELOOP") || isNodeErrorCode(error, "ENOTDIR"))
+      return false;
+    throw error;
+  }
+}
+
 export async function filePathKind(
   filePath: string,
 ): Promise<"file" | "absent" | "other"> {
   try {
     return (await fs.lstat(filePath)).isFile() ? "file" : "other";
   } catch (error) {
+    if (isNodeErrorCode(error, "ENOTDIR") || isNodeErrorCode(error, "ELOOP"))
+      return "other";
     if (isNodeErrorCode(error, "ENOENT")) return "absent";
     throw error;
   }
@@ -396,7 +410,7 @@ export async function filePathKind(
 /** Callers checking multiple files can share one buffer across the whole pass. */
 export async function hashFile(
   filePath: string,
-  buffer = Buffer.alloc(64 * 1024),
+  buffer: Buffer = Buffer.alloc(64 * 1024),
 ): Promise<{ hash: string; version: FileVersion; mode: number }> {
   const { handle, stats } = await openRegularFile(filePath, undefined, {
     noFollow: true,
@@ -634,7 +648,11 @@ export async function writeTextFileAtomic(
     if (previous) {
       const target = await fs.stat(filePath, { bigint: true });
       assertFileVersion(filePath, fileVersion(target), previous);
-      await fs.chmod(tempPath, Number(target.mode));
+      const currentMode = Number(target.mode);
+      await fs.chmod(
+        tempPath,
+        Buffer.isBuffer(content) ? currentMode & 0o777 : currentMode,
+      );
     } else if (mode !== undefined) {
       await fs.chmod(tempPath, mode & 0o777);
     }

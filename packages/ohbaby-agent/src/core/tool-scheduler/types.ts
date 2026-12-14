@@ -103,7 +103,7 @@ export interface FileHistoryRecorder {
     version: FileVersion | undefined;
     original?: Buffer | string;
   }): Promise<{
-    commit(written: string | Buffer): Promise<void>;
+    commit(written: string): Promise<void>;
     discard(): Promise<void>;
   }>;
 }

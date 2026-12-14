@@ -4,6 +4,16 @@ import type { DatabaseConnection } from "../database/index.js";
 import { pruneBlobs } from "./blobs.js";
 import { pruneCompactedHistory, referencedHashes } from "./store.js";
 
+export {
+  applyFilePlan,
+  planRewindFiles,
+  planUndoFiles,
+  rewindConflict,
+  rewindRecords,
+  undoExpired,
+  type RewindAccess,
+  type RewindFile,
+} from "./restore.js";
 export { createFileHistoryRecorder } from "./recorder.js";
 export {
   deleteFileHistoryForRuns,

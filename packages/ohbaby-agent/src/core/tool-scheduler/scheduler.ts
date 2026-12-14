@@ -241,7 +241,10 @@ function normalizeForBoundary(inputPath: string): string {
     : withoutTrailingSeparator;
 }
 
-function isOutsideWorkdir(workdir: string, resolvedPath: string): boolean {
+export function isOutsideWorkdir(
+  workdir: string,
+  resolvedPath: string,
+): boolean {
   const normalizedRoot = normalizeForBoundary(workdir);
   const normalizedCandidate = normalizeForBoundary(resolvedPath);
   if (normalizedRoot === normalizedCandidate) {
@@ -293,7 +296,7 @@ function containsWriteTrustedPath(
   );
 }
 
-function isOutsideWriteTrustedEnvironment(
+export function isOutsideWriteTrustedEnvironment(
   environment: ToolExecutionEnvironment,
   resolvedPath: string,
 ): boolean {
@@ -510,7 +513,7 @@ async function canonicalizeForPermission(
   return canonicalizeLexicalPath(lexical);
 }
 
-async function externalPermissionAskPattern(
+export async function externalPermissionAskPattern(
   absolutePath: string,
 ): Promise<string> {
   try {
