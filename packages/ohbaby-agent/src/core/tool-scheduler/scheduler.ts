@@ -990,6 +990,7 @@ export function createToolScheduler(
               : undefined,
           resourceLease,
           owner,
+          fileHistory: options.fileHistory,
           canManageBackgroundShellJobs: prepared.canManageBackgroundShellJobs,
           detachCleanupOwnership:
             toolOwnsCleanup && admission.bashBackground

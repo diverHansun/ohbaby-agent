@@ -41,6 +41,11 @@ import { createExecutionMessageChannel } from "../../agents/subagents/execution-
 import { createSubagentMonitor } from "../../agents/subagents/monitor.js";
 import { collectExecutionFacts } from "../../agents/subagents/execution-facts.js";
 import { createStorage } from "../../services/storage/index.js";
+import type { DatabaseConnection } from "../../services/database/index.js";
+import {
+  cleanupFileHistory,
+  createFileHistoryRecorder,
+} from "../../services/file-history/index.js";
 import { createInstructionsReminderProvider } from "../../services/instructions/index.js";
 import { createScratchManifestReminderProvider } from "../../services/reminder/scratch-manifest.js";
 import { createActiveWorkReminderProvider } from "../../services/reminder/active-work.js";
@@ -69,6 +74,7 @@ import {
 } from "../../core/agents/index.js";
 import {
   createContextManager,
+  ContextEvent,
   type CompactResult,
   type ContextManager,
   type ContextUsage,
@@ -201,6 +207,7 @@ import type { UiRuntimeComposition } from "./types.js";
 import { createPermissionSourcePort } from "./permission-source.js";
 
 export interface UiRuntimeCompositionOptions {
+  readonly fileHistoryDb?: DatabaseConnection;
   readonly onSubagentStateChanged?: (parentSessionId: string) => void;
   readonly logger?: Logger;
   readonly agentManager?: AgentManager;
@@ -691,7 +698,16 @@ export async function createUiRuntimeComposition(
     },
   });
   const goalTools = new Set<string>(Object.values(GOAL_TOOL_NAMES));
+  const { fileHistoryDb } = options;
   const toolScheduler = createToolScheduler({
+    fileHistory: fileHistoryDb
+      ? createFileHistoryRecorder({
+          db: fileHistoryDb,
+          sessionManager,
+          logger: options.logger,
+          now: options.now,
+        })
+      : undefined,
     refreshSourceCleanup: (owner) => {
       syncUnconfirmedSourceCleanup(
         shellJobStore,
@@ -1573,6 +1589,18 @@ export async function createUiRuntimeComposition(
       }
     });
 
+  const unsubscribeCompaction =
+    fileHistoryDb &&
+    options.bus.subscribe(
+      ContextEvent.CompactionFinished,
+      ({ sessionId, contextScopeId, status }) => {
+        if (!contextScopeId && status === "compacted")
+          trackLifecycleCleanup(
+            cleanupFileHistory(fileHistoryDb, sessionId, options.logger),
+          );
+      },
+    );
+
   const unsubscribeSessionRemoved = options.bus.subscribe(
     SessionEvent.Removed,
     (payload) => {
@@ -2149,6 +2177,7 @@ export async function createUiRuntimeComposition(
       closeAdmission();
       if (disposal) return disposal;
       unsubscribeSessionRemoved();
+      unsubscribeCompaction?.();
       for (const view of mcpViews) {
         view.unsubscribe?.();
       }

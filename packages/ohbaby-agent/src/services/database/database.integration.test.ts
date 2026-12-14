@@ -265,6 +265,7 @@ describe("services/database", () => {
       { version: "033_shell_job_promoted_at" },
       { version: "034_prompt_images" },
       { version: "035_history_fts" },
+      { version: "036_file_history" },
     ]);
   });
 
@@ -294,6 +295,38 @@ describe("services/database", () => {
       mode: "background",
       promoted_at: null,
     });
+  });
+
+  it("upgrades 035 sessions with empty file history and nullable rewind state", async () => {
+    const dbPath = await tempDbPath();
+    initDatabase({
+      dbPath,
+      migrations: INITIAL_MIGRATIONS.filter(({ version }) => version < "036"),
+    });
+    getDatabase()
+      .exec(`INSERT INTO session(id,project_id,working_directory,created_at,updated_at)
+      VALUES ('legacy','project','/tmp',1,1)`);
+    closeDatabase();
+    initDatabase({ dbPath });
+    const db = getDatabase();
+    expect(
+      db
+        .prepare(
+          "SELECT id, rewind_notice, rewind_undo, rewind_writer_pid FROM session",
+        )
+        .all(),
+    ).toEqual([
+      {
+        id: "legacy",
+        rewind_notice: null,
+        rewind_undo: null,
+        rewind_writer_pid: null,
+      },
+    ]);
+    expect(db.prepare("SELECT * FROM file_history").all()).toEqual([]);
+    expect(
+      db.prepare("PRAGMA index_info(idx_file_history_session)").all(),
+    ).toMatchObject([{ name: "session_id" }, { name: "created_at" }]);
   });
 
   it("upgrades a real 014 prompt submission fixture with idempotency and lease columns", async () => {

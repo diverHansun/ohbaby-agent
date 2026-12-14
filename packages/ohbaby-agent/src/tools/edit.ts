@@ -21,7 +21,7 @@ import {
   readTextFileContent,
   resolveWritableFile,
   withUtf8Bom,
-  writeTextFileAtomic,
+  writeWithFileHistory,
   type LineEnding,
 } from "./utils/text-files.js";
 
@@ -152,11 +152,12 @@ export function createEditTool(versions = new FileVersions()): Tool {
                 },
               };
             }
-            const written = await writeTextFileAtomic(
+            const written = await writeWithFileHistory(
+              context,
               writePath,
               withUtf8Bom(updated, file.bom),
               file.version,
-              context.signal,
+              file.original,
             );
             versions.remember(context, writePath, written.version);
 

@@ -1,4 +1,5 @@
 import type { SessionMediaRef } from "../message/types.js";
+import type { FileVersion } from "../../tools/utils/file-versions.js";
 import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { ToolCleanupState } from "./run-cleanup.js";
 import type { ShellAnalysisResult } from "../../shell/analysis/types.js";
@@ -94,7 +95,21 @@ export interface ToolExecutionEnvironment {
   trustedRoots?(): readonly TrustedRoot[];
 }
 
+export interface FileHistoryRecorder {
+  /** Called after version checks, under the same lock as the write and commit. */
+  prepare(input: {
+    owner: ToolExecutionOwner | undefined;
+    path: string;
+    version: FileVersion | undefined;
+    original?: Buffer | string;
+  }): Promise<{
+    commit(written: string | Buffer): Promise<void>;
+    discard(): Promise<void>;
+  }>;
+}
+
 export interface ToolExecutionContext {
+  readonly fileHistory?: FileHistoryRecorder;
   /** Host decision for this invocation only. */
   readonly spillExempt?: boolean;
   /** A grep admitted for one file must never traverse a directory. */
@@ -395,6 +410,7 @@ export interface ToolExecutionFact {
   readonly outcome?: ToolCallResult;
 }
 export interface ToolSchedulerOptions {
+  readonly fileHistory?: FileHistoryRecorder;
   /** Refresh persisted unconfirmed source responsibility before file-sensitive admission. */
   readonly refreshSourceCleanup?: (owner: ToolExecutionOwner) => void;
   readonly subscribeRunSteer?: (

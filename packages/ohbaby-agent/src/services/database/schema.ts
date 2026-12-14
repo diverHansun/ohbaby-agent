@@ -13,6 +13,17 @@ export const SHELL_JOB_UNSETTLED_SQL =
   "tracking_released_at IS NULL AND (status IS NULL OR status = 'running' OR cleanup IS NOT 'confirmed' OR settled_at IS NULL)";
 
 export const schema = {
+  fileHistory: table("file_history", {
+    id: "id",
+    sessionId: "session_id",
+    rootRunId: "root_run_id",
+    path: "path",
+    backupState: "backup_state",
+    beforeHash: "before_hash",
+    afterHash: "after_hash",
+    writeSeq: "write_seq",
+    createdAt: "created_at",
+  }),
   shellJob: table("shell_job", {
     jobId: "job_id",
     sessionId: "session_id",
@@ -76,6 +87,9 @@ export const schema = {
     updatedAt: "updated_at",
     messageCount: "message_count",
     rewindRevision: "rewind_revision",
+    rewindNotice: "rewind_notice",
+    rewindUndo: "rewind_undo",
+    rewindWriterPid: "rewind_writer_pid",
     lastMessageAt: "last_message_at",
     data: "data",
   }),
