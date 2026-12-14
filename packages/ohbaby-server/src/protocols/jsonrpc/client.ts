@@ -26,6 +26,7 @@ import type {
   UiBackendClient,
   UiEvent,
   UiEventHandler,
+  UiRewindClient,
   UiSessionRecoveryClient,
   UiSessionScope,
   UiPromptReceiptQuery,
@@ -58,6 +59,7 @@ export interface RemoteDaemonClientOptions {
 }
 
 type RemoteUiBackendClient = UiBackendClient &
+  UiRewindClient &
   SubagentClient &
   UiSessionRecoveryClient & {
     closeAdmission(): void;
@@ -600,6 +602,21 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     return this.rpc("forkSession", [input]);
   }
 
+  previewRewind(
+    input: Parameters<UiRewindClient["previewRewind"]>[0],
+  ): ReturnType<UiRewindClient["previewRewind"]> {
+    return this.rpc("previewRewind", [input]);
+  }
+  checkUndoRewind(
+    input: Parameters<UiRewindClient["checkUndoRewind"]>[0],
+  ): ReturnType<UiRewindClient["checkUndoRewind"]> {
+    return this.rpc("checkUndoRewind", [input]);
+  }
+  undoRewind(
+    input: Parameters<UiRewindClient["undoRewind"]>[0],
+  ): ReturnType<UiRewindClient["undoRewind"]> {
+    return this.rpc("undoRewind", [input]);
+  }
   rewindSession(
     input: Parameters<UiBackendClient["rewindSession"]>[0],
   ): ReturnType<UiBackendClient["rewindSession"]> {

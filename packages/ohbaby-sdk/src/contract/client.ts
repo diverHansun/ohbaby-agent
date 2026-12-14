@@ -102,7 +102,43 @@ export async function submitPromptAndWait(
   return client.waitForPrompt(receipt.promptId, { signal });
 }
 
+export type UiRewindSkipReason =
+  | "no-backup"
+  | "backup-lost"
+  | "not-a-file"
+  | "unreadable";
+export interface UiRewindSkippedFile {
+  readonly path: string;
+  readonly reason: UiRewindSkipReason;
+}
+export interface UiPreviewRewindInput {
+  readonly sessionId: string;
+  readonly promptId: string;
+}
+export interface UiPreviewRewindResult {
+  readonly changedFileCount: number;
+  readonly planHash: string;
+  readonly conflicts: readonly {
+    path: string;
+    reason: "modified" | "outside-workspace";
+  }[];
+  readonly unavailable: readonly UiRewindSkippedFile[];
+}
+export interface UiUndoRewindInput {
+  readonly sessionId: string;
+  readonly revision: number;
+}
+export interface UiRewindClient {
+  previewRewind(input: UiPreviewRewindInput): Promise<UiPreviewRewindResult>;
+  checkUndoRewind(input: UiUndoRewindInput): Promise<{ available: boolean }>;
+  undoRewind(
+    input: UiUndoRewindInput,
+  ): Promise<{ sessionId: string; revision: number }>;
+}
+
 export interface UiRewindSessionInput {
+  readonly files?: "restore" | "force";
+  readonly planHash?: string;
   readonly sessionId: string;
   readonly promptId: string;
   /** If present, admit a replacement prompt after rewinding. */
@@ -110,6 +146,9 @@ export interface UiRewindSessionInput {
 }
 
 export interface UiRewindSessionResult {
+  readonly restoredImages?: readonly import("./prompt-images.js").UiPromptImage[];
+  readonly undoRewindRevision?: number;
+  readonly files?: { readonly skipped: readonly UiRewindSkippedFile[] };
   readonly sessionId: string;
   readonly restoredText: string;
   readonly prompt?: UiPromptReceipt;
@@ -273,6 +312,7 @@ export interface UiPromptQueueCommandClient {
 
 export interface UiCommandClient
   extends
+    Partial<UiRewindClient>,
     Partial<UiShellJobCommandClient>,
     UiPromptCommandClient,
     UiPromptQueueCommandClient,

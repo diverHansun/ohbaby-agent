@@ -4,6 +4,8 @@ import {
   FORK_TARGET_INVALID_ERROR_CODE,
   isUiReasoningConfig,
   parseForkSessionInput,
+  parsePreviewRewindInput,
+  parseUndoRewindInput,
   parseRewindSessionInput,
   REWIND_TARGET_INVALID_ERROR_CODE,
   type UiBackendClient,
@@ -170,7 +172,13 @@ export function registerSessionMutationRoutes(
   app: Hono,
   ctx: DaemonRouteContext,
 ): void {
-  for (const action of ["fork", "rewind"] as const) {
+  for (const action of [
+    "fork",
+    "rewind",
+    "rewind/preview",
+    "rewind/undo/check",
+    "rewind/undo",
+  ] as const) {
     app.post(`/v1/sessions/:id/${action}`, async (context) => {
       const authorization = ctx.authorizePromptMutation(context);
       if ("response" in authorization) return authorization.response;
@@ -183,7 +191,7 @@ export function registerSessionMutationRoutes(
             ok: false,
             error: {
               code:
-                action === "rewind"
+                action !== "fork"
                   ? REWIND_TARGET_INVALID_ERROR_CODE
                   : FORK_TARGET_INVALID_ERROR_CODE,
               message: parsed.message,
@@ -194,6 +202,25 @@ export function registerSessionMutationRoutes(
       }
       try {
         const sessionId = context.req.param("id");
+        const { backend } = ctx.options;
+        if (action === "rewind/preview") {
+          if (!backend.previewRewind)
+            throw new Error("Rewind preview unavailable");
+          return context.json(
+            await backend.previewRewind(
+              parsePreviewRewindInput(parsed.value, sessionId),
+            ),
+          );
+        }
+        if (action === "rewind/undo/check" || action === "rewind/undo") {
+          const input = parseUndoRewindInput(parsed.value, sessionId);
+          if (action === "rewind/undo/check") {
+            if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
+            return context.json(await backend.checkUndoRewind(input));
+          }
+          if (!backend.undoRewind) throw new Error("Undo unavailable");
+          return context.json(await backend.undoRewind(input));
+        }
         if (action === "rewind") {
           const input = parseRewindSessionInput(parsed.value, sessionId);
           return context.json(

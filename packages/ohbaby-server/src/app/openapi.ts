@@ -589,6 +589,55 @@ export function createOpenApiDocument(
       },
     },
   });
+  const rewindIssues = (reasons: string[]): Record<string, unknown> => ({
+    type: "array",
+    items: {
+      type: "object",
+      required: ["path", "reason"],
+      properties: { path: string, reason: { type: "string", enum: reasons } },
+    },
+  });
+  const unavailable = rewindIssues([
+    "no-backup",
+    "backup-lost",
+    "not-a-file",
+    "unreadable",
+  ]);
+  const planHash = { type: "string", pattern: "^[a-f0-9]{64}$" };
+  const rewindOperation = (
+    summary: string,
+    input: Record<string, unknown>,
+    output: Record<string, unknown>,
+  ): Record<string, unknown> => ({
+    post: {
+      summary,
+      security: [{ daemonBearer: [] }],
+      parameters: [sessionIdParameter, recoveryParameters[0]],
+      requestBody: jsonBody(input),
+      responses: {
+        "200": {
+          description: summary,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: Object.keys(output),
+                properties: output,
+              },
+            },
+          },
+        },
+        "400": { description: "Invalid input or target before compaction" },
+        "401": { description: "Unauthorized" },
+        "404": { description: "SESSION_NOT_FOUND" },
+        "409": {
+          description:
+            "SESSION_RUNNING, REWIND_UNDO_EXPIRED, session unavailable or client unregistered",
+        },
+        "500": { description: "REWIND_FILES_FAILED or unexpected failure" },
+      },
+    },
+  });
   const fileErrors = {
     "400": {
       description: "Invalid file path, request, or missing binding parameters",
@@ -1603,6 +1652,26 @@ export function createOpenApiDocument(
           summary: "Compact a session",
         },
       },
+      "/v1/sessions/{id}/rewind/preview": rewindOperation(
+        "Preview file changes",
+        { promptId: string },
+        {
+          changedFileCount: { type: "integer", minimum: 0 },
+          planHash,
+          conflicts: rewindIssues(["modified", "outside-workspace"]),
+          unavailable,
+        },
+      ),
+      "/v1/sessions/{id}/rewind/undo/check": rewindOperation(
+        "Check Undo availability",
+        { revision: positiveInteger },
+        { available: { type: "boolean" } },
+      ),
+      "/v1/sessions/{id}/rewind/undo": rewindOperation(
+        "Undo a joint rewind",
+        { revision: positiveInteger },
+        { sessionId: string, revision: positiveInteger },
+      ),
       "/v1/sessions/{id}/rewind": {
         post: {
           summary:
@@ -1624,9 +1693,15 @@ export function createOpenApiDocument(
                 schema: {
                   type: "object",
                   required: ["promptId"],
+                  dependentRequired: {
+                    files: ["planHash"],
+                    planHash: ["files"],
+                  },
                   additionalProperties: false,
                   properties: {
                     promptId: { type: "string", minLength: 1 },
+                    files: { type: "string", enum: ["restore", "force"] },
+                    planHash,
                     text: {
                       type: "string",
                       description:
@@ -1650,6 +1725,24 @@ export function createOpenApiDocument(
                     properties: {
                       sessionId: string,
                       restoredText: string,
+                      undoRewindRevision: positiveInteger,
+                      restoredImages: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          required: ["name", "mimeType", "data"],
+                          properties: {
+                            name: string,
+                            mimeType: string,
+                            data: { type: "string", contentEncoding: "base64" },
+                          },
+                        },
+                      },
+                      files: {
+                        type: "object",
+                        required: ["skipped"],
+                        properties: { skipped: unavailable },
+                      },
                       prompt: {
                         type: "object",
                         description:
@@ -1689,10 +1782,12 @@ export function createOpenApiDocument(
             "404": { description: "SESSION_NOT_FOUND" },
             "409": {
               description:
-                "SESSION_RUNNING, SESSION_MOVED, SESSION_NOT_ROOT, SESSION_ARCHIVED, SIDE_CHAT_UNSUPPORTED or unregistered client",
+                "REWIND_FILES_CONFLICT, SESSION_RUNNING, SESSION_MOVED, SESSION_NOT_ROOT, SESSION_ARCHIVED, SIDE_CHAT_UNSUPPORTED or unregistered client",
             },
             "413": { description: "Request body too large" },
-            "500": { description: "Unexpected rewind failure" },
+            "500": {
+              description: "REWIND_FILES_FAILED or unexpected rewind failure",
+            },
           },
         },
       },

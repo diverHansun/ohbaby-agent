@@ -1,4 +1,9 @@
-import type { UiForkSessionInput, UiRewindSessionInput } from "./client.js";
+import type {
+  UiForkSessionInput,
+  UiRewindSessionInput,
+  UiPreviewRewindInput,
+  UiUndoRewindInput,
+} from "./client.js";
 
 /** Cross-workspace session catalog served by the daemon's global routes. */
 
@@ -10,6 +15,10 @@ export const FORK_TARGET_INVALID_ERROR_CODE = "FORK_TARGET_INVALID";
 export const REWIND_SKILL_UNAVAILABLE_ERROR_CODE = "REWIND_SKILL_UNAVAILABLE";
 export const REWIND_TARGET_INVALID_ERROR_CODE = "REWIND_TARGET_INVALID";
 export const REWIND_BEFORE_COMPACTION_ERROR_CODE = "REWIND_BEFORE_COMPACTION";
+
+export const REWIND_FILES_CONFLICT_ERROR_CODE = "REWIND_FILES_CONFLICT";
+export const REWIND_UNDO_EXPIRED_ERROR_CODE = "REWIND_UNDO_EXPIRED";
+export const REWIND_FILES_FAILED_ERROR_CODE = "REWIND_FILES_FAILED";
 
 function invalidSessionInput(code: string, message: string): never {
   throw Object.assign(new Error(message), { code });
@@ -64,7 +73,7 @@ export function parseRewindSessionInput(
   const { sessionId, body } = parseSessionCommand(
     value,
     pathSessionId,
-    ["promptId", "text"],
+    ["promptId", "text", "files", "planHash"],
     REWIND_TARGET_INVALID_ERROR_CODE,
   );
   if (typeof body.promptId !== "string" || !body.promptId.trim())
@@ -72,13 +81,67 @@ export function parseRewindSessionInput(
       REWIND_TARGET_INVALID_ERROR_CODE,
       "promptId must be a nonempty string",
     );
-  if (body.text === undefined) return { sessionId, promptId: body.promptId };
-  if (typeof body.text !== "string")
+  if (body.text !== undefined && typeof body.text !== "string")
     return invalidSessionInput(
       REWIND_TARGET_INVALID_ERROR_CODE,
       "text must be a string",
     );
-  return { sessionId, promptId: body.promptId, text: body.text };
+  const input = {
+    sessionId,
+    promptId: body.promptId,
+    ...(body.text === undefined ? {} : { text: body.text }),
+  };
+  if (body.files === undefined && body.planHash === undefined) return input;
+  if (
+    (body.files !== "restore" && body.files !== "force") ||
+    typeof body.planHash !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(body.planHash)
+  )
+    return invalidSessionInput(
+      REWIND_TARGET_INVALID_ERROR_CODE,
+      "File rewind requires restore or force and the preview plan hash.",
+    );
+  return { ...input, files: body.files, planHash: body.planHash };
+}
+
+export function parsePreviewRewindInput(
+  value: unknown,
+  pathSessionId?: string,
+): UiPreviewRewindInput {
+  const { sessionId, body } = parseSessionCommand(
+    value,
+    pathSessionId,
+    ["promptId"],
+    REWIND_TARGET_INVALID_ERROR_CODE,
+  );
+  if (typeof body.promptId !== "string" || !body.promptId.trim())
+    return invalidSessionInput(
+      REWIND_TARGET_INVALID_ERROR_CODE,
+      "promptId must be a nonempty string",
+    );
+  return { sessionId, promptId: body.promptId };
+}
+
+export function parseUndoRewindInput(
+  value: unknown,
+  pathSessionId?: string,
+): UiUndoRewindInput {
+  const { sessionId, body } = parseSessionCommand(
+    value,
+    pathSessionId,
+    ["revision"],
+    REWIND_TARGET_INVALID_ERROR_CODE,
+  );
+  if (
+    typeof body.revision !== "number" ||
+    !Number.isSafeInteger(body.revision) ||
+    body.revision < 1
+  )
+    return invalidSessionInput(
+      REWIND_TARGET_INVALID_ERROR_CODE,
+      "revision must be a positive integer",
+    );
+  return { sessionId, revision: body.revision };
 }
 
 export const SIDE_CHAT_UNSUPPORTED_ERROR_CODE = "SIDE_CHAT_UNSUPPORTED";

@@ -101,6 +101,9 @@ export interface UiUnconsumedSteer {
 }
 
 export interface UiSession {
+  readonly rewindRevision?: number;
+  readonly undoRewindRevision?: number;
+  readonly undoRewindRunId?: string;
   readonly executionMode?: UiPermissionMode;
   readonly permissionLevel?: UiPermissionLevel;
   /** Explicit project binding. A working directory alone does not imply one. */
