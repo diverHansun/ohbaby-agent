@@ -251,6 +251,36 @@ describe("reminder collector", () => {
   });
 });
 
+it("E1/E2 describes rewind limits only for non-Git working directories outside scratch", async () => {
+  const provider = createEnvironmentReminderProvider();
+  const line =
+    "File changes here can't be recovered with git; rewind can only restore changes made with the edit and write tools.";
+  const collect = async (
+    isGitRepo: boolean,
+    same?: boolean,
+  ): Promise<string | undefined> => {
+    const body = await provider.collect({
+      ...context,
+      environment: {
+        cwd: "/work",
+        platform: "linux",
+        date: "2026-12-14",
+        isGitRepo,
+      },
+      sessionScratchDirectory: same === undefined ? "/work" : "/scratch",
+      scratchIsWorkingDirectory: same,
+    });
+    expect(body?.key).toBe(body?.text);
+    return body?.text;
+  };
+  expect(await collect(false, false)).toContain(
+    `Git repository: false\n${line}\nSession scratch directory:`,
+  );
+  expect(await collect(true, false)).not.toContain(line);
+  expect(await collect(false, true)).not.toContain(line);
+  expect(await collect(false)).not.toContain(line);
+});
+
 it("uses the run binding before comparing paths and keeps unavailable scratch explicit", async () => {
   const cwd = "/work";
   const provider = createEnvironmentReminderProvider();
