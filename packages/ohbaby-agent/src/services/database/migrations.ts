@@ -774,4 +774,25 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
       END;
     `,
   },
+  {
+    version: "036_file_history",
+    sql: `
+      CREATE TABLE file_history (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+        root_run_id TEXT NOT NULL,
+        path TEXT NOT NULL,
+        backup_state TEXT NOT NULL,
+        before_hash TEXT,
+        after_hash TEXT NOT NULL,
+        write_seq INTEGER NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        UNIQUE (session_id, root_run_id, path)
+      );
+      CREATE INDEX idx_file_history_session ON file_history(session_id, created_at);
+      ALTER TABLE session ADD COLUMN rewind_notice TEXT;
+      ALTER TABLE session ADD COLUMN rewind_undo TEXT;
+      ALTER TABLE session ADD COLUMN rewind_writer_pid INTEGER;
+    `,
+  },
 ];

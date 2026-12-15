@@ -19,6 +19,7 @@ export const REMINDER_ORDER = [
   "active-work",
   "skill-usage",
   "repeat-tool",
+  "rewind",
 ] as const;
 export type ReminderType = (typeof REMINDER_ORDER)[number];
 
@@ -73,6 +74,36 @@ export type ReminderCollector = (
   context: ReminderContext,
 ) => Promise<readonly ReminderDraft[]>;
 
+export function deliveredReminderEvents(
+  fullHistory: readonly MessageWithParts[],
+): Map<string, Set<string>> {
+  // Event facts survive retirement. Replay their original owners, including the
+  // existing failed-history policy; a saved reminder alone is never evidence.
+  // Deliberately use each saved native state's original origin, not the current
+  // model: an applied event survives a later source switch. The serializer
+  // still rejects native-only owners without a completed timestamp.
+  const historical = arrangeReminderHistory(
+    fullHistory.map((message) => ({
+      info: message.info,
+      parts: message.parts.map((part) => ({
+        ...part,
+        time: { ...part.time, compacted: undefined },
+      })),
+    })),
+  );
+  const events = new Map<string, Set<string>>();
+  for (const message of historical) {
+    if (!isSystemReminderMessage(message)) continue;
+    for (const part of message.parts) {
+      const type = String(part.metadata?.reminderType);
+      const keys = events.get(type) ?? new Set<string>();
+      keys.add(String(part.metadata?.key));
+      events.set(type, keys);
+    }
+  }
+  return events;
+}
+
 /** Providers share one scoped history read. Optional source failures skip that source. */
 export function createReminderCollector(
   providers: readonly ReminderProvider[],
@@ -102,30 +133,7 @@ export function createReminderCollector(
         );
       }
     }
-    // Event facts survive retirement. Replay their original owners, including the
-    // existing failed-history policy; a saved reminder alone is never evidence.
-    // Deliberately use each saved native state's original origin, not the current
-    // model: an applied event survives a later source switch. The serializer
-    // still rejects native-only owners without a completed timestamp.
-    const historical = arrangeReminderHistory(
-      context.fullHistory.map((message) => ({
-        info: message.info,
-        parts: message.parts.map((part) => ({
-          ...part,
-          time: { ...part.time, compacted: undefined },
-        })),
-      })),
-    );
-    const events = new Map<string, Set<string>>();
-    for (const message of historical) {
-      if (!isSystemReminderMessage(message)) continue;
-      for (const part of message.parts) {
-        const type = String(part.metadata?.reminderType);
-        const keys = events.get(type) ?? new Set<string>();
-        keys.add(String(part.metadata?.key));
-        events.set(type, keys);
-      }
-    }
+    const events = deliveredReminderEvents(context.fullHistory);
     const audience = context.isSubagent ? "subagent" : "primary";
     const eligible = ordered.filter(
       (provider) =>

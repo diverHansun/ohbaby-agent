@@ -51,13 +51,26 @@ import {
   type CleanupResult,
 } from "../runtime/shutdown.js";
 import {
+  withRewindWriter,
   captureRewindPeerGuard,
   readRewindCut,
   fullyRewoundRuns,
   commitRewind,
+  type RewindChange,
   rewindQueue,
   stopForRewind,
 } from "./ui-inprocess/session-rewind.js";
+import { readUndoCut, commitUndo } from "./ui-inprocess/session-undo.js";
+import { rewindMetadata } from "./ui-state/rewind.js";
+import {
+  applyFilePlan,
+  cleanupFileHistory,
+  planRewindFiles,
+  planUndoFiles,
+  rewindConflict,
+  type RewindAccess,
+  type RewindFile,
+} from "../services/file-history/index.js";
 import { assertRewindShellOwners } from "../services/session/rewind-shell.js";
 import { forkSession } from "./ui-inprocess/session-fork.js";
 import { KeyLockManager } from "../services/storage/lock-manager.js";
@@ -76,7 +89,10 @@ import {
   deleteSideChatSession,
 } from "../services/session/archive.js";
 import { cleanupDeletedSessionFiles } from "../services/session/archive-files.js";
-import { readSessionRow } from "../services/session/database-store.js";
+import {
+  readActiveMainSession,
+  readSessionRow,
+} from "../services/session/database-store.js";
 import type { DatabaseConnection } from "../services/database/index.js";
 import { SideChatUnsupportedError } from "../services/session/errors.js";
 import { exportSession } from "../services/session-export/index.js";
@@ -155,10 +171,16 @@ import path from "node:path";
 import {
   parseForkSessionInput,
   parseRewindSessionInput,
+  parsePreviewRewindInput,
+  parseUndoRewindInput,
+  type UiUndoRewindInput,
+  type UiRewindSkippedFile,
+  type UiRewindClient,
   parseSlashCommandInput,
   resolveSlashCommand,
   REWIND_SKILL_UNAVAILABLE_ERROR_CODE,
   REWIND_TARGET_INVALID_ERROR_CODE,
+  REWIND_UNDO_EXPIRED_ERROR_CODE,
   submitPromptAndWait as composeSubmitPromptAndWait,
 } from "ohbaby-sdk";
 import type {
@@ -527,7 +549,8 @@ export interface UiPromptQueueExecutionPort {
 
 export interface InProcessUiBackendClient
   extends
-    Omit<UiBackendClient, keyof UiSessionRecoveryClient>,
+    Omit<UiBackendClient, keyof UiSessionRecoveryClient | keyof UiRewindClient>,
+    UiRewindClient,
     UiPromptQueueExecutionPort,
     UiSessionRecoveryClient,
     InstanceSettingsReader,
@@ -952,6 +975,7 @@ export function createInProcessUiBackendClient(
           throw new Error(`Session metadata unavailable: ${sessionId}`);
         return {
           ...session,
+          ...rewindMetadata(options.sideChatStorage?.db, sessionId),
           unconsumedSteers: await unconsumedSteers(sessionId),
         };
       },
@@ -1394,6 +1418,7 @@ export function createInProcessUiBackendClient(
         (usesPersistentStateStore() ? undefined : (): string => runIds.next());
 
       const runtime: UiRuntimeComposition = await createUiRuntimeComposition({
+        fileHistoryDb: options.sideChatStorage?.db,
         logger: options.logger,
         agentManager: options.agentManager,
         configProjectDirectory,
@@ -1664,6 +1689,7 @@ export function createInProcessUiBackendClient(
         error instanceof SessionRunBusyError ||
         error instanceof RuntimeSwitchPendingError,
       onSubmitted(prompt): void {
+        syncRewindMetadata(prompt.sessionId);
         sessionExecution.notify(prompt.sessionId);
         if (prompt.resendOfPromptId) refreshSteerRecovery(prompt.sessionId);
         publish({
@@ -1673,6 +1699,7 @@ export function createInProcessUiBackendClient(
         });
       },
       onUpdated(prompt): void {
+        syncRewindMetadata(prompt.sessionId);
         sessionExecution.notify(prompt.sessionId);
         if (prompt.resendOfPromptId) refreshSteerRecovery(prompt.sessionId);
         publish({
@@ -2519,6 +2546,22 @@ export function createInProcessUiBackendClient(
     );
   }
 
+  function syncRewindMetadata(sessionId: string): void {
+    const state = rewindMetadata(options.sideChatStorage?.db, sessionId);
+    if (!state.rewindRevision) return;
+    let session: UiSession;
+    try {
+      session = sourceProjection.owner.read(sessionId).session;
+    } catch {
+      return;
+    }
+    if (
+      session.undoRewindRevision !== state.undoRewindRevision ||
+      session.undoRewindRunId !== state.undoRewindRunId
+    )
+      publish({ type: "session.updated", session: cloneSession(session) });
+  }
+
   function publish(event: UiEvent): void {
     if (event.type === "session.updated") {
       const { mode, level } = readSessionSettings(event.session.id);
@@ -2526,6 +2569,7 @@ export function createInProcessUiBackendClient(
         ...event,
         session: {
           ...event.session,
+          ...rewindMetadata(options.sideChatStorage?.db, event.session.id),
           executionMode: mode,
           permissionLevel: level,
         },
@@ -3103,6 +3147,7 @@ export function createInProcessUiBackendClient(
         }
         return {
           ...session,
+          ...rewindMetadata(options.sideChatStorage?.db, session.id),
           unconsumedSteers: recovery,
           messages: [...messages.values()]
             .map((message) =>
@@ -4710,6 +4755,159 @@ export function createInProcessUiBackendClient(
     return plain;
   }
 
+  function rewindDatabase(): DatabaseConnection {
+    const db = options.sideChatStorage?.db;
+    if (!db) throw new Error("Rewind requires persistent session storage");
+    return db;
+  }
+  function rewindScope(
+    cut: ReturnType<typeof readRewindCut>,
+  ): Parameters<typeof planRewindFiles>[1] {
+    return {
+      sessionId: cut.target.sessionId,
+      promptId: cut.target.promptId,
+      revision: cut.revision,
+      promptIds: cut.prompts.map((p) => p.promptId),
+      runIds: cut.runIds,
+    };
+  }
+  async function rewindAccess(
+    runtime: UiRuntimeComposition,
+    sessionId: string,
+  ): Promise<RewindAccess> {
+    const session = readActiveMainSession(rewindDatabase(), sessionId);
+    const workdir = resolveExecutionDirectory(
+      await executionTarget(
+        sessionId,
+        session,
+        sessionTargetWorkingDirectory(session),
+      ),
+    );
+    return (file) => runtime.rewindFileAccess(sessionId, workdir, file);
+  }
+  async function withRewindSession<T>(
+    sessionId: string,
+    work: (db: DatabaseConnection, guard: () => void) => Promise<T>,
+  ): Promise<T> {
+    if (rewindingSessions.has(sessionId))
+      throw new SessionRunBusyError(sessionId, []);
+    const db = rewindDatabase();
+    // Capture the peer boundary before waiting behind any in-flight local admission.
+    const assertNoPeerWork = captureRewindPeerGuard(
+      db,
+      sessionId,
+      options.subagentOwnerId,
+    );
+    rewindingSessions.add(sessionId);
+    try {
+      // Keep ordinary submissions outside the queue until the cut and its replacement are durable.
+      return await promptAdmissions.exclusive(sessionId, async () => {
+        await ready;
+        return work(db, assertNoPeerWork);
+      });
+    } finally {
+      rewindingSessions.delete(sessionId);
+      sessionExecution.notify(sessionId);
+    }
+  }
+  function canUndo(sessionId: string): boolean {
+    return (
+      isMainSessionIdle(sessionId) &&
+      !archivingSessions.has(sessionId) &&
+      executionRecoveryFor(sessionId).status === "ready"
+    );
+  }
+  async function undoRewindInternal(
+    input: UiUndoRewindInput,
+    db: DatabaseConnection,
+    guard: () => void,
+  ): ReturnType<UiRewindClient["undoRewind"]> {
+    const { sessionId, revision } = input;
+    const token = Symbol("undoRewind");
+    guard();
+    readUndoCut(db, input, promptScopeKey);
+    await initializeSessionView(sessionId);
+    const reserved = await sourceProjection.owner.runControl(sessionId, () =>
+      Promise.resolve(
+        canUndo(sessionId) && sessionExecution.reserve(sessionId, token),
+      ),
+    );
+    if (!reserved) throw new SessionRunBusyError(sessionId, []);
+    try {
+      const admission = await runtimeController.acquireRuntime();
+      try {
+        const access = await rewindAccess(admission.runtime, sessionId);
+        const changed = await withRewindWriter(
+          db,
+          sessionId,
+          revision,
+          "undo",
+          async () => {
+            guard();
+            const cut = readUndoCut(db, input, promptScopeKey, true);
+            const items = await planUndoFiles(
+              sessionId,
+              cut.undo.files,
+              cut.rows,
+              access,
+            );
+            guard();
+            return applyFilePlan(
+              sessionId,
+              items,
+              access,
+              () =>
+                commitUndo(db, input, promptScopeKey, cut, timestamp(), guard),
+              options.logger,
+            );
+          },
+          options.logger,
+        );
+        await refreshAfterRewind(db, sessionId, changed, admission.runtime);
+        return { sessionId, revision: changed.revision };
+      } finally {
+        admission.release();
+      }
+    } finally {
+      sessionExecution.release(token);
+    }
+  }
+  async function refreshAfterRewind(
+    db: DatabaseConnection,
+    sessionId: string,
+    changed: RewindChange,
+    runtime: UiRuntimeComposition,
+  ): Promise<void> {
+    void cleanupFileHistory(db, sessionId, options.logger);
+    // The rewind is durable from here. A failed refresh must not turn it into
+    // an error: the cleared revision entry makes the next read rebuild again.
+    await queueRewindRefresh(sessionId, changed.revision, async () => {
+      await messageManager.notifyRewound(sessionId, changed.messageIds);
+      for (const prompt of changed.removedPrompts)
+        publish({
+          type: "prompt.updated",
+          prompt: promptRecordToUi(prompt),
+          timestamp: Date.now(),
+        });
+      clearRewoundSessionCaches(sessionId, runtime);
+      await refreshTodoProjectionAfterRun(sessionId, runtime);
+      await syncSessionStatsBestEffort(sessionId);
+      await sourceProjection.owner.rebuild(sessionId);
+      publish({
+        type: "session.updated",
+        session: cloneSession(sourceProjection.owner.read(sessionId).session),
+      });
+    }).catch((error: unknown) => {
+      const message = getErrorMessage(error);
+      publishNotice({
+        key: `session:rewind-refresh:${sessionId}:${message}`,
+        level: "warning",
+        message: `The conversation was rewound, but this view could not refresh: ${message}`,
+        title: "Session warning",
+      });
+    });
+  }
+
   async function rewindSessionInternal(
     input: Parameters<UiBackendClient["rewindSession"]>[0],
     clientId: string,
@@ -4751,6 +4949,32 @@ export function createInProcessUiBackendClient(
     const token = Symbol("rewind");
     try {
       const before = readRewindCut(db, input, promptScopeKey);
+      let restoredImages: ReturnType<typeof parsePromptImages>;
+      if (input.files && text === undefined && before.target.images?.length) {
+        try {
+          const owner = await promptImageOwner(sessionId);
+          restoredImages = parsePromptImages(
+            await Promise.all(
+              before.target.images.map(async (ref) => ({
+                name: ref.name,
+                mimeType: ref.mimeType,
+                data: (await readSessionMedia(ref, owner)).toString("base64"),
+              })),
+            ),
+          );
+        } catch {
+          throw permissionError(
+            REWIND_TARGET_INVALID_ERROR_CODE,
+            "Unable to restore the original message images.",
+          );
+        }
+      }
+      const replacementClientRequestId =
+        input.files && text !== undefined
+          ? "rewind_" + randomUUID()
+          : undefined;
+      let undoRewindRevision: number | undefined;
+      let skipped: readonly UiRewindSkippedFile[] = [];
       assertReady();
       assertRewindShellOwners(
         db,
@@ -4821,55 +5045,78 @@ export function createInProcessUiBackendClient(
             throw error;
           throw Object.assign(busy(), { cause: error });
         }
-        const changed = await commitRewind(
-          db,
-          input,
-          promptScopeKey,
-          cut.runIds,
-          new Set(cut.prompts.map((p) => p.promptId)),
-          options.subagentOwnerId,
-          timestamp(),
-          assertNoPeerWork,
-        );
-        // The rewind is durable from here. A failed refresh must not turn it into
-        // an error: the cleared revision entry makes the next read rebuild again.
-        await queueRewindRefresh(sessionId, changed.revision, async () => {
-          await messageManager.notifyRewound(sessionId, changed.messageIds);
-          for (const prompt of changed.removedPrompts)
-            publish({
-              type: "prompt.updated",
-              prompt: promptRecordToUi(prompt),
-              timestamp: Date.now(),
-            });
-          clearRewoundSessionCaches(sessionId, runtime);
-          await refreshTodoProjectionAfterRun(sessionId, runtime);
-          await syncSessionStatsBestEffort(sessionId);
-          await sourceProjection.owner.rebuild(sessionId);
-          publish({
-            type: "session.updated",
-            session: cloneSession(
-              sourceProjection.owner.read(sessionId).session,
-            ),
-          });
-        }).catch((error: unknown) => {
-          const message = getErrorMessage(error);
-          publishNotice({
-            key: `session:rewind-refresh:${sessionId}:${message}`,
-            level: "warning",
-            message: `The conversation was rewound, but this view could not refresh: ${message}`,
-            title: "Session warning",
-          });
-        });
+        const commit = (
+          files?: RewindFile[],
+        ): ReturnType<typeof commitRewind> =>
+          commitRewind(
+            db,
+            input,
+            promptScopeKey,
+            cut.runIds,
+            new Set(cut.prompts.map((p) => p.promptId)),
+            options.subagentOwnerId,
+            timestamp(),
+            assertNoPeerWork,
+            files
+              ? {
+                  revision: cut.revision,
+                  files,
+                  skipped,
+                  replacementClientRequestId,
+                }
+              : undefined,
+          );
+        const changed = input.files
+          ? await withRewindWriter(
+              db,
+              sessionId,
+              cut.revision,
+              "rewind",
+              async () => {
+                const access = await rewindAccess(runtime, sessionId);
+                const { preview, items } = await planRewindFiles(
+                  db,
+                  rewindScope(cut),
+                  access,
+                );
+                if (
+                  preview.planHash !== input.planHash ||
+                  (input.files === "restore" &&
+                    (preview.conflicts.length || preview.unavailable.length))
+                )
+                  throw rewindConflict();
+                skipped = preview.unavailable;
+                assertNoPeerWork();
+                return applyFilePlan(
+                  sessionId,
+                  items,
+                  access,
+                  commit,
+                  options.logger,
+                );
+              },
+              options.logger,
+            )
+          : await commit();
+        if (input.files) undoRewindRevision = changed.revision;
+        await refreshAfterRewind(db, sessionId, changed, runtime);
       } finally {
         admission.release();
       }
-      const result = { sessionId, restoredText: promptInputText(cut.target) };
+      const result = {
+        sessionId,
+        restoredText: promptInputText(cut.target),
+        ...(undoRewindRevision ? { undoRewindRevision } : {}),
+        ...(restoredImages ? { restoredImages } : {}),
+        ...(skipped.length ? { files: { skipped } } : {}),
+      };
       if (!replacement) return result;
       try {
         const prompt = await submitPromptAcceptedWork(
           replacement.text,
           {
             sessionId,
+            clientRequestId: replacementClientRequestId,
             namingSource: replacement.namingSource,
             modelEntryId: cut.target.modelEntryId,
             reasoning: cut.target.reasoning,
@@ -6467,6 +6714,7 @@ export function createInProcessUiBackendClient(
           ...view,
           session: {
             ...view.session,
+            ...rewindMetadata(options.sideChatStorage?.db, input.sessionId),
             messages: view.session.messages.map((message) =>
               overlayShellJobFacts(message, input.sessionId, shellJobStore),
             ),
@@ -6995,6 +7243,53 @@ export function createInProcessUiBackendClient(
       return { ...result, ok: true };
     },
 
+    async previewRewind(raw): ReturnType<UiRewindClient["previewRewind"]> {
+      const input = parsePreviewRewindInput(raw);
+      await ready;
+      const db = rewindDatabase();
+      const cut = readRewindCut(db, input, promptScopeKey);
+      const runtime = await runtimeController.getRuntime();
+      return (
+        await planRewindFiles(
+          db,
+          rewindScope(cut),
+          await rewindAccess(runtime, input.sessionId),
+        )
+      ).preview;
+    },
+    async checkUndoRewind(raw): ReturnType<UiRewindClient["checkUndoRewind"]> {
+      const input = parseUndoRewindInput(raw);
+      await ready;
+      const { sessionId } = input;
+      if (rewindingSessions.has(sessionId) || !canUndo(sessionId))
+        return { available: false };
+      try {
+        const cut = readUndoCut(rewindDatabase(), input, promptScopeKey);
+        const runtime = await runtimeController.getRuntime();
+        await planUndoFiles(
+          sessionId,
+          cut.undo.files,
+          cut.rows,
+          await rewindAccess(runtime, sessionId),
+        );
+        return { available: true };
+      } catch (error) {
+        if (
+          error instanceof SessionRunBusyError ||
+          (error instanceof Error &&
+            "code" in error &&
+            error.code === REWIND_UNDO_EXPIRED_ERROR_CODE)
+        )
+          return { available: false };
+        throw error;
+      }
+    },
+    async undoRewind(raw): ReturnType<UiRewindClient["undoRewind"]> {
+      const input = parseUndoRewindInput(raw);
+      return withRewindSession(input.sessionId, (db, guard) =>
+        undoRewindInternal(input, db, guard),
+      );
+    },
     rewindSession(input): ReturnType<UiBackendClient["rewindSession"]> {
       return this.rewindSessionForOwner(input, promptQueueOwnerClientId);
     },
@@ -7003,27 +7298,9 @@ export function createInProcessUiBackendClient(
       clientId,
     ): ReturnType<UiBackendClient["rewindSession"]> {
       const input = parseRewindSessionInput(raw);
-      if (rewindingSessions.has(input.sessionId))
-        throw new SessionRunBusyError(input.sessionId, []);
-      const db = options.sideChatStorage?.db;
-      if (!db) throw new Error("Rewind requires persistent session storage");
-      // Capture the peer boundary before waiting behind any in-flight local admission.
-      const assertNoPeerWork = captureRewindPeerGuard(
-        db,
-        input.sessionId,
-        options.subagentOwnerId,
+      return withRewindSession(input.sessionId, (db, guard) =>
+        rewindSessionInternal(input, clientId, db, guard),
       );
-      rewindingSessions.add(input.sessionId);
-      try {
-        // Keep ordinary submissions outside the queue until the cut and its replacement are durable.
-        return await promptAdmissions.exclusive(input.sessionId, async () => {
-          await ready;
-          return rewindSessionInternal(input, clientId, db, assertNoPeerWork);
-        });
-      } finally {
-        rewindingSessions.delete(input.sessionId);
-        sessionExecution.notify(input.sessionId);
-      }
     },
     async forkSession(input): ReturnType<UiBackendClient["forkSession"]> {
       await ready;

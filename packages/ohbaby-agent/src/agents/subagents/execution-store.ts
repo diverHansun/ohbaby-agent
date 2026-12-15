@@ -898,8 +898,8 @@ export function markRewoundByRootRuns(
   sessionId: string,
   runIds: readonly string[],
   rewoundAt: string,
-): void {
-  if (!runIds.length) return;
+): string[] {
+  if (!runIds.length) return [];
   const roots = JSON.stringify(runIds);
   const affected =
     "root_session_id = ? AND rewound_at IS NULL AND root_run_id IN (SELECT value FROM json_each(?))";
@@ -911,12 +911,15 @@ export function markRewoundByRootRuns(
       .get(sessionId, roots)
   )
     throw new SessionRunBusyError(sessionId, runIds);
-  tx.prepare(
-    `UPDATE subagent_execution SET rewound_at = ?,
+  return tx
+    .prepare<{ execution_id: string }>(
+      `UPDATE subagent_execution SET rewound_at = ?,
     delivery = CASE WHEN json_extract(delivery, '$.state') IN ('pending','delivered')
       THEN json_object('state','none') ELSE delivery END
-    WHERE ${affected}`,
-  ).run(rewoundAt, sessionId, roots);
+    WHERE ${affected} RETURNING execution_id`,
+    )
+    .all(rewoundAt, sessionId, roots)
+    .map((row) => row.execution_id);
 }
 
 const columns = schema.subagentExecution.columns;

@@ -78,6 +78,7 @@ export interface TuiSessionRecovery {
     metadata?: Pick<UiSessionScope, "runtimeEpoch" | "bindingGeneration">,
   ): void;
   refreshControl(): Promise<void>;
+  reloadAfterUndo(): void;
   reconcileReceipts(): Promise<Map<string, UiPromptReceipt>>;
   retry(): void;
   receive(event: UiEvent): boolean;
@@ -496,6 +497,14 @@ export function createTuiSessionRecovery(options: {
     },
     select,
     refreshControl,
+    reloadAfterUndo(): void {
+      if (!scope) return;
+      // Undo may bring back messages before the visible tail. Rebuild Ink's
+      // static transcript from a fresh window without stale history pages.
+      older = NO_OLDER_HISTORY;
+      resetTranscript = true;
+      select(scope.sessionId, scope);
+    },
     reconcileReceipts,
     retry(): void {
       void recover();

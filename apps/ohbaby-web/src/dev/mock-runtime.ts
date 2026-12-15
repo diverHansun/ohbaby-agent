@@ -22,6 +22,7 @@ import { createMockSettingsApi } from "./mock-settings.js";
 import { mockSessionFiles } from "./mock-files.js";
 import { startMarkdownReplay } from "./mock-markdown.js";
 import { startRecallReplay } from "./mock-recall.js";
+import { createMockRewind } from "./mock-rewind.js";
 
 const SEARCH_BODY =
   "A previous message about sidebar layout. <img src=x onerror=alert(1)> stays plain text.";
@@ -265,6 +266,13 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
   const shellJobs = isTaskScenario(name)
     ? createMockShellJobs(name, delayMs)
     : undefined;
+  const rewind = createMockRewind({
+    read: () => store.getSnapshot().view.snapshot,
+    install: (snapshot) => {
+      installSnapshot(store, snapshot);
+    },
+    wait: () => new Promise((resolve) => setTimeout(resolve, delayMs)),
+  });
   const client = new Proxy<Record<string, unknown>>(
     {},
     {
@@ -401,6 +409,13 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
                 code: "REWIND_SKILL_UNAVAILABLE",
               }),
             );
+        if (
+          key === "rewindSession" ||
+          key === "previewRewind" ||
+          key === "checkUndoRewind" ||
+          key === "undoRewind"
+        )
+          return rewind[key];
         if (key === "listCommands")
           return (): Promise<unknown> => Promise.resolve(MOCK_COMMANDS);
         if (key === "respondPermission" || key === "abortRun") return resolved;

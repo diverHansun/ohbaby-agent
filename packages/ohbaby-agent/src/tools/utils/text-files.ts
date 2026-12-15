@@ -1,10 +1,15 @@
-import { assertMutationBudget, EDIT_MAX_BYTES } from "./mutation-budgets.js";
+import {
+  assertMutationBudget,
+  EDIT_MAX_BYTES,
+  WRITE_MAX_BYTES,
+} from "./mutation-budgets.js";
 import {
   fileVersion,
   assertFileVersion,
   type FileVersion,
 } from "./file-versions.js";
-import { randomUUID } from "node:crypto";
+import { canonicalizePathTarget } from "../../utils/path-canonicalize.js";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -31,6 +36,7 @@ export const FILE_PATH_SCHEMA = {
 export type LineEnding = "CRLF" | "LF" | "mixed" | "none";
 
 export interface TextFileContent {
+  readonly original: Buffer;
   readonly bom: boolean;
   readonly encoding: "utf8";
   readonly lineEnding: LineEnding;
@@ -247,6 +253,7 @@ export async function readTextFileContent(
   const stripped = stripUtf8Bom(buffer);
   const text = decodeUtf8(stripped.textBuffer);
   return {
+    original: buffer,
     version,
     bom: stripped.bom,
     encoding: "utf8",
@@ -360,6 +367,94 @@ export async function readBoundedFile(
   } finally {
     await handle.close();
   }
+}
+
+export function readBackupBytes(
+  filePath: string,
+  version: FileVersion,
+): Promise<Buffer> {
+  return readBoundedFile(
+    filePath,
+    WRITE_MAX_BYTES,
+    "File backup",
+    undefined,
+    version,
+    { noFollow: true },
+  );
+}
+
+export async function verifyFileParent(filePath: string): Promise<boolean> {
+  const parent = path.dirname(filePath);
+  try {
+    return (await canonicalizePathTarget(parent)) === parent;
+  } catch (error) {
+    if (isNodeErrorCode(error, "ELOOP") || isNodeErrorCode(error, "ENOTDIR"))
+      return false;
+    throw error;
+  }
+}
+
+export async function filePathKind(
+  filePath: string,
+): Promise<"file" | "absent" | "other"> {
+  try {
+    return (await fs.lstat(filePath)).isFile() ? "file" : "other";
+  } catch (error) {
+    if (isNodeErrorCode(error, "ENOTDIR") || isNodeErrorCode(error, "ELOOP"))
+      return "other";
+    if (isNodeErrorCode(error, "ENOENT")) return "absent";
+    throw error;
+  }
+}
+
+/** Callers checking multiple files can share one buffer across the whole pass. */
+export async function hashFile(
+  filePath: string,
+  buffer: Buffer = Buffer.alloc(64 * 1024),
+): Promise<{ hash: string; version: FileVersion; mode: number }> {
+  const { handle, stats } = await openRegularFile(filePath, undefined, {
+    noFollow: true,
+  });
+  try {
+    const version = fileVersion(stats);
+    const hash = createHash("sha256");
+    const size = Number(stats.size);
+    let position = 0;
+    while (position < size) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        0,
+        Math.min(buffer.length, size - position),
+        position,
+      );
+      if (!bytesRead)
+        throw new Error("File changed while reading; retry the operation.");
+      hash.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    assertFileVersion(
+      filePath,
+      fileVersion(await handle.stat({ bigint: true })),
+      version,
+    );
+    return {
+      hash: hash.digest("hex"),
+      version,
+      mode: Number(stats.mode) & 0o777,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function deleteFileIfUnchanged(
+  filePath: string,
+  previous: FileVersion,
+): Promise<void> {
+  const stats = await fs.lstat(filePath, { bigint: true });
+  if (!stats.isFile()) throw new Error(`Path is not a file: ${filePath}`);
+  assertFileVersion(filePath, fileVersion(stats), previous);
+  await fs.unlink(filePath);
 }
 
 // Validate the entire old target, including bytes beyond the optional diff preview.
@@ -490,11 +585,43 @@ export async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-export async function writeTextFileAtomic(
+export async function writeWithFileHistory(
+  context: ToolExecutionContext,
   filePath: string,
   content: string,
   previous: FileVersion | undefined,
+  original?: Buffer | string,
+): ReturnType<typeof writeTextFileAtomic> {
+  if (!context.fileHistory)
+    return writeTextFileAtomic(filePath, content, previous, context.signal);
+  const pending = await context.fileHistory.prepare({
+    owner: context.owner,
+    path: filePath,
+    version: previous,
+    ...(original !== undefined ? { original } : {}),
+  });
+  let written;
+  try {
+    written = await writeTextFileAtomic(
+      filePath,
+      content,
+      previous,
+      context.signal,
+    );
+  } catch (error) {
+    await pending.discard();
+    throw error;
+  }
+  await pending.commit(content);
+  return written;
+}
+
+export async function writeTextFileAtomic(
+  filePath: string,
+  content: string | Buffer,
+  previous: FileVersion | undefined,
   signal?: AbortSignal,
+  mode?: number,
 ): Promise<{
   version: FileVersion;
   mtimeMs?: number;
@@ -521,7 +648,13 @@ export async function writeTextFileAtomic(
     if (previous) {
       const target = await fs.stat(filePath, { bigint: true });
       assertFileVersion(filePath, fileVersion(target), previous);
-      await fs.chmod(tempPath, Number(target.mode));
+      const currentMode = Number(target.mode);
+      await fs.chmod(
+        tempPath,
+        Buffer.isBuffer(content) ? currentMode & 0o777 : currentMode,
+      );
+    } else if (mode !== undefined) {
+      await fs.chmod(tempPath, mode & 0o777);
     }
     staged = fileVersion(await fs.stat(tempPath, { bigint: true }));
     signal?.throwIfAborted();

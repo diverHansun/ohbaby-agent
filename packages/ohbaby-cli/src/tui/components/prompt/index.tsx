@@ -94,13 +94,13 @@ export interface PromptProps {
   readonly permission?: UiPermissionState;
   readonly queuedPrompts?: readonly UiPromptSubmission[];
   readonly runtimeStatusLabel?: string;
-  /**
-   * Text to put in the input, e.g. a rewound message (/rewind). A new nonce
-   * applies it once; typed text stays and the new text follows a blank line.
-   */
-  readonly prefill?: { readonly nonce: number; readonly text: string };
-  /** Kept equal to the current draft, for callers that must ask before replacing it. */
-  readonly draftRef?: { current: string };
+  /** A rewind replaces the input once. Joint rewinds also replace attachments. */
+  readonly prefill?: {
+    readonly nonce: number;
+    readonly text: string;
+    readonly images?: readonly UiPromptImage[];
+  };
+  readonly hasDraftRef?: { current: boolean };
   /** Send `/…` as text, with no command palette (the /btw side chat). */
   readonly plainText?: boolean;
   /** Esc on an empty input, e.g. to close the /btw side chat. */
@@ -139,7 +139,7 @@ export function Prompt({
   queuedPrompts = [],
   runtimeStatusLabel,
   prefill,
-  draftRef,
+  hasDraftRef,
   plainText = false,
   onEscapeEmpty,
 }: PromptProps): ReactElement {
@@ -307,10 +307,20 @@ export function Prompt({
     appliedPrefill.current = prefill.nonce;
     // The caller has already asked before replacing a draft.
     replaceInput(prefill.text);
+    if (prefill.images) {
+      for (const upload of uploads.current) {
+        if (draftOwner(upload.generation, upload.key).current)
+          uploads.current.delete(upload);
+      }
+      setAttaching(false);
+      replaceImages(prefill.images);
+    }
   }, [prefill]);
   useEffect(() => {
-    if (draftRef) draftRef.current = editorText(editor);
-  }, [draftRef, editor]);
+    if (hasDraftRef)
+      hasDraftRef.current =
+        editorText(editor).trim() !== "" || images.length > 0 || attaching;
+  }, [hasDraftRef, editor, images, attaching]);
 
   const replaceInput = (nextInput: string): void => {
     replaceEditor(
@@ -983,12 +993,15 @@ export function Prompt({
           uploads.current.add(entry);
           setAttaching(true);
           const fail = (caught: unknown): void => {
-            if (draftOwner(sourceGeneration, sourceKey).current)
+            if (
+              uploads.current.has(entry) &&
+              draftOwner(sourceGeneration, sourceKey).current
+            )
               setError(formatError(caught));
           };
           void loadUploadImages(rawArgs, imagesRef.current)
             .then((loaded) => {
-              if (loaded.length > 0)
+              if (uploads.current.has(entry) && loaded.length > 0)
                 addDraftImages(sourceGeneration, sourceKey, loaded, "end");
             })
             .catch(fail)

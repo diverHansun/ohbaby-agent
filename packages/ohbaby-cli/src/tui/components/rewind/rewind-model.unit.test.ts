@@ -1,6 +1,10 @@
 import type { UiPromptSubmission } from "ohbaby-sdk";
 import { describe, expect, it } from "vitest";
-import { rewindablePrompts, rewindConfirmation } from "./rewind-model.js";
+import {
+  rewindMethodUnsupported,
+  rewindablePrompts,
+  rewindConfirmation,
+} from "./rewind-model.js";
 
 function prompt(
   promptId: string,
@@ -39,25 +43,51 @@ describe("rewind list (T24)", () => {
   });
 });
 
+it("recognizes unsupported preview methods without hiding session or transport errors", () => {
+  expect(rewindMethodUnsupported({ code: -32601 })).toBe(true);
+  expect(rewindMethodUnsupported(new Error("Method not found"))).toBe(true);
+  expect(
+    rewindMethodUnsupported(
+      new Error("Unsupported daemon rpc method: previewRewind"),
+    ),
+  ).toBe(true);
+  expect(rewindMethodUnsupported({ status: 404 })).toBe(false);
+  expect(rewindMethodUnsupported({ statusCode: 404 })).toBe(false);
+  expect(
+    rewindMethodUnsupported(
+      new Error("Daemon request previewRewind failed with HTTP 404"),
+    ),
+  ).toBe(false);
+  expect(
+    rewindMethodUnsupported({ code: "SESSION_NOT_FOUND", status: 404 }),
+  ).toBe(false);
+  expect(rewindMethodUnsupported(new Error("Connection lost"))).toBe(false);
+});
+
 describe("rewind confirmation (T25, T26)", () => {
-  it("counts the selected turn and says files stay", () => {
+  it("counts the selected turn without mentioning unchanged files", () => {
     expect(
-      rewindConfirmation({ turns: 1, goal: null, running: false, queued: 0 }),
-    ).toBe(
-      "Rewind 1 turn. File changes won't be undone. Enter to confirm, Esc to cancel.",
-    );
+      rewindConfirmation({
+        turns: 1,
+        changedFileCount: 0,
+        goal: null,
+        running: false,
+        queued: 0,
+      }),
+    ).toBe("Rewind 1 turn. Enter to confirm, Esc to cancel.");
   });
 
   it("adds the goal, running and queue sentences", () => {
     expect(
       rewindConfirmation({
         turns: 3,
+        changedFileCount: 2,
         goal: { status: "active" } as never,
         running: true,
         queued: 2,
       }),
     ).toBe(
-      "Rewind 3 turns. File changes won't be undone. Goal turns already used won't be refunded. The current task will stop first. 2 queued messages will be removed. The goal will pause. Enter to confirm, Esc to cancel.",
+      "Rewind 3 turns. 2 files were changed in these turns. Goal turns already used won't be refunded. The current task will stop first. 2 queued messages will be removed. The goal will pause. Enter to confirm, Esc to cancel.",
     );
   });
 
@@ -65,13 +95,14 @@ describe("rewind confirmation (T25, T26)", () => {
     expect(
       rewindConfirmation({
         turns: 1,
+        changedFileCount: 1,
         goal: null,
         running: false,
         queued: 0,
         hasDraft: true,
       }),
     ).toBe(
-      "Rewind 1 turn. File changes won't be undone. Your draft will be replaced. Enter to confirm, Esc to cancel.",
+      "Rewind 1 turn. 1 file was changed in these turns. Your draft will be replaced. Enter to confirm, Esc to cancel.",
     );
   });
 });

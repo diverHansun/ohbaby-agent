@@ -50,6 +50,11 @@ export interface UiRuntimeComposition {
   readonly toolScheduler: ToolSchedulerInstance;
   reserveRunId(runId?: string): string;
   startSession(input: StartSessionParams): Promise<AgentSessionStartResult>;
+  rewindFileAccess(
+    sessionId: string,
+    workdir: string,
+    path: string,
+  ): Promise<"inside" | "outside" | "denied">;
   setSessionWorkdir(sessionId: string, workdir: string): Promise<void>;
   ensureSessionRecord(input: {
     readonly agentName: string;

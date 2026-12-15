@@ -501,7 +501,10 @@ describe("Edit before a compaction (T14)", () => {
       historyHasMore: false,
       messages,
       prompts: [prompt("u1"), prompt("u2")],
-      edit: { stateHints: [], send: () => Promise.resolve(null) },
+      edit: {
+        stateHints: [],
+        send: () => Promise.resolve({ status: "sent" as const }),
+      },
     });
     return [
       ...h.stream().querySelectorAll<HTMLElement>('button[aria-label="Edit"]'),

@@ -11,6 +11,7 @@ import {
   type FileImageMimeType,
   type FilesSseEvent,
   type UiBackendClient,
+  type UiRewindClient,
   type UiEventHandler,
   type UiPermissionEvent,
   type UiPromptCompletion,
@@ -763,6 +764,24 @@ export class BrowserDaemonClient implements UiBackendClient {
     input: Parameters<UiBackendClient["rewindSession"]>[0],
   ): ReturnType<UiBackendClient["rewindSession"]> {
     return this.http.rewindSession(input);
+  }
+
+  previewRewind(
+    input: Parameters<UiRewindClient["previewRewind"]>[0],
+  ): ReturnType<UiRewindClient["previewRewind"]> {
+    return this.http.previewRewind(input);
+  }
+
+  checkUndoRewind(
+    input: Parameters<UiRewindClient["checkUndoRewind"]>[0],
+  ): ReturnType<UiRewindClient["checkUndoRewind"]> {
+    return this.http.checkUndoRewind(input);
+  }
+
+  undoRewind(
+    input: Parameters<UiRewindClient["undoRewind"]>[0],
+  ): ReturnType<UiRewindClient["undoRewind"]> {
+    return this.http.undoRewind(input);
   }
 
   openSideChat({

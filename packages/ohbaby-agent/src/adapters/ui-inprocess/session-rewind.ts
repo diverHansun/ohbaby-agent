@@ -1,4 +1,17 @@
+import { rewindWriterReleaseFailed } from "../../observability/events.js";
+import type { Logger } from "../../observability/logger.js";
+import { buildRewindNotice } from "./rewind-notice.js";
+import { expireUndo, saveUndo } from "../../services/session/rewind-undo.js";
+import { isOwnerProcessAlive } from "../../utils/process-owner.js";
 import {
+  deleteFileHistoryForRuns,
+  rewindRecords,
+  rewindConflict,
+  undoExpired,
+  type RewindFile,
+} from "../../services/file-history/index.js";
+import {
+  type UiRewindSkippedFile,
   REWIND_BEFORE_COMPACTION_ERROR_CODE,
   REWIND_TARGET_INVALID_ERROR_CODE,
   type UiRewindSessionInput,
@@ -77,6 +90,81 @@ export function captureRewindPeerGuard(
   };
 }
 
+export function assertRewindIdle(
+  db: DatabaseConnection,
+  sessionId: string,
+): void {
+  if (
+    readActiveGoalId(db, sessionId) !== undefined ||
+    db
+      .prepare(
+        `
+    SELECT 1 FROM run_ledger WHERE session_id = ? AND context_scope_id IS NULL
+      AND status IN ('pending', 'running') LIMIT 1
+  `,
+      )
+      .get(sessionId) ||
+    db
+      .prepare(
+        `
+    SELECT 1 FROM prompt_submission WHERE session_id = ? AND rewound_at IS NULL
+      AND status IN ('queued', 'starting', 'running', 'retained') LIMIT 1
+  `,
+      )
+      .get(sessionId)
+  )
+    throw new SessionRunBusyError(sessionId, []);
+}
+
+interface RewindState {
+  revision: number;
+  pid: number | null;
+  notice: string | null;
+}
+export function rewindState(db: DatabaseConnection, id: string): RewindState {
+  const row = db
+    .prepare<RewindState>(
+      "SELECT rewind_revision AS revision,rewind_writer_pid AS pid,rewind_notice AS notice FROM session WHERE id=?",
+    )
+    .get(id);
+  if (!row) throw invalidTarget();
+  return row;
+}
+
+export async function withRewindWriter<T>(
+  db: DatabaseConnection,
+  id: string,
+  revision: number,
+  action: "rewind" | "undo",
+  work: () => Promise<T>,
+  logger?: Logger,
+): Promise<T> {
+  await runWriteTransaction(db, (tx) => {
+    const state = rewindState(tx, id);
+    if (state.pid !== null && isOwnerProcessAlive(state.pid))
+      throw new SessionRunBusyError(id, []);
+    if (state.revision !== revision)
+      throw action === "undo" ? undoExpired() : rewindConflict();
+    tx.prepare("UPDATE session SET rewind_writer_pid=? WHERE id=?").run(
+      process.pid,
+      id,
+    );
+  });
+  try {
+    return await work();
+  } finally {
+    try {
+      await runWriteTransaction(db, (tx) => {
+        tx.prepare(
+          "UPDATE session SET rewind_writer_pid=NULL WHERE id=? AND rewind_writer_pid=?",
+        ).run(id, process.pid);
+      });
+    } catch (error) {
+      logger?.emit(rewindWriterReleaseFailed, { sessionId: id, error });
+    }
+  }
+}
+
 /** Order by the same (created_at, rowid) pair as the model's main history. */
 export function readRewindCut(
   db: DatabaseConnection,
@@ -84,6 +172,7 @@ export function readRewindCut(
   scopeKey: string,
   requireIdle = false,
 ): {
+  revision: number;
   target: PromptSubmissionRecord;
   prompts: PromptSubmissionRecord[];
   runIds: Set<string>;
@@ -129,27 +218,7 @@ export function readRewindCut(
       },
     );
   }
-  if (
-    requireIdle &&
-    (readActiveGoalId(db, sessionId) !== undefined ||
-      db
-        .prepare(
-          `
-    SELECT 1 FROM run_ledger WHERE session_id = ? AND context_scope_id IS NULL
-      AND status IN ('pending', 'running') LIMIT 1
-  `,
-        )
-        .get(sessionId) ||
-      db
-        .prepare(
-          `
-    SELECT 1 FROM prompt_submission WHERE session_id = ? AND rewound_at IS NULL
-      AND status IN ('queued', 'starting', 'running', 'retained') LIMIT 1
-  `,
-        )
-        .get(sessionId))
-  )
-    throw new SessionRunBusyError(sessionId, []);
+  if (requireIdle) assertRewindIdle(db, sessionId);
   const runs = db
     .prepare<{ id: string }>(
       `
@@ -161,7 +230,18 @@ export function readRewindCut(
     .all(...bounds);
   const runIds = new Set(runs.map((row) => row.id));
   for (const prompt of prompts) if (prompt.runId) runIds.add(prompt.runId);
-  return { target, prompts, runIds };
+  return {
+    revision: rewindState(db, sessionId).revision,
+    target,
+    prompts,
+    runIds,
+  };
+}
+
+export interface RewindChange {
+  messageIds: string[];
+  removedPrompts: PromptSubmissionRecord[];
+  revision: number;
 }
 
 export function commitRewind(
@@ -173,11 +253,13 @@ export function commitRewind(
   backendOwner: string | undefined,
   rewoundAt: string,
   assertNoPeerWork: () => void,
-): Promise<{
-  messageIds: string[];
-  removedPrompts: PromptSubmissionRecord[];
-  revision: number;
-}> {
+  joint?: {
+    revision: number;
+    files: RewindFile[];
+    skipped: readonly UiRewindSkippedFile[];
+    replacementClientRequestId?: string;
+  },
+): Promise<RewindChange> {
   return runWriteTransaction(db, (tx) => {
     assertNoPeerWork();
     const { target, prompts, runIds } = readRewindCut(
@@ -203,6 +285,17 @@ export function commitRewind(
       )
       .get(JSON.stringify([...runIds]), input.sessionId, input.sessionId);
     if (unsettledShell) throw new SessionRunBusyError(input.sessionId, []);
+    const { sessionId } = input;
+    const state = rewindState(tx, sessionId);
+    if (
+      joint
+        ? state.pid !== process.pid
+        : state.pid !== null && isOwnerProcessAlive(state.pid)
+    )
+      throw new SessionRunBusyError(sessionId, []);
+    if (joint && state.revision !== joint.revision) throw rewindConflict();
+    const revision = state.revision + 1;
+    const { rows, runs } = rewindRecords(tx, sessionId, runIds);
     const messageIds = markMessagesRewound(
       tx,
       input.sessionId,
@@ -215,16 +308,49 @@ export function commitRewind(
       prompts.map((prompt) => prompt.promptId),
       rewoundAt,
     );
-    markRewoundByRootRuns(tx, input.sessionId, [...runIds], rewoundAt);
-    const updated = tx
-      .prepare<{
-        rewind_revision: number;
-      }>(
-        "UPDATE session SET rewind_revision = rewind_revision + 1 WHERE id = ? RETURNING rewind_revision",
-      )
-      .get(input.sessionId);
-    if (!updated) throw invalidTarget();
-    return { messageIds, removedPrompts, revision: updated.rewind_revision };
+    const executionIds = markRewoundByRootRuns(
+      tx,
+      sessionId,
+      [...runIds],
+      rewoundAt,
+    );
+    const notice = buildRewindNotice(tx, sessionId, {
+      revision,
+      previous: state.notice,
+      messageIds,
+      executionIds,
+      restored: joint?.files.map((file) => file.path) ?? [],
+      retained: joint ? [] : rows.map((row) => row.path),
+      skipped: joint?.skipped ?? [],
+    });
+    expireUndo(tx, sessionId);
+    if (joint) {
+      const [boundary] = tx
+        .prepare<{ admission: number; lastRun: number }>(
+          `SELECT
+        (SELECT COALESCE(MAX(admission_order),0) FROM prompt_submission WHERE session_id=?) AS admission,
+        (SELECT COALESCE(MAX(rowid),0) FROM run_ledger WHERE session_id=? AND context_scope_id IS NULL) AS lastRun`,
+        )
+        .all(sessionId, sessionId);
+      saveUndo(tx, sessionId, {
+        ...boundary,
+        revision,
+        rewoundAt,
+        messageIds,
+        promptIds: removedPrompts.map((p) => p.promptId),
+        executionIds,
+        fileIds: rows.map((row) => row.id),
+        previousNotice: state.notice,
+        files: joint.files,
+        replacementClientRequestId: joint.replacementClientRequestId,
+        summaryIds: [],
+        partIds: [],
+      });
+    } else deleteFileHistoryForRuns(tx, sessionId, runs);
+    tx.prepare(
+      "UPDATE session SET rewind_revision=?, rewind_notice=? WHERE id=?",
+    ).run(revision, notice, sessionId);
+    return { messageIds, removedPrompts, revision };
   });
 }
 

@@ -1,11 +1,20 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readBoundedFile, readWriteTarget } from "./text-files.js";
+import {
+  deleteFileIfUnchanged,
+  filePathKind,
+  hashFile,
+  readBackupBytes,
+  readBoundedFile,
+  readWriteTarget,
+  writeTextFileAtomic,
+} from "./text-files.js";
 
 const readers = [
   {
@@ -29,6 +38,57 @@ describe("mutation regular-file readers", () => {
     vi.restoreAllMocks();
     await fs.rm(root, { recursive: true, force: true });
   });
+
+  it("hashes raw bytes with a reusable buffer and checks the version for reads and deletes", async () => {
+    const file = path.join(root, "target");
+    const content = Buffer.alloc(154321, 0xff);
+    const buffer = Buffer.alloc(64 * 1024);
+    expect(await filePathKind(file)).toBe("absent");
+    expect(await filePathKind(root)).toBe("other");
+    const written = await writeTextFileAtomic(
+      file,
+      content,
+      undefined,
+      undefined,
+      0o7751,
+    );
+    expect(await filePathKind(file)).toBe("file");
+    expect(written.sizeBytes).toBe(content.length);
+    if (process.platform !== "win32")
+      expect((await fs.stat(file)).mode & 0o7777).toBe(0o751);
+    const result = await hashFile(file, buffer);
+    expect(result.version).toEqual(written.version);
+    expect(result.hash).toBe(
+      createHash("sha256").update(content).digest("hex"),
+    );
+    expect(await readBackupBytes(file, result.version)).toEqual(content);
+    await fs.writeFile(file, "");
+    await expect(readBackupBytes(file, result.version)).rejects.toThrow(
+      /changed/u,
+    );
+    await expect(deleteFileIfUnchanged(file, result.version)).rejects.toThrow(
+      /changed/u,
+    );
+    const empty = await hashFile(file, buffer);
+    expect(empty.hash).toBe(createHash("sha256").digest("hex"));
+    await deleteFileIfUnchanged(file, empty.version);
+    expect(await filePathKind(file)).toBe("absent");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not follow a link for path inspection or deletion",
+    async () => {
+      const target = path.join(root, "target");
+      const link = path.join(root, "link");
+      await fs.writeFile(target, "keep");
+      const { version } = await hashFile(target);
+      await fs.symlink(target, link);
+      expect(await filePathKind(link)).toBe("other");
+      await expect(hashFile(link)).rejects.toThrow();
+      await expect(deleteFileIfUnchanged(link, version)).rejects.toThrow();
+      expect(await fs.readFile(link, "utf8")).toBe("keep");
+    },
+  );
 
   for (const reader of readers) {
     it.skipIf(process.platform === "win32").each(["existing", "replacement"])(

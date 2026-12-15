@@ -11,6 +11,10 @@ const TEXTS: Readonly<
   REWIND_BEFORE_COMPACTION: {
     edit: "This message was compacted and can't be edited",
   },
+  REWIND_FILES_CONFLICT: {
+    edit: "Files or turns changed. Review the updated preview before retrying.",
+  },
+  REWIND_UNDO_EXPIRED: { edit: "This rewind can no longer be undone." },
   SESSION_RUNNING: { edit: "The session is busy, try again in a moment" },
   SESSION_ARCHIVED: {
     fork: "Archived sessions can't be forked",
@@ -38,6 +42,10 @@ export function sessionActionErrorText(
   const known = typeof code === "string" ? TEXTS[code]?.[key] : undefined;
   if (known) return known;
   const detail = error instanceof Error ? error.message : String(error);
-  if (key === "edit" && code === "REWIND_SKILL_UNAVAILABLE") return detail;
+  if (
+    key === "edit" &&
+    (code === "REWIND_SKILL_UNAVAILABLE" || code === "REWIND_FILES_FAILED")
+  )
+    return detail;
   return `Something went wrong: ${detail}`;
 }

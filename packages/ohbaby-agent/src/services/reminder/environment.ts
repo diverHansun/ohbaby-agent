@@ -35,8 +35,8 @@ export function createEnvironmentReminderProvider(): ReminderProvider {
       const info = context.environment;
       const scratch = context.sessionScratchDirectory;
       let scratchLine = "unavailable";
+      let same = context.scratchIsWorkingDirectory;
       if (scratch) {
-        let same = context.scratchIsWorkingDirectory;
         if (same === undefined) {
           try {
             const [cwdKey, scratchKey] = await Promise.all([
@@ -60,6 +60,11 @@ export function createEnvironmentReminderProvider(): ReminderProvider {
           : []),
         `Date: ${sanitizeReminderLine(info.date)}`,
         `Git repository: ${String(info.isGitRepo)}`,
+        ...(!info.isGitRepo && !same
+          ? [
+              "File changes here can't be recovered with git; rewind can only restore changes made with the edit and write tools.",
+            ]
+          : []),
         `Session scratch directory: ${scratchLine}`,
         ...(context.isSubagent && scratch && context.subagentHandoffDirectory
           ? [

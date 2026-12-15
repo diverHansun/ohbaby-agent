@@ -23,7 +23,7 @@ import {
   resolveWritablePreview,
   resolveWritableFile,
   withUtf8Bom,
-  writeTextFileAtomic,
+  writeWithFileHistory,
 } from "./utils/text-files.js";
 
 import { FileVersions, assertFileVersion } from "./utils/file-versions.js";
@@ -139,11 +139,12 @@ export function createWriteTool(versions = new FileVersions()): Tool {
                 },
               };
             }
-            const written = await writeTextFileAtomic(
+            const written = await writeWithFileHistory(
+              context,
               resolvedPath,
               contentToWrite,
               existing?.version,
-              context.signal,
+              existing?.previewText,
             );
             versions.remember(context, resolvedPath, written.version);
             const bytes = Buffer.byteLength(contentToWrite, "utf8");

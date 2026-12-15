@@ -1,0 +1,74 @@
+import type { UiRewindSkippedFile } from "ohbaby-sdk";
+import type { DatabaseConnection } from "../database/index.js";
+import {
+  sanitizeReminderLine,
+  type ReminderProvider,
+  type ReminderBody,
+} from "./index.js";
+
+export interface RewindNotice {
+  revision: number;
+  restored: string[];
+  retained: string[];
+  skipped: readonly UiRewindSkippedFile[];
+  bash: boolean;
+  mcp: boolean;
+  subagent: boolean;
+}
+
+export function rewindNoticeBody(notice: RewindNotice): ReminderBody {
+  const lines = [
+    "Earlier turns were removed from this conversation. Their actions are no longer visible in the conversation.",
+  ];
+  let remaining = 10;
+  const list = (heading: string, entries: readonly string[]): void => {
+    if (!entries.length) return;
+    const shown = entries.slice(0, remaining);
+    remaining -= shown.length;
+    lines.push(
+      heading,
+      ...shown.map((entry) => "- " + sanitizeReminderLine(entry)),
+    );
+    if (shown.length < entries.length)
+      lines.push(`and ${String(entries.length - shown.length)} more`);
+  };
+  list(
+    "These files could not be restored.",
+    notice.skipped.map((item) => `${item.path} (${item.reason})`),
+  );
+  list(
+    "These files were restored to their state before the removed edits.",
+    notice.restored,
+  );
+  list("Changes to these files may still be on disk.", notice.retained);
+  const tools = [
+    notice.bash && "bash",
+    notice.mcp && "MCP tools",
+    notice.subagent && "subagents",
+  ].filter(Boolean);
+  if (tools.length)
+    lines.push(
+      `The removed turns used ${tools.join(", ")}. Other files may also have changed.`,
+    );
+  return { key: `rewind:${String(notice.revision)}`, text: lines.join("\n") };
+}
+
+export function createRewindReminderProvider(
+  db: DatabaseConnection,
+): ReminderProvider {
+  return {
+    type: "rewind",
+    kind: "event",
+    audience: "primary",
+    collect({ sessionId }): ReminderBody | undefined {
+      const json = db
+        .prepare<{
+          rewind_notice: string | null;
+        }>("SELECT rewind_notice FROM session WHERE id=?")
+        .get(sessionId)?.rewind_notice;
+      return json
+        ? rewindNoticeBody(JSON.parse(json) as RewindNotice)
+        : undefined;
+    },
+  };
+}

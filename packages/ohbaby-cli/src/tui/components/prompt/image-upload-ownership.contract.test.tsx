@@ -82,6 +82,41 @@ describe("/upload ownership", () => {
     app.unmount();
   });
 
+  it("replaces attached images and drops late uploads when a joint rewind restores the draft", async () => {
+    const picking = deferred<readonly UiPromptImage[]>();
+    load
+      .mockReset()
+      .mockResolvedValueOnce([image])
+      .mockReturnValueOnce(picking.promise);
+    const submit = vi.fn().mockResolvedValue({ sessionId: "a" });
+    const client = { submitPromptAccepted: submit } as unknown as CoreAPI;
+    const app = render(view({}, client));
+    await tick();
+    await type(app, "/upload");
+    expect(app.lastFrame()).toContain("slow.png");
+    await type(app, "/upload");
+    const restored = { ...image, name: "restored.png" };
+    app.rerender(
+      view({ prefill: { nonce: 1, text: "", images: [restored] } }, client),
+    );
+    await tick();
+    picking.resolve([image]);
+    await tick();
+    expect(app.lastFrame()).toContain("1 image: restored.png");
+    expect(app.lastFrame()).not.toContain("slow.png");
+    expect(submit).not.toHaveBeenCalled();
+    app.rerender(
+      view({ prefill: { nonce: 2, text: "text only", images: [] } }, client),
+    );
+    await tick();
+    expect(app.lastFrame()).not.toContain("restored.png");
+    app.stdin.write("\r");
+    await tick();
+    expect(submit.mock.calls[0]?.[0]).toBe("text only");
+    expect(submit.mock.calls[0]?.[1]).not.toHaveProperty("images");
+    app.unmount();
+  });
+
   it("puts a late upload in its own draft, not the one on screen", async () => {
     load.mockReset();
     const picking = deferred<readonly UiPromptImage[]>();

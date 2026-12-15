@@ -29,6 +29,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type {
   UiBackendClient,
+  UiRewindClient,
   UiSubagentInstanceSnapshot,
   UiSubagentStopResult,
 } from "ohbaby-sdk";
@@ -109,7 +110,8 @@ export interface PersistentUiBackendOptions extends Omit<
 
 export interface PersistentUiBackendClient
   extends
-    UiBackendClient,
+    Omit<UiBackendClient, keyof UiRewindClient>,
+    UiRewindClient,
     UiPromptQueueExecutionPort,
     InstanceSettingsReader,
     InstanceSettingsControl {
@@ -667,6 +669,24 @@ function withStartupRecovery(
       return client.forkSession(input);
     },
 
+    async previewRewind(
+      input,
+    ): ReturnType<InProcessUiBackendClient["previewRewind"]> {
+      await ready();
+      return client.previewRewind(input);
+    },
+    async checkUndoRewind(
+      input,
+    ): ReturnType<InProcessUiBackendClient["checkUndoRewind"]> {
+      await ready();
+      return client.checkUndoRewind(input);
+    },
+    async undoRewind(
+      input,
+    ): ReturnType<InProcessUiBackendClient["undoRewind"]> {
+      await ready();
+      return client.undoRewind(input);
+    },
     async rewindSession(input): ReturnType<UiBackendClient["rewindSession"]> {
       await ready();
       return client.rewindSession(input);
@@ -929,6 +949,7 @@ export function createPersistentUiBackendClient(
   const promptScopeKey = path.resolve(persistentProjectDirectory(options));
   const currentRunInputStore = new DatabaseCurrentRunInputStore({ db, now });
   const promptSubmissionStore = new DatabasePromptSubmissionStore({
+    logger: options.logger,
     db,
     now,
     ownerId: backendOwnerId,

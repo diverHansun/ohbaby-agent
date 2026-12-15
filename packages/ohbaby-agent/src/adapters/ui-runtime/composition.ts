@@ -41,6 +41,11 @@ import { createExecutionMessageChannel } from "../../agents/subagents/execution-
 import { createSubagentMonitor } from "../../agents/subagents/monitor.js";
 import { collectExecutionFacts } from "../../agents/subagents/execution-facts.js";
 import { createStorage } from "../../services/storage/index.js";
+import type { DatabaseConnection } from "../../services/database/index.js";
+import {
+  cleanupFileHistory,
+  createFileHistoryRecorder,
+} from "../../services/file-history/index.js";
 import { createInstructionsReminderProvider } from "../../services/instructions/index.js";
 import { createScratchManifestReminderProvider } from "../../services/reminder/scratch-manifest.js";
 import { createActiveWorkReminderProvider } from "../../services/reminder/active-work.js";
@@ -51,6 +56,7 @@ import {
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import { createGoalReminderProvider } from "../../services/reminder/goal.js";
 import { createMcpCatalogReminderProvider } from "../../services/reminder/mcp-catalog.js";
+import { createRewindReminderProvider } from "../../services/reminder/rewind.js";
 import { createReminderCollector } from "../../services/reminder/index.js";
 import { createModeReminderProvider } from "../../services/reminder/mode.js";
 import { createRepeatToolReminderProvider } from "../../services/reminder/repeat-tool.js";
@@ -69,6 +75,7 @@ import {
 } from "../../core/agents/index.js";
 import {
   createContextManager,
+  ContextEvent,
   type CompactResult,
   type ContextManager,
   type ContextUsage,
@@ -89,6 +96,12 @@ import {
   type ToolDefinition,
   type ToolResolutionScope,
 } from "../../core/tool-scheduler/index.js";
+import {
+  externalPermissionAskPattern,
+  isOutsideWorkdir,
+  isOutsideWriteTrustedEnvironment,
+} from "../../core/tool-scheduler/scheduler.js";
+import { evaluatePermission } from "../../permission/index.js";
 import type {
   PermissionManager,
   PermissionStateStore,
@@ -201,6 +214,7 @@ import type { UiRuntimeComposition } from "./types.js";
 import { createPermissionSourcePort } from "./permission-source.js";
 
 export interface UiRuntimeCompositionOptions {
+  readonly fileHistoryDb?: DatabaseConnection;
   readonly onSubagentStateChanged?: (parentSessionId: string) => void;
   readonly logger?: Logger;
   readonly agentManager?: AgentManager;
@@ -691,7 +705,16 @@ export async function createUiRuntimeComposition(
     },
   });
   const goalTools = new Set<string>(Object.values(GOAL_TOOL_NAMES));
+  const { fileHistoryDb } = options;
   const toolScheduler = createToolScheduler({
+    fileHistory: fileHistoryDb
+      ? createFileHistoryRecorder({
+          db: fileHistoryDb,
+          sessionManager,
+          logger: options.logger,
+          now: options.now,
+        })
+      : undefined,
     refreshSourceCleanup: (owner) => {
       syncUnconfirmedSourceCleanup(
         shellJobStore,
@@ -1177,6 +1200,7 @@ export async function createUiRuntimeComposition(
             ),
         }),
         createRepeatToolReminderProvider(),
+        ...(fileHistoryDb ? [createRewindReminderProvider(fileHistoryDb)] : []),
       ]),
       filterModelHistory: options.currentRunInputStore?.filterModelHistory.bind(
         options.currentRunInputStore,
@@ -1573,6 +1597,18 @@ export async function createUiRuntimeComposition(
       }
     });
 
+  const unsubscribeCompaction =
+    fileHistoryDb &&
+    options.bus.subscribe(
+      ContextEvent.CompactionFinished,
+      ({ sessionId, contextScopeId, status }) => {
+        if (!contextScopeId && status === "compacted")
+          trackLifecycleCleanup(
+            cleanupFileHistory(fileHistoryDb, sessionId, options.logger),
+          );
+      },
+    );
+
   const unsubscribeSessionRemoved = options.bus.subscribe(
     SessionEvent.Removed,
     (payload) => {
@@ -1817,6 +1853,56 @@ export async function createUiRuntimeComposition(
       });
     },
 
+    async rewindFileAccess(
+      sessionId,
+      workdir,
+      file,
+    ): Promise<"inside" | "outside" | "denied"> {
+      const lease = await sandboxManager.acquire({ sessionId, workdir });
+      try {
+        const state = options.permissionState.getState(sessionId);
+        const call = {
+          sessionId,
+          callId: "rewind",
+          messageId: "rewind",
+          resolvedPath: file,
+        };
+        const decisions = ["read", "write", "edit"].map((toolName) =>
+          evaluatePermission(
+            {
+              ...call,
+              toolName,
+              category: toolName === "read" ? "readonly" : "write",
+              params: { file_path: file },
+            },
+            state,
+          ),
+        );
+        if (decisions.some((decision) => decision.type === "deny"))
+          return "denied";
+        const external = evaluatePermission(
+          {
+            ...call,
+            toolName: "external_directory_write",
+            category: "dangerous",
+            params: {
+              path: file,
+              pattern: await externalPermissionAskPattern(file),
+            },
+          },
+          state,
+        );
+        if (
+          external.type === "deny" ||
+          (isOutsideWriteTrustedEnvironment(lease, file) &&
+            external.type !== "allow")
+        )
+          return "denied";
+        return isOutsideWorkdir(lease.workdir, file) ? "outside" : "inside";
+      } finally {
+        await lease.release();
+      }
+    },
     setSessionWorkdir(sessionId, workdir): Promise<void> {
       return sandboxManager.setSessionWorkdir(sessionId, workdir);
     },
@@ -2149,6 +2235,7 @@ export async function createUiRuntimeComposition(
       closeAdmission();
       if (disposal) return disposal;
       unsubscribeSessionRemoved();
+      unsubscribeCompaction?.();
       for (const view of mcpViews) {
         view.unsubscribe?.();
       }

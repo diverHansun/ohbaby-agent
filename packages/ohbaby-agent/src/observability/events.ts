@@ -192,6 +192,59 @@ export const sessionStoragePreparationFailed = defineDiagnosticEvent({
   level: "warn",
 });
 
+const fileHistoryFields = {
+  sessionId: diagnosticField.externalId("session"),
+  runId: diagnosticField.externalId("operation"),
+  path: diagnosticField.path(),
+  error: diagnosticField.externalError(),
+};
+
+export const fileHistoryBackupFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.file_history.backup_failed",
+  fields: { ...fileHistoryFields, tooLarge: diagnosticField.boolean() },
+  level: "warn",
+});
+
+export const fileHistoryCommitFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.file_history.commit_failed",
+  fields: fileHistoryFields,
+  level: "warn",
+});
+
+export const fileHistoryRestoreFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.file_history.restore_failed",
+  fields: {
+    sessionId: diagnosticField.externalId("session"),
+    path: diagnosticField.optional(diagnosticField.path()),
+    rollback: diagnosticField.boolean(),
+    error: diagnosticField.externalError(),
+  },
+  level: "warn",
+});
+
+export const rewindWriterReleaseFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.file_history.writer_release_failed",
+  fields: {
+    sessionId: diagnosticField.externalId("session"),
+    error: diagnosticField.externalError(),
+  },
+  level: "warn",
+});
+
+export const fileHistoryCleanupFailed = defineDiagnosticEvent({
+  component: "session",
+  event: "session.file_history.cleanup_failed",
+  fields: {
+    sessionId: diagnosticField.externalId("session"),
+    error: diagnosticField.externalError(),
+  },
+  level: "warn",
+});
+
 export const historyConfigReadFailed = defineDiagnosticEvent({
   component: "session",
   event: "session.history.config_read_failed",

@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { trapTab } from "./focus-trap.js";
@@ -16,6 +16,12 @@ export function ConfirmDialog(props: {
   readonly danger?: boolean;
   readonly busy?: boolean;
   readonly error?: string | null;
+  /** Controls or details between the description and the buttons. */
+  readonly children?: ReactNode;
+  /** A second way to go ahead, shown between Cancel and the confirm button. */
+  readonly secondary?: { readonly label: string; readonly onClick: () => void };
+  /** Wider, for file paths and three buttons. */
+  readonly wide?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }): ReactElement {
@@ -37,7 +43,7 @@ export function ConfirmDialog(props: {
     <div className="ohb-confirm-layer" role="presentation">
       <section
         ref={dialogRef}
-        className="ohb-confirm-dialog"
+        className={`ohb-confirm-dialog${props.wide ? " is-wide" : ""}`}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -57,6 +63,7 @@ export function ConfirmDialog(props: {
         {props.description ? (
           <p id={descriptionId}>{props.description}</p>
         ) : null}
+        {props.children}
         {props.error ? (
           <p className="ohb-confirm-error" role="alert">
             {props.error}
@@ -72,6 +79,16 @@ export function ConfirmDialog(props: {
           >
             Cancel
           </button>
+          {props.secondary ? (
+            <button
+              type="button"
+              className="ohb-text-button"
+              disabled={props.busy}
+              onClick={props.secondary.onClick}
+            >
+              {props.secondary.label}
+            </button>
+          ) : null}
           <button
             type="button"
             className={

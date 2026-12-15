@@ -397,6 +397,23 @@ export function createOhbabyWebStore(): OhbabyWebStore {
         previous.scope?.runtimeEpoch !== sessionSync.scope?.runtimeEpoch ||
         previous.scope?.bindingGeneration !==
           sessionSync.scope?.bindingGeneration;
+      // A rewind or its Undo in any window rebuilds the session: pages loaded
+      // before it may hold replaced turns or miss restored ones, and a hidden
+      // message can come back (rewind files 02 Stage 3 step 5).
+      const rewound =
+        !changedScope &&
+        !!sessionSync.view &&
+        previous.view?.session.id === sessionSync.view.session.id &&
+        (previous.view.session.rewindRevision ?? 0) !==
+          (sessionSync.view.session.rewindRevision ?? 0);
+      if (rewound) {
+        loaded.clear();
+        loadedPrompts.clear();
+        loadedRuns.clear();
+        observed.clear();
+        deleted.clear();
+        historyLoaded = false;
+      }
       if (changedScope) {
         clearCommands();
         loaded.clear();
@@ -423,6 +440,8 @@ export function createOhbabyWebStore(): OhbabyWebStore {
         previous.status !== "ready" &&
         historyLoaded;
       if (rebaselined) invalidatedAt = view.version.sessionRevision;
+      // An older page still in flight was read before the rewind.
+      if (rewound && view) invalidatedAt = view.version.sessionRevision;
       if (view) {
         for (const message of view.session.messages) {
           if (deleted.has(message.id)) continue;
@@ -444,11 +463,12 @@ export function createOhbabyWebStore(): OhbabyWebStore {
           Number(
             changedScope ||
               newGeneration ||
+              rewound ||
               (previous.status === "ready" && sessionSync.status !== "ready"),
           ),
-        ...(changedScope
+        ...(changedScope || rewound
           ? {
-              sessionControl: null,
+              ...(changedScope ? { sessionControl: null } : {}),
               historyState: "ready",
               historyStale: false,
               historyError: undefined,
@@ -470,6 +490,7 @@ export function createOhbabyWebStore(): OhbabyWebStore {
                 : {}),
               historyStale:
                 !changedScope &&
+                !rewound &&
                 (snapshot.historyStale ||
                   ((newGeneration || rebaselined) && historyLoaded)),
             }

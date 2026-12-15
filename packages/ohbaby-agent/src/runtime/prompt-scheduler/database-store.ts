@@ -1,3 +1,6 @@
+import { expireUndo } from "../../services/session/rewind-undo.js";
+import { cleanupFileHistory } from "../../services/file-history/index.js";
+import type { Logger } from "../../observability/logger.js";
 import { samePromptImages } from "../../services/prompt-images.js";
 import { editedNamingSource } from "./types.js";
 import { assertActiveSessionForWork } from "../../services/session/work-admission.js";
@@ -71,6 +74,7 @@ export interface PromptSubmissionRow {
 }
 
 export interface DatabasePromptSubmissionStoreOptions {
+  readonly logger?: Logger;
   readonly db?: DatabaseConnection;
   readonly isOwnerAlive?: (pid: number) => boolean;
   readonly now?: () => number;
@@ -219,6 +223,7 @@ export function markPromptsRewound(
 
 export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
   private readonly db: DatabaseConnection;
+  private readonly logger?: Logger;
   private readonly now: () => number;
   private readonly isOwnerAlive: (pid: number) => boolean;
   private readonly ownerId: string;
@@ -227,6 +232,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
 
   constructor(options: DatabasePromptSubmissionStoreOptions = {}) {
     this.db = options.db ?? getDatabase();
+    this.logger = options.logger;
     this.now = options.now ?? Date.now;
     this.isOwnerAlive = options.isOwnerAlive ?? defaultIsOwnerAlive;
     this.ownerId = options.ownerId ?? `owner_${randomUUID()}`;
@@ -257,7 +263,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
     ) {
       throw new InvalidPromptClientRequestIdError(input.clientRequestId);
     }
-    return this.transaction((db) => {
+    const { expired, ...accepted } = await this.transaction((db) => {
       const existing = this.rowByClientRequestFrom(
         db,
         input.scopeKey,
@@ -279,7 +285,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
         ) {
           throw new PromptIdempotencyConflictError(input.clientRequestId);
         }
-        return { record: existing, inserted: false };
+        return { record: existing, inserted: false, expired: false };
       }
       const session = db
         .prepare<{ readonly id: string }>("SELECT id FROM session WHERE id = ?")
@@ -333,8 +339,14 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
         at,
         admission.order,
       );
-      return { record: this.requireFrom(db, input.promptId), inserted: true };
+      return {
+        expired: expireUndo(db, input.sessionId, input.clientRequestId),
+        record: this.requireFrom(db, input.promptId),
+        inserted: true,
+      };
     });
+    if (expired) void cleanupFileHistory(this.db, input.sessionId, this.logger);
+    return accepted;
   }
 
   async get(promptId: string): Promise<PromptSubmissionRecord | undefined> {
@@ -851,7 +863,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
   ): Promise<ResubmitRetainedPromptResult> {
     if (!input.operationId.trim() || input.operationId.startsWith("legacy:"))
       throw new InvalidPromptClientRequestIdError(input.operationId);
-    return this.transaction((db) => {
+    const { expired, ...accepted } = await this.transaction((db) => {
       const previous = db
         .prepare<{
           prompt_id: string;
@@ -870,6 +882,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
         return {
           record: this.requireFrom(db, input.promptId),
           receipt: JSON.parse(previous.receipt) as PromptResubmissionReceipt,
+          expired: false,
           inserted: false,
         };
       }
@@ -940,11 +953,15 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
         JSON.stringify(receipt),
       );
       return {
+        expired: expireUndo(db, current.sessionId),
         record: this.requireFrom(db, input.promptId),
         receipt,
         inserted: true,
       };
     });
+    if (expired)
+      void cleanupFileHistory(this.db, accepted.record.sessionId, this.logger);
+    return accepted;
   }
 
   async getResubmissionReceipt(
