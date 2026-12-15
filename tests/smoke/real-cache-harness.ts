@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../packages/ohbaby-agent/src/execution/testing.js";
 import { createRunModel } from "../../packages/ohbaby-agent/src/adapters/ui-runtime/run-model.js";
 import type { ReasoningCapabilities } from "ohbaby-llm";
 import { createHash, randomUUID } from "node:crypto";
@@ -240,7 +241,7 @@ function scopeKey(sessionId: string, contextScopeId?: string): string {
 }
 
 function createEnvironment(workdir: string): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     workdir,
     resolveCommandContext(): { readonly cwd: string; readonly kind: string } {
       return { cwd: workdir, kind: "host-local" };
@@ -254,7 +255,7 @@ function createEnvironment(workdir: string): ToolExecutionEnvironment {
     resolvePathForWrite(inputPath: string): Promise<string> {
       return Promise.resolve(join(workdir, inputPath));
     },
-  };
+  });
 }
 
 function createSystemPromptProvider(): SystemPromptProvider {

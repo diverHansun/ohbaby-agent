@@ -29,6 +29,7 @@ import {
 } from "../shell/index.js";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { manageWithWindowsJob } from "../shell/process.js";
+import { localCommandContext } from "../execution/local.js";
 import { loadWindowsJobApi } from "../shell/windows-job.js";
 import type { BashPreparation } from "../shell/execution.js";
 import { preflightSandboxShellAnalysis } from "../sandbox/preflight.js";
@@ -133,9 +134,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
 
   function commandContextFor(
     context: ToolExecutionContext,
+    preparedCwd?: string,
   ): ReturnType<typeof resolveCommandContext> {
     if (!context.environment && !("resolveCommandContext" in context))
-      return { cwd: process.cwd(), kind: "host-local" };
+      return localCommandContext(preparedCwd);
     return resolveCommandContext(context);
   }
   async function prepareShell(
@@ -152,11 +154,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       commandContext.cwd,
     );
     const shellPreflight = await runPreflight({
+      files: context.environment?.fs,
       command,
       cwd: commandContext.cwd,
       shellAnalysis,
     });
     const sandboxPreflight = await preflightSandboxShellAnalysis({
+      files: context.environment?.fs,
       shellAnalysis,
       workdir: commandContext.cwd,
       sessionRoots: context.environment?.trustedRoots?.(),
@@ -340,7 +344,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           throw new Error(
             "Bash command differs from its prepared original command.",
           );
-        const commandContext = commandContextFor(context);
+        const commandContext = commandContextFor(context, binding.cwd);
         const shellPath = binding.shell;
         const shellKind = detectShellKind(shellPath);
         const args = binding.args;

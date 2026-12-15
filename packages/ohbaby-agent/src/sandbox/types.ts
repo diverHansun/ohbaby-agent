@@ -1,3 +1,4 @@
+import type { PathQueries } from "../utils/path-canonicalize.js";
 import type {
   ShellAnalysisResult,
   ShellCommandAnalysis,
@@ -62,6 +63,7 @@ export interface PreflightResult {
 }
 
 export interface SandboxPreflightInput {
+  readonly files?: Pick<PathQueries, "targetPath" | "stat">;
   readonly command: string;
   readonly shellKind: ShellKind;
   readonly sessionRoots?: readonly TrustedRoot[];
@@ -70,6 +72,7 @@ export interface SandboxPreflightInput {
 }
 
 export interface SandboxShellAnalysisPreflightInput {
+  readonly files?: Pick<PathQueries, "targetPath" | "stat">;
   readonly shellAnalysis: ShellAnalysisResult;
   readonly sessionRoots?: readonly TrustedRoot[];
   readonly trustedRoots?: readonly string[];
@@ -101,6 +104,7 @@ export interface TrustPathInput {
 }
 
 export interface SandboxCreateOptions {
+  readonly files?: Pick<PathQueries, "stat">;
   readonly contextScopeId?: string;
   readonly scopeKey: string;
   readonly sessionId: string;
@@ -172,7 +176,10 @@ export type SandboxScopeInput = string | SandboxScopeIdentity;
 export type SandboxAcquireTarget = string | SandboxAcquireInput;
 
 export interface SandboxManagerPort {
-  acquire(input: SandboxAcquireTarget): Promise<SandboxLease>;
+  acquire(
+    input: SandboxAcquireTarget,
+    files?: PathQueries,
+  ): Promise<SandboxLease>;
   release(lease: SandboxLease): Promise<void>;
 }
 
@@ -195,6 +202,7 @@ export interface SandboxManagerOptions {
 }
 
 export interface CreateContextOptions {
+  readonly files?: PathQueries;
   readonly adapterId?: SandboxAdapterId;
   readonly workdir: string;
 }

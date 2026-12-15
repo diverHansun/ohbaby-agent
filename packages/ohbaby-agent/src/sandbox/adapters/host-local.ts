@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+import { localPathQueries } from "../../utils/path-canonicalize.js";
 import path from "node:path";
 import { SandboxAdapterError } from "../errors.js";
 import type {
@@ -27,7 +27,7 @@ export class HostLocalAdapter implements SandboxAdapter {
   async create(options: SandboxCreateOptions): Promise<SandboxAdapterHandle> {
     const workdir = path.resolve(options.workdir);
     try {
-      const stats = await fs.stat(workdir);
+      const stats = await (options.files ?? localPathQueries).stat(workdir);
       if (!stats.isDirectory()) {
         throw new SandboxAdapterError("Host-local workdir is not a directory", {
           sessionId: options.sessionId,

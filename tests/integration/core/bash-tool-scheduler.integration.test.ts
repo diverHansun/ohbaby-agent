@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import { EventEmitter } from "node:events";
 import { spawn as nodeSpawn } from "node:child_process";
 import type {
@@ -295,7 +296,10 @@ describe("bash tool scheduler integration", () => {
       const spawn = vi.fn(successfulSpawn());
       const { permissionTypes, scheduler } = createHarness(spawn, "always");
       const read = (id: string, command: string) =>
-        scheduler.execute({ ...request(id, command), environment: lease });
+        scheduler.execute({
+          ...request(id, command),
+          environment: createTestEnvironment(lease),
+        });
       expect((await read("first", "ls ~/.ohbaby")).status).toBe("success");
       expect(permissionTypes).toEqual(["external_directory"]);
       expect(lease.trustedRoots()).toContainEqual(
@@ -394,7 +398,7 @@ describe("bash tool scheduler integration", () => {
         scheduler.execute({
           runId: "bash_test_run",
           callId: "bash_external",
-          environment: lease,
+          environment: createTestEnvironment(lease),
           messageId: "message_1",
           params: { command: "chmod 600 ../outside.txt" },
           sessionId: "session_1",

@@ -1,0 +1,537 @@
+import nodeFs from "node:fs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createHostLocalSandboxManager } from "../adapters/ui-runtime/host-local-environment.js";
+import { createBus } from "../bus/index.js";
+import {
+  createToolScheduler,
+  type PermissionPort,
+  type Tool,
+  type ToolCallRequest,
+  type ToolExecutionContext,
+} from "../core/tool-scheduler/index.js";
+import { resourcePathFor } from "../core/tool-scheduler/resources.js";
+import { createPermissionState } from "../permission/index.js";
+import { toToolExecutionEnvironment } from "../runtime/run-manager/worker.js";
+import { createBashTool } from "../tools/bash.js";
+import { withFileAccess } from "../tools/utils/file-access.js";
+import { withFileLock } from "../tools/utils/file-locks.js";
+import {
+  localExecution,
+  type FileInfo,
+  type ToolExecutionEnvironment,
+} from "./index.js";
+
+// Inspect calls afterwards: admission deliberately catches some failed probes.
+function watchHost(root: string): () => void {
+  const spies = [
+    ...(
+      [
+        "realpath",
+        "stat",
+        "lstat",
+        "open",
+        "readFile",
+        "writeFile",
+        "mkdir",
+        "readdir",
+        "access",
+        "rename",
+        "unlink",
+      ] as const
+    ).map((name) => vi.spyOn(fs, name)),
+    ...(
+      [
+        "statSync",
+        "lstatSync",
+        "openSync",
+        "readFileSync",
+        "writeFileSync",
+        "mkdirSync",
+        "readdirSync",
+        "existsSync",
+      ] as const
+    ).map((name) => vi.spyOn(nodeFs, name)),
+    vi.spyOn(nodeFs.realpathSync, "native"),
+  ];
+  return () => {
+    const unexpected = spies.flatMap((spy) =>
+      spy.mock.calls.filter((args) =>
+        args.some(
+          (arg) =>
+            typeof arg === "string" &&
+            (arg === root || arg.startsWith(root + path.sep)),
+        ),
+      ),
+    );
+    expect(unexpected).toEqual([]);
+  };
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+let root: string;
+let workdir: string;
+let outside: string;
+let alias: string;
+let destination: string;
+let environment: ToolExecutionEnvironment;
+let cleanup: () => Promise<void>;
+const seen: string[] = [];
+const queries: string[] = [];
+
+beforeEach(async () => {
+  root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "execution-target-")),
+  );
+  workdir = path.join(root, "workspace");
+  outside = path.join(root, "external");
+  alias = path.join(workdir, "alias");
+  destination = path.join(workdir, "real");
+  await fs.mkdir(workdir);
+  await fs.writeFile(path.join(workdir, "same.txt"), "host A");
+  const manager = createHostLocalSandboxManager(root);
+  const file = await localExecution.fs.stat(path.join(workdir, "same.txt"));
+  const directory = await localExecution.fs.stat(workdir);
+  const check = watchHost(root);
+  seen.length = 0;
+  queries.length = 0;
+  function target(value: string): string {
+    if (value === alias || value.startsWith(alias + path.sep))
+      return destination + value.slice(alias.length);
+    return value;
+  }
+  const files = {
+    ...localExecution.fs,
+    targetPath(value: string): Promise<string> {
+      queries.push("target " + value);
+      return Promise.resolve(target(value));
+    },
+    async realpath(value: string): Promise<string> {
+      queries.push("real " + value);
+      if (value.endsWith("new.txt"))
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      return Promise.resolve(target(value));
+    },
+    stat(value: string): Promise<FileInfo> {
+      queries.push("stat " + value);
+      return Promise.resolve(
+        [workdir, outside].includes(value) ? directory : file,
+      );
+    },
+    resourcePath(value: string): Promise<string> {
+      queries.push("key " + value);
+      return Promise.resolve(
+        path.join(root, "locks", path.relative(root, target(value))),
+      );
+    },
+    readBounded({ filePath }: { filePath: string }): Promise<Uint8Array> {
+      seen.push(filePath);
+      return Promise.resolve(new TextEncoder().encode("target B"));
+    },
+  };
+  const lease = await manager.acquire({ sessionId: "session", workdir }, files);
+  environment = toToolExecutionEnvironment(lease, {
+    fs: files,
+    search: { ...localExecution.search },
+    process: { ...localExecution.process },
+  });
+  cleanup = async (): Promise<void> => {
+    await lease.release();
+    await manager.dispose();
+    try {
+      check();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(await fs.readFile(path.join(workdir, "same.txt"), "utf8")).toBe(
+      "host A",
+    );
+  };
+});
+
+afterEach(async () => {
+  try {
+    await cleanup();
+  } finally {
+    vi.restoreAllMocks();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+function request(
+  callId: string,
+  toolName: string,
+  value: string,
+): ToolCallRequest {
+  return {
+    callId,
+    toolName,
+    sessionId: "session",
+    runId: "run",
+    messageId: "message",
+    environment,
+    params:
+      toolName === "grep" || toolName === "list"
+        ? { path: value }
+        : { file_path: value },
+  };
+}
+function schedulerFor(
+  execute: Tool["execute"],
+  ask: PermissionPort["ask"] = () => "reject",
+): ReturnType<typeof createToolScheduler> {
+  const bus = createBus();
+  const permissionState = createPermissionState({ bus });
+  permissionState.addSessionRule("session", {
+    tool: "write",
+    decision: "allow",
+    scope: "session",
+  });
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState,
+    permission: { ask },
+  });
+  for (const [name, kind] of [
+    ["write", "write"],
+    ["read", "read"],
+    ["grep", "search"],
+    ["list", "tree"],
+  ] as const) {
+    scheduler.register(
+      withFileAccess(
+        {
+          name,
+          category: name === "write" ? "write" : "readonly",
+          source: "builtin",
+          description: name,
+          parametersJsonSchema: { type: "object" },
+          execute,
+        },
+        kind,
+        { toolResultsReadOnly: name !== "write" },
+      ),
+    );
+  }
+  return scheduler;
+}
+
+it.each(["existing.txt", "new.txt"])(
+  "T2 plans aliases and rechecks the lease under the target lock for %s",
+  async (name) => {
+    const first = path.join(alias, name);
+    const second = path.join(destination, name);
+    const gate = deferred();
+    const started: string[] = [];
+    const scheduler = schedulerFor(async (params, context) => {
+      expect(params.file_path).toBe(second);
+      return withFileLock(
+        second,
+        async () => {
+          started.push(context.callId);
+          if (context.callId === "one") await gate.promise;
+          return { output: second };
+        },
+        {
+          lease: context.resourceLease,
+          resourcePath: resourcePathFor(context.environment),
+        },
+      );
+    });
+    const batch = scheduler.executeBatch({
+      calls: [request("one", "write", first), request("two", "write", second)],
+    });
+    try {
+      await expect.poll(() => started).toEqual(["one"]);
+      expect(queries).toContain("key " + first);
+      expect(
+        queries.filter((q) => q === "key " + second).length,
+      ).toBeGreaterThanOrEqual(4);
+    } finally {
+      gate.resolve();
+    }
+    expect((await batch).map((r) => r.status)).toEqual(["success", "success"]);
+    expect(started).toEqual(["one", "two"]);
+    expect(queries.some((q) => q.includes(path.join(root, "locks")))).toBe(
+      false,
+    );
+  },
+);
+
+it("T2 blocks a direct writer behind a scheduled one and rejects changed lock coverage", async () => {
+  const target = path.join(destination, "existing.txt");
+  const gate = deferred();
+  const started: string[] = [];
+  const scheduler = schedulerFor(async (_params, context) => {
+    started.push(context.callId);
+    if (context.callId === "scheduled") {
+      await gate.promise;
+      await expect(
+        withFileLock(path.join(workdir, "other"), () => Promise.resolve(), {
+          lease: context.resourceLease,
+          resourcePath: resourcePathFor(context.environment),
+        }),
+      ).rejects.toThrow(/does not cover/u);
+    }
+    return { output: "ok" };
+  });
+  const scheduled = scheduler.execute(request("scheduled", "write", target));
+  await expect.poll(() => started).toEqual(["scheduled"]);
+  const tool = scheduler.get("write");
+  if (!tool) throw new Error("Missing writer");
+  const context: ToolExecutionContext = {
+    ...request("direct", "write", target),
+    signal: new AbortController().signal,
+  };
+  const before = queries.filter((q) => q === "key " + target).length;
+  const direct = tool.execute(
+    { file_path: path.join(alias, "existing.txt") },
+    context,
+  );
+  try {
+    await expect
+      .poll(() => queries.filter((q) => q === "key " + target).length)
+      .toBeGreaterThan(before);
+    expect(started).toEqual(["scheduled"]);
+  } finally {
+    gate.resolve();
+  }
+  expect((await scheduled).status).toBe("success");
+  await direct;
+  expect(started).toEqual(["scheduled", "direct"]);
+});
+
+it("T2 admits independent readers together and reads only the selected copy", async () => {
+  const gate = deferred();
+  const scheduler = schedulerFor(async (params, { environment: env }) => {
+    if (!env || typeof params.file_path !== "string")
+      throw new Error("Missing input");
+    const bytes = await env.fs.readBounded({
+      filePath: params.file_path,
+      limit: 64,
+      label: "test",
+    });
+    await gate.promise;
+    return { output: new TextDecoder().decode(bytes) };
+  });
+  const batch = scheduler.executeBatch({
+    calls: [request("a", "read", "same.txt"), request("b", "read", "new.txt")],
+  });
+  try {
+    await expect.poll(() => seen.length).toBe(2);
+  } finally {
+    gate.resolve();
+  }
+  expect((await batch).map((r) => r.output)).toEqual(["target B", "target B"]);
+  expect(seen).toContain(path.join(workdir, "same.txt"));
+  expect(queries).toContain("real " + path.join(workdir, "new.txt"));
+});
+
+it.each(["read", "write"])(
+  "T3 rejects, approves once, then remembers the external %s root",
+  async (tool) => {
+    destination = outside;
+    const first = path.join(outside, "existing.txt");
+    const sibling = path.join(outside, "sibling.txt");
+    const ask = vi
+      .fn<PermissionPort["ask"]>()
+      .mockReturnValueOnce("reject")
+      .mockReturnValueOnce("once")
+      .mockReturnValueOnce("always")
+      .mockReturnValue("reject");
+    const scheduler = schedulerFor(async (params, context) => {
+      const env = context.environment;
+      if (!env || typeof params.file_path !== "string")
+        throw new Error("Missing environment");
+      for (const key of ["fs", "search", "process"] as const)
+        expect(env[key]).toBe(environment[key]);
+      if (context.callId === "once") {
+        expect(() => env.resolvePath(sibling)).toThrow(/not approved/u);
+        await expect(env.resolvePathForExisting(sibling)).rejects.toThrow(
+          /not approved/u,
+        );
+        if (tool === "write")
+          await expect(env.resolvePathForWrite(sibling)).rejects.toThrow(
+            /not approved/u,
+          );
+      }
+      seen.push(await env.resolvePathForExisting(params.file_path));
+      return { output: "ok" };
+    }, ask);
+    const run = (
+      id: string,
+      value = path.join(alias, "existing.txt"),
+    ): ReturnType<typeof scheduler.execute> =>
+      scheduler.execute(request(id, tool, value));
+    expect((await run("deny")).status).toBe("rejected");
+    expect(seen).toEqual([]);
+    expect((await run("once")).status).toBe("success");
+    expect(environment.containsTrustedPath?.(first)).toBe(false);
+    expect((await run("remember")).status).toBe("success");
+    expect(queries).toContain("target " + outside);
+    expect(environment.trustedRoots?.()).toContainEqual(
+      expect.objectContaining({
+        kind: "external-" + tool + "-approved",
+        path: outside,
+      }),
+    );
+    expect((await run("sibling", sibling)).status).toBe("success");
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(seen).toEqual([first, first, sibling]);
+  },
+);
+
+it.each(["read", "write"])(
+  "T3 asks again after a link moves during %s approval",
+  async (tool) => {
+    destination = outside;
+    const second = path.join(root, "elsewhere");
+    const ask = vi
+      .fn<PermissionPort["ask"]>()
+      .mockImplementationOnce(() => {
+        destination = second;
+        return "once";
+      })
+      .mockReturnValue("reject");
+    const execute = vi.fn<Tool["execute"]>(() => ({}));
+    const scheduler = schedulerFor(execute, ask);
+    const result = await scheduler.execute(
+      request("changed", tool, path.join(alias, "existing.txt")),
+    );
+    expect(result.status).toBe("rejected");
+    expect(ask.mock.calls.map(([input]) => input.params.path)).toEqual([
+      path.join(outside, "existing.txt"),
+      path.join(second, "existing.txt"),
+    ]);
+    expect(execute).not.toHaveBeenCalled();
+  },
+);
+
+it("T3 checks target directory type for list and single-file grep", async () => {
+  const ask = vi.fn<PermissionPort["ask"]>().mockReturnValue("once");
+  const scheduler = schedulerFor(
+    (params, context) => ({
+      output: String(params.path),
+      metadata: { single: context.singleFileSearch },
+    }),
+    ask,
+  );
+  const file = path.join(outside, "existing.txt");
+  for (const [tool, value, single] of [
+    ["list", outside, false],
+    ["grep", outside, false],
+    ["grep", file, true],
+  ] as const) {
+    expect(
+      await scheduler.execute(request(tool + value, tool, value)),
+    ).toMatchObject({ status: "success", output: value, metadata: { single } });
+  }
+  expect(ask.mock.calls.map(([input]) => input.params.pattern)).toEqual(
+    Array<string>(3).fill(path.join(outside, "**")),
+  );
+});
+
+it("T3 uses the same target in shell and sandbox preflight without starting a process", async () => {
+  destination = outside;
+  const command = "cat alias/existing.txt";
+  const file = path.join(outside, "existing.txt");
+  const bash = createBashTool({
+    shell: { acceptable: () => "/bin/bash", killTree: vi.fn() },
+  });
+  const ask = vi.fn<PermissionPort["ask"]>().mockReturnValue("once");
+  const scheduler = schedulerFor(() => ({}), ask);
+  bash.execute = (_params, context): ReturnType<Tool["execute"]> => ({
+    output: context.shellExecution?.metadata?.resolvedPaths.join(","),
+  });
+  scheduler.register(bash);
+  expect(
+    await scheduler.execute({
+      ...request("shell", "bash", ""),
+      params: { command },
+    }),
+  ).toMatchObject({ status: "success", output: file });
+  expect(ask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      toolName: "external_directory_shell",
+      params: { path: file, pattern: path.join(outside, "**") },
+    }),
+  );
+  expect(
+    (await environment.preflight?.(command, "bash"))?.externalPaths[0]
+      .absolutePath,
+  ).toBe(file);
+});
+
+it("T2 fails closed if the target rejects a resource query even when a host file exists", async () => {
+  const execute = vi.fn<Tool["execute"]>(() => ({}));
+  const scheduler = schedulerFor(execute);
+  const resourcePath = vi
+    .spyOn(environment.fs, "resourcePath")
+    .mockRejectedValue(new Error("target unavailable"));
+  const results = await scheduler.executeBatch({
+    calls: [request("cannot-read", "read", "same.txt")],
+  });
+  expect(results[0]).toMatchObject({
+    status: "error",
+    error: { message: "target unavailable" },
+  });
+  expect(resourcePath.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("T3 grants the read-only exception only for independently verified host results", async () => {
+  const owner = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "execution-owner-")),
+  );
+  const directory = path.join(owner, "tool-results");
+  const target = path.join(directory, "actual.txt");
+  const ask = vi.fn<PermissionPort["ask"]>().mockReturnValue("reject");
+  const scheduler = schedulerFor((_params, context) => {
+    const env = context.environment;
+    if (!env) throw new Error("Missing controlled environment");
+    expect(env.fs).toBe(environment.fs);
+    expect(env.search).toBe(environment.search);
+    expect(env.process).toBe(environment.process);
+    expect(context.spillExempt).toBe(true);
+    const { dev, ino } = nodeFs.statSync(target);
+    expect(env.expectedReadIdentity?.(target)).toMatchObject({ dev, ino });
+    expect(() => env.resolvePath(workdir)).toThrow(/outside/u);
+    seen.push(context.callId);
+    return { output: "verified" };
+  }, ask);
+  try {
+    await fs.mkdir(directory);
+    await fs.writeFile(target, "host result");
+    await environment.trustPath?.({ kind: "session-storage", path: owner });
+    expect(
+      (await scheduler.execute(request("host", "read", target))).status,
+    ).toBe("success");
+    expect(
+      (
+        await scheduler.execute(
+          request(
+            "missing",
+            "read",
+            path.join(directory, "only-in-target.txt"),
+          ),
+        )
+      ).status,
+    ).toBe("rejected");
+    expect(
+      (await scheduler.execute(request("write", "write", target))).status,
+    ).toBe("rejected");
+    expect(seen).toEqual(["host"]);
+    expect(await fs.readFile(target, "utf8")).toBe("host result");
+  } finally {
+    await fs.rm(owner, { recursive: true, force: true });
+  }
+});

@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import { describe, expect, it, vi } from "vitest";
 import path from "node:path";
 import type {
@@ -17,7 +18,7 @@ import type { SkillContent, SkillInfo, SkillResourceContent } from "./types.js";
 function activationEnvironment(
   trustPath: NonNullable<ToolExecutionEnvironment["trustPath"]>,
 ): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     containsTrustedPath: (): boolean => false,
     resolveCommandContext: (): ToolCommandContext => ({
       cwd: "/workspace",
@@ -31,7 +32,7 @@ function activationEnvironment(
     trustPath,
     trustedRoots: (): readonly TrustedRoot[] => [],
     workdir: "/workspace",
-  };
+  });
 }
 
 function skill(input: {

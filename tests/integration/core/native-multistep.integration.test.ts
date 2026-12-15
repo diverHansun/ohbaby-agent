@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import {
   createTestContextManager as createContextManager,
   TestLifecycle as Lifecycle,
@@ -315,14 +316,14 @@ it("replays two native tool roundtrips in one Run exactly once, then continues t
         initiatingUserMessageId: user.id,
         maxSteps: 4,
         tools: toModelTools(await scheduler.getAvailableTools()),
-        environment: {
+        environment: createTestEnvironment({
           workdir: directory,
           resolvePath: (path) => join(directory, path),
           resolvePathForExisting: (path) =>
             Promise.resolve(join(directory, path)),
           resolvePathForWrite: (path) => Promise.resolve(join(directory, path)),
           resolveCommandContext: () => ({ cwd: directory, kind: "host-local" }),
-        },
+        }),
         onStepUsage: (observation) => {
           acceptedSteps.push({
             step: observation.step,

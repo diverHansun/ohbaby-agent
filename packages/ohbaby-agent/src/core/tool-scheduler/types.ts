@@ -10,11 +10,12 @@ import type {
   PermissionDecision,
   PermissionStateStore,
 } from "../../permission/index.js";
-import type {
-  PreflightResult,
-  TrustedRoot,
-  TrustedRootKind,
-} from "../../sandbox/index.js";
+import type { ToolExecutionEnvironment } from "../../execution/types.js";
+export type {
+  ToolCommandContext,
+  ToolCommandContextOptions,
+  ToolExecutionEnvironment,
+} from "../../execution/types.js";
 
 export type ToolCategory =
   | "readonly"
@@ -58,41 +59,6 @@ export interface ToolCallError {
   readonly type: ToolCallErrorType;
   readonly message: string;
   readonly details?: unknown;
-}
-
-export interface ToolCommandContext {
-  readonly kind: string;
-  readonly cwd: string;
-  readonly env?: Record<string, string>;
-  readonly commandPrefix?: readonly string[];
-}
-
-export interface ToolCommandContextOptions {
-  readonly fileAccess?: "none" | "workspace-ro" | "workspace-rw";
-}
-
-export interface ToolExecutionEnvironment {
-  readonly scopeKey?: string;
-  retain?(): () => void | Promise<void>;
-  readonly workdir: string;
-  containsTrustedPath?(absolutePath: string): boolean;
-  expectedReadIdentity?(resolvedPath: string): { dev: number; ino: number };
-  resolvePath(inputPath: string): string;
-  resolvePathForExisting(inputPath: string): Promise<string>;
-  resolvePathForWrite(inputPath: string): Promise<string>;
-  resolveCommandContext(
-    options?: ToolCommandContextOptions,
-  ): ToolCommandContext;
-  preflight?(
-    command: string,
-    shellKind: PreflightResult["shellKind"],
-  ): Promise<PreflightResult>;
-  trustPath?(input: {
-    readonly kind: TrustedRootKind;
-    readonly path: string;
-    readonly source?: string;
-  }): Promise<TrustedRoot>;
-  trustedRoots?(): readonly TrustedRoot[];
 }
 
 export interface FileHistoryRecorder {

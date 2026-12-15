@@ -1,6 +1,6 @@
 import { TOOL_RESULTS_DIR } from "../paths/session-storage.js";
 import path from "node:path";
-import { canonicalizePathTarget } from "../utils/path-canonicalize.js";
+import type { PathQueries } from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
 
 export type TrustedRootKind =
@@ -29,31 +29,34 @@ export class TrustedRootRegistry {
 
   private constructor(private readonly parent?: TrustedRootRegistry) {}
 
-  static async create(workspaceRoot: string): Promise<TrustedRootRegistry> {
+  static create(canonicalWorkdir: string): TrustedRootRegistry {
     const roots = new TrustedRootRegistry();
-    await roots.add({ kind: "workspace", path: workspaceRoot });
+    roots.addCanonicalRoot({ kind: "workspace", path: canonicalWorkdir });
     return roots;
   }
 
   /** Hold this turn's verified storage paths separately from the context's remembered approvals. */
   async withInitialRoots(
     initial: readonly TrustedRoot[],
+    files: Pick<PathQueries, "targetPath">,
   ): Promise<TrustedRootRegistry> {
     const lease = new TrustedRootRegistry(this);
-    for (const root of initial) await lease.add(root);
+    for (const root of initial) await lease.add(root, files);
     return lease;
   }
 
-  async add(input: {
-    readonly kind: TrustedRootKind;
-    readonly path: string;
-    readonly source?: string;
-  }): Promise<TrustedRoot> {
-    const trustedRoot = this.addCanonicalRoot({
+  async add(
+    input: {
+      readonly kind: TrustedRootKind;
+      readonly path: string;
+      readonly source?: string;
+    },
+    files: Pick<PathQueries, "targetPath">,
+  ): Promise<TrustedRoot> {
+    return this.addCanonicalRoot({
       ...input,
-      path: await canonicalizePathTarget(input.path),
+      path: await files.targetPath(input.path),
     });
-    return trustedRoot;
   }
 
   contains(absolutePath: string): boolean {

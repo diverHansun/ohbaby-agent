@@ -2,47 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ToolExecutionContext } from "../core/tool-scheduler/index.js";
+import { createFileTestContext as createTestContext } from "../execution/testing.js";
 import { createGlobTool } from "./glob.js";
-
-interface TestContext extends ToolExecutionContext {
-  resolvePath(inputPath: string): string;
-  resolvePathForExisting(inputPath: string): Promise<string>;
-  resolvePathForWrite(inputPath: string): Promise<string>;
-}
-
-function assertInside(root: string, candidate: string): void {
-  const relative = path.relative(root, candidate);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error(`Path escapes workspace: ${candidate}`);
-  }
-}
-
-function createTestContext(root: string): TestContext {
-  return {
-    callId: "call_1",
-    messageId: "message_1",
-    sessionId: "session_1",
-    signal: new AbortController().signal,
-    resolvePath(inputPath: string): string {
-      const resolved = path.resolve(root, inputPath);
-      assertInside(root, resolved);
-      return resolved;
-    },
-    async resolvePathForExisting(inputPath: string): Promise<string> {
-      const resolved = await fs.realpath(path.resolve(root, inputPath));
-      assertInside(root, resolved);
-      return resolved;
-    },
-    async resolvePathForWrite(inputPath: string): Promise<string> {
-      const target = path.resolve(root, inputPath);
-      const realParent = await fs.realpath(path.dirname(target));
-      const resolved = path.join(realParent, path.basename(target));
-      assertInside(root, resolved);
-      return resolved;
-    },
-  };
-}
 
 async function writeFile(
   root: string,

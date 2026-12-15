@@ -6,7 +6,6 @@ import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
-import type { ToolExecutionResult } from "../../core/tool-scheduler/index.js";
 import { ToolParameterError } from "./params.js";
 import {
   assertOpenedIdentity,
@@ -99,7 +98,7 @@ export async function readFilePage(options: {
   cursor?: string;
   signal: AbortSignal;
   onRead?: (version: Version) => void;
-}): Promise<ToolExecutionResult> {
+}): Promise<{ output: string; metadata: Record<string, unknown> }> {
   const { filePath, offset, limit, signal } = options;
   signal.throwIfAborted();
   const target = createHash("sha256").update(filePath).digest("hex");

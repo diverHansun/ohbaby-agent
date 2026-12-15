@@ -13,6 +13,7 @@ import {
 } from "./utils/mutation-budgets.js";
 import { resolvePathForExisting } from "./utils/context.js";
 import { findEditMatch } from "./utils/edit-match.js";
+import { resourcePathFor } from "../core/tool-scheduler/resources.js";
 import { withFileLock } from "./utils/file-locks.js";
 import {
   convertToLineEnding,
@@ -183,7 +184,11 @@ export function createEditTool(versions = new FileVersions()): Tool {
               },
             };
           },
-          { signal: context.signal, lease: context.resourceLease },
+          {
+            signal: context.signal,
+            lease: context.resourceLease,
+            resourcePath: resourcePathFor(context.environment),
+          },
         );
       },
     },

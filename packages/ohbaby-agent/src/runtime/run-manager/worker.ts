@@ -90,20 +90,25 @@ function serializableToolResult(
   });
 }
 
-function toToolExecutionEnvironment(
-  lease: SandboxLease,
-): ToolExecutionEnvironment | undefined {
+export function toToolExecutionEnvironment(
+  lease: SandboxLease | undefined,
+  execution: RunContext["execution"] | undefined,
+): ToolExecutionEnvironment {
   if (
-    !lease.workdir ||
+    !lease?.workdir ||
     typeof lease.resolvePath !== "function" ||
     typeof lease.resolvePathForExisting !== "function" ||
     typeof lease.resolvePathForWrite !== "function" ||
     typeof lease.resolveCommandContext !== "function"
   ) {
-    return undefined;
+    throw new Error("Tool execution requires a valid sandbox lease");
   }
 
+  if (!execution)
+    throw new Error("Tool execution requires workspace capabilities");
+
   return {
+    ...execution,
     workdir: lease.workdir,
     scopeKey: lease.scopeKey,
     retain: lease.retain?.bind(lease),
@@ -258,7 +263,10 @@ export class RunWorker {
   }
 
   private lifecycleSessionParams(): LifecycleSessionParams {
-    const environment = toToolExecutionEnvironment(this.context.sandboxLease);
+    const environment = toToolExecutionEnvironment(
+      this.context.sandboxLease,
+      this.context.execution,
+    );
     if (!this.context.directory || !this.context.modelId) {
       throw new Error("Session run requires directory and model id");
     }
@@ -318,7 +326,7 @@ export class RunWorker {
       ...(this.context.maxSteps === undefined
         ? {}
         : { maxSteps: this.context.maxSteps }),
-      ...(environment === undefined ? {} : { environment }),
+      environment,
       ...(this.context.tools === undefined
         ? {}
         : { tools: this.context.tools }),

@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -69,7 +70,7 @@ describe("Glob uncertain cleanup through existing resource ownership", () => {
       status: "unconfirmed",
       reason: "probe-failed",
     });
-    env = {
+    env = createTestEnvironment({
       workdir: root,
       resolvePath: (value): string => path.resolve(root, value),
       resolvePathForExisting: (value): Promise<string> =>
@@ -79,7 +80,7 @@ describe("Glob uncertain cleanup through existing resource ownership", () => {
       resolveCommandContext: (): ReturnType<
         ToolExecutionEnvironment["resolveCommandContext"]
       > => ({ kind: "host-local", cwd: root }),
-    };
+    });
   });
   afterEach(async () => {
     vi.useRealTimers();

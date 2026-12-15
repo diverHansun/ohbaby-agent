@@ -98,6 +98,9 @@ import {
 } from "../../core/tool-scheduler/index.js";
 import {
   externalPermissionAskPattern,
+  localPathQueries,
+} from "../../utils/path-canonicalize.js";
+import {
   isOutsideWorkdir,
   isOutsideWriteTrustedEnvironment,
 } from "../../core/tool-scheduler/scheduler.js";
@@ -1887,7 +1890,10 @@ export async function createUiRuntimeComposition(
             category: "dangerous",
             params: {
               path: file,
-              pattern: await externalPermissionAskPattern(file),
+              pattern: await externalPermissionAskPattern(
+                file,
+                localPathQueries,
+              ),
             },
           },
           state,

@@ -1,3 +1,5 @@
+import { localExecution } from "../../../../packages/ohbaby-agent/src/execution/index.js";
+import { createTestLease } from "../../../../packages/ohbaby-agent/src/execution/testing.js";
 import { createRunModel } from "../../../../packages/ohbaby-agent/src/adapters/ui-runtime/run-model.js";
 import {
   createTestContextManager as createContextManager,
@@ -187,7 +189,8 @@ async function runThroughTransport(
     modelId: "fake-model",
     permissionProfileId: "interactive",
     runId: "run_1",
-    sandboxLease: {} as RunContext["sandboxLease"],
+    execution: localExecution,
+    sandboxLease: createTestLease("/workspace"),
     sessionId: "child_session",
     triggerSource: "user",
   };

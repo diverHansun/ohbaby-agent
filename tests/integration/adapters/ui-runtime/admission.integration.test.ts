@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../../packages/ohbaby-agent/src/execution/testing.js";
 import { createTestUiRuntimeComposition as createUiRuntimeComposition } from "../../../fixtures/runtime-model-fixtures.js";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -167,7 +168,7 @@ describe("composition resource admission across real sessions", () => {
       messageId: "message-primary",
       runId: "run-primary",
       toolName: "write",
-      environment: primaryLease,
+      environment: createTestEnvironment(primaryLease),
       signal: controller.signal,
       params: {
         file_path: target,
@@ -185,7 +186,7 @@ describe("composition resource admission across real sessions", () => {
         messageId: "message-child",
         runId: "run-child",
         toolName: "read",
-        environment: childLease,
+        environment: createTestEnvironment(childLease),
         params: { file_path: target },
       });
       await expect
@@ -197,7 +198,7 @@ describe("composition resource admission across real sessions", () => {
         messageId: "message-other",
         runId: "run-other",
         toolName: "write",
-        environment: otherLease,
+        environment: createTestEnvironment(otherLease),
         params: {
           file_path: path.join(root, "independent.txt"),
           content: "independent\n",
@@ -243,7 +244,7 @@ describe("composition resource admission across real sessions", () => {
         callId: "read-other",
         messageId: "message-other",
         toolName: "read",
-        environment: otherLease,
+        environment: createTestEnvironment(otherLease),
         params: { file_path: path.join(root, "independent.txt") },
       });
       expect(otherRead.status).toBe("success");

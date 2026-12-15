@@ -1,18 +1,13 @@
 import { resolveWritablePreview } from "./text-files.js";
-import fs from "node:fs/promises";
 import type { ToolAdmission } from "../../core/tool-scheduler/tool-admission.js";
 import { withToolAdmission } from "../../core/tool-scheduler/tool-admission.js";
 import type { ResourceAccess } from "../../core/tool-scheduler/resources.js";
 import type {
   Tool,
   ToolExecutionContext,
+  ToolExecutionEnvironment,
 } from "../../core/tool-scheduler/types.js";
-import {
-  canonicalizePathTarget,
-  canonicalizeResourcePath,
-  resolveToolPath,
-} from "../../utils/path-canonicalize.js";
-import { resolvePath, resolvePathForExisting } from "./context.js";
+import { resolveToolPath } from "../../utils/path-canonicalize.js";
 import { getStringParam } from "./params.js";
 
 const displayPath = Symbol("file access display path");
@@ -28,18 +23,28 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 async function readTarget(
-  context: ToolExecutionContext,
+  environment: ToolExecutionEnvironment,
   value: string,
 ): Promise<string> {
   try {
-    return await resolvePathForExisting(context, value);
+    return await environment.resolvePathForExisting(value);
   } catch (error) {
     if (!isMissing(error)) throw error;
     // A cooperating writer may own an as-yet missing target. Validate the
     // boundary now, and leave existence/content checks inside the resource lease.
-    const target = await canonicalizePathTarget(resolvePath(context, value));
-    return resolvePath(context, target);
+    const target = await environment.fs.targetPath(
+      environment.resolvePath(value),
+    );
+    return environment.resolvePath(target);
   }
+}
+
+function requireEnvironment(
+  context: ToolExecutionContext,
+): ToolExecutionEnvironment {
+  if (!context.environment)
+    throw new Error("File access requires a tool execution environment");
+  return context.environment;
 }
 
 export type FileReadOptions = Pick<ToolAdmission, "toolResultsReadOnly">;
@@ -72,25 +77,25 @@ export function withFileAccess(
       const value = input(params);
       // This permissive identity lookup tolerates targets created by predecessors.
       // Search uses a conservative tree until its actual position in the batch.
-      const lexical = context.environment
-        ? resolveToolPath(context.environment.workdir, value)
-        : resolvePath(context, value);
+      const environment = requireEnvironment(context);
+      const lexical = resolveToolPath(environment.workdir, value);
       return [
         resource(
-          await canonicalizeResourcePath(lexical),
+          await environment.fs.resourcePath(lexical),
           kind === "tree" || kind === "search",
         ),
       ];
     },
     async resolve(params, context: ToolExecutionContext) {
+      const environment = requireEnvironment(context);
       const target =
         kind === "write"
           ? await resolveWritablePreview(context, input(params))
-          : await readTarget(context, input(params));
+          : await readTarget(environment, input(params));
       const tree =
         kind === "tree" ||
         (kind === "search" &&
-          (await fs.stat(target).then(
+          (await environment.fs.stat(target).then(
             (stats) => stats.isDirectory(),
             (error: unknown) => {
               if (isMissing(error)) return true;

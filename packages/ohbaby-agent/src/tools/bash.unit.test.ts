@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import { formatToolResultContentForModel } from "../core/context/tool-metadata-projection.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -75,7 +76,7 @@ function createEnvironmentContext(
     kind: "host-local",
   },
 ): ToolExecutionContext {
-  const environment: ToolExecutionEnvironment = {
+  const environment: ToolExecutionEnvironment = createTestEnvironment({
     workdir: commandContext.cwd,
     resolvePath(inputPath: string): string {
       return `${this.workdir}/${inputPath}`;
@@ -89,7 +90,7 @@ function createEnvironmentContext(
     resolveCommandContext(): CommandContext {
       return commandContext;
     },
-  };
+  });
 
   return {
     callId: "call_1",

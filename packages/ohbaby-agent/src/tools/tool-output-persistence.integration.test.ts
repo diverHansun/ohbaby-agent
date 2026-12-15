@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -36,7 +37,7 @@ describe("tool display output persistence", () => {
       messageId: "message",
       sessionId: "child-session",
       signal: new AbortController().signal,
-      environment: {
+      environment: createTestEnvironment({
         workdir: workspace,
         resolvePath: (value): string => path.resolve(workspace, value),
         resolvePathForExisting: (value): Promise<string> =>
@@ -50,7 +51,7 @@ describe("tool display output persistence", () => {
         trustedRoots: (): readonly TrustedRoot[] => [
           { kind: "session-storage", path: storage },
         ],
-      },
+      }),
     };
   });
   afterEach(async () => {

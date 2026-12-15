@@ -1,6 +1,10 @@
 import type { BashPreparation } from "../../shell/execution.js";
 import type { CapacityKind } from "./concurrency.js";
-import { withResources, type ResourceAccess } from "./resources.js";
+import {
+  resourcePathFor,
+  withResources,
+  type ResourceAccess,
+} from "./resources.js";
 import type {
   Tool,
   ToolCategory,
@@ -70,7 +74,11 @@ export function withToolAdmission(tool: Tool, admission: ToolAdmission): Tool {
               resourceLease: lease,
             }),
           ),
-        { signal: context.signal, lease: context.resourceLease },
+        {
+          signal: context.signal,
+          lease: context.resourceLease,
+          resourcePath: resourcePathFor(context.environment),
+        },
       );
     };
   }

@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import { existsSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
@@ -15,13 +16,13 @@ import { createBashTool } from "../../../packages/ohbaby-agent/src/tools/bash.js
 import { Shell } from "../../../packages/ohbaby-agent/src/shell/index.js";
 
 function environment(root: string): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     workdir: root,
     resolvePath: (value) => path.resolve(root, value),
     resolvePathForExisting: (value) => fs.realpath(path.resolve(root, value)),
     resolvePathForWrite: (value) => Promise.resolve(path.resolve(root, value)),
     resolveCommandContext: () => ({ cwd: root, kind: "host-local" }),
-  };
+  });
 }
 const identity = {
   runId: "run",

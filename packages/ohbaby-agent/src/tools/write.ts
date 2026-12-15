@@ -13,6 +13,7 @@ import {
   WRITE_MAX_BYTES,
   DIFF_INPUT_MAX_BYTES,
 } from "./utils/mutation-budgets.js";
+import { resourcePathFor } from "../core/tool-scheduler/resources.js";
 import { withFileLock } from "./utils/file-locks.js";
 import {
   detectLineEnding,
@@ -171,7 +172,11 @@ export function createWriteTool(versions = new FileVersions()): Tool {
               },
             };
           },
-          { signal: context.signal, lease: context.resourceLease },
+          {
+            signal: context.signal,
+            lease: context.resourceLease,
+            resourcePath: resourcePathFor(context.environment),
+          },
         );
       },
     },

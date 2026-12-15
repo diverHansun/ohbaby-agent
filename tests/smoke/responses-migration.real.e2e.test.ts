@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../packages/ohbaby-agent/src/execution/testing.js";
 import { createRunModel } from "../../packages/ohbaby-agent/src/adapters/ui-runtime/run-model.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -271,13 +272,13 @@ function selectedProfiles(): readonly Profile[] {
 }
 
 function createEnvironment(workdir: string): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     workdir,
     resolvePath: (path) => `${workdir}/${path}`,
     resolvePathForExisting: (path) => Promise.resolve(`${workdir}/${path}`),
     resolvePathForWrite: (path) => Promise.resolve(`${workdir}/${path}`),
     resolveCommandContext: () => ({ cwd: workdir, kind: "host-local" }),
-  };
+  });
 }
 
 function createSystemPrompt(): SystemPromptProvider {

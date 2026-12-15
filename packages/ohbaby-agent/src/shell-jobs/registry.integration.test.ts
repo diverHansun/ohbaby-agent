@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import { createTaskTool } from "../tools/task.js";
 import { InMemoryShellJobStore, type ShellJobRecord } from "./store.js";
 import {
@@ -34,7 +35,7 @@ const fixtureShell = {
 
 function createContext(workdir: string): ToolExecutionContext {
   const commandContext = { cwd: workdir, env: {}, kind: "host-local" as const };
-  const environment: ToolExecutionEnvironment = {
+  const environment: ToolExecutionEnvironment = createTestEnvironment({
     workdir,
     resolvePath: (inputPath) => path.resolve(workdir, inputPath),
     resolvePathForExisting: (inputPath) =>
@@ -42,7 +43,7 @@ function createContext(workdir: string): ToolExecutionContext {
     resolvePathForWrite: (inputPath) =>
       Promise.resolve(path.resolve(workdir, inputPath)),
     resolveCommandContext: () => commandContext,
-  };
+  });
   return {
     callId: "call_1",
     environment,

@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../execution/testing.js";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,14 +63,14 @@ describe("adaptMcpTool", () => {
           messageId: "message",
           sessionId: "session",
           signal: new AbortController().signal,
-          environment: {
+          environment: createTestEnvironment({
             workdir: root,
             resolvePath: vi.fn(),
             resolvePathForExisting: vi.fn(),
             resolvePathForWrite: vi.fn(),
             resolveCommandContext: vi.fn(),
             trustedRoots: () => [{ kind: "session-storage", path: root }],
-          },
+          }),
         },
       );
       expect(saved.media).toBeUndefined();

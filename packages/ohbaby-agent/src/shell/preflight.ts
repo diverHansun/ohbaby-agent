@@ -1,6 +1,9 @@
 import path from "node:path";
 import os from "node:os";
-import { canonicalizePathTarget } from "../utils/path-canonicalize.js";
+import {
+  localPathQueries,
+  type PathQueries,
+} from "../utils/path-canonicalize.js";
 import { resolveSandboxPathArg } from "../sandbox/paths.js";
 import type {
   ShellAnalysisResult,
@@ -9,6 +12,7 @@ import type {
 
 export type ShellKind = "bash" | "zsh" | "sh" | "cmd" | "powershell";
 export interface ShellPreflightInput {
+  readonly files?: Pick<PathQueries, "targetPath">;
   readonly command: string;
   readonly cwd: string;
   readonly shellAnalysis: ShellAnalysisResult;
@@ -165,7 +169,7 @@ export async function preflightShellCommand(
       );
       return candidate === undefined
         ? undefined
-        : canonicalizePathTarget(candidate);
+        : (input.files ?? localPathQueries).targetPath(candidate);
     };
     // Only execution facts consume a downloaded file, never its output/path argument.
     if (command.executedScript) {

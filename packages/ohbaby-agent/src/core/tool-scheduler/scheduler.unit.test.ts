@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../execution/testing.js";
 import * as sessionStorage from "../../services/session-storage.js";
 import { guardToolOutput } from "./output-guard.js";
 import { toolResultBaseContent } from "./result-content.js";
@@ -80,7 +81,7 @@ function assertInside(root: string, candidate: string): void {
 }
 
 function createFakeEnvironment(root: string): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     workdir: root,
     resolvePath(inputPath: string): string {
       const resolved = path.resolve(root, inputPath);
@@ -110,7 +111,7 @@ function createFakeEnvironment(root: string): ToolExecutionEnvironment {
         kind: "host-local",
       };
     },
-  };
+  });
 }
 
 function createFakeEnvironmentWithPreflight(
@@ -288,7 +289,7 @@ describe("ToolScheduler", () => {
         callId,
         messageId: "message-" + callId,
         toolName: "write",
-        environment: sessionId === "A" ? a : b,
+        environment: createTestEnvironment(sessionId === "A" ? a : b),
         params: {
           file_path: path.join(workspace, sessionId),
           content: sessionId,
@@ -942,7 +943,7 @@ describe("ToolScheduler", () => {
 
   it("passes the runtime environment to tool execution", async () => {
     const { scheduler } = createScheduler();
-    const environment = {
+    const environment = createTestEnvironment({
       workdir: "D:/workspace/session_1",
       resolvePath(inputPath: string): string {
         return `${this.workdir}/${inputPath}`;
@@ -956,7 +957,7 @@ describe("ToolScheduler", () => {
       resolveCommandContext(): { readonly cwd: string; readonly kind: string } {
         return { cwd: this.workdir, kind: "host-local" };
       },
-    };
+    });
     scheduler.register(
       createTool({
         execute: (_params, context) => {
@@ -2568,21 +2569,25 @@ describe("ToolScheduler", () => {
       );
     }
 
-    const makeEnvironment = (workdir: string): ToolExecutionEnvironment => ({
-      workdir,
-      resolvePath(inputPath: string): string {
-        return `${workdir}/${inputPath}`;
-      },
-      resolvePathForExisting(inputPath: string): Promise<string> {
-        return Promise.resolve(`${workdir}/${inputPath}`);
-      },
-      resolvePathForWrite(inputPath: string): Promise<string> {
-        return Promise.resolve(`${workdir}/${inputPath}`);
-      },
-      resolveCommandContext(): { readonly cwd: string; readonly kind: string } {
-        return { cwd: workdir, kind: "host-local" };
-      },
-    });
+    const makeEnvironment = (workdir: string): ToolExecutionEnvironment =>
+      createTestEnvironment({
+        workdir,
+        resolvePath(inputPath: string): string {
+          return `${workdir}/${inputPath}`;
+        },
+        resolvePathForExisting(inputPath: string): Promise<string> {
+          return Promise.resolve(`${workdir}/${inputPath}`);
+        },
+        resolvePathForWrite(inputPath: string): Promise<string> {
+          return Promise.resolve(`${workdir}/${inputPath}`);
+        },
+        resolveCommandContext(): {
+          readonly cwd: string;
+          readonly kind: string;
+        } {
+          return { cwd: workdir, kind: "host-local" };
+        },
+      });
 
     await expect(
       scheduler.executeBatch({
@@ -3287,7 +3292,7 @@ describe("ToolScheduler", () => {
             };
       const call = {
         runId: "test_run",
-        environment,
+        environment: createTestEnvironment(environment),
         messageId: "message_1",
         sessionId: "session_1",
       };

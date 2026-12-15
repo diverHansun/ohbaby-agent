@@ -1,3 +1,4 @@
+import { localExecution } from "../../execution/index.js";
 import type { RunModel } from "../../core/run-model.js";
 import { mergeReasoningIntent, type ReasoningIntent } from "ohbaby-llm";
 import {
@@ -478,11 +479,15 @@ export class RunManager {
     try {
       if (preparationSignal?.aborted) cancelPreparation();
       record.abortController.signal.throwIfAborted();
-      const sandboxLease = await sandboxManager.acquire({
-        contextScopeId: record.options.contextScopeId,
-        sessionId: record.sessionId,
-        workdir: record.options.directory,
-      });
+      const execution = this.deps.execution ?? localExecution;
+      const sandboxLease = await sandboxManager.acquire(
+        {
+          contextScopeId: record.options.contextScopeId,
+          sessionId: record.sessionId,
+          workdir: record.options.directory,
+        },
+        execution.fs,
+      );
       record.sandboxLease = sandboxLease;
       if (
         record.options.scratchIsWorkingDirectory &&
@@ -498,6 +503,7 @@ export class RunManager {
       );
       record.abortController.signal.throwIfAborted();
       const context: RunContext = {
+        execution,
         agentInstanceId: record.options.agentInstanceId,
         runId: record.runId,
         sessionId: record.sessionId,

@@ -1,3 +1,5 @@
+import { localExecution } from "../../../packages/ohbaby-agent/src/execution/index.js";
+import { createTestLease } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import {
   createTestContextManager as createContextManager,
   TestLifecycle as Lifecycle,
@@ -224,7 +226,8 @@ describe("context improve-4.1 integration", () => {
       modelId: "fake-model",
       permissionProfileId: "interactive",
       runId: "run_roundtrip",
-      sandboxLease: {} as RunContext["sandboxLease"],
+      execution: localExecution,
+      sandboxLease: createTestLease("/repo"),
       sessionId: "session_roundtrip",
       triggerSource: "user",
     };

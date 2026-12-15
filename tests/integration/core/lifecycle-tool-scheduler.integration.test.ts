@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import {
   createTestContextManager as createContextManager,
   type TestContextManager as ContextManager,
@@ -233,7 +234,7 @@ function createSequentialFakeLLMClient(
 }
 
 function createEnvironment(workdir: string): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     workdir,
     resolvePath(inputPath: string): string {
       return `${workdir}/${inputPath}`;
@@ -247,7 +248,7 @@ function createEnvironment(workdir: string): ToolExecutionEnvironment {
     resolveCommandContext(): { readonly cwd: string; readonly kind: string } {
       return { cwd: workdir, kind: "host-local" };
     },
-  };
+  });
 }
 
 async function consumeLifecycle(

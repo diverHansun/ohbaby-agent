@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import {
   type TrustedRoot,
   resolveSessionToolResultsDir,
@@ -196,7 +197,10 @@ describe("Sandbox path boundaries", () => {
       expect(() => verifyToolResultsDirectorySync(lease)).toThrow();
       expect(await fs.readdir(owner)).toEqual([]);
       await fs.mkdir(root);
-      const controlled = createToolResultsReadEnvironment(lease, root);
+      const controlled = createToolResultsReadEnvironment(
+        createTestEnvironment(lease),
+        root,
+      );
       const existingParent = path.join(root, "existing");
       await fs.mkdir(existingParent);
       const physicalParent = await fs.realpath(existingParent);
