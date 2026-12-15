@@ -52,3 +52,13 @@ env -u CODEX_HOME VITEST_MIN_FORKS=1 VITEST_MAX_FORKS=4 pnpm test:contract
 2. **错误码契约**（已写入 `execution/types.ts` JSDoc）：非本机 `WorkspaceFiles` / `ExecutionBoundary` 需保留 Node 风格错误码（`ENOENT`、`EEXIST`、`ENOTDIR`、`ELOOP`）。
 3. **跨目标隔离（阶段 2B / 6）**：共享 `SandboxContext` 需绑定目标身份，进程级资源锁表的 `resourcePath` 需增加目标前缀，且 `RunManager` 组装根应改为显式传入执行能力而非默认本机。
 4. **本地隔离测试提示**：单独设置 `OHBABY_HOME` 不会隔离 macOS 默认数据库路径（`~/Library/Application Support/ohbaby/ohbaby.db`），后续实机联调需同时设置 `XDG_DATA_HOME` 或 `--db-path`。
+
+## 5.5 合并后复验
+
+2026-12-15 在 `main@68aa590b` 复验。与上次通过全仓检查的 `9e38425e` 相比，合并后的差异仅涉及本议题文档。此次按阶段 1 的范围复测。
+
+- `pnpm typecheck` 和 `pnpm build` 通过。
+- [04](04-test-and-acceptance.md) 所列目录加 `adapters/ui-persistent.integration.test.ts`，61 个文件、982 项通过。另跑 TUI 主链、会话恢复、撤销与 UI Runtime 的 Bash 清理，6 个文件、22 项通过。TUI 使用进程内真实后端和模拟模型，覆盖审批后 Write 实际落盘。
+- 用本次构建运行 `node scripts/run-compiled-web-e2e.mjs`，在隔离的本机 serve 中用 Chrome 提交两轮消息。脚本化模型触发真实 Read，工具面板显示成功并返回测试文件内容。刷新后会话地址不变，两轮回复和追问均只出现一次。UI、后端、诊断与清理检查均通过，进程和端口已释放。
+
+本次未重复全仓测试、真实云端模型调用或手工终端交互。
