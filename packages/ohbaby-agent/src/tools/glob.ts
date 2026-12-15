@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
   Tool,
@@ -12,13 +11,9 @@ import {
   ToolParameterError,
 } from "./utils/params.js";
 import { persistDisplayedOutput } from "./utils/output.js";
-import { resolvePathForExisting } from "./utils/context.js";
+import { requireEnvironment } from "./utils/context.js";
 import { DEFAULT_SEARCH_LIMIT, FILE_PATH_SCHEMA } from "./utils/text-files.js";
-import { resolveBundledRipgrepPath } from "./utils/ripgrep-search.js";
-import {
-  listFilesWithRipgrep,
-  normalizeGlobPattern,
-} from "./utils/ripgrep-files.js";
+import { normalizeGlobPattern } from "./utils/ripgrep-files.js";
 
 export function createGlobTool(options: FileReadOptions = {}): Tool {
   return withFileAccess(
@@ -63,12 +58,13 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
           integer: true,
           min: 1,
         });
-        const resolvedPath = await resolvePathForExisting(context, inputPath);
-        if (!(await fs.stat(resolvedPath)).isDirectory())
+        const environment = requireEnvironment(context);
+        const resolvedPath =
+          await environment.resolvePathForExisting(inputPath);
+        if (!(await environment.fs.stat(resolvedPath)).isDirectory())
           throw new ToolParameterError("Glob search root must be a directory.");
         const matches: string[] = [];
-        const scan = await listFilesWithRipgrep({
-          executablePath: resolveBundledRipgrepPath(),
+        const scan = await environment.search.glob({
           cwd: resolvedPath,
           pattern,
           includeIgnored: getBooleanParam(params, "include_ignored", false),

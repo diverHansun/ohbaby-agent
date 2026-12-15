@@ -10,8 +10,13 @@ import {
 } from "../core/tool-scheduler/index.js";
 import { createPermissionState } from "../permission/index.js";
 import { createBuiltinTools } from "../tools/index.js";
+import * as ripgrep from "../tools/utils/ripgrep-search.js";
 import { createTestEnvironment } from "./testing.js";
-import type { ToolExecutionEnvironment, WorkspaceFiles } from "./types.js";
+import type {
+  ToolExecutionEnvironment,
+  WorkspaceFiles,
+  WorkspaceSearch,
+} from "./types.js";
 import { redirectedFiles, watchHost } from "./workspace.test-utils.js";
 
 vi.mock("node:child_process", async (importOriginal) => ({
@@ -248,3 +253,129 @@ it("T4 checks image identity and size on the target and saves only the snapshot 
     path.basename(snapshot.path),
   ]);
 });
+
+it("T6 streams target matches, file summaries and paths without spawning local ripgrep", async () => {
+  const search: WorkspaceSearch = {
+    grep(input) {
+      expect(input.fileOnly).toBe(true);
+      expect(input.cwd).toBe(workdir);
+      expect(input.target).toBe(
+        path.join(workdir, input.onFileEnd ? "only.txt" : "same.txt"),
+      );
+      const stopReason = input.onFileEnd
+        ? input.onFileEnd(input.target, 2, 3)
+        : input.onMatch({
+            path: input.target,
+            text: "target B",
+            line: 2,
+            matchCount: 1,
+            matchStart: 0,
+          });
+      expect(stopReason).toBe("match-limit");
+      return Promise.resolve({
+        stopReason,
+        processExited: true,
+        binaryFileCount: 0,
+      });
+    },
+    glob(input) {
+      expect(input.cwd).toBe(workdir);
+      expect(input.includeIgnored).toBe(true);
+      expect(input.onPath("only.txt")).toBeUndefined();
+      const stopReason = input.onPath("same.txt");
+      expect(stopReason).toBe("match-limit");
+      return Promise.resolve({ stopReason, processExited: true });
+    },
+  };
+  environment = { ...environment, search };
+  const grep = await run("grep", {
+    path: "same.txt",
+    pattern: "target",
+    limit: 1,
+  });
+  expect(grep.output).toContain("same.txt:2: target B");
+  const count = await run("grep", {
+    path: "only.txt",
+    pattern: "target",
+    limit: 1,
+    output_mode: "count",
+  });
+  expect(count.output).toContain("only.txt: 2");
+  expect(count.metadata?.matchCount).toBe(3);
+  const glob = await run("glob", {
+    pattern: "*.txt",
+    limit: 1,
+    include_ignored: true,
+  });
+  expect(glob.output).toContain("only.txt");
+  expect(glob.output).not.toContain("same.txt");
+  for (const result of [grep, count, glob])
+    expect(result.metadata).toMatchObject({
+      count: 1,
+      stopReason: "match-limit",
+      scanComplete: false,
+    });
+});
+
+it.each(["grep", "glob"])(
+  "T6 reports a missing bundled executable as a %s error, never an empty scan",
+  async (tool) => {
+    vi.spyOn(ripgrep, "resolveBundledRipgrepPath").mockImplementation(() => {
+      throw new Error("missing bundled rg");
+    });
+    const result = await run(tool, { pattern: "needle" });
+    expect(result.status).toBe("error");
+    expect(result.error?.message).toContain("missing bundled rg");
+  },
+);
+
+it.each(["grep", "glob"])(
+  "T6 forwards cancellation during a %s stream",
+  async (toolName) => {
+    const controller = new AbortController();
+    const cleanup = vi.fn();
+    const stop = (signal: AbortSignal): never => {
+      controller.abort(new Error("cancel target search"));
+      signal.throwIfAborted();
+      throw new Error("Cancellation did not reach the target");
+    };
+    const search: WorkspaceSearch = {
+      grep(input) {
+        input.onMatch({
+          path: "only.txt",
+          line: 1,
+          text: "target",
+          matchCount: 1,
+          matchStart: 0,
+        });
+        return stop(input.signal);
+      },
+      glob(input) {
+        input.onPath("only.txt");
+        input.reportCleanup?.("in-progress");
+        try {
+          return stop(input.signal);
+        } finally {
+          input.reportCleanup?.("confirmed");
+        }
+      },
+    };
+    const tool = scheduler.get(toolName);
+    if (!tool) throw new Error("Missing tool");
+    await expect(
+      tool.execute(
+        { pattern: "target" },
+        {
+          sessionId: "session",
+          messageId: "message",
+          callId: "call",
+          environment: { ...environment, search },
+          signal: controller.signal,
+          reportCleanup: cleanup,
+        },
+      ),
+    ).rejects.toThrow("cancel target search");
+    if (toolName === "glob")
+      expect(cleanup.mock.calls).toEqual([["in-progress"], ["confirmed"]]);
+  },
+);
