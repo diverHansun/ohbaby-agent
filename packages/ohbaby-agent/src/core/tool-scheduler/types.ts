@@ -11,10 +11,14 @@ import type {
   PermissionStateStore,
 } from "../../permission/index.js";
 import type {
-  PreflightResult,
-  TrustedRoot,
-  TrustedRootKind,
-} from "../../sandbox/index.js";
+  ToolExecutionEnvironment,
+  BoundedRead,
+} from "../../execution/types.js";
+export type {
+  ToolCommandContext,
+  ToolCommandContextOptions,
+  ToolExecutionEnvironment,
+} from "../../execution/types.js";
 
 export type ToolCategory =
   | "readonly"
@@ -60,41 +64,6 @@ export interface ToolCallError {
   readonly details?: unknown;
 }
 
-export interface ToolCommandContext {
-  readonly kind: string;
-  readonly cwd: string;
-  readonly env?: Record<string, string>;
-  readonly commandPrefix?: readonly string[];
-}
-
-export interface ToolCommandContextOptions {
-  readonly fileAccess?: "none" | "workspace-ro" | "workspace-rw";
-}
-
-export interface ToolExecutionEnvironment {
-  readonly scopeKey?: string;
-  retain?(): () => void | Promise<void>;
-  readonly workdir: string;
-  containsTrustedPath?(absolutePath: string): boolean;
-  expectedReadIdentity?(resolvedPath: string): { dev: number; ino: number };
-  resolvePath(inputPath: string): string;
-  resolvePathForExisting(inputPath: string): Promise<string>;
-  resolvePathForWrite(inputPath: string): Promise<string>;
-  resolveCommandContext(
-    options?: ToolCommandContextOptions,
-  ): ToolCommandContext;
-  preflight?(
-    command: string,
-    shellKind: PreflightResult["shellKind"],
-  ): Promise<PreflightResult>;
-  trustPath?(input: {
-    readonly kind: TrustedRootKind;
-    readonly path: string;
-    readonly source?: string;
-  }): Promise<TrustedRoot>;
-  trustedRoots?(): readonly TrustedRoot[];
-}
-
 export interface FileHistoryRecorder {
   /** Called after version checks, under the same lock as the write and commit. */
   prepare(input: {
@@ -102,6 +71,7 @@ export interface FileHistoryRecorder {
     path: string;
     version: FileVersion | undefined;
     original?: Buffer | string;
+    readBounded: (input: Omit<BoundedRead, "signal">) => Promise<Uint8Array>;
   }): Promise<{
     commit(written: string): Promise<void>;
     discard(): Promise<void>;

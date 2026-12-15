@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../execution/testing.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -157,7 +158,7 @@ function approvals(): {
         runId: "run",
         messageId: "message",
         callId: `call_${String(next++)}`,
-        environment,
+        environment: createTestEnvironment(environment),
         toolName,
         params,
       });

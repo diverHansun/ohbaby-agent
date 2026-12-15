@@ -1,0 +1,190 @@
+import type { FileVersion } from "../tools/utils/file-versions.js";
+import type {
+  FileOpenOptions,
+  readWriteTarget,
+  writeTextFileAtomic,
+} from "../tools/utils/text-files.js";
+import type {
+  searchWithRipgrep,
+  SearchCompletion,
+} from "../tools/utils/ripgrep-search.js";
+import type {
+  listFilesWithRipgrep,
+  GlobProcessCompletion,
+} from "../tools/utils/ripgrep-files.js";
+import type { ProcessIdentity } from "../shell/process-identity.js";
+import type {
+  KillTreeResult as StopResult,
+  ProcessTreeState,
+} from "../shell/process.js";
+
+import type {
+  CommandContext as ToolCommandContext,
+  CommandContextOptions as ToolCommandContextOptions,
+  PreflightResult,
+  TrustedRoot,
+  TrustedRootKind,
+} from "../sandbox/index.js";
+
+export type { ToolCommandContext, ToolCommandContextOptions };
+
+/** Path resolution must preserve Node error codes, including ENOENT, EEXIST, ENOTDIR and ELOOP. */
+export interface ExecutionBoundary {
+  readonly scopeKey?: string;
+  retain?(): () => void | Promise<void>;
+  readonly workdir: string;
+  containsTrustedPath?(absolutePath: string): boolean;
+  expectedReadIdentity?(resolvedPath: string): { dev: number; ino: number };
+  resolvePath(inputPath: string): string;
+  resolvePathForExisting(inputPath: string): Promise<string>;
+  resolvePathForWrite(inputPath: string): Promise<string>;
+  resolveCommandContext(
+    options?: ToolCommandContextOptions,
+  ): ToolCommandContext;
+  preflight?(
+    command: string,
+    shellKind: PreflightResult["shellKind"],
+  ): Promise<PreflightResult>;
+  trustPath?(input: {
+    readonly kind: TrustedRootKind;
+    readonly path: string;
+    readonly source?: string;
+  }): Promise<TrustedRoot>;
+  trustedRoots?(): readonly TrustedRoot[];
+}
+
+export type {
+  FileVersion,
+  SearchCompletion,
+  GlobProcessCompletion,
+  StopResult,
+  ProcessTreeState,
+  ProcessIdentity,
+};
+export type {
+  RipgrepMatch,
+  SearchStopReason,
+} from "../tools/utils/ripgrep-search.js";
+
+export interface ToolExecutionEnvironment extends ExecutionBoundary {
+  readonly fs: WorkspaceFiles;
+  readonly search: WorkspaceSearch;
+  readonly process: WorkspaceProcess;
+}
+
+export type ExecutionCapabilities = Pick<
+  ToolExecutionEnvironment,
+  "fs" | "search" | "process"
+>;
+
+export interface FileType {
+  isDirectory(): boolean;
+  isFile(): boolean;
+  isSymbolicLink(): boolean;
+}
+export interface FileInfo extends FileType {
+  readonly dev: number;
+  readonly ino: number;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly version: FileVersion;
+}
+export interface DirectoryEntry extends FileType {
+  readonly name: string;
+}
+
+export interface PageRequest {
+  readonly filePath: string;
+  readonly expectedDeviceInode?: FileOpenOptions["expectedDeviceInode"];
+  readonly offset: number;
+  readonly limit: number;
+  readonly cursor?: string;
+  readonly signal: AbortSignal;
+}
+export interface FilePage {
+  readonly output: string;
+  readonly metadata: Record<string, unknown>;
+  /** Absent when this page did not observe content. */
+  readonly version?: FileVersion;
+}
+export interface BoundedRead extends FileOpenOptions {
+  readonly filePath: string;
+  readonly limit: number;
+  readonly label: string;
+  readonly signal?: AbortSignal;
+  readonly expected?: FileVersion;
+}
+export interface TargetRead {
+  readonly filePath: string;
+  readonly previewBudget: number;
+  readonly signal?: AbortSignal;
+}
+export type WriteTarget = Awaited<ReturnType<typeof readWriteTarget>>;
+export interface AtomicWrite {
+  readonly filePath: string;
+  readonly content: string | Uint8Array;
+  /** undefined requests exclusive creation. */
+  readonly previous: FileVersion | undefined;
+  readonly signal?: AbortSignal;
+  readonly mode?: number;
+}
+export type WriteResult = Awaited<ReturnType<typeof writeTextFileAtomic>>;
+
+/** Non-local implementations must preserve the same Node error codes as ExecutionBoundary. */
+export interface WorkspaceFiles {
+  realpath(path: string): Promise<string>;
+  targetPath(path: string): Promise<string>;
+  /** Lock identity only. Never open a file by this key. */
+  resourcePath(path: string): Promise<string>;
+  stat(path: string, options?: { noFollow?: boolean }): Promise<FileInfo>;
+  mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
+  readdir(path: string): Promise<DirectoryEntry[]>;
+  readPage(input: PageRequest): Promise<FilePage>;
+  readBounded(input: BoundedRead): Promise<Uint8Array>;
+  readWriteTarget(input: TargetRead): Promise<WriteTarget>;
+  writeAtomic(input: AtomicWrite): Promise<WriteResult>;
+}
+
+export type GrepRequest = Omit<
+  Parameters<typeof searchWithRipgrep>[0],
+  "executablePath"
+>;
+export type GlobRequest = Omit<
+  Parameters<typeof listFilesWithRipgrep>[0],
+  "executablePath"
+>;
+export interface WorkspaceSearch {
+  grep(input: GrepRequest): Promise<SearchCompletion>;
+  glob(input: GlobRequest): Promise<GlobProcessCompletion>;
+}
+
+export interface PreparedCommand {
+  readonly file: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+export interface LocalProcessIdentity {
+  readonly pid: number;
+  readonly pgid: number | null;
+  readIdentity(): Promise<ProcessIdentity>;
+}
+export interface ProcessEvents {
+  stdout(chunk: Uint8Array): void;
+  stderr(chunk: Uint8Array): void;
+  error(error: Error, source: "spawn" | "stdin" | "stdout" | "stderr"): void;
+  exit(code: number | null, signal: string | null): void;
+  close(code: number | null, signal: string | null): void;
+}
+export interface ProcessHandle {
+  readonly local?: LocalProcessIdentity;
+  observe(events: ProcessEvents): void;
+  /** Request output shutdown. The observer must still receive close eventually. */
+  closeOutput(): void;
+  /** Settle within a bounded time, reporting unconfirmed if the tree may still be alive. */
+  stop(): Promise<StopResult>;
+  probeTree(): ProcessTreeState;
+}
+export interface WorkspaceProcess {
+  spawn(input: PreparedCommand): ProcessHandle;
+}

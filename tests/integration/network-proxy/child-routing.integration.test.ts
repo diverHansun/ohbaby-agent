@@ -15,7 +15,6 @@ import { createGrepTool } from "../../../packages/ohbaby-agent/src/tools/grep.js
 import { createHostLocalEnvironment } from "../../../packages/ohbaby-agent/src/adapters/ui-runtime/host-local-environment.js";
 import { createBashTool } from "../../../packages/ohbaby-agent/src/tools/bash.js";
 import { ShellJobRegistry } from "../../../packages/ohbaby-agent/src/shell-jobs/registry.js";
-import { Shell } from "../../../packages/ohbaby-agent/src/shell/index.js";
 import type { ToolExecutionContext } from "../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
 import { McpClient } from "../../../packages/ohbaby-agent/src/mcp/index.js";
 import {
@@ -117,7 +116,10 @@ function context(
       messageId: "message",
       callId: `call-${sessionId}`,
     },
-    resolveCommandContext: () => ({ cwd: tmpdir(), env, kind: "host-local" }),
+    environment: {
+      ...createHostLocalEnvironment(tmpdir()),
+      resolveCommandContext: () => ({ cwd: tmpdir(), env, kind: "host-local" }),
+    },
   };
 }
 function bash(registry?: ShellJobRegistry): ReturnType<typeof createBashTool> {
@@ -125,7 +127,6 @@ function bash(registry?: ShellJobRegistry): ReturnType<typeof createBashTool> {
     registry,
     shell: {
       acceptable: () => shell,
-      killTree: (child) => Shell.killTree(child),
     },
   });
 }
@@ -240,9 +241,7 @@ describe("installed proxy to real child network clients", () => {
       readSystem: () => Promise.resolve(settings),
     });
     cleanups.push(() => installation.dispose());
-    const registry = new ShellJobRegistry({
-      killTree: (child) => Shell.killTree(child),
-    });
+    const registry = new ShellJobRegistry();
     const tool = bash(registry);
     const background = await tool.execute(
       {
@@ -421,9 +420,7 @@ describe("installed proxy to real child network clients", () => {
               });
       const installation = await installSystemProxy({ env: {}, readSystem });
       cleanups.push(() => installation.dispose());
-      const registry = new ShellJobRegistry({
-        killTree: (child) => Shell.killTree(child),
-      });
+      const registry = new ShellJobRegistry();
       await expect(
         bash(registry).execute({ command: "echo started" }, context()),
       ).rejects.toThrow(/Child process proxy configuration unavailable/);

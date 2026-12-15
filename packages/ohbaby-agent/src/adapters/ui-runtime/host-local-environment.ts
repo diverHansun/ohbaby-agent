@@ -1,8 +1,15 @@
-import { resolveToolPath } from "../../utils/path-canonicalize.js";
+import {
+  resolveToolPath,
+  type PathQueries,
+} from "../../utils/path-canonicalize.js";
 import { realpathSync } from "node:fs";
-import fs from "node:fs/promises";
+import {
+  localCommandContext,
+  localExecution,
+  localFiles,
+  type ToolExecutionEnvironment,
+} from "../../execution/index.js";
 import path from "node:path";
-import type { ToolExecutionEnvironment } from "../../core/tool-scheduler/index.js";
 import {
   AdapterRegistry,
   HostLocalAdapter,
@@ -90,6 +97,7 @@ export function createHostLocalEnvironment(
   const root = realpathExistingDirectory(path.resolve(workdir));
 
   return {
+    ...localExecution,
     workdir: root,
     resolvePath(inputPath: string): string {
       return assertInsideWorkdir(
@@ -99,32 +107,29 @@ export function createHostLocalEnvironment(
       );
     },
     async resolvePathForExisting(inputPath: string): Promise<string> {
-      const resolved = await fs.realpath(resolveToolPath(root, inputPath));
+      const resolved = await localFiles.realpath(
+        resolveToolPath(root, inputPath),
+      );
       return assertInsideWorkdir(root, inputPath, resolved);
     },
     async resolvePathForWrite(inputPath: string): Promise<string> {
       const target = resolveToolPath(root, inputPath);
-      const realParent = await fs.realpath(path.dirname(target));
-      const resolved = path.join(realParent, path.basename(target));
+      const resolved = await localFiles.targetPath(target);
       return assertInsideWorkdir(root, inputPath, resolved);
     },
-    resolveCommandContext(): { readonly cwd: string; readonly kind: string } {
-      return {
-        cwd: root,
-        kind: "host-local",
-      };
-    },
+    resolveCommandContext: () => localCommandContext(root),
   };
 }
 
 export function createHostLocalSandboxManager(
-  workdir = process.cwd(),
+  workdir?: string,
   options: Pick<
     SandboxManagerOptions,
     "initialTrustedRoots" | "onInitialTrustedRootsError"
   > = {},
 ): HostLocalSandboxManager {
-  const fallbackWorkdir = createHostLocalEnvironment(workdir).workdir;
+  let fallbackWorkdir =
+    workdir === undefined ? undefined : path.resolve(workdir);
   const registry = new AdapterRegistry();
   registry.register(new HostLocalAdapter());
   const manager = new SandboxManager({ adapterRegistry: registry, ...options });
@@ -156,9 +161,10 @@ export function createHostLocalSandboxManager(
   async function ensureScopedWorkdir(
     input: SandboxScopeInput,
     nextWorkdir: string,
+    files: PathQueries = localFiles,
   ): Promise<void> {
     const scope = normalizeSandboxScope(input);
-    const resolvedWorkdir = createHostLocalEnvironment(nextWorkdir).workdir;
+    const resolvedWorkdir = await files.targetPath(nextWorkdir);
     const existing = manager.getContext(scope);
     if (existing && path.resolve(existing.workdir) !== resolvedWorkdir) {
       if (existing.leaseCount > 0) {
@@ -169,6 +175,7 @@ export function createHostLocalSandboxManager(
       await manager.destroyContext(scope);
     }
     await manager.ensureContext(scope, {
+      files,
       adapterId: "host-local",
       workdir: resolvedWorkdir,
     });
@@ -179,7 +186,10 @@ export function createHostLocalSandboxManager(
       return input.workdir;
     }
     const scope = normalizeSandboxScope(input);
-    return sessionWorkdirs.get(scope.sessionId) ?? fallbackWorkdir;
+    return (
+      sessionWorkdirs.get(scope.sessionId) ??
+      (fallbackWorkdir ??= process.cwd())
+    );
   }
 
   return {
@@ -203,13 +213,16 @@ export function createHostLocalSandboxManager(
       });
     },
 
-    async acquire(input: SandboxAcquireTarget): Promise<SandboxLease> {
+    async acquire(
+      input: SandboxAcquireTarget,
+      files: PathQueries = localFiles,
+    ): Promise<SandboxLease> {
       const scope = normalizeSandboxScope(input);
       await waitForSessionOperation(scope.sessionId);
       await withOperation(scope.scopeKey, async () => {
-        await ensureScopedWorkdir(scope, workdirForAcquire(input));
+        await ensureScopedWorkdir(scope, workdirForAcquire(input), files);
       });
-      return await manager.acquire(scope);
+      return await manager.acquire(scope, files);
     },
 
     release(lease: SandboxLease): Promise<void> {

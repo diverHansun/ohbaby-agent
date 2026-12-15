@@ -1,5 +1,4 @@
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
-import fs from "node:fs/promises";
 import type {
   Tool,
   ToolExecutionResult,
@@ -10,7 +9,7 @@ import {
   getStringArrayParam,
 } from "./utils/params.js";
 import { persistDisplayedOutput } from "./utils/output.js";
-import { resolvePathForExisting } from "./utils/context.js";
+import { requireEnvironment } from "./utils/context.js";
 import { DEFAULT_SEARCH_LIMIT, FILE_PATH_SCHEMA } from "./utils/text-files.js";
 
 export function createListTool(options: FileReadOptions = {}): Tool {
@@ -51,8 +50,10 @@ export function createListTool(options: FileReadOptions = {}): Tool {
           integer: true,
           min: 1,
         });
-        const resolvedPath = await resolvePathForExisting(context, inputPath);
-        const entries = await fs.readdir(resolvedPath, { withFileTypes: true });
+        const environment = requireEnvironment(context);
+        const resolvedPath =
+          await environment.resolvePathForExisting(inputPath);
+        const entries = await environment.fs.readdir(resolvedPath);
         const visible = entries
           .filter(
             (entry) =>

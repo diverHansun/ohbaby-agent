@@ -4,50 +4,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolExecutionContext } from "../core/tool-scheduler/index.js";
+import { createFileTestContext as createTestContext } from "../execution/testing.js";
 import { createReadTool } from "./read.js";
-
-interface TestContext extends ToolExecutionContext {
-  existingCalls: number;
-  resolvePath(inputPath: string): string;
-  resolvePathForExisting(inputPath: string): Promise<string>;
-  resolvePathForWrite(inputPath: string): Promise<string>;
-}
-
-function assertInside(root: string, candidate: string): void {
-  const relative = path.relative(root, candidate);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error(`Path escapes workspace: ${candidate}`);
-  }
-}
-
-function createTestContext(root: string): TestContext {
-  return {
-    callId: "call_1",
-    existingCalls: 0,
-    messageId: "message_1",
-    sessionId: "session_1",
-    signal: new AbortController().signal,
-    resolvePath(inputPath: string): string {
-      const resolved = path.resolve(root, inputPath);
-      assertInside(root, resolved);
-      return resolved;
-    },
-    async resolvePathForExisting(inputPath: string): Promise<string> {
-      this.existingCalls += 1;
-      const resolved = await fs.realpath(path.resolve(root, inputPath));
-      assertInside(root, resolved);
-      return resolved;
-    },
-    async resolvePathForWrite(inputPath: string): Promise<string> {
-      const target = path.resolve(root, inputPath);
-      const realParent = await fs.realpath(path.dirname(target));
-      const resolved = path.join(realParent, path.basename(target));
-      assertInside(root, resolved);
-      return resolved;
-    },
-  };
-}
 
 async function writeFile(
   root: string,
@@ -197,6 +155,7 @@ describe("read file tool", () => {
     const content = "汉😀z".repeat(18_000);
     await writeFile(tempRoot, "long.txt", "\uFEFF" + content + "\r\nend");
     const context = createTestContext(tempRoot);
+    const existing = vi.spyOn(context.environment, "resolvePathForExisting");
     let cursor: unknown;
     let delivered = "";
     let pages = 0;
@@ -221,7 +180,7 @@ describe("read file tool", () => {
     } while (cursor);
     expect(delivered).toBe(content);
     expect(pages).toBeGreaterThan(2);
-    expect(context.existingCalls).toBe(pages);
+    expect(existing).toHaveBeenCalledTimes(pages * 2);
   });
 
   it("rejects stale and malformed cursors and conflicting offsets", async () => {
@@ -399,7 +358,7 @@ describe("read file tool", () => {
       { file_path: "permission.txt", limit: 1 },
       context,
     );
-    context.resolvePathForExisting = (): Promise<string> =>
+    context.environment.resolvePathForExisting = (): Promise<string> =>
       Promise.reject(new Error("Permission denied"));
     await expect(
       createReadTool().execute(

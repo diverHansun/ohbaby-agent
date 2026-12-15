@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createBus } from "../../../packages/ohbaby-agent/src/bus/index.js";
@@ -338,7 +339,7 @@ const actualCall = {
 };
 
 function externalEnvironment(): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     workdir: "/workspace",
     resolvePath: (value) => path.resolve("/workspace", value),
     resolvePathForExisting: async (value) => path.resolve("/workspace", value),
@@ -359,7 +360,7 @@ function externalEnvironment(): ToolExecutionEnvironment {
       sensitivePaths: [],
       shellKind: "bash",
     }),
-  };
+  });
 }
 
 const approvalKinds = [
@@ -488,7 +489,7 @@ describe("tool approval execution identity and cancellation", () => {
       const fixture = permissionFixture();
       const execute = vi.fn(() => ({ output: "executed" }));
       const bash = createBashTool({
-        shell: { acceptable: () => "/bin/bash", killTree: vi.fn() },
+        shell: { acceptable: () => "/bin/bash" },
       });
       vi.spyOn(bash, "execute").mockImplementation(execute);
       fixture.scheduler.register(bash);

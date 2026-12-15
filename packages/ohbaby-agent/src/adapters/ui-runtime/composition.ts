@@ -98,6 +98,9 @@ import {
 } from "../../core/tool-scheduler/index.js";
 import {
   externalPermissionAskPattern,
+  localPathQueries,
+} from "../../utils/path-canonicalize.js";
+import {
   isOutsideWorkdir,
   isOutsideWriteTrustedEnvironment,
 } from "../../core/tool-scheduler/scheduler.js";
@@ -106,7 +109,6 @@ import type {
   PermissionManager,
   PermissionStateStore,
 } from "../../permission/index.js";
-import { Shell } from "../../shell/index.js";
 import {
   createInMemorySessionManager,
   SessionEvent,
@@ -925,8 +927,6 @@ export async function createUiRuntimeComposition(
     ownerId: options.subagentOwnerId,
     readProcessIdentity,
     terminationManagesObservation: true,
-    killTree: (child): ReturnType<typeof Shell.killTree> =>
-      Shell.killTree(child),
   });
 
   async function ensureRootSession(input: {
@@ -1887,7 +1887,10 @@ export async function createUiRuntimeComposition(
             category: "dangerous",
             params: {
               path: file,
-              pattern: await externalPermissionAskPattern(file),
+              pattern: await externalPermissionAskPattern(
+                file,
+                localPathQueries,
+              ),
             },
           },
           state,

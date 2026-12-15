@@ -11,13 +11,13 @@ import type {
 import { withToolAdmission } from "../core/tool-scheduler/tool-admission.js";
 import { createPermissionState } from "../permission/index.js";
 import { createHostLocalEnvironment } from "../adapters/ui-runtime/host-local-environment.js";
-import { createBashTool } from "./bash.js";
-import { ShellJobRegistry } from "../shell-jobs/registry.js";
+import { createBashFixture as createBashTool } from "../execution/process.test-utils.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../execution/process.test-utils.js";
 import { InMemoryShellJobStore } from "../shell-jobs/store.js";
 
 class Child extends EventEmitter {
   readonly pid = 424242;
-  readonly stdin = { end: vi.fn() };
+  readonly stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
   readonly stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   readonly stderr = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   stopped = false;

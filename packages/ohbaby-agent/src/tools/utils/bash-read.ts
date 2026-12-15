@@ -1,9 +1,7 @@
-import fs from "node:fs/promises";
 import path from "node:path";
-import type { ToolExecutionContext } from "../../core/tool-scheduler/index.js";
+import type { ToolExecutionEnvironment } from "../../core/tool-scheduler/index.js";
 import type { ShellAnalysisResult } from "../../shell/analysis/types.js";
-import { resolvePathForExisting } from "./context.js";
-import { fileVersion, type FileVersion } from "./file-versions.js";
+import type { FileVersion } from "./file-versions.js";
 
 // Best-effort observation, never a restriction on what bash may execute.
 export function simpleReadPath(
@@ -66,17 +64,16 @@ export function simpleReadPath(
 }
 
 export async function observeShellFile(
-  context: ToolExecutionContext,
+  environment: ToolExecutionEnvironment,
   cwd: string,
   file: string,
 ): Promise<{ path: string; version: FileVersion } | undefined> {
   try {
-    const target = await resolvePathForExisting(
-      context,
+    const target = await environment.resolvePathForExisting(
       path.resolve(cwd, file),
     );
-    const stat = await fs.stat(target, { bigint: true });
-    if (stat.isFile()) return { path: target, version: fileVersion(stat) };
+    const stat = await environment.fs.stat(target);
+    if (stat.isFile()) return { path: target, version: stat.version };
   } catch {
     // Running the original shell command remains possible when observation fails.
   }

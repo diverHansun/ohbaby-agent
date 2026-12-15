@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -456,14 +457,14 @@ it("T8 spills a long page through the scheduler with the pagination header still
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "ohbaby-history-output-")),
   );
-  const environment: ToolExecutionEnvironment = {
+  const environment: ToolExecutionEnvironment = createTestEnvironment({
     workdir: root,
     resolvePath: (p) => resolve(root, p),
     resolvePathForExisting: (p) => Promise.resolve(resolve(root, p)),
     resolvePathForWrite: (p) => Promise.resolve(resolve(root, p)),
     resolveCommandContext: () => ({ cwd: root, env: {}, kind: "local" }),
     trustedRoots: () => [{ kind: "session-storage", path: root }],
-  };
+  });
   try {
     const result = await execute(
       { action: "read", limit: 40 },

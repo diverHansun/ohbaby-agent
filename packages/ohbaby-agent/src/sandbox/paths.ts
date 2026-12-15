@@ -2,7 +2,6 @@ import os from "node:os";
 import path from "node:path";
 import type { ShellKind } from "../shell/index.js";
 import { classifyShellPathPattern } from "../shell/path-patterns.js";
-import { canonicalizePathTarget } from "../utils/path-canonicalize.js";
 import {
   msysPathToWindowsPath,
   stripMatchingQuotes,
@@ -38,12 +37,6 @@ function expandKnownHomeVariable(target: string): string | undefined {
   }
 
   return undefined;
-}
-
-export async function canonicalizeSandboxPath(
-  inputPath: string,
-): Promise<string> {
-  return canonicalizePathTarget(inputPath);
 }
 
 export function resolveSandboxPathArg(input: {

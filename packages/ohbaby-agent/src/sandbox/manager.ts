@@ -1,5 +1,8 @@
 import path from "node:path";
-import { canonicalizePathTarget } from "../utils/path-canonicalize.js";
+import {
+  localPathQueries,
+  type PathQueries,
+} from "../utils/path-canonicalize.js";
 import { SandboxAdapterError } from "./errors.js";
 import {
   SandboxContextAlreadyExistsError,
@@ -100,15 +103,17 @@ export class SandboxManager implements SandboxManagerPort {
           },
         );
       }
+      const files = options.files ?? localPathQueries;
       const handle = await adapter.create({
+        files,
         contextScopeId: scope.contextScopeId,
         scopeKey: scope.scopeKey,
         sessionId: scope.sessionId,
         workdir: path.resolve(options.workdir),
       });
-      const workdir = await canonicalizePathTarget(handle.workdir);
+      const workdir = await files.targetPath(handle.workdir);
       const capabilities = freezeCapabilities(adapter.getCapabilities(handle));
-      const trustedRoots = await TrustedRootRegistry.create(workdir);
+      const trustedRoots = TrustedRootRegistry.create(workdir);
       const context: InternalSandboxContext = {
         adapter,
         adapterId,
@@ -160,7 +165,10 @@ export class SandboxManager implements SandboxManagerPort {
     return context;
   }
 
-  async acquire(input: SandboxAcquireTarget): Promise<SandboxLease> {
+  async acquire(
+    input: SandboxAcquireTarget,
+    files: PathQueries = localPathQueries,
+  ): Promise<SandboxLease> {
     const scope = normalizeSandboxScope(input);
     const context = this.activeContext(scope.scopeKey);
 
@@ -168,7 +176,7 @@ export class SandboxManager implements SandboxManagerPort {
     if (this.options.initialTrustedRoots) {
       try {
         const initial = await this.options.initialTrustedRoots(scope);
-        trustedRoots = await trustedRoots.withInitialRoots(initial);
+        trustedRoots = await trustedRoots.withInitialRoots(initial, files);
       } catch (error) {
         try {
           this.options.onInitialTrustedRootsError?.(error, scope);
@@ -184,6 +192,7 @@ export class SandboxManager implements SandboxManagerPort {
     context.leaseCount += 1;
     this.leases.set(leaseId, context);
     return createSandboxLease({
+      files,
       context,
       trustedRoots,
       leaseId,

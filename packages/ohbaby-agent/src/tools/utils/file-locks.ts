@@ -1,10 +1,13 @@
 import {
   withResources,
+  type ResourceOptions,
   type ResourceLease,
 } from "../../core/tool-scheduler/resources.js";
 
-export interface FileLockOptions {
-  readonly signal?: AbortSignal;
+export interface FileLockOptions extends Pick<
+  ResourceOptions,
+  "signal" | "resourcePath"
+> {
   readonly lease?: ResourceLease;
 }
 

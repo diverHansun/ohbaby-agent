@@ -159,3 +159,29 @@ async function resourcePath(
   }
   return path.join(current, ...parts);
 }
+
+/** Only filesystem facts needed to check sandbox boundaries and command paths. */
+export interface PathQueries {
+  realpath(path: string): Promise<string>;
+  targetPath(path: string): Promise<string>;
+  stat(path: string): Promise<{ isDirectory(): boolean }>;
+}
+
+export const localPathQueries: PathQueries = {
+  realpath: (path) => fs.realpath(path),
+  targetPath: canonicalizePathTarget,
+  stat: (path) => fs.stat(path),
+};
+
+export async function externalPermissionAskPattern(
+  absolutePath: string,
+  files: Pick<PathQueries, "stat">,
+): Promise<string> {
+  try {
+    if ((await files.stat(absolutePath)).isDirectory())
+      return path.join(absolutePath, "**");
+  } catch {
+    // Missing or unreadable paths fall back to their parent directory.
+  }
+  return path.join(path.dirname(absolutePath), "**");
+}

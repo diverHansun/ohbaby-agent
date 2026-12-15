@@ -2,7 +2,6 @@ import type { FileVersions } from "./utils/file-versions.js";
 import { simpleReadPath, observeShellFile } from "./utils/bash-read.js";
 import { sliceHeadSafe } from "../utils/truncate.js";
 import { isShellTrustedRootKind } from "../sandbox/trusted-roots.js";
-import { sessionGitEnvironment } from "../paths/index.js";
 import { mergeChildProxyEnvironment } from "../utils/network-proxy/child-environment.js";
 import { prepareToolOutputDirectory } from "../services/session-storage.js";
 import { withToolAdmission } from "../core/tool-scheduler/tool-admission.js";
@@ -11,11 +10,6 @@ import {
   DEFAULT_FOREGROUND_WAIT_MS,
   MAX_FOREGROUND_WAIT_MS,
 } from "../config/tools/shell/index.js";
-import type {
-  ChildProcess,
-  SpawnOptionsWithoutStdio,
-} from "node:child_process";
-import { spawn as nodeSpawn } from "node:child_process";
 import type {
   Tool,
   ToolExecutionResult,
@@ -28,14 +22,12 @@ import {
   Shell,
 } from "../shell/index.js";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
-import { manageWithWindowsJob } from "../shell/process.js";
-import { loadWindowsJobApi } from "../shell/windows-job.js";
+import { localCommandContext, localExecution } from "../execution/local.js";
 import type { BashPreparation } from "../shell/execution.js";
 import { preflightSandboxShellAnalysis } from "../sandbox/preflight.js";
 import { resolveCommandContext } from "./utils/context.js";
 import {
   ShellJobRegistry,
-  type ShellJobRegistryOptions,
   type ShellJobSnapshot,
 } from "../shell-jobs/registry.js";
 import {
@@ -50,16 +42,7 @@ const MAX_BACKGROUND_TIMEOUT_MS = 86_400_000;
 
 export interface BashShell {
   acceptable(): string;
-  killTree(
-    process: ChildProcess,
-  ): ReturnType<ShellJobRegistryOptions["killTree"]>;
 }
-
-export type SpawnCommand = (
-  file: string,
-  args: readonly string[],
-  options: SpawnOptionsWithoutStdio,
-) => ChildProcess;
 
 export interface BashToolOptions {
   readonly fileVersions?: FileVersions;
@@ -67,16 +50,7 @@ export interface BashToolOptions {
   readonly defaultForegroundWaitMs?: number;
   readonly preflight?: typeof preflightShellCommand;
   readonly shell?: BashShell;
-  readonly spawn?: SpawnCommand;
   readonly registry?: ShellJobRegistry;
-}
-
-function spawnProcess(
-  file: string,
-  args: readonly string[],
-  options: SpawnOptionsWithoutStdio,
-): ChildProcess {
-  return nodeSpawn(file, [...args], options);
 }
 
 function stateEnvironment(input: {
@@ -87,7 +61,7 @@ function stateEnvironment(input: {
   readonly sessionId: string;
   readonly shellPath: string;
 }): NodeJS.ProcessEnv {
-  return sessionGitEnvironment(input.cwd, {
+  return {
     ...mergeChildProxyEnvironment(
       {
         ...process.env,
@@ -102,11 +76,7 @@ function stateEnvironment(input: {
     OHBABY_MESSAGE_ID: input.messageId,
     OHBABY_SESSION_ID: input.sessionId,
     OHBABY_WORKDIR: input.cwd,
-  });
-}
-
-function shouldDetach(): boolean {
-  return process.platform !== "win32";
+  };
 }
 
 function throwIfCancelled(signal: AbortSignal): void {
@@ -122,20 +92,20 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     options.defaultForegroundWaitMs ?? DEFAULT_FOREGROUND_WAIT_MS;
   const runPreflight = options.preflight ?? preflightShellCommand;
   const shell = options.shell ?? Shell;
-  const spawn = options.spawn ?? spawnProcess;
   const registry =
     options.registry ??
-    new ShellJobRegistry({
-      terminationManagesObservation: shell === Shell,
-      killTree: (child): ReturnType<ShellJobRegistryOptions["killTree"]> =>
-        shell.killTree(child),
-    });
+    new ShellJobRegistry({ terminationManagesObservation: true });
 
   function commandContextFor(
     context: ToolExecutionContext,
+    preparedCwd?: string,
   ): ReturnType<typeof resolveCommandContext> {
+    if (!context.environment && context.owner)
+      throw new Error(
+        "Bash requires a tool execution environment for a managed run.",
+      );
     if (!context.environment && !("resolveCommandContext" in context))
-      return { cwd: process.cwd(), kind: "host-local" };
+      return localCommandContext(preparedCwd);
     return resolveCommandContext(context);
   }
   async function prepareShell(
@@ -152,11 +122,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       commandContext.cwd,
     );
     const shellPreflight = await runPreflight({
+      files: context.environment?.fs,
       command,
       cwd: commandContext.cwd,
       shellAnalysis,
     });
     const sandboxPreflight = await preflightSandboxShellAnalysis({
+      files: context.environment?.fs,
       shellAnalysis,
       workdir: commandContext.cwd,
       sessionRoots: context.environment?.trustedRoots?.(),
@@ -340,7 +312,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           throw new Error(
             "Bash command differs from its prepared original command.",
           );
-        const commandContext = commandContextFor(context);
+        const commandContext = commandContextFor(context, binding.cwd);
         const shellPath = binding.shell;
         const shellKind = detectShellKind(shellPath);
         const args = binding.args;
@@ -353,11 +325,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         const outputDirectory = await prepareToolOutputDirectory(
           context.environment,
         );
+        const environment = context.environment;
         const readPath = !runInBackground ? binding.readPath : undefined;
-        const before = readPath
-          ? await observeShellFile(context, binding.cwd, readPath)
-          : undefined;
-        const release = context.environment?.retain?.();
+        const before =
+          readPath && environment
+            ? await observeShellFile(environment, binding.cwd, readPath)
+            : undefined;
+        const release = environment?.retain?.();
         let snapshot: ShellJobSnapshot;
         const releaseOwnership = { registry: false };
         try {
@@ -391,21 +365,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             release,
             reportCleanup: context.reportCleanup,
             reportCleanupError: context.reportCleanupError,
-            child: (): ChildProcess => {
-              throwIfCancelled(context.signal);
-              // Load the native library first: its first load can outlast a short
-              // command, which would widen the spawn-to-assign window.
-              if (process.platform === "win32") loadWindowsJobApi();
-              const child = spawn(spawnFile, spawnArgs, {
+            spawn: () =>
+              (environment ?? localExecution).process.spawn({
+                file: spawnFile,
+                args: spawnArgs,
                 cwd: binding.cwd,
-                detached: shouldDetach(),
                 env,
-                windowsHide: true,
-              });
-              // Attach immediately after spawn; this does not suspend the child.
-              manageWithWindowsJob(child);
-              return child;
-            },
+              }),
             contextScopeId: context.contextScopeId,
             metadata: {
               ...binding.metadata,
@@ -463,13 +429,18 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         let observedReadPath: string | undefined;
         if (
           readPath &&
+          environment &&
           before &&
           result.status === "completed" &&
           result.metadata.outputComplete === true &&
           !result.truncated &&
           (Number(outputBytes) > 0 || before.version[2] === "0")
         ) {
-          const after = await observeShellFile(context, binding.cwd, readPath);
+          const after = await observeShellFile(
+            environment,
+            binding.cwd,
+            readPath,
+          );
           if (
             after?.path === before.path &&
             before.version.every((field, i) => field === after.version[i])

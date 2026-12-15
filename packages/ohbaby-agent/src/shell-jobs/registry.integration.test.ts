@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import { createTaskTool } from "../tools/task.js";
 import { InMemoryShellJobStore, type ShellJobRecord } from "./store.js";
 import {
@@ -10,16 +11,16 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn, type ChildProcess } from "node:child_process";
+import { readProcessIdentity } from "../shell/process-identity.js";
+import { spawnLocalProcess } from "../execution/local-process.js";
+import type { ProcessHandle } from "../execution/types.js";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type {
   ToolExecutionContext,
   ToolExecutionEnvironment,
 } from "../core/tool-scheduler/index.js";
-import { Shell, resolveAcceptableShell } from "../shell/index.js";
-import { manageWithWindowsJob } from "../shell/process.js";
-import { loadWindowsJobApi } from "../shell/windows-job.js";
+import { resolveAcceptableShell } from "../shell/index.js";
 import { createBashTool } from "../tools/bash.js";
 import { ShellJobRegistry } from "./registry.js";
 
@@ -29,12 +30,11 @@ const fixtureShell = {
     process.platform === "win32"
       ? resolveAcceptableShell({ env: { SHELL: "powershell.exe" } })
       : "/bin/sh",
-  killTree: Shell.killTree,
 };
 
 function createContext(workdir: string): ToolExecutionContext {
   const commandContext = { cwd: workdir, env: {}, kind: "host-local" as const };
-  const environment: ToolExecutionEnvironment = {
+  const environment: ToolExecutionEnvironment = createTestEnvironment({
     workdir,
     resolvePath: (inputPath) => path.resolve(workdir, inputPath),
     resolvePathForExisting: (inputPath) =>
@@ -42,7 +42,7 @@ function createContext(workdir: string): ToolExecutionContext {
     resolvePathForWrite: (inputPath) =>
       Promise.resolve(path.resolve(workdir, inputPath)),
     resolveCommandContext: () => commandContext,
-  };
+  });
   return {
     callId: "call_1",
     environment,
@@ -52,19 +52,13 @@ function createContext(workdir: string): ToolExecutionContext {
   };
 }
 
-function killShellTree(child: ChildProcess): ReturnType<typeof Shell.killTree> {
-  return Shell.killTree(child);
-}
-
-function spawnNode(args: string[], cwd: string): ChildProcess {
-  if (process.platform === "win32") loadWindowsJobApi();
-  const child = spawn(process.execPath, args, {
+function spawnNode(args: string[], cwd: string): ProcessHandle {
+  return spawnLocalProcess({
+    file: process.execPath,
+    args,
     cwd,
-    detached: process.platform !== "win32",
-    windowsHide: true,
+    env: process.env,
   });
-  manageWithWindowsJob(child);
-  return child;
 }
 
 function nodeCommand(script: string, ...args: string[]): string {
@@ -85,12 +79,66 @@ async function writeNodeCommand(
 }
 
 describe("shell job real-process integration", () => {
+  it.runIf(process.platform === "darwin" || process.platform === "linux")(
+    "T8 persists the real local process group and birth tokens",
+    async () => {
+      const store = new InMemoryShellJobStore();
+      const registry = new ShellJobRegistry({
+        store,
+        readProcessIdentity,
+        terminationManagesObservation: true,
+      });
+      try {
+        const job = await registry.start({
+          sessionId: "session",
+          background: true,
+          timeoutMs: 10000,
+          spawn: (): ProcessHandle =>
+            spawnNode(["-e", "setTimeout(() => {}, 30000)"], os.tmpdir()),
+        });
+        const record = store.get(job.jobId);
+        expect(record?.pid).toBeGreaterThan(0);
+        expect(record?.pgid).toBe(record?.pid);
+        expect(record?.processStartToken).toBeTruthy();
+        expect(record?.ownerStartToken).toBeTruthy();
+      } finally {
+        await registry.dispose();
+      }
+    },
+  );
+
+  it("T8 releases a local failed spawn when Node reports ENOENT without a pid", async () => {
+    const store = new InMemoryShellJobStore();
+    const registry = new ShellJobRegistry({ store });
+    const release = vi.fn();
+    try {
+      const job = await registry.start({
+        sessionId: "session",
+        timeoutMs: 10000,
+        release,
+        spawn: (): ProcessHandle =>
+          spawnLocalProcess({
+            file: path.join(os.tmpdir(), randomUUID()),
+            args: [],
+            cwd: os.tmpdir(),
+            env: process.env,
+          }),
+      });
+      const result = await registry.waitForTerminal(job.jobId, "session");
+      expect(result.status).toBe("failed");
+      expect(result.metadata.error).toContain("ENOENT");
+    } finally {
+      await registry.dispose();
+    }
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it("returns the original Bash job on promotion and keeps its hard deadline after Stop", async () => {
     const workdir = await realpath(
       await mkdtemp(path.join(os.tmpdir(), "ohbaby-shell-promote-")),
     );
     const store = new InMemoryShellJobStore();
-    const registry = new ShellJobRegistry({ store, killTree: killShellTree });
+    const registry = new ShellJobRegistry({ store });
     const controller = new AbortController();
     const context = { ...createContext(workdir), signal: controller.signal };
     const bash = createBashTool({ registry, shell: fixtureShell });
@@ -180,7 +228,6 @@ setTimeout(() => process.exit(0), 2300);
     const store = new InMemoryShellJobStore();
     const registry = new ShellJobRegistry({
       store,
-      killTree: killShellTree,
       backgroundLimit: (): Promise<number> => Promise.resolve(2),
     });
     const bash = createBashTool({ registry, shell: fixtureShell });
@@ -209,7 +256,7 @@ setTimeout(() => process.exit(0), 2300);
               callId: id,
               messageId: id,
             },
-            child: () =>
+            spawn: () =>
               spawnNode(
                 [
                   "-e",
@@ -293,7 +340,6 @@ setTimeout(() => process.exit(0), 2300);
     const store = new InMemoryShellJobStore();
     const registry = new ShellJobRegistry({
       store,
-      killTree: killShellTree,
       backgroundLimit: () => Promise.resolve(1),
     });
     const bash = createBashTool({ registry, shell: fixtureShell });
@@ -321,7 +367,7 @@ const ready = setInterval(() => {
         sessionId: context.sessionId,
         background: true,
         timeoutMs: 10000,
-        child: () => spawnNode([script], workdir),
+        spawn: () => spawnNode([script], workdir),
       });
       const exitCommand = await writeNodeCommand(workdir, "process.exit(0);");
       const id = first.jobId;
@@ -374,7 +420,7 @@ const ready = setInterval(() => {
       );
       const storage = path.join(workdir, "owner");
       await mkdir(storage);
-      const registry = new ShellJobRegistry({ killTree: killShellTree });
+      const registry = new ShellJobRegistry();
       const bash = createBashTool({ registry, shell: fixtureShell });
       const script = path.join(workdir, "large-output.mjs");
       await writeFile(
@@ -452,7 +498,7 @@ await Promise.all([
   );
   it("runs a background command and reads its terminal output", async () => {
     const workdir = await mkdtemp(path.join(os.tmpdir(), "ohbaby-shell-"));
-    const registry = new ShellJobRegistry({ killTree: killShellTree });
+    const registry = new ShellJobRegistry();
     const bash = createBashTool({ registry, shell: fixtureShell });
     const output = createTaskTool(registry);
     try {
@@ -488,7 +534,7 @@ await Promise.all([
 
   it("automatically times out a real background process", async () => {
     const workdir = await mkdtemp(path.join(os.tmpdir(), "ohbaby-shell-"));
-    const registry = new ShellJobRegistry({ killTree: killShellTree });
+    const registry = new ShellJobRegistry();
     const bash = createBashTool({ registry, shell: fixtureShell });
     const output = createTaskTool(registry);
     try {
@@ -525,7 +571,7 @@ await Promise.all([
 
   it("cancels a real background process through task", async () => {
     const workdir = await mkdtemp(path.join(os.tmpdir(), "ohbaby-shell-"));
-    const registry = new ShellJobRegistry({ killTree: killShellTree });
+    const registry = new ShellJobRegistry();
     const bash = createBashTool({ registry, shell: fixtureShell });
     const kill = createTaskTool(registry);
     try {
@@ -560,7 +606,7 @@ await Promise.all([
 
   it("cleans up a promoted command when its subagent scope closes", async () => {
     const workdir = await mkdtemp(path.join(os.tmpdir(), "ohbaby-shell-root-"));
-    const registry = new ShellJobRegistry({ killTree: killShellTree });
+    const registry = new ShellJobRegistry();
     const bash = createBashTool({ registry, shell: fixtureShell });
     const output = createTaskTool(registry);
     const scopedContext = (id: string): ToolExecutionContext => ({

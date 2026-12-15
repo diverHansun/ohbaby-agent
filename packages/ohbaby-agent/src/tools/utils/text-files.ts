@@ -14,12 +14,11 @@ import { constants, type BigIntStats } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { ToolExecutionContext } from "../../core/tool-scheduler/index.js";
-import {
-  resolvePath,
-  resolvePathForExisting,
-  resolvePathForWrite,
-} from "./context.js";
-import { ensureWritableParent } from "./files.js";
+import type {
+  ToolExecutionEnvironment,
+  WorkspaceFiles,
+} from "../../execution/types.js";
+import { requireEnvironment, resolvePath } from "./context.js";
 import { ToolParameterError } from "./params.js";
 
 export const DEFAULT_READ_LIMIT = 2_000;
@@ -229,18 +228,20 @@ export function getDryRunParam(params: Record<string, unknown>): boolean {
 }
 
 export async function readTextFileContent(
+  files: WorkspaceFiles,
   filePath: string,
   inputPath = filePath,
   signal?: AbortSignal,
 ): Promise<TextFileContent> {
-  const version = fileVersion(await fs.stat(filePath, { bigint: true }));
-  const buffer = await readBoundedFile(
+  const { version } = await files.stat(filePath);
+  const bytes = await files.readBounded({
     filePath,
-    EDIT_MAX_BYTES,
-    "Edit original",
+    limit: EDIT_MAX_BYTES,
+    label: "Edit original",
     signal,
-    version,
-  );
+    expected: version,
+  });
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
     buffer.includes(0) ||
     isProbablyBinaryTextFile(
@@ -514,14 +515,13 @@ export async function readWriteTarget(
 }
 
 export async function resolveWritableFile(
-  context: ToolExecutionContext,
+  environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string> {
-  await ensureWritableParent(context, inputPath);
-  const writePath = await resolvePathForWrite(context, inputPath);
+  const writePath = await environment.resolvePathForWrite(inputPath);
   try {
-    await fs.lstat(writePath);
-    return await resolvePathForExisting(context, inputPath);
+    await environment.fs.stat(writePath, { noFollow: true });
+    return await environment.resolvePathForExisting(inputPath);
   } catch (error) {
     if (isNodeErrorCode(error, "ENOENT")) {
       return writePath;
@@ -531,11 +531,11 @@ export async function resolveWritableFile(
 }
 
 export async function resolveExistingFileIfPresent(
-  context: ToolExecutionContext,
+  environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string | undefined> {
   try {
-    return await resolvePathForExisting(context, inputPath);
+    return await environment.resolvePathForExisting(inputPath);
   } catch (error) {
     if (isNodeErrorCode(error, "ENOENT")) {
       return undefined;
@@ -545,7 +545,7 @@ export async function resolveExistingFileIfPresent(
 }
 
 export async function resolveWritablePreview(
-  context: ToolExecutionContext,
+  environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string> {
   let candidate = inputPath;
@@ -553,7 +553,7 @@ export async function resolveWritablePreview(
   for (;;) {
     try {
       return path.join(
-        await resolvePathForWrite(context, candidate),
+        await environment.resolvePathForWrite(candidate),
         ...suffix,
       );
     } catch (error) {
@@ -591,28 +591,29 @@ export async function writeWithFileHistory(
   content: string,
   previous: FileVersion | undefined,
   original?: Buffer | string,
-): ReturnType<typeof writeTextFileAtomic> {
-  if (!context.fileHistory)
-    return writeTextFileAtomic(filePath, content, previous, context.signal);
-  const pending = await context.fileHistory.prepare({
+): ReturnType<WorkspaceFiles["writeAtomic"]> {
+  const files = requireEnvironment(context).fs;
+  const pending = await context.fileHistory?.prepare({
     owner: context.owner,
     path: filePath,
     version: previous,
-    ...(original !== undefined ? { original } : {}),
+    original,
+    readBounded: (input) =>
+      files.readBounded({ ...input, signal: context.signal }),
   });
   let written;
   try {
-    written = await writeTextFileAtomic(
+    written = await files.writeAtomic({
       filePath,
       content,
       previous,
-      context.signal,
-    );
+      signal: context.signal,
+    });
   } catch (error) {
-    await pending.discard();
+    await pending?.discard();
     throw error;
   }
-  await pending.commit(content);
+  await pending?.commit(content);
   return written;
 }
 

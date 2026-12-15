@@ -1,3 +1,5 @@
+import { localExecution } from "../../../../packages/ohbaby-agent/src/execution/index.js";
+import { createTestLease } from "../../../../packages/ohbaby-agent/src/execution/testing.js";
 import { testRunModel } from "../../../fixtures/model-fixtures.js";
 import { type TestLifecycleSessionParams as LifecycleSessionParams } from "../../../fixtures/model-fixtures.js";
 import { describe, expect, it } from "vitest";
@@ -64,7 +66,8 @@ describe("token usage event transport", () => {
       modelId: "fake-model",
       permissionProfileId: "interactive",
       runId: "run_1",
-      sandboxLease: {} as RunContext["sandboxLease"],
+      execution: localExecution,
+      sandboxLease: createTestLease("/workspace"),
       sessionId: "child_session",
       triggerSource: "user",
     };

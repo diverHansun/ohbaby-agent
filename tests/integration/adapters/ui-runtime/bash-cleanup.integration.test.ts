@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../../packages/ohbaby-agent/src/execution/testing.js";
 import { createTaskTool } from "../../../../packages/ohbaby-agent/src/tools/task.js";
 import { createTestUiRuntimeComposition as createUiRuntimeComposition } from "../../../fixtures/runtime-model-fixtures.js";
 import fs from "node:fs/promises";
@@ -58,12 +59,12 @@ function unusedLlmClient(): LLMClientInstance {
 
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
-import { createBashTool } from "../../../../packages/ohbaby-agent/src/tools/bash.js";
-import { ShellJobRegistry } from "../../../../packages/ohbaby-agent/src/shell-jobs/registry.js";
+import { createBashFixture as createBashTool } from "../../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 
 class Child extends EventEmitter {
   readonly pid = 424242;
-  readonly stdin = { end: vi.fn() };
+  readonly stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
   readonly stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   readonly stderr = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   stopped = false;
@@ -182,7 +183,7 @@ describe("composition Bash cleanup ownership", () => {
       contextScopeId: "reused-instance",
       messageId: "message",
       toolName: "bash",
-      environment: childLease,
+      environment: createTestEnvironment(childLease),
       params: { command: "echo fixture", run_in_background: true },
     });
     let foreground:
@@ -202,7 +203,7 @@ describe("composition Bash cleanup ownership", () => {
         ...request("foreground-primary", "root-A"),
         sessionId: "primary",
         contextScopeId: undefined,
-        environment: primaryLease,
+        environment: createTestEnvironment(primaryLease),
         params: { command: "echo foreground" },
       });
       await expect.poll(() => owners.length).toBe(3);
@@ -402,7 +403,7 @@ describe("composition Bash cleanup ownership", () => {
         runId: "old-run",
         messageId: "message",
         toolName: "bash",
-        environment: lease,
+        environment: createTestEnvironment(lease),
         params: { command: "echo fixture" },
         ...overrides,
       });
@@ -438,7 +439,7 @@ describe("composition Bash cleanup ownership", () => {
           request("other-root", {
             sessionId: other.id,
             contextScopeId: undefined,
-            environment: otherLease,
+            environment: createTestEnvironment(otherLease),
             params: { command: "echo other", run_in_background: true },
           }),
         );
@@ -472,7 +473,7 @@ describe("composition Bash cleanup ownership", () => {
             request("resumed", {
               sessionId: primary.id,
               contextScopeId: undefined,
-              environment: rootLease,
+              environment: createTestEnvironment(rootLease),
               runId: "new-run",
               params: { command: "echo resumed", run_in_background: true },
             }),

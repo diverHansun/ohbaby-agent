@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../packages/ohbaby-agent/src/execution/testing.js";
 import { createRunModel } from "../../packages/ohbaby-agent/src/adapters/ui-runtime/run-model.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -970,13 +971,13 @@ export async function runNativeProfile(
       };
       let runtime = build();
       const executionCount = (): number => mode.toolExecutions;
-      const environment: ToolExecutionEnvironment = {
+      const environment: ToolExecutionEnvironment = createTestEnvironment({
         workdir,
         resolvePath: (path) => join(workdir, path),
         resolvePathForExisting: (path) => Promise.resolve(join(workdir, path)),
         resolvePathForWrite: (path) => Promise.resolve(join(workdir, path)),
         resolveCommandContext: () => ({ cwd: workdir, kind: "host-local" }),
-      };
+      });
       const run = async (
         prompt: string,
         stopAfterTool: boolean,

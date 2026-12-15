@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { ToolExecutionEnvironment } from "../../execution/types.js";
 import { canonicalizeResourcePath } from "../../utils/path-canonicalize.js";
 
 export type ResourceAccess =
@@ -29,7 +30,16 @@ export class ResourceUnavailableError extends Error {
   }
 }
 
+type ResourcePath = (path: string) => Promise<string>;
+
+export function resourcePathFor(
+  environment: ToolExecutionEnvironment | undefined,
+): ResourcePath | undefined {
+  return environment?.fs.resourcePath.bind(environment.fs);
+}
+
 export interface ResourceOptions {
+  readonly resourcePath?: ResourcePath;
   readonly signal?: AbortSignal;
   readonly onWait?: (
     reason: "resource" | "capacity" | "source-cleanup",
@@ -79,12 +89,13 @@ export function resourcesConflict(
 
 async function canonicalize(
   accesses: readonly ResourceAccess[],
+  resourcePath: ResourcePath = canonicalizeResourcePath,
 ): Promise<ResourceAccess[]> {
   return await Promise.all(
     accesses.map(async (input) => {
       const access = { ...input };
       if (access.kind === "scope") return access;
-      const target = await canonicalizeResourcePath(access.path);
+      const target = await resourcePath(access.path);
       return {
         ...access,
         path: target,
@@ -291,7 +302,7 @@ export function acquireResources(
     };
     waiters.push(waiter);
     options.signal?.addEventListener("abort", waiter.abort, { once: true });
-    void canonicalize(declared).then(
+    void canonicalize(declared, options.resourcePath).then(
       (normalized) => {
         if (!waiters.includes(waiter)) return;
         waiter.accesses = normalized;
@@ -322,8 +333,9 @@ function covers(held: ResourceAccess, requested: ResourceAccess): boolean {
 export async function leaseCoversResources(
   lease: ResourceLease,
   accesses: readonly ResourceAccess[],
+  resourcePath?: ResourcePath,
 ): Promise<boolean> {
-  const normalized = await canonicalize(accesses);
+  const normalized = await canonicalize(accesses, resourcePath);
   const holder = holders.get(lease);
   return (
     !!holder &&
@@ -340,7 +352,13 @@ export async function withResources<T>(
 ): Promise<T> {
   options.signal?.throwIfAborted();
   if (options.lease) {
-    if (!(await leaseCoversResources(options.lease, accesses)))
+    if (
+      !(await leaseCoversResources(
+        options.lease,
+        accesses,
+        options.resourcePath,
+      ))
+    )
       throw new Error("Resource lease does not cover the requested resources");
     options.signal?.throwIfAborted();
     return await operation(options.lease);

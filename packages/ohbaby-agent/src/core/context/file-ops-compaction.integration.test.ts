@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../execution/testing.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -187,7 +188,6 @@ it("records genuine file operations at execution and ignores untrusted names aft
     shell: {
       acceptable: () =>
         process.platform === "win32" ? "powershell.exe" : "/bin/bash",
-      killTree: () => Promise.resolve(),
     },
   });
   let override: Tool | undefined;
@@ -210,7 +210,7 @@ it("records genuine file operations at execution and ignores untrusted names aft
       runId: "run",
       toolName: name,
       params,
-      environment,
+      environment: createTestEnvironment(environment),
       callId,
     });
     expect(result.status, result.error?.message).toBe("success");

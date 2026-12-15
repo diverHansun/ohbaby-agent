@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -124,7 +125,7 @@ describe("skill shell sandbox integration", () => {
       await expect(
         scheduler.execute({
           callId: "load_skill",
-          environment: lease,
+          environment: createTestEnvironment(lease),
           messageId: "message_1",
           params: { name: "external-script" },
           sessionId: "session_1",
@@ -136,7 +137,7 @@ describe("skill shell sandbox integration", () => {
       });
 
       const resource = {
-        environment: lease,
+        environment: createTestEnvironment(lease),
         sessionId: "session_1",
         messageId: "message_1",
         runId: "run_1",
@@ -161,7 +162,7 @@ describe("skill shell sandbox integration", () => {
       await expect(
         scheduler.execute({
           callId: "run_skill_script",
-          environment: lease,
+          environment: createTestEnvironment(lease),
           messageId: "message_1",
           params: { command: `node ${JSON.stringify(script)}` },
           sessionId: "session_1",

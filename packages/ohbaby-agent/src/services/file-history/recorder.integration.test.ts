@@ -26,7 +26,12 @@ import { createPermissionState } from "../../permission/index.js";
 import { createEditTool } from "../../tools/edit.js";
 import { createWriteTool } from "../../tools/write.js";
 import { WRITE_MAX_BYTES } from "../../tools/utils/mutation-budgets.js";
-import * as files from "../../tools/utils/text-files.js";
+import { localFiles } from "../../execution/local.js";
+import { createTestEnvironment } from "../../execution/testing.js";
+import {
+  redirectedFiles,
+  watchHost,
+} from "../../execution/workspace.test-utils.js";
 import {
   closeDatabase,
   getDatabase,
@@ -114,10 +119,82 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
+it.each(["preview", "reread"] as const)(
+  "T5 stores the target's %s on the host and never opens its same-named host file",
+  async (source) => {
+    const original =
+      source === "preview" ? "\ufefftarget B\r\n" : "b".repeat(300 * 1024);
+    const backing = path.join(home, "target");
+    await fs.mkdir(backing);
+    await fs.writeFile(file, "host A");
+    const target = path.join(backing, "note.txt");
+    await fs.writeFile(target, original);
+    const { version } = await localFiles.stat(target);
+    const files = redirectedFiles(workdir, backing);
+    const read = vi.spyOn(files, "readBounded");
+    const publish = vi.spyOn(files, "writeAtomic");
+    const check = watchHost(workdir);
+    const environment = createTestEnvironment({ workdir, fs: files });
+    await createWriteTool().execute(
+      { file_path: file, content: "after" },
+      { ...context, environment },
+    );
+    check();
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: file, previous: version }),
+    );
+    if (source === "preview") expect(read).not.toHaveBeenCalled();
+    else {
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledWith({
+        filePath: file,
+        expected: version,
+        limit: WRITE_MAX_BYTES,
+        label: "File backup",
+        noFollow: true,
+        signal: context.signal,
+      });
+    }
+    expect(rows()).toMatchObject([
+      { path: file, backupState: "stored", beforeHash: digest(original) },
+    ]);
+    expect(await fs.readFile(blob(original), "utf8")).toBe(original);
+    expect(await fs.readFile(file, "utf8")).toBe("host A");
+    expect(await fs.readFile(target, "utf8")).toBe(
+      source === "preview" ? "\ufeffafter" : "after",
+    );
+  },
+);
+
+it("T5 discards a failed target write and commits a metadata warning only once", async () => {
+  await fs.writeFile(file, "before");
+  const publish = localFiles.writeAtomic.bind(localFiles);
+  const write = vi
+    .spyOn(localFiles, "writeAtomic")
+    .mockRejectedValueOnce(new Error("target refused"))
+    .mockImplementationOnce(async (input) => ({
+      ...(await publish(input)),
+      mtimeMs: undefined,
+      metadataWarning: "Change committed; post-write metadata unavailable.",
+    }));
+  const tool = createWriteTool();
+  const params = { file_path: file, content: "after" };
+  await expect(tool.execute(params, context)).rejects.toThrow("target refused");
+  expect(rows()).toEqual([]);
+  expect(await fs.readFile(file, "utf8")).toBe("before");
+  const result = await tool.execute(params, context);
+  expect(result.output).toContain("metadata unavailable");
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(rows()).toMatchObject([
+    { beforeHash: digest("before"), afterHash: digest("after"), writeSeq: 1 },
+  ]);
+  expect(await fs.readFile(file, "utf8")).toBe("after");
+});
+
 it("C1 keeps the first edit's BOM and CRLF and hashes the last published text", async () => {
   const original = "\uFEFFone\r\nunchanged\r\n";
   await fs.writeFile(file, original);
-  const read = vi.spyOn(files, "readBackupBytes");
+  const read = vi.spyOn(localFiles, "readBounded");
   const edit = createEditTool();
   for (const [old_string, new_string] of [
     ["one", "two"],
@@ -131,7 +208,9 @@ it("C1 keeps the first edit's BOM and CRLF and hashes the last published text", 
     expect(result.metadata).not.toHaveProperty("original");
     now++;
   }
-  expect(read).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalledWith(
+    expect.objectContaining({ label: "File backup" }),
+  );
   expect(await fs.readFile(file, "utf8")).toBe("\uFEFFfour\r\nunchanged\r\n");
   expect(rows()).toEqual([
     {
@@ -174,7 +253,7 @@ it.each([
   "C3 preserves the exact %s original and only fills a missing preview once",
   async (_label, original, reads) => {
     await fs.writeFile(file, original);
-    const read = vi.spyOn(files, "readBackupBytes");
+    const read = vi.spyOn(localFiles, "readBounded");
     const write = createWriteTool();
     for (const content of [
       reads ? "x".repeat(300 * 1024) : "small text",
@@ -195,10 +274,12 @@ it.each([
 
 it("C4 overwrites a target beyond the backup limit without reading it again", async () => {
   await fs.writeFile(file, Buffer.alloc(WRITE_MAX_BYTES + 1, 97));
-  const read = vi.spyOn(files, "readBackupBytes");
+  const read = vi.spyOn(localFiles, "readBounded");
   await createWriteTool().execute({ file_path: file, content: "ok" }, context);
   expect(await fs.readFile(file, "utf8")).toBe("ok");
-  expect(read).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalledWith(
+    expect.objectContaining({ label: "File backup" }),
+  );
   expect(rows()).toMatchObject([
     { backupState: "none", beforeHash: null, afterHash: digest("ok") },
   ]);
@@ -381,7 +462,7 @@ it("C7/C8 uses actual scheduler ownership for a child edit and ignores side chat
 
 it("C8 dry runs, standalone tools and incomplete owners perform no backup I/O", async () => {
   await fs.writeFile(file, "start");
-  const read = vi.spyOn(files, "readBackupBytes");
+  const read = vi.spyOn(localFiles, "readBounded");
   await createEditTool().execute(
     {
       file_path: file,
@@ -413,7 +494,9 @@ it("C8 dry runs, standalone tools and incomplete owners perform no backup I/O", 
   );
   expect(await fs.readFile(file, "utf8")).toBe("done");
   expect(rows()).toEqual([]);
-  expect(read).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalledWith(
+    expect.objectContaining({ label: "File backup" }),
+  );
   await expect(fs.stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -546,7 +629,7 @@ it("does not resurrect a compacted record during a repeat write", async () => {
 
 it("continues a write if the bounded fallback read fails", async () => {
   await fs.writeFile(file, "x".repeat(300 * 1024));
-  vi.spyOn(files, "readBackupBytes").mockRejectedValueOnce(
+  vi.spyOn(localFiles, "readBounded").mockRejectedValueOnce(
     new Error("failed read"),
   );
   await createWriteTool().execute({ file_path: file, content: "ok" }, context);

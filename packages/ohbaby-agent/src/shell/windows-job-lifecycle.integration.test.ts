@@ -6,8 +6,7 @@ import { describe, expect, it } from "vitest";
 import { getSourceCleanupState } from "../core/tool-scheduler/source-cleanup.js";
 import { ShellJobRegistry } from "../shell-jobs/registry.js";
 import { InMemoryShellJobStore } from "../shell-jobs/store.js";
-import { killTree, manageWithWindowsJob } from "./process.js";
-import { loadWindowsJobApi } from "./windows-job.js";
+import { spawnLocalProcess } from "../execution/local-process.js";
 
 function alive(pid: number): boolean {
   try {
@@ -32,16 +31,17 @@ describe.runIf(process.platform === "win32")(
           "--input-type=module",
           "-e",
           `
-        import { spawn } from 'node:child_process';
+        import { createHostLocalEnvironment } from ${source("../adapters/ui-runtime/host-local-environment.ts")};
         import { createBashTool } from ${source("../tools/bash.ts")};
         import { ShellJobRegistry } from ${source("../shell-jobs/registry.ts")};
         import { InMemoryShellJobStore } from ${source("../shell-jobs/store.ts")};
-        import { killTree } from ${source("./process.ts")};
-        const registry = new ShellJobRegistry({ store: new InMemoryShellJobStore(), killTree, terminationManagesObservation: true });
+        import { spawnLocalProcess } from ${source("../execution/local-process.ts")};
+        const registry = new ShellJobRegistry({ store: new InMemoryShellJobStore(), terminationManagesObservation: true });
         // Exercise Bash's startup ordering with an executable faster than PowerShell startup.
-        const tool = createBashTool({ registry, spawn: (_file, _args, options) => spawn(process.execPath, ['-e', 'process.exit(0)'], options) });
+        const tool = createBashTool({ registry });
+        const environment = { ...createHostLocalEnvironment(), process: { spawn: input => spawnLocalProcess({...input, file:process.execPath, args:['-e','process.exit(0)']}) } };
         try {
-          const result = await tool.execute({ command: 'exit 0', auto_background: false }, { sessionId: 'cold-runtime', callId: 'c', messageId: 'm', signal: new AbortController().signal });
+          const result = await tool.execute({ command: 'exit 0', auto_background: false }, { environment, sessionId: 'cold-runtime', callId: 'c', messageId: 'm', signal: new AbortController().signal });
           await registry.dispose();
           process.stdout.write(JSON.stringify(result));
         } catch (error) { console.error(error); process.exitCode = 1; }
@@ -76,7 +76,6 @@ describe.runIf(process.platform === "win32")(
         const store = new InMemoryShellJobStore();
         const registry = new ShellJobRegistry({
           store,
-          killTree,
           terminationManagesObservation: true,
         });
         const sessionId = randomUUID();
@@ -88,19 +87,17 @@ describe.runIf(process.platform === "win32")(
           callId: "c",
         };
         try {
-          loadWindowsJobApi();
           const started = await registry.start({
             owner,
             sessionId,
             timeoutMs: 5000,
-            child: () => {
-              const child = spawn(
-                process.execPath,
-                ["-e", `process.exitCode = ${String(exitCode)}`],
-                { windowsHide: true },
-              );
-              manageWithWindowsJob(child);
-              return child;
+            spawn: () => {
+              return spawnLocalProcess({
+                file: process.execPath,
+                args: ["-e", `process.exitCode = ${String(exitCode)}`],
+                cwd: process.cwd(),
+                env: process.env,
+              });
             },
           });
           const result = await registry.waitForForeground(
@@ -132,25 +129,22 @@ describe.runIf(process.platform === "win32")(
       const store = new InMemoryShellJobStore();
       const registry = new ShellJobRegistry({
         store,
-        killTree,
         terminationManagesObservation: true,
       });
       const sessionId = randomUUID();
       let launches = 0;
       try {
-        loadWindowsJobApi();
         const started = await registry.start({
           sessionId,
           timeoutMs: 1500,
-          child: () => {
+          spawn: () => {
             launches++;
-            const child = spawn(
-              process.execPath,
-              ["-e", "setTimeout(() => {}, 30000)"],
-              { windowsHide: true },
-            );
-            manageWithWindowsJob(child);
-            return child;
+            return spawnLocalProcess({
+              file: process.execPath,
+              args: ["-e", "setTimeout(() => {}, 30000)"],
+              cwd: process.cwd(),
+              env: process.env,
+            });
           },
         });
         const before = store.get(started.jobId);

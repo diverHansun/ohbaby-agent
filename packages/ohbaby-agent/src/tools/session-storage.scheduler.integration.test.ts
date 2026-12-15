@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../execution/testing.js";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -98,7 +99,7 @@ it("lets a child tool persist into the registered owner root and read its genera
       callId: "list",
       toolName: "list",
       params: { limit: 180 },
-      environment,
+      environment: createTestEnvironment(environment),
     });
     expect(listed.status).toBe("success");
     expect(listed.metadata?.outputFile).toMatchObject({ status: "full" });
@@ -112,7 +113,7 @@ it("lets a child tool persist into the registered owner root and read its genera
       callId: "read",
       toolName: "read",
       params: { file_path: file, offset: 180, limit: 1 },
-      environment,
+      environment: createTestEnvironment(environment),
     });
     expect(read.status).toBe("success");
     expect(read.output).toContain(names[179]);
@@ -145,7 +146,7 @@ it("read always authorizes only reads through both live roots and remembered rul
       callId: `call_${String(next++)}`,
       toolName,
       params,
-      environment,
+      environment: createTestEnvironment(environment),
     });
   try {
     expect((await run("read", { file_path: target })).status).toBe("success");
@@ -244,7 +245,7 @@ it.each(["home", "ohbaby", "workspace"])(
         callId: `system_${String(next++)}`,
         toolName,
         params,
-        environment,
+        environment: createTestEnvironment(environment),
       });
     try {
       policy.respond("once");
@@ -398,7 +399,7 @@ it("reuses explicit write approval only for that scope and honors a later deny e
       sessionId: "session",
       runId: "run",
       messageId: "message",
-      environment,
+      environment: createTestEnvironment(environment),
       toolName: "write",
       params: { file_path: path.join(file, `${callId}.txt`), content: "saved" },
     });
@@ -470,7 +471,7 @@ it("shares task files between root and sibling scopes while another root remains
           runId: "run",
           messageId: "message",
           callId: "task_write",
-          environment: writer,
+          environment: createTestEnvironment(writer),
           toolName: "write",
           params: { file_path: target, content: "shared task" },
         })
@@ -484,7 +485,7 @@ it("shares task files between root and sibling scopes while another root remains
             runId: "run",
             messageId: "message",
             callId: `read_${String(next++)}`,
-            environment,
+            environment: createTestEnvironment(environment),
             toolName: "read",
             params: { file_path: target },
           })
@@ -499,7 +500,7 @@ it("shares task files between root and sibling scopes while another root remains
           runId: "run",
           messageId: "message",
           callId: "other_read",
-          environment: other,
+          environment: createTestEnvironment(other),
           toolName: "read",
           params: { file_path: target },
         })
@@ -534,7 +535,7 @@ it("shares read approvals for view_image and records a tool failure on a text-on
     callId: "first",
     toolName: "view_image",
     params: { file_path: source },
-    environment,
+    environment: createTestEnvironment(environment),
   };
   try {
     const result = await policy.scheduler.execute(call);
@@ -609,7 +610,7 @@ async function ownerFixture(): Promise<{
       return await policy.scheduler.execute({
         toolName,
         params,
-        environment,
+        environment: createTestEnvironment(environment),
         sessionId,
         contextScopeId,
         runId: "run",

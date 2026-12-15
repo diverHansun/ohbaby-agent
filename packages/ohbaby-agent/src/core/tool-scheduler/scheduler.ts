@@ -7,7 +7,6 @@ import {
   unconfirmedSourceCleanupJobs,
   unconfirmedSourceCleanupReasons,
 } from "./source-cleanup.js";
-import fs from "node:fs/promises";
 import path from "node:path";
 import {
   createPermissionState,
@@ -31,7 +30,7 @@ import { ShellPreflightError } from "../../shell/preflight.js";
 import type { ShellAnalysisResult } from "../../shell/analysis/types.js";
 import type { BashPreparation } from "../../shell/execution.js";
 import {
-  canonicalizePathTarget,
+  externalPermissionAskPattern,
   resolveToolPath,
 } from "../../utils/path-canonicalize.js";
 import {
@@ -42,6 +41,7 @@ import {
 import { ConcurrencyController, type CapacityLease } from "./concurrency.js";
 import {
   acquireResources,
+  resourcePathFor,
   ResourceUnavailableError,
   resourcesConflict,
   wakeResourceWaiters,
@@ -140,7 +140,6 @@ interface ToolPermissionContext {
   readonly directoryDeny?: string;
   readonly singleFileSearch?: boolean;
   readonly externalRead: boolean;
-  readonly externalReadAskPattern?: string;
   readonly externalReadPath?: string;
   readonly externalWrite: boolean;
   readonly externalWritePath?: string;
@@ -282,7 +281,7 @@ function isWriteTrustedRootKind(kind: string): boolean {
 }
 
 function containsWriteTrustedPath(
-  environment: ToolExecutionEnvironment,
+  environment: Pick<ToolExecutionEnvironment, "trustedRoots">,
   resolvedPath: string,
 ): boolean {
   return (
@@ -297,7 +296,7 @@ function containsWriteTrustedPath(
 }
 
 export function isOutsideWriteTrustedEnvironment(
-  environment: ToolExecutionEnvironment,
+  environment: Pick<ToolExecutionEnvironment, "trustedRoots" | "workdir">,
   resolvedPath: string,
 ): boolean {
   const roots = environment.trustedRoots?.() ?? [];
@@ -501,31 +500,12 @@ function normalizeAgentToolsConfig(
   return result;
 }
 
-async function canonicalizeLexicalPath(lexicalPath: string): Promise<string> {
-  return canonicalizePathTarget(lexicalPath);
-}
-
 async function canonicalizeForPermission(
   environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string> {
   const lexical = resolveToolPath(environment.workdir, inputPath);
-  return canonicalizeLexicalPath(lexical);
-}
-
-export async function externalPermissionAskPattern(
-  absolutePath: string,
-): Promise<string> {
-  try {
-    const stats = await fs.stat(absolutePath);
-    if (stats.isDirectory()) {
-      return path.join(absolutePath, "**");
-    }
-  } catch {
-    // Missing or unreadable paths fall back to their parent directory.
-  }
-
-  return path.join(path.dirname(absolutePath), "**");
+  return environment.fs.targetPath(lexical);
 }
 
 type ExternalAccessMode = "read" | "write";
@@ -587,7 +567,7 @@ function createExternalReadEnvironment(
     },
     async resolvePathForExisting(inputPath: string): Promise<string> {
       const target = resolveToolPath(environment.workdir, inputPath);
-      const resolved = await fs.realpath(target);
+      const resolved = await environment.fs.realpath(target);
       if (isSameOrInsidePath(resolved, approvedPath)) {
         return resolved;
       }
@@ -621,7 +601,7 @@ function createExternalWriteEnvironment(
     },
     async resolvePathForExisting(inputPath: string): Promise<string> {
       if (path.isAbsolute(inputPath)) {
-        const resolved = await fs.realpath(path.resolve(inputPath));
+        const resolved = await environment.fs.realpath(path.resolve(inputPath));
         if (isSamePath(resolved, approvedPath)) {
           return resolved;
         }
@@ -633,7 +613,7 @@ function createExternalWriteEnvironment(
     },
     async resolvePathForWrite(inputPath: string): Promise<string> {
       if (path.isAbsolute(inputPath)) {
-        const resolved = await canonicalizeLexicalPath(inputPath);
+        const resolved = await environment.fs.targetPath(inputPath);
         if (!isRootPath(resolved) && isSamePath(resolved, approvedPath)) {
           return resolved;
         }
@@ -1525,7 +1505,11 @@ export function createToolScheduler(
     call: ToolCall,
     context: ToolPermissionContext,
   ): Promise<ToolCallResult | null> {
-    if (!context.externalRead || !context.externalReadPath) {
+    if (
+      !context.externalRead ||
+      !context.externalReadPath ||
+      !context.environment
+    ) {
       return null;
     }
     const controller = controllers.get(identity(call));
@@ -1538,9 +1522,10 @@ export function createToolScheduler(
 
     const externalPath: PreflightExternalPath = {
       absolutePath: context.externalReadPath,
-      askPattern:
-        context.externalReadAskPattern ??
-        (await externalPermissionAskPattern(context.externalReadPath)),
+      askPattern: await externalPermissionAskPattern(
+        context.externalReadPath,
+        context.environment.fs,
+      ),
       original: context.externalReadPath,
     };
     const params = {
@@ -1610,7 +1595,11 @@ export function createToolScheduler(
     call: ToolCall,
     context: ToolPermissionContext,
   ): Promise<ToolCallResult | null> {
-    if (!context.externalWrite || !context.externalWritePath) {
+    if (
+      !context.externalWrite ||
+      !context.externalWritePath ||
+      !context.environment
+    ) {
       return null;
     }
     const controller = controllers.get(identity(call));
@@ -1623,7 +1612,10 @@ export function createToolScheduler(
 
     const externalPath: PreflightExternalPath = {
       absolutePath: context.externalWritePath,
-      askPattern: await externalPermissionAskPattern(context.externalWritePath),
+      askPattern: await externalPermissionAskPattern(
+        context.externalWritePath,
+        context.environment.fs,
+      ),
       original: context.externalWritePath,
     };
     const params = {
@@ -1786,6 +1778,7 @@ export function createToolScheduler(
         throw new AdmissionChangedError();
       transition(call, "queued");
       resourceLease = await acquireResources(access.resources, {
+        resourcePath: resourcePathFor(environment),
         signal: controller.signal,
         admissionWait: sourceWait,
         canAcquire: () => {
@@ -2117,7 +2110,7 @@ export function createToolScheduler(
       const singleFileSearch =
         pathParam === "path" &&
         tool.name === "grep" &&
-        !(await fs.stat(canonicalPath).then(
+        !(await environment.fs.stat(canonicalPath).then(
           (stat) => stat.isDirectory(),
           () => false,
         ));
@@ -2152,9 +2145,6 @@ export function createToolScheduler(
         directoryDeny: directoryDeny
           ? (directoryDeny.reason ??
             "A session permission rule denies this directory or one of its entries")
-          : undefined,
-        externalReadAskPattern: externalRead
-          ? await externalPermissionAskPattern(canonicalPath)
           : undefined,
         externalReadPath: externalRead ? canonicalPath : undefined,
         externalWrite: false,

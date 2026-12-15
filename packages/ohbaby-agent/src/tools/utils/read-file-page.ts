@@ -2,16 +2,15 @@ import {
   fileVersion as version,
   type FileVersion as Version,
 } from "./file-versions.js";
+import type { PageRequest, FilePage } from "../../execution/types.js";
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
-import type { ToolExecutionResult } from "../../core/tool-scheduler/index.js";
 import { ToolParameterError } from "./params.js";
 import {
   assertOpenedIdentity,
   regularReadFlags,
-  type FileOpenOptions,
   BinaryTextFileError,
   isProbablyBinaryTextFile,
   TEXT_FILE_SAMPLE_BYTES,
@@ -91,15 +90,7 @@ function assertVersion(actual: BigIntStats, expected: Version): void {
 }
 
 /** Each call owns one handle; no file content or paging session survives the call. */
-export async function readFilePage(options: {
-  filePath: string;
-  expectedDeviceInode?: FileOpenOptions["expectedDeviceInode"];
-  offset: number;
-  limit: number;
-  cursor?: string;
-  signal: AbortSignal;
-  onRead?: (version: Version) => void;
-}): Promise<ToolExecutionResult> {
+export async function readFilePage(options: PageRequest): Promise<FilePage> {
   const { filePath, offset, limit, signal } = options;
   signal.throwIfAborted();
   const target = createHash("sha256").update(filePath).digest("hex");
@@ -261,12 +252,10 @@ export async function readFilePage(options: {
     signal.throwIfAborted();
     assertVersion(await handle.stat({ bigint: true }), expected);
     assertVersion(await fs.stat(filePath, { bigint: true }), expected);
-    if (
+    const observed =
       shownLineCount ||
       size === 0 ||
-      (size === 3 && position === 3 && offset === 1 && !prior)
-    )
-      options.onRead?.(expected);
+      (size === 3 && position === 3 && offset === 1 && !prior);
     const hasMore = position < size;
     const nextCursor = hasMore
       ? encode({ v: 1, target, version: expected, position, line, partial })
@@ -278,6 +267,7 @@ export async function readFilePage(options: {
         : "");
     return {
       output,
+      version: observed ? expected : undefined,
       metadata: {
         encoding: "utf8",
         hasMore,

@@ -1,5 +1,4 @@
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
-import fs from "node:fs/promises";
 import path from "node:path";
 import type {
   Tool,
@@ -13,14 +12,9 @@ import {
   getOptionalStringParam,
   getStringParam,
 } from "./utils/params.js";
-import { resolvePathForExisting } from "./utils/context.js";
+import { requireEnvironment } from "./utils/context.js";
 import { DEFAULT_SEARCH_LIMIT, FILE_PATH_SCHEMA } from "./utils/text-files.js";
-import {
-  resolveBundledRipgrepPath,
-  searchWithRipgrep,
-  type RipgrepMatch,
-  type SearchStopReason,
-} from "./utils/ripgrep-search.js";
+import type { RipgrepMatch, SearchStopReason } from "../execution/types.js";
 
 const OUTPUT_BYTES = 50 * 1024;
 const NOTICE_RESERVE_BYTES = 1024;
@@ -160,8 +154,10 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           throw context.signal.reason instanceof Error
             ? context.signal.reason
             : new Error("Search cancelled.");
-        const resolvedPath = await resolvePathForExisting(context, inputPath);
-        const stats = await fs.stat(resolvedPath);
+        const environment = requireEnvironment(context);
+        const resolvedPath =
+          await environment.resolvePathForExisting(inputPath);
+        const stats = await environment.fs.stat(resolvedPath);
         if (context.singleFileSearch && !stats.isFile())
           throw new Error("Search target is no longer a regular file.");
         if (!stats.isDirectory() && !stats.isFile())
@@ -183,8 +179,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           outputBytes += cost;
           return true;
         }
-        const result = await searchWithRipgrep({
-          executablePath: resolveBundledRipgrepPath(),
+        const result = await environment.search.grep({
           cwd: stats.isDirectory() ? resolvedPath : path.dirname(resolvedPath),
           target: resolvedPath,
           fileOnly: stats.isFile(),

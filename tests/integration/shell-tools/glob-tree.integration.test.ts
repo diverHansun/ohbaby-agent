@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,14 +14,14 @@ describe("Glob real tree scope and model completeness", () => {
   let context: ToolExecutionContext;
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-glob-tree-"));
-    const env: ToolExecutionEnvironment = {
+    const env: ToolExecutionEnvironment = createTestEnvironment({
       workdir: root,
       resolvePath: (value) => path.resolve(root, value),
       resolvePathForExisting: (value) => fs.realpath(path.resolve(root, value)),
       resolvePathForWrite: (value) =>
         Promise.resolve(path.resolve(root, value)),
       resolveCommandContext: () => ({ kind: "host-local", cwd: root }),
-    };
+    });
     context = {
       callId: "glob",
       messageId: "message",

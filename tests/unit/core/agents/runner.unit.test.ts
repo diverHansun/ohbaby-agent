@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../../packages/ohbaby-agent/src/execution/testing.js";
 import type { RunModel } from "../../../../packages/ohbaby-agent/src/core/run-model.js";
 import { testRunModel } from "../../../fixtures/model-fixtures.js";
 import { describe, expect, it, vi } from "vitest";
@@ -17,7 +18,6 @@ import type {
 } from "../../../../packages/ohbaby-agent/src/core/message/index.js";
 import type {
   ToolDefinition,
-  ToolExecutionEnvironment,
   ToolSchedulerInstance,
 } from "../../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
 import { SessionRunBusyError } from "../../../../packages/ohbaby-agent/src/runtime/run-ledger/index.js";
@@ -329,7 +329,7 @@ describe("runAgent", () => {
     const messageManager = createMessageManager();
     const runCoordinator = createRunCoordinator();
     const toolScheduler = createToolScheduler();
-    const environment = { workdir: "D:/repo" } as ToolExecutionEnvironment;
+    const environment = createTestEnvironment({ workdir: "D:/repo" });
     const input = baseInput({ environment });
 
     const result = await runAgent(
@@ -429,9 +429,9 @@ describe("runAgent", () => {
 
   it("keeps primary runs on the requested project root", async () => {
     const runCoordinator = createRunCoordinator();
-    const environment = {
+    const environment = createTestEnvironment({
       workdir: "/private/var/folders/project",
-    } as ToolExecutionEnvironment;
+    });
 
     await runAgent(
       createDeps({
@@ -483,9 +483,9 @@ describe("runAgent", () => {
         runCoordinator: runCoordinator.coordinator,
       }),
       baseInput({
-        environment: {
+        environment: createTestEnvironment({
           workdir: "/repo/.worktrees/child",
-        } as ToolExecutionEnvironment,
+        }),
         projectRoot: "/repo",
       }),
     );
@@ -777,7 +777,7 @@ describe("runAgent", () => {
         })(),
     );
     const runEventSource: AgentRunEventSource = { subscribeRunEvents };
-    const environment = { workdir: "D:/repo" } as ToolExecutionEnvironment;
+    const environment = createTestEnvironment({ workdir: "D:/repo" });
 
     const result = await runAgent(
       createDeps({

@@ -4090,6 +4090,71 @@ describe("persistent conversation rewind", () => {
     return path;
   }
 
+  it("T5 restores an edit and removes a creation after the run and its lease have ended", async () => {
+    const calls = [
+      ["read", { file_path: "note.txt" }],
+      [
+        "edit",
+        { file_path: "note.txt", old_string: "old", new_string: "edited" },
+      ],
+      ["write", { file_path: "new.txt", content: "created" }],
+      ["write", { file_path: "binary.txt", content: "refused" }],
+    ] as const;
+    model = createSequentialFakeLLMClient(
+      [
+        ...calls.map(([name, args], index): InterfaceProviderStreamEvent[] => [
+          {
+            finishReason: "tool_calls",
+            toolCallDeltas: [
+              {
+                index: 0,
+                id: "tool-" + String(index),
+                name,
+                argumentsDelta: JSON.stringify(args),
+              },
+            ],
+          },
+        ]),
+        [{ finishReason: "stop", textDelta: "Done" }],
+      ],
+      requests,
+    );
+    client = open();
+    const { id: sessionId } = await client.createSession();
+    await client.setPermission({ sessionId, level: "full-access" });
+    const edited = join(directory, "workspace", "note.txt");
+    const created = join(directory, "workspace", "new.txt");
+    const refused = join(directory, "workspace", "binary.txt");
+    const original = "\ufeffold\r\n";
+    await writeFile(edited, original);
+    await writeFile(refused, "\0binary");
+    const { prompt } = await client.submitPromptAndWait("make changes", {
+      sessionId,
+    });
+    expect(requests).toHaveLength(5);
+    expect(await readFile(edited, "utf8")).toBe("\ufeffedited\r\n");
+    expect(await readFile(created, "utf8")).toBe("created");
+    expect(await readFile(refused, "utf8")).toBe("\0binary");
+    await client.dispose();
+    closeDatabase();
+    client = open();
+    const target = { sessionId, promptId: prompt.promptId };
+    const preview = await client.previewRewind(target);
+    expect(preview).toMatchObject({
+      changedFileCount: 2,
+      conflicts: [],
+      unavailable: [],
+    });
+    await client.rewindSession({
+      ...target,
+      planHash: preview.planHash,
+      files: "restore",
+    });
+    expect(await readFile(edited, "utf8")).toBe(original);
+    await expect(stat(created)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(refused, "utf8")).toBe("\0binary");
+  });
+
   it("joint rewind restores earliest bytes, deletes new files and reverses after a restart", async () => {
     client = open();
     const { sessionId } = (await client.submitPromptAndWait("first")).prompt;

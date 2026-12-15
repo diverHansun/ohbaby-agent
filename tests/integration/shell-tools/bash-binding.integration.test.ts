@@ -1,3 +1,4 @@
+import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import { existsSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
@@ -11,19 +12,20 @@ import {
   createToolScheduler,
   type ToolExecutionEnvironment,
 } from "../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
-import { createBashTool } from "../../../packages/ohbaby-agent/src/tools/bash.js";
+import { createBashFixture as createBashTool } from "../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 import { Shell } from "../../../packages/ohbaby-agent/src/shell/index.js";
 
 function environment(root: string): ToolExecutionEnvironment {
-  return {
+  return createTestEnvironment({
     workdir: root,
     resolvePath: (value) => path.resolve(root, value),
     resolvePathForExisting: (value) => fs.realpath(path.resolve(root, value)),
     resolvePathForWrite: (value) => Promise.resolve(path.resolve(root, value)),
     resolveCommandContext: () => ({ cwd: root, kind: "host-local" }),
-  };
+  });
 }
 const identity = {
+  environment: environment(process.cwd()),
   runId: "run",
   callId: "call",
   messageId: "message",
@@ -201,7 +203,7 @@ describe("Bash preparation through scheduler and direct calls", () => {
         };
         const child = Object.assign(new EventEmitter(), {
           pid: 123,
-          stdin: { end() {} },
+          stdin: Object.assign(new EventEmitter(), { end() {} }),
           stdout: new EventEmitter(),
           stderr: new EventEmitter(),
         });

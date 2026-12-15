@@ -1,5 +1,7 @@
-import fs from "node:fs/promises";
-import path from "node:path";
+import {
+  externalPermissionAskPattern,
+  localPathQueries,
+} from "../utils/path-canonicalize.js";
 import {
   analyzeShellCommand,
   type ShellCommandAnalysis,
@@ -8,7 +10,6 @@ import { resolveAnalyzedPath } from "../shell/preflight.js";
 import { isSessionSystemPath } from "./trusted-roots.js";
 import { classifySandboxPath } from "./boundary.js";
 import { classifyDenylistedPath, classifySensitivePath } from "./denylist.js";
-import { canonicalizeSandboxPath } from "./paths.js";
 import type {
   PreflightCommand,
   PreflightDenylistHit,
@@ -36,19 +37,6 @@ function maxDanger(
 interface CommandPathFact {
   readonly original: string;
   readonly isExecutedScript?: boolean;
-}
-
-async function externalAskPattern(absolutePath: string): Promise<string> {
-  try {
-    const stats = await fs.stat(absolutePath);
-    if (stats.isDirectory()) {
-      return path.join(absolutePath, "**");
-    }
-  } catch {
-    // Missing or unreadable paths fall back to their parent directory.
-  }
-
-  return path.join(path.dirname(absolutePath), "**");
 }
 
 function toPreflightCommand(command: ShellCommandAnalysis): PreflightCommand {
@@ -80,16 +68,17 @@ function commandPathFacts(
 export async function preflightSandboxShellAnalysis(
   input: SandboxShellAnalysisPreflightInput,
 ): Promise<PreflightResult> {
+  const files = input.files ?? localPathQueries;
   const commands = input.shellAnalysis.commands.map(toPreflightCommand);
   const internalPaths: PreflightInternalPath[] = [];
   const externalPaths: PreflightExternalPath[] = [];
   const denylistHits: PreflightDenylistHit[] = [];
   const sensitivePaths: PreflightSensitivePath[] = [];
-  const canonicalWorkdir = await canonicalizeSandboxPath(input.workdir);
+  const canonicalWorkdir = await files.targetPath(input.workdir);
   const trustedRoots = [
     canonicalWorkdir,
     ...(await Promise.all(
-      (input.trustedRoots ?? []).map((root) => canonicalizeSandboxPath(root)),
+      (input.trustedRoots ?? []).map((root) => files.targetPath(root)),
     )),
   ];
   let overallDanger: PreflightCommand["danger"] = "readonly";
@@ -106,7 +95,7 @@ export async function preflightSandboxShellAnalysis(
       if (!resolvedPath) {
         continue;
       }
-      const absolutePath = await canonicalizeSandboxPath(resolvedPath);
+      const absolutePath = await files.targetPath(resolvedPath);
 
       const reason =
         classifyDenylistedPath(resolvedPath) ??
@@ -148,7 +137,7 @@ export async function preflightSandboxShellAnalysis(
       ) {
         externalPaths.push({
           absolutePath,
-          askPattern: await externalAskPattern(absolutePath),
+          askPattern: await externalPermissionAskPattern(absolutePath, files),
           ...(fact.isExecutedScript ? { isExecutedScript: true } : {}),
           original: fact.original,
         });
@@ -181,6 +170,7 @@ export async function preflightSandboxCommand(
 ): Promise<PreflightResult> {
   const shell = await analyzeShellCommand(input.command, input.shellKind);
   return preflightSandboxShellAnalysis({
+    files: input.files,
     sessionRoots: input.sessionRoots,
     shellAnalysis: shell,
     trustedRoots: input.trustedRoots,

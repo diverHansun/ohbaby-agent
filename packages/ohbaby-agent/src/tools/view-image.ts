@@ -1,10 +1,10 @@
 import type { Tool } from "../core/tool-scheduler/index.js";
 import { imageLimitsFor, prepareImage } from "../services/prepare-image.js";
 import { writeSessionMedia } from "../services/session-media.js";
-import { resolvePathForExisting } from "./utils/context.js";
+import { requireEnvironment } from "./utils/context.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import { getStringParam } from "./utils/params.js";
-import { FILE_PATH_SCHEMA, readBoundedFile } from "./utils/text-files.js";
+import { FILE_PATH_SCHEMA } from "./utils/text-files.js";
 
 export function createViewImageTool(options: FileReadOptions = {}): Tool {
   return withFileAccess(
@@ -24,26 +24,25 @@ export function createViewImageTool(options: FileReadOptions = {}): Tool {
       async execute(params, context) {
         if (context.mediaCapabilities?.image === "unsupported")
           throw new Error("The current model does not support image input.");
-        const path = await resolvePathForExisting(
-          context,
+        const environment = requireEnvironment(context);
+        const path = await environment.resolvePathForExisting(
           getStringParam(params, "file_path"),
         );
-        const identity = context.environment?.expectedReadIdentity?.(path);
-        const bytes = await readBoundedFile(
-          path,
-          64 * 1024 * 1024,
-          "Image input",
-          context.signal,
-          undefined,
-          identity && { noFollow: true, expectedDeviceInode: identity },
-        );
+        const identity = environment.expectedReadIdentity?.(path);
+        const bytes = await environment.fs.readBounded({
+          filePath: path,
+          limit: 64 * 1024 * 1024,
+          label: "Image input",
+          signal: context.signal,
+          ...(identity && { noFollow: true, expectedDeviceInode: identity }),
+        });
         const image = await prepareImage(
-          bytes,
+          Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
           imageLimitsFor(context.mediaProtocol),
         );
         context.signal.throwIfAborted();
         const snapshot = await writeSessionMedia(
-          context.environment,
+          environment,
           image.bytes,
           image.mimeType,
         );

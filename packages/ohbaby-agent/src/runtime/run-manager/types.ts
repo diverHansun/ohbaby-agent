@@ -1,3 +1,4 @@
+import type { ExecutionCapabilities } from "../../execution/index.js";
 import type { SessionConfigScope } from "../../config/session-scope.js";
 import type { RunModel } from "../../core/run-model.js";
 import type { ReasoningConfig } from "ohbaby-llm";
@@ -105,6 +106,7 @@ export type { SandboxLease };
 export type SandboxManager = SandboxManagerPort;
 
 export interface RunContext {
+  readonly execution: ExecutionCapabilities;
   readonly runModel: RunModel;
   readonly promptCacheSessionId?: string;
   readonly reasoning?: ReasoningIntent;
@@ -156,6 +158,7 @@ export interface RunLifecycle {
 }
 
 export interface RunManagerDeps {
+  readonly execution?: ExecutionCapabilities;
   /** Persist task-tree and model history facts after main logic has settled. */
   readonly beforeFinalize?: (
     runId: string,

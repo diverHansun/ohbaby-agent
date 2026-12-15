@@ -4,19 +4,22 @@ import { InMemoryShellJobStore } from "./store.js";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import type { ShellJobSnapshot, ShellJobRegistryOptions } from "./registry.js";
+import type {
+  ShellJobSnapshot,
+  TestRegistryOptions as ShellJobRegistryOptions,
+} from "../execution/process.test-utils.js";
 import type {
   ToolExecutionContext,
   ToolExecutionOwner,
 } from "../core/tool-scheduler/index.js";
 import type { KillTreeResult } from "../shell/process.js";
-import { ShellJobRegistry } from "./registry.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../execution/process.test-utils.js";
 import { unconfirmedSourceCleanupReasons } from "../core/tool-scheduler/source-cleanup.js";
 
 class FakeChild extends EventEmitter {
   treeState: "running" | "stopped" = "running";
   readonly pid = 42;
-  readonly stdin = { end: vi.fn() };
+  readonly stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
   readonly stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   readonly stderr = Object.assign(new EventEmitter(), { destroy: vi.fn() });
 
