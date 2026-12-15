@@ -4,7 +4,7 @@
 
 # ohbaby-agent
 
-<p>An open-source AI coding agent with a terminal TUI and a local web UI.<br>Use your own model API, and plug in MCP servers or skills when you need more tools.</p>
+<p>An open-source AI coding agent with a terminal UI and a local web UI.<br>Use your own model API, and plug in MCP servers or skills when you need more tools.</p>
 
 <a href="https://github.com/diverHansun/ohbaby-agent/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/diverHansun/ohbaby-agent/ci.yml?style=flat-square&label=CI&logo=github"></a>
 <a href="https://www.npmjs.com/package/ohbaby-cli"><img alt="npm" src="https://img.shields.io/npm/v/ohbaby-cli?style=flat-square&color=cb3837&logo=npm"></a>
