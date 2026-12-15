@@ -1,6 +1,5 @@
 import {
   getUnconsumedSteers,
-  sessionActionErrorText,
   type UiBackendClient,
   type UiSubagentInstanceReaderState,
 } from "ohbaby-sdk";
@@ -42,6 +41,8 @@ import {
 } from "./use-search-location.js";
 import { useSessionLoad } from "./useSessionLoad.js";
 import { useStopRequest } from "./use-stop-request.js";
+import { useRewindEdit } from "./use-rewind-edit.js";
+import { useUndoRevert } from "./use-undo-revert.js";
 
 /**
  * The conversation view of one instance: messages, approvals, the composer,
@@ -269,43 +270,72 @@ export function SessionScreen({
   );
 
   // Editing a message: the server stops the chat, rewinds to that message and
-  // sends the new text in one call (undo 02 §2.1).
+  // sends the new text in one call (undo 02 §2.1). Turns that changed files
+  // ask first whether to rewind those too (rewind files 02 Stage 3).
   const editSessionId = view.activeSession?.id;
-  const sendEdit = useCallback(
-    async (promptId: string, input: EditedPrompt): Promise<string | null> => {
-      if (editSessionId === undefined) return null;
-      try {
-        const result = await client.rewindSession({
-          sessionId: editSessionId,
-          promptId,
-          text: composeSkillText(input.skill, input.text),
-        });
-        if (result.sendError) {
-          // The rewind stands but the send did not: the edited request goes
-          // to the main input with its token, and any draft already there
-          // follows after a blank line, a token of its own as plain text.
-          const stored = readSessionValue(
-            composerDraftKey(draftScopeKey),
-          ) as StoredComposerDraft | null;
-          const draft = composeSkillText(
-            stored?.skill ?? null,
-            stored?.text ?? "",
-          ).trimEnd();
-          prefillComposer(
-            [input.text, draft].filter((part) => part !== "").join("\n\n"),
-            input.skill ?? undefined,
-          );
-          setActionError(
-            `The message was not sent: ${result.sendError.message}`,
-          );
-        } else follow();
-        return null;
-      } catch (error) {
-        return sessionActionErrorText("edit", error);
+  const onRewound = useCallback(
+    (
+      result: { readonly sendError?: { readonly message: string } },
+      input: EditedPrompt,
+      joint: boolean,
+    ): void => {
+      if (!result.sendError) {
+        follow();
+        return;
       }
+      // The rewind stands but the send did not: the edited request goes
+      // to the main input with its token, and any draft already there
+      // follows after a blank line, a token of its own as plain text.
+      const stored = readSessionValue(
+        composerDraftKey(draftScopeKey),
+      ) as StoredComposerDraft | null;
+      const draft = composeSkillText(
+        stored?.skill ?? null,
+        stored?.text ?? "",
+      ).trimEnd();
+      prefillComposer(
+        [input.text, draft].filter((part) => part !== "").join("\n\n"),
+        input.skill ?? undefined,
+      );
+      // Images are not refilled; Undo brings back the original message.
+      setActionError(
+        `The message was not sent: ${result.sendError.message}${
+          joint ? " Undo revert restores the original message and images." : ""
+        }`,
+      );
     },
-    [client, editSessionId, draftScopeKey, prefillComposer, follow],
+    [draftScopeKey, prefillComposer, follow],
   );
+  const rewindEdit = useRewindEdit({
+    client,
+    sessionId: editSessionId,
+    workingDirectory: view.activeSession?.workingDirectory,
+    running: view.composer.isRunning,
+    onRewound,
+  });
+  const sessionPrompts = (view.snapshot?.prompts ?? []).filter(
+    (prompt) => prompt.sessionId === editSessionId,
+  );
+  const undoRevert = useUndoRevert({
+    client,
+    sessionId: editSessionId,
+    revision: view.activeSession?.undoRewindRevision,
+    runId: view.activeSession?.undoRewindRunId,
+    running: view.composer.isRunning,
+    live: !isConnectionAbnormal(view.header.connectionKind),
+    latestPromptId: sessionPrompts.reduce<
+      (typeof sessionPrompts)[number] | undefined
+    >(
+      (newest, prompt) =>
+        newest === undefined || prompt.createdAt >= newest.createdAt
+          ? prompt
+          : newest,
+      undefined,
+    )?.promptId,
+    onNotice: (text) => {
+      onError(new Error(text));
+    },
+  });
   const queuedCount = view.queuedPrompts.length;
   const editStateHints = [
     ...(view.activeGoal ? ["Goal turns already used won't be refunded"] : []),
@@ -333,7 +363,9 @@ export function SessionScreen({
     promptProjection.startupThinkingAt !== undefined ||
     compactRequest.isCompacting(view.activeSession?.id) ||
     (compactRequest.notice !== null &&
-      compactRequest.notice.sessionId === view.activeSession?.id);
+      compactRequest.notice.sessionId === view.activeSession?.id) ||
+    // A first-turn rewind leaves no messages; Undo still sits at the bottom.
+    undoRevert !== undefined;
   // An existing session being read keeps the chat layout, so the greeting
   // never flashes and the composer stays docked when the messages arrive.
   const loading = !showMain && sessionSyncBanner === "loading";
@@ -506,12 +538,13 @@ export function SessionScreen({
           onOpenSubagent={onOpenSubagent}
           onAskInSideChat={onAskInSideChat}
           onFork={onFork}
+          undoRevert={undoRevert}
           edit={{
             unavailable: compactRequest.isCompacting(view.activeSession?.id)
               ? "Compacting…"
               : undefined,
             stateHints: editStateHints,
-            send: sendEdit,
+            send: rewindEdit.send,
             listCommands,
             commandCatalogVersion: view.commandCatalogVersion,
           }}
@@ -636,6 +669,7 @@ export function SessionScreen({
           activeGoal={view.activeGoal}
         />
       ) : null}
+      {rewindEdit.dialog}
     </div>
   );
 }

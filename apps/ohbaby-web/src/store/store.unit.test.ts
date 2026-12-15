@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
+  UiPromptSubmission,
   UiSessionHistory,
   UiSessionView,
   UiMessage,
@@ -554,6 +555,86 @@ it("does not rewind the receipt anchor when loading history against a cached vie
     reasoningMissing: false,
   });
   expect(store.getSnapshot().durationSample).toBe(received);
+});
+
+describe("rewind in any window (rewind files W7)", () => {
+  const prompt = (id: string): UiPromptSubmission => ({
+    promptId: `p${id}`,
+    clientRequestId: `c${id}`,
+    scopeKey: "s",
+    sessionId: "s",
+    userMessageId: id,
+    text: id,
+    status: "succeeded" as const,
+    createdAt: id,
+    updatedAt: id,
+    endedAt: id,
+  });
+  const rewound = (
+    revision: number,
+    rewindRevision: number,
+    messages = [message("9", `live${String(revision)}`)],
+  ): UiSessionView => ({
+    ...view(revision),
+    session: { ...view(revision).session, rewindRevision, messages },
+    history: { before: `cursor${String(rewindRevision)}`, hasMore: true },
+  });
+  const page = (
+    revision: number,
+    ids: readonly string[],
+  ): UiSessionHistory => ({
+    runs: [],
+    version: view(revision).version,
+    messages: ids.map((id) => message(id)),
+    prompts: ids.map(prompt),
+    hasMore: false,
+    reasoningMissing: false,
+  });
+  const ids = (store: ReturnType<typeof createOhbabyWebStore>): string[] =>
+    store.getSnapshot().view.snapshot?.sessions[0]?.messages.map((m) => m.id) ??
+    [];
+
+  it("drops pages, prompts and deletions from before the rewind, and late pages", () => {
+    const store = createOhbabyWebStore();
+    store.setSessionSync(ready(rewound(1, 1)));
+    expect(store.installSessionHistory(page(1, ["1", "2"]))).toBe(true);
+    // The rewind removed "2"; Undo will bring it back.
+    store.invalidateSessionHistory({
+      type: "session.changed",
+      version: view(2).version,
+      removedMessageIds: ["2"],
+    });
+    store.setSessionSync(ready(rewound(2, 1)));
+    expect(ids(store)).toEqual(["1", "9"]);
+    const generation = store.getSnapshot().historyGeneration;
+
+    // Undo in another window: same view generation, a new rewind revision.
+    store.setSessionSync(ready(rewound(5, 2)));
+    const after = store.getSnapshot();
+    expect(ids(store)).toEqual(["9"]);
+    expect(after.view.snapshot?.prompts).toEqual([]);
+    expect(after.historyGeneration).toBe(generation + 1);
+    expect(after.historyBefore).toBe("cursor2");
+    expect(after.historyHasMore).toBe(true);
+    expect(after.historyStale).toBe(false);
+
+    // A page read before the rewind lands late: refused.
+    expect(store.installSessionHistory(page(2, ["1", "2"]))).toBe(false);
+    expect(ids(store)).toEqual(["9"]);
+    // A fresh page brings the restored message back.
+    expect(store.installSessionHistory(page(5, ["1", "2"]))).toBe(true);
+    expect(ids(store)).toEqual(["1", "2", "9"]);
+  });
+
+  it("keeps loaded history on a plain reconnect", () => {
+    const store = createOhbabyWebStore();
+    store.setSessionSync(ready(rewound(1, 1)));
+    store.installSessionHistory(page(1, ["1"]));
+    store.setSessionSync({ ...ready(rewound(1, 1)), status: "syncing" });
+    store.setSessionSync(ready(rewound(2, 1)));
+    expect(ids(store)).toEqual(["1", "9"]);
+    expect(store.getSnapshot().historyHasMore).toBe(false);
+  });
 });
 
 describe("command invocation presentation", () => {

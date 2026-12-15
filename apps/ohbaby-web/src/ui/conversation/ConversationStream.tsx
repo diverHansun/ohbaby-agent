@@ -37,8 +37,13 @@ import {
   MessageCircleQuestion,
   Pencil,
   Split,
+  Undo2,
 } from "lucide-react";
-import { type EditedPrompt, UserMessageEditor } from "./UserMessageEditor.js";
+import {
+  type EditedPrompt,
+  type EditSendResult,
+  UserMessageEditor,
+} from "./UserMessageEditor.js";
 import { skillMarkerName, splitSkillText } from "./skill-text.js";
 import { Spinner } from "../shared/Spinner.js";
 import { IconButton } from "../shared/IconButton.js";
@@ -220,14 +225,28 @@ export function ConversationStream(props: {
     readonly unavailable?: string;
     /** What a Send does to the session's current state, after the fixed hints. */
     readonly stateHints: readonly string[];
-    /** Resolves to an error text to show in the editor, or null when done. */
+    /** The editor closes only when this resolves as sent. */
     readonly send: (
       promptId: string,
       input: EditedPrompt,
-    ) => Promise<string | null>;
+      signal: AbortSignal,
+    ) => Promise<EditSendResult>;
     /** The command catalog, for the editor's skill palette. */
     readonly listCommands?: () => Promise<UiWebCommandCatalog>;
     readonly commandCatalogVersion?: string | null;
+  };
+  /**
+   * Main chat only: the one-step Undo of a rewind that also restored files
+   * (rewind files 02 Stage 3 step 5). It sits after Copy and Fork on the
+   * replacement answer, else on that turn's end row, else at the bottom.
+   */
+  readonly undoRevert?: {
+    /** The replacement turn, when the edit was sent again. */
+    readonly runId?: string;
+    /** A later turn runs, or the Undo is under way. */
+    readonly disabled: boolean;
+    readonly busy: boolean;
+    readonly onUndo: () => void;
   };
 }): ReactElement {
   const streamRef = useRef<HTMLDivElement | null>(null);
@@ -420,6 +439,37 @@ export function ConversationStream(props: {
   const latestAnswerId = props.isRunning
     ? undefined
     : processes.at(-1)?.answerId;
+  const undoRevert =
+    props.variant === "side-chat" ? undefined : props.undoRevert;
+  // One place only: the answer's row, the turn's end row, or the bottom.
+  const undoProcess = undoRevert?.runId
+    ? processes.find((process) => process.runId === undoRevert.runId)
+    : undefined;
+  const undoAnswerId = undoProcess?.answerId;
+  const undoAfterId = undoAnswerId ? undefined : undoProcess?.afterId;
+  const undoAction = (): MessageAction => ({
+    key: "undo-revert",
+    node: (
+      <IconButton
+        label="Undo revert"
+        className={undoRevert?.busy ? "is-pulsing" : undefined}
+        aria-busy={undoRevert?.busy}
+        disabled={undoRevert?.disabled}
+        onClick={undoRevert?.onUndo}
+      >
+        {undoRevert?.busy ? (
+          <LoaderCircle aria-hidden="true" size={14} />
+        ) : (
+          <Undo2 aria-hidden="true" size={14} />
+        )}
+      </IconButton>
+    ),
+  });
+  const undoRow = (): ReactNode => (
+    <div className="ohb-message ohb-message-assistant">
+      <MessageActions persistent actions={[undoAction()]} />
+    </div>
+  );
   const edit = props.variant === "side-chat" ? undefined : props.edit;
   // One bubble at a time; the state is gone on reload by design.
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -471,7 +521,6 @@ export function ConversationStream(props: {
         ),
     ).size;
     return [
-      "File changes won't be undone",
       ...(later > 0
         ? [
             `${String(later)} later ${later === 1 ? "turn" : "turns"} will be removed`,
@@ -490,6 +539,7 @@ export function ConversationStream(props: {
     if (!hasText && !canEdit) return null;
     const answerRun = answerRuns.get(message.id);
     const forkRunId = answerRun?.runId;
+    const hasUndo = undoRevert !== undefined && message.id === undoAnswerId;
     // A user message shows when it was sent; an answer, when its turn ended.
     // The turn's end is stored, so it reads the same after a reload; a
     // recovered turn's end is only when recovery ran, so it keeps createdAt.
@@ -516,7 +566,7 @@ export function ConversationStream(props: {
       : [];
     return (
       <MessageActions
-        persistent={message.id === latestAnswerId}
+        persistent={message.id === latestAnswerId || hasUndo}
         actions={[
           // Users' rows sit at the right, answers' at the left: the time takes
           // the outer end either way, with the buttons next to the message.
@@ -537,6 +587,7 @@ export function ConversationStream(props: {
               ]
             : []),
           ...(onFork && forkRunId !== undefined ? [forkAction(forkRunId)] : []),
+          ...(hasUndo ? [undoAction()] : []),
           ...(canEdit
             ? [
                 {
@@ -1094,12 +1145,18 @@ export function ConversationStream(props: {
                     onCancel={() => {
                       setEditingId(null);
                     }}
-                    onSend={async (input) => {
+                    onSend={async (input, signal) => {
+                      const id = item.message.id;
                       const promptId = editablePrompt(item.message)?.promptId;
-                      if (!edit || promptId === undefined) return null;
-                      const failure = await edit.send(promptId, input);
-                      if (failure === null) setEditingId(null);
-                      return failure;
+                      if (!edit || promptId === undefined)
+                        return { status: "cancelled" };
+                      const result = await edit.send(promptId, input, signal);
+                      // Another bubble may have opened meanwhile; keep it.
+                      if (result.status === "sent")
+                        setEditingId((current) =>
+                          current === id ? null : current,
+                        );
+                      return result;
                     }}
                   />
                 ) : (
@@ -1133,6 +1190,9 @@ export function ConversationStream(props: {
                   />
                 )}
                 {(terminalAfter.get(item.message.id) ?? []).map(renderDuration)}
+                {undoRevert && undoAfterId === item.message.id
+                  ? undoRow()
+                  : null}
                 {(errorAfter.get(item.message.id) ?? []).map(renderTurnError)}
                 {renderPromptError(promptErrorAfter.get(item.message.id))}
               </div>
@@ -1147,6 +1207,7 @@ export function ConversationStream(props: {
             renderDuration(process),
             renderTurnError(process),
           ])}
+        {undoRevert && !undoAnswerId && !undoAfterId ? undoRow() : null}
         {props.commandNotices}
         <div className="ohb-visually-hidden" role="status">
           {failureAnnouncement}

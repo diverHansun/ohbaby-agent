@@ -2,7 +2,11 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UserMessageEditor, type EditedPrompt } from "./UserMessageEditor.js";
+import {
+  UserMessageEditor,
+  type EditedPrompt,
+  type EditSendResult,
+} from "./UserMessageEditor.js";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -13,7 +17,7 @@ afterEach(() => {
 });
 
 function render(
-  onSend: (input: EditedPrompt) => Promise<string | null>,
+  onSend: (input: EditedPrompt, signal: AbortSignal) => Promise<EditSendResult>,
 ): HTMLDivElement {
   const container = document.createElement("div");
   document.body.append(container);
@@ -42,17 +46,22 @@ async function key(textarea: HTMLTextAreaElement, name: string): Promise<void> {
 
 describe("UserMessageEditor with a skill token", () => {
   it("sends the token and request apart, and drops a skill error once the token goes", async () => {
-    const onSend = vi.fn(() =>
-      Promise.resolve<string | null>(
-        "Skill /code-review is no longer available.",
-      ),
+    const onSend = vi.fn(
+      (_input: EditedPrompt, _signal: AbortSignal): Promise<EditSendResult> =>
+        Promise.resolve({
+          status: "failed",
+          error: "Skill /code-review is no longer available.",
+        }),
     );
     const container = render(onSend);
     const textarea = container.querySelector("textarea");
     if (!textarea) throw new Error("textarea not found");
 
     await key(textarea, "Enter");
-    expect(onSend).toHaveBeenCalledWith({ skill: "code-review", text: "看看" });
+    expect(onSend).toHaveBeenCalledWith(
+      { skill: "code-review", text: "看看" },
+      expect.any(AbortSignal),
+    );
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "no longer available",
     );

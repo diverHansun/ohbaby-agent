@@ -62,6 +62,7 @@ export function SessionConversation(props: {
   readonly onAskInSideChat?: (selection: string) => void;
   readonly onFork?: (runId: string) => Promise<unknown>;
   readonly edit?: Parameters<typeof ConversationStream>[0]["edit"];
+  readonly undoRevert?: Parameters<typeof ConversationStream>[0]["undoRevert"];
 }): ReactElement {
   const { runtime, view, storeSnapshot, interactions } = props;
   const sessionId = view.activeSession?.id ?? null;
@@ -234,6 +235,8 @@ export function SessionConversation(props: {
             onAskInSideChat={props.onAskInSideChat}
             onFork={props.onFork}
             edit={props.edit}
+            // An older page shows turns before the rewind: no Undo there.
+            undoRevert={page ? undefined : props.undoRevert}
             commandNotices={
               page ? (
                 <button

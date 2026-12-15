@@ -29,6 +29,7 @@ import type {
 } from "ohbaby-sdk";
 import type {
   UiBackendClient,
+  UiRewindClient,
   UiSessionScope,
   UiSessionView,
   UiSessionHistory,
@@ -69,7 +70,9 @@ import type {
 } from "./wire.js";
 import {
   parseForkSessionInput,
+  parsePreviewRewindInput,
   parseRewindSessionInput,
+  parseUndoRewindInput,
   requestDirectoryHeaders,
 } from "ohbaby-sdk";
 import type {
@@ -579,13 +582,44 @@ export class DaemonHttpClient {
   async rewindSession(
     input: Parameters<UiBackendClient["rewindSession"]>[0],
   ): ReturnType<UiBackendClient["rewindSession"]> {
-    const { sessionId, promptId, text } = parseRewindSessionInput(input);
+    const { sessionId, promptId, text, files, planHash } =
+      parseRewindSessionInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind`,
       {
         method: "POST",
-        body: { promptId, text },
+        body: { promptId, text, files, planHash },
       },
+    );
+  }
+
+  previewRewind(
+    input: Parameters<UiRewindClient["previewRewind"]>[0],
+  ): ReturnType<UiRewindClient["previewRewind"]> {
+    const { sessionId, promptId } = parsePreviewRewindInput(input);
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/preview`,
+      { method: "POST", body: { promptId } },
+    );
+  }
+
+  checkUndoRewind(
+    input: Parameters<UiRewindClient["checkUndoRewind"]>[0],
+  ): ReturnType<UiRewindClient["checkUndoRewind"]> {
+    const { sessionId, revision } = parseUndoRewindInput(input);
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo/check`,
+      { method: "POST", body: { revision } },
+    );
+  }
+
+  undoRewind(
+    input: Parameters<UiRewindClient["undoRewind"]>[0],
+  ): ReturnType<UiRewindClient["undoRewind"]> {
+    const { sessionId, revision } = parseUndoRewindInput(input);
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo`,
+      { method: "POST", body: { revision } },
     );
   }
 

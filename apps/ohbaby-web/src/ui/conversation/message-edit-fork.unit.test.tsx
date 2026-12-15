@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UiMessage, UiPromptSubmission } from "ohbaby-sdk";
 import { ConversationStream } from "./ConversationStream.js";
+import type { EditedPrompt, EditSendResult } from "./UserMessageEditor.js";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -54,7 +55,13 @@ function msg(
   };
 }
 
-const send = vi.fn(() => Promise.resolve(null));
+const send = vi.fn(
+  (
+    _promptId: string,
+    _input: EditedPrompt,
+    _signal: AbortSignal,
+  ): Promise<EditSendResult> => Promise.resolve({ status: "sent" }),
+);
 
 function render(
   messages: readonly UiMessage[],
@@ -158,10 +165,11 @@ describe("Edit and Fork buttons (rewind T18, fork T15)", () => {
         submit?.click();
         await Promise.resolve();
       });
-      expect(send).toHaveBeenLastCalledWith("prompt-a", {
-        text: "",
-        skill: null,
-      });
+      expect(send).toHaveBeenLastCalledWith(
+        "prompt-a",
+        { text: "", skill: null },
+        expect.any(AbortSignal),
+      );
     },
   );
   it("shows Edit on the user message of a running turn", () => {
@@ -235,9 +243,9 @@ describe("Edit and Fork buttons (rewind T18, fork T15)", () => {
     const textarea = editor?.querySelector("textarea");
     expect(textarea?.value).toBe("question a");
     expect(document.activeElement).toBe(textarea);
-    expect(editor?.textContent).toContain(
-      "File changes won't be undone · 1 later turn will be removed",
-    );
+    // The old fixed line is gone: files are asked about on Send instead.
+    expect(editor?.textContent).toContain("1 later turn will be removed");
+    expect(editor?.textContent).not.toContain("File changes");
     // Opening another bubble moves the editor: only one edits at a time.
     act(() => {
       buttons(container, "Edit")[0].click();

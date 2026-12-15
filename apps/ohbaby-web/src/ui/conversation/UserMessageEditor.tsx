@@ -1,6 +1,12 @@
 import type { UiWebCommandCatalog } from "ohbaby-sdk";
 import { LoaderCircle } from "lucide-react";
-import { type ReactElement, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactElement,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { SlashPalette } from "../commands/SlashPalette.js";
 import { dropSlashQuery } from "../commands/slashCommands.js";
 import { fitComposerTextarea } from "../composer/composerTextarea.js";
@@ -21,9 +27,19 @@ export interface EditedPrompt {
 }
 
 /**
+ * How a Send ended: the edit went through, its confirmation was dismissed, or
+ * an error to show. The editor stays open with the draft unless it was sent.
+ */
+export type EditSendResult =
+  | { readonly status: "sent" }
+  | { readonly status: "cancelled" }
+  | { readonly status: "failed"; readonly error: string };
+
+/**
  * A user message being edited in place (frontend design §5.1). Send rewinds
  * the chat to this message and sends the new text as the next turn; the hint
- * line says what that removes, so no confirmation follows.
+ * line says what that removes. Only turns that changed files ask first
+ * (rewind files 02 Stage 3).
  */
 export function UserMessageEditor(props: {
   /** The skill token of the message, from its skill marker. */
@@ -37,8 +53,11 @@ export function UserMessageEditor(props: {
   /** The command catalog, for the skills-only palette. */
   readonly listCommands?: () => Promise<UiWebCommandCatalog>;
   readonly commandCatalogVersion?: string | null;
-  /** Resolves to an error text to show, or null once the edit is done. */
-  readonly onSend: (input: EditedPrompt) => Promise<string | null>;
+  /** Aborted once this editor closes, so a late answer is dropped. */
+  readonly onSend: (
+    input: EditedPrompt,
+    signal: AbortSignal,
+  ) => Promise<EditSendResult>;
   readonly onCancel: () => void;
 }): ReactElement {
   const [skill, setSkill] = useState(props.initialSkill);
@@ -58,6 +77,14 @@ export function UserMessageEditor(props: {
       placeCaretAtStart(textarea.current);
     },
   });
+  const closed = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    closed.current = controller;
+    return (): void => {
+      controller.abort();
+    };
+  }, []);
   useLayoutEffect(() => {
     const element = textarea.current;
     if (!element) return;
@@ -70,15 +97,18 @@ export function UserMessageEditor(props: {
   const canSend =
     (skill !== null || text.trim() !== "" || props.hasImages === true) &&
     !sending;
+  // Send and Enter both come here, so both take the same preview and dialog.
   const send = (): void => {
     if (!canSend) return;
     setSending(true);
     setError(null);
-    void props.onSend({ skill, text: text.trim() }).then((failure) => {
+    const signal = closed.current.signal;
+    void props.onSend({ skill, text: text.trim() }, signal).then((result) => {
       // On success the message is gone and this editor with it.
-      if (failure === null) return;
-      setError(failure);
+      if (result.status === "sent" || signal.aborted) return;
+      if (result.status === "failed") setError(result.error);
       setSending(false);
+      textarea.current?.focus({ preventScroll: true });
     });
   };
   return (
