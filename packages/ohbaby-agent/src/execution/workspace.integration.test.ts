@@ -6,8 +6,19 @@ import { createBus } from "../bus/index.js";
 import {
   createToolScheduler,
   type ToolSchedulerInstance,
+  type ToolSchedulerOptions,
 } from "../core/tool-scheduler/index.js";
 import { createPermissionState } from "../permission/index.js";
+import { closeDatabase, initDatabase } from "../services/database/index.js";
+import {
+  createFileHistoryRecorder,
+  listFileHistory,
+} from "../services/file-history/index.js";
+import { readBlob } from "../services/file-history/blobs.js";
+import {
+  createDatabaseSessionStore,
+  createSessionManager,
+} from "../services/session/index.js";
 import { createBuiltinTools } from "../tools/index.js";
 import * as ripgrep from "../tools/utils/ripgrep-search.js";
 import { createTestEnvironment } from "./testing.js";
@@ -48,6 +59,17 @@ let scheduler: ToolSchedulerInstance;
 let check: () => void;
 let call: number;
 
+function schedulerWithTools(
+  options: ToolSchedulerOptions,
+): ToolSchedulerInstance {
+  const instance = createToolScheduler(options);
+  for (const tool of createBuiltinTools({
+    shell: { acceptable: () => "/bin/bash" },
+  }))
+    instance.register(tool);
+  return instance;
+}
+
 beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "workspace-tools-")),
@@ -73,17 +95,13 @@ beforeEach(async () => {
     ],
   });
   const bus = createBus();
-  scheduler = createToolScheduler({
+  scheduler = schedulerWithTools({
     bus,
     permissionState: createPermissionState({
       bus,
       initialLevel: "full-access",
     }),
   });
-  for (const tool of createBuiltinTools({
-    shell: { acceptable: () => "/bin/bash" },
-  }))
-    scheduler.register(tool);
   call = 0;
 });
 
@@ -220,13 +238,17 @@ it.each(["same.txt", "new.txt"])(
   },
 );
 
-it("T4 checks image identity and size on the target and saves only the snapshot on the host", async () => {
+async function imageBytes(): Promise<Buffer> {
   const { default: sharp } = await import("sharp");
-  const bytes = await sharp({
+  return sharp({
     create: { width: 2, height: 2, channels: 3, background: "red" },
   })
     .png()
     .toBuffer();
+}
+
+it("T4 checks image identity and size on the target and saves only the snapshot on the host", async () => {
+  const bytes = await imageBytes();
   const file = path.join(backing, "image.png");
   await fs.writeFile(file, bytes);
   const { dev, ino } = await fs.stat(file);
@@ -483,6 +505,164 @@ it.each([
       expect(await fs.readFile(pathOnTarget, "utf8")).toBe(
         "changed after command",
       );
+    }
+  },
+);
+
+it.each([
+  ["only.txt", "target only"],
+  ["same.txt", "target B"],
+])(
+  "T9 keeps all eight builtins, approval, locks and backups on the selected target for %s",
+  async (file_path, original) => {
+    vi.stubEnv("OHBABY_HOME", path.join(root, "home"));
+    const db = initDatabase({ dbPath: path.join(root, "history.db") });
+    try {
+      const bus = createBus();
+      const sessionManager = createSessionManager({
+        bus,
+        store: createDatabaseSessionStore({ db }),
+        projectResolver: {
+          fromDirectory: () => ({ id: "project", rootPath: storage }),
+        },
+        messageCleaner: { removeMessages: () => Promise.resolve() },
+      });
+      // The host session owns the backup store. Only the environment names the target.
+      await sessionManager.create(storage, { id: "session" });
+      const approvals: string[] = [];
+      scheduler = schedulerWithTools({
+        bus,
+        permissionState: createPermissionState({ bus }),
+        permission: {
+          ask({ toolName }) {
+            approvals.push(toolName);
+            return "once";
+          },
+        },
+        resolveOwner: ({ sessionId, messageId, callId, runId }) => ({
+          sessionId,
+          messageId,
+          callId,
+          runId,
+          rootSessionId: sessionId,
+          rootRunId: runId,
+        }),
+        fileHistory: createFileHistoryRecorder({ db, sessionManager }),
+      });
+
+      const target = path.join(workdir, file_path);
+      const source = path.join(backing, file_path);
+      const before = await fs.readFile(source);
+      const keys = vi.spyOn(files, "resourcePath");
+      const publish = vi.spyOn(files, "writeAtomic");
+      const search: WorkspaceSearch = {
+        async grep(input) {
+          expect(input.cwd).toBe(workdir);
+          expect(input.target).toBe(target);
+          const lines = (await fs.readFile(source, "utf8")).split(/\r?\n/u);
+          const index = lines.findIndex((line) => line.includes(input.pattern));
+          if (index !== -1)
+            input.onMatch({
+              path: input.target,
+              line: index + 1,
+              text: lines[index],
+              matchStart: 0,
+              matchCount: 1,
+            });
+          return { binaryFileCount: 0, processExited: true };
+        },
+        async glob(input) {
+          expect(input.cwd).toBe(workdir);
+          expect(input.pattern).toBe("*.txt");
+          for (const name of await fs.readdir(backing)) {
+            if (name.endsWith(".txt")) input.onPath(name);
+          }
+          return { processExited: true };
+        },
+      };
+      const spawn = vi.fn<WorkspaceProcess["spawn"]>((input) => {
+        expect(input.cwd).toBe(workdir);
+        expect(input.args.at(-1)).toBe("echo marker");
+        return {
+          observe(events): void {
+            events.stdout(new TextEncoder().encode("target-process\n"));
+            events.exit(0, null);
+            events.close(0, null);
+          },
+          stop: vi.fn(),
+          closeOutput: vi.fn(),
+          probeTree: (): "stopped" => "stopped",
+        };
+      });
+      environment = { ...environment, search, process: { spawn } };
+
+      expect((await run("list", {})).output).toBe("only.txt\nsame.txt");
+      expect((await run("read", { file_path })).output).toContain(original);
+      const grep = await run("grep", { path: file_path, pattern: original });
+      expect(grep.output).toContain(original);
+      const glob = await run("glob", { pattern: "*.txt" });
+      expect(glob.output).toContain("only.txt");
+      expect(glob.output).toContain(file_path);
+
+      keys.mockClear();
+      const edit = await run("edit", {
+        file_path,
+        old_string: original,
+        new_string: "edited on target",
+      });
+      expect(edit.status, edit.error?.message).toBe("success");
+      expect(approvals).toContain("edit");
+      // Planning, scheduler acquisition and lock coverage must use the target key.
+      expect(
+        keys.mock.calls.filter(([value]) => value === target).length,
+      ).toBeGreaterThanOrEqual(3);
+      expect(publish).toHaveBeenCalledWith(
+        expect.objectContaining({ filePath: target }),
+      );
+      expect(await fs.readFile(source, "utf8")).toContain("edited on target");
+      const [row] = listFileHistory(db, "session", ["run"]);
+      expect(row).toMatchObject({ path: target, backupState: "stored" });
+      if (!row.beforeHash) throw new Error("Missing backup");
+      expect(await readBlob("session", row.beforeHash)).toEqual(before);
+
+      const nested = "new/deep/file.txt";
+      const write = await run("write", {
+        file_path: nested,
+        content: "nested",
+      });
+      expect(write.status, write.error?.message).toBe("success");
+      expect(await fs.readFile(path.join(backing, nested), "utf8")).toBe(
+        "nested",
+      );
+      const image = await imageBytes();
+      await fs.writeFile(path.join(backing, "target.png"), image);
+      const viewed = await run("view_image", { file_path: "target.png" });
+      const snapshot = viewed.media?.[0];
+      if (!snapshot) throw new Error("Missing target snapshot");
+      expect(snapshot.path.startsWith(storage + path.sep)).toBe(true);
+      expect(await fs.readFile(snapshot.path)).toEqual(image);
+      const command = {
+        command: "echo marker",
+        auto_background: false,
+      };
+      const bash = await run("bash", command);
+      expect(bash.output).toContain("target-process");
+      expect(bash.metadata?.exitCode).toBe(0);
+
+      publish.mockRejectedValueOnce(new Error("target refused write"));
+      const denied = await run("write", { file_path, content: "forbidden" });
+      expect(denied.error?.message).toContain("target refused write");
+      expect(await fs.readFile(source, "utf8")).toContain("edited on target");
+      spawn.mockImplementationOnce(() => {
+        throw new Error("target refused launch");
+      });
+      expect((await run("bash", command)).error?.message).toContain(
+        "target refused launch",
+      );
+      expect(spawn).toHaveBeenCalledTimes(2);
+    } finally {
+      closeDatabase();
+      vi.unstubAllEnvs();
     }
   },
 );
