@@ -28,6 +28,8 @@ export function watchHost(root: string): () => void {
     ).map((name) => vi.spyOn(fs, name)),
     ...(
       [
+        "createReadStream",
+        "createWriteStream",
         "statSync",
         "lstatSync",
         "openSync",

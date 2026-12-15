@@ -18,7 +18,7 @@ import { manageWithWindowsJob } from "../shell/process.js";
 import { loadWindowsJobApi } from "../shell/windows-job.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatabaseShellJobStore, InMemoryShellJobStore } from "./store.js";
-import { ShellJobRegistry } from "./registry.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../execution/process.test-utils.js";
 
 afterEach(() => {
   closeDatabase();

@@ -1,9 +1,14 @@
-import { spawn } from "node:child_process";
+import {
+  spawn,
+  type ChildProcess,
+  type SpawnOptionsWithoutStdio,
+} from "node:child_process";
 import {
   killTree,
   manageWithWindowsJob,
   probeProcessTree,
 } from "../shell/process.js";
+import { sessionGitEnvironment } from "../paths/default-directory.js";
 import { loadWindowsJobApi } from "../shell/windows-job.js";
 import { readProcessIdentity } from "../shell/process-identity.js";
 import type {
@@ -13,16 +18,27 @@ import type {
   StopResult,
 } from "./types.js";
 
-export function spawnLocalProcess(input: PreparedCommand): ProcessHandle {
-  if (process.platform === "win32") loadWindowsJobApi();
-  const child = spawn(input.file, input.args, {
+export function localSpawnOptions(
+  input: PreparedCommand,
+): SpawnOptionsWithoutStdio {
+  return {
     cwd: input.cwd,
-    env: input.env,
+    env: sessionGitEnvironment(input.cwd, input.env),
     detached: process.platform !== "win32",
     windowsHide: true,
-  });
+  };
+}
+
+export function spawnLocalProcess(input: PreparedCommand): ProcessHandle {
+  if (process.platform === "win32") loadWindowsJobApi();
+  const child = spawn(input.file, input.args, localSpawnOptions(input));
   manageWithWindowsJob(child);
+  return localProcessHandle(child);
+}
+
+export function localProcessHandle(child: ChildProcess): ProcessHandle {
   const { pid } = child;
+  let spawnFailed = false;
   let observer: ProcessEvents | undefined;
   const pending: ((events: ProcessEvents) => void)[] = [];
   function emit(event: (events: ProcessEvents) => void): void {
@@ -32,18 +48,20 @@ export function spawnLocalProcess(input: PreparedCommand): ProcessHandle {
   let exited = false;
   let terminationSucceeded = false;
   for (const stream of ["stdout", "stderr"] as const) {
-    child[stream].on("data", (chunk: Buffer) => {
+    child[stream]?.on("data", (chunk: Buffer) => {
       emit((events) => {
         events[stream](chunk);
       });
     });
-    child[stream].on("error", (error) => {
+    child[stream]?.on("error", (error) => {
       emit((events) => {
         events.error(error, stream);
       });
     });
   }
   child.once("error", (error) => {
+    // Only the local launcher can prove that Node failed before creating a process.
+    spawnFailed = pid === undefined;
     emit((events) => {
       events.error(error, "spawn");
     });
@@ -59,13 +77,13 @@ export function spawnLocalProcess(input: PreparedCommand): ProcessHandle {
       events.close(code, signal);
     });
   });
-  child.stdin.on("error", (error) => {
+  child.stdin?.on("error", (error) => {
     emit((events) => {
       events.error(error, "stdin");
     });
   });
   try {
-    child.stdin.end();
+    child.stdin?.end();
   } catch (error) {
     const failure = error instanceof Error ? error : new Error(String(error));
     emit((events) => {
@@ -87,15 +105,21 @@ export function spawnLocalProcess(input: PreparedCommand): ProcessHandle {
       for (const event of pending.splice(0)) event(events);
     },
     closeOutput(): void {
-      child.stdout.destroy();
-      child.stderr.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     },
     async stop(): Promise<StopResult> {
+      if (spawnFailed) return { status: "confirmed" };
       const result = await killTree(child);
       terminationSucceeded = result.terminationSucceeded === true;
       return result;
     },
     probeTree: () =>
-      probeProcessTree(child, { exited: () => exited, terminationSucceeded }),
+      spawnFailed
+        ? "stopped"
+        : probeProcessTree(child, {
+            exited: () => exited,
+            terminationSucceeded,
+          }),
   };
 }

@@ -188,7 +188,6 @@ it("records genuine file operations at execution and ignores untrusted names aft
     shell: {
       acceptable: () =>
         process.platform === "win32" ? "powershell.exe" : "/bin/bash",
-      killTree: () => Promise.resolve(),
     },
   });
   let override: Tool | undefined;

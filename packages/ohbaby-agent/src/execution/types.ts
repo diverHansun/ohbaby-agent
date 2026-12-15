@@ -179,7 +179,9 @@ export interface ProcessEvents {
 export interface ProcessHandle {
   readonly local?: LocalProcessIdentity;
   observe(events: ProcessEvents): void;
+  /** Request output shutdown. The observer must still receive close eventually. */
   closeOutput(): void;
+  /** Settle within a bounded time, reporting unconfirmed if the tree may still be alive. */
   stop(): Promise<StopResult>;
   probeTree(): ProcessTreeState;
 }

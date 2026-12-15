@@ -339,7 +339,6 @@ describe.each(["memory", "sqlite"] as const)(
       );
       const registry = new ShellJobRegistry({
         store,
-        killTree: (): undefined => undefined,
       });
       const page = await registry.list("s", { includeFinished: false });
       expect(page.jobs.map((job) => job.jobId).sort()).toEqual([
@@ -396,7 +395,6 @@ describe.each(["memory", "sqlite"] as const)(
         );
       const registry = new ShellJobRegistry({
         store,
-        killTree: (): undefined => undefined,
       });
       const first = await registry.list("side", { limit: 100 });
       expect(first).toMatchObject({ hasMore: true, filteredCount: 106 });
@@ -445,9 +443,6 @@ describe.each(["memory", "sqlite"] as const)(
       const store = await setup();
       const registry = new ShellJobRegistry({
         store,
-        killTree: (): never => {
-          throw new Error("list must not signal a process");
-        },
         refreshOwner: async (sessionId, contextScopeId): Promise<void> => {
           expect([sessionId, contextScopeId]).toEqual(["s", null]);
           await store.update("abnormal-foreground", {
@@ -461,7 +456,6 @@ describe.each(["memory", "sqlite"] as const)(
       expect(store.get("child")?.status).toBe("running");
       const failing = new ShellJobRegistry({
         store,
-        killTree: (): undefined => undefined,
         refreshOwner: (): never => {
           throw new Error("refresh unavailable");
         },

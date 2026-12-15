@@ -24,14 +24,9 @@ import {
   type RunCleanupSnapshot,
   type ToolCleanupState,
 } from "../core/tool-scheduler/run-cleanup.js";
-import {
-  probeProcessTree,
-  type KillTreeResult,
-  type ProcessTreeState,
-} from "../shell/process.js";
+import type { ProcessHandle, ProcessTreeState } from "../execution/types.js";
 import { beginSourceCleanup } from "../core/tool-scheduler/source-cleanup.js";
 import type { ToolExecutionOwner } from "../core/tool-scheduler/types.js";
-import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
@@ -79,7 +74,7 @@ export interface ShellJobStartInput {
   readonly signal?: AbortSignal;
   /** Called once the reservation is committed and registry owns the release. */
   readonly onReserved?: () => void;
-  readonly child: () => ChildProcess;
+  readonly spawn: () => ProcessHandle;
   readonly owner?: ToolExecutionOwner;
   readonly release?: () => void | Promise<void>;
   readonly reportCleanupError?: (error: unknown) => void;
@@ -96,7 +91,7 @@ export interface ShellJobSnapshot {
   readonly output: string;
   readonly truncated: boolean;
   readonly exitCode?: number | null;
-  readonly signal?: NodeJS.Signals | null;
+  readonly signal?: string | null;
   readonly metadata: Readonly<Record<string, unknown>>;
 }
 
@@ -126,13 +121,6 @@ export interface ShellJobList {
 export type ShellCleanupResult = RunCleanupSnapshot;
 
 export interface ShellJobRegistryOptions {
-  // Legacy custom shells may return void; absence of proof is never confirmation.
-
-  readonly killTree: (
-    child: ChildProcess,
-    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
-  ) => Promise<KillTreeResult | void> | KillTreeResult | void;
-  readonly probeTree?: (child: ChildProcess) => ProcessTreeState;
   /** Upper bound for custom termination helpers that fail to settle. */
   readonly cleanupObservationMs?: number;
   /** The built-in terminator owns TERM and post-KILL observation budgets. */
@@ -201,10 +189,10 @@ interface ShellJob {
   closing: boolean;
   exited: boolean;
   endedAt?: number;
-  terminationSucceeded: boolean;
+  outputCloseRequested: boolean;
   /** Why cleanup is unconfirmed; kept in memory for errors and snapshots. */
   cleanupReason?: string;
-  readonly child: ChildProcess;
+  readonly handle: ProcessHandle;
   readonly contextScopeId?: string;
   readonly jobId: string;
   readonly startedAt: number;
@@ -213,7 +201,7 @@ interface ShellJob {
   foregroundOutput?: ForegroundOutput;
   status: ShellJobStatus;
   exitCode?: number | null;
-  signal?: NodeJS.Signals | null;
+  signal?: string | null;
   error?: string;
   terminationStarted: boolean;
   terminationReason?: TerminationReason;
@@ -277,12 +265,10 @@ export class ShellJobRegistry {
   private checkpointTimer?: ReturnType<typeof setTimeout>;
   private ownerIdentity?: Promise<ProcessIdentity>;
   private readonly createJobId: () => string;
-  private readonly killTree: ShellJobRegistryOptions["killTree"];
 
-  constructor(private readonly options: ShellJobRegistryOptions) {
+  constructor(private readonly options: ShellJobRegistryOptions = {}) {
     this.store = options.store ?? new InMemoryShellJobStore();
     this.createJobId = options.createJobId ?? randomUUID;
-    this.killTree = options.killTree;
   }
 
   async start(input: ShellJobStartInput): Promise<ShellJobSnapshot> {
@@ -321,58 +307,60 @@ export class ShellJobRegistry {
     };
     await this.store.insert(record, { assertAdmitted, maxBackgroundJobs });
     input.onReserved?.();
-    let child: ChildProcess;
+    let handle: ProcessHandle;
     let cancelledBeforeSpawn = false;
     try {
       cancelledBeforeSpawn = input.signal?.aborted === true || rejected();
       assertAdmitted();
-      child = input.child();
+      handle = input.spawn();
     } catch (error) {
       cancelledBeforeSpawn ||= input.signal?.aborted === true;
       await this.recordSpawnFailure(jobId, input, error, cancelledBeforeSpawn);
       throw error;
     }
-    const job = this.newJob(jobId, input, child);
+    const job = this.newJob(jobId, input, handle);
     this.jobs.set(job.jobId, job);
     this.persist(job, {
       ...this.outputFilePatch(job),
       status: "running",
       startedAt: job.startedAt,
-      pid: child.pid ?? null,
-      pgid: process.platform !== "win32" ? (child.pid ?? null) : null,
+      pid: handle.local?.pid ?? null,
+      pgid: handle.local?.pgid ?? null,
     });
     const registration = job.persist;
-    this.attach(job);
-
+    // The factory may cancel or close admission synchronously. Consume any
+    // buffered events before checking again, while the registry owns cleanup.
+    let observing = false;
     try {
-      child.stdin?.end();
-    } catch (error) {
-      job.error = error instanceof Error ? error.message : String(error);
-      this.terminate(job, "cancelled");
-    }
-    // Stop can run inside the spawn factory. Register cleanup ownership before
-    // terminating the process; a rejected admission must not abandon it.
-    if (
-      this.admissionClosed ||
-      (!job.background &&
-        job.owner !== undefined &&
-        this.options.admitsOwner?.(job.owner) === false)
-    )
-      this.terminate(job, "cancelled");
-    try {
+      this.attach(job);
+      observing = true;
+      // An explicit background launch detached from its turn at reservation.
+      if (
+        this.admissionClosed ||
+        (!job.background && (input.signal?.aborted || rejected()))
+      ) {
+        this.terminate(
+          job,
+          "cancelled",
+          this.admissionClosed
+            ? "shutdown"
+            : input.signal?.aborted
+              ? "user"
+              : "owner-ended",
+        );
+        this.closeOutput(job);
+      }
       await registration;
-    } catch (error) {
-      job.identityPending = false;
-      this.terminate(job, "cancelled", "owner-ended");
-      throw error;
-    }
-    await this.recordProcessIdentity(job);
-    try {
+      await this.recordProcessIdentity(job);
       await job.persist;
     } catch (error) {
-      // The reservation transferred resource ownership before spawn. Keep that
-      // responsibility while reporting that startup could not be persisted.
+      // The reservation owns cleanup even if attachment or persistence fails.
+      job.identityPending = false;
       this.terminate(job, "cancelled", "owner-ended");
+      // A failed attachment leaves no observer to acknowledge the closed output.
+      if (this.closeOutput(job) && !observing)
+        this.finishOutput(job, null, null);
+      this.settle(job);
       throw error;
     }
     return this.snapshot(job);
@@ -494,7 +482,7 @@ export class ShellJobRegistry {
   private newJob(
     jobId: string,
     input: ShellJobStartInput,
-    child: ChildProcess,
+    handle: ProcessHandle,
   ): ShellJob {
     let resolveTerminal!: () => void;
     const terminal = new Promise<void>((resolve) => {
@@ -506,13 +494,17 @@ export class ShellJobRegistry {
           ? path.join(input.outputDirectory, `${jobId}.log`)
           : undefined,
       ),
-      child,
+      handle,
       outputBytes: 0,
       checkpointBytes: 0,
       tail: Buffer.alloc(0),
       persist: Promise.resolve(),
       pendingPatch: {},
-      identityPending: Boolean(child.pid && this.options.readProcessIdentity),
+      // Enabling owner identity capture also opts local jobs into recovery.
+      // The handle supplies the child identity, not the owner reader.
+      identityPending: Boolean(
+        handle.local && this.options.readProcessIdentity,
+      ),
       settling: false,
       resultReadyAt: null,
       foregroundObserved: false,
@@ -521,7 +513,7 @@ export class ShellJobRegistry {
       background: input.background ?? false,
       promotedAt: null,
       timeoutMs: input.timeoutMs,
-      releaseComplete: false,
+      releaseComplete: !input.release,
       owner: input.owner,
       release: input.release,
       reportCleanup: input.reportCleanup,
@@ -529,11 +521,11 @@ export class ShellJobRegistry {
       closed: false,
       closing: false,
       exited: false,
-      terminationSucceeded: false,
+      outputCloseRequested: false,
       contextScopeId: input.contextScopeId,
       jobId,
       startedAt: Date.now(),
-      metadata: { ...input.metadata, pid: child.pid },
+      metadata: { ...input.metadata, pid: handle.local?.pid },
       foregroundOutput: input.background ? undefined : new ForegroundOutput(),
       resolveTerminal,
       resultWaiters: new Set(),
@@ -551,70 +543,100 @@ export class ShellJobRegistry {
     return job;
   }
 
-  /** Wire the child's output and lifecycle events to the job. */
   private attach(job: ShellJob): void {
-    const child = job.child;
-    const onOutput =
-      (stream: "stdout" | "stderr") =>
-      (chunk: unknown): void => {
-        this.capture(job, chunk, stream);
-      };
-    child.stdout?.on("data", onOutput("stdout"));
-    child.stderr?.on("data", onOutput("stderr"));
-    const outputError = (error: Error): void => {
-      job.outputComplete = false;
-      job.outputFile.finish(false);
-      job.reportCleanupError?.(error);
-    };
-    child.stdout?.on("error", outputError);
-    child.stderr?.on("error", outputError);
-    child.once("error", (error: Error) => {
-      job.error = error.message;
+    job.handle.observe({
+      stdout: (chunk) => {
+        this.capture(job, chunk, "stdout");
+      },
+      stderr: (chunk) => {
+        this.capture(job, chunk, "stderr");
+      },
+      error: (error, source) => {
+        if (source === "stdout" || source === "stderr") {
+          job.outputComplete = false;
+          job.outputFile.finish(false);
+          job.reportCleanupError?.(error);
+          return;
+        }
+        if (source === "stdin" && job.exited) return;
+        job.error = error.message;
+        if (source === "stdin") this.terminate(job, "cancelled");
+      },
+      exit: (exitCode, signal) => {
+        job.exited = true;
+        job.endedAt = Date.now();
+        this.persist(job, { endedAt: job.endedAt, exitCode, signal });
+        job.exitCode = exitCode;
+        job.signal = signal;
+        this.observeStopped(job);
+      },
+      close: (exitCode, signal) => {
+        this.finishOutput(job, exitCode, signal);
+      },
     });
-    child.once("exit", (exitCode, signal) => {
-      job.exited = true;
-      job.endedAt = Date.now();
-      this.persist(job, { endedAt: job.endedAt, exitCode, signal });
-      job.exitCode = exitCode;
-      job.signal = signal;
-      this.observeStopped(job);
+  }
+
+  private finishOutput(
+    job: ShellJob,
+    exitCode: number | null,
+    signal: string | null,
+  ): void {
+    if (job.closed) return;
+    job.closing = true;
+    job.closed = true;
+    job.foregroundOutput?.finish();
+    if (job.outputDrain) clearTimeout(job.outputDrain);
+    job.outputComplete ??= true;
+    job.outputFile.finish(job.terminationReason === undefined);
+    job.exitCode ??= exitCode;
+    job.signal ??= signal;
+    this.observeStopped(job);
+    // The shell exit result is distinct from proof that descendants stopped.
+    this.finishFromProcess(job, job.exitCode ?? null, job.signal ?? null);
+    this.persist(job, {
+      exitCode: job.exitCode ?? null,
+      signal: job.signal ?? null,
+      outputBytes: job.outputBytes,
+      outputComplete: job.outputComplete,
+      ...this.outputFilePatch(job),
+      ...this.resultReadyPatch(job),
+      outputTail: job.background ? this.tailText(job) : null,
+      outputCheckpointAt: job.background ? Date.now() : null,
     });
-    child.once("close", (exitCode, signal) => {
-      job.closing = true;
-      job.closed = true;
-      job.foregroundOutput?.finish();
-      if (job.outputDrain) clearTimeout(job.outputDrain);
-      job.outputComplete ??= true;
-      job.outputFile.finish(job.terminationReason === undefined);
-      job.exitCode ??= exitCode;
-      job.signal ??= signal;
-      // Spawn failure without a PID proves no managed process was launched.
-      if (job.error && !job.child.pid) this.confirmStopped(job);
-      else this.observeStopped(job);
-      // The shell exit result is distinct from proof that descendants stopped.
-      this.finishFromChild(job, job.exitCode ?? null, job.signal ?? null);
-      this.persist(job, {
-        exitCode: job.exitCode ?? null,
-        signal: job.signal ?? null,
-        outputBytes: job.outputBytes,
-        outputComplete: job.outputComplete,
-        ...this.outputFilePatch(job),
-        ...this.resultReadyPatch(job),
-        outputTail: job.background ? this.tailText(job) : null,
-        outputCheckpointAt: job.background ? Date.now() : null,
-      });
-      job.closing = false;
-      this.settle(job);
-    });
+    job.closing = false;
+    this.settle(job);
+  }
+
+  private closeOutput(job: ShellJob): boolean {
+    if (job.closed || job.outputCloseRequested) return false;
+    job.outputCloseRequested = true;
+    job.outputFile.finish(false);
+    job.outputComplete = false;
+    try {
+      job.handle.closeOutput();
+      return true;
+    } catch (error) {
+      try {
+        job.reportCleanupError?.(error);
+      } catch {
+        // An observer must not throw out of the output drain timer.
+      }
+      return false;
+    }
   }
 
   /** Recovery may signal a recorded group only when its birth identity matches. */
   private async recordProcessIdentity(job: ShellJob): Promise<void> {
-    const pid = job.child.pid;
-    if (!pid || !this.options.readProcessIdentity) return;
+    const local = job.handle.local;
+    if (!local || !job.identityPending) return;
     try {
-      const identity = await this.options.readProcessIdentity(pid);
-      if (!job.exited && identity.state === "present" && identity.pgid === pid)
+      const identity = await local.readIdentity();
+      if (
+        !job.exited &&
+        identity.state === "present" &&
+        identity.pid === local.pid &&
+        identity.pgid === local.pid
+      )
         this.persist(job, {
           pgid: identity.pgid,
           processStartToken: identity.startToken,
@@ -1295,7 +1317,8 @@ export class ShellJobRegistry {
         if (job.cleanup !== "confirmed")
           this.terminate(job, "cancelled", reason);
         await job.cleanupTask;
-        await job.releaseTask;
+        // This waits for the tree only. Output may still be draining, so
+        // confirmCleanup tracks final release via the job's removal.
         this.settle(job);
       }),
     );
@@ -1314,12 +1337,10 @@ export class ShellJobRegistry {
       [...this.jobs.values()].map(async (job) => {
         if (job.cleanup !== "confirmed") this.terminate(job, "cancelled");
         await job.cleanupTask;
-        await job.releaseTask;
+        // Closing the pipes can start release. Wait for final settlement
+        // through confirmCleanup below, even if release has not begun yet.
         if (!job.closed) {
-          job.outputFile.finish(false);
-          job.outputComplete = false;
-          job.child.stdout?.destroy();
-          job.child.stderr?.destroy();
+          this.closeOutput(job);
           this.persist(job, {
             outputComplete: false,
             outputBytes: job.outputBytes,
@@ -1488,11 +1509,11 @@ export class ShellJobRegistry {
 
   private capture(
     job: ShellJob,
-    chunk: unknown,
+    chunk: Uint8Array,
     stream: "stdout" | "stderr",
   ): void {
-    job.outputFile.append(chunk);
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    job.outputFile.append(bytes);
     job.outputBytes += bytes.length;
     job.foregroundOutput?.append(stream, bytes);
     if (job.background) this.scheduleCheckpoint();
@@ -1514,12 +1535,35 @@ export class ShellJobRegistry {
       !job.closed ||
       job.closing ||
       job.cleanup !== "confirmed" ||
-      !job.releaseComplete ||
       job.identityPending ||
       job.settling ||
       !isTerminal(job.status)
     )
       return;
+    // Exit, pipe closure and tree confirmation can arrive in any order. Only
+    // release the retained execution environment once both resources are done.
+    if (job.resolveCleanup) {
+      job.resolveCleanup = undefined;
+      job.sourceCleanup?.confirm();
+      job.reportCleanup?.("confirmed");
+    }
+    if (!job.releaseComplete && job.release) {
+      job.releaseTask ??= Promise.resolve()
+        .then(job.release)
+        .then(() => {
+          job.releaseComplete = true;
+          this.settle(job);
+        })
+        .catch((error: unknown) => {
+          // A failed one-shot release cannot safely be retried.
+          try {
+            job.reportCleanupError?.(error);
+          } catch {
+            /* Observers do not own cleanup. */
+          }
+        });
+      return;
+    }
     job.settling = true;
     this.persist(job, { settledAt: Date.now(), ...this.outputFilePatch(job) });
     void job.persist
@@ -1606,7 +1650,7 @@ export class ShellJobRegistry {
       output,
       truncated,
       exitCode: record.exitCode,
-      signal: record.signal as NodeJS.Signals | null,
+      signal: record.signal,
       metadata: {
         jobId: record.jobId,
         command: record.command,
@@ -1728,10 +1772,10 @@ export class ShellJobRegistry {
     };
   }
 
-  private finishFromChild(
+  private finishFromProcess(
     job: ShellJob,
     exitCode: number | null,
-    signal: NodeJS.Signals | null,
+    signal: string | null,
   ): void {
     if (job.terminationReason !== undefined) {
       this.finish(job, job.terminationReason, exitCode, signal);
@@ -1748,7 +1792,7 @@ export class ShellJobRegistry {
     job: ShellJob,
     status: Exclude<ShellJobStatus, "running">,
     exitCode: number | null,
-    signal: NodeJS.Signals | null,
+    signal: string | null,
   ): void {
     if (isTerminal(job.status)) {
       return;
@@ -1781,12 +1825,7 @@ export class ShellJobRegistry {
     if (job.cleanup === "confirmed") return;
     let state: ProcessTreeState;
     try {
-      state =
-        this.options.probeTree?.(job.child) ??
-        probeProcessTree(job.child, {
-          exited: () => job.exited,
-          terminationSucceeded: job.terminationSucceeded,
-        });
+      state = job.handle.probeTree();
     } catch {
       state = "unknown";
     }
@@ -1797,41 +1836,16 @@ export class ShellJobRegistry {
 
   private confirmStopped(job: ShellJob): void {
     if (job.cleanup === "confirmed") return;
-    const hadUnconfirmedCleanup = job.cleanup === "unconfirmed";
     job.cleanup = "confirmed";
     clearTimeout(job.timeoutId);
     if (job.observation) clearTimeout(job.observation);
     job.resolveCleanup?.();
-    job.sourceCleanup?.confirm();
-    if (job.terminationStarted || hadUnconfirmedCleanup)
-      job.reportCleanup?.("confirmed");
-    const released = (): void => {
-      job.releaseComplete = true;
-      this.settle(job);
-    };
-    if (job.release)
-      job.releaseTask = Promise.resolve()
-        .then(job.release)
-        .then(released)
-        .catch((error: unknown) => {
-          // Process exit is confirmed, but the retained sandbox resource is not.
-          // Keep releaseComplete false: a failed one-shot release cannot safely be retried.
-          try {
-            job.reportCleanupError?.(error);
-          } catch {
-            /* Observers do not own cleanup. */
-          }
-        });
-    else released();
     if (job.closed)
-      this.finishFromChild(job, job.exitCode ?? null, job.signal ?? null);
+      this.finishFromProcess(job, job.exitCode ?? null, job.signal ?? null);
     else {
       job.outputDrain = setTimeout(() => {
-        job.outputFile.finish(false);
-        job.outputComplete = false;
-        job.child.stdout?.destroy();
-        job.child.stderr?.destroy();
-        this.finishFromChild(job, job.exitCode ?? null, job.signal ?? null);
+        this.closeOutput(job);
+        this.finishFromProcess(job, job.exitCode ?? null, job.signal ?? null);
         this.persist(job, {
           outputComplete: false,
           ...this.outputFilePatch(job),
@@ -1905,18 +1919,15 @@ export class ShellJobRegistry {
         job.observation.unref();
       }
       try {
-        const termination = this.killTree(job.child);
-        void Promise.resolve(termination).then(
+        void job.handle.stop().then(
           (result) => {
-            if (result?.terminationSucceeded) job.terminationSucceeded = true;
-            if (result?.status === "confirmed") this.confirmStopped(job);
-            else if (result?.status === "unconfirmed")
+            if (result.status === "confirmed") this.confirmStopped(job);
+            else
               this.markUnconfirmed(
                 job,
                 result.reason ?? "termination-failed",
                 result.detail,
               );
-            else this.observeStopped(job);
           },
           () => {
             this.markUnconfirmed(job, "termination-failed");

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,15 +15,28 @@ import type {
   ToolExecutionEnvironment,
   WorkspaceFiles,
   WorkspaceSearch,
+  WorkspaceProcess,
 } from "./types.js";
 import { redirectedFiles, watchHost } from "./workspace.test-utils.js";
 
-vi.mock("node:child_process", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:child_process")>()),
-  spawn: vi.fn(() => {
+const hostLaunch = vi.hoisted(() =>
+  vi.fn(() => {
     throw new Error("Unexpected host process");
   }),
-}));
+);
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const blocked = {
+    spawn: hostLaunch,
+    spawnSync: hostLaunch,
+    exec: hostLaunch,
+    execSync: hostLaunch,
+    execFile: hostLaunch,
+    execFileSync: hostLaunch,
+    fork: hostLaunch,
+  };
+  return { ...actual, ...blocked, default: { ...actual, ...blocked } };
+});
 
 let root: string;
 let workdir: string;
@@ -68,14 +80,17 @@ beforeEach(async () => {
       initialLevel: "full-access",
     }),
   });
-  for (const tool of createBuiltinTools()) scheduler.register(tool);
+  for (const tool of createBuiltinTools({
+    shell: { acceptable: () => "/bin/bash" },
+  }))
+    scheduler.register(tool);
   call = 0;
 });
 
 afterEach(async () => {
   try {
     check();
-    expect(spawn).not.toHaveBeenCalled();
+    expect(hostLaunch).not.toHaveBeenCalled();
     vi.restoreAllMocks();
     expect(await fs.readdir(workdir)).toEqual(["same.txt"]);
     expect(await fs.readFile(path.join(workdir, "same.txt"), "utf8")).toBe(
@@ -377,5 +392,97 @@ it.each(["grep", "glob"])(
     ).rejects.toThrow("cancel target search");
     if (toolName === "glob")
       expect(cleanup.mock.calls).toEqual([["in-progress"], ["confirmed"]]);
+  },
+);
+
+it.each([
+  "stable",
+  "changed",
+  "retargeted",
+  "truncated",
+  "failed-before",
+  "failed-after",
+  "nonzero",
+] as const)(
+  "T7 Bash observes a %s target read and Edit uses only reliable versions",
+  async (scenario) => {
+    const pathOnTarget = path.join(backing, "same.txt");
+    const target = path.join(workdir, "same.txt");
+    const stat = vi.spyOn(files, "stat");
+    const retain = vi.fn(() => vi.fn());
+    const spawn = vi.fn<WorkspaceProcess["spawn"]>((input) => {
+      expect(input.cwd).toBe(workdir);
+      expect(input.file).toBe("/bin/bash");
+      expect(input.args.at(-1)).toBe("cat same.txt");
+      if (scenario === "retargeted")
+        vi.spyOn(files, "realpath").mockResolvedValueOnce(
+          path.join(workdir, "alias.txt"),
+        );
+      expect(input.env.OHBABY_WORKDIR).toBe(workdir);
+      return {
+        observe(events): void {
+          events.stdout(new TextEncoder().encode("target "));
+          events.stdout(new TextEncoder().encode("B\n"));
+          if (scenario === "truncated")
+            events.stdout(new Uint8Array(50_000).fill(97));
+          const code = scenario === "nonzero" ? 7 : 0;
+          events.exit(code, null);
+          events.close(code, null);
+        },
+        stop: vi.fn(),
+        closeOutput: vi.fn(),
+        probeTree: (): "stopped" => "stopped",
+      };
+    });
+    environment = { ...environment, process: { spawn }, retain };
+    if (scenario === "retargeted") {
+      // Equal inode and version, but the second resolution names another path.
+      await fs.link(pathOnTarget, path.join(backing, "alias.txt"));
+    } else if (scenario === "changed") {
+      const realStat = files.stat.bind(files);
+      stat.mockImplementationOnce(async (value, options) => {
+        const initial = await realStat(value, options);
+        await fs.writeFile(pathOnTarget, "target B updated while reading");
+        return initial;
+      });
+    } else if (scenario.startsWith("failed")) {
+      if (scenario === "failed-after")
+        stat.mockResolvedValueOnce(await files.stat(target));
+      stat.mockRejectedValueOnce(new Error("stat unavailable"));
+    }
+    const result = await run("bash", {
+      command: "cat same.txt",
+      auto_background: false,
+    });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.executionOutcome).toBe(
+      scenario === "nonzero" ? "error" : "success",
+    );
+    expect(result.output).toContain("target B");
+    expect(result.metadata?.observedReadPath).toBe(
+      scenario === "stable" ? target : undefined,
+    );
+    expect(result.metadata?.exitCode).toBe(scenario === "nonzero" ? 7 : 0);
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(retain).toHaveBeenCalledTimes(2);
+    for (const release of retain.mock.results)
+      expect(release.value).toHaveBeenCalledOnce();
+    await fs.writeFile(pathOnTarget, "target B after command");
+    const edit = await run("edit", {
+      file_path: "same.txt",
+      old_string: "target B",
+      new_string: "changed",
+    });
+    if (scenario === "stable") {
+      expect(edit.error?.message).toContain("changed since");
+      expect(await fs.readFile(pathOnTarget, "utf8")).toBe(
+        "target B after command",
+      );
+    } else {
+      expect(edit.status, edit.error?.message).toBe("success");
+      expect(await fs.readFile(pathOnTarget, "utf8")).toBe(
+        "changed after command",
+      );
+    }
   },
 );

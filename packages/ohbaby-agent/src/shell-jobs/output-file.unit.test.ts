@@ -8,11 +8,14 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ShellJobRegistry, type ShellJobSnapshot } from "./registry.js";
+import {
+  TestShellJobRegistry as ShellJobRegistry,
+  type ShellJobSnapshot,
+} from "../execution/process.test-utils.js";
 
 class Child extends EventEmitter {
   readonly pid = 42;
-  readonly stdin = { end: vi.fn() };
+  readonly stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
   readonly stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   readonly stderr = Object.assign(new EventEmitter(), { destroy: vi.fn() });
 }

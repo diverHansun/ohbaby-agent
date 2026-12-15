@@ -401,7 +401,7 @@ it("T3 uses the same target in shell and sandbox preflight without starting a pr
   const command = "cat alias/existing.txt";
   const file = path.join(outside, "existing.txt");
   const bash = createBashTool({
-    shell: { acceptable: () => "/bin/bash", killTree: vi.fn() },
+    shell: { acceptable: () => "/bin/bash" },
   });
   const ask = vi.fn<PermissionPort["ask"]>().mockReturnValue("once");
   const scheduler = schedulerFor(() => ({}), ask);

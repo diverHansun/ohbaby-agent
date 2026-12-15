@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
-import { ShellJobRegistry } from "../../../../packages/ohbaby-agent/src/shell-jobs/registry.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 import {
   TestSessionSubagentHost as SessionSubagentHost,
   type TestSubagentRunInput,

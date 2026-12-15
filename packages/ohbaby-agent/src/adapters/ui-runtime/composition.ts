@@ -109,7 +109,6 @@ import type {
   PermissionManager,
   PermissionStateStore,
 } from "../../permission/index.js";
-import { Shell } from "../../shell/index.js";
 import {
   createInMemorySessionManager,
   SessionEvent,
@@ -928,8 +927,6 @@ export async function createUiRuntimeComposition(
     ownerId: options.subagentOwnerId,
     readProcessIdentity,
     terminationManagesObservation: true,
-    killTree: (child): ReturnType<typeof Shell.killTree> =>
-      Shell.killTree(child),
   });
 
   async function ensureRootSession(input: {

@@ -55,7 +55,7 @@ function shellRegistry(): {
   const store = new InMemoryShellJobStore();
   return {
     store,
-    registry: new ShellJobRegistry({ killTree: (): void => undefined, store }),
+    registry: new ShellJobRegistry({ store }),
   };
 }
 describe("active work", () => {

@@ -1983,12 +1983,9 @@ it.each([false, true])(
       await import("../../../packages/ohbaby-agent/src/shell-jobs/registry.js");
     const { createTaskTool } =
       await import("../../../packages/ohbaby-agent/src/tools/task.js");
-    const { Shell } =
-      await import("../../../packages/ohbaby-agent/src/shell/index.js");
     const { createHostLocalEnvironment } =
       await import("../../../packages/ohbaby-agent/src/adapters/ui-runtime/host-local-environment.js");
     const registry = new ShellJobRegistry({
-      killTree: Shell.killTree,
       terminationManagesObservation: true,
     });
     initDatabase({ dbPath: join(directory, "fixture.db") });
@@ -2387,12 +2384,9 @@ it("allows real foreground Bash gates in separate child batches sharing one root
     await import("../../../packages/ohbaby-agent/src/tools/bash.js");
   const { ShellJobRegistry } =
     await import("../../../packages/ohbaby-agent/src/shell-jobs/registry.js");
-  const { Shell } =
-    await import("../../../packages/ohbaby-agent/src/shell/index.js");
   const { createHostLocalEnvironment } =
     await import("../../../packages/ohbaby-agent/src/adapters/ui-runtime/host-local-environment.js");
   const registry = new ShellJobRegistry({
-    killTree: Shell.killTree,
     terminationManagesObservation: true,
   });
   const script = join(directory, "gate.cjs");

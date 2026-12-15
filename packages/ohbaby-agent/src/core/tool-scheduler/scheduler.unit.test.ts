@@ -1,3 +1,4 @@
+import { createBuiltinFixture } from "../../execution/process.test-utils.js";
 import { createTestEnvironment } from "../../execution/testing.js";
 import * as sessionStorage from "../../services/session-storage.js";
 import { guardToolOutput } from "./output-guard.js";
@@ -19,7 +20,7 @@ import {
   createHostLocalSandboxManager,
 } from "../../adapters/ui-runtime/host-local-environment.js";
 import { createBus, type BusInstance } from "../../bus/index.js";
-import type { SpawnCommand } from "../../tools/bash.js";
+import { type SpawnCommand } from "../../execution/process.test-utils.js";
 import { createBuiltinTools } from "../../tools/index.js";
 import type { ResourceAccess } from "./resources.js";
 import {
@@ -28,7 +29,7 @@ import {
   type ToolAdmission,
 } from "./tool-admission.js";
 import { DEFAULT_TOOL_SCHEDULER_CONFIG } from "./constants.js";
-import { ShellJobRegistry } from "../../shell-jobs/registry.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../../execution/process.test-utils.js";
 import type { PreflightResult } from "../../sandbox/index.js";
 import {
   createPermissionState,
@@ -1885,7 +1886,7 @@ describe("ToolScheduler", () => {
       permission,
       permissionState: createPermissionState({ bus: createBus() }),
     });
-    for (const tool of createBuiltinTools({
+    for (const tool of createBuiltinFixture({
       shell: {
         acceptable: () => "/bin/bash",
         killTree: vi.fn(),
@@ -2664,7 +2665,7 @@ describe("ToolScheduler", () => {
         },
       );
       const { scheduler } = createScheduler();
-      for (const tool of createBuiltinTools({
+      for (const tool of createBuiltinFixture({
         shell: {
           acceptable: () => "/bin/bash",
           killTree: vi.fn(),

@@ -17,18 +17,21 @@ import type {
 } from "../core/tool-scheduler/index.js";
 import type { CommandContext } from "../sandbox/index.js";
 import type { Tool } from "../core/tool-scheduler/index.js";
-import { createBashTool, type SpawnCommand } from "./bash.js";
+import {
+  createBashFixture as createBashTool,
+  type SpawnCommand,
+} from "../execution/process.test-utils.js";
 import { installSystemProxy } from "../utils/network-proxy/index.js";
-import { ShellJobRegistry } from "../shell-jobs/registry.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../execution/process.test-utils.js";
 import { InMemoryShellJobStore } from "../shell-jobs/store.js";
-import { createBuiltinTools } from "./index.js";
+import { createBuiltinFixture as createBuiltinTools } from "../execution/process.test-utils.js";
 
 class FakeChildProcess extends EventEmitter {
   treeState: "running" | "stopped" = "running";
   readonly pid = 123;
-  readonly stdin = { end: vi.fn() };
-  readonly stdout = new EventEmitter();
-  readonly stderr = new EventEmitter();
+  readonly stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
+  readonly stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+  readonly stderr = Object.assign(new EventEmitter(), { destroy: vi.fn() });
 
   override emit(eventName: string | symbol, ...args: unknown[]): boolean {
     if (eventName === "exit") this.treeState = "stopped";
@@ -61,6 +64,11 @@ function createContext(
     messageId: "message_1",
     sessionId: "session_1",
     signal: new AbortController().signal,
+    environment: createTestEnvironment({
+      workdir: commandContext.cwd,
+      resolvePathForExisting: (value) => Promise.resolve(value),
+      resolveCommandContext: () => commandContext,
+    }),
     ...overrides,
     resolveCommandContext(): CommandContext {
       return commandContext;

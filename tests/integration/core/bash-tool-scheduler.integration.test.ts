@@ -21,8 +21,8 @@ import {
   PermissionEvent,
 } from "../../../packages/ohbaby-agent/src/permission/index.js";
 import type { PermissionInfo } from "../../../packages/ohbaby-agent/src/permission/index.js";
-import { createBashTool } from "../../../packages/ohbaby-agent/src/tools/bash.js";
-import type { SpawnCommand } from "../../../packages/ohbaby-agent/src/tools/bash.js";
+import { createBashFixture as createBashTool } from "../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
+import { type SpawnCommand } from "../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 import { installSystemProxy } from "../../../packages/ohbaby-agent/src/utils/network-proxy/index.js";
 
 class FakeChildProcess extends EventEmitter {

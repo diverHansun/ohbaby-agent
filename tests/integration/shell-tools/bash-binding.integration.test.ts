@@ -12,7 +12,7 @@ import {
   createToolScheduler,
   type ToolExecutionEnvironment,
 } from "../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
-import { createBashTool } from "../../../packages/ohbaby-agent/src/tools/bash.js";
+import { createBashFixture as createBashTool } from "../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 import { Shell } from "../../../packages/ohbaby-agent/src/shell/index.js";
 
 function environment(root: string): ToolExecutionEnvironment {
@@ -25,6 +25,7 @@ function environment(root: string): ToolExecutionEnvironment {
   });
 }
 const identity = {
+  environment: environment(process.cwd()),
   runId: "run",
   callId: "call",
   messageId: "message",
@@ -202,7 +203,7 @@ describe("Bash preparation through scheduler and direct calls", () => {
         };
         const child = Object.assign(new EventEmitter(), {
           pid: 123,
-          stdin: { end() {} },
+          stdin: Object.assign(new EventEmitter(), { end() {} }),
           stdout: new EventEmitter(),
           stderr: new EventEmitter(),
         });

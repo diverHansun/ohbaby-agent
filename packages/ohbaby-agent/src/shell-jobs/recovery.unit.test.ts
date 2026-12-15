@@ -45,7 +45,6 @@ describe("shell task recovery", () => {
     const registry = new ShellJobRegistry({
       store,
       recovery,
-      killTree: () => undefined,
     });
     await registry.refreshRoot("s");
     expect(store.get("dead")).toMatchObject({
@@ -491,7 +490,6 @@ describe("shell task recovery", () => {
           const registry = new ShellJobRegistry({
             store,
             recovery: second,
-            killTree: () => undefined,
           });
           await expect(
             registry.stopForUser("job", "s", undefined),

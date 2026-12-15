@@ -59,12 +59,12 @@ function unusedLlmClient(): LLMClientInstance {
 
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
-import { createBashTool } from "../../../../packages/ohbaby-agent/src/tools/bash.js";
-import { ShellJobRegistry } from "../../../../packages/ohbaby-agent/src/shell-jobs/registry.js";
+import { createBashFixture as createBashTool } from "../../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 
 class Child extends EventEmitter {
   readonly pid = 424242;
-  readonly stdin = { end: vi.fn() };
+  readonly stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
   readonly stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   readonly stderr = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   stopped = false;

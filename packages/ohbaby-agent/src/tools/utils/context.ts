@@ -15,8 +15,6 @@ export function requireEnvironment(
 
 export interface ToolRuntimeContext extends ToolExecutionContext {
   resolvePath?(inputPath: string): string;
-  resolvePathForExisting(inputPath: string): Promise<string>;
-  resolvePathForWrite(inputPath: string): Promise<string>;
   resolveCommandContext?(
     options?: ToolCommandContextOptions,
   ): ToolCommandContext;
@@ -39,39 +37,6 @@ export function resolvePath(
   const resolver = (context as Partial<ToolRuntimeContext>).resolvePath;
   if (!resolver) {
     throw missingContextMethod("resolvePath()");
-  }
-
-  return resolver.call(context, inputPath);
-}
-
-export async function resolvePathForExisting(
-  context: ToolExecutionContext,
-  inputPath: string,
-): Promise<string> {
-  if (context.environment) {
-    return context.environment.resolvePathForExisting(inputPath);
-  }
-
-  const resolver = (context as Partial<ToolRuntimeContext>)
-    .resolvePathForExisting;
-  if (!resolver) {
-    throw missingContextMethod("resolvePathForExisting()");
-  }
-
-  return resolver.call(context, inputPath);
-}
-
-export async function resolvePathForWrite(
-  context: ToolExecutionContext,
-  inputPath: string,
-): Promise<string> {
-  if (context.environment) {
-    return context.environment.resolvePathForWrite(inputPath);
-  }
-
-  const resolver = (context as Partial<ToolRuntimeContext>).resolvePathForWrite;
-  if (!resolver) {
-    throw missingContextMethod("resolvePathForWrite()");
   }
 
   return resolver.call(context, inputPath);

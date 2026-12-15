@@ -11,7 +11,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { shellJobFixture } from "./fixtures/shell-job.js";
 import { ShellJobRecovery } from "./recovery.js";
 import { InMemoryShellJobStore } from "./store.js";
-import { ShellJobRegistry, type ShellJobSnapshot } from "./registry.js";
+import {
+  TestShellJobRegistry as ShellJobRegistry,
+  type ShellJobSnapshot,
+} from "../execution/process.test-utils.js";
 
 class Child extends EventEmitter {
   readonly pid = 424242;
@@ -515,7 +518,7 @@ describe("shell job cleanup ownership", () => {
       expect(registry.hasActiveWork()).toBe(false);
     });
   });
-  it("confirms stopped processes before bounded output drain and does not kill for open pipes", async () => {
+  it("confirms the stopped tree but retains the environment through output drain", async () => {
     vi.useFakeTimers();
     const killTree = vi.fn();
     const release = vi.fn();
@@ -528,11 +531,16 @@ describe("shell job cleanup ownership", () => {
     const job = await start(registry, child, { release });
     child.emit("exit", 0, null);
     await Promise.resolve();
-    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
     expect(registry.get(job.jobId, "cleanup-test").metadata.cleanup).toBe(
       "confirmed",
     );
     await vi.advanceTimersByTimeAsync(30);
+    expect(child.stdout.destroy).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    child.emit("close", 0, null);
+    await Promise.resolve();
+    expect(release).toHaveBeenCalledOnce();
     expect(registry.get(job.jobId, "cleanup-test").status).toBe("completed");
     expect(killTree).not.toHaveBeenCalled();
   });
@@ -558,7 +566,11 @@ describe("shell job cleanup ownership", () => {
       expect(complete).toBeTypeOf("function");
     });
     complete({ status: "confirmed" });
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(registry.get(job.jobId, "cleanup-test").metadata.cleanup).toBe(
+        "confirmed",
+      );
+    });
     child.emit("close", null, "SIGKILL");
     expect(registry.get(job.jobId, "cleanup-test").metadata.cleanup).toBe(
       "confirmed",
@@ -710,7 +722,11 @@ describe("shell job cleanup ownership", () => {
       expect(complete).toBeTypeOf("function");
     });
     complete({ status: "confirmed" });
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(registry.get(job.jobId, "cleanup-test").metadata.cleanup).toBe(
+        "confirmed",
+      );
+    });
     child.emit("close", null, "SIGTERM");
     expect(registry.get(job.jobId, "cleanup-test").metadata.cleanup).toBe(
       "confirmed",

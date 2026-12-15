@@ -1,10 +1,6 @@
 import { FileVersions } from "./utils/file-versions.js";
 import type { Tool } from "../core/tool-scheduler/index.js";
-import {
-  createBashTool,
-  type BashShell,
-  type BashToolOptions,
-} from "./bash.js";
+import { createBashTool, type BashToolOptions } from "./bash.js";
 import { createEditTool } from "./edit.js";
 import { createGlobTool } from "./glob.js";
 import { createGrepTool } from "./grep.js";
@@ -24,11 +20,10 @@ import { createWebTools, type WebToolsOptions } from "./web.js";
 import { createGoalTools, type GoalToolBackend } from "../goals/tools.js";
 import { ShellJobRegistry } from "../shell-jobs/registry.js";
 import { createTaskTool } from "./task.js";
-import { Shell } from "../shell/index.js";
 
 export interface BuiltinToolsOptions extends Pick<
   BashToolOptions,
-  "autoBackground" | "defaultForegroundWaitMs" | "shell" | "spawn"
+  "autoBackground" | "defaultForegroundWaitMs" | "shell"
 > {
   readonly fileVersions?: FileVersions;
   readonly history?: boolean;
@@ -45,11 +40,7 @@ export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
   const todoStore = options.todoStore ?? new InMemoryTodoStore();
   const shellJobRegistry =
     options.shellJobRegistry ??
-    new ShellJobRegistry({
-      terminationManagesObservation: !options.shell || options.shell === Shell,
-      killTree: (child): ReturnType<BashShell["killTree"]> =>
-        (options.shell ?? Shell).killTree(child),
-    });
+    new ShellJobRegistry({ terminationManagesObservation: true });
   // Shared permission for tool-results/. Only read itself admits a file read fact.
   const readOptions = { toolResultsReadOnly: true };
   const tools = [
@@ -68,7 +59,6 @@ export function createBuiltinTools(options: BuiltinToolsOptions = {}): Tool[] {
       defaultForegroundWaitMs: options.defaultForegroundWaitMs,
       registry: shellJobRegistry,
       shell: options.shell,
-      spawn: options.spawn,
     }),
     createTaskTool(shellJobRegistry),
   ];

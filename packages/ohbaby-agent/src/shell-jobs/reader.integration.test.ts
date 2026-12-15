@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { ShellJobRegistry } from "./registry.js";
+import { TestShellJobRegistry as ShellJobRegistry } from "../execution/process.test-utils.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ShellJobReader,

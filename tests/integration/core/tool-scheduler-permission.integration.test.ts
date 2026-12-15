@@ -489,7 +489,7 @@ describe("tool approval execution identity and cancellation", () => {
       const fixture = permissionFixture();
       const execute = vi.fn(() => ({ output: "executed" }));
       const bash = createBashTool({
-        shell: { acceptable: () => "/bin/bash", killTree: vi.fn() },
+        shell: { acceptable: () => "/bin/bash" },
       });
       vi.spyOn(bash, "execute").mockImplementation(execute);
       fixture.scheduler.register(bash);
