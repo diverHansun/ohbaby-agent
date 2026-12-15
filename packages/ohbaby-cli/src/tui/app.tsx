@@ -8,6 +8,7 @@ import { BackgroundTaskBrowser } from "./components/background-tasks/background-
 import { useBackgroundTaskProbe } from "./components/background-tasks/use-background-tasks.js";
 import { RewindPanel } from "./components/rewind/RewindPanel.js";
 import {
+  rewindMethodUnsupported,
   rewindablePrompts,
   rewindConfirmation,
 } from "./components/rewind/rewind-model.js";
@@ -32,6 +33,7 @@ import type {
   UiEventHandler,
   UiPromptImage,
   UiSnapshot,
+  UiUndoRewindInput,
   UiUnsubscribe,
 } from "ohbaby-sdk";
 import { usePermissionSync } from "./use-permission-sync.js";
@@ -64,6 +66,7 @@ import { TranscriptViewport } from "./components/transcript/transcript-viewport.
 import {
   Prompt,
   type PendingReasoningSelection,
+  type PromptProps,
 } from "./components/prompt/index.js";
 import { TodoPanel } from "./components/todo-panel.js";
 import { AppShell } from "./layout/app-shell.js";
@@ -249,11 +252,8 @@ export function OhbabyTerminalApp({
   );
   const backgroundTasksKnown = backgroundTaskProbe.known;
   const backgroundTasksExist = backgroundTaskProbe.hasTasks;
-  const promptDraftRef = useRef("");
-  const [promptPrefill, setPromptPrefill] = useState<{
-    readonly nonce: number;
-    readonly text: string;
-  }>();
+  const hasDraftRef = useRef(false);
+  const [promptPrefill, setPromptPrefill] = useState<PromptProps["prefill"]>();
   /** Runs /btw, /fork, /rewind and /bg here; each reports through a notice. */
   const runSessionAction = useCallback(
     async (
@@ -600,6 +600,50 @@ export function OhbabyTerminalApp({
     () => rewindablePrompts(prompts, activeSessionId),
     [prompts, activeSessionId],
   );
+  const undoRevision =
+    rewindOpen &&
+    client.checkUndoRewind &&
+    client.undoRewind &&
+    recoveryState.sync.status === "ready" &&
+    recoveryState.sync.view?.session.id === activeSessionId &&
+    runtime.kind !== "running" &&
+    runtime.kind !== "waiting-for-permission" &&
+    !hasBackendDialog &&
+    !recoveryState.control?.runId
+      ? recoveryState.sync.view.session.undoRewindRevision
+      : undefined;
+  // An empty list can still have Undo. Wait for the disk check before saying it is empty.
+  const [undo, setUndo] = useState<UiUndoRewindInput | null>();
+  useEffect(() => {
+    setUndo(undefined);
+    if (
+      activeSessionId === null ||
+      undoRevision === undefined ||
+      !client.checkUndoRewind
+    )
+      return;
+    const input = { sessionId: activeSessionId, revision: undoRevision };
+    let cancelled = false;
+    void client
+      .checkUndoRewind(input)
+      .then(({ available }) => {
+        if (!cancelled) setUndo(available ? input : null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setUndo(null);
+        if (!rewindMethodUnsupported(caught))
+          emitLocalNotice(
+            "rewind",
+            "error",
+            "Undo revert",
+            sessionActionErrorText("rewind", caught),
+          );
+      });
+    return (): void => {
+      cancelled = true;
+    };
+  }, [activeSessionId, client, emitLocalNotice, undoRevision]);
   const contextWindowUsageLabel = formatFooterContextUsage(
     activeContextWindowUsage,
   );
@@ -1509,34 +1553,58 @@ export function OhbabyTerminalApp({
           <>
             {rewindOpen && activeSessionId !== null ? (
               <RewindPanel
+                key={activeSessionId}
                 prompts={rewindPrompts}
+                running={runtime.kind === "running"}
+                checkingUndo={undoRevision !== undefined && undo === undefined}
                 active={permissions.length === 0 && interactions.length === 0}
-                confirmation={(turns) =>
+                confirmation={(turns, changedFileCount) =>
                   rewindConfirmation({
                     turns,
+                    changedFileCount,
                     goal: activeGoal,
                     running: runtime.kind === "running",
                     queued: queuedPrompts.length,
-                    hasDraft: promptDraftRef.current.trim() !== "",
+                    hasDraft: hasDraftRef.current,
                   })
                 }
-                onConfirm={async (prompt) => {
+                onPreview={async (promptId) => {
                   try {
-                    const result = await client.rewindSession({
+                    return await client.previewRewind?.({
                       sessionId: activeSessionId,
-                      promptId: prompt.promptId,
+                      promptId,
                     });
-                    setRewindOpen(false);
-                    // The original text comes back to the input to edit.
-                    setPromptPrefill((current) => ({
-                      nonce: (current?.nonce ?? 0) + 1,
-                      text: result.restoredText,
-                    }));
-                    return null;
                   } catch (caught) {
-                    return sessionActionErrorText("rewind", caught);
+                    if (!rewindMethodUnsupported(caught)) throw caught;
+                    return undefined;
                   }
                 }}
+                onConfirm={async (promptId, choice) => {
+                  const result = await client.rewindSession({
+                    sessionId: activeSessionId,
+                    promptId,
+                    ...choice,
+                  });
+                  if (activeSessionIdRef.current !== activeSessionId) return;
+                  setRewindOpen(false);
+                  setPromptPrefill((current) => ({
+                    nonce: (current?.nonce ?? 0) + 1,
+                    text: result.restoredText,
+                    images: choice ? (result.restoredImages ?? []) : undefined,
+                  }));
+                }}
+                onUndo={
+                  undo?.sessionId === activeSessionId &&
+                  undo.revision === undoRevision
+                    ? async (): Promise<void> => {
+                        await client.undoRewind?.(undo);
+                        if (activeSessionIdRef.current !== activeSessionId)
+                          return;
+                        setRewindOpen(false);
+                        recoveryRef.current?.reloadAfterUndo();
+                      }
+                    : undefined
+                }
                 onClose={() => {
                   setRewindOpen(false);
                 }}
@@ -1647,7 +1715,7 @@ export function OhbabyTerminalApp({
         >
           <Prompt
             prefill={promptPrefill}
-            draftRef={promptDraftRef}
+            hasDraftRef={hasDraftRef}
             footerOnly={hasDialog}
             onQueueModeChange={setQueueInputMode}
             activeSessionId={activeSessionId}

@@ -5518,6 +5518,159 @@ describe("OhbabyTerminalApp", () => {
   });
 });
 
+describe("/rewind", () => {
+  const target = { sessionId: "session_1", promptId: "prompt_terminal" };
+  async function openRewind(
+    preview: NonNullable<TerminalClient["previewRewind"]>,
+  ): Promise<{
+    app: ReturnType<typeof render>;
+    client: ReturnType<typeof createFakeClient>;
+  }> {
+    const client = createFakeClient(
+      { ...snapshot(), prompts: [completedPrompt("succeeded")] },
+      filterCommandCatalogBySurface(buildCommandCatalog(), "tui"),
+    );
+    client.previewRewind = preview;
+    client.rewindSession.mockResolvedValue({
+      sessionId: target.sessionId,
+      restoredText: "original draft",
+      restoredImages: [
+        { name: "restored.png", mimeType: "image/png", data: "QUJD" },
+      ],
+    });
+    const app = render(
+      <OhbabyTerminalApp
+        client={client}
+        subscribeEvents={client.subscribeEvents}
+      />,
+    );
+    await flush();
+    app.stdin.write("/rewind");
+    await flush();
+    app.stdin.write("\r");
+    await waitForFrame(app, (frame) => frame.includes("Rewind to…"));
+    app.stdin.write("\r");
+    return { app, client };
+  }
+
+  it.each(["zero", "unsupported"])(
+    "rewinds only the conversation when preview is %s",
+    async (kind) => {
+      const preview = vi.fn<NonNullable<TerminalClient["previewRewind"]>>();
+      if (kind === "unsupported")
+        preview.mockRejectedValue(
+          new Error("Unsupported daemon rpc method: previewRewind"),
+        );
+      else
+        preview.mockResolvedValue({
+          changedFileCount: 0,
+          conflicts: [],
+          unavailable: [],
+          planHash: "hash",
+        });
+      const { app, client } = await openRewind(preview);
+      await waitForFrame(app, (frame) =>
+        frame.includes("Rewind 1 turn. Enter to confirm"),
+      );
+      expect(preview).toHaveBeenCalledWith(target);
+      app.stdin.write("\r");
+      await waitForFrame(app, (frame) => frame.includes("original draft"));
+      expect(client.rewindSession.mock.calls).toStrictEqual([[target]]);
+      expect(client.submitPromptAccepted).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["idle", "running"])(
+    "checks Undo only when idle and handles a missing method while %s",
+    async (state) => {
+      const initial = snapshot();
+      const client = createFakeClient(
+        {
+          ...initial,
+          sessions: initial.sessions.map((session) => ({
+            ...session,
+            undoRewindRevision: 2,
+          })),
+          status:
+            state === "idle"
+              ? { kind: "idle" }
+              : { kind: "running", runId: "active" },
+        },
+        filterCommandCatalogBySurface(buildCommandCatalog(), "tui"),
+      );
+      const check = vi
+        .fn<NonNullable<TerminalClient["checkUndoRewind"]>>()
+        .mockRejectedValue(
+          new Error("Unsupported daemon rpc method: checkUndoRewind"),
+        );
+      client.checkUndoRewind = check;
+      client.undoRewind = vi.fn();
+      const app = render(
+        <OhbabyTerminalApp
+          client={client}
+          subscribeEvents={client.subscribeEvents}
+        />,
+      );
+      await flush();
+      app.stdin.write("/rewind");
+      await flush();
+      app.stdin.write("\r");
+      await waitForFrame(app, (frame) =>
+        frame.includes("Nothing to rewind yet."),
+      );
+      if (state === "idle")
+        expect(check).toHaveBeenCalledWith({
+          sessionId: target.sessionId,
+          revision: 2,
+        });
+      else expect(check).not.toHaveBeenCalled();
+      expect(app.lastFrame()).not.toContain("Undo revert");
+      expect(app.lastFrame()).not.toContain("Unsupported daemon");
+    },
+  );
+
+  it("surfaces a rejected preview without offering a rewind", async () => {
+    const { app, client } = await openRewind(() =>
+      Promise.reject(
+        Object.assign(new Error("busy"), { code: "SESSION_RUNNING" }),
+      ),
+    );
+    await waitForFrame(app, (frame) => frame.includes("session is busy"));
+    expect(app.lastFrame()).not.toContain("Enter to confirm");
+    expect(client.rewindSession).not.toHaveBeenCalled();
+  });
+
+  it("sends the approved force plan and returns text with images to the editor", async () => {
+    const { app, client } = await openRewind(() =>
+      Promise.resolve({
+        changedFileCount: 1,
+        planHash: "updated",
+        conflicts: [],
+        unavailable: [{ path: "gone.txt", reason: "no-backup" }],
+      }),
+    );
+    await waitForFrame(app, (frame) => frame.includes("1 file was changed"));
+    app.stdin.write("\r");
+    await waitForFrame(app, (frame) =>
+      frame.includes("Also rewind file changes?"),
+    );
+    app.stdin.write("y");
+    await waitForFrame(app, (frame) => frame.includes("Overwrite anyway?"));
+    expect(app.lastFrame()).toContain("gone.txt");
+    app.stdin.write("y");
+    await waitForFrame(
+      app,
+      (frame) =>
+        frame.includes("original draft") &&
+        frame.includes("1 image: restored.png"),
+    );
+    expect(client.rewindSession.mock.calls).toStrictEqual([
+      [{ ...target, files: "force", planHash: "updated" }],
+    ]);
+    expect(client.submitPromptAccepted).not.toHaveBeenCalled();
+  });
+});
+
 describe("/bg Background tasks", () => {
   const tuiCatalog = filterCommandCatalogBySurface(
     buildCommandCatalog(),

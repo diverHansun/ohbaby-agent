@@ -33,15 +33,18 @@ function count(n: number, one: string, many: string): string {
  */
 export function rewindConfirmation(input: {
   readonly turns: number;
+  readonly changedFileCount: number;
   readonly goal: UiGoal | null | undefined;
   readonly running: boolean;
   readonly queued: number;
-  /** The input already holds text that the restored prompt will replace. */
+  /** The input already holds a draft that the restored prompt will replace. */
   readonly hasDraft?: boolean;
 }): string {
   return [
     `Rewind ${count(input.turns, "turn", "turns")}.`,
-    "File changes won't be undone.",
+    ...(input.changedFileCount > 0
+      ? [fileChangeSummary(input.changedFileCount)]
+      : []),
     ...(input.goal ? ["Goal turns already used won't be refunded."] : []),
     ...(input.running ? ["The current task will stop first."] : []),
     ...(input.queued > 0
@@ -53,6 +56,27 @@ export function rewindConfirmation(input: {
     ...(input.hasDraft ? ["Your draft will be replaced."] : []),
     "Enter to confirm, Esc to cancel.",
   ].join(" ");
+}
+
+export function fileChangeSummary(changed: number): string {
+  return `${count(changed, "file was", "files were")} changed in these turns.`;
+}
+
+/** Older daemons reject unknown RPCs before dispatching them to a session. */
+export function rewindMethodUnsupported(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("code" in error && error.code !== undefined)
+    return (
+      error.code === -32601 ||
+      error.code === "-32601" ||
+      error.code === "METHOD_NOT_FOUND"
+    );
+  return (
+    error instanceof Error &&
+    /^(?:Unsupported daemon rpc method: (?:previewRewind|checkUndoRewind)$|Method not found\b)/i.test(
+      error.message,
+    )
+  );
 }
 
 /** The first line of a prompt, for one list row. */
