@@ -26,6 +26,21 @@ function errorCode(error: unknown): unknown {
     : undefined;
 }
 
+/**
+ * A file differs from what Undo expects. Putting it back brings Undo back, so
+ * this is not "can no longer be undone". The backend reports it as a conflict,
+ * or as an expired Undo whose message names the files or a backup.
+ */
+function filesChanged(error: unknown): boolean {
+  const code = errorCode(error);
+  return (
+    code === REWIND_FILES_CONFLICT_ERROR_CODE ||
+    (code === REWIND_UNDO_EXPIRED_ERROR_CODE &&
+      error instanceof Error &&
+      /\b(files?|backup)\b/iu.test(error.message))
+  );
+}
+
 /** One Undo candidate: a session and the rewind revision it can undo. */
 function keyOf(input: {
   readonly sessionId: string | undefined;
@@ -170,8 +185,8 @@ export function useUndoRevert(options: {
         const gone = GONE_CODES.includes(errorCode(error));
         if (gone) setChecked({ key: undoKey, available: false });
         latest.current.onNotice(
-          errorCode(error) === REWIND_FILES_CONFLICT_ERROR_CODE
-            ? "Files changed after the rewind, so it can't be undone."
+          filesChanged(error)
+            ? "Files changed after the rewind, so it can't be undone right now."
             : sessionActionErrorText("edit", error),
         );
       },

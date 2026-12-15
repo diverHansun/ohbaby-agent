@@ -20,6 +20,8 @@ export function ConfirmDialog(props: {
   readonly children?: ReactNode;
   /** A second way to go ahead, shown between Cancel and the confirm button. */
   readonly secondary?: { readonly label: string; readonly onClick: () => void };
+  /** Wider, for file paths and three buttons. */
+  readonly wide?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }): ReactElement {
@@ -41,7 +43,7 @@ export function ConfirmDialog(props: {
     <div className="ohb-confirm-layer" role="presentation">
       <section
         ref={dialogRef}
-        className="ohb-confirm-dialog"
+        className={`ohb-confirm-dialog${props.wide ? " is-wide" : ""}`}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}

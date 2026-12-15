@@ -539,6 +539,11 @@
   width: 400px;
 }
 
+/* Room for three buttons and file paths on one row. */
+.ohb-confirm-dialog.is-wide {
+  width: 460px;
+}
+
 .ohb-confirm-dialog h2 {
   font-size: 15px;
   font-weight: 600;
@@ -606,7 +611,9 @@
 }
 
 .ohb-confirm-actions {
+  align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   margin-top: 20px;

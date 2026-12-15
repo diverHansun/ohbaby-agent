@@ -55,6 +55,7 @@ export function RewindFilesDialog(props: {
       busy={props.busy}
       error={props.notice}
       danger={overwrite}
+      wide={overwrite}
       confirmLabel={overwrite ? "Overwrite anyway" : "Confirm"}
       secondary={
         overwrite

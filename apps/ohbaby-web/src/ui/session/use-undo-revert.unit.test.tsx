@@ -306,26 +306,41 @@ describe("Undo revert (rewind files W3, W6, W8)", () => {
   });
 
   it.each([
-    ["REWIND_FILES_CONFLICT", "Files changed after the rewind"],
-    ["REWIND_UNDO_EXPIRED", "can no longer be undone"],
-    ["REWIND_FILES_FAILED", "Could not write a.ts"],
-  ])("hides on %s and says why, without overwriting", async (code, notice) => {
-    const f = fixture();
-    f.render(candidate);
-    await flush();
-    f.undoRewind.mockImplementationOnce(() =>
-      Promise.reject(
-        Object.assign(new Error("Could not write a.ts"), { code }),
-      ),
-    );
-    act(() => {
-      undoButtons()[0].click();
-    });
-    await flush();
-    expect(undoButtons()).toHaveLength(0);
-    expect(f.onNotice).toHaveBeenCalledWith(expect.stringContaining(notice));
-    expect(f.undoRewind).toHaveBeenCalledTimes(1);
-  });
+    [
+      "REWIND_FILES_CONFLICT",
+      "Could not write a.ts",
+      "Files changed after the rewind, so it can't be undone right now.",
+    ],
+    // A hand edit: putting the file back brings Undo back (W8).
+    [
+      "REWIND_UNDO_EXPIRED",
+      "Files changed or a backup is unavailable.",
+      "Files changed after the rewind, so it can't be undone right now.",
+    ],
+    [
+      "REWIND_UNDO_EXPIRED",
+      "Rewind changed.",
+      "This rewind can no longer be undone.",
+    ],
+    ["REWIND_FILES_FAILED", "Could not write a.ts", "Could not write a.ts"],
+  ])(
+    "hides on %s (%s) and says why, without overwriting",
+    async (code, message, notice) => {
+      const f = fixture();
+      f.render(candidate);
+      await flush();
+      f.undoRewind.mockImplementationOnce(() =>
+        Promise.reject(Object.assign(new Error(message), { code })),
+      );
+      act(() => {
+        undoButtons()[0].click();
+      });
+      await flush();
+      expect(undoButtons()).toHaveLength(0);
+      expect(f.onNotice).toHaveBeenCalledWith(notice);
+      expect(f.undoRewind).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("keeps the icon when the chat is only busy", async () => {
     const f = fixture();
