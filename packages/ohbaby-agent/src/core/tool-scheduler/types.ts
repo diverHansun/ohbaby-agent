@@ -71,7 +71,7 @@ export interface FileHistoryRecorder {
     path: string;
     version: FileVersion | undefined;
     original?: Buffer | string;
-    readBounded(input: Omit<BoundedRead, "signal">): Promise<Uint8Array>;
+    readBounded: (input: Omit<BoundedRead, "signal">) => Promise<Uint8Array>;
   }): Promise<{
     commit(written: string): Promise<void>;
     discard(): Promise<void>;
