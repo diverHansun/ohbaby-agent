@@ -18,8 +18,9 @@ function rewindError(code: string, message: string): Error {
 /**
  * Edit, rewind and Undo revert without a daemon (rewind files 02 Stage 3).
  * `&rewindFiles=<n>` reports n changed files on Send; `&rewindConflict=1`
- * adds a modified and a lost-backup file; `&undoStale=1` fails the Undo check,
- * as a hand edit to a restored file would.
+ * adds a modified and a lost-backup file; `&undoStale=1` fails the Undo check
+ * and Undo itself, as a hand edit to a restored file would. It is read on each
+ * request, so adding it after the icon shows mimics an edit made since.
  */
 export function createMockRewind(options: {
   readonly read: () => UiSnapshot | null;
@@ -31,7 +32,8 @@ export function createMockRewind(options: {
   const params = new URLSearchParams(location.search);
   const changedFileCount = Number(params.get("rewindFiles") ?? 0);
   const conflict = params.get("rewindConflict") === "1";
-  const stale = params.get("undoStale") === "1";
+  const stale = (): boolean =>
+    new URLSearchParams(location.search).get("undoStale") === "1";
   let revision = 0;
   let undo: { revision: number; snapshot: UiSnapshot } | null = null;
   const preview = (): UiPreviewRewindResult => ({
@@ -183,11 +185,16 @@ export function createMockRewind(options: {
     },
     async checkUndoRewind(input): Promise<{ available: boolean }> {
       await options.wait();
-      return { available: !stale && undo?.revision === input.revision };
+      return { available: !stale() && undo?.revision === input.revision };
     },
     async undoRewind(input): Promise<{ sessionId: string; revision: number }> {
       await options.wait();
-      if (stale || undo?.revision !== input.revision)
+      if (stale())
+        throw rewindError(
+          "REWIND_UNDO_EXPIRED",
+          "Files changed or a backup is unavailable.",
+        );
+      if (undo?.revision !== input.revision)
         throw rewindError(
           "REWIND_UNDO_EXPIRED",
           "This rewind can no longer be undone.",
