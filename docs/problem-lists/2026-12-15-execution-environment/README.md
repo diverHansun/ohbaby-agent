@@ -8,7 +8,7 @@
 
 | 轮次 | 开启日期 | 触发原因 | 状态 |
 | --- | --- | --- | --- |
-| improve-1 | 2026-12-15 | 工具已经接收工作目录，部分调度和执行逻辑仍直接访问本机 | 八项决定已确认，规划已审阅，尚未实施 |
+| improve-1 | 2026-12-15 | 工具已经接收工作目录，部分调度和执行逻辑仍直接访问本机 | 已完成实施与验收（T1–T10 通过，待合入 main 复验） |
 
 本轮分四步。先提取接口和本机实现，再接入调度与审批查询，然后并行迁移文件、搜索、进程，最后联合回归。多工作区、权限策略调整、SSH 和 Rust 执行器各有独立议题，不参与本轮验收。
 
@@ -27,4 +27,4 @@
 | [02 实施方案](improve-1/02-optimization-plan-and-change-scope.md) | 开发时按这份方案分工、集成和回退 |
 | [03 参考项目](improve-1/03-reference-projects.md) | 对照 Pi、DeepSeek Harness 和 Codex 的源码理解取舍 |
 | [04 测试与验收](improve-1/04-test-and-acceptance.md) | 每步自测和最终验收的依据 |
-| 05 实施验收 | 完成开发后，独立验收时再写入 `improve-1/05-implementation-acceptance.md` |
+| [05 实施验收](improve-1/05-implementation-acceptance.md) | 阶段 1 实施记录、对抗性审查与 T1–T10 实测验收结果 |
