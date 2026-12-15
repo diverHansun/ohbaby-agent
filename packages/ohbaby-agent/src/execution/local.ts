@@ -3,7 +3,7 @@ import {
   localPathQueries,
   canonicalizeResourcePath,
 } from "../utils/path-canonicalize.js";
-import { fileVersion, type FileVersion } from "../tools/utils/file-versions.js";
+import { fileVersion } from "../tools/utils/file-versions.js";
 import { readFilePage } from "../tools/utils/read-file-page.js";
 import {
   readBoundedFile,
@@ -44,16 +44,7 @@ export const localFiles: WorkspaceFiles = {
     await fs.mkdir(path, options);
   },
   readdir: (path) => fs.readdir(path, { withFileTypes: true }),
-  async readPage(input) {
-    let version: FileVersion | undefined;
-    const page = await readFilePage({
-      ...input,
-      onRead: (observed) => {
-        version = observed;
-      },
-    });
-    return { ...page, version };
-  },
+  readPage: readFilePage,
   readBounded: (input) =>
     readBoundedFile(
       input.filePath,

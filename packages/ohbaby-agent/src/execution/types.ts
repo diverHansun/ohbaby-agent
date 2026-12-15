@@ -1,5 +1,4 @@
 import type { FileVersion } from "../tools/utils/file-versions.js";
-import type { readFilePage } from "../tools/utils/read-file-page.js";
 import type {
   FileOpenOptions,
   readWriteTarget,
@@ -29,6 +28,7 @@ import type {
 
 export type { ToolCommandContext, ToolCommandContextOptions };
 
+/** Path resolution must preserve Node error codes, including ENOENT, EEXIST, ENOTDIR and ELOOP. */
 export interface ExecutionBoundary {
   readonly scopeKey?: string;
   retain?(): () => void | Promise<void>;
@@ -93,7 +93,14 @@ export interface DirectoryEntry extends FileType {
   readonly name: string;
 }
 
-export type PageRequest = Omit<Parameters<typeof readFilePage>[0], "onRead">;
+export interface PageRequest {
+  readonly filePath: string;
+  readonly expectedDeviceInode?: FileOpenOptions["expectedDeviceInode"];
+  readonly offset: number;
+  readonly limit: number;
+  readonly cursor?: string;
+  readonly signal: AbortSignal;
+}
 export interface FilePage {
   readonly output: string;
   readonly metadata: Record<string, unknown>;
@@ -123,6 +130,7 @@ export interface AtomicWrite {
 }
 export type WriteResult = Awaited<ReturnType<typeof writeTextFileAtomic>>;
 
+/** Non-local implementations must preserve the same Node error codes as ExecutionBoundary. */
 export interface WorkspaceFiles {
   realpath(path: string): Promise<string>;
   targetPath(path: string): Promise<string>;

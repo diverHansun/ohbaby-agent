@@ -2,7 +2,16 @@ import type {
   ToolCommandContext,
   ToolCommandContextOptions,
   ToolExecutionContext,
+  ToolExecutionEnvironment,
 } from "../../core/tool-scheduler/index.js";
+
+export function requireEnvironment(
+  context: ToolExecutionContext,
+): ToolExecutionEnvironment {
+  if (!context.environment)
+    throw new Error("File access requires a tool execution environment");
+  return context.environment;
+}
 
 export interface ToolRuntimeContext extends ToolExecutionContext {
   resolvePath?(inputPath: string): string;

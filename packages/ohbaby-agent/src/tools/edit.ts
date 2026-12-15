@@ -11,7 +11,7 @@ import {
   diffPreviewMessage,
   EDIT_MAX_BYTES,
 } from "./utils/mutation-budgets.js";
-import { resolvePathForExisting } from "./utils/context.js";
+import { requireEnvironment } from "./utils/context.js";
 import { findEditMatch } from "./utils/edit-match.js";
 import { resourcePathFor } from "../core/tool-scheduler/resources.js";
 import { withFileLock } from "./utils/file-locks.js";
@@ -84,14 +84,17 @@ export function createEditTool(versions = new FileVersions()): Tool {
         assertWellFormedUnicode(oldString, "Edit old_string");
         assertWellFormedUnicode(newString, "Edit new_string");
         const dryRun = getDryRunParam(params);
-        const existingPath = await resolvePathForExisting(context, inputPath);
-        const writePath = await resolveWritableFile(context, inputPath);
+        const environment = requireEnvironment(context);
+        const existingPath =
+          await environment.resolvePathForExisting(inputPath);
+        const writePath = await resolveWritableFile(environment, inputPath);
         return await withFileLock(
           writePath,
           async () => {
             if (existingPath !== writePath)
               throw new Error("Edit target changed. Check the path and retry.");
             const file = await readTextFileContent(
+              environment.fs,
               existingPath,
               inputPath,
               context.signal,
@@ -187,7 +190,7 @@ export function createEditTool(versions = new FileVersions()): Tool {
           {
             signal: context.signal,
             lease: context.resourceLease,
-            resourcePath: resourcePathFor(context.environment),
+            resourcePath: resourcePathFor(environment),
           },
         );
       },

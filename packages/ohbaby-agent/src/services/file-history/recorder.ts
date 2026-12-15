@@ -8,7 +8,6 @@ import {
   assertMutationBudget,
   WRITE_MAX_BYTES,
 } from "../../tools/utils/mutation-budgets.js";
-import { readBackupBytes } from "../../tools/utils/text-files.js";
 import type { DatabaseConnection } from "../database/index.js";
 import type { SessionManager } from "../session/index.js";
 import { contentHash, storeBlob } from "./blobs.js";
@@ -40,6 +39,7 @@ export function createFileHistoryRecorder({
       path,
       version,
       original,
+      readBounded,
     }): ReturnType<FileHistoryRecorder["prepare"]> {
       if (!owner?.rootSessionId || !owner.rootRunId) return skipped;
       const { rootSessionId: sessionId, rootRunId } = owner;
@@ -73,7 +73,14 @@ export function createFileHistoryRecorder({
           assertMutationBudget("File backup", size, WRITE_MAX_BYTES);
           blob = await storeBlob(
             sessionId,
-            original ?? (await readBackupBytes(path, version)),
+            original ??
+              (await readBounded({
+                filePath: path,
+                limit: WRITE_MAX_BYTES,
+                label: "File backup",
+                expected: version,
+                noFollow: true,
+              })),
           );
         } catch (error) {
           logger?.emit(fileHistoryBackupFailed, {

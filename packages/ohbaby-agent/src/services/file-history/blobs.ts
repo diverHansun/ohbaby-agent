@@ -12,7 +12,7 @@ function directory(sessionId: string): string {
   return path.join(resolveSessionStorageDir(sessionId), "file-history");
 }
 
-export function contentHash(bytes: Buffer | string): string {
+export function contentHash(bytes: Uint8Array | string): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
@@ -53,7 +53,7 @@ export async function readBlob(
 
 export async function storeBlob(
   sessionId: string,
-  bytes: Buffer | string,
+  bytes: Uint8Array | string,
 ): Promise<{ hash: string; release(): void }> {
   const dir = directory(sessionId);
   const hash = contentHash(bytes);

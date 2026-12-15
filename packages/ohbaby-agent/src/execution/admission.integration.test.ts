@@ -24,51 +24,7 @@ import {
   type ToolExecutionEnvironment,
 } from "./index.js";
 
-// Inspect calls afterwards: admission deliberately catches some failed probes.
-function watchHost(root: string): () => void {
-  const spies = [
-    ...(
-      [
-        "realpath",
-        "stat",
-        "lstat",
-        "open",
-        "readFile",
-        "writeFile",
-        "mkdir",
-        "readdir",
-        "access",
-        "rename",
-        "unlink",
-      ] as const
-    ).map((name) => vi.spyOn(fs, name)),
-    ...(
-      [
-        "statSync",
-        "lstatSync",
-        "openSync",
-        "readFileSync",
-        "writeFileSync",
-        "mkdirSync",
-        "readdirSync",
-        "existsSync",
-      ] as const
-    ).map((name) => vi.spyOn(nodeFs, name)),
-    vi.spyOn(nodeFs.realpathSync, "native"),
-  ];
-  return () => {
-    const unexpected = spies.flatMap((spy) =>
-      spy.mock.calls.filter((args) =>
-        args.some(
-          (arg) =>
-            typeof arg === "string" &&
-            (arg === root || arg.startsWith(root + path.sep)),
-        ),
-      ),
-    );
-    expect(unexpected).toEqual([]);
-  };
-}
+import { watchHost } from "./workspace.test-utils.js";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;

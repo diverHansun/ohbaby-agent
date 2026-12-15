@@ -10,7 +10,10 @@ import type {
   PermissionDecision,
   PermissionStateStore,
 } from "../../permission/index.js";
-import type { ToolExecutionEnvironment } from "../../execution/types.js";
+import type {
+  ToolExecutionEnvironment,
+  BoundedRead,
+} from "../../execution/types.js";
 export type {
   ToolCommandContext,
   ToolCommandContextOptions,
@@ -68,6 +71,7 @@ export interface FileHistoryRecorder {
     path: string;
     version: FileVersion | undefined;
     original?: Buffer | string;
+    readBounded(input: Omit<BoundedRead, "signal">): Promise<Uint8Array>;
   }): Promise<{
     commit(written: string): Promise<void>;
     discard(): Promise<void>;

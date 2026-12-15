@@ -13,13 +13,14 @@ import {
   WRITE_MAX_BYTES,
   DIFF_INPUT_MAX_BYTES,
 } from "./utils/mutation-budgets.js";
+import { ensureWritableParent } from "./utils/files.js";
+import { requireEnvironment } from "./utils/context.js";
 import { resourcePathFor } from "../core/tool-scheduler/resources.js";
 import { withFileLock } from "./utils/file-locks.js";
 import {
   detectLineEnding,
   FILE_PATH_SCHEMA,
   getDryRunParam,
-  readWriteTarget,
   resolveExistingFileIfPresent,
   resolveWritablePreview,
   resolveWritableFile,
@@ -57,16 +58,18 @@ export function createWriteTool(versions = new FileVersions()): Tool {
           WRITE_MAX_BYTES,
         );
         assertWellFormedUnicode(content, "Write content");
+        const environment = requireEnvironment(context);
         const dryRun = getDryRunParam(params);
+        if (!dryRun) await ensureWritableParent(environment, inputPath);
         const resolvedPath = dryRun
-          ? await resolveWritablePreview(context, inputPath)
-          : await resolveWritableFile(context, inputPath);
+          ? await resolveWritablePreview(environment, inputPath)
+          : await resolveWritableFile(environment, inputPath);
         return await withFileLock(
           resolvedPath,
           async () => {
             // Check the target again after acquiring its write lease.
             const lockedExistingPath = await resolveExistingFileIfPresent(
-              context,
+              environment,
               inputPath,
             );
             const existed = lockedExistingPath !== undefined;
@@ -77,11 +80,12 @@ export function createWriteTool(versions = new FileVersions()): Tool {
               );
             }
             const existing = existed
-              ? await readWriteTarget(
-                  lockedExistingPath,
-                  DIFF_INPUT_MAX_BYTES - Buffer.byteLength(content),
-                  context.signal,
-                )
+              ? await environment.fs.readWriteTarget({
+                  filePath: lockedExistingPath,
+                  previewBudget:
+                    DIFF_INPUT_MAX_BYTES - Buffer.byteLength(content),
+                  signal: context.signal,
+                })
               : undefined;
             if (
               !dryRun &&
@@ -175,7 +179,7 @@ export function createWriteTool(versions = new FileVersions()): Tool {
           {
             signal: context.signal,
             lease: context.resourceLease,
-            resourcePath: resourcePathFor(context.environment),
+            resourcePath: resourcePathFor(environment),
           },
         );
       },

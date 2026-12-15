@@ -8,8 +8,7 @@ import {
   getStringParam,
   ToolParameterError,
 } from "./utils/params.js";
-import { readFilePage } from "./utils/read-file-page.js";
-import { resolvePathForExisting } from "./utils/context.js";
+import { requireEnvironment } from "./utils/context.js";
 import {
   DEFAULT_READ_LIMIT,
   FILE_PATH_SCHEMA,
@@ -77,19 +76,20 @@ export function createReadTool(
           max: MAX_READ_LIMIT,
           min: 1,
         });
-        const resolvedPath = await resolvePathForExisting(context, inputPath);
-        return readFilePage({
+        const environment = requireEnvironment(context);
+        const resolvedPath =
+          await environment.resolvePathForExisting(inputPath);
+        const page = await environment.fs.readPage({
           filePath: resolvedPath,
-          expectedDeviceInode:
-            context.environment?.expectedReadIdentity?.(resolvedPath),
+          expectedDeviceInode: environment.expectedReadIdentity?.(resolvedPath),
           offset,
           limit,
           cursor,
-          onRead: (version) => {
-            versions.remember(context, resolvedPath, version);
-          },
           signal: context.signal,
         });
+        if (page.version)
+          versions.remember(context, resolvedPath, page.version);
+        return { output: page.output, metadata: page.metadata };
       },
     },
     "read",

@@ -1,7 +1,5 @@
-import fs from "node:fs/promises";
 import path from "node:path";
-import type { ToolExecutionContext } from "../../core/tool-scheduler/index.js";
-import { resolvePathForWrite } from "./context.js";
+import type { ToolExecutionEnvironment } from "../../execution/types.js";
 
 export function splitTextLines(content: string): string[] {
   const lines = content.split(/\r?\n/u);
@@ -17,12 +15,14 @@ export function isProbablyBinary(buffer: Buffer): boolean {
 }
 
 export async function ensureWritableParent(
-  context: ToolExecutionContext,
+  environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<void> {
   try {
-    const resolvedTarget = await resolvePathForWrite(context, inputPath);
-    await fs.mkdir(path.dirname(resolvedTarget), { recursive: true });
+    const resolvedTarget = await environment.resolvePathForWrite(inputPath);
+    await environment.fs.mkdir(path.dirname(resolvedTarget), {
+      recursive: true,
+    });
     return;
   } catch (error) {
     if (!isNodeErrorCode(error, "ENOENT")) {
@@ -31,7 +31,7 @@ export async function ensureWritableParent(
   }
 
   const parent = path.dirname(inputPath);
-  await ensureWritableDirectory(context, parent);
+  await ensureWritableDirectory(environment, parent);
 }
 
 function isNodeErrorCode(error: unknown, code: string): boolean {
@@ -44,7 +44,7 @@ function isNodeErrorCode(error: unknown, code: string): boolean {
 }
 
 async function ensureWritableDirectory(
-  context: ToolExecutionContext,
+  environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<void> {
   if (
@@ -57,30 +57,14 @@ async function ensureWritableDirectory(
 
   let resolved: string;
   try {
-    resolved = await resolvePathForWrite(context, inputPath);
+    resolved = await environment.resolvePathForWrite(inputPath);
   } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "ENOENT"
-    ) {
-      await ensureWritableDirectory(context, path.dirname(inputPath));
-      resolved = await resolvePathForWrite(context, inputPath);
-    } else {
-      throw error;
-    }
+    if (!isNodeErrorCode(error, "ENOENT")) throw error;
+    await ensureWritableDirectory(environment, path.dirname(inputPath));
+    resolved = await environment.resolvePathForWrite(inputPath);
   }
 
-  await fs.mkdir(resolved).catch((error: unknown) => {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "EEXIST"
-    ) {
-      return;
-    }
-    throw error;
+  await environment.fs.mkdir(resolved).catch((error: unknown) => {
+    if (!isNodeErrorCode(error, "EEXIST")) throw error;
   });
 }
