@@ -7,6 +7,7 @@ import { createTestEnvironment } from "../execution/testing.js";
 import { verifiedToolResultsRoot } from "../core/tool-scheduler/tool-results-read.js";
 import { preflightSandboxCommand } from "./preflight.js";
 import { sensitiveResources, classifyResources } from "./denylist.js";
+import { inspectBoundary, recheckBoundary } from "./facts.js";
 import { searchFilter } from "./search.js";
 import type { GitReader } from "./git.js";
 it("B4 classifies original and resolved target by device metadata without reading bytes", async () => {
@@ -82,6 +83,63 @@ it("B4 classifies original and resolved target by device metadata without readin
   expect(hits("/repo/.env", "/repo/a")[0].basis).toBe("original");
   expect(files.readBounded).not.toHaveBeenCalled();
 });
+it.each(["EACCES", "ELOOP"])(
+  "keeps a credential sensitive without blocking unrelated reads on %s",
+  async (code) => {
+    const workdir = process.cwd();
+    const credential = path.join(workdir, "docker", "config.json");
+    const files: typeof localFiles = {
+      ...localFiles,
+      sensitiveLocations: () => ({ credentials: [credential] }),
+      async targetPath(value: string) {
+        if (value === credential)
+          throw Object.assign(new Error(code), { code });
+        return localFiles.targetPath(value);
+      },
+    };
+    const env = createTestEnvironment({ workdir, fs: files });
+    const { operations } = await inspectBoundary(env, [
+      { original: "package.json", operation: "read" },
+    ]);
+    expect(operations[0].sensitive).toEqual([]);
+    const page = await files.readPage({
+      filePath: operations[0].realpath,
+      offset: 1,
+      limit: 5,
+      signal: new AbortController().signal,
+    });
+    expect(page.output).toContain('"name"');
+    expect(
+      classifyResources(
+        await sensitiveResources(files),
+        credential,
+        credential,
+      ),
+    ).toContainEqual({
+      basis: "original",
+      path: credential,
+      reason: "credential",
+    });
+  },
+);
+it("protects .ohbaby segments except for trusted scratch and skill roots", async () => {
+  const root = path.resolve("nested/.ohbaby");
+  const roots = (
+    ["session-scratch", "active-skill", "skill-output"] as const
+  ).map((kind) => ({ kind, path: path.join(root, kind) }));
+  const resources = await sensitiveResources(localFiles, roots);
+  for (const dir of [...roots.map((r) => r.path), root + "-backup"]) {
+    const file = path.join(dir, "notes.txt");
+    expect(classifyResources(resources, file, file)).toEqual([]);
+  }
+  expect(
+    classifyResources(resources, path.resolve("alias"), root),
+  ).toContainEqual({
+    basis: "realpath",
+    path: root,
+    reason: "ohbaby-config",
+  });
+});
 it("B4 excludes trees before enumeration and secrets before content despite include", async () => {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "scope-")),
@@ -89,6 +147,27 @@ it("B4 excludes trees before enumeration and secrets before content despite incl
   try {
     const dir = path.join(root, "restricted");
     await fs.mkdir(dir);
+    const workdir = path.join(root, "workspace");
+    const env = createTestEnvironment({
+      workdir,
+      searchScope: { fsId: "local", root, exclude: [dir] },
+    });
+    for (const project of [
+      path.join(workdir, "nested"),
+      path.join(root, "outside"),
+    ]) {
+      const original = path.join(project, ".ohbaby", "mcp", "settings.json");
+      await fs.mkdir(path.dirname(original), { recursive: true });
+      await fs.writeFile(original, "needle");
+      const facts = await inspectBoundary(env, [
+        { original, operation: "read" },
+        { original, operation: "write" },
+      ]);
+      for (const op of facts.operations)
+        expect(op.sensitive).toContainEqual(
+          expect.objectContaining({ reason: "ohbaby-config" }),
+        );
+    }
     for (const name of [
       "visible",
       ".env",
@@ -97,13 +176,7 @@ it("B4 excludes trees before enumeration and secrets before content despite incl
     ])
       await fs.writeFile(path.join(root, name), "needle");
     await fs.symlink(path.join(root, ".env"), path.join(root, ".env.sample"));
-    const filter = await searchFilter(
-      createTestEnvironment({
-        workdir: root,
-        searchScope: { fsId: "local", root, exclude: [dir] },
-      }),
-      root,
-    );
+    const filter = await searchFilter(env, root);
     const allowFile = vi.fn(filter.allowFile.bind(filter));
     const hits: string[] = [];
     const scan = await localExecution.search.grep({
@@ -196,7 +269,6 @@ it("B10 preserves Git selectors and rechecks every redacted destination without 
   );
 });
 
-import { inspectBoundary, recheckBoundary } from "./facts.js";
 it("B5 checks parent identity, missing ancestors, file type and alias changes before use", async () => {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "facts-")),

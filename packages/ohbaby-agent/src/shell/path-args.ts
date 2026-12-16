@@ -195,8 +195,13 @@ export function extractShellPathFacts(
           write(token.slice(2));
         else if (verb === "config" && token.startsWith("-f"))
           write(token.slice(2));
-        else if (verb === "commit" && ["-F", "--file"].includes(name))
+        else if (
+          name === "--pathspec-from-file" ||
+          (verb === "commit" && ["-F", "--file"].includes(name))
+        )
           add(inline ?? rest[++i]);
+        else if (verb === "commit" && token.startsWith("-F"))
+          add(token.slice(2));
         else if (
           [
             "-m",
@@ -223,10 +228,18 @@ export function extractShellPathFacts(
       if (incompleteGit && literal && verb !== "apply") write(token);
       else if (verb === "apply") add(token);
       else if (
-        ["add", "rm", "mv", "restore", "status", "ls-files", "commit"].includes(
-          verb,
-        ) ||
-        (["diff", "log", "archive", "format-patch"].includes(verb) &&
+        [
+          "add",
+          "rm",
+          "mv",
+          "restore",
+          "status",
+          "ls-files",
+          "commit",
+          "diff",
+          "log",
+        ].includes(verb) ||
+        (["archive", "format-patch"].includes(verb) &&
           (literal || looksLikePath(token)))
       )
         add(token);

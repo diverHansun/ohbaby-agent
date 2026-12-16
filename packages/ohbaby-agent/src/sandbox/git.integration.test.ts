@@ -2,10 +2,19 @@ import { expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { createBus } from "../bus/index.js";
 import { readLocalGit } from "../execution/local-git.js";
+import { createTestEnvironment } from "../execution/testing.js";
+import { admit, decideTool } from "../permission/evaluator.js";
+import { createPermissionState } from "../permission/state.js";
+import type { PermissionDecision } from "../permission/types.js";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
+import { inspectBoundary, type BoundaryFacts } from "./facts.js";
 import { redactGit, type GitReader } from "./git.js";
-import { preflightSandboxCommand } from "./preflight.js";
+import {
+  preflightSandboxCommand,
+  preflightSandboxShellAnalysis,
+} from "./preflight.js";
 
 const workdir = process.cwd();
 const readGit: GitReader = ({ args }) =>
@@ -26,6 +35,85 @@ const inspect = (
     workdir,
     shellKind: "bash",
   });
+
+async function gitPolicy(
+  command: string,
+  reader = readGit,
+): Promise<{ decision: PermissionDecision; facts: BoundaryFacts }> {
+  const store = createPermissionState({ bus: createBus() });
+  const environment = createTestEnvironment({ workdir });
+  const shellAnalysis = await analyzeShellCommand(command, "bash");
+  const shell = await preflightSandboxShellAnalysis({
+    shellAnalysis,
+    workdir,
+    readGit: reader,
+  });
+  const facts = await inspectBoundary(environment, [], shell);
+  const { decision } = decideTool(store, admit(store, "s", "auto-review"), {
+    sessionId: "s",
+    messageId: "m",
+    callId: "c",
+    toolName: "bash",
+    params: { command },
+    environment,
+    shellAnalysis,
+    facts,
+  });
+  return { decision, facts };
+}
+
+it.each([
+  "git diff .env",
+  "git diff -- .env",
+  "git log -p .env",
+  "git commit -F.env",
+  "git add --pathspec-from-file=.env",
+  "git add --pathspec-from-file .env",
+])(
+  "requires one-time approval for the sensitive read in %s",
+  async (command) => {
+    const { decision, facts } = await gitPolicy(command);
+    expect(facts.operations.find((op) => op.original === ".env")).toMatchObject(
+      {
+        operation: "read",
+        sensitive: [{ reason: "env-file" }],
+      },
+    );
+    expect(decision).toMatchObject({
+      type: "ask",
+      rememberable: false,
+      reason: "Sensitive path access requires confirmation",
+    });
+  },
+);
+it("allows git diff with an ordinary revision", async () => {
+  expect((await gitPolicy("git diff main")).decision.type).toBe("allow");
+});
+it("only auto-approves a configured push without overrides or mirroring", async () => {
+  const reader: GitReader = (input) => {
+    if (input.args[0] === "config")
+      return Promise.resolve(
+        input.args[2] === "push.default" ? ["current"] : [],
+      );
+    return readGit(input);
+  };
+  expect((await gitPolicy("git push", reader)).decision.type).toBe("allow");
+  for (const command of [
+    "git -c remote.origin.pushurl=https://other.test/repo push",
+    "GIT_CONFIG_NOSYSTEM=1 git push",
+  ]) {
+    const { decision, facts } = await gitPolicy(command, reader);
+    expect(facts.git[0].configured).toBe(false);
+    expect(decision.type).toBe("ask");
+  }
+  const mirror = await gitPolicy("git push", (input) =>
+    input.args.join(" ") === "config --get remote.origin.mirror"
+      ? Promise.resolve(["true"])
+      : reader(input),
+  );
+  expect(mirror.facts.git[0].complete).toBe(false);
+  expect(mirror.decision.type).toBe("ask");
+});
 
 it.each([
   [
