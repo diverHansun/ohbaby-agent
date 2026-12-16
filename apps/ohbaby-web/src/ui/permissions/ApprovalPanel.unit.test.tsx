@@ -118,7 +118,7 @@ it("allows an explicit retry after response failure", async () => {
   }
 });
 
-it("pages between requests and opens other allow choices above the primary", () => {
+it("pages between requests and shows the backend's choices in their order", () => {
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
@@ -129,46 +129,42 @@ it("pages between requests and opens other allow choices above the primary", () 
     { id: "reject", intent: "deny", label: "Reject" },
   ] as const;
   const first = { ...request, choices };
-  try {
+  const labels = (): string[] =>
+    [
+      ...element.querySelectorAll<HTMLButtonElement>(
+        ".ohb-permission-actions button",
+      ),
+    ].map((button) => button.firstChild?.textContent ?? "");
+  const render = (permissions: readonly UiPermissionRequest[]): void => {
     act(() => {
       root.render(
         <ApprovalPanel
           disabled={false}
           syncing={false}
-          permissions={[first, { ...first, id: "two" }]}
+          permissions={permissions}
           onRetry={() => undefined}
           onRespond={onRespond}
         />,
       );
     });
+  };
+  try {
+    render([first, { ...first, id: "two" }]);
     expect(element.textContent).toContain("1 / 2");
-    // Always allow is not a button of its own; it waits behind the chevron.
-    expect(element.textContent).not.toContain("Always allow");
-    const more = element.querySelector<HTMLButtonElement>(
-      '[aria-label="More approval options"]',
-    );
-    act(() => {
-      more?.click();
-    });
-    expect(more?.getAttribute("aria-expanded")).toBe("true");
-    // Esc closes the menu instead of rejecting the request.
+    expect(labels()).toEqual(["Allow once", "Always allow", "Reject"]);
+    expect(element.querySelector('[role="menu"]')).toBeNull();
     act(() => {
       element
-        .querySelector('[role="menuitem"]')
-        ?.dispatchEvent(
-          new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }),
-        );
-    });
-    expect(element.querySelector('[role="menu"]')).toBeNull();
-    expect(onRespond).not.toHaveBeenCalled();
-    act(() => {
-      more?.click();
-    });
-    act(() => {
-      element.querySelector<HTMLButtonElement>('[role="menuitem"]')?.click();
+        .querySelectorAll<HTMLButtonElement>(
+          ".ohb-permission-actions button",
+        )[1]
+        .click();
     });
     expect(onRespond).toHaveBeenLastCalledWith(first, choices[1]);
-    expect(element.querySelector('[role="menu"]')).toBeNull();
+    // A once-only request never gains an Always allow the backend did not send.
+    render([{ ...request, id: "three", choices: [choices[0], choices[2]] }]);
+    expect(labels()).toEqual(["Allow once", "Reject"]);
+    expect(element.textContent).not.toContain("Always allow");
   } finally {
     act(() => {
       root.unmount();

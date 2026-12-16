@@ -204,7 +204,7 @@ describe("web layout styles", () => {
       ["padding-bottom: var(--approval-space, 176px)"],
     );
     expectCssRule(".ohb-perm-allow", ["background: var(--accent)"]);
-    expectCssRule(".ohb-perm-menu", ["bottom: calc(100% + 6px)"]);
+    expectCssRule(".ohb-perm-secondary", ["background: var(--bg-hover)"]);
   });
 
   it("keeps modal layers fixed above the page", () => {

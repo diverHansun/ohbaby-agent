@@ -460,7 +460,12 @@ it("shows one actionable choice list without static options or internal session 
   await flush();
   const frame = app.lastFrame() ?? "";
   expect(frame.match(/Allow once/gu)).toHaveLength(1);
-  expect(frame).toContain("Allow matching requests in this session");
+  expect(frame).toContain("Always allow · matching requests in this session");
+  // Backend order is kept: Allow once, Always allow, Reject.
+  expect(frame.indexOf("Allow once")).toBeLessThan(
+    frame.indexOf("Always allow"),
+  );
+  expect(frame.indexOf("Always allow")).toBeLessThan(frame.indexOf("Reject"));
   expect(frame).not.toContain("Option:");
   expect(frame).not.toContain("session_private_root");
   expect(frame).not.toContain("PgUp/PgDn");
@@ -516,7 +521,7 @@ it("keeps a custom single-line persistent approval label reachable", async () =>
   );
   await flush();
   expect(app.lastFrame()).toContain(originalLabel);
-  expect(app.lastFrame()).toContain("Allow matching requests in this session");
+  expect(app.lastFrame()).toContain("matching requests in this session");
   app.unmount();
   app.cleanup();
 });
@@ -581,6 +586,40 @@ it("keeps the reading position when a short response error occurs", async () => 
   expect(app.lastFrame()).toContain("detail-0");
   expect(app.lastFrame()).toContain("Error: Connection failed");
   expect(app.lastFrame()?.match(/Error: Connection failed/gu)).toHaveLength(1);
+  app.unmount();
+  app.cleanup();
+});
+
+it("shows a once-only request's two choices in order and answers by choice id (T13)", async () => {
+  const respondPermission = vi.fn(() => Promise.resolve());
+  const app = render(
+    <PermissionDialog
+      client={{ respondPermission } as unknown as CoreAPI}
+      request={{
+        ...request,
+        choices: [
+          { id: "allow_once", intent: "allow", label: "Allow once" },
+          { id: "reject", intent: "deny", label: "Reject" },
+        ],
+      }}
+      ready
+      context={context}
+      onResync={vi.fn()}
+    />,
+  );
+  await flush();
+  const frame = app.lastFrame() ?? "";
+  expect(frame).not.toContain("Always allow");
+  expect(frame.indexOf("Allow once")).toBeLessThan(frame.indexOf("Reject"));
+  app.stdin.write("\u001b[B");
+  await flush();
+  app.stdin.write("\r");
+  await flush();
+  expect(respondPermission).toHaveBeenCalledWith(
+    request.id,
+    { choiceId: "reject" },
+    context,
+  );
   app.unmount();
   app.cleanup();
 });

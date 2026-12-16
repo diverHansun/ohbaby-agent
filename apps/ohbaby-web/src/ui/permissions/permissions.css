@@ -193,63 +193,14 @@
   opacity: 0.72;
 }
 
-/* Allow once with a chevron for the other allow choices, which open above. */
-.ohb-perm-split {
-  display: inline-flex;
-  position: relative;
-}
-
-.ohb-perm-split.has-menu > .ohb-perm-allow:first-child {
-  border-radius: var(--radius-md) 0 0 var(--radius-md);
-  padding-right: 10px;
-}
-
-.ohb-perm-more {
-  border-left: 1px solid
-    color-mix(in srgb, var(--accent-contrast) 18%, transparent);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  padding: 0 7px;
-}
-
-.ohb-perm-menu {
-  animation: ohb-fade var(--duration-fast) var(--ease);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  bottom: calc(100% + 6px);
-  box-shadow: var(--shadow-menu);
-  display: flex;
-  flex-direction: column;
-  min-width: 236px;
-  padding: 5px;
-  position: absolute;
-  right: 0;
-  z-index: 5;
-}
-
-.ohb-perm-menu button {
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-md);
-  color: var(--text);
-  display: block;
-  font-size: 13px;
-  padding: 7px 10px;
-  text-align: left;
-  width: 100%;
-}
-
-.ohb-perm-menu small {
-  color: var(--text-dim);
-  display: block;
-  font-size: 12px;
-  line-height: 1.4;
-  margin-top: 2px;
-}
-
-.ohb-perm-menu button:hover,
-.ohb-perm-menu button:focus-visible {
+/* Other allow choices, such as Always allow: quieter than Allow once. */
+.ohb-perm-secondary {
   background: var(--bg-hover);
+  color: var(--text);
+}
+
+.ohb-perm-secondary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
 }
 
 .ohb-permission-sync {
@@ -285,11 +236,6 @@
   .ohb-perm-btn {
     font-size: 15px;
     height: auto;
-    min-height: 44px;
-  }
-
-  .ohb-perm-menu button {
-    font-size: 15px;
     min-height: 44px;
   }
 

@@ -310,6 +310,7 @@ export * from "./util/duration.js";
 export * from "./util/shell-job-view.js";
 export * from "./util/turn.js";
 export * from "./util/session-action-errors.js";
+export * from "./util/permission-level.js";
 
 export type {
   UiSubagentBudget,
