@@ -42,13 +42,16 @@ function deny(reason: string): PermissionDecision {
 function evaluateSessionDenyRules(
   call: PermissionCall,
   rules: readonly PermissionRule[],
+  legacyDenyToolName?: string,
 ): PermissionDecision | undefined {
   for (const rule of rules) {
     if (rule.decision === "deny" && matchesPermissionRule(call, rule)) {
       return deny(rule.reason ?? "Denied by session permission rule.");
     }
   }
-  return undefined;
+  return legacyDenyToolName
+    ? evaluateSessionDenyRules({ ...call, toolName: legacyDenyToolName }, rules)
+    : undefined;
 }
 
 function evaluateSessionAllowRules(
@@ -59,19 +62,6 @@ function evaluateSessionAllowRules(
     if (rule.decision === "allow" && matchesPermissionRule(call, rule)) {
       return allow();
     }
-  }
-  return undefined;
-}
-
-function evaluateInvariantDecision(
-  call: PermissionCall,
-  classification: PermissionClassification,
-): PermissionDecision | undefined {
-  if (classification.kind === "sensitive") {
-    return ask(
-      `Sensitive path access requires confirmation: ${call.toolName}`,
-      { rememberable: false },
-    );
   }
   return undefined;
 }
@@ -121,19 +111,14 @@ export function evaluatePermission(
 ): PermissionDecision {
   // Shell hard restrictions run in preflight, independently of session rules.
   if (state.level === "full-access") return allow();
-  const classification = classifyPermissionCall(call);
   const sessionRules = state.sessionRules.get(call.sessionId) ?? [];
-  const denyDecision =
-    evaluateSessionDenyRules(call, sessionRules) ??
-    (legacyDenyToolName
-      ? evaluateSessionDenyRules(
-          { ...call, toolName: legacyDenyToolName },
-          sessionRules,
-        )
-      : undefined);
-  if (denyDecision) {
-    return denyDecision;
-  }
+  const denyDecision = evaluateSessionDenyRules(
+    call,
+    sessionRules,
+    legacyDenyToolName,
+  );
+  if (denyDecision) return denyDecision;
+  const classification = classifyPermissionCall(call);
 
   if (
     call.toolName.trim().toLowerCase() === "bash" &&
@@ -147,15 +132,11 @@ export function evaluatePermission(
 
   if (call.explicitApproval)
     return ask("explicit-approval-required", { rememberable: false });
-  const invariantDecision = evaluateInvariantDecision(call, classification);
-  if (invariantDecision) {
-    return invariantDecision;
-  }
-
-  const allowDecision = evaluateSessionAllowRules(call, sessionRules);
-  if (allowDecision) {
-    return allowDecision;
-  }
+  if (
+    classification.kind !== "sensitive" &&
+    evaluateSessionAllowRules(call, sessionRules)
+  )
+    return allow();
 
   return evaluateLevelFallback(call, classification);
 }
@@ -204,12 +185,6 @@ export interface PolicyResult {
   useGrant(): void;
   covers(review: import("../sandbox/facts.js").BoundaryReview): boolean;
 }
-function safeDisplay(text: string): string {
-  return redactGit(text).replace(
-    /((?:authorization|password|token|api[_-]?key|secret)\s*[:=]\s*|--(?:password|token|api-key)\s+|bearer\s+)(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s;]+)/giu,
-    "$1[redacted]",
-  );
-}
 function commandPolicy(
   input: PolicyInput,
   automatic: boolean,
@@ -217,12 +192,41 @@ function commandPolicy(
   const { shellAnalysis: analysis, facts, environment } = input;
   if (!analysis || !facts || !environment)
     return ask("Unverified command", { rememberable: false });
+  if (facts.operations.some((op) => op.operation === "delete"))
+    return ask("Confirm deletion", { rememberable: false });
   let gitIndex = 0;
   let needsApproval = false;
   for (const command of analysis.commands) {
     const { root, tokens, executedScript } = command;
     if (command.hasDynamic || command.inlineEval)
       return ask("Dynamic command", { rememberable: false });
+    // Shell path analysis also represents removals as write targets.
+    if (
+      ["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item"].includes(
+        root,
+      )
+    )
+      return ask("Confirm deletion", { rememberable: false });
+    if (["npm", "pnpm", "yarn", "bun"].includes(root)) {
+      const task = tokens[1] ?? "";
+      if (/^(?:i|install|add|ci|reinstall)$/u.test(task))
+        return ask("Confirm dependency installation", { rememberable: false });
+      const separator = tokens.indexOf("--");
+      if (
+        separator >= 0 &&
+        tokens
+          .slice(separator + 1)
+          .some((arg) =>
+            /(?:^|=)(?:[a-z]:)?[\\/]|(?:^|[=\\/])\.\.(?:[\\/]|$)/iu.test(arg),
+          )
+      )
+        return ask("Confirm forwarded path arguments", { rememberable: false });
+      if (
+        /^(?:test|build|check|typecheck|lint|run|run-script)$/u.test(task) &&
+        !tokens.some((a) => /^(?:--prefix|--cwd|--dir|-C)/u.test(a))
+      )
+        continue;
+    }
     if (analysis.defaultApproved) continue;
     if (root === "git") {
       const git = facts.git.at(gitIndex++);
@@ -250,14 +254,6 @@ function commandPolicy(
         return ask("Confirm Git operation", { rememberable: false });
       continue;
     }
-    if (
-      ["npm", "pnpm", "yarn", "bun"].includes(root) &&
-      /^(?:test|build|check|typecheck|lint|run|run-script)$/u.test(
-        tokens[1] ?? "",
-      ) &&
-      !tokens.some((a) => /^(?:--prefix|--cwd|--dir|-C)/u.test(a))
-    )
-      continue;
     if (
       executedScript &&
       facts.operations.some(
@@ -296,18 +292,18 @@ export function decideTool(
     typeof input.params.command === "string" && shellAnalysis
       ? input.params.command
       : undefined;
-  const display = command && safeDisplay(command);
+  const display = command && redactGit(command);
   const parts = [
     display,
     ...targets.map((o) =>
       [
         o.operation,
-        safeDisplay(o.realpath),
-        ...o.missingParents.map((p) => "mkdir " + safeDisplay(p)),
+        redactGit(o.realpath),
+        ...o.missingParents.map((p) => "mkdir " + redactGit(p)),
       ].join(" "),
     ),
     ...(facts?.git ?? []).map((g) =>
-      safeDisplay([g.repository, ...g.urls, ...g.refs].join(" ")),
+      redactGit([g.repository, ...g.urls, ...g.refs].join(" ")),
     ),
   ];
   const basis: PolicyResult["basis"][number][] = targets.map((o) => {
@@ -336,8 +332,11 @@ export function decideTool(
   let matched = false;
   const decide = (): PermissionDecision => {
     if (level === "full-access") return allow();
-    const initial = evaluatePermission(input, state, input.legacyDenyToolName);
-    if (initial.type === "deny") return initial;
+    // Calls with boundary facts have their own operation-aware defaults below.
+    const initial = facts
+      ? evaluateSessionDenyRules(input, rules, input.legacyDenyToolName)
+      : evaluatePermission(input, state, input.legacyDenyToolName);
+    if (initial?.type === "deny") return initial;
     for (const op of targets) {
       for (const name of [
         toolName,
@@ -389,7 +388,7 @@ export function decideTool(
       );
     if (input.externalTool && !evaluateSessionAllowRules(input, rules))
       return ask("Confirm external tool", { rememberable: false });
-    if (!facts) return initial;
+    if (initial) return initial;
     const base = shellAnalysis ? commandPolicy(input, automatic) : allow();
     if (base.type === "ask" && base.rememberable === false) return base;
     if (input.customPath)
@@ -452,7 +451,7 @@ export function decideTool(
     basis,
     summary,
     grantKey: key,
-    useGrant: () => {
+    useGrant: (): void => {
       matched = !!key && store.hasGrant(rootSessionId, key);
     },
     displayCommand: display !== command ? display : undefined,

@@ -1,3 +1,4 @@
+import { ShellPreflightError } from "../../shell/preflight.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +20,7 @@ import {
 } from "../../permission/index.js";
 import { createToolScheduler } from "./scheduler.js";
 import {
+  trustedToolAdmission,
   withToolAdmission,
   independentToolAdmission,
 } from "./tool-admission.js";
@@ -980,5 +982,55 @@ it.each(["read", "write"])(
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  },
+);
+
+it.each([1, 2])(
+  "reports ShellPreflightError at Bash recheck %i as a refusal before spawn",
+  async (failAt) => {
+    const bus = createBus();
+    const scheduler = createToolScheduler({
+      bus,
+      permissionState: createPermissionState({
+        bus,
+        initialLevel: "full-access",
+      }),
+    });
+    const bash = createBashTool({ shell: { acceptable: () => "/bin/bash" } });
+    const admission = trustedToolAdmission(bash);
+    const prepare = admission?.prepareShell;
+    if (!prepare) throw new Error("Bash admission missing");
+    let checks = 0;
+    scheduler.register(
+      withToolAdmission(bash, {
+        ...admission,
+        prepareShell: async (...args) => {
+          const prepared = await prepare(...args);
+          const review = prepared.shellExecution.review?.bind(
+            prepared.shellExecution,
+          );
+          if (!review) throw new Error("Bash review missing");
+          prepared.shellExecution.review = (): ReturnType<typeof review> => {
+            if (++checks === failAt)
+              throw new ShellPreflightError("blocked at recheck");
+            return review();
+          };
+          return prepared;
+        },
+      }),
+    );
+    const spawn = vi.fn();
+    const result = await scheduler.execute({
+      ...request,
+      toolName: "bash",
+      params: { command: "echo ok" },
+      environment: { ...createHostLocalEnvironment(), process: { spawn } },
+    });
+    expect(checks).toBe(failAt);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      status: "rejected",
+      error: { type: "PermissionDeniedError", message: "blocked at recheck" },
+    });
   },
 );

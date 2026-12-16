@@ -108,16 +108,18 @@ export class RestoreConfirmations {
   >();
 
   clear(sessionId: string): void {
-    this.pending.delete(sessionId);
+    this.pending.delete("rewind:" + sessionId);
+    this.pending.delete("undo:" + sessionId);
   }
 
   preview(plan: RestorePlan): UiPreviewRewindResult {
     const result = describe(plan);
-    this.clear(plan.sessionId);
+    const key = plan.direction + ":" + plan.sessionId;
+    this.pending.delete(key);
     if (!requiresConfirmation(result))
       return { ...result, planHash: plan.preview?.planHash ?? result.planHash };
     const planHash = digest([result.planHash, randomUUID()]);
-    this.pending.set(plan.sessionId, {
+    this.pending.set(key, {
       fingerprint: result.planHash,
       planHash,
     });
@@ -148,13 +150,14 @@ export class RestoreConfirmations {
           { code: REWIND_CONFIRMATION_REQUIRED_ERROR_CODE },
         );
       }
-      const pending = this.pending.get(plan.sessionId);
+      const key = plan.direction + ":" + plan.sessionId;
+      const pending = this.pending.get(key);
       if (
         input.planHash !== pending?.planHash ||
         current.planHash !== pending.fingerprint
       )
         throw rewindConflict();
-      this.clear(plan.sessionId);
+      this.pending.delete(key);
     }
     const approved = new Map(
       plan.items

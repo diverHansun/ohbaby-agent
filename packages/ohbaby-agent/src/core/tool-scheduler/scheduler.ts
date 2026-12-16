@@ -1137,7 +1137,11 @@ export function createToolScheduler(
       return makeResult(call, "success", result);
     } catch (error) {
       if (error instanceof ToolDeliveryError) throw error;
-      if (error instanceof AdmissionChangedError) throw error;
+      if (
+        error instanceof AdmissionChangedError ||
+        error instanceof ShellPreflightError
+      )
+        throw error;
       if (isSchedulerAbortError(error) && error.kind === "timeout") {
         transition(call, "error");
         return makeResult(call, "error", {

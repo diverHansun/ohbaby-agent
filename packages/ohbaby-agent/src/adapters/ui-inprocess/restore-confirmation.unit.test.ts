@@ -143,3 +143,28 @@ it.each(["default", "auto-review", "full-access"] as const)(
     expect(store.toSnapshot(plan.sessionId)).toEqual(before);
   },
 );
+
+it("keeps simultaneous Rewind and Undo previews independent and clears both on session deletion", () => {
+  const confirmations = new RestoreConfirmations();
+  const reverse = { ...plan, direction: "undo" as const };
+  const preview = (
+    input: RestorePlan,
+  ): { planHash: string; confirmed: true } => ({
+    planHash: confirmations.preview(input).planHash,
+    confirmed: true,
+  });
+  const rewind = preview(plan);
+  const undo = preview(reverse);
+  expect(() => confirmations.consume(plan, undo)).toThrow();
+  const approved = confirmations.consume(plan, rewind);
+  expect(approved(plan.items[0], "execute")).toBe(true);
+  expect(approved({ ...plan.items[0], target: null }, "execute")).toBe(false);
+  expect(
+    confirmations.consume(reverse, undo)(reverse.items[0], "execute"),
+  ).toBe(true);
+  const next = preview(plan);
+  const other = preview(reverse);
+  confirmations.clear(plan.sessionId);
+  expect(() => confirmations.consume(plan, next)).toThrow();
+  expect(() => confirmations.consume(reverse, other)).toThrow();
+});

