@@ -9,7 +9,7 @@ import type { TrustedRoot, TrustedRootKind } from "./trusted-roots.js";
 
 export type SandboxIsolation = "none" | "worktree" | "container" | "remote";
 export type SandboxContextStatus = "active" | "destroying" | "destroyed";
-export type SandboxAdapterId = string;
+
 export type SandboxPathBoundary = "inside" | "outside";
 
 export type DenylistReason =
@@ -18,6 +18,10 @@ export type DenylistReason =
   | "gnupg-dir"
   | "env-file"
   | "private-key"
+  | "ohbaby-config"
+  | "ohbaby-data"
+  | "credential"
+  | "session-data"
   | "shell-rc";
 
 export type PreflightCommand = ShellCommandAnalysis;
@@ -50,7 +54,19 @@ export interface PreflightSensitivePath {
   readonly isExecutedScript?: boolean;
 }
 
+export interface ShellOperationFact {
+  readonly operation: import("../shell/analysis/types.js").ShellPathOperation;
+  readonly original: string;
+  readonly absolutePath: string;
+  readonly lexical: string;
+  readonly cwd: string;
+  readonly inside: boolean;
+  readonly sensitive: readonly import("./denylist.js").SensitiveHit[];
+}
 export interface PreflightResult {
+  readonly operations?: readonly ShellOperationFact[];
+  readonly git?: readonly import("./git.js").GitTarget[];
+
   readonly shellKind: ShellKind;
   readonly commands: readonly PreflightCommand[];
   readonly internalPaths: readonly PreflightInternalPath[];
@@ -63,7 +79,13 @@ export interface PreflightResult {
 }
 
 export interface SandboxPreflightInput {
-  readonly files?: Pick<PathQueries, "targetPath" | "stat">;
+  readonly explicitRoots?: boolean;
+  readonly readGit?: import("./git.js").GitReader;
+  readonly env?: Record<string, string>;
+  readonly files?: Pick<
+    PathQueries,
+    "targetPath" | "stat" | "paths" | "id" | "sensitiveLocations"
+  >;
   readonly command: string;
   readonly shellKind: ShellKind;
   readonly sessionRoots?: readonly TrustedRoot[];
@@ -72,7 +94,13 @@ export interface SandboxPreflightInput {
 }
 
 export interface SandboxShellAnalysisPreflightInput {
-  readonly files?: Pick<PathQueries, "targetPath" | "stat">;
+  readonly explicitRoots?: boolean;
+  readonly readGit?: import("./git.js").GitReader;
+  readonly env?: Record<string, string>;
+  readonly files?: Pick<
+    PathQueries,
+    "targetPath" | "stat" | "paths" | "id" | "sensitiveLocations"
+  >;
   readonly shellAnalysis: ShellAnalysisResult;
   readonly sessionRoots?: readonly TrustedRoot[];
   readonly trustedRoots?: readonly string[];
@@ -87,7 +115,7 @@ export interface SandboxCapabilities {
 }
 
 export interface CommandContext {
-  readonly kind: SandboxAdapterId;
+  readonly kind: string;
   readonly cwd: string;
   readonly env?: Record<string, string>;
   readonly commandPrefix?: readonly string[];
@@ -103,50 +131,25 @@ export interface TrustPathInput {
   readonly source?: string;
 }
 
-export interface SandboxCreateOptions {
-  readonly files?: Pick<PathQueries, "stat">;
-  readonly contextScopeId?: string;
-  readonly scopeKey: string;
-  readonly sessionId: string;
-  readonly workdir: string;
-}
-
-export interface SandboxAdapterHandle {
-  readonly workdir: string;
-  readonly metadata?: Record<string, unknown>;
-}
-
-export interface SandboxAdapter {
-  readonly id: SandboxAdapterId;
-  getCapabilities(handle?: SandboxAdapterHandle): SandboxCapabilities;
-  create(options: SandboxCreateOptions): Promise<SandboxAdapterHandle>;
-  destroy(handle: SandboxAdapterHandle): Promise<void>;
-  resolveCommandContext?(
-    handle: SandboxAdapterHandle,
-    options?: CommandContextOptions,
-  ): CommandContext;
-}
-
 export interface SandboxContext {
   readonly contextId: string;
   readonly contextScopeId?: string;
   readonly scopeKey: string;
   readonly sessionId: string;
-  readonly adapterId: SandboxAdapterId;
+  readonly fsId: string;
   readonly workdir: string;
   readonly capabilities: SandboxCapabilities;
   readonly createdAt: number;
-  readonly leaseCount: number;
   readonly status: SandboxContextStatus;
 }
 
-export interface SandboxLease {
-  readonly leaseId: string;
+export interface SessionBoundary {
+  assertCurrent?(): void;
   readonly contextScopeId?: string;
   readonly scopeKey: string;
   readonly sessionId: string;
   readonly contextId: string;
-  readonly adapterId: SandboxAdapterId;
+  readonly fsId: string;
   readonly workdir: string;
   readonly capabilities: SandboxCapabilities;
   containsTrustedPath(absolutePath: string): boolean;
@@ -157,9 +160,6 @@ export interface SandboxLease {
   preflight(command: string, shellKind: ShellKind): Promise<PreflightResult>;
   trustPath(input: TrustPathInput): Promise<TrustedRoot>;
   trustedRoots(): readonly TrustedRoot[];
-  /** Retains adapter state for an actual tool operation beyond logical run completion. */
-  retain?(): () => Promise<void>;
-  release(): Promise<void>;
 }
 
 export interface SandboxScopeIdentity {
@@ -168,41 +168,35 @@ export interface SandboxScopeIdentity {
 }
 
 export interface SandboxAcquireInput extends SandboxScopeIdentity {
-  readonly adapterId?: SandboxAdapterId;
   readonly workdir?: string;
 }
 
 export type SandboxScopeInput = string | SandboxScopeIdentity;
 export type SandboxAcquireTarget = string | SandboxAcquireInput;
 
+export type SessionEnvironment = SessionBoundary &
+  import("../execution/types.js").ToolExecutionEnvironment;
 export interface SandboxManagerPort {
-  acquire(
+  prepare(
     input: SandboxAcquireTarget,
-    files?: PathQueries,
-  ): Promise<SandboxLease>;
-  release(lease: SandboxLease): Promise<void>;
+    execution?: import("../execution/types.js").ExecutionCapabilities,
+  ): Promise<SessionEnvironment>;
 }
-
 export interface SandboxManagerOptions {
   readonly onInitialTrustedRootsError?: (
     error: unknown,
     scope: NormalizedSandboxScope,
   ) => void;
-  /** Resolved once for each lease, so a new turn checks current storage availability. */
+  /** Resolved once for each turn, so a new turn checks current storage availability. */
   readonly initialTrustedRoots?: (
     scope: NormalizedSandboxScope,
   ) => Promise<readonly TrustPathInput[]>;
-  readonly adapterRegistry: {
-    get(adapterId: SandboxAdapterId): SandboxAdapter | undefined;
-  };
-  readonly drainTimeoutMs?: number;
   readonly now?: () => number;
   readonly createContextId?: () => string;
-  readonly createLeaseId?: () => string;
 }
 
 export interface CreateContextOptions {
   readonly files?: PathQueries;
-  readonly adapterId?: SandboxAdapterId;
+
   readonly workdir: string;
 }

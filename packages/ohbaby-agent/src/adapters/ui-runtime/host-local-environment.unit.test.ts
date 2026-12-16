@@ -29,7 +29,11 @@ describe("createHostLocalEnvironment", () => {
     cleanupDirectories.push(home);
     vi.spyOn(os, "homedir").mockReturnValue(home);
     const environment = createHostLocalEnvironment(home);
-    for (const value of ["~", "~/", "~\\"]) {
+    for (const value of [
+      "~",
+      "~/",
+      ...(process.platform === "win32" ? ["~\\"] : []),
+    ]) {
       expect(environment.resolvePath(value)).toBe(environment.workdir);
     }
     expect(environment.resolvePath("./~")).toBe(
@@ -40,7 +44,7 @@ describe("createHostLocalEnvironment", () => {
     );
   });
 
-  it("resolves home and a literal tilde through a sandbox lease", async () => {
+  it("resolves home and a literal tilde through a session environment", async () => {
     const home = await realpath(
       await mkdtemp(path.join(tmpdir(), "ohbaby-home-")),
     );
@@ -49,14 +53,13 @@ describe("createHostLocalEnvironment", () => {
     await mkdir(path.join(home, "~"));
     await writeFile(path.join(home, "~", "note.txt"), "literal");
     const manager = createHostLocalSandboxManager(home);
-    const lease = await manager.acquire("tilde");
+    const boundary = await manager.prepare("tilde");
     try {
-      expect(lease.resolvePath("~")).toBe(home);
-      expect(await lease.resolvePathForExisting("./~/note.txt")).toBe(
+      expect(boundary.resolvePath("~")).toBe(home);
+      expect(await boundary.resolvePathForExisting("./~/note.txt")).toBe(
         path.join(home, "~", "note.txt"),
       );
     } finally {
-      await manager.release(lease);
       await manager.dispose();
     }
   });
@@ -144,25 +147,23 @@ describe("createHostLocalEnvironment", () => {
 });
 
 describe("createHostLocalSandboxManager", () => {
-  it("acquires rich host-local leases for configured session workdirs", async () => {
+  it("acquires rich host-local environments for configured session workdirs", async () => {
     const workdir = await mkdtemp(path.join(tmpdir(), "ohbaby-host-local-"));
     cleanupDirectories.push(workdir);
     const manager = createHostLocalSandboxManager(process.cwd());
 
     await manager.setSessionWorkdir("session_1", workdir);
-    const lease = await manager.acquire("session_1");
+    const boundary = await manager.prepare("session_1");
 
-    expect(lease).toMatchObject({
-      adapterId: "host-local",
+    expect(boundary).toMatchObject({
+      fsId: "local",
       sessionId: "session_1",
       workdir: await realpath(workdir),
     });
-    expect(lease.leaseId).toEqual(expect.any(String));
-    await expect(lease.preflight("pwd", "bash")).resolves.toMatchObject({
+    await expect(boundary.preflight("pwd", "bash")).resolves.toMatchObject({
       shellKind: "bash",
     });
 
-    await manager.release(lease);
     await manager.destroyContext("session_1");
   });
 
@@ -171,10 +172,9 @@ describe("createHostLocalSandboxManager", () => {
     cleanupDirectories.push(workdir);
     const manager = createHostLocalSandboxManager(workdir);
 
-    const lease = await manager.acquire("session_fallback");
+    const boundary = await manager.prepare("session_fallback");
 
-    expect(lease.workdir).toBe(await realpath(workdir));
-    await manager.release(lease);
+    expect(boundary.workdir).toBe(await realpath(workdir));
     await manager.destroyContext("session_fallback");
   });
 
@@ -188,12 +188,12 @@ describe("createHostLocalSandboxManager", () => {
     cleanupDirectories.push(firstWorkdir, secondWorkdir);
     const manager = createHostLocalSandboxManager(process.cwd());
 
-    const first = await manager.acquire({
+    const first = await manager.prepare({
       contextScopeId: "subagent_a",
       sessionId: "child_1",
       workdir: firstWorkdir,
     });
-    const second = await manager.acquire({
+    const second = await manager.prepare({
       contextScopeId: "subagent_b",
       sessionId: "child_1",
       workdir: secondWorkdir,
@@ -212,7 +212,6 @@ describe("createHostLocalSandboxManager", () => {
       workdir: await realpath(secondWorkdir),
     });
 
-    await first.release();
     await manager.destroyContext({
       contextScopeId: "subagent_a",
       sessionId: "child_1",
@@ -221,6 +220,5 @@ describe("createHostLocalSandboxManager", () => {
     expect(second.resolvePath("still-here.txt")).toBe(
       path.join(await realpath(secondWorkdir), "still-here.txt"),
     );
-    await second.release();
   });
 });

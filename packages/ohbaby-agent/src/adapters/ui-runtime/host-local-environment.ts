@@ -11,12 +11,10 @@ import {
 } from "../../execution/index.js";
 import path from "node:path";
 import {
-  AdapterRegistry,
-  HostLocalAdapter,
   SandboxManager,
   normalizeSandboxScope,
   type SandboxAcquireTarget,
-  type SandboxLease,
+  type SessionEnvironment,
   type SandboxManagerPort,
   type SandboxScopeInput,
   type SandboxManagerOptions,
@@ -130,9 +128,7 @@ export function createHostLocalSandboxManager(
 ): HostLocalSandboxManager {
   let fallbackWorkdir =
     workdir === undefined ? undefined : path.resolve(workdir);
-  const registry = new AdapterRegistry();
-  registry.register(new HostLocalAdapter());
-  const manager = new SandboxManager({ adapterRegistry: registry, ...options });
+  const manager = new SandboxManager(options);
   const operations = new Map<string, Promise<void>>();
   const sessionWorkdirs = new Map<string, string>();
 
@@ -166,17 +162,15 @@ export function createHostLocalSandboxManager(
     const scope = normalizeSandboxScope(input);
     const resolvedWorkdir = await files.targetPath(nextWorkdir);
     const existing = manager.getContext(scope);
-    if (existing && path.resolve(existing.workdir) !== resolvedWorkdir) {
-      if (existing.leaseCount > 0) {
-        throw new Error(
-          `Cannot change active sandbox workdir for scope: ${scope.scopeKey}`,
-        );
-      }
+    if (
+      existing &&
+      (existing.fsId !== files.id || existing.workdir !== resolvedWorkdir)
+    ) {
       await manager.destroyContext(scope);
     }
     await manager.ensureContext(scope, {
       files,
-      adapterId: "host-local",
+
       workdir: resolvedWorkdir,
     });
   }
@@ -213,22 +207,23 @@ export function createHostLocalSandboxManager(
       });
     },
 
-    async acquire(
-      input: SandboxAcquireTarget,
-      files: PathQueries = localFiles,
-    ): Promise<SandboxLease> {
+    async prepare(
+      input,
+      execution = localExecution,
+    ): Promise<SessionEnvironment> {
+      const { fs } = execution;
       const scope = normalizeSandboxScope(input);
       await waitForSessionOperation(scope.sessionId);
-      await withOperation(scope.scopeKey, async () => {
-        await ensureScopedWorkdir(scope, workdirForAcquire(input), files);
-      });
-      return await manager.acquire(scope, files);
+      const workdir = workdirForAcquire(input);
+      await withOperation(scope.scopeKey, async () =>
+        ensureScopedWorkdir(scope, workdir, fs),
+      );
+      const boundary = await manager.prepare(scope, fs);
+      if (boundary.workdir !== (await fs.targetPath(workdir)))
+        throw new Error("Execution workdir changed");
+      boundary.assertCurrent?.();
+      return { ...execution, ...boundary };
     },
-
-    release(lease: SandboxLease): Promise<void> {
-      return manager.release(lease);
-    },
-
     async dispose(): Promise<void> {
       await Promise.allSettled([...operations.values()]);
       sessionWorkdirs.clear();

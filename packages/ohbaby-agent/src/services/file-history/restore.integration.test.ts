@@ -25,13 +25,13 @@ const scope = {
 const inside: RewindAccess = () => Promise.resolve("inside");
 let dir: string;
 const preview = (access = inside): ReturnType<typeof planRewindFiles> =>
-  planRewindFiles(getDatabase(), scope, access);
+  planRewindFiles(getDatabase(), scope, access, false);
 const commit = (log: RewindFile[]): Promise<RewindFile[]> =>
   Promise.resolve(log);
 
 beforeEach(async () => {
   dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "rewind-plan-")));
-  vi.stubEnv("OHBABY_HOME", dir);
+  vi.stubEnv("OHBABY_HOME", join(dir, "home"));
   initDatabase({ dbPath: join(dir, "db") });
   getDatabase().exec(
     "INSERT INTO session(id,project_id,working_directory,title,status,created_at,updated_at,data) VALUES('s','p','/tmp','test','active',1,1,'{}')",
@@ -202,3 +202,35 @@ it.each(["gap", "interleaved", "missing"] as const)(
     );
   },
 );
+it("previews sensitive history without opening content and refuses an unconfirmed apply", async () => {
+  await write(".env", "before", "after");
+  const hash = vi.spyOn(files, "hashFile");
+  const open = vi.spyOn(files, "readBackupBytes");
+  const plan = await planRewindFiles(getDatabase(), scope, inside);
+  expect(plan.items[0].sensitive?.[0].reason).toBe("env-file");
+  await expect(
+    applyFilePlan("s", plan.items, inside, commit),
+  ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
+  expect(hash).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+  const log = await applyFilePlan(
+    "s",
+    plan.items,
+    inside,
+    commit,
+    undefined,
+    () => true,
+  );
+  expect(log[0].afterVersion).toHaveLength(5);
+});
+it("checks every candidate before the first mutation", async () => {
+  await write("a", "before", "after");
+  const b = await write("b", "before", "after");
+  const plan = await preview();
+  const writer = vi.spyOn(files, "writeTextFileAtomic");
+  await fs.writeFile(b, "changed");
+  await expect(
+    applyFilePlan("s", plan.items, inside, commit),
+  ).rejects.toThrow();
+  expect(writer).not.toHaveBeenCalled();
+});

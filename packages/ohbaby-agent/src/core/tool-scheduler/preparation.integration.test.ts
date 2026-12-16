@@ -1,19 +1,32 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createBashTool } from "../../tools/bash.js";
 import { createReadTool } from "../../tools/read.js";
 import { createWriteTool } from "../../tools/write.js";
-import { createHostLocalEnvironment } from "../../adapters/ui-runtime/host-local-environment.js";
+import {
+  createHostLocalSandboxManager,
+  createHostLocalEnvironment,
+} from "../../adapters/ui-runtime/host-local-environment.js";
 import { acquireResources } from "./resources.js";
 import { describe, expect, it, vi } from "vitest";
 import { createBus } from "../../bus/index.js";
-import { createPermissionState } from "../../permission/index.js";
+import {
+  createPermissionManager,
+  PermissionEvent,
+  type PermissionInfo,
+  createPermissionState,
+} from "../../permission/index.js";
 import { createToolScheduler } from "./scheduler.js";
 import {
   withToolAdmission,
   independentToolAdmission,
 } from "./tool-admission.js";
-import type { ToolCallResult, ToolExecutionFact } from "./types.js";
+import type {
+  PermissionPort,
+  ToolCallResult,
+  ToolExecutionFact,
+} from "./types.js";
 
 function gate(): { promise: Promise<void>; release: () => void } {
   let release = (): void => {
@@ -588,3 +601,250 @@ describe("cancelable scheduler preparation", () => {
     }
   });
 });
+
+function boundaryScheduler(
+  ask: PermissionPort["ask"],
+  level: "default" | "full-access" = "default",
+): ReturnType<typeof createToolScheduler> {
+  const bus = createBus();
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: createPermissionState({ bus, initialLevel: level }),
+    permission: { ask },
+  });
+  scheduler.register(createWriteTool());
+  scheduler.register(createReadTool());
+  scheduler.register(
+    createBashTool({ shell: { acceptable: () => "/bin/bash" } }),
+  );
+  return scheduler;
+}
+const request = {
+  sessionId: "session",
+  runId: "run",
+  messageId: "message",
+  callId: "a",
+};
+
+it.each([false, true])(
+  "B6 keeps concurrent once approvals separate, cancellation and replacement = %s",
+  async (cancel) => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "once-")),
+    );
+    const workdir = path.join(root, "workspace");
+    await fs.mkdir(workdir);
+    const file = path.join(root, "outside.txt");
+    await fs.writeFile(file, "outside");
+    const manager = createHostLocalSandboxManager(workdir);
+    const scope = { sessionId: request.sessionId, workdir };
+    const environment = await manager.prepare(scope);
+    const pending = gate();
+    const asked: string[] = [];
+    const scheduler = boundaryScheduler(async (input) => {
+      asked.push(input.callId);
+      if (input.callId !== "a") return "reject";
+      await pending.promise;
+      return "once";
+    });
+    const read = vi.spyOn(environment.fs, "readPage");
+    const input = {
+      ...request,
+      toolName: "read",
+      environment,
+      params: { file_path: file },
+    };
+    const a = scheduler.execute(input);
+    try {
+      await expect.poll(() => asked).toEqual(["a"]);
+      let current = environment;
+      if (cancel) {
+        expect(scheduler.cancel("a")).toBe(true);
+        await manager.destroyContext(scope);
+        current = await manager.prepare(scope);
+      }
+      const b = scheduler.execute({
+        ...input,
+        callId: "b",
+        environment: current,
+      });
+      if (!cancel) await expect.poll(() => asked).toEqual(["a", "b"]);
+      pending.release();
+      expect((await a).status).toBe(cancel ? "cancelled" : "success");
+      expect((await b).status).toBe("rejected");
+      expect(asked).toEqual(["a", "b"]);
+      expect(read).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    } finally {
+      pending.release();
+      await a;
+      read.mockRestore();
+      await manager.dispose();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("B5 bounds admission retries even when the initial access identity never agrees", async () => {
+  const environment = createHostLocalEnvironment();
+  const target = path.resolve("never-stable");
+  let lookups = 0;
+  const ask = vi.fn();
+  const scheduler = boundaryScheduler(ask);
+  const result = await scheduler.execute({
+    ...request,
+    toolName: "write",
+    params: { file_path: target, content: "x" },
+    environment: {
+      ...environment,
+      fs: {
+        ...environment.fs,
+        targetPath: async (p) =>
+          p === target ? p + String(++lookups) : environment.fs.targetPath(p),
+      },
+    },
+  });
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain("3 attempts");
+  expect(ask).not.toHaveBeenCalled();
+  expect(lookups).toBe(6);
+});
+
+it.skipIf(process.platform === "win32")(
+  "B5 tail runs once while a log is being appended across approval and spawn",
+  async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "tail-")),
+    );
+    const file = path.join(root, "out.log");
+    await fs.writeFile(file, "line\n");
+    const environment = createHostLocalEnvironment(root);
+    const spawn = vi.fn(environment.process.spawn.bind(environment.process));
+    const ask = vi.fn(async () => {
+      await fs.appendFile(file, "line\n");
+      return "once" as const;
+    });
+    const scheduler = boundaryScheduler(ask);
+    const writerStop = new AbortController();
+    const writer = (async (): Promise<void> => {
+      while (!writerStop.signal.aborted) {
+        await fs.appendFile(file, "line\n");
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+    })();
+    try {
+      const result = await scheduler.execute({
+        ...request,
+        toolName: "bash",
+        params: { command: "tail -n 1 out.log" },
+        environment: {
+          ...environment,
+          workspaces: () => [],
+          process: { spawn },
+        },
+      });
+      expect(result.status, result.error?.message).toBe("success");
+      expect(result.output).toContain("line");
+      expect(ask).toHaveBeenCalledOnce();
+      expect(spawn).toHaveBeenCalledOnce();
+    } finally {
+      writerStop.abort();
+      await writer;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "B5 permits reads from character devices and stops writes before approval",
+  async () => {
+    const ask = vi.fn();
+    const environment = createHostLocalEnvironment();
+    for (const command of ["cat /dev/null", "head -c 4 /dev/urandom"]) {
+      const result = await boundaryScheduler(ask, "full-access").execute({
+        ...request,
+        toolName: "bash",
+        params: { command },
+        environment,
+      });
+      expect(result.status, result.error?.message).toBe("success");
+    }
+    const result = await boundaryScheduler(ask).execute({
+      ...request,
+      toolName: "bash",
+      params: { command: "tee /dev/null" },
+      environment,
+    });
+    expect(result.error?.message).toMatch(/type or identity/u);
+    expect(ask).not.toHaveBeenCalled();
+  },
+);
+it("keeps raw Bash parameters for matching and publishes only the redacted command", async () => {
+  const bus = createBus();
+  const manager = createPermissionManager({ bus });
+  const command = "GH_TOKEN=secret123 git push origin main; echo end";
+  const shown: PermissionInfo[] = [];
+  bus.subscribe(PermissionEvent.Updated, ({ info }) => {
+    shown.push(info);
+    manager.respond(info.sessionId, info.id, { type: "reject" });
+  });
+  const scheduler = boundaryScheduler((input) => {
+    expect(input.params.command).toBe(command);
+    expect(input.displayCommand).toBe(
+      "GH_TOKEN=[redacted] git push origin main; echo end",
+    );
+    return manager.ask({
+      ...input,
+      category: "dangerous",
+      source: { rootSessionId: input.sessionId, ancestorSessionIds: [] },
+    });
+  });
+  const result = await scheduler.execute({
+    ...request,
+    toolName: "bash",
+    params: { command },
+    environment: createHostLocalEnvironment(),
+  });
+  expect(result.status).toBe("rejected");
+  expect(shown).toHaveLength(1);
+  expect(JSON.stringify(shown)).not.toContain("secret123");
+  expect(shown[0].metadata).toMatchObject({
+    rememberable: false,
+    params: { command: "GH_TOKEN=[redacted] git push origin main; echo end" },
+  });
+});
+
+it.each(["read", "write"])(
+  "B5 admits %s once while the target log grows during approval",
+  async (toolName) => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "busy-log-")),
+    );
+    const file = path.join(root, "out.log");
+    await fs.writeFile(file, "initial\n");
+    const ask = vi.fn(async () => {
+      for (let i = 0; i < 4; i++) await fs.appendFile(file, "appended\n");
+      return "once" as const;
+    });
+    const scheduler = boundaryScheduler(ask);
+    try {
+      const result = await scheduler.execute({
+        ...request,
+        toolName,
+        params:
+          toolName === "read"
+            ? { file_path: file }
+            : { file_path: file, content: "replaced" },
+        environment: {
+          ...createHostLocalEnvironment(root),
+          workspaces: () => [],
+        },
+      });
+      expect(ask).toHaveBeenCalledOnce();
+      expect(result.status, result.error?.message).toBe("success");
+      if (toolName === "read") expect(result.output).toContain("appended");
+      else expect(await fs.readFile(file, "utf8")).toContain("replaced");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);

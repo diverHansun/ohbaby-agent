@@ -28,6 +28,8 @@ export interface RipgrepMatch {
 }
 
 interface SearchOptions {
+  readonly filter?: import("../../sandbox/search.js").SearchFilter;
+  readonly targets?: readonly string[];
   readonly before?: number;
   readonly after?: number;
   readonly ignoreCase?: boolean;
@@ -48,6 +50,7 @@ interface SearchOptions {
 }
 
 export interface SearchCompletion {
+  readonly restricted?: boolean;
   readonly stopReason?: SearchStopReason;
   readonly binaryFileCount: number;
   readonly processExited: true;
@@ -117,7 +120,7 @@ export async function searchWithRipgrep(
     "--regexp",
     options.pattern,
     "--",
-    options.target,
+    ...(options.targets ?? [options.target]),
   );
 
   return await new Promise<SearchCompletion>((resolve, reject) => {

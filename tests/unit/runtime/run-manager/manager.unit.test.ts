@@ -1,3 +1,4 @@
+import { localExecution as fixtureExecution } from "../../../../packages/ohbaby-agent/src/execution/local.js";
 import { TestRunManager as RunManager } from "../../../fixtures/runtime-model-fixtures.js";
 import { describe, expect, it } from "vitest";
 import { createBus } from "../../../../packages/ohbaby-agent/src/bus/index.js";
@@ -39,7 +40,7 @@ import {
   type RunHookContext,
   type RunLifecycle,
   type RunStepUsageObserver,
-  type SandboxLease,
+  type SessionEnvironment,
   type SandboxManager,
 } from "../../../../packages/ohbaby-agent/src/runtime/run-manager/index.js";
 
@@ -78,15 +79,16 @@ function sandboxInputScopeKey(input: RecordingSandboxAcquireInput): string {
     : `${input.sessionId}::${input.contextScopeId}`;
 }
 
-function createTestSandboxLease(
+function createTestSessionEnvironment(
   input: RecordingSandboxAcquireInput,
-): SandboxLease {
+): SessionEnvironment {
   const sessionId = sandboxInputSessionId(input);
   const scopeKey = sandboxInputScopeKey(input);
   const workdir = `workspace/${scopeKey}`;
 
   return {
-    adapterId: "host-local",
+    ...fixtureExecution,
+    fsId: "local",
     capabilities: {
       canExecCommands: true,
       isolation: "none",
@@ -97,9 +99,8 @@ function createTestSandboxLease(
     contextId: `context_${scopeKey}`,
     contextScopeId:
       typeof input === "string" ? undefined : input.contextScopeId,
-    leaseId: `lease_${scopeKey}`,
     preflight: () => Promise.resolve(emptyPreflight()),
-    release: () => Promise.resolve(),
+
     resolveCommandContext: () => ({ cwd: workdir, kind: "host-local" }),
     resolvePath: (inputPath: string) => `${workdir}/${inputPath}`,
     resolvePathForExisting: (inputPath: string) =>
@@ -299,20 +300,24 @@ class RecordingSandboxManager implements SandboxManager {
   readonly acquired: RecordingSandboxAcquireInput[] = [];
   readonly released: string[] = [];
 
-  acquire(input: RecordingSandboxAcquireInput): Promise<SandboxLease> {
+  prepare(input: RecordingSandboxAcquireInput): Promise<SessionEnvironment> {
     this.acquired.push(input);
-    return Promise.resolve(createTestSandboxLease(input));
+    const environment = createTestSessionEnvironment(input);
+    return Promise.resolve({
+      ...environment,
+      retain: () => () => this.release(environment),
+    });
   }
 
-  release(lease: SandboxLease): Promise<void> {
-    this.released.push(lease.leaseId);
+  release(lease: SessionEnvironment): Promise<void> {
+    this.released.push("lease_" + lease.scopeKey);
     return Promise.resolve();
   }
 }
 
 class RejectingReleaseSandboxManager extends RecordingSandboxManager {
-  override release(lease: SandboxLease): Promise<void> {
-    this.released.push(lease.leaseId);
+  override release(lease: SessionEnvironment): Promise<void> {
+    this.released.push("lease_" + lease.scopeKey);
     return Promise.reject(new Error("release failed"));
   }
 }
@@ -1598,7 +1603,7 @@ describe("RunManager", () => {
     expect(bridge.endedScopes).toEqual(["run/run_override"]);
     expect(manager.hasActiveWork()).toBe(true);
     await expect(manager.waitForCleanup()).rejects.toThrow(
-      "Sandbox release remains unconfirmed",
+      "Environment release remains unconfirmed",
     );
   });
 
@@ -2238,7 +2243,7 @@ it("preserves the error from a terminal already committed with the same status",
 
 it("finalizes a synchronous sandbox acquire failure without an unobserved run", async () => {
   const sandboxManager = new RecordingSandboxManager();
-  sandboxManager.acquire = (): Promise<SandboxLease> => {
+  sandboxManager.prepare = (): Promise<SessionEnvironment> => {
     throw new Error("sandbox unavailable");
   };
   const { manager } = createManagerWithOverrides({
@@ -2630,12 +2635,11 @@ it.each([undefined, "user-stop", "goal budget exhausted"])(
     const { manager, ledger } = createManagerWithOverrides({
       lifecycle,
       sandboxManager: {
-        async acquire(input) {
+        async prepare(input) {
           preparing.resolve();
           await release.promise;
-          return createTestSandboxLease(input);
+          return createTestSessionEnvironment(input);
         },
-        release: () => Promise.resolve(),
       },
       currentRunInputs: {
         close: () => {

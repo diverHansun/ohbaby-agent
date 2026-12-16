@@ -1,5 +1,5 @@
 import type { MessageWithParts } from "../core/message/types.js";
-import type { SandboxLease } from "../sandbox/types.js";
+import type { SessionEnvironment } from "../sandbox/types.js";
 import { slashSkillName } from "./usage.js";
 import { activateSkillRuntime } from "./tool.js";
 import type { SkillRegistryPort } from "./types.js";
@@ -8,7 +8,7 @@ import type { SkillRegistryPort } from "./types.js";
 export async function trustLoadedSkills(
   history: readonly MessageWithParts[],
   registry: SkillRegistryPort,
-  lease: SandboxLease,
+  environment: SessionEnvironment,
 ): Promise<void> {
   const names = new Set<string>();
   for (const { info, parts } of history) {
@@ -33,5 +33,5 @@ export async function trustLoadedSkills(
   await registry.refresh?.();
   for (const { name, baseDir } of await registry.all())
     if (names.has(name))
-      await activateSkillRuntime({ name, baseDir, environment: lease });
+      await activateSkillRuntime({ name, baseDir, environment });
 }

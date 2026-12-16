@@ -1804,3 +1804,26 @@ describe("promotion outcomes and ownership", () => {
     }
   });
 });
+
+it("B8 returns the reserved resource once and never spawns after a failed final check", async () => {
+  const { ShellJobRegistry } = await import("./registry.js");
+  const registry = new ShellJobRegistry();
+  const spawn = vi.fn();
+  const release = vi.fn();
+  const reserved = vi.fn();
+  await expect(
+    registry.start({
+      sessionId: "session",
+      timeoutMs: 1000,
+      release,
+      spawn,
+      onReserved: reserved,
+      beforeSpawn: async () => {
+        expect(reserved).toHaveBeenCalledOnce();
+        throw new Error("directory removed");
+      },
+    }),
+  ).rejects.toThrow("directory removed");
+  expect(spawn).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledOnce();
+});

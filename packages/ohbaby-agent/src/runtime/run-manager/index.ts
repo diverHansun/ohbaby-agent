@@ -24,7 +24,7 @@ export type {
   RunWorkerResult,
   RunRecord,
   RunStatus,
-  SandboxLease,
+  SessionEnvironment,
   SandboxManager,
   TerminalRunStatus,
   TriggerSource,

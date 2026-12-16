@@ -1,5 +1,7 @@
+import { searchFilter } from "../sandbox/search.js";
+import { pathFor } from "../utils/path-canonicalize.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
-import path from "node:path";
+
 import type {
   Tool,
   ToolExecutionResult,
@@ -164,6 +166,16 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           throw new Error(
             "Search failed: path must be a regular file or directory.",
           );
+        if (stats.isFile() && environment.searchScope) {
+          const scope = await searchFilter(environment, resolvedPath);
+          if (!(await scope.allowFile(resolvedPath)))
+            throw new Error("Excluded search file");
+        }
+        const filter = stats.isDirectory()
+          ? await searchFilter(environment, resolvedPath)
+          : undefined;
+        if (filter && !environment.search.supportsFilter)
+          throw new Error("Target cannot enforce search scope");
         const matches: string[] = [];
         let outputBytes = 0;
         let matchCount = 0;
@@ -180,7 +192,10 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           return true;
         }
         const result = await environment.search.grep({
-          cwd: stats.isDirectory() ? resolvedPath : path.dirname(resolvedPath),
+          filter,
+          cwd: stats.isDirectory()
+            ? resolvedPath
+            : pathFor(environment.fs.paths).dirname(resolvedPath),
           target: resolvedPath,
           fileOnly: stats.isFile(),
           pattern,
@@ -243,6 +258,10 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
         });
         const scanComplete = !result.stopReason && result.binaryFileCount === 0;
         const notices: string[] = [];
+        if (result.restricted)
+          notices.push(
+            "Restricted search scope. Sensitive files or excluded paths were skipped.",
+          );
         if (result.stopReason) {
           const reason =
             result.stopReason === "match-limit" && mode !== "content"

@@ -1,3 +1,4 @@
+import { exclusionArgs, type SearchFilter } from "../../sandbox/search.js";
 import { sliceHeadSafe } from "../../utils/truncate.js";
 import { spawn } from "node:child_process";
 import {
@@ -15,7 +16,7 @@ import { ToolParameterError } from "./params.js";
 
 export function normalizeGlobPattern(
   pattern: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform | "posix" = process.platform,
 ): string {
   if (/^(?:[\\/]|[A-Za-z]:)/u.test(pattern))
     throw new ToolParameterError(
@@ -39,6 +40,9 @@ export function normalizeGlobPattern(
   return normalized;
 }
 interface GlobProcessOptions {
+  readonly filter?: SearchFilter;
+  readonly grepCandidates?: boolean;
+  readonly include?: string;
   readonly includeIgnored?: boolean;
   readonly executablePath: string;
   readonly cwd: string;
@@ -84,14 +88,21 @@ export async function listFilesWithRipgrep(
     ...(prefix === undefined ? ["--glob", `/${options.pattern}`] : []),
     "--glob",
     "!.git",
-    "--glob",
-    "!dist",
-    "--glob",
-    "!node_modules",
-    "--glob",
-    "!out",
-    "--glob",
-    "!target",
+    ...(options.grepCandidates
+      ? options.include
+        ? ["--glob", options.include, "--glob", "!.git"]
+        : []
+      : [
+          "--glob",
+          "!dist",
+          "--glob",
+          "!node_modules",
+          "--glob",
+          "!out",
+          "--glob",
+          "!target",
+        ]),
+    ...exclusionArgs(options.cwd, options.filter?.excludeTrees ?? []),
     "--",
     ".",
   ];
@@ -255,7 +266,7 @@ export async function listFilesWithRipgrep(
         if (failure) throw failure;
         if (stderr.length)
           throw new Error(
-            `Glob failed: ${sliceHeadSafe(stderr.toString("utf8"), 8000)}`,
+            `${options.grepCandidates ? "Search" : "Glob"} failed: ${sliceHeadSafe(stderr.toString("utf8"), 8000)}`,
           );
         if (!stopReason && code !== 0 && code !== 1)
           throw new Error(

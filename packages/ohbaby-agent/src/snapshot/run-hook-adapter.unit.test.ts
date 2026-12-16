@@ -1,3 +1,4 @@
+import { localExecution as fixtureExecution } from "../execution/local.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import {
 import { createDatabaseRunLedger } from "../runtime/run-ledger/index.js";
 import { createDatabaseSessionStore } from "../services/session/index.js";
 import type { RunHookContext } from "../runtime/run-manager/index.js";
-import type { PreflightResult, SandboxLease } from "../sandbox/index.js";
+import type { PreflightResult, SessionEnvironment } from "../sandbox/index.js";
 import {
   GitSnapshotEngine,
   SnapshotHookExecutionError,
@@ -41,13 +42,14 @@ function emptyPreflight(): PreflightResult {
   };
 }
 
-function sandboxLease(input: {
+function sessionEnvironment(input: {
   readonly runId: string;
   readonly sessionId: string;
   readonly workdir: string;
-}): SandboxLease {
+}): SessionEnvironment {
   return {
-    adapterId: "host-local",
+    ...fixtureExecution,
+    fsId: "local",
     capabilities: {
       canExecCommands: true,
       isolation: "none",
@@ -56,9 +58,8 @@ function sandboxLease(input: {
     },
     containsTrustedPath: () => true,
     contextId: `context_${input.sessionId}`,
-    leaseId: `lease_${input.runId}`,
     preflight: () => Promise.resolve(emptyPreflight()),
-    release: () => Promise.resolve(),
+
     resolveCommandContext: () => ({ cwd: input.workdir, kind: "host-local" }),
     resolvePath: (inputPath: string) => join(input.workdir, inputPath),
     resolvePathForExisting: (inputPath: string) =>
@@ -92,7 +93,7 @@ function runHookContext(input: {
       triggerSource: "user",
     },
     runId: input.runId,
-    sandboxLease: sandboxLease(input),
+    environment: sessionEnvironment(input),
     sessionId: input.sessionId,
     status: input.status,
     triggerSource: "user",

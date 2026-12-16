@@ -329,10 +329,10 @@ describe.each(protocols)(
       );
       const bus = createBus();
       const sandboxManager = createHostLocalSandboxManager(projectRoot);
-      const acquire = sandboxManager.acquire.bind(sandboxManager);
+      const acquire = sandboxManager.prepare.bind(sandboxManager);
       // A host sandbox may execute tools below the session's project boundary.
       // Children inherit this actual tool environment through agent.
-      vi.spyOn(sandboxManager, "acquire").mockImplementation((input) =>
+      vi.spyOn(sandboxManager, "prepare").mockImplementation((input) =>
         acquire(
           typeof input === "string"
             ? { sessionId: input, workdir }

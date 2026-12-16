@@ -9,8 +9,6 @@ import {
   createPermissionManager,
   createPermissionState,
 } from "../../../packages/ohbaby-agent/src/permission/index.js";
-import { AdapterRegistry } from "../../../packages/ohbaby-agent/src/sandbox/adapter-registry.js";
-import { HostLocalAdapter } from "../../../packages/ohbaby-agent/src/sandbox/adapters/host-local.js";
 import { SandboxManager } from "../../../packages/ohbaby-agent/src/sandbox/manager.js";
 import {
   createSkillTool,
@@ -33,9 +31,7 @@ afterEach(async () => {
 });
 
 function createSandboxManager(): SandboxManager {
-  const registry = new AdapterRegistry();
-  registry.register(new HostLocalAdapter());
-  return new SandboxManager({ adapterRegistry: registry });
+  return new SandboxManager();
 }
 
 function createSkillInfo(skillRoot: string): SkillInfo {
@@ -95,10 +91,9 @@ describe("skill shell sandbox integration", () => {
     const scheduler = createToolScheduler({ bus, permission, permissionState });
     const sandboxManager = createSandboxManager();
     await sandboxManager.createContext("session_1", {
-      adapterId: "host-local",
       workdir: workspace,
     });
-    const lease = await sandboxManager.acquire("session_1");
+    const lease = await sandboxManager.prepare("session_1");
 
     scheduler.register(
       await createSkillTool({
@@ -174,7 +169,7 @@ describe("skill shell sandbox integration", () => {
       });
       expect(askSpy).not.toHaveBeenCalled();
     } finally {
-      await sandboxManager.release(lease);
+      await sandboxManager.dispose();
     }
   });
 });

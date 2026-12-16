@@ -259,6 +259,7 @@ export type PermissionResponse = "once" | "always" | "reject" | "cancel";
 export interface PermissionPort {
   readonly state?: PermissionStateStore;
   ask(input: {
+    readonly displayCommand?: string;
     readonly shellAnalysis?: ShellAnalysisResult;
     readonly runId: string;
     readonly contextScopeId?: string;

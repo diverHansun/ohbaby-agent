@@ -1,3 +1,6 @@
+import pathApi from "node:path";
+import { resolveOhbabyHome } from "../../paths/ohbaby-home.js";
+import { SCRATCH_DIR } from "../../paths/session-storage.js";
 import {
   SESSION_RUNNING_ERROR_CODE,
   REWIND_FILES_CONFLICT_ERROR_CODE,
@@ -10,7 +13,14 @@ import {
 import { fileHistoryRestoreFailed } from "../../observability/events.js";
 import type { Logger } from "../../observability/logger.js";
 import type { DatabaseConnection } from "../database/index.js";
-import { withFileLock } from "../../tools/utils/file-locks.js";
+import { acquireResources } from "../../core/tool-scheduler/resources.js";
+import { localFiles } from "../../execution/local.js";
+import {
+  sensitiveResources,
+  classifyResources,
+  type SensitiveHit,
+} from "../../sandbox/denylist.js";
+import { assertFileVersion } from "../../tools/utils/file-versions.js";
 import { type FileVersion } from "../../tools/utils/file-versions.js";
 import { WRITE_MAX_BYTES } from "../../tools/utils/mutation-budgets.js";
 import {
@@ -31,6 +41,7 @@ export interface RewindFile {
   path: string;
   beforeHash: string | null;
   afterHash: string | null;
+  afterVersion?: FileVersion;
   mode?: number;
 }
 interface Target {
@@ -40,7 +51,14 @@ interface Target {
   mode?: number;
   noBackup?: boolean;
 }
-interface PlanItem extends Target {
+export interface PlanItem extends Target {
+  readonly sessionId: string;
+  parentIdentity?: string;
+  sensitive?: SensitiveHit[];
+  metadataOnly?: boolean;
+  fsId?: "local";
+  realpath?: string;
+
   current: string | null;
   version?: FileVersion;
   currentMode?: number;
@@ -89,26 +107,64 @@ async function inspect(
   return kind === "other" ? "not-a-file" : kind;
 }
 
+async function parentIdentity(path: string): Promise<string> {
+  const parent = await localFiles.stat(pathApi.dirname(path), {
+    noFollow: true,
+  });
+  if (!parent.isDirectory() || !parent.version[1] || parent.version[1] === "0")
+    throw new Error("Cannot identify restore directory");
+  return JSON.stringify(parent.version.slice(0, 2));
+}
+
 async function checkTarget(
   sessionId: string,
   target: Target,
   access: RewindAccess,
   buffer: Buffer,
   undo: boolean,
+  metadataOnly: boolean,
 ): Promise<PlanItem> {
-  const item: PlanItem = { ...target, current: null };
+  const item: PlanItem = { ...target, sessionId, current: null };
   try {
     const location = await access(item.path);
     const kind = await inspect(item.path, location);
     if (kind === "not-a-file" || kind === "unreadable")
       return { ...item, unavailable: kind };
-    if (kind === "file") {
+    item.fsId = "local";
+    item.parentIdentity = await parentIdentity(item.path);
+    item.realpath = await localFiles.targetPath(item.path);
+    const home = await localFiles.targetPath(resolveOhbabyHome());
+    const scratch = pathApi.join(home, "sessions", sessionId, SCRATCH_DIR);
+    const roots =
+      location === "inside" &&
+      item.path.startsWith(scratch + pathApi.sep) &&
+      (await localFiles.realpath(scratch)) === scratch
+        ? [{ kind: "session-scratch" as const, path: scratch }]
+        : [];
+    item.sensitive = classifyResources(
+      await sensitiveResources(localFiles, roots),
+      item.path,
+      item.realpath,
+    );
+    item.metadataOnly = metadataOnly || item.sensitive.length > 0;
+    if (kind === "file" && item.metadataOnly) {
+      item.version = (
+        await localFiles.stat(item.path, { noFollow: true })
+      ).version;
+      item.current = item.expected;
+    } else if (kind === "file") {
       const { hash, version, mode } = await hashFile(item.path, buffer);
       item.current = hash;
       item.version = version;
       item.currentMode = mode;
     }
-    if (!undo && !item.noBackup && item.current === item.target) return item;
+    if (
+      !item.metadataOnly &&
+      !undo &&
+      !item.noBackup &&
+      item.current === item.target
+    )
+      return item;
     if (item.noBackup) item.unavailable = "no-backup";
     else if (item.target && !(await hasBlob(sessionId, item.target)))
       item.unavailable = "backup-lost";
@@ -142,6 +198,7 @@ export async function planRewindFiles(
     runIds: Iterable<string>;
   },
   access: RewindAccess,
+  metadataOnly = true,
 ): Promise<FilePlan> {
   const { sessionId, promptId, revision, promptIds } = scope;
   const { runs, rows } = rewindRecords(db, sessionId, scope.runIds);
@@ -163,9 +220,7 @@ export async function planRewindFiles(
       expected: latest.afterHash,
     };
     checked.push(
-      await withFileLock(path, () =>
-        checkTarget(sessionId, target, access, buffer, false),
-      ),
+      await checkTarget(sessionId, target, access, buffer, false, metadataOnly),
     );
   }
   const planHash = contentHash(
@@ -209,6 +264,7 @@ export async function planUndoFiles(
   log: readonly RewindFile[],
   rows: FileHistoryRow[],
   access: RewindAccess,
+  metadataOnly = true,
 ): Promise<PlanItem[]> {
   const targets = new Map<string, Target>();
   for (const entry of log)
@@ -220,6 +276,7 @@ export async function planUndoFiles(
     });
   const last = new Map<string, number>();
   for (const row of rows) {
+    if (row.sessionId !== sessionId) throw undoExpired();
     const prior = targets.get(row.path);
     if (
       row.backupState === "none" ||
@@ -241,9 +298,22 @@ export async function planUndoFiles(
   const items: PlanItem[] = [];
   const buffer = Buffer.alloc(targets.size ? 64 * 1024 : 0);
   for (const target of targets.values()) {
-    const item = await withFileLock(target.path, () =>
-      checkTarget(sessionId, target, access, buffer, true),
+    const item = await checkTarget(
+      sessionId,
+      target,
+      access,
+      buffer,
+      true,
+      metadataOnly,
     );
+    const recorded = log.find((entry) => entry.path === target.path);
+    if (
+      item.metadataOnly &&
+      recorded?.afterVersion &&
+      !last.has(target.path) &&
+      JSON.stringify(recorded.afterVersion) !== JSON.stringify(item.version)
+    )
+      throw undoExpired("Restored file was replaced.");
     if (item.conflict || item.unavailable)
       throw undoExpired("Files changed or a backup is unavailable.");
     if (item.current !== item.target) items.push(item);
@@ -258,7 +328,7 @@ async function publishFile(
   previous: FileVersion | undefined,
   access: RewindAccess,
   mode?: number,
-): Promise<void> {
+): Promise<FileVersion | undefined> {
   const bytes = target === null ? undefined : await readBlob(sessionId, target);
   // Backing up and loading content can yield while a parent is being replaced.
   if (
@@ -266,8 +336,10 @@ async function publishFile(
   )
     throw new Error(`Path or access changed for ${path}`);
   if (bytes !== undefined)
-    await writeTextFileAtomic(path, bytes, previous, undefined, mode);
+    return (await writeTextFileAtomic(path, bytes, previous, undefined, mode))
+      .version;
   else if (previous) await deleteFileIfUnchanged(path, previous);
+  return undefined;
 }
 
 /** Keep the reverse log pinned until the conversation transaction commits or compensation finishes. */
@@ -277,35 +349,89 @@ export async function applyFilePlan<T>(
   access: RewindAccess,
   commit: (log: RewindFile[]) => Promise<T>,
   logger?: Logger,
+  confirmed?: (
+    item: Readonly<PlanItem>,
+    phase: "execute" | "compensate",
+  ) => boolean,
 ): Promise<T> {
   const log: RewindFile[] = [];
   const releases: (() => void)[] = [];
   let activePath: string | undefined;
+  const candidates = items.filter((item) => !item.unavailable);
+  const lock = await acquireResources(
+    candidates.map(({ path }) => ({
+      kind: "file",
+      path,
+      mode: "write",
+      scope: "file",
+    })),
+  );
   try {
-    for (const item of items) {
-      if (item.unavailable) continue;
+    const verifyAll = async () => {
+      for (const item of candidates) {
+        activePath = item.path;
+        if (item.sessionId !== sessionId || item.fsId !== "local")
+          throw rewindConflict();
+        if (
+          confirmed &&
+          (!confirmed(item, "execute") || !confirmed(item, "compensate"))
+        )
+          throw rewindConflict();
+        if (
+          (item.sensitive?.length ||
+            (item.metadataOnly && (!item.target || !item.version))) &&
+          !confirmed
+        )
+          throw rewindConflict();
+        const location = await access(item.path);
+        if (
+          (!item.target && location !== "inside") ||
+          (await inspect(item.path, location)) !==
+            (item.version ? "file" : "absent") ||
+          (await localFiles.targetPath(item.path)) !== item.realpath ||
+          (await parentIdentity(item.path)) !== item.parentIdentity
+        )
+          throw new Error("Path or access changed for " + item.path);
+        if (item.version)
+          assertFileVersion(
+            item.path,
+            (await localFiles.stat(item.path, { noFollow: true })).version,
+            item.version,
+          );
+      }
+    };
+    await verifyAll();
+    // All targets are authorized before opening the first file or backup.
+    for (const item of candidates) {
+      activePath = item.path;
+      if (item.version) {
+        const bytes = await readBackupBytes(item.path, item.version);
+        if (contentHash(bytes) !== item.current) throw rewindConflict();
+        if (item.metadataOnly)
+          item.currentMode = (await hashFile(item.path)).mode;
+        const saved = await storeBlob(sessionId, bytes);
+        releases.push(() => saved.release());
+      }
+      if (item.target !== null) await readBlob(sessionId, item.target);
+    }
+    await verifyAll();
+    for (const item of candidates) {
       const { path, version, current, target } = item;
       activePath = path;
-      await withFileLock(path, async () => {
-        const kind = await inspect(path, await access(path));
-        if (kind !== (version ? "file" : "absent"))
-          throw new Error(`Path or access changed for ${path}`);
-        if (version) {
-          const bytes = await readBackupBytes(path, version);
-          if (contentHash(bytes) !== current)
-            throw new Error(`File changed at ${path}`);
-          const saved = await storeBlob(sessionId, bytes);
-          releases.push(() => {
-            saved.release();
-          });
-        }
-        await publishFile(sessionId, path, target, version, access, item.mode);
-        log.push({
-          path,
-          beforeHash: current,
-          afterHash: target,
-          mode: item.currentMode,
-        });
+      const afterVersion = await publishFile(
+        sessionId,
+        path,
+        target,
+        version,
+        access,
+        item.mode,
+      );
+      log.push({
+        path,
+        beforeHash: current,
+        afterHash: target,
+        afterVersion,
+        mode: item.currentMode,
       });
     }
     activePath = undefined;
@@ -315,22 +441,36 @@ export async function applyFilePlan<T>(
     for (const entry of log.reverse()) {
       const { path, beforeHash, afterHash, mode } = entry;
       try {
-        await withFileLock(path, async () => {
-          const kind = await inspect(path, await access(path));
-          if (kind !== (afterHash === null ? "absent" : "file"))
-            throw new Error("Path changed");
-          const current = kind === "file" ? await hashFile(path) : undefined;
-          if ((current?.hash ?? null) !== afterHash)
-            throw new Error("File changed");
-          await publishFile(
-            sessionId,
+        const item = candidates.find((item) => item.path === path)!;
+        if (confirmed && !confirmed(item, "compensate"))
+          throw new Error("Compensation unavailable");
+        if (
+          (await localFiles.targetPath(path)) !== item.realpath ||
+          (await parentIdentity(path)) !== item.parentIdentity
+        )
+          throw new Error("Target changed");
+        if (afterHash !== null) {
+          if (!entry.afterVersion) throw new Error("Unknown written identity");
+          assertFileVersion(
             path,
-            beforeHash,
-            current?.version,
-            access,
-            mode,
+            (await localFiles.stat(path, { noFollow: true })).version,
+            entry.afterVersion,
           );
-        });
+        }
+        const kind = await inspect(path, await access(path));
+        if (kind !== (afterHash === null ? "absent" : "file"))
+          throw new Error("Path changed");
+        const current = kind === "file" ? await hashFile(path) : undefined;
+        if ((current?.hash ?? null) !== afterHash)
+          throw new Error("File changed");
+        await publishFile(
+          sessionId,
+          path,
+          beforeHash,
+          current?.version,
+          access,
+          mode,
+        );
       } catch (rollbackError) {
         logger?.emit(fileHistoryRestoreFailed, {
           sessionId,
@@ -360,6 +500,7 @@ export async function applyFilePlan<T>(
     });
     throw failed(error, uncertain);
   } finally {
+    lock.release();
     for (const release of releases) release();
   }
 }

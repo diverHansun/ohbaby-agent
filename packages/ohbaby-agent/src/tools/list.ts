@@ -1,3 +1,6 @@
+import { containsOrEqualPath } from "../sandbox/boundary.js";
+import { pathFor } from "../utils/path-canonicalize.js";
+import { searchFilter } from "../sandbox/search.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
   Tool,
@@ -53,8 +56,19 @@ export function createListTool(options: FileReadOptions = {}): Tool {
         const environment = requireEnvironment(context);
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
+        const filter = await searchFilter(environment, resolvedPath);
         const entries = await environment.fs.readdir(resolvedPath);
         const visible = entries
+          .filter(
+            (entry) =>
+              !filter.excludeTrees.some((tree) =>
+                containsOrEqualPath(
+                  tree,
+                  pathFor(environment.fs.paths).join(resolvedPath, entry.name),
+                  environment.fs.paths,
+                ),
+              ),
+          )
           .filter(
             (entry) =>
               !ignore.has(entry.name) &&
@@ -78,6 +92,7 @@ export function createListTool(options: FileReadOptions = {}): Tool {
         return persistDisplayedOutput({
           context,
           content: acquired,
+          notice: filter.restricted ? "\nRestricted search scope." : "",
           metadata: (displayLimited) => ({
             count: Math.min(visible.length, limit),
             truncated,

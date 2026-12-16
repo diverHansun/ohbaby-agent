@@ -1,4 +1,4 @@
-import path from "node:path";
+import { pathFor } from "../../utils/path-canonicalize.js";
 import type { ToolExecutionEnvironment } from "../../execution/types.js";
 
 export function splitTextLines(content: string): string[] {
@@ -18,6 +18,7 @@ export async function ensureWritableParent(
   environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<void> {
+  const path = pathFor(environment.fs.paths);
   try {
     const resolvedTarget = await environment.resolvePathForWrite(inputPath);
     await environment.fs.mkdir(path.dirname(resolvedTarget), {
@@ -47,6 +48,7 @@ async function ensureWritableDirectory(
   environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<void> {
+  const path = pathFor(environment.fs.paths);
   if (
     inputPath === "." ||
     inputPath === "" ||

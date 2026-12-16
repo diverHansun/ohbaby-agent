@@ -1,3 +1,4 @@
+import { pathFor } from "../../utils/path-canonicalize.js";
 import {
   assertMutationBudget,
   EDIT_MAX_BYTES,
@@ -548,6 +549,7 @@ export async function resolveWritablePreview(
   environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string> {
+  const path = pathFor(environment.fs.paths);
   let candidate = inputPath;
   const suffix: string[] = [];
   for (;;) {
