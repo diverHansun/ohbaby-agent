@@ -82,7 +82,13 @@ export async function sensitiveResources(
     reason: DenylistReason,
     tree = false,
   ): Promise<void> => {
-    for (const name of new Set([value, await fs.targetPath(value)])) {
+    const names = new Set([value]);
+    try {
+      names.add(await fs.targetPath(value));
+    } catch {
+      // An inaccessible alias must not block checks on unrelated paths.
+    }
+    for (const name of names) {
       if (tree) trees.push([name, reason]);
       else files.set(pathKey(name, paths), reason);
     }
@@ -144,7 +150,8 @@ export function classifyResources(
         hits.push({ reason, basis, path });
     };
     add(classifySensitivePath(path, paths));
-    add(files.get(pathKey(path, paths)));
+    const key = pathKey(path, paths);
+    add(files.get(key));
     const system = isSessionSystemPath(roots, path);
     const exception =
       !system &&
@@ -154,6 +161,8 @@ export function classifyResources(
             r.kind,
           ) && containsOrEqualPath(r.path, path, paths),
       );
+    if (!exception && key.split(pathFor(paths).sep).includes(".ohbaby"))
+      add("ohbaby-config");
     for (const [dir, reason] of trees) {
       if (!containsOrEqualPath(dir, path, paths)) continue;
       if (

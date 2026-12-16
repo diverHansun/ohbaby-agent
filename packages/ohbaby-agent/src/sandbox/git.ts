@@ -177,8 +177,14 @@ export async function inspectGit(
           "origin";
       if (remote && !remote.startsWith("-")) {
         urls = await query("remote", "get-url", "--push", "--all", remote);
-        configured = urls.length > 0;
-        if (!configured) urls = [remote];
+        configured =
+          urls.length > 0 &&
+          !globals.includes("-c") &&
+          !Object.keys(overrides).length;
+        if (!urls.length) urls = [remote];
+        const mirrorKey = `remote.${remote}.mirror`;
+        const mirror = (await query("config", "--get", mirrorKey)).at(0);
+        if (mirror?.toLowerCase() === "true") complete = false;
         if (!refs.length) {
           const specs = await query(
             "config",
