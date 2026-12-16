@@ -106,11 +106,16 @@ export async function searchWithRipgrep(
     "--no-require-git",
     "--threads=1",
   ];
+  // Small batches of explicit paths can use mmap, which misses NULs away
+  // from matching lines. --binary also makes traversal report early NULs
+  // on matching files instead of silently skipping them.
+  const directorySearch = !options.fileOnly || options.targets !== undefined;
+  if (directorySearch) args.push("--no-mmap", "--binary");
   if (options.fileOnly) args.push("--max-depth=0");
   if (options.before) args.push("--before-context", String(options.before));
   if (options.after) args.push("--after-context", String(options.after));
   if (options.ignoreCase) args.push("--ignore-case");
-  if (options.firstMatchPerFile) args.push("--max-count=1");
+  if (options.firstMatchPerFile && !directorySearch) args.push("--max-count=1");
   if (options.include !== undefined) args.push("--glob", options.include);
   // Last glob wins. This excludes .git during traversal, but rg still honors an
   // explicit file target (including one inside .git).
@@ -139,6 +144,9 @@ export async function searchWithRipgrep(
     let binaryFileCount = 0;
     let summarySeen = false;
     let openFiles = 0;
+    // With one rg thread, only one file is pending. Its end record tells
+    // us whether even the matches preceding a late NUL must be discarded.
+    let pending: RipgrepMatch[] | undefined;
     let closed = false;
     let cleanup: ReturnType<typeof killTree> | undefined;
 
@@ -177,16 +185,29 @@ export async function searchWithRipgrep(
           };
         };
         if (summarySeen) throw new Error("Records after summary");
-        if (event.type === "begin") openFiles += 1;
-        else if (event.type === "end") {
+        if (event.type === "begin") {
+          openFiles += 1;
+          if (directorySearch) pending = [];
+        } else if (event.type === "end") {
           if (openFiles === 0) throw new Error("Unpaired end record");
           openFiles -= 1;
+          const matches = pending;
+          pending = undefined;
           if (
             event.data.binary_offset !== null &&
             event.data.binary_offset !== undefined
-          )
+          ) {
             binaryFileCount += 1;
-          else if (options.onFileEnd) {
+            return;
+          }
+          for (const match of matches ?? []) {
+            const reason = options.onMatch(match);
+            if (reason) {
+              stop(reason);
+              return;
+            }
+          }
+          if (options.onFileEnd) {
             const stats = event.data.stats;
             if (
               !stats ||
@@ -219,14 +240,19 @@ export async function searchWithRipgrep(
             event.type === "context" ? 0 : data.submatches[0].start;
           if (!Number.isSafeInteger(matchStart) || matchStart < 0)
             throw new Error("Invalid match offset");
-          const reason = options.onMatch({
+          const match = {
             path: decodePath(data.path),
             line: data.line_number,
             text:
               typeof data.lines.text === "string" ? data.lines.text : undefined,
             matchStart,
             matchCount: event.type === "context" ? 0 : data.submatches.length,
-          });
+          };
+          if (pending) {
+            pending.push(match);
+            return;
+          }
+          const reason = options.onMatch(match);
           if (reason) stop(reason);
         } else throw new Error("Unexpected record type");
       } catch (error) {

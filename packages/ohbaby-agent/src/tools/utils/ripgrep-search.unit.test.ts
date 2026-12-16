@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { localGrep } from "../../execution/local-search.js";
 import {
   resolveBundledRipgrepPath,
   searchWithRipgrep,
@@ -13,7 +15,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return {
     ...actual,
-    spawn(
+    spawn: vi.fn(function spawn(
       command: string,
       args: readonly string[],
       options: import("node:child_process").SpawnOptions,
@@ -21,7 +23,7 @@ vi.mock("node:child_process", async (importOriginal) => {
       return command.endsWith("fixture.cjs")
         ? actual.spawn(process.execPath, [command, ...args], options)
         : actual.spawn(command, args, options);
-    },
+    }),
   };
 });
 
@@ -86,6 +88,46 @@ describe("bounded ripgrep process receiver", () => {
     });
     expect(onMatch).toHaveBeenCalledOnce();
   });
+  it.each([true, false])(
+    "suppresses early and late NUL matches in directory searches (filtered: %s)",
+    async (filtered) => {
+      const early = path.join(root, "early.txt");
+      const late = path.join(root, "late.txt");
+      const denied = path.join(root, "denied.txt");
+      await fs.writeFile(early, "\0needle\n");
+      await fs.writeFile(late, "needle\n" + "a\n".repeat(40_000) + "\0tail\n");
+      if (filtered) await fs.writeFile(denied, "needle\n");
+      const onMatch = vi.fn(() => undefined);
+      const result = await localGrep({
+        cwd: root,
+        target: root,
+        pattern: "needle",
+        signal: new AbortController().signal,
+        onMatch,
+        filter: filtered
+          ? {
+              restricted: false,
+              excludeNames: [],
+              excludeTrees: [],
+              caseSensitive: true,
+              allowFile: (file): Promise<boolean> =>
+                Promise.resolve(file !== denied),
+            }
+          : undefined,
+      });
+      if (filtered) {
+        // macOS never mmaps, so verify that even a small explicit batch opts out.
+        expect(spawn).toHaveBeenLastCalledWith(
+          resolveBundledRipgrepPath(),
+          expect.arrayContaining(["--no-mmap", "--max-depth=0", early, late]),
+          expect.anything(),
+        );
+        expect(result.restricted).toBe(true);
+      }
+      expect(result.binaryFileCount).toBe(2);
+      expect(onMatch).not.toHaveBeenCalled();
+    },
+  );
   it("fails explicitly if the executable is missing", async () => {
     await expect(run(path.join(root, "missing"))).rejects.toThrow(
       /Search unavailable/,

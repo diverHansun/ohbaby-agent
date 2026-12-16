@@ -337,12 +337,39 @@ describe("grep file tool", () => {
       createTestContext(tempRoot),
     );
     expect(result.output).toContain("bom.txt:1: needle");
+    expect(result.output).not.toContain("binary.txt");
     expect(result.output).toContain("binary detection");
     expect(result.metadata).toMatchObject({
+      count: 1,
+      matchCount: 1,
       scanComplete: false,
       binaryFileCount: 1,
     });
   });
+
+  it.each(["files", "count"])(
+    "excludes late binary matches from directory %s results",
+    async (output_mode) => {
+      await writeFile(tempRoot, "text.txt", "needle\n");
+      await writeFile(
+        tempRoot,
+        "binary.txt",
+        "needle\n" + "a\n".repeat(40_000) + "\0tail\n",
+      );
+      const result = await createGrepTool().execute(
+        { pattern: "needle", output_mode },
+        createTestContext(tempRoot),
+      );
+      expect(result.output).toContain("text.txt");
+      expect(result.output).not.toContain("binary.txt");
+      expect(result.output).toContain("binary detection");
+      expect(result.metadata).toMatchObject({
+        count: 1,
+        binaryFileCount: 1,
+        scanComplete: false,
+      });
+    },
+  );
   it("merges overlapping context, marks matching lines and separates distant groups", async () => {
     const lines = [
       "one",
