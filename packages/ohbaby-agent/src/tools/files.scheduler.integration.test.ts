@@ -890,7 +890,7 @@ describe("file tools scheduler integration", () => {
     ]);
     expect(permissionUpdates[1]?.pattern).not.toContain("..");
     expect(permissionUpdates[1]?.pattern.replaceAll("\\", "/")).toContain(
-      "/other/**",
+      "/other/note.txt",
     );
   });
 
@@ -1004,7 +1004,7 @@ describe("file tools scheduler integration", () => {
     ]);
     expect(permissionUpdates[0]?.name).toBe("write");
     expect(permissionUpdates[0]?.pattern.replaceAll("\\", "/")).toContain(
-      "/newdir/**",
+      "/newdir/note.txt",
     );
     await expect(
       fs.readFile(path.join(outsideRoot, "newdir", "note.txt"), "utf8"),

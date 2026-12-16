@@ -136,6 +136,8 @@ export function evaluatePermission(
     );
   }
 
+  if (call.explicitApproval)
+    return ask("explicit-approval-required", { rememberable: false });
   const invariantDecision = evaluateInvariantDecision(call, classification);
   if (invariantDecision) {
     return invariantDecision;

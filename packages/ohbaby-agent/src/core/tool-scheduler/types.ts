@@ -273,6 +273,8 @@ export interface PermissionPort {
       readonly rootSessionId: string;
       readonly level: Level;
     };
+    readonly grantKey?: string;
+    readonly explicitApproval?: boolean;
     readonly displayCommand?: string;
     readonly shellAnalysis?: ShellAnalysisResult;
     readonly runId: string;

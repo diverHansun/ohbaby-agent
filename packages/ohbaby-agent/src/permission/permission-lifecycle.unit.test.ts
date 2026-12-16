@@ -17,6 +17,7 @@ function input(
   overrides: Partial<PermissionAskInput> = {},
 ): PermissionAskInput {
   return {
+    grantKey: JSON.stringify(overrides.params ?? { file_path: "src/a.ts" }),
     sessionId: "child",
     runId: "run-a",
     callId: "call-a",
@@ -327,7 +328,7 @@ describe("permission lifecycle", () => {
       "cancel",
       "always",
     ]);
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     expect(manager.listPending()).toEqual([]);
   });
 
@@ -426,7 +427,8 @@ describe("permission lifecycle", () => {
     const a = manager.ask(input());
     const b = manager.ask(input({ callId: "call-b" }));
     const observed: unknown[] = [];
-    bus.subscribe(PermissionEvent.RuleAdded, () => {
+    bus.subscribe(PermissionEvent.Replied, ({ response }) => {
+      if (response.type !== "always") return;
       observed.push(commits.map((e) => e.type));
       observed.push(manager.respond("child", "p1", { type: "reject" }));
       throw new Error("observer failure");
@@ -438,7 +440,7 @@ describe("permission lifecycle", () => {
       ["requested", "requested", "resolved"],
       "already-resolved",
     ]);
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     expect(commits.map((e) => e.type)).toEqual([
       "requested",
       "requested",
@@ -473,7 +475,7 @@ describe("permission lifecycle", () => {
     );
     await Promise.all([aResult, bResult]);
     expect(manager.isHealthy("root")).toBe(false);
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     await expect(manager.ask(input())).rejects.toThrow(
       "PERMISSION_UNAVAILABLE",
     );
@@ -648,7 +650,7 @@ describe("permission lifecycle", () => {
       "accepted",
     );
     await expect(second).resolves.toBe("always");
-    expect(state.getSessionRules("sibling")).toHaveLength(1);
+    expect(state.getSessionRules("sibling")).toHaveLength(0);
     const remaining = manager.ask(input());
     manager.clearSession("root");
     await expect(remaining).resolves.toBe("cancel");
@@ -768,7 +770,7 @@ describe("permission lifecycle", () => {
     const result = manager
       .ask(input({ signal: controller.signal }))
       .catch((error: unknown) => error);
-    vi.spyOn(state, "addSessionRule").mockImplementation(() => {
+    vi.spyOn(state, "rememberGrant").mockImplementation(() => {
       throw new Error("rule storage failed");
     });
     expect(() => manager.respond("child", "p1", { type: "always" })).toThrow(
@@ -804,7 +806,7 @@ describe("permission lifecycle", () => {
     manager.respond("child", "p1", { type: "always" });
     controller.abort();
     await expect(pending).resolves.toBe("always");
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     expect(commits).toHaveLength(2);
   });
 });

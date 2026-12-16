@@ -1,3 +1,4 @@
+import { pathKey, type TargetPaths } from "../utils/path-canonicalize.js";
 import path from "node:path";
 import type { ShellAnalysisResult } from "../shell/analysis/types.js";
 import { matchesPattern } from "../utils/index.js";
@@ -23,15 +24,6 @@ function getStringParam(
 
 function normalizeSlashes(path: string): string {
   return path.replaceAll("\\", "/");
-}
-
-function directoryOf(path: string): string | undefined {
-  const normalized = normalizeSlashes(path);
-  const index = normalized.lastIndexOf("/");
-  if (index <= 0) {
-    return undefined;
-  }
-  return normalized.slice(0, index);
 }
 
 function normalizeCommand(command: string): string {
@@ -191,9 +183,9 @@ export function generatePermissionPattern(
         "filePath",
         "path",
       ]);
-      const dir = filePath ? directoryOf(filePath) : undefined;
+      const dir = filePath;
       if (dir) {
-        return `${name}(${canonicalPath(dir)}/**)`;
+        return `${name}(${dir})`;
       }
     }
     return name;
@@ -219,8 +211,8 @@ export function generatePermissionPattern(
     }
     const externalPath = pathParam(input.params);
     if (externalPath) {
-      const dir = directoryOf(externalPath) ?? externalPath;
-      return `${canonicalToolName(input.name)}(${canonicalPath(dir)}/**)`;
+      const dir = externalPath;
+      return `${canonicalToolName(input.name)}(${dir})`;
     }
     return `external_directory(${canonicalToolName(input.name)})`;
   }
@@ -341,4 +333,46 @@ export function matchesPermissionRule(
     call.resolvedPath !== undefined &&
     matchesPath.test(canonicalPath(call.resolvedPath))
   );
+}
+
+/** Backend-only identity. Never parsed from the display pattern. */
+export function exactGrantKey(
+  tool: string,
+  facts:
+    | Pick<
+        import("../sandbox/facts.js").BoundaryFacts,
+        "fsId" | "cwd" | "operations" | "git" | "complete"
+      >
+    | undefined,
+  paths: TargetPaths,
+  command?: string,
+): string | undefined {
+  if (
+    !facts?.fsId ||
+    !facts.complete ||
+    !facts.cwd ||
+    facts.operations.some(
+      (o) =>
+        o.fsId !== facts.fsId ||
+        !o.realpath ||
+        o.sensitive.length ||
+        o.restrictions.length,
+    )
+  )
+    return;
+  if (!command && facts.operations.length !== 1) return;
+  return JSON.stringify([
+    tool,
+    facts.fsId,
+    paths.platform,
+    paths.caseSensitive,
+    command && pathKey(facts.cwd, paths),
+    command,
+    facts.operations.map((o) => [
+      o.operation,
+      pathKey(o.realpath, paths),
+      command && pathKey(o.cwd, paths),
+    ]),
+    facts.git,
+  ]);
 }

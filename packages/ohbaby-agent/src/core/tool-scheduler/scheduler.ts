@@ -1,3 +1,4 @@
+import { exactGrantKey } from "../../permission/matcher.js";
 import { redactGit } from "../../sandbox/git.js";
 import {
   assertSupportedTargets,
@@ -610,6 +611,7 @@ export function createToolScheduler(
     Array.from(calls.values())
       .reverse()
       .find((call) => call.callId === callId);
+  const grantKeys = new WeakMap<ToolCall, string>();
   const admissions = new WeakMap<
     ToolCall,
     { rootSessionId: string; level: Level }
@@ -1073,6 +1075,8 @@ export function createToolScheduler(
     const displayCommand = command && redactGit(command);
     return options.permission.ask({
       admission: admissions.get(call),
+      grantKey: grantKeys.get(call),
+      explicitApproval: input.reason === "explicit-approval-required",
       runId: call.runId,
       contextScopeId: call.contextScopeId,
       signal: controller.signal,
@@ -1123,6 +1127,7 @@ export function createToolScheduler(
                   ? "subagent"
                   : call.category,
               params: context.params,
+              explicitApproval: context.requireExplicitApproval,
               resolvedPath: context.accessIdentity,
               readsRegisteredSkill:
                 tool && trustedToolAdmission(tool)?.readsRegisteredSkill,
@@ -1235,27 +1240,6 @@ export function createToolScheduler(
     }
 
     return null;
-  }
-
-  async function confirmExplicitApproval(
-    call: ToolCall,
-    context: ToolPermissionContext,
-  ): Promise<ToolCallResult | null> {
-    if (
-      !context.requireExplicitApproval ||
-      currentPolicy(call).level === "full-access"
-    ) {
-      return null;
-    }
-    return confirmPermission(
-      call,
-      {
-        reason: "explicit-approval-required",
-        rememberable: false,
-        type: "ask",
-      },
-      context.params,
-    );
   }
 
   // TODO(2A-B2): let Permission consume sensitive facts and replace legacy denylist handling.
@@ -2456,7 +2440,7 @@ export function createToolScheduler(
       }
     }
 
-    return confirmExplicitApproval(prepared.call, prepared.permissionContext);
+    return null;
   }
 
   async function executePrepared(
@@ -2569,6 +2553,17 @@ export function createToolScheduler(
             )
               throw new AdmissionChangedError();
           }
+          const binding = prepared.shellPreparation?.shellExecution;
+          const key =
+            env &&
+            exactGrantKey(
+              prepared.tool.name,
+              binding?.facts ?? prepared.boundary,
+              env.fs.paths,
+              binding?.command,
+            );
+          grantKeys.delete(prepared.call);
+          if (key) grantKeys.set(prepared.call, key);
           const preflightResult = await preflightCall(prepared);
           if (preflightResult) return preflightResult;
           if (prepared.permissionContext.accessIdentity !== undefined) {

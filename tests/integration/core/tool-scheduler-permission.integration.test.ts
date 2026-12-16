@@ -112,7 +112,7 @@ describe("tool-scheduler permission integration", () => {
     expect(execute).toHaveBeenCalledOnce();
   });
 
-  it("keeps always approval scoped to session permission rules", async () => {
+  it("cannot remember unbound external tools", async () => {
     const bus = createBus();
     const permissionState = createPermissionState({ bus });
     const permission = createPermissionManager({
@@ -144,7 +144,7 @@ describe("tool-scheduler permission integration", () => {
     bus.subscribe(PermissionEvent.Updated, (event) => {
       permissionUpdates.push(event.info);
       permission.respond(event.info.sessionId, event.info.id, {
-        type: event.info.callId === "call_1" ? "always" : "once",
+        type: "once",
       });
     });
     bus.subscribe(PermissionEvent.Replied, (event) => {
@@ -165,19 +165,7 @@ describe("tool-scheduler permission integration", () => {
     expect(permissionState.toSnapshot()).toEqual({
       level: "default",
       mode: "auto",
-      sessionRules: [
-        {
-          rules: [
-            {
-              decision: "allow",
-              pattern: "src/components/**",
-              scope: "session",
-              tool: "edit",
-            },
-          ],
-          sessionId: "session_1",
-        },
-      ],
+      sessionRules: [],
     });
     await expect(
       scheduler.execute({
@@ -200,27 +188,15 @@ describe("tool-scheduler permission integration", () => {
       }),
     ).resolves.toMatchObject({ status: "success" });
 
-    expect(permissionUpdates.map((info) => info.callId)).toEqual([
+    expect(permissionUpdates.map((i) => i.callId)).toEqual([
       "call_1",
+      "call_2",
       "call_3",
     ]);
-    expect(permissionReplies).toEqual([
-      expect.objectContaining({
-        callId: "call_1",
-        permissionId: "permission_1",
-        response: {
-          pattern: "edit(src/components/**)",
-          type: "always",
-        },
-        sessionId: "session_1",
-      }),
-      expect.objectContaining({
-        callId: "call_3",
-        permissionId: "permission_2",
-        response: { type: "once" },
-        sessionId: "session_1",
-      }),
-    ]);
+    expect(
+      permissionUpdates.every((i) => i.metadata.rememberable === false),
+    ).toBe(true);
+    expect(permissionReplies).toHaveLength(3);
   });
 
   it("asks for writes in auto default and plan default", async () => {
@@ -483,7 +459,7 @@ describe("tool approval execution identity and cancellation", () => {
     },
   );
 
-  it.each(["once", "always"] as const)(
+  it.each(["once"] as const)(
     "requires a second independent approval after external-directory %s",
     async (choice) => {
       const fixture = permissionFixture();
@@ -521,14 +497,12 @@ describe("tool approval execution identity and cancellation", () => {
       ]);
       expect(new Set(fixture.updates.map((info) => info.id)).size).toBe(2);
       expect(fixture.asks[0]?.signal).toBe(fixture.asks[1]?.signal);
-      expect(fixture.state.getSessionRules("child_session")).toHaveLength(
-        choice === "always" ? 1 : 0,
-      );
+      expect(fixture.state.getSessionRules("child_session")).toHaveLength(0);
       expect(execute).not.toHaveBeenCalled();
     },
   );
 
-  it.each(["once", "always"] as const)(
+  it.each(["once"] as const)(
     "does not execute if cancelled synchronously after a valid %s answer",
     async (choice) => {
       const fixture = permissionFixture();
@@ -546,9 +520,7 @@ describe("tool approval execution identity and cancellation", () => {
         }),
       ).toMatchObject({ status: "cancelled" });
       expect(fixture.permission.listPending()).toEqual([]);
-      expect(fixture.state.getSessionRules("child_session")).toHaveLength(
-        choice === "always" ? 1 : 0,
-      );
+      expect(fixture.state.getSessionRules("child_session")).toHaveLength(0);
       expect(execute).not.toHaveBeenCalled();
     },
   );

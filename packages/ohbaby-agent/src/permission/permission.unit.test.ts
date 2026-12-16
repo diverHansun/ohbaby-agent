@@ -11,16 +11,15 @@ import {
   PermissionRejectedWithSuggestionError,
   createPermissionState,
 } from "./index.js";
-import type {
-  PermissionAskInput,
-  PermissionInfo,
-  PermissionRule,
-} from "./index.js";
+import type { PermissionAskInput, PermissionInfo } from "./index.js";
 
 function baseAskInput(
   overrides: Partial<PermissionAskInput> = {},
 ): PermissionAskInput {
   return {
+    grantKey: overrides.params
+      ? JSON.stringify(overrides.params.file_path ?? overrides.params.command)
+      : JSON.stringify("src/components/Button.tsx"),
     runId: "run_1",
     signal: new AbortController().signal,
     source: {
@@ -70,7 +69,7 @@ describe("PermissionManager", () => {
         id: "permission_1",
         messageId: "message_1",
         name: "edit",
-        pattern: "edit(src/components/**)",
+        pattern: "edit(src/components/Button.tsx)",
         sessionId: "session_1",
         type: "tool",
       }),
@@ -188,7 +187,7 @@ describe("PermissionManager", () => {
     ]);
   });
 
-  it("records always skill approvals as session rules without changing mode or level", async () => {
+  it("records always skill approvals privately without changing mode or level", async () => {
     const bus = createBus();
     const state = createPermissionState({ bus });
     const permission = createPermissionManager({
@@ -216,25 +215,8 @@ describe("PermissionManager", () => {
     await expect(askPromise).resolves.toBe("always");
     expect(state.getMode()).toBe("auto");
     expect(state.getLevel()).toBe("default");
-    expect(state.getSessionRules("session_1")).toEqual([
-      {
-        decision: "allow",
-        pattern: "code-review",
-        scope: "session",
-        tool: "skill",
-      } satisfies PermissionRule,
-    ]);
-    expect(rules).toEqual([
-      {
-        rule: {
-          decision: "allow",
-          pattern: "code-review",
-          scope: "session",
-          tool: "skill",
-        },
-        sessionId: "session_1",
-      },
-    ]);
+    expect(state.getSessionRules("session_1")).toEqual([]);
+    expect(rules).toEqual([]);
     await expect(
       permission.ask(
         baseAskInput({
@@ -317,7 +299,7 @@ describe("PermissionManager", () => {
     await expect(cancelled).resolves.toBe("cancel");
   });
 
-  it("records always session rules and drains matching queued requests", async () => {
+  it("records precise grants and drains matching queued requests", async () => {
     const bus = createBus();
     const state = createPermissionState({ bus });
     let nextId = 1;
@@ -341,7 +323,7 @@ describe("PermissionManager", () => {
       baseAskInput({
         callId: "call_2",
         messageId: "message_2",
-        params: { file_path: "src/components/Card.tsx" },
+        params: { file_path: "src/components/Button.tsx" },
       }),
     );
 
@@ -354,7 +336,7 @@ describe("PermissionManager", () => {
         callId: "call_1",
         permissionId: "permission_1",
         response: {
-          pattern: "edit(src/components/**)",
+          pattern: "edit(src/components/Button.tsx)",
           type: "always",
         },
         sessionId: "session_1",
@@ -363,28 +345,21 @@ describe("PermissionManager", () => {
         callId: "call_2",
         permissionId: "permission_2",
         response: {
-          pattern: "edit(src/components/**)",
+          pattern: "edit(src/components/Button.tsx)",
           type: "auto_approved",
         },
         sessionId: "session_1",
       },
     ]);
-    expect(state.getSessionRules("session_1")).toEqual([
-      {
-        decision: "allow",
-        pattern: "src/components/**",
-        scope: "session",
-        tool: "edit",
-      },
-    ]);
-    expect(rules).toHaveLength(1);
+    expect(state.getSessionRules("session_1")).toEqual([]);
+    expect(rules).toHaveLength(0);
 
     await expect(
       permission.ask(
         baseAskInput({
           callId: "call_3",
           messageId: "message_3",
-          params: { file_path: "src/components/Input.tsx" },
+          params: { file_path: "src/components/Button.tsx" },
         }),
       ),
     ).resolves.toBe("always");
@@ -491,7 +466,7 @@ describe("PermissionManager", () => {
         callId: "call_1",
         permissionId: "permission_1",
         response: {
-          pattern: "edit(src/components/**)",
+          pattern: "edit(src/components/Button.tsx)",
           type: "always",
         },
         sessionId: "session_1",
@@ -546,7 +521,7 @@ describe("PermissionManager", () => {
         callId: "call_1",
         permissionId: "permission_1",
         response: {
-          pattern: "edit(src/components/**)",
+          pattern: "edit(src/components/Button.tsx)",
           type: "always",
         },
         sessionId: "session_1",
@@ -555,7 +530,7 @@ describe("PermissionManager", () => {
         callId: "call_2",
         permissionId: "permission_2",
         response: {
-          pattern: "edit(src/components/**)",
+          pattern: "edit(src/components/Button.tsx)",
           type: "auto_approved",
         },
         sessionId: "session_1",
@@ -714,7 +689,7 @@ describe("PermissionManager", () => {
         baseAskInput({
           callId: "call_3",
           messageId: "message_3",
-          params: { file_path: "src/components/Input.tsx" },
+          params: { file_path: "src/components/Button.tsx" },
         }),
       ),
     ).resolves.toBe("always");
@@ -729,7 +704,7 @@ describe("permission patterns", () => {
         params: { file_path: "src/components/Button.tsx" },
         type: "tool",
       }),
-    ).toBe("edit(src/components/**)");
+    ).toBe("edit(src/components/Button.tsx)");
     expect(
       generatePermissionPattern({
         name: "git",
@@ -799,14 +774,7 @@ describe("permission patterns", () => {
     );
     permission.respond("session_1", "permission_1", { type: "always" });
     await expect(first).resolves.toBe("always");
-    expect(state.getSessionRules("session_1")).toEqual([
-      {
-        decision: "allow",
-        pattern: "git add *",
-        scope: "session",
-        tool: "bash",
-      } satisfies PermissionRule,
-    ]);
+    expect(state.getSessionRules("session_1")).toEqual([]);
 
     const second = permission.ask(
       baseAskInput({
@@ -972,14 +940,7 @@ describe("permission patterns", () => {
     );
     permission.respond("session_1", "permission_1", { type: "always" });
     await expect(first).resolves.toBe("always");
-    expect(state.getSessionRules("session_1")).toEqual([
-      {
-        decision: "allow",
-        pattern: "git status *",
-        scope: "session",
-        tool: "bash",
-      } satisfies PermissionRule,
-    ]);
+    expect(state.getSessionRules("session_1")).toEqual([]);
 
     const sudoRm = permission.ask(
       baseAskInput({
@@ -1026,8 +987,8 @@ describe("permission patterns", () => {
   it("matches exact, wildcard, and parent directory approval patterns", async () => {
     expect(
       matchPermissionPattern(
-        "edit(src/components/**)",
-        new Set(["edit(src/components/**)"]),
+        "edit(src/components/Button.tsx)",
+        new Set(["edit(src/components/Button.tsx)"]),
       ),
     ).toBe(true);
     expect(

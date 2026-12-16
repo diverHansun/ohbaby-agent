@@ -3,11 +3,9 @@ import { PermissionEvent } from "./events.js";
 import {
   generatePermissionPattern,
   inferPermissionType,
-  isRememberablePermissionPattern,
   matchesPermissionRule,
 } from "./matcher.js";
 import { evaluatePermission } from "./evaluator.js";
-import { parsePermissionPattern } from "./rule.js";
 import { createPermissionState, permissionForCall } from "./state.js";
 import {
   InvalidPermissionChoiceError,
@@ -25,7 +23,6 @@ import type {
   PermissionManager,
   PermissionEventResponse,
   PermissionResponse,
-  PermissionRule,
   PermissionStateStore,
   SchedulerPermissionResponse,
 } from "./types.js";
@@ -269,7 +266,7 @@ export function createPermissionManager(
     if (
       response.type === "always" &&
       (request.input.rememberable === false ||
-        !isRememberablePermissionPattern(request.info.pattern) ||
+        !request.input.grantKey ||
         (response.pattern !== undefined &&
           response.pattern !== request.info.pattern))
     )
@@ -284,32 +281,25 @@ export function createPermissionManager(
   ): PermissionRespondResult {
     if (!revoked && isRevoking(request.input)) return "revoked";
     if (!claim(request)) return existingResult(request.info.id);
-    let rule: PermissionRule | undefined;
+    const key = response.type === "always" ? request.input.grantKey : undefined;
     let terminal = terminalFor(
       request,
       revoked ? "revoked" : "resolved",
       reason,
     );
     try {
-      if (response.type === "always") {
-        const parsed = parsePermissionPattern(request.info.pattern);
-        rule = {
-          tool: parsed.tool,
-          pattern: parsed.pattern,
-          decision: "allow",
-          scope: "session",
-        };
-        rememberedOwners.set(
-          request.info.sessionId,
-          request.info.rootSessionId,
-        );
-        state.addSessionRule(request.info.sessionId, rule, { silent: true });
-      }
       options.criticalCommit?.({
         type: "resolved",
         identity: terminal,
         response,
       });
+      if (key) {
+        rememberedOwners.set(
+          request.info.sessionId,
+          request.info.rootSessionId,
+        );
+        state.rememberGrant(request.info.sessionId, key);
+      }
       remember(terminal);
     } catch (cause) {
       terminal = terminalFor(request, "revoked", "unavailable");
@@ -338,13 +328,6 @@ export function createPermissionManager(
     notify(() =>
       options.onCommitted?.({ type: "resolved", identity: terminal, response }),
     );
-    if (rule)
-      notify(() => {
-        bus.publish(PermissionEvent.RuleAdded, {
-          sessionId: request.info.sessionId,
-          rule,
-        });
-      });
     notify(() => {
       bus.publish(PermissionEvent.Replied, {
         permissionId: request.info.id,
@@ -356,8 +339,8 @@ export function createPermissionManager(
         response,
       });
     });
-    if (rule)
-      autoApproveMatching(request.info.sessionId, rule, request.info.pattern);
+    if (key)
+      autoApproveMatching(request.info.sessionId, key, request.info.pattern);
     return "accepted";
   }
 
@@ -408,7 +391,7 @@ export function createPermissionManager(
 
   function autoApproveMatching(
     sessionId: string,
-    rule: PermissionRule,
+    key: string,
     pattern: string,
   ): void {
     for (const request of [...pending.values()]) {
@@ -422,9 +405,9 @@ export function createPermissionManager(
         revokeMatching((candidate) => candidate === request.input, "aborted");
         continue;
       }
-      if (!matchesPermissionRule(request.input, rule)) continue;
+      if (request.input.grantKey !== key) continue;
       try {
-        if (pendingDecision(request).type !== "allow") continue;
+        if (pendingDecision(request).type === "deny") continue;
         settle(request, { type: "auto_approved", pattern }, "auto_approved");
       } catch {
         /* A failed read revokes this request; a failed commit freezes its root. */
@@ -469,7 +452,14 @@ export function createPermissionManager(
         );
       }
       const decision = evaluatePermission(input, snapshot);
+      const key =
+        input.grantKey ??
+        (input.category === "skill" && typeof input.params.name === "string"
+          ? JSON.stringify([input.toolName, input.params.name])
+          : undefined);
+      input = { ...input, grantKey: key };
       if (
+        !key ||
         input.displayCommand !== undefined ||
         (decision.type === "ask" && decision.rememberable === false)
       )
@@ -483,6 +473,12 @@ export function createPermissionManager(
             rule.decision === "allow" && matchesPermissionRule(input, rule),
         );
       if (snapshot.level === "full-access") return Promise.resolve("once");
+      if (
+        key &&
+        input.rememberable !== false &&
+        state.hasGrant(input.sessionId, key)
+      )
+        return Promise.resolve("always");
       if (allowRule && decision.type === "allow")
         return Promise.resolve("always");
       const info = Object.freeze(createInfo(input, generateId(), now));
