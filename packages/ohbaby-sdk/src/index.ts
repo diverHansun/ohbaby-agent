@@ -1,12 +1,16 @@
 export {
   isUiInitialPermission,
+  isUiPermissionLevel,
   type UiInitialPermission,
   type DaemonStartupIntent,
 } from "./contract/daemon-startup-intent.js";
+export { UI_PERMISSION_CHOICES } from "./contract/snapshot.js";
 export type {
   UiSessionCreationResult,
   UiOpenedSideChat,
   UiRewindClient,
+  UiRewindPlanScope,
+  UiRewindConfirmation,
   UiPreviewRewindInput,
   UiPreviewRewindResult,
   UiUndoRewindInput,

@@ -607,6 +607,11 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
   ): ReturnType<UiRewindClient["previewRewind"]> {
     return this.rpc("previewRewind", [input]);
   }
+  previewUndoRewind(
+    input: Parameters<UiRewindClient["previewUndoRewind"]>[0],
+  ): ReturnType<UiRewindClient["previewUndoRewind"]> {
+    return this.rpc("previewUndoRewind", [input]);
+  }
   checkUndoRewind(
     input: Parameters<UiRewindClient["checkUndoRewind"]>[0],
   ): ReturnType<UiRewindClient["checkUndoRewind"]> {

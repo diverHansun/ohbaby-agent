@@ -176,6 +176,7 @@ export function registerSessionMutationRoutes(
     "fork",
     "rewind",
     "rewind/preview",
+    "rewind/undo/preview",
     "rewind/undo/check",
     "rewind/undo",
   ] as const) {
@@ -209,6 +210,15 @@ export function registerSessionMutationRoutes(
           return context.json(
             await backend.previewRewind(
               parsePreviewRewindInput(parsed.value, sessionId),
+            ),
+          );
+        }
+        if (action === "rewind/undo/preview") {
+          if (!backend.previewUndoRewind)
+            throw new Error("Undo preview unavailable");
+          return context.json(
+            await backend.previewUndoRewind(
+              parseUndoRewindInput(parsed.value, sessionId),
             ),
           );
         }

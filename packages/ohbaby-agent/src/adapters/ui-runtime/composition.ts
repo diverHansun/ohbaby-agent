@@ -424,12 +424,23 @@ export async function createUiRuntimeComposition(
               }),
           }),
         }));
+  const agentWarnings = new Set<string>();
+  const warnAgent = (message: string): void => {
+    if (agentWarnings.has(message)) return;
+    agentWarnings.add(message);
+    options.onNotice?.({
+      key: `agent:config:${message}`,
+      level: "warning",
+      title: "Agent config warning",
+      message,
+    });
+  };
   if (projectAgentManager === globalAgentManager) {
-    await projectAgentManager.initialize();
+    await projectAgentManager.initialize(warnAgent);
   } else {
     await Promise.all([
-      globalAgentManager.initialize(),
-      projectAgentManager.initialize(),
+      globalAgentManager.initialize(warnAgent),
+      projectAgentManager.initialize(warnAgent),
     ]);
   }
   const agentManager = projectAgentManager;

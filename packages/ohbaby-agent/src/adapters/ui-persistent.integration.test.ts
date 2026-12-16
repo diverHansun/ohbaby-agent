@@ -4148,6 +4148,7 @@ describe("persistent conversation rewind", () => {
     await client.rewindSession({
       ...target,
       planHash: preview.planHash,
+      confirmed: true,
       files: "restore",
     });
     expect(await readFile(edited, "utf8")).toBe(original);
@@ -4174,7 +4175,7 @@ describe("persistent conversation rewind", () => {
     await chmod(a, 0o744);
     const target = { sessionId, promptId: second.promptId };
     const preview = await client.previewRewind(target);
-    expect(preview).toEqual({
+    expect(preview).toMatchObject({
       changedFileCount: 3,
       planHash: expect.stringMatching(/^[0-9a-f]{64}$/u) as unknown,
       conflicts: [],
@@ -4183,6 +4184,7 @@ describe("persistent conversation rewind", () => {
     const result = await client.rewindSession({
       ...target,
       planHash: preview.planHash,
+      confirmed: true,
       files: "restore",
     });
     expect(result).toEqual({
@@ -4205,7 +4207,13 @@ describe("persistent conversation rewind", () => {
     closeDatabase();
     client = open();
     expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
-    expect(await client.undoRewind(undo)).toEqual({ sessionId, revision: 2 });
+    expect(
+      await client.undoRewind({
+        ...undo,
+        confirmed: true,
+        planHash: (await client.previewUndoRewind(undo)).planHash,
+      }),
+    ).toEqual({ sessionId, revision: 2 });
     expect(
       (await client.getSessionView?.({ sessionId }))?.session.rewindRevision,
     ).toBe(2);
@@ -4226,6 +4234,7 @@ describe("persistent conversation rewind", () => {
       ...target,
       files: "restore",
       planHash: again.planHash,
+      confirmed: true,
     });
     await client.submitPromptAndWait("continue", { sessionId });
     const sent = JSON.stringify(requests.at(-1)?.messages);
@@ -4294,7 +4303,13 @@ describe("persistent conversation rewind", () => {
     expect(await client.checkUndoRewind(undo)).toEqual({ available: false });
     await writeFile(a, "blue");
     const count = requests.length;
-    await client.undoRewind(undo);
+    const reverse = await client.previewUndoRewind(undo);
+    expect(reverse.directDeletes).toEqual([{ path: b, sensitive: false }]);
+    await client.undoRewind({
+      ...undo,
+      confirmed: true,
+      planHash: reverse.planHash,
+    });
     expect(requests).toHaveLength(count);
     expect(await readFile(a, "utf8")).toBe("red");
     await expect(stat(b)).rejects.toMatchObject({ code: "ENOENT" });
@@ -4324,7 +4339,12 @@ describe("persistent conversation rewind", () => {
     const b = await trackedWrite(prompt, "b", "old", "new");
     for (const files of ["restore", "force"] as const)
       await expect(
-        client.rewindSession({ ...input, files, planHash: stale.planHash }),
+        client.rewindSession({
+          ...input,
+          files,
+          confirmed: true,
+          planHash: stale.planHash,
+        }),
       ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
     const db = getDatabase();
     const writer = db.prepare(
@@ -4345,6 +4365,7 @@ describe("persistent conversation rewind", () => {
         ...input,
         files: "restore",
         planHash: (await client.previewRewind(input)).planHash,
+        confirmed: true,
       });
     fail();
     await expect(restore()).rejects.toMatchObject({
@@ -4366,7 +4387,13 @@ describe("persistent conversation rewind", () => {
     await restore();
     const undo = { sessionId, revision: 1 };
     fail();
-    await expect(client.undoRewind(undo)).rejects.toMatchObject({
+    await expect(
+      client.undoRewind({
+        ...undo,
+        confirmed: true,
+        planHash: (await client.previewUndoRewind(undo)).planHash,
+      }),
+    ).rejects.toMatchObject({
       code: "REWIND_FILES_FAILED",
     });
     expect(writer.get(sessionId)).toEqual({ pid: null, revision: 1 });
@@ -4376,9 +4403,15 @@ describe("persistent conversation rewind", () => {
     const peer = open();
     try {
       await peer.initializeSession(sessionId);
+      const left = await client.previewUndoRewind(undo);
+      const right = await peer.previewUndoRewind(undo);
       const results = await Promise.allSettled([
-        client.undoRewind(undo),
-        peer.undoRewind(undo),
+        client.undoRewind({
+          ...undo,
+          confirmed: true,
+          planHash: left.planHash,
+        }),
+        peer.undoRewind({ ...undo, confirmed: true, planHash: right.planHash }),
       ]);
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       const failed = results.find((r) => r.status === "rejected");
@@ -4420,7 +4453,7 @@ describe("persistent conversation rewind", () => {
       sessionId,
       promptId,
     });
-    expect(preview).toEqual({
+    expect(preview).toMatchObject({
       changedFileCount: 2,
       conflicts: [{ path: a, reason: "modified" }],
       unavailable: [{ path: b, reason: "backup-lost" }],

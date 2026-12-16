@@ -120,6 +120,7 @@ export const AgentConfigSchema = z
     maxSteps: z.number().int().positive().optional(),
     timeout: z.number().int().positive().optional(),
     tools: ToolsConfigSchema.optional(),
+    /** @deprecated Ignored by the runtime. Use session permissions. */
     permission: PermissionConfigSchema.optional(),
     prompt: z.string().trim().min(1).optional(),
   })

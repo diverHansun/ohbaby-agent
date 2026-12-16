@@ -96,8 +96,14 @@ export class AgentManager implements AgentToolConfigProvider {
     this.registry = options.registry ?? new AgentRegistry();
   }
 
-  async initialize(): Promise<void> {
+  async initialize(onWarning?: (message: string) => void): Promise<void> {
     await this.registry.initialize();
+    for (const agent of this.registry.listWithOrigins()) {
+      if (agent.origin !== "builtin" && agent.permission !== undefined)
+        onWarning?.(
+          `Agent ${agent.name} (${agent.origin}) configuration "permission" is deprecated and ignored. Use session permissions instead.`,
+        );
+    }
   }
 
   get(name: string): AgentConfig | undefined {

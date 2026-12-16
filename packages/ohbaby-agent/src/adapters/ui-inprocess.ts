@@ -1,4 +1,8 @@
-import { parsePromptImages } from "ohbaby-sdk";
+import {
+  RestoreConfirmations,
+  type RestorePlan,
+} from "./ui-inprocess/restore-confirmation.js";
+import { parsePromptImages, isUiPermissionLevel } from "ohbaby-sdk";
 import {
   attachPromptImages,
   discardPromptImages,
@@ -67,6 +71,7 @@ import {
   cleanupFileHistory,
   planRewindFiles,
   planUndoFiles,
+  rewindRecords,
   rewindConflict,
   type RewindAccess,
   type RewindFile,
@@ -715,6 +720,8 @@ function toCorePermissionResponse(
 function sessionSettingsPatch(
   input?: SubmitPromptOptions["initialPermission"],
 ): Pick<UiSession, "executionMode" | "permissionLevel"> {
+  if (input?.level !== undefined && !isUiPermissionLevel(input.level))
+    throw new Error("Unknown permission level");
   return {
     ...(input?.mode !== undefined ? { executionMode: input.mode } : {}),
     ...(input?.level !== undefined ? { permissionLevel: input.level } : {}),
@@ -835,6 +842,7 @@ export function createInProcessUiBackendClient(
     options.promptQueueOwnerClientId ?? `inprocess_${randomUUID()}`;
   const sessionExecution = new SessionExecutionGate();
   const activePromptsBySession = new Map<string, ActivePromptState>();
+  const restoreConfirmations = new RestoreConfirmations();
   const rewindingSessions = new Set<string>();
   const promptAdmissions = new KeyLockManager();
   const compactingSessions = new Set<string>();
@@ -4164,6 +4172,7 @@ export function createInProcessUiBackendClient(
     usageBindings.delete(sessionId);
     await stateStore.removeSession?.(sessionId);
     appliedRewinds.delete(sessionId);
+    restoreConfirmations.clear(sessionId);
     goalSnapshotsBySession.delete(sessionId);
     uiGoalsBySession.delete(sessionId);
     uiTodosBySession.delete(sessionId);
@@ -4771,6 +4780,38 @@ export function createInProcessUiBackendClient(
       runIds: cut.runIds,
     };
   }
+  function rewindPlan(
+    db: DatabaseConnection,
+    cut: ReturnType<typeof readRewindCut>,
+    plan: Awaited<ReturnType<typeof planRewindFiles>>,
+  ): RestorePlan {
+    const { sessionId, promptId, revision, promptIds } = rewindScope(cut);
+    return {
+      ...plan,
+      sessionId,
+      revision,
+      direction: "rewind" as const,
+      history: {
+        promptId,
+        promptIds,
+        ...rewindRecords(db, sessionId, cut.runIds),
+      },
+    };
+  }
+  function undoPlan(
+    sessionId: string,
+    cut: ReturnType<typeof readUndoCut>,
+    items: Awaited<ReturnType<typeof planUndoFiles>>,
+  ): RestorePlan {
+    const { revision, fileIds, files, promptIds } = cut.undo;
+    return {
+      sessionId,
+      revision,
+      direction: "undo" as const,
+      items,
+      history: { fileIds, files, promptIds, rows: cut.rows, runs: cut.runs },
+    };
+  }
   async function rewindAccess(
     runtime: UiRuntimeComposition,
     sessionId: string,
@@ -4852,6 +4893,10 @@ export function createInProcessUiBackendClient(
               access,
             );
             guard();
+            restoreConfirmations.consume(
+              undoPlan(sessionId, cut, items),
+              input,
+            );
             return applyFilePlan(
               sessionId,
               items,
@@ -5080,11 +5125,14 @@ export function createInProcessUiBackendClient(
                   access,
                 );
                 if (
-                  preview.planHash !== input.planHash ||
-                  (input.files === "restore" &&
-                    (preview.conflicts.length || preview.unavailable.length))
+                  input.files === "restore" &&
+                  (preview.conflicts.length || preview.unavailable.length)
                 )
                   throw rewindConflict();
+                restoreConfirmations.consume(
+                  rewindPlan(db, cut, { preview, items }),
+                  input,
+                );
                 skipped = preview.unavailable;
                 assertNoPeerWork();
                 return applyFilePlan(
@@ -6677,7 +6725,14 @@ export function createInProcessUiBackendClient(
             }),
           });
         if (!options.agentManager || !runtimeController.getRuntimeIfStarted())
-          await manager.initialize();
+          await manager.initialize((message) => {
+            publishNotice({
+              key: `agent:config:${message}`,
+              level: "warning",
+              title: "Agent config warning",
+              message,
+            });
+          });
         return readSettingsAgents(manager);
       });
     },
@@ -7249,13 +7304,30 @@ export function createInProcessUiBackendClient(
       const db = rewindDatabase();
       const cut = readRewindCut(db, input, promptScopeKey);
       const runtime = await runtimeController.getRuntime();
-      return (
-        await planRewindFiles(
-          db,
-          rewindScope(cut),
-          await rewindAccess(runtime, input.sessionId),
-        )
-      ).preview;
+      const plan = await planRewindFiles(
+        db,
+        rewindScope(cut),
+        await rewindAccess(runtime, input.sessionId),
+      );
+      return restoreConfirmations.preview(rewindPlan(db, cut, plan));
+    },
+    async previewUndoRewind(
+      raw,
+    ): ReturnType<UiRewindClient["previewUndoRewind"]> {
+      const input = parseUndoRewindInput(raw);
+      await ready;
+      const { sessionId } = input;
+      if (rewindingSessions.has(sessionId) || !canUndo(sessionId))
+        throw new SessionRunBusyError(sessionId, []);
+      const cut = readUndoCut(rewindDatabase(), input, promptScopeKey);
+      const runtime = await runtimeController.getRuntime();
+      const items = await planUndoFiles(
+        sessionId,
+        cut.undo.files,
+        cut.rows,
+        await rewindAccess(runtime, sessionId),
+      );
+      return restoreConfirmations.preview(undoPlan(sessionId, cut, items));
     },
     async checkUndoRewind(raw): ReturnType<UiRewindClient["checkUndoRewind"]> {
       const input = parseUndoRewindInput(raw);

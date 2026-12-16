@@ -73,7 +73,7 @@ export function parseRewindSessionInput(
   const { sessionId, body } = parseSessionCommand(
     value,
     pathSessionId,
-    ["promptId", "text", "files", "planHash"],
+    ["promptId", "text", "files", "planHash", "confirmed"],
     REWIND_TARGET_INVALID_ERROR_CODE,
   );
   if (typeof body.promptId !== "string" || !body.promptId.trim())
@@ -91,8 +91,14 @@ export function parseRewindSessionInput(
     promptId: body.promptId,
     ...(body.text === undefined ? {} : { text: body.text }),
   };
-  if (body.files === undefined && body.planHash === undefined) return input;
   if (
+    body.files === undefined &&
+    body.planHash === undefined &&
+    body.confirmed === undefined
+  )
+    return input;
+  if (
+    (body.confirmed !== undefined && body.confirmed !== true) ||
     (body.files !== "restore" && body.files !== "force") ||
     typeof body.planHash !== "string" ||
     !/^[a-f0-9]{64}$/u.test(body.planHash)
@@ -101,7 +107,12 @@ export function parseRewindSessionInput(
       REWIND_TARGET_INVALID_ERROR_CODE,
       "File rewind requires restore or force and the preview plan hash.",
     );
-  return { ...input, files: body.files, planHash: body.planHash };
+  return {
+    ...input,
+    files: body.files,
+    planHash: body.planHash,
+    ...(body.confirmed === true ? { confirmed: true } : {}),
+  };
 }
 
 export function parsePreviewRewindInput(
@@ -129,7 +140,7 @@ export function parseUndoRewindInput(
   const { sessionId, body } = parseSessionCommand(
     value,
     pathSessionId,
-    ["revision"],
+    ["revision", "planHash", "confirmed"],
     REWIND_TARGET_INVALID_ERROR_CODE,
   );
   if (
@@ -141,7 +152,23 @@ export function parseUndoRewindInput(
       REWIND_TARGET_INVALID_ERROR_CODE,
       "revision must be a positive integer",
     );
-  return { sessionId, revision: body.revision };
+  if (body.planHash === undefined && body.confirmed === undefined)
+    return { sessionId, revision: body.revision };
+  if (
+    typeof body.planHash !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(body.planHash) ||
+    body.confirmed !== true
+  )
+    return invalidSessionInput(
+      REWIND_TARGET_INVALID_ERROR_CODE,
+      "Undo confirmation requires a plan hash and explicit confirmation.",
+    );
+  return {
+    sessionId,
+    revision: body.revision,
+    planHash: body.planHash,
+    confirmed: true,
+  };
 }
 
 export const SIDE_CHAT_UNSUPPORTED_ERROR_CODE = "SIDE_CHAT_UNSUPPORTED";

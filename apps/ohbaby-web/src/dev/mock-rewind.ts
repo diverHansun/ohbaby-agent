@@ -26,7 +26,7 @@ export function createMockRewind(options: {
   readonly read: () => UiSnapshot | null;
   readonly install: (snapshot: UiSnapshot) => void;
   readonly wait: () => Promise<void>;
-}): UiRewindClient & {
+}): Omit<UiRewindClient, "previewUndoRewind"> & {
   rewindSession(input: UiRewindSessionInput): Promise<UiRewindSessionResult>;
 } {
   const params = new URLSearchParams(location.search);

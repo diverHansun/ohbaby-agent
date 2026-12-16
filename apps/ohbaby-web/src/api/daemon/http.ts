@@ -582,13 +582,13 @@ export class DaemonHttpClient {
   async rewindSession(
     input: Parameters<UiBackendClient["rewindSession"]>[0],
   ): ReturnType<UiBackendClient["rewindSession"]> {
-    const { sessionId, promptId, text, files, planHash } =
+    const { sessionId, promptId, text, files, planHash, confirmed } =
       parseRewindSessionInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind`,
       {
         method: "POST",
-        body: { promptId, text, files, planHash },
+        body: { promptId, text, files, planHash, confirmed },
       },
     );
   }
@@ -600,6 +600,16 @@ export class DaemonHttpClient {
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/preview`,
       { method: "POST", body: { promptId } },
+    );
+  }
+
+  previewUndoRewind(
+    input: Parameters<UiRewindClient["previewUndoRewind"]>[0],
+  ): ReturnType<UiRewindClient["previewUndoRewind"]> {
+    const { sessionId, revision } = parseUndoRewindInput(input);
+    return this.request(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo/preview`,
+      { method: "POST", body: { revision } },
     );
   }
 
@@ -616,10 +626,10 @@ export class DaemonHttpClient {
   undoRewind(
     input: Parameters<UiRewindClient["undoRewind"]>[0],
   ): ReturnType<UiRewindClient["undoRewind"]> {
-    const { sessionId, revision } = parseUndoRewindInput(input);
+    const { sessionId, ...body } = parseUndoRewindInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo`,
-      { method: "POST", body: { revision } },
+      { method: "POST", body },
     );
   }
 

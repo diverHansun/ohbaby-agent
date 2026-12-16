@@ -5385,6 +5385,72 @@ describe("createInProcessUiBackendClient", () => {
     }
   });
 
+  it("rejects unoffered choices without consuming a one-shot request", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-once-"));
+    const client = createInProcessUiBackendClient({
+      workdir: directory,
+      llmClient: createSequentialFakeLLMClient(
+        [
+          [
+            {
+              toolCallDeltas: [
+                {
+                  argumentsDelta: JSON.stringify({ command: "ls || pwd" }),
+                  id: "once",
+                  index: 0,
+                  name: "bash",
+                },
+              ],
+              finishReason: "tool_calls",
+            },
+          ],
+          [{ textDelta: "done", finishReason: "stop" }],
+        ],
+        [],
+      ),
+    });
+    try {
+      const pending = waitForUiEvent(
+        client,
+        (event): event is Extract<UiEvent, { type: "permission.requested" }> =>
+          event.type === "permission.requested",
+      );
+      const run = client.submitPromptAndWait("test one-shot");
+      const { request } = await pending;
+      expect(request.choices.map((c) => c.id)).toEqual([
+        "allow_once",
+        "reject",
+      ]);
+      for (const response of [
+        { choiceId: "allow_always" },
+        { choiceId: "allow_once", remember: true },
+      ]) {
+        await expect(
+          client.respondPermission(request.id, response),
+        ).rejects.toMatchObject({ code: "INVALID_PERMISSION_CHOICE" });
+        expect(
+          (
+            await client.getPermissionSnapshot({
+              rootSessionId: request.rootSessionId,
+            })
+          ).requests,
+        ).toEqual([request]);
+      }
+      await expect(
+        client.setPermission({
+          sessionId: request.rootSessionId,
+          level: "unknown" as "default",
+        }),
+      ).rejects.toThrow("Unknown permission level");
+      await client.respondPermission(request.id, { choiceId: "reject" });
+      await run;
+      expect((await client.getSnapshot()).permission?.sessionRules).toEqual([]);
+    } finally {
+      await client.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reuses allow_always approval for later matching tool calls in the run", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-allow-always-"));
@@ -5520,6 +5586,7 @@ describe("createInProcessUiBackendClient", () => {
       const approvals: UiEvent[] = [];
       client.subscribePermissionEvents((event) => approvals.push(event));
       try {
+        await client.setPermission({ sessionId: "session_1", level });
         await client.submitPromptAndWait("Check shell task management", {
           sessionId: "session_1",
         });
@@ -5538,7 +5605,7 @@ describe("createInProcessUiBackendClient", () => {
           );
           if (part?.type !== "tool-result")
             throw new Error(`Missing task ${action} result`);
-          if (action === deniedAction) {
+          if (level === "default" && action === deniedAction) {
             expect(part.result.error).toContain(reason);
           } else if (action === "list") {
             expect(part.result.error).toBeUndefined();

@@ -675,6 +675,12 @@ function withStartupRecovery(
       await ready();
       return client.previewRewind(input);
     },
+    async previewUndoRewind(
+      input,
+    ): ReturnType<InProcessUiBackendClient["previewUndoRewind"]> {
+      await ready();
+      return client.previewUndoRewind(input);
+    },
     async checkUndoRewind(
       input,
     ): ReturnType<InProcessUiBackendClient["checkUndoRewind"]> {

@@ -1,3 +1,4 @@
+import { UI_PERMISSION_CHOICES } from "ohbaby-sdk";
 import { randomUUID } from "node:crypto";
 import type {
   UiEvent,
@@ -39,23 +40,9 @@ export function toUiPermissionRequest(input: {
       ? params.description.trim()
       : "";
   return Object.freeze({
-    choices: Object.freeze([
-      Object.freeze({
-        id: "allow_once",
-        label: "Allow once",
-        intent: "allow",
-      } as const),
-      ...(allowAlways
-        ? [
-            Object.freeze({
-              id: "allow_always",
-              label: "Always allow",
-              intent: "allow",
-            } as const),
-          ]
-        : []),
-      Object.freeze({ id: "reject", label: "Reject", intent: "deny" } as const),
-    ]),
+    choices: allowAlways
+      ? UI_PERMISSION_CHOICES.rememberable
+      : UI_PERMISSION_CHOICES.once,
     description: info.pattern,
     ...(typeof command === "string" ? { command } : {}),
     ...(typeof command === "string" && commandDescription !== ""

@@ -577,13 +577,16 @@ export function createOpenApiDocument(
     ...filesBinding,
     fileQuery("fileGeneration", string, true),
   ];
-  const jsonBody = (properties: Record<string, unknown>) => ({
+  const jsonBody = (
+    properties: Record<string, unknown>,
+    required = Object.keys(properties),
+  ) => ({
     required: true,
     content: {
       "application/json": {
         schema: {
           type: "object",
-          required: Object.keys(properties),
+          required,
           properties,
         },
       },
@@ -604,16 +607,55 @@ export function createOpenApiDocument(
     "unreadable",
   ]);
   const planHash = { type: "string", pattern: "^[a-f0-9]{64}$" };
+  const deletes = (conditional: boolean): Record<string, unknown> => ({
+    type: "array",
+    items: {
+      type: "object",
+      required: ["path", "sensitive", ...(conditional ? ["condition"] : [])],
+      properties: {
+        path: string,
+        sensitive: { type: "boolean" },
+        ...(conditional ? { condition: { const: "restore_failed" } } : {}),
+      },
+    },
+  });
+  const previewResult = (
+    direction: "rewind" | "undo",
+  ): Record<string, unknown> => ({
+    direction: { const: direction },
+    revision: { type: "integer", minimum: 0 },
+    changedFileCount: { type: "integer", minimum: 0 },
+    planHash,
+    conflicts: rewindIssues(["modified", "outside-workspace"]),
+    unavailable,
+    sensitiveAccess: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["path", "operations"],
+        properties: {
+          path: string,
+          operations: {
+            type: "array",
+            items: { enum: ["read", "create", "overwrite", "delete"] },
+          },
+        },
+      },
+    },
+    directDeletes: deletes(false),
+    conditionalDeletes: deletes(true),
+  });
   const rewindOperation = (
     summary: string,
     input: Record<string, unknown>,
     output: Record<string, unknown>,
+    required = Object.keys(input),
   ): Record<string, unknown> => ({
     post: {
       summary,
       security: [{ daemonBearer: [] }],
       parameters: [sessionIdParameter, recoveryParameters[0]],
-      requestBody: jsonBody(input),
+      requestBody: jsonBody(input, required),
       responses: {
         "200": {
           description: summary,
@@ -1655,12 +1697,12 @@ export function createOpenApiDocument(
       "/v1/sessions/{id}/rewind/preview": rewindOperation(
         "Preview file changes",
         { promptId: string },
-        {
-          changedFileCount: { type: "integer", minimum: 0 },
-          planHash,
-          conflicts: rewindIssues(["modified", "outside-workspace"]),
-          unavailable,
-        },
+        previewResult("rewind"),
+      ),
+      "/v1/sessions/{id}/rewind/undo/preview": rewindOperation(
+        "Preview Undo file changes",
+        { revision: positiveInteger },
+        previewResult("undo"),
       ),
       "/v1/sessions/{id}/rewind/undo/check": rewindOperation(
         "Check Undo availability",
@@ -1668,9 +1710,10 @@ export function createOpenApiDocument(
         { available: { type: "boolean" } },
       ),
       "/v1/sessions/{id}/rewind/undo": rewindOperation(
-        "Undo a joint rewind",
-        { revision: positiveInteger },
+        "Undo a joint rewind. Sensitive access or deletion requires the preview hash and explicit confirmation.",
+        { revision: positiveInteger, planHash, confirmed: { const: true } },
         { sessionId: string, revision: positiveInteger },
+        ["revision"],
       ),
       "/v1/sessions/{id}/rewind": {
         post: {
@@ -1696,12 +1739,14 @@ export function createOpenApiDocument(
                   dependentRequired: {
                     files: ["planHash"],
                     planHash: ["files"],
+                    confirmed: ["files", "planHash"],
                   },
                   additionalProperties: false,
                   properties: {
                     promptId: { type: "string", minLength: 1 },
                     files: { type: "string", enum: ["restore", "force"] },
                     planHash,
+                    confirmed: { const: true },
                     text: {
                       type: "string",
                       description:

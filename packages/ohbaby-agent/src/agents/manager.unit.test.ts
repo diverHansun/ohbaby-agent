@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgentManager } from "./manager.js";
 import { AgentRegistry } from "./registry.js";
 import type { AgentsConfig } from "./types.js";
@@ -27,6 +27,34 @@ async function createManager(): Promise<AgentManager> {
 }
 
 describe("AgentManager", () => {
+  it("warns only for configured legacy permissions without changing tool availability", async () => {
+    const warning = vi.fn();
+    const manager = new AgentManager({
+      registry: new AgentRegistry({
+        configLoader: (): AgentsConfig => ({
+          agents: {
+            legacy: {
+              name: "legacy",
+              mode: "primary",
+              permission: { edit: "deny" },
+              tools: { include: ["edit"] },
+            },
+          },
+        }),
+      }),
+    });
+    await manager.initialize(warning);
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'legacy (global) configuration "permission" is deprecated and ignored',
+      ),
+    );
+    expect(manager.getAgentToolsConfig("legacy")).toMatchObject({
+      edit: true,
+    });
+  });
+
   it("gets, lists, and resolves the default primary agent", async () => {
     const manager = await createManager();
 

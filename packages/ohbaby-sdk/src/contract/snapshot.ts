@@ -257,6 +257,28 @@ export interface UiPermissionRequest {
   readonly choices: readonly UiPermissionChoice[];
 }
 
+// New projections use these ordered choices. The open choice type below
+// keeps previously serialized labels and IDs readable.
+const once = Object.freeze({
+  id: "allow_once",
+  label: "Allow once",
+  intent: "allow",
+} as const);
+const always = Object.freeze({
+  id: "allow_always",
+  label: "Always allow",
+  intent: "allow",
+} as const);
+const reject = Object.freeze({
+  id: "reject",
+  label: "Reject",
+  intent: "deny",
+} as const);
+export const UI_PERMISSION_CHOICES = Object.freeze({
+  once: Object.freeze([once, reject] as const),
+  rememberable: Object.freeze([once, always, reject] as const),
+});
+
 export interface UiPermissionChoice {
   readonly id: string;
   readonly label: string;
