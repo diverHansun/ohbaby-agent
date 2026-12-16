@@ -1,5 +1,6 @@
-import { displayCommand, redactGit } from "../../sandbox/git.js";
+import { redactGit } from "../../sandbox/git.js";
 import {
+  assertSupportedTargets,
   inspectBoundary,
   recheckBoundary,
   coveringRoots,
@@ -236,7 +237,7 @@ function hostResultMetadata(
         version: 1,
         kind: role === "modified" ? "modified" : "read",
         path: workdir
-          ? resolveToolPath(workdir, rawPath, request.environment?.fs.paths)
+          ? resolveToolPath(workdir, rawPath, request.environment.fs.paths)
           : path.normalize(rawPath),
       };
     }
@@ -265,7 +266,7 @@ function isOutsideTrustedEnvironment(
   return isOutsideWorkdir(
     environment.workdir,
     resolvedPath,
-    environment.fs?.paths,
+    environment.fs.paths,
   );
 }
 
@@ -1053,7 +1054,12 @@ export function createToolScheduler(
     await deliveries.get(call)?.flush();
     controller.signal.throwIfAborted();
     const analysis = input.shellAnalysis;
-    const git = analysis?.commands.some((command) => command.root === "git");
+    // TODO(2A-B2): keep the display copy separate when Permission takes over.
+    const command =
+      analysis && typeof input.params.command === "string"
+        ? input.params.command
+        : undefined;
+    const displayCommand = command && redactGit(command);
     return options.permission.ask({
       runId: call.runId,
       contextScopeId: call.contextScopeId,
@@ -1063,17 +1069,12 @@ export function createToolScheduler(
       callId: call.callId,
       toolName: input.toolName ?? call.toolName,
       category: input.category ?? call.category,
-      params:
-        git && typeof input.params.command === "string"
-          ? { ...input.params, command: redactGit(input.params.command) }
-          : input.params,
+      params: input.params,
+      ...(displayCommand !== command ? { displayCommand } : {}),
       metadata: input.metadata,
       reason: input.reason,
-      rememberable: input.rememberable,
-      shellAnalysis:
-        git && analysis
-          ? { ...analysis, commands: analysis.commands.map(displayCommand) }
-          : analysis,
+      rememberable: displayCommand !== command ? false : input.rememberable,
+      shellAnalysis: analysis,
     });
   }
 
@@ -1731,20 +1732,17 @@ export function createToolScheduler(
       await deliveries.get(call)?.flush();
       if (isStopped(call, controller)) return makeCancelledResult(call);
       environment?.assertCurrent?.();
-      const review = prepared.shellPreparation?.shellExecution.review;
-      const reviewResult = review
-        ? await review()
-        : environment && prepared.boundary
+      const binding = prepared.shellPreparation?.shellExecution;
+      const reviewResult = binding?.review
+        ? await binding.review()
+        : prepared.request.environment && prepared.boundary
           ? await recheckBoundary(
-              prepared.request.environment!,
+              prepared.request.environment,
               prepared.boundary,
             )
           : undefined;
       if (reviewResult && !reviewResult.valid) {
-        if (
-          reviewResult.current.operations.some((op) => op.restrictions.length)
-        )
-          throw new Error("Target type or identity is unavailable");
+        assertSupportedTargets(reviewResult.current);
         if (
           prepared.permissionContext.toolResultsRootDir ||
           (prepared.permissionContext.singleFileSearch &&
@@ -2483,60 +2481,23 @@ export function createToolScheduler(
       const admission = trustedToolAdmission(prepared.tool);
       const prepareShell = admission?.prepareShell;
       const env = prepared.request.environment;
-      for (;;) {
-        env?.assertCurrent?.();
-        if (prepareShell)
-          prepared.shellPreparation = await waitForAbortable(
-            () =>
-              prepared.shellPreparation?.refreshPreparation?.() ??
-              prepareShell(prepared.request.params, contextFor(prepared)),
-            prepared.controller.signal,
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          env?.assertCurrent?.();
+          if (prepareShell)
+            prepared.shellPreparation = await waitForAbortable(
+              () =>
+                prepared.shellPreparation?.refreshPreparation?.() ??
+                prepareShell(prepared.request.params, contextFor(prepared)),
+              prepared.controller.signal,
+            );
+          // Capture the policy that this preparation authorizes before any await.
+          // Only appended allow rules (such as this call's remembered approval)
+          // preserve authorization; a permission revocation starts a fresh pass.
+          prepared.permissionSnapshot = permissionSnapshot(
+            prepared.call.sessionId,
           );
-        // Capture the policy that this preparation authorizes before any await.
-        // Only appended allow rules (such as this call's remembered approval)
-        // preserve authorization; a permission revocation starts a fresh pass.
-        prepared.permissionSnapshot = permissionSnapshot(
-          prepared.call.sessionId,
-        );
-        prepared.permissionContext = await waitForAbortable(
-          () =>
-            createPermissionContext(
-              prepared.request,
-              prepared.category,
-              prepared.tool,
-              prepared.shellPreparation,
-            ),
-          prepared.controller.signal,
-        );
-        if (
-          env &&
-          admission?.pathParam &&
-          prepared.permissionContext.accessIdentity
-        ) {
-          const original = prepared.request.params[admission.pathParam] ?? ".";
-          if (typeof original !== "string")
-            throw new Error("Invalid file target");
-          prepared.boundary = await inspectBoundary(env, [
-            {
-              original,
-              operation:
-                prepared.category === "write"
-                  ? "write"
-                  : admission.pathParam === "path"
-                    ? "search"
-                    : "read",
-            },
-          ]);
-          if (
-            prepared.boundary.operations[0].realpath !==
-            prepared.permissionContext.accessIdentity
-          )
-            throw new AdmissionChangedError();
-        }
-        const preflightResult = await preflightCall(prepared);
-        if (preflightResult) return preflightResult;
-        if (prepared.permissionContext.accessIdentity !== undefined) {
-          const current = await waitForAbortable(
+          prepared.permissionContext = await waitForAbortable(
             () =>
               createPermissionContext(
                 prepared.request,
@@ -2547,23 +2508,62 @@ export function createToolScheduler(
             prepared.controller.signal,
           );
           if (
-            current.accessIdentity !==
-              prepared.permissionContext.accessIdentity ||
-            current.toolResultsRootDir !==
-              prepared.permissionContext.toolResultsRootDir ||
-            current.singleFileSearch !==
-              prepared.permissionContext.singleFileSearch
+            env &&
+            admission?.pathParam &&
+            prepared.permissionContext.accessIdentity
+          ) {
+            const original =
+              prepared.request.params[admission.pathParam] ?? ".";
+            if (typeof original !== "string")
+              throw new Error("Invalid file target");
+            prepared.boundary = await inspectBoundary(env, [
+              {
+                original,
+                operation:
+                  prepared.category === "write"
+                    ? "write"
+                    : admission.pathParam === "path"
+                      ? "search"
+                      : "read",
+              },
+            ]);
+            assertSupportedTargets(prepared.boundary);
+            if (
+              prepared.boundary.operations[0].realpath !==
+              prepared.permissionContext.accessIdentity
+            )
+              throw new AdmissionChangedError();
+          }
+          const preflightResult = await preflightCall(prepared);
+          if (preflightResult) return preflightResult;
+          if (prepared.permissionContext.accessIdentity !== undefined) {
+            const current = await waitForAbortable(
+              () =>
+                createPermissionContext(
+                  prepared.request,
+                  prepared.category,
+                  prepared.tool,
+                  prepared.shellPreparation,
+                ),
+              prepared.controller.signal,
+            );
+            if (
+              current.accessIdentity !==
+                prepared.permissionContext.accessIdentity ||
+              current.toolResultsRootDir !==
+                prepared.permissionContext.toolResultsRootDir ||
+              current.singleFileSearch !==
+                prepared.permissionContext.singleFileSearch
+            )
+              continue;
+          }
+          if (
+            !permissionStillAuthorized(
+              prepared.permissionSnapshot,
+              permissionSnapshot(prepared.call.sessionId),
+            )
           )
             continue;
-        }
-        if (
-          !permissionStillAuthorized(
-            prepared.permissionSnapshot,
-            permissionSnapshot(prepared.call.sessionId),
-          )
-        )
-          continue;
-        try {
           return await runTool(prepared, publish);
         } catch (error) {
           if (error instanceof ToolDeliveryError) throw error;
@@ -2572,6 +2572,9 @@ export function createToolScheduler(
         // Policy/target changed during admission. Locks and capacity have been
         // returned by runTool; permission preparation may safely ask again.
       }
+      throw new Error(
+        "Execution target or permission changed repeatedly during admission (3 attempts)",
+      );
     } catch (error) {
       if (error instanceof ToolDeliveryError) throw error;
       if (

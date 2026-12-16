@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 declare const OHBABY_SHELL_GRAMMAR_ASSETS: string | undefined;
 import { Parser, Language, type Node } from "web-tree-sitter";
 import { classifyShellCommandDetail } from "../command-classifier.js";
+import { normalizeGitArgs, safeGitMetadata } from "../git-args.js";
 import { extractShellPathFacts } from "../path-args.js";
 import type { ShellKind } from "../preflight.js";
 import {
@@ -407,17 +408,22 @@ export async function analyzeShellCommand(
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;
           if (effective.cwdUnknown)
             reasons.add("Wrapper changes the execution cwd.");
-          const facts = extractShellPathFacts({ root, tokens: safe.tokens });
+          const { gitWrites, ...facts } = extractShellPathFacts({
+            root,
+            tokens: safe.tokens,
+          });
           const paths = [...facts.pathArgs];
           const operations: {
             original: string;
             operation: import("./types.js").ShellPathOperation;
+            redirect?: boolean;
           }[] = paths.map((original, index) => ({
             original,
             operation:
               original === facts.executedScript
                 ? "execute"
-                : facts.downloadTargets?.includes(original) ||
+                : gitWrites?.includes(original) ||
+                    facts.downloadTargets?.includes(original) ||
                     [
                       "tee",
                       "touch",
@@ -463,6 +469,15 @@ export async function analyzeShellCommand(
                   "$2",
                 );
             }
+            const args = effective.tokens.slice(1);
+            const globals = args.slice(
+              0,
+              args.length - normalizeGitArgs(args).length,
+            );
+            if (!safeGitMetadata(globals, gitEnvironment))
+              reasons.add("Unsafe Git metadata selectors.");
+            if (facts.incompleteGit)
+              reasons.add("Git path effects cannot be determined.");
           }
 
           const redirectNodes = [
@@ -476,7 +491,7 @@ export async function analyzeShellCommand(
                 ).filter((child) => child.type === "redirection")
               : []),
           ];
-          let writesFiles = false;
+          let writesFiles = !!gitWrites?.length;
           for (const redirect of redirectNodes) {
             if (redirect.type === "heredoc_redirect") {
               if (hasDynamic(redirect))
@@ -538,6 +553,7 @@ export async function analyzeShellCommand(
               paths.push(target);
               operations.push({
                 original: target,
+                ...(root === "git" ? { redirect: true } : {}),
                 operation: redirect.text.includes(">") ? "write" : "read",
               });
             } else if (targetNode)

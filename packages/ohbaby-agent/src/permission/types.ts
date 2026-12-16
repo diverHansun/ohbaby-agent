@@ -155,6 +155,7 @@ export interface PermissionInfo extends PermissionIdentity {
 }
 
 export interface PermissionAskInput {
+  readonly displayCommand?: string;
   readonly shellAnalysis?: ShellAnalysisResult;
   readonly runId: string;
   readonly source: PermissionSource;

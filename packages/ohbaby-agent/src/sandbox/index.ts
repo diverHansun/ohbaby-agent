@@ -64,12 +64,10 @@ export {
 export {
   inspectBoundary,
   recheckBoundary,
-  scopedEnvironment,
   currentRoots,
   coveringRoots,
   type OperationInput,
   type OperationFact,
   type BoundaryFacts,
-  type ExecutionScope,
   type BoundaryReview,
 } from "./facts.js";

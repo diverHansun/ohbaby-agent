@@ -24,6 +24,21 @@ import {
   type ToolExecutionEnvironment,
 } from "./index.js";
 
+function fixtureModel(): ReturnType<typeof createRunModel> {
+  return createRunModel(
+    "fixture",
+    createLLMClientFromConfig({
+      provider: "custom",
+      model: "fixture",
+      baseUrl: "https://fixture.invalid",
+      apiKey: "test",
+      promptCache: "auto",
+      interfaceProvider: "openai-compatible",
+      maxTokens: 512,
+      contextWindowTokens: 16384,
+    }),
+  );
+}
 let root: string;
 beforeEach(async () => {
   root = await fs.realpath(
@@ -62,7 +77,7 @@ it("T1 gives primary and child runs separate working directories and retained li
   const release = vi.fn();
   const execution = {
     ...localExecution,
-    retain: () => release,
+    retain: (): typeof release => release,
     fs: {
       ...localFiles,
       realpath: vi.fn(localFiles.realpath.bind(localFiles)),
@@ -70,19 +85,7 @@ it("T1 gives primary and child runs separate working directories and retained li
   };
   const seen: ToolExecutionEnvironment[] = [];
   const retained: (() => void | Promise<void>)[] = [];
-  const runModel = createRunModel(
-    "fixture",
-    createLLMClientFromConfig({
-      provider: "custom",
-      model: "fixture",
-      baseUrl: "https://fixture.invalid",
-      apiKey: "test",
-      promptCache: "auto",
-      interfaceProvider: "openai-compatible",
-      maxTokens: 512,
-      contextWindowTokens: 16384,
-    }),
-  );
+  const runModel = fixtureModel();
   const manager = new RunManager({
     execution,
     sandboxManager,
@@ -301,4 +304,66 @@ it("T2 resolves an existing final symlink and a missing child through the standa
       await env.fs.stat(path.join(root, "alias"), { noFollow: true })
     ).isSymbolicLink(),
   ).toBe(true);
+});
+
+it("B1 rejects incomplete explicit targets in manager and worker before host fallback", async () => {
+  const sandboxManager = createHostLocalSandboxManager(root);
+  const prepare = vi.spyOn(sandboxManager, "prepare");
+  const host = [
+    vi.spyOn(localExecution.search, "glob"),
+    vi.spyOn(localExecution.search, "grep"),
+    vi.spyOn(localExecution.process, "spawn"),
+  ];
+  const run = vi.fn();
+  const search = { glob: vi.fn(), grep: vi.fn() };
+  const processMock = { spawn: vi.fn() };
+  try {
+    for (const missing of [
+      { search: { glob: search.glob } },
+      { process: {} },
+    ]) {
+      const execution = {
+        fs: localFiles,
+        search,
+        process: processMock,
+        ...missing,
+      } as unknown as typeof localExecution;
+      expect(() =>
+        toToolExecutionEnvironment({
+          ...createTestSessionEnvironment(root),
+          ...execution,
+        }),
+      ).toThrow("requires workspace capabilities");
+      const manager = new RunManager({
+        execution,
+        sandboxManager,
+        runLedger: createInMemoryRunLedger(),
+        streamBridge: createInMemoryStreamBridge({ heartbeatIntervalMs: 0 }),
+        policy: DEFAULT_RUN_POLICY,
+        lifecycle: { run },
+      });
+      const record = await manager.create({
+        sessionId: "session",
+        runModel: fixtureModel(),
+        modelId: "fixture",
+        directory: root,
+        triggerSource: "user",
+      });
+      expect(await manager.waitForCompletion(record.runId)).toMatchObject({
+        status: "failed",
+        error: "Missing target execution capabilities",
+      });
+    }
+    for (const spy of [
+      ...host,
+      run,
+      prepare,
+      search.glob,
+      search.grep,
+      processMock.spawn,
+    ])
+      expect(spy).not.toHaveBeenCalled();
+  } finally {
+    await sandboxManager.dispose();
+  }
 });

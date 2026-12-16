@@ -1,7 +1,9 @@
 import {
   currentRoots,
+  assertSupportedTargets,
   inspectBoundary,
   recheckBoundary,
+  type BoundaryReview,
 } from "../sandbox/facts.js";
 import type { FileVersions } from "./utils/file-versions.js";
 import { simpleReadPath, observeShellFile } from "./utils/bash-read.js";
@@ -121,11 +123,15 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     context: ToolExecutionContext,
   ): Promise<BashPreparation> {
     throwIfCancelled(context.signal);
+    const target:
+      | {
+          fs?: Partial<import("../execution/types.js").WorkspaceFiles>;
+          process?: Partial<import("../execution/types.js").WorkspaceProcess>;
+        }
+      | undefined = context.environment;
     if (
-      context.environment &&
-      (!context.environment.fs?.id ||
-        !context.environment.fs.paths ||
-        !context.environment.process?.spawn)
+      target &&
+      (!target.fs?.id || !target.fs.paths || !target.process?.spawn)
     )
       throw new Error("Missing target command capabilities");
     const command = getStringParam(params, "command");
@@ -138,7 +144,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       context.environment?.fs.paths,
     );
     const environment = context.environment;
-    const refresh = () => {
+    const refresh = (): ReturnType<typeof preflightSandboxShellAnalysis> => {
       const roots = environment ? currentRoots(environment) : undefined;
       return preflightSandboxShellAnalysis({
         readGit: (environment ?? localExecution).process.readGit,
@@ -166,6 +172,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     };
     async function refreshPreparation(): Promise<BashPreparation> {
       assertBinding();
+      // TODO(2A-B2): move static denials into Permission.
       const shellPreflight = await runPreflight({
         files: context.environment?.fs,
         command,
@@ -176,9 +183,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       const facts = environment
         ? await inspectBoundary(environment, [], sandboxPreflight)
         : undefined;
+      if (facts) assertSupportedTargets(facts);
       const review =
         environment && facts
-          ? async () => {
+          ? async (): Promise<BoundaryReview> => {
               assertBinding();
               return recheckBoundary(environment, facts, await refresh());
             }

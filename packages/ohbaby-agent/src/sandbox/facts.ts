@@ -3,11 +3,7 @@ import type {
   FileInfo,
   FileVersion,
 } from "../execution/types.js";
-import {
-  pathFor,
-  pathKey,
-  resolveToolPath,
-} from "../utils/path-canonicalize.js";
+import { pathFor, resolveToolPath } from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
 import {
   classifyResources,
@@ -17,7 +13,6 @@ import {
 import { isSessionSystemPath, type TrustedRoot } from "./trusted-roots.js";
 import type { GitTarget } from "./git.js";
 import type { PreflightResult } from "./types.js";
-import type { SearchScope } from "./search.js";
 
 export interface OperationInput {
   readonly operation: "read" | "write" | "execute" | "search" | "delete";
@@ -49,12 +44,6 @@ export interface BoundaryFacts {
   readonly git: readonly GitTarget[];
   readonly incompleteReasons: readonly string[];
   readonly complete: boolean;
-}
-export interface ExecutionScope {
-  readonly callId: string;
-  readonly sessionId: string;
-  readonly facts: BoundaryFacts;
-  readonly search?: SearchScope;
 }
 export interface BoundaryReview {
   readonly current: BoundaryFacts;
@@ -185,7 +174,8 @@ export async function inspectBoundary(
       }
     }
     const restrictions: OperationFact["restrictions"] =
-      type === "other"
+      type === "other" &&
+      (input.operation === "write" || input.operation === "delete")
         ? ["unsupported-type"]
         : (info && (!info.version[1] || info.version[1] === "0")) ||
             (parent && (!parent.identity[1] || parent.identity[1] === "0"))
@@ -221,6 +211,60 @@ export async function inspectBoundary(
     incompleteReasons: shell?.incompleteReasons ?? [],
   };
 }
+export function assertSupportedTargets(facts: BoundaryFacts): void {
+  if (facts.operations.some((op) => op.restrictions.length))
+    throw new Error("Target type or identity is unavailable");
+}
+
+async function sameParent(
+  env: ToolExecutionEnvironment,
+  a: OperationFact,
+  b: OperationFact,
+): Promise<boolean> {
+  if (a.parent?.path === b.parent?.path)
+    return (
+      JSON.stringify(a.parent?.identity) === JSON.stringify(b.parent?.identity)
+    );
+  // A sibling write may have filled in part of the missing directory chain.
+  // Keep the original anchor pinned even when the nearest parent advances.
+  if (!a.parent || !b.parent || !a.missingParents.includes(b.parent.path))
+    return false;
+  const anchor = await stat(env, a.parent.path);
+  return (
+    !!anchor?.isDirectory() &&
+    JSON.stringify(identity(anchor)) === JSON.stringify(a.parent.identity)
+  );
+}
+
+function boundaryIdentity(fact: OperationFact): string {
+  const {
+    operation,
+    original,
+    literal,
+    cwd,
+    fsId,
+    lexical,
+    realpath,
+    type,
+    identity,
+    sensitive,
+    restrictions,
+  } = fact;
+  return JSON.stringify([
+    operation,
+    original,
+    literal,
+    cwd,
+    fsId,
+    lexical,
+    realpath,
+    type,
+    identity,
+    sensitive,
+    restrictions,
+  ]);
+}
+
 export async function recheckBoundary(
   env: ToolExecutionEnvironment,
   previous: BoundaryFacts,
@@ -252,13 +296,13 @@ export async function recheckBoundary(
     i < Math.max(previous.operations.length, current.operations.length);
     i++
   ) {
-    const a = previous.operations[i],
-      b = current.operations[i];
+    const a = previous.operations.at(i),
+      b = current.operations.at(i);
     if (
       !a ||
       !b ||
-      JSON.stringify({ ...a, roots: undefined }) !==
-        JSON.stringify({ ...b, roots: undefined })
+      boundaryIdentity(a) !== boundaryIdentity(b) ||
+      !(await sameParent(env, a, b))
     )
       changed.push(i);
     if (JSON.stringify(a?.roots) !== JSON.stringify(b?.roots))
@@ -277,61 +321,5 @@ export async function recheckBoundary(
       !gitChanged &&
       previous.complete === current.complete &&
       !current.operations.some((f) => f.restrictions.length),
-  };
-}
-/** Bind only this invocation. Never add the approved path to a session root. */
-export async function scopedEnvironment(
-  env: ToolExecutionEnvironment,
-  call: { sessionId: string; callId: string; signal: AbortSignal },
-  scope: ExecutionScope,
-  shell?: PreflightResult,
-): Promise<ToolExecutionEnvironment> {
-  call.signal.throwIfAborted();
-  if (
-    scope.callId !== call.callId ||
-    scope.sessionId !== call.sessionId ||
-    !(await recheckBoundary(env, scope.facts, shell)).valid
-  )
-    throw new Error("Execution scope is stale");
-  call.signal.throwIfAborted();
-  const search = scope.facts.operations.filter((f) => f.operation === "search");
-  if (
-    search.length &&
-    (!scope.search ||
-      scope.search.fsId !== env.fs.id ||
-      !search.some(
-        (f) =>
-          pathKey(f.realpath, env.fs.paths) ===
-          pathKey(scope.search!.root, env.fs.paths),
-      ))
-  )
-    throw new Error("Missing or invalid search scope");
-  const check = (path: string, write: boolean): string => {
-    call.signal.throwIfAborted();
-    env.assertCurrent?.();
-    if (
-      !scope.facts.operations.some(
-        (f) =>
-          (write
-            ? f.operation === "write"
-            : f.operation === "read" ||
-              f.operation === "search" ||
-              f.operation === "write") &&
-          pathKey(f.realpath, env.fs.paths) === pathKey(path, env.fs.paths),
-      )
-    )
-      throw new Error("Operation outside approved range");
-    return path;
-  };
-  const resolve = (input: string) =>
-    resolveToolPath(env.workdir, input, env.fs.paths);
-  return {
-    ...env,
-    searchScope: scope.search,
-    resolvePath: (input) => check(resolve(input), false),
-    resolvePathForExisting: async (input) =>
-      check(await env.fs.realpath(resolve(input)), false),
-    resolvePathForWrite: async (input) =>
-      check(await env.fs.targetPath(resolve(input)), true),
   };
 }

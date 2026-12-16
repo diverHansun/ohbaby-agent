@@ -14,7 +14,7 @@ it("B4 classifies original and resolved target by device metadata without readin
     ...localFiles,
     id: "target",
     paths: { home: "/user", platform: "posix" as const, caseSensitive: true },
-    targetPath: async (value: string) => value,
+    targetPath: (value: string): Promise<string> => Promise.resolve(value),
     readBounded: vi.fn(),
   };
   const resources = await sensitiveResources(
@@ -27,7 +27,10 @@ it("B4 classifies original and resolved target by device metadata without readin
       credentials: ["/user/.env.example"],
     },
   );
-  const hits = (file: string, target = file) =>
+  const hits = (
+    file: string,
+    target = file,
+  ): ReturnType<typeof classifyResources> =>
     classifyResources(resources, file, target);
   for (const name of [
     ".ssh/test",
@@ -101,7 +104,7 @@ it("B4 excludes trees before enumeration and secrets before content despite incl
       }),
       root,
     );
-    const allowFile = vi.fn(filter.allowFile);
+    const allowFile = vi.fn(filter.allowFile.bind(filter));
     const hits: string[] = [];
     const scan = await localExecution.search.grep({
       cwd: root,
@@ -154,15 +157,18 @@ it("B10 tracks each copy, redirect and script operation", async () => {
 });
 it("B10 preserves Git selectors and rechecks every redacted destination without treating refs as paths", async () => {
   let secret = "first";
-  const readGit: GitReader = vi.fn(async ({ args, globals, env }) => {
+  const readGit: GitReader = ({ args, globals, env }) => {
     expect(globals).toEqual(["-C", "sub", "-c", "push.default=current"]);
     expect(env.GIT_DIR).toBe("/meta");
-    if (args[0] === "rev-parse") return ["/repo/sub"];
+    if (args[0] === "rev-parse") return Promise.resolve(["/repo/sub"]);
     if (args[0] === "remote")
-      return ["https://me:" + secret + "@host/path", "/other/repo"];
-    return ["feature/docs"];
-  });
-  const run = () =>
+      return Promise.resolve([
+        "https://me:" + secret + "@host/path",
+        "/other/repo",
+      ]);
+    return Promise.resolve(["feature/docs"]);
+  };
+  const run = (): ReturnType<typeof preflightSandboxCommand> =>
     preflightSandboxCommand({
       workdir: "/repo",
       shellKind: "bash",
@@ -190,11 +196,7 @@ it("B10 preserves Git selectors and rechecks every redacted destination without 
   );
 });
 
-import {
-  inspectBoundary,
-  recheckBoundary,
-  scopedEnvironment,
-} from "./facts.js";
+import { inspectBoundary, recheckBoundary } from "./facts.js";
 it("B5 checks parent identity, missing ancestors, file type and alias changes before use", async () => {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "facts-")),
@@ -214,8 +216,10 @@ it("B5 checks parent identity, missing ancestors, file type and alias changes be
       path.join(parent, "x/y"),
     ]);
     expect((await recheckBoundary(env, facts)).valid).toBe(true);
+    await fs.mkdir(path.join(parent, "x"));
+    expect((await recheckBoundary(env, facts)).valid).toBe(true);
     await fs.rename(parent, parent + "-old");
-    await fs.mkdir(parent);
+    await fs.mkdir(path.join(parent, "x"), { recursive: true });
     await fs.unlink(path.join(root, "alias"));
     await fs.symlink("sub", path.join(root, "alias"));
     expect((await recheckBoundary(env, facts)).changed).toEqual([0, 1]);
@@ -223,33 +227,12 @@ it("B5 checks parent identity, missing ancestors, file type and alias changes be
     await fs.rm(root, { recursive: true, force: true });
   }
 });
-it("B6 scopes a write to its exact call and environment and honors cancellation without acquiring resources", async () => {
-  const retain = vi.fn();
-  const env = createTestEnvironment({ workdir: process.cwd(), retain });
-  const file = path.resolve("package.json");
-  const facts = await inspectBoundary(env, [
-    { original: file, operation: "write" },
-  ]);
-  const controller = new AbortController();
-  const call = { sessionId: "s", callId: "a", signal: controller.signal };
-  const scope = { ...call, facts };
-  const scoped = await scopedEnvironment(env, call, scope);
-  expect(await scoped.resolvePathForWrite(file)).toEqual(file);
-  await expect(scoped.resolvePathForWrite("other")).rejects.toThrow();
-  await expect(
-    scopedEnvironment(env, { ...call, callId: "b" }, scope),
-  ).rejects.toThrow();
-  await expect(scopedEnvironment({ ...env }, call, scope)).rejects.toThrow();
-  controller.abort();
-  await expect(scoped.resolvePathForWrite(file)).rejects.toThrow();
-  expect(retain).not.toHaveBeenCalled();
-});
 it("B10 reports removed workspace coverage and the remaining copy source root", async () => {
   const workdir = process.cwd();
   const other = path.dirname(workdir);
   let selected = [workdir, other].map((path) => ({ fsId: "local", path }));
   const env = createTestEnvironment({ workdir, workspaces: () => selected });
-  const run = () =>
+  const run = (): ReturnType<typeof preflightSandboxCommand> =>
     preflightSandboxCommand({
       workdir,
       shellKind: "bash",
@@ -267,4 +250,27 @@ it("B10 reports removed workspace coverage and the remaining copy source root", 
   expect(review.current.operations[1].roots).toEqual([]);
   expect(review.changed).toEqual([]);
   expect(review.coverageChanged).toContain(1);
+});
+
+it("B5 ignores ongoing appends for read and write without discarding version information", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "append-"));
+  const file = path.join(root, "out.log");
+  try {
+    await fs.writeFile(file, "start");
+    const environment = createTestEnvironment({ workdir: root });
+    const facts = await inspectBoundary(environment, [
+      { operation: "read", original: file },
+      { operation: "write", original: file },
+    ]);
+    for (let i = 0; i < 5; i++) {
+      await fs.appendFile(file, "next\n");
+      const review = await recheckBoundary(environment, facts);
+      expect(review.valid).toBe(true);
+      expect(review.current.operations[0].version).not.toEqual(
+        facts.operations[0].version,
+      );
+    }
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

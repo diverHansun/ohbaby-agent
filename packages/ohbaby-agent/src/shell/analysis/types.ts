@@ -6,7 +6,10 @@ export interface ShellCommandAnalysis {
   readonly operations?: readonly {
     original: string;
     operation: ShellPathOperation;
+    /** Shell redirects resolve before Git applies -C. */
+    redirect?: boolean;
   }[];
+  readonly incompleteGit?: boolean;
   readonly gitEnvironment?: Readonly<Record<string, string>>;
 
   readonly source: string;

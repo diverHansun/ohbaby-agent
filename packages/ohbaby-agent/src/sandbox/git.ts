@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ShellCommandAnalysis } from "../shell/analysis/types.js";
-import { normalizeGitArgs } from "../shell/git-args.js";
+import { normalizeGitArgs, safeGitMetadata } from "../shell/git-args.js";
 import { pathFor, type PathQueries } from "../utils/path-canonicalize.js";
 export interface GitQuery {
   readonly cwd: string;
@@ -23,23 +23,36 @@ export interface GitTarget {
 export function displayCommand(
   command: ShellCommandAnalysis,
 ): ShellCommandAnalysis {
-  if (command.root !== "git") return command;
   return {
     ...command,
     source: redactGit(command.source),
-    tokens: command.tokens.map(redactGit),
+    tokens: command.tokens.map(redactGitToken),
     gitEnvironment: undefined,
   };
 }
-export function redactGit(value: string): string {
+function redactGitToken(value: string): string {
+  const secret = /(?:extraheader|password|token|GIT_CONFIG_VALUE_\d+)=/iu.exec(
+    value,
+  );
+  if (secret)
+    value = value.slice(0, secret.index + secret[0].length) + "[redacted]";
   return value
     .replace(/([a-z][\w+.-]*:\/\/)(?:[^/\s]*@)/giu, "$1")
     .replace(/([a-z][\w+.-]*:\/\/[^\s?#]*)[?#][^\s]*/giu, "$1")
-    .replace(/(^|\s)[^\s/@]+@(?=[^\s/:]+:)/gu, "$1")
-    .replace(
-      /(extraheader|password|token|GIT_CONFIG_VALUE_\d+)=.*/giu,
-      "$1=[redacted]",
-    );
+    .replace(/(^|\s)[^\s/@]+@(?=[^\s/:]+:)/gu, "$1");
+}
+
+export function redactGit(value: string): string {
+  // Match one shell word at a time, including quoted and escaped fragments.
+  return value.replace(
+    /(?:[^\s;&|<>()"'\\]|\\[\s\S]|'(?:[^']*)'|"(?:[^"\\]|\\[\s\S])*")+/gu,
+    (word) => {
+      const quote = word[0];
+      if ((quote === "'" || quote === '"') && word.endsWith(quote))
+        return quote + redactGitToken(word.slice(1, -1)) + quote;
+      return redactGitToken(word);
+    },
+  );
 }
 /** Never run a user subcommand for discovery. Only the target backend can answer. */
 export async function inspectGit(
@@ -54,9 +67,13 @@ export async function inspectGit(
   const [operation = "", ...args] = normalized;
   const globals = raw.slice(0, raw.length - normalized.length);
   const overrides = { ...env, ...command.gitEnvironment };
-  const query = (...args: string[]) =>
-    read!({ cwd, globals, args, env: overrides });
-  let complete = !!read && !command.hasDynamic && command.cwd !== undefined;
+  const query = (...args: string[]): Promise<readonly string[]> =>
+    read ? read({ cwd, globals, args, env: overrides }) : Promise.resolve([]);
+  let complete =
+    !!read &&
+    safeGitMetadata(globals, overrides) &&
+    !command.hasDynamic &&
+    command.cwd !== undefined;
   let repository: string | undefined;
   let configured = false;
   let urls: readonly string[] = [];
@@ -67,8 +84,10 @@ export async function inspectGit(
     if (root) repository = await files.targetPath(root);
     else complete = false;
   }
+  if (command.incompleteGit) complete = false;
   if (operation === "push") {
     const positionals = args.filter((arg) => !arg.startsWith("-"));
+    if (positionals.some((ref) => /^\+?:/u.test(ref))) complete = false;
     let remote = positionals.shift();
     refs = positionals.map((ref) => ref.split(":").at(-1) ?? "");
     if (
@@ -77,7 +96,7 @@ export async function inspectGit(
           arg.startsWith("-") &&
           !["-u", "--set-upstream", "--porcelain", "--"].includes(arg),
       ) ||
-      refs.some((ref) => !ref || /[*+^]/u.test(ref))
+      positionals.some((ref) => !ref || /[*+^]/u.test(ref))
     )
       complete = false;
     if (repository) {
@@ -86,9 +105,11 @@ export async function inspectGit(
         remote =
           (
             await query("config", "--get", "branch." + branch + ".pushRemote")
-          )[0] ??
-          (await query("config", "--get", "remote.pushDefault"))[0] ??
-          (await query("config", "--get", "branch." + branch + ".remote"))[0] ??
+          ).at(0) ??
+          (await query("config", "--get", "remote.pushDefault")).at(0) ??
+          (await query("config", "--get", "branch." + branch + ".remote")).at(
+            0,
+          ) ??
           "origin";
       if (remote && !remote.startsWith("-")) {
         urls = await query("remote", "get-url", "--push", "--all", remote);
@@ -100,14 +121,16 @@ export async function inspectGit(
             "--get-all",
             "remote." + remote + ".push",
           );
-          if (specs.length)
+          if (specs.length) {
+            if (specs.some((spec) => /^[:+]/u.test(spec))) complete = false;
             refs = specs.map((spec) => spec.split(":").at(-1) ?? "");
-          else if (branch) {
+          } else if (branch) {
             const mode =
-              (await query("config", "--get", "push.default"))[0] ?? "simple";
+              (await query("config", "--get", "push.default")).at(0) ??
+              "simple";
             const merge = (
               await query("config", "--get", "branch." + branch + ".merge")
-            )[0];
+            ).at(0);
             if (mode === "current") refs = [branch];
             else if (
               merge &&
@@ -153,7 +176,7 @@ export async function inspectGit(
     operation,
     repository,
     configured,
-    urls: urls.map(redactGit),
+    urls: urls.map(redactGitToken),
     localPaths,
     refs,
     fingerprint,

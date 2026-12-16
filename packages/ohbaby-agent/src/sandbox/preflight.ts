@@ -46,6 +46,7 @@ interface CommandPathFact {
   readonly original: string;
   readonly operation?: ShellOperationFact["operation"];
   readonly isExecutedScript?: boolean;
+  readonly redirect?: boolean;
   readonly cwd?: string;
 }
 
@@ -140,16 +141,15 @@ export async function preflightSandboxShellAnalysis(
           gitCwd = pathFor(files.paths).resolve(gitCwd, dir);
         }
       for (const [i, fact] of facts.entries()) {
-        if (selectors.includes(fact.original) || fact.operation === "write")
-          continue;
+        if (fact.redirect || selectors.includes(fact.original)) continue;
         facts[i] = {
           ...fact,
           cwd: gitCwd,
-          operation: ["rm", "mv", "restore", "worktree"].includes(
-            target.operation,
-          )
-            ? "write"
-            : "read",
+          operation:
+            fact.operation === "write" ||
+            ["rm", "mv", "restore", "worktree"].includes(target.operation)
+              ? "write"
+              : "read",
         };
       }
       if (target.repository)
@@ -226,7 +226,7 @@ export async function preflightSandboxShellAnalysis(
         resources,
         resolvedPath,
         absolutePath,
-      )[0]?.reason;
+      ).at(0)?.reason;
       if (sensitiveReason) {
         sensitivePaths.push({
           absolutePath,

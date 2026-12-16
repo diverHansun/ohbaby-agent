@@ -98,6 +98,8 @@ const POWERSHELL_VALUE_OPTIONS = new Set([
 const PATH_OPTIONS = new Set(["-path", "-literalpath"]);
 const URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 export interface ShellPathFacts {
+  readonly gitWrites?: readonly string[];
+  readonly incompleteGit?: boolean;
   readonly executedScript?: string;
   readonly inlineEval?: boolean;
   readonly interpreter?: string;
@@ -126,27 +128,76 @@ export function extractShellPathFacts(
     ? command.tokens[0]
     : undefined;
   const scripted = execution.executedScript ?? directScript;
+  const gitWrites = new Set<string>();
+  let incompleteGit = false;
   if (root === "git") {
     for (const value of gitGlobalPathArgs(args)) add(value);
     const [verb, ...rest] = normalizeGitArgs(args);
-    const separator = rest.indexOf("--");
-    if (separator >= 0 && !["push", "branch", "tag"].includes(verb))
-      for (const value of rest.slice(separator + 1)) add(value);
-    else if (
-      [
-        "add",
-        "rm",
-        "mv",
-        "restore",
-        "diff",
-        "status",
-        "ls-files",
-        "commit",
-      ].includes(verb)
-    ) {
-      for (let i = 0; i < rest.length; i++) {
-        const token = rest[i];
+    const write = (value?: string): void => {
+      if (!value || URL_PATTERN.test(value) || value === "-") return;
+      add(value);
+      gitWrites.add(value);
+    };
+    const known = [
+      "add",
+      "rm",
+      "mv",
+      "restore",
+      "diff",
+      "status",
+      "ls-files",
+      "commit",
+      "log",
+      "push",
+      "branch",
+      "tag",
+      "worktree",
+      "clone",
+      "init",
+      "archive",
+      "format-patch",
+      "bundle",
+      "apply",
+      "config",
+      "submodule",
+    ];
+    if (!known.includes(verb)) {
+      incompleteGit = true;
+      for (const value of rest) if (looksLikePath(value)) write(value);
+    }
+    // A patch can name additional destinations inside the file.
+    if (verb === "apply") incompleteGit = true;
+    const positional: string[] = [];
+    let literal = false;
+    for (let i = 0; i < rest.length; i++) {
+      const token = rest[i];
+      if (!literal && token === "--") {
+        literal = true;
+        continue;
+      }
+      if (!literal && token.startsWith("-")) {
+        const [name] = token.split("=", 1);
+        const inline = token.includes("=")
+          ? token.slice(token.indexOf("=") + 1)
+          : undefined;
         if (
+          ["--output", "--output-directory"].includes(name) ||
+          (["archive", "format-patch", "diff"].includes(verb) &&
+            name === "-o") ||
+          (verb === "config" && ["--file", "-f"].includes(name)) ||
+          (verb === "apply" && name === "--directory")
+        )
+          write(inline ?? rest[++i]);
+        else if (
+          ["archive", "format-patch", "diff"].includes(verb) &&
+          token.startsWith("-o")
+        )
+          write(token.slice(2));
+        else if (verb === "config" && token.startsWith("-f"))
+          write(token.slice(2));
+        else if (verb === "commit" && ["-F", "--file"].includes(name))
+          add(inline ?? rest[++i]);
+        else if (
           [
             "-m",
             "--message",
@@ -155,20 +206,45 @@ export function extractShellPathFacts(
             "--author",
             "--date",
             "--source",
-            "-s",
-          ].includes(token)
-        ) {
+            "--branch",
+            "-b",
+            "--depth",
+            "--name",
+            "--origin",
+            "--format",
+            "--prefix",
+          ].includes(name) &&
+          inline === undefined
+        )
           i++;
-          continue;
-        }
-        if (token === "-F" || token === "--file") {
-          add(rest[++i]);
-          continue;
-        }
-        if (!token.startsWith("-") && (verb !== "diff" || looksLikePath(token)))
-          add(token);
+        continue;
       }
-    } else if (verb === "worktree" && rest[0] === "add") add(rest[1]);
+      positional.push(token);
+      if (incompleteGit && literal && verb !== "apply") write(token);
+      else if (verb === "apply") add(token);
+      else if (
+        ["add", "rm", "mv", "restore", "status", "ls-files", "commit"].includes(
+          verb,
+        ) ||
+        (["diff", "log", "archive", "format-patch"].includes(verb) &&
+          (literal || looksLikePath(token)))
+      )
+        add(token);
+    }
+    if (verb === "clone") {
+      if (looksLikePath(positional[0] ?? "")) add(positional[0]);
+      if (positional.length > 1) write(positional.at(-1));
+    } else if (verb === "init") write(positional.at(-1));
+    else if (verb === "bundle" && positional[0] === "create")
+      write(positional[1]);
+    else if (verb === "submodule" && positional[0] === "add") {
+      if (positional.length > 2) write(positional.at(-1));
+    } else if (verb === "worktree" && positional[0] === "add")
+      write(positional[1]);
+    else if (["worktree", "bundle", "submodule"].includes(verb)) {
+      incompleteGit = true;
+      for (const value of positional) if (looksLikePath(value)) write(value);
+    }
   } else if (DOWNLOADS.has(root)) {
     for (let i = 0; i < args.length; i += 1) {
       const token = args[i];
@@ -253,6 +329,7 @@ export function extractShellPathFacts(
     }
   }
   return {
+    ...(root === "git" ? { gitWrites: [...gitWrites], incompleteGit } : {}),
     executedScript: execution.executedScript ?? directScript,
     inlineEval: execution.inlineEval,
     interpreter: execution.interpreter,

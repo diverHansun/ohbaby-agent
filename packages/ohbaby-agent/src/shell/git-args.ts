@@ -80,3 +80,52 @@ export function gitSubcommand(args: readonly string[]): string | undefined {
     .find((arg) => !arg.startsWith("-"))
     ?.toLowerCase();
 }
+
+// Only selectors and inert configuration are safe to replay during discovery.
+export const gitMetadataEnvironment: ReadonlySet<string> = new Set([
+  "HOME",
+  "XDG_CONFIG_HOME",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM",
+  "GIT_CONFIG_NOSYSTEM",
+  "GIT_CEILING_DIRECTORIES",
+  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_INDEX_FILE",
+]);
+export function safeGitMetadata(
+  globals: readonly string[],
+  env: Readonly<Record<string, string>>,
+): boolean {
+  if (
+    Object.keys(env).some(
+      (key) => /^GIT_/iu.test(key) && !gitMetadataEnvironment.has(key),
+    )
+  )
+    return false;
+  for (let i = 0; i < globals.length; i++) {
+    const option = globals[i];
+    if (option === "-c") {
+      if (
+        !/^(?:push\.default|remote\.pushDefault|branch\..+\.(?:remote|pushRemote|merge)|remote\..+\.(?:url|pushurl|push)|url\..+\.(?:insteadOf|pushInsteadOf))=/iu.test(
+          globals[++i] ?? "",
+        )
+      )
+        return false;
+    } else if (
+      ["-C", "--git-dir", "--work-tree", "--namespace"].includes(option)
+    ) {
+      if (!globals[++i]) return false;
+    } else if (
+      !/^(?:--(?:git-dir|work-tree|namespace)=.+|--no-pager|--bare)$/u.test(
+        option,
+      )
+    )
+      return false;
+  }
+  return true;
+}

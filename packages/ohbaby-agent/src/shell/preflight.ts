@@ -83,10 +83,9 @@ function rootTarget(value: string, rules: TargetPaths): boolean {
 function reject(message: string): never {
   throw new ShellPreflightError(message);
 }
-function assertPolicy(
+function isDestructiveRemoval(
   command: ShellCommandAnalysis,
   kind: ShellKind,
-  rules: TargetPaths,
 ): boolean {
   const root = path.win32
     .basename(command.root)
@@ -95,17 +94,30 @@ function assertPolicy(
   const args = command.tokens.slice(1);
   const flags = args.filter((arg) => arg.startsWith("-")).join("");
   const lower = args.map((arg) => arg.toLowerCase());
-  const destructive =
+  return (
     (root === "rm" && /r|R/u.test(flags) && flags.includes("f")) ||
     (kind === "powershell" &&
       ["remove-item", "rm", "del", "erase"].includes(root) &&
       lower.includes("-recurse") &&
-      lower.includes("-force"));
-  if (destructive && args.some((value) => rootTarget(value, rules)))
+      lower.includes("-force"))
+  );
+}
+function assertPolicy(
+  command: ShellCommandAnalysis,
+  kind: ShellKind,
+  rules: TargetPaths,
+): void {
+  const root = path.win32
+    .basename(command.root)
+    .toLowerCase()
+    .replace(/\.exe$/u, "");
+  if (
+    isDestructiveRemoval(command, kind) &&
+    command.tokens.slice(1).some((value) => rootTarget(value, rules))
+  )
     reject("Command is blacklisted: destructive removal of a root path.");
   if (["format", "shutdown", "reboot", "halt", "poweroff"].includes(root))
     reject(`Command is blacklisted: ${root}.`);
-  return destructive;
 }
 /** Literal facts with an unknown cwd can still protect absolute paths. */
 export function resolveAnalyzedPath(
@@ -169,6 +181,7 @@ export async function preflightShellCommand(
   const cdTargets = new Set<string>();
   const resolvedPaths = new Set<string>();
   const downloaded = new Set<string>();
+  let resolvedHome: string | undefined;
   for (const command of analysis.commands) {
     const resolve = async (target: string): Promise<string | undefined> => {
       const candidate = resolveAnalyzedPath(
@@ -194,11 +207,16 @@ export async function preflightShellCommand(
     for (const target of command.pathArgs) {
       const resolved = await resolve(target);
       if (!resolved) continue;
-      if (
-        assertPolicy(command, analysis.shellKind, rules) &&
-        rootTarget(resolved, rules)
-      )
-        reject("Command is blacklisted: destructive removal of a root path.");
+      if (isDestructiveRemoval(command, analysis.shellKind)) {
+        resolvedHome ??= await (input.files ?? localPathQueries).targetPath(
+          rules.home,
+        );
+        if (
+          rootTarget(resolved, rules) ||
+          pathKey(resolved, rules) === pathKey(resolvedHome, rules)
+        )
+          reject("Command is blacklisted: destructive removal of a root path.");
+      }
       if (target === command.cdTarget) cdTargets.add(resolved);
       else resolvedPaths.add(resolved);
     }

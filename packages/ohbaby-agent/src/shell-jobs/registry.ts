@@ -455,32 +455,35 @@ export class ShellJobRegistry {
       waiters: new Set(),
     };
     this.unspawnedJobs.set(jobId, pending);
-    await this.persistUnspawned(pending, {
-      status: cancelled ? "cancelled" : "failed",
-      stopReason: cancelled
-        ? input.signal?.aborted
-          ? "user"
-          : "owner-ended"
-        : null,
-      error: cancelled
-        ? null
-        : error instanceof Error
-          ? error.message
-          : String(error),
-      cleanup: "confirmed",
-      outputComplete: true,
-      noticeState: input.background && !cancelled ? "pending" : "suppressed",
-      resultReadyAt: Date.now(),
-    });
     try {
-      await input.release?.();
-      pending.releaseComplete = true;
-      await this.persistUnspawned(pending, {});
-    } catch (releaseError) {
+      await this.persistUnspawned(pending, {
+        status: cancelled ? "cancelled" : "failed",
+        stopReason: cancelled
+          ? input.signal?.aborted
+            ? "user"
+            : "owner-ended"
+          : null,
+        error: cancelled
+          ? null
+          : error instanceof Error
+            ? error.message
+            : String(error),
+        cleanup: "confirmed",
+        outputComplete: true,
+        noticeState: input.background && !cancelled ? "pending" : "suppressed",
+        resultReadyAt: Date.now(),
+      });
+    } finally {
       try {
-        input.reportCleanupError?.(releaseError);
-      } catch {
-        /* Observer does not own cleanup. */
+        await input.release?.();
+        pending.releaseComplete = true;
+        await this.persistUnspawned(pending, {});
+      } catch (releaseError) {
+        try {
+          input.reportCleanupError?.(releaseError);
+        } catch {
+          /* Observer does not own cleanup. */
+        }
       }
     }
   }
@@ -916,7 +919,7 @@ export class ShellJobRegistry {
     return {
       confirmed: false,
       settled: Promise.all(waiting).then(() => undefined),
-      cancelWait: () => {
+      cancelWait: (): void => {
         for (const remove of removers) remove();
       },
     };

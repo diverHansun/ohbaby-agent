@@ -1,23 +1,37 @@
+import { safeGitMetadata, gitMetadataEnvironment } from "../shell/git-args.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { sessionGitEnvironment } from "../paths/default-directory.js";
 import type { GitReader } from "../sandbox/git.js";
 export const readLocalGit: GitReader = async ({ cwd, globals, args, env }) => {
-  if (!["rev-parse", "symbolic-ref", "remote", "config"].includes(args[0]))
+  const [verb, option, ...rest] = args;
+  if (
+    !(
+      (verb === "rev-parse" && option === "--show-toplevel" && !rest.length) ||
+      (verb === "symbolic-ref" &&
+        option === "--short" &&
+        rest.length === 1 &&
+        rest[0] === "HEAD") ||
+      (verb === "remote" &&
+        option === "get-url" &&
+        rest.length === 3 &&
+        rest[0] === "--push" &&
+        rest[1] === "--all" &&
+        !rest[2].startsWith("-")) ||
+      (verb === "config" &&
+        ["--get", "--get-all"].includes(option) &&
+        rest.length === 1 &&
+        !rest[0].startsWith("-"))
+    )
+  )
     throw new Error("Unsupported Git metadata query");
-  for (let i = 0; i < globals.length; i++) {
-    if (
-      ["-C", "-c", "--git-dir", "--work-tree", "--config-env"].includes(
-        globals[i],
-      )
-    )
-      i++;
-    else if (
-      !/^(?:--(?:git-dir|work-tree|config-env)=.+|--no-pager|--bare)$/u.test(
-        globals[i],
-      )
-    )
-      return [];
+  if (!safeGitMetadata(globals, env)) return [];
+  const clean: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+  };
+  for (const key of gitMetadataEnvironment) {
+    clean[key] = env[key] ?? process.env[key];
   }
   try {
     const { stdout } = await promisify(execFile)(
@@ -26,8 +40,7 @@ export const readLocalGit: GitReader = async ({ cwd, globals, args, env }) => {
       {
         cwd,
         env: sessionGitEnvironment(cwd, {
-          ...process.env,
-          ...env,
+          ...clean,
           GIT_OPTIONAL_LOCKS: "0",
           GIT_TERMINAL_PROMPT: "0",
         }),
