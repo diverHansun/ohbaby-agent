@@ -235,7 +235,7 @@ export function consumeShell(
   return binding;
 }
 
-/** Plain direct callers have no one-shot approval for protected targets. */
+/** Hard limits for tests and internal direct calls. Production runs the full decideTool policy through the scheduler. */
 export function checkDirectShell(binding: ShellExecutionBinding): void {
   const facts = binding.facts;
   if (!facts) reject("Missing execution environment for shell verification.");

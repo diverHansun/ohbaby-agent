@@ -30,8 +30,10 @@ export interface ShellCommandAnalysis {
 }
 
 export interface ShellAnalysisResult {
-  /** Only set by analysis of the original POSIX syntax, before wrappers are discarded. */
-  readonly defaultApproved?: boolean;
+  /** Simple, fully parsed POSIX syntax before wrappers are discarded. */
+  readonly simpleSyntax: boolean;
+  /** Initial working directory for resolving command-relative cwd values. */
+  readonly workdir?: string;
   readonly shellKind: ShellKind;
   readonly commands: readonly ShellCommandAnalysis[];
   readonly completeness: "complete" | "incomplete";

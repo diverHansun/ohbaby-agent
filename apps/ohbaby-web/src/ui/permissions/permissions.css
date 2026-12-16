@@ -112,6 +112,10 @@
   color: var(--text-muted);
 }
 
+.ohb-approval-targets {
+  margin-top: 6px;
+}
+
 .ohb-approval-status {
   align-items: center;
   color: var(--text-dim);

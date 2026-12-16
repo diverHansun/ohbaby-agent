@@ -6,6 +6,8 @@ import type { PermissionStateStore, Level } from "./types.js";
 import { permissionForCall } from "./state.js";
 import { localPaths } from "../utils/path-canonicalize.js";
 import { normalizeGitArgs } from "../shell/git-args.js";
+import { resolveAnalyzedPath } from "../shell/preflight.js";
+import { isDefaultApprovalCommand } from "./default-approval.js";
 
 import {
   classifyPermissionCall,
@@ -66,6 +68,19 @@ function evaluateSessionAllowRules(
   return undefined;
 }
 
+function isDefaultApproved(analysis: PermissionCall["shellAnalysis"]): boolean {
+  return (
+    !!analysis?.simpleSyntax &&
+    analysis.commands.every((command, i) =>
+      isDefaultApprovalCommand(
+        command,
+        i < analysis.commands.length - 1,
+        analysis.workdir,
+      ),
+    )
+  );
+}
+
 function evaluateLevelFallback(
   call: PermissionCall,
   classification: PermissionClassification,
@@ -92,7 +107,7 @@ function evaluateLevelFallback(
       return ask(`Dangerous tool requires confirmation: ${call.toolName}`);
     case "bash-readonly":
     case "bash-mutating":
-      return call.shellAnalysis?.defaultApproved
+      return isDefaultApproved(call.shellAnalysis)
         ? allow()
         : ask("This command needs your approval.");
     case "write":
@@ -188,6 +203,7 @@ export interface PolicyResult {
 function commandPolicy(
   input: PolicyInput,
   automatic: boolean,
+  defaultApproved: boolean,
 ): PermissionDecision {
   const { shellAnalysis: analysis, facts, environment } = input;
   if (!analysis || !facts || !environment)
@@ -222,12 +238,36 @@ function commandPolicy(
       )
         return ask("Confirm forwarded path arguments", { rememberable: false });
       if (
-        /^(?:test|build|check|typecheck|lint|run|run-script)$/u.test(task) &&
-        !tokens.some((a) => /^(?:--prefix|--cwd|--dir|-C)/u.test(a))
-      )
+        tokens.some((a) =>
+          /^(?:--prefix|--cwd|--dir|-C|-w|--workspaces?|--filter|-r|--recursive)/u.test(
+            a,
+          ),
+        )
+      ) {
+        needsApproval = true;
         continue;
+      }
+      if (/^(?:test|build|check|typecheck|lint|run|run-script)$/u.test(task)) {
+        const manifest = resolveAnalyzedPath(
+          command,
+          "package.json",
+          analysis.workdir ?? environment.workdir,
+          analysis.shellKind,
+          environment.fs.paths,
+        );
+        // Bun can also report the task name as an executed script.
+        needsApproval ||= !facts.operations.some(
+          (o) =>
+            o.operation === "execute" &&
+            o.original === "package.json" &&
+            o.lexical === manifest &&
+            o.type === "file" &&
+            o.roots.some((r) => r.kind === "workspace"),
+        );
+        continue;
+      }
     }
-    if (analysis.defaultApproved) continue;
+    if (defaultApproved) continue;
     if (root === "git") {
       const git = facts.git.at(gitIndex++);
       const [op, ...args] = normalizeGitArgs(tokens.slice(1));
@@ -371,11 +411,12 @@ export function decideTool(
           );
       }
     }
+    const defaultApproved = !!facts && isDefaultApproved(shellAnalysis);
     if (
       input.explicitApproval ||
       sensitive ||
       display !== command ||
-      (facts?.complete === false && !shellAnalysis?.defaultApproved) ||
+      (facts?.complete === false && !defaultApproved) ||
       shellAnalysis?.completeness === "incomplete"
     )
       return ask(
@@ -389,7 +430,9 @@ export function decideTool(
     if (input.externalTool && !evaluateSessionAllowRules(input, rules))
       return ask("Confirm external tool", { rememberable: false });
     if (initial) return initial;
-    const base = shellAnalysis ? commandPolicy(input, automatic) : allow();
+    const base = shellAnalysis
+      ? commandPolicy(input, automatic, defaultApproved)
+      : allow();
     if (base.type === "ask" && base.rememberable === false) return base;
     if (input.customPath)
       return ask("Confirm external tool target", { rememberable: false });

@@ -481,10 +481,32 @@ function joint(
     },
   };
 }
+it("requires approval for a parent package script until the workspace has its own package.json", async () => {
+  const f = joint("default");
+  const manifest = JSON.stringify({ scripts: { test: "echo test" } });
+  await fs.writeFile(path.join(tempRoot, "package.json"), manifest);
+  expect((await f.run("npm test")).status).toBe("rejected");
+  expect(f.ask).toHaveBeenCalledOnce();
+  expect(f.spawn).not.toHaveBeenCalled();
+
+  await fs.writeFile(path.join(workspace, "package.json"), manifest);
+  expect((await f.run("npm test")).status).toBe("success");
+  expect(f.ask).toHaveBeenCalledOnce();
+  expect(f.spawn).toHaveBeenCalledOnce();
+
+  await fs.mkdir(path.join(workspace, "child"));
+  expect((await f.run("npm test && cd child && npm test")).status).toBe(
+    "rejected",
+  );
+  expect(f.ask).toHaveBeenCalledTimes(2);
+  expect(f.spawn).toHaveBeenCalledOnce();
+});
+
 it.each(["default", "auto-review", "full-access"] as const)(
   "T07 T11 known repository commands and first push in %s",
   async (level) => {
     const f = joint(level);
+    await fs.writeFile(path.join(workspace, "package.json"), "{}");
     await fs.writeFile(path.join(workspace, "build.sh"), "echo build");
     for (const command of [
       "git add file.txt",
@@ -512,6 +534,7 @@ it.each(["default", "auto-review", "full-access"] as const)(
 );
 it("T07 T08 T11 rechecks uncovered test without extending report approval", async () => {
   const f = joint("auto-review");
+  await fs.writeFile(path.join(workspace, "package.json"), "{}");
   f.review.mockImplementationOnce(() => {
     f.remove();
     return Promise.resolve(true);
