@@ -88,3 +88,44 @@
 - **原生 Windows、SSH、真实多工作区。** 附加工作区和跨设备身份只用夹具，见 [2B 验收 5.7](../../2026-12-16-sandbox-boundary/improve-1/05-implementation-acceptance.md#57-未覆盖的范围)。
 - **真实 Git 推送。** T07 只用模拟环境。
 - **重连、旧快照和旧服务。** 浏览器复测只覆盖了刷新。
+
+## 5.7 复审收尾精修补充记录（2026-12-16 – 2026-12-17，`main@78509a97`）
+
+`0dd9fcd7` 和 `539e051d` 经 `f3b63e9a` 合入主分支。随后，`78509a97` 合入沙箱修复 `c5a47650`，补齐了 Grep 重试时的审批检查。
+
+| 编号 | 合入主分支后的行为 |
+| --- | --- |
+| S-3 | 命令默认免审白名单迁回 `permission/default-approval.ts`。Shell 只提供 `simpleSyntax` 等语法事实，由 Permission 判断能否免审。 |
+| P-2 | 按每条包管理器任务的实际工作目录（cwd）检查 `package.json`。只有文件位于工作区内，且命令没有跨包选择参数，任务才有资格免审。 |
+| S-1b | Grep 排队后在持锁状态下复核目标。单个文件变成目录时，按目录重新规划。重试时 `expandedSearch` 标记搜索范围已扩大，递归搜索须单独确认，不能记为长期授权。 |
+| P-6a | Web 和 TUI 的 `Always allow` 提示统一使用 `this session (including subagents)`，明确授权在整个会话内生效，主代理和子代理共享。 |
+| P-6b | Web 审批卡片在 `<ShellCommand />` 下方展示后端返回的目标摘要。若首行重复命令或 `bash(...)` 模式，就去掉首行，保留路径、远端和目标引用。 |
+
+### P-6 编译产物视觉复核（`main@f3b63e9a`）
+
+12 月 16 日 23:38–23:47，在隔离的临时目录中运行编译后的 CLI，使用本地裸仓库、模拟模型和 Orca 内置浏览器（1280 × 800）复核 Web 卡片。首次运行时模拟模型漏读了用户消息，修正测试脚本后换用新目录重跑。下表记录第二次运行的结果。
+
+| 操作 | 观察结果 | 截图 |
+| --- | --- | --- |
+| 在 `main` 执行无参 `git push` | 命令只显示一次，下方列出 `remote.git` 路径和 `refs/heads/main`。 | `01-push-main-target-summary.png` |
+| 拒绝后切到 `dev`，再次执行无参 `git push` | 同一条命令的目标变为 `refs/heads/dev`。两次均只有 `Allow once` 和 `Reject`，拒绝后远端引用未变。 | `02-push-dev-target-summary.png` |
+| 主代理请求写入工作区外的文件 | 主代理卡片提供 `Always allow`。 | `03-main-external-write-always-allow.png` |
+| 子代理请求写入工作区外的文件 | 子代理卡片提供同一按钮，提示与主代理一致。 | `04-subagent-external-write-always-allow.png` |
+
+两张写入卡片的 DOM `title` 均为 “Don't ask again for matching requests in this session (including subagents)”。截图只展示卡片归属和按钮，未捕获原生提示。拒绝后外部目录仍为空。浏览器控制台有 1 条 React DevTools 信息，0 条警告、0 条错误。服务和模拟模型均已停止，临时测试目录已清理。
+
+截图保存在仓库外的 Orca 临时目录 `/Users/hansun025/Library/Application Support/orca/chat-scratch/a69c0be9f25c5d272f3eed36a9c04a0c/main-f3b63e9a-p6-visual/`，后续可能被清理。TUI 文案由 `permission-dialog.unit.test.tsx` 覆盖，本次没有手工操作 TUI。
+
+### 按 KISS 原则保留的现状
+
+本次未给 `recorder.ts` 增加设备号和 inode（`dev`、`ino`）校验，也未继续精简 `PreflightResult` 的其余公开字段。`c5a47650` 已迁移 `tool-results-read.ts` 并移除 `askPattern`，这两项已完成。
+
+### 主分支全量回归（`main@78509a97`）
+
+`pnpm typecheck` 和 `pnpm build` 均通过。三组测试合计 **10,849 项通过，13 项跳过，0 项失败**。
+
+| 测试 | 通过 | 跳过 | 失败 |
+| --- | ---: | ---: | ---: |
+| unit | 6,921 | 0 | 0 |
+| contract | 658 | 0 | 0 |
+| integration | 3,270 | 13 | 0 |
