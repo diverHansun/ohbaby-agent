@@ -1085,11 +1085,7 @@ export function createToolScheduler(
           : undefined;
       if (reviewResult && !prepared.policy.covers(reviewResult)) {
         assertSupportedTargets(reviewResult.current);
-        if (
-          prepared.permissionContext.toolResultsRootDir ||
-          (prepared.permissionContext.singleFileSearch &&
-            reviewResult.current.operations[0]?.type === "directory")
-        )
+        if (prepared.permissionContext.toolResultsRootDir)
           throw new Error("Approved read target changed");
         throw new AdmissionChangedError();
       }

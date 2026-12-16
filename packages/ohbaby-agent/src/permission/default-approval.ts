@@ -1,48 +1,5 @@
 import path from "node:path";
-import type { Node } from "web-tree-sitter";
-import type { ShellCommandAnalysis } from "./types.js";
-
-// Check the original tree before relying on normalized argv (which strips wrappers).
-export function isDefaultApprovalNode(node: Node): boolean {
-  if (node.type === "redirected_statement" && !node.childForFieldName("body"))
-    return false;
-  switch (node.type) {
-    case "program":
-      return node.childCount === 1;
-    case "list":
-      return node.childCount === 3 && node.child(1)?.type === "&&";
-    case "redirected_statement":
-    case "command":
-      return node.children.every((child, i) => {
-        if (!child) return false;
-        switch (node.fieldNameForChild(i)) {
-          case "body":
-          case "name":
-            return true;
-          case "argument":
-            // Path preflight normalizes before resolving symlinks. A parent segment after another component can name a different file.
-            if (/\/\.\.(?:\/|['"]?$)/u.test(child.text)) return false;
-            // The POSIX shell can expand words even when the Bash grammar calls them literal.
-            return (
-              child.type === "raw_string" ||
-              child.type === "string" ||
-              /^[\p{L}\p{N}._/+~-]+$/u.test(child.text)
-            );
-          case "redirect":
-            return (
-              child.type === "file_redirect" &&
-              /^(?:\d*(?:>>?|>\||&>>?)[ \t]*\/dev\/null|\d*>&[ \t]*(?:\d+|-))$/u.test(
-                child.text,
-              )
-            );
-          default:
-            return false;
-        }
-      });
-    default:
-      return false;
-  }
-}
+import type { ShellCommandAnalysis } from "../shell/analysis/types.js";
 
 export function isDefaultApprovalCommand(
   command: ShellCommandAnalysis,

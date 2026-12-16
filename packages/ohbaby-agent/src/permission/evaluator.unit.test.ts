@@ -465,6 +465,17 @@ it.each([
   expect(policy.decision).toMatchObject({ type: "ask", rememberable: false });
   expect(policy.grantKey).toBeUndefined();
 });
+it.each([
+  "npm test -w child",
+  "npm run build --workspace=child",
+  "npm test --workspaces",
+  "bun run test --filter child",
+  "bun run package.json --filter child",
+  "pnpm test -r",
+  "yarn test --recursive",
+])("requires approval for cross-workspace task %s", async (command) => {
+  expect((await bashPolicy(command)).decision.type).toBe("ask");
+});
 it("keeps normal repository task arguments but never remembers a deletion fact", async () => {
   const command = "pnpm test -- --reporter=dot tests/example.test.ts";
   expect((await bashPolicy(command)).decision.type).toBe("allow");

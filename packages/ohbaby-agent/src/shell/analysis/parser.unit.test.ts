@@ -29,18 +29,18 @@ describe("mature shell analysis", () => {
     ["pwd && >/dev/null", "bash"],
     ["cd a && false && cd ..; cat file", "bash"],
   ] as const)(
-    "requires a one-time decision for uncertain syntax in %s",
+    "marks uncertain syntax as incomplete in %s",
     async (source, kind) => {
       expect(await analyzeShellCommand(source, kind)).toMatchObject({
         completeness: "incomplete",
-        defaultApproved: false,
+        simpleSyntax: false,
       });
     },
   );
 
   it("preserves a zsh single-quoted literal filename", async () => {
     expect(await analyzeShellCommand("cat '$FIXTURE'", "zsh")).toMatchObject({
-      defaultApproved: true,
+      simpleSyntax: true,
       commands: [{ pathArgs: ["$FIXTURE"] }],
     });
   });

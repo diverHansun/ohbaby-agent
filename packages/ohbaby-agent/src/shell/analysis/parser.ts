@@ -12,10 +12,6 @@ import { classifyShellCommandDetail } from "../command-classifier.js";
 import { normalizeGitArgs, safeGitMetadata } from "../git-args.js";
 import { extractShellPathFacts } from "../path-args.js";
 import type { ShellKind } from "../preflight.js";
-import {
-  isDefaultApprovalCommand,
-  isDefaultApprovalNode,
-} from "./default-approval.js";
 import { computeShellArityKey } from "./arity.js";
 import type { ShellAnalysisResult, ShellCommandAnalysis } from "./types.js";
 
@@ -233,6 +229,48 @@ function changeDirectory(
     ? undefined
     : path.posix.normalize(path.posix.join(cwd, target));
 }
+// Check the original tree before relying on normalized argv (which strips wrappers).
+function isSimpleShellSyntax(node: Node): boolean {
+  if (node.type === "redirected_statement" && !node.childForFieldName("body"))
+    return false;
+  switch (node.type) {
+    case "program":
+      return node.childCount === 1;
+    case "list":
+      return node.childCount === 3 && node.child(1)?.type === "&&";
+    case "redirected_statement":
+    case "command":
+      return node.children.every((child, i) => {
+        if (!child) return false;
+        switch (node.fieldNameForChild(i)) {
+          case "body":
+          case "name":
+            return true;
+          case "argument":
+            // Path preflight normalizes before resolving symlinks. A parent segment after another component can name a different file.
+            if (/\/\.\.(?:\/|['"]?$)/u.test(child.text)) return false;
+            // The POSIX shell can expand words even when the Bash grammar calls them literal.
+            return (
+              child.type === "raw_string" ||
+              child.type === "string" ||
+              /^[\p{L}\p{N}._/+~-]+$/u.test(child.text)
+            );
+          case "redirect":
+            return (
+              child.type === "file_redirect" &&
+              /^(?:\d*(?:>>?|>\||&>>?)[ \t]*\/dev\/null|\d*>&[ \t]*(?:\d+|-))$/u.test(
+                child.text,
+              )
+            );
+          default:
+            return false;
+        }
+      });
+    default:
+      return false;
+  }
+}
+
 interface WalkContext {
   lastDirectoryChange?: number;
   cwd: string | undefined;
@@ -248,6 +286,7 @@ export async function analyzeShellCommand(
   if (shellKind === "cmd")
     return {
       shellKind,
+      simpleSyntax: false,
       commands: [],
       completeness: "incomplete",
       incompleteReasons: ["cmd has no reliable grammar."],
@@ -274,7 +313,7 @@ export async function analyzeShellCommand(
         context: WalkContext,
         redirects: readonly Node[] = [],
       ): void {
-        simpleSyntax &&= isDefaultApprovalNode(node);
+        simpleSyntax &&= isSimpleShellSyntax(node);
         if (node.type === "list") {
           const or = children(node).some((child) => child.text === "||");
           if (or)
@@ -450,7 +489,10 @@ export async function analyzeShellCommand(
               operation: "execute",
             });
           if (["pnpm", "npm", "yarn", "bun"].includes(root))
-            operations.push({ original: ".", operation: "execute" });
+            operations.push(
+              { original: ".", operation: "execute" },
+              { original: "package.json", operation: "execute" },
+            );
           const gitEnvironment: Record<string, string> = {};
           if (root === "git") {
             const assignments = [
@@ -662,13 +704,8 @@ export async function analyzeShellCommand(
       return {
         shellKind,
         commands,
-        defaultApproved:
-          simpleSyntax &&
-          !reasons.size &&
-          commands.length > 0 &&
-          commands.every((item, i) =>
-            isDefaultApprovalCommand(item, i < commands.length - 1, workdir),
-          ),
+        workdir,
+        simpleSyntax: simpleSyntax && !reasons.size && commands.length > 0,
         completeness: reasons.size ? "incomplete" : "complete",
         incompleteReasons: [...reasons],
       };
