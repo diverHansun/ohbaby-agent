@@ -1,3 +1,9 @@
+import {
+  pathKey,
+  pathFor,
+  type TargetPaths,
+} from "../../utils/path-canonicalize.js";
+import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { cancelledAfterToolReturn, guardToolOutput } from "./output-guard.js";
 import { CallDelivery, ToolDeliveryError } from "./delivery.js";
 import { RunCleanupTracker, type ToolCleanupState } from "./run-cleanup.js";
@@ -230,29 +236,13 @@ function hostResultMetadata(
   return metadata;
 }
 
-function normalizeForBoundary(inputPath: string): string {
-  const resolved = path.resolve(inputPath);
-  const root = path.parse(resolved).root;
-  const withoutTrailingSeparator =
-    resolved.length > root.length ? resolved.replace(/[\\/]+$/u, "") : resolved;
-  return process.platform === "win32"
-    ? withoutTrailingSeparator.toLowerCase()
-    : withoutTrailingSeparator;
-}
-
 export function isOutsideWorkdir(
   workdir: string,
   resolvedPath: string,
+  paths?: TargetPaths,
 ): boolean {
-  const normalizedRoot = normalizeForBoundary(workdir);
-  const normalizedCandidate = normalizeForBoundary(resolvedPath);
-  if (normalizedRoot === normalizedCandidate) {
-    return false;
-  }
-  const relative = path.relative(normalizedRoot, normalizedCandidate);
-  return isOutsideRelativePath(relative);
+  return !containsOrEqualPath(workdir, resolvedPath, paths);
 }
-
 function isOutsideTrustedEnvironment(
   environment: ToolExecutionEnvironment,
   resolvedPath: string,
@@ -262,13 +252,17 @@ function isOutsideTrustedEnvironment(
     return !roots.some(
       (root) =>
         root.kind === "external-read-approved" &&
-        isSameOrInsidePath(resolvedPath, root.path),
+        containsOrEqualPath(root.path, resolvedPath, environment.fs?.paths),
     );
   }
   if (environment.containsTrustedPath?.(resolvedPath) === true) {
     return false;
   }
-  return isOutsideWorkdir(environment.workdir, resolvedPath);
+  return isOutsideWorkdir(
+    environment.workdir,
+    resolvedPath,
+    environment.fs?.paths,
+  );
 }
 
 function isWriteTrustedRootKind(kind: string): boolean {
@@ -281,7 +275,8 @@ function isWriteTrustedRootKind(kind: string): boolean {
 }
 
 function containsWriteTrustedPath(
-  environment: Pick<ToolExecutionEnvironment, "trustedRoots">,
+  environment: Partial<Pick<ToolExecutionEnvironment, "fs">> &
+    Pick<ToolExecutionEnvironment, "trustedRoots">,
   resolvedPath: string,
 ): boolean {
   return (
@@ -290,13 +285,14 @@ function containsWriteTrustedPath(
       .some(
         (root) =>
           isWriteTrustedRootKind(root.kind) &&
-          isSameOrInsidePath(resolvedPath, root.path),
+          containsOrEqualPath(root.path, resolvedPath, environment.fs?.paths),
       ) ?? false
   );
 }
 
 export function isOutsideWriteTrustedEnvironment(
-  environment: Pick<ToolExecutionEnvironment, "trustedRoots" | "workdir">,
+  environment: Partial<Pick<ToolExecutionEnvironment, "fs">> &
+    Pick<ToolExecutionEnvironment, "trustedRoots" | "workdir">,
   resolvedPath: string,
 ): boolean {
   const roots = environment.trustedRoots?.() ?? [];
@@ -304,40 +300,19 @@ export function isOutsideWriteTrustedEnvironment(
     return !roots.some(
       (root) =>
         root.kind === "external-write-approved" &&
-        isSameOrInsidePath(resolvedPath, root.path),
+        containsOrEqualPath(root.path, resolvedPath, environment.fs?.paths),
     );
   }
-  if (!isOutsideWorkdir(environment.workdir, resolvedPath)) return false;
+  if (
+    !isOutsideWorkdir(environment.workdir, resolvedPath, environment.fs?.paths)
+  )
+    return false;
   return !containsWriteTrustedPath(environment, resolvedPath);
 }
 
-function isSamePath(left: string, right: string): boolean {
-  return normalizeForBoundary(left) === normalizeForBoundary(right);
+function isSamePath(left: string, right: string, paths?: TargetPaths): boolean {
+  return pathKey(left, paths) === pathKey(right, paths);
 }
-
-function isOutsideRelativePath(relativePath: string): boolean {
-  return (
-    relativePath === ".." ||
-    relativePath.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relativePath)
-  );
-}
-
-function isSameOrInsidePath(candidatePath: string, rootPath: string): boolean {
-  const normalizedRoot = normalizeForBoundary(rootPath);
-  const normalizedCandidate = normalizeForBoundary(candidatePath);
-  if (normalizedRoot === normalizedCandidate) {
-    return true;
-  }
-  const relative = path.relative(normalizedRoot, normalizedCandidate);
-  return !isOutsideRelativePath(relative);
-}
-
-function isRootPath(inputPath: string): boolean {
-  const resolved = path.resolve(inputPath);
-  return path.dirname(resolved) === resolved;
-}
-
 function getFilePathParam(params: Record<string, unknown>): string | undefined {
   for (const key of ["file_path", "filePath", "path"]) {
     const value = params[key];
@@ -504,7 +479,11 @@ async function canonicalizeForPermission(
   environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string> {
-  const lexical = resolveToolPath(environment.workdir, inputPath);
+  const lexical = resolveToolPath(
+    environment.workdir,
+    inputPath,
+    environment.fs.paths,
+  );
   return environment.fs.targetPath(lexical);
 }
 
@@ -524,14 +503,18 @@ function resolveApprovedAbsolutePath(
   mode: ExternalAccessMode,
   input: { readonly allowDescendants?: boolean } = {},
 ): string | null {
+  const path = pathFor(environment.fs.paths);
   if (!path.isAbsolute(inputPath)) {
     return null;
   }
   const resolved = path.resolve(inputPath);
-  if (isSamePath(resolved, approvedPath)) {
+  if (isSamePath(resolved, approvedPath, environment.fs.paths)) {
     return approvedPath;
   }
-  if (input.allowDescendants && isSameOrInsidePath(resolved, approvedPath)) {
+  if (
+    input.allowDescendants &&
+    containsOrEqualPath(approvedPath, resolved, environment.fs.paths)
+  ) {
     return resolved;
   }
   const isOutsideEnvironment =
@@ -548,6 +531,7 @@ function createExternalReadEnvironment(
   environment: ToolExecutionEnvironment,
   externalReadPath: string,
 ): ToolExecutionEnvironment {
+  const path = pathFor(environment.fs.paths);
   const approvedPath = path.resolve(externalReadPath);
 
   return {
@@ -566,9 +550,13 @@ function createExternalReadEnvironment(
       return environment.resolvePath(inputPath);
     },
     async resolvePathForExisting(inputPath: string): Promise<string> {
-      const target = resolveToolPath(environment.workdir, inputPath);
+      const target = resolveToolPath(
+        environment.workdir,
+        inputPath,
+        environment.fs.paths,
+      );
       const resolved = await environment.fs.realpath(target);
-      if (isSameOrInsidePath(resolved, approvedPath)) {
+      if (containsOrEqualPath(approvedPath, resolved, environment.fs.paths)) {
         return resolved;
       }
       if (isOutsideTrustedEnvironment(environment, resolved)) {
@@ -583,6 +571,7 @@ function createExternalWriteEnvironment(
   environment: ToolExecutionEnvironment,
   externalWritePath: string,
 ): ToolExecutionEnvironment {
+  const path = pathFor(environment.fs.paths);
   const approvedPath = path.resolve(externalWritePath);
 
   return {
@@ -602,7 +591,7 @@ function createExternalWriteEnvironment(
     async resolvePathForExisting(inputPath: string): Promise<string> {
       if (path.isAbsolute(inputPath)) {
         const resolved = await environment.fs.realpath(path.resolve(inputPath));
-        if (isSamePath(resolved, approvedPath)) {
+        if (isSamePath(resolved, approvedPath, environment.fs.paths)) {
           return resolved;
         }
         if (isOutsideWriteTrustedEnvironment(environment, resolved)) {
@@ -614,7 +603,10 @@ function createExternalWriteEnvironment(
     async resolvePathForWrite(inputPath: string): Promise<string> {
       if (path.isAbsolute(inputPath)) {
         const resolved = await environment.fs.targetPath(inputPath);
-        if (!isRootPath(resolved) && isSamePath(resolved, approvedPath)) {
+        if (
+          path.dirname(resolved) !== resolved &&
+          isSamePath(resolved, approvedPath, environment.fs.paths)
+        ) {
           return resolved;
         }
         if (isOutsideWriteTrustedEnvironment(environment, resolved)) {
@@ -1772,6 +1764,7 @@ export function createToolScheduler(
             !isSamePath(
               resource.path,
               prepared.permissionContext.accessIdentity ?? resource.path,
+              environment?.fs.paths,
             ),
         )
       )
@@ -2090,7 +2083,11 @@ export function createToolScheduler(
         environment,
         filePath,
       );
-      const lexical = resolveToolPath(environment.workdir, filePath);
+      const lexical = resolveToolPath(
+        environment.workdir,
+        filePath,
+        environment.fs.paths,
+      );
       const candidate =
         pathParam &&
         supplied !== undefined &&
@@ -2112,7 +2109,15 @@ export function createToolScheduler(
         tool.name === "grep" &&
         !(await environment.fs.stat(canonicalPath).then(
           (stat) => stat.isDirectory(),
-          () => false,
+          (error: unknown) => {
+            if (
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "ENOENT"
+            )
+              return false;
+            throw error;
+          },
         ));
       const directoryDeny =
         pathParam === "path" &&

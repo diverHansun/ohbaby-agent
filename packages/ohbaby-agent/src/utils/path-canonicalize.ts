@@ -2,13 +2,46 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-/** Resolve a native file tool argument before checking boundaries or locking it. */
-export function resolveToolPath(workdir: string, inputPath: string): string {
-  if (inputPath === "~") return os.homedir();
-  if (inputPath.startsWith("~/") || inputPath.startsWith("~\\")) {
-    return path.join(os.homedir(), inputPath.slice(2));
-  }
-  return path.resolve(workdir, inputPath);
+export interface TargetPaths {
+  readonly platform: "win32" | "posix";
+  readonly home: string;
+  readonly caseSensitive: boolean;
+}
+export const localPaths: TargetPaths = {
+  platform: process.platform === "win32" ? "win32" : "posix",
+  get home() {
+    return os.homedir();
+  },
+  caseSensitive: process.platform !== "win32",
+};
+export function pathFor(rules: TargetPaths = localPaths) {
+  return rules.platform === "win32" ? path.win32 : path.posix;
+}
+export function pathKey(
+  value: string,
+  rules: TargetPaths = localPaths,
+): string {
+  const p = pathFor(rules);
+  let key = p.normalize(value);
+  if (key.length > p.parse(key).root.length && key.endsWith(p.sep))
+    key = key.slice(0, -1);
+  return rules.caseSensitive ? key : key.toLowerCase();
+}
+export function resolveToolPath(
+  workdir: string,
+  inputPath: string,
+  rules: TargetPaths = localPaths,
+): string {
+  const p = pathFor(rules);
+  if (inputPath === "~") return rules.home;
+  if (
+    inputPath.startsWith("~/") ||
+    (rules.platform === "win32" && inputPath.startsWith("~\\"))
+  )
+    return p.join(rules.home, inputPath.slice(2));
+  if (rules.platform === "win32" && /^[a-z]:(?![\\/])/iu.test(inputPath))
+    throw new Error("Drive-relative path requires a known drive directory");
+  return p.resolve(workdir, inputPath);
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -162,12 +195,16 @@ async function resourcePath(
 
 /** Only filesystem facts needed to check sandbox boundaries and command paths. */
 export interface PathQueries {
+  readonly id: string;
+  readonly paths: TargetPaths;
   realpath(path: string): Promise<string>;
   targetPath(path: string): Promise<string>;
   stat(path: string): Promise<{ isDirectory(): boolean }>;
 }
 
 export const localPathQueries: PathQueries = {
+  id: "local",
+  paths: localPaths,
   realpath: (path) => fs.realpath(path),
   targetPath: canonicalizePathTarget,
   stat: (path) => fs.stat(path),
@@ -175,13 +212,14 @@ export const localPathQueries: PathQueries = {
 
 export async function externalPermissionAskPattern(
   absolutePath: string,
-  files: Pick<PathQueries, "stat">,
+  files: Pick<PathQueries, "stat" | "paths">,
 ): Promise<string> {
+  const path = pathFor(files.paths);
   try {
     if ((await files.stat(absolutePath)).isDirectory())
       return path.join(absolutePath, "**");
-  } catch {
-    // Missing or unreadable paths fall back to their parent directory.
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
   }
   return path.join(path.dirname(absolutePath), "**");
 }

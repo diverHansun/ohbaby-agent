@@ -479,7 +479,19 @@ export class RunManager {
     try {
       if (preparationSignal?.aborted) cancelPreparation();
       record.abortController.signal.throwIfAborted();
-      const execution = this.deps.execution ?? localExecution;
+      const target =
+        this.deps.execution === undefined
+          ? localExecution
+          : this.deps.execution;
+      if (
+        !target?.fs?.id ||
+        !target.fs.paths ||
+        !target.search?.glob ||
+        !target.search.grep ||
+        !target.process?.spawn
+      )
+        throw new Error("Missing target execution capabilities");
+      const execution = { ...target };
       const sandboxLease = await sandboxManager.acquire(
         {
           contextScopeId: record.options.contextScopeId,

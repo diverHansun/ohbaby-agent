@@ -132,6 +132,8 @@ export type WriteResult = Awaited<ReturnType<typeof writeTextFileAtomic>>;
 
 /** Non-local implementations must preserve the same Node error codes as ExecutionBoundary. */
 export interface WorkspaceFiles {
+  readonly id: string;
+  readonly paths: import("../utils/path-canonicalize.js").TargetPaths;
   realpath(path: string): Promise<string>;
   targetPath(path: string): Promise<string>;
   /** Lock identity only. Never open a file by this key. */

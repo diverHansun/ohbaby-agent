@@ -1,13 +1,10 @@
-export { AdapterRegistry } from "./adapter-registry.js";
 export {
-  SandboxAdapterError,
   SandboxBoundaryError,
   SandboxContextAlreadyExistsError,
   SandboxContextNotFoundError,
 } from "./errors.js";
 export { SandboxManager } from "./manager.js";
 export { normalizeSandboxScope, sandboxScopeKey } from "./scope.js";
-export { HostLocalAdapter } from "./adapters/host-local.js";
 export {
   classifySandboxPath,
   containsOrEqualPath,
@@ -30,15 +27,11 @@ export type {
   PreflightInternalPath,
   PreflightResult,
   PreflightSensitivePath,
-  SandboxAdapter,
-  SandboxAdapterHandle,
-  SandboxAdapterId,
   SandboxAcquireInput,
   SandboxAcquireTarget,
   SandboxCapabilities,
   SandboxContext,
   SandboxContextStatus,
-  SandboxCreateOptions,
   SandboxIsolation,
   SandboxLease,
   SandboxManagerPort,

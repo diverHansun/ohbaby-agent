@@ -1,5 +1,6 @@
+import { pathFor } from "../utils/path-canonicalize.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
-import path from "node:path";
+
 import type {
   Tool,
   ToolExecutionResult,
@@ -180,7 +181,9 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           return true;
         }
         const result = await environment.search.grep({
-          cwd: stats.isDirectory() ? resolvedPath : path.dirname(resolvedPath),
+          cwd: stats.isDirectory()
+            ? resolvedPath
+            : pathFor(environment.fs.paths).dirname(resolvedPath),
           target: resolvedPath,
           fileOnly: stats.isFile(),
           pattern,

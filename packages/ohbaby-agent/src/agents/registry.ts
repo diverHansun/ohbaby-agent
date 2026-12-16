@@ -1,4 +1,4 @@
-import { SUBAGENT_DISABLED_TOOLS } from "../core/tool-scheduler/index.js";
+import { SUBAGENT_DISABLED_TOOLS } from "./tool-availability.js";
 import { loadAgentConfigWithOrigins } from "../config/agents/loaders.js";
 import { BUILTIN_AGENTS } from "./builtin/index.js";
 import { SUBAGENT_ROLES } from "./roles.js";

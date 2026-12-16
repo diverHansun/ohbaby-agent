@@ -86,7 +86,7 @@ function createTestSandboxLease(
   const workdir = `workspace/${scopeKey}`;
 
   return {
-    adapterId: "host-local",
+    fsId: "local",
     capabilities: {
       canExecCommands: true,
       isolation: "none",

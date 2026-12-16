@@ -13,7 +13,7 @@ export function createTestEnvironment(
 ): ToolExecutionEnvironment {
   const fs = input.fs ?? localExecution.fs;
   const resolve = (value: string): string =>
-    resolveToolPath(input.workdir, value);
+    resolveToolPath(input.workdir, value, fs.paths);
   return {
     ...localExecution,
     resolvePath: resolve,
@@ -40,7 +40,7 @@ export function createTestLease(workdir: string): SandboxLease {
   return {
     ...createTestEnvironment({ workdir }),
     retain: () => () => Promise.resolve(),
-    adapterId: "host-local",
+    fsId: "local",
     capabilities: {
       isolation: "none",
       canExecCommands: true,

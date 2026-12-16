@@ -29,9 +29,3 @@ export class SandboxBoundaryError extends IrisError {
     );
   }
 }
-
-export class SandboxAdapterError extends IrisError {
-  constructor(message: string, data?: Record<string, unknown>) {
-    super("SANDBOX_ADAPTER_ERROR", message, data);
-  }
-}

@@ -120,6 +120,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       command,
       detectShellKind(shellPath),
       commandContext.cwd,
+      context.environment?.fs.paths,
     );
     const shellPreflight = await runPreflight({
       files: context.environment?.fs,

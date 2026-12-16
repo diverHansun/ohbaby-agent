@@ -91,6 +91,7 @@ export async function preflightSandboxShellAnalysis(
         fact.original,
         input.workdir,
         input.shellAnalysis.shellKind,
+        files.paths,
       );
       if (!resolvedPath) {
         continue;
@@ -133,7 +134,11 @@ export async function preflightSandboxShellAnalysis(
                 trustedRoots: [root.path],
               }) === "inside",
           )) ||
-        classifySandboxPath({ absolutePath, trustedRoots }) === "outside"
+        classifySandboxPath({
+          absolutePath,
+          trustedRoots,
+          paths: files.paths,
+        }) === "outside"
       ) {
         externalPaths.push({
           absolutePath,
@@ -168,7 +173,12 @@ export async function preflightSandboxShellAnalysis(
 export async function preflightSandboxCommand(
   input: SandboxPreflightInput,
 ): Promise<PreflightResult> {
-  const shell = await analyzeShellCommand(input.command, input.shellKind);
+  const shell = await analyzeShellCommand(
+    input.command,
+    input.shellKind,
+    undefined,
+    input.files?.paths,
+  );
   return preflightSandboxShellAnalysis({
     files: input.files,
     sessionRoots: input.sessionRoots,

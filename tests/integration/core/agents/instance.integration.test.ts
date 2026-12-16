@@ -316,7 +316,7 @@ function sandboxLease(input: SandboxAcquireInput): SandboxLease {
   const scopeKey = sandboxInputScopeKey(input);
   const workdir = `/repo/${scopeKey}`;
   return {
-    adapterId: "host-local",
+    fsId: "local",
     capabilities: {
       canExecCommands: true,
       isolation: "none",

@@ -16,19 +16,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  AdapterRegistry,
-  HostLocalAdapter,
-  SandboxBoundaryError,
-  SandboxManager,
-} from "./index.js";
+import { SandboxBoundaryError, SandboxManager } from "./index.js";
 
 let tempRoot: string;
 
 function createHostLocalManager(): SandboxManager {
-  const registry = new AdapterRegistry();
-  registry.register(new HostLocalAdapter());
-  return new SandboxManager({ adapterRegistry: registry });
+  return new SandboxManager();
 }
 
 describe("Sandbox path boundaries", () => {
@@ -45,7 +38,6 @@ describe("Sandbox path boundaries", () => {
     await fs.mkdir(workdir);
     const manager = createHostLocalManager();
     await manager.createContext("session_1", {
-      adapterId: "host-local",
       workdir,
     });
     const lease = await manager.acquire("session_1");
@@ -71,7 +63,6 @@ describe("Sandbox path boundaries", () => {
     await fs.symlink(outside, path.join(workdir, "linked-outside"), "junction");
     const manager = createHostLocalManager();
     await manager.createContext("session_1", {
-      adapterId: "host-local",
       workdir,
     });
     const lease = await manager.acquire("session_1");
@@ -90,7 +81,6 @@ describe("Sandbox path boundaries", () => {
     await fs.symlink(outside, path.join(workdir, "linked-outside"), "junction");
     const manager = createHostLocalManager();
     await manager.createContext("session_1", {
-      adapterId: "host-local",
       workdir,
     });
     const lease = await manager.acquire("session_1");
@@ -113,7 +103,6 @@ describe("Sandbox path boundaries", () => {
     const realSkillRoot = await fs.realpath(skillRoot);
     const manager = createHostLocalManager();
     await manager.createContext("session_1", {
-      adapterId: "host-local",
       workdir,
     });
     const lease = await manager.acquire("session_1");
@@ -137,7 +126,6 @@ describe("Sandbox path boundaries", () => {
     await fs.mkdir(workdir);
     const manager = createHostLocalManager();
     await manager.createContext("session_1", {
-      adapterId: "host-local",
       workdir,
     });
     const lease = await manager.acquire("session_1");
@@ -161,7 +149,6 @@ describe("Sandbox path boundaries", () => {
     await fs.mkdir(owner);
     const manager = createHostLocalManager();
     await manager.createContext("owner", {
-      adapterId: "host-local",
       workdir: workspace,
     });
     const lease = await manager.acquire("owner");

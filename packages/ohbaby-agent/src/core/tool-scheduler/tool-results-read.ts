@@ -60,7 +60,11 @@ export function createToolResultsReadEnvironment(
 ): ToolExecutionEnvironment {
   let identity: { path: string; dev: number; ino: number } | undefined;
   function resolve(input: string): string {
-    const target = resolveToolPath(environment.workdir, input);
+    const target = resolveToolPath(
+      environment.workdir,
+      input,
+      environment.fs.paths,
+    );
     assertInside(root, target);
     return target;
   }

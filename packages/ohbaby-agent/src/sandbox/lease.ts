@@ -1,4 +1,3 @@
-import path from "node:path";
 import {
   type PathQueries,
   resolveToolPath,
@@ -40,7 +39,7 @@ export function createSandboxLease(input: {
   }
 
   return {
-    adapterId: context.adapterId,
+    fsId: files.id,
     capabilities: context.capabilities,
     contextId: context.contextId,
     contextScopeId: context.contextScopeId,
@@ -50,33 +49,35 @@ export function createSandboxLease(input: {
     workdir: context.workdir,
 
     containsTrustedPath(absolutePath: string): boolean {
-      return trustedRoots.contains(path.resolve(absolutePath));
+      return trustedRoots.contains(absolutePath);
     },
 
     resolvePath(inputPath: string): string {
-      const resolvedPath = resolveToolPath(context.workdir, inputPath);
+      const resolvedPath = resolveToolPath(
+        context.workdir,
+        inputPath,
+        files.paths,
+      );
       return assertTrusted(inputPath, resolvedPath);
     },
 
     async resolvePathForExisting(inputPath: string): Promise<string> {
-      const target = resolveToolPath(context.workdir, inputPath);
+      const target = resolveToolPath(context.workdir, inputPath, files.paths);
       const resolvedPath = await files.realpath(target);
       return assertTrusted(inputPath, resolvedPath);
     },
 
     async resolvePathForWrite(inputPath: string): Promise<string> {
-      const target = resolveToolPath(context.workdir, inputPath);
+      const target = resolveToolPath(context.workdir, inputPath, files.paths);
       const resolvedPath = await files.targetPath(target);
       return assertTrusted(inputPath, resolvedPath);
     },
 
-    resolveCommandContext(options?: CommandContextOptions): CommandContext {
-      return (
-        context.adapter.resolveCommandContext?.(context.handle, options) ?? {
-          cwd: context.workdir,
-          kind: context.adapterId,
-        }
-      );
+    resolveCommandContext(_options?: CommandContextOptions): CommandContext {
+      return {
+        cwd: context.workdir,
+        kind: files.id === "local" ? "host-local" : files.id,
+      };
     },
 
     preflight(command, shellKind): Promise<PreflightResult> {

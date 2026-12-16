@@ -1,10 +1,5 @@
 import { getSourceCleanupState } from "../core/tool-scheduler/source-cleanup.js";
 import { waitForCleanup } from "../core/tool-scheduler/run-cleanup.js";
-import {
-  AdapterRegistry,
-  SandboxManager,
-  type SandboxAdapter,
-} from "../sandbox/index.js";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -607,35 +602,10 @@ describe("shell job cleanup ownership", () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
-  it("retains unconfirmed resource ownership after real sandbox destruction fails, despite confirmed process exit", async () => {
-    const failure = new Error("sandbox adapter still owns physical resources");
+  it("retains unconfirmed resource ownership after environment release fails, despite confirmed process exit", async () => {
+    const failure = new Error("environment still owns physical resources");
     const destroy = vi.fn(() => Promise.reject(failure));
-    const adapter: SandboxAdapter = {
-      id: "release-failure",
-      getCapabilities: () => ({
-        canExecCommands: true,
-        isolation: "none",
-        readOnly: false,
-        supportsGit: false,
-      }),
-      create: (input) => Promise.resolve({ workdir: input.workdir }),
-      destroy,
-    };
-    const adapters = new AdapterRegistry();
-    adapters.register(adapter);
-    const manager = new SandboxManager({
-      adapterRegistry: adapters,
-      drainTimeoutMs: 1,
-    });
-    await manager.createContext("cleanup-test", {
-      adapterId: adapter.id,
-      workdir: "/repo",
-    });
-    const environment = await manager.acquire("cleanup-test");
-    if (!environment.retain) throw new Error("missing sandbox retention");
-    const release = environment.retain();
-    await environment.release();
-    await manager.destroyContext("cleanup-test");
+    const release = destroy;
     const reportCleanupError = vi.fn();
     const registry = new ShellJobRegistry({
       killTree: (): { status: "confirmed" } => ({ status: "confirmed" }),
@@ -663,10 +633,6 @@ describe("shell job cleanup ownership", () => {
     expect(cleanup.confirmed).toBe(false);
     expect(registry.hasActiveWork("root")).toBe(true);
     await expect(registry.dispose()).rejects.toThrow("unconfirmed");
-    // Both APIs are idempotent; neither retries the rejected physical destroy.
-    await release();
-    await manager.destroyContext("cleanup-test");
-    await manager.dispose();
     expect(destroy).toHaveBeenCalledTimes(1);
     expect(
       (await registry.stopByRootRun("root", "owner-ended")).confirmed,

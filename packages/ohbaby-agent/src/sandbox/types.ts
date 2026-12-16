@@ -9,7 +9,7 @@ import type { TrustedRoot, TrustedRootKind } from "./trusted-roots.js";
 
 export type SandboxIsolation = "none" | "worktree" | "container" | "remote";
 export type SandboxContextStatus = "active" | "destroying" | "destroyed";
-export type SandboxAdapterId = string;
+
 export type SandboxPathBoundary = "inside" | "outside";
 
 export type DenylistReason =
@@ -63,7 +63,7 @@ export interface PreflightResult {
 }
 
 export interface SandboxPreflightInput {
-  readonly files?: Pick<PathQueries, "targetPath" | "stat">;
+  readonly files?: Pick<PathQueries, "targetPath" | "stat" | "paths">;
   readonly command: string;
   readonly shellKind: ShellKind;
   readonly sessionRoots?: readonly TrustedRoot[];
@@ -72,7 +72,7 @@ export interface SandboxPreflightInput {
 }
 
 export interface SandboxShellAnalysisPreflightInput {
-  readonly files?: Pick<PathQueries, "targetPath" | "stat">;
+  readonly files?: Pick<PathQueries, "targetPath" | "stat" | "paths">;
   readonly shellAnalysis: ShellAnalysisResult;
   readonly sessionRoots?: readonly TrustedRoot[];
   readonly trustedRoots?: readonly string[];
@@ -87,7 +87,7 @@ export interface SandboxCapabilities {
 }
 
 export interface CommandContext {
-  readonly kind: SandboxAdapterId;
+  readonly kind: string;
   readonly cwd: string;
   readonly env?: Record<string, string>;
   readonly commandPrefix?: readonly string[];
@@ -103,36 +103,12 @@ export interface TrustPathInput {
   readonly source?: string;
 }
 
-export interface SandboxCreateOptions {
-  readonly files?: Pick<PathQueries, "stat">;
-  readonly contextScopeId?: string;
-  readonly scopeKey: string;
-  readonly sessionId: string;
-  readonly workdir: string;
-}
-
-export interface SandboxAdapterHandle {
-  readonly workdir: string;
-  readonly metadata?: Record<string, unknown>;
-}
-
-export interface SandboxAdapter {
-  readonly id: SandboxAdapterId;
-  getCapabilities(handle?: SandboxAdapterHandle): SandboxCapabilities;
-  create(options: SandboxCreateOptions): Promise<SandboxAdapterHandle>;
-  destroy(handle: SandboxAdapterHandle): Promise<void>;
-  resolveCommandContext?(
-    handle: SandboxAdapterHandle,
-    options?: CommandContextOptions,
-  ): CommandContext;
-}
-
 export interface SandboxContext {
   readonly contextId: string;
   readonly contextScopeId?: string;
   readonly scopeKey: string;
   readonly sessionId: string;
-  readonly adapterId: SandboxAdapterId;
+  readonly fsId: string;
   readonly workdir: string;
   readonly capabilities: SandboxCapabilities;
   readonly createdAt: number;
@@ -146,7 +122,7 @@ export interface SandboxLease {
   readonly scopeKey: string;
   readonly sessionId: string;
   readonly contextId: string;
-  readonly adapterId: SandboxAdapterId;
+  readonly fsId: string;
   readonly workdir: string;
   readonly capabilities: SandboxCapabilities;
   containsTrustedPath(absolutePath: string): boolean;
@@ -168,7 +144,6 @@ export interface SandboxScopeIdentity {
 }
 
 export interface SandboxAcquireInput extends SandboxScopeIdentity {
-  readonly adapterId?: SandboxAdapterId;
   readonly workdir?: string;
 }
 
@@ -192,9 +167,6 @@ export interface SandboxManagerOptions {
   readonly initialTrustedRoots?: (
     scope: NormalizedSandboxScope,
   ) => Promise<readonly TrustPathInput[]>;
-  readonly adapterRegistry: {
-    get(adapterId: SandboxAdapterId): SandboxAdapter | undefined;
-  };
   readonly drainTimeoutMs?: number;
   readonly now?: () => number;
   readonly createContextId?: () => string;
@@ -203,6 +175,6 @@ export interface SandboxManagerOptions {
 
 export interface CreateContextOptions {
   readonly files?: PathQueries;
-  readonly adapterId?: SandboxAdapterId;
+
   readonly workdir: string;
 }

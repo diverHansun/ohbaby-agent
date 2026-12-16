@@ -1,5 +1,10 @@
 import path from "node:path";
-import os from "node:os";
+import {
+  localPaths,
+  pathFor,
+  pathKey,
+  type TargetPaths,
+} from "../utils/path-canonicalize.js";
 import {
   localPathQueries,
   type PathQueries,
@@ -12,7 +17,7 @@ import type {
 
 export type ShellKind = "bash" | "zsh" | "sh" | "cmd" | "powershell";
 export interface ShellPreflightInput {
-  readonly files?: Pick<PathQueries, "targetPath">;
+  readonly files?: Pick<PathQueries, "targetPath" | "paths">;
   readonly command: string;
   readonly cwd: string;
   readonly shellAnalysis: ShellAnalysisResult;
@@ -68,9 +73,9 @@ export function shellArgs(
     return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command];
   return ["-lc", command];
 }
-function rootTarget(value: string): boolean {
+function rootTarget(value: string, rules: TargetPaths): boolean {
   return (
-    value === os.homedir() ||
+    pathKey(value, rules) === pathKey(rules.home, rules) ||
     ["/", "/*", "~", "~/", "\\"].includes(value) ||
     /^[A-Za-z]:[\\/]*$/u.test(value)
   );
@@ -78,7 +83,11 @@ function rootTarget(value: string): boolean {
 function reject(message: string): never {
   throw new ShellPreflightError(message);
 }
-function assertPolicy(command: ShellCommandAnalysis, kind: ShellKind): void {
+function assertPolicy(
+  command: ShellCommandAnalysis,
+  kind: ShellKind,
+  rules: TargetPaths,
+): boolean {
   const root = path.win32
     .basename(command.root)
     .toLowerCase()
@@ -92,10 +101,11 @@ function assertPolicy(command: ShellCommandAnalysis, kind: ShellKind): void {
       ["remove-item", "rm", "del", "erase"].includes(root) &&
       lower.includes("-recurse") &&
       lower.includes("-force"));
-  if (destructive && args.some(rootTarget))
+  if (destructive && args.some((value) => rootTarget(value, rules)))
     reject("Command is blacklisted: destructive removal of a root path.");
   if (["format", "shutdown", "reboot", "halt", "poweroff"].includes(root))
     reject(`Command is blacklisted: ${root}.`);
+  return destructive;
 }
 /** Literal facts with an unknown cwd can still protect absolute paths. */
 export function resolveAnalyzedPath(
@@ -103,12 +113,9 @@ export function resolveAnalyzedPath(
   target: string,
   cwd: string,
   kind: ShellKind,
+  paths: TargetPaths = localPaths,
 ): string | undefined {
-  if (
-    command.cwd === undefined &&
-    !path.isAbsolute(target) &&
-    !path.win32.isAbsolute(target)
-  )
+  if (command.cwd === undefined && !pathFor(paths).isAbsolute(target))
     return undefined;
   const workdir =
     command.cwd === undefined
@@ -118,17 +125,20 @@ export function resolveAnalyzedPath(
           workdir: cwd,
           shellKind: kind,
           literal: true,
+          paths,
         }) ?? cwd);
   return resolveSandboxPathArg({
     arg: target,
     workdir,
     shellKind: kind,
     literal: true,
+    paths,
   });
 }
 export async function preflightShellCommand(
   input: ShellPreflightInput,
 ): Promise<ShellPreflightResult> {
+  const rules = input.files?.paths ?? localPaths;
   const analysis = input.shellAnalysis;
   // cmd has no grammar. Retain only direct, unambiguous existing policy patterns.
   if (analysis.shellKind === "cmd") {
@@ -144,7 +154,7 @@ export async function preflightShellCommand(
   }
   const pipelines = new Set<number>();
   for (const command of analysis.commands) {
-    assertPolicy(command, analysis.shellKind);
+    assertPolicy(command, analysis.shellKind, rules);
     if (command.pipelineId !== undefined && DOWNLOADS.has(command.root))
       pipelines.add(command.pipelineId);
     if (
@@ -166,6 +176,7 @@ export async function preflightShellCommand(
         target,
         input.cwd,
         analysis.shellKind,
+        rules,
       );
       return candidate === undefined
         ? undefined
@@ -174,7 +185,7 @@ export async function preflightShellCommand(
     // Only execution facts consume a downloaded file, never its output/path argument.
     if (command.executedScript) {
       const script = await resolve(command.executedScript);
-      if (script && downloaded.has(script))
+      if (script && downloaded.has(pathKey(script, rules)))
         reject(
           "Command downloads a file and executes it in the same shell request.",
         );
@@ -183,12 +194,17 @@ export async function preflightShellCommand(
     for (const target of command.pathArgs) {
       const resolved = await resolve(target);
       if (!resolved) continue;
+      if (
+        assertPolicy(command, analysis.shellKind, rules) &&
+        rootTarget(resolved, rules)
+      )
+        reject("Command is blacklisted: destructive removal of a root path.");
       if (target === command.cdTarget) cdTargets.add(resolved);
       else resolvedPaths.add(resolved);
     }
     for (const target of command.downloadTargets ?? []) {
       const resolved = await resolve(target);
-      if (resolved) downloaded.add(resolved);
+      if (resolved) downloaded.add(pathKey(resolved, rules));
     }
   }
   return { cdTargets: [...cdTargets], resolvedPaths: [...resolvedPaths] };

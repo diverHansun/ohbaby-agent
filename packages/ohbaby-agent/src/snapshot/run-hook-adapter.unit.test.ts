@@ -47,7 +47,7 @@ function sandboxLease(input: {
   readonly workdir: string;
 }): SandboxLease {
   return {
-    adapterId: "host-local",
+    fsId: "local",
     capabilities: {
       canExecCommands: true,
       isolation: "none",

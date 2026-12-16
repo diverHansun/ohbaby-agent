@@ -11,8 +11,6 @@ import {
 } from "../../execution/index.js";
 import path from "node:path";
 import {
-  AdapterRegistry,
-  HostLocalAdapter,
   SandboxManager,
   normalizeSandboxScope,
   type SandboxAcquireTarget,
@@ -130,9 +128,7 @@ export function createHostLocalSandboxManager(
 ): HostLocalSandboxManager {
   let fallbackWorkdir =
     workdir === undefined ? undefined : path.resolve(workdir);
-  const registry = new AdapterRegistry();
-  registry.register(new HostLocalAdapter());
-  const manager = new SandboxManager({ adapterRegistry: registry, ...options });
+  const manager = new SandboxManager(options);
   const operations = new Map<string, Promise<void>>();
   const sessionWorkdirs = new Map<string, string>();
 
@@ -166,7 +162,10 @@ export function createHostLocalSandboxManager(
     const scope = normalizeSandboxScope(input);
     const resolvedWorkdir = await files.targetPath(nextWorkdir);
     const existing = manager.getContext(scope);
-    if (existing && path.resolve(existing.workdir) !== resolvedWorkdir) {
+    if (
+      existing &&
+      (existing.fsId !== files.id || existing.workdir !== resolvedWorkdir)
+    ) {
       if (existing.leaseCount > 0) {
         throw new Error(
           `Cannot change active sandbox workdir for scope: ${scope.scopeKey}`,
@@ -176,7 +175,7 @@ export function createHostLocalSandboxManager(
     }
     await manager.ensureContext(scope, {
       files,
-      adapterId: "host-local",
+
       workdir: resolvedWorkdir,
     });
   }

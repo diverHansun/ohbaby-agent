@@ -1,5 +1,6 @@
 import { TOOL_RESULTS_DIR } from "../paths/session-storage.js";
 import path from "node:path";
+import { pathKey, localPathQueries } from "../utils/path-canonicalize.js";
 import type { PathQueries } from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
 
@@ -19,18 +20,19 @@ export interface TrustedRoot {
   readonly source?: string;
 }
 
-function rootKey(rootPath: string, kind: TrustedRootKind): string {
-  const normalized = path.normalize(path.resolve(rootPath));
-  return `${kind}:${process.platform === "win32" ? normalized.toLowerCase() : normalized}`;
-}
-
 export class TrustedRootRegistry {
   private readonly roots = new Map<string, TrustedRoot>();
 
-  private constructor(private readonly parent?: TrustedRootRegistry) {}
+  private constructor(
+    private readonly files: PathQueries,
+    private readonly parent?: TrustedRootRegistry,
+  ) {}
 
-  static create(canonicalWorkdir: string): TrustedRootRegistry {
-    const roots = new TrustedRootRegistry();
+  static create(
+    canonicalWorkdir: string,
+    files: PathQueries = localPathQueries,
+  ): TrustedRootRegistry {
+    const roots = new TrustedRootRegistry(files);
     roots.addCanonicalRoot({ kind: "workspace", path: canonicalWorkdir });
     return roots;
   }
@@ -40,7 +42,7 @@ export class TrustedRootRegistry {
     initial: readonly TrustedRoot[],
     files: Pick<PathQueries, "targetPath">,
   ): Promise<TrustedRootRegistry> {
-    const lease = new TrustedRootRegistry(this);
+    const lease = new TrustedRootRegistry(this.files, this);
     for (const root of initial) await lease.add(root, files);
     return lease;
   }
@@ -68,7 +70,7 @@ export class TrustedRootRegistry {
         (!systemPath ||
           root.kind === "external-read-approved" ||
           root.kind === "external-write-approved") &&
-        containsOrEqualPath(root.path, absolutePath),
+        containsOrEqualPath(root.path, absolutePath, this.files.paths),
     );
   }
 
@@ -79,9 +81,12 @@ export class TrustedRootRegistry {
   private addCanonicalRoot(root: TrustedRoot): TrustedRoot {
     const resolved = {
       ...root,
-      path: path.resolve(root.path),
+      path: root.path,
     };
-    this.roots.set(rootKey(resolved.path, resolved.kind), resolved);
+    this.roots.set(
+      resolved.kind + ":" + pathKey(root.path, this.files.paths),
+      resolved,
+    );
     return resolved;
   }
 }

@@ -1,4 +1,4 @@
-import { SUBAGENT_DISABLED_TOOLS } from "../core/tool-scheduler/index.js";
+import { SUBAGENT_DISABLED_TOOLS } from "./tool-availability.js";
 import type { AgentToolConfigProvider } from "../core/tool-scheduler/index.js";
 import { AgentRegistry } from "./registry.js";
 import { formatSubagentRoles } from "./roles.js";

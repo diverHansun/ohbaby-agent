@@ -1,6 +1,10 @@
 import { createRequire } from "node:module";
 import path from "node:path";
-import os from "node:os";
+import {
+  localPaths,
+  pathFor,
+  type TargetPaths,
+} from "../../utils/path-canonicalize.js";
 import { fileURLToPath } from "node:url";
 declare const OHBABY_SHELL_GRAMMAR_ASSETS: string | undefined;
 import { Parser, Language, type Node } from "web-tree-sitter";
@@ -111,7 +115,11 @@ function decodePosix(value: string, quoted: boolean): string {
   return output;
 }
 /** Decode only AST-proven literal values; never evaluate shell expressions. */
-function literal(node: Node, kind: ShellKind): string | undefined {
+function literal(
+  node: Node,
+  kind: ShellKind,
+  rules: TargetPaths,
+): string | undefined {
   if (hasDynamic(node) || node.hasError || node.isMissing) return undefined;
   const value = node.text;
   if (kind === "powershell") {
@@ -139,7 +147,7 @@ function literal(node: Node, kind: ShellKind): string | undefined {
           ({ n: "\n", r: "\r", t: "\t", "0": "\0" })[character] ?? character,
       );
     if (node.namedChildCount === 1)
-      return literal(namedChildren(node)[0], kind);
+      return literal(namedChildren(node)[0], kind, rules);
     return undefined;
   }
   if (node.type === "raw_string") return value.slice(1, -1);
@@ -152,9 +160,9 @@ function literal(node: Node, kind: ShellKind): string | undefined {
     return undefined;
   if (node.type === "string") return decodePosix(value.slice(1, -1), true);
   if (node.type === "word" && value.startsWith("~")) {
-    if (value === "~") return os.homedir();
+    if (value === "~") return rules.home;
     if (!value.startsWith("~/")) return undefined;
-    return path.join(os.homedir(), decodePosix(value.slice(2), false));
+    return pathFor(rules).join(rules.home, decodePosix(value.slice(2), false));
   }
   if (node.type === "word" || node.type === "number")
     return decodePosix(value, false);
@@ -166,13 +174,13 @@ function literal(node: Node, kind: ShellKind): string | undefined {
       )
     )
       return undefined;
-    const parts = fragments.map((child) => literal(child, kind));
+    const parts = fragments.map((child) => literal(child, kind, rules));
     return parts.every((part) => part !== undefined)
       ? parts.join("")
       : undefined;
   }
   if (node.type === "command_name" && node.namedChildCount === 1)
-    return literal(namedChildren(node)[0], kind);
+    return literal(namedChildren(node)[0], kind, rules);
   return undefined;
 }
 function unwrap(tokens: readonly string[]): {
@@ -234,6 +242,7 @@ export async function analyzeShellCommand(
   command: string,
   shellKind: ShellKind,
   workdir?: string,
+  rules: TargetPaths = localPaths,
 ): Promise<ShellAnalysisResult> {
   if (shellKind === "cmd")
     return {
@@ -364,7 +373,7 @@ export async function analyzeShellCommand(
           const values: (string | undefined)[] = [];
           const rawTokens: string[] = [];
           for (let i = 0; i < nodes.length; i += 1) {
-            const value = literal(nodes[i], shellKind);
+            const value = literal(nodes[i], shellKind, rules);
             const gap =
               i > 0
                 ? command.slice(nodes[i - 1].endIndex, nodes[i].startIndex)
@@ -435,7 +444,7 @@ export async function analyzeShellCommand(
                   )
                 : destination;
             const target = targetNode
-              ? literal(targetNode, shellKind)
+              ? literal(targetNode, shellKind, rules)
               : undefined;
             const operator = children(redirect).find(
               (child) => !child.isNamed,

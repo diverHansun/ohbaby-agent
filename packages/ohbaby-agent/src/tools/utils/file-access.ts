@@ -71,7 +71,11 @@ export function withFileAccess(
       // This permissive identity lookup tolerates targets created by predecessors.
       // Search uses a conservative tree until its actual position in the batch.
       const environment = requireEnvironment(context);
-      const lexical = resolveToolPath(environment.workdir, value);
+      const lexical = resolveToolPath(
+        environment.workdir,
+        value,
+        environment.fs.paths,
+      );
       return [
         resource(
           await environment.fs.resourcePath(lexical),

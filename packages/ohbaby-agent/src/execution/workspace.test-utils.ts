@@ -68,6 +68,8 @@ export function redirectedFiles(
     return backing + value.slice(workdir.length);
   }
   return {
+    id: backing,
+    paths: localFiles.paths,
     realpath: async (value): Promise<string> => {
       await localFiles.realpath(target(value));
       return value;

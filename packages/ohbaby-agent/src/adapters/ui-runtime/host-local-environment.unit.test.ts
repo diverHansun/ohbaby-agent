@@ -29,7 +29,11 @@ describe("createHostLocalEnvironment", () => {
     cleanupDirectories.push(home);
     vi.spyOn(os, "homedir").mockReturnValue(home);
     const environment = createHostLocalEnvironment(home);
-    for (const value of ["~", "~/", "~\\"]) {
+    for (const value of [
+      "~",
+      "~/",
+      ...(process.platform === "win32" ? ["~\\"] : []),
+    ]) {
       expect(environment.resolvePath(value)).toBe(environment.workdir);
     }
     expect(environment.resolvePath("./~")).toBe(
@@ -153,7 +157,7 @@ describe("createHostLocalSandboxManager", () => {
     const lease = await manager.acquire("session_1");
 
     expect(lease).toMatchObject({
-      adapterId: "host-local",
+      fsId: "local",
       sessionId: "session_1",
       workdir: await realpath(workdir),
     });

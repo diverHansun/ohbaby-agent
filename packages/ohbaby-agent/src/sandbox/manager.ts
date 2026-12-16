@@ -1,9 +1,9 @@
-import path from "node:path";
+import { verifyWorkdir } from "../execution/workdir.js";
 import {
   localPathQueries,
   type PathQueries,
 } from "../utils/path-canonicalize.js";
-import { SandboxAdapterError } from "./errors.js";
+
 import {
   SandboxContextAlreadyExistsError,
   SandboxContextNotFoundError,
@@ -26,7 +26,6 @@ import type {
   SandboxScopeInput,
 } from "./types.js";
 
-const DEFAULT_ADAPTER_ID = "host-local";
 const DEFAULT_DRAIN_TIMEOUT_MS = 1_000;
 
 function randomId(prefix: string): string {
@@ -62,7 +61,7 @@ export class SandboxManager implements SandboxManagerPort {
   private disposed = false;
   private disposePromise: Promise<void> | undefined;
 
-  constructor(private readonly options: SandboxManagerOptions) {
+  constructor(private readonly options: SandboxManagerOptions = {}) {
     this.drainTimeoutMs = options.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS;
     this.now = options.now ?? Date.now;
     this.createContextId =
@@ -92,36 +91,23 @@ export class SandboxManager implements SandboxManagerPort {
       settleCreate = resolve;
     });
     this.pendingCreateSettlements.set(scope.scopeKey, createSettlement);
-    const adapterId = options.adapterId ?? DEFAULT_ADAPTER_ID;
     try {
-      const adapter = this.options.adapterRegistry.get(adapterId);
-      if (!adapter) {
-        throw new SandboxAdapterError(
-          `Sandbox adapter not found: ${adapterId}`,
-          {
-            adapterId,
-          },
-        );
-      }
       const files = options.files ?? localPathQueries;
-      const handle = await adapter.create({
-        files,
-        contextScopeId: scope.contextScopeId,
-        scopeKey: scope.scopeKey,
-        sessionId: scope.sessionId,
-        workdir: path.resolve(options.workdir),
+      const workdir = await verifyWorkdir(options.workdir, files);
+      const capabilities = freezeCapabilities({
+        isolation: "none",
+        readOnly: false,
+        canExecCommands: true,
+        supportsGit: true,
       });
-      const workdir = await files.targetPath(handle.workdir);
-      const capabilities = freezeCapabilities(adapter.getCapabilities(handle));
-      const trustedRoots = TrustedRootRegistry.create(workdir);
+      const trustedRoots = TrustedRootRegistry.create(workdir, files);
       const context: InternalSandboxContext = {
-        adapter,
-        adapterId,
+        fsId: files.id,
         capabilities,
         contextId: this.createContextId(),
         contextScopeId: scope.contextScopeId,
         createdAt: this.now(),
-        handle: { ...handle, workdir },
+
         leaseCount: 0,
         scopeKey: scope.scopeKey,
         sessionId: scope.sessionId,
@@ -151,6 +137,12 @@ export class SandboxManager implements SandboxManagerPort {
     const scope = normalizeSandboxScope(input);
     const existing = this.contexts.get(scope.scopeKey);
     if (existing?.status === "active") {
+      const files = options.files ?? localPathQueries;
+      if (
+        existing.fsId !== files.id ||
+        existing.workdir !== (await verifyWorkdir(options.workdir, files))
+      )
+        throw new Error("Sandbox target changed");
       return snapshotContext(existing);
     }
 
@@ -171,9 +163,10 @@ export class SandboxManager implements SandboxManagerPort {
   ): Promise<SandboxLease> {
     const scope = normalizeSandboxScope(input);
     const context = this.activeContext(scope.scopeKey);
+    if (context.fsId !== files.id) throw new Error("Filesystem changed");
 
     let trustedRoots = context.trustedRoots;
-    if (this.options.initialTrustedRoots) {
+    if (files.id === "local" && this.options.initialTrustedRoots) {
       try {
         const initial = await this.options.initialTrustedRoots(scope);
         trustedRoots = await trustedRoots.withInitialRoots(initial, files);
@@ -330,9 +323,7 @@ export class SandboxManager implements SandboxManagerPort {
     }
     if (this.contexts.get(context.scopeKey) === context)
       this.contexts.delete(context.scopeKey);
-    const operation = Promise.resolve().then(() =>
-      context.adapter.destroy(context.handle),
-    );
+    const operation = Promise.resolve();
     this.physicalDestruction.set(context, operation);
     return operation;
   }
