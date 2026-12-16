@@ -264,8 +264,8 @@ describe("ToolScheduler", () => {
     );
     const sandbox = createHostLocalSandboxManager(workspace);
     const [a, b] = await Promise.all([
-      sandbox.acquire("A"),
-      sandbox.acquire("B"),
+      sandbox.prepare("A"),
+      sandbox.prepare("B"),
     ]);
     const ask = vi.fn<PermissionPort["ask"]>().mockResolvedValue("reject");
     const { scheduler } = createScheduler({
@@ -319,7 +319,6 @@ describe("ToolScheduler", () => {
         "B",
       ]);
     } finally {
-      await Promise.all([a.release(), b.release()]);
       await sandbox.dispose();
       await fs.rm(workspace, { recursive: true, force: true });
     }
@@ -1541,7 +1540,7 @@ describe("ToolScheduler", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it("promotes external directory always approvals into trusted read roots", async () => {
+  it("keeps external directory approvals out of trusted read roots", async () => {
     const tempRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "ohbaby-scheduler-trust-"),
     );
@@ -1591,11 +1590,7 @@ describe("ToolScheduler", () => {
         status: "success",
       });
 
-      expect(trustPath).toHaveBeenCalledWith({
-        kind: "external-approved",
-        path: path.resolve(outside),
-        source: "external_directory_shell",
-      });
+      expect(trustPath).not.toHaveBeenCalled();
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true });
     }
@@ -1690,11 +1685,7 @@ describe("ToolScheduler", () => {
     });
 
     expect(permission.ask).not.toHaveBeenCalled();
-    expect(trustPath).toHaveBeenCalledWith({
-      kind: "external-approved",
-      path: path.resolve("D:/outside"),
-      source: "external_directory_shell",
-    });
+    expect(trustPath).not.toHaveBeenCalled();
   });
 
   it("allows full-access writes after an external read without asking", async () => {
@@ -1835,7 +1826,7 @@ describe("ToolScheduler", () => {
               candidate.startsWith(realTrustedRoot),
             trustedRoots: () => [
               {
-                kind: "external-write-approved",
+                kind: "skill-output",
                 path: realTrustedRoot,
                 source: "external_directory_shell",
               },
@@ -3264,7 +3255,7 @@ describe("ToolScheduler", () => {
       await fs.mkdir(workspace);
       await fs.mkdir(outside);
       const sandbox = createHostLocalSandboxManager(workspace);
-      const environment = await sandbox.acquire("session_1");
+      const environment = await sandbox.prepare("session_1");
       const permissionState = createPermissionState({
         bus: createBus(),
         initialLevel: "full-access",
@@ -3338,7 +3329,6 @@ describe("ToolScheduler", () => {
         ]);
         expect(permissionState.getSessionRules("session_1")).toEqual([]);
       } finally {
-        await environment.release();
         await sandbox.dispose();
         await fs.rm(tempRoot, { recursive: true, force: true });
       }

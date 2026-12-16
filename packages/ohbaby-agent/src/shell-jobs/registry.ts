@@ -74,6 +74,8 @@ export interface ShellJobStartInput {
   readonly signal?: AbortSignal;
   /** Called once the reservation is committed and registry owns the release. */
   readonly onReserved?: () => void;
+  /** Revalidate after the asynchronous reservation, before synchronously spawning. */
+  readonly beforeSpawn?: () => Promise<void>;
   readonly spawn: () => ProcessHandle;
   readonly owner?: ToolExecutionOwner;
   readonly release?: () => void | Promise<void>;
@@ -312,6 +314,10 @@ export class ShellJobRegistry {
     try {
       cancelledBeforeSpawn = input.signal?.aborted === true || rejected();
       assertAdmitted();
+      if (input.beforeSpawn) {
+        await input.beforeSpawn();
+        assertAdmitted();
+      }
       handle = input.spawn();
     } catch (error) {
       cancelledBeforeSpawn ||= input.signal?.aborted === true;
@@ -449,32 +455,35 @@ export class ShellJobRegistry {
       waiters: new Set(),
     };
     this.unspawnedJobs.set(jobId, pending);
-    await this.persistUnspawned(pending, {
-      status: cancelled ? "cancelled" : "failed",
-      stopReason: cancelled
-        ? input.signal?.aborted
-          ? "user"
-          : "owner-ended"
-        : null,
-      error: cancelled
-        ? null
-        : error instanceof Error
-          ? error.message
-          : String(error),
-      cleanup: "confirmed",
-      outputComplete: true,
-      noticeState: input.background && !cancelled ? "pending" : "suppressed",
-      resultReadyAt: Date.now(),
-    });
     try {
-      await input.release?.();
-      pending.releaseComplete = true;
-      await this.persistUnspawned(pending, {});
-    } catch (releaseError) {
+      await this.persistUnspawned(pending, {
+        status: cancelled ? "cancelled" : "failed",
+        stopReason: cancelled
+          ? input.signal?.aborted
+            ? "user"
+            : "owner-ended"
+          : null,
+        error: cancelled
+          ? null
+          : error instanceof Error
+            ? error.message
+            : String(error),
+        cleanup: "confirmed",
+        outputComplete: true,
+        noticeState: input.background && !cancelled ? "pending" : "suppressed",
+        resultReadyAt: Date.now(),
+      });
+    } finally {
       try {
-        input.reportCleanupError?.(releaseError);
-      } catch {
-        /* Observer does not own cleanup. */
+        await input.release?.();
+        pending.releaseComplete = true;
+        await this.persistUnspawned(pending, {});
+      } catch (releaseError) {
+        try {
+          input.reportCleanupError?.(releaseError);
+        } catch {
+          /* Observer does not own cleanup. */
+        }
       }
     }
   }
@@ -910,7 +919,7 @@ export class ShellJobRegistry {
     return {
       confirmed: false,
       settled: Promise.all(waiting).then(() => undefined),
-      cancelWait: () => {
+      cancelWait: (): void => {
         for (const remove of removers) remove();
       },
     };

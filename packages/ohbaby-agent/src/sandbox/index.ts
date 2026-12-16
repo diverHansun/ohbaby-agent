@@ -1,13 +1,10 @@
-export { AdapterRegistry } from "./adapter-registry.js";
 export {
-  SandboxAdapterError,
   SandboxBoundaryError,
   SandboxContextAlreadyExistsError,
   SandboxContextNotFoundError,
 } from "./errors.js";
 export { SandboxManager } from "./manager.js";
 export { normalizeSandboxScope, sandboxScopeKey } from "./scope.js";
-export { HostLocalAdapter } from "./adapters/host-local.js";
 export {
   classifySandboxPath,
   containsOrEqualPath,
@@ -30,17 +27,14 @@ export type {
   PreflightInternalPath,
   PreflightResult,
   PreflightSensitivePath,
-  SandboxAdapter,
-  SandboxAdapterHandle,
-  SandboxAdapterId,
   SandboxAcquireInput,
   SandboxAcquireTarget,
   SandboxCapabilities,
   SandboxContext,
   SandboxContextStatus,
-  SandboxCreateOptions,
   SandboxIsolation,
-  SandboxLease,
+  SessionBoundary,
+  SessionEnvironment,
   SandboxManagerPort,
   SandboxManagerOptions,
   SandboxPathBoundary,
@@ -52,3 +46,28 @@ export type {
 } from "./types.js";
 export type { NormalizedSandboxScope } from "./scope.js";
 export type { TrustedRoot, TrustedRootKind } from "./trusted-roots.js";
+export {
+  sensitiveResources,
+  classifyResources,
+  type SensitiveHit,
+  type SensitiveResources,
+  type SensitiveLocations,
+} from "./denylist.js";
+export { searchFilter, type SearchScope, type SearchFilter } from "./search.js";
+export {
+  inspectGit,
+  redactGit,
+  type GitQuery,
+  type GitReader,
+  type GitTarget,
+} from "./git.js";
+export {
+  inspectBoundary,
+  recheckBoundary,
+  currentRoots,
+  coveringRoots,
+  type OperationInput,
+  type OperationFact,
+  type BoundaryFacts,
+  type BoundaryReview,
+} from "./facts.js";

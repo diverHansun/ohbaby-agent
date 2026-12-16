@@ -1,10 +1,15 @@
 import { createRequire } from "node:module";
 import path from "node:path";
-import os from "node:os";
+import {
+  localPaths,
+  pathFor,
+  type TargetPaths,
+} from "../../utils/path-canonicalize.js";
 import { fileURLToPath } from "node:url";
 declare const OHBABY_SHELL_GRAMMAR_ASSETS: string | undefined;
 import { Parser, Language, type Node } from "web-tree-sitter";
 import { classifyShellCommandDetail } from "../command-classifier.js";
+import { normalizeGitArgs, safeGitMetadata } from "../git-args.js";
 import { extractShellPathFacts } from "../path-args.js";
 import type { ShellKind } from "../preflight.js";
 import {
@@ -111,7 +116,11 @@ function decodePosix(value: string, quoted: boolean): string {
   return output;
 }
 /** Decode only AST-proven literal values; never evaluate shell expressions. */
-function literal(node: Node, kind: ShellKind): string | undefined {
+function literal(
+  node: Node,
+  kind: ShellKind,
+  rules: TargetPaths,
+): string | undefined {
   if (hasDynamic(node) || node.hasError || node.isMissing) return undefined;
   const value = node.text;
   if (kind === "powershell") {
@@ -139,7 +148,7 @@ function literal(node: Node, kind: ShellKind): string | undefined {
           ({ n: "\n", r: "\r", t: "\t", "0": "\0" })[character] ?? character,
       );
     if (node.namedChildCount === 1)
-      return literal(namedChildren(node)[0], kind);
+      return literal(namedChildren(node)[0], kind, rules);
     return undefined;
   }
   if (node.type === "raw_string") return value.slice(1, -1);
@@ -152,9 +161,9 @@ function literal(node: Node, kind: ShellKind): string | undefined {
     return undefined;
   if (node.type === "string") return decodePosix(value.slice(1, -1), true);
   if (node.type === "word" && value.startsWith("~")) {
-    if (value === "~") return os.homedir();
+    if (value === "~") return rules.home;
     if (!value.startsWith("~/")) return undefined;
-    return path.join(os.homedir(), decodePosix(value.slice(2), false));
+    return pathFor(rules).join(rules.home, decodePosix(value.slice(2), false));
   }
   if (node.type === "word" || node.type === "number")
     return decodePosix(value, false);
@@ -166,13 +175,13 @@ function literal(node: Node, kind: ShellKind): string | undefined {
       )
     )
       return undefined;
-    const parts = fragments.map((child) => literal(child, kind));
+    const parts = fragments.map((child) => literal(child, kind, rules));
     return parts.every((part) => part !== undefined)
       ? parts.join("")
       : undefined;
   }
   if (node.type === "command_name" && node.namedChildCount === 1)
-    return literal(namedChildren(node)[0], kind);
+    return literal(namedChildren(node)[0], kind, rules);
   return undefined;
 }
 function unwrap(tokens: readonly string[]): {
@@ -234,6 +243,7 @@ export async function analyzeShellCommand(
   command: string,
   shellKind: ShellKind,
   workdir?: string,
+  rules: TargetPaths = localPaths,
 ): Promise<ShellAnalysisResult> {
   if (shellKind === "cmd")
     return {
@@ -364,7 +374,7 @@ export async function analyzeShellCommand(
           const values: (string | undefined)[] = [];
           const rawTokens: string[] = [];
           for (let i = 0; i < nodes.length; i += 1) {
-            const value = literal(nodes[i], shellKind);
+            const value = literal(nodes[i], shellKind, rules);
             const gap =
               i > 0
                 ? command.slice(nodes[i - 1].endIndex, nodes[i].startIndex)
@@ -398,8 +408,78 @@ export async function analyzeShellCommand(
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;
           if (effective.cwdUnknown)
             reasons.add("Wrapper changes the execution cwd.");
-          const facts = extractShellPathFacts({ root, tokens: safe.tokens });
+          const { gitWrites, ...facts } = extractShellPathFacts({
+            root,
+            tokens: safe.tokens,
+          });
           const paths = [...facts.pathArgs];
+          const operations: {
+            original: string;
+            operation: import("./types.js").ShellPathOperation;
+            redirect?: boolean;
+          }[] = paths.map((original, index) => ({
+            original,
+            operation:
+              original === facts.executedScript
+                ? "execute"
+                : gitWrites?.includes(original) ||
+                    facts.downloadTargets?.includes(original) ||
+                    [
+                      "tee",
+                      "touch",
+                      "rm",
+                      "rmdir",
+                      "mkdir",
+                      "mv",
+                      "move",
+                      "chmod",
+                      "chown",
+                      "set-content",
+                      "add-content",
+                      "remove-item",
+                      "new-item",
+                    ].includes(root) ||
+                    (["cp", "copy", "copy-item"].includes(root) &&
+                      index === paths.length - 1)
+                  ? "write"
+                  : "read",
+          }));
+          if (facts.executedScript && !paths.includes(facts.executedScript))
+            operations.unshift({
+              original: facts.executedScript,
+              operation: "execute",
+            });
+          if (["pnpm", "npm", "yarn", "bun"].includes(root))
+            operations.push({ original: ".", operation: "execute" });
+          const gitEnvironment: Record<string, string> = {};
+          if (root === "git") {
+            const assignments = [
+              ...namedChildren(node)
+                .filter((n) => n.type === "variable_assignment")
+                .map((n) => n.text),
+              ...rawTokens.slice(0, rawTokens.length - effective.tokens.length),
+            ];
+            for (const value of assignments) {
+              const match = /^(GIT_\w+|HOME|XDG_CONFIG_HOME)=(.*)$/u.exec(
+                value,
+              );
+              if (match)
+                gitEnvironment[match[1]] = match[2].replace(
+                  /^(['"])(.*)\1$/u,
+                  "$2",
+                );
+            }
+            const args = effective.tokens.slice(1);
+            const globals = args.slice(
+              0,
+              args.length - normalizeGitArgs(args).length,
+            );
+            if (!safeGitMetadata(globals, gitEnvironment))
+              reasons.add("Unsafe Git metadata selectors.");
+            if (facts.incompleteGit)
+              reasons.add("Git path effects cannot be determined.");
+          }
+
           const redirectNodes = [
             ...redirects,
             ...node
@@ -411,7 +491,7 @@ export async function analyzeShellCommand(
                 ).filter((child) => child.type === "redirection")
               : []),
           ];
-          let writesFiles = false;
+          let writesFiles = !!gitWrites?.length;
           for (const redirect of redirectNodes) {
             if (redirect.type === "heredoc_redirect") {
               if (hasDynamic(redirect))
@@ -435,7 +515,7 @@ export async function analyzeShellCommand(
                   )
                 : destination;
             const target = targetNode
-              ? literal(targetNode, shellKind)
+              ? literal(targetNode, shellKind, rules)
               : undefined;
             const operator = children(redirect).find(
               (child) => !child.isNamed,
@@ -469,8 +549,14 @@ export async function analyzeShellCommand(
                     child.type === "file_redirection_operator" &&
                     child.text.includes(">"),
                 ));
-            if (target !== undefined) paths.push(target);
-            else if (targetNode)
+            if (target !== undefined) {
+              paths.push(target);
+              operations.push({
+                original: target,
+                ...(root === "git" ? { redirect: true } : {}),
+                operation: redirect.text.includes(">") ? "write" : "read",
+              });
+            } else if (targetNode)
               reasons.add("Redirection destination is dynamic.");
           }
           if (
@@ -493,6 +579,8 @@ export async function analyzeShellCommand(
             reasons.add("Directory change cannot be determined reliably.");
           commands.push({
             source: node.text,
+            operations,
+            ...(root === "git" ? { gitEnvironment } : {}),
             tokens: effective.tokens,
             root,
             ...facts,

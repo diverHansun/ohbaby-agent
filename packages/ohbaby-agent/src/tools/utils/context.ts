@@ -10,6 +10,8 @@ export function requireEnvironment(
 ): ToolExecutionEnvironment {
   if (!context.environment)
     throw new Error("File access requires a tool execution environment");
+  if (!context.environment.fs?.id || !context.environment.fs.paths)
+    throw new Error("Missing filesystem identity or path rules");
   return context.environment;
 }
 

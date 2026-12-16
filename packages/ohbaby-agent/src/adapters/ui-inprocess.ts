@@ -4895,7 +4895,7 @@ export function createInProcessUiBackendClient(
               access,
             );
             guard();
-            restoreConfirmations.consume(
+            const confirmed = restoreConfirmations.consume(
               undoPlan(sessionId, cut, items),
               input,
             );
@@ -4906,6 +4906,7 @@ export function createInProcessUiBackendClient(
               () =>
                 commitUndo(db, input, promptScopeKey, cut, timestamp(), guard),
               options.logger,
+              confirmed,
             );
           },
           options.logger,
@@ -5131,7 +5132,7 @@ export function createInProcessUiBackendClient(
                   (preview.conflicts.length || preview.unavailable.length)
                 )
                   throw rewindConflict();
-                restoreConfirmations.consume(
+                const confirmed = restoreConfirmations.consume(
                   rewindPlan(db, cut, { preview, items }),
                   input,
                 );
@@ -5143,6 +5144,7 @@ export function createInProcessUiBackendClient(
                   access,
                   commit,
                   options.logger,
+                  confirmed,
                 );
               },
               options.logger,

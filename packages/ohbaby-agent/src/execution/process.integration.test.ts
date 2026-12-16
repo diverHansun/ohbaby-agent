@@ -331,3 +331,60 @@ it("T8 keeps draining after both output shutdown and its error observer throw", 
   await f.registry.dispose();
   expect(f.release).toHaveBeenCalledOnce();
 });
+
+it("B1 rejects missing process capabilities before Bash preparation or host spawn", async () => {
+  const f = new BashFixture();
+  await expect(
+    f.bash.execute(
+      { command: "echo fixture" },
+      {
+        ...f.context,
+        environment: { ...f.environment, process: {} as WorkspaceProcess },
+      },
+    ),
+  ).rejects.toThrow("Missing target command capabilities");
+  expect(f.preflight).not.toHaveBeenCalled();
+  expect(f.spawn).not.toHaveBeenCalled();
+  expect(f.retain).not.toHaveBeenCalled();
+  await f.registry.dispose();
+});
+
+it("B8 releases the original job reference after replacing the same scope", async () => {
+  const f = new BashFixture();
+  const { createHostLocalSandboxManager } =
+    await import("../adapters/ui-runtime/host-local-environment.js");
+  const manager = createHostLocalSandboxManager(process.cwd());
+  const scope = { sessionId: "session", workdir: process.cwd() };
+  const nextRelease = vi.fn();
+  try {
+    const old = await manager.prepare(scope, f.environment);
+    const running = f.bash.execute(
+      { command: "echo old" },
+      { ...f.context, environment: old },
+    );
+    await vi.waitFor(() => {
+      expect(f.child.observe).toHaveBeenCalledOnce();
+    });
+    await manager.destroyContext(scope);
+    const next = await manager.prepare(scope, {
+      ...f.environment,
+      retain: () => nextRelease,
+    });
+    if (!next.retain) throw new Error("Missing replacement retain");
+    const release = next.retain();
+    expect(old.scopeKey).toBe(next.scopeKey);
+    expect(() => old.assertCurrent?.()).toThrow();
+    f.child.probeTree.mockReturnValue("stopped");
+    f.child.events.exit(0, null);
+    f.child.events.close(0, null);
+    await running;
+    await f.registry.dispose();
+    expect(f.release).toHaveBeenCalledOnce();
+    expect(nextRelease).not.toHaveBeenCalled();
+    expect(() => next.assertCurrent?.()).not.toThrow();
+    await release();
+    expect(nextRelease).toHaveBeenCalledOnce();
+  } finally {
+    await manager.dispose();
+  }
+});

@@ -17,56 +17,15 @@ import {
 import { toToolExecutionEnvironment } from "../runtime/run-manager/worker.js";
 import { createInMemoryStreamBridge } from "../runtime/stream-bridge/index.js";
 import { sandboxScopeKey } from "../sandbox/index.js";
-import { createTestLease } from "./testing.js";
+import { createTestSessionEnvironment } from "./testing.js";
 import {
   localExecution,
   localFiles,
   type ToolExecutionEnvironment,
 } from "./index.js";
 
-let root: string;
-beforeEach(async () => {
-  root = await fs.realpath(
-    await fs.mkdtemp(path.join(os.tmpdir(), "execution-local-")),
-  );
-});
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await fs.rm(root, { recursive: true, force: true });
-});
-
-it("T1 takes cwd only for standalone local defaults and rejects invalid run leases", () => {
-  const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
-  const implicit = createHostLocalEnvironment();
-  const explicit = createHostLocalEnvironment(path.join(root, "explicit"));
-  const calls = cwd.mock.calls.length;
-  cwd.mockRestore();
-  expect(calls).toBe(1);
-  expect(implicit.resolveCommandContext().cwd).toBe(root);
-  expect(explicit.workdir).toBe(path.join(root, "explicit"));
-  expect(() =>
-    toToolExecutionEnvironment(createTestLease(root), undefined),
-  ).toThrow(/workspace capabilities/u);
-  for (const lease of [undefined, createTestLease("")]) {
-    expect(() => toToolExecutionEnvironment(lease, localExecution)).toThrow(
-      /valid sandbox lease/u,
-    );
-  }
-});
-
-it("T1 gives primary and child runs separate working directories and retained lifetimes", async () => {
-  const sandboxManager = createHostLocalSandboxManager(root);
-  const release = vi.spyOn(sandboxManager, "release");
-  const execution = {
-    ...localExecution,
-    fs: {
-      ...localFiles,
-      realpath: vi.fn(localFiles.realpath.bind(localFiles)),
-    },
-  };
-  const seen: ToolExecutionEnvironment[] = [];
-  const retained: (() => void | Promise<void>)[] = [];
-  const runModel = createRunModel(
+function fixtureModel(): ReturnType<typeof createRunModel> {
+  return createRunModel(
     "fixture",
     createLLMClientFromConfig({
       provider: "custom",
@@ -79,6 +38,54 @@ it("T1 gives primary and child runs separate working directories and retained li
       contextWindowTokens: 16384,
     }),
   );
+}
+let root: string;
+beforeEach(async () => {
+  root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "execution-local-")),
+  );
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+it("T1 takes cwd only for standalone local defaults and rejects invalid environments", () => {
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
+  const implicit = createHostLocalEnvironment();
+  const explicit = createHostLocalEnvironment(path.join(root, "explicit"));
+  const calls = cwd.mock.calls.length;
+  cwd.mockRestore();
+  expect(calls).toBe(1);
+  expect(implicit.resolveCommandContext().cwd).toBe(root);
+  expect(explicit.workdir).toBe(path.join(root, "explicit"));
+  expect(() =>
+    toToolExecutionEnvironment({
+      ...createTestSessionEnvironment(root),
+      fsId: "unavailable",
+    }),
+  ).toThrow(/workspace capabilities/u);
+  for (const boundary of [undefined, createTestSessionEnvironment("")]) {
+    expect(() => toToolExecutionEnvironment(boundary)).toThrow(
+      /valid session environment/u,
+    );
+  }
+});
+
+it("T1 gives primary and child runs separate working directories and retained lifetimes", async () => {
+  const sandboxManager = createHostLocalSandboxManager(root);
+  const release = vi.fn();
+  const execution = {
+    ...localExecution,
+    retain: (): typeof release => release,
+    fs: {
+      ...localFiles,
+      realpath: vi.fn(localFiles.realpath.bind(localFiles)),
+    },
+  };
+  const seen: ToolExecutionEnvironment[] = [];
+  const retained: (() => void | Promise<void>)[] = [];
+  const runModel = fixtureModel();
   const manager = new RunManager({
     execution,
     sandboxManager,
@@ -131,27 +138,14 @@ it("T1 gives primary and child runs separate working directories and retained li
       expect(execution.fs.realpath).toHaveBeenCalledWith(
         path.join(directory, "same.txt"),
       );
-      expect(() => environment?.retain?.()).toThrow(/released/u);
-      await expect(
-        sandboxManager.acquire({ ...scope, workdir: root }),
-      ).rejects.toThrow(/active sandbox/u);
     }
     expect(release).toHaveBeenCalledTimes(2);
-    await retained[0]();
-    const next = await sandboxManager.acquire({
-      sessionId: "session",
-      workdir: root,
-    });
-    await next.release();
-    await expect(
-      sandboxManager.acquire({
-        sessionId: "session",
-        contextScopeId: "child",
-        workdir: root,
-      }),
-    ).rejects.toThrow(/active sandbox/u);
+    await sandboxManager.prepare({ sessionId: "session", workdir: root });
+    expect(() => seen[0].assertCurrent?.()).toThrow();
+    expect(() => seen[1].assertCurrent?.()).not.toThrow();
   } finally {
     for (const done of retained) await done();
+    expect(release).toHaveBeenCalledTimes(4);
     await sandboxManager.dispose();
   }
 });
@@ -244,7 +238,7 @@ it("buffers local output, exit and close until the observer attaches", async () 
   expect(events).toEqual(["exit 7", "close 7"]);
 });
 
-it("T1 keeps injected queries local to a lease, including initial and remembered roots", async () => {
+it("T1 keeps injected queries local to a boundary, including initial and remembered roots", async () => {
   const manager = createHostLocalSandboxManager(undefined, {
     initialTrustedRoots: () =>
       Promise.resolve([
@@ -261,34 +255,34 @@ it("T1 keeps injected queries local to a lease, including initial and remembered
     },
   };
   const scope = { sessionId: "session", workdir: root };
-  const selected = await manager.acquire(scope, files);
-  const local = await manager.acquire(scope);
-  const other = await manager.acquire({ sessionId: "other", workdir: root });
+  const selected = await manager.prepare(scope, {
+    ...localExecution,
+    fs: files,
+  });
+  const local = await manager.prepare(scope);
+  const other = await manager.prepare({ sessionId: "other", workdir: root });
   try {
     expect(calls).toContain(path.join(root, "scratch"));
     expect(await selected.resolvePathForExisting("missing")).toBe(
       path.join(root, "missing"),
     );
     await selected.trustPath({
-      kind: "external-read-approved",
+      kind: "active-skill",
       path: path.join(root, "remember"),
     });
     expect(calls).toContain(path.join(root, "remember"));
     const count = calls.length;
-    for (const lease of [local, other]) {
+    for (const boundary of [local, other]) {
       await expect(
-        lease.resolvePathForExisting("missing"),
+        boundary.resolvePathForExisting("missing"),
       ).rejects.toMatchObject({ code: "ENOENT" });
-      await lease.resolvePathForWrite("missing");
+      await boundary.resolvePathForWrite("missing");
     }
     expect(calls).toHaveLength(count);
     expect(
-      other
-        .trustedRoots()
-        .some((item) => item.kind === "external-read-approved"),
+      other.trustedRoots().some((item) => item.kind === "active-skill"),
     ).toBe(false);
   } finally {
-    await Promise.all([selected.release(), local.release(), other.release()]);
     await manager.dispose();
   }
 });
@@ -310,4 +304,66 @@ it("T2 resolves an existing final symlink and a missing child through the standa
       await env.fs.stat(path.join(root, "alias"), { noFollow: true })
     ).isSymbolicLink(),
   ).toBe(true);
+});
+
+it("B1 rejects incomplete explicit targets in manager and worker before host fallback", async () => {
+  const sandboxManager = createHostLocalSandboxManager(root);
+  const prepare = vi.spyOn(sandboxManager, "prepare");
+  const host = [
+    vi.spyOn(localExecution.search, "glob"),
+    vi.spyOn(localExecution.search, "grep"),
+    vi.spyOn(localExecution.process, "spawn"),
+  ];
+  const run = vi.fn();
+  const search = { glob: vi.fn(), grep: vi.fn() };
+  const processMock = { spawn: vi.fn() };
+  try {
+    for (const missing of [
+      { search: { glob: search.glob } },
+      { process: {} },
+    ]) {
+      const execution = {
+        fs: localFiles,
+        search,
+        process: processMock,
+        ...missing,
+      } as unknown as typeof localExecution;
+      expect(() =>
+        toToolExecutionEnvironment({
+          ...createTestSessionEnvironment(root),
+          ...execution,
+        }),
+      ).toThrow("requires workspace capabilities");
+      const manager = new RunManager({
+        execution,
+        sandboxManager,
+        runLedger: createInMemoryRunLedger(),
+        streamBridge: createInMemoryStreamBridge({ heartbeatIntervalMs: 0 }),
+        policy: DEFAULT_RUN_POLICY,
+        lifecycle: { run },
+      });
+      const record = await manager.create({
+        sessionId: "session",
+        runModel: fixtureModel(),
+        modelId: "fixture",
+        directory: root,
+        triggerSource: "user",
+      });
+      expect(await manager.waitForCompletion(record.runId)).toMatchObject({
+        status: "failed",
+        error: "Missing target execution capabilities",
+      });
+    }
+    for (const spy of [
+      ...host,
+      run,
+      prepare,
+      search.glob,
+      search.grep,
+      processMock.spawn,
+    ])
+      expect(spy).not.toHaveBeenCalled();
+  } finally {
+    await sandboxManager.dispose();
+  }
 });

@@ -5,10 +5,7 @@ import type {
   UiRewindPlanScope,
   UiPreviewRewindResult,
 } from "ohbaby-sdk";
-import {
-  classifyDenylistedPath,
-  classifySensitivePath,
-} from "../../sandbox/denylist.js";
+
 import {
   rewindConflict,
   type FilePlan,
@@ -37,29 +34,49 @@ function describe(
   const directDeletes: UiRewindPlanScope["directDeletes"][number][] = [];
   const conditionalDeletes: UiRewindPlanScope["conditionalDeletes"][number][] =
     [];
-  const targets = items.map(
-    ({ path, version, target, expected, unavailable, conflict, mode }) => {
-      if (unavailable) return { path, unavailable };
-      const sensitive = Boolean(
-        classifySensitivePath(path) ?? classifyDenylistedPath(path),
-      );
-      const operation =
-        target === null ? "delete" : version ? "overwrite" : "create";
-      if (sensitive)
-        sensitiveAccess.push({
-          path,
-          operations: version ? ["read", operation] : [operation],
-        });
-      if (operation === "delete") directDeletes.push({ path, sensitive });
-      if (operation === "create")
-        conditionalDeletes.push({
-          path,
-          sensitive,
-          condition: "restore_failed",
-        });
-      return { path, version, operation, mode, conflict, target, expected };
-    },
-  );
+  const targets = items.map((item) => {
+    const {
+      path,
+      version,
+      target,
+      expected,
+      unavailable,
+      conflict,
+      mode,
+      fsId,
+      parentIdentity,
+      realpath,
+    } = item;
+    if (unavailable) return { path, unavailable };
+    const sensitive = !!item.sensitive?.length;
+    const operation =
+      target === null ? "delete" : version ? "overwrite" : "create";
+    if (sensitive)
+      sensitiveAccess.push({
+        path,
+        operations: version ? ["read", operation] : [operation],
+      });
+    if (operation === "delete") directDeletes.push({ path, sensitive });
+    if (operation === "create")
+      conditionalDeletes.push({
+        path,
+        sensitive,
+        condition: "restore_failed",
+      });
+    return {
+      fsId,
+      parentIdentity,
+      realpath,
+      hits: item.sensitive,
+      path,
+      version,
+      operation,
+      mode,
+      conflict,
+      target,
+      expected,
+    };
+  });
   const scope = {
     direction,
     revision,
@@ -107,7 +124,14 @@ export class RestoreConfirmations {
     return { ...result, planHash };
   }
 
-  consume(plan: RestorePlan, input: UiRewindConfirmation): void {
+  consume(
+    plan: RestorePlan,
+    input: UiRewindConfirmation,
+  ): NonNullable<
+    Parameters<
+      typeof import("../../services/file-history/restore.js").applyFilePlan
+    >[5]
+  > {
     const current = describe(plan);
     if (!requiresConfirmation(current)) {
       if (
@@ -115,22 +139,35 @@ export class RestoreConfirmations {
         (plan.preview && plan.preview.planHash !== input.planHash)
       )
         throw rewindConflict();
-      return;
+    } else {
+      if (input.confirmed !== true || !input.planHash) {
+        throw Object.assign(
+          new Error(
+            "Review and confirm sensitive file access and deletions before restoring files.",
+          ),
+          { code: REWIND_CONFIRMATION_REQUIRED_ERROR_CODE },
+        );
+      }
+      const pending = this.pending.get(plan.sessionId);
+      if (
+        input.planHash !== pending?.planHash ||
+        current.planHash !== pending.fingerprint
+      )
+        throw rewindConflict();
+      this.clear(plan.sessionId);
     }
-    if (input.confirmed !== true || !input.planHash) {
-      throw Object.assign(
-        new Error(
-          "Review and confirm sensitive file access and deletions before restoring files.",
-        ),
-        { code: REWIND_CONFIRMATION_REQUIRED_ERROR_CODE },
-      );
-    }
-    const pending = this.pending.get(plan.sessionId);
-    if (
-      input.planHash !== pending?.planHash ||
-      current.planHash !== pending.fingerprint
-    )
-      throw rewindConflict();
-    this.clear(plan.sessionId);
+    const approved = new Map(
+      plan.items
+        .filter((i) => !i.unavailable)
+        .map((i) => [i, digest([i.path, i.version, i.target, i.sensitive])]),
+    );
+    return (item, phase) =>
+      approved.get(item) ===
+        digest([item.path, item.version, item.target, item.sensitive]) &&
+      (phase === "compensate"
+        ? !!item.version ||
+          current.conditionalDeletes.some((d) => d.path === item.path)
+        : item.target !== null ||
+          current.directDeletes.some((d) => d.path === item.path));
   }
 }

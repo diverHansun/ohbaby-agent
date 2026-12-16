@@ -1,4 +1,4 @@
-import path from "node:path";
+import { pathFor } from "../../utils/path-canonicalize.js";
 import type { ToolExecutionEnvironment } from "../../core/tool-scheduler/index.js";
 import type { ShellAnalysisResult } from "../../shell/analysis/types.js";
 import type { FileVersion } from "./file-versions.js";
@@ -70,7 +70,7 @@ export async function observeShellFile(
 ): Promise<{ path: string; version: FileVersion } | undefined> {
   try {
     const target = await environment.resolvePathForExisting(
-      path.resolve(cwd, file),
+      pathFor(environment.fs.paths).resolve(cwd, file),
     );
     const stat = await environment.fs.stat(target);
     if (stat.isFile()) return { path: target, version: stat.version };

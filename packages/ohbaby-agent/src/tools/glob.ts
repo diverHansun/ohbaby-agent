@@ -1,3 +1,4 @@
+import { searchFilter } from "../sandbox/search.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
   Tool,
@@ -51,20 +52,27 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
       category: "readonly",
       annotations: { readOnlyHint: true },
       async execute(params, context): Promise<ToolExecutionResult> {
-        const pattern = normalizeGlobPattern(getStringParam(params, "pattern"));
+        const environment = requireEnvironment(context);
+        const pattern = normalizeGlobPattern(
+          getStringParam(params, "pattern"),
+          environment.fs.paths.platform,
+        );
         const inputPath = getOptionalStringParam(params, "path") ?? ".";
         const limit = getNumberParam(params, "limit", {
           defaultValue: DEFAULT_SEARCH_LIMIT,
           integer: true,
           min: 1,
         });
-        const environment = requireEnvironment(context);
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
         if (!(await environment.fs.stat(resolvedPath)).isDirectory())
           throw new ToolParameterError("Glob search root must be a directory.");
+        const filter = await searchFilter(environment, resolvedPath);
+        if (filter && !environment.search.supportsFilter)
+          throw new Error("Target cannot enforce search scope");
         const matches: string[] = [];
         const scan = await environment.search.glob({
+          filter,
           cwd: resolvedPath,
           pattern,
           includeIgnored: getBooleanParam(params, "include_ignored", false),
@@ -101,7 +109,8 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
         return persistDisplayedOutput({
           context,
           content,
-          notice,
+          notice:
+            notice + (filter.restricted ? "\nRestricted search scope." : ""),
           metadata: (displayLimited) => ({
             count: matches.length,
             truncated: !scanComplete,

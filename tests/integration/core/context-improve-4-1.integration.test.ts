@@ -1,5 +1,4 @@
-import { localExecution } from "../../../packages/ohbaby-agent/src/execution/index.js";
-import { createTestLease } from "../../../packages/ohbaby-agent/src/execution/testing.js";
+import { createTestSessionEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
 import {
   createTestContextManager as createContextManager,
   TestLifecycle as Lifecycle,
@@ -226,8 +225,7 @@ describe("context improve-4.1 integration", () => {
       modelId: "fake-model",
       permissionProfileId: "interactive",
       runId: "run_roundtrip",
-      execution: localExecution,
-      sandboxLease: createTestLease("/repo"),
+      environment: createTestSessionEnvironment("/repo"),
       sessionId: "session_roundtrip",
       triggerSource: "user",
     };
@@ -250,7 +248,7 @@ describe("context improve-4.1 integration", () => {
     streamBridge.end("run/run_roundtrip");
     await projection.done;
 
-    expect(completion.status).toBe("succeeded");
+    expect(completion.status, completion.error).toBe("succeeded");
     expect(requests[0]?.tools?.map((tool) => tool.name)).toEqual(["read_file"]);
     expect(
       contextWindowUsage.get("session_roundtrip")?.composition?.[

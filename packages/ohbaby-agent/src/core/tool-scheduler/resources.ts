@@ -1,10 +1,11 @@
-import path from "node:path";
+import { pathFor } from "../../utils/path-canonicalize.js";
 import type { ToolExecutionEnvironment } from "../../execution/types.js";
 import { canonicalizeResourcePath } from "../../utils/path-canonicalize.js";
 
 export type ResourceAccess =
   | {
       readonly kind: "file";
+      readonly fsId?: string;
       readonly path: string;
       readonly scope: "file" | "tree";
       readonly mode: "read" | "write";
@@ -30,12 +31,19 @@ export class ResourceUnavailableError extends Error {
   }
 }
 
-type ResourcePath = (path: string) => Promise<string>;
+type ResourcePath = ((path: string) => Promise<string>) & { fsId?: string };
 
 export function resourcePathFor(
   environment: ToolExecutionEnvironment | undefined,
 ): ResourcePath | undefined {
-  return environment?.fs.resourcePath.bind(environment.fs);
+  if (!environment) return undefined;
+  const { fs } = environment;
+  if (!fs.id) throw new Error("Missing filesystem identity");
+  return Object.assign(
+    async (value: string) =>
+      (await fs.resourcePath(value)).split(pathFor(fs.paths).sep).join("/"),
+    { fsId: fs.id },
+  );
 }
 
 export interface ResourceOptions {
@@ -51,12 +59,9 @@ export interface ResourceOptions {
 }
 
 function contains(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
   return (
-    relative === "" ||
-    (!path.isAbsolute(relative) &&
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`))
+    parent === child ||
+    child.startsWith(parent.endsWith("/") ? parent : parent + "/")
   );
 }
 
@@ -64,6 +69,7 @@ function overlaps(a: ResourceAccess, b: ResourceAccess): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "scope" && b.kind === "scope") return a.key === b.key;
   if (a.kind === "file" && b.kind === "file") {
+    if ((a.fsId ?? "local") !== (b.fsId ?? "local")) return false;
     return (
       a.path === b.path ||
       (a.scope === "tree" && contains(a.path, b.path)) ||
@@ -89,7 +95,8 @@ export function resourcesConflict(
 
 async function canonicalize(
   accesses: readonly ResourceAccess[],
-  resourcePath: ResourcePath = canonicalizeResourcePath,
+  resourcePath: ResourcePath = async (value) =>
+    (await canonicalizeResourcePath(value)).split(pathFor().sep).join("/"),
 ): Promise<ResourceAccess[]> {
   return await Promise.all(
     accesses.map(async (input) => {
@@ -98,6 +105,7 @@ async function canonicalize(
       const target = await resourcePath(access.path);
       return {
         ...access,
+        fsId: resourcePath.fsId ?? access.fsId ?? "local",
         path: target,
       };
     }),
@@ -189,6 +197,7 @@ function waiterConflicts(
         accesses.some(
           (right) =>
             right.kind === "file" &&
+            left.fsId === right.fsId &&
             (left.mode === "write" || right.mode === "write"),
         ),
     ) ||
@@ -289,7 +298,14 @@ export function acquireResources(
       reject(asError(options.signal?.reason));
       drain();
     };
-    const declared = accesses.map((access) => ({ ...access }));
+    const declared = accesses.map((access) =>
+      access.kind === "file"
+        ? {
+            ...access,
+            fsId: options.resourcePath?.fsId ?? access.fsId ?? "local",
+          }
+        : { ...access },
+    );
     const waiter: Waiter = {
       declared,
       resolve,
@@ -322,6 +338,7 @@ function covers(held: ResourceAccess, requested: ResourceAccess): boolean {
   if (held.kind === "scope" && requested.kind === "scope")
     return held.key === requested.key;
   if (held.kind === "file" && requested.kind === "file") {
+    if (held.fsId !== requested.fsId) return false;
     return held.scope === "tree"
       ? contains(held.path, requested.path)
       : requested.scope === "file" && held.path === requested.path;

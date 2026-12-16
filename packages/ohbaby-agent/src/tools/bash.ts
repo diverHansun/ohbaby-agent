@@ -1,3 +1,10 @@
+import {
+  currentRoots,
+  assertSupportedTargets,
+  inspectBoundary,
+  recheckBoundary,
+  type BoundaryReview,
+} from "../sandbox/facts.js";
 import type { FileVersions } from "./utils/file-versions.js";
 import { simpleReadPath, observeShellFile } from "./utils/bash-read.js";
 import { sliceHeadSafe } from "../utils/truncate.js";
@@ -54,6 +61,7 @@ export interface BashToolOptions {
 }
 
 function stateEnvironment(input: {
+  readonly local: boolean;
   readonly callId: string;
   readonly cwd: string;
   readonly env?: Record<string, string>;
@@ -62,16 +70,18 @@ function stateEnvironment(input: {
   readonly shellPath: string;
 }): NodeJS.ProcessEnv {
   return {
-    ...mergeChildProxyEnvironment(
-      {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT ?? "0",
-        NO_COLOR: "1",
-        SHELL: input.shellPath,
-        TERM: "dumb",
-      },
-      input.env,
-    ),
+    ...(input.local
+      ? mergeChildProxyEnvironment(
+          {
+            ...process.env,
+            GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT ?? "0",
+            NO_COLOR: "1",
+            SHELL: input.shellPath,
+            TERM: "dumb",
+          },
+          input.env,
+        )
+      : input.env),
     OHBABY_CALL_ID: input.callId,
     OHBABY_MESSAGE_ID: input.messageId,
     OHBABY_SESSION_ID: input.sessionId,
@@ -113,50 +123,99 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     context: ToolExecutionContext,
   ): Promise<BashPreparation> {
     throwIfCancelled(context.signal);
+    const target:
+      | {
+          fs?: Partial<import("../execution/types.js").WorkspaceFiles>;
+          process?: Partial<import("../execution/types.js").WorkspaceProcess>;
+        }
+      | undefined = context.environment;
+    if (
+      target &&
+      (!target.fs?.id || !target.fs.paths || !target.process?.spawn)
+    )
+      throw new Error("Missing target command capabilities");
     const command = getStringParam(params, "command");
-    const commandContext = commandContextFor(context);
+    const commandContext = structuredClone(commandContextFor(context));
     const shellPath = shell.acceptable();
     const shellAnalysis = await analyzeShellCommand(
       command,
       detectShellKind(shellPath),
       commandContext.cwd,
+      context.environment?.fs.paths,
     );
-    const shellPreflight = await runPreflight({
-      files: context.environment?.fs,
-      command,
-      cwd: commandContext.cwd,
-      shellAnalysis,
-    });
-    const sandboxPreflight = await preflightSandboxShellAnalysis({
-      files: context.environment?.fs,
-      shellAnalysis,
-      workdir: commandContext.cwd,
-      sessionRoots: context.environment?.trustedRoots?.(),
-      trustedRoots: context.environment
-        ?.trustedRoots?.()
-        .filter((root) => isShellTrustedRootKind(root.kind))
-        .map((root) => root.path),
-    });
-    throwIfCancelled(context.signal);
-    return {
-      shellAnalysis,
-      shellPreflight,
-      sandboxPreflight,
-      shellExecution: {
-        readPath: simpleReadPath(command, shellAnalysis),
-        command,
-        shell: shellPath,
-        args: shellArgs(shellPath, command),
-        cwd: commandContext.cwd,
-        commandPrefix: [...(commandContext.commandPrefix ?? [])],
-        metadata: {
-          cdTargets: shellPreflight.cdTargets,
-          resolvedPaths: shellPreflight.resolvedPaths,
-          paths: shellAnalysis.commands.flatMap((item) => item.pathArgs),
-          roots: shellAnalysis.commands.map((item) => item.root),
-        },
-      },
+    const environment = context.environment;
+    const refresh = (): ReturnType<typeof preflightSandboxShellAnalysis> => {
+      const roots = environment ? currentRoots(environment) : undefined;
+      return preflightSandboxShellAnalysis({
+        readGit: (environment ?? localExecution).process.readGit,
+        env: commandContext.env,
+        files: environment?.fs,
+        shellAnalysis,
+        workdir: commandContext.cwd,
+        sessionRoots: roots,
+        explicitRoots: !!environment?.workspaces,
+        trustedRoots: roots
+          ?.filter((r) => isShellTrustedRootKind(r.kind))
+          .map((r) => r.path),
+      });
     };
+    const assertBinding = (): void => {
+      throwIfCancelled(context.signal);
+      const current = commandContextFor(context);
+      if (
+        current.cwd !== commandContext.cwd ||
+        JSON.stringify(current.commandPrefix) !==
+          JSON.stringify(commandContext.commandPrefix) ||
+        JSON.stringify(current.env) !== JSON.stringify(commandContext.env)
+      )
+        throw new Error("Shell command binding changed");
+    };
+    async function refreshPreparation(): Promise<BashPreparation> {
+      assertBinding();
+      // TODO(2A-B2): move static denials into Permission.
+      const shellPreflight = await runPreflight({
+        files: context.environment?.fs,
+        command,
+        cwd: commandContext.cwd,
+        shellAnalysis,
+      });
+      const sandboxPreflight = await refresh();
+      const facts = environment
+        ? await inspectBoundary(environment, [], sandboxPreflight)
+        : undefined;
+      if (facts) assertSupportedTargets(facts);
+      const review =
+        environment && facts
+          ? async (): Promise<BoundaryReview> => {
+              assertBinding();
+              return recheckBoundary(environment, facts, await refresh());
+            }
+          : undefined;
+      throwIfCancelled(context.signal);
+      return {
+        refreshPreparation,
+        shellAnalysis,
+        shellPreflight,
+        sandboxPreflight,
+        shellExecution: {
+          review,
+          facts,
+          readPath: simpleReadPath(command, shellAnalysis),
+          command,
+          shell: shellPath,
+          args: shellArgs(shellPath, command),
+          cwd: commandContext.cwd,
+          commandPrefix: [...(commandContext.commandPrefix ?? [])],
+          metadata: {
+            cdTargets: shellPreflight.cdTargets,
+            resolvedPaths: shellPreflight.resolvedPaths,
+            paths: shellAnalysis.commands.flatMap((item) => item.pathArgs),
+            roots: shellAnalysis.commands.map((item) => item.root),
+          },
+        },
+      };
+    }
+    return refreshPreparation();
   }
   let interpreterDescription: string;
   let dialectNote = "";
@@ -331,12 +390,15 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           readPath && environment
             ? await observeShellFile(environment, binding.cwd, readPath)
             : undefined;
+
+        environment?.assertCurrent?.();
         const release = environment?.retain?.();
         let snapshot: ShellJobSnapshot;
         const releaseOwnership = { registry: false };
         try {
           throwIfCancelled(context.signal);
           const env = stateEnvironment({
+            local: !environment || environment.fs.id === "local",
             callId: context.callId,
             cwd: binding.cwd,
             env: commandContext.env,
@@ -348,6 +410,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             outputDirectory,
             background: runInBackground,
             signal: context.signal,
+            beforeSpawn: async () => {
+              if (binding.review && !(await binding.review()).valid)
+                throw new Error("Shell execution boundary changed");
+            },
             onReserved: () => {
               releaseOwnership.registry = true;
               if (runInBackground) context.detachCleanupOwnership?.();
@@ -365,13 +431,15 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             release,
             reportCleanup: context.reportCleanup,
             reportCleanupError: context.reportCleanupError,
-            spawn: () =>
-              (environment ?? localExecution).process.spawn({
+            spawn: () => {
+              environment?.assertCurrent?.();
+              return (environment ?? localExecution).process.spawn({
                 file: spawnFile,
                 args: spawnArgs,
                 cwd: binding.cwd,
                 env,
-              }),
+              });
+            },
             contextScopeId: context.contextScopeId,
             metadata: {
               ...binding.metadata,

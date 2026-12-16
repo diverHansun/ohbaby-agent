@@ -12,6 +12,10 @@ const plan: RestorePlan = {
   items: [
     {
       path: "/repo/.env",
+      sessionId: "a",
+      sensitive: [
+        { reason: "ssh-key-dir", basis: "original", path: "/repo/.env" },
+      ],
       version: ["dev", "inode", "1", "2", "3"],
       target: "original",
       expected: "after",

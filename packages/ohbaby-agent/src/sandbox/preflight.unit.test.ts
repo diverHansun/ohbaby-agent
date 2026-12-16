@@ -1,3 +1,4 @@
+import { localFiles } from "../execution/local.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -255,6 +256,13 @@ describe("sandbox preflight facts", () => {
 
     const result = await preflightSandboxCommand({
       command: "cat linked-ssh/id_rsa",
+      files: {
+        ...localFiles,
+        paths: {
+          ...localFiles.paths,
+          home: path.dirname(await fs.realpath(fakeHomeSsh)),
+        },
+      },
       shellKind: "bash",
       workdir,
     });

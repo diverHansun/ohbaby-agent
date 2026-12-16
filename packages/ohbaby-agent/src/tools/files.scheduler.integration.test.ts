@@ -54,6 +54,63 @@ describe("file tools scheduler integration", () => {
     await fs.rm(tempRoot, { force: true, recursive: true });
   });
 
+  it("B5 rechecks a removed additional workspace after waiting for a file lock", async () => {
+    const bus = createBus();
+    let queued!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      queued = resolve;
+    });
+    const ask = vi.fn(async () => "reject" as const);
+    const permissionState = createPermissionState({
+      bus,
+      initialLevel: "default",
+    });
+    permissionState.addSessionRule("s", {
+      tool: "write",
+      decision: "allow",
+      scope: "session",
+    });
+    const scheduler = createToolScheduler({
+      bus,
+      permissionState,
+      permission: { ask },
+      onExecutionFact: (fact) => {
+        if (fact.reason === "resource") queued();
+      },
+    });
+    for (const tool of createBuiltinTools()) scheduler.register(tool);
+    let selected = [tempRoot, outsideRoot];
+    const environment = {
+      ...createHostLocalEnvironment(tempRoot),
+      workspaces: () => selected.map((path) => ({ fsId: "local", path })),
+    };
+    const target = path.join(outsideRoot, "test");
+    const request = {
+      sessionId: "s",
+      runId: "r",
+      messageId: "m",
+      toolName: "write",
+      environment,
+      params: { file_path: target, content: "first" },
+    };
+    const initial = await scheduler.execute({ ...request, callId: "a" });
+    expect(initial.status).toBe("success");
+    expect(ask).not.toHaveBeenCalled();
+    let execution!: ReturnType<typeof scheduler.execute>;
+    await fileLocks.withFileLock(target, async () => {
+      execution = scheduler.execute({
+        ...request,
+        callId: "b",
+        params: { file_path: target, content: "second" },
+      });
+      await waiting;
+      selected = [tempRoot];
+    });
+    expect((await execution).status).toBe("rejected");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(await fs.readFile(target, "utf8")).toBe("first");
+  });
+
   it.each(["write", "edit"] as const)(
     "cancels a queued %s before entering its protected operation",
     async (toolName) => {

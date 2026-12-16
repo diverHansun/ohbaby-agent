@@ -13022,14 +13022,18 @@ describe("improve-4 measured handoff", () => {
       const cleanupStarted = createDeferred<undefined>();
       let cleanupFinished = false;
       const sandbox = createHostLocalSandboxManager(process.cwd());
-      const release = sandbox.release.bind(sandbox);
+      const prepare = sandbox.prepare.bind(sandbox);
       if (scenario === "slow-cleanup-stop")
-        vi.spyOn(sandbox, "release").mockImplementationOnce(async (lease) => {
-          cleanupStarted.resolve(undefined);
-          await releaseCleanup.promise;
-          await release(lease);
-          cleanupFinished = true;
-        });
+        vi.spyOn(sandbox, "prepare").mockImplementationOnce(
+          async (...args) => ({
+            ...(await prepare(...args)),
+            retain: () => async () => {
+              cleanupStarted.resolve(undefined);
+              await releaseCleanup.promise;
+              cleanupFinished = true;
+            },
+          }),
+        );
       const llm = createFakeLLMClient([]);
       const titleResponse = llm.provider.streamResponse.bind(llm.provider);
       let mainRequests = 0;

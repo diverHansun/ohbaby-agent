@@ -1,3 +1,12 @@
+import { pathKey } from "../../utils/path-canonicalize.js";
+import type { WorkspaceFiles } from "../../execution/types.js";
+type VersionScope = ScopedSessionIdentity & {
+  environment?: { fs: WorkspaceFiles };
+};
+function fileKey(scope: VersionScope, file: string): string {
+  const fs = scope.environment?.fs;
+  return JSON.stringify([fs?.id ?? "local", pathKey(file, fs?.paths)]);
+}
 import type { BigIntStats } from "node:fs";
 import {
   isScopedSessionKeyForSession,
@@ -31,21 +40,18 @@ export function assertFileVersion(
 export class FileVersions {
   private readonly scopes = new Map<string, Map<string, FileVersion>>();
 
-  observed(
-    scope: ScopedSessionIdentity,
-    path: string,
-  ): FileVersion | undefined {
-    return this.scopes.get(scopedSessionKey(scope))?.get(path);
+  observed(scope: VersionScope, path: string): FileVersion | undefined {
+    return this.scopes.get(scopedSessionKey(scope))?.get(fileKey(scope, path));
   }
 
   remember(
-    scope: ScopedSessionIdentity,
+    scope: VersionScope,
     path: string,
     version: FileVersion | undefined,
   ): void {
     const key = scopedSessionKey(scope);
     if (!version) {
-      this.scopes.get(key)?.delete(path);
+      this.scopes.get(key)?.delete(fileKey(scope, path));
       return;
     }
     let files = this.scopes.get(key);
@@ -53,7 +59,7 @@ export class FileVersions {
       files = new Map();
       this.scopes.set(key, files);
     }
-    files.set(path, version);
+    files.set(fileKey(scope, path), version);
   }
 
   releaseScope(scope: ScopedSessionIdentity): void {

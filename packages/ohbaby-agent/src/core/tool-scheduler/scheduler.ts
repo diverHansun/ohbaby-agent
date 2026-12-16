@@ -1,3 +1,17 @@
+import { redactGit } from "../../sandbox/git.js";
+import {
+  assertSupportedTargets,
+  inspectBoundary,
+  recheckBoundary,
+  coveringRoots,
+  type BoundaryFacts,
+} from "../../sandbox/facts.js";
+import {
+  pathKey,
+  pathFor,
+  type TargetPaths,
+} from "../../utils/path-canonicalize.js";
+import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { cancelledAfterToolReturn, guardToolOutput } from "./output-guard.js";
 import { CallDelivery, ToolDeliveryError } from "./delivery.js";
 import { RunCleanupTracker, type ToolCleanupState } from "./run-cleanup.js";
@@ -108,6 +122,7 @@ interface PreparedCall extends ScheduledCall {
   owner: ToolExecutionOwner;
   permissionSnapshot?: PermissionAdmissionSnapshot;
   shellPreparation?: BashPreparation;
+  boundary?: BoundaryFacts;
 }
 
 interface PermissionAdmissionSnapshot {
@@ -223,7 +238,7 @@ function hostResultMetadata(
         version: 1,
         kind: role === "modified" ? "modified" : "read",
         path: workdir
-          ? path.resolve(workdir, rawPath)
+          ? resolveToolPath(workdir, rawPath, request.environment.fs.paths)
           : path.normalize(rawPath),
       };
     }
@@ -231,114 +246,41 @@ function hostResultMetadata(
   return metadata;
 }
 
-function normalizeForBoundary(inputPath: string): string {
-  const resolved = path.resolve(inputPath);
-  const root = path.parse(resolved).root;
-  const withoutTrailingSeparator =
-    resolved.length > root.length ? resolved.replace(/[\\/]+$/u, "") : resolved;
-  return process.platform === "win32"
-    ? withoutTrailingSeparator.toLowerCase()
-    : withoutTrailingSeparator;
-}
-
 export function isOutsideWorkdir(
   workdir: string,
   resolvedPath: string,
+  paths?: TargetPaths,
 ): boolean {
-  const normalizedRoot = normalizeForBoundary(workdir);
-  const normalizedCandidate = normalizeForBoundary(resolvedPath);
-  if (normalizedRoot === normalizedCandidate) {
-    return false;
-  }
-  const relative = path.relative(normalizedRoot, normalizedCandidate);
-  return isOutsideRelativePath(relative);
+  return !containsOrEqualPath(workdir, resolvedPath, paths);
 }
-
 function isOutsideTrustedEnvironment(
   environment: ToolExecutionEnvironment,
   resolvedPath: string,
 ): boolean {
   const roots = environment.trustedRoots?.() ?? [];
-  if (isSessionSystemPath(roots, resolvedPath)) {
-    return !roots.some(
-      (root) =>
-        root.kind === "external-read-approved" &&
-        isSameOrInsidePath(resolvedPath, root.path),
-    );
-  }
+  if (isSessionSystemPath(roots, resolvedPath)) return true;
+  if (environment.workspaces)
+    return !coveringRoots(environment, resolvedPath, "read").length;
   if (environment.containsTrustedPath?.(resolvedPath) === true) {
     return false;
   }
-  return isOutsideWorkdir(environment.workdir, resolvedPath);
-}
-
-function isWriteTrustedRootKind(kind: string): boolean {
-  return (
-    kind === "session-scratch" ||
-    kind === "workspace" ||
-    kind === "skill-output" ||
-    kind === "external-write-approved"
+  return isOutsideWorkdir(
+    environment.workdir,
+    resolvedPath,
+    environment.fs.paths,
   );
 }
 
-function containsWriteTrustedPath(
-  environment: Pick<ToolExecutionEnvironment, "trustedRoots">,
+function isOutsideWriteTrustedEnvironment(
+  environment: ToolExecutionEnvironment,
   resolvedPath: string,
 ): boolean {
-  return (
-    environment
-      .trustedRoots?.()
-      .some(
-        (root) =>
-          isWriteTrustedRootKind(root.kind) &&
-          isSameOrInsidePath(resolvedPath, root.path),
-      ) ?? false
-  );
+  return !coveringRoots(environment, resolvedPath, "write").length;
 }
 
-export function isOutsideWriteTrustedEnvironment(
-  environment: Pick<ToolExecutionEnvironment, "trustedRoots" | "workdir">,
-  resolvedPath: string,
-): boolean {
-  const roots = environment.trustedRoots?.() ?? [];
-  if (isSessionSystemPath(roots, resolvedPath)) {
-    return !roots.some(
-      (root) =>
-        root.kind === "external-write-approved" &&
-        isSameOrInsidePath(resolvedPath, root.path),
-    );
-  }
-  if (!isOutsideWorkdir(environment.workdir, resolvedPath)) return false;
-  return !containsWriteTrustedPath(environment, resolvedPath);
+function isSamePath(left: string, right: string, paths?: TargetPaths): boolean {
+  return pathKey(left, paths) === pathKey(right, paths);
 }
-
-function isSamePath(left: string, right: string): boolean {
-  return normalizeForBoundary(left) === normalizeForBoundary(right);
-}
-
-function isOutsideRelativePath(relativePath: string): boolean {
-  return (
-    relativePath === ".." ||
-    relativePath.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relativePath)
-  );
-}
-
-function isSameOrInsidePath(candidatePath: string, rootPath: string): boolean {
-  const normalizedRoot = normalizeForBoundary(rootPath);
-  const normalizedCandidate = normalizeForBoundary(candidatePath);
-  if (normalizedRoot === normalizedCandidate) {
-    return true;
-  }
-  const relative = path.relative(normalizedRoot, normalizedCandidate);
-  return !isOutsideRelativePath(relative);
-}
-
-function isRootPath(inputPath: string): boolean {
-  const resolved = path.resolve(inputPath);
-  return path.dirname(resolved) === resolved;
-}
-
 function getFilePathParam(params: Record<string, unknown>): string | undefined {
   for (const key of ["file_path", "filePath", "path"]) {
     const value = params[key];
@@ -505,7 +447,11 @@ async function canonicalizeForPermission(
   environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string> {
-  const lexical = resolveToolPath(environment.workdir, inputPath);
+  const lexical = resolveToolPath(
+    environment.workdir,
+    inputPath,
+    environment.fs.paths,
+  );
   return environment.fs.targetPath(lexical);
 }
 
@@ -525,14 +471,18 @@ function resolveApprovedAbsolutePath(
   mode: ExternalAccessMode,
   input: { readonly allowDescendants?: boolean } = {},
 ): string | null {
+  const path = pathFor(environment.fs.paths);
   if (!path.isAbsolute(inputPath)) {
     return null;
   }
   const resolved = path.resolve(inputPath);
-  if (isSamePath(resolved, approvedPath)) {
+  if (isSamePath(resolved, approvedPath, environment.fs.paths)) {
     return approvedPath;
   }
-  if (input.allowDescendants && isSameOrInsidePath(resolved, approvedPath)) {
+  if (
+    input.allowDescendants &&
+    containsOrEqualPath(approvedPath, resolved, environment.fs.paths)
+  ) {
     return resolved;
   }
   const isOutsideEnvironment =
@@ -549,6 +499,7 @@ function createExternalReadEnvironment(
   environment: ToolExecutionEnvironment,
   externalReadPath: string,
 ): ToolExecutionEnvironment {
+  const path = pathFor(environment.fs.paths);
   const approvedPath = path.resolve(externalReadPath);
 
   return {
@@ -567,9 +518,13 @@ function createExternalReadEnvironment(
       return environment.resolvePath(inputPath);
     },
     async resolvePathForExisting(inputPath: string): Promise<string> {
-      const target = resolveToolPath(environment.workdir, inputPath);
+      const target = resolveToolPath(
+        environment.workdir,
+        inputPath,
+        environment.fs.paths,
+      );
       const resolved = await environment.fs.realpath(target);
-      if (isSameOrInsidePath(resolved, approvedPath)) {
+      if (containsOrEqualPath(approvedPath, resolved, environment.fs.paths)) {
         return resolved;
       }
       if (isOutsideTrustedEnvironment(environment, resolved)) {
@@ -584,6 +539,7 @@ function createExternalWriteEnvironment(
   environment: ToolExecutionEnvironment,
   externalWritePath: string,
 ): ToolExecutionEnvironment {
+  const path = pathFor(environment.fs.paths);
   const approvedPath = path.resolve(externalWritePath);
 
   return {
@@ -603,7 +559,7 @@ function createExternalWriteEnvironment(
     async resolvePathForExisting(inputPath: string): Promise<string> {
       if (path.isAbsolute(inputPath)) {
         const resolved = await environment.fs.realpath(path.resolve(inputPath));
-        if (isSamePath(resolved, approvedPath)) {
+        if (isSamePath(resolved, approvedPath, environment.fs.paths)) {
           return resolved;
         }
         if (isOutsideWriteTrustedEnvironment(environment, resolved)) {
@@ -615,7 +571,10 @@ function createExternalWriteEnvironment(
     async resolvePathForWrite(inputPath: string): Promise<string> {
       if (path.isAbsolute(inputPath)) {
         const resolved = await environment.fs.targetPath(inputPath);
-        if (!isRootPath(resolved) && isSamePath(resolved, approvedPath)) {
+        if (
+          path.dirname(resolved) !== resolved &&
+          isSamePath(resolved, approvedPath, environment.fs.paths)
+        ) {
           return resolved;
         }
         if (isOutsideWriteTrustedEnvironment(environment, resolved)) {
@@ -625,20 +584,6 @@ function createExternalWriteEnvironment(
       return environment.resolvePathForWrite(inputPath);
     },
   };
-}
-
-function trustedRootFromExternalPath(pathFact: PreflightExternalPath): string {
-  const globMatch = /^(.*[\\/])\*\*$/u.exec(pathFact.askPattern);
-  if (!globMatch) {
-    return path.resolve(path.dirname(pathFact.absolutePath));
-  }
-  const directory = globMatch[1];
-  const root = path.parse(path.resolve(directory)).root;
-  const withoutTrailingSeparator =
-    directory.length > root.length
-      ? directory.replace(/[\\/]+$/u, "")
-      : directory;
-  return path.resolve(withoutTrailingSeparator);
 }
 
 export function createToolScheduler(
@@ -889,9 +834,9 @@ export function createToolScheduler(
       // Status observers and retain() can synchronously introduce protection.
       // Recheck after those callbacks, before taking ownership or recording start.
       controller.signal.throwIfAborted();
+      environment?.assertCurrent?.();
       checkAdmission();
     } catch (error) {
-      if (error instanceof ToolDeliveryError) throw error;
       if (releaseEnvironment) {
         try {
           await releaseEnvironment();
@@ -1119,6 +1064,13 @@ export function createToolScheduler(
     }
     await deliveries.get(call)?.flush();
     controller.signal.throwIfAborted();
+    const analysis = input.shellAnalysis;
+    // TODO(2A-B2): keep the display copy separate when Permission takes over.
+    const command =
+      analysis && typeof input.params.command === "string"
+        ? input.params.command
+        : undefined;
+    const displayCommand = command && redactGit(command);
     return options.permission.ask({
       admission: admissions.get(call),
       runId: call.runId,
@@ -1130,10 +1082,11 @@ export function createToolScheduler(
       toolName: input.toolName ?? call.toolName,
       category: input.category ?? call.category,
       params: input.params,
+      ...(displayCommand !== command ? { displayCommand } : {}),
       metadata: input.metadata,
       reason: input.reason,
-      rememberable: input.rememberable,
-      shellAnalysis: input.shellAnalysis,
+      rememberable: displayCommand !== command ? false : input.rememberable,
+      shellAnalysis: analysis,
     });
   }
 
@@ -1214,7 +1167,7 @@ export function createToolScheduler(
       readonly shellAnalysis?: ShellAnalysisResult;
       readonly category?: ToolCategory;
       readonly metadata?: Record<string, unknown>;
-      readonly onResponse?: (response: PermissionResponse) => Promise<void>;
+
       readonly reason?: string;
       readonly toolName?: string;
     } = {},
@@ -1281,7 +1234,6 @@ export function createToolScheduler(
       });
     }
 
-    await input.onResponse?.(response);
     return null;
   }
 
@@ -1306,6 +1258,7 @@ export function createToolScheduler(
     );
   }
 
+  // TODO(2A-B2): let Permission consume sensitive facts and replace legacy denylist handling.
   function denylistRejection(
     call: ToolCall,
     preflight: PreflightResult,
@@ -1371,16 +1324,6 @@ export function createToolScheduler(
     if (!controller) {
       return makeCancelledResult(call);
     }
-    async function trustExternalPath(
-      externalPath: PreflightExternalPath,
-    ): Promise<void> {
-      await context.environment?.trustPath?.({
-        kind: "external-approved",
-        path: trustedRootFromExternalPath(externalPath),
-        source: "external_directory_shell",
-      });
-    }
-
     for (const externalPath of uniqueExternalPaths(preflight.externalPaths)) {
       if (isCancelled(call) || controller.signal.aborted) {
         return makeCancelledResult(call);
@@ -1425,10 +1368,6 @@ export function createToolScheduler(
         });
       }
       if (decision.type === "allow") {
-        // FullAccess authorizes this call without remembering directory trust.
-        if (permissionSnapshot.level !== "full-access") {
-          await trustExternalPath(externalPath);
-        }
         continue;
       }
 
@@ -1436,11 +1375,7 @@ export function createToolScheduler(
         category: "dangerous",
         metadata: { preflight },
         shellAnalysis: context.shellAnalysis,
-        onResponse: async (response) => {
-          if (response === "always") {
-            await trustExternalPath(externalPath);
-          }
-        },
+
         reason: `External path access requires confirmation: ${externalPath.absolutePath}`,
         toolName: "external_directory_shell",
       });
@@ -1513,6 +1448,7 @@ export function createToolScheduler(
     return null;
   }
 
+  // TODO(2A-B2): replace legacy external approvals with Permission execution scopes.
   async function confirmExternalReadPermission(
     call: ToolCall,
     context: ToolPermissionContext,
@@ -1544,14 +1480,6 @@ export function createToolScheduler(
       path: externalPath.absolutePath,
       pattern: externalPath.askPattern,
     };
-
-    async function trustExternalReadPath(): Promise<void> {
-      await context.environment?.trustPath?.({
-        kind: "external-read-approved",
-        path: trustedRootFromExternalPath(externalPath),
-        source: "external_directory_read",
-      });
-    }
 
     let decision: PermissionDecision;
     try {
@@ -1593,11 +1521,7 @@ export function createToolScheduler(
 
     return confirmPermission(call, decision, params, {
       category: "dangerous",
-      onResponse: async (response) => {
-        if (response === "always") {
-          await trustExternalReadPath();
-        }
-      },
+
       reason: `External path access requires confirmation: ${externalPath.absolutePath}`,
       toolName: "external_directory_read",
     });
@@ -1635,14 +1559,6 @@ export function createToolScheduler(
       pattern: externalPath.askPattern,
     };
 
-    async function trustExternalWritePath(): Promise<void> {
-      await context.environment?.trustPath?.({
-        kind: "external-write-approved",
-        path: trustedRootFromExternalPath(externalPath),
-        source: "external_directory_write",
-      });
-    }
-
     const permissionSnapshot = currentPolicy(call);
     let decision: PermissionDecision;
     try {
@@ -1679,20 +1595,12 @@ export function createToolScheduler(
       });
     }
     if (decision.type === "allow") {
-      // FullAccess authorizes this call without remembering directory trust.
-      if (permissionSnapshot.level !== "full-access") {
-        await trustExternalWritePath();
-      }
       return null;
     }
 
     return confirmPermission(call, decision, params, {
       category: "dangerous",
-      onResponse: async (response) => {
-        if (response === "always") {
-          await trustExternalWritePath();
-        }
-      },
+
       reason: `External write path access requires confirmation: ${externalPath.absolutePath}`,
       toolName: "external_directory_write",
     });
@@ -1783,6 +1691,7 @@ export function createToolScheduler(
             !isSamePath(
               resource.path,
               prepared.permissionContext.accessIdentity ?? resource.path,
+              environment?.fs.paths,
             ),
         )
       )
@@ -1846,6 +1755,26 @@ export function createToolScheduler(
           source.rootSessionId !== admissions.get(call)?.rootSessionId
         )
           throw new Error("Permission source changed before execution");
+      }
+      environment?.assertCurrent?.();
+      const binding = prepared.shellPreparation?.shellExecution;
+      const reviewResult = binding?.review
+        ? await binding.review()
+        : prepared.request.environment && prepared.boundary
+          ? await recheckBoundary(
+              prepared.request.environment,
+              prepared.boundary,
+            )
+          : undefined;
+      if (reviewResult && !reviewResult.valid) {
+        assertSupportedTargets(reviewResult.current);
+        if (
+          prepared.permissionContext.toolResultsRootDir ||
+          (prepared.permissionContext.singleFileSearch &&
+            reviewResult.current.operations[0]?.type === "directory")
+        )
+          throw new Error("Approved read target changed");
+        throw new AdmissionChangedError();
       }
       const output = await executeToolWithTimeout(
         prepared,
@@ -2116,7 +2045,11 @@ export function createToolScheduler(
         environment,
         filePath,
       );
-      const lexical = resolveToolPath(environment.workdir, filePath);
+      const lexical = resolveToolPath(
+        environment.workdir,
+        filePath,
+        environment.fs.paths,
+      );
       const candidate =
         pathParam &&
         supplied !== undefined &&
@@ -2138,8 +2071,17 @@ export function createToolScheduler(
         tool.name === "grep" &&
         !(await environment.fs.stat(canonicalPath).then(
           (stat) => stat.isDirectory(),
-          () => false,
+          (error: unknown) => {
+            if (
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "ENOENT"
+            )
+              return false;
+            throw error;
+          },
         ));
+      // TODO(2A-B2): replace the legacy rule scan with Permission search exclusions.
       const directoryDeny =
         pathParam === "path" &&
         !singleFileSearch &&
@@ -2232,6 +2174,11 @@ export function createToolScheduler(
     const resultsRoot = prepared.permissionContext.toolResultsRootDir;
     if (environment && resultsRoot)
       return createToolResultsReadEnvironment(environment, resultsRoot);
+    const { accessIdentity } = prepared.permissionContext;
+    if (environment?.workspaces && accessIdentity)
+      return prepared.category === "write"
+        ? createExternalWriteEnvironment(environment, accessIdentity)
+        : createExternalReadEnvironment(environment, accessIdentity);
     const externalReadPath = prepared.permissionContext.externalReadPath;
     const externalWritePath = prepared.permissionContext.externalWritePath;
     if (
@@ -2254,6 +2201,14 @@ export function createToolScheduler(
   function executionParamsFor(prepared: PreparedCall): Record<string, unknown> {
     const { externalReadPath, externalWrite, params } =
       prepared.permissionContext;
+    if (
+      prepared.request.environment?.workspaces &&
+      prepared.permissionContext.accessIdentity
+    )
+      return paramsWithCanonicalPath(
+        params,
+        prepared.permissionContext.accessIdentity,
+      );
     if (externalReadPath)
       return paramsWithCanonicalPath(params, externalReadPath);
     return externalWrite ? params : prepared.call.params;
@@ -2548,12 +2503,6 @@ export function createToolScheduler(
       }
       if (isStopped(prepared.call, prepared.controller))
         return makeCancelledResult(prepared.call);
-      const prepareShell = trustedToolAdmission(prepared.tool)?.prepareShell;
-      if (prepareShell)
-        prepared.shellPreparation = await waitForAbortable(
-          () => prepareShell(prepared.request.params, contextFor(prepared)),
-          prepared.controller.signal,
-        );
       // Only standalone schedulers without host identity resolution own their calls directly.
       const rootSessionId =
         resolveOwner || options.permission?.resolveSource
@@ -2565,26 +2514,24 @@ export function createToolScheduler(
         rootSessionId,
         level: permissionState.getLevel(rootSessionId),
       });
-      for (;;) {
-        // Capture the policy that this preparation authorizes before any await.
-        // Only appended allow rules (such as this call's remembered approval)
-        // preserve authorization; a permission revocation starts a fresh pass.
-        prepared.permissionSnapshot = permissionSnapshot(prepared.call);
-        prepared.permissionContext = await waitForAbortable(
-          () =>
-            createPermissionContext(
-              prepared.call,
-              prepared.request,
-              prepared.category,
-              prepared.tool,
-              prepared.shellPreparation,
-            ),
-          prepared.controller.signal,
-        );
-        const preflightResult = await preflightCall(prepared);
-        if (preflightResult) return preflightResult;
-        if (prepared.permissionContext.accessIdentity !== undefined) {
-          const current = await waitForAbortable(
+      const admission = trustedToolAdmission(prepared.tool);
+      const prepareShell = admission?.prepareShell;
+      const env = prepared.request.environment;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          env?.assertCurrent?.();
+          if (prepareShell)
+            prepared.shellPreparation = await waitForAbortable(
+              () =>
+                prepared.shellPreparation?.refreshPreparation?.() ??
+                prepareShell(prepared.request.params, contextFor(prepared)),
+              prepared.controller.signal,
+            );
+          // Capture the policy that this preparation authorizes before any await.
+          // Only appended allow rules (such as this call's remembered approval)
+          // preserve authorization; a permission revocation starts a fresh pass.
+          prepared.permissionSnapshot = permissionSnapshot(prepared.call);
+          prepared.permissionContext = await waitForAbortable(
             () =>
               createPermissionContext(
                 prepared.call,
@@ -2596,23 +2543,63 @@ export function createToolScheduler(
             prepared.controller.signal,
           );
           if (
-            current.accessIdentity !==
-              prepared.permissionContext.accessIdentity ||
-            current.toolResultsRootDir !==
-              prepared.permissionContext.toolResultsRootDir ||
-            current.singleFileSearch !==
-              prepared.permissionContext.singleFileSearch
+            env &&
+            admission?.pathParam &&
+            prepared.permissionContext.accessIdentity
+          ) {
+            const original =
+              prepared.request.params[admission.pathParam] ?? ".";
+            if (typeof original !== "string")
+              throw new Error("Invalid file target");
+            prepared.boundary = await inspectBoundary(env, [
+              {
+                original,
+                operation:
+                  prepared.category === "write"
+                    ? "write"
+                    : admission.pathParam === "path"
+                      ? "search"
+                      : "read",
+              },
+            ]);
+            assertSupportedTargets(prepared.boundary);
+            if (
+              prepared.boundary.operations[0].realpath !==
+              prepared.permissionContext.accessIdentity
+            )
+              throw new AdmissionChangedError();
+          }
+          const preflightResult = await preflightCall(prepared);
+          if (preflightResult) return preflightResult;
+          if (prepared.permissionContext.accessIdentity !== undefined) {
+            const current = await waitForAbortable(
+              () =>
+                createPermissionContext(
+                  prepared.call,
+                  prepared.request,
+                  prepared.category,
+                  prepared.tool,
+                  prepared.shellPreparation,
+                ),
+              prepared.controller.signal,
+            );
+            if (
+              current.accessIdentity !==
+                prepared.permissionContext.accessIdentity ||
+              current.toolResultsRootDir !==
+                prepared.permissionContext.toolResultsRootDir ||
+              current.singleFileSearch !==
+                prepared.permissionContext.singleFileSearch
+            )
+              continue;
+          }
+          if (
+            !permissionStillAuthorized(
+              prepared.permissionSnapshot,
+              permissionSnapshot(prepared.call),
+            )
           )
             continue;
-        }
-        if (
-          !permissionStillAuthorized(
-            prepared.permissionSnapshot,
-            permissionSnapshot(prepared.call),
-          )
-        )
-          continue;
-        try {
           return await runTool(prepared, publish);
         } catch (error) {
           if (error instanceof ToolDeliveryError) throw error;
@@ -2621,6 +2608,9 @@ export function createToolScheduler(
         // Policy/target changed during admission. Locks and capacity have been
         // returned by runTool; permission preparation may safely ask again.
       }
+      throw new Error(
+        "Execution target or permission changed repeatedly during admission (3 attempts)",
+      );
     } catch (error) {
       if (error instanceof ToolDeliveryError) throw error;
       if (
@@ -2810,6 +2800,14 @@ export function createToolScheduler(
             .flatMap((previousPlan, previousIndex) => {
               const known = resolvedPlans[previousIndex];
               const previousTool = plannedTools[previousIndex];
+              if (
+                previousTool &&
+                trustedToolAdmission(previousTool)?.pathParam &&
+                trustedToolAdmission(item.prepared.tool)?.pathParam &&
+                batchCalls[previousIndex].environment?.fs.id !==
+                  item.prepared.request.environment?.fs.id
+              )
+                return [];
               // Empty access is explicitly independent. A scoped call must first
               // resolve an earlier declared plan that could name the same scope;
               // an undeclared unknown (such as Bash) keeps its existing semantics.

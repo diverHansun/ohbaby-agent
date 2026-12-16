@@ -91,6 +91,9 @@ function createInfo(
     type,
     shellAnalysis: input.shellAnalysis,
   });
+  const display = type === "bash" ? input.displayCommand : undefined;
+  // An exact pattern may itself contain credentials. Only publish a display
+  // pattern for a non-rememberable request, never persist it as a rule.
   return {
     id,
     runId: input.runId,
@@ -102,17 +105,17 @@ function createInfo(
     messageId: input.messageId,
     callId: input.callId,
     type,
-    name,
+    name: display?.split(/\s+/u)[0] ?? name,
     title: titleFor(input),
     metadata: {
       category: input.category,
       ...(input.metadata ?? {}),
-      params: input.params,
+      params: display ? { ...input.params, command: display } : input.params,
       reason: input.reason,
       rememberable: input.rememberable,
       toolName: input.toolName,
     },
-    pattern,
+    pattern: display ? `bash(${display})` : pattern,
     time: {
       created: now(),
     },
@@ -466,7 +469,10 @@ export function createPermissionManager(
         );
       }
       const decision = evaluatePermission(input, snapshot);
-      if (decision.type === "ask" && decision.rememberable === false)
+      if (
+        input.displayCommand !== undefined ||
+        (decision.type === "ask" && decision.rememberable === false)
+      )
         input = { ...input, rememberable: false };
       if (decision.type === "deny")
         return Promise.reject(new PermissionRejectedError(input.callId));

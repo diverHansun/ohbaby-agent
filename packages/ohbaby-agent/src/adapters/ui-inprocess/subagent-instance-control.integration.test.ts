@@ -30,7 +30,7 @@ import {
   type InProcessUiBackendClient,
 } from "../ui-inprocess.js";
 import { createHostLocalSandboxManager } from "../ui-runtime/host-local-environment.js";
-import type { SandboxLease } from "../../sandbox/index.js";
+import type { SessionEnvironment } from "../../sandbox/index.js";
 
 type Response = AsyncGenerator<InterfaceProviderStreamEvent>;
 interface ToolCall {
@@ -151,10 +151,10 @@ async function fixture(
   const sandboxManager = retainedRelease
     ? {
         ...sandbox,
-        async acquire(
-          input: Parameters<typeof sandbox.acquire>[0],
-        ): Promise<SandboxLease> {
-          const lease = await sandbox.acquire(input);
+        async prepare(
+          input: Parameters<typeof sandbox.prepare>[0],
+        ): Promise<SessionEnvironment> {
+          const lease = await sandbox.prepare(input);
           if (lease.sessionId === "root") return lease;
           return {
             ...lease,

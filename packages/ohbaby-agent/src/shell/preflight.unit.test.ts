@@ -350,3 +350,20 @@ describe("shell preflight", () => {
     await expect(preflight("rm -rf /")).rejects.toThrow("blacklisted");
   });
 });
+
+it("rejects resolved home and filesystem roots but permits descendants", async () => {
+  const home = os.homedir();
+  for (const cwd of [
+    path.join(home, "x"),
+    path.join(path.parse(home).root, "x"),
+  ])
+    await expect(preflight("rm -rf ..", { cwd })).rejects.toThrow(/root path/u);
+  await expect(
+    preflight("rm -rf ..", { cwd: path.join(home, "x", "y") }),
+  ).resolves.toMatchObject({
+    resolvedPaths: [path.join(await fs.realpath(home), "x")],
+  });
+  await expect(
+    preflight("rm -f ..", { cwd: path.join(home, "x") }),
+  ).resolves.toBeDefined();
+});

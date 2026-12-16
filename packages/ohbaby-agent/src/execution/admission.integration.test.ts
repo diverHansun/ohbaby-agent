@@ -94,14 +94,12 @@ beforeEach(async () => {
       return Promise.resolve(new TextEncoder().encode("target B"));
     },
   };
-  const lease = await manager.acquire({ sessionId: "session", workdir }, files);
-  environment = toToolExecutionEnvironment(lease, {
-    fs: files,
-    search: { ...localExecution.search },
-    process: { ...localExecution.process },
-  });
+  const boundary = await manager.prepare(
+    { sessionId: "session", workdir },
+    { ...localExecution, fs: files },
+  );
+  environment = toToolExecutionEnvironment(boundary);
   cleanup = async (): Promise<void> => {
-    await lease.release();
     await manager.dispose();
     try {
       check();
@@ -293,7 +291,7 @@ it("T2 admits independent readers together and reads only the selected copy", as
 });
 
 it.each(["read", "write"])(
-  "T3 rejects, approves once, then remembers the external %s root",
+  "T3 rejects, approves once, keeps Always outside the runtime %s roots",
   async (tool) => {
     destination = outside;
     const first = path.join(outside, "existing.txt");
@@ -333,16 +331,10 @@ it.each(["read", "write"])(
     expect((await run("once")).status).toBe("success");
     expect(environment.containsTrustedPath?.(first)).toBe(false);
     expect((await run("remember")).status).toBe("success");
-    expect(queries).toContain("target " + outside);
-    expect(environment.trustedRoots?.()).toContainEqual(
-      expect.objectContaining({
-        kind: "external-" + tool + "-approved",
-        path: outside,
-      }),
-    );
-    expect((await run("sibling", sibling)).status).toBe("success");
-    expect(ask).toHaveBeenCalledTimes(3);
-    expect(seen).toEqual([first, first, sibling]);
+    expect(environment.containsTrustedPath?.(first)).toBe(false);
+    expect((await run("sibling", sibling)).status).toBe("rejected");
+    expect(ask).toHaveBeenCalledTimes(4);
+    expect(seen).toEqual([first, first]);
   },
 );
 

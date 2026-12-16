@@ -12,7 +12,7 @@ import type {
   RunContext,
   RunHookContext,
   RunRecord,
-  SandboxLease,
+  SessionEnvironment,
   RunStatus,
   RunWorkerDeps,
   RunWorkerResult,
@@ -91,36 +91,25 @@ function serializableToolResult(
 }
 
 export function toToolExecutionEnvironment(
-  lease: SandboxLease | undefined,
-  execution: RunContext["execution"] | undefined,
+  env: SessionEnvironment | undefined,
 ): ToolExecutionEnvironment {
   if (
-    !lease?.workdir ||
-    typeof lease.resolvePath !== "function" ||
-    typeof lease.resolvePathForExisting !== "function" ||
-    typeof lease.resolvePathForWrite !== "function" ||
-    typeof lease.resolveCommandContext !== "function"
-  ) {
-    throw new Error("Tool execution requires a valid sandbox lease");
-  }
-
-  if (!execution)
+    !env?.workdir ||
+    typeof env.resolvePath !== "function" ||
+    typeof env.resolvePathForExisting !== "function" ||
+    typeof env.resolvePathForWrite !== "function" ||
+    typeof env.resolveCommandContext !== "function"
+  )
+    throw new Error("Tool execution requires a valid session environment");
+  if (
+    !env.fs?.id ||
+    env.fsId !== env.fs.id ||
+    !env.search?.grep ||
+    !env.search.glob ||
+    !env.process?.spawn
+  )
     throw new Error("Tool execution requires workspace capabilities");
-
-  return {
-    ...execution,
-    workdir: lease.workdir,
-    scopeKey: lease.scopeKey,
-    retain: lease.retain?.bind(lease),
-    containsTrustedPath: lease.containsTrustedPath.bind(lease),
-    resolveCommandContext: lease.resolveCommandContext.bind(lease),
-    preflight: lease.preflight.bind(lease),
-    resolvePath: lease.resolvePath.bind(lease),
-    resolvePathForExisting: lease.resolvePathForExisting.bind(lease),
-    resolvePathForWrite: lease.resolvePathForWrite.bind(lease),
-    trustPath: lease.trustPath.bind(lease),
-    trustedRoots: lease.trustedRoots.bind(lease),
-  };
+  return env;
 }
 
 function hookContext(
@@ -134,7 +123,7 @@ function hookContext(
     sessionId: context.sessionId,
     triggerSource: context.triggerSource,
     permissionProfileId: context.permissionProfileId,
-    sandboxLease: context.sandboxLease,
+    environment: context.environment,
     ...patch,
   };
 }
@@ -263,10 +252,7 @@ export class RunWorker {
   }
 
   private lifecycleSessionParams(): LifecycleSessionParams {
-    const environment = toToolExecutionEnvironment(
-      this.context.sandboxLease,
-      this.context.execution,
-    );
+    const environment = toToolExecutionEnvironment(this.context.environment);
     if (!this.context.directory || !this.context.modelId) {
       throw new Error("Session run requires directory and model id");
     }

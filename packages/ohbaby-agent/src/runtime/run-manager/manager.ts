@@ -106,8 +106,8 @@ function completionFromResult(result: RunWorkerResult): RunCompletion {
 export class RunManager {
   private readonly recordsById = new Map<string, ManagedRunRecord>();
   private readonly activeBySession = new Map<string, Set<string>>();
-  private readonly pendingSandboxReleases = new Set<Promise<void>>();
-  private readonly failedSandboxReleases: unknown[] = [];
+  private readonly pendingEnvironmentReleases = new Set<Promise<void>>();
+  private readonly failedEnvironmentReleases: unknown[] = [];
   private readonly sessionLocks = new Map<string, Promise<void>>();
   private readonly now: () => number;
   private readonly createRunId: () => string;
@@ -316,8 +316,8 @@ export class RunManager {
 
   hasPendingCleanup(): boolean {
     return (
-      this.pendingSandboxReleases.size > 0 ||
-      this.failedSandboxReleases.length > 0 ||
+      this.pendingEnvironmentReleases.size > 0 ||
+      this.failedEnvironmentReleases.length > 0 ||
       [...this.recordsById.values()].some(
         (record) =>
           isActive(record) &&
@@ -328,11 +328,11 @@ export class RunManager {
   }
 
   async waitForCleanup(): Promise<void> {
-    await Promise.allSettled([...this.pendingSandboxReleases]);
-    if (this.failedSandboxReleases.length) {
+    await Promise.allSettled([...this.pendingEnvironmentReleases]);
+    if (this.failedEnvironmentReleases.length) {
       throw new AggregateError(
-        this.failedSandboxReleases,
-        `Sandbox release remains unconfirmed: ${this.failedSandboxReleases.map(errorToMessage).join("; ")}`,
+        this.failedEnvironmentReleases,
+        `Environment release remains unconfirmed: ${this.failedEnvironmentReleases.map(errorToMessage).join("; ")}`,
       );
     }
   }
@@ -479,38 +479,55 @@ export class RunManager {
     try {
       if (preparationSignal?.aborted) cancelPreparation();
       record.abortController.signal.throwIfAborted();
-      const execution = this.deps.execution ?? localExecution;
-      const sandboxLease = await sandboxManager.acquire(
+      const target =
+        this.deps.execution === undefined
+          ? localExecution
+          : this.deps.execution;
+      if (
+        !target?.fs?.id ||
+        !target.fs.paths ||
+        !target.search?.glob ||
+        !target.search.grep ||
+        !target.process?.spawn
+      )
+        throw new Error("Missing target execution capabilities");
+      const execution = {
+        ...target,
+        retain: target.retain?.bind(target),
+        workspaces: target.workspaces?.bind(target),
+      };
+      const environment = await sandboxManager.prepare(
         {
           contextScopeId: record.options.contextScopeId,
           sessionId: record.sessionId,
           workdir: record.options.directory,
         },
-        execution.fs,
+        execution,
       );
-      record.sandboxLease = sandboxLease;
+      if (environment.fs !== target.fs || environment.fsId !== target.fs.id)
+        throw new Error("Selected filesystem changed");
+      record.releaseEnvironment = environment.retain?.();
       if (
         record.options.scratchIsWorkingDirectory &&
-        !sandboxLease
+        !environment
           .trustedRoots()
           .some((root) => root.kind === "session-scratch")
       ) {
         throw new Error("Session scratch working directory is unavailable");
       }
       await this.deps.restoreSkillTrust?.(
-        sandboxLease,
+        environment,
         record.options.configScope,
       );
       record.abortController.signal.throwIfAborted();
       const context: RunContext = {
-        execution,
         agentInstanceId: record.options.agentInstanceId,
         runId: record.runId,
         sessionId: record.sessionId,
         contextScopeId: record.options.contextScopeId,
         triggerSource: record.triggerSource,
         permissionProfileId: record.permissionProfileId,
-        sandboxLease,
+        environment,
         abortSignal: record.abortController.signal,
         agent: record.options.agent,
         directory: record.options.directory,
@@ -591,26 +608,21 @@ export class RunManager {
       };
     }
     record.finalization = { outcome, endedAt: this.now() };
-    // Raw tool operations retain their own sandbox operation lease. Releasing
-    // this logical run lease must neither wait for them nor destroy the context.
-    if (record.sandboxLease) {
+    if (record.releaseEnvironment) {
       try {
-        record.sandboxRelease = this.deps.sandboxManager.release(
-          record.sandboxLease,
-        );
-        const release = record.sandboxRelease;
-        this.pendingSandboxReleases.add(release);
+        const release = Promise.resolve(record.releaseEnvironment());
+        this.pendingEnvironmentReleases.add(release);
         void release.then(
           () => {
-            this.pendingSandboxReleases.delete(release);
+            this.pendingEnvironmentReleases.delete(release);
           },
           (error: unknown) => {
-            this.pendingSandboxReleases.delete(release);
-            this.failedSandboxReleases.push(error);
+            this.pendingEnvironmentReleases.delete(release);
+            this.failedEnvironmentReleases.push(error);
           },
         );
       } catch (error) {
-        this.failedSandboxReleases.push(error);
+        this.failedEnvironmentReleases.push(error);
       }
     }
     return this.retryFinalization(record.runId);

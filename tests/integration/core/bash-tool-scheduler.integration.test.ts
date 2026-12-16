@@ -285,13 +285,13 @@ describe("bash tool scheduler integration", () => {
 
   it("asks for an external readonly home directory once and retains its Always grant", async () => {
     const home = await fs.realpath(tempRoot);
-    const directory = path.join(home, ".ohbaby");
+    const directory = path.join(home, ".ordinary");
     await fs.mkdir(directory);
     await fs.writeFile(path.join(directory, "note.txt"), "fixture");
     vi.stubEnv("HOME", home);
     vi.stubEnv("USERPROFILE", home);
     const sandbox = createHostLocalSandboxManager(workspace);
-    const lease = await sandbox.acquire("session_1");
+    const lease = await sandbox.prepare("session_1");
     try {
       const spawn = vi.fn(successfulSpawn());
       const { permissionTypes, scheduler } = createHarness(spawn, "always");
@@ -300,26 +300,28 @@ describe("bash tool scheduler integration", () => {
           ...request(id, command),
           environment: createTestEnvironment(lease),
         });
-      expect((await read("first", "ls ~/.ohbaby")).status).toBe("success");
+      expect((await read("first", "ls ~/.ordinary")).status).toBe("success");
       expect(permissionTypes).toEqual(["external_directory"]);
-      expect(lease.trustedRoots()).toContainEqual(
+      expect(lease.trustedRoots()).not.toContainEqual(
         expect.objectContaining({ path: directory, kind: "external-approved" }),
       );
-      expect((await read("second", "cat ~/.ohbaby/note.txt")).status).toBe(
+      expect((await read("second", "cat ~/.ordinary/note.txt")).status).toBe(
         "success",
       );
       expect(permissionTypes).toEqual(["external_directory"]);
-      expect((await read("from-cd", "cd ../.ohbaby && ls")).status).toBe(
+      expect((await read("from-cd", "cd ../.ordinary && ls")).status).toBe(
         "success",
       );
-      expect((await read("wc", "wc -l ../.ohbaby/note.txt")).status).toBe(
+      expect((await read("wc", "wc -l ../.ordinary/note.txt")).status).toBe(
         "success",
       );
-      expect(permissionTypes).toEqual(["external_directory"]);
+      expect(permissionTypes).toEqual([
+        "external_directory",
+        "external_directory",
+      ]);
       expect(spawn).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllEnvs();
-      await sandbox.release(lease);
     }
   });
 
@@ -357,7 +359,7 @@ describe("bash tool scheduler integration", () => {
     },
   );
 
-  it("asks external_directory_shell before bash and then executes with a rich sandbox lease", async () => {
+  it("asks external_directory_shell before bash and then executes with a rich session environment", async () => {
     const externalFile = path.join(tempRoot, "outside.txt");
     await fs.writeFile(externalFile, "outside\n", "utf8");
     const spawn = vi.fn(successfulSpawn());
@@ -377,7 +379,7 @@ describe("bash tool scheduler integration", () => {
     });
     const permissionUpdates: PermissionInfo[] = [];
     const sandboxManager = createHostLocalSandboxManager(workspace);
-    const lease = await sandboxManager.acquire("session_1");
+    const lease = await sandboxManager.prepare("session_1");
 
     scheduler.register(
       createBashTool({
@@ -430,7 +432,7 @@ describe("bash tool scheduler integration", () => {
       );
       expect(spawn).toHaveBeenCalledOnce();
     } finally {
-      await sandboxManager.release(lease);
+      await sandboxManager.dispose();
     }
   });
 });

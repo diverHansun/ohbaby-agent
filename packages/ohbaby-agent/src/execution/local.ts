@@ -1,3 +1,6 @@
+import { readLocalGit } from "./local-git.js";
+import { localGrep } from "./local-search.js";
+import { localSensitiveLocations } from "./local-sensitive.js";
 import fs from "node:fs/promises";
 import {
   localPathQueries,
@@ -10,10 +13,7 @@ import {
   readWriteTarget,
   writeTextFileAtomic,
 } from "../tools/utils/text-files.js";
-import {
-  searchWithRipgrep,
-  resolveBundledRipgrepPath,
-} from "../tools/utils/ripgrep-search.js";
+import { resolveBundledRipgrepPath } from "../tools/utils/ripgrep-search.js";
 import { listFilesWithRipgrep } from "../tools/utils/ripgrep-files.js";
 import { spawnLocalProcess } from "./local-process.js";
 import type {
@@ -24,6 +24,7 @@ import type {
 
 export const localFiles: WorkspaceFiles = {
   ...localPathQueries,
+  sensitiveLocations: localSensitiveLocations,
   resourcePath: canonicalizeResourcePath,
   async stat(path, options) {
     const stats = await (options?.noFollow ? fs.lstat : fs.stat)(path, {
@@ -71,18 +72,15 @@ export const localFiles: WorkspaceFiles = {
 export const localExecution: ExecutionCapabilities = {
   fs: localFiles,
   search: {
-    grep: async (input) =>
-      searchWithRipgrep({
-        ...input,
-        executablePath: resolveBundledRipgrepPath(),
-      }),
+    supportsFilter: true,
+    grep: localGrep,
     glob: async (input) =>
       listFilesWithRipgrep({
         ...input,
         executablePath: resolveBundledRipgrepPath(),
       }),
   },
-  process: { spawn: spawnLocalProcess },
+  process: { readGit: readLocalGit, spawn: spawnLocalProcess },
 };
 
 export function localCommandContext(cwd = process.cwd()): ToolCommandContext {

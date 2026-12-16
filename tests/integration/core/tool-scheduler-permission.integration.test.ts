@@ -625,7 +625,7 @@ describe("tool approval execution identity and cancellation", () => {
     expect(fixture.permission.listPending()).toEqual([]);
   });
 
-  it("preserves explicit deny and validation in full access", async () => {
+  it("skips ordinary deny and preserves validation in full access", async () => {
     const fixture = permissionFixture("full-access");
     const execute = vi.fn(() => ({ output: "executed" }));
     fixture.scheduler.register(createEditTool(execute));
@@ -641,7 +641,7 @@ describe("tool approval execution identity and cancellation", () => {
         toolName: "edit",
         params: { file_path: "src/file.ts" },
       }),
-    ).toMatchObject({ status: "rejected" });
+    ).toMatchObject({ status: "success" });
     expect(
       await fixture.scheduler.execute({
         ...actualCall,
@@ -651,6 +651,6 @@ describe("tool approval execution identity and cancellation", () => {
       }),
     ).toMatchObject({ status: "error", error: { type: "ValidationError" } });
     expect(fixture.asks).toEqual([]);
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,3 +1,4 @@
+import { localExecution as fixtureExecution } from "../../../../packages/ohbaby-agent/src/execution/local.js";
 import { createRunModel } from "../../../../packages/ohbaby-agent/src/adapters/ui-runtime/run-model.js";
 import { testRunModel } from "../../../fixtures/model-fixtures.js";
 import {
@@ -42,7 +43,7 @@ import {
   RunManager,
 } from "../../../../packages/ohbaby-agent/src/runtime/run-manager/index.js";
 import type {
-  SandboxLease,
+  SessionEnvironment,
   SandboxManager,
 } from "../../../../packages/ohbaby-agent/src/runtime/run-manager/index.js";
 import { createInMemoryStreamBridge } from "../../../../packages/ohbaby-agent/src/runtime/stream-bridge/index.js";
@@ -311,12 +312,13 @@ function sandboxInputScopeKey(input: SandboxAcquireInput): string {
     : `${input.sessionId}::${input.contextScopeId}`;
 }
 
-function sandboxLease(input: SandboxAcquireInput): SandboxLease {
+function sessionEnvironment(input: SandboxAcquireInput): SessionEnvironment {
   const sessionId = sandboxInputSessionId(input);
   const scopeKey = sandboxInputScopeKey(input);
   const workdir = `/repo/${scopeKey}`;
   return {
-    adapterId: "host-local",
+    ...fixtureExecution,
+    fsId: "local",
     capabilities: {
       canExecCommands: true,
       isolation: "none",
@@ -327,7 +329,6 @@ function sandboxLease(input: SandboxAcquireInput): SandboxLease {
     contextId: `context_${scopeKey}`,
     contextScopeId:
       typeof input === "string" ? undefined : input.contextScopeId,
-    leaseId: `lease_${scopeKey}`,
     preflight: () =>
       Promise.resolve({
         commands: [],
@@ -340,7 +341,7 @@ function sandboxLease(input: SandboxAcquireInput): SandboxLease {
         sensitivePaths: [],
         shellKind: "bash",
       }),
-    release: () => Promise.resolve(),
+
     resolveCommandContext: () => ({ cwd: workdir, kind: "host-local" }),
     resolvePath: (inputPath: string) => `${workdir}/${inputPath}`,
     resolvePathForExisting: (inputPath: string) =>
@@ -358,11 +359,8 @@ function sandboxLease(input: SandboxAcquireInput): SandboxLease {
 
 function sandboxManager(): SandboxManager {
   return {
-    acquire(input: SandboxAcquireInput): Promise<SandboxLease> {
-      return Promise.resolve(sandboxLease(input));
-    },
-    release(): Promise<void> {
-      return Promise.resolve();
+    prepare(input: SandboxAcquireInput): Promise<SessionEnvironment> {
+      return Promise.resolve(sessionEnvironment(input));
     },
   };
 }

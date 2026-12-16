@@ -1,10 +1,7 @@
 export { ToolDeliveryError } from "./delivery.js";
 import { ToolSchedulerEvent } from "./events.js";
 
-export {
-  DEFAULT_TOOL_SCHEDULER_CONFIG,
-  SUBAGENT_DISABLED_TOOLS,
-} from "./constants.js";
+export { DEFAULT_TOOL_SCHEDULER_CONFIG } from "./constants.js";
 export { ConcurrencyController } from "./concurrency.js";
 export { ToolSchedulerEvent } from "./events.js";
 export { createToolRegistry } from "./registry.js";

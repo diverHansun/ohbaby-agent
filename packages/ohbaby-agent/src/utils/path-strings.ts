@@ -30,9 +30,12 @@ export function optionValue(token: string): string | null {
   return null;
 }
 
-export function msysPathToWindowsPath(target: string): string | null {
+export function msysPathToWindowsPath(
+  target: string,
+  windows = process.platform === "win32",
+): string | null {
   const match = /^\/([A-Za-z])(?:\/(.*))?$/u.exec(target);
-  if (!match || process.platform !== "win32") {
+  if (!match || !windows) {
     return null;
   }
   const drive = match[1].toUpperCase();

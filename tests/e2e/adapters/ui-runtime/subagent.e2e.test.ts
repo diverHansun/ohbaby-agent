@@ -15,7 +15,7 @@ import {
 import { createPermissionState } from "../../../../packages/ohbaby-agent/src/permission/index.js";
 import {
   normalizeSandboxScope,
-  type SandboxLease,
+  type SessionEnvironment,
 } from "../../../../packages/ohbaby-agent/src/sandbox/index.js";
 import type {
   InterfaceProviderRequest,
@@ -64,26 +64,25 @@ function createDeferred<T>(): Deferred<T> {
 }
 
 class ObservableSandboxManager implements HostLocalSandboxManager {
-  readonly acquired = new Map<string, SandboxLease>();
+  readonly acquired = new Map<string, SessionEnvironment>();
   readonly destroyed: string[] = [];
   readonly destroyedSessions: string[] = [];
   readonly released: string[] = [];
 
   constructor(private readonly delegate: HostLocalSandboxManager) {}
 
-  async acquire(
-    input: Parameters<HostLocalSandboxManager["acquire"]>[0],
-  ): Promise<SandboxLease> {
-    const lease = await this.delegate.acquire(input);
+  async prepare(
+    input: Parameters<HostLocalSandboxManager["prepare"]>[0],
+  ): Promise<SessionEnvironment> {
+    const lease = await this.delegate.prepare(input);
     this.acquired.set(lease.scopeKey, lease);
-    return lease;
+    return {
+      ...lease,
+      retain: () => () => {
+        this.released.push(lease.scopeKey);
+      },
+    };
   }
-
-  async release(lease: SandboxLease): Promise<void> {
-    this.released.push(lease.scopeKey);
-    await this.delegate.release(lease);
-  }
-
   async destroyContext(
     input: Parameters<HostLocalSandboxManager["destroyContext"]>[0],
   ): Promise<void> {
@@ -914,7 +913,7 @@ describe("subagent runtime e2e", () => {
     ).toContain("MCP search result");
   });
 
-  it("releases one scoped sandbox lease without disrupting a sibling subagent", async () => {
+  it("releases one scoped session environment without disrupting a sibling subagent", async () => {
     const bus = createBus();
     const workdir = process.cwd();
     const messageManager = createMessageManager({

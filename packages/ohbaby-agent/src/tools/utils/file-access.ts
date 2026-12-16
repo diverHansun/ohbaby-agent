@@ -8,7 +8,7 @@ import type {
   ToolExecutionContext,
   ToolExecutionEnvironment,
 } from "../../core/tool-scheduler/types.js";
-import { resolveToolPath } from "../../utils/path-canonicalize.js";
+import { pathFor, resolveToolPath } from "../../utils/path-canonicalize.js";
 import { getStringParam } from "./params.js";
 
 const displayPath = Symbol("file access display path");
@@ -71,12 +71,21 @@ export function withFileAccess(
       // This permissive identity lookup tolerates targets created by predecessors.
       // Search uses a conservative tree until its actual position in the batch.
       const environment = requireEnvironment(context);
-      const lexical = resolveToolPath(environment.workdir, value);
+      const lexical = resolveToolPath(
+        environment.workdir,
+        value,
+        environment.fs.paths,
+      );
       return [
-        resource(
-          await environment.fs.resourcePath(lexical),
-          kind === "tree" || kind === "search",
-        ),
+        {
+          ...resource(
+            (await environment.fs.resourcePath(lexical))
+              .split(pathFor(environment.fs.paths).sep)
+              .join("/"),
+            kind === "tree" || kind === "search",
+          ),
+          fsId: environment.fs.id,
+        },
       ];
     },
     async resolve(params, context: ToolExecutionContext) {
