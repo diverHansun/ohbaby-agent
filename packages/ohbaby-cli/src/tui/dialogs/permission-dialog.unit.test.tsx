@@ -248,7 +248,8 @@ it("reads long labels while pending within a bounded window and explains session
   }
   expect(frames).toContain("body-29");
   expect(frames).toContain("label-19");
-  expect(frames).toContain("this subagent session");
+  expect(frames).toContain("this session (including subagents)");
+  expect(frames).not.toContain("this subagent");
   expect(frames).not.toContain("[allow]");
   app.unmount();
   app.cleanup();
@@ -521,7 +522,7 @@ it("keeps a custom single-line persistent approval label reachable", async () =>
   );
   await flush();
   expect(app.lastFrame()).toContain(originalLabel);
-  expect(app.lastFrame()).toContain("matching requests in this session");
+  expect(app.lastFrame()).toContain("this session (including subagents)");
   app.unmount();
   app.cleanup();
 });
@@ -622,4 +623,36 @@ it("shows a once-only request's two choices in order and answers by choice id (T
   );
   app.unmount();
   app.cleanup();
+});
+it("tells pushes to different branches apart and scopes Always allow to the session", async () => {
+  const respondPermission = vi.fn(() => new Promise<void>(() => undefined));
+  const frame = async (branch: string): Promise<string> => {
+    const app = render(
+      <PermissionDialog
+        client={{ respondPermission } as unknown as CoreAPI}
+        request={{
+          ...request,
+          command: "git push",
+          description: `git push\n/work/app origin refs/heads/${branch}`,
+          choices: [
+            { id: "allow_always", intent: "allow", label: "Always allow" },
+          ],
+        }}
+        ready
+        context={context}
+        onResync={vi.fn()}
+      />,
+    );
+    await flush();
+    const output = app.lastFrame() ?? "";
+    app.unmount();
+    app.cleanup();
+    return output;
+  };
+  const main = await frame("main");
+  const dev = await frame("dev");
+  expect(main).toContain("refs/heads/main");
+  expect(main).not.toContain("refs/heads/dev");
+  expect(dev).toContain("refs/heads/dev");
+  expect(main).toContain("this session (including subagents)");
 });

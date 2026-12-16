@@ -45,6 +45,21 @@ function ShellCommand(props: { readonly command: string }): ReactElement {
 }
 
 /**
+ * The backend's summary of what a command touches (repository, remote, refs,
+ * paths outside the workspace), without its first line when that only
+ * repeats the command or its `bash(...)` pattern.
+ */
+function commandTargets(
+  command: string,
+  description: string,
+): string | undefined {
+  const [first = "", ...rest] = description.split("\n");
+  const lines =
+    first === command || first === `bash(${command})` ? rest : [first, ...rest];
+  return lines.join("\n").trim() || undefined;
+}
+
+/**
  * Tool approval in the composer's place (03 §4.6): the composer is hidden with
  * its draft kept, so nothing can be sent while a request waits. Its header
  * keeps the composer's Stop run, apart from Deny: Deny answers this one tool
@@ -102,6 +117,9 @@ export function ApprovalPanel(props: {
   }
   const multiple = props.permissions.length > 1;
   const { command } = request;
+  const targets = command
+    ? commandTargets(command, request.description)
+    : undefined;
   const allows = request.choices.filter((choice) => choice.intent === "allow");
   const primary =
     allows.find((choice) => choice.id === "allow_once") ?? allows.at(0);
@@ -224,7 +242,14 @@ export function ApprovalPanel(props: {
         {collapsed ? null : (
           <>
             {command ? (
-              <ShellCommand command={command} />
+              <>
+                <ShellCommand command={command} />
+                {targets ? (
+                  <pre className="ohb-approval-command ohb-approval-detail ohb-approval-targets">
+                    {targets}
+                  </pre>
+                ) : null}
+              </>
             ) : request.description ? (
               <pre className="ohb-approval-command ohb-approval-detail">
                 {request.description}
@@ -258,9 +283,7 @@ export function ApprovalPanel(props: {
                   }}
                   title={
                     choice.id === "allow_always"
-                      ? `Don't ask again for matching requests in ${
-                          fromRoot ? "this session" : "this subagent"
-                        }`
+                      ? "Don't ask again for matching requests in this session (including subagents)"
                       : undefined
                   }
                   type="button"

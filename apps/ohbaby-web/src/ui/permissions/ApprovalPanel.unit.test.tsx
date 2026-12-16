@@ -360,6 +360,99 @@ it("names only whether the main agent or a subagent asks", () => {
   }
 });
 
+it("shows the backend's target summary under a command, without repeating it", () => {
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  const push = (branch: string): UiPermissionRequest => ({
+    ...request,
+    id: branch,
+    description: `git push\n/work/app https://github.com/acme/app.git refs/heads/${branch}`,
+    command: "git push",
+  });
+  const render = (permission: UiPermissionRequest): string[] => {
+    act(() => {
+      root.render(
+        <ApprovalPanel
+          disabled={false}
+          syncing={false}
+          permissions={[permission]}
+          onRetry={() => undefined}
+          onRespond={() => Promise.resolve(true)}
+        />,
+      );
+    });
+    return Array.from(
+      element.querySelectorAll(".ohb-approval-command"),
+      (node) => node.textContent,
+    );
+  };
+  try {
+    expect(render(push("main"))).toEqual([
+      "git push",
+      "/work/app https://github.com/acme/app.git refs/heads/main",
+    ]);
+    expect(render(push("dev"))).toEqual([
+      "git push",
+      "/work/app https://github.com/acme/app.git refs/heads/dev",
+    ]);
+    // A summary that only repeats the command adds nothing.
+    expect(render({ ...push("main"), description: "git push" })).toEqual([
+      "git push",
+    ]);
+  } finally {
+    act(() => {
+      root.unmount();
+    });
+    element.remove();
+  }
+});
+
+it("scopes Always allow to the whole session, whichever agent asks", () => {
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  const render = (sessionId: string): string | null => {
+    act(() => {
+      root.render(
+        <ApprovalPanel
+          disabled={false}
+          syncing={false}
+          permissions={[
+            {
+              ...request,
+              sessionId,
+              choices: [
+                { id: "allow_once", intent: "allow", label: "Allow once" },
+                { id: "allow_always", intent: "allow", label: "Always allow" },
+              ],
+            },
+          ]}
+          onRetry={() => undefined}
+          onRespond={() => Promise.resolve(true)}
+        />,
+      );
+    });
+    return (
+      element
+        .querySelectorAll<HTMLButtonElement>(".ohb-permission-actions button")
+        .item(1)
+        .getAttribute("title") ?? null
+    );
+  };
+  try {
+    const scope =
+      "Don't ask again for matching requests in this session (including subagents)";
+    expect(render("root")).toBe(scope);
+    expect(render("child")).toBe(scope);
+  } finally {
+    act(() => {
+      root.unmount();
+    });
+    element.remove();
+  }
+});
+
 it("stops the whole turn from its header, apart from answering, even collapsed", () => {
   const element = document.createElement("div");
   document.body.append(element);

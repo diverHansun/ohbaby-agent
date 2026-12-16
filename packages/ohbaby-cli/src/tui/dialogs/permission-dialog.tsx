@@ -91,10 +91,11 @@ export function PermissionDialog({
     request.sessionId === request.rootSessionId
       ? "Main agent"
       : `Subagent: ${request.sourceLabel ?? request.sessionId}`;
-  // The backend's label leads; Always allow only gains where it applies.
+  // The backend's label leads; Always allow gains its scope. Grants belong
+  // to the root session, so a subagent's grant covers the main agent too.
   const label = (choice: UiPermissionRequest["choices"][number]): string =>
     choice.id === "allow_always"
-      ? `${choice.label} · matching requests in ${request.sessionId === request.rootSessionId ? "this session" : "this subagent session"}`
+      ? `${choice.label} · matching requests in this session (including subagents)`
       : choice.label;
   const titleLine = `Permission: ${request.title}`;
   const sourceLine = `From: ${source}`;
