@@ -497,3 +497,14 @@ describe("permission source port", () => {
     await expect(other).resolves.toBe("once");
   });
 });
+
+it("rejects a forged root before registering or applying full access", async () => {
+  const { port, manager } = setup();
+  await expect(
+    port.ask({
+      ...input(),
+      admission: { rootSessionId: "other", level: "full-access" },
+    }),
+  ).rejects.toThrow("owner changed");
+  expect(manager.listPending()).toEqual([]);
+});

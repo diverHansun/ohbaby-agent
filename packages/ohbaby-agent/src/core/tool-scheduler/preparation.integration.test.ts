@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createReadTool } from "../../tools/read.js";
 import { createWriteTool } from "../../tools/write.js";
 import { createHostLocalEnvironment } from "../../adapters/ui-runtime/host-local-environment.js";
 import { acquireResources } from "./resources.js";
@@ -219,7 +218,12 @@ describe("cancelable scheduler preparation", () => {
       const bus = createBus();
       const permissionState = createPermissionState({
         bus,
-        initialLevel: "full-access",
+        initialLevel: "default",
+      });
+      permissionState.addSessionRule("session", {
+        tool: "write",
+        decision: "allow",
+        scope: "session",
       });
       const facts: ToolExecutionFact[] = [];
       const pending = gate();
@@ -382,7 +386,7 @@ describe("cancelable scheduler preparation", () => {
     },
   );
 
-  it("releases resources and capacity before asking again after Full Access changes during a wait", async () => {
+  it("keeps Full Access while waiting for resources after a downgrade", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "c2-reauthorize-")),
     );
@@ -391,16 +395,14 @@ describe("cancelable scheduler preparation", () => {
     const bus = createBus();
     const state = createPermissionState({ bus, initialLevel: "full-access" });
     const facts: ToolExecutionFact[] = [];
-    const approval = gate();
     let asks = 0;
     const scheduler = createToolScheduler({
       bus,
       permissionState: state,
       config: { concurrency: { maxConcurrency: 1 } },
       permission: {
-        async ask(): Promise<"once"> {
+        ask(): "once" {
           asks++;
-          await approval.promise;
           return "once";
         },
       },
@@ -409,7 +411,6 @@ describe("cancelable scheduler preparation", () => {
       },
     });
     scheduler.register(createWriteTool());
-    scheduler.register(createReadTool());
     const environment = createHostLocalEnvironment(root);
     const holder = await acquireResources([
       { kind: "file", path: target, scope: "file", mode: "write" },
@@ -436,36 +437,11 @@ describe("cancelable scheduler preparation", () => {
         .toBe(true);
       state.setLevel("default");
       holder.release();
-      await expect.poll(() => asks).toBe(1);
-      const read = scheduler.execute({
-        callId: "reader",
-        messageId: "message",
-        sessionId: "session",
-        toolName: "read",
-        params: { file_path: target },
-        environment,
-      });
-      let readResult: ToolCallResult | undefined;
-      const observed = read.then((result) => {
-        readResult = result;
-      });
-      try {
-        await expect.poll(() => readResult?.status).toBe("success");
-        expect(readResult?.output).toContain("before");
-        expect(
-          facts.some(
-            (f) => f.owner.callId === "writer" && f.phase === "started",
-          ),
-        ).toBe(false);
-      } finally {
-        approval.release();
-        await observed;
-      }
       expect((await write).status).toBe("success");
+      expect(asks).toBe(0);
       expect(await fs.readFile(target, "utf8")).toBe("after");
     } finally {
       holder.release();
-      approval.release();
       await write;
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -532,7 +508,7 @@ describe("cancelable scheduler preparation", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
-  it("rechecks a policy change during post-approval target validation instead of stamping it as already approved", async () => {
+  it("keeps Full Access during post-approval target validation", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "c2-policy-revalidate-")),
     );
@@ -568,7 +544,7 @@ describe("cancelable scheduler preparation", () => {
       sessionId: "session",
       messageId: "message",
       toolName: "write",
-      params: { file_path: target, content: "unauthorized" },
+      params: { file_path: target, content: "approved" },
       environment: createHostLocalEnvironment(root),
     });
     try {
@@ -576,10 +552,9 @@ describe("cancelable scheduler preparation", () => {
       state.setLevel("default");
       validation.release();
       const result = await write;
-      expect(asks).toBe(1);
-      expect(result.status).toBe("rejected");
-      expect(result.duration).toBeUndefined();
-      await expect(fs.access(target)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(asks).toBe(0);
+      expect(result.status).toBe("success");
+      expect(await fs.readFile(target, "utf8")).toBe("approved");
     } finally {
       validation.release();
       await write;
@@ -587,4 +562,104 @@ describe("cancelable scheduler preparation", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+});
+
+it("freezes each call separately when a reused child changes level mid-batch", async () => {
+  const bus = createBus();
+  let elevated = true;
+  const state = createPermissionState({
+    bus,
+    readSessionSettings: (id) => ({
+      mode: "plan",
+      level: id === "root" && elevated ? "full-access" : "default",
+    }),
+  });
+  const asks: string[] = [];
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: state,
+    resolveOwner: ({ sessionId, messageId, callId }) => ({
+      sessionId,
+      messageId,
+      callId,
+      rootSessionId: "root",
+    }),
+    permission: {
+      ask: ({ callId }) => {
+        asks.push(callId);
+        return "reject";
+      },
+    },
+  });
+  scheduler.register({
+    name: "edit",
+    description: "controlled",
+    category: "write",
+    source: "builtin",
+    parametersJsonSchema: { type: "object" },
+    execute: () => {
+      elevated = false;
+      return { output: "done" };
+    },
+  });
+  const results = await scheduler.executeBatch({
+    calls: ["first", "second"].map((callId) => ({
+      sessionId: "child",
+      messageId: "m",
+      runId: "run",
+      callId,
+      toolName: "edit",
+      params: {},
+    })),
+  });
+  expect(results.map((r) => r.status)).toEqual(["success", "rejected"]);
+  expect(asks).toEqual(["second"]);
+  expect(state.getMode("root")).toBe("plan");
+});
+
+it("stops a full-access call if the parent changes before execution", async () => {
+  const bus = createBus();
+  const execute = vi.fn(() => ({ output: "unexpected" }));
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: createPermissionState({
+      bus,
+      initialLevel: "full-access",
+    }),
+    resolveOwner: ({ sessionId, messageId, callId }) => ({
+      sessionId,
+      messageId,
+      callId,
+      rootSessionId: "root",
+    }),
+    permission: {
+      ask: () => "reject",
+      resolveSource: () =>
+        Promise.resolve({
+          rootSessionId: "other",
+          ancestorSessionIds: ["other"],
+        }),
+    },
+  });
+  scheduler.register({
+    name: "edit",
+    description: "controlled",
+    category: "write",
+    source: "builtin",
+    parametersJsonSchema: { type: "object" },
+    execute,
+  });
+  expect(
+    (
+      await scheduler.execute({
+        sessionId: "child",
+        messageId: "m",
+        runId: "run",
+        callId: "c",
+        toolName: "edit",
+        params: {},
+      })
+    ).status,
+  ).toBe("error");
+  expect(execute).not.toHaveBeenCalled();
 });

@@ -280,10 +280,10 @@ describe("permission evaluator", () => {
 
   it("uses session rules before level fallback", async () => {
     const allowSrc = rule({ pattern: "src/**", tool: "edit" });
-    const denyRm = rule({
+    const denyEcho = rule({
       decision: "deny",
-      pattern: "rm *",
-      reason: "blocked rm",
+      pattern: "echo *",
+      reason: "blocked echo",
       tool: "bash",
     });
 
@@ -302,16 +302,19 @@ describe("permission evaluator", () => {
     expect(
       evaluatePermission(
         {
-          ...call("bash", { command: "rm -rf foo" }),
-          shellAnalysis: await analyzeShellCommand("rm -rf foo", "bash"),
+          ...call("bash", { command: "echo foo" }),
+          shellAnalysis: await analyzeShellCommand("echo foo", "bash"),
         },
-        state({ level: "full-access", rules: [denyRm] }),
+        state({ level: "default", rules: [denyEcho] }),
       ),
-    ).toEqual({ reason: "blocked rm", type: "deny" });
+    ).toEqual({ reason: "blocked echo", type: "deny" });
     expect(
       evaluatePermission(
         call("edit", { file_path: "src/a.ts" }),
-        state({ level: "full-access", rules: [allowSrc] }),
+        state({
+          level: "full-access",
+          rules: [allowSrc, rule({ tool: "edit", decision: "deny" })],
+        }),
       ).type,
     ).toBe("allow");
   });

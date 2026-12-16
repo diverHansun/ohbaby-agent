@@ -63,8 +63,18 @@ describe("permission lifecycle", () => {
       }),
     });
     const { manager } = harness({ state });
-    const a = manager.ask(input({ sessionId: "A" }));
-    const b = manager.ask(input({ sessionId: "B" }));
+    const a = manager.ask(
+      input({
+        sessionId: "A",
+        source: { rootSessionId: "A", ancestorSessionIds: [] },
+      }),
+    );
+    const b = manager.ask(
+      input({
+        sessionId: "B",
+        source: { rootSessionId: "B", ancestorSessionIds: [] },
+      }),
+    );
     expect(manager.listPending().map((request) => request.sessionId)).toEqual([
       "B",
     ]);
@@ -515,7 +525,7 @@ describe("permission lifecycle", () => {
     );
   });
 
-  it("honors latest deny rules even in the existing allow fast path and Full Access", async () => {
+  it("bypasses session deny only while Full Access is selected", async () => {
     const { manager, state, commits } = harness();
     state.addSessionRule("child", {
       tool: "edit",
@@ -528,6 +538,8 @@ describe("permission lifecycle", () => {
       scope: "session",
     });
     state.setLevel("full-access");
+    await expect(manager.ask(input())).resolves.toBe("once");
+    state.setLevel("default");
     await expect(manager.ask(input())).rejects.toThrow();
     expect(commits).toEqual([]);
   });
@@ -623,6 +635,25 @@ describe("permission lifecycle", () => {
     expect(state.getSessionRules("child")).toEqual([]);
     manager.revoke("p1", "ended");
     await pending;
+  });
+
+  it("isolates sibling waits and forgets child grants on root deletion", async () => {
+    const { manager, state } = harness();
+    const first = manager.ask(input());
+    const second = manager.ask(input({ sessionId: "sibling", runId: "run-b" }));
+    manager.revokeByRun("run-a", "ended");
+    await expect(first).resolves.toBe("cancel");
+    expect(manager.respond("child", "p1", { type: "always" })).toBe("revoked");
+    expect(manager.respond("sibling", "p2", { type: "always" })).toBe(
+      "accepted",
+    );
+    await expect(second).resolves.toBe("always");
+    expect(state.getSessionRules("sibling")).toHaveLength(1);
+    const remaining = manager.ask(input());
+    manager.clearSession("root");
+    await expect(remaining).resolves.toBe("cancel");
+    expect(state.getSessionRules("sibling")).toEqual([]);
+    expect(manager.listPending()).toEqual([]);
   });
 
   it("rejects missing execution identity instead of synthesizing run IDs", async () => {

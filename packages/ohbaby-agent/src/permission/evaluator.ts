@@ -4,7 +4,6 @@ import {
 } from "./classifier.js";
 import { matchesPermissionRule } from "./matcher.js";
 import type {
-  Level,
   PermissionCall,
   PermissionDecision,
   PermissionRule,
@@ -71,12 +70,7 @@ function evaluateInvariantDecision(
 function evaluateLevelFallback(
   call: PermissionCall,
   classification: PermissionClassification,
-  level: Level,
 ): PermissionDecision {
-  if (level === "full-access") {
-    return allow();
-  }
-
   switch (classification.kind) {
     case "readonly":
     case "network":
@@ -116,6 +110,8 @@ export function evaluatePermission(
   state: PermissionState,
   legacyDenyToolName?: string,
 ): PermissionDecision {
+  // Shell hard restrictions run in preflight, independently of session rules.
+  if (state.level === "full-access") return allow();
   const classification = classifyPermissionCall(call);
   const sessionRules = state.sessionRules.get(call.sessionId) ?? [];
   const denyDecision =
@@ -128,10 +124,6 @@ export function evaluatePermission(
       : undefined);
   if (denyDecision) {
     return denyDecision;
-  }
-
-  if (state.level === "full-access") {
-    return allow();
   }
 
   if (
@@ -154,5 +146,5 @@ export function evaluatePermission(
     return allowDecision;
   }
 
-  return evaluateLevelFallback(call, classification, state.level);
+  return evaluateLevelFallback(call, classification);
 }

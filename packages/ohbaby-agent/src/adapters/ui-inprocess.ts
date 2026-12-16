@@ -2006,7 +2006,7 @@ export function createInProcessUiBackendClient(
     ({ sessionId }) => {
       memoryChildSessions.delete(sessionId);
       sessionMetadataById.delete(sessionId);
-      permissionState.clearSession(sessionId);
+      permission.clearSession(sessionId);
       removeSubagentSession(sessionId);
     },
   );
@@ -4160,7 +4160,7 @@ export function createInProcessUiBackendClient(
 
   async function forgetSessionState(sessionId: string): Promise<void> {
     sessionMetadataById.delete(sessionId);
-    permissionState.clearSession(sessionId);
+    permission.clearSession(sessionId);
     usageBindings.delete(sessionId);
     await stateStore.removeSession?.(sessionId);
     appliedRewinds.delete(sessionId);

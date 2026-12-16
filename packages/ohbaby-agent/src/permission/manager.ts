@@ -8,7 +8,7 @@ import {
 } from "./matcher.js";
 import { evaluatePermission } from "./evaluator.js";
 import { parsePermissionPattern } from "./rule.js";
-import { createPermissionState } from "./state.js";
+import { createPermissionState, permissionForCall } from "./state.js";
 import {
   InvalidPermissionChoiceError,
   PermissionUnavailableError,
@@ -32,7 +32,8 @@ import type {
 
 interface PendingRequest {
   readonly info: PermissionInfo;
-  readonly input: PermissionAskInput;
+  readonly input: PermissionAskInput &
+    Required<Pick<PermissionAskInput, "level">>;
   readonly resolve: (response: SchedulerPermissionResponse) => void;
   readonly reject: (error: Error) => void;
   readonly onAbort: () => void;
@@ -141,6 +142,7 @@ export function createPermissionManager(
   const generateId = options.generateId ?? defaultGenerateId;
   const now = options.now ?? Date.now;
   const state = options.state ?? createPermissionState({ bus });
+  const rememberedOwners = new Map<string, string>();
   const pending = new Map<string, PendingRequest>();
   const terminals = new Map<string, PermissionTerminal>();
   const terminalLimit = Math.max(0, options.terminalLimit ?? 1024);
@@ -294,6 +296,10 @@ export function createPermissionManager(
           decision: "allow",
           scope: "session",
         };
+        rememberedOwners.set(
+          request.info.sessionId,
+          request.info.rootSessionId,
+        );
         state.addSessionRule(request.info.sessionId, rule, { silent: true });
       }
       options.criticalCommit?.({
@@ -384,9 +390,11 @@ export function createPermissionManager(
 
   function pendingDecision(request: PendingRequest): PermissionDecision {
     try {
+      // A deleted root cannot authorize an outstanding request.
+      state.getMode(request.info.rootSessionId);
       return evaluatePermission(
         request.input,
-        state.getState(request.info.sessionId),
+        permissionForCall(state, request.info.sessionId, request.input.level),
       );
     } catch (error) {
       // A deleted session or failed read cannot authorize a waiting tool.
@@ -447,7 +455,11 @@ export function createPermissionManager(
       if (isAborted(input.signal)) return Promise.resolve("cancel");
       let snapshot;
       try {
-        snapshot = state.getState(input.sessionId);
+        snapshot = permissionForCall(
+          state,
+          input.sessionId,
+          input.level ?? state.getLevel(input.source.rootSessionId),
+        );
       } catch (error) {
         return Promise.reject(
           error instanceof Error ? error : new Error(String(error)),
@@ -477,6 +489,7 @@ export function createPermissionManager(
         );
       const frozenInput = Object.freeze({
         ...input,
+        level: snapshot.level,
         source: Object.freeze({
           rootSessionId: info.rootSessionId,
           ancestorSessionIds: info.ancestorSessionIds,
@@ -569,6 +582,12 @@ export function createPermissionManager(
     },
     clearSession(sessionId): void {
       state.clearSession(sessionId);
+      rememberedOwners.delete(sessionId);
+      for (const [child, root] of rememberedOwners) {
+        if (root !== sessionId) continue;
+        state.clearSession(child);
+        rememberedOwners.delete(child);
+      }
       revokeMatching(
         (input) =>
           input.sessionId === sessionId ||

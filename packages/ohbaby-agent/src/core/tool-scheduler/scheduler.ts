@@ -17,6 +17,8 @@ import type {
   PreflightResult,
   PreflightSensitivePath,
 } from "../../sandbox/index.js";
+import { permissionForCall } from "../../permission/state.js";
+import type { Level, PermissionState } from "../../permission/types.js";
 import { deniesDirectoryRead } from "../../permission/matcher.js";
 import {
   createToolResultsReadEnvironment,
@@ -109,7 +111,6 @@ interface PreparedCall extends ScheduledCall {
 }
 
 interface PermissionAdmissionSnapshot {
-  readonly level: string;
   readonly rules: readonly {
     readonly value: string;
     readonly decision: string;
@@ -121,7 +122,7 @@ function permissionStillAuthorized(
   current: PermissionAdmissionSnapshot,
 ): boolean {
   return (
-    previous?.level === current.level &&
+    previous !== undefined &&
     previous.rules.every(
       (rule, index) => rule.value === current.rules[index]?.value,
     ) &&
@@ -664,6 +665,15 @@ export function createToolScheduler(
     Array.from(calls.values())
       .reverse()
       .find((call) => call.callId === callId);
+  const admissions = new WeakMap<
+    ToolCall,
+    { rootSessionId: string; level: Level }
+  >();
+  function currentPolicy(call: ToolCall): PermissionState {
+    const admission = admissions.get(call);
+    if (!admission) throw new Error("Missing tool permission admission");
+    return permissionForCall(permissionState, call.sessionId, admission.level);
+  }
   const deliveries = new WeakMap<ToolCall, CallDelivery>();
   const requestDeliveries = new WeakMap<ToolCallRequest, CallDelivery>();
 
@@ -1109,6 +1119,7 @@ export function createToolScheduler(
     await deliveries.get(call)?.flush();
     controller.signal.throwIfAborted();
     return options.permission.ask({
+      admission: admissions.get(call),
       runId: call.runId,
       contextScopeId: call.contextScopeId,
       signal: controller.signal,
@@ -1165,7 +1176,7 @@ export function createToolScheduler(
               sessionId: call.sessionId,
               messageId: call.messageId,
             },
-            permissionState.getState(call.sessionId),
+            currentPolicy(call),
             tool
               ? trustedToolAdmission(tool)?.legacyDenyToolName?.(context.params)
               : undefined,
@@ -1279,7 +1290,7 @@ export function createToolScheduler(
   ): Promise<ToolCallResult | null> {
     if (
       !context.requireExplicitApproval ||
-      permissionState.getState(call.sessionId).level === "full-access"
+      currentPolicy(call).level === "full-access"
     ) {
       return null;
     }
@@ -1377,7 +1388,7 @@ export function createToolScheduler(
         path: externalPath.absolutePath,
         pattern: externalPath.askPattern,
       };
-      const permissionSnapshot = permissionState.getState(call.sessionId);
+      const permissionSnapshot = currentPolicy(call);
       let decision: PermissionDecision;
       try {
         decision = await waitForAbortable(
@@ -1461,7 +1472,7 @@ export function createToolScheduler(
                 sessionId: call.sessionId,
                 toolName: "sensitive_path",
               },
-              permissionState.getState(call.sessionId),
+              currentPolicy(call),
             ),
           controller.signal,
         );
@@ -1554,7 +1565,7 @@ export function createToolScheduler(
               sessionId: call.sessionId,
               toolName: "external_directory_read",
             },
-            permissionState.getState(call.sessionId),
+            currentPolicy(call),
           ),
         controller.signal,
       );
@@ -1631,7 +1642,7 @@ export function createToolScheduler(
       });
     }
 
-    const permissionSnapshot = permissionState.getState(call.sessionId);
+    const permissionSnapshot = currentPolicy(call);
     let decision: PermissionDecision;
     try {
       decision = await waitForAbortable(
@@ -1686,11 +1697,10 @@ export function createToolScheduler(
     });
   }
 
-  function permissionSnapshot(sessionId: string): PermissionAdmissionSnapshot {
-    const state = permissionState.getState(sessionId);
+  function permissionSnapshot(call: ToolCall): PermissionAdmissionSnapshot {
+    const state = currentPolicy(call);
     return {
-      level: state.level,
-      rules: (state.sessionRules.get(sessionId) ?? []).map((rule) => ({
+      rules: (state.sessionRules.get(call.sessionId) ?? []).map((rule) => ({
         value: JSON.stringify(rule),
         decision: rule.decision,
       })),
@@ -1803,7 +1813,7 @@ export function createToolScheduler(
           sessionId: call.sessionId,
           messageId: call.messageId,
         },
-        permissionState.getState(call.sessionId),
+        currentPolicy(call),
         admission?.legacyDenyToolName?.(prepared.permissionContext.params),
       );
       if (decision.type === "deny") {
@@ -1815,13 +1825,23 @@ export function createToolScheduler(
       if (
         !permissionStillAuthorized(
           prepared.permissionSnapshot,
-          permissionSnapshot(call.sessionId),
+          permissionSnapshot(call),
         )
       )
         throw new AdmissionChangedError();
       if (sourceWait()) throw new AdmissionChangedError();
       await deliveries.get(call)?.flush();
       if (isStopped(call, controller)) return makeCancelledResult(call);
+      if (options.permission?.resolveSource) {
+        const source = await options.permission.resolveSource({
+          sessionId: call.sessionId,
+          contextScopeId: call.contextScopeId,
+          runId: call.runId,
+          signal: controller.signal,
+        });
+        if (!source || source.rootSessionId !== prepared.owner.rootSessionId)
+          throw new Error("Permission source changed before execution");
+      }
       const output = await executeToolWithTimeout(
         prepared,
         environment,
@@ -1837,7 +1857,7 @@ export function createToolScheduler(
             sourceWait() ||
             !permissionStillAuthorized(
               prepared.permissionSnapshot,
-              permissionSnapshot(call.sessionId),
+              permissionSnapshot(call),
             )
           )
             throw new AdmissionChangedError();
@@ -2025,6 +2045,7 @@ export function createToolScheduler(
   }
 
   async function createPermissionContext(
+    call: ToolCall,
     request: ToolCallRequest,
     category: ToolCategory,
     tool: Tool,
@@ -2117,8 +2138,7 @@ export function createToolScheduler(
       const directoryDeny =
         pathParam === "path" &&
         !singleFileSearch &&
-        permissionState
-          .getState(request.sessionId)
+        currentPolicy(call)
           .sessionRules.get(request.sessionId)
           ?.find(
             (rule) =>
@@ -2432,7 +2452,7 @@ export function createToolScheduler(
             ? prepared.permissionContext.params
             : { path: check.path },
         },
-        permissionState.getState(prepared.call.sessionId),
+        currentPolicy(prepared.call),
       );
       if (decision.type === "deny") {
         transition(prepared.call, "rejected");
@@ -2529,16 +2549,21 @@ export function createToolScheduler(
           () => prepareShell(prepared.request.params, contextFor(prepared)),
           prepared.controller.signal,
         );
+      const rootSessionId =
+        prepared.owner.rootSessionId ?? prepared.call.sessionId;
+      admissions.set(prepared.call, {
+        rootSessionId,
+        level: permissionState.getLevel(rootSessionId),
+      });
       for (;;) {
         // Capture the policy that this preparation authorizes before any await.
         // Only appended allow rules (such as this call's remembered approval)
         // preserve authorization; a permission revocation starts a fresh pass.
-        prepared.permissionSnapshot = permissionSnapshot(
-          prepared.call.sessionId,
-        );
+        prepared.permissionSnapshot = permissionSnapshot(prepared.call);
         prepared.permissionContext = await waitForAbortable(
           () =>
             createPermissionContext(
+              prepared.call,
               prepared.request,
               prepared.category,
               prepared.tool,
@@ -2552,6 +2577,7 @@ export function createToolScheduler(
           const current = await waitForAbortable(
             () =>
               createPermissionContext(
+                prepared.call,
                 prepared.request,
                 prepared.category,
                 prepared.tool,
@@ -2572,7 +2598,7 @@ export function createToolScheduler(
         if (
           !permissionStillAuthorized(
             prepared.permissionSnapshot,
-            permissionSnapshot(prepared.call.sessionId),
+            permissionSnapshot(prepared.call),
           )
         )
           continue;

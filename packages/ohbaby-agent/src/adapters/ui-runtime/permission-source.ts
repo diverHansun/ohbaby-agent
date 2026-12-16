@@ -37,12 +37,7 @@ export interface PermissionSourcePortOptions {
 
 export interface PermissionSourcePort extends PermissionPort {
   readonly workspaceKey: string;
-  resolveSource(input: {
-    readonly sessionId: string;
-    readonly runId?: string;
-    readonly contextScopeId?: string;
-    readonly signal?: AbortSignal;
-  }): Promise<PermissionSource | undefined>;
+  resolveSource: NonNullable<PermissionPort["resolveSource"]>;
   dispose(): void;
 }
 
@@ -309,9 +304,10 @@ export function createPermissionSourcePort(
         if (
           location &&
           location.projectRoot &&
-          canonicalRoot(location.projectRoot) === workspace
+          canonicalRoot(location.projectRoot) !== workspace
         )
-          current.pinnedRootId = location.rootSessionId;
+          throw new PermissionSourceError("run belongs to another workspace");
+        if (location) current.pinnedRootId = location.rootSessionId;
         source = await Promise.race([
           resolveSource(input.sessionId, current, signal, input.contextScopeId),
           cancelled,
@@ -346,16 +342,24 @@ export function createPermissionSourcePort(
       if (!options.manager) return "reject";
       const manager = options.manager;
       return (
-        (await withResolvedSource(input, (source) =>
-          manager.ask({
+        (await withResolvedSource(input, (source) => {
+          if (
+            input.admission &&
+            input.admission.rootSessionId !== source.rootSessionId
+          )
+            throw new PermissionSourceError(
+              "owner changed since tool admission",
+            );
+          return manager.ask({
+            level: input.admission?.level,
             ...input,
             category:
               input.category === "subagent-control"
                 ? "subagent"
                 : input.category,
             source,
-          }),
-        )) ?? "cancel"
+          });
+        })) ?? "cancel"
       );
     },
     dispose(): void {

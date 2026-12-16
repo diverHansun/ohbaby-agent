@@ -1062,7 +1062,7 @@ describe("ToolScheduler", () => {
   );
 
   it.each(["default", "full-access"] as const)(
-    "keeps task action denies at %s without granting spoofed tools compatibility",
+    "checks task action denies at %s without granting spoofed tools compatibility",
     async (level) => {
       const state = createPermissionState({
         bus: createBus(),
@@ -1120,7 +1120,7 @@ describe("ToolScheduler", () => {
         });
         for (const current of ["list", "output", "stop"])
           expect((await scheduler.execute(request(current))).status).toBe(
-            current === action ? "rejected" : "success",
+            level === "default" && current === action ? "rejected" : "success",
           );
       }
       // The same public name/source/category cannot inherit the builtin's legacy privileges.
@@ -1164,7 +1164,6 @@ describe("ToolScheduler", () => {
     const denyBus = createBus();
     const denyState = createPermissionState({
       bus: denyBus,
-      initialLevel: "full-access",
     });
     denyState.addSessionRule("session_1", {
       decision: "deny",

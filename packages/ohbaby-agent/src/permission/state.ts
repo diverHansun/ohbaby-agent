@@ -29,6 +29,23 @@ function cloneRules(
   );
 }
 
+// The level belongs to the root. Legacy rules remain local to the caller.
+export function permissionForCall(
+  store: PermissionStateStore,
+  sessionId: string,
+  level: Level,
+): PermissionState {
+  return {
+    level,
+    sessionRules: new Map([
+      [
+        sessionId,
+        level === "full-access" ? [] : store.getSessionRules(sessionId),
+      ],
+    ]),
+  };
+}
+
 export function createPermissionState(
   options: PermissionStateOptions,
 ): PermissionStateStore {

@@ -9,6 +9,8 @@ import type { BusInstance } from "../../bus/index.js";
 import type {
   PermissionDecision,
   PermissionStateStore,
+  PermissionSource,
+  Level,
 } from "../../permission/index.js";
 import type {
   ToolExecutionEnvironment,
@@ -257,8 +259,18 @@ export interface ToolCall {
 export type PermissionResponse = "once" | "always" | "reject" | "cancel";
 
 export interface PermissionPort {
+  resolveSource?(input: {
+    sessionId: string;
+    runId?: string;
+    contextScopeId?: string;
+    signal?: AbortSignal;
+  }): Promise<PermissionSource | undefined>;
   readonly state?: PermissionStateStore;
   ask(input: {
+    readonly admission?: {
+      readonly rootSessionId: string;
+      readonly level: Level;
+    };
     readonly shellAnalysis?: ShellAnalysisResult;
     readonly runId: string;
     readonly contextScopeId?: string;

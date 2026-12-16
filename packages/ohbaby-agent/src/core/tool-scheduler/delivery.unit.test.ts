@@ -484,55 +484,60 @@ it("saves each unchanged phase only once", async () => {
   expect(states.filter((phase) => phase === "preparing")).toHaveLength(1);
 });
 
-it("rechecks a revoked permission after a queued-state save before invoke", async () => {
-  const bus = createBus();
-  const permissionState = createPermissionState({
-    bus,
-    initialLevel: "full-access",
-  });
-  const scheduler = createToolScheduler({ bus, permissionState });
-  let invoked = 0;
-  const saving = deferred<undefined>();
-  const release = deferred<undefined>();
-  scheduler.register(
-    withToolAdmission(
-      {
-        name: "work",
-        description: "work",
-        source: "builtin",
-        category: "readonly",
-        parametersJsonSchema: { type: "object" },
-        execute: () => {
-          invoked++;
-          return { output: "ok" };
+it.each(["default", "full-access"] as const)(
+  "rechecks deny after queued save with frozen %s",
+  async (initialLevel) => {
+    const bus = createBus();
+    const permissionState = createPermissionState({
+      bus,
+      initialLevel,
+    });
+    const scheduler = createToolScheduler({ bus, permissionState });
+    let invoked = 0;
+    const saving = deferred<undefined>();
+    const release = deferred<undefined>();
+    scheduler.register(
+      withToolAdmission(
+        {
+          name: "work",
+          description: "work",
+          source: "builtin",
+          category: "readonly",
+          parametersJsonSchema: { type: "object" },
+          execute: () => {
+            invoked++;
+            return { output: "ok" };
+          },
         },
+        { plan: () => [] },
+      ),
+    );
+    const batch = scheduler.executeBatch({
+      calls: [request("revoked")],
+      observer: {
+        onCallState: async (_r, state) => {
+          if (state.phase === "queued") {
+            saving.resolve(undefined);
+            await release.promise;
+          }
+        },
+        onCallSettled: noop,
       },
-      { plan: () => [] },
-    ),
-  );
-  const batch = scheduler.executeBatch({
-    calls: [request("revoked")],
-    observer: {
-      onCallState: async (_r, state) => {
-        if (state.phase === "queued") {
-          saving.resolve(undefined);
-          await release.promise;
-        }
-      },
-      onCallSettled: noop,
-    },
-  });
-  await saving.promise;
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  permissionState.addSessionRule("session", {
-    tool: "work",
-    scope: "session",
-    decision: "deny",
-  });
-  release.resolve(undefined);
-  expect((await batch)[0].status).toBe("rejected");
-  expect(invoked).toBe(0);
-});
+    });
+    await saving.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    permissionState.addSessionRule("session", {
+      tool: "work",
+      scope: "session",
+      decision: "deny",
+    });
+    release.resolve(undefined);
+    expect((await batch)[0].status).toBe(
+      initialLevel === "default" ? "rejected" : "success",
+    );
+    expect(invoked).toBe(initialLevel === "default" ? 0 : 1);
+  },
+);
 
 it("does not treat MCP metadata about another job as this invocation outcome", async () => {
   const scheduler = setup(() => Promise.resolve({ output: "query" }));
