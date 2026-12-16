@@ -1818,9 +1818,9 @@ it("B8 returns the reserved resource once and never spawns after a failed final 
       release,
       spawn,
       onReserved: reserved,
-      beforeSpawn: async () => {
+      beforeSpawn: () => {
         expect(reserved).toHaveBeenCalledOnce();
-        throw new Error("directory removed");
+        return Promise.reject(new Error("directory removed"));
       },
     }),
   ).rejects.toThrow("directory removed");

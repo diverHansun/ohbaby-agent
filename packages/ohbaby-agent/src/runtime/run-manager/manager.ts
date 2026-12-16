@@ -15,6 +15,7 @@ import { mergeRunDefaults } from "./policy.js";
 import type {
   CreateRunOptions,
   ManagedRunRecord,
+  PartialExecutionCapabilities,
   RunCompletion,
   RunContext,
   RunDirectories,
@@ -32,6 +33,19 @@ import {
 } from "../../services/database/write-budget.js";
 
 const ACTIVE_STATUSES = new Set<RunStatus>(["pending", "running"]);
+
+function validateTarget(
+  target: PartialExecutionCapabilities | undefined,
+): void {
+  if (
+    !target?.fs?.id ||
+    !target.fs.paths ||
+    !target.search?.glob ||
+    !target.search.grep ||
+    !target.process?.spawn
+  )
+    throw new Error("Missing target execution capabilities");
+}
 
 function errorToMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -483,14 +497,7 @@ export class RunManager {
         this.deps.execution === undefined
           ? localExecution
           : this.deps.execution;
-      if (
-        !target?.fs?.id ||
-        !target.fs.paths ||
-        !target.search?.glob ||
-        !target.search.grep ||
-        !target.process?.spawn
-      )
-        throw new Error("Missing target execution capabilities");
+      validateTarget(target);
       const execution = {
         ...target,
         retain: target.retain?.bind(target),

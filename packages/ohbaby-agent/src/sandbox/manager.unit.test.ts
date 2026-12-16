@@ -81,9 +81,10 @@ it("B3 creates the target's Windows parent and propagates a denied query", async
       ...localFiles,
       id: "win",
       paths: { home: "D:\\Home", caseSensitive: false, platform: "win32" },
-      targetPath: async (value) => value,
-      mkdir: async (value) => {
+      targetPath: (value) => Promise.resolve(value),
+      mkdir: (value) => {
         dirs.push(value);
+        return Promise.resolve();
       },
     },
   });
@@ -127,7 +128,7 @@ it("B6 scopes child bindings by session and escapes separators", async () => {
   await manager.destroySessionContexts("a");
   await expect(manager.prepare("a")).rejects.toThrow(/not found/u);
   await expect(manager.prepare(child)).rejects.toThrow(/not found/u);
-  expect(sibling.assertCurrent).not.toThrow();
+  expect(sibling.assertCurrent?.bind(sibling)).not.toThrow();
   await manager.dispose();
 });
 it("B6 invalidates pending checks on replacement without delaying destruction", async () => {
@@ -181,9 +182,10 @@ it.each(["replace", "dispose"] as const)(
 it("B4 rechecks turn-specific roots while retaining active skill directories only in their scope", async () => {
   let turn = 0;
   const manager = new SandboxManager({
-    initialTrustedRoots: async () => [
-      { kind: "session-scratch", path: "scratch-" + String(++turn) },
-    ],
+    initialTrustedRoots: () =>
+      Promise.resolve([
+        { kind: "session-scratch", path: "scratch-" + String(++turn) },
+      ]),
   });
   const scope = { sessionId: "a", contextScopeId: "child" };
   await manager.createContext(scope, { workdir: "." });
@@ -200,6 +202,6 @@ it("B4 rechecks turn-specific roots while retaining active skill directories onl
     true,
   );
   await manager.destroyContext(scope);
-  expect(first.assertCurrent).toThrow();
+  expect(first.assertCurrent?.bind(first)).toThrow();
   await manager.dispose();
 });

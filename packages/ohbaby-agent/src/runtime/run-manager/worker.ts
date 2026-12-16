@@ -9,6 +9,7 @@ import type {
   ToolExecutionEnvironment,
 } from "../../core/tool-scheduler/index.js";
 import type {
+  PartialExecutionCapabilities,
   RunContext,
   RunHookContext,
   RunRecord,
@@ -101,12 +102,13 @@ export function toToolExecutionEnvironment(
     typeof env.resolveCommandContext !== "function"
   )
     throw new Error("Tool execution requires a valid session environment");
+  const target: PartialExecutionCapabilities = env;
   if (
-    !env.fs?.id ||
-    env.fsId !== env.fs.id ||
-    !env.search?.grep ||
-    !env.search.glob ||
-    !env.process?.spawn
+    !target.fs?.id ||
+    env.fsId !== target.fs.id ||
+    !target.search?.grep ||
+    !target.search.glob ||
+    !target.process?.spawn
   )
     throw new Error("Tool execution requires workspace capabilities");
   return env;

@@ -52,7 +52,7 @@ export function resolveSandboxPathArg(input: {
       CMD_HOME_PATTERN,
     ]) {
       const hit = pattern.exec(target);
-      if (hit) return path.resolve(rules.home, hit[1] ?? ".");
+      if (hit) return path.resolve(rules.home, hit.at(1) ?? ".");
     }
   if (!input.literal && classifyShellPathPattern(target) === "dynamic") {
     return undefined;

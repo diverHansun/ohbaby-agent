@@ -68,7 +68,7 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
         if (!(await environment.fs.stat(resolvedPath)).isDirectory())
           throw new ToolParameterError("Glob search root must be a directory.");
         const filter = await searchFilter(environment, resolvedPath);
-        if (filter && !environment.search.supportsFilter)
+        if (!environment.search.supportsFilter)
           throw new Error("Target cannot enforce search scope");
         const matches: string[] = [];
         const scan = await environment.search.glob({

@@ -159,18 +159,22 @@ export class SandboxManager {
     return context ? snapshotContext(context) : undefined;
   }
 
-  async destroyContext(input: SandboxScopeInput): Promise<void> {
-    const { scopeKey } = normalizeSandboxScope(input);
-    this.pending.delete(scopeKey);
-    this.contexts.delete(scopeKey);
+  destroyContext(input: SandboxScopeInput): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const { scopeKey } = normalizeSandboxScope(input);
+      this.pending.delete(scopeKey);
+      this.contexts.delete(scopeKey);
+      resolve();
+    });
   }
   async destroySessionContexts(sessionId: string): Promise<void> {
     for (const scope of [...this.pending.values(), ...this.contexts.values()])
       if (scope.sessionId === sessionId) await this.destroyContext(scope);
   }
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
     this.disposed = true;
     this.pending.clear();
     this.contexts.clear();
+    return Promise.resolve();
   }
 }

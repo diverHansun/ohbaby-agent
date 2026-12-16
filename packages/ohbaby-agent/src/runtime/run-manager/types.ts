@@ -108,6 +108,13 @@ export type RunStepUsageObserver = (
 export type { SessionEnvironment };
 export type SandboxManager = SandboxManagerPort;
 
+/** Injected backends may be incomplete at runtime. */
+export interface PartialExecutionCapabilities {
+  fs?: Partial<ExecutionCapabilities["fs"]>;
+  search?: Partial<ExecutionCapabilities["search"]>;
+  process?: Partial<ExecutionCapabilities["process"]>;
+}
+
 export interface RunContext {
   readonly runModel: RunModel;
   readonly promptCacheSessionId?: string;

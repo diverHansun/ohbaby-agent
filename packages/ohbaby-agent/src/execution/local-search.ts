@@ -33,8 +33,9 @@ export async function localGrep(input: GrepRequest): Promise<SearchCompletion> {
     input.signal.throwIfAborted();
     const batch: string[] = [];
     let length = 0;
-    while (candidates.length && length < 12000 && batch.length < 128) {
-      const file = candidates.pop()!;
+    while (length < 12000 && batch.length < 128) {
+      const file = candidates.pop();
+      if (file === undefined) break;
       if (!(await filter.allowFile(file))) {
         restricted = true;
         continue;
