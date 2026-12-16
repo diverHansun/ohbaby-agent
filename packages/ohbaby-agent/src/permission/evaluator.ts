@@ -186,6 +186,7 @@ export interface PolicyInput extends PermissionCall {
   legacyDenyToolName?: string;
   toolResults?: boolean;
   directory?: boolean;
+  expandedSearch?: boolean;
   customPath?: boolean;
   externalTool?: boolean;
 }
@@ -411,6 +412,11 @@ export function decideTool(
           );
       }
     }
+    if (input.expandedSearch)
+      return ask(
+        "Search target changed from a file to a directory. Confirm recursive search",
+        { rememberable: false },
+      );
     const defaultApproved = !!facts && isDefaultApproved(shellAnalysis);
     if (
       input.explicitApproval ||
@@ -485,7 +491,8 @@ export function decideTool(
           (index === 0 ||
             index > targets.length ||
             basis[index - 1] === "approval" ||
-            input.explicitApproval),
+            input.explicitApproval === true ||
+            input.expandedSearch),
       )
       .join("\n") || toolName;
   const snapshot = JSON.stringify(rules);

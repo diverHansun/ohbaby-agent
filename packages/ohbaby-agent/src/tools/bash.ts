@@ -1,8 +1,4 @@
-import {
-  checkDirectShell,
-  consumeShell,
-  preflightShellCommand,
-} from "../permission/shell.js";
+import { consumeShell, preflightShellCommand } from "../permission/shell.js";
 import {
   currentRoots,
   assertSupportedTargets,
@@ -16,7 +12,10 @@ import { sliceHeadSafe } from "../utils/truncate.js";
 import { isShellTrustedRootKind } from "../sandbox/trusted-roots.js";
 import { mergeChildProxyEnvironment } from "../utils/network-proxy/child-environment.js";
 import { prepareToolOutputDirectory } from "../services/session-storage.js";
-import { withToolAdmission } from "../core/tool-scheduler/tool-admission.js";
+import {
+  AdmissionChangedError,
+  withToolAdmission,
+} from "../core/tool-scheduler/tool-admission.js";
 import {
   DEFAULT_AUTO_BACKGROUND,
   DEFAULT_FOREGROUND_WAIT_MS,
@@ -190,7 +189,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           ? async (): Promise<BoundaryReview> => {
               assertBinding();
               await preflightShellCommand(check);
-              return recheckBoundary(environment, facts, await refresh());
+              const checked = await recheckBoundary(
+                environment,
+                facts,
+                await refresh(),
+              );
+              assertSupportedTargets(checked.current);
+              return checked;
             }
           : undefined;
       throwIfCancelled(context.signal);
@@ -365,12 +370,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             "Bash requires a trusted execution owner for interactive or scoped execution.",
           );
         }
-        const authorized = consumeShell(context);
-        const prepared = authorized
-          ? { shellExecution: authorized }
-          : await prepareShell(params, context);
-        const binding = prepared.shellExecution;
-        if (!authorized) checkDirectShell(binding);
+        const binding = consumeShell(context);
         if (binding.command !== command)
           throw new Error(
             "Bash command differs from its prepared original command.",
@@ -416,7 +416,9 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             signal: context.signal,
             beforeSpawn: async () => {
               if (binding.review && !(await binding.review()).valid)
-                throw new Error("Shell execution boundary changed");
+                throw new AdmissionChangedError(
+                  "Shell execution boundary changed before launch",
+                );
             },
             onReserved: () => {
               releaseOwnership.registry = true;

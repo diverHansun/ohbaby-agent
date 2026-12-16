@@ -9,6 +9,7 @@ import type { DenylistReason } from "./types.js";
 import { containsOrEqualPath } from "./boundary.js";
 import { isSessionSystemPath, type TrustedRoot } from "./trusted-roots.js";
 
+export const PROJECT_CONFIG_DIR = ".ohbaby";
 const startup = new Set([
   ".bash_profile",
   ".bashrc",
@@ -107,7 +108,7 @@ export async function sensitiveResources(
     await add(value, "ohbaby-config");
   for (const root of roots) {
     if (root.kind === "workspace")
-      await add(p.join(root.path, ".ohbaby"), "ohbaby-config", true);
+      await add(p.join(root.path, PROJECT_CONFIG_DIR), "ohbaby-config", true);
     if (
       fs.id === "local" &&
       (root.kind === "sessions" || root.kind === "session-storage")
@@ -135,12 +136,26 @@ export async function sensitiveResources(
     await add(value, "credential");
   return { paths, roots, trees, files };
 }
+export function isTrustedProductPath(
+  { roots, paths }: SensitiveResources,
+  path: string,
+): boolean {
+  return (
+    !isSessionSystemPath(roots, path) &&
+    roots.some(
+      (r) =>
+        ["active-skill", "session-scratch", "skill-output"].includes(r.kind) &&
+        containsOrEqualPath(r.path, path, paths),
+    )
+  );
+}
+
 export function classifyResources(
   resources: SensitiveResources,
   original: string,
   realpath: string,
 ): SensitiveHit[] {
-  const { paths, roots, trees, files } = resources;
+  const { paths, trees, files } = resources;
   const hits: SensitiveHit[] = [];
   for (const basis of ["original", "realpath"] as const) {
     const path = basis === "original" ? original : realpath;
@@ -152,16 +167,11 @@ export function classifyResources(
     add(classifySensitivePath(path, paths));
     const key = pathKey(path, paths);
     add(files.get(key));
-    const system = isSessionSystemPath(roots, path);
-    const exception =
-      !system &&
-      roots.some(
-        (r) =>
-          ["active-skill", "session-scratch", "skill-output"].includes(
-            r.kind,
-          ) && containsOrEqualPath(r.path, path, paths),
-      );
-    if (!exception && key.split(pathFor(paths).sep).includes(".ohbaby"))
+    const exception = isTrustedProductPath(resources, path);
+    if (
+      !exception &&
+      key.split(pathFor(paths).sep).includes(PROJECT_CONFIG_DIR)
+    )
       add("ohbaby-config");
     for (const [dir, reason] of trees) {
       if (!containsOrEqualPath(dir, path, paths)) continue;

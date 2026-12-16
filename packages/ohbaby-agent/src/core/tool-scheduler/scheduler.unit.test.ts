@@ -1517,7 +1517,6 @@ describe("ToolScheduler", () => {
             externalPaths: [
               {
                 absolutePath: "D:/outside/repo",
-                askPattern: "D:/outside/**",
                 original: "D:/outside/repo",
               },
             ],
@@ -1571,7 +1570,6 @@ describe("ToolScheduler", () => {
                 externalPaths: [
                   {
                     absolutePath: outside,
-                    askPattern: path.join(outside, "**"),
                     original: outside,
                   },
                 ],
@@ -1618,7 +1616,6 @@ describe("ToolScheduler", () => {
             externalPaths: [
               {
                 absolutePath: "D:/outside/repo",
-                askPattern: "D:/outside/**",
                 original: "D:/outside/repo",
               },
             ],
@@ -1666,7 +1663,6 @@ describe("ToolScheduler", () => {
               externalPaths: [
                 {
                   absolutePath: "D:/outside/repo",
-                  askPattern: "D:/outside/**",
                   original: "D:/outside/repo",
                 },
               ],
@@ -1714,7 +1710,6 @@ describe("ToolScheduler", () => {
           externalPaths: [
             {
               absolutePath: outside,
-              askPattern: path.join(outside, "**"),
               original: outside,
             },
           ],
@@ -1911,7 +1906,6 @@ describe("ToolScheduler", () => {
             externalPaths: [
               {
                 absolutePath: externalFile,
-                askPattern: path.join(tempRoot, "**"),
                 original: "../outside.txt",
               },
             ],
@@ -2003,7 +1997,6 @@ describe("ToolScheduler", () => {
             externalPaths: [
               {
                 absolutePath: "D:/outside/.env",
-                askPattern: "D:/outside/**",
                 original: "D:/outside/.env",
               },
             ],
@@ -2011,7 +2004,6 @@ describe("ToolScheduler", () => {
             sensitivePaths: [
               {
                 absolutePath: "D:/outside/.env",
-                askPattern: "D:/outside/.env",
                 original: "D:/outside/.env",
                 reason: "env-file",
               },
@@ -2063,7 +2055,6 @@ describe("ToolScheduler", () => {
             sensitivePaths: [
               {
                 absolutePath: "D:/outside/.env",
-                askPattern: "D:/outside/.env",
                 original: "D:/outside/.env",
                 reason: "env-file",
               },

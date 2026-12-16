@@ -330,7 +330,6 @@ function externalEnvironment(): ToolExecutionEnvironment {
         externalPaths: [
           {
             absolutePath: "/outside/report.txt",
-            askPattern: "/outside/**",
             original: "/outside/report.txt",
           },
         ],

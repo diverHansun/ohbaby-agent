@@ -5,9 +5,9 @@ import {
   realpathNative,
   verifyToolResultsDirectory,
   verifyToolResultsDirectorySync,
-} from "../../services/session-storage.js";
-import { resolveToolPath } from "../../utils/path-canonicalize.js";
-import type { ToolExecutionEnvironment } from "./types.js";
+} from "../services/session-storage.js";
+import { resolveToolPath } from "../utils/path-canonicalize.js";
+import type { ToolExecutionEnvironment } from "../execution/types.js";
 
 function changed(): never {
   throw new Error(

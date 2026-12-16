@@ -3,8 +3,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { localFiles, localExecution } from "../execution/local.js";
-import { createTestEnvironment } from "../execution/testing.js";
-import { verifiedToolResultsRoot } from "../core/tool-scheduler/tool-results-read.js";
+import {
+  createFileTestContext,
+  createTestEnvironment,
+} from "../execution/testing.js";
+import { createGlobTool } from "../tools/glob.js";
+import { createListTool } from "../tools/list.js";
+import { verifiedToolResultsRoot } from "./tool-results-read.js";
 import { preflightSandboxCommand } from "./preflight.js";
 import { sensitiveResources, classifyResources } from "./denylist.js";
 import { inspectBoundary, recheckBoundary } from "./facts.js";
@@ -128,6 +133,14 @@ it("protects .ohbaby segments except for trusted scratch and skill roots", async
     ["session-scratch", "active-skill", "skill-output"] as const
   ).map((kind) => ({ kind, path: path.join(root, kind) }));
   const resources = await sensitiveResources(localFiles, roots);
+  const env = createTestEnvironment({
+    workdir: process.cwd(),
+    trustedRoots: () => roots,
+  });
+  await expect(searchFilter(env, root)).rejects.toThrow("Excluded search root");
+  for (const trusted of roots) {
+    expect((await searchFilter(env, trusted.path)).excludeNames).toEqual([]);
+  }
   for (const dir of [...roots.map((r) => r.path), root + "-backup"]) {
     const file = path.join(dir, "notes.txt");
     expect(classifyResources(resources, file, file)).toEqual([]);
@@ -168,6 +181,12 @@ it("B4 excludes trees before enumeration and secrets before content despite incl
           expect.objectContaining({ reason: "ohbaby-config" }),
         );
     }
+    const nested = path.join(workdir, "nested");
+    await fs.mkdir(path.join(nested, ".ohbaby-backup"));
+    await fs.writeFile(
+      path.join(nested, ".ohbaby-backup", "ordinary"),
+      "needle",
+    );
     for (const name of [
       "visible",
       ".env",
@@ -192,10 +211,58 @@ it("B4 excludes trees before enumeration and secrets before content despite incl
       },
     });
     expect(scan.restricted).toBe(true);
-    expect(hits.sort()).toEqual([".env.example", "visible"]);
+    expect(hits.sort()).toEqual([".env.example", "ordinary", "visible"]);
+    expect(
+      allowFile.mock.calls.flat().map((file) => path.basename(file)),
+    ).not.toContain("settings.json");
     expect(allowFile.mock.calls.flat()).not.toContain(
       path.join(dir, "invisible"),
     );
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+it("prunes nested project config before List pagination and Glob traversal", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "nested-search-")),
+  );
+  try {
+    for (const name of [".ohbaby", ".ohbaby-backup"]) {
+      const dir = path.join(root, "nested", name);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, "settings.json"), "needle");
+    }
+    const context = createFileTestContext(root);
+    const list = await createListTool().execute(
+      { path: "nested", limit: 1 },
+      context,
+    );
+    expect(list.metadata).toMatchObject({ count: 1, truncated: false });
+    expect(list.output).toContain(".ohbaby-backup/");
+    expect(list.output).toContain("Restricted search scope");
+    const glob = createGlobTool();
+    const result = await glob.execute(
+      { pattern: "**/.ohbaby*/**", include_ignored: true },
+      context,
+    );
+    expect(result.metadata?.count).toBe(1);
+    expect(result.output).toContain("nested/.ohbaby-backup/settings.json");
+    const approved = await glob.execute(
+      { pattern: "**/.ohbaby/**", include_ignored: true },
+      {
+        ...context,
+        environment: createTestEnvironment({
+          workdir: root,
+          searchScope: {
+            fsId: "local",
+            root,
+            exclude: [],
+            allowSensitive: true,
+          },
+        }),
+      },
+    );
+    expect(approved.output).toContain("nested/.ohbaby/settings.json");
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

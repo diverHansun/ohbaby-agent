@@ -1,8 +1,16 @@
+import { createBus } from "../bus/index.js";
+import { trustedToolAdmission } from "../core/tool-scheduler/tool-admission.js";
+import { createPermissionState } from "../permission/state.js";
+import { admit, decideTool } from "../permission/evaluator.js";
+import { authorizeShell } from "../permission/shell.js";
 import type {
   ChildProcess,
   SpawnOptionsWithoutStdio,
 } from "node:child_process";
-import type { Tool } from "../core/tool-scheduler/types.js";
+import type {
+  Tool,
+  ToolExecutionResult,
+} from "../core/tool-scheduler/types.js";
 import {
   ShellJobRegistry,
   type ShellJobRegistryOptions,
@@ -80,17 +88,47 @@ export class TestShellJobRegistry extends ShellJobRegistry {
 }
 
 interface BashFixtureOptions extends BashToolOptions {
-  shell?: { acceptable(): string; killTree: TestRegistryOptions["killTree"] };
+  shell?: { acceptable(): string; killTree?: TestRegistryOptions["killTree"] };
   spawn?: SpawnCommand;
 }
 
 function injectProcess(tool: Tool, options: BashFixtureOptions): Tool {
   const { spawn, registry, shell } = options;
-  if (!spawn) return tool;
   const execute = tool.execute.bind(tool);
-  tool.execute = (params, context): ReturnType<Tool["execute"]> => {
+  tool.execute = async (params, context): Promise<ToolExecutionResult> => {
     const { environment } = context;
-    if (!environment) throw new Error("Missing test environment");
+    if (!environment) return execute(params, context);
+    // Standalone process tests supply their own trusted Full access session.
+    // A scheduled call must always consume its original one-shot decision.
+    if (!("shellExecution" in context)) {
+      const prepare = trustedToolAdmission(tool)?.prepareShell;
+      if (!prepare) throw new Error("Missing Bash fixture preparation");
+      const { shellAnalysis, shellExecution } = await prepare(params, context);
+      const state = createPermissionState({
+        bus: createBus(),
+        initialLevel: "full-access",
+      });
+      const policy = decideTool(state, admit(state, context.sessionId), {
+        ...context,
+        toolName: "bash",
+        params,
+        shellAnalysis,
+        facts: shellExecution.facts,
+      });
+      if (policy.decision.type !== "allow")
+        throw new Error("Test command not approved");
+      context = {
+        ...context,
+        shellExecution: authorizeShell(
+          shellExecution,
+          context,
+          context.signal,
+          policy,
+          environment,
+        ),
+      };
+    }
+    if (!spawn) return execute(params, context);
     return execute(params, {
       ...context,
       environment: {

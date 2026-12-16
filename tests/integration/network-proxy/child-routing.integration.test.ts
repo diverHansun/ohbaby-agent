@@ -13,7 +13,7 @@ import { createReadTool } from "../../../packages/ohbaby-agent/src/tools/read.js
 import { createGlobTool } from "../../../packages/ohbaby-agent/src/tools/glob.js";
 import { createGrepTool } from "../../../packages/ohbaby-agent/src/tools/grep.js";
 import { createHostLocalEnvironment } from "../../../packages/ohbaby-agent/src/adapters/ui-runtime/host-local-environment.js";
-import { createBashTool } from "../../../packages/ohbaby-agent/src/tools/bash.js";
+import { createBashFixture as createBashTool } from "../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 import { ShellJobRegistry } from "../../../packages/ohbaby-agent/src/shell-jobs/registry.js";
 import type { ToolExecutionContext } from "../../../packages/ohbaby-agent/src/core/tool-scheduler/index.js";
 import { McpClient } from "../../../packages/ohbaby-agent/src/mcp/index.js";

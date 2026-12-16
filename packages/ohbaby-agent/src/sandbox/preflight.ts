@@ -2,10 +2,7 @@ import { inspectGit, displayCommand, type GitTarget } from "./git.js";
 import { localFiles } from "../execution/local.js";
 import { gitGlobalPathArgs, normalizeGitArgs } from "../shell/git-args.js";
 import type { ShellOperationFact } from "./types.js";
-import {
-  externalPermissionAskPattern,
-  pathFor,
-} from "../utils/path-canonicalize.js";
+import { pathFor } from "../utils/path-canonicalize.js";
 import {
   analyzeShellCommand,
   type ShellCommandAnalysis,
@@ -47,6 +44,7 @@ interface CommandPathFact {
   readonly operation?: ShellOperationFact["operation"];
   readonly isExecutedScript?: boolean;
   readonly redirect?: boolean;
+  readonly possibleRevision?: boolean;
   readonly cwd?: string;
 }
 
@@ -152,6 +150,13 @@ export async function preflightSandboxShellAnalysis(
               : "read",
         };
       }
+      for (const original of command.gitPathCandidates ?? [])
+        facts.push({
+          original,
+          operation: "read",
+          cwd: gitCwd,
+          possibleRevision: true,
+        });
       if (target.repository)
         facts.push({
           original: target.repository,
@@ -192,7 +197,32 @@ export async function preflightSandboxShellAnalysis(
         continue;
       }
       const absolutePath = await files.targetPath(resolvedPath);
+      const sensitive = classifyResources(
+        resources,
+        resolvedPath,
+        absolutePath,
+      );
+      if (fact.possibleRevision && !sensitive.length) {
+        try {
+          await files.stat(resolvedPath);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            (error.code === "ENOENT" || error.code === "ENOTDIR")
+          )
+            continue;
+          throw error;
+        }
+      }
 
+      const inside =
+        !isSessionSystemPath(input.sessionRoots ?? [], absolutePath) &&
+        classifySandboxPath({
+          absolutePath,
+          trustedRoots,
+          paths: files.paths,
+        }) === "inside";
       operations.push({
         operation:
           fact.operation ?? (fact.isExecutedScript ? "execute" : "read"),
@@ -200,65 +230,26 @@ export async function preflightSandboxShellAnalysis(
         absolutePath,
         lexical: resolvedPath,
         cwd: fact.cwd ?? cwd ?? input.workdir,
-        inside:
-          !isSessionSystemPath(input.sessionRoots ?? [], absolutePath) &&
-          classifySandboxPath({
-            absolutePath,
-            trustedRoots,
-            paths: files.paths,
-          }) === "inside",
-        sensitive: classifyResources(resources, resolvedPath, absolutePath),
+        inside,
+        sensitive,
       });
+
+      // Retain the public diagnostic groups without computing permission patterns.
+      const entry = {
+        absolutePath,
+        original: fact.original,
+        ...(fact.isExecutedScript ? { isExecutedScript: true } : {}),
+      };
       const reason =
         classifyDenylistedPath(resolvedPath, files.paths) ??
         classifyDenylistedPath(absolutePath, files.paths);
       if (reason) {
-        denylistHits.push({
-          absolutePath,
-          ...(fact.isExecutedScript ? { isExecutedScript: true } : {}),
-          original: fact.original,
-          reason,
-        });
+        denylistHits.push({ ...entry, reason });
         continue;
       }
-
-      const sensitiveReason = classifyResources(
-        resources,
-        resolvedPath,
-        absolutePath,
-      ).at(0)?.reason;
-      if (sensitiveReason) {
-        sensitivePaths.push({
-          absolutePath,
-          askPattern: absolutePath,
-          ...(fact.isExecutedScript ? { isExecutedScript: true } : {}),
-          original: fact.original,
-          reason: sensitiveReason,
-        });
-      }
-
-      if (
-        isSessionSystemPath(input.sessionRoots ?? [], absolutePath) ||
-        classifySandboxPath({
-          absolutePath,
-          trustedRoots,
-          paths: files.paths,
-        }) === "outside"
-      ) {
-        externalPaths.push({
-          absolutePath,
-          askPattern: await externalPermissionAskPattern(absolutePath, files),
-          ...(fact.isExecutedScript ? { isExecutedScript: true } : {}),
-          original: fact.original,
-        });
-        continue;
-      }
-
-      internalPaths.push({
-        absolutePath,
-        ...(fact.isExecutedScript ? { isExecutedScript: true } : {}),
-        original: fact.original,
-      });
+      if (sensitive.length)
+        sensitivePaths.push({ ...entry, reason: sensitive[0].reason });
+      (inside ? internalPaths : externalPaths).push(entry);
     }
   }
 

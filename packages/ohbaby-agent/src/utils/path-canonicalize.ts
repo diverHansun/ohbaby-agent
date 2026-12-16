@@ -14,7 +14,7 @@ export const localPaths: TargetPaths = {
   },
   caseSensitive: process.platform !== "win32",
 };
-export function pathFor(rules: TargetPaths = localPaths) {
+export function pathFor(rules: TargetPaths = localPaths): typeof path.posix {
   return rules.platform === "win32" ? path.win32 : path.posix;
 }
 export function pathKey(
@@ -210,17 +210,3 @@ export const localPathQueries: PathQueries = {
   targetPath: canonicalizePathTarget,
   stat: (path) => fs.stat(path),
 };
-
-export async function externalPermissionAskPattern(
-  absolutePath: string,
-  files: Pick<PathQueries, "stat" | "paths">,
-): Promise<string> {
-  const path = pathFor(files.paths);
-  try {
-    if ((await files.stat(absolutePath)).isDirectory())
-      return path.join(absolutePath, "**");
-  } catch (error) {
-    if (errorCode(error) !== "ENOENT") throw error;
-  }
-  return path.join(path.dirname(absolutePath), "**");
-}

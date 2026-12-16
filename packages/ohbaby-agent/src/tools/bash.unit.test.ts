@@ -1,3 +1,5 @@
+import { createTaskTool } from "./task.js";
+import { createBashTool as createUnboundBash } from "./bash.js";
 import { createTestEnvironment } from "../execution/testing.js";
 import { formatToolResultContentForModel } from "../core/context/tool-metadata-projection.js";
 import assert from "node:assert/strict";
@@ -448,6 +450,103 @@ describe("bash builtin tool", () => {
       output: "stderr\nstdout",
     });
   });
+
+  it.each(["pwd", "echo hello", "echo $(printf safe)"])(
+    "rejects direct execution of %s without a bound Permission decision",
+    async (command) => {
+      const context = createContext();
+      const spawn = vi.fn(() => {
+        throw new Error("unexpected spawn");
+      });
+      const environment = createTestEnvironment({
+        workdir: process.cwd(),
+        process: { spawn },
+      });
+      await expect(
+        createUnboundBash().execute({ command }, { ...context, environment }),
+      ).rejects.toMatchObject({
+        code: "PERMISSION_DENIED",
+        message:
+          "Bash requires a tool execution environment and a bound permission decision.",
+      });
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["reject", "once"] as const)(
+    "rechecks changed facts after job reservation before spawn (%s)",
+    async (answer) => {
+      const store = new InMemoryShellJobStore();
+      const child = new FakeChildProcess();
+      const registry = new ShellJobRegistry({
+        store,
+        probeTree: (): FakeChildProcess["treeState"] => child.treeState,
+        killTree: vi.fn(),
+      });
+      const env = createTestEnvironment({ workdir: process.cwd() });
+      const credentials: string[] = [];
+      const environment = {
+        ...env,
+        fs: {
+          ...env.fs,
+          sensitiveLocations: (): { credentials: string[] } => ({
+            credentials,
+          }),
+        },
+      };
+      const insert = store.insert.bind(store);
+      vi.spyOn(store, "insert").mockImplementationOnce(async (...args) => {
+        await insert(...args);
+        credentials.push(path.join(env.workdir, "package.json"));
+      });
+      const spawn = vi.fn<SpawnCommand>(() => child as unknown as ChildProcess);
+      const ask = vi.fn(() => Promise.resolve(answer));
+      const starts: string[] = [];
+      const scheduler = createToolScheduler({
+        bus: createBus(),
+        permission: { ask },
+        onExecutionFact: (fact) => {
+          if (fact.phase === "started") starts.push(fact.owner.callId);
+        },
+      });
+      scheduler.register(createTaskTool(registry));
+      scheduler.register(
+        createBashTool({
+          registry,
+          spawn,
+          shell: { acceptable: () => "/bin/bash" },
+        }),
+      );
+      try {
+        const pending = scheduler.execute({
+          ...createContext(),
+          environment,
+          runId: "run",
+          toolName: "bash",
+          params: { command: "cat package.json", run_in_background: true },
+        });
+        const result = await pending;
+        expect(result.status, result.error?.message).toBe(
+          answer === "once" ? "success" : "rejected",
+        );
+        expect(ask).toHaveBeenCalledOnce();
+        expect(spawn).toHaveBeenCalledTimes(answer === "once" ? 1 : 0);
+        expect(starts).toHaveLength(1);
+        expect(
+          store
+            .listByOwner("session_1", null)
+            .find((r) => r.status === "failed"),
+        ).toMatchObject({
+          status: "failed",
+          noticeState: "suppressed",
+          cleanup: "confirmed",
+        });
+      } finally {
+        child.emitExit(0, null);
+        await registry.dispose();
+      }
+    },
+  );
 
   it("passes incomplete shell syntax unchanged after trusted preparation", async () => {
     const child = new FakeChildProcess();

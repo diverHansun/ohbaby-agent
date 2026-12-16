@@ -1,3 +1,4 @@
+import type { FileAccessKind } from "../../sandbox/authorized-files.js";
 import type { BashPreparation } from "../../shell/execution.js";
 import type { CapacityKind } from "./concurrency.js";
 import {
@@ -12,6 +13,9 @@ import type {
   ToolExecutionResult,
 } from "./types.js";
 
+/** Retry only before the tool has performed the requested operation. */
+export class AdmissionChangedError extends Error {}
+
 export interface ResolvedToolAccess {
   readonly resources: readonly ResourceAccess[];
   readonly params?: Record<string, unknown>;
@@ -19,6 +23,7 @@ export interface ResolvedToolAccess {
 export interface ToolAdmission {
   readonly fileOpKind?: "read" | "modified" | "bash-read";
   readonly toolResultsReadOnly?: boolean;
+  readonly fileAccess?: FileAccessKind;
   readonly pathParam?: "file_path" | "path";
   readonly readsRegisteredSkill?: true;
   /** Builtin Bash only: bind its actual injected interpreter and mature analysis. */

@@ -9,6 +9,8 @@ export interface ShellCommandAnalysis {
     /** Shell redirects resolve before Git applies -C. */
     redirect?: boolean;
   }[];
+  /** Unqualified diff/log arguments may be revisions or file paths. */
+  readonly gitPathCandidates?: readonly string[];
   readonly incompleteGit?: boolean;
   readonly gitEnvironment?: Readonly<Record<string, string>>;
 

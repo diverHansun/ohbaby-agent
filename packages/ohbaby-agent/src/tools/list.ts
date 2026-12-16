@@ -58,17 +58,20 @@ export function createListTool(options: FileReadOptions = {}): Tool {
           await environment.resolvePathForExisting(inputPath);
         const filter = await searchFilter(environment, resolvedPath);
         const entries = await environment.fs.readdir(resolvedPath);
-        const visible = entries
-          .filter(
-            (entry) =>
-              !filter.excludeTrees.some((tree) =>
-                containsOrEqualPath(
-                  tree,
-                  pathFor(environment.fs.paths).join(resolvedPath, entry.name),
-                  environment.fs.paths,
-                ),
+        const allowed = entries.filter(
+          (entry) =>
+            !filter.excludeNames.includes(
+              filter.caseSensitive ? entry.name : entry.name.toLowerCase(),
+            ) &&
+            !filter.excludeTrees.some((tree) =>
+              containsOrEqualPath(
+                tree,
+                pathFor(environment.fs.paths).join(resolvedPath, entry.name),
+                environment.fs.paths,
               ),
-          )
+            ),
+        );
+        const visible = allowed
           .filter(
             (entry) =>
               !ignore.has(entry.name) &&
@@ -92,7 +95,10 @@ export function createListTool(options: FileReadOptions = {}): Tool {
         return persistDisplayedOutput({
           context,
           content: acquired,
-          notice: filter.restricted ? "\nRestricted search scope." : "",
+          notice:
+            filter.restricted || allowed.length !== entries.length
+              ? "\nRestricted search scope."
+              : "",
           metadata: (displayLimited) => ({
             count: Math.min(visible.length, limit),
             truncated,
