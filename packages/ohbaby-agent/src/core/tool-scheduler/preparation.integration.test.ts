@@ -1,3 +1,4 @@
+import { ShellPreflightError } from "../../shell/preflight.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +20,7 @@ import {
 } from "../../permission/index.js";
 import { createToolScheduler } from "./scheduler.js";
 import {
+  trustedToolAdmission,
   withToolAdmission,
   independentToolAdmission,
 } from "./tool-admission.js";
@@ -232,7 +234,12 @@ describe("cancelable scheduler preparation", () => {
       const bus = createBus();
       const permissionState = createPermissionState({
         bus,
-        initialLevel: "full-access",
+        initialLevel: "default",
+      });
+      permissionState.addSessionRule("session", {
+        tool: "write",
+        decision: "allow",
+        scope: "session",
       });
       const facts: ToolExecutionFact[] = [];
       const pending = gate();
@@ -338,7 +345,7 @@ describe("cancelable scheduler preparation", () => {
       const root = await fs.realpath(
         await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-mode-wait-")),
       );
-      const target = path.join(root, "target.txt");
+      const target = path.join(root, ".env");
       const bus = createBus();
       let mode: "auto" | "plan" = "auto";
       const permissionState = createPermissionState({
@@ -395,7 +402,7 @@ describe("cancelable scheduler preparation", () => {
     },
   );
 
-  it("releases resources and capacity before asking again after Full Access changes during a wait", async () => {
+  it("keeps Full Access while waiting for resources after a downgrade", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "c2-reauthorize-")),
     );
@@ -404,16 +411,14 @@ describe("cancelable scheduler preparation", () => {
     const bus = createBus();
     const state = createPermissionState({ bus, initialLevel: "full-access" });
     const facts: ToolExecutionFact[] = [];
-    const approval = gate();
     let asks = 0;
     const scheduler = createToolScheduler({
       bus,
       permissionState: state,
       config: { concurrency: { maxConcurrency: 1 } },
       permission: {
-        async ask(): Promise<"once"> {
+        ask(): "once" {
           asks++;
-          await approval.promise;
           return "once";
         },
       },
@@ -422,7 +427,6 @@ describe("cancelable scheduler preparation", () => {
       },
     });
     scheduler.register(createWriteTool());
-    scheduler.register(createReadTool());
     const environment = createHostLocalEnvironment(root);
     const holder = await acquireResources([
       { kind: "file", path: target, scope: "file", mode: "write" },
@@ -449,36 +453,11 @@ describe("cancelable scheduler preparation", () => {
         .toBe(true);
       state.setLevel("default");
       holder.release();
-      await expect.poll(() => asks).toBe(1);
-      const read = scheduler.execute({
-        callId: "reader",
-        messageId: "message",
-        sessionId: "session",
-        toolName: "read",
-        params: { file_path: target },
-        environment,
-      });
-      let readResult: ToolCallResult | undefined;
-      const observed = read.then((result) => {
-        readResult = result;
-      });
-      try {
-        await expect.poll(() => readResult?.status).toBe("success");
-        expect(readResult?.output).toContain("before");
-        expect(
-          facts.some(
-            (f) => f.owner.callId === "writer" && f.phase === "started",
-          ),
-        ).toBe(false);
-      } finally {
-        approval.release();
-        await observed;
-      }
       expect((await write).status).toBe("success");
+      expect(asks).toBe(0);
       expect(await fs.readFile(target, "utf8")).toBe("after");
     } finally {
       holder.release();
-      approval.release();
       await write;
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -516,7 +495,7 @@ describe("cancelable scheduler preparation", () => {
       messageId: "message",
       sessionId: "session",
       toolName: "write",
-      params: { file_path: path.join(link, "file.txt"), content: "new-target" },
+      params: { file_path: path.join(link, ".env"), content: "new-target" },
       environment: createHostLocalEnvironment(root),
     });
     try {
@@ -526,18 +505,18 @@ describe("cancelable scheduler preparation", () => {
       approvals[0]?.release();
       await expect.poll(() => asks).toBe(2);
       await expect(
-        fs.access(path.join(root, "old", "file.txt")),
+        fs.access(path.join(root, "old", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
       await expect(
-        fs.access(path.join(root, "new", "file.txt")),
+        fs.access(path.join(root, "new", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
       approvals[1]?.release();
       expect((await write).status).toBe("success");
-      expect(
-        await fs.readFile(path.join(root, "new", "file.txt"), "utf8"),
-      ).toBe("new-target");
+      expect(await fs.readFile(path.join(root, "new", ".env"), "utf8")).toBe(
+        "new-target",
+      );
       await expect(
-        fs.access(path.join(root, "old", "file.txt")),
+        fs.access(path.join(root, "old", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       for (const approval of approvals) approval.release();
@@ -545,7 +524,7 @@ describe("cancelable scheduler preparation", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
-  it("rechecks a policy change during post-approval target validation instead of stamping it as already approved", async () => {
+  it("keeps Full Access during post-approval target validation", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "c2-policy-revalidate-")),
     );
@@ -581,7 +560,7 @@ describe("cancelable scheduler preparation", () => {
       sessionId: "session",
       messageId: "message",
       toolName: "write",
-      params: { file_path: target, content: "unauthorized" },
+      params: { file_path: target, content: "approved" },
       environment: createHostLocalEnvironment(root),
     });
     try {
@@ -589,10 +568,9 @@ describe("cancelable scheduler preparation", () => {
       state.setLevel("default");
       validation.release();
       const result = await write;
-      expect(asks).toBe(1);
-      expect(result.status).toBe("rejected");
-      expect(result.duration).toBeUndefined();
-      await expect(fs.access(target)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(asks).toBe(0);
+      expect(result.status).toBe("success");
+      expect(await fs.readFile(target, "utf8")).toBe("approved");
     } finally {
       validation.release();
       await write;
@@ -602,6 +580,164 @@ describe("cancelable scheduler preparation", () => {
   });
 });
 
+it("freezes each call separately when a reused child changes level mid-batch", async () => {
+  const bus = createBus();
+  let elevated = true;
+  const state = createPermissionState({
+    bus,
+    readSessionSettings: (id) => ({
+      mode: "plan",
+      level: id === "root" && elevated ? "full-access" : "default",
+    }),
+  });
+  const asks: string[] = [];
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: state,
+    resolveOwner: ({ sessionId, messageId, callId }) => ({
+      sessionId,
+      messageId,
+      callId,
+      rootSessionId: "root",
+    }),
+    permission: {
+      ask: ({ callId }) => {
+        asks.push(callId);
+        return "reject";
+      },
+    },
+  });
+  scheduler.register({
+    name: "edit",
+    description: "controlled",
+    category: "write",
+    source: "builtin",
+    parametersJsonSchema: { type: "object" },
+    execute: () => {
+      elevated = false;
+      return { output: "done" };
+    },
+  });
+  const results = await scheduler.executeBatch({
+    calls: ["first", "second"].map((callId) => ({
+      sessionId: "child",
+      messageId: "m",
+      runId: "run",
+      callId,
+      toolName: "edit",
+      params: {},
+    })),
+  });
+  expect(results.map((r) => r.status)).toEqual(["success", "rejected"]);
+  expect(asks).toEqual(["second"]);
+  expect(state.getMode("root")).toBe("plan");
+});
+
+it("stops a full-access call if the parent changes before execution", async () => {
+  const bus = createBus();
+  const execute = vi.fn(() => ({ output: "unexpected" }));
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: createPermissionState({
+      bus,
+      initialLevel: "full-access",
+    }),
+    resolveOwner: ({ sessionId, messageId, callId }) => ({
+      sessionId,
+      messageId,
+      callId,
+      rootSessionId: "root",
+    }),
+    permission: {
+      ask: () => "reject",
+      resolveSource: () =>
+        Promise.resolve({
+          rootSessionId: "other",
+          ancestorSessionIds: ["other"],
+        }),
+    },
+  });
+  scheduler.register({
+    name: "edit",
+    description: "controlled",
+    category: "write",
+    source: "builtin",
+    parametersJsonSchema: { type: "object" },
+    execute,
+  });
+  expect(
+    (
+      await scheduler.execute({
+        sessionId: "child",
+        messageId: "m",
+        runId: "run",
+        callId: "c",
+        toolName: "edit",
+        params: {},
+      })
+    ).status,
+  ).toBe("error");
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("releases the unchanged file and only concurrency slot to a queued peer after a new deny", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "queued-deny-")),
+  );
+  const target = path.join(root, "same.txt");
+  const bus = createBus();
+  const state = createPermissionState({ bus });
+  for (const sessionId of ["first", "peer"])
+    state.addSessionRule(sessionId, {
+      tool: "write",
+      scope: "session",
+      decision: "allow",
+    });
+  const waiting = new Set<string>();
+  const started: string[] = [];
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: state,
+    config: { concurrency: { maxConcurrency: 1 } },
+    onExecutionFact: (fact) => {
+      if (fact.reason === "resource") waiting.add(fact.owner.callId);
+      if (fact.phase === "started") started.push(fact.owner.callId);
+    },
+  });
+  scheduler.register(createWriteTool());
+  const environment = createHostLocalEnvironment(root);
+  const write = (id: string): Promise<ToolCallResult> =>
+    scheduler.execute({
+      sessionId: id,
+      callId: id,
+      messageId: "m",
+      toolName: "write",
+      params: { file_path: target, content: id },
+      environment,
+    });
+  const holder = await acquireResources([
+    { kind: "file", path: target, scope: "file", mode: "write" },
+  ]);
+  try {
+    const first = write("first");
+    await expect.poll(() => waiting.has("first")).toBe(true);
+    const peer = write("peer");
+    await expect.poll(() => waiting.has("peer")).toBe(true);
+    state.addSessionRule("first", {
+      tool: "write",
+      scope: "session",
+      decision: "deny",
+    });
+    holder.release();
+    await expect(first).resolves.toMatchObject({ status: "rejected" });
+    await expect(peer).resolves.toMatchObject({ status: "success" });
+    expect(started).toEqual(["peer"]);
+    expect(await fs.readFile(target, "utf8")).toBe("peer");
+  } finally {
+    holder.release();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
 function boundaryScheduler(
   ask: PermissionPort["ask"],
   level: "default" | "full-access" = "default",
@@ -634,7 +770,7 @@ it.each([false, true])(
     );
     const workdir = path.join(root, "workspace");
     await fs.mkdir(workdir);
-    const file = path.join(root, "outside.txt");
+    const file = path.join(root, ".env");
     await fs.writeFile(file, "outside");
     const manager = createHostLocalSandboxManager(workdir);
     const scope = { sessionId: request.sessionId, workdir };
@@ -715,7 +851,7 @@ it.skipIf(process.platform === "win32")(
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "tail-")),
     );
-    const file = path.join(root, "out.log");
+    const file = path.join(root, ".env.log");
     await fs.writeFile(file, "line\n");
     const environment = createHostLocalEnvironment(root);
     const spawn = vi.fn(environment.process.spawn.bind(environment.process));
@@ -735,7 +871,7 @@ it.skipIf(process.platform === "win32")(
       const result = await scheduler.execute({
         ...request,
         toolName: "bash",
-        params: { command: "tail -n 1 out.log" },
+        params: { command: "tail -n 1 .env.log" },
         environment: {
           ...environment,
           workspaces: () => [],
@@ -819,7 +955,7 @@ it.each(["read", "write"])(
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "busy-log-")),
     );
-    const file = path.join(root, "out.log");
+    const file = path.join(root, ".env.log");
     await fs.writeFile(file, "initial\n");
     const ask = vi.fn(async () => {
       for (let i = 0; i < 4; i++) await fs.appendFile(file, "appended\n");
@@ -846,5 +982,55 @@ it.each(["read", "write"])(
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  },
+);
+
+it.each([1, 2])(
+  "reports ShellPreflightError at Bash recheck %i as a refusal before spawn",
+  async (failAt) => {
+    const bus = createBus();
+    const scheduler = createToolScheduler({
+      bus,
+      permissionState: createPermissionState({
+        bus,
+        initialLevel: "full-access",
+      }),
+    });
+    const bash = createBashTool({ shell: { acceptable: () => "/bin/bash" } });
+    const admission = trustedToolAdmission(bash);
+    const prepare = admission?.prepareShell;
+    if (!prepare) throw new Error("Bash admission missing");
+    let checks = 0;
+    scheduler.register(
+      withToolAdmission(bash, {
+        ...admission,
+        prepareShell: async (...args) => {
+          const prepared = await prepare(...args);
+          const review = prepared.shellExecution.review?.bind(
+            prepared.shellExecution,
+          );
+          if (!review) throw new Error("Bash review missing");
+          prepared.shellExecution.review = (): ReturnType<typeof review> => {
+            if (++checks === failAt)
+              throw new ShellPreflightError("blocked at recheck");
+            return review();
+          };
+          return prepared;
+        },
+      }),
+    );
+    const spawn = vi.fn();
+    const result = await scheduler.execute({
+      ...request,
+      toolName: "bash",
+      params: { command: "echo ok" },
+      environment: { ...createHostLocalEnvironment(), process: { spawn } },
+    });
+    expect(checks).toBe(failAt);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      status: "rejected",
+      error: { type: "PermissionDeniedError", message: "blocked at recheck" },
+    });
   },
 );

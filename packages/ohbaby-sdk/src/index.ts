@@ -1,8 +1,10 @@
 export {
   isUiInitialPermission,
+  isUiPermissionLevel,
   type UiInitialPermission,
   type DaemonStartupIntent,
 } from "./contract/daemon-startup-intent.js";
+export { UI_PERMISSION_CHOICES } from "./contract/snapshot.js";
 export type {
   UiSessionCreationResult,
   UiOpenedSideChat,
@@ -303,6 +305,7 @@ export * from "./util/duration.js";
 export * from "./util/shell-job-view.js";
 export * from "./util/turn.js";
 export * from "./util/session-action-errors.js";
+export * from "./util/permission-level.js";
 
 export type {
   UiSubagentBudget,

@@ -17,6 +17,7 @@ function input(
   overrides: Partial<PermissionAskInput> = {},
 ): PermissionAskInput {
   return {
+    grantKey: JSON.stringify(overrides.params ?? { file_path: "src/a.ts" }),
     sessionId: "child",
     runId: "run-a",
     callId: "call-a",
@@ -63,8 +64,18 @@ describe("permission lifecycle", () => {
       }),
     });
     const { manager } = harness({ state });
-    const a = manager.ask(input({ sessionId: "A" }));
-    const b = manager.ask(input({ sessionId: "B" }));
+    const a = manager.ask(
+      input({
+        sessionId: "A",
+        source: { rootSessionId: "A", ancestorSessionIds: [] },
+      }),
+    );
+    const b = manager.ask(
+      input({
+        sessionId: "B",
+        source: { rootSessionId: "B", ancestorSessionIds: [] },
+      }),
+    );
     expect(manager.listPending().map((request) => request.sessionId)).toEqual([
       "B",
     ]);
@@ -317,7 +328,7 @@ describe("permission lifecycle", () => {
       "cancel",
       "always",
     ]);
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     expect(manager.listPending()).toEqual([]);
   });
 
@@ -416,7 +427,8 @@ describe("permission lifecycle", () => {
     const a = manager.ask(input());
     const b = manager.ask(input({ callId: "call-b" }));
     const observed: unknown[] = [];
-    bus.subscribe(PermissionEvent.RuleAdded, () => {
+    bus.subscribe(PermissionEvent.Replied, ({ response }) => {
+      if (response.type !== "always") return;
       observed.push(commits.map((e) => e.type));
       observed.push(manager.respond("child", "p1", { type: "reject" }));
       throw new Error("observer failure");
@@ -428,7 +440,7 @@ describe("permission lifecycle", () => {
       ["requested", "requested", "resolved"],
       "already-resolved",
     ]);
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     expect(commits.map((e) => e.type)).toEqual([
       "requested",
       "requested",
@@ -463,7 +475,7 @@ describe("permission lifecycle", () => {
     );
     await Promise.all([aResult, bResult]);
     expect(manager.isHealthy("root")).toBe(false);
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     await expect(manager.ask(input())).rejects.toThrow(
       "PERMISSION_UNAVAILABLE",
     );
@@ -515,7 +527,7 @@ describe("permission lifecycle", () => {
     );
   });
 
-  it("honors latest deny rules even in the existing allow fast path and Full Access", async () => {
+  it("bypasses session deny only while Full Access is selected", async () => {
     const { manager, state, commits } = harness();
     state.addSessionRule("child", {
       tool: "edit",
@@ -528,6 +540,8 @@ describe("permission lifecycle", () => {
       scope: "session",
     });
     state.setLevel("full-access");
+    await expect(manager.ask(input())).resolves.toBe("once");
+    state.setLevel("default");
     await expect(manager.ask(input())).rejects.toThrow();
     expect(commits).toEqual([]);
   });
@@ -552,7 +566,7 @@ describe("permission lifecycle", () => {
     );
   });
 
-  it("does not broaden always to parents, siblings, nonrememberable or newly denied requests", async () => {
+  it("shares exact grants with parents and siblings except nonrememberable or newly denied requests", async () => {
     const { manager, state } = harness();
     const first = manager.ask(input());
     const parent = manager.ask(
@@ -574,19 +588,14 @@ describe("permission lifecycle", () => {
     });
     manager.respond("child", "p1", { type: "always" });
     await expect(first).resolves.toBe("always");
-    expect(manager.listPending().map((info) => info.id)).toEqual([
-      "p2",
-      "p3",
-      "p4",
-      "p5",
-    ]);
+    expect(manager.listPending().map((info) => info.id)).toEqual(["p4", "p5"]);
     expect(state.getSessionRules("root")).toEqual([]);
     expect(state.getSessionRules("sibling")).toEqual([]);
     expect(state.getLevel()).toBe("default");
     manager.dispose();
     await expect(
       Promise.all([parent, sibling, explicit, denied]),
-    ).resolves.toEqual(["cancel", "cancel", "cancel", "cancel"]);
+    ).resolves.toEqual(["always", "always", "cancel", "cancel"]);
   });
 
   it("checks the latest policy before a direct approval and never adds an always rule for denied requests", async () => {
@@ -623,6 +632,28 @@ describe("permission lifecycle", () => {
     expect(state.getSessionRules("child")).toEqual([]);
     manager.revoke("p1", "ended");
     await pending;
+  });
+
+  it("isolates sibling waits and forgets child grants on root deletion", async () => {
+    const { manager, state } = harness();
+    const first = manager.ask(input());
+    const second = manager.ask(input({ sessionId: "sibling", runId: "run-b" }));
+    manager.revokeByRun("run-a", "ended");
+    await expect(first).resolves.toBe("cancel");
+    expect(manager.respond("child", "p1", { type: "always" })).toBe("revoked");
+    expect(manager.respond("sibling", "p2", { type: "always" })).toBe(
+      "accepted",
+    );
+    await expect(second).resolves.toBe("always");
+    expect(state.getSessionRules("sibling")).toHaveLength(0);
+    manager.clearSession("sibling");
+    await expect(manager.ask(input())).resolves.toBe("always");
+    const remaining = manager.ask(input({ rememberable: false }));
+    manager.clearSession("root");
+    expect(state.hasGrant("root", input().grantKey ?? "")).toBe(false);
+    await expect(remaining).resolves.toBe("cancel");
+    expect(state.getSessionRules("sibling")).toEqual([]);
+    expect(manager.listPending()).toEqual([]);
   });
 
   it("rejects missing execution identity instead of synthesizing run IDs", async () => {
@@ -737,7 +768,7 @@ describe("permission lifecycle", () => {
     const result = manager
       .ask(input({ signal: controller.signal }))
       .catch((error: unknown) => error);
-    vi.spyOn(state, "addSessionRule").mockImplementation(() => {
+    vi.spyOn(state, "rememberGrant").mockImplementation(() => {
       throw new Error("rule storage failed");
     });
     expect(() => manager.respond("child", "p1", { type: "always" })).toThrow(
@@ -773,7 +804,44 @@ describe("permission lifecycle", () => {
     manager.respond("child", "p1", { type: "always" });
     controller.abort();
     await expect(pending).resolves.toBe("always");
-    expect(state.getSessionRules("child")).toHaveLength(1);
+    expect(state.getSessionRules("child")).toHaveLength(0);
     expect(commits).toHaveLength(2);
   });
+});
+
+it("T04 T10 rechecks each matching target and ignores cancellation, stale targets and new denies during revalidation", async () => {
+  const { manager, state } = harness();
+  const first = manager.ask(input());
+  let finish!: (ok: boolean) => void;
+  const gate = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  const wait = (id: string, revalidate: () => Promise<boolean>) =>
+    manager.ask(input({ sessionId: id, callId: id, revalidate }));
+  const changed = wait("changed", () => Promise.resolve(false));
+  const cancelled = wait("cancelled", () => gate);
+  const denied = wait("denied", () => gate);
+  const normal = wait("normal", () => gate);
+  manager.respond("child", "p1", { type: "always" });
+  manager.revoke("p3", "cancelled");
+  state.addSessionRule("denied", {
+    tool: "edit",
+    scope: "session",
+    decision: "deny",
+  });
+  finish(true);
+  await expect(Promise.all([first, cancelled, normal])).resolves.toEqual([
+    "always",
+    "cancel",
+    "always",
+  ]);
+  expect(manager.listPending().map((item) => item.sessionId)).toEqual([
+    "changed",
+    "denied",
+  ]);
+  manager.clearSession("root");
+  await expect(Promise.all([changed, denied])).resolves.toEqual([
+    "cancel",
+    "cancel",
+  ]);
 });

@@ -1,8 +1,7 @@
 import type { UiPermissionChoice, UiPermissionRequest } from "ohbaby-sdk";
 import type { ReactElement } from "react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   LoaderCircle,
@@ -52,8 +51,9 @@ function ShellCommand(props: { readonly command: string }): ReactElement {
  * call, Stop ends the whole turn, even with the card collapsed. Choices come
  * from the backend; several pending requests page with previous/next. The
  * title takes focus so Enter never approves by accident; inside the card Esc
- * rejects and ⌘/Ctrl+Enter allows once, like Claude and Codex. Other allow
- * choices (Always allow) open above the primary button.
+ * rejects and ⌘/Ctrl+Enter allows once, like Claude and Codex. Every choice
+ * is a button in the backend's order (Allow once, Always allow, Reject); the
+ * card never adds or derives a choice of its own.
  */
 export function ApprovalPanel(props: {
   readonly disabled: boolean;
@@ -75,33 +75,20 @@ export function ApprovalPanel(props: {
   const titleId = useId();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const selectedIndex = Math.max(
     0,
     props.permissions.findIndex((request) => request.id === selectedId),
   );
   const request = props.permissions.at(selectedIndex);
   const heading = useRef<HTMLHeadingElement>(null);
-  const menu = useRef<HTMLSpanElement>(null);
   const pending = useRef(new Set<string>());
   const [, update] = useState(0);
   useLayoutEffect(() => {
     for (const id of pending.current)
       if (!props.permissions.some((item) => item.id === id))
         pending.current.delete(id);
-    setMenuOpen(false);
     if (!isTypingElsewhere()) heading.current?.focus({ preventScroll: true });
   }, [request?.id]);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (event: PointerEvent): void => {
-      if (!menu.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return (): void => {
-      document.removeEventListener("pointerdown", close);
-    };
-  }, [menuOpen]);
   const responding = request ? pending.current.has(request.id) : false;
   if (!request) {
     return props.error ? (
@@ -118,14 +105,11 @@ export function ApprovalPanel(props: {
   const allows = request.choices.filter((choice) => choice.intent === "allow");
   const primary =
     allows.find((choice) => choice.id === "allow_once") ?? allows.at(0);
-  const extras = allows.filter((choice) => choice !== primary);
-  const denies = request.choices.filter((choice) => choice.intent === "deny");
-  const reject = denies.at(0);
+  const reject = request.choices.find((choice) => choice.intent === "deny");
   const blocked = props.disabled || responding;
   const respond = (choice: UiPermissionChoice): void => {
     if (pending.current.has(request.id) || props.disabled) return;
     pending.current.add(request.id);
-    setMenuOpen(false);
     update((value) => value + 1);
     const settle = (): void => {
       pending.current.delete(request.id);
@@ -149,11 +133,6 @@ export function ApprovalPanel(props: {
         tabIndex={-1}
         onKeyDown={(event) => {
           if (collapsed || event.defaultPrevented) return;
-          if (menuOpen && event.key === "Escape") {
-            event.preventDefault();
-            setMenuOpen(false);
-            return;
-          }
           // Holding a key must not answer the next request as well.
           if (event.repeat) return;
           const choice =
@@ -227,7 +206,6 @@ export function ApprovalPanel(props: {
             label={collapsed ? "Expand approval" : "Collapse approval"}
             aria-expanded={!collapsed}
             onClick={() => {
-              setMenuOpen(false);
               setCollapsed((value) => !value);
             }}
           >
@@ -263,86 +241,38 @@ export function ApprovalPanel(props: {
               </div>
             ) : null}
             <footer className="ohb-permission-actions">
-              {denies.map((choice) => (
+              {request.choices.map((choice) => (
                 <button
-                  className="ohb-perm-btn ohb-perm-deny"
+                  className={`ohb-perm-btn ${
+                    choice.intent === "deny"
+                      ? "ohb-perm-deny"
+                      : choice === primary
+                        ? "ohb-perm-allow"
+                        : "ohb-perm-secondary"
+                  }`}
                   disabled={blocked}
                   key={`${request.id}:${choice.id}`}
                   onClick={(event) => {
                     if (event.detail > 1) return;
                     respond(choice);
                   }}
+                  title={
+                    choice.id === "allow_always"
+                      ? `Don't ask again for matching requests in ${
+                          fromRoot ? "this session" : "this subagent"
+                        }`
+                      : undefined
+                  }
                   type="button"
                 >
                   {choice.label}
-                  {choice === reject ? (
+                  {choice === reject || choice === primary ? (
                     <kbd className="ohb-perm-kbd" aria-hidden="true">
-                      Esc
+                      {choice === reject ? "Esc" : `${MOD_KEY}↵`}
                     </kbd>
                   ) : null}
                 </button>
               ))}
-              {primary ? (
-                <span
-                  className={`ohb-perm-split${extras.length > 0 ? " has-menu" : ""}`}
-                  ref={menu}
-                >
-                  <button
-                    className="ohb-perm-btn ohb-perm-allow"
-                    disabled={blocked}
-                    key={`${request.id}:${primary.id}`}
-                    onClick={(event) => {
-                      if (event.detail > 1) return;
-                      respond(primary);
-                    }}
-                    type="button"
-                  >
-                    {primary.label}
-                    <kbd className="ohb-perm-kbd" aria-hidden="true">
-                      {MOD_KEY}↵
-                    </kbd>
-                  </button>
-                  {extras.length > 0 ? (
-                    <>
-                      <button
-                        className="ohb-perm-btn ohb-perm-allow ohb-perm-more"
-                        disabled={blocked}
-                        aria-label="More approval options"
-                        aria-haspopup="menu"
-                        aria-expanded={menuOpen}
-                        onClick={() => {
-                          setMenuOpen((open) => !open);
-                        }}
-                        type="button"
-                      >
-                        <ChevronDown aria-hidden="true" size={13} />
-                      </button>
-                      {menuOpen ? (
-                        <span className="ohb-perm-menu" role="menu">
-                          {extras.map((choice) => (
-                            <button
-                              key={`${request.id}:${choice.id}`}
-                              role="menuitem"
-                              onClick={() => {
-                                respond(choice);
-                              }}
-                              type="button"
-                            >
-                              <span>{choice.label}</span>
-                              {choice.id === "allow_always" ? (
-                                <small>
-                                  Don&apos;t ask again for matching requests in{" "}
-                                  {fromRoot ? "this session" : "this subagent"}
-                                </small>
-                              ) : null}
-                            </button>
-                          ))}
-                        </span>
-                      ) : null}
-                    </>
-                  ) : null}
-                </span>
-              ) : null}
             </footer>
           </>
         )}

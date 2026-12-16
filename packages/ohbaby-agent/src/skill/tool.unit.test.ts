@@ -1,3 +1,6 @@
+import { createBus } from "../bus/index.js";
+import { createPermissionState } from "../permission/index.js";
+import { createToolScheduler } from "../core/tool-scheduler/index.js";
 import { createTestEnvironment } from "../execution/testing.js";
 import { describe, expect, it, vi } from "vitest";
 import path from "node:path";
@@ -390,4 +393,52 @@ describe("SkillTool", () => {
       ),
     ).rejects.toThrow(/disabled for model invocation/u);
   });
+});
+
+it("find_skills uses the child's local rules and its frozen root level across refresh", async () => {
+  const bus = createBus();
+  let elevated = true;
+  const state = createPermissionState({
+    bus,
+    readSessionSettings: (id) => ({
+      mode: "auto",
+      level: id === "root" && elevated ? "full-access" : "default",
+    }),
+  });
+  state.addSessionRule("child", {
+    tool: "skill",
+    pattern: "review",
+    decision: "deny",
+    scope: "session",
+  });
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: state,
+    resolveOwner: (request) => ({ ...request, rootSessionId: "root" }),
+  });
+  scheduler.register(
+    createFindSkillsTool(
+      {
+        refresh: () => {
+          elevated = false;
+          return Promise.resolve();
+        },
+        listModelInvocable: () =>
+          Promise.resolve([
+            skill({ name: "review", description: "Review code" }),
+          ]),
+      },
+      state,
+    ),
+  );
+  const request = {
+    sessionId: "child",
+    messageId: "m",
+    toolName: "find_skills",
+    params: { query: "review" },
+  };
+  const first = await scheduler.execute({ ...request, callId: "first" });
+  expect(first.output).toContain("Review code");
+  const next = await scheduler.execute({ ...request, callId: "next" });
+  expect(next.output).toBe("[]");
 });

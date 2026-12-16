@@ -129,14 +129,26 @@ describe("Bash preparation through scheduler and direct calls", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
   it.skipIf(!existsSync("/bin/bash"))(
-    "retains the real exit 2 diagnostics and allows direct calls without environment",
+    "retains the real exit 2 diagnostics and blocks direct calls without environment",
     async () => {
       const tool = createBashTool({
         shell: { acceptable: () => "/bin/bash", killTree: Shell.killTree },
       });
+      await expect(
+        tool.execute(
+          { command: "echo hello" },
+          {
+            callId: "missing",
+            sessionId: "s",
+            messageId: "m",
+            signal: new AbortController().signal,
+          },
+        ),
+      ).rejects.toThrow(/environment/iu);
       const result = await tool.execute(
         { command: "printf 'ordinary failure' >&2; exit 2" },
         {
+          environment: environment(process.cwd()),
           callId: "direct",
           sessionId: "session",
           messageId: "message",
@@ -151,6 +163,7 @@ describe("Bash preparation through scheduler and direct calls", () => {
       const malformed = await tool.execute(
         { command: 'echo "unterminated' },
         {
+          environment: environment(process.cwd()),
           callId: "syntax",
           sessionId: "session",
           messageId: "message",
@@ -206,7 +219,7 @@ describe("Bash preparation through scheduler and direct calls", () => {
           };
           const child = Object.assign(new EventEmitter(), {
             pid: 123,
-            stdin: Object.assign(new EventEmitter(), { end() {} }),
+            stdin: Object.assign(new EventEmitter(), { end: vi.fn() }),
             stdout: new EventEmitter(),
             stderr: new EventEmitter(),
           });
@@ -290,7 +303,9 @@ describe("Bash preparation through scheduler and direct calls", () => {
       params: {},
     });
     try {
-      await vi.waitFor(() => expect(holding).toBe(true));
+      await vi.waitFor(() => {
+        expect(holding).toBe(true);
+      });
       const queued = scheduler.execute({
         ...identity,
         params: {
@@ -298,9 +313,9 @@ describe("Bash preparation through scheduler and direct calls", () => {
           shellAnalysis: { completeness: "complete" },
         },
       });
-      await vi.waitFor(() =>
-        expect(scheduler.getStatus("call")).toBe("queued"),
-      );
+      await vi.waitFor(() => {
+        expect(scheduler.getStatus("call")).toBe("queued");
+      });
       expect(ask).toHaveBeenCalledTimes(1);
       state.addSessionRule("child", {
         tool: "bash",
@@ -358,14 +373,16 @@ describe("Bash preparation through scheduler and direct calls", () => {
         params: {},
       });
       try {
-        await vi.waitFor(() => expect(holding).toBe(true));
+        await vi.waitFor(() => {
+          expect(holding).toBe(true);
+        });
         const queued = scheduler.execute({
           ...identity,
           params: { command: 'printf "%s" "$(printf RETRY)"' },
         });
-        await vi.waitFor(() =>
-          expect(scheduler.getStatus("call")).toBe("queued"),
-        );
+        await vi.waitFor(() => {
+          expect(scheduler.getStatus("call")).toBe("queued");
+        });
         state.addSessionRule("child", {
           tool: "bash",
           pattern: "*",
@@ -378,11 +395,7 @@ describe("Bash preparation through scheduler and direct calls", () => {
         const result = await queued;
         expect(result.status).toBe("success");
         expect(result.output).toContain("RETRY");
-        expect(ask).toHaveBeenCalledTimes(1);
-        expect(ask.mock.calls[0]?.[0]).toMatchObject({
-          shellAnalysis: { completeness: "incomplete" },
-          rememberable: false,
-        });
+        expect(ask).not.toHaveBeenCalled();
       } finally {
         release();
         await hold;

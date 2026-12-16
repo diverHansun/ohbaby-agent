@@ -91,9 +91,10 @@ export function PermissionDialog({
     request.sessionId === request.rootSessionId
       ? "Main agent"
       : `Subagent: ${request.sourceLabel ?? request.sessionId}`;
+  // The backend's label leads; Always allow only gains where it applies.
   const label = (choice: UiPermissionRequest["choices"][number]): string =>
     choice.id === "allow_always"
-      ? `Allow matching requests in ${request.sessionId === request.rootSessionId ? "this session" : "this subagent session"}`
+      ? `${choice.label} · matching requests in ${request.sessionId === request.rootSessionId ? "this session" : "this subagent session"}`
       : choice.label;
   const titleLine = `Permission: ${request.title}`;
   const sourceLine = `From: ${source}`;
@@ -110,8 +111,6 @@ export function PermissionDialog({
     const choiceLabel = label(choice);
     if (summary(`> ${choiceLabel}`, width) !== `> ${choiceLabel}`)
       body.push(...wrapAnsi(choiceLabel, width));
-    if (choice.label !== choiceLabel && choice.label !== "Always allow")
-      body.push(...wrapAnsi(choice.label, width));
     starts.push(body.length > choiceStart ? choiceStart : 0);
   }
   for (const line of fullChrome) body.push(...wrapAnsi(line, width));

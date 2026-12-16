@@ -1,3 +1,4 @@
+import { approveRestorePlan } from "../../adapters/ui-inprocess/restore-plan.js";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -202,7 +203,7 @@ it.each(["gap", "interleaved", "missing"] as const)(
     );
   },
 );
-it("previews sensitive history without opening content and refuses an unconfirmed apply", async () => {
+it("previews sensitive history without opening content and refuses an unapproved apply", async () => {
   await write(".env", "before", "after");
   const hash = vi.spyOn(files, "hashFile");
   const open = vi.spyOn(files, "readBackupBytes");
@@ -219,7 +220,7 @@ it("previews sensitive history without opening content and refuses an unconfirme
     inside,
     commit,
     undefined,
-    () => true,
+    approveRestorePlan(plan.items),
   );
   expect(log[0].afterVersion).toHaveLength(5);
 });
@@ -231,6 +232,166 @@ it("checks every candidate before the first mutation", async () => {
   await fs.writeFile(b, "changed");
   await expect(
     applyFilePlan("s", plan.items, inside, commit),
+  ).rejects.toThrow();
+  expect(writer).not.toHaveBeenCalled();
+});
+
+it("T16 recreates a file on Rewind and deletes it on a freshly planned Undo", async () => {
+  const report = await write("report.txt", "saved", "agent");
+  await fs.rm(report);
+  const deleted = vi.spyOn(files, "deleteFileIfUnchanged");
+  const { items } = await preview();
+  const rewound = approveRestorePlan(items);
+  const log = await applyFilePlan(
+    "s",
+    items,
+    inside,
+    commit,
+    undefined,
+    rewound,
+  );
+  expect(log[0].afterVersion).toHaveLength(5);
+  const undo = await planUndoFiles("s", log, [], inside, false);
+  // Rewind's approval never covers Undo's own plan.
+  await expect(
+    applyFilePlan("s", undo, inside, commit, undefined, rewound),
+  ).rejects.toThrow();
+  expect(await fs.readFile(report, "utf8")).toBe("saved");
+  expect(deleted).not.toHaveBeenCalled();
+  await applyFilePlan(
+    "s",
+    undo,
+    inside,
+    commit,
+    undefined,
+    approveRestorePlan(undo),
+  );
+  expect(deleted).toHaveBeenCalledTimes(1);
+  await expect(fs.stat(report)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("T16 restores .env on rewind and undo without pre-reading either version", async () => {
+  const file = await write(".env", "before", "after");
+  const open = vi.spyOn(files, "readBackupBytes");
+  const hash = vi.spyOn(files, "hashFile");
+  const plan = await preview();
+  expect(open).not.toHaveBeenCalled();
+  expect(hash).not.toHaveBeenCalled();
+  const log = await applyFilePlan(
+    "s",
+    plan.items,
+    inside,
+    commit,
+    undefined,
+    approveRestorePlan(plan.items),
+  );
+  expect(await fs.readFile(file, "utf8")).toBe("before");
+  open.mockClear();
+  hash.mockClear();
+  const undo = await planUndoFiles("s", log, [], inside, false);
+  await expect(applyFilePlan("s", undo, inside, commit)).rejects.toThrow();
+  expect(open).not.toHaveBeenCalled();
+  expect(hash).not.toHaveBeenCalled();
+  await applyFilePlan(
+    "s",
+    undo,
+    inside,
+    commit,
+    undefined,
+    approveRestorePlan(undo),
+  );
+  expect(await fs.readFile(file, "utf8")).toBe("after");
+});
+
+it.each(["rollback", "replaced", "revoked"] as const)(
+  "T16 conditional delete on failed commit %s",
+  async (fault) => {
+    const file = await write("report", "saved", "agent");
+    await fs.rm(file);
+    const { items } = await preview();
+    let revoked = false;
+    const deleted = vi.spyOn(files, "deleteFileIfUnchanged");
+    await expect(
+      applyFilePlan(
+        "s",
+        items,
+        () => Promise.resolve(revoked ? "denied" : "inside"),
+        async () => {
+          if (fault === "replaced") {
+            await fs.rename(file, file + ".old");
+            await fs.writeFile(file, "saved");
+          }
+          revoked = fault === "revoked";
+          throw new Error("commit failed");
+        },
+        undefined,
+        approveRestorePlan(items),
+      ),
+    ).rejects.toThrow();
+    expect(deleted).toHaveBeenCalledTimes(fault === "rollback" ? 1 : 0);
+    if (fault !== "rollback")
+      expect(await fs.readFile(file, "utf8")).toBe("saved");
+  },
+);
+it.each(["plain", ".env"])(
+  "T16 only approved absent history may delete %s",
+  async (name) => {
+    const path = join(dir, name);
+    await fs.writeFile(path, "agent");
+    await recordFileWrite(
+      getDatabase(),
+      { sessionId: "s", path, rootRunId: "main" },
+      contentHash("agent"),
+      { backupState: "absent", beforeHash: null, createdAt: 1 },
+    );
+    const { items } = await preview();
+    await expect(applyFilePlan("s", items, inside, commit)).rejects.toThrow();
+    expect(await fs.readFile(path, "utf8")).toBe("agent");
+    await applyFilePlan(
+      "s",
+      items,
+      inside,
+      commit,
+      undefined,
+      approveRestorePlan(items),
+    );
+    await expect(fs.stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+it("T16 refuses to delete a manually changed creation even when approved", async () => {
+  const path = join(dir, "new.txt");
+  await fs.writeFile(path, "manual");
+  await recordFileWrite(
+    getDatabase(),
+    { sessionId: "s", path, rootRunId: "main" },
+    contentHash("agent"),
+    { backupState: "absent", beforeHash: null, createdAt: 1 },
+  );
+  const { items } = await preview();
+  expect(items[0].conflict).toBe("modified");
+  await expect(
+    applyFilePlan(
+      "s",
+      items,
+      inside,
+      commit,
+      undefined,
+      approveRestorePlan(items),
+    ),
+  ).rejects.toThrow();
+  expect(await fs.readFile(path, "utf8")).toBe("manual");
+});
+it("T16 refuses a replaced last sensitive item before the first ordinary write", async () => {
+  await write("report", "original", "new");
+  const secret = await write(".env", "old", "new");
+  const { items } = await preview();
+  const approve = approveRestorePlan(items);
+  const writer = vi.spyOn(files, "writeTextFileAtomic");
+  await fs.rename(secret, secret + ".moved");
+  await fs.writeFile(secret, "new");
+  await expect(
+    applyFilePlan("s", items, inside, commit, undefined, approve),
   ).rejects.toThrow();
   expect(writer).not.toHaveBeenCalled();
 });

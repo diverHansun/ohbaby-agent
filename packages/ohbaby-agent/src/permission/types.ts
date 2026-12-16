@@ -77,6 +77,8 @@ export interface UiPermissionState {
 }
 
 export interface PermissionStateStore {
+  hasGrant(sessionId: string, key: string): boolean;
+  rememberGrant(sessionId: string, key: string): void;
   getState(sessionId?: string): PermissionState;
   getMode(sessionId?: string): Mode;
   setMode(mode: Mode): void;
@@ -94,6 +96,7 @@ export interface PermissionStateStore {
 }
 
 export interface PermissionCall {
+  readonly explicitApproval?: boolean;
   readonly readsRegisteredSkill?: boolean;
   readonly resolvedPath?: string;
   readonly shellAnalysis?: ShellAnalysisResult;
@@ -155,7 +158,11 @@ export interface PermissionInfo extends PermissionIdentity {
 }
 
 export interface PermissionAskInput {
+  readonly admission?: import("./evaluator.js").PolicyAdmission;
   readonly displayCommand?: string;
+  readonly revalidate?: () => Promise<boolean>;
+  readonly grantKey?: string;
+  readonly explicitApproval?: boolean;
   readonly shellAnalysis?: ShellAnalysisResult;
   readonly runId: string;
   readonly source: PermissionSource;

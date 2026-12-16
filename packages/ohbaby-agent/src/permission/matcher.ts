@@ -1,3 +1,4 @@
+import { pathKey, type TargetPaths } from "../utils/path-canonicalize.js";
 import path from "node:path";
 import type { ShellAnalysisResult } from "../shell/analysis/types.js";
 import { matchesPattern } from "../utils/index.js";
@@ -23,15 +24,6 @@ function getStringParam(
 
 function normalizeSlashes(path: string): string {
   return path.replaceAll("\\", "/");
-}
-
-function directoryOf(path: string): string | undefined {
-  const normalized = normalizeSlashes(path);
-  const index = normalized.lastIndexOf("/");
-  if (index <= 0) {
-    return undefined;
-  }
-  return normalized.slice(0, index);
 }
 
 function normalizeCommand(command: string): string {
@@ -191,9 +183,9 @@ export function generatePermissionPattern(
         "filePath",
         "path",
       ]);
-      const dir = filePath ? directoryOf(filePath) : undefined;
+      const dir = filePath;
       if (dir) {
-        return `${name}(${canonicalPath(dir)}/**)`;
+        return `${name}(${dir})`;
       }
     }
     return name;
@@ -219,8 +211,8 @@ export function generatePermissionPattern(
     }
     const externalPath = pathParam(input.params);
     if (externalPath) {
-      const dir = directoryOf(externalPath) ?? externalPath;
-      return `${canonicalToolName(input.name)}(${canonicalPath(dir)}/**)`;
+      const dir = externalPath;
+      return `${canonicalToolName(input.name)}(${dir})`;
     }
     return `external_directory(${canonicalToolName(input.name)})`;
   }
@@ -333,12 +325,74 @@ export function matchesPermissionRule(
   const path = pathParam(call.params);
   const matchesPath = globToRegex(pattern);
   if (path && matchesPath.test(canonicalPath(path))) return true;
-  // A trusted read can use the caller's relative spelling. Denies also apply
-  // to the resolved file identity, while existing relative rules keep working.
+  // Denies cover both the spelling supplied by the caller and the resolved target.
   return (
     rule.decision === "deny" &&
-    call.category === "readonly" &&
     call.resolvedPath !== undefined &&
     matchesPath.test(canonicalPath(call.resolvedPath))
   );
+}
+
+export function fileGrantKey(
+  tool: string,
+  fsId: string,
+  operation: string,
+  realpath: string,
+  paths: TargetPaths,
+): string {
+  return JSON.stringify([
+    tool,
+    fsId,
+    paths.platform,
+    paths.caseSensitive,
+    operation,
+    pathKey(realpath, paths),
+  ]);
+}
+
+/** Backend-only identity. Never parsed from the display pattern. */
+export function exactGrantKey(
+  tool: string,
+  facts:
+    | Pick<
+        import("../sandbox/facts.js").BoundaryFacts,
+        "fsId" | "cwd" | "operations" | "git" | "complete"
+      >
+    | undefined,
+  paths: TargetPaths,
+  command?: string,
+): string | undefined {
+  if (
+    !facts?.fsId ||
+    !facts.complete ||
+    !facts.cwd ||
+    facts.operations.some(
+      (o) =>
+        o.fsId !== facts.fsId ||
+        !o.realpath ||
+        o.sensitive.length ||
+        o.restrictions.length,
+    )
+  )
+    return;
+  if (!command) {
+    if (facts.operations.length !== 1) return;
+    const op = facts.operations[0];
+    return fileGrantKey(tool, facts.fsId, op.operation, op.realpath, paths);
+  }
+  if (!facts.operations.length) return;
+  return JSON.stringify([
+    tool,
+    facts.fsId,
+    paths.platform,
+    paths.caseSensitive,
+    command && pathKey(facts.cwd, paths),
+    command,
+    facts.operations.map((o) => [
+      o.operation,
+      pathKey(o.realpath, paths),
+      command && pathKey(o.cwd, paths),
+    ]),
+    facts.git,
+  ]);
 }

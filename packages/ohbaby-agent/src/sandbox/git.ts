@@ -26,31 +26,95 @@ export function displayCommand(
   return {
     ...command,
     source: redactGit(command.source),
-    tokens: command.tokens.map(redactGitToken),
+    tokens: command.tokens.map((token, i, tokens) =>
+      redactWord(token, tokens[i - 1] ?? "", command.root === "curl"),
+    ),
     gitEnvironment: undefined,
   };
 }
-function redactGitToken(value: string): string {
-  const secret = /(?:extraheader|password|token|GIT_CONFIG_VALUE_\d+)=/iu.exec(
-    value,
+function takesSecret(option: string, curl: boolean): boolean {
+  return (
+    (curl && option === "-u") ||
+    /^(?:--(?:user|oauth2-bearer|password|token|access-token|api-key)|bearer)$/iu.test(
+      option,
+    )
   );
-  if (secret)
-    value = value.slice(0, secret.index + secret[0].length) + "[redacted]";
-  return value
-    .replace(/([a-z][\w+.-]*:\/\/)(?:[^/\s]*@)/giu, "$1")
-    .replace(/([a-z][\w+.-]*:\/\/[^\s?#]*)[?#][^\s]*/giu, "$1")
+}
+
+function quoted(value: string): string {
+  const first = value[0];
+  return value.length > 1 &&
+    (first === "'" || first === '"') &&
+    value.endsWith(first)
+    ? first
+    : "";
+}
+
+function mask(value: string): string {
+  const quote = quoted(value);
+  return value.length > 2 * quote.length ? quote + "[redacted]" + quote : value;
+}
+
+function redactWord(word: string, previous = "", curl = false): string {
+  if (takesSecret(previous, curl)) return mask(word);
+  const quote = quoted(word);
+  const value = quote ? word.slice(1, -1) : word;
+  if (curl && value.startsWith("-u") && value.length > 2)
+    return quote + "-u" + mask(value.slice(2)) + quote;
+  return quote + redactValue(value) + quote;
+}
+
+function redactValue(word: string): string {
+  const assignment = /^([\w.-]+|http\..*?\.extraheader)=(.*)$/isu.exec(word);
+  if (assignment) {
+    const [, key, value] = assignment;
+    const sensitive = key.startsWith("--")
+      ? /^--(?:user|oauth2-bearer|password|token|access-token|api-key|secret)$/iu.test(
+          key,
+        )
+      : /token|secret|pass(word|wd)?|pat|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|extraheader|GIT_CONFIG_VALUE_\d+|^(?:key|sig)$/iu.test(
+          key,
+        );
+    if (sensitive) return key + "=" + mask(value);
+    if (quoted(value) && value.includes("://"))
+      return key + "=" + redactWord(value);
+  }
+
+  const header =
+    /^((?:[\w-]+-)?(?:authorization|password|token|api[_-]?key|secret)\s*:\s*(?:bearer\s+)?|bearer\s+)(\S.*)$/isu.exec(
+      word,
+    );
+  if (header) return header[1] + mask(header[2]);
+
+  return word
+    .replace(/([a-z][\w+.-]*:\/\/)[^/\s?#]*@/giu, "$1")
+    .replace(
+      /([?&](?:token|key|secret|sig|password|passwd|auth|access[_-]token|api[_-]?key|pat)=)((?:[^&#\\]|\\(?![&#]))+)/giu,
+      (_, key: string, value: string) => key + mask(value),
+    )
     .replace(/(^|\s)[^\s/@]+@(?=[^\s/:]+:)/gu, "$1");
 }
 
 export function redactGit(value: string): string {
-  // Match one shell word at a time, including quoted and escaped fragments.
+  // Preserve shell separators verbatim. An option only consumes the next word
+  // of this command, never a redirect target or the following command.
+  let curl = false;
+  let previous = "";
+  let end = 0;
   return value.replace(
     /(?:[^\s;&|<>()"'\\]|\\[\s\S]|'(?:[^']*)'|"(?:[^"\\]|\\[\s\S])*")+/gu,
-    (word) => {
-      const quote = word[0];
-      if ((quote === "'" || quote === '"') && word.endsWith(quote))
-        return quote + redactGitToken(word.slice(1, -1)) + quote;
-      return redactGitToken(word);
+    (word: string, offset: number) => {
+      const gap = value.slice(end, offset);
+      if (/\S|\n/u.test(gap)) {
+        curl = false;
+        previous = "";
+      }
+      const option = quoted(word) ? word.slice(1, -1) : word;
+      const result = redactWord(word, previous, curl);
+      if (/(?:^|[/\\])curl(?:\.exe)?$/iu.test(option)) curl = true;
+      previous = result === word ? option : "";
+      end = offset + word.length;
+      return result;
     },
   );
 }
@@ -176,7 +240,7 @@ export async function inspectGit(
     operation,
     repository,
     configured,
-    urls: urls.map(redactGitToken),
+    urls: urls.map((url) => redactWord(url)),
     localPaths,
     refs,
     fingerprint,

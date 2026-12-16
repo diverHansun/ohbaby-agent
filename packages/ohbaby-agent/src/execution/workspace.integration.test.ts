@@ -466,7 +466,8 @@ it.each([
       await fs.link(pathOnTarget, path.join(backing, "alias.txt"));
     } else if (scenario === "changed") {
       // Boundary checks use noFollow. Change the file at spawn, after admission.
-      const launch = spawn.getMockImplementation()!;
+      const launch = spawn.getMockImplementation();
+      if (!launch) throw new Error("Missing spawn implementation");
       spawn.mockImplementation((input) => {
         nodeFs.writeFileSync(pathOnTarget, "target B updated while reading");
         return launch(input);
@@ -619,7 +620,7 @@ it.each([
         new_string: "edited on target",
       });
       expect(edit.status, edit.error?.message).toBe("success");
-      expect(approvals).toContain("edit");
+      expect(approvals).toEqual([]);
       // Planning, scheduler acquisition and lock coverage must use the target key.
       expect(
         keys.mock.calls.filter(([value]) => value === target).length,

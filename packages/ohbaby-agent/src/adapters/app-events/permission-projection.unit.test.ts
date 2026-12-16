@@ -29,7 +29,7 @@ function info(overrides: Partial<PermissionInfo> = {}): PermissionInfo {
     type: "tool",
     name: "edit",
     pattern: "edit(src/**)",
-    metadata: {},
+    metadata: { rememberable: true },
     time: { created: 100 },
     ...overrides,
   };
@@ -283,6 +283,7 @@ describe("approval projection", () => {
       onUnavailable: projection.markUnavailable,
     });
     const ask = {
+      grantKey: "fixture-a",
       sessionId: "child",
       runId: "run-child",
       callId: "call-child",

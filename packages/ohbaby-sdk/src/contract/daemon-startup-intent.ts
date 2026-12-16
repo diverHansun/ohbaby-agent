@@ -5,6 +5,12 @@ export interface UiInitialPermission {
   readonly mode?: UiPermissionMode;
 }
 
+export function isUiPermissionLevel(
+  level: unknown,
+): level is UiPermissionLevel {
+  return level === "default" || level === "full-access";
+}
+
 export function isUiInitialPermission(
   value: unknown,
 ): value is UiInitialPermission {
@@ -13,7 +19,7 @@ export function isUiInitialPermission(
   return (
     Object.keys(value).every((key) => key === "mode" || key === "level") &&
     (level !== undefined || mode !== undefined) &&
-    (level === undefined || level === "default" || level === "full-access") &&
+    (level === undefined || isUiPermissionLevel(level)) &&
     (mode === undefined || mode === "plan" || mode === "auto")
   );
 }

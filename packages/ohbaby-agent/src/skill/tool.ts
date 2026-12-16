@@ -1,3 +1,4 @@
+import { permissionForCall } from "../permission/state.js";
 import { sliceHeadSafe } from "../utils/truncate.js";
 import { Buffer } from "node:buffer";
 import { RankedTextSearch } from "../utils/ranked-text-search.js";
@@ -75,7 +76,7 @@ export function createFindSkillsTool(
   registry: Pick<SkillToolRegistry, "listModelInvocable"> & {
     refresh?(): Promise<void>;
   },
-  permissions?: Pick<PermissionStateStore, "getState">,
+  permissions?: Pick<PermissionStateStore, "getLevel" | "getSessionRules">,
 ): Tool {
   return withToolAdmission(
     {
@@ -98,8 +99,16 @@ export function createFindSkillsTool(
       },
       async execute(params, context): Promise<ToolExecutionResult> {
         const query = requiredString(params, "query");
+        const level =
+          context.permissionLevel ??
+          permissions?.getLevel(
+            context.owner?.rootSessionId ?? context.sessionId,
+          );
         await registry.refresh?.();
-        const state = permissions?.getState(context.sessionId);
+        const state =
+          permissions && level
+            ? permissionForCall(permissions, context.sessionId, level)
+            : undefined;
         const skills = (await registry.listModelInvocable()).filter(
           ({ name, disableModelInvocation }) =>
             !disableModelInvocation &&

@@ -96,13 +96,10 @@ import {
   type ToolDefinition,
   type ToolResolutionScope,
 } from "../../core/tool-scheduler/index.js";
-import {
-  externalPermissionAskPattern,
-  localPathQueries,
-} from "../../utils/path-canonicalize.js";
+import { localPathQueries } from "../../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { verifyWorkdir } from "../../execution/workdir.js";
-import { evaluatePermission } from "../../permission/index.js";
+import { restoreAccess } from "../../permission/evaluator.js";
 import type {
   PermissionManager,
   PermissionStateStore,
@@ -422,12 +419,23 @@ export async function createUiRuntimeComposition(
               }),
           }),
         }));
+  const agentWarnings = new Set<string>();
+  const warnAgent = (message: string): void => {
+    if (agentWarnings.has(message)) return;
+    agentWarnings.add(message);
+    options.onNotice?.({
+      key: `agent:config:${message}`,
+      level: "warning",
+      title: "Agent config warning",
+      message,
+    });
+  };
   if (projectAgentManager === globalAgentManager) {
-    await projectAgentManager.initialize();
+    await projectAgentManager.initialize(warnAgent);
   } else {
     await Promise.all([
-      globalAgentManager.initialize(),
-      projectAgentManager.initialize(),
+      globalAgentManager.initialize(warnAgent),
+      projectAgentManager.initialize(warnAgent),
     ]);
   }
   const agentManager = projectAgentManager;
@@ -1861,41 +1869,7 @@ export async function createUiRuntimeComposition(
     ): Promise<"inside" | "outside" | "denied"> {
       const root = await verifyWorkdir(workdir, localPathQueries);
       const outside = !containsOrEqualPath(root, file);
-      const state = options.permissionState.getState(sessionId);
-      const call = {
-        sessionId,
-        callId: "rewind",
-        messageId: "rewind",
-        resolvedPath: file,
-      };
-      const decisions = ["read", "write", "edit"].map((toolName) =>
-        evaluatePermission(
-          {
-            ...call,
-            toolName,
-            category: toolName === "read" ? "readonly" : "write",
-            params: { file_path: file },
-          },
-          state,
-        ),
-      );
-      if (decisions.some((decision) => decision.type === "deny"))
-        return "denied";
-      const external = evaluatePermission(
-        {
-          ...call,
-          toolName: "external_directory_write",
-          category: "dangerous",
-          params: {
-            path: file,
-            pattern: await externalPermissionAskPattern(file, localPathQueries),
-          },
-        },
-        state,
-      );
-      if (external.type === "deny" || (outside && external.type !== "allow"))
-        return "denied";
-      return outside ? "outside" : "inside";
+      return restoreAccess(options.permissionState, sessionId, file, outside);
     },
     setSessionWorkdir(sessionId, workdir): Promise<void> {
       return sandboxManager.setSessionWorkdir(sessionId, workdir);

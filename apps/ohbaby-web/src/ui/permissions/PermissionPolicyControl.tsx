@@ -1,5 +1,11 @@
 import { permissionLevelLabel } from "../../api/daemon/status-settings.js";
-import { Check, Ellipsis, Hand, ShieldAlert } from "lucide-react";
+import {
+  Check,
+  Ellipsis,
+  Hand,
+  ShieldAlert,
+  ShieldQuestion,
+} from "lucide-react";
 import type { UiPermissionLevel } from "ohbaby-sdk";
 import type { MouseEvent, ReactElement } from "react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
@@ -135,9 +141,17 @@ export function PermissionPolicyControl(props: {
   const [fullAccessConfirmOpen, setFullAccessConfirmOpen] = useState(false);
   const permissionButtonRef = useRef<HTMLButtonElement | null>(null);
   const returnPermissionFocusRef = useRef(false);
-  const current =
-    PERMISSION_LEVELS.find((option) => option.level === props.level) ??
-    PERMISSION_LEVELS[0];
+  const known = PERMISSION_LEVELS.find(
+    (option) => option.level === props.level,
+  );
+  // A level this client doesn't know stays as itself, never as another level.
+  const current = known ?? {
+    level: undefined,
+    label: permissionLevelLabel(props.level),
+    description:
+      "This chat uses a permission level this app doesn't know. It stays unchanged until you choose one.",
+    Icon: ShieldQuestion,
+  };
 
   const closeMenu = useCallback((restoreFocus: boolean): void => {
     setAnchor(null);
@@ -196,7 +210,11 @@ export function PermissionPolicyControl(props: {
         aria-expanded={anchor !== null}
         aria-haspopup="menu"
         aria-label={props.unavailable ?? `Permissions: ${current.label}`}
-        className={`ohb-permission-button ohb-permission-${props.level ?? "unavailable"}`}
+        className={`ohb-permission-button ohb-permission-${
+          props.level === undefined
+            ? "unavailable"
+            : (known?.level ?? "unknown")
+        }`}
         disabled={props.disabled || !!props.unavailable}
         onClick={openCard}
         title={props.unavailable ?? current.description}

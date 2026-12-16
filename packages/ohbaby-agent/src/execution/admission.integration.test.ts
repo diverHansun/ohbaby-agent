@@ -294,8 +294,11 @@ it.each(["read", "write"])(
   "T3 rejects, approves once, keeps Always outside the runtime %s roots",
   async (tool) => {
     destination = outside;
-    const first = path.join(outside, "existing.txt");
-    const sibling = path.join(outside, "sibling.txt");
+    const first = path.join(outside, tool === "read" ? ".env" : "existing.txt");
+    const sibling = path.join(
+      outside,
+      tool === "read" ? ".env.sibling" : "sibling.txt",
+    );
     const ask = vi
       .fn<PermissionPort["ask"]>()
       .mockReturnValueOnce("reject")
@@ -323,7 +326,7 @@ it.each(["read", "write"])(
     }, ask);
     const run = (
       id: string,
-      value = path.join(alias, "existing.txt"),
+      value = path.join(alias, tool === "read" ? ".env" : "existing.txt"),
     ): ReturnType<typeof scheduler.execute> =>
       scheduler.execute(request(id, tool, value));
     expect((await run("deny")).status).toBe("rejected");
@@ -353,12 +356,16 @@ it.each(["read", "write"])(
     const execute = vi.fn<Tool["execute"]>(() => ({}));
     const scheduler = schedulerFor(execute, ask);
     const result = await scheduler.execute(
-      request("changed", tool, path.join(alias, "existing.txt")),
+      request(
+        "changed",
+        tool,
+        path.join(alias, tool === "read" ? ".env" : "existing.txt"),
+      ),
     );
     expect(result.status).toBe("rejected");
-    expect(ask.mock.calls.map(([input]) => input.params.path)).toEqual([
-      path.join(outside, "existing.txt"),
-      path.join(second, "existing.txt"),
+    expect(ask.mock.calls.map(([input]) => input.params.file_path)).toEqual([
+      path.join(outside, tool === "read" ? ".env" : "existing.txt"),
+      path.join(second, tool === "read" ? ".env" : "existing.txt"),
     ]);
     expect(execute).not.toHaveBeenCalled();
   },
@@ -383,9 +390,7 @@ it("T3 checks target directory type for list and single-file grep", async () => 
       await scheduler.execute(request(tool + value, tool, value)),
     ).toMatchObject({ status: "success", output: value, metadata: { single } });
   }
-  expect(ask.mock.calls.map(([input]) => input.params.pattern)).toEqual(
-    Array<string>(3).fill(path.join(outside, "**")),
-  );
+  expect(ask).not.toHaveBeenCalled();
 });
 
 it("T3 uses the same target in shell and sandbox preflight without starting a process", async () => {
@@ -407,12 +412,7 @@ it("T3 uses the same target in shell and sandbox preflight without starting a pr
       params: { command },
     }),
   ).toMatchObject({ status: "success", output: file });
-  expect(ask).toHaveBeenCalledWith(
-    expect.objectContaining({
-      toolName: "external_directory_shell",
-      params: { path: file, pattern: path.join(outside, "**") },
-    }),
-  );
+  expect(ask).not.toHaveBeenCalled();
   expect(
     (await environment.preflight?.(command, "bash"))?.externalPaths[0]
       .absolutePath,

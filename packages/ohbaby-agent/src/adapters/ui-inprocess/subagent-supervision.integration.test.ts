@@ -466,7 +466,7 @@ describe("session subagent supervision integration", () => {
           return tool({
             name: "write",
             input: {
-              file_path: "approval-test.txt",
+              file_path: ".env.approval-test",
               content: "test",
               dry_run: true,
             },

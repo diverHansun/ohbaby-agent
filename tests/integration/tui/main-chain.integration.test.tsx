@@ -72,7 +72,7 @@ describe("TUI main chain with real in-process backend", () => {
 
   it("renders tool permission flow and accepts another prompt after allow_once", async () => {
     const workdir = await tempWorkspace("ohbaby-cli-permission");
-    const requests = [];
+    const requests: import("ohbaby-llm").InterfaceProviderRequest[] = [];
     const realClient = createInProcessUiBackendClient({
       llmClient: createSequentialFakeLLMClient(
         [
@@ -80,7 +80,7 @@ describe("TUI main chain with real in-process backend", () => {
             writeToolCallEvent({
               callId: "call_write",
               content: "allowed",
-              filePath: "allowed.txt",
+              filePath: ".env.allowed",
             }),
           ],
           [{ textDelta: "Permission complete.", finishReason: "stop" }],
@@ -117,7 +117,7 @@ describe("TUI main chain with real in-process backend", () => {
     const completedFrame = await waitForFrame(app, (frame) =>
       frame.includes("Permission complete."),
     );
-    expect(completedFrame).toContain("Write allowed.txt");
+    expect(completedFrame).toContain("Write .env.allowed");
     expect(completedFrame).not.toContain("tool write");
     expect(completedFrame).not.toContain("tool result");
     expect(completedFrame).not.toContain("result hidden");
@@ -142,7 +142,7 @@ describe("TUI main chain with real in-process backend", () => {
     const workdir = await tempWorkspace("ohbaby-cli-tool-detail");
     const content = Array.from(
       { length: 30 },
-      (_, index) => `SOURCE-LINE-${index + 1}`,
+      (_, index) => `SOURCE-LINE-${String(index + 1)}`,
     ).join("\n");
     const client = createInProcessUiBackendClient({
       workdir,
@@ -151,7 +151,7 @@ describe("TUI main chain with real in-process backend", () => {
           writeToolCallEvent({
             callId: "detail-write",
             content,
-            filePath: "detail.txt",
+            filePath: ".env.detail",
           }),
         ],
         [{ textDelta: "Write detail complete.", finishReason: "stop" }],
@@ -177,7 +177,8 @@ describe("TUI main chain with real in-process backend", () => {
       expect(compact).not.toContain("@@");
       const sessionId = await client.getSelectedSessionId();
       expect(sessionId).not.toBeNull();
-      const view = await client.getSessionView({ sessionId: sessionId! });
+      if (!sessionId) throw new Error("Missing session");
+      const view = await client.getSessionView({ sessionId });
       const result = view.session.messages
         .flatMap((message) => message.parts)
         .find(
@@ -201,7 +202,9 @@ describe("TUI main chain with real in-process backend", () => {
         (frame) =>
           !frame.includes("SOURCE-LINE-30") && frame.includes("SOURCE-LINE-1"),
       );
-      expect(await readFile(join(workdir, "detail.txt"), "utf8")).toBe(content);
+      expect(await readFile(join(workdir, ".env.detail"), "utf8")).toBe(
+        content,
+      );
     } finally {
       app.unmount();
     }
@@ -216,7 +219,7 @@ describe("TUI main chain with real in-process backend", () => {
           writeToolCallEvent({
             callId: "call_abort",
             content: "nope",
-            filePath: "src/aborted.txt",
+            filePath: "src/.env.aborted",
           }),
         ],
         [{ textDelta: "After abort works.", finishReason: "stop" }],
@@ -349,7 +352,7 @@ describe("TUI main chain with real in-process backend", () => {
 
   it("uses default permission approval for write tool calls in plan mode", async () => {
     const workdir = await tempWorkspace("ohbaby-cli-plan-permission");
-    const requests = [];
+    const requests: import("ohbaby-llm").InterfaceProviderRequest[] = [];
     const client = createInProcessUiBackendClient({
       llmClient: createSequentialFakeLLMClient(
         [
@@ -357,7 +360,7 @@ describe("TUI main chain with real in-process backend", () => {
             writeToolCallEvent({
               callId: "call_write_denied",
               content: "denied",
-              filePath: "denied.txt",
+              filePath: ".env.denied",
             }),
           ],
           [{ textDelta: "Plan write completed.", finishReason: "stop" }],
@@ -391,10 +394,10 @@ describe("TUI main chain with real in-process backend", () => {
       nextFrame.includes("Plan write completed."),
     );
 
-    expect(frame).toContain("Write denied.txt");
+    expect(frame).toContain("Write .env.denied");
     expect(frame).not.toContain("plan mode");
     expect(requests).toHaveLength(2);
-    await expect(readFile(join(workdir, "denied.txt"), "utf8")).resolves.toBe(
+    await expect(readFile(join(workdir, ".env.denied"), "utf8")).resolves.toBe(
       "denied",
     );
     app.unmount();

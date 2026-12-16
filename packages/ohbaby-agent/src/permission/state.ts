@@ -29,12 +29,30 @@ function cloneRules(
   );
 }
 
+// The level belongs to the root. Legacy rules remain local to the caller.
+export function permissionForCall(
+  store: Pick<PermissionStateStore, "getSessionRules">,
+  sessionId: string,
+  level: Level,
+): PermissionState {
+  return {
+    level,
+    sessionRules: new Map([
+      [
+        sessionId,
+        level === "full-access" ? [] : store.getSessionRules(sessionId),
+      ],
+    ]),
+  };
+}
+
 export function createPermissionState(
   options: PermissionStateOptions,
 ): PermissionStateStore {
   const bus = options.bus;
   let mode: Mode = options.initialMode ?? "auto";
   let level: Level = options.initialLevel ?? "default";
+  const grants = new Map<string, Set<string>>();
   const sessionRules = new Map<string, readonly PermissionRule[]>();
 
   function settings(
@@ -103,6 +121,7 @@ export function createPermissionState(
 
   function clearSession(sessionId: string): void {
     sessionRules.delete(sessionId);
+    grants.delete(sessionId);
   }
 
   function toSnapshot(sessionId?: string): UiPermissionState {
@@ -116,6 +135,12 @@ export function createPermissionState(
   }
 
   return {
+    hasGrant: (id, key) => grants.get(id)?.has(key) ?? false,
+    rememberGrant(id, key) {
+      const keys = grants.get(id) ?? new Set<string>();
+      keys.add(key);
+      grants.set(id, keys);
+    },
     addSessionRule,
     clearSession,
     getLevel,

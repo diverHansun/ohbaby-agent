@@ -5226,7 +5226,7 @@ describe("createInProcessUiBackendClient", () => {
               writeToolCallEvent({
                 callId: "call_write_once",
                 content: "approved",
-                filePath: "approved.txt",
+                filePath: ".env.approved",
               }),
             ],
             [{ textDelta: "Write complete.", finishReason: "stop" }],
@@ -5250,7 +5250,7 @@ describe("createInProcessUiBackendClient", () => {
 
       expect(permissionEvent.request).toMatchObject({
         runId: "run_1",
-        title: "Write tool requires confirmation: write",
+        title: "Sensitive path access requires confirmation",
       });
 
       await client.respondPermission(permissionEvent.request.id, {
@@ -5271,7 +5271,7 @@ describe("createInProcessUiBackendClient", () => {
         typeof toolResultMessage?.content === "string"
           ? toolResultMessage.content
           : "",
-      ).toContain("Wrote 8 bytes to approved.txt.");
+      ).toContain("Wrote 8 bytes to .env.approved.");
       const toolMetadata =
         typeof toolResultMessage?.content === "string"
           ? toolMetadataFromContent(toolResultMessage.content)
@@ -5290,7 +5290,7 @@ describe("createInProcessUiBackendClient", () => {
           id: "call_write_once",
           input: {
             content: "approved",
-            file_path: "approved.txt",
+            file_path: ".env.approved",
           },
           name: "write",
           status: "completed",
@@ -5321,7 +5321,7 @@ describe("createInProcessUiBackendClient", () => {
               writeToolCallEvent({
                 callId: "call_write_reject",
                 content: "blocked",
-                filePath: "rejected.txt",
+                filePath: ".env.rejected",
               }),
             ],
             [{ textDelta: "I could not write it.", finishReason: "stop" }],
@@ -5385,6 +5385,72 @@ describe("createInProcessUiBackendClient", () => {
     }
   });
 
+  it("rejects unoffered choices without consuming a one-shot request", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-once-"));
+    const client = createInProcessUiBackendClient({
+      workdir: directory,
+      llmClient: createSequentialFakeLLMClient(
+        [
+          [
+            {
+              toolCallDeltas: [
+                {
+                  argumentsDelta: JSON.stringify({ command: "ls || pwd" }),
+                  id: "once",
+                  index: 0,
+                  name: "bash",
+                },
+              ],
+              finishReason: "tool_calls",
+            },
+          ],
+          [{ textDelta: "done", finishReason: "stop" }],
+        ],
+        [],
+      ),
+    });
+    try {
+      const pending = waitForUiEvent(
+        client,
+        (event): event is Extract<UiEvent, { type: "permission.requested" }> =>
+          event.type === "permission.requested",
+      );
+      const run = client.submitPromptAndWait("test one-shot");
+      const { request } = await pending;
+      expect(request.choices.map((c) => c.id)).toEqual([
+        "allow_once",
+        "reject",
+      ]);
+      for (const response of [
+        { choiceId: "allow_always" },
+        { choiceId: "allow_once", remember: true },
+      ]) {
+        await expect(
+          client.respondPermission(request.id, response),
+        ).rejects.toMatchObject({ code: "INVALID_PERMISSION_CHOICE" });
+        expect(
+          (
+            await client.getPermissionSnapshot({
+              rootSessionId: request.rootSessionId,
+            })
+          ).requests,
+        ).toEqual([request]);
+      }
+      await expect(
+        client.setPermission({
+          sessionId: request.rootSessionId,
+          level: "unknown" as "default",
+        }),
+      ).rejects.toThrow("Unknown permission level");
+      await client.respondPermission(request.id, { choiceId: "reject" });
+      await run;
+      expect((await client.getSnapshot()).permission?.sessionRules).toEqual([]);
+    } finally {
+      await client.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reuses allow_always approval for later matching tool calls in the run", async () => {
     const requests: InterfaceProviderRequest[] = [];
     const directory = await mkdtemp(join(tmpdir(), "ohbaby-ui-allow-always-"));
@@ -5398,21 +5464,21 @@ describe("createInProcessUiBackendClient", () => {
               writeToolCallEvent({
                 callId: "call_write_first",
                 content: "first",
-                filePath: "src/first.txt",
+                filePath: "../first.txt",
               }),
             ],
             [
               writeToolCallEvent({
                 callId: "call_write_second",
                 content: "second",
-                filePath: "src/second.txt",
+                filePath: "../first.txt",
               }),
             ],
             [{ textDelta: "Both writes complete.", finishReason: "stop" }],
           ],
           requests,
         ),
-        workdir: directory,
+        workdir: join(directory, "src"),
       });
       const events: UiEvent[] = [];
       client.subscribeEvents((event) => {
@@ -5520,6 +5586,7 @@ describe("createInProcessUiBackendClient", () => {
       const approvals: UiEvent[] = [];
       client.subscribePermissionEvents((event) => approvals.push(event));
       try {
+        await client.setPermission({ sessionId: "session_1", level });
         await client.submitPromptAndWait("Check shell task management", {
           sessionId: "session_1",
         });
@@ -5538,7 +5605,7 @@ describe("createInProcessUiBackendClient", () => {
           );
           if (part?.type !== "tool-result")
             throw new Error(`Missing task ${action} result`);
-          if (action === deniedAction) {
+          if (level === "default" && action === deniedAction) {
             expect(part.result.error).toContain(reason);
           } else if (action === "list") {
             expect(part.result.error).toBeUndefined();
@@ -5625,7 +5692,7 @@ describe("createInProcessUiBackendClient", () => {
               writeToolCallEvent({
                 callId: "call_write_cancel",
                 content: "cancelled",
-                filePath: "src/cancelled.txt",
+                filePath: ".env.cancelled",
               }),
             ],
             [{ textDelta: "Next answer.", finishReason: "stop" }],
@@ -5705,7 +5772,7 @@ describe("createInProcessUiBackendClient", () => {
               writeToolCallEvent({
                 callId: "call_write_abort",
                 content: "aborted",
-                filePath: "src/aborted.txt",
+                filePath: ".env.aborted",
               }),
             ],
             [{ textDelta: "After abort.", finishReason: "stop" }],
@@ -12336,7 +12403,7 @@ it("steers an accepted queued message into its active run and releases its waite
           writeToolCallEvent({
             callId: "steer-write",
             content: "blocked",
-            filePath: "steer.txt",
+            filePath: ".env.steer",
           }),
         ],
       ],
@@ -12465,12 +12532,12 @@ it.each([false, true])(
                 }),
                 writeToolCallEvent({
                   callId: "wave-write-a",
-                  filePath: "a.txt",
+                  filePath: ".env.a",
                   content: "first saved",
                 }),
                 writeToolCallEvent({
                   callId: "wave-write-b",
-                  filePath: "b.txt",
+                  filePath: ".env.b",
                   content: "second saved",
                 }),
               ];
@@ -12553,13 +12620,13 @@ it.each([false, true])(
       });
       await vi.waitFor(async () => {
         const firstFile =
-          first.request.callId === "wave-write-a" ? "a.txt" : "b.txt";
+          first.request.callId === "wave-write-a" ? ".env.a" : ".env.b";
         expect(await readFile(join(directory, firstFile), "utf8")).toBe(
-          firstFile === "a.txt" ? "first saved" : "second saved",
+          firstFile === ".env.a" ? "first saved" : "second saved",
         );
       });
       const secondFile =
-        second.request.callId === "wave-write-a" ? "a.txt" : "b.txt";
+        second.request.callId === "wave-write-a" ? ".env.a" : ".env.b";
       await expect(
         readFile(join(directory, secondFile), "utf8"),
       ).rejects.toMatchObject({ code: "ENOENT" });
@@ -12571,10 +12638,10 @@ it.each([false, true])(
       expect(
         await withTimeout(run, 5000, "parent wave did not finish"),
       ).toHaveProperty("result");
-      expect(await readFile(join(directory, "a.txt"), "utf8")).toBe(
+      expect(await readFile(join(directory, ".env.a"), "utf8")).toBe(
         "first saved",
       );
-      expect(await readFile(join(directory, "b.txt"), "utf8")).toBe(
+      expect(await readFile(join(directory, ".env.b"), "utf8")).toBe(
         "second saved",
       );
       expect(parentRequests).toHaveLength(2);

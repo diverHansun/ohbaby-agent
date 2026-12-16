@@ -116,7 +116,7 @@ describe("real persisted shell projections", () => {
         },
         { timeout: 10000 },
       );
-      expect(childRequests).toHaveLength(1);
+      expect(childRequests).toHaveLength(0);
       expect(childRequests).not.toContain(root);
       const conversation = await client.getSubagentConversationView({
         rootSessionId: root,

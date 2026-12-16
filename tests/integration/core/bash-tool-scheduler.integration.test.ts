@@ -126,21 +126,22 @@ describe("bash tool scheduler integration", () => {
     async () => {
       const installation = await installSystemProxy({
         env: {},
-        readSystem: async () => ({
-          source: "system",
-          httpProxy: "http://127.0.0.1:1",
-          httpsProxy: "http://127.0.0.1:1",
-          bypass: [
-            "127.0.0.1",
-            "192.168.0.0/16",
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "localhost",
-            "*.local",
-            "*.crashlytics.com",
-            "<local>",
-          ],
-        }),
+        readSystem: () =>
+          Promise.resolve({
+            source: "system",
+            httpProxy: "http://127.0.0.1:1",
+            httpsProxy: "http://127.0.0.1:1",
+            bypass: [
+              "127.0.0.1",
+              "192.168.0.0/16",
+              "10.0.0.0/8",
+              "172.16.0.0/12",
+              "localhost",
+              "*.local",
+              "*.crashlytics.com",
+              "<local>",
+            ],
+          }),
       });
       try {
         const { permissionUpdates, scheduler } = createHarness(
@@ -196,7 +197,7 @@ describe("bash tool scheduler integration", () => {
       },
       status: "success",
     });
-    expect(permissionUpdates).toEqual(["bash_ok"]);
+    expect(permissionUpdates).toEqual([]);
     expect(spawn).toHaveBeenCalledOnce();
   });
 
@@ -211,11 +212,11 @@ describe("bash tool scheduler integration", () => {
     ).resolves.toMatchObject({
       status: "success",
     });
-    expect(permissionUpdates).toEqual(["bash_plan"]);
+    expect(permissionUpdates).toEqual([]);
     expect(spawn).toHaveBeenCalledOnce();
   });
 
-  it("asks only for the external directory when changing to it and running pwd", async () => {
+  it("reads an external directory without approval", async () => {
     const spawn = vi.fn(successfulSpawn());
     const { permissionUpdates, permissionTypes, scheduler } =
       createHarness(spawn);
@@ -229,8 +230,8 @@ describe("bash tool scheduler integration", () => {
       },
       status: "success",
     });
-    expect(permissionUpdates).toEqual(["bash_escape"]);
-    expect(permissionTypes).toEqual(["external_directory"]);
+    expect(permissionUpdates).toEqual([]);
+    expect(permissionTypes).toEqual([]);
     expect(spawn).toHaveBeenCalledOnce();
   });
 
@@ -277,13 +278,11 @@ describe("bash tool scheduler integration", () => {
       expect((await scheduler.execute(request("ask", command))).status).toBe(
         "success",
       );
-      expect(prompts).toMatchObject([
-        { type: "bash", title: "This command needs your approval." },
-      ]);
+      expect(prompts).toMatchObject([{ type: "bash" }]);
     },
   );
 
-  it("asks for an external readonly home directory once and retains its Always grant", async () => {
+  it("reads ordinary external files without any grants", async () => {
     const home = await fs.realpath(tempRoot);
     const directory = path.join(home, ".ordinary");
     await fs.mkdir(directory);
@@ -301,24 +300,21 @@ describe("bash tool scheduler integration", () => {
           environment: createTestEnvironment(lease),
         });
       expect((await read("first", "ls ~/.ordinary")).status).toBe("success");
-      expect(permissionTypes).toEqual(["external_directory"]);
+      expect(permissionTypes).toEqual([]);
       expect(lease.trustedRoots()).not.toContainEqual(
         expect.objectContaining({ path: directory, kind: "external-approved" }),
       );
       expect((await read("second", "cat ~/.ordinary/note.txt")).status).toBe(
         "success",
       );
-      expect(permissionTypes).toEqual(["external_directory"]);
+      expect(permissionTypes).toEqual([]);
       expect((await read("from-cd", "cd ../.ordinary && ls")).status).toBe(
         "success",
       );
       expect((await read("wc", "wc -l ../.ordinary/note.txt")).status).toBe(
         "success",
       );
-      expect(permissionTypes).toEqual([
-        "external_directory",
-        "external_directory",
-      ]);
+      expect(permissionTypes).toEqual([]);
       expect(spawn).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllEnvs();
@@ -339,27 +335,24 @@ describe("bash tool scheduler integration", () => {
       });
       expect(result.status).toBe("success");
       expect(prompts).toMatchObject([
-        { type: "sensitive_path", metadata: { rememberable: false } },
+        { type: "bash", metadata: { rememberable: false } },
       ]);
     },
   );
 
   it.each(["cat ~/.ssh/id_rsa", "wc -l ~/.ssh/id_rsa", "cd ~/.ssh && ls"])(
-    "denies %s before approval or spawn",
+    "requires approval for sensitive home access %s",
     async (command) => {
       const spawn = vi.fn(successfulSpawn());
       const { scheduler, permissionTypes } = createHarness(spawn);
       const result = await scheduler.execute(request("deny-home", command));
-      expect(result).toMatchObject({
-        status: "rejected",
-        error: { type: "PermissionDeniedError" },
-      });
-      expect(permissionTypes).toEqual([]);
-      expect(spawn).not.toHaveBeenCalled();
+      expect(result.status).toBe("success");
+      expect(permissionTypes).toEqual(["bash"]);
+      expect(spawn).toHaveBeenCalledOnce();
     },
   );
 
-  it("asks external_directory_shell before bash and then executes with a rich session environment", async () => {
+  it("combines the external target with Bash and then executes with a rich session environment", async () => {
     const externalFile = path.join(tempRoot, "outside.txt");
     await fs.writeFile(externalFile, "outside\n", "utf8");
     const spawn = vi.fn(successfulSpawn());
@@ -413,21 +406,8 @@ describe("bash tool scheduler integration", () => {
         },
         status: "success",
       });
-      expect(permissionUpdates.map((info) => info.type)).toEqual([
-        "external_directory",
-        "bash",
-      ]);
-      expect(permissionUpdates[0]?.pattern).toContain(
-        "external_directory_shell(",
-      );
-      const preflight = permissionUpdates[0]?.metadata.preflight as
-        | {
-            readonly externalPaths?: readonly {
-              readonly absolutePath: string;
-            }[];
-          }
-        | undefined;
-      expect(preflight?.externalPaths?.[0]?.absolutePath).toBe(
+      expect(permissionUpdates.map((i) => i.type)).toEqual(["bash"]);
+      expect(permissionUpdates[0]?.metadata.summary).toContain(
         await fs.realpath(externalFile),
       );
       expect(spawn).toHaveBeenCalledOnce();
@@ -435,4 +415,190 @@ describe("bash tool scheduler integration", () => {
       await sandboxManager.dispose();
     }
   });
+});
+
+function joint(
+  policyLevel: "auto-review" | "default" | "full-access",
+  review = vi.fn((_input: { summary: string }) => Promise.resolve(false)),
+) {
+  const spawn = vi.fn(successfulSpawn());
+  const ask = vi.fn<() => Promise<"once" | "reject">>(() =>
+    Promise.resolve("reject"),
+  );
+  const bus = createBus();
+  const state = createPermissionState({ bus });
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: state,
+    policyLevel,
+    review,
+    permission: { ask },
+  });
+  scheduler.register(
+    createBashTool({
+      shell: { acceptable: () => "/bin/bash", killTree: vi.fn() },
+      spawn,
+    }),
+  );
+  let id = 0,
+    selected = true,
+    url = "https://user:fakepass@example.test/repo?token=fakevalue";
+  const environment = createHostLocalEnvironment(workspace);
+  const run = (command: string, signal?: AbortSignal) =>
+    scheduler.execute({
+      ...request(String(++id), command),
+      signal,
+      environment: {
+        ...environment,
+        workspaces: () =>
+          selected ? [{ fsId: environment.fs.id, path: workspace }] : [],
+        process: {
+          ...environment.process,
+          readGit: ({ args }) =>
+            Promise.resolve(
+              args[0] === "rev-parse"
+                ? [workspace]
+                : args[0] === "remote"
+                  ? args.at(-1)?.startsWith("https://")
+                    ? []
+                    : [url]
+                  : ["main"],
+            ),
+        },
+      },
+    });
+  return {
+    run,
+    review,
+    spawn,
+    ask,
+    state,
+    remove: () => {
+      selected = false;
+    },
+    move: () => {
+      url = "https://example.test/other";
+    },
+  };
+}
+it.each(["default", "auto-review", "full-access"] as const)(
+  "T07 T11 known repository commands and first push in %s",
+  async (level) => {
+    const f = joint(level);
+    await fs.writeFile(path.join(workspace, "build.sh"), "echo build");
+    for (const command of [
+      "git add file.txt",
+      "git commit -m first",
+      "git commit -m second",
+      "pnpm test",
+      "npm run build",
+      "bash ./build.sh",
+      "echo ok > report.txt",
+      "cp a.txt b.txt",
+    ]) {
+      const result = await f.run(command);
+      expect(result.status, command + " " + String(result.error?.message)).toBe(
+        "success",
+      );
+    }
+    expect(f.ask).not.toHaveBeenCalled();
+    expect(f.review).not.toHaveBeenCalled();
+    const next = await f.run("git push -u origin feature/docs");
+    expect(next.status).toBe(level === "default" ? "rejected" : "success");
+    expect(f.ask).toHaveBeenCalledTimes(level === "default" ? 1 : 0);
+    expect(f.review).not.toHaveBeenCalled();
+    expect(f.spawn).toHaveBeenCalledTimes(level === "default" ? 8 : 9);
+  },
+);
+it("T07 T08 T11 rechecks uncovered test without extending report approval", async () => {
+  const f = joint("auto-review");
+  f.review.mockImplementationOnce(() => {
+    f.remove();
+    return Promise.resolve(true);
+  });
+  expect((await f.run("pnpm test > ../report.txt")).status).toBe("rejected");
+  expect(f.review).toHaveBeenCalledTimes(2);
+  expect(f.review.mock.calls[0][0].summary).not.toContain("execute ");
+  expect(f.review.mock.calls[1][0].summary).toContain("execute ");
+  expect(f.ask).not.toHaveBeenCalled();
+  expect(f.spawn).not.toHaveBeenCalled();
+});
+it("T09 T10 T12 does not fall back on denial, error, cancellation or late approval", async () => {
+  const f = joint("auto-review");
+  for (const command of [
+    "git push --force origin main",
+    "git commit --amend",
+    "git push origin main && cat .env",
+    "npm install package",
+    "cat .env",
+    "echo token=fakevalue > ../file",
+  ]) {
+    expect((await f.run(command)).status, command).toBe("rejected");
+  }
+  expect(JSON.stringify(f.review.mock.calls)).not.toMatch(
+    /fakepass|fakevalue/u,
+  );
+  expect(f.review).toHaveBeenCalledTimes(6);
+  f.review.mockRejectedValueOnce(new Error("offline"));
+  expect((await f.run("cat .env")).status).toBe("error");
+  const controller = new AbortController();
+  f.review.mockImplementationOnce(() => {
+    controller.abort();
+    return Promise.resolve(true);
+  });
+  expect((await f.run("cat .env", controller.signal)).status).toBe("cancelled");
+  f.state.addSessionRule("session_1", {
+    tool: "bash",
+    scope: "session",
+    decision: "deny",
+  });
+  expect((await f.run("pnpm test")).status).toBe("rejected");
+  expect(f.review).toHaveBeenCalledTimes(8);
+  expect(f.ask).not.toHaveBeenCalled();
+  expect(f.spawn).not.toHaveBeenCalled();
+});
+it("T07 rechecks the effective push URL after an approval and never reuses a stale decision", async () => {
+  const f = joint("default");
+  f.ask.mockImplementationOnce(() => {
+    f.move();
+    return Promise.resolve("once");
+  });
+  expect((await f.run("git push origin feature/docs")).status).toBe("rejected");
+  expect(f.ask).toHaveBeenCalledTimes(2);
+  expect(f.spawn).not.toHaveBeenCalled();
+  expect(f.review).not.toHaveBeenCalled();
+});
+
+it("T07 T10 asks once per push even with a declared allow and rechecks external scripts", async () => {
+  const f = joint("default");
+  f.state.addSessionRule("session_1", {
+    tool: "bash",
+    pattern: "*",
+    decision: "allow",
+    scope: "session",
+  });
+  f.ask.mockResolvedValueOnce("once");
+  expect((await f.run("git push origin feature/docs")).status).toBe("success");
+  expect((await f.run("git push origin feature/docs")).status).toBe("rejected");
+  expect((await f.run("git push --force origin main")).status).toBe("rejected");
+  expect(f.ask).toHaveBeenCalledTimes(3);
+  expect(f.spawn).toHaveBeenCalledTimes(1);
+  const pathToScript = path.join(tempRoot, "outside.sh");
+  await fs.writeFile(pathToScript, "echo fixture");
+  await fs.symlink(pathToScript, path.join(workspace, "build.sh"));
+  expect((await f.run("bash ./build.sh")).status).toBe("rejected");
+  expect(f.ask).toHaveBeenCalledTimes(4);
+  expect(f.spawn).toHaveBeenCalledTimes(1);
+});
+it("T07 T11 a resolved default push needs no reviewer, while a temporary remote does", async () => {
+  const f = joint("auto-review");
+  expect((await f.run("git push")).status).toBe("success");
+  expect(f.review).not.toHaveBeenCalled();
+  expect(f.ask).not.toHaveBeenCalled();
+  expect(f.spawn).toHaveBeenCalledTimes(1);
+  expect(
+    (await f.run("git push https://example.invalid/tmp main")).status,
+  ).toBe("rejected");
+  expect(f.review).toHaveBeenCalledTimes(1);
+  expect(f.spawn).toHaveBeenCalledTimes(1);
 });

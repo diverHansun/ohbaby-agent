@@ -112,7 +112,7 @@ describe("tool-scheduler permission integration", () => {
     expect(execute).toHaveBeenCalledOnce();
   });
 
-  it("keeps always approval scoped to session permission rules", async () => {
+  it("cannot remember unbound external tools", async () => {
     const bus = createBus();
     const permissionState = createPermissionState({ bus });
     const permission = createPermissionManager({
@@ -144,7 +144,7 @@ describe("tool-scheduler permission integration", () => {
     bus.subscribe(PermissionEvent.Updated, (event) => {
       permissionUpdates.push(event.info);
       permission.respond(event.info.sessionId, event.info.id, {
-        type: event.info.callId === "call_1" ? "always" : "once",
+        type: "once",
       });
     });
     bus.subscribe(PermissionEvent.Replied, (event) => {
@@ -165,19 +165,7 @@ describe("tool-scheduler permission integration", () => {
     expect(permissionState.toSnapshot()).toEqual({
       level: "default",
       mode: "auto",
-      sessionRules: [
-        {
-          rules: [
-            {
-              decision: "allow",
-              pattern: "src/components/**",
-              scope: "session",
-              tool: "edit",
-            },
-          ],
-          sessionId: "session_1",
-        },
-      ],
+      sessionRules: [],
     });
     await expect(
       scheduler.execute({
@@ -200,27 +188,15 @@ describe("tool-scheduler permission integration", () => {
       }),
     ).resolves.toMatchObject({ status: "success" });
 
-    expect(permissionUpdates.map((info) => info.callId)).toEqual([
+    expect(permissionUpdates.map((i) => i.callId)).toEqual([
       "call_1",
+      "call_2",
       "call_3",
     ]);
-    expect(permissionReplies).toEqual([
-      expect.objectContaining({
-        callId: "call_1",
-        permissionId: "permission_1",
-        response: {
-          pattern: "edit(src/components/**)",
-          type: "always",
-        },
-        sessionId: "session_1",
-      }),
-      expect.objectContaining({
-        callId: "call_3",
-        permissionId: "permission_2",
-        response: { type: "once" },
-        sessionId: "session_1",
-      }),
-    ]);
+    expect(
+      permissionUpdates.every((i) => i.metadata.rememberable === false),
+    ).toBe(true);
+    expect(permissionReplies).toHaveLength(3);
   });
 
   it("asks for writes in auto default and plan default", async () => {
@@ -342,24 +318,27 @@ function externalEnvironment(): ToolExecutionEnvironment {
   return createTestEnvironment({
     workdir: "/workspace",
     resolvePath: (value) => path.resolve("/workspace", value),
-    resolvePathForExisting: async (value) => path.resolve("/workspace", value),
-    resolvePathForWrite: async (value) => path.resolve("/workspace", value),
+    resolvePathForExisting: (value) =>
+      Promise.resolve(path.resolve("/workspace", value)),
+    resolvePathForWrite: (value) =>
+      Promise.resolve(path.resolve("/workspace", value)),
     resolveCommandContext: () => ({ cwd: "/workspace", kind: "test" }),
-    preflight: async () => ({
-      commands: [],
-      denylistHits: [],
-      externalPaths: [
-        {
-          absolutePath: "/outside/report.txt",
-          askPattern: "/outside/**",
-          original: "/outside/report.txt",
-        },
-      ],
-      internalPaths: [],
-      overallDanger: "mutating",
-      sensitivePaths: [],
-      shellKind: "bash",
-    }),
+    preflight: () =>
+      Promise.resolve({
+        commands: [],
+        denylistHits: [],
+        externalPaths: [
+          {
+            absolutePath: "/outside/report.txt",
+            askPattern: "/outside/**",
+            original: "/outside/report.txt",
+          },
+        ],
+        internalPaths: [],
+        overallDanger: "mutating",
+        sensitivePaths: [],
+        shellKind: "bash",
+      }),
   });
 }
 
@@ -395,7 +374,7 @@ const approvalKinds = [
     category: "readonly" as const,
     source: "builtin" as const,
     params: { path: "/outside/report.txt" },
-    expected: "external_directory_read",
+    expected: "read",
   },
   {
     label: "external write",
@@ -403,7 +382,7 @@ const approvalKinds = [
     category: "write" as const,
     source: "builtin" as const,
     params: { file_path: "/outside/report.txt" },
-    expected: "external_directory_write",
+    expected: "write",
   },
 ];
 
@@ -483,8 +462,8 @@ describe("tool approval execution identity and cancellation", () => {
     },
   );
 
-  it.each(["once", "always"] as const)(
-    "requires a second independent approval after external-directory %s",
+  it.each(["once"] as const)(
+    "combines external deletion and command into one %s decision",
     async (choice) => {
       const fixture = permissionFixture();
       const execute = vi.fn(() => ({ output: "executed" }));
@@ -494,18 +473,7 @@ describe("tool approval execution identity and cancellation", () => {
       vi.spyOn(bash, "execute").mockImplementation(execute);
       fixture.scheduler.register(bash);
       fixture.bus.subscribe(PermissionEvent.Updated, ({ info }) => {
-        if (fixture.updates.length === 1)
-          fixture.permission.respond(info.sessionId, info.id, { type: choice });
-        else {
-          expect(
-            fixture.permission.respond(info.sessionId, fixture.updates[0]!.id, {
-              type: "once",
-            }),
-          ).toBe("already-resolved");
-          fixture.permission.respond(info.sessionId, info.id, {
-            type: "reject",
-          });
-        }
+        fixture.permission.respond(info.sessionId, info.id, { type: choice });
       });
       expect(
         await fixture.scheduler.execute({
@@ -514,21 +482,14 @@ describe("tool approval execution identity and cancellation", () => {
           params: { command: "rm /outside/report.txt" },
           environment: externalEnvironment(),
         }),
-      ).toMatchObject({ status: "rejected" });
-      expect(fixture.asks.map((input) => input.toolName)).toEqual([
-        "external_directory_shell",
-        "bash",
-      ]);
-      expect(new Set(fixture.updates.map((info) => info.id)).size).toBe(2);
-      expect(fixture.asks[0]?.signal).toBe(fixture.asks[1]?.signal);
-      expect(fixture.state.getSessionRules("child_session")).toHaveLength(
-        choice === "always" ? 1 : 0,
-      );
-      expect(execute).not.toHaveBeenCalled();
+      ).toMatchObject({ status: "success" });
+      expect(fixture.asks.map((i) => i.toolName)).toEqual(["bash"]);
+      expect(fixture.updates).toHaveLength(1);
+      expect(execute).toHaveBeenCalledOnce();
     },
   );
 
-  it.each(["once", "always"] as const)(
+  it.each(["once"] as const)(
     "does not execute if cancelled synchronously after a valid %s answer",
     async (choice) => {
       const fixture = permissionFixture();
@@ -546,9 +507,7 @@ describe("tool approval execution identity and cancellation", () => {
         }),
       ).toMatchObject({ status: "cancelled" });
       expect(fixture.permission.listPending()).toEqual([]);
-      expect(fixture.state.getSessionRules("child_session")).toHaveLength(
-        choice === "always" ? 1 : 0,
-      );
+      expect(fixture.state.getSessionRules("child_session")).toHaveLength(0);
       expect(execute).not.toHaveBeenCalled();
     },
   );
@@ -625,7 +584,7 @@ describe("tool approval execution identity and cancellation", () => {
     expect(fixture.permission.listPending()).toEqual([]);
   });
 
-  it("preserves explicit deny and validation in full access", async () => {
+  it("skips ordinary deny and preserves validation in full access", async () => {
     const fixture = permissionFixture("full-access");
     const execute = vi.fn(() => ({ output: "executed" }));
     fixture.scheduler.register(createEditTool(execute));
@@ -641,7 +600,7 @@ describe("tool approval execution identity and cancellation", () => {
         toolName: "edit",
         params: { file_path: "src/file.ts" },
       }),
-    ).toMatchObject({ status: "rejected" });
+    ).toMatchObject({ status: "success" });
     expect(
       await fixture.scheduler.execute({
         ...actualCall,
@@ -651,6 +610,6 @@ describe("tool approval execution identity and cancellation", () => {
       }),
     ).toMatchObject({ status: "error", error: { type: "ValidationError" } });
     expect(fixture.asks).toEqual([]);
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 });

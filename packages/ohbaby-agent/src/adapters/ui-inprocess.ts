@@ -1,4 +1,5 @@
-import { parsePromptImages } from "ohbaby-sdk";
+import { approveRestorePlan } from "./ui-inprocess/restore-plan.js";
+import { parsePromptImages, isUiPermissionLevel } from "ohbaby-sdk";
 import {
   attachPromptImages,
   discardPromptImages,
@@ -715,6 +716,8 @@ function toCorePermissionResponse(
 function sessionSettingsPatch(
   input?: SubmitPromptOptions["initialPermission"],
 ): Pick<UiSession, "executionMode" | "permissionLevel"> {
+  if (input?.level !== undefined && !isUiPermissionLevel(input.level))
+    throw new Error("Unknown permission level");
   return {
     ...(input?.mode !== undefined ? { executionMode: input.mode } : {}),
     ...(input?.level !== undefined ? { permissionLevel: input.level } : {}),
@@ -2006,7 +2009,7 @@ export function createInProcessUiBackendClient(
     ({ sessionId }) => {
       memoryChildSessions.delete(sessionId);
       sessionMetadataById.delete(sessionId);
-      permissionState.clearSession(sessionId);
+      permission.clearSession(sessionId);
       removeSubagentSession(sessionId);
     },
   );
@@ -4160,7 +4163,7 @@ export function createInProcessUiBackendClient(
 
   async function forgetSessionState(sessionId: string): Promise<void> {
     sessionMetadataById.delete(sessionId);
-    permissionState.clearSession(sessionId);
+    permission.clearSession(sessionId);
     usageBindings.delete(sessionId);
     await stateStore.removeSession?.(sessionId);
     appliedRewinds.delete(sessionId);
@@ -4771,7 +4774,6 @@ export function createInProcessUiBackendClient(
       runIds: cut.runIds,
     };
   }
-  // TODO(2A-B2): remove legacy ordinary-file hash previews when confirmation is wired.
   async function rewindAccess(
     runtime: UiRuntimeComposition,
     sessionId: string,
@@ -4861,6 +4863,7 @@ export function createInProcessUiBackendClient(
               () =>
                 commitUndo(db, input, promptScopeKey, cut, timestamp(), guard),
               options.logger,
+              approveRestorePlan(items),
             );
           },
           options.logger,
@@ -5096,6 +5099,7 @@ export function createInProcessUiBackendClient(
                   access,
                   commit,
                   options.logger,
+                  approveRestorePlan(items),
                 );
               },
               options.logger,
@@ -6680,7 +6684,14 @@ export function createInProcessUiBackendClient(
             }),
           });
         if (!options.agentManager || !runtimeController.getRuntimeIfStarted())
-          await manager.initialize();
+          await manager.initialize((message) => {
+            publishNotice({
+              key: `agent:config:${message}`,
+              level: "warning",
+              title: "Agent config warning",
+              message,
+            });
+          });
         return readSettingsAgents(manager);
       });
     },

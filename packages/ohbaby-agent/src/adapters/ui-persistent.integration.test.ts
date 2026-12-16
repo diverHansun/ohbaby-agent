@@ -504,7 +504,7 @@ function createPermissionSlotLLMClient(input: {
                   {
                     argumentsDelta: JSON.stringify({
                       content: "permission one",
-                      file_path: "permission-one.txt",
+                      file_path: ".env.permission-one",
                     }),
                     id: "call_permission_one",
                     index: 0,
@@ -4089,6 +4089,36 @@ describe("persistent conversation rewind", () => {
     }
     return path;
   }
+
+  it.each(["default", "full-access"] as const)(
+    "T16 restores sensitive files both ways with no extra confirmation and no live run in %s",
+    async (level) => {
+      client = open();
+      const { prompt } = await client.submitPromptAndWait("track a file");
+      const { sessionId, promptId } = prompt;
+      await client.setPermission({ sessionId, level });
+      const file = await trackedWrite(prompt, ".env", "before", "after");
+      const target = { sessionId, promptId };
+      const count = requests.length;
+      const plan = await client.previewRewind(target);
+      const result = await client.rewindSession({
+        ...target,
+        files: "restore",
+        planHash: plan.planHash,
+      });
+      expect(await readFile(file, "utf8")).toBe("before");
+      const undo = {
+        sessionId,
+        revision: required(result.undoRewindRevision),
+      };
+      expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
+      await client.undoRewind(undo);
+      expect(await readFile(file, "utf8")).toBe("after");
+      // No model request and no approval request for either direction.
+      expect(requests).toHaveLength(count);
+      expect((await client.getSnapshot()).permissions).toHaveLength(0);
+    },
+  );
 
   it("T5 restores an edit and removes a creation after the run and its lease have ended", async () => {
     const calls = [

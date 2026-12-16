@@ -623,9 +623,14 @@ describe("actual in-process subagent instance control", () => {
     }
   });
 
-  it.each([false, true])(
-    "keeps a background child at Ask after its full-access parent completed (runtime-owned sessions=%s)",
-    async (useRuntimeSessionManager) => {
+  it.each([
+    [false, "default"],
+    [true, "default"],
+    [false, "full-access"],
+    [true, "full-access"],
+  ] as const)(
+    "uses live root settings after parent completion (runtime-owned sessions=%s, level=%s)",
+    async (useRuntimeSessionManager, level) => {
       const gate = deferred();
       let childStep = 0;
       const f = await fixture(
@@ -654,9 +659,12 @@ describe("actual in-process subagent instance control", () => {
         useRuntimeSessionManager,
       );
       const approval = deferred<UiPermissionRequest>();
+      let requests = 0;
       const unsubscribe = f.client.subscribePermissionEvents((event) => {
-        if (event.type === "permission.requested")
+        if (event.type === "permission.requested") {
+          requests++;
           approval.resolve(event.request);
+        }
       });
       try {
         await f.client.setPermission({
@@ -668,24 +676,34 @@ describe("actual in-process subagent instance control", () => {
           (await f.client.waitForPrompt(receipt.promptId)).prompt.status,
         ).toBe("succeeded");
         const a = await f.row("A");
+        await f.client.setPermission({ sessionId: "root", level });
         gate.resolve();
-        const request = await approval.promise;
-        expect(request.rootSessionId).toBe("root");
-        expect(request.sessionId).not.toBe("root");
-        await eventually(async () => {
-          expect(await f.row("A")).toMatchObject({
-            approvalBlocked: true,
-            status: "running",
+        if (level === "default") {
+          const request = await approval.promise;
+          expect(request.rootSessionId).toBe("root");
+          expect(request.sessionId).not.toBe("root");
+          await eventually(async () => {
+            expect(await f.row("A")).toMatchObject({
+              approvalBlocked: true,
+              status: "running",
+            });
           });
-        });
-        const snapshot = await f.client.getPermissionSnapshot({
-          rootSessionId: "root",
-        });
-        await f.client.respondPermission(
-          request.id,
-          { choiceId: "allow_once" },
-          { rootSessionId: "root", permissionEpoch: snapshot.permissionEpoch },
-        );
+          const snapshot = await f.client.getPermissionSnapshot({
+            rootSessionId: "root",
+          });
+          await f.client.setPermission({
+            sessionId: "root",
+            level: "full-access",
+          });
+          await f.client.respondPermission(
+            request.id,
+            { choiceId: "allow_once" },
+            {
+              rootSessionId: "root",
+              permissionEpoch: snapshot.permissionEpoch,
+            },
+          );
+        }
         await eventually(async () => {
           expect(await f.row("A")).toMatchObject({
             status: "completed",
@@ -693,6 +711,7 @@ describe("actual in-process subagent instance control", () => {
             subagentId: a.subagentId,
           });
         });
+        expect(requests).toBe(level === "default" ? 1 : 0);
         expect(
           await readFile(join(f.directory, "after-parent.txt"), "utf8"),
         ).toBe("ran");

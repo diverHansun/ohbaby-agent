@@ -3973,18 +3973,10 @@ describe("OhbabyWebApp slash command interactions", () => {
     expect(permissionAction(app.container, "Reject").className).toBe(
       "ohb-perm-btn ohb-perm-deny",
     );
-    // Always allow is a quiet menu item above Allow once, not a third button.
-    act(() => {
-      app.container
-        .querySelector<HTMLButtonElement>(
-          '[aria-label="More approval options"]',
-        )
-        ?.click();
-    });
-    expect(
-      app.container.querySelector('.ohb-perm-menu [role="menuitem"] span')
-        ?.textContent,
-    ).toBe("Always allow");
+    // Always allow is a quieter button between Allow once and Reject.
+    expect(permissionAction(app.container, "Always allow").className).toBe(
+      "ohb-perm-btn ohb-perm-secondary",
+    );
     expect(app.container.textContent).not.toContain("Cancel run");
   });
 

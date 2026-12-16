@@ -1,3 +1,4 @@
+import { uiPermissionLevelLabel } from "ohbaby-sdk";
 import type { UiContextWindowUsage, UiPromptCacheUsage } from "ohbaby-sdk";
 import { formatContextWindowUsage } from "./usage.js";
 
@@ -190,9 +191,7 @@ export function executionModeLabel(mode: unknown): string {
 }
 
 export function permissionLevelLabel(level: unknown): string {
-  if (level === "default") return "Ask for approval";
-  if (level === "full-access") return "Full access";
-  return "Unavailable";
+  return uiPermissionLevelLabel(level);
 }
 
 function formatTools(

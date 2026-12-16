@@ -205,9 +205,12 @@ it("requires read approval to share an exported SQLite report with root and sibl
         ).status,
       ).toBe("success");
     }
-    expect(policy.requests.map((request) => request.name)).toEqual(
-      Array(4).fill("external_directory_read"),
-    );
+    expect(policy.requests.map((request) => request.name)).toEqual([
+      "read",
+      "grep",
+      "read",
+      "grep",
+    ]);
     for (const environment of [parent, sibling]) {
       // Reading wider directories or granting ordinary tool approval cannot grant system writes.
       await environment.trustPath({ kind: "skill-output", path: home });
@@ -228,7 +231,7 @@ it("requires read approval to share an exported SQLite report with root and sibl
             })
           ).status,
         ).toBe(status);
-        expect(policy.requests.at(-1)?.name).toBe("external_directory_write");
+        expect(policy.requests.at(-1)?.name).toBe("write");
         expect(
           (
             await policy.run(environment, "edit", {
@@ -242,7 +245,7 @@ it("requires read approval to share an exported SQLite report with root and sibl
           expect(
             (await policy.run(environment, "bash", { command })).status,
           ).toBe(status);
-          expect(policy.requests.at(-1)?.name).toBe("external_directory_shell");
+          expect(policy.requests.at(-1)?.metadata.toolName).toBe("bash");
         }
         expect(await fs.readFile(file, "utf8")).toBe(output);
       }
@@ -277,7 +280,7 @@ it("requires read approval to share an exported SQLite report with root and sibl
     expect((await policy.run(other, "read", { file_path: file })).status).toBe(
       "rejected",
     );
-    expect(policy.requests.at(-1)?.name).toBe("external_directory_read");
+    expect(policy.requests.at(-1)?.name).toBe("read");
     const external = path.join(home, "external.txt");
     await fs.writeFile(external, "external");
     expect(
@@ -301,7 +304,7 @@ it("keeps a successful export behind external read approval when no session root
     expect(
       (await policy.run(environment, "read", { file_path: file })).status,
     ).toBe("rejected");
-    expect(policy.requests.at(-1)?.name).toBe("external_directory_read");
+    expect(policy.requests.at(-1)?.name).toBe("read");
     expect(await fs.readFile(file, "utf8")).toBe(output);
     policy.respond("once");
     expect(

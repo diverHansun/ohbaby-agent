@@ -3,12 +3,10 @@ import { PermissionEvent } from "./events.js";
 import {
   generatePermissionPattern,
   inferPermissionType,
-  isRememberablePermissionPattern,
   matchesPermissionRule,
 } from "./matcher.js";
-import { evaluatePermission } from "./evaluator.js";
-import { parsePermissionPattern } from "./rule.js";
-import { createPermissionState } from "./state.js";
+import { admit, evaluatePermission } from "./evaluator.js";
+import { createPermissionState, permissionForCall } from "./state.js";
 import {
   InvalidPermissionChoiceError,
   PermissionUnavailableError,
@@ -25,14 +23,14 @@ import type {
   PermissionManager,
   PermissionEventResponse,
   PermissionResponse,
-  PermissionRule,
   PermissionStateStore,
   SchedulerPermissionResponse,
 } from "./types.js";
 
 interface PendingRequest {
   readonly info: PermissionInfo;
-  readonly input: PermissionAskInput;
+  readonly input: PermissionAskInput &
+    Required<Pick<PermissionAskInput, "admission">>;
   readonly resolve: (response: SchedulerPermissionResponse) => void;
   readonly reject: (error: Error) => void;
   readonly onAbort: () => void;
@@ -109,9 +107,13 @@ function createInfo(
     metadata: {
       category: input.category,
       ...(input.metadata ?? {}),
-      params: display ? { ...input.params, command: display } : input.params,
+      params: input.revalidate
+        ? type === "bash"
+          ? { command: display ?? input.params.command }
+          : {}
+        : input.params,
       reason: input.reason,
-      rememberable: input.rememberable,
+      rememberable: !!input.grantKey && input.rememberable !== false,
       toolName: input.toolName,
     },
     pattern: display ? `bash(${display})` : pattern,
@@ -144,6 +146,7 @@ export function createPermissionManager(
   const generateId = options.generateId ?? defaultGenerateId;
   const now = options.now ?? Date.now;
   const state = options.state ?? createPermissionState({ bus });
+
   const pending = new Map<string, PendingRequest>();
   const terminals = new Map<string, PermissionTerminal>();
   const terminalLimit = Math.max(0, options.terminalLimit ?? 1024);
@@ -267,7 +270,7 @@ export function createPermissionManager(
     if (
       response.type === "always" &&
       (request.input.rememberable === false ||
-        !isRememberablePermissionPattern(request.info.pattern) ||
+        !request.input.grantKey ||
         (response.pattern !== undefined &&
           response.pattern !== request.info.pattern))
     )
@@ -282,28 +285,21 @@ export function createPermissionManager(
   ): PermissionRespondResult {
     if (!revoked && isRevoking(request.input)) return "revoked";
     if (!claim(request)) return existingResult(request.info.id);
-    let rule: PermissionRule | undefined;
+    const key = response.type === "always" ? request.input.grantKey : undefined;
     let terminal = terminalFor(
       request,
       revoked ? "revoked" : "resolved",
       reason,
     );
     try {
-      if (response.type === "always") {
-        const parsed = parsePermissionPattern(request.info.pattern);
-        rule = {
-          tool: parsed.tool,
-          pattern: parsed.pattern,
-          decision: "allow",
-          scope: "session",
-        };
-        state.addSessionRule(request.info.sessionId, rule, { silent: true });
-      }
       options.criticalCommit?.({
         type: "resolved",
         identity: terminal,
         response,
       });
+      if (key) {
+        state.rememberGrant(request.info.rootSessionId, key);
+      }
       remember(terminal);
     } catch (cause) {
       terminal = terminalFor(request, "revoked", "unavailable");
@@ -332,13 +328,6 @@ export function createPermissionManager(
     notify(() =>
       options.onCommitted?.({ type: "resolved", identity: terminal, response }),
     );
-    if (rule)
-      notify(() => {
-        bus.publish(PermissionEvent.RuleAdded, {
-          sessionId: request.info.sessionId,
-          rule,
-        });
-      });
     notify(() => {
       bus.publish(PermissionEvent.Replied, {
         permissionId: request.info.id,
@@ -350,8 +339,12 @@ export function createPermissionManager(
         response,
       });
     });
-    if (rule)
-      autoApproveMatching(request.info.sessionId, rule, request.info.pattern);
+    if (key)
+      autoApproveMatching(
+        request.info.rootSessionId,
+        key,
+        request.info.pattern,
+      );
     return "accepted";
   }
 
@@ -387,9 +380,15 @@ export function createPermissionManager(
 
   function pendingDecision(request: PendingRequest): PermissionDecision {
     try {
+      // Validate that the root settings still exist. The pending call keeps its admitted level.
+      state.getLevel(request.info.rootSessionId);
       return evaluatePermission(
         request.input,
-        state.getState(request.info.sessionId),
+        permissionForCall(
+          state,
+          request.info.sessionId,
+          request.input.admission.level,
+        ),
       );
     } catch (error) {
       // A deleted session or failed read cannot authorize a waiting tool.
@@ -400,12 +399,12 @@ export function createPermissionManager(
 
   function autoApproveMatching(
     sessionId: string,
-    rule: PermissionRule,
+    key: string,
     pattern: string,
   ): void {
     for (const request of [...pending.values()]) {
       if (
-        request.info.sessionId !== sessionId ||
+        request.info.rootSessionId !== sessionId ||
         request.input.rememberable === false ||
         healthError(request.info.rootSessionId)
       )
@@ -414,10 +413,30 @@ export function createPermissionManager(
         revokeMatching((candidate) => candidate === request.input, "aborted");
         continue;
       }
-      if (!matchesPermissionRule(request.input, rule)) continue;
+      if (request.input.grantKey !== key) continue;
       try {
-        if (pendingDecision(request).type !== "allow") continue;
-        settle(request, { type: "auto_approved", pattern }, "auto_approved");
+        if (pendingDecision(request).type === "deny") continue;
+        const finish = (): void => {
+          if (
+            pending.get(request.info.id) === request &&
+            !request.input.signal.aborted &&
+            state.hasGrant(sessionId, key) &&
+            pendingDecision(request).type !== "deny"
+          )
+            settle(
+              request,
+              { type: "auto_approved", pattern },
+              "auto_approved",
+            );
+        };
+        if (request.input.revalidate)
+          void request.input
+            .revalidate()
+            .then((valid) => {
+              if (valid) finish();
+            })
+            .catch(() => undefined);
+        else finish();
       } catch {
         /* A failed read revokes this request; a failed commit freezes its root. */
       }
@@ -450,14 +469,25 @@ export function createPermissionManager(
       if (isAborted(input.signal)) return Promise.resolve("cancel");
       let snapshot;
       try {
-        snapshot = state.getState(input.sessionId);
+        snapshot = permissionForCall(
+          state,
+          input.sessionId,
+          input.admission?.level ?? state.getLevel(input.source.rootSessionId),
+        );
       } catch (error) {
         return Promise.reject(
           error instanceof Error ? error : new Error(String(error)),
         );
       }
       const decision = evaluatePermission(input, snapshot);
+      const key =
+        input.grantKey ??
+        (input.category === "skill" && typeof input.params.name === "string"
+          ? JSON.stringify([input.toolName, input.params.name])
+          : undefined);
+      input = { ...input, grantKey: key };
       if (
+        !key ||
         input.displayCommand !== undefined ||
         (decision.type === "ask" && decision.rememberable === false)
       )
@@ -465,12 +495,19 @@ export function createPermissionManager(
       if (decision.type === "deny")
         return Promise.reject(new PermissionRejectedError(input.callId));
       const allowRule =
+        !input.revalidate &&
         input.rememberable !== false &&
         (snapshot.sessionRules.get(input.sessionId) ?? []).some(
           (rule) =>
             rule.decision === "allow" && matchesPermissionRule(input, rule),
         );
       if (snapshot.level === "full-access") return Promise.resolve("once");
+      if (
+        key &&
+        input.rememberable !== false &&
+        state.hasGrant(input.source.rootSessionId, key)
+      )
+        return Promise.resolve("always");
       if (allowRule && decision.type === "allow")
         return Promise.resolve("always");
       const info = Object.freeze(createInfo(input, generateId(), now));
@@ -483,6 +520,9 @@ export function createPermissionManager(
         );
       const frozenInput = Object.freeze({
         ...input,
+        admission:
+          input.admission ??
+          admit(state, input.source.rootSessionId, snapshot.level),
         source: Object.freeze({
           rootSessionId: info.rootSessionId,
           ancestorSessionIds: info.ancestorSessionIds,
@@ -588,4 +628,70 @@ export function createPermissionManager(
       revokeMatching(() => true, "disposed");
     },
   };
+}
+
+/** The automatic branch is backend-only. Never fall back to the human port. */
+export async function requestApproval(input: {
+  permission?: import("../core/tool-scheduler/types.js").PermissionPort;
+  review?: import("./evaluator.js").ReviewHook;
+  admission: import("./evaluator.js").PolicyAdmission;
+  policy: import("./evaluator.js").PolicyResult;
+  signal: AbortSignal;
+  call: import("../core/tool-scheduler/types.js").ToolCall;
+  params: Record<string, unknown>;
+  shellAnalysis?: PermissionAskInput["shellAnalysis"];
+  explicitApproval: boolean;
+  revalidate: () => Promise<boolean>;
+}): Promise<SchedulerPermissionResponse> {
+  const {
+    call,
+    policy,
+    signal,
+    admission,
+    review,
+    permission,
+    params,
+    shellAnalysis,
+    explicitApproval,
+    revalidate,
+  } = input;
+  if (policy.decision.type !== "ask") throw new Error("No pending approval");
+  if (admission.automatic) {
+    if (!review) throw new Error("Automatic review unavailable");
+    const accepted = await review({
+      toolName: call.toolName,
+      summary: policy.summary,
+      signal,
+    });
+    return signal.aborted
+      ? "cancel"
+      : Object.is(accepted, true)
+        ? "once"
+        : "reject";
+  }
+  if (!permission) return "reject";
+  if (!call.runId)
+    throw new Error("Interactive tool approval requires an actual runId");
+  const answer = await permission.ask({
+    admission,
+    grantKey: policy.grantKey,
+    explicitApproval,
+    runId: call.runId,
+    contextScopeId: call.contextScopeId,
+    signal,
+    sessionId: call.sessionId,
+    messageId: call.messageId,
+    callId: call.callId,
+    toolName: call.toolName,
+    category: call.category,
+    params,
+    reason: policy.decision.reason,
+    rememberable: policy.decision.rememberable,
+    displayCommand: policy.displayCommand,
+    metadata: { summary: policy.summary },
+    shellAnalysis,
+    revalidate,
+  });
+  if (answer === "always") policy.useGrant();
+  return answer;
 }

@@ -1,3 +1,4 @@
+import { uiPermissionLevelLabel } from "ohbaby-sdk";
 /** Render only the settings reported for this Status invocation. */
 export function statusSettingsRows(data: Record<string, unknown> | null): {
   label: string;
@@ -19,7 +20,5 @@ export function statusSettingsRows(data: Record<string, unknown> | null): {
 }
 
 export function permissionLevelLabel(level: unknown): string {
-  if (level === "default") return "Ask for approval";
-  if (level === "full-access") return "Full access";
-  return "Unavailable";
+  return uiPermissionLevelLabel(level);
 }

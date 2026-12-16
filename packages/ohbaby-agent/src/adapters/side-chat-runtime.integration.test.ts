@@ -978,13 +978,13 @@ describe("conversation copies through the persistent backend", () => {
   });
 
   it("keeps fork approvals and storage independent while preserving paths in copied history", async () => {
-    const shared = join(directory, "shared");
+    const shared = join(fixtureRoot, "shared");
     await mkdir(shared);
     const approvals: string[] = [];
     let choiceId: "allow_always" | "allow_once" | "reject" = "allow_always";
     client.subscribePermissionEvents((event) => {
       if (event.type !== "permission.requested") return;
-      approvals.push(event.request.description.split("(")[0]);
+      approvals.push(event.request.description.split(" ")[0]);
       void client.respondPermission(
         event.request.id,
         { choiceId },
@@ -1020,8 +1020,7 @@ describe("conversation copies through the persistent backend", () => {
         { sessionId },
       );
       expect(turn.prompt.status).toBe("succeeded");
-      // The normal write-tool confirmation applies. Trusted scratch adds no external path request.
-      expect(approvals.splice(0)).toEqual(["write"]);
+      expect(approvals.splice(0)).toEqual([]);
       expect(await readFile(file_path, "utf8")).toBe(content);
       const readResult = requests.at(-1)?.messages.at(-1);
       expect(readResult?.role).toBe("tool");
@@ -1051,11 +1050,7 @@ describe("conversation copies through the persistent backend", () => {
       "try the same write and read the source results",
       { sessionId },
     );
-    expect(approvals.splice(0)).toEqual([
-      "write",
-      "external_directory_read",
-      "external_directory_read",
-    ]);
+    expect(approvals.splice(0)).toEqual(["write", "read", "read"]);
     const sent = JSON.stringify(requests.at(-1)?.messages);
     for (const file of files)
       expect(sent).toContain(JSON.stringify(file).slice(1, -1));
@@ -1555,7 +1550,7 @@ describe("conversation copies through the persistent backend", () => {
       },
       ...["allowed", "pending"].map((dir) => ({
         name: "write",
-        args: { file_path: dir + "/out", content: "test" },
+        args: { file_path: join(fixtureRoot, dir, "out"), content: "test" },
       })),
     );
     const receipt = await client.submitPromptAccepted("use tools", {
@@ -1608,7 +1603,7 @@ describe("conversation copies through the persistent backend", () => {
     const write = (dir: string): void => {
       calls.push({
         name: "write",
-        args: { file_path: dir + "/a.txt", content: "test" },
+        args: { file_path: join(fixtureRoot, dir, "a.txt"), content: "test" },
       });
     };
     const waitApproval = (): Promise<

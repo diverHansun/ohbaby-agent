@@ -219,7 +219,7 @@ describe("trusted shell analysis in permission decisions", () => {
       manager.dispose();
     }
   });
-  it("keeps deny priority and treats missing trusted analysis conservatively", async () => {
+  it("keeps deny priority and treats missing trusted analysis conservatively", () => {
     const state = createPermissionState({ bus: createBus() });
     state.addSessionRule("child", {
       tool: "bash",
@@ -267,7 +267,7 @@ describe("trusted shell analysis in permission decisions", () => {
     const manager = createPermissionManager({
       bus,
       state,
-      generateId: () => `permission-${++id}`,
+      generateId: () => `permission-${String(++id)}`,
     });
     try {
       const dynamic = manager.ask({
@@ -282,6 +282,12 @@ describe("trusted shell analysis in permission decisions", () => {
       const complete = manager.ask({
         ...identity,
         callId: "complete",
+        grantKey: JSON.stringify([
+          "local",
+          "/workspace",
+          "git add --dry-run README.md",
+          "/workspace/README.md",
+        ]),
         params: { command: "git add --dry-run README.md" },
         shellAnalysis: await analyzeShellCommand(
           "git add --dry-run README.md",
