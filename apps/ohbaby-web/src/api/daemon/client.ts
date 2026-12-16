@@ -772,12 +772,6 @@ export class BrowserDaemonClient implements UiBackendClient {
     return this.http.previewRewind(input);
   }
 
-  previewUndoRewind(
-    input: Parameters<UiRewindClient["previewUndoRewind"]>[0],
-  ): ReturnType<UiRewindClient["previewUndoRewind"]> {
-    return this.http.previewUndoRewind(input);
-  }
-
   checkUndoRewind(
     input: Parameters<UiRewindClient["checkUndoRewind"]>[0],
   ): ReturnType<UiRewindClient["checkUndoRewind"]> {

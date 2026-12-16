@@ -146,11 +146,6 @@ it.each(["HTTP", "JSON-RPC"] as const)(
               })) as UiPreviewRewindResult)
             : await remote.previewRewind({ sessionId, promptId });
           expect(preview).toEqual({
-            direction: "rewind",
-            revision: expect.any(Number) as unknown,
-            sensitiveAccess: [],
-            directDeletes: [{ path: file, sensitive: false }],
-            conditionalDeletes: [],
             planHash: expect.any(String) as unknown,
             changedFileCount: 1,
             conflicts: [],
@@ -161,7 +156,6 @@ it.each(["HTTP", "JSON-RPC"] as const)(
             text,
             files,
             planHash: files ? preview.planHash : undefined,
-            confirmed: files ? (true as const) : undefined,
           };
           for (const invalid of [
             { files: "restore" },
@@ -176,28 +170,10 @@ it.each(["HTTP", "JSON-RPC"] as const)(
             await post(
               "rewindSession",
               "",
-              {
-                promptId,
-                files: "force",
-                planHash: "a".repeat(64),
-                confirmed: true,
-              },
+              { promptId, files: "force", planHash: "a".repeat(64) },
               409,
             ),
           ).toMatchObject({ error: { code: "REWIND_FILES_CONFLICT" } });
-          for (const mode of ["restore", "force"]) {
-            expect(
-              await post(
-                "rewindSession",
-                "",
-                { promptId, files: mode, planHash: preview.planHash },
-                409,
-              ),
-            ).toMatchObject({
-              error: { code: "REWIND_CONFIRMATION_REQUIRED" },
-            });
-            expect(await readFile(file, "utf8")).toBe("tracked");
-          }
           if (files && !text) {
             const db = getDatabase();
             db.exec(
@@ -247,46 +223,9 @@ it.each(["HTTP", "JSON-RPC"] as const)(
             await post("undoRewind", "/undo", { revision }, 409),
           ).toMatchObject({ error: { code: "REWIND_UNDO_EXPIRED" } });
           await rm(file);
-          const reverse = http
-            ? ((await post("previewUndoRewind", "/undo/preview", {
-                revision,
-              })) as UiPreviewRewindResult)
-            : await remote.previewUndoRewind({ sessionId, revision });
-          expect(reverse).toMatchObject({
-            direction: "undo",
-            revision,
-            directDeletes: [],
-            conditionalDeletes: [
-              { path: file, sensitive: false, condition: "restore_failed" },
-            ],
-          });
-          expect(
-            await post(
-              "previewUndoRewind",
-              "/undo/preview",
-              { revision, confirmed: true, planHash: reverse.planHash },
-              400,
-            ),
-          ).toMatchObject({ error: { code: "REWIND_TARGET_INVALID" } });
-          expect(
-            await post("undoRewind", "/undo", { revision }, 409),
-          ).toMatchObject({ error: { code: "REWIND_CONFIRMATION_REQUIRED" } });
-          expect(
-            await post(
-              "undoRewind",
-              "/undo",
-              { revision, confirmed: true, planHash: input.planHash },
-              409,
-            ),
-          ).toMatchObject({ error: { code: "REWIND_FILES_CONFLICT" } });
-          const confirmation = {
-            revision,
-            planHash: reverse.planHash,
-            confirmed: true as const,
-          };
           const resultUndo = http
-            ? await post("undoRewind", "/undo", confirmation)
-            : await remote.undoRewind({ sessionId, ...confirmation });
+            ? await post("undoRewind", "/undo", { revision })
+            : await remote.undoRewind({ sessionId, revision });
           expect(resultUndo).toEqual({ sessionId, revision: revision + 1 });
           expect(await readFile(file, "utf8")).toBe("tracked");
           expect(

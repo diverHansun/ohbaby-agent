@@ -47,7 +47,6 @@ export const DAEMON_RPC_METHODS = [
   "forkSession",
   "rewindSession",
   "previewRewind",
-  "previewUndoRewind",
   "checkUndoRewind",
   "undoRewind",
   "openSideChat",

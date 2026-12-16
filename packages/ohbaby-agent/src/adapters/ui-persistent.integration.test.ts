@@ -1,4 +1,3 @@
-import * as textFiles from "../tools/utils/text-files.js";
 import { contentHash, storeBlob } from "../services/file-history/blobs.js";
 import {
   recordFileWrite,
@@ -4092,7 +4091,7 @@ describe("persistent conversation rewind", () => {
   }
 
   it.each(["default", "full-access"] as const)(
-    "T16 confirms both sensitive directions with no live run in %s",
+    "T16 restores sensitive files both ways with no extra confirmation and no live run in %s",
     async (level) => {
       client = open();
       const { prompt } = await client.submitPromptAndWait("track a file");
@@ -4101,63 +4100,26 @@ describe("persistent conversation rewind", () => {
       const file = await trackedWrite(prompt, ".env", "before", "after");
       const target = { sessionId, promptId };
       const count = requests.length;
-      const opened = vi.spyOn(textFiles, "readBackupBytes");
-      const hashed = vi.spyOn(textFiles, "hashFile");
-      try {
-        const plan = await client.previewRewind(target);
-        expect(plan.sensitiveAccess).toEqual([
-          { path: file, operations: ["read", "overwrite"] },
-        ]);
-        await expect(
-          client.rewindSession({
-            ...target,
-            files: "restore",
-            planHash: plan.planHash,
-          }),
-        ).rejects.toMatchObject({ code: "REWIND_CONFIRMATION_REQUIRED" });
-        expect(opened).not.toHaveBeenCalled();
-        expect(hashed).not.toHaveBeenCalled();
-        const result = await client.rewindSession({
-          ...target,
-          files: "restore",
-          planHash: plan.planHash,
-          confirmed: true,
-        });
-        expect(await readFile(file, "utf8")).toBe("before");
-        const undo = {
-          sessionId,
-          revision: required(result.undoRewindRevision),
-        };
-        opened.mockClear();
-        hashed.mockClear();
-        expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
-        const reverse = await client.previewUndoRewind(undo);
-        expect(reverse.sensitiveAccess).toEqual([
-          { path: file, operations: ["read", "overwrite"] },
-        ]);
-        await expect(
-          client.undoRewind({
-            ...undo,
-            planHash: plan.planHash,
-            confirmed: true,
-          }),
-        ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
-        expect(opened).not.toHaveBeenCalled();
-        expect(hashed).not.toHaveBeenCalled();
-        await client.undoRewind({
-          ...undo,
-          planHash: reverse.planHash,
-          confirmed: true,
-        });
-        expect(await readFile(file, "utf8")).toBe("after");
-        expect(requests).toHaveLength(count);
-        expect((await client.getSnapshot()).permissions).toHaveLength(0);
-      } finally {
-        opened.mockRestore();
-        hashed.mockRestore();
-      }
+      const plan = await client.previewRewind(target);
+      const result = await client.rewindSession({
+        ...target,
+        files: "restore",
+        planHash: plan.planHash,
+      });
+      expect(await readFile(file, "utf8")).toBe("before");
+      const undo = {
+        sessionId,
+        revision: required(result.undoRewindRevision),
+      };
+      expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
+      await client.undoRewind(undo);
+      expect(await readFile(file, "utf8")).toBe("after");
+      // No model request and no approval request for either direction.
+      expect(requests).toHaveLength(count);
+      expect((await client.getSnapshot()).permissions).toHaveLength(0);
     },
   );
+
   it("T5 restores an edit and removes a creation after the run and its lease have ended", async () => {
     const calls = [
       ["read", { file_path: "note.txt" }],
@@ -4216,7 +4178,6 @@ describe("persistent conversation rewind", () => {
     await client.rewindSession({
       ...target,
       planHash: preview.planHash,
-      confirmed: true,
       files: "restore",
     });
     expect(await readFile(edited, "utf8")).toBe(original);
@@ -4243,7 +4204,7 @@ describe("persistent conversation rewind", () => {
     await chmod(a, 0o744);
     const target = { sessionId, promptId: second.promptId };
     const preview = await client.previewRewind(target);
-    expect(preview).toMatchObject({
+    expect(preview).toEqual({
       changedFileCount: 3,
       planHash: expect.stringMatching(/^[0-9a-f]{64}$/u) as unknown,
       conflicts: [],
@@ -4252,7 +4213,6 @@ describe("persistent conversation rewind", () => {
     const result = await client.rewindSession({
       ...target,
       planHash: preview.planHash,
-      confirmed: true,
       files: "restore",
     });
     expect(result).toEqual({
@@ -4275,13 +4235,7 @@ describe("persistent conversation rewind", () => {
     closeDatabase();
     client = open();
     expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
-    expect(
-      await client.undoRewind({
-        ...undo,
-        confirmed: true,
-        planHash: (await client.previewUndoRewind(undo)).planHash,
-      }),
-    ).toEqual({ sessionId, revision: 2 });
+    expect(await client.undoRewind(undo)).toEqual({ sessionId, revision: 2 });
     expect(
       (await client.getSessionView?.({ sessionId }))?.session.rewindRevision,
     ).toBe(2);
@@ -4302,7 +4256,6 @@ describe("persistent conversation rewind", () => {
       ...target,
       files: "restore",
       planHash: again.planHash,
-      confirmed: true,
     });
     await client.submitPromptAndWait("continue", { sessionId });
     const sent = JSON.stringify(requests.at(-1)?.messages);
@@ -4371,13 +4324,7 @@ describe("persistent conversation rewind", () => {
     expect(await client.checkUndoRewind(undo)).toEqual({ available: false });
     await writeFile(a, "blue");
     const count = requests.length;
-    const reverse = await client.previewUndoRewind(undo);
-    expect(reverse.directDeletes).toEqual([{ path: b, sensitive: false }]);
-    await client.undoRewind({
-      ...undo,
-      confirmed: true,
-      planHash: reverse.planHash,
-    });
+    await client.undoRewind(undo);
     expect(requests).toHaveLength(count);
     expect(await readFile(a, "utf8")).toBe("red");
     await expect(stat(b)).rejects.toMatchObject({ code: "ENOENT" });
@@ -4407,12 +4354,7 @@ describe("persistent conversation rewind", () => {
     const b = await trackedWrite(prompt, "b", "old", "new");
     for (const files of ["restore", "force"] as const)
       await expect(
-        client.rewindSession({
-          ...input,
-          files,
-          confirmed: true,
-          planHash: stale.planHash,
-        }),
+        client.rewindSession({ ...input, files, planHash: stale.planHash }),
       ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
     const db = getDatabase();
     const writer = db.prepare(
@@ -4433,7 +4375,6 @@ describe("persistent conversation rewind", () => {
         ...input,
         files: "restore",
         planHash: (await client.previewRewind(input)).planHash,
-        confirmed: true,
       });
     fail();
     await expect(restore()).rejects.toMatchObject({
@@ -4455,13 +4396,7 @@ describe("persistent conversation rewind", () => {
     await restore();
     const undo = { sessionId, revision: 1 };
     fail();
-    await expect(
-      client.undoRewind({
-        ...undo,
-        confirmed: true,
-        planHash: (await client.previewUndoRewind(undo)).planHash,
-      }),
-    ).rejects.toMatchObject({
+    await expect(client.undoRewind(undo)).rejects.toMatchObject({
       code: "REWIND_FILES_FAILED",
     });
     expect(writer.get(sessionId)).toEqual({ pid: null, revision: 1 });
@@ -4471,15 +4406,9 @@ describe("persistent conversation rewind", () => {
     const peer = open();
     try {
       await peer.initializeSession(sessionId);
-      const left = await client.previewUndoRewind(undo);
-      const right = await peer.previewUndoRewind(undo);
       const results = await Promise.allSettled([
-        client.undoRewind({
-          ...undo,
-          confirmed: true,
-          planHash: left.planHash,
-        }),
-        peer.undoRewind({ ...undo, confirmed: true, planHash: right.planHash }),
+        client.undoRewind(undo),
+        peer.undoRewind(undo),
       ]);
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       const failed = results.find((r) => r.status === "rejected");
@@ -4521,7 +4450,7 @@ describe("persistent conversation rewind", () => {
       sessionId,
       promptId,
     });
-    expect(preview).toMatchObject({
+    expect(preview).toEqual({
       changedFileCount: 2,
       conflicts: [{ path: a, reason: "modified" }],
       unavailable: [{ path: b, reason: "backup-lost" }],
@@ -5029,9 +4958,6 @@ describe("persistent conversation rewind", () => {
     const undo = { sessionId, revision: 1 };
     try {
       expect(await client.checkUndoRewind(undo)).toEqual({ available: false });
-      await expect(client.previewUndoRewind(undo)).rejects.toMatchObject({
-        code: "REWIND_UNDO_EXPIRED",
-      });
       await expect(client.undoRewind(undo)).rejects.toMatchObject({
         code: "SESSION_RUNNING",
       });

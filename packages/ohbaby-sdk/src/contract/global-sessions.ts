@@ -2,7 +2,6 @@ import type {
   UiForkSessionInput,
   UiRewindSessionInput,
   UiPreviewRewindInput,
-  UiPreviewUndoRewindInput,
   UiUndoRewindInput,
 } from "./client.js";
 
@@ -17,8 +16,6 @@ export const REWIND_SKILL_UNAVAILABLE_ERROR_CODE = "REWIND_SKILL_UNAVAILABLE";
 export const REWIND_TARGET_INVALID_ERROR_CODE = "REWIND_TARGET_INVALID";
 export const REWIND_BEFORE_COMPACTION_ERROR_CODE = "REWIND_BEFORE_COMPACTION";
 
-export const REWIND_CONFIRMATION_REQUIRED_ERROR_CODE =
-  "REWIND_CONFIRMATION_REQUIRED";
 export const REWIND_FILES_CONFLICT_ERROR_CODE = "REWIND_FILES_CONFLICT";
 export const REWIND_UNDO_EXPIRED_ERROR_CODE = "REWIND_UNDO_EXPIRED";
 export const REWIND_FILES_FAILED_ERROR_CODE = "REWIND_FILES_FAILED";
@@ -76,7 +73,7 @@ export function parseRewindSessionInput(
   const { sessionId, body } = parseSessionCommand(
     value,
     pathSessionId,
-    ["promptId", "text", "files", "planHash", "confirmed"],
+    ["promptId", "text", "files", "planHash"],
     REWIND_TARGET_INVALID_ERROR_CODE,
   );
   if (typeof body.promptId !== "string" || !body.promptId.trim())
@@ -94,14 +91,8 @@ export function parseRewindSessionInput(
     promptId: body.promptId,
     ...(body.text === undefined ? {} : { text: body.text }),
   };
+  if (body.files === undefined && body.planHash === undefined) return input;
   if (
-    body.files === undefined &&
-    body.planHash === undefined &&
-    body.confirmed === undefined
-  )
-    return input;
-  if (
-    (body.confirmed !== undefined && body.confirmed !== true) ||
     (body.files !== "restore" && body.files !== "force") ||
     typeof body.planHash !== "string" ||
     !/^[a-f0-9]{64}$/u.test(body.planHash)
@@ -110,12 +101,7 @@ export function parseRewindSessionInput(
       REWIND_TARGET_INVALID_ERROR_CODE,
       "File rewind requires restore or force and the preview plan hash.",
     );
-  return {
-    ...input,
-    files: body.files,
-    planHash: body.planHash,
-    ...(body.confirmed === true ? { confirmed: true } : {}),
-  };
+  return { ...input, files: body.files, planHash: body.planHash };
 }
 
 export function parsePreviewRewindInput(
@@ -136,15 +122,14 @@ export function parsePreviewRewindInput(
   return { sessionId, promptId: body.promptId };
 }
 
-function parseUndoTarget(
+export function parseUndoRewindInput(
   value: unknown,
-  pathSessionId: string | undefined,
-  fields: readonly string[],
-): { sessionId: string; revision: number; body: Record<string, unknown> } {
+  pathSessionId?: string,
+): UiUndoRewindInput {
   const { sessionId, body } = parseSessionCommand(
     value,
     pathSessionId,
-    fields,
+    ["revision"],
     REWIND_TARGET_INVALID_ERROR_CODE,
   );
   if (
@@ -156,45 +141,7 @@ function parseUndoTarget(
       REWIND_TARGET_INVALID_ERROR_CODE,
       "revision must be a positive integer",
     );
-  return { sessionId, revision: body.revision, body };
-}
-
-export function parsePreviewUndoRewindInput(
-  value: unknown,
-  pathSessionId?: string,
-): UiPreviewUndoRewindInput {
-  const { sessionId, revision } = parseUndoTarget(value, pathSessionId, [
-    "revision",
-  ]);
-  return { sessionId, revision };
-}
-
-export function parseUndoRewindInput(
-  value: unknown,
-  pathSessionId?: string,
-): UiUndoRewindInput {
-  const { sessionId, revision, body } = parseUndoTarget(value, pathSessionId, [
-    "revision",
-    "planHash",
-    "confirmed",
-  ]);
-  if (body.planHash === undefined && body.confirmed === undefined)
-    return { sessionId, revision };
-  if (
-    typeof body.planHash !== "string" ||
-    !/^[a-f0-9]{64}$/u.test(body.planHash) ||
-    body.confirmed !== true
-  )
-    return invalidSessionInput(
-      REWIND_TARGET_INVALID_ERROR_CODE,
-      "Undo confirmation requires a plan hash and explicit confirmation.",
-    );
-  return {
-    sessionId,
-    revision,
-    planHash: body.planHash,
-    confirmed: true,
-  };
+  return { sessionId, revision: body.revision };
 }
 
 export const SIDE_CHAT_UNSUPPORTED_ERROR_CODE = "SIDE_CHAT_UNSUPPORTED";

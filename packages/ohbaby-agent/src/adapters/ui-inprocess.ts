@@ -1,7 +1,4 @@
-import {
-  RestoreConfirmations,
-  type RestorePlan,
-} from "./ui-inprocess/restore-confirmation.js";
+import { approveRestorePlan } from "./ui-inprocess/restore-plan.js";
 import { parsePromptImages, isUiPermissionLevel } from "ohbaby-sdk";
 import {
   attachPromptImages,
@@ -71,9 +68,7 @@ import {
   cleanupFileHistory,
   planRewindFiles,
   planUndoFiles,
-  rewindRecords,
   rewindConflict,
-  undoExpired,
   type RewindAccess,
   type RewindFile,
 } from "../services/file-history/index.js";
@@ -178,7 +173,6 @@ import {
   parseForkSessionInput,
   parseRewindSessionInput,
   parsePreviewRewindInput,
-  parsePreviewUndoRewindInput,
   parseUndoRewindInput,
   type UiUndoRewindInput,
   type UiRewindSkippedFile,
@@ -844,7 +838,6 @@ export function createInProcessUiBackendClient(
     options.promptQueueOwnerClientId ?? `inprocess_${randomUUID()}`;
   const sessionExecution = new SessionExecutionGate();
   const activePromptsBySession = new Map<string, ActivePromptState>();
-  const restoreConfirmations = new RestoreConfirmations();
   const rewindingSessions = new Set<string>();
   const promptAdmissions = new KeyLockManager();
   const compactingSessions = new Set<string>();
@@ -4174,7 +4167,6 @@ export function createInProcessUiBackendClient(
     usageBindings.delete(sessionId);
     await stateStore.removeSession?.(sessionId);
     appliedRewinds.delete(sessionId);
-    restoreConfirmations.clear(sessionId);
     goalSnapshotsBySession.delete(sessionId);
     uiGoalsBySession.delete(sessionId);
     uiTodosBySession.delete(sessionId);
@@ -4782,38 +4774,6 @@ export function createInProcessUiBackendClient(
       runIds: cut.runIds,
     };
   }
-  function rewindPlan(
-    db: DatabaseConnection,
-    cut: ReturnType<typeof readRewindCut>,
-    plan: Awaited<ReturnType<typeof planRewindFiles>>,
-  ): RestorePlan {
-    const { sessionId, promptId, revision, promptIds } = rewindScope(cut);
-    return {
-      ...plan,
-      sessionId,
-      revision,
-      direction: "rewind" as const,
-      history: {
-        promptId,
-        promptIds,
-        ...rewindRecords(db, sessionId, cut.runIds),
-      },
-    };
-  }
-  function undoPlan(
-    sessionId: string,
-    cut: ReturnType<typeof readUndoCut>,
-    items: Awaited<ReturnType<typeof planUndoFiles>>,
-  ): RestorePlan {
-    const { revision, fileIds, files, promptIds } = cut.undo;
-    return {
-      sessionId,
-      revision,
-      direction: "undo" as const,
-      items,
-      history: { fileIds, files, promptIds, rows: cut.rows, runs: cut.runs },
-    };
-  }
   async function rewindAccess(
     runtime: UiRuntimeComposition,
     sessionId: string,
@@ -4893,13 +4853,9 @@ export function createInProcessUiBackendClient(
               cut.undo.files,
               cut.rows,
               access,
-              "authorized",
+              false,
             );
             guard();
-            const confirmed = restoreConfirmations.consume(
-              undoPlan(sessionId, cut, items),
-              input,
-            );
             return applyFilePlan(
               sessionId,
               items,
@@ -4907,7 +4863,7 @@ export function createInProcessUiBackendClient(
               () =>
                 commitUndo(db, input, promptScopeKey, cut, timestamp(), guard),
               options.logger,
-              confirmed,
+              approveRestorePlan(items),
             );
           },
           options.logger,
@@ -5127,17 +5083,14 @@ export function createInProcessUiBackendClient(
                   db,
                   rewindScope(cut),
                   access,
-                  "authorized",
+                  false,
                 );
                 if (
-                  input.files === "restore" &&
-                  (preview.conflicts.length || preview.unavailable.length)
+                  preview.planHash !== input.planHash ||
+                  (input.files === "restore" &&
+                    (preview.conflicts.length || preview.unavailable.length))
                 )
                   throw rewindConflict();
-                const confirmed = restoreConfirmations.consume(
-                  rewindPlan(db, cut, { preview, items }),
-                  input,
-                );
                 skipped = preview.unavailable;
                 assertNoPeerWork();
                 return applyFilePlan(
@@ -5146,7 +5099,7 @@ export function createInProcessUiBackendClient(
                   access,
                   commit,
                   options.logger,
-                  confirmed,
+                  approveRestorePlan(items),
                 );
               },
               options.logger,
@@ -7310,37 +7263,17 @@ export function createInProcessUiBackendClient(
       const db = rewindDatabase();
       const cut = readRewindCut(db, input, promptScopeKey);
       const runtime = await runtimeController.getRuntime();
-      const plan = await planRewindFiles(
-        db,
-        rewindScope(cut),
-        await rewindAccess(runtime, input.sessionId),
-        "authorized",
-      );
-      return restoreConfirmations.preview(rewindPlan(db, cut, plan));
-    },
-    async previewUndoRewind(
-      raw,
-    ): ReturnType<UiRewindClient["previewUndoRewind"]> {
-      const input = parsePreviewUndoRewindInput(raw);
-      await ready;
-      const { sessionId } = input;
-      if (rewindingSessions.has(sessionId))
-        throw new SessionRunBusyError(sessionId, []);
-      if (!canUndo(sessionId))
-        throw undoExpired("Undo is currently unavailable for this session.");
-      const cut = readUndoCut(rewindDatabase(), input, promptScopeKey);
-      const runtime = await runtimeController.getRuntime();
-      const items = await planUndoFiles(
-        sessionId,
-        cut.undo.files,
-        cut.rows,
-        await rewindAccess(runtime, sessionId),
-        "authorized",
-      );
-      return restoreConfirmations.preview(undoPlan(sessionId, cut, items));
+      return (
+        await planRewindFiles(
+          db,
+          rewindScope(cut),
+          await rewindAccess(runtime, input.sessionId),
+          false,
+        )
+      ).preview;
     },
     async checkUndoRewind(raw): ReturnType<UiRewindClient["checkUndoRewind"]> {
-      const input = parsePreviewUndoRewindInput(raw);
+      const input = parseUndoRewindInput(raw);
       await ready;
       const { sessionId } = input;
       if (rewindingSessions.has(sessionId) || !canUndo(sessionId))
@@ -7353,7 +7286,7 @@ export function createInProcessUiBackendClient(
           cut.undo.files,
           cut.rows,
           await rewindAccess(runtime, sessionId),
-          "authorized",
+          false,
         );
         return { available: true };
       } catch (error) {

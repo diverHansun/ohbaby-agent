@@ -79,13 +79,7 @@ describe("rewind files transport (rewind files R14, W1–W3)", () => {
     const { client, requests } = recordingClient({ available: true });
     await client.previewRewind({ sessionId: "s/1", promptId: "p1" });
     await client.checkUndoRewind({ sessionId: "s/1", revision: 3 });
-    await client.previewUndoRewind({ sessionId: "s/1", revision: 3 });
-    await client.undoRewind({
-      sessionId: "s/1",
-      revision: 3,
-      planHash,
-      confirmed: true,
-    });
+    await client.undoRewind({ sessionId: "s/1", revision: 3 });
     expect(requests).toEqual([
       {
         url: "http://localhost:4096/v1/sessions/s%2F1/rewind/preview",
@@ -98,20 +92,14 @@ describe("rewind files transport (rewind files R14, W1–W3)", () => {
         body: { revision: 3 },
       },
       {
-        url: "http://localhost:4096/v1/sessions/s%2F1/rewind/undo/preview",
-        method: "POST",
-        body: { revision: 3 },
-      },
-      {
         url: "http://localhost:4096/v1/sessions/s%2F1/rewind/undo",
         method: "POST",
-        body: { revision: 3, planHash, confirmed: true },
+        body: { revision: 3 },
       },
     ]);
   });
 
   it.each([
-    ["REWIND_CONFIRMATION_REQUIRED", 409],
     ["REWIND_FILES_CONFLICT", 409],
     ["REWIND_UNDO_EXPIRED", 409],
     ["REWIND_FILES_FAILED", 500],

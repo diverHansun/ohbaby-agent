@@ -27,7 +27,6 @@ import {
   isUiReasoningConfig,
   parseForkSessionInput,
   parsePreviewRewindInput,
-  parsePreviewUndoRewindInput,
   parseUndoRewindInput,
   parseRewindSessionInput,
   REWIND_TARGET_INVALID_ERROR_CODE,
@@ -305,7 +304,6 @@ export async function callDaemonBackend(input: {
         : subagentInstancesForClient(access);
     }
     case "previewRewind":
-    case "previewUndoRewind":
     case "checkUndoRewind":
     case "undoRewind":
     case "rewindSession":
@@ -319,7 +317,6 @@ export async function callDaemonBackend(input: {
         });
       if (
         request.method === "previewRewind" ||
-        request.method === "previewUndoRewind" ||
         request.method === "checkUndoRewind" ||
         request.method === "undoRewind" ||
         request.method === "forkSession" ||
@@ -343,21 +340,16 @@ export async function callDaemonBackend(input: {
           );
         }
         if (
-          request.method === "previewUndoRewind" ||
-          request.method === "checkUndoRewind"
+          request.method === "checkUndoRewind" ||
+          request.method === "undoRewind"
         ) {
-          const input = parsePreviewUndoRewindInput(request.params[0]);
-          if (request.method === "previewUndoRewind") {
-            if (!backend.previewUndoRewind)
-              throw new Error("Undo preview unavailable");
-            return backend.previewUndoRewind(input);
+          const input = parseUndoRewindInput(request.params[0]);
+          if (request.method === "checkUndoRewind") {
+            if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
+            return backend.checkUndoRewind(input);
           }
-          if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
-          return backend.checkUndoRewind(input);
-        }
-        if (request.method === "undoRewind") {
           if (!backend.undoRewind) throw new Error("Undo unavailable");
-          return backend.undoRewind(parseUndoRewindInput(request.params[0]));
+          return backend.undoRewind(input);
         }
         return request.method === "rewindSession"
           ? backend.rewindSessionForOwner(
@@ -1189,7 +1181,6 @@ export function registerRpcRoute(app: Hono, ctx: DaemonRouteContext): void {
     } catch (error) {
       const sessionOperation = [
         "previewRewind",
-        "previewUndoRewind",
         "checkUndoRewind",
         "undoRewind",
         "rewindSession",

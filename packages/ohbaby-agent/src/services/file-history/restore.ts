@@ -200,7 +200,7 @@ export async function planRewindFiles(
     runIds: Iterable<string>;
   },
   access: RewindAccess,
-  metadataOnly: boolean | "authorized" = true,
+  metadataOnly = true,
 ): Promise<FilePlan> {
   const { sessionId, promptId, revision, promptIds } = scope;
   const { runs, rows } = rewindRecords(db, sessionId, scope.runIds);
@@ -224,14 +224,7 @@ export async function planRewindFiles(
       expected: latest.afterHash,
     };
     checked.push(
-      await checkTarget(
-        sessionId,
-        target,
-        access,
-        buffer,
-        false,
-        metadataOnly === true,
-      ),
+      await checkTarget(sessionId, target, access, buffer, false, metadataOnly),
     );
   }
   const planHash = contentHash(
@@ -275,7 +268,7 @@ export async function planUndoFiles(
   log: readonly RewindFile[],
   rows: FileHistoryRow[],
   access: RewindAccess,
-  metadataOnly: boolean | "authorized" = true,
+  metadataOnly = true,
 ): Promise<PlanItem[]> {
   const targets = new Map<string, Target>();
   for (const entry of log)
@@ -316,7 +309,7 @@ export async function planUndoFiles(
       access,
       buffer,
       true,
-      metadataOnly === true,
+      metadataOnly,
     );
     const recorded = log.find((entry) => entry.path === target.path);
     if (
@@ -363,7 +356,7 @@ export async function applyFilePlan<T>(
   access: RewindAccess,
   commit: (log: RewindFile[]) => Promise<T>,
   logger?: Logger,
-  confirmed?: (
+  approved?: (
     item: Readonly<PlanItem>,
     phase: "execute" | "compensate",
   ) => boolean,
@@ -392,13 +385,13 @@ export async function applyFilePlan<T>(
         )
           throw rewindConflict();
         if (
-          confirmed &&
-          (!confirmed(item, "execute") || !confirmed(item, "compensate"))
+          approved &&
+          (!approved(item, "execute") || !approved(item, "compensate"))
         )
           throw rewindConflict();
         if (
           (item.sensitive?.length || !item.target || !item.version) &&
-          !confirmed
+          !approved
         )
           throw rewindConflict();
         const location = await access(item.path);
@@ -463,7 +456,7 @@ export async function applyFilePlan<T>(
       try {
         const item = candidates.find((item) => item.path === path);
         if (!item) throw rewindConflict();
-        if (confirmed && !confirmed(item, "compensate"))
+        if (approved && !approved(item, "compensate"))
           throw new Error("Compensation unavailable");
         if (
           (await localFiles.targetPath(path)) !== item.realpath ||

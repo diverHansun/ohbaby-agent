@@ -115,31 +115,7 @@ export interface UiPreviewRewindInput {
   readonly sessionId: string;
   readonly promptId: string;
 }
-export interface UiRewindPlanScope {
-  readonly direction: "rewind" | "undo";
-  readonly revision: number;
-  readonly sensitiveAccess: readonly {
-    readonly path: string;
-    readonly operations: readonly (
-      | "read"
-      | "create"
-      | "overwrite"
-      | "delete"
-    )[];
-  }[];
-  readonly directDeletes: readonly {
-    readonly path: string;
-    readonly sensitive: boolean;
-  }[];
-  readonly conditionalDeletes: readonly {
-    readonly path: string;
-    readonly sensitive: boolean;
-    readonly condition: "restore_failed";
-  }[];
-}
-
-// Older daemons only return the file count, conflicts, unavailable files and hash.
-export interface UiPreviewRewindResult extends Partial<UiRewindPlanScope> {
+export interface UiPreviewRewindResult {
   readonly changedFileCount: number;
   readonly planHash: string;
   readonly conflicts: readonly {
@@ -148,32 +124,21 @@ export interface UiPreviewRewindResult extends Partial<UiRewindPlanScope> {
   }[];
   readonly unavailable: readonly UiRewindSkippedFile[];
 }
-export interface UiRewindConfirmation {
-  readonly planHash?: string;
-  /** Set only after the user confirms the listed operations for this exact plan. */
-  readonly confirmed?: true;
-}
-export interface UiPreviewUndoRewindInput {
+export interface UiUndoRewindInput {
   readonly sessionId: string;
   readonly revision: number;
 }
-export interface UiUndoRewindInput
-  extends UiPreviewUndoRewindInput, UiRewindConfirmation {}
 export interface UiRewindClient {
   previewRewind(input: UiPreviewRewindInput): Promise<UiPreviewRewindResult>;
-  previewUndoRewind(
-    input: UiPreviewUndoRewindInput,
-  ): Promise<UiPreviewRewindResult>;
-  checkUndoRewind(
-    input: UiPreviewUndoRewindInput,
-  ): Promise<{ available: boolean }>;
+  checkUndoRewind(input: UiUndoRewindInput): Promise<{ available: boolean }>;
   undoRewind(
     input: UiUndoRewindInput,
   ): Promise<{ sessionId: string; revision: number }>;
 }
 
-export interface UiRewindSessionInput extends UiRewindConfirmation {
+export interface UiRewindSessionInput {
   readonly files?: "restore" | "force";
+  readonly planHash?: string;
   readonly sessionId: string;
   readonly promptId: string;
   /** If present, admit a replacement prompt after rewinding. */

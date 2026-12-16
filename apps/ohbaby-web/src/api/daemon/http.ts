@@ -72,7 +72,6 @@ import {
   parseForkSessionInput,
   parsePreviewRewindInput,
   parseRewindSessionInput,
-  parsePreviewUndoRewindInput,
   parseUndoRewindInput,
   requestDirectoryHeaders,
 } from "ohbaby-sdk";
@@ -583,13 +582,13 @@ export class DaemonHttpClient {
   async rewindSession(
     input: Parameters<UiBackendClient["rewindSession"]>[0],
   ): ReturnType<UiBackendClient["rewindSession"]> {
-    const { sessionId, promptId, text, files, planHash, confirmed } =
+    const { sessionId, promptId, text, files, planHash } =
       parseRewindSessionInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind`,
       {
         method: "POST",
-        body: { promptId, text, files, planHash, confirmed },
+        body: { promptId, text, files, planHash },
       },
     );
   }
@@ -604,20 +603,10 @@ export class DaemonHttpClient {
     );
   }
 
-  previewUndoRewind(
-    input: Parameters<UiRewindClient["previewUndoRewind"]>[0],
-  ): ReturnType<UiRewindClient["previewUndoRewind"]> {
-    const { sessionId, revision } = parsePreviewUndoRewindInput(input);
-    return this.request(
-      `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo/preview`,
-      { method: "POST", body: { revision } },
-    );
-  }
-
   checkUndoRewind(
     input: Parameters<UiRewindClient["checkUndoRewind"]>[0],
   ): ReturnType<UiRewindClient["checkUndoRewind"]> {
-    const { sessionId, revision } = parsePreviewUndoRewindInput(input);
+    const { sessionId, revision } = parseUndoRewindInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo/check`,
       { method: "POST", body: { revision } },
@@ -627,10 +616,10 @@ export class DaemonHttpClient {
   undoRewind(
     input: Parameters<UiRewindClient["undoRewind"]>[0],
   ): ReturnType<UiRewindClient["undoRewind"]> {
-    const { sessionId, ...body } = parseUndoRewindInput(input);
+    const { sessionId, revision } = parseUndoRewindInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo`,
-      { method: "POST", body },
+      { method: "POST", body: { revision } },
     );
   }
 

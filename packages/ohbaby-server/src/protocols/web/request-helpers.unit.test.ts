@@ -128,28 +128,3 @@ describe("connect reasoning", () => {
     );
   });
 });
-
-it("documents paired Undo confirmation fields and a revision-only preview", () => {
-  const document = createOpenApiDocument("test");
-  const body = (suffix: string): string[] => [
-    "paths",
-    "/v1/sessions/{id}/rewind/undo" + suffix,
-    "post",
-    "requestBody",
-    "content",
-    "application/json",
-    "schema",
-  ];
-  expect(document).toHaveProperty([...body(""), "dependentRequired"], {
-    planHash: ["confirmed"],
-    confirmed: ["planHash"],
-  });
-  expect(document).toHaveProperty(
-    [...body("/preview"), "required"],
-    ["revision"],
-  );
-  expect(document).toHaveProperty(
-    [...body("/preview"), "additionalProperties"],
-    false,
-  );
-});
