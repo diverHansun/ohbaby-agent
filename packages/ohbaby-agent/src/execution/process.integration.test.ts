@@ -3,7 +3,7 @@ import os from "node:os";
 import { expect, it, vi } from "vitest";
 import { ShellJobRegistry } from "../shell-jobs/registry.js";
 import { InMemoryShellJobStore } from "../shell-jobs/store.js";
-import { createBashTool } from "../tools/bash.js";
+import { createBashFixture as createBashTool } from "../execution/process.test-utils.js";
 import { createTaskTool } from "../tools/task.js";
 import { createTestEnvironment } from "./testing.js";
 import type {

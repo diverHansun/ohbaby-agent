@@ -23,10 +23,17 @@
 | `sandbox/facts.ts` | `inspectBoundary(env, inputs, shell?)` 产出 `BoundaryFacts`，逐项含操作、原始输入、词法路径、cwd、fsId、realpath、类型、身份、版本、最近已有父目录及缺失父目录、覆盖根及用途、敏感命中与强制限制。另有 Git 事实、完整性与缺失原因。保留进程内原对象用于复核。 |
 | `sandbox/facts.ts` | `currentRoots(env)` 读取本次运行目录。`workspaces?()` 如提供须返回已核实的主目录和附加目录，格式为 `{ fsId, path }[]`。`coveringRoots(env, path, operation)` 按操作判断覆盖。系统区优先，已启用技能目录不授予写入。只读工具输出特例另由内建工具声明与 `verifiedToolResultsRoot` 核实。 |
 | `sandbox/denylist.ts` | `sensitiveResources(fs, roots, locations?)` 使用 `fs.sensitiveLocations?.()` 或显式位置，支持配置根、数据根、实际数据库、项目配置和自定义凭据路径。`classifyResources(resources, original, realpath)` 返回 `SensitiveHit[]`，含类别、命中路径及依据，不打开正文。 |
-| `sandbox/search.ts` | `ToolExecutionEnvironment.searchScope` 携带 `SearchScope { fsId, root, exclude, allowSensitive? }`。List 在读取目录前核对范围，统计、排序、分页前过滤。Glob 与 Grep 要求后端声明 `supportsFilter` 并执行 `searchFilter(env, root)` 返回的 `excludeTrees` 和 `allowFile`。本机先枚举候选，再按批核验并提交允许的文件。 |
+| `sandbox/search.ts` | `ToolExecutionEnvironment.searchScope` 携带 `SearchScope { fsId, root, exclude, allowSensitive? }`。List 在读取目录前核对范围，统计、排序、分页前过滤。Glob 与 Grep 要求后端声明 `supportsFilter`。后端使用 `searchFilter(env, root)` 返回的条件，按 `caseSensitive` 匹配 `excludeNames`，与 `excludeTrees` 一起在遍历前排除目录，读取正文前再用 `allowFile` 核验候选。本机先枚举候选，再按批核验并提交允许的文件。 |
 | `sandbox/preflight.ts`、`sandbox/git.ts` | `preflightSandboxShellAnalysis` 提供 `operations`、`git` 和不完整原因。`inspectGit(command, cwd, files, readGit, env)` 通过 `environment.process.readGit` 查询仓库、有效推送地址及目标引用。展示使用 `redactGit`，复核比较包含原始目标的摘要。不可确定的操作交给 2A，必要目标查询错误停止。 |
-| `sandbox/facts.ts`、`shell/execution.ts` | `recheckBoundary(env, previous, shell?)` 返回 `current`、变化项下标 `changed`、覆盖变化下标 `coverageChanged`、`gitChanged` 和 `valid`。复核比较文件与父目录身份、真实路径、覆盖根、敏感命中、强制限制和 Git 目标。兄弟调用提前建好缺失目录时，原父目录身份必须仍一致。内容版本由 Edit 等工具检查。调度器最多尝试三轮。Shell 应用 `shellExecution.review()` 刷新目标。排队发生变化时，调度器释放锁和名额再判断。预留任务后由 `beforeSpawn` 最后复核，若再次变化直接停止启动。 |
+| `sandbox/facts.ts`、`shell/execution.ts` | `recheckBoundary(env, previous, shell?)` 返回 `current`、变化项下标 `changed`、覆盖变化下标 `coverageChanged`、`gitChanged` 和 `valid`。复核比较文件与父目录身份、真实路径、覆盖根、敏感命中、强制限制和 Git 目标。兄弟调用提前建好缺失目录时，原父目录身份必须仍一致。内容版本由 Edit 等工具检查。调度器最多尝试三轮。Shell 应用 `shellExecution.review()` 刷新目标。排队发生变化时，调度器释放锁和名额再判断。`beforeSpawn` 在预留任务后最后复核。若授权已不覆盖当前目标，先放弃本次启动并释放资源，再由调度器在同一轮数上限内重试。 |
 | `services/file-history/restore.ts` | `planRewindFiles` 和 `planUndoFiles` 默认只查历史、日志与元数据。`applyFilePlan` 第六参为同步 `confirmed(item, "execute" \| "compensate")`，只查询已确认的范围。先核对全部候选、备份与版本再开始首次变更。`RewindFile.afterVersion` 记录实际写后版本，失败按已执行项逆序补偿。 |
+
+## 2A 与 2B 联调后的调用约定
+
+- 文件工具用 `fileAccess` 声明操作类型。Sandbox 的 `inspectFileAccess` 解析目标并核实会话工具输出目录，`reviewFileAccess` 复核目标，`authorizedFiles` 限定执行范围。Scheduler 只传递工具声明和复核结果，负责排队、加锁与重试。
+- Grep 从单文件变为递归搜索时，Sandbox 标记 `expandedSearch`。Permission 在普通两档要求重新确认目录，确认仅对本次调用生效。Full access 沿用原策略。
+- Bash 启动前由 `consumeShell` 消费本次调用绑定的一次性授权。直接调用 `execute` 缺少授权时停止。Sandbox 的预检结果不再返回 `askPattern`，审批规则统一由 Permission 管理。
+- Git 执行环境需支持 `config --bool --get remote.<remote>.mirror`。Git 负责归一化布尔值，配置无效时停止预检。
 
 ## 2A B2 删除的兼容点
 

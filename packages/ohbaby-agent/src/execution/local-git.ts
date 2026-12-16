@@ -19,6 +19,11 @@ export const readLocalGit: GitReader = async ({ cwd, globals, args, env }) => {
         rest[1] === "--all" &&
         !rest[2].startsWith("-")) ||
       (verb === "config" &&
+        option === "--bool" &&
+        rest.length === 2 &&
+        rest[0] === "--get" &&
+        /^remote\..+\.mirror$/u.test(rest[1])) ||
+      (verb === "config" &&
         ["--get", "--get-all"].includes(option) &&
         rest.length === 1 &&
         !rest[0].startsWith("-"))
@@ -54,7 +59,8 @@ export const readLocalGit: GitReader = async ({ cwd, globals, args, env }) => {
     if (
       error instanceof Error &&
       "code" in error &&
-      typeof error.code === "number"
+      typeof error.code === "number" &&
+      (option !== "--bool" || error.code === 1)
     )
       return [];
     throw new Error("Git metadata query failed");

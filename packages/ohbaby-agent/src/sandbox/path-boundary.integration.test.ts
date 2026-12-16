@@ -7,7 +7,7 @@ import {
 import {
   createToolResultsReadEnvironment,
   verifiedToolResultsRoot,
-} from "../core/tool-scheduler/tool-results-read.js";
+} from "./tool-results-read.js";
 import {
   verifyToolResultsDirectory,
   verifyToolResultsDirectorySync,

@@ -1,3 +1,4 @@
+import { AdmissionChangedError } from "../core/tool-scheduler/tool-admission.js";
 import { ShellJobManagementError } from "./recovery.js";
 import type { ProcessIdentity } from "../shell/process-identity.js";
 import fs from "node:fs";
@@ -470,7 +471,12 @@ export class ShellJobRegistry {
             : String(error),
         cleanup: "confirmed",
         outputComplete: true,
-        noticeState: input.background && !cancelled ? "pending" : "suppressed",
+        noticeState:
+          input.background &&
+          !cancelled &&
+          !(error instanceof AdmissionChangedError)
+            ? "pending"
+            : "suppressed",
         resultReadyAt: Date.now(),
       });
     } finally {

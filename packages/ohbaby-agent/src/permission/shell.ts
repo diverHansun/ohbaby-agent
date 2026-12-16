@@ -216,14 +216,16 @@ export function consumeShell(
     environment?: ToolExecutionEnvironment;
     signal: AbortSignal;
   },
-): ShellExecutionBinding | undefined {
+): ShellExecutionBinding {
   const binding = call.shellExecution;
-  if (!binding) return;
+  if (!binding)
+    throw new ShellPreflightError(
+      "Bash requires a tool execution environment and a bound permission decision.",
+    );
   const proof = approved.get(binding);
   approved.delete(binding);
   if (
-    !proof ||
-    proof.signal !== call.signal ||
+    proof?.signal !== call.signal ||
     proof.environment.fs !== call.environment?.fs ||
     proof.environment.workdir !== call.environment.workdir ||
     proof.environment.scopeKey !== call.environment.scopeKey ||
@@ -233,19 +235,4 @@ export function consumeShell(
   )
     throw new ShellPreflightError("Invalid shell execution authorization");
   return binding;
-}
-
-/** Hard limits for tests and internal direct calls. Production runs the full decideTool policy through the scheduler. */
-export function checkDirectShell(binding: ShellExecutionBinding): void {
-  const facts = binding.facts;
-  if (!facts) reject("Missing execution environment for shell verification.");
-  if (
-    facts.operations.some(
-      (o) =>
-        o.sensitive.length ||
-        o.operation === "delete" ||
-        (o.operation !== "read" && !o.roots.length),
-    )
-  )
-    reject("This shell operation requires a bound permission decision.");
 }

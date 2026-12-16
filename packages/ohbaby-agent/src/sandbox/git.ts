@@ -183,8 +183,8 @@ export async function inspectGit(
           !Object.keys(overrides).length;
         if (!urls.length) urls = [remote];
         const mirrorKey = `remote.${remote}.mirror`;
-        const mirror = (await query("config", "--get", mirrorKey)).at(0);
-        if (mirror?.toLowerCase() === "true") complete = false;
+        const [mirror] = await query("config", "--bool", "--get", mirrorKey);
+        if (mirror === "true") complete = false;
         if (!refs.length) {
           const specs = await query(
             "config",

@@ -763,68 +763,73 @@ const request = {
   callId: "a",
 };
 
-it("releases the file lock and asks again for a directory when a queued grep target changes", async () => {
-  const root = await fs.realpath(
-    await fs.mkdtemp(path.join(os.tmpdir(), "grep-replan-")),
-  );
-  const target = path.join(root, ".env");
-  await fs.writeFile(target, "before");
-  const resource = {
-    kind: "file",
-    path: target,
-    scope: "file",
-    mode: "write",
-  } as const;
-  const holder = await acquireResources([resource]);
-  const bus = createBus();
-  const waiting = gate();
-  const ask = vi
-    .fn<PermissionPort["ask"]>()
-    .mockReturnValueOnce("once")
-    .mockImplementationOnce(async () => {
+it.each([".env", "ordinary.txt"])(
+  "releases the file lock and confirms directory scope when queued grep target %s changes",
+  async (name) => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "grep-replan-")),
+    );
+    const target = path.join(root, name);
+    await fs.writeFile(target, "before");
+    const resource = {
+      kind: "file",
+      path: target,
+      scope: "file",
+      mode: "write",
+    } as const;
+    const holder = await acquireResources([resource]);
+    const bus = createBus();
+    const waiting = gate();
+    const ask = vi.fn<PermissionPort["ask"]>().mockImplementation(async () => {
       // Replanning must release the original read lock before asking again.
       (await acquireResources([resource])).release();
       return "once" as const;
     });
-  const scheduler = createToolScheduler({
-    bus,
-    permissionState: createPermissionState({ bus }),
-    config: { concurrency: { maxConcurrency: 1 } },
-    permission: { ask },
-    onExecutionFact: (fact) => {
-      if (fact.reason === "resource") waiting.release();
-    },
-  });
-  const grep = createGrepTool();
-  const execute = vi
-    .spyOn(grep, "execute")
-    .mockImplementation((_, context) => ({
-      metadata: { single: context.singleFileSearch },
-    }));
-  scheduler.register(grep);
-  const result = scheduler.execute({
-    ...request,
-    toolName: "grep",
-    params: { path: target, pattern: "test" },
-    environment: createHostLocalEnvironment(root),
-  });
-  try {
-    await waiting.promise;
-    await fs.unlink(target);
-    await fs.mkdir(target);
-    holder.release();
-    await expect(result).resolves.toMatchObject({
-      status: "success",
-      metadata: { single: false },
+    if (name === ".env") ask.mockReturnValueOnce("once");
+    const scheduler = createToolScheduler({
+      bus,
+      permissionState: createPermissionState({ bus }),
+      config: { concurrency: { maxConcurrency: 1 } },
+      permission: { ask },
+      onExecutionFact: (fact) => {
+        if (fact.reason === "resource") waiting.release();
+      },
     });
-    expect(ask).toHaveBeenCalledTimes(2);
-    expect(execute).toHaveBeenCalledOnce();
-  } finally {
-    holder.release();
-    await result;
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
+    const grep = createGrepTool();
+    const execute = vi
+      .spyOn(grep, "execute")
+      .mockImplementation((_, context) => ({
+        metadata: { single: context.singleFileSearch },
+      }));
+    scheduler.register(grep);
+    const result = scheduler.execute({
+      ...request,
+      toolName: "grep",
+      params: { path: target, pattern: "test" },
+      environment: createHostLocalEnvironment(root),
+    });
+    try {
+      await waiting.promise;
+      await fs.unlink(target);
+      await fs.mkdir(target);
+      holder.release();
+      await expect(result).resolves.toMatchObject({
+        status: "success",
+        metadata: { single: false },
+      });
+      expect(ask).toHaveBeenCalledTimes(name === ".env" ? 2 : 1);
+      const latest = ask.mock.calls.at(-1)?.[0];
+      expect(latest?.rememberable).toBe(false);
+      expect(latest?.reason).toContain("recursive search");
+      expect(latest?.metadata?.summary).toContain(target);
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      holder.release();
+      await result;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it.each([false, true])(
   "B6 keeps concurrent once approvals separate, cancellation and replacement = %s",

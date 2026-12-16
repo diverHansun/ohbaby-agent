@@ -2,7 +2,12 @@ import { currentRoots } from "./facts.js";
 import type { ToolExecutionEnvironment } from "../execution/types.js";
 import { pathFor, pathKey } from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
-import { classifyResources, sensitiveResources } from "./denylist.js";
+import {
+  classifyResources,
+  isTrustedProductPath,
+  PROJECT_CONFIG_DIR,
+  sensitiveResources,
+} from "./denylist.js";
 
 export interface SearchScope {
   readonly fsId: string;
@@ -13,6 +18,9 @@ export interface SearchScope {
 export interface SearchFilter {
   readonly restricted: boolean;
   readonly excludeTrees: readonly string[];
+  /** Literal entry names to prune at any depth, before descending. */
+  readonly excludeNames: readonly string[];
+  readonly caseSensitive: boolean;
   allowFile(path: string): Promise<boolean>;
 }
 export async function searchFilter(
@@ -30,7 +38,20 @@ export async function searchFilter(
   for (const value of [...excluded]) excluded.add(await fs.targetPath(value));
   if ([...excluded].some((value) => under(value, root)))
     throw new Error("Excluded search root");
+  const excludeNames: string[] = [];
   if (!scope?.allowSensitive) {
+    if (
+      !environment.expectedReadIdentity &&
+      !isTrustedProductPath(resources, root)
+    ) {
+      if (
+        pathKey(root, paths)
+          .split(pathFor(paths).sep)
+          .includes(PROJECT_CONFIG_DIR)
+      )
+        throw new Error("Excluded search root");
+      excludeNames.push(PROJECT_CONFIG_DIR);
+    }
     for (const [tree] of resources.trees)
       if (under(root, tree) && pathKey(tree, paths) !== pathKey(root, paths))
         excluded.add(tree);
@@ -52,7 +73,9 @@ export async function searchFilter(
   return {
     restricted,
     excludeTrees,
-    async allowFile(file) {
+    excludeNames,
+    caseSensitive: paths.caseSensitive,
+    async allowFile(file): Promise<boolean> {
       const target = await fs.realpath(file);
       if (
         !under(root, target) ||
@@ -73,16 +96,16 @@ export async function searchFilter(
     },
   };
 }
-/** Literal anchored negative globs go last, after all user patterns. */
-export function exclusionArgs(
-  root: string,
-  trees: readonly string[],
-): string[] {
+/** Negative globs go last so user patterns cannot re-open excluded trees. */
+export function exclusionArgs(root: string, filter: SearchFilter): string[] {
   const path = pathFor();
-  return trees.flatMap((tree) => {
+  const args = filter.excludeTrees.flatMap((tree) => {
     const relative = path.relative(root, tree).split(path.sep).join("/");
     if (!relative || relative.startsWith("../") || relative.includes("\\"))
       throw new Error("Cannot safely exclude search subtree");
     return ["--glob", "!/" + relative.replace(/[*?[\]{}]/gu, "\\$&")];
   });
+  for (const name of filter.excludeNames)
+    args.push(filter.caseSensitive ? "--glob" : "--iglob", "!" + name);
+  return args;
 }

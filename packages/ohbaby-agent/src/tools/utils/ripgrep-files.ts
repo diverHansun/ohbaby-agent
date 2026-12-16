@@ -102,7 +102,7 @@ export async function listFilesWithRipgrep(
           "--glob",
           "!target",
         ]),
-    ...exclusionArgs(options.cwd, options.filter?.excludeTrees ?? []),
+    ...(options.filter ? exclusionArgs(options.cwd, options.filter) : []),
     "--",
     ".",
   ];

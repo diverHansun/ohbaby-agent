@@ -22,7 +22,7 @@ import type {
   ToolExecutionEnvironment,
 } from "../core/tool-scheduler/index.js";
 import { resolveAcceptableShell } from "../shell/index.js";
-import { createBashTool } from "../tools/bash.js";
+import { createBashFixture as createBashTool } from "../execution/process.test-utils.js";
 import { ShellJobRegistry } from "./registry.js";
 
 // Match nodeCommand's dialect independently of the developer's SHELL setting.
@@ -342,7 +342,7 @@ setTimeout(() => process.exit(0), 2300);
     const store = new InMemoryShellJobStore();
     const registry = new ShellJobRegistry({
       store,
-      backgroundLimit: () => Promise.resolve(1),
+      backgroundLimit: (): Promise<number> => Promise.resolve(1),
     });
     const bash = createBashTool({ registry, shell: fixtureShell });
     const context = createContext(workdir);

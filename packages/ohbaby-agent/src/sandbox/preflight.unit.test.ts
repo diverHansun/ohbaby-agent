@@ -30,7 +30,6 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([
       {
         absolutePath: outside,
-        askPattern: path.join(path.dirname(outside), "**"),
         original: "../outside.txt",
       },
     ]);
@@ -79,7 +78,6 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([
       {
         absolutePath: realOutside,
-        askPattern: path.join(path.dirname(realOutside), "**"),
         original: outside,
       },
     ]);
@@ -130,7 +128,6 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([
       {
         absolutePath: path.join(await fs.realpath(tempRoot), "outside"),
-        askPattern: path.join(await fs.realpath(tempRoot), "**"),
         original: "../outside",
       },
     ]);
@@ -167,7 +164,6 @@ describe("sandbox preflight facts", () => {
     expect(untrusted.externalPaths).toEqual([
       {
         absolutePath: await fs.realpath(outside),
-        askPattern: path.join(await fs.realpath(outside), "**"),
         original: outside,
       },
     ]);
@@ -194,10 +190,6 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([
       {
         absolutePath: await fs.realpath(siblingScript),
-        askPattern: path.join(
-          await fs.realpath(path.dirname(siblingScript)),
-          "**",
-        ),
         isExecutedScript: true,
         original: siblingScript,
       },
@@ -223,7 +215,6 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([
       {
         absolutePath: realExternalFile,
-        askPattern: path.join(path.dirname(realExternalFile), "**"),
         original: "linked-outside/secret.txt",
       },
     ]);
@@ -241,7 +232,7 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([]);
   });
 
-  it("hard denies symlink targets that resolve to sensitive directories", async () => {
+  it("reports symlink targets that resolve to sensitive directories", async () => {
     const workdir = path.join(tempRoot, "workspace");
     const fakeHomeSsh = path.join(
       tempRoot,
@@ -295,7 +286,6 @@ describe("sandbox preflight facts", () => {
     expect(result.sensitivePaths).toEqual([
       {
         absolutePath: await fs.realpath(outside),
-        askPattern: await fs.realpath(outside),
         original: ".env",
         reason: "env-file",
       },
@@ -303,7 +293,6 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([
       {
         absolutePath: await fs.realpath(outside),
-        askPattern: path.join(await fs.realpath(outside), "**"),
         original: ".env",
       },
     ]);
@@ -326,19 +315,16 @@ describe("sandbox preflight facts", () => {
     expect(result.sensitivePaths).toEqual([
       {
         absolutePath: path.join(realWorkdir, ".env"),
-        askPattern: path.join(realWorkdir, ".env"),
         original: ".env",
         reason: "env-file",
       },
       {
         absolutePath: path.join(realWorkdir, "secret.pem"),
-        askPattern: path.join(realWorkdir, "secret.pem"),
         original: "secret.pem",
         reason: "private-key",
       },
       {
         absolutePath: path.join(realWorkdir, "fixtures", "test.key"),
-        askPattern: path.join(realWorkdir, "fixtures", "test.key"),
         original: "fixtures/test.key",
         reason: "private-key",
       },
@@ -381,14 +367,12 @@ describe("sandbox preflight facts", () => {
     expect(result.externalPaths).toEqual([
       {
         absolutePath: realOutsideEnv,
-        askPattern: path.join(path.dirname(realOutsideEnv), "**"),
         original: "../outside/.env",
       },
     ]);
     expect(result.sensitivePaths).toEqual([
       {
         absolutePath: realOutsideEnv,
-        askPattern: realOutsideEnv,
         original: "../outside/.env",
         reason: "env-file",
       },

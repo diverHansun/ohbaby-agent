@@ -95,10 +95,33 @@ const POWERSHELL_VALUE_OPTIONS = new Set([
   "-inputobject",
   "-itemtype",
 ]);
+// Short Git options change meaning by subcommand (commit -C vs diff -C).
+const GIT_VALUE_OPTIONS = new Map([
+  [
+    "commit",
+    [
+      "-m",
+      "--message",
+      "-C",
+      "-c",
+      "--reuse-message",
+      "--reedit-message",
+      "--author",
+      "--date",
+    ],
+  ],
+  ["restore", ["-s", "--source"]],
+  ["clone", ["--branch", "-b", "--depth", "--origin", "-o", "-c", "--config"]],
+  ["submodule", ["--branch", "-b", "--depth", "--name"]],
+  ["worktree", ["-b", "-B"]],
+  ["archive", ["--format", "--prefix"]],
+  ["log", ["-n", "--max-count", "--author", "--date", "--format"]],
+]);
 const PATH_OPTIONS = new Set(["-path", "-literalpath"]);
 const URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 export interface ShellPathFacts {
   readonly gitWrites?: readonly string[];
+  readonly gitPathCandidates?: readonly string[];
   readonly incompleteGit?: boolean;
   readonly executedScript?: string;
   readonly inlineEval?: boolean;
@@ -129,6 +152,7 @@ export function extractShellPathFacts(
     : undefined;
   const scripted = execution.executedScript ?? directScript;
   const gitWrites = new Set<string>();
+  const gitPathCandidates = new Set<string>();
   let incompleteGit = false;
   if (root === "git") {
     for (const value of gitGlobalPathArgs(args)) add(value);
@@ -168,6 +192,9 @@ export function extractShellPathFacts(
     // A patch can name additional destinations inside the file.
     if (verb === "apply") incompleteGit = true;
     const positional: string[] = [];
+    const compare = verb === "diff" || verb === "log";
+    const explicitPaths = rest.includes("--");
+    const noIndex = verb === "diff" && rest.includes("--no-index");
     let literal = false;
     for (let i = 0; i < rest.length; i++) {
       const token = rest[i];
@@ -203,23 +230,8 @@ export function extractShellPathFacts(
         else if (verb === "commit" && token.startsWith("-F"))
           add(token.slice(2));
         else if (
-          [
-            "-m",
-            "--message",
-            "-C",
-            "-c",
-            "--author",
-            "--date",
-            "--source",
-            "--branch",
-            "-b",
-            "--depth",
-            "--name",
-            "--origin",
-            "--format",
-            "--prefix",
-          ].includes(name) &&
-          inline === undefined
+          inline === undefined &&
+          GIT_VALUE_OPTIONS.get(verb)?.includes(name)
         )
           i++;
         continue;
@@ -227,18 +239,18 @@ export function extractShellPathFacts(
       positional.push(token);
       if (incompleteGit && literal && verb !== "apply") write(token);
       else if (verb === "apply") add(token);
-      else if (
-        [
-          "add",
-          "rm",
-          "mv",
-          "restore",
-          "status",
-          "ls-files",
-          "commit",
-          "diff",
-          "log",
-        ].includes(verb) ||
+      else if (compare) {
+        if (literal || noIndex) add(token);
+        else if (!explicitPaths && token) {
+          // Explicit paths and globs must survive even when missing.
+          if (/(?:^|[\\/])\.|^[~\\/]|^[a-z]:[\\/]|[*?[\]]/iu.test(token))
+            add(token);
+          else gitPathCandidates.add(token);
+        }
+      } else if (
+        ["add", "rm", "mv", "restore", "status", "ls-files", "commit"].includes(
+          verb,
+        ) ||
         (["archive", "format-patch"].includes(verb) &&
           (literal || looksLikePath(token)))
       )
@@ -343,6 +355,9 @@ export function extractShellPathFacts(
   }
   return {
     ...(root === "git" ? { gitWrites: [...gitWrites], incompleteGit } : {}),
+    ...(gitPathCandidates.size
+      ? { gitPathCandidates: [...gitPathCandidates] }
+      : {}),
     executedScript: execution.executedScript ?? directScript,
     inlineEval: execution.inlineEval,
     interpreter: execution.interpreter,

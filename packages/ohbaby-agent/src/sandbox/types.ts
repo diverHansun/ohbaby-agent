@@ -32,12 +32,7 @@ export interface PreflightInternalPath {
   readonly isExecutedScript?: boolean;
 }
 
-export interface PreflightExternalPath {
-  readonly original: string;
-  readonly absolutePath: string;
-  readonly askPattern: string;
-  readonly isExecutedScript?: boolean;
-}
+export type PreflightExternalPath = PreflightInternalPath;
 
 export interface PreflightDenylistHit {
   readonly original: string;
@@ -46,13 +41,7 @@ export interface PreflightDenylistHit {
   readonly isExecutedScript?: boolean;
 }
 
-export interface PreflightSensitivePath {
-  readonly original: string;
-  readonly absolutePath: string;
-  readonly askPattern: string;
-  readonly reason: DenylistReason;
-  readonly isExecutedScript?: boolean;
-}
+export type PreflightSensitivePath = PreflightDenylistHit;
 
 export interface ShellOperationFact {
   readonly operation: import("../shell/analysis/types.js").ShellPathOperation;

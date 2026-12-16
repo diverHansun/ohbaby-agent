@@ -1,12 +1,99 @@
 import type { ToolExecutionEnvironment } from "../execution/types.js";
 import { pathKey, resolveToolPath } from "../utils/path-canonicalize.js";
-import type { OperationFact } from "./facts.js";
+import {
+  inspectBoundary,
+  recheckBoundary,
+  assertSupportedTargets,
+  type BoundaryFacts,
+  type BoundaryReview,
+} from "./facts.js";
+import { isInsideSessionToolResults } from "./trusted-roots.js";
+import {
+  verifiedToolResultsRoot,
+  createToolResultsReadEnvironment,
+} from "./tool-results-read.js";
+
+export type FileAccessKind = "read" | "write" | "tree" | "search";
+
+export interface FileAccess {
+  readonly facts: BoundaryFacts;
+  readonly accessIdentity: string;
+  readonly toolResultsRootDir?: string;
+  readonly singleFileSearch: boolean;
+  readonly directory: boolean;
+  readonly expandedSearch: boolean;
+  readonly useCanonicalPath: boolean;
+}
+
+export function isToolResultsRead(file?: FileAccess): boolean {
+  return !!file?.toolResultsRootDir;
+}
+
+export async function inspectFileAccess(
+  env: ToolExecutionEnvironment,
+  original: string,
+  kind: FileAccessKind,
+  canReadToolResults: boolean,
+  previous?: FileAccess,
+): Promise<FileAccess | undefined> {
+  const facts = await inspectBoundary(env, [
+    { original, operation: kind === "tree" ? "search" : kind },
+  ]);
+  assertSupportedTargets(facts);
+  const op = facts.operations[0];
+  // Do not ask about a target that already moved while collecting metadata.
+  if ((await env.fs.targetPath(op.lexical)) !== op.realpath) return undefined;
+  const toolResultsRootDir =
+    canReadToolResults &&
+    original !== "." &&
+    isInsideSessionToolResults(env.trustedRoots?.() ?? [], op.lexical)
+      ? await verifiedToolResultsRoot(env, op.lexical)
+      : undefined;
+  const singleFileSearch = kind === "search" && op.type !== "directory";
+  // A retry must not silently widen the original file request to a subtree.
+  const expandedSearch =
+    kind === "search" &&
+    !singleFileSearch &&
+    !!previous &&
+    (previous.singleFileSearch || previous.expandedSearch);
+  return {
+    facts,
+    accessIdentity: op.realpath,
+    toolResultsRootDir,
+    singleFileSearch,
+    directory: kind === "tree" || (kind === "search" && !singleFileSearch),
+    expandedSearch,
+    useCanonicalPath: !toolResultsRootDir && !op.roots.length,
+  };
+}
+
+export async function reviewFileAccess(
+  env: ToolExecutionEnvironment,
+  access: FileAccess,
+): Promise<BoundaryReview> {
+  const review = await recheckBoundary(env, access.facts);
+  assertSupportedTargets(review.current);
+  const root = access.toolResultsRootDir;
+  if (
+    root &&
+    (!review.valid ||
+      (await verifiedToolResultsRoot(
+        env,
+        access.facts.operations[0].lexical,
+      )) !== root)
+  )
+    throw new Error("Approved read target changed");
+  return review;
+}
 
 export function authorizedFiles(
   env: ToolExecutionEnvironment,
-  op: OperationFact,
+  access: FileAccess,
   allowSensitive: boolean,
 ): ToolExecutionEnvironment {
+  if (access.toolResultsRootDir)
+    return createToolResultsReadEnvironment(env, access.toolResultsRootDir);
+  const op = access.facts.operations[0];
   const { fs } = env;
   const check = (path: string): string => {
     if (
@@ -32,7 +119,7 @@ export function authorizedFiles(
       : {}),
     resolvePath: (p) => check(resolve(p)),
     resolvePathForExisting: async (p) => check(await fs.realpath(resolve(p))),
-    async resolvePathForWrite(p) {
+    async resolvePathForWrite(p): Promise<string> {
       if (op.operation !== "write") throw new Error("Read-only authorization");
       return check(await fs.targetPath(resolve(p)));
     },

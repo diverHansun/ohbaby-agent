@@ -1,3 +1,4 @@
+import type { FileAccessKind } from "../../sandbox/authorized-files.js";
 import { requireEnvironment } from "./context.js";
 import { resolveWritablePreview } from "./text-files.js";
 import type { ToolAdmission } from "../../core/tool-scheduler/tool-admission.js";
@@ -42,7 +43,6 @@ async function readTarget(
 
 export type FileReadOptions = Pick<ToolAdmission, "toolResultsReadOnly">;
 
-type FileAccessKind = "read" | "write" | "tree" | "search";
 export function withFileAccess(
   tool: Tool,
   kind: FileAccessKind,
@@ -65,6 +65,7 @@ export function withFileAccess(
   }
   return withToolAdmission(tool, {
     ...options,
+    fileAccess: kind,
     pathParam: param,
     async plan(params, context) {
       const value = input(params);

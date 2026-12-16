@@ -32,7 +32,7 @@ describe.runIf(process.platform === "win32")(
           "-e",
           `
         import { createHostLocalEnvironment } from ${source("../adapters/ui-runtime/host-local-environment.ts")};
-        import { createBashTool } from ${source("../tools/bash.ts")};
+        import { createBashFixture as createBashTool } from ${source("../execution/process.test-utils.ts")};
         import { ShellJobRegistry } from ${source("../shell-jobs/registry.ts")};
         import { InMemoryShellJobStore } from ${source("../shell-jobs/store.ts")};
         import { spawnLocalProcess } from ${source("../execution/local-process.ts")};
