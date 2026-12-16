@@ -5,6 +5,7 @@ import {
   isUiReasoningConfig,
   parseForkSessionInput,
   parsePreviewRewindInput,
+  parsePreviewUndoRewindInput,
   parseUndoRewindInput,
   parseRewindSessionInput,
   REWIND_TARGET_INVALID_ERROR_CODE,
@@ -218,16 +219,20 @@ export function registerSessionMutationRoutes(
             throw new Error("Undo preview unavailable");
           return context.json(
             await backend.previewUndoRewind(
-              parseUndoRewindInput(parsed.value, sessionId),
+              parsePreviewUndoRewindInput(parsed.value, sessionId),
             ),
           );
         }
-        if (action === "rewind/undo/check" || action === "rewind/undo") {
+        if (action === "rewind/undo/check") {
+          if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
+          return context.json(
+            await backend.checkUndoRewind(
+              parsePreviewUndoRewindInput(parsed.value, sessionId),
+            ),
+          );
+        }
+        if (action === "rewind/undo") {
           const input = parseUndoRewindInput(parsed.value, sessionId);
-          if (action === "rewind/undo/check") {
-            if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
-            return context.json(await backend.checkUndoRewind(input));
-          }
           if (!backend.undoRewind) throw new Error("Undo unavailable");
           return context.json(await backend.undoRewind(input));
         }

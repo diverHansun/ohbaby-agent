@@ -983,6 +983,7 @@ export function createToolScheduler(
               : undefined,
           resourceLease,
           owner,
+          permissionLevel: admissions.get(call)?.level,
           fileHistory: options.fileHistory,
           canManageBackgroundShellJobs: prepared.canManageBackgroundShellJobs,
           detachCleanupOwnership:
@@ -1839,7 +1840,11 @@ export function createToolScheduler(
           runId: call.runId,
           signal: controller.signal,
         });
-        if (!source || source.rootSessionId !== prepared.owner.rootSessionId)
+        if (isStopped(call, controller)) return makeCancelledResult(call);
+        if (
+          !source ||
+          source.rootSessionId !== admissions.get(call)?.rootSessionId
+        )
           throw new Error("Permission source changed before execution");
       }
       const output = await executeToolWithTimeout(
@@ -2549,8 +2554,13 @@ export function createToolScheduler(
           () => prepareShell(prepared.request.params, contextFor(prepared)),
           prepared.controller.signal,
         );
+      // Only standalone schedulers without host identity resolution own their calls directly.
       const rootSessionId =
-        prepared.owner.rootSessionId ?? prepared.call.sessionId;
+        resolveOwner || options.permission?.resolveSource
+          ? prepared.owner.rootSessionId
+          : prepared.call.sessionId;
+      if (!rootSessionId?.trim())
+        throw new Error("Missing rootSessionId for tool permission");
       admissions.set(prepared.call, {
         rootSessionId,
         level: permissionState.getLevel(rootSessionId),

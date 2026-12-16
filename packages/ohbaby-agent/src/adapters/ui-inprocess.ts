@@ -73,6 +73,7 @@ import {
   planUndoFiles,
   rewindRecords,
   rewindConflict,
+  undoExpired,
   type RewindAccess,
   type RewindFile,
 } from "../services/file-history/index.js";
@@ -177,6 +178,7 @@ import {
   parseForkSessionInput,
   parseRewindSessionInput,
   parsePreviewRewindInput,
+  parsePreviewUndoRewindInput,
   parseUndoRewindInput,
   type UiUndoRewindInput,
   type UiRewindSkippedFile,
@@ -7314,11 +7316,13 @@ export function createInProcessUiBackendClient(
     async previewUndoRewind(
       raw,
     ): ReturnType<UiRewindClient["previewUndoRewind"]> {
-      const input = parseUndoRewindInput(raw);
+      const input = parsePreviewUndoRewindInput(raw);
       await ready;
       const { sessionId } = input;
-      if (rewindingSessions.has(sessionId) || !canUndo(sessionId))
+      if (rewindingSessions.has(sessionId))
         throw new SessionRunBusyError(sessionId, []);
+      if (!canUndo(sessionId))
+        throw undoExpired("Undo is currently unavailable for this session.");
       const cut = readUndoCut(rewindDatabase(), input, promptScopeKey);
       const runtime = await runtimeController.getRuntime();
       const items = await planUndoFiles(
@@ -7330,7 +7334,7 @@ export function createInProcessUiBackendClient(
       return restoreConfirmations.preview(undoPlan(sessionId, cut, items));
     },
     async checkUndoRewind(raw): ReturnType<UiRewindClient["checkUndoRewind"]> {
-      const input = parseUndoRewindInput(raw);
+      const input = parsePreviewUndoRewindInput(raw);
       await ready;
       const { sessionId } = input;
       if (rewindingSessions.has(sessionId) || !canUndo(sessionId))

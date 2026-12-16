@@ -27,6 +27,7 @@ import {
   isUiReasoningConfig,
   parseForkSessionInput,
   parsePreviewRewindInput,
+  parsePreviewUndoRewindInput,
   parseUndoRewindInput,
   parseRewindSessionInput,
   REWIND_TARGET_INVALID_ERROR_CODE,
@@ -343,21 +344,20 @@ export async function callDaemonBackend(input: {
         }
         if (
           request.method === "previewUndoRewind" ||
-          request.method === "checkUndoRewind" ||
-          request.method === "undoRewind"
+          request.method === "checkUndoRewind"
         ) {
-          const input = parseUndoRewindInput(request.params[0]);
+          const input = parsePreviewUndoRewindInput(request.params[0]);
           if (request.method === "previewUndoRewind") {
             if (!backend.previewUndoRewind)
               throw new Error("Undo preview unavailable");
             return backend.previewUndoRewind(input);
           }
-          if (request.method === "checkUndoRewind") {
-            if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
-            return backend.checkUndoRewind(input);
-          }
+          if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
+          return backend.checkUndoRewind(input);
+        }
+        if (request.method === "undoRewind") {
           if (!backend.undoRewind) throw new Error("Undo unavailable");
-          return backend.undoRewind(input);
+          return backend.undoRewind(parseUndoRewindInput(request.params[0]));
         }
         return request.method === "rewindSession"
           ? backend.rewindSessionForOwner(

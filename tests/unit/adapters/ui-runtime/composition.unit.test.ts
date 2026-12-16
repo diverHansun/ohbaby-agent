@@ -5,7 +5,7 @@ import {
   createTestUiRuntimeComposition as createUiRuntimeCompositionImpl,
   type TestUiRuntimeCompositionOptions as UiRuntimeCompositionOptions,
 } from "../../../fixtures/runtime-model-fixtures.js";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1710,6 +1710,7 @@ describe("createUiRuntimeComposition skill tools", () => {
       decision: "deny",
       scope: "session",
     });
+    permissionState.setLevel("default");
     const filtered = await composition.toolScheduler.execute({
       agentName: "plan",
       callId: "filtered",
@@ -2870,3 +2871,25 @@ it.each(["scratch-link", "invalid-id"])(
     }
   },
 );
+
+it("rewind bypasses an ordinary session deny only at Full access", async () => {
+  const { composition, permissionState, workdir } =
+    await createPromptCompositionForTest({ policyMode: "ask" });
+  try {
+    const file = path.join(await realpath(workdir), "note.txt");
+    permissionState.addSessionRule("s", {
+      tool: "write",
+      decision: "deny",
+      scope: "session",
+    });
+    const access = (): Promise<"inside" | "outside" | "denied"> =>
+      composition.rewindFileAccess("s", workdir, file);
+    await expect(access()).resolves.toBe("denied");
+    permissionState.setLevel("full-access");
+    await expect(access()).resolves.toBe("inside");
+    permissionState.setLevel("default");
+    await expect(access()).resolves.toBe("denied");
+  } finally {
+    await composition.dispose();
+  }
+});

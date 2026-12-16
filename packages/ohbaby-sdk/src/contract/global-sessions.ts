@@ -2,6 +2,7 @@ import type {
   UiForkSessionInput,
   UiRewindSessionInput,
   UiPreviewRewindInput,
+  UiPreviewUndoRewindInput,
   UiUndoRewindInput,
 } from "./client.js";
 
@@ -16,6 +17,8 @@ export const REWIND_SKILL_UNAVAILABLE_ERROR_CODE = "REWIND_SKILL_UNAVAILABLE";
 export const REWIND_TARGET_INVALID_ERROR_CODE = "REWIND_TARGET_INVALID";
 export const REWIND_BEFORE_COMPACTION_ERROR_CODE = "REWIND_BEFORE_COMPACTION";
 
+export const REWIND_CONFIRMATION_REQUIRED_ERROR_CODE =
+  "REWIND_CONFIRMATION_REQUIRED";
 export const REWIND_FILES_CONFLICT_ERROR_CODE = "REWIND_FILES_CONFLICT";
 export const REWIND_UNDO_EXPIRED_ERROR_CODE = "REWIND_UNDO_EXPIRED";
 export const REWIND_FILES_FAILED_ERROR_CODE = "REWIND_FILES_FAILED";
@@ -133,14 +136,15 @@ export function parsePreviewRewindInput(
   return { sessionId, promptId: body.promptId };
 }
 
-export function parseUndoRewindInput(
+function parseUndoTarget(
   value: unknown,
-  pathSessionId?: string,
-): UiUndoRewindInput {
+  pathSessionId: string | undefined,
+  fields: readonly string[],
+): { sessionId: string; revision: number; body: Record<string, unknown> } {
   const { sessionId, body } = parseSessionCommand(
     value,
     pathSessionId,
-    ["revision", "planHash", "confirmed"],
+    fields,
     REWIND_TARGET_INVALID_ERROR_CODE,
   );
   if (
@@ -152,8 +156,30 @@ export function parseUndoRewindInput(
       REWIND_TARGET_INVALID_ERROR_CODE,
       "revision must be a positive integer",
     );
+  return { sessionId, revision: body.revision, body };
+}
+
+export function parsePreviewUndoRewindInput(
+  value: unknown,
+  pathSessionId?: string,
+): UiPreviewUndoRewindInput {
+  const { sessionId, revision } = parseUndoTarget(value, pathSessionId, [
+    "revision",
+  ]);
+  return { sessionId, revision };
+}
+
+export function parseUndoRewindInput(
+  value: unknown,
+  pathSessionId?: string,
+): UiUndoRewindInput {
+  const { sessionId, revision, body } = parseUndoTarget(value, pathSessionId, [
+    "revision",
+    "planHash",
+    "confirmed",
+  ]);
   if (body.planHash === undefined && body.confirmed === undefined)
-    return { sessionId, revision: body.revision };
+    return { sessionId, revision };
   if (
     typeof body.planHash !== "string" ||
     !/^[a-f0-9]{64}$/u.test(body.planHash) ||
@@ -165,7 +191,7 @@ export function parseUndoRewindInput(
     );
   return {
     sessionId,
-    revision: body.revision,
+    revision,
     planHash: body.planHash,
     confirmed: true,
   };

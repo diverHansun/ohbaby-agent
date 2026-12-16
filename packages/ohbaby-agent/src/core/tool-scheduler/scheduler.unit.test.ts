@@ -4403,3 +4403,80 @@ it("preserves omission of an optional file_path in permission parameters", async
   expect(result.status).toBe("rejected");
   expect(ask.mock.calls[0][0].params).toStrictEqual({ limit: 1 });
 });
+
+describe("permission ownership at tool admission", () => {
+  const request = {
+    sessionId: "child",
+    messageId: "message",
+    runId: "run",
+    callId: "call",
+    toolName: "edit",
+    params: {},
+  };
+  it.each(["owner", "source"] as const)(
+    "rejects a missing root with a configured %s resolver",
+    async (resolver) => {
+      const bus = createBus();
+      const state = createPermissionState({ bus, initialLevel: "full-access" });
+      const read = vi.spyOn(state, "getLevel");
+      const execute = vi.fn(() => ({ output: "unexpected" }));
+      const scheduler = createToolScheduler({
+        bus,
+        permissionState: state,
+        ...(resolver === "owner"
+          ? { resolveOwner: (): typeof request => request }
+          : {
+              permission: {
+                ask: () => "reject" as const,
+                resolveSource: (): Promise<undefined> =>
+                  Promise.resolve(undefined),
+              },
+            }),
+      });
+      scheduler.register(createTool({ name: "edit", execute }));
+      await expect(scheduler.execute(request)).resolves.toMatchObject({
+        status: "error",
+        error: { message: expect.stringContaining("rootSessionId") as unknown },
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["cancelled", "changed"] as const)(
+    "handles a %s source during final verification",
+    async (reason) => {
+      const bus = createBus();
+      const controller = new AbortController();
+      const owner = { ...request, rootSessionId: "root" };
+      const execute = vi.fn(() => ({ output: "unexpected" }));
+      const scheduler = createToolScheduler({
+        bus,
+        permissionState: createPermissionState({
+          bus,
+          initialLevel: "full-access",
+        }),
+        resolveOwner: () => owner,
+        permission: {
+          ask: () => "reject",
+          resolveSource: () => {
+            if (reason === "cancelled") {
+              controller.abort();
+              return Promise.resolve(undefined);
+            }
+            owner.rootSessionId = "other";
+            return Promise.resolve({
+              rootSessionId: "other",
+              ancestorSessionIds: ["other"],
+            });
+          },
+        },
+      });
+      scheduler.register(createTool({ name: "edit", execute }));
+      expect(
+        (await scheduler.execute({ ...request, signal: controller.signal }))
+          .status,
+      ).toBe(reason === "cancelled" ? "cancelled" : "error");
+      expect(execute).not.toHaveBeenCalled();
+    },
+  );
+});

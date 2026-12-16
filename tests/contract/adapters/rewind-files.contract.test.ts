@@ -176,7 +176,12 @@ it.each(["HTTP", "JSON-RPC"] as const)(
             await post(
               "rewindSession",
               "",
-              { promptId, files: "force", planHash: "a".repeat(64) },
+              {
+                promptId,
+                files: "force",
+                planHash: "a".repeat(64),
+                confirmed: true,
+              },
               409,
             ),
           ).toMatchObject({ error: { code: "REWIND_FILES_CONFLICT" } });
@@ -188,7 +193,9 @@ it.each(["HTTP", "JSON-RPC"] as const)(
                 { promptId, files: mode, planHash: preview.planHash },
                 409,
               ),
-            ).toMatchObject({ error: { code: "REWIND_FILES_CONFLICT" } });
+            ).toMatchObject({
+              error: { code: "REWIND_CONFIRMATION_REQUIRED" },
+            });
             expect(await readFile(file, "utf8")).toBe("tracked");
           }
           if (files && !text) {
@@ -253,14 +260,25 @@ it.each(["HTTP", "JSON-RPC"] as const)(
               { path: file, sensitive: false, condition: "restore_failed" },
             ],
           });
-          for (const invalid of [
-            { revision },
-            { revision, confirmed: true, planHash: input.planHash },
-          ]) {
-            expect(
-              await post("undoRewind", "/undo", invalid, 409),
-            ).toMatchObject({ error: { code: "REWIND_FILES_CONFLICT" } });
-          }
+          expect(
+            await post(
+              "previewUndoRewind",
+              "/undo/preview",
+              { revision, confirmed: true, planHash: reverse.planHash },
+              400,
+            ),
+          ).toMatchObject({ error: { code: "REWIND_TARGET_INVALID" } });
+          expect(
+            await post("undoRewind", "/undo", { revision }, 409),
+          ).toMatchObject({ error: { code: "REWIND_CONFIRMATION_REQUIRED" } });
+          expect(
+            await post(
+              "undoRewind",
+              "/undo",
+              { revision, confirmed: true, planHash: input.planHash },
+              409,
+            ),
+          ).toMatchObject({ error: { code: "REWIND_FILES_CONFLICT" } });
           const confirmation = {
             revision,
             planHash: reverse.planHash,

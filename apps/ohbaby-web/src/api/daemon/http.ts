@@ -72,6 +72,7 @@ import {
   parseForkSessionInput,
   parsePreviewRewindInput,
   parseRewindSessionInput,
+  parsePreviewUndoRewindInput,
   parseUndoRewindInput,
   requestDirectoryHeaders,
 } from "ohbaby-sdk";
@@ -606,7 +607,7 @@ export class DaemonHttpClient {
   previewUndoRewind(
     input: Parameters<UiRewindClient["previewUndoRewind"]>[0],
   ): ReturnType<UiRewindClient["previewUndoRewind"]> {
-    const { sessionId, revision } = parseUndoRewindInput(input);
+    const { sessionId, revision } = parsePreviewUndoRewindInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo/preview`,
       { method: "POST", body: { revision } },
@@ -616,7 +617,7 @@ export class DaemonHttpClient {
   checkUndoRewind(
     input: Parameters<UiRewindClient["checkUndoRewind"]>[0],
   ): ReturnType<UiRewindClient["checkUndoRewind"]> {
-    const { sessionId, revision } = parseUndoRewindInput(input);
+    const { sessionId, revision } = parsePreviewUndoRewindInput(input);
     return this.request(
       `/v1/sessions/${encodeURIComponent(sessionId)}/rewind/undo/check`,
       { method: "POST", body: { revision } },

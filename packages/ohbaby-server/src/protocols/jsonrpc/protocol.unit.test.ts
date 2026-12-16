@@ -190,6 +190,7 @@ describe("daemon protocol", () => {
       "forkSession",
       "rewindSession",
       "previewRewind",
+      "previewUndoRewind",
       "checkUndoRewind",
       "undoRewind",
       "openSideChat",

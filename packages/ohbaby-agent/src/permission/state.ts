@@ -31,7 +31,7 @@ function cloneRules(
 
 // The level belongs to the root. Legacy rules remain local to the caller.
 export function permissionForCall(
-  store: PermissionStateStore,
+  store: Pick<PermissionStateStore, "getSessionRules">,
   sessionId: string,
   level: Level,
 ): PermissionState {

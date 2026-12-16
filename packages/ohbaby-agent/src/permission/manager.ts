@@ -390,8 +390,8 @@ export function createPermissionManager(
 
   function pendingDecision(request: PendingRequest): PermissionDecision {
     try {
-      // A deleted root cannot authorize an outstanding request.
-      state.getMode(request.info.rootSessionId);
+      // Validate that the root settings still exist. The pending call keeps its admitted level.
+      state.getLevel(request.info.rootSessionId);
       return evaluatePermission(
         request.input,
         permissionForCall(state, request.info.sessionId, request.input.level),

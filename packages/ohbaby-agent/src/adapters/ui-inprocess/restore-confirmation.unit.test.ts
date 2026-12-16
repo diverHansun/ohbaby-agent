@@ -39,7 +39,11 @@ it.each(["rewind", "undo"] as const)(
     ])
       expect(() => {
         confirmations.consume(input, attempt);
-      }).toThrow();
+      }).toThrow(
+        expect.objectContaining({
+          code: "REWIND_CONFIRMATION_REQUIRED",
+        }) as Error,
+      );
     expect(() => {
       new RestoreConfirmations().consume(input, answer);
     }).toThrow();

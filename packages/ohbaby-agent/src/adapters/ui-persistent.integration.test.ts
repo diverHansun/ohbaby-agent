@@ -4961,6 +4961,9 @@ describe("persistent conversation rewind", () => {
     const undo = { sessionId, revision: 1 };
     try {
       expect(await client.checkUndoRewind(undo)).toEqual({ available: false });
+      await expect(client.previewUndoRewind(undo)).rejects.toMatchObject({
+        code: "REWIND_UNDO_EXPIRED",
+      });
       await expect(client.undoRewind(undo)).rejects.toMatchObject({
         code: "SESSION_RUNNING",
       });

@@ -81,6 +81,8 @@ export interface FileHistoryRecorder {
 }
 
 export interface ToolExecutionContext {
+  /** Root session level frozen for this invocation by the scheduler. */
+  readonly permissionLevel?: Level;
   readonly fileHistory?: FileHistoryRecorder;
   /** Host decision for this invocation only. */
   readonly spillExempt?: boolean;

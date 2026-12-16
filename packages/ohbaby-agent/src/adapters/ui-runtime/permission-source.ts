@@ -301,13 +301,11 @@ export function createPermissionSourcePort(
             runId: input.runId,
           });
         // A run keeps the workspace and owner it was admitted with across a Move.
-        if (
-          location &&
-          location.projectRoot &&
-          canonicalRoot(location.projectRoot) !== workspace
-        )
-          throw new PermissionSourceError("run belongs to another workspace");
-        if (location) current.pinnedRootId = location.rootSessionId;
+        if (location && location.projectRoot) {
+          if (canonicalRoot(location.projectRoot) !== workspace)
+            throw new PermissionSourceError("run belongs to another workspace");
+          current.pinnedRootId = location.rootSessionId;
+        }
         source = await Promise.race([
           resolveSource(input.sessionId, current, signal, input.contextScopeId),
           cancelled,

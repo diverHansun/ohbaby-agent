@@ -153,14 +153,20 @@ export interface UiRewindConfirmation {
   /** Set only after the user confirms the listed operations for this exact plan. */
   readonly confirmed?: true;
 }
-export interface UiUndoRewindInput extends UiRewindConfirmation {
+export interface UiPreviewUndoRewindInput {
   readonly sessionId: string;
   readonly revision: number;
 }
+export interface UiUndoRewindInput
+  extends UiPreviewUndoRewindInput, UiRewindConfirmation {}
 export interface UiRewindClient {
   previewRewind(input: UiPreviewRewindInput): Promise<UiPreviewRewindResult>;
-  previewUndoRewind(input: UiUndoRewindInput): Promise<UiPreviewRewindResult>;
-  checkUndoRewind(input: UiUndoRewindInput): Promise<{ available: boolean }>;
+  previewUndoRewind(
+    input: UiPreviewUndoRewindInput,
+  ): Promise<UiPreviewRewindResult>;
+  checkUndoRewind(
+    input: UiPreviewUndoRewindInput,
+  ): Promise<{ available: boolean }>;
   undoRewind(
     input: UiUndoRewindInput,
   ): Promise<{ sessionId: string; revision: number }>;

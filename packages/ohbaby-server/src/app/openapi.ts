@@ -580,6 +580,7 @@ export function createOpenApiDocument(
   const jsonBody = (
     properties: Record<string, unknown>,
     required = Object.keys(properties),
+    constraints: Record<string, unknown> = {},
   ) => ({
     required: true,
     content: {
@@ -588,6 +589,7 @@ export function createOpenApiDocument(
           type: "object",
           required,
           properties,
+          ...constraints,
         },
       },
     },
@@ -650,12 +652,16 @@ export function createOpenApiDocument(
     input: Record<string, unknown>,
     output: Record<string, unknown>,
     required = Object.keys(input),
+    dependentRequired?: Record<string, string[]>,
   ): Record<string, unknown> => ({
     post: {
       summary,
       security: [{ daemonBearer: [] }],
       parameters: [sessionIdParameter, recoveryParameters[0]],
-      requestBody: jsonBody(input, required),
+      requestBody: jsonBody(input, required, {
+        additionalProperties: false,
+        ...(dependentRequired ? { dependentRequired } : {}),
+      }),
       responses: {
         "200": {
           description: summary,
@@ -674,7 +680,7 @@ export function createOpenApiDocument(
         "404": { description: "SESSION_NOT_FOUND" },
         "409": {
           description:
-            "SESSION_RUNNING, REWIND_UNDO_EXPIRED, session unavailable or client unregistered",
+            "SESSION_RUNNING, REWIND_UNDO_EXPIRED, REWIND_CONFIRMATION_REQUIRED, REWIND_FILES_CONFLICT, session unavailable or client unregistered",
         },
         "500": { description: "REWIND_FILES_FAILED or unexpected failure" },
       },
@@ -1714,6 +1720,7 @@ export function createOpenApiDocument(
         { revision: positiveInteger, planHash, confirmed: { const: true } },
         { sessionId: string, revision: positiveInteger },
         ["revision"],
+        { planHash: ["confirmed"], confirmed: ["planHash"] },
       ),
       "/v1/sessions/{id}/rewind": {
         post: {
@@ -1827,7 +1834,7 @@ export function createOpenApiDocument(
             "404": { description: "SESSION_NOT_FOUND" },
             "409": {
               description:
-                "REWIND_FILES_CONFLICT, SESSION_RUNNING, SESSION_MOVED, SESSION_NOT_ROOT, SESSION_ARCHIVED, SIDE_CHAT_UNSUPPORTED or unregistered client",
+                "REWIND_CONFIRMATION_REQUIRED, REWIND_FILES_CONFLICT, SESSION_RUNNING, SESSION_MOVED, SESSION_NOT_ROOT, SESSION_ARCHIVED, SIDE_CHAT_UNSUPPORTED or unregistered client",
             },
             "413": { description: "Request body too large" },
             "500": {

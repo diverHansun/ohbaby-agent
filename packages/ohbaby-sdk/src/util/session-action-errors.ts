@@ -11,6 +11,9 @@ const TEXTS: Readonly<
   REWIND_BEFORE_COMPACTION: {
     edit: "This message was compacted and can't be edited",
   },
+  REWIND_CONFIRMATION_REQUIRED: {
+    edit: "Review and confirm sensitive file access and deletions before restoring files.",
+  },
   REWIND_FILES_CONFLICT: {
     edit: "Files or turns changed. Review the updated preview before retrying.",
   },

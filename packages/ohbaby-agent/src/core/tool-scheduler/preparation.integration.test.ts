@@ -663,3 +663,62 @@ it("stops a full-access call if the parent changes before execution", async () =
   ).toBe("error");
   expect(execute).not.toHaveBeenCalled();
 });
+
+it("releases the unchanged file and only concurrency slot to a queued peer after a new deny", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "queued-deny-")),
+  );
+  const target = path.join(root, "same.txt");
+  const bus = createBus();
+  const state = createPermissionState({ bus });
+  for (const sessionId of ["first", "peer"])
+    state.addSessionRule(sessionId, {
+      tool: "write",
+      scope: "session",
+      decision: "allow",
+    });
+  const waiting = new Set<string>();
+  const started: string[] = [];
+  const scheduler = createToolScheduler({
+    bus,
+    permissionState: state,
+    config: { concurrency: { maxConcurrency: 1 } },
+    onExecutionFact: (fact) => {
+      if (fact.reason === "resource") waiting.add(fact.owner.callId);
+      if (fact.phase === "started") started.push(fact.owner.callId);
+    },
+  });
+  scheduler.register(createWriteTool());
+  const environment = createHostLocalEnvironment(root);
+  const write = (id: string): Promise<ToolCallResult> =>
+    scheduler.execute({
+      sessionId: id,
+      callId: id,
+      messageId: "m",
+      toolName: "write",
+      params: { file_path: target, content: id },
+      environment,
+    });
+  const holder = await acquireResources([
+    { kind: "file", path: target, scope: "file", mode: "write" },
+  ]);
+  try {
+    const first = write("first");
+    await expect.poll(() => waiting.has("first")).toBe(true);
+    const peer = write("peer");
+    await expect.poll(() => waiting.has("peer")).toBe(true);
+    state.addSessionRule("first", {
+      tool: "write",
+      scope: "session",
+      decision: "deny",
+    });
+    holder.release();
+    await expect(first).resolves.toMatchObject({ status: "rejected" });
+    await expect(peer).resolves.toMatchObject({ status: "success" });
+    expect(started).toEqual(["peer"]);
+    expect(await fs.readFile(target, "utf8")).toBe("peer");
+  } finally {
+    holder.release();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { REWIND_CONFIRMATION_REQUIRED_ERROR_CODE } from "ohbaby-sdk";
 import type {
   UiRewindConfirmation,
   UiRewindPlanScope,
@@ -116,11 +117,17 @@ export class RestoreConfirmations {
         throw rewindConflict();
       return;
     }
+    if (input.confirmed !== true || !input.planHash) {
+      throw Object.assign(
+        new Error(
+          "Review and confirm sensitive file access and deletions before restoring files.",
+        ),
+        { code: REWIND_CONFIRMATION_REQUIRED_ERROR_CODE },
+      );
+    }
     const pending = this.pending.get(plan.sessionId);
     if (
-      !pending ||
-      input.confirmed !== true ||
-      input.planHash !== pending.planHash ||
+      input.planHash !== pending?.planHash ||
       current.planHash !== pending.fingerprint
     )
       throw rewindConflict();

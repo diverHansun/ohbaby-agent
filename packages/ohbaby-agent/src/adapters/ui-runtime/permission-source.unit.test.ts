@@ -508,3 +508,23 @@ it("rejects a forged root before registering or applying full access", async () 
   ).rejects.toThrow("owner changed");
   expect(manager.listPending()).toEqual([]);
 });
+
+it("checks the workspace when an active run has no project root", async () => {
+  const port = createPermissionSourcePort({
+    bus: createBus(),
+    projectRoot: process.cwd(),
+    getActiveRunLocation: () => ({ rootSessionId: "root" }),
+    getSession: () =>
+      Promise.resolve({
+        ...session("root"),
+        workingDirectory: path.dirname(process.cwd()),
+      }),
+  });
+  try {
+    await expect(port.resolveSource(input("root"))).rejects.toThrow(
+      "another workspace",
+    );
+  } finally {
+    port.dispose();
+  }
+});
