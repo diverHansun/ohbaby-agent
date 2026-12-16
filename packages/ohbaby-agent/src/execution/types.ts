@@ -67,6 +67,7 @@ export type {
 } from "../tools/utils/ripgrep-search.js";
 
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
+  readonly searchScope?: import("../sandbox/search.js").SearchScope;
   readonly fs: WorkspaceFiles;
   readonly search: WorkspaceSearch;
   readonly process: WorkspaceProcess;
@@ -132,6 +133,7 @@ export type WriteResult = Awaited<ReturnType<typeof writeTextFileAtomic>>;
 
 /** Non-local implementations must preserve the same Node error codes as ExecutionBoundary. */
 export interface WorkspaceFiles {
+  sensitiveLocations?(): import("../sandbox/denylist.js").SensitiveLocations;
   readonly id: string;
   readonly paths: import("../utils/path-canonicalize.js").TargetPaths;
   realpath(path: string): Promise<string>;
@@ -149,13 +151,14 @@ export interface WorkspaceFiles {
 
 export type GrepRequest = Omit<
   Parameters<typeof searchWithRipgrep>[0],
-  "executablePath"
+  "executablePath" | "targets" | "grepCandidates"
 >;
 export type GlobRequest = Omit<
   Parameters<typeof listFilesWithRipgrep>[0],
-  "executablePath"
+  "executablePath" | "targets" | "grepCandidates"
 >;
 export interface WorkspaceSearch {
+  readonly supportsFilter?: boolean;
   grep(input: GrepRequest): Promise<SearchCompletion>;
   glob(input: GlobRequest): Promise<GlobProcessCompletion>;
 }
@@ -188,5 +191,6 @@ export interface ProcessHandle {
   probeTree(): ProcessTreeState;
 }
 export interface WorkspaceProcess {
+  readonly readGit?: import("../sandbox/git.js").GitReader;
   spawn(input: PreparedCommand): ProcessHandle;
 }

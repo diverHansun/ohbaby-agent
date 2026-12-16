@@ -6,11 +6,9 @@ import { containsOrEqualPath } from "./boundary.js";
 
 export type TrustedRootKind =
   | "active-skill"
-  | "external-read-approved"
+  | "sessions"
   | "session-storage"
   | "session-scratch"
-  | "external-approved"
-  | "external-write-approved"
   | "skill-output"
   | "workspace";
 
@@ -37,7 +35,7 @@ export class TrustedRootRegistry {
     return roots;
   }
 
-  /** Hold this turn's verified storage paths separately from the context's remembered approvals. */
+  /** Hold this turn's verified storage paths separately from the runtime skill roots. */
   async withInitialRoots(
     initial: readonly TrustedRoot[],
     files: Pick<PathQueries, "targetPath">,
@@ -66,10 +64,8 @@ export class TrustedRootRegistry {
     const systemPath = isSessionSystemPath(roots, absolutePath);
     return roots.some(
       (root) =>
-        root.kind !== "session-storage" &&
-        (!systemPath ||
-          root.kind === "external-read-approved" ||
-          root.kind === "external-write-approved") &&
+        isShellTrustedRootKind(root.kind) &&
+        !systemPath &&
         containsOrEqualPath(root.path, absolutePath, this.files.paths),
     );
   }
@@ -106,15 +102,9 @@ export function isInsideSessionToolResults(
   return dir !== undefined && containsOrEqualPath(dir, target);
 }
 
-/** Shell directory access needs its own approval; file reads/writes do not grant it. */
 export function isShellTrustedRootKind(kind: TrustedRootKind): boolean {
-  return (
-    kind !== "session-storage" &&
-    kind !== "external-read-approved" &&
-    kind !== "external-write-approved"
-  );
+  return kind !== "session-storage" && kind !== "sessions";
 }
-
 /** Registered storage takes precedence over an ordinary workspace or skill root. */
 export function isSessionSystemPath(
   roots: readonly TrustedRoot[],
@@ -122,7 +112,7 @@ export function isSessionSystemPath(
 ): boolean {
   return roots.some(
     (storage) =>
-      storage.kind === "session-storage" &&
+      (storage.kind === "sessions" || storage.kind === "session-storage") &&
       containsOrEqualPath(storage.path, target) &&
       !roots.some(
         (scratch) =>

@@ -1592,11 +1592,7 @@ describe("ToolScheduler", () => {
         status: "success",
       });
 
-      expect(trustPath).toHaveBeenCalledWith({
-        kind: "external-approved",
-        path: path.resolve(outside),
-        source: "external_directory_shell",
-      });
+      expect(trustPath).not.toHaveBeenCalled();
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true });
     }
@@ -1691,11 +1687,7 @@ describe("ToolScheduler", () => {
     });
 
     expect(permission.ask).not.toHaveBeenCalled();
-    expect(trustPath).toHaveBeenCalledWith({
-      kind: "external-approved",
-      path: path.resolve("D:/outside"),
-      source: "external_directory_shell",
-    });
+    expect(trustPath).not.toHaveBeenCalled();
   });
 
   it("allows full-access writes after an external read without asking", async () => {
@@ -1836,7 +1828,7 @@ describe("ToolScheduler", () => {
               candidate.startsWith(realTrustedRoot),
             trustedRoots: () => [
               {
-                kind: "external-write-approved",
+                kind: "skill-output",
                 path: realTrustedRoot,
                 source: "external_directory_shell",
               },

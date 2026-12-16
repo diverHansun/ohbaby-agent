@@ -195,6 +195,7 @@ async function resourcePath(
 
 /** Only filesystem facts needed to check sandbox boundaries and command paths. */
 export interface PathQueries {
+  sensitiveLocations?(): import("../sandbox/denylist.js").SensitiveLocations;
   readonly id: string;
   readonly paths: TargetPaths;
   realpath(path: string): Promise<string>;

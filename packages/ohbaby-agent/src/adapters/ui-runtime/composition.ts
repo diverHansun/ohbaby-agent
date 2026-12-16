@@ -100,10 +100,8 @@ import {
   externalPermissionAskPattern,
   localPathQueries,
 } from "../../utils/path-canonicalize.js";
-import {
-  isOutsideWorkdir,
-  isOutsideWriteTrustedEnvironment,
-} from "../../core/tool-scheduler/scheduler.js";
+import { containsOrEqualPath } from "../../sandbox/boundary.js";
+import { verifyWorkdir } from "../../execution/workdir.js";
 import { evaluatePermission } from "../../permission/index.js";
 import type {
   PermissionManager,
@@ -844,13 +842,15 @@ export async function createUiRuntimeComposition(
     createHostLocalSandboxManager(options.workdir, {
       initialTrustedRoots: async (scope) => {
         const session = await sessionManager.get(scope.sessionId);
-        const ownerId = session
-          ? await resolveSessionOwnerId(session, (id) => sessionManager.get(id))
-          : scope.sessionId;
+        if (!session) throw new Error("Session owner not found");
+        const ownerId = await resolveSessionOwnerId(session, (id) =>
+          sessionManager.get(id),
+        );
         const directory = await ensureSessionStorage(ownerId);
         const scratch = await fs.realpath(path.join(directory, SCRATCH_DIR));
         return [
-          { kind: "session-storage", path: directory },
+          { kind: "sessions", path: path.dirname(directory) },
+          { kind: "session-storage", path: directory, source: ownerId },
           { kind: "session-scratch", path: scratch, source: ownerId },
         ];
       },
@@ -1858,53 +1858,43 @@ export async function createUiRuntimeComposition(
       workdir,
       file,
     ): Promise<"inside" | "outside" | "denied"> {
-      const lease = await sandboxManager.acquire({ sessionId, workdir });
-      try {
-        const state = options.permissionState.getState(sessionId);
-        const call = {
-          sessionId,
-          callId: "rewind",
-          messageId: "rewind",
-          resolvedPath: file,
-        };
-        const decisions = ["read", "write", "edit"].map((toolName) =>
-          evaluatePermission(
-            {
-              ...call,
-              toolName,
-              category: toolName === "read" ? "readonly" : "write",
-              params: { file_path: file },
-            },
-            state,
-          ),
-        );
-        if (decisions.some((decision) => decision.type === "deny"))
-          return "denied";
-        const external = evaluatePermission(
+      const root = await verifyWorkdir(workdir, localPathQueries);
+      const outside = !containsOrEqualPath(root, file);
+      const state = options.permissionState.getState(sessionId);
+      const call = {
+        sessionId,
+        callId: "rewind",
+        messageId: "rewind",
+        resolvedPath: file,
+      };
+      const decisions = ["read", "write", "edit"].map((toolName) =>
+        evaluatePermission(
           {
             ...call,
-            toolName: "external_directory_write",
-            category: "dangerous",
-            params: {
-              path: file,
-              pattern: await externalPermissionAskPattern(
-                file,
-                localPathQueries,
-              ),
-            },
+            toolName,
+            category: toolName === "read" ? "readonly" : "write",
+            params: { file_path: file },
           },
           state,
-        );
-        if (
-          external.type === "deny" ||
-          (isOutsideWriteTrustedEnvironment(lease, file) &&
-            external.type !== "allow")
-        )
-          return "denied";
-        return isOutsideWorkdir(lease.workdir, file) ? "outside" : "inside";
-      } finally {
-        await lease.release();
-      }
+        ),
+      );
+      if (decisions.some((decision) => decision.type === "deny"))
+        return "denied";
+      const external = evaluatePermission(
+        {
+          ...call,
+          toolName: "external_directory_write",
+          category: "dangerous",
+          params: {
+            path: file,
+            pattern: await externalPermissionAskPattern(file, localPathQueries),
+          },
+        },
+        state,
+      );
+      if (external.type === "deny" || (outside && external.type !== "allow"))
+        return "denied";
+      return outside ? "outside" : "inside";
     },
     setSessionWorkdir(sessionId, workdir): Promise<void> {
       return sandboxManager.setSessionWorkdir(sessionId, workdir);

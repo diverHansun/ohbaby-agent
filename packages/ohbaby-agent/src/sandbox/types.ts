@@ -18,6 +18,10 @@ export type DenylistReason =
   | "gnupg-dir"
   | "env-file"
   | "private-key"
+  | "ohbaby-config"
+  | "ohbaby-data"
+  | "credential"
+  | "session-data"
   | "shell-rc";
 
 export type PreflightCommand = ShellCommandAnalysis;
@@ -50,7 +54,19 @@ export interface PreflightSensitivePath {
   readonly isExecutedScript?: boolean;
 }
 
+export interface ShellOperationFact {
+  readonly operation: import("../shell/analysis/types.js").ShellPathOperation;
+  readonly original: string;
+  readonly absolutePath: string;
+  readonly lexical: string;
+  readonly cwd: string;
+  readonly inside: boolean;
+  readonly sensitive: readonly import("./denylist.js").SensitiveHit[];
+}
 export interface PreflightResult {
+  readonly operations?: readonly ShellOperationFact[];
+  readonly git?: readonly import("./git.js").GitTarget[];
+
   readonly shellKind: ShellKind;
   readonly commands: readonly PreflightCommand[];
   readonly internalPaths: readonly PreflightInternalPath[];
@@ -63,7 +79,12 @@ export interface PreflightResult {
 }
 
 export interface SandboxPreflightInput {
-  readonly files?: Pick<PathQueries, "targetPath" | "stat" | "paths">;
+  readonly readGit?: import("./git.js").GitReader;
+  readonly env?: Record<string, string>;
+  readonly files?: Pick<
+    PathQueries,
+    "targetPath" | "stat" | "paths" | "id" | "sensitiveLocations"
+  >;
   readonly command: string;
   readonly shellKind: ShellKind;
   readonly sessionRoots?: readonly TrustedRoot[];
@@ -72,7 +93,12 @@ export interface SandboxPreflightInput {
 }
 
 export interface SandboxShellAnalysisPreflightInput {
-  readonly files?: Pick<PathQueries, "targetPath" | "stat" | "paths">;
+  readonly readGit?: import("./git.js").GitReader;
+  readonly env?: Record<string, string>;
+  readonly files?: Pick<
+    PathQueries,
+    "targetPath" | "stat" | "paths" | "id" | "sensitiveLocations"
+  >;
   readonly shellAnalysis: ShellAnalysisResult;
   readonly sessionRoots?: readonly TrustedRoot[];
   readonly trustedRoots?: readonly string[];

@@ -42,10 +42,11 @@ async function verifyExistingTarget(
 }
 
 export async function verifiedToolResultsRoot(
-  environment: Pick<ToolExecutionEnvironment, "trustedRoots">,
+  environment: Pick<ToolExecutionEnvironment, "trustedRoots" | "fs">,
   target: string,
 ): Promise<string | undefined> {
   try {
+    if (environment.fs.id !== "local") return undefined;
     const root = await verifyToolResultsDirectory(environment);
     await verifyExistingTarget(root, target);
     return root;
@@ -58,6 +59,7 @@ export function createToolResultsReadEnvironment(
   environment: ToolExecutionEnvironment,
   root: string,
 ): ToolExecutionEnvironment {
+  if (environment.fs.id !== "local") changed();
   let identity: { path: string; dev: number; ino: number } | undefined;
   function resolve(input: string): string {
     const target = resolveToolPath(

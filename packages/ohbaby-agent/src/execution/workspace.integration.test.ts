@@ -293,6 +293,7 @@ it("T4 checks image identity and size on the target and saves only the snapshot 
 
 it("T6 streams target matches, file summaries and paths without spawning local ripgrep", async () => {
   const search: WorkspaceSearch = {
+    supportsFilter: true,
     grep(input) {
       expect(input.fileOnly).toBe(true);
       expect(input.cwd).toBe(workdir);
@@ -377,6 +378,7 @@ it.each(["grep", "glob"])(
       throw new Error("Cancellation did not reach the target");
     };
     const search: WorkspaceSearch = {
+      supportsFilter: true,
       grep(input) {
         input.onMatch({
           path: "only.txt",
@@ -556,6 +558,7 @@ it.each([
       const keys = vi.spyOn(files, "resourcePath");
       const publish = vi.spyOn(files, "writeAtomic");
       const search: WorkspaceSearch = {
+        supportsFilter: true,
         async grep(input) {
           expect(input.cwd).toBe(workdir);
           expect(input.target).toBe(target);

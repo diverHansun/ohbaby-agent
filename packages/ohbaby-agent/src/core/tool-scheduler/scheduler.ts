@@ -248,13 +248,7 @@ function isOutsideTrustedEnvironment(
   resolvedPath: string,
 ): boolean {
   const roots = environment.trustedRoots?.() ?? [];
-  if (isSessionSystemPath(roots, resolvedPath)) {
-    return !roots.some(
-      (root) =>
-        root.kind === "external-read-approved" &&
-        containsOrEqualPath(root.path, resolvedPath, environment.fs?.paths),
-    );
-  }
+  if (isSessionSystemPath(roots, resolvedPath)) return true;
   if (environment.containsTrustedPath?.(resolvedPath) === true) {
     return false;
   }
@@ -269,8 +263,7 @@ function isWriteTrustedRootKind(kind: string): boolean {
   return (
     kind === "session-scratch" ||
     kind === "workspace" ||
-    kind === "skill-output" ||
-    kind === "external-write-approved"
+    kind === "skill-output"
   );
 }
 
@@ -296,13 +289,7 @@ export function isOutsideWriteTrustedEnvironment(
   resolvedPath: string,
 ): boolean {
   const roots = environment.trustedRoots?.() ?? [];
-  if (isSessionSystemPath(roots, resolvedPath)) {
-    return !roots.some(
-      (root) =>
-        root.kind === "external-write-approved" &&
-        containsOrEqualPath(root.path, resolvedPath, environment.fs?.paths),
-    );
-  }
+  if (isSessionSystemPath(roots, resolvedPath)) return true;
   if (
     !isOutsideWorkdir(environment.workdir, resolvedPath, environment.fs?.paths)
   )
@@ -616,20 +603,6 @@ function createExternalWriteEnvironment(
       return environment.resolvePathForWrite(inputPath);
     },
   };
-}
-
-function trustedRootFromExternalPath(pathFact: PreflightExternalPath): string {
-  const globMatch = /^(.*[\\/])\*\*$/u.exec(pathFact.askPattern);
-  if (!globMatch) {
-    return path.resolve(path.dirname(pathFact.absolutePath));
-  }
-  const directory = globMatch[1];
-  const root = path.parse(path.resolve(directory)).root;
-  const withoutTrailingSeparator =
-    directory.length > root.length
-      ? directory.replace(/[\\/]+$/u, "")
-      : directory;
-  return path.resolve(withoutTrailingSeparator);
 }
 
 export function createToolScheduler(
@@ -1194,7 +1167,7 @@ export function createToolScheduler(
       readonly shellAnalysis?: ShellAnalysisResult;
       readonly category?: ToolCategory;
       readonly metadata?: Record<string, unknown>;
-      readonly onResponse?: (response: PermissionResponse) => Promise<void>;
+
       readonly reason?: string;
       readonly toolName?: string;
     } = {},
@@ -1261,7 +1234,6 @@ export function createToolScheduler(
       });
     }
 
-    await input.onResponse?.(response);
     return null;
   }
 
@@ -1351,16 +1323,6 @@ export function createToolScheduler(
     if (!controller) {
       return makeCancelledResult(call);
     }
-    async function trustExternalPath(
-      externalPath: PreflightExternalPath,
-    ): Promise<void> {
-      await context.environment?.trustPath?.({
-        kind: "external-approved",
-        path: trustedRootFromExternalPath(externalPath),
-        source: "external_directory_shell",
-      });
-    }
-
     for (const externalPath of uniqueExternalPaths(preflight.externalPaths)) {
       if (isCancelled(call) || controller.signal.aborted) {
         return makeCancelledResult(call);
@@ -1405,10 +1367,6 @@ export function createToolScheduler(
         });
       }
       if (decision.type === "allow") {
-        // FullAccess authorizes this call without remembering directory trust.
-        if (permissionSnapshot.level !== "full-access") {
-          await trustExternalPath(externalPath);
-        }
         continue;
       }
 
@@ -1416,11 +1374,7 @@ export function createToolScheduler(
         category: "dangerous",
         metadata: { preflight },
         shellAnalysis: context.shellAnalysis,
-        onResponse: async (response) => {
-          if (response === "always") {
-            await trustExternalPath(externalPath);
-          }
-        },
+
         reason: `External path access requires confirmation: ${externalPath.absolutePath}`,
         toolName: "external_directory_shell",
       });
@@ -1493,6 +1447,7 @@ export function createToolScheduler(
     return null;
   }
 
+  // TODO(2A-B2): replace legacy external approvals with Permission execution scopes.
   async function confirmExternalReadPermission(
     call: ToolCall,
     context: ToolPermissionContext,
@@ -1524,14 +1479,6 @@ export function createToolScheduler(
       path: externalPath.absolutePath,
       pattern: externalPath.askPattern,
     };
-
-    async function trustExternalReadPath(): Promise<void> {
-      await context.environment?.trustPath?.({
-        kind: "external-read-approved",
-        path: trustedRootFromExternalPath(externalPath),
-        source: "external_directory_read",
-      });
-    }
 
     let decision: PermissionDecision;
     try {
@@ -1573,11 +1520,7 @@ export function createToolScheduler(
 
     return confirmPermission(call, decision, params, {
       category: "dangerous",
-      onResponse: async (response) => {
-        if (response === "always") {
-          await trustExternalReadPath();
-        }
-      },
+
       reason: `External path access requires confirmation: ${externalPath.absolutePath}`,
       toolName: "external_directory_read",
     });
@@ -1615,14 +1558,6 @@ export function createToolScheduler(
       pattern: externalPath.askPattern,
     };
 
-    async function trustExternalWritePath(): Promise<void> {
-      await context.environment?.trustPath?.({
-        kind: "external-write-approved",
-        path: trustedRootFromExternalPath(externalPath),
-        source: "external_directory_write",
-      });
-    }
-
     const permissionSnapshot = permissionState.getState(call.sessionId);
     let decision: PermissionDecision;
     try {
@@ -1659,20 +1594,12 @@ export function createToolScheduler(
       });
     }
     if (decision.type === "allow") {
-      // FullAccess authorizes this call without remembering directory trust.
-      if (permissionSnapshot.level !== "full-access") {
-        await trustExternalWritePath();
-      }
       return null;
     }
 
     return confirmPermission(call, decision, params, {
       category: "dangerous",
-      onResponse: async (response) => {
-        if (response === "always") {
-          await trustExternalWritePath();
-        }
-      },
+
       reason: `External write path access requires confirmation: ${externalPath.absolutePath}`,
       toolName: "external_directory_write",
     });

@@ -45,3 +45,18 @@ export type {
 } from "./types.js";
 export type { NormalizedSandboxScope } from "./scope.js";
 export type { TrustedRoot, TrustedRootKind } from "./trusted-roots.js";
+export {
+  sensitiveResources,
+  classifyResources,
+  type SensitiveHit,
+  type SensitiveResources,
+  type SensitiveLocations,
+} from "./denylist.js";
+export { searchFilter, type SearchScope, type SearchFilter } from "./search.js";
+export {
+  inspectGit,
+  redactGit,
+  type GitQuery,
+  type GitReader,
+  type GitTarget,
+} from "./git.js";

@@ -722,9 +722,6 @@ it.each(["external_directory_read", "external_directory"])(
   async (tool) => {
     const { records, marker, call, sandbox, policy } = await ownerFixture();
     try {
-      const lease = await sandbox.acquire("owner");
-      await lease.trustPath({ kind: "external-read-approved", path: records });
-      await lease.release();
       for (const suffix of [
         "-other/**",
         "/**/private/*.txt",

@@ -4771,6 +4771,7 @@ export function createInProcessUiBackendClient(
       runIds: cut.runIds,
     };
   }
+  // TODO(2A-B2): remove legacy ordinary-file hash previews when confirmation is wired.
   async function rewindAccess(
     runtime: UiRuntimeComposition,
     sessionId: string,
@@ -4850,6 +4851,7 @@ export function createInProcessUiBackendClient(
               cut.undo.files,
               cut.rows,
               access,
+              false,
             );
             guard();
             return applyFilePlan(
@@ -5078,6 +5080,7 @@ export function createInProcessUiBackendClient(
                   db,
                   rewindScope(cut),
                   access,
+                  false,
                 );
                 if (
                   preview.planHash !== input.planHash ||
@@ -7254,6 +7257,7 @@ export function createInProcessUiBackendClient(
           db,
           rewindScope(cut),
           await rewindAccess(runtime, input.sessionId),
+          false,
         )
       ).preview;
     },
@@ -7271,6 +7275,7 @@ export function createInProcessUiBackendClient(
           cut.undo.files,
           cut.rows,
           await rewindAccess(runtime, sessionId),
+          false,
         );
         return { available: true };
       } catch (error) {

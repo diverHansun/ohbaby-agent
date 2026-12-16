@@ -409,6 +409,62 @@ export async function analyzeShellCommand(
             reasons.add("Wrapper changes the execution cwd.");
           const facts = extractShellPathFacts({ root, tokens: safe.tokens });
           const paths = [...facts.pathArgs];
+          const operations: {
+            original: string;
+            operation: import("./types.js").ShellPathOperation;
+          }[] = paths.map((original, index) => ({
+            original,
+            operation:
+              original === facts.executedScript
+                ? "execute"
+                : facts.downloadTargets?.includes(original) ||
+                    [
+                      "tee",
+                      "touch",
+                      "rm",
+                      "rmdir",
+                      "mkdir",
+                      "mv",
+                      "move",
+                      "chmod",
+                      "chown",
+                      "set-content",
+                      "add-content",
+                      "remove-item",
+                      "new-item",
+                    ].includes(root) ||
+                    (["cp", "copy", "copy-item"].includes(root) &&
+                      index === paths.length - 1)
+                  ? "write"
+                  : "read",
+          }));
+          if (facts.executedScript && !paths.includes(facts.executedScript))
+            operations.unshift({
+              original: facts.executedScript,
+              operation: "execute",
+            });
+          if (["pnpm", "npm", "yarn", "bun"].includes(root))
+            operations.push({ original: ".", operation: "execute" });
+          const gitEnvironment: Record<string, string> = {};
+          if (root === "git") {
+            const assignments = [
+              ...namedChildren(node)
+                .filter((n) => n.type === "variable_assignment")
+                .map((n) => n.text),
+              ...rawTokens.slice(0, rawTokens.length - effective.tokens.length),
+            ];
+            for (const value of assignments) {
+              const match = /^(GIT_\w+|HOME|XDG_CONFIG_HOME)=(.*)$/u.exec(
+                value,
+              );
+              if (match)
+                gitEnvironment[match[1]] = match[2].replace(
+                  /^(['"])(.*)\1$/u,
+                  "$2",
+                );
+            }
+          }
+
           const redirectNodes = [
             ...redirects,
             ...node
@@ -478,8 +534,13 @@ export async function analyzeShellCommand(
                     child.type === "file_redirection_operator" &&
                     child.text.includes(">"),
                 ));
-            if (target !== undefined) paths.push(target);
-            else if (targetNode)
+            if (target !== undefined) {
+              paths.push(target);
+              operations.push({
+                original: target,
+                operation: redirect.text.includes(">") ? "write" : "read",
+              });
+            } else if (targetNode)
               reasons.add("Redirection destination is dynamic.");
           }
           if (
@@ -502,6 +563,8 @@ export async function analyzeShellCommand(
             reasons.add("Directory change cannot be determined reliably.");
           commands.push({
             source: node.text,
+            operations,
+            ...(root === "git" ? { gitEnvironment } : {}),
             tokens: effective.tokens,
             root,
             ...facts,

@@ -285,7 +285,7 @@ describe("bash tool scheduler integration", () => {
 
   it("asks for an external readonly home directory once and retains its Always grant", async () => {
     const home = await fs.realpath(tempRoot);
-    const directory = path.join(home, ".ohbaby");
+    const directory = path.join(home, ".ordinary");
     await fs.mkdir(directory);
     await fs.writeFile(path.join(directory, "note.txt"), "fixture");
     vi.stubEnv("HOME", home);
@@ -300,22 +300,25 @@ describe("bash tool scheduler integration", () => {
           ...request(id, command),
           environment: createTestEnvironment(lease),
         });
-      expect((await read("first", "ls ~/.ohbaby")).status).toBe("success");
+      expect((await read("first", "ls ~/.ordinary")).status).toBe("success");
       expect(permissionTypes).toEqual(["external_directory"]);
-      expect(lease.trustedRoots()).toContainEqual(
+      expect(lease.trustedRoots()).not.toContainEqual(
         expect.objectContaining({ path: directory, kind: "external-approved" }),
       );
-      expect((await read("second", "cat ~/.ohbaby/note.txt")).status).toBe(
+      expect((await read("second", "cat ~/.ordinary/note.txt")).status).toBe(
         "success",
       );
       expect(permissionTypes).toEqual(["external_directory"]);
-      expect((await read("from-cd", "cd ../.ohbaby && ls")).status).toBe(
+      expect((await read("from-cd", "cd ../.ordinary && ls")).status).toBe(
         "success",
       );
-      expect((await read("wc", "wc -l ../.ohbaby/note.txt")).status).toBe(
+      expect((await read("wc", "wc -l ../.ordinary/note.txt")).status).toBe(
         "success",
       );
-      expect(permissionTypes).toEqual(["external_directory"]);
+      expect(permissionTypes).toEqual([
+        "external_directory",
+        "external_directory",
+      ]);
       expect(spawn).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllEnvs();

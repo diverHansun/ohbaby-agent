@@ -215,7 +215,7 @@ describe("Sandbox path boundaries", () => {
       expect(() => controlled.resolvePath(root)).toThrow();
       await expect(controlled.resolvePathForExisting(root)).rejects.toThrow();
       await expect(
-        verifiedToolResultsRoot(lease, root),
+        verifiedToolResultsRoot(createTestEnvironment(lease), root),
       ).resolves.toBeUndefined();
     } finally {
       await lease.release();
@@ -227,6 +227,7 @@ describe("Sandbox path boundaries", () => {
     const dir = path.join(storage, "tool-results");
     await fs.mkdir(dir);
     const environment = {
+      fs: createTestEnvironment({ workdir: storage }).fs,
       trustedRoots: (): readonly TrustedRoot[] => [
         { kind: "session-storage", path: storage },
       ],

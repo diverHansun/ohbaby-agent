@@ -207,10 +207,6 @@ it("requires read approval to share an exported SQLite report with root and sibl
     );
     for (const environment of [parent, sibling]) {
       // Reading wider directories or granting ordinary tool approval cannot grant system writes.
-      await environment.trustPath({
-        kind: "external-read-approved",
-        path: home,
-      });
       await environment.trustPath({ kind: "skill-output", path: home });
       for (const tool of ["write", "edit", "bash"])
         policy.state.addSessionRule(environment.sessionId, {

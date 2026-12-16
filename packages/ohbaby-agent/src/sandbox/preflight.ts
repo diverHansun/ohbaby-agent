@@ -1,3 +1,5 @@
+import { inspectGit, redactGit, type GitTarget } from "./git.js";
+import type { ShellOperationFact } from "./types.js";
 import {
   externalPermissionAskPattern,
   localPathQueries,
@@ -9,7 +11,11 @@ import {
 import { resolveAnalyzedPath } from "../shell/preflight.js";
 import { isSessionSystemPath } from "./trusted-roots.js";
 import { classifySandboxPath } from "./boundary.js";
-import { classifyDenylistedPath, classifySensitivePath } from "./denylist.js";
+import {
+  classifyDenylistedPath,
+  classifyResources,
+  sensitiveResources,
+} from "./denylist.js";
 import type {
   PreflightCommand,
   PreflightDenylistHit,
@@ -36,6 +42,7 @@ function maxDanger(
 
 interface CommandPathFact {
   readonly original: string;
+  readonly operation?: ShellOperationFact["operation"];
   readonly isExecutedScript?: boolean;
 }
 
@@ -46,6 +53,12 @@ function toPreflightCommand(command: ShellCommandAnalysis): PreflightCommand {
 function commandPathFacts(
   command: ShellCommandAnalysis,
 ): readonly CommandPathFact[] {
+  if (command.operations)
+    return command.operations.map((f) => ({
+      ...f,
+      isExecutedScript:
+        f.operation === "execute" && f.original === command.executedScript,
+    }));
   const facts: CommandPathFact[] = [];
   const seen = new Set<string>();
   if (command.executedScript) {
@@ -69,6 +82,10 @@ export async function preflightSandboxShellAnalysis(
   input: SandboxShellAnalysisPreflightInput,
 ): Promise<PreflightResult> {
   const files = input.files ?? localPathQueries;
+  const resources = await sensitiveResources(
+    files,
+    input.sessionRoots ?? [{ kind: "workspace", path: input.workdir }],
+  );
   const commands = input.shellAnalysis.commands.map(toPreflightCommand);
   const internalPaths: PreflightInternalPath[] = [];
   const externalPaths: PreflightExternalPath[] = [];
@@ -83,9 +100,37 @@ export async function preflightSandboxShellAnalysis(
   ];
   let overallDanger: PreflightCommand["danger"] = "readonly";
 
+  const git: GitTarget[] = [];
+  const operations: ShellOperationFact[] = [];
+  const reasons = new Set(input.shellAnalysis.incompleteReasons);
+  let changed = false;
   for (const command of commands) {
+    const cwd = resolveAnalyzedPath(
+      command,
+      ".",
+      input.workdir,
+      input.shellAnalysis.shellKind,
+      files.paths,
+    );
+    const facts = [...commandPathFacts(command)];
+    if (command.root === "git") {
+      const target = await inspectGit(
+        command,
+        cwd ?? input.workdir,
+        files,
+        input.readGit,
+        input.env,
+      );
+      git.push(target);
+      if (changed || !target.complete)
+        reasons.add("Git repository or effective target cannot be guaranteed.");
+      for (const original of target.localPaths)
+        facts.push({ original, operation: "write" });
+    }
+    changed ||= command.danger !== "readonly" && !command.cdTarget;
+
     overallDanger = maxDanger(overallDanger, command.danger);
-    for (const fact of commandPathFacts(command)) {
+    for (const fact of facts) {
       const resolvedPath = resolveAnalyzedPath(
         command,
         fact.original,
@@ -94,13 +139,30 @@ export async function preflightSandboxShellAnalysis(
         files.paths,
       );
       if (!resolvedPath) {
+        reasons.add("Unresolved operation target");
         continue;
       }
       const absolutePath = await files.targetPath(resolvedPath);
 
+      operations.push({
+        operation:
+          fact.operation ?? (fact.isExecutedScript ? "execute" : "read"),
+        original: fact.original,
+        absolutePath,
+        lexical: resolvedPath,
+        cwd: cwd ?? input.workdir,
+        inside:
+          !isSessionSystemPath(input.sessionRoots ?? [], absolutePath) &&
+          classifySandboxPath({
+            absolutePath,
+            trustedRoots,
+            paths: files.paths,
+          }) === "inside",
+        sensitive: classifyResources(resources, resolvedPath, absolutePath),
+      });
       const reason =
-        classifyDenylistedPath(resolvedPath) ??
-        classifyDenylistedPath(absolutePath);
+        classifyDenylistedPath(resolvedPath, files.paths) ??
+        classifyDenylistedPath(absolutePath, files.paths);
       if (reason) {
         denylistHits.push({
           absolutePath,
@@ -111,9 +173,11 @@ export async function preflightSandboxShellAnalysis(
         continue;
       }
 
-      const sensitiveReason =
-        classifySensitivePath(resolvedPath) ??
-        classifySensitivePath(absolutePath);
+      const sensitiveReason = classifyResources(
+        resources,
+        resolvedPath,
+        absolutePath,
+      )[0]?.reason;
       if (sensitiveReason) {
         sensitivePaths.push({
           absolutePath,
@@ -125,15 +189,7 @@ export async function preflightSandboxShellAnalysis(
       }
 
       if (
-        (isSessionSystemPath(input.sessionRoots ?? [], absolutePath) &&
-          !(input.sessionRoots ?? []).some(
-            (root) =>
-              root.kind === "external-approved" &&
-              classifySandboxPath({
-                absolutePath,
-                trustedRoots: [root.path],
-              }) === "inside",
-          )) ||
+        isSessionSystemPath(input.sessionRoots ?? [], absolutePath) ||
         classifySandboxPath({
           absolutePath,
           trustedRoots,
@@ -158,13 +214,26 @@ export async function preflightSandboxShellAnalysis(
   }
 
   return {
-    commands,
+    commands: commands.map((c) =>
+      c.root === "git"
+        ? {
+            ...c,
+            source: redactGit(c.source),
+            tokens: c.tokens.map(redactGit),
+            gitEnvironment: undefined,
+          }
+        : c,
+    ),
+    git,
+    operations,
     denylistHits,
     externalPaths,
     internalPaths,
     overallDanger,
-    completeness: input.shellAnalysis.completeness,
-    incompleteReasons: input.shellAnalysis.incompleteReasons,
+    completeness: reasons.size
+      ? "incomplete"
+      : input.shellAnalysis.completeness,
+    incompleteReasons: [...reasons],
     sensitivePaths,
     shellKind: input.shellAnalysis.shellKind,
   };
@@ -181,6 +250,8 @@ export async function preflightSandboxCommand(
   );
   return preflightSandboxShellAnalysis({
     files: input.files,
+    readGit: input.readGit,
+    env: input.env,
     sessionRoots: input.sessionRoots,
     shellAnalysis: shell,
     trustedRoots: input.trustedRoots,

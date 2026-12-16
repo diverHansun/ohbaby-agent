@@ -270,7 +270,7 @@ it("T1 keeps injected queries local to a lease, including initial and remembered
       path.join(root, "missing"),
     );
     await selected.trustPath({
-      kind: "external-read-approved",
+      kind: "active-skill",
       path: path.join(root, "remember"),
     });
     expect(calls).toContain(path.join(root, "remember"));
@@ -283,9 +283,7 @@ it("T1 keeps injected queries local to a lease, including initial and remembered
     }
     expect(calls).toHaveLength(count);
     expect(
-      other
-        .trustedRoots()
-        .some((item) => item.kind === "external-read-approved"),
+      other.trustedRoots().some((item) => item.kind === "active-skill"),
     ).toBe(false);
   } finally {
     await Promise.all([selected.release(), local.release(), other.release()]);

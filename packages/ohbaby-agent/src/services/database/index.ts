@@ -484,3 +484,6 @@ export function withTransaction<T>(
 ): Promise<T> {
   return runWriteTransaction(getDatabase(), operation);
 }
+export function activeDatabasePath(): string {
+  return currentPath ?? resolveDatabasePath();
+}

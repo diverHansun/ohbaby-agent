@@ -129,6 +129,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       shellAnalysis,
     });
     const sandboxPreflight = await preflightSandboxShellAnalysis({
+      readGit: (context.environment ?? localExecution).process.readGit,
+      env: commandContext.env,
       files: context.environment?.fs,
       shellAnalysis,
       workdir: commandContext.cwd,

@@ -1,7 +1,14 @@
 import type { ShellCommandClass } from "../command-classifier.js";
 import type { ShellKind } from "../preflight.js";
 
+export type ShellPathOperation = "read" | "write" | "execute";
 export interface ShellCommandAnalysis {
+  readonly operations?: readonly {
+    original: string;
+    operation: ShellPathOperation;
+  }[];
+  readonly gitEnvironment?: Readonly<Record<string, string>>;
+
   readonly source: string;
   readonly tokens: readonly string[];
   readonly root: string;

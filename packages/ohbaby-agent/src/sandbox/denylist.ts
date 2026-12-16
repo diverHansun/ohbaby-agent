@@ -1,13 +1,15 @@
-import os from "node:os";
-import path from "node:path";
+import {
+  localPaths,
+  pathFor,
+  pathKey,
+  type TargetPaths,
+  type PathQueries,
+} from "../utils/path-canonicalize.js";
 import type { DenylistReason } from "./types.js";
+import { containsOrEqualPath } from "./boundary.js";
+import { isSessionSystemPath, type TrustedRoot } from "./trusted-roots.js";
 
-const SENSITIVE_DIR_REASONS = new Map<string, DenylistReason>([
-  [".aws", "aws-credentials"],
-  [".gnupg", "gnupg-dir"],
-  [".ssh", "ssh-key-dir"],
-]);
-const SHELL_RC_FILES = new Set([
+const startup = new Set([
   ".bash_profile",
   ".bashrc",
   ".profile",
@@ -15,62 +17,152 @@ const SHELL_RC_FILES = new Set([
   ".zshrc",
   "microsoft.powershell_profile.ps1",
 ]);
-const SAFE_ENV_TEMPLATE_FILES = new Set([
+const templates = new Set([
   ".env.defaults",
   ".env.example",
   ".env.sample",
   ".env.template",
 ]);
-
-function pathSegments(inputPath: string): readonly string[] {
-  return path
-    .resolve(inputPath)
-    .split(/[\\/]+/u)
-    .map((segment) => segment.toLowerCase())
-    .filter(Boolean);
+const directories = [
+  [".ssh", "ssh-key-dir"],
+  [".aws", "aws-credentials"],
+  [".gnupg", "gnupg-dir"],
+] as const;
+export interface SensitiveLocations {
+  readonly config?: string;
+  readonly data?: string;
+  readonly database?: string;
+  readonly credentials?: readonly string[];
+  readonly projectConfigs?: readonly string[];
 }
-
-function isEnvFile(basename: string): boolean {
-  return (
-    basename === ".env" ||
-    (basename.startsWith(".env.") && !SAFE_ENV_TEMPLATE_FILES.has(basename))
-  );
+export interface SensitiveHit {
+  readonly reason: DenylistReason;
+  readonly basis: "original" | "realpath";
+  readonly path: string;
 }
-
-function isPrivateKeyFile(basename: string): boolean {
-  return basename.endsWith(".pem") || basename.endsWith(".key");
-}
-
 export function classifyDenylistedPath(
-  absolutePath: string,
+  value: string,
+  rules: TargetPaths = localPaths,
 ): DenylistReason | undefined {
-  const home = os.homedir();
-  if (!pathSegments(absolutePath).includes(path.basename(home).toLowerCase())) {
-    return undefined;
+  return directories.find(([name]) =>
+    containsOrEqualPath(pathFor(rules).join(rules.home, name), value, rules),
+  )?.[1];
+}
+export function classifySensitivePath(
+  value: string,
+  rules: TargetPaths = localPaths,
+): DenylistReason | undefined {
+  const name = pathFor(rules).basename(value).toLowerCase();
+  if ((name === ".env" || name.startsWith(".env.")) && !templates.has(name))
+    return "env-file";
+  if (name.endsWith(".pem") || name.endsWith(".key")) return "private-key";
+  if (startup.has(name)) return "shell-rc";
+  if ([".netrc", ".npmrc", ".git-credentials", "kubeconfig"].includes(name))
+    return "credential";
+  return undefined;
+}
+export interface SensitiveResources {
+  readonly paths: TargetPaths;
+  readonly roots: readonly TrustedRoot[];
+  readonly trees: readonly [string, DenylistReason][];
+  readonly files: ReadonlyMap<string, DenylistReason>;
+}
+/** Resolve configured aliases once per check. Never inspect file contents. */
+export async function sensitiveResources(
+  fs: Pick<PathQueries, "paths" | "targetPath" | "id" | "sensitiveLocations">,
+  roots: readonly TrustedRoot[] = [],
+  locations = fs.sensitiveLocations?.() ?? {},
+): Promise<SensitiveResources> {
+  const paths = fs.paths,
+    p = pathFor(paths);
+  const trees: [string, DenylistReason][] = [];
+  const files = new Map<string, DenylistReason>();
+  const add = async (
+    value: string,
+    reason: DenylistReason,
+    tree = false,
+  ): Promise<void> => {
+    for (const name of new Set([value, await fs.targetPath(value)])) {
+      if (tree) trees.push([name, reason]);
+      else files.set(pathKey(name, paths), reason);
+    }
+  };
+  if (locations.config) await add(locations.config, "ohbaby-config", true);
+  if (locations.data) await add(locations.data, "ohbaby-data", true);
+  if (locations.database && locations.database !== ":memory:") {
+    for (const base of new Set([
+      locations.database,
+      await fs.targetPath(locations.database),
+    ]))
+      for (const suffix of ["", "-wal", "-shm", "-journal"])
+        await add(base + suffix, "ohbaby-data");
   }
-  for (const segment of pathSegments(absolutePath)) {
-    const reason = SENSITIVE_DIR_REASONS.get(segment);
-    if (reason) {
-      return reason;
+  for (const value of locations.projectConfigs ?? [])
+    await add(value, "ohbaby-config");
+  for (const root of roots) {
+    if (root.kind === "workspace")
+      trees.push([p.join(root.path, ".ohbaby"), "ohbaby-config"]);
+    if (
+      fs.id === "local" &&
+      (root.kind === "sessions" || root.kind === "session-storage")
+    )
+      trees.push([root.path, "session-data"]);
+  }
+  for (const [name, reason] of directories) {
+    const dir = p.join(paths.home, name);
+    trees.push([dir, reason]);
+    if (fs.sensitiveLocations) await add(dir, reason, true);
+  }
+  for (const name of [
+    ".config/gh/hosts.yml",
+    ".docker/config.json",
+    ".kube/config",
+    ".netrc",
+    ".npmrc",
+    ".git-credentials",
+  ]) {
+    const value = p.join(paths.home, name);
+    files.set(pathKey(value, paths), "credential");
+    if (fs.sensitiveLocations) await add(value, "credential");
+  }
+  for (const value of locations.credentials ?? [])
+    await add(value, "credential");
+  return { paths, roots, trees, files };
+}
+export function classifyResources(
+  resources: SensitiveResources,
+  original: string,
+  realpath: string,
+): SensitiveHit[] {
+  const { paths, roots, trees, files } = resources;
+  const hits: SensitiveHit[] = [];
+  for (const basis of ["original", "realpath"] as const) {
+    const path = basis === "original" ? original : realpath;
+    if (basis === "realpath" && original === realpath) continue;
+    const add = (reason?: DenylistReason): void => {
+      if (reason && !hits.some((h) => h.reason === reason && h.basis === basis))
+        hits.push({ reason, basis, path });
+    };
+    add(classifySensitivePath(path, paths));
+    add(files.get(pathKey(path, paths)));
+    const system = isSessionSystemPath(roots, path);
+    const exception =
+      !system &&
+      roots.some(
+        (r) =>
+          ["active-skill", "session-scratch", "skill-output"].includes(
+            r.kind,
+          ) && containsOrEqualPath(r.path, path, paths),
+      );
+    for (const [dir, reason] of trees) {
+      if (!containsOrEqualPath(dir, path, paths)) continue;
+      if (
+        exception &&
+        ["ohbaby-config", "ohbaby-data", "session-data"].includes(reason)
+      )
+        continue;
+      add(reason);
     }
   }
-
-  return undefined;
-}
-
-export function classifySensitivePath(
-  absolutePath: string,
-): DenylistReason | undefined {
-  const basename = path.basename(absolutePath).toLowerCase();
-  if (isEnvFile(basename)) {
-    return "env-file";
-  }
-  if (isPrivateKeyFile(basename)) {
-    return "private-key";
-  }
-  if (SHELL_RC_FILES.has(basename)) {
-    return "shell-rc";
-  }
-
-  return undefined;
+  return hits;
 }

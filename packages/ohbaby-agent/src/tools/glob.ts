@@ -1,3 +1,4 @@
+import { searchFilter } from "../sandbox/search.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
   Tool,
@@ -63,8 +64,12 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
           await environment.resolvePathForExisting(inputPath);
         if (!(await environment.fs.stat(resolvedPath)).isDirectory())
           throw new ToolParameterError("Glob search root must be a directory.");
+        const filter = await searchFilter(environment, resolvedPath);
+        if (filter && !environment.search.supportsFilter)
+          throw new Error("Target cannot enforce search scope");
         const matches: string[] = [];
         const scan = await environment.search.glob({
+          filter,
           cwd: resolvedPath,
           pattern,
           includeIgnored: getBooleanParam(params, "include_ignored", false),
@@ -101,7 +106,8 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
         return persistDisplayedOutput({
           context,
           content,
-          notice,
+          notice:
+            notice + (filter.restricted ? "\nRestricted search scope." : ""),
           metadata: (displayLimited) => ({
             count: matches.length,
             truncated: !scanComplete,

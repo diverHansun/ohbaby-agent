@@ -128,8 +128,47 @@ export function extractShellPathFacts(
   const scripted = execution.executedScript ?? directScript;
   if (root === "git") {
     for (const value of gitGlobalPathArgs(args)) add(value);
-    for (const value of normalizeGitArgs(args))
-      if (looksLikePath(value)) add(value);
+    const [verb, ...rest] = normalizeGitArgs(args);
+    const separator = rest.indexOf("--");
+    if (separator >= 0 && !["push", "branch", "tag"].includes(verb))
+      for (const value of rest.slice(separator + 1)) add(value);
+    else if (
+      [
+        "add",
+        "rm",
+        "mv",
+        "restore",
+        "diff",
+        "status",
+        "ls-files",
+        "commit",
+      ].includes(verb)
+    ) {
+      for (let i = 0; i < rest.length; i++) {
+        const token = rest[i];
+        if (
+          [
+            "-m",
+            "--message",
+            "-C",
+            "-c",
+            "--author",
+            "--date",
+            "--source",
+            "-s",
+          ].includes(token)
+        ) {
+          i++;
+          continue;
+        }
+        if (token === "-F" || token === "--file") {
+          add(rest[++i]);
+          continue;
+        }
+        if (!token.startsWith("-") && (verb !== "diff" || looksLikePath(token)))
+          add(token);
+      }
+    } else if (verb === "worktree" && rest[0] === "add") add(rest[1]);
   } else if (DOWNLOADS.has(root)) {
     for (let i = 0; i < args.length; i += 1) {
       const token = args[i];
