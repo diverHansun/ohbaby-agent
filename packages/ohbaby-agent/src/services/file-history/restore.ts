@@ -166,6 +166,8 @@ async function checkTarget(
     )
       return item;
     if (item.noBackup) item.unavailable = "no-backup";
+    else if (location === "outside" && (item.target === null || !item.version))
+      item.unavailable = "unreadable";
     else if (item.target && !(await hasBlob(sessionId, item.target)))
       item.unavailable = "backup-lost";
     else if (item.version && Number(item.version[2]) > WRITE_MAX_BYTES)
@@ -198,7 +200,7 @@ export async function planRewindFiles(
     runIds: Iterable<string>;
   },
   access: RewindAccess,
-  metadataOnly = true,
+  metadataOnly: boolean | "authorized" = true,
 ): Promise<FilePlan> {
   const { sessionId, promptId, revision, promptIds } = scope;
   const { runs, rows } = rewindRecords(db, sessionId, scope.runIds);
@@ -216,11 +218,20 @@ export async function planRewindFiles(
     const target = {
       path,
       target: first.beforeHash,
-      noBackup: first.backupState === "none",
+      noBackup:
+        first.backupState === "none" ||
+        (first.beforeHash === null) !== (first.backupState === "absent"),
       expected: latest.afterHash,
     };
     checked.push(
-      await checkTarget(sessionId, target, access, buffer, false, metadataOnly),
+      await checkTarget(
+        sessionId,
+        target,
+        access,
+        buffer,
+        false,
+        metadataOnly === true,
+      ),
     );
   }
   const planHash = contentHash(
@@ -264,7 +275,7 @@ export async function planUndoFiles(
   log: readonly RewindFile[],
   rows: FileHistoryRow[],
   access: RewindAccess,
-  metadataOnly = true,
+  metadataOnly: boolean | "authorized" = true,
 ): Promise<PlanItem[]> {
   const targets = new Map<string, Target>();
   for (const entry of log)
@@ -280,6 +291,7 @@ export async function planUndoFiles(
     const prior = targets.get(row.path);
     if (
       row.backupState === "none" ||
+      (row.beforeHash === null) !== (row.backupState === "absent") ||
       (prior && prior.expected !== row.beforeHash) ||
       (last.get(row.path) ?? 0) >= row.id
     )
@@ -304,11 +316,11 @@ export async function planUndoFiles(
       access,
       buffer,
       true,
-      metadataOnly,
+      metadataOnly === true,
     );
     const recorded = log.find((entry) => entry.path === target.path);
     if (
-      item.metadataOnly &&
+      (item.metadataOnly || item.target === null) &&
       recorded?.afterVersion &&
       !last.has(target.path) &&
       JSON.stringify(recorded.afterVersion) !== JSON.stringify(item.version)
@@ -331,8 +343,10 @@ async function publishFile(
 ): Promise<FileVersion | undefined> {
   const bytes = target === null ? undefined : await readBlob(sessionId, target);
   // Backing up and loading content can yield while a parent is being replaced.
+  const location = await access(path);
   if (
-    (await inspect(path, await access(path))) !== (previous ? "file" : "absent")
+    ((!previous || target === null) && location !== "inside") ||
+    (await inspect(path, location)) !== (previous ? "file" : "absent")
   )
     throw new Error(`Path or access changed for ${path}`);
   if (bytes !== undefined)
@@ -370,7 +384,12 @@ export async function applyFilePlan<T>(
     const verifyAll = async () => {
       for (const item of candidates) {
         activePath = item.path;
-        if (item.sessionId !== sessionId || item.fsId !== "local")
+        if (
+          item.sessionId !== sessionId ||
+          item.fsId !== "local" ||
+          (item.target === null &&
+            (!item.version || item.expected !== item.current))
+        )
           throw rewindConflict();
         if (
           confirmed &&
@@ -378,14 +397,13 @@ export async function applyFilePlan<T>(
         )
           throw rewindConflict();
         if (
-          (item.sensitive?.length ||
-            (item.metadataOnly && (!item.target || !item.version))) &&
+          (item.sensitive?.length || !item.target || !item.version) &&
           !confirmed
         )
           throw rewindConflict();
         const location = await access(item.path);
         if (
-          (!item.target && location !== "inside") ||
+          ((!item.target || !item.version) && location !== "inside") ||
           (await inspect(item.path, location)) !==
             (item.version ? "file" : "absent") ||
           (await localFiles.targetPath(item.path)) !== item.realpath ||
@@ -410,7 +428,9 @@ export async function applyFilePlan<T>(
         if (item.metadataOnly)
           item.currentMode = (await hashFile(item.path)).mode;
         const saved = await storeBlob(sessionId, bytes);
-        releases.push(() => saved.release());
+        releases.push(() => {
+          saved.release();
+        });
       }
       if (item.target !== null) await readBlob(sessionId, item.target);
     }
@@ -441,7 +461,8 @@ export async function applyFilePlan<T>(
     for (const entry of log.reverse()) {
       const { path, beforeHash, afterHash, mode } = entry;
       try {
-        const item = candidates.find((item) => item.path === path)!;
+        const item = candidates.find((item) => item.path === path);
+        if (!item) throw rewindConflict();
         if (confirmed && !confirmed(item, "compensate"))
           throw new Error("Compensation unavailable");
         if (

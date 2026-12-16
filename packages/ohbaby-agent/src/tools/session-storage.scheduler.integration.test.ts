@@ -41,7 +41,13 @@ function approvals(tools = createBuiltinTools()): {
   bus.subscribe(PermissionEvent.Updated, ({ info }) => {
     requests.push(info);
     if (response === "cancel") manager.revokeBySession(info.sessionId, "test");
-    else manager.respond(info.sessionId, info.id, { type: response });
+    else
+      manager.respond(info.sessionId, info.id, {
+        type:
+          response === "always" && info.metadata.rememberable === false
+            ? "once"
+            : response,
+      });
   });
   const scheduler = createToolScheduler({
     bus,
@@ -123,7 +129,7 @@ it("lets a child tool persist into the registered owner root and read its genera
   }
 });
 
-it("read always authorizes only reads through both live roots and remembered rules after context rebuild", async () => {
+it("ordinary reads need no grant before or after context rebuild", async () => {
   const workspace = path.join(root, "workspace");
   const outside = path.join(root, "outside");
   await fs.mkdir(workspace);
@@ -156,6 +162,7 @@ it("read always authorizes only reads through both live roots and remembered rul
         scope: "session",
       });
     const count = policy.requests.length;
+    expect(count).toBe(0);
     expect((await run("read", { file_path: target })).status).toBe("success");
     expect(policy.requests).toHaveLength(count);
     policy.respond("reject");
@@ -182,9 +189,8 @@ it("read always authorizes only reads through both live roots and remembered rul
         ).status,
       ).toBe("rejected");
       expect((await run("bash", { command: `cat "${target}"` })).status).toBe(
-        "rejected",
+        "success",
       );
-      expect(policy.requests.at(-1)?.name).toBe("external_directory_shell");
       expect(await fs.readFile(target, "utf8")).toBe("original");
       expect((await run("read", { file_path: target })).status).toBe("success");
     }
@@ -248,7 +254,7 @@ it.each(["home", "ohbaby", "workspace"])(
       policy.respond("once");
       if (cwdKind === "workspace") {
         expect((await run("list", { path: home })).status).toBe("success");
-        expect(policy.requests.at(-1)?.name).toBe("external_directory_read");
+        expect(policy.requests).toHaveLength(0);
         policy.requests.length = 0;
       }
       await environment.trustPath({ kind: "skill-output", path: home });
@@ -269,9 +275,7 @@ it.each(["home", "ohbaby", "workspace"])(
           ).status,
         ).toBe(controlled ? "success" : "rejected");
         expect(policy.requests.map((request) => request.name)).toEqual(
-          controlled
-            ? []
-            : ["external_directory_read", "external_directory_read"],
+          controlled ? [] : ["read", "grep"],
         );
         const linked = path.join(scratch, `link_${String(next)}`);
         await fs.symlink(target, linked);
@@ -285,7 +289,7 @@ it.each(["home", "ohbaby", "workspace"])(
               })
             ).status,
           ).toBe("rejected");
-          expect(policy.requests.at(-1)?.name).toBe("external_directory_write");
+          expect(policy.requests.at(-1)?.name).toBe("write");
           expect(
             (
               await run("edit", {
@@ -298,7 +302,7 @@ it.each(["home", "ohbaby", "workspace"])(
           expect(
             (await run("bash", { command: `cat "${location}"` })).status,
           ).toBe("rejected");
-          expect(policy.requests.at(-1)?.name).toBe("external_directory_shell");
+          expect(policy.requests.at(-1)?.type).toBe("bash");
           expect(
             (await run("bash", { command: `echo changed > "${location}"` }))
               .status,
@@ -402,7 +406,10 @@ it("reuses explicit write approval only for that scope and honors a later deny e
     expect((await run("first", records)).status).toBe("success");
     const count = policy.requests.length;
     expect((await run("second", records)).status).toBe("success");
-    expect(policy.requests).toHaveLength(count);
+    expect(policy.requests).toHaveLength(count + 1);
+    expect(
+      policy.requests.every((i) => i.metadata.rememberable === false),
+    ).toBe(true);
     policy.respond("reject");
     expect(
       (await run("different", path.join(storage, "subagents"))).status,
@@ -432,7 +439,7 @@ it("shares task files between root and sibling scopes while another root remains
     initialTrustedRoots: (scope) =>
       Promise.resolve<readonly TrustPathInput[]>(
         scope.sessionId === "other"
-          ? []
+          ? [{ kind: "sessions", path: storage }]
           : [
               { kind: "session-storage", path: storage },
               { kind: "session-scratch", path: scratch },
@@ -505,7 +512,7 @@ it("shares task files between root and sibling scopes while another root remains
   }
 });
 
-it("shares read approvals for view_image and records a tool failure on a text-only model", async () => {
+it("reads ordinary external view_image without approval and records a tool failure on a text-only model", async () => {
   const workspace = path.join(root, "workspace");
   const storage = path.join(root, "owner");
   await fs.mkdir(workspace);
@@ -538,9 +545,7 @@ it("shares read approvals for view_image and records a tool failure on a text-on
     expect(path.dirname(result.media?.[0].path ?? "")).toBe(
       path.join(storage, "tool-results", "images"),
     );
-    expect(policy.requests.map((request) => request.name)).toEqual([
-      "external_directory_read",
-    ]);
+    expect(policy.requests).toHaveLength(0);
     const failed = await policy.scheduler.execute({
       ...call,
       callId: "second",
@@ -584,6 +589,9 @@ async function ownerFixture(): Promise<{
   const sandbox = createHostLocalSandboxManager(workspace, {
     initialTrustedRoots: ({ sessionId }) =>
       Promise.resolve([
+        ...(sessionId === "fork"
+          ? [{ kind: "sessions" as const, path: owner }]
+          : []),
         { kind: "session-storage", path: sessionId === "fork" ? fork : owner },
       ]),
   });
@@ -657,9 +665,7 @@ it("returns 100 correct owner, child and side-chat reads without external approv
     expect((await call("read", { file_path: marker }, "fork")).status).toBe(
       "rejected",
     );
-    expect(policy.requests.map((r) => r.name)).toEqual([
-      "external_directory_read",
-    ]);
+    expect(policy.requests.map((r) => r.name)).toEqual(["read"]);
   } finally {
     await sandbox.dispose();
   }
@@ -668,7 +674,7 @@ it("returns 100 correct owner, child and side-chat reads without external approv
 it("uses each builtin's consumed field for approval, deny and the omitted search root", async () => {
   const { marker, records, workspace, call, sandbox, policy } =
     await ownerFixture();
-  const outside = path.join(root, "outside");
+  const outside = path.join(root, ".env");
   try {
     await fs.mkdir(outside);
     await fs.writeFile(path.join(workspace, "local.txt"), "local");
@@ -697,9 +703,13 @@ it("uses each builtin's consumed field for approval, deny and the omitted search
           ?.type,
       ).toBe("PermissionDeniedError");
     }
-    expect(policy.requests.map((r) => r.name)).toEqual(
-      Array(5).fill("external_directory_read"),
-    );
+    expect(policy.requests.map((r) => r.name)).toEqual([
+      "read",
+      "view_image",
+      "list",
+      "glob",
+      "grep",
+    ]);
   } finally {
     await sandbox.dispose();
   }
@@ -824,9 +834,11 @@ it("asks before following file and directory redirects or an unverified results 
     await fs.symlink(workspace, records, "junction");
     const result = await call("list", { path: records });
     expect(result.status).toBe("rejected");
-    expect(policy.requests.map((r) => r.name)).toEqual(
-      Array(3).fill("external_directory_read"),
-    );
+    expect(policy.requests.map((r) => r.name)).toEqual([
+      "read",
+      "view_image",
+      "list",
+    ]);
   } finally {
     await sandbox.dispose();
   }
@@ -896,9 +908,78 @@ it("reads dot-prefixed owner result names while traversal out of that owner stil
     expect((await call("read", { file_path: outside })).status).toBe(
       "rejected",
     );
-    expect(policy.requests.map((r) => r.name)).toEqual([
-      "external_directory_read",
-    ]);
+    expect(policy.requests.map((r) => r.name)).toEqual(["read"]);
+  } finally {
+    await sandbox.dispose();
+  }
+});
+
+it("T06/T15 checks sensitive origins before all seven builtins and filters parent searches", async () => {
+  const sandbox = createHostLocalSandboxManager(root);
+  const policy = approvals();
+  const environment = createTestEnvironment(await sandbox.prepare("session"));
+  const file = path.join(root, ".env");
+  const dir = path.join(root, ".ohbaby");
+  await fs.mkdir(dir);
+  await fs.writeFile(file, "secret_marker");
+  await fs.writeFile(path.join(dir, "hidden"), "secret_marker");
+  await fs.writeFile(path.join(root, ".env.example"), "visible_marker");
+  const link = path.join(root, "template");
+  await fs.symlink(file, link);
+  const run = (
+    toolName: string,
+    params: Record<string, unknown>,
+  ): Promise<ToolCallResult> =>
+    policy.scheduler.execute({
+      sessionId: "session",
+      runId: "r",
+      messageId: "m",
+      callId: String(++id),
+      environment,
+      toolName,
+      params,
+    });
+  let id = 0;
+  try {
+    policy.respond("reject");
+    for (const name of [
+      "read",
+      "write",
+      "edit",
+      "view_image",
+      "list",
+      "glob",
+      "grep",
+    ]) {
+      policy.state.addSessionRule("session", {
+        tool: name,
+        decision: "allow",
+        scope: "session",
+      });
+      for (const target of [file, link]) {
+        const result = await run(name, {
+          file_path: target,
+          path: ["list", "glob", "grep"].includes(name) ? dir : target,
+          content: "changed",
+          old_string: "secret",
+          new_string: "changed",
+          pattern: "marker",
+        });
+        expect(result.status, name).toBe("rejected");
+        expect(policy.requests.at(-1)?.metadata.rememberable).toBe(false);
+      }
+    }
+    expect(policy.requests).toHaveLength(14);
+    expect(JSON.stringify(policy.requests)).not.toContain("secret_marker");
+    const result = await run("grep", {
+      path: root,
+      pattern: "marker",
+      include_ignored: true,
+    });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).not.toContain("secret_marker");
+    expect(result.output).toContain("visible_marker");
+    expect(await fs.readFile(file, "utf8")).toBe("secret_marker");
   } finally {
     await sandbox.dispose();
   }

@@ -56,7 +56,9 @@ async function listen(
   cleanups.push(
     () =>
       new Promise<void>((resolve) => {
-        server.close(() => resolve());
+        server.close(() => {
+          resolve();
+        });
         server.closeAllConnections();
       }),
   );
@@ -95,8 +97,9 @@ async function recordingProxy(
     client.on("close", () => upstream.destroy());
   });
   const port = await listen(proxy);
-  cleanups.push(async () => {
+  cleanups.push(() => {
     for (const socket of sockets) socket.destroy();
+    return Promise.resolve();
   });
   return { url: `http://127.0.0.1:${String(port)}`, hits };
 }
@@ -153,7 +156,7 @@ async function probe(
   const result = await client.callTool({ name: "probe", arguments: { url } });
   expect(result.isError).not.toBe(true);
   const text = result.content.find((entry) => entry.type === "text");
-  if (!text || text.type !== "text") throw new Error("Missing fixture report");
+  if (!text) throw new Error("Missing fixture report");
   return JSON.parse(text.text) as Record<string, unknown>;
 }
 
@@ -186,7 +189,9 @@ describe("installed proxy to real child network clients", () => {
             response.on("data", (chunk: Buffer) => {
               body += chunk.toString();
             });
-            response.on("end", () => resolve(body));
+            response.on("end", () => {
+              resolve(body);
+            });
           })
           .on("error", reject);
       });
@@ -248,7 +253,7 @@ describe("installed proxy to real child network clients", () => {
         command:
           process.platform === "win32"
             ? `Start-Sleep -Milliseconds 200; ${curlCommand("http://network.test/background")}`
-            : `"${process.execPath}" -e "setTimeout(() => {}, 200)" && ${curlCommand("http://network.test/background")}`,
+            : `sleep 0.2 && ${curlCommand("http://network.test/background")}`,
         run_in_background: true,
       },
       context(),
@@ -260,9 +265,9 @@ describe("installed proxy to real child network clients", () => {
       "PROXY_HTTP",
     );
     settings = { source: "system", httpProxy: b.url };
-    await vi.waitFor(() =>
-      expect(getProxyConfigurationSnapshot().system?.httpProxy).toBe(b.url),
-    );
+    await vi.waitFor(() => {
+      expect(getProxyConfigurationSnapshot().system?.httpProxy).toBe(b.url);
+    });
     expect(
       (
         await tool.execute(
@@ -294,9 +299,10 @@ describe("installed proxy to real child network clients", () => {
   it("stdio forwards the proxy whitelist and explicit config with SDK safe env, without unrelated secret", async () => {
     const original = process.env.OHBABY_MCP_SECRET;
     process.env.OHBABY_MCP_SECRET = "must-not-inherit";
-    cleanups.push(async () => {
+    cleanups.push(() => {
       if (original === undefined) delete process.env.OHBABY_MCP_SECRET;
       else process.env.OHBABY_MCP_SECRET = original;
+      return Promise.resolve();
     });
     const a = await recordingProxy();
     const b = await recordingProxy();
@@ -378,11 +384,12 @@ describe("installed proxy to real child network clients", () => {
     const proxy = await recordingProxy();
     const installation = await installSystemProxy({
       env: {},
-      readSystem: async () => ({
-        source: "system",
-        httpProxy: proxy.url,
-        bypass: ["*.local", "<local>"],
-      }),
+      readSystem: () =>
+        Promise.resolve({
+          source: "system",
+          httpProxy: proxy.url,
+          bypass: ["*.local", "<local>"],
+        }),
     });
     cleanups.push(() => installation.dispose());
     for (const host of [
@@ -413,10 +420,12 @@ describe("installed proxy to real child network clients", () => {
           : () =>
               readSystemProxy({
                 platform: "darwin",
-                run: async () =>
-                  kind === "pac"
-                    ? "<dictionary> {\n ProxyAutoConfigEnable : 1\n}"
-                    : "malformed",
+                run: () =>
+                  Promise.resolve(
+                    kind === "pac"
+                      ? "<dictionary> {\n ProxyAutoConfigEnable : 1\n}"
+                      : "malformed",
+                  ),
               });
       const installation = await installSystemProxy({ env: {}, readSystem });
       cleanups.push(() => installation.dispose());
@@ -462,13 +471,13 @@ describe("installed proxy to real child network clients", () => {
     const address = Object.values(networkInterfaces())
       .flat()
       .find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
-    expect(address).toBeDefined();
+    if (!address) throw new Error("Missing IPv4 address");
     const direct = http.createServer((_request, response) =>
       response.end("DIRECT"),
     );
     const port = await listen(direct, "0.0.0.0");
     const proxy = await recordingProxy();
-    const parts = address!.split(".");
+    const parts = address.split(".");
     const abbreviated = `${parts[0]}.${parts[1]}/16`;
     const installation = await installSystemProxy({
       env: {},
@@ -480,7 +489,7 @@ describe("installed proxy to real child network clients", () => {
         }),
     });
     cleanups.push(() => installation.dispose());
-    for (const host of ["localhost", "127.0.0.1", address!])
+    for (const host of ["localhost", "127.0.0.1", address])
       expect(
         (
           await bash().execute(
@@ -588,7 +597,7 @@ describe("installed proxy to real child network clients", () => {
     const address = Object.values(networkInterfaces())
       .flat()
       .find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
-    expect(address).toBeDefined();
+    if (!address) throw new Error("Missing IPv4 address");
     let hits = 0;
     const port = await listen(
       http.createServer((_request, response) => {
@@ -602,7 +611,7 @@ describe("installed proxy to real child network clients", () => {
     });
     cleanups.push(() => installation.dispose());
     const result = await bash().execute(
-      { command: curlCommand(`http://${address!}:${String(port)}`) },
+      { command: curlCommand(`http://${address}:${String(port)}`) },
       context(),
     );
     expect(result.metadata?.exitCode).not.toBe(0);

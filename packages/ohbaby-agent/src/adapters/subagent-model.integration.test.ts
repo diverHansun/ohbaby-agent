@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -61,7 +61,7 @@ function writeModels(
   models = [entry("default"), entry("parent"), entry("child")],
 ): Promise<void> {
   return writeFile(
-    join(directory, "model.json"),
+    join(directory, "config", "model.json"),
     JSON.stringify({
       schemaVersion: 2,
       activeProfileId: "default",
@@ -157,7 +157,8 @@ function warningKeys(): string[] {
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "subagent-model-integration-"));
-  vi.stubEnv("OHBABY_HOME", directory);
+  await mkdir(join(directory, "config"));
+  vi.stubEnv("OHBABY_HOME", join(directory, "config"));
   vi.stubEnv("OHBABY_TEST_UNSET_SUBAGENT_KEY", undefined);
   parentCalls = [];
   childCalls = [];
@@ -228,7 +229,7 @@ function createClient(
 
 afterEach(async () => {
   await client.dispose();
-  disposeSilentModelMetadataRefreshes(join(directory, "model.json"));
+  disposeSilentModelMetadataRefreshes(join(directory, "config", "model.json"));
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await rm(directory, { recursive: true, force: true });
@@ -294,7 +295,7 @@ it("keeps the parent model when the configured entry is missing", async () => {
 it("continues with the pinned parent model when model settings become unreadable mid-turn", async () => {
   await writeModels();
   beforeParentTools = (): Promise<void> =>
-    writeFile(join(directory, "model.json"), "{");
+    writeFile(join(directory, "config", "model.json"), "{");
   await submit("Delegate while settings are unreadable", spawn("General"));
   await completed("General");
   expect(modelEfforts(childCalls)).toEqual([["parent", "high"]]);

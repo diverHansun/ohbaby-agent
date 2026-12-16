@@ -9,7 +9,6 @@ import type {
 } from "ohbaby-sdk";
 import type { BusInstance, BusUnsubscribe } from "../../bus/index.js";
 import {
-  isRememberablePermissionPattern,
   PermissionEvent,
   PermissionUnavailableError,
   type PermissionCommit,
@@ -29,9 +28,7 @@ export function toUiPermissionRequest(input: {
   readonly info: PermissionInfo;
 }): UiPermissionRequest {
   const { info } = input;
-  const allowAlways =
-    info.metadata.rememberable !== false &&
-    isRememberablePermissionPattern(info.pattern);
+  const allowAlways = info.metadata.rememberable === true;
   // createInfo stores the tool's own params; the pattern may be a shortened rule.
   const params = info.metadata.params as Record<string, unknown> | undefined;
   const command = info.type === "bash" ? params?.command : undefined;
@@ -43,7 +40,10 @@ export function toUiPermissionRequest(input: {
     choices: allowAlways
       ? UI_PERMISSION_CHOICES.rememberable
       : UI_PERMISSION_CHOICES.once,
-    description: info.pattern,
+    description:
+      typeof info.metadata.summary === "string" && info.metadata.summary
+        ? info.metadata.summary
+        : info.pattern,
     ...(typeof command === "string" ? { command } : {}),
     ...(typeof command === "string" && commandDescription !== ""
       ? { commandDescription }

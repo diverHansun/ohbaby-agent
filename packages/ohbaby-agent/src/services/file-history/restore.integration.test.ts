@@ -1,3 +1,7 @@
+import {
+  RestoreConfirmations,
+  type RestorePlan,
+} from "../../adapters/ui-inprocess/restore-confirmation.js";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -219,7 +223,7 @@ it("previews sensitive history without opening content and refuses an unconfirme
     inside,
     commit,
     undefined,
-    () => true,
+    confirm(plan.items, "rewind"),
   );
   expect(log[0].afterVersion).toHaveLength(5);
 });
@@ -231,6 +235,183 @@ it("checks every candidate before the first mutation", async () => {
   await fs.writeFile(b, "changed");
   await expect(
     applyFilePlan("s", plan.items, inside, commit),
+  ).rejects.toThrow();
+  expect(writer).not.toHaveBeenCalled();
+});
+
+function prepare(
+  items: RestorePlan["items"],
+  direction: RestorePlan["direction"],
+): RestorePlan {
+  return { items, direction, revision: 1, sessionId: "s", history: ["main"] };
+}
+function confirm(
+  items: RestorePlan["items"],
+  direction: RestorePlan["direction"],
+): ReturnType<RestoreConfirmations["consume"]> {
+  const confirmations = new RestoreConfirmations();
+  const plan = prepare(items, direction);
+  const { planHash } = confirmations.preview(plan);
+  return confirmations.consume(plan, { planHash, confirmed: true });
+}
+
+it("T16 creates report after conditional confirmation and needs a fresh direct Undo delete", async () => {
+  const report = await write("report.txt", "saved", "agent");
+  await fs.rm(report);
+  const confirmations = new RestoreConfirmations();
+  const deleted = vi.spyOn(files, "deleteFileIfUnchanged");
+  const plan = prepare((await preview()).items, "rewind");
+  const shown = confirmations.preview(plan);
+  expect(shown.conditionalDeletes).toMatchObject([{ path: report }]);
+  const reply = { confirmed: true, planHash: shown.planHash } as const;
+  const log = await applyFilePlan(
+    "s",
+    plan.items,
+    inside,
+    commit,
+    undefined,
+    confirmations.consume(plan, reply),
+  );
+  expect(log[0].afterVersion).toHaveLength(5);
+  const undo = prepare(
+    await planUndoFiles("s", log, [], inside, "authorized"),
+    "undo",
+  );
+  expect(() => confirmations.consume(undo, reply)).toThrow();
+  expect(await fs.readFile(report, "utf8")).toBe("saved");
+  expect(deleted).not.toHaveBeenCalled();
+  const next = confirmations.preview(undo);
+  expect(next.directDeletes).toMatchObject([{ path: report }]);
+  const approval = { confirmed: true, planHash: next.planHash } as const;
+  const check = confirmations.consume(undo, approval);
+  expect(() => confirmations.consume(undo, approval)).toThrow();
+  await applyFilePlan("s", undo.items, inside, commit, undefined, check);
+  expect(deleted).toHaveBeenCalledTimes(1);
+  await expect(fs.stat(report)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("T16 independently confirms .env on rewind and undo without pre-reading either version", async () => {
+  const file = await write(".env", "before", "after");
+  const open = vi.spyOn(files, "readBackupBytes");
+  const hash = vi.spyOn(files, "hashFile");
+  const plan = await preview();
+  expect(open).not.toHaveBeenCalled();
+  expect(hash).not.toHaveBeenCalled();
+  const log = await applyFilePlan(
+    "s",
+    plan.items,
+    inside,
+    commit,
+    undefined,
+    confirm(plan.items, "rewind"),
+  );
+  expect(await fs.readFile(file, "utf8")).toBe("before");
+  open.mockClear();
+  hash.mockClear();
+  const undo = await planUndoFiles("s", log, [], inside, "authorized");
+  await expect(applyFilePlan("s", undo, inside, commit)).rejects.toThrow();
+  expect(open).not.toHaveBeenCalled();
+  expect(hash).not.toHaveBeenCalled();
+  await applyFilePlan(
+    "s",
+    undo,
+    inside,
+    commit,
+    undefined,
+    confirm(undo, "undo"),
+  );
+  expect(await fs.readFile(file, "utf8")).toBe("after");
+});
+
+it.each(["rollback", "replaced", "revoked"] as const)(
+  "T16 conditional delete on failed commit %s",
+  async (fault) => {
+    const file = await write("report", "saved", "agent");
+    await fs.rm(file);
+    const { items } = await preview();
+    let revoked = false;
+    const deleted = vi.spyOn(files, "deleteFileIfUnchanged");
+    await expect(
+      applyFilePlan(
+        "s",
+        items,
+        () => Promise.resolve(revoked ? "denied" : "inside"),
+        async () => {
+          if (fault === "replaced") {
+            await fs.rename(file, file + ".old");
+            await fs.writeFile(file, "saved");
+          }
+          revoked = fault === "revoked";
+          throw new Error("commit failed");
+        },
+        undefined,
+        confirm(items, "rewind"),
+      ),
+    ).rejects.toThrow();
+    expect(deleted).toHaveBeenCalledTimes(fault === "rollback" ? 1 : 0);
+    if (fault !== "rollback")
+      expect(await fs.readFile(file, "utf8")).toBe("saved");
+  },
+);
+it.each(["plain", ".env"])(
+  "T16 only confirmed absent history may delete %s",
+  async (name) => {
+    const path = join(dir, name);
+    await fs.writeFile(path, "agent");
+    await recordFileWrite(
+      getDatabase(),
+      { sessionId: "s", path, rootRunId: "main" },
+      contentHash("agent"),
+      { backupState: "absent", beforeHash: null, createdAt: 1 },
+    );
+    const { items } = await preview();
+    await expect(applyFilePlan("s", items, inside, commit)).rejects.toThrow();
+    expect(await fs.readFile(path, "utf8")).toBe("agent");
+    await applyFilePlan(
+      "s",
+      items,
+      inside,
+      commit,
+      undefined,
+      confirm(items, "rewind"),
+    );
+    await expect(fs.stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+it("T16 refuses to delete a manually changed creation even with confirmation", async () => {
+  const path = join(dir, "new.txt");
+  await fs.writeFile(path, "manual");
+  await recordFileWrite(
+    getDatabase(),
+    { sessionId: "s", path, rootRunId: "main" },
+    contentHash("agent"),
+    { backupState: "absent", beforeHash: null, createdAt: 1 },
+  );
+  const { items } = await preview();
+  expect(items[0].conflict).toBe("modified");
+  await expect(
+    applyFilePlan(
+      "s",
+      items,
+      inside,
+      commit,
+      undefined,
+      confirm(items, "rewind"),
+    ),
+  ).rejects.toThrow();
+  expect(await fs.readFile(path, "utf8")).toBe("manual");
+});
+it("T16 refuses a replaced last sensitive item before the first ordinary write", async () => {
+  await write("report", "original", "new");
+  const secret = await write(".env", "old", "new");
+  const { items } = await preview();
+  const approve = confirm(items, "rewind");
+  const writer = vi.spyOn(files, "writeTextFileAtomic");
+  await fs.rename(secret, secret + ".moved");
+  await fs.writeFile(secret, "new");
+  await expect(
+    applyFilePlan("s", items, inside, commit, undefined, approve),
   ).rejects.toThrow();
   expect(writer).not.toHaveBeenCalled();
 });

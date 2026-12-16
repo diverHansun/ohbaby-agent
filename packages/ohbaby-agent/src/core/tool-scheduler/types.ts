@@ -269,10 +269,8 @@ export interface PermissionPort {
   }): Promise<PermissionSource | undefined>;
   readonly state?: PermissionStateStore;
   ask(input: {
-    readonly admission?: {
-      readonly rootSessionId: string;
-      readonly level: Level;
-    };
+    readonly admission?: import("../../permission/evaluator.js").PolicyAdmission;
+    readonly revalidate?: () => Promise<boolean>;
     readonly grantKey?: string;
     readonly explicitApproval?: boolean;
     readonly displayCommand?: string;
@@ -417,6 +415,8 @@ export interface ToolSchedulerOptions {
   readonly cleanupObservationMs?: number;
 
   readonly bus: BusInstance;
+  readonly policyLevel?: Level | "auto-review";
+  readonly review?: import("../../permission/evaluator.js").ReviewHook;
   readonly permissionState?: PermissionStateStore;
   readonly permission?: PermissionPort;
   readonly agentTools?: AgentToolConfigProvider;

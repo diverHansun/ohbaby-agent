@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { createTestEnvironment } from "../execution/testing.js";
 import { createTaskTool } from "../tools/task.js";
 import { InMemoryShellJobStore, type ShellJobRecord } from "./store.js";
@@ -32,7 +33,8 @@ const fixtureShell = {
       : "/bin/sh",
 };
 
-function createContext(workdir: string): ToolExecutionContext {
+function createContext(directory: string): ToolExecutionContext {
+  const workdir = realpathSync(directory);
   const commandContext = { cwd: workdir, env: {}, kind: "host-local" as const };
   const environment: ToolExecutionEnvironment = createTestEnvironment({
     workdir,

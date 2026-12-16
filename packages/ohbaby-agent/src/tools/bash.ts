@@ -1,4 +1,9 @@
 import {
+  checkDirectShell,
+  consumeShell,
+  preflightShellCommand,
+} from "../permission/shell.js";
+import {
   currentRoots,
   assertSupportedTargets,
   inspectBoundary,
@@ -22,12 +27,7 @@ import type {
   ToolExecutionResult,
   ToolExecutionContext,
 } from "../core/tool-scheduler/index.js";
-import {
-  detectShellKind,
-  preflightShellCommand,
-  shellArgs,
-  Shell,
-} from "../shell/index.js";
+import { detectShellKind, shellArgs, Shell } from "../shell/index.js";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { localCommandContext, localExecution } from "../execution/local.js";
 import type { BashPreparation } from "../shell/execution.js";
@@ -100,7 +100,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     options.autoBackground ?? DEFAULT_AUTO_BACKGROUND;
   const defaultWaitMs =
     options.defaultForegroundWaitMs ?? DEFAULT_FOREGROUND_WAIT_MS;
-  const runPreflight = options.preflight ?? preflightShellCommand;
+
   const shell = options.shell ?? Shell;
   const registry =
     options.registry ??
@@ -172,13 +172,14 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     };
     async function refreshPreparation(): Promise<BashPreparation> {
       assertBinding();
-      // TODO(2A-B2): move static denials into Permission.
-      const shellPreflight = await runPreflight({
+      const check = {
         files: context.environment?.fs,
         command,
         cwd: commandContext.cwd,
         shellAnalysis,
-      });
+      };
+      const shellPreflight = await preflightShellCommand(check);
+      await options.preflight?.(check);
       const sandboxPreflight = await refresh();
       const facts = environment
         ? await inspectBoundary(environment, [], sandboxPreflight)
@@ -188,6 +189,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         environment && facts
           ? async (): Promise<BoundaryReview> => {
               assertBinding();
+              await preflightShellCommand(check);
               return recheckBoundary(environment, facts, await refresh());
             }
           : undefined;
@@ -363,10 +365,12 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             "Bash requires a trusted execution owner for interactive or scoped execution.",
           );
         }
-        const prepared = context.shellExecution
-          ? { shellExecution: context.shellExecution }
+        const authorized = consumeShell(context);
+        const prepared = authorized
+          ? { shellExecution: authorized }
           : await prepareShell(params, context);
         const binding = prepared.shellExecution;
+        if (!authorized) checkDirectShell(binding);
         if (binding.command !== command)
           throw new Error(
             "Bash command differs from its prepared original command.",

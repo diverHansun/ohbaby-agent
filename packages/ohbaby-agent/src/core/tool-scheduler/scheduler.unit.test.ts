@@ -292,7 +292,7 @@ describe("ToolScheduler", () => {
         toolName: "write",
         environment: createTestEnvironment(sessionId === "A" ? a : b),
         params: {
-          file_path: path.join(workspace, sessionId),
+          file_path: path.join(workspace, ".env." + sessionId),
           content: sessionId,
         },
       });
@@ -307,13 +307,19 @@ describe("ToolScheduler", () => {
       expect(ask.mock.calls.map(([request]) => request.sessionId)).toEqual([
         "B",
       ]);
-      expect(await fs.readFile(path.join(workspace, "A"), "utf8")).toBe("A");
-      await expect(fs.access(path.join(workspace, "B"))).rejects.toMatchObject({
+      expect(await fs.readFile(path.join(workspace, ".env.A"), "utf8")).toBe(
+        "A",
+      );
+      await expect(
+        fs.access(path.join(workspace, ".env.B")),
+      ).rejects.toMatchObject({
         code: "ENOENT",
       });
       ask.mockResolvedValueOnce("once");
       expect((await write("B", "retry")).status).toBe("success");
-      expect(await fs.readFile(path.join(workspace, "B"), "utf8")).toBe("B");
+      expect(await fs.readFile(path.join(workspace, ".env.B"), "utf8")).toBe(
+        "B",
+      );
       expect(ask.mock.calls.map(([request]) => request.sessionId)).toEqual([
         "B",
         "B",
@@ -1424,7 +1430,7 @@ describe("ToolScheduler", () => {
     }
   });
 
-  it("keeps internal write permission params relative", async () => {
+  it("binds custom writes to their canonical target", async () => {
     const tempRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "ohbaby-scheduler-internal-write-"),
     );
@@ -1478,14 +1484,14 @@ describe("ToolScheduler", () => {
       });
 
       expect(permissionRequests[0]?.params).toMatchObject({
-        file_path: "child-tools/child-created.txt",
+        file_path: path.join(realWorkspace, "child-tools/child-created.txt"),
       });
     } finally {
       await fs.rm(tempRoot, { force: true, recursive: true });
     }
   });
 
-  it("asks external directory permissions before bash permissions", async () => {
+  it("combines external path and bash approval", async () => {
     const permissionOrder: string[] = [];
     const permission = {
       ask: vi.fn((input: Parameters<PermissionPort["ask"]>[0]) => {
@@ -1528,15 +1534,9 @@ describe("ToolScheduler", () => {
       status: "success",
     });
 
-    expect(permissionOrder).toEqual(["external_directory_shell", "bash"]);
+    expect(permissionOrder).toEqual(["bash"]);
     const firstAsk = permission.ask.mock.calls[0][0];
-    const preflight = firstAsk.metadata?.preflight;
-    const externalPaths = (preflight as { externalPaths?: unknown })
-      .externalPaths;
-    expect(firstAsk.toolName).toBe("external_directory_shell");
-    expect(firstAsk.params).toMatchObject({ path: "D:/outside/repo" });
-    expect(Array.isArray(externalPaths)).toBe(true);
-    expect(externalPaths).toHaveLength(1);
+    expect(firstAsk.params.command).toBe("git push D:/outside/repo main");
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
@@ -1840,7 +1840,9 @@ describe("ToolScheduler", () => {
           toolName: "write_file",
         }),
       ).resolves.toMatchObject({
-        metadata: { resolved: path.resolve(trustedFile) },
+        metadata: {
+          resolved: (await fs.realpath(trustedRoot)) + path.sep + "out.txt",
+        },
         status: "success",
       });
       expect(permission.ask).not.toHaveBeenCalled();
@@ -1929,7 +1931,7 @@ describe("ToolScheduler", () => {
       await expect(resultPromise).resolves.toMatchObject({
         status: "success",
       });
-      expect(permissionOrder).toEqual(["external_directory_shell", "bash"]);
+      expect(permissionOrder).toEqual(["bash"]);
       expect(spawn.mock.calls[0]?.[1]).toEqual([
         "-lc",
         "chmod 600 ../outside.txt",
@@ -1939,7 +1941,7 @@ describe("ToolScheduler", () => {
     }
   });
 
-  it("rejects denylist hits before permission asks even in full access", async () => {
+  it("allows sensitive paths without asking in full access", async () => {
     const permission = {
       ask: vi.fn(() => Promise.resolve("once" as const)),
     } satisfies PermissionPort;
@@ -1969,15 +1971,14 @@ describe("ToolScheduler", () => {
         toolName: "bash",
       }),
     ).resolves.toMatchObject({
-      error: { type: "PermissionDeniedError" },
-      status: "rejected",
+      status: "success",
     });
 
     expect(permission.ask).not.toHaveBeenCalled();
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledOnce();
   });
 
-  it("asks sensitive path permissions after external directories and before bash", async () => {
+  it("combines sensitive path and command approval", async () => {
     const permissionOrder: string[] = [];
     const permission = {
       ask: vi.fn((input: Parameters<PermissionPort["ask"]>[0]) => {
@@ -2027,19 +2028,10 @@ describe("ToolScheduler", () => {
       status: "success",
     });
 
-    expect(permissionOrder).toEqual([
-      "external_directory_shell",
-      "sensitive_path",
-      "bash",
-    ]);
-    const sensitiveAsk = permission.ask.mock.calls[1][0];
-    expect(sensitiveAsk.toolName).toBe("sensitive_path");
-    expect(sensitiveAsk.params).toMatchObject({
-      path: "D:/outside/.env",
-      reason: "env-file",
-    });
-    expect(sensitiveAsk.params.pattern).toBe("D:/outside/.env");
-    expect(sensitiveAsk.reason).toContain("Sensitive path access");
+    expect(permissionOrder).toEqual(["bash"]);
+    expect(permission.ask.mock.calls[0][0].params.command).toBe(
+      "cat D:/outside/.env && git push",
+    );
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
@@ -2713,7 +2705,7 @@ describe("ToolScheduler", () => {
     }
   });
 
-  it("asks default permission before executing an approved external readonly path", async () => {
+  it("reads ordinary external files without approval", async () => {
     const tempRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "ohbaby-scheduler-external-read-"),
     );
@@ -2756,13 +2748,7 @@ describe("ToolScheduler", () => {
 
       expect(result).toMatchObject({ status: "success" });
       expect(result.output).toContain("secret");
-      expect(permissionRequests.map((request) => request.toolName)).toEqual([
-        "external_directory_read",
-      ]);
-      expect(permissionRequests[0]?.params).toMatchObject({
-        path: await fs.realpath(externalFile),
-        pattern: path.join(await fs.realpath(externalDirectory), "**"),
-      });
+      expect(permissionRequests).toEqual([]);
     } finally {
       await fs.rm(tempRoot, { force: true, recursive: true });
     }
@@ -2852,7 +2838,7 @@ describe("ToolScheduler", () => {
 
       expect(result).toMatchObject({ status: "success" });
       expect(result.output).toContain("relative");
-      expect(permission.ask).toHaveBeenCalledTimes(1);
+      expect(permission.ask).not.toHaveBeenCalled();
     } finally {
       await fs.rm(tempRoot, { force: true, recursive: true });
     }
@@ -2901,13 +2887,9 @@ describe("ToolScheduler", () => {
           environment.resolvePathForExisting(otherFile),
         ).rejects.toThrow(/not approved/u);
 
-        expect(environment.resolvePath(workspaceFile)).toBe(
-          path.resolve(workspaceFile),
+        expect(() => environment.resolvePath(workspaceFile)).toThrow(
+          /not approved/u,
         );
-        await expect(
-          environment.resolvePathForExisting(workspaceFile),
-        ).resolves.toBe(await fs.realpath(workspaceFile));
-
         const exactPath = await environment.resolvePathForExisting(filePath);
         return { output: await fs.readFile(exactPath, "utf8") };
       },
@@ -2951,14 +2933,14 @@ describe("ToolScheduler", () => {
         status: "success",
       });
       expect(permission.ask).toHaveBeenCalledWith(
-        expect.objectContaining({ toolName: "external_directory_read" }),
+        expect.objectContaining({ toolName: "custom_read" }),
       );
     } finally {
       await fs.rm(tempRoot, { force: true, recursive: true });
     }
   });
 
-  it("allows descendants when approving an external readonly directory", async () => {
+  it("does not extend a custom approval to descendants", async () => {
     const tempRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "ohbaby-scheduler-external-read-dir-"),
     );
@@ -2988,19 +2970,16 @@ describe("ToolScheduler", () => {
           throw new Error("expected scheduler environment");
         }
         const approvedDirectory = String(params.path);
-        expect(environment.resolvePath(childFile)).toBe(
-          path.resolve(childFile),
+        expect(() => environment.resolvePath(childFile)).toThrow(
+          /not approved/u,
         );
-        const resolvedChild =
-          await environment.resolvePathForExisting(childFile);
-        const resolvedDirectory =
-          await environment.resolvePathForExisting(approvedDirectory);
-
+        await expect(
+          environment.resolvePathForExisting(childFile),
+        ).rejects.toThrow(/not approved/u);
         return {
-          output: [
-            await fs.readFile(resolvedChild, "utf8"),
-            path.basename(resolvedDirectory),
-          ].join(":"),
+          output: path.basename(
+            await environment.resolvePathForExisting(approvedDirectory),
+          ),
         };
       },
     );
@@ -3039,11 +3018,11 @@ describe("ToolScheduler", () => {
       });
 
       expect(result).toMatchObject({
-        output: "child\n:outside",
+        output: "outside",
         status: "success",
       });
       expect(permission.ask).toHaveBeenCalledWith(
-        expect.objectContaining({ toolName: "external_directory_read" }),
+        expect.objectContaining({ toolName: "custom_read_directory" }),
       );
     } finally {
       await fs.rm(tempRoot, { force: true, recursive: true });
@@ -3138,10 +3117,7 @@ describe("ToolScheduler", () => {
 
       expect(result).toMatchObject({ status: "success" });
       expect(result.output).toContain("nested/match.txt");
-      expect(permission.ask).toHaveBeenCalledTimes(1);
-      expect(permission.ask).toHaveBeenCalledWith(
-        expect.objectContaining({ toolName: "external_directory_read" }),
-      );
+      expect(permission.ask).not.toHaveBeenCalled();
     } finally {
       await fs.rm(tempRoot, { force: true, recursive: true });
     }
@@ -3307,7 +3283,7 @@ describe("ToolScheduler", () => {
             toolName: "read",
             params: { file_path: externalFile },
           }),
-        ).resolves.toMatchObject({ status: "rejected" });
+        ).resolves.toMatchObject({ status: "success" });
         await expect(
           scheduler.execute({
             ...call,
@@ -3319,7 +3295,7 @@ describe("ToolScheduler", () => {
             },
           }),
         ).resolves.toMatchObject({ status: "rejected" });
-        expect(requests).toEqual(["external_directory_read", "write"]);
+        expect(requests).toEqual(["write"]);
         expect(await fs.readFile(externalFile, "utf8")).toBe("full access");
         await expect(
           fs.stat(path.join(outside, "after-default.txt")),
@@ -4334,7 +4310,7 @@ it("keeps scoped replacements and external tool implementations on the ordinary 
         environment,
       });
       expect(result.status).toBe("rejected");
-      expect(ask.mock.lastCall?.[0].toolName).toBe("external_directory_read");
+      expect(ask.mock.lastCall?.[0].toolName).toBe("read");
     }
   } finally {
     await fs.rm(storage, { recursive: true, force: true });

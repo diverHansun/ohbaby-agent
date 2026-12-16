@@ -1,3 +1,6 @@
+import { createBus } from "../../bus/index.js";
+import { admit, restoreAccess } from "../../permission/evaluator.js";
+import { createPermissionState } from "../../permission/state.js";
 import { expect, it } from "vitest";
 import {
   RestoreConfirmations,
@@ -89,5 +92,54 @@ it.each(["rewind", "undo"] as const)(
     expect(() => {
       confirmations.consume(input, fresh);
     }).toThrow();
+  },
+);
+
+it.each(["default", "auto-review", "full-access"] as const)(
+  "T16 keeps direct and conditional deletes separate under %s even when workspace access is allowed",
+  (level) => {
+    const store = createPermissionState({ bus: createBus() });
+    const admission = admit(store, plan.sessionId, level);
+    store.setLevel(admission.level);
+    const direct = { ...plan.items[0], target: null };
+    const create = {
+      ...plan.items[0],
+      path: "/repo/report.txt",
+      current: null,
+      version: undefined,
+      sensitive: [],
+    };
+    const mixed = { ...plan, items: [direct, create] };
+    const before = store.toSnapshot(plan.sessionId);
+    for (const item of mixed.items)
+      expect(restoreAccess(store, plan.sessionId, item.path, false)).toBe(
+        "inside",
+      );
+    const confirmations = new RestoreConfirmations();
+    const preview = confirmations.preview(mixed);
+    expect(preview.sensitiveAccess).toEqual([
+      { path: direct.path, operations: ["read", "delete"] },
+    ]);
+    expect(preview.directDeletes).toEqual([
+      { path: direct.path, sensitive: true },
+    ]);
+    expect(preview.conditionalDeletes).toEqual([
+      { path: create.path, sensitive: false, condition: "restore_failed" },
+    ]);
+    const { planHash } = preview;
+    expect(() => confirmations.consume(mixed, { planHash })).toThrow();
+    const approved = confirmations.consume(mixed, {
+      planHash,
+      confirmed: true,
+    });
+    expect(approved(direct, "execute")).toBe(true);
+    expect(approved(create, "compensate")).toBe(true);
+    expect(approved({ ...direct, path: create.path }, "execute")).toBe(false);
+    expect(approved({ ...create, path: direct.path }, "compensate")).toBe(
+      false,
+    );
+    create.path = "/repo/other.txt";
+    expect(approved(create, "compensate")).toBe(false);
+    expect(store.toSnapshot(plan.sessionId)).toEqual(before);
   },
 );

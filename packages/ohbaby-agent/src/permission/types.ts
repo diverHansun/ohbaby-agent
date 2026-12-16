@@ -158,8 +158,9 @@ export interface PermissionInfo extends PermissionIdentity {
 }
 
 export interface PermissionAskInput {
-  readonly level?: Level;
+  readonly admission?: import("./evaluator.js").PolicyAdmission;
   readonly displayCommand?: string;
+  readonly revalidate?: () => Promise<boolean>;
   readonly grantKey?: string;
   readonly explicitApproval?: boolean;
   readonly shellAnalysis?: ShellAnalysisResult;

@@ -566,7 +566,7 @@ describe("permission lifecycle", () => {
     );
   });
 
-  it("does not broaden always to parents, siblings, nonrememberable or newly denied requests", async () => {
+  it("shares exact grants with parents and siblings except nonrememberable or newly denied requests", async () => {
     const { manager, state } = harness();
     const first = manager.ask(input());
     const parent = manager.ask(
@@ -588,19 +588,14 @@ describe("permission lifecycle", () => {
     });
     manager.respond("child", "p1", { type: "always" });
     await expect(first).resolves.toBe("always");
-    expect(manager.listPending().map((info) => info.id)).toEqual([
-      "p2",
-      "p3",
-      "p4",
-      "p5",
-    ]);
+    expect(manager.listPending().map((info) => info.id)).toEqual(["p4", "p5"]);
     expect(state.getSessionRules("root")).toEqual([]);
     expect(state.getSessionRules("sibling")).toEqual([]);
     expect(state.getLevel()).toBe("default");
     manager.dispose();
     await expect(
       Promise.all([parent, sibling, explicit, denied]),
-    ).resolves.toEqual(["cancel", "cancel", "cancel", "cancel"]);
+    ).resolves.toEqual(["always", "always", "cancel", "cancel"]);
   });
 
   it("checks the latest policy before a direct approval and never adds an always rule for denied requests", async () => {
@@ -651,8 +646,11 @@ describe("permission lifecycle", () => {
     );
     await expect(second).resolves.toBe("always");
     expect(state.getSessionRules("sibling")).toHaveLength(0);
-    const remaining = manager.ask(input());
+    manager.clearSession("sibling");
+    await expect(manager.ask(input())).resolves.toBe("always");
+    const remaining = manager.ask(input({ rememberable: false }));
     manager.clearSession("root");
+    expect(state.hasGrant("root", input().grantKey ?? "")).toBe(false);
     await expect(remaining).resolves.toBe("cancel");
     expect(state.getSessionRules("sibling")).toEqual([]);
     expect(manager.listPending()).toEqual([]);
@@ -809,4 +807,41 @@ describe("permission lifecycle", () => {
     expect(state.getSessionRules("child")).toHaveLength(0);
     expect(commits).toHaveLength(2);
   });
+});
+
+it("T04 T10 rechecks each matching target and ignores cancellation, stale targets and new denies during revalidation", async () => {
+  const { manager, state } = harness();
+  const first = manager.ask(input());
+  let finish!: (ok: boolean) => void;
+  const gate = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  const wait = (id: string, revalidate: () => Promise<boolean>) =>
+    manager.ask(input({ sessionId: id, callId: id, revalidate }));
+  const changed = wait("changed", () => Promise.resolve(false));
+  const cancelled = wait("cancelled", () => gate);
+  const denied = wait("denied", () => gate);
+  const normal = wait("normal", () => gate);
+  manager.respond("child", "p1", { type: "always" });
+  manager.revoke("p3", "cancelled");
+  state.addSessionRule("denied", {
+    tool: "edit",
+    scope: "session",
+    decision: "deny",
+  });
+  finish(true);
+  await expect(Promise.all([first, cancelled, normal])).resolves.toEqual([
+    "always",
+    "cancel",
+    "always",
+  ]);
+  expect(manager.listPending().map((item) => item.sessionId)).toEqual([
+    "changed",
+    "denied",
+  ]);
+  manager.clearSession("root");
+  await expect(Promise.all([changed, denied])).resolves.toEqual([
+    "cancel",
+    "cancel",
+  ]);
 });

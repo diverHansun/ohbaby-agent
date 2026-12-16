@@ -349,7 +349,6 @@ export function createPermissionSourcePort(
               "owner changed since tool admission",
             );
           return manager.ask({
-            level: input.admission?.level,
             ...input,
             category:
               input.category === "subagent-control"

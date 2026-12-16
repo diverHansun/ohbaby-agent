@@ -318,24 +318,27 @@ function externalEnvironment(): ToolExecutionEnvironment {
   return createTestEnvironment({
     workdir: "/workspace",
     resolvePath: (value) => path.resolve("/workspace", value),
-    resolvePathForExisting: async (value) => path.resolve("/workspace", value),
-    resolvePathForWrite: async (value) => path.resolve("/workspace", value),
+    resolvePathForExisting: (value) =>
+      Promise.resolve(path.resolve("/workspace", value)),
+    resolvePathForWrite: (value) =>
+      Promise.resolve(path.resolve("/workspace", value)),
     resolveCommandContext: () => ({ cwd: "/workspace", kind: "test" }),
-    preflight: async () => ({
-      commands: [],
-      denylistHits: [],
-      externalPaths: [
-        {
-          absolutePath: "/outside/report.txt",
-          askPattern: "/outside/**",
-          original: "/outside/report.txt",
-        },
-      ],
-      internalPaths: [],
-      overallDanger: "mutating",
-      sensitivePaths: [],
-      shellKind: "bash",
-    }),
+    preflight: () =>
+      Promise.resolve({
+        commands: [],
+        denylistHits: [],
+        externalPaths: [
+          {
+            absolutePath: "/outside/report.txt",
+            askPattern: "/outside/**",
+            original: "/outside/report.txt",
+          },
+        ],
+        internalPaths: [],
+        overallDanger: "mutating",
+        sensitivePaths: [],
+        shellKind: "bash",
+      }),
   });
 }
 
@@ -371,7 +374,7 @@ const approvalKinds = [
     category: "readonly" as const,
     source: "builtin" as const,
     params: { path: "/outside/report.txt" },
-    expected: "external_directory_read",
+    expected: "read",
   },
   {
     label: "external write",
@@ -379,7 +382,7 @@ const approvalKinds = [
     category: "write" as const,
     source: "builtin" as const,
     params: { file_path: "/outside/report.txt" },
-    expected: "external_directory_write",
+    expected: "write",
   },
 ];
 
@@ -460,7 +463,7 @@ describe("tool approval execution identity and cancellation", () => {
   );
 
   it.each(["once"] as const)(
-    "requires a second independent approval after external-directory %s",
+    "combines external deletion and command into one %s decision",
     async (choice) => {
       const fixture = permissionFixture();
       const execute = vi.fn(() => ({ output: "executed" }));
@@ -470,18 +473,7 @@ describe("tool approval execution identity and cancellation", () => {
       vi.spyOn(bash, "execute").mockImplementation(execute);
       fixture.scheduler.register(bash);
       fixture.bus.subscribe(PermissionEvent.Updated, ({ info }) => {
-        if (fixture.updates.length === 1)
-          fixture.permission.respond(info.sessionId, info.id, { type: choice });
-        else {
-          expect(
-            fixture.permission.respond(info.sessionId, fixture.updates[0]!.id, {
-              type: "once",
-            }),
-          ).toBe("already-resolved");
-          fixture.permission.respond(info.sessionId, info.id, {
-            type: "reject",
-          });
-        }
+        fixture.permission.respond(info.sessionId, info.id, { type: choice });
       });
       expect(
         await fixture.scheduler.execute({
@@ -490,15 +482,10 @@ describe("tool approval execution identity and cancellation", () => {
           params: { command: "rm /outside/report.txt" },
           environment: externalEnvironment(),
         }),
-      ).toMatchObject({ status: "rejected" });
-      expect(fixture.asks.map((input) => input.toolName)).toEqual([
-        "external_directory_shell",
-        "bash",
-      ]);
-      expect(new Set(fixture.updates.map((info) => info.id)).size).toBe(2);
-      expect(fixture.asks[0]?.signal).toBe(fixture.asks[1]?.signal);
-      expect(fixture.state.getSessionRules("child_session")).toHaveLength(0);
-      expect(execute).not.toHaveBeenCalled();
+      ).toMatchObject({ status: "success" });
+      expect(fixture.asks.map((i) => i.toolName)).toEqual(["bash"]);
+      expect(fixture.updates).toHaveLength(1);
+      expect(execute).toHaveBeenCalledOnce();
     },
   );
 

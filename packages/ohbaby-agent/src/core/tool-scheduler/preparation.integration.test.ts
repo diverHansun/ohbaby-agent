@@ -343,7 +343,7 @@ describe("cancelable scheduler preparation", () => {
       const root = await fs.realpath(
         await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-mode-wait-")),
       );
-      const target = path.join(root, "target.txt");
+      const target = path.join(root, ".env");
       const bus = createBus();
       let mode: "auto" | "plan" = "auto";
       const permissionState = createPermissionState({
@@ -493,7 +493,7 @@ describe("cancelable scheduler preparation", () => {
       messageId: "message",
       sessionId: "session",
       toolName: "write",
-      params: { file_path: path.join(link, "file.txt"), content: "new-target" },
+      params: { file_path: path.join(link, ".env"), content: "new-target" },
       environment: createHostLocalEnvironment(root),
     });
     try {
@@ -503,18 +503,18 @@ describe("cancelable scheduler preparation", () => {
       approvals[0]?.release();
       await expect.poll(() => asks).toBe(2);
       await expect(
-        fs.access(path.join(root, "old", "file.txt")),
+        fs.access(path.join(root, "old", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
       await expect(
-        fs.access(path.join(root, "new", "file.txt")),
+        fs.access(path.join(root, "new", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
       approvals[1]?.release();
       expect((await write).status).toBe("success");
-      expect(
-        await fs.readFile(path.join(root, "new", "file.txt"), "utf8"),
-      ).toBe("new-target");
+      expect(await fs.readFile(path.join(root, "new", ".env"), "utf8")).toBe(
+        "new-target",
+      );
       await expect(
-        fs.access(path.join(root, "old", "file.txt")),
+        fs.access(path.join(root, "old", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       for (const approval of approvals) approval.release();
@@ -768,7 +768,7 @@ it.each([false, true])(
     );
     const workdir = path.join(root, "workspace");
     await fs.mkdir(workdir);
-    const file = path.join(root, "outside.txt");
+    const file = path.join(root, ".env");
     await fs.writeFile(file, "outside");
     const manager = createHostLocalSandboxManager(workdir);
     const scope = { sessionId: request.sessionId, workdir };
@@ -849,7 +849,7 @@ it.skipIf(process.platform === "win32")(
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "tail-")),
     );
-    const file = path.join(root, "out.log");
+    const file = path.join(root, ".env.log");
     await fs.writeFile(file, "line\n");
     const environment = createHostLocalEnvironment(root);
     const spawn = vi.fn(environment.process.spawn.bind(environment.process));
@@ -869,7 +869,7 @@ it.skipIf(process.platform === "win32")(
       const result = await scheduler.execute({
         ...request,
         toolName: "bash",
-        params: { command: "tail -n 1 out.log" },
+        params: { command: "tail -n 1 .env.log" },
         environment: {
           ...environment,
           workspaces: () => [],
@@ -953,7 +953,7 @@ it.each(["read", "write"])(
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "busy-log-")),
     );
-    const file = path.join(root, "out.log");
+    const file = path.join(root, ".env.log");
     await fs.writeFile(file, "initial\n");
     const ask = vi.fn(async () => {
       for (let i = 0; i < 4; i++) await fs.appendFile(file, "appended\n");

@@ -1,3 +1,4 @@
+import * as textFiles from "../tools/utils/text-files.js";
 import { contentHash, storeBlob } from "../services/file-history/blobs.js";
 import {
   recordFileWrite,
@@ -504,7 +505,7 @@ function createPermissionSlotLLMClient(input: {
                   {
                     argumentsDelta: JSON.stringify({
                       content: "permission one",
-                      file_path: "permission-one.txt",
+                      file_path: ".env.permission-one",
                     }),
                     id: "call_permission_one",
                     index: 0,
@@ -4090,6 +4091,73 @@ describe("persistent conversation rewind", () => {
     return path;
   }
 
+  it.each(["default", "full-access"] as const)(
+    "T16 confirms both sensitive directions with no live run in %s",
+    async (level) => {
+      client = open();
+      const { prompt } = await client.submitPromptAndWait("track a file");
+      const { sessionId, promptId } = prompt;
+      await client.setPermission({ sessionId, level });
+      const file = await trackedWrite(prompt, ".env", "before", "after");
+      const target = { sessionId, promptId };
+      const count = requests.length;
+      const opened = vi.spyOn(textFiles, "readBackupBytes");
+      const hashed = vi.spyOn(textFiles, "hashFile");
+      try {
+        const plan = await client.previewRewind(target);
+        expect(plan.sensitiveAccess).toEqual([
+          { path: file, operations: ["read", "overwrite"] },
+        ]);
+        await expect(
+          client.rewindSession({
+            ...target,
+            files: "restore",
+            planHash: plan.planHash,
+          }),
+        ).rejects.toMatchObject({ code: "REWIND_CONFIRMATION_REQUIRED" });
+        expect(opened).not.toHaveBeenCalled();
+        expect(hashed).not.toHaveBeenCalled();
+        const result = await client.rewindSession({
+          ...target,
+          files: "restore",
+          planHash: plan.planHash,
+          confirmed: true,
+        });
+        expect(await readFile(file, "utf8")).toBe("before");
+        const undo = {
+          sessionId,
+          revision: required(result.undoRewindRevision),
+        };
+        opened.mockClear();
+        hashed.mockClear();
+        expect(await client.checkUndoRewind(undo)).toEqual({ available: true });
+        const reverse = await client.previewUndoRewind(undo);
+        expect(reverse.sensitiveAccess).toEqual([
+          { path: file, operations: ["read", "overwrite"] },
+        ]);
+        await expect(
+          client.undoRewind({
+            ...undo,
+            planHash: plan.planHash,
+            confirmed: true,
+          }),
+        ).rejects.toMatchObject({ code: "REWIND_FILES_CONFLICT" });
+        expect(opened).not.toHaveBeenCalled();
+        expect(hashed).not.toHaveBeenCalled();
+        await client.undoRewind({
+          ...undo,
+          planHash: reverse.planHash,
+          confirmed: true,
+        });
+        expect(await readFile(file, "utf8")).toBe("after");
+        expect(requests).toHaveLength(count);
+        expect((await client.getSnapshot()).permissions).toHaveLength(0);
+      } finally {
+        opened.mockRestore();
+        hashed.mockRestore();
+      }
+    },
+  );
   it("T5 restores an edit and removes a creation after the run and its lease have ended", async () => {
     const calls = [
       ["read", { file_path: "note.txt" }],

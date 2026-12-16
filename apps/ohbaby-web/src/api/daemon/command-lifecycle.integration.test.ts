@@ -88,7 +88,7 @@ async function fixture(loseCommandResponse = false): Promise<Fixture> {
                       id: "approval-call",
                       name: "bash",
                       argumentsDelta: JSON.stringify({
-                        command: "echo fixture > never-run.txt",
+                        command: "echo fixture > .env.never-run",
                       }),
                     },
                   ],

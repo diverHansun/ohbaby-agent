@@ -4893,6 +4893,7 @@ export function createInProcessUiBackendClient(
               cut.undo.files,
               cut.rows,
               access,
+              "authorized",
             );
             guard();
             const confirmed = restoreConfirmations.consume(
@@ -5126,6 +5127,7 @@ export function createInProcessUiBackendClient(
                   db,
                   rewindScope(cut),
                   access,
+                  "authorized",
                 );
                 if (
                   input.files === "restore" &&
@@ -7312,6 +7314,7 @@ export function createInProcessUiBackendClient(
         db,
         rewindScope(cut),
         await rewindAccess(runtime, input.sessionId),
+        "authorized",
       );
       return restoreConfirmations.preview(rewindPlan(db, cut, plan));
     },
@@ -7332,6 +7335,7 @@ export function createInProcessUiBackendClient(
         cut.undo.files,
         cut.rows,
         await rewindAccess(runtime, sessionId),
+        "authorized",
       );
       return restoreConfirmations.preview(undoPlan(sessionId, cut, items));
     },
@@ -7349,6 +7353,7 @@ export function createInProcessUiBackendClient(
           cut.undo.files,
           cut.rows,
           await rewindAccess(runtime, sessionId),
+          "authorized",
         );
         return { available: true };
       } catch (error) {
