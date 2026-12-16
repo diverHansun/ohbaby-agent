@@ -29,9 +29,10 @@ function inlineOptionValue(option: string): string | undefined {
 }
 
 export function normalizeGitArgs(args: readonly string[]): readonly string[] {
-  const normalized: string[] = [];
-  for (let index = 0; index < args.length; index += 1) {
+  let index = 0;
+  for (; index < args.length; index += 1) {
     const arg = args[index];
+    if (!arg.startsWith("-")) break;
     const name = optionName(arg);
     if (GIT_GLOBAL_OPTIONS_WITH_VALUE.has(name)) {
       if (!optionHasInlineValue(arg)) {
@@ -42,16 +43,17 @@ export function normalizeGitArgs(args: readonly string[]): readonly string[] {
     if (arg === "--no-pager" || arg === "--bare") {
       continue;
     }
-    normalized.push(arg);
+    break;
   }
 
-  return normalized;
+  return args.slice(index);
 }
 
 export function gitGlobalPathArgs(args: readonly string[]): readonly string[] {
   const paths: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (!arg.startsWith("-")) break;
     const name = optionName(arg);
     const inlineValue = inlineOptionValue(arg);
     if (GIT_GLOBAL_PATH_OPTIONS_WITH_VALUE.has(name)) {

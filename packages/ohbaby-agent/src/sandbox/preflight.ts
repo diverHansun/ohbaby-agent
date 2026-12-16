@@ -1,8 +1,10 @@
-import { inspectGit, redactGit, type GitTarget } from "./git.js";
+import { inspectGit, displayCommand, type GitTarget } from "./git.js";
+import { localFiles } from "../execution/local.js";
+import { gitGlobalPathArgs, normalizeGitArgs } from "../shell/git-args.js";
 import type { ShellOperationFact } from "./types.js";
 import {
   externalPermissionAskPattern,
-  localPathQueries,
+  pathFor,
 } from "../utils/path-canonicalize.js";
 import {
   analyzeShellCommand,
@@ -44,6 +46,7 @@ interface CommandPathFact {
   readonly original: string;
   readonly operation?: ShellOperationFact["operation"];
   readonly isExecutedScript?: boolean;
+  readonly cwd?: string;
 }
 
 function toPreflightCommand(command: ShellCommandAnalysis): PreflightCommand {
@@ -81,7 +84,7 @@ function commandPathFacts(
 export async function preflightSandboxShellAnalysis(
   input: SandboxShellAnalysisPreflightInput,
 ): Promise<PreflightResult> {
-  const files = input.files ?? localPathQueries;
+  const files = input.files ?? localFiles;
   const resources = await sensitiveResources(
     files,
     input.sessionRoots ?? [{ kind: "workspace", path: input.workdir }],
@@ -93,7 +96,7 @@ export async function preflightSandboxShellAnalysis(
   const sensitivePaths: PreflightSensitivePath[] = [];
   const canonicalWorkdir = await files.targetPath(input.workdir);
   const trustedRoots = [
-    canonicalWorkdir,
+    ...(input.explicitRoots ? [] : [canonicalWorkdir]),
     ...(await Promise.all(
       (input.trustedRoots ?? []).map((root) => files.targetPath(root)),
     )),
@@ -122,6 +125,52 @@ export async function preflightSandboxShellAnalysis(
         input.env,
       );
       git.push(target);
+      const args = command.tokens.slice(1);
+      const globals = args.slice(
+        0,
+        args.length - normalizeGitArgs(args).length,
+      );
+      const selectors = gitGlobalPathArgs(globals);
+      let gitCwd = cwd;
+      for (let i = 0; i < globals.length; i++)
+        if (globals[i] === "-C" && gitCwd && globals[i + 1]) {
+          const dir = globals[++i];
+          const index = facts.findIndex((f) => f.original === dir);
+          if (index >= 0) facts[index] = { ...facts[index], cwd: gitCwd };
+          gitCwd = pathFor(files.paths).resolve(gitCwd, dir);
+        }
+      for (const [i, fact] of facts.entries()) {
+        if (selectors.includes(fact.original) || fact.operation === "write")
+          continue;
+        facts[i] = {
+          ...fact,
+          cwd: gitCwd,
+          operation: ["rm", "mv", "restore", "worktree"].includes(
+            target.operation,
+          )
+            ? "write"
+            : "read",
+        };
+      }
+      if (target.repository)
+        facts.push({
+          original: target.repository,
+          operation: command.danger === "readonly" ? "read" : "write",
+        });
+      for (const key of [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+      ]) {
+        const original = command.gitEnvironment?.[key] ?? input.env?.[key];
+        if (original)
+          facts.push({
+            original,
+            operation: command.danger === "readonly" ? "read" : "write",
+            cwd: gitCwd,
+          });
+      }
       if (changed || !target.complete)
         reasons.add("Git repository or effective target cannot be guaranteed.");
       for (const original of target.localPaths)
@@ -132,7 +181,7 @@ export async function preflightSandboxShellAnalysis(
     overallDanger = maxDanger(overallDanger, command.danger);
     for (const fact of facts) {
       const resolvedPath = resolveAnalyzedPath(
-        command,
+        fact.cwd ? { ...command, cwd: fact.cwd } : command,
         fact.original,
         input.workdir,
         input.shellAnalysis.shellKind,
@@ -150,7 +199,7 @@ export async function preflightSandboxShellAnalysis(
         original: fact.original,
         absolutePath,
         lexical: resolvedPath,
-        cwd: cwd ?? input.workdir,
+        cwd: fact.cwd ?? cwd ?? input.workdir,
         inside:
           !isSessionSystemPath(input.sessionRoots ?? [], absolutePath) &&
           classifySandboxPath({
@@ -214,16 +263,7 @@ export async function preflightSandboxShellAnalysis(
   }
 
   return {
-    commands: commands.map((c) =>
-      c.root === "git"
-        ? {
-            ...c,
-            source: redactGit(c.source),
-            tokens: c.tokens.map(redactGit),
-            gitEnvironment: undefined,
-          }
-        : c,
-    ),
+    commands: commands.map(displayCommand),
     git,
     operations,
     denylistHits,
@@ -250,6 +290,7 @@ export async function preflightSandboxCommand(
   );
   return preflightSandboxShellAnalysis({
     files: input.files,
+    explicitRoots: input.explicitRoots,
     readGit: input.readGit,
     env: input.env,
     sessionRoots: input.sessionRoots,

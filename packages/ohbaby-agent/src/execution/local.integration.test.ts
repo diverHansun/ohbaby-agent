@@ -17,7 +17,7 @@ import {
 import { toToolExecutionEnvironment } from "../runtime/run-manager/worker.js";
 import { createInMemoryStreamBridge } from "../runtime/stream-bridge/index.js";
 import { sandboxScopeKey } from "../sandbox/index.js";
-import { createTestLease } from "./testing.js";
+import { createTestSessionEnvironment } from "./testing.js";
 import {
   localExecution,
   localFiles,
@@ -35,7 +35,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-it("T1 takes cwd only for standalone local defaults and rejects invalid run leases", () => {
+it("T1 takes cwd only for standalone local defaults and rejects invalid environments", () => {
   const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
   const implicit = createHostLocalEnvironment();
   const explicit = createHostLocalEnvironment(path.join(root, "explicit"));
@@ -45,20 +45,24 @@ it("T1 takes cwd only for standalone local defaults and rejects invalid run leas
   expect(implicit.resolveCommandContext().cwd).toBe(root);
   expect(explicit.workdir).toBe(path.join(root, "explicit"));
   expect(() =>
-    toToolExecutionEnvironment(createTestLease(root), undefined),
+    toToolExecutionEnvironment({
+      ...createTestSessionEnvironment(root),
+      fsId: "unavailable",
+    }),
   ).toThrow(/workspace capabilities/u);
-  for (const lease of [undefined, createTestLease("")]) {
-    expect(() => toToolExecutionEnvironment(lease, localExecution)).toThrow(
-      /valid sandbox lease/u,
+  for (const boundary of [undefined, createTestSessionEnvironment("")]) {
+    expect(() => toToolExecutionEnvironment(boundary)).toThrow(
+      /valid session environment/u,
     );
   }
 });
 
 it("T1 gives primary and child runs separate working directories and retained lifetimes", async () => {
   const sandboxManager = createHostLocalSandboxManager(root);
-  const release = vi.spyOn(sandboxManager, "release");
+  const release = vi.fn();
   const execution = {
     ...localExecution,
+    retain: () => release,
     fs: {
       ...localFiles,
       realpath: vi.fn(localFiles.realpath.bind(localFiles)),
@@ -131,27 +135,14 @@ it("T1 gives primary and child runs separate working directories and retained li
       expect(execution.fs.realpath).toHaveBeenCalledWith(
         path.join(directory, "same.txt"),
       );
-      expect(() => environment?.retain?.()).toThrow(/released/u);
-      await expect(
-        sandboxManager.acquire({ ...scope, workdir: root }),
-      ).rejects.toThrow(/active sandbox/u);
     }
     expect(release).toHaveBeenCalledTimes(2);
-    await retained[0]();
-    const next = await sandboxManager.acquire({
-      sessionId: "session",
-      workdir: root,
-    });
-    await next.release();
-    await expect(
-      sandboxManager.acquire({
-        sessionId: "session",
-        contextScopeId: "child",
-        workdir: root,
-      }),
-    ).rejects.toThrow(/active sandbox/u);
+    await sandboxManager.prepare({ sessionId: "session", workdir: root });
+    expect(() => seen[0].assertCurrent?.()).toThrow();
+    expect(() => seen[1].assertCurrent?.()).not.toThrow();
   } finally {
     for (const done of retained) await done();
+    expect(release).toHaveBeenCalledTimes(4);
     await sandboxManager.dispose();
   }
 });
@@ -244,7 +235,7 @@ it("buffers local output, exit and close until the observer attaches", async () 
   expect(events).toEqual(["exit 7", "close 7"]);
 });
 
-it("T1 keeps injected queries local to a lease, including initial and remembered roots", async () => {
+it("T1 keeps injected queries local to a boundary, including initial and remembered roots", async () => {
   const manager = createHostLocalSandboxManager(undefined, {
     initialTrustedRoots: () =>
       Promise.resolve([
@@ -261,9 +252,12 @@ it("T1 keeps injected queries local to a lease, including initial and remembered
     },
   };
   const scope = { sessionId: "session", workdir: root };
-  const selected = await manager.acquire(scope, files);
-  const local = await manager.acquire(scope);
-  const other = await manager.acquire({ sessionId: "other", workdir: root });
+  const selected = await manager.prepare(scope, {
+    ...localExecution,
+    fs: files,
+  });
+  const local = await manager.prepare(scope);
+  const other = await manager.prepare({ sessionId: "other", workdir: root });
   try {
     expect(calls).toContain(path.join(root, "scratch"));
     expect(await selected.resolvePathForExisting("missing")).toBe(
@@ -275,18 +269,17 @@ it("T1 keeps injected queries local to a lease, including initial and remembered
     });
     expect(calls).toContain(path.join(root, "remember"));
     const count = calls.length;
-    for (const lease of [local, other]) {
+    for (const boundary of [local, other]) {
       await expect(
-        lease.resolvePathForExisting("missing"),
+        boundary.resolvePathForExisting("missing"),
       ).rejects.toMatchObject({ code: "ENOENT" });
-      await lease.resolvePathForWrite("missing");
+      await boundary.resolvePathForWrite("missing");
     }
     expect(calls).toHaveLength(count);
     expect(
       other.trustedRoots().some((item) => item.kind === "active-skill"),
     ).toBe(false);
   } finally {
-    await Promise.all([selected.release(), local.release(), other.release()]);
     await manager.dispose();
   }
 });

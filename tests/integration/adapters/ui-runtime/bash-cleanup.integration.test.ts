@@ -120,11 +120,11 @@ describe("composition Bash cleanup ownership", () => {
       await executions.start(lookup, `child-${name}`, 3);
     }
     const sandbox = createHostLocalSandboxManager(root);
-    const childLease = await sandbox.acquire({
+    const childLease = await sandbox.prepare({
       sessionId: "child",
       contextScopeId: "reused-instance",
     });
-    const primaryLease = await sandbox.acquire("primary");
+    const primaryLease = await sandbox.prepare("primary");
     const composition = await createUiRuntimeComposition({
       bus,
       messageManager: messages,
@@ -256,13 +256,13 @@ describe("composition Bash cleanup ownership", () => {
       });
       await foreground;
       await registry.dispose();
-      await Promise.all([childLease.release(), primaryLease.release()]);
+
       await composition.dispose();
       await fs.rm(root, { recursive: true, force: true });
     }
   });
   it.each(["full-access", "session-rule"] as const)(
-    "resolves %s child ancestry across runs and retains the real sandbox until confirmed",
+    "resolves %s child ancestry across runs and keeps cleanup independent of discarded boundaries",
     async (approvalMode) => {
       const root = await fs.realpath(
         await fs.mkdtemp(path.join(os.tmpdir(), "c3-composition-")),
@@ -361,11 +361,11 @@ describe("composition Bash cleanup ownership", () => {
           },
         }),
       });
-      const lease = await sandbox.acquire({
+      const lease = await sandbox.prepare({
         sessionId: childSession.id,
         contextScopeId: "child-scope",
       });
-      const otherLease = await sandbox.acquire(other.id);
+      const otherLease = await sandbox.prepare(other.id);
       const children: Child[] = [];
       const killTree = vi.fn(() =>
         Promise.reject(new Error("injected termination failure")),
@@ -425,7 +425,6 @@ describe("composition Bash cleanup ownership", () => {
         });
         controller.abort();
         expect((await running).status).toBe("cancelled");
-        await lease.release();
         let destroyed = false;
         destroying = sandbox
           .destroyContext({
@@ -444,7 +443,7 @@ describe("composition Bash cleanup ownership", () => {
           }),
         );
         expect(independent.status).toBe("success");
-        expect(destroyed).toBe(false);
+        expect(destroyed).toBe(true);
         const newChild = await sessions.create(root, {
           id: "new-child",
           parentId: primary.id,
@@ -454,7 +453,14 @@ describe("composition Bash cleanup ownership", () => {
         await bindExecution(newChild.id, "new-run");
         for (const sessionId of [primary.id, childSession.id, newChild.id]) {
           const rejected = await composition.toolScheduler.execute(
-            request(`blocked-${sessionId}`, { sessionId, runId: "new-run" }),
+            request(`blocked-${sessionId}`, {
+              sessionId,
+              runId: "new-run",
+              environment: await sandbox.prepare({
+                sessionId: childSession.id,
+                contextScopeId: "child-scope",
+              }),
+            }),
           );
           expect(rejected.error?.message).toContain(
             sessionId === primary.id
@@ -467,30 +473,26 @@ describe("composition Bash cleanup ownership", () => {
         children[0].finish();
         await destroying;
         expect(destroyed).toBe(true);
-        const rootLease = await sandbox.acquire(primary.id);
-        try {
-          const resumed = await composition.toolScheduler.execute(
-            request("resumed", {
-              sessionId: primary.id,
-              contextScopeId: undefined,
-              environment: createTestEnvironment(rootLease),
-              runId: "new-run",
-              params: { command: "echo resumed", run_in_background: true },
-            }),
-          );
-          expect(resumed.status).toBe("success");
-          expect(children).toHaveLength(3);
-          expect(ask).not.toHaveBeenCalled();
-        } finally {
-          await rootLease.release();
-        }
+        const rootLease = await sandbox.prepare(primary.id);
+        const resumed = await composition.toolScheduler.execute(
+          request("resumed", {
+            sessionId: primary.id,
+            contextScopeId: undefined,
+            environment: createTestEnvironment(rootLease),
+            runId: "new-run",
+            params: { command: "echo resumed", run_in_background: true },
+          }),
+        );
+        expect(resumed.status).toBe("success");
+        expect(children).toHaveLength(3);
+        expect(ask).not.toHaveBeenCalled();
       } finally {
         children.forEach((child) => {
           child.finish();
         });
         await running;
         await registry.dispose();
-        await Promise.all([lease.release(), otherLease.release()]);
+
         await destroying;
         await composition.dispose();
         vi.restoreAllMocks();

@@ -74,6 +74,8 @@ export interface ShellJobStartInput {
   readonly signal?: AbortSignal;
   /** Called once the reservation is committed and registry owns the release. */
   readonly onReserved?: () => void;
+  /** Revalidate after the asynchronous reservation, before synchronously spawning. */
+  readonly beforeSpawn?: () => Promise<void>;
   readonly spawn: () => ProcessHandle;
   readonly owner?: ToolExecutionOwner;
   readonly release?: () => void | Promise<void>;
@@ -312,6 +314,10 @@ export class ShellJobRegistry {
     try {
       cancelledBeforeSpawn = input.signal?.aborted === true || rejected();
       assertAdmitted();
+      if (input.beforeSpawn) {
+        await input.beforeSpawn();
+        assertAdmitted();
+      }
       handle = input.spawn();
     } catch (error) {
       cancelledBeforeSpawn ||= input.signal?.aborted === true;

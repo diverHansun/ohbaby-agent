@@ -15,8 +15,6 @@ export interface InternalSandboxContext {
   readonly workdir: string;
   readonly capabilities: SandboxCapabilities;
   readonly createdAt: number;
-  readonly waiters: (() => void)[];
-  leaseCount: number;
   status: SandboxContextStatus;
 }
 
@@ -35,7 +33,6 @@ export function snapshotContext(
     contextId: context.contextId,
     contextScopeId: context.contextScopeId,
     createdAt: context.createdAt,
-    leaseCount: context.leaseCount,
     scopeKey: context.scopeKey,
     sessionId: context.sessionId,
     status: context.status,

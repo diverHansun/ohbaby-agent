@@ -166,6 +166,11 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           throw new Error(
             "Search failed: path must be a regular file or directory.",
           );
+        if (stats.isFile() && environment.searchScope) {
+          const scope = await searchFilter(environment, resolvedPath);
+          if (!(await scope.allowFile(resolvedPath)))
+            throw new Error("Excluded search file");
+        }
         const filter = stats.isDirectory()
           ? await searchFilter(environment, resolvedPath)
           : undefined;

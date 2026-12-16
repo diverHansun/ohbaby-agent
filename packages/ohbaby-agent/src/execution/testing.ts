@@ -3,10 +3,10 @@ import { localExecution } from "./local.js";
 import type { ToolExecutionEnvironment } from "./types.js";
 import { createHostLocalEnvironment } from "../adapters/ui-runtime/host-local-environment.js";
 import type { ToolExecutionContext } from "../core/tool-scheduler/types.js";
-import type { SandboxLease } from "../sandbox/types.js";
+import type { SessionEnvironment } from "../sandbox/types.js";
 import { preflightSandboxCommand } from "../sandbox/preflight.js";
 
-/** Test fixture with permissive path resolution. Use a real lease for boundary tests. */
+/** Test fixture with permissive path resolution. Use a session environment for boundary tests. */
 export function createTestEnvironment(
   input: Pick<ToolExecutionEnvironment, "workdir"> &
     Partial<ToolExecutionEnvironment>,
@@ -36,10 +36,11 @@ export function createFileTestContext(
   };
 }
 
-export function createTestLease(workdir: string): SandboxLease {
+export function createTestSessionEnvironment(
+  workdir: string,
+): SessionEnvironment {
   return {
     ...createTestEnvironment({ workdir }),
-    retain: () => () => Promise.resolve(),
     fsId: "local",
     capabilities: {
       isolation: "none",
@@ -50,12 +51,10 @@ export function createTestLease(workdir: string): SandboxLease {
     sessionId: "session",
     scopeKey: "session",
     contextId: "context",
-    leaseId: "lease",
     containsTrustedPath: () => true,
     trustedRoots: () => [{ kind: "workspace", path: workdir }],
     trustPath: (input) => Promise.resolve(input),
     preflight: (command, shellKind) =>
       preflightSandboxCommand({ command, shellKind, workdir }),
-    release: () => Promise.resolve(),
   };
 }

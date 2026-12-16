@@ -40,9 +40,9 @@ export class TrustedRootRegistry {
     initial: readonly TrustedRoot[],
     files: Pick<PathQueries, "targetPath">,
   ): Promise<TrustedRootRegistry> {
-    const lease = new TrustedRootRegistry(this.files, this);
-    for (const root of initial) await lease.add(root, files);
-    return lease;
+    const turn = new TrustedRootRegistry(this.files, this);
+    for (const root of initial) await turn.add(root, files);
+    return turn;
   }
 
   async add(

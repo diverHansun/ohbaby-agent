@@ -183,7 +183,7 @@ it.each([5, 10])(
 
 it("records genuine file operations at execution and ignores untrusted names after a restart", async () => {
   const sandbox = createHostLocalSandboxManager(directory);
-  const environment = await sandbox.acquire(sessionId);
+  const environment = await sandbox.prepare(sessionId);
   const builtin = createBuiltinTools({
     shell: {
       acceptable: () =>
@@ -309,7 +309,6 @@ it("records genuine file operations at execution and ignores untrusted names aft
       modified: [written, target],
     });
   } finally {
-    await environment.release();
     await sandbox.dispose();
   }
 });

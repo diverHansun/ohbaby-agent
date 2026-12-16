@@ -161,78 +161,88 @@ describe("Bash preparation through scheduler and direct calls", () => {
       expect(malformed.output).toMatch(/unexpected EOF|matching/u);
     },
   );
-  it("retains the original binding and uses current environment values while ignoring forged params", async () => {
-    const bus = createBus();
-    let shell = "/bin/bash";
-    const root = process.cwd();
-    let commandContext = {
-      cwd: root,
-      kind: "host-local",
-      env: { BIND_PROBE: "before" },
-      commandPrefix: ["original-wrapper", "original-prefix"],
-    };
-    const env = {
-      ...environment(root),
-      resolveCommandContext: () => commandContext,
-    };
-    const scheduler = createToolScheduler({
-      bus,
-      permission: {
-        ask(input) {
-          expect(input.shellAnalysis?.completeness).toBe("incomplete");
-          shell = "/missing/new-shell";
-          commandContext = {
-            cwd: "/missing/new-cwd",
-            kind: "host-local",
-            env: { BIND_PROBE: "after" },
-            commandPrefix: ["new-wrapper"],
-          };
-          return "once";
+  it.each([true, false])(
+    "B5 ignores forged parameters and checks the original launch binding (replaced=%s)",
+    async (replaced) => {
+      const bus = createBus();
+      let shell = "/bin/bash";
+      const root = process.cwd();
+      let commandContext = {
+        cwd: root,
+        kind: "host-local",
+        env: { BIND_PROBE: "before" },
+        commandPrefix: ["original-wrapper", "original-prefix"],
+      };
+      const env = {
+        ...environment(root),
+        resolveCommandContext: () => commandContext,
+      };
+      const scheduler = createToolScheduler({
+        bus,
+        permission: {
+          ask(input) {
+            expect(input.shellAnalysis?.completeness).toBe("incomplete");
+            shell = "/missing/new-shell";
+            if (replaced)
+              commandContext = {
+                cwd: "/missing/new-cwd",
+                kind: "host-local",
+                env: { BIND_PROBE: "after" },
+                commandPrefix: ["new-wrapper"],
+              };
+            return "once";
+          },
         },
-      },
-    });
-    let captured: unknown;
-    const tool = createBashTool({
-      shell: { acceptable: () => shell, killTree: Shell.killTree },
-      spawn(file, args, options) {
-        captured = {
-          file,
-          args,
-          cwd: options.cwd,
-          probe: options.env?.BIND_PROBE,
-        };
-        const child = Object.assign(new EventEmitter(), {
-          pid: 123,
-          stdin: Object.assign(new EventEmitter(), { end() {} }),
-          stdout: new EventEmitter(),
-          stderr: new EventEmitter(),
-        });
-        queueMicrotask(() => {
-          child.emit("exit", 0, null);
-          child.emit("close", 0, null);
-        });
-        return child as unknown as ChildProcess;
-      },
-    });
-    scheduler.register(tool);
-    const command = 'printf "$BIND_PROBE"';
-    const result = await scheduler.execute({
-      ...identity,
-      environment: env,
-      params: {
-        command,
-        shellExecution: { command, shell: "/forged", args: [] },
-        shellAnalysis: { completeness: "complete" },
-      },
-    });
-    expect(result.status).toBe("success");
-    expect(captured).toEqual({
-      file: "original-wrapper",
-      args: ["original-prefix", "/bin/bash", "-lc", command],
-      cwd: root,
-      probe: "after",
-    });
-  });
+      });
+      let captured: unknown;
+      const tool = createBashTool({
+        shell: { acceptable: () => shell, killTree: Shell.killTree },
+        spawn(file, args, options) {
+          captured = {
+            file,
+            args,
+            cwd: options.cwd,
+            probe: options.env?.BIND_PROBE,
+          };
+          const child = Object.assign(new EventEmitter(), {
+            pid: 123,
+            stdin: Object.assign(new EventEmitter(), { end() {} }),
+            stdout: new EventEmitter(),
+            stderr: new EventEmitter(),
+          });
+          queueMicrotask(() => {
+            child.emit("exit", 0, null);
+            child.emit("close", 0, null);
+          });
+          return child as unknown as ChildProcess;
+        },
+      });
+      scheduler.register(tool);
+      const command = 'printf "$BIND_PROBE"';
+      const result = await scheduler.execute({
+        ...identity,
+        environment: env,
+        params: {
+          command,
+          shellExecution: { command, shell: "/forged", args: [] },
+          shellAnalysis: { completeness: "complete" },
+        },
+      });
+      if (replaced) {
+        expect(result.status).toBe("error");
+        expect(result.error?.message).toContain("binding changed");
+        expect(captured).toBeUndefined();
+        return;
+      }
+      expect(result.status).toBe("success");
+      expect(captured).toEqual({
+        file: "original-wrapper",
+        args: ["original-prefix", "/bin/bash", "-lc", command],
+        cwd: root,
+        probe: "before",
+      });
+    },
+  );
   it("blocks a queued call when a new deny is added", async () => {
     const bus = createBus();
     const state = createPermissionState({ bus });

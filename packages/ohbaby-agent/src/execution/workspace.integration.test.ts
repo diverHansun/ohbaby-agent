@@ -1,3 +1,4 @@
+import nodeFs from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -432,6 +433,7 @@ it.each([
   async (scenario) => {
     const pathOnTarget = path.join(backing, "same.txt");
     const target = path.join(workdir, "same.txt");
+    const originalStat = files.stat.bind(files);
     const stat = vi.spyOn(files, "stat");
     const retain = vi.fn(() => vi.fn());
     const spawn = vi.fn<WorkspaceProcess["spawn"]>((input) => {
@@ -463,16 +465,19 @@ it.each([
       // Equal inode and version, but the second resolution names another path.
       await fs.link(pathOnTarget, path.join(backing, "alias.txt"));
     } else if (scenario === "changed") {
-      const realStat = files.stat.bind(files);
-      stat.mockImplementationOnce(async (value, options) => {
-        const initial = await realStat(value, options);
-        await fs.writeFile(pathOnTarget, "target B updated while reading");
-        return initial;
+      // Boundary checks use noFollow. Change the file at spawn, after admission.
+      const launch = spawn.getMockImplementation()!;
+      spawn.mockImplementation((input) => {
+        nodeFs.writeFileSync(pathOnTarget, "target B updated while reading");
+        return launch(input);
       });
     } else if (scenario.startsWith("failed")) {
-      if (scenario === "failed-after")
-        stat.mockResolvedValueOnce(await files.stat(target));
-      stat.mockRejectedValueOnce(new Error("stat unavailable"));
+      let remaining = scenario === "failed-after" ? 1 : 0;
+      stat.mockImplementation(async (value, options) => {
+        if (!options?.noFollow && remaining-- === 0)
+          throw new Error("stat unavailable");
+        return originalStat(value, options);
+      });
     }
     const result = await run("bash", {
       command: "cat same.txt",
@@ -669,3 +674,44 @@ it.each([
     }
   },
 );
+
+it("B1 isolates three copies of one path and B2 preserves a version across environments", async () => {
+  const file_path = "same.txt";
+  const second = path.join(root, "second");
+  await fs.mkdir(second);
+  await fs.writeFile(path.join(second, file_path), "target C");
+  const first = environment;
+  expect((await run("read", { file_path })).output).toContain("target B");
+  environment = createTestEnvironment({
+    workdir,
+    fs: redirectedFiles(workdir, second),
+  });
+  expect((await run("read", { file_path })).output).toContain("target C");
+  expect(
+    (
+      await run("edit", {
+        file_path,
+        old_string: "target C",
+        new_string: "new C",
+      })
+    ).status,
+  ).toBe("success");
+  expect(await fs.readFile(path.join(second, file_path), "utf8")).toBe("new C");
+  environment = { ...first, fs: redirectedFiles(workdir, backing) };
+  expect(
+    (
+      await run("edit", {
+        file_path,
+        old_string: "target B",
+        new_string: "new B",
+      })
+    ).status,
+  ).toBe("success");
+  const target = path.join(backing, file_path);
+  await fs.writeFile(target, "external");
+  environment = { ...first };
+  expect((await run("write", { file_path, content: "stale" })).status).toBe(
+    "error",
+  );
+  expect(await fs.readFile(target, "utf8")).toBe("external");
+});

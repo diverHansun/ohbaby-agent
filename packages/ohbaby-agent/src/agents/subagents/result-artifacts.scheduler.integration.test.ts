@@ -30,7 +30,10 @@ import {
 } from "../../services/database/index.js";
 import { SessionEvent } from "../../services/session/index.js";
 import { createBuiltinTools } from "../../tools/index.js";
-import type { SandboxLease, TrustPathInput } from "../../sandbox/types.js";
+import type {
+  SessionEnvironment,
+  TrustPathInput,
+} from "../../sandbox/types.js";
 import {
   type ExecutionLookup,
   DatabaseSubagentExecutionStore,
@@ -107,7 +110,7 @@ function approvals(): {
   requests: PermissionInfo[];
   respond(value: ApprovalResponse): void;
   run(
-    environment: SandboxLease,
+    environment: SessionEnvironment,
     toolName: string,
     params: Record<string, unknown>,
   ): Promise<ToolCallResult>;
@@ -148,7 +151,7 @@ function approvals(): {
       response = value;
     },
     run(
-      environment: SandboxLease,
+      environment: SessionEnvironment,
       toolName: string,
       params: Record<string, unknown>,
     ): Promise<ToolCallResult> {
@@ -181,12 +184,12 @@ it("requires read approval to share an exported SQLite report with root and sibl
     },
   });
   const policy = approvals();
-  const parent = await sandbox.acquire("owner");
-  const sibling = await sandbox.acquire({
+  const parent = await sandbox.prepare("owner");
+  const sibling = await sandbox.prepare({
     sessionId: "sibling-session",
     contextScopeId: "sibling",
   });
-  const other = await sandbox.acquire("other");
+  const other = await sandbox.prepare("other");
   try {
     policy.respond("once");
     for (const environment of [parent, sibling]) {
@@ -281,8 +284,6 @@ it("requires read approval to share an exported SQLite report with root and sibl
       (await policy.run(other, "read", { file_path: external })).status,
     ).toBe("rejected");
   } finally {
-    for (const environment of [parent, sibling, other])
-      await environment.release();
     await sandbox.dispose();
   }
 });
@@ -294,7 +295,7 @@ it("keeps a successful export behind external read approval when no session root
   const sandbox = createHostLocalSandboxManager(workspace, {
     initialTrustedRoots: () => Promise.resolve<readonly TrustPathInput[]>([]),
   });
-  const environment = await sandbox.acquire("owner");
+  const environment = await sandbox.prepare("owner");
   const policy = approvals();
   try {
     expect(
@@ -307,7 +308,6 @@ it("keeps a successful export behind external read approval when no session root
       (await policy.run(environment, "read", { file_path: file })).output,
     ).toContain("exact report");
   } finally {
-    await environment.release();
     await sandbox.dispose();
   }
 });

@@ -8,7 +8,7 @@ import type {
   ToolExecutionContext,
   ToolExecutionEnvironment,
 } from "../../core/tool-scheduler/types.js";
-import { resolveToolPath } from "../../utils/path-canonicalize.js";
+import { pathFor, resolveToolPath } from "../../utils/path-canonicalize.js";
 import { getStringParam } from "./params.js";
 
 const displayPath = Symbol("file access display path");
@@ -77,10 +77,15 @@ export function withFileAccess(
         environment.fs.paths,
       );
       return [
-        resource(
-          await environment.fs.resourcePath(lexical),
-          kind === "tree" || kind === "search",
-        ),
+        {
+          ...resource(
+            (await environment.fs.resourcePath(lexical))
+              .split(pathFor(environment.fs.paths).sep)
+              .join("/"),
+            kind === "tree" || kind === "search",
+          ),
+          fsId: environment.fs.id,
+        },
       ];
     },
     async resolve(params, context: ToolExecutionContext) {

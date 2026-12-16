@@ -20,12 +20,26 @@ export interface GitTarget {
   readonly fingerprint: string;
   readonly complete: boolean;
 }
+export function displayCommand(
+  command: ShellCommandAnalysis,
+): ShellCommandAnalysis {
+  if (command.root !== "git") return command;
+  return {
+    ...command,
+    source: redactGit(command.source),
+    tokens: command.tokens.map(redactGit),
+    gitEnvironment: undefined,
+  };
+}
 export function redactGit(value: string): string {
   return value
     .replace(/([a-z][\w+.-]*:\/\/)(?:[^/\s]*@)/giu, "$1")
     .replace(/([a-z][\w+.-]*:\/\/[^\s?#]*)[?#][^\s]*/giu, "$1")
     .replace(/(^|\s)[^\s/@]+@(?=[^\s/:]+:)/gu, "$1")
-    .replace(/(extraheader|password|token)=\S+/giu, "$1=[redacted]");
+    .replace(
+      /(extraheader|password|token|GIT_CONFIG_VALUE_\d+)=.*/giu,
+      "$1=[redacted]",
+    );
 }
 /** Never run a user subcommand for discovery. Only the target backend can answer. */
 export async function inspectGit(
@@ -36,8 +50,9 @@ export async function inspectGit(
   env: Record<string, string> = {},
 ): Promise<GitTarget> {
   const raw = command.tokens.slice(1);
-  const [operation = "", ...args] = normalizeGitArgs(raw);
-  const globals = raw.slice(0, raw.indexOf(operation));
+  const normalized = normalizeGitArgs(raw);
+  const [operation = "", ...args] = normalized;
+  const globals = raw.slice(0, raw.length - normalized.length);
   const overrides = { ...env, ...command.gitEnvironment };
   const query = (...args: string[]) =>
     read!({ cwd, globals, args, env: overrides });
@@ -106,6 +121,12 @@ export async function inspectGit(
       }
     }
     if (
+      !repository &&
+      remote &&
+      (/^(?:[./~]|[a-z]:[\\/]|file:)/iu.test(remote) || remote.includes("/"))
+    )
+      urls = [remote];
+    if (
       !configured ||
       !refs.length ||
       refs.some((ref) => !ref || ref === "HEAD" || ref.includes("*"))
@@ -126,7 +147,7 @@ export async function inspectGit(
     }
   }
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify([globals, overrides, repository, urls, refs]))
+    .update(JSON.stringify([raw, overrides, repository, urls, refs]))
     .digest("hex");
   return {
     operation,

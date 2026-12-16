@@ -101,7 +101,7 @@ export async function sensitiveResources(
     await add(value, "ohbaby-config");
   for (const root of roots) {
     if (root.kind === "workspace")
-      trees.push([p.join(root.path, ".ohbaby"), "ohbaby-config"]);
+      await add(p.join(root.path, ".ohbaby"), "ohbaby-config", true);
     if (
       fs.id === "local" &&
       (root.kind === "sessions" || root.kind === "session-storage")

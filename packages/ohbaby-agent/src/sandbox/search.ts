@@ -1,3 +1,4 @@
+import { currentRoots } from "./facts.js";
 import type { ToolExecutionEnvironment } from "../execution/types.js";
 import { pathFor, pathKey } from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
@@ -24,12 +25,7 @@ export async function searchFilter(
     containsOrEqualPath(parent, value, paths);
   if (scope && (scope.fsId !== fs.id || !under(scope.root, root)))
     throw new Error("Search outside authorized range");
-  const resources = await sensitiveResources(
-    fs,
-    environment.trustedRoots?.() ?? [
-      { kind: "workspace", path: environment.workdir },
-    ],
-  );
+  const resources = await sensitiveResources(fs, currentRoots(environment));
   const excluded = new Set(scope?.exclude ?? []);
   for (const value of [...excluded]) excluded.add(await fs.targetPath(value));
   if ([...excluded].some((value) => under(value, root)))

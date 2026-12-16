@@ -52,14 +52,17 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
       category: "readonly",
       annotations: { readOnlyHint: true },
       async execute(params, context): Promise<ToolExecutionResult> {
-        const pattern = normalizeGlobPattern(getStringParam(params, "pattern"));
+        const environment = requireEnvironment(context);
+        const pattern = normalizeGlobPattern(
+          getStringParam(params, "pattern"),
+          environment.fs.paths.platform,
+        );
         const inputPath = getOptionalStringParam(params, "path") ?? ".";
         const limit = getNumberParam(params, "limit", {
           defaultValue: DEFAULT_SEARCH_LIMIT,
           integer: true,
           min: 1,
         });
-        const environment = requireEnvironment(context);
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
         if (!(await environment.fs.stat(resolvedPath)).isDirectory())

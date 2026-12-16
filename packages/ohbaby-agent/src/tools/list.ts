@@ -56,8 +56,8 @@ export function createListTool(options: FileReadOptions = {}): Tool {
         const environment = requireEnvironment(context);
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
-        const entries = await environment.fs.readdir(resolvedPath);
         const filter = await searchFilter(environment, resolvedPath);
+        const entries = await environment.fs.readdir(resolvedPath);
         const visible = entries
           .filter(
             (entry) =>

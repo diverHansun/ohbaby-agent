@@ -79,6 +79,7 @@ export interface PreflightResult {
 }
 
 export interface SandboxPreflightInput {
+  readonly explicitRoots?: boolean;
   readonly readGit?: import("./git.js").GitReader;
   readonly env?: Record<string, string>;
   readonly files?: Pick<
@@ -93,6 +94,7 @@ export interface SandboxPreflightInput {
 }
 
 export interface SandboxShellAnalysisPreflightInput {
+  readonly explicitRoots?: boolean;
   readonly readGit?: import("./git.js").GitReader;
   readonly env?: Record<string, string>;
   readonly files?: Pick<
@@ -138,12 +140,11 @@ export interface SandboxContext {
   readonly workdir: string;
   readonly capabilities: SandboxCapabilities;
   readonly createdAt: number;
-  readonly leaseCount: number;
   readonly status: SandboxContextStatus;
 }
 
-export interface SandboxLease {
-  readonly leaseId: string;
+export interface SessionBoundary {
+  assertCurrent?(): void;
   readonly contextScopeId?: string;
   readonly scopeKey: string;
   readonly sessionId: string;
@@ -159,9 +160,6 @@ export interface SandboxLease {
   preflight(command: string, shellKind: ShellKind): Promise<PreflightResult>;
   trustPath(input: TrustPathInput): Promise<TrustedRoot>;
   trustedRoots(): readonly TrustedRoot[];
-  /** Retains adapter state for an actual tool operation beyond logical run completion. */
-  retain?(): () => Promise<void>;
-  release(): Promise<void>;
 }
 
 export interface SandboxScopeIdentity {
@@ -176,27 +174,25 @@ export interface SandboxAcquireInput extends SandboxScopeIdentity {
 export type SandboxScopeInput = string | SandboxScopeIdentity;
 export type SandboxAcquireTarget = string | SandboxAcquireInput;
 
+export type SessionEnvironment = SessionBoundary &
+  import("../execution/types.js").ToolExecutionEnvironment;
 export interface SandboxManagerPort {
-  acquire(
+  prepare(
     input: SandboxAcquireTarget,
-    files?: PathQueries,
-  ): Promise<SandboxLease>;
-  release(lease: SandboxLease): Promise<void>;
+    execution?: import("../execution/types.js").ExecutionCapabilities,
+  ): Promise<SessionEnvironment>;
 }
-
 export interface SandboxManagerOptions {
   readonly onInitialTrustedRootsError?: (
     error: unknown,
     scope: NormalizedSandboxScope,
   ) => void;
-  /** Resolved once for each lease, so a new turn checks current storage availability. */
+  /** Resolved once for each turn, so a new turn checks current storage availability. */
   readonly initialTrustedRoots?: (
     scope: NormalizedSandboxScope,
   ) => Promise<readonly TrustPathInput[]>;
-  readonly drainTimeoutMs?: number;
   readonly now?: () => number;
   readonly createContextId?: () => string;
-  readonly createLeaseId?: () => string;
 }
 
 export interface CreateContextOptions {

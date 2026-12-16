@@ -189,3 +189,82 @@ it("B10 preserves Git selectors and rechecks every redacted destination without 
     result.git?.[0].fingerprint,
   );
 });
+
+import {
+  inspectBoundary,
+  recheckBoundary,
+  scopedEnvironment,
+} from "./facts.js";
+it("B5 checks parent identity, missing ancestors, file type and alias changes before use", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "facts-")),
+  );
+  try {
+    const env = createTestEnvironment({ workdir: root });
+    const parent = path.join(root, "sub");
+    await fs.mkdir(parent);
+    await fs.writeFile(path.join(root, "file"), "old");
+    await fs.symlink("file", path.join(root, "alias"));
+    const facts = await inspectBoundary(env, [
+      { original: "sub/x/y/report", operation: "write" },
+      { original: "alias", operation: "search" },
+    ]);
+    expect(facts.operations[0].missingParents).toEqual([
+      path.join(parent, "x"),
+      path.join(parent, "x/y"),
+    ]);
+    expect((await recheckBoundary(env, facts)).valid).toBe(true);
+    await fs.rename(parent, parent + "-old");
+    await fs.mkdir(parent);
+    await fs.unlink(path.join(root, "alias"));
+    await fs.symlink("sub", path.join(root, "alias"));
+    expect((await recheckBoundary(env, facts)).changed).toEqual([0, 1]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+it("B6 scopes a write to its exact call and environment and honors cancellation without acquiring resources", async () => {
+  const retain = vi.fn();
+  const env = createTestEnvironment({ workdir: process.cwd(), retain });
+  const file = path.resolve("package.json");
+  const facts = await inspectBoundary(env, [
+    { original: file, operation: "write" },
+  ]);
+  const controller = new AbortController();
+  const call = { sessionId: "s", callId: "a", signal: controller.signal };
+  const scope = { ...call, facts };
+  const scoped = await scopedEnvironment(env, call, scope);
+  expect(await scoped.resolvePathForWrite(file)).toEqual(file);
+  await expect(scoped.resolvePathForWrite("other")).rejects.toThrow();
+  await expect(
+    scopedEnvironment(env, { ...call, callId: "b" }, scope),
+  ).rejects.toThrow();
+  await expect(scopedEnvironment({ ...env }, call, scope)).rejects.toThrow();
+  controller.abort();
+  await expect(scoped.resolvePathForWrite(file)).rejects.toThrow();
+  expect(retain).not.toHaveBeenCalled();
+});
+it("B10 reports removed workspace coverage and the remaining copy source root", async () => {
+  const workdir = process.cwd();
+  const other = path.dirname(workdir);
+  let selected = [workdir, other].map((path) => ({ fsId: "local", path }));
+  const env = createTestEnvironment({ workdir, workspaces: () => selected });
+  const run = () =>
+    preflightSandboxCommand({
+      workdir,
+      shellKind: "bash",
+      command: "cp package.json ../out",
+      trustedRoots: selected.map((r) => r.path),
+    });
+  const facts = await inspectBoundary(env, [], await run());
+  selected = [
+    { fsId: "local", path: workdir },
+    { fsId: "remote", path: other },
+  ];
+  const review = await recheckBoundary(env, facts, await run());
+  expect(review.valid).toBe(false);
+  expect(review.current.operations[0].roots).toHaveLength(1);
+  expect(review.current.operations[1].roots).toEqual([]);
+  expect(review.changed).toEqual([]);
+  expect(review.coverageChanged).toContain(1);
+});

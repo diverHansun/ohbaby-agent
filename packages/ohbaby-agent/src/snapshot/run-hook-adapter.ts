@@ -56,7 +56,7 @@ export function createSnapshotHookExecutor(
   async function workdirFor(
     context: RunHookContext,
   ): Promise<string | undefined> {
-    return options.resolveWorkdir?.(context) ?? context.sandboxLease?.workdir;
+    return options.resolveWorkdir?.(context) ?? context.environment?.workdir;
   }
 
   async function cursorFor(

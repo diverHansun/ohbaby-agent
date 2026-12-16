@@ -90,7 +90,7 @@ it("lets a child tool persist into the registered owner root and read its genera
       ]),
   });
   const policy = approvals();
-  const environment = await sandbox.acquire("child-session");
+  const environment = await sandbox.prepare("child-session");
   try {
     const listed = await policy.scheduler.execute({
       sessionId: "child-session",
@@ -119,7 +119,6 @@ it("lets a child tool persist into the registered owner root and read its genera
     expect(read.output).toContain(names[179]);
     expect(policy.requests).toHaveLength(0);
   } finally {
-    await environment.release();
     await sandbox.dispose();
   }
 });
@@ -133,7 +132,7 @@ it("read always authorizes only reads through both live roots and remembered rul
   await fs.writeFile(target, "original");
   const sandbox = createHostLocalSandboxManager(workspace);
   const policy = approvals();
-  let environment = await sandbox.acquire("session");
+  let environment = await sandbox.prepare("session");
   let next = 0;
   const run = (
     toolName: string,
@@ -162,9 +161,8 @@ it("read always authorizes only reads through both live roots and remembered rul
     policy.respond("reject");
     for (const rebuild of [false, true]) {
       if (rebuild) {
-        await environment.release();
         await sandbox.destroyContext("session");
-        environment = await sandbox.acquire("session");
+        environment = await sandbox.prepare("session");
       }
       expect(
         (
@@ -191,7 +189,6 @@ it("read always authorizes only reads through both live roots and remembered rul
       expect((await run("read", { file_path: target })).status).toBe("success");
     }
   } finally {
-    await environment.release();
     await sandbox.dispose();
   }
 });
@@ -232,7 +229,7 @@ it.each(["home", "ohbaby", "workspace"])(
         decision: "allow",
         scope: "session",
       });
-    let environment = await sandbox.acquire("session");
+    let environment = await sandbox.prepare("session");
     let next = 0;
     const run = (
       toolName: string,
@@ -344,9 +341,8 @@ it.each(["home", "ohbaby", "workspace"])(
       );
       expect(environment.resolveCommandContext().cwd).toBe(cwd);
       expect(policy.requests).toHaveLength(0);
-      await environment.release();
       await sandbox.destroyContext("session");
-      environment = await sandbox.acquire("session");
+      environment = await sandbox.prepare("session");
       expect(
         (
           await run("read", {
@@ -366,7 +362,6 @@ it.each(["home", "ohbaby", "workspace"])(
         (await run("read", { file_path: path.join(scratch, "a.txt") })).output,
       ).toContain("scratch");
     } finally {
-      await environment.release();
       await sandbox.dispose();
     }
   },
@@ -386,7 +381,7 @@ it("reuses explicit write approval only for that scope and honors a later deny e
         { kind: "session-scratch", path: scratch },
       ]),
   });
-  const environment = await sandbox.acquire("session");
+  const environment = await sandbox.prepare("session");
   const policy = approvals();
   policy.state.addSessionRule("session", {
     tool: "write",
@@ -423,7 +418,6 @@ it("reuses explicit write approval only for that scope and honors a later deny e
       fs.stat(path.join(records, "denied.txt")),
     ).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
-    await environment.release();
     await sandbox.dispose();
   }
 });
@@ -451,16 +445,16 @@ it("shares task files between root and sibling scopes while another root remains
     decision: "allow",
     scope: "session",
   });
-  const writer = await sandbox.acquire({
+  const writer = await sandbox.prepare({
     sessionId: "child",
     contextScopeId: "writer",
   });
-  const sibling = await sandbox.acquire({
+  const sibling = await sandbox.prepare({
     sessionId: "child",
     contextScopeId: "sibling",
   });
-  const parent = await sandbox.acquire("owner");
-  const other = await sandbox.acquire("other");
+  const parent = await sandbox.prepare("owner");
+  const other = await sandbox.prepare("other");
   const target = path.join(scratch, "writer-task.txt");
   let next = 0;
   try {
@@ -507,7 +501,6 @@ it("shares task files between root and sibling scopes while another root remains
       ).status,
     ).toBe("rejected");
   } finally {
-    for (const lease of [writer, sibling, parent, other]) await lease.release();
     await sandbox.dispose();
   }
 });
@@ -527,7 +520,7 @@ it("shares read approvals for view_image and records a tool failure on a text-on
       Promise.resolve([{ kind: "session-storage", path: storage }]),
   });
   const policy = approvals();
-  const environment = await sandbox.acquire("session");
+  const environment = await sandbox.prepare("session");
   const call = {
     sessionId: "session",
     runId: "run",
@@ -561,7 +554,6 @@ it("shares read approvals for view_image and records a tool failure on a text-on
     expect(failed.error?.message).toContain("does not support image");
     expect(failed.media).toBeUndefined();
   } finally {
-    await environment.release();
     await sandbox.dispose();
   }
 });
@@ -605,21 +597,17 @@ async function ownerFixture(): Promise<{
     sessionId = "owner",
     contextScopeId?: string,
   ): Promise<ToolCallResult> {
-    const environment = await sandbox.acquire({ sessionId, contextScopeId });
-    try {
-      return await policy.scheduler.execute({
-        toolName,
-        params,
-        environment: createTestEnvironment(environment),
-        sessionId,
-        contextScopeId,
-        runId: "run",
-        messageId: "message",
-        callId: String(++counter),
-      });
-    } finally {
-      await environment.release();
-    }
+    const environment = await sandbox.prepare({ sessionId, contextScopeId });
+    return await policy.scheduler.execute({
+      toolName,
+      params,
+      environment: createTestEnvironment(environment),
+      sessionId,
+      contextScopeId,
+      runId: "run",
+      messageId: "message",
+      callId: String(++counter),
+    });
   }
   return { workspace, records, marker, sandbox, policy, tools, call };
 }

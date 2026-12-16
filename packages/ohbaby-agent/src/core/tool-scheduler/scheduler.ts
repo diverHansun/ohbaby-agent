@@ -1,3 +1,10 @@
+import { displayCommand, redactGit } from "../../sandbox/git.js";
+import {
+  inspectBoundary,
+  recheckBoundary,
+  coveringRoots,
+  type BoundaryFacts,
+} from "../../sandbox/facts.js";
 import {
   pathKey,
   pathFor,
@@ -112,6 +119,7 @@ interface PreparedCall extends ScheduledCall {
   owner: ToolExecutionOwner;
   permissionSnapshot?: PermissionAdmissionSnapshot;
   shellPreparation?: BashPreparation;
+  boundary?: BoundaryFacts;
 }
 
 interface PermissionAdmissionSnapshot {
@@ -228,7 +236,7 @@ function hostResultMetadata(
         version: 1,
         kind: role === "modified" ? "modified" : "read",
         path: workdir
-          ? path.resolve(workdir, rawPath)
+          ? resolveToolPath(workdir, rawPath, request.environment?.fs.paths)
           : path.normalize(rawPath),
       };
     }
@@ -249,6 +257,8 @@ function isOutsideTrustedEnvironment(
 ): boolean {
   const roots = environment.trustedRoots?.() ?? [];
   if (isSessionSystemPath(roots, resolvedPath)) return true;
+  if (environment.workspaces)
+    return !coveringRoots(environment, resolvedPath, "read").length;
   if (environment.containsTrustedPath?.(resolvedPath) === true) {
     return false;
   }
@@ -259,42 +269,11 @@ function isOutsideTrustedEnvironment(
   );
 }
 
-function isWriteTrustedRootKind(kind: string): boolean {
-  return (
-    kind === "session-scratch" ||
-    kind === "workspace" ||
-    kind === "skill-output"
-  );
-}
-
-function containsWriteTrustedPath(
-  environment: Partial<Pick<ToolExecutionEnvironment, "fs">> &
-    Pick<ToolExecutionEnvironment, "trustedRoots">,
+function isOutsideWriteTrustedEnvironment(
+  environment: ToolExecutionEnvironment,
   resolvedPath: string,
 ): boolean {
-  return (
-    environment
-      .trustedRoots?.()
-      .some(
-        (root) =>
-          isWriteTrustedRootKind(root.kind) &&
-          containsOrEqualPath(root.path, resolvedPath, environment.fs?.paths),
-      ) ?? false
-  );
-}
-
-export function isOutsideWriteTrustedEnvironment(
-  environment: Partial<Pick<ToolExecutionEnvironment, "fs">> &
-    Pick<ToolExecutionEnvironment, "trustedRoots" | "workdir">,
-  resolvedPath: string,
-): boolean {
-  const roots = environment.trustedRoots?.() ?? [];
-  if (isSessionSystemPath(roots, resolvedPath)) return true;
-  if (
-    !isOutsideWorkdir(environment.workdir, resolvedPath, environment.fs?.paths)
-  )
-    return false;
-  return !containsWriteTrustedPath(environment, resolvedPath);
+  return !coveringRoots(environment, resolvedPath, "write").length;
 }
 
 function isSamePath(left: string, right: string, paths?: TargetPaths): boolean {
@@ -844,9 +823,9 @@ export function createToolScheduler(
       // Status observers and retain() can synchronously introduce protection.
       // Recheck after those callbacks, before taking ownership or recording start.
       controller.signal.throwIfAborted();
+      environment?.assertCurrent?.();
       checkAdmission();
     } catch (error) {
-      if (error instanceof ToolDeliveryError) throw error;
       if (releaseEnvironment) {
         try {
           await releaseEnvironment();
@@ -1073,6 +1052,8 @@ export function createToolScheduler(
     }
     await deliveries.get(call)?.flush();
     controller.signal.throwIfAborted();
+    const analysis = input.shellAnalysis;
+    const git = analysis?.commands.some((command) => command.root === "git");
     return options.permission.ask({
       runId: call.runId,
       contextScopeId: call.contextScopeId,
@@ -1082,11 +1063,17 @@ export function createToolScheduler(
       callId: call.callId,
       toolName: input.toolName ?? call.toolName,
       category: input.category ?? call.category,
-      params: input.params,
+      params:
+        git && typeof input.params.command === "string"
+          ? { ...input.params, command: redactGit(input.params.command) }
+          : input.params,
       metadata: input.metadata,
       reason: input.reason,
       rememberable: input.rememberable,
-      shellAnalysis: input.shellAnalysis,
+      shellAnalysis:
+        git && analysis
+          ? { ...analysis, commands: analysis.commands.map(displayCommand) }
+          : analysis,
     });
   }
 
@@ -1258,6 +1245,7 @@ export function createToolScheduler(
     );
   }
 
+  // TODO(2A-B2): let Permission consume sensitive facts and replace legacy denylist handling.
   function denylistRejection(
     call: ToolCall,
     preflight: PreflightResult,
@@ -1742,6 +1730,29 @@ export function createToolScheduler(
       if (sourceWait()) throw new AdmissionChangedError();
       await deliveries.get(call)?.flush();
       if (isStopped(call, controller)) return makeCancelledResult(call);
+      environment?.assertCurrent?.();
+      const review = prepared.shellPreparation?.shellExecution.review;
+      const reviewResult = review
+        ? await review()
+        : environment && prepared.boundary
+          ? await recheckBoundary(
+              prepared.request.environment!,
+              prepared.boundary,
+            )
+          : undefined;
+      if (reviewResult && !reviewResult.valid) {
+        if (
+          reviewResult.current.operations.some((op) => op.restrictions.length)
+        )
+          throw new Error("Target type or identity is unavailable");
+        if (
+          prepared.permissionContext.toolResultsRootDir ||
+          (prepared.permissionContext.singleFileSearch &&
+            reviewResult.current.operations[0]?.type === "directory")
+        )
+          throw new Error("Approved read target changed");
+        throw new AdmissionChangedError();
+      }
       const output = await executeToolWithTimeout(
         prepared,
         environment,
@@ -2046,6 +2057,7 @@ export function createToolScheduler(
             throw error;
           },
         ));
+      // TODO(2A-B2): replace the legacy rule scan with Permission search exclusions.
       const directoryDeny =
         pathParam === "path" &&
         !singleFileSearch &&
@@ -2139,6 +2151,11 @@ export function createToolScheduler(
     const resultsRoot = prepared.permissionContext.toolResultsRootDir;
     if (environment && resultsRoot)
       return createToolResultsReadEnvironment(environment, resultsRoot);
+    const { accessIdentity } = prepared.permissionContext;
+    if (environment?.workspaces && accessIdentity)
+      return prepared.category === "write"
+        ? createExternalWriteEnvironment(environment, accessIdentity)
+        : createExternalReadEnvironment(environment, accessIdentity);
     const externalReadPath = prepared.permissionContext.externalReadPath;
     const externalWritePath = prepared.permissionContext.externalWritePath;
     if (
@@ -2161,6 +2178,14 @@ export function createToolScheduler(
   function executionParamsFor(prepared: PreparedCall): Record<string, unknown> {
     const { externalReadPath, externalWrite, params } =
       prepared.permissionContext;
+    if (
+      prepared.request.environment?.workspaces &&
+      prepared.permissionContext.accessIdentity
+    )
+      return paramsWithCanonicalPath(
+        params,
+        prepared.permissionContext.accessIdentity,
+      );
     if (externalReadPath)
       return paramsWithCanonicalPath(params, externalReadPath);
     return externalWrite ? params : prepared.call.params;
@@ -2455,13 +2480,18 @@ export function createToolScheduler(
       }
       if (isStopped(prepared.call, prepared.controller))
         return makeCancelledResult(prepared.call);
-      const prepareShell = trustedToolAdmission(prepared.tool)?.prepareShell;
-      if (prepareShell)
-        prepared.shellPreparation = await waitForAbortable(
-          () => prepareShell(prepared.request.params, contextFor(prepared)),
-          prepared.controller.signal,
-        );
+      const admission = trustedToolAdmission(prepared.tool);
+      const prepareShell = admission?.prepareShell;
+      const env = prepared.request.environment;
       for (;;) {
+        env?.assertCurrent?.();
+        if (prepareShell)
+          prepared.shellPreparation = await waitForAbortable(
+            () =>
+              prepared.shellPreparation?.refreshPreparation?.() ??
+              prepareShell(prepared.request.params, contextFor(prepared)),
+            prepared.controller.signal,
+          );
         // Capture the policy that this preparation authorizes before any await.
         // Only appended allow rules (such as this call's remembered approval)
         // preserve authorization; a permission revocation starts a fresh pass.
@@ -2478,6 +2508,31 @@ export function createToolScheduler(
             ),
           prepared.controller.signal,
         );
+        if (
+          env &&
+          admission?.pathParam &&
+          prepared.permissionContext.accessIdentity
+        ) {
+          const original = prepared.request.params[admission.pathParam] ?? ".";
+          if (typeof original !== "string")
+            throw new Error("Invalid file target");
+          prepared.boundary = await inspectBoundary(env, [
+            {
+              original,
+              operation:
+                prepared.category === "write"
+                  ? "write"
+                  : admission.pathParam === "path"
+                    ? "search"
+                    : "read",
+            },
+          ]);
+          if (
+            prepared.boundary.operations[0].realpath !==
+            prepared.permissionContext.accessIdentity
+          )
+            throw new AdmissionChangedError();
+        }
         const preflightResult = await preflightCall(prepared);
         if (preflightResult) return preflightResult;
         if (prepared.permissionContext.accessIdentity !== undefined) {
@@ -2706,6 +2761,14 @@ export function createToolScheduler(
             .flatMap((previousPlan, previousIndex) => {
               const known = resolvedPlans[previousIndex];
               const previousTool = plannedTools[previousIndex];
+              if (
+                previousTool &&
+                trustedToolAdmission(previousTool)?.pathParam &&
+                trustedToolAdmission(item.prepared.tool)?.pathParam &&
+                batchCalls[previousIndex].environment?.fs.id !==
+                  item.prepared.request.environment?.fs.id
+              )
+                return [];
               // Empty access is explicitly independent. A scoped call must first
               // resolve an earlier declared plan that could name the same scope;
               // an undeclared unknown (such as Bash) keeps its existing semantics.

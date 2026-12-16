@@ -291,7 +291,7 @@ describe("bash tool scheduler integration", () => {
     vi.stubEnv("HOME", home);
     vi.stubEnv("USERPROFILE", home);
     const sandbox = createHostLocalSandboxManager(workspace);
-    const lease = await sandbox.acquire("session_1");
+    const lease = await sandbox.prepare("session_1");
     try {
       const spawn = vi.fn(successfulSpawn());
       const { permissionTypes, scheduler } = createHarness(spawn, "always");
@@ -322,7 +322,6 @@ describe("bash tool scheduler integration", () => {
       expect(spawn).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllEnvs();
-      await sandbox.release(lease);
     }
   });
 
@@ -360,7 +359,7 @@ describe("bash tool scheduler integration", () => {
     },
   );
 
-  it("asks external_directory_shell before bash and then executes with a rich sandbox lease", async () => {
+  it("asks external_directory_shell before bash and then executes with a rich session environment", async () => {
     const externalFile = path.join(tempRoot, "outside.txt");
     await fs.writeFile(externalFile, "outside\n", "utf8");
     const spawn = vi.fn(successfulSpawn());
@@ -380,7 +379,7 @@ describe("bash tool scheduler integration", () => {
     });
     const permissionUpdates: PermissionInfo[] = [];
     const sandboxManager = createHostLocalSandboxManager(workspace);
-    const lease = await sandboxManager.acquire("session_1");
+    const lease = await sandboxManager.prepare("session_1");
 
     scheduler.register(
       createBashTool({
@@ -433,7 +432,7 @@ describe("bash tool scheduler integration", () => {
       );
       expect(spawn).toHaveBeenCalledOnce();
     } finally {
-      await sandboxManager.release(lease);
+      await sandboxManager.dispose();
     }
   });
 });

@@ -94,14 +94,12 @@ beforeEach(async () => {
       return Promise.resolve(new TextEncoder().encode("target B"));
     },
   };
-  const lease = await manager.acquire({ sessionId: "session", workdir }, files);
-  environment = toToolExecutionEnvironment(lease, {
-    fs: files,
-    search: { ...localExecution.search },
-    process: { ...localExecution.process },
-  });
+  const boundary = await manager.prepare(
+    { sessionId: "session", workdir },
+    { ...localExecution, fs: files },
+  );
+  environment = toToolExecutionEnvironment(boundary);
   cleanup = async (): Promise<void> => {
-    await lease.release();
     await manager.dispose();
     try {
       check();

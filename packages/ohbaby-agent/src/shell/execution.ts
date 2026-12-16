@@ -3,6 +3,8 @@ import type { ShellPreflightResult } from "./preflight.js";
 import type { PreflightResult } from "../sandbox/types.js";
 /** Internal execution parameters fixed before permissions; never accepted from model input. */
 export interface ShellExecutionBinding {
+  readonly facts?: import("../sandbox/facts.js").BoundaryFacts;
+  review?(): Promise<import("../sandbox/facts.js").BoundaryReview>;
   readonly command: string;
   readonly readPath?: string;
   readonly shell: string;
@@ -18,6 +20,7 @@ export interface ShellExecutionBinding {
   };
 }
 export interface BashPreparation {
+  refreshPreparation?(): Promise<BashPreparation>;
   readonly shellAnalysis: ShellAnalysisResult;
   readonly shellExecution: ShellExecutionBinding;
   readonly shellPreflight: ShellPreflightResult;

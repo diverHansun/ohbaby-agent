@@ -31,7 +31,7 @@ export type { ToolCommandContext, ToolCommandContextOptions };
 /** Path resolution must preserve Node error codes, including ENOENT, EEXIST, ENOTDIR and ELOOP. */
 export interface ExecutionBoundary {
   readonly scopeKey?: string;
-  retain?(): () => void | Promise<void>;
+  assertCurrent?(): void;
   readonly workdir: string;
   containsTrustedPath?(absolutePath: string): boolean;
   expectedReadIdentity?(resolvedPath: string): { dev: number; ino: number };
@@ -67,6 +67,8 @@ export type {
 } from "../tools/utils/ripgrep-search.js";
 
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
+  retain?(): () => void | Promise<void>;
+  workspaces?(): readonly { fsId: string; path: string }[];
   readonly searchScope?: import("../sandbox/search.js").SearchScope;
   readonly fs: WorkspaceFiles;
   readonly search: WorkspaceSearch;
@@ -75,7 +77,7 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
 
 export type ExecutionCapabilities = Pick<
   ToolExecutionEnvironment,
-  "fs" | "search" | "process"
+  "fs" | "search" | "process" | "retain" | "workspaces"
 >;
 
 export interface FileType {

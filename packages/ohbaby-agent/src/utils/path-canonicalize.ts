@@ -22,7 +22,7 @@ export function pathKey(
   rules: TargetPaths = localPaths,
 ): string {
   const p = pathFor(rules);
-  let key = p.normalize(value);
+  let key = rules === localPaths ? p.resolve(value) : p.normalize(value);
   if (key.length > p.parse(key).root.length && key.endsWith(p.sep))
     key = key.slice(0, -1);
   return rules.caseSensitive ? key : key.toLowerCase();

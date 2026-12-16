@@ -16,7 +16,7 @@ import { ToolParameterError } from "./params.js";
 
 export function normalizeGlobPattern(
   pattern: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform | "posix" = process.platform,
 ): string {
   if (/^(?:[\\/]|[A-Za-z]:)/u.test(pattern))
     throw new ToolParameterError(

@@ -128,9 +128,9 @@ describe("composition resource admission across real sessions", () => {
         },
       }),
     });
-    const primaryLease = await sandbox.acquire(primary.id);
-    const otherLease = await sandbox.acquire(other.id);
-    const childLease = await sandbox.acquire({
+    const primaryLease = await sandbox.prepare(primary.id);
+    const otherLease = await sandbox.prepare(other.id);
+    const childLease = await sandbox.prepare({
       sessionId: child.id,
       contextScopeId: "child-scope",
     });
@@ -231,7 +231,6 @@ describe("composition resource admission across real sessions", () => {
       );
       controller.abort();
       expect((await write).status).toBe("cancelled");
-      await primaryLease.release();
       let destroyed = false;
       destroying = sandbox
         .destroyContext({ sessionId: primary.id })
@@ -248,7 +247,7 @@ describe("composition resource admission across real sessions", () => {
         params: { file_path: path.join(root, "independent.txt") },
       });
       expect(otherRead.status).toBe("success");
-      expect(destroyed).toBe(false);
+      expect(destroyed).toBe(true);
       expect(owners.has("read-child")).toBe(false);
       release();
       const childResult = await read;
@@ -267,11 +266,7 @@ describe("composition resource admission across real sessions", () => {
     } finally {
       release();
       await Promise.allSettled([write, ...(read ? [read] : [])]);
-      await Promise.all([
-        primaryLease.release(),
-        otherLease.release(),
-        childLease.release(),
-      ]);
+
       await destroying;
       await composition.dispose();
       vi.restoreAllMocks();

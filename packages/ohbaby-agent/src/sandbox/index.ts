@@ -33,7 +33,8 @@ export type {
   SandboxContext,
   SandboxContextStatus,
   SandboxIsolation,
-  SandboxLease,
+  SessionBoundary,
+  SessionEnvironment,
   SandboxManagerPort,
   SandboxManagerOptions,
   SandboxPathBoundary,
@@ -60,3 +61,15 @@ export {
   type GitReader,
   type GitTarget,
 } from "./git.js";
+export {
+  inspectBoundary,
+  recheckBoundary,
+  scopedEnvironment,
+  currentRoots,
+  coveringRoots,
+  type OperationInput,
+  type OperationFact,
+  type BoundaryFacts,
+  type ExecutionScope,
+  type BoundaryReview,
+} from "./facts.js";

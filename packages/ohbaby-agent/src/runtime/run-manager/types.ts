@@ -9,7 +9,10 @@ import type {
   LifecycleSessionParams,
   StepUsageObservation,
 } from "../../core/lifecycle/index.js";
-import type { SandboxLease, SandboxManagerPort } from "../../sandbox/index.js";
+import type {
+  SessionEnvironment,
+  SandboxManagerPort,
+} from "../../sandbox/index.js";
 import type {
   RunLedger,
   RunStatus,
@@ -102,11 +105,10 @@ export type RunStepUsageObserver = (
   observation: RunStepUsageObservation,
 ) => void;
 
-export type { SandboxLease };
+export type { SessionEnvironment };
 export type SandboxManager = SandboxManagerPort;
 
 export interface RunContext {
-  readonly execution: ExecutionCapabilities;
   readonly runModel: RunModel;
   readonly promptCacheSessionId?: string;
   readonly reasoning?: ReasoningIntent;
@@ -116,7 +118,7 @@ export interface RunContext {
   readonly contextScopeId?: string;
   readonly triggerSource: TriggerSource;
   readonly permissionProfileId: string;
-  readonly sandboxLease: SandboxLease;
+  readonly environment: SessionEnvironment;
   readonly abortSignal: AbortSignal;
   readonly agent?: string;
   readonly isSubagent?: boolean;
@@ -138,7 +140,7 @@ export interface RunHookContext {
   readonly sessionId: string;
   readonly triggerSource: TriggerSource;
   readonly permissionProfileId?: string;
-  readonly sandboxLease?: SandboxLease;
+  readonly environment?: SessionEnvironment;
   readonly status?: RunStatus;
   readonly result?: LifecycleResult;
   readonly error?: unknown;
@@ -168,7 +170,7 @@ export interface RunManagerDeps {
     close(runId: string, reason: string): Promise<void>;
   };
   readonly restoreSkillTrust?: (
-    lease: SandboxLease,
+    environment: SessionEnvironment,
     configScope?: SessionConfigScope,
   ) => Promise<void>;
   readonly createCurrentRunInputPort?: (
@@ -214,7 +216,7 @@ export interface ManagedRunRecord extends RunRecord {
   readonly abortController: AbortController;
   readonly options: CreateRunOptions;
   completion?: Promise<RunCompletion>;
-  sandboxLease?: SandboxLease;
+  releaseEnvironment?: () => void | Promise<void>;
   cancelReason?: string;
   cancelStatus?: "cancelled" | "interrupted";
   finalization?: {
@@ -223,7 +225,7 @@ export interface ManagedRunRecord extends RunRecord {
   };
   finalizationAttempt?: Promise<RunCompletion>;
   finalizationError?: import("./errors.js").RunFinalizationError;
-  sandboxRelease?: Promise<void>;
+
   inputCloseReason?: string;
   fatalError?: Error;
   inputClosure?: Promise<void>;

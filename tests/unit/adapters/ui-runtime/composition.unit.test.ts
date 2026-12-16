@@ -1185,12 +1185,11 @@ describe("createUiRuntimeComposition skill tools", () => {
       updateCalibrationFactor:
         vi.fn<ContextManager["updateCalibrationFactor"]>(),
     } satisfies ContextManager;
-    const lease = await sandboxManager.acquire({
+    await sandboxManager.prepare({
       contextScopeId: "subagent_1",
       sessionId: "child_1",
       workdir,
     });
-    await lease.release();
     const store = new InMemorySubagentInstanceStore();
     await store.create({
       contextScopeId: "subagent_1",

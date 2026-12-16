@@ -13,19 +13,15 @@ import type {
   CommandContext,
   CommandContextOptions,
   PreflightResult,
-  SandboxLease,
+  SessionBoundary,
 } from "./types.js";
 
-export function createSandboxLease(input: {
+export function createSessionBoundary(input: {
   readonly context: InternalSandboxContext;
   readonly files: PathQueries;
   readonly trustedRoots: TrustedRootRegistry;
-  readonly leaseId: string;
-  readonly release: (leaseId: string) => Promise<void>;
-  readonly retain?: () => () => Promise<void>;
-}): SandboxLease {
-  let released = false;
-  let references = 1;
+  readonly assertCurrent: () => void;
+}): SessionBoundary {
   const { context, trustedRoots, files } = input;
   function assertTrusted(inputPath: string, resolvedPath: string): string {
     if (!trustedRoots.contains(resolvedPath))
@@ -33,17 +29,12 @@ export function createSandboxLease(input: {
     return resolvedPath;
   }
 
-  async function releaseReference(): Promise<void> {
-    references -= 1;
-    if (references === 0) await input.release(input.leaseId);
-  }
-
   return {
     fsId: files.id,
     capabilities: context.capabilities,
     contextId: context.contextId,
     contextScopeId: context.contextScopeId,
-    leaseId: input.leaseId,
+    assertCurrent: input.assertCurrent,
     scopeKey: context.scopeKey,
     sessionId: context.sessionId,
     workdir: context.workdir,
@@ -94,36 +85,12 @@ export function createSandboxLease(input: {
       });
     },
 
-    trustPath(input): ReturnType<SandboxLease["trustPath"]> {
+    trustPath(input): ReturnType<SessionBoundary["trustPath"]> {
       return context.trustedRoots.add(input, files);
     },
 
-    trustedRoots(): ReturnType<SandboxLease["trustedRoots"]> {
+    trustedRoots(): ReturnType<SessionBoundary["trustedRoots"]> {
       return trustedRoots.snapshot();
-    },
-
-    retain(): () => Promise<void> {
-      if (released) throw new Error("Cannot retain a released sandbox lease");
-      const releaseRetention = input.retain?.();
-      references += 1;
-      let referenceReleased = false;
-      return async (): Promise<void> => {
-        if (referenceReleased) return;
-        referenceReleased = true;
-        try {
-          await releaseReference();
-        } finally {
-          await releaseRetention?.();
-        }
-      };
-    },
-
-    async release(): Promise<void> {
-      if (released) {
-        return;
-      }
-      released = true;
-      await releaseReference();
     },
   };
 }

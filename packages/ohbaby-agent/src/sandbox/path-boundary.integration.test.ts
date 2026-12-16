@@ -40,18 +40,18 @@ describe("Sandbox path boundaries", () => {
     await manager.createContext("session_1", {
       workdir,
     });
-    const lease = await manager.acquire("session_1");
+    const boundary = await manager.prepare("session_1");
     const realWorkdir = await fs.realpath(workdir);
 
-    expect(lease.resolvePath("src/file.ts")).toBe(
+    expect(boundary.resolvePath("src/file.ts")).toBe(
       path.join(realWorkdir, "src", "file.ts"),
     );
-    expect(() => lease.resolvePath("../outside.txt")).toThrow(
+    expect(() => boundary.resolvePath("../outside.txt")).toThrow(
       SandboxBoundaryError,
     );
-    expect(() => lease.resolvePath(path.join(tempRoot, "outside.txt"))).toThrow(
-      SandboxBoundaryError,
-    );
+    expect(() =>
+      boundary.resolvePath(path.join(tempRoot, "outside.txt")),
+    ).toThrow(SandboxBoundaryError);
   });
 
   it("rejects symlink escapes for existing paths", async () => {
@@ -65,10 +65,10 @@ describe("Sandbox path boundaries", () => {
     await manager.createContext("session_1", {
       workdir,
     });
-    const lease = await manager.acquire("session_1");
+    const boundary = await manager.prepare("session_1");
 
     await expect(
-      lease.resolvePathForExisting("linked-outside/secret.txt"),
+      boundary.resolvePathForExisting("linked-outside/secret.txt"),
     ).rejects.toBeInstanceOf(SandboxBoundaryError);
   });
 
@@ -83,14 +83,14 @@ describe("Sandbox path boundaries", () => {
     await manager.createContext("session_1", {
       workdir,
     });
-    const lease = await manager.acquire("session_1");
+    const boundary = await manager.prepare("session_1");
     const realInside = await fs.realpath(inside);
 
-    await expect(lease.resolvePathForWrite("inside/new.txt")).resolves.toBe(
+    await expect(boundary.resolvePathForWrite("inside/new.txt")).resolves.toBe(
       path.join(realInside, "new.txt"),
     );
     await expect(
-      lease.resolvePathForWrite("linked-outside/new.txt"),
+      boundary.resolvePathForWrite("linked-outside/new.txt"),
     ).rejects.toBeInstanceOf(SandboxBoundaryError);
   });
 
@@ -105,19 +105,19 @@ describe("Sandbox path boundaries", () => {
     await manager.createContext("session_1", {
       workdir,
     });
-    const lease = await manager.acquire("session_1");
-    await lease.trustPath({ kind: "active-skill", path: skillRoot });
+    const boundary = await manager.prepare("session_1");
+    await boundary.trustPath({ kind: "active-skill", path: skillRoot });
 
     expect(
-      lease.containsTrustedPath(
+      boundary.containsTrustedPath(
         await fs.realpath(path.join(skillRoot, "SKILL.md")),
       ),
     ).toBe(true);
     await expect(
-      lease.resolvePathForExisting(path.join(skillRoot, "SKILL.md")),
+      boundary.resolvePathForExisting(path.join(skillRoot, "SKILL.md")),
     ).resolves.toBe(await fs.realpath(path.join(skillRoot, "SKILL.md")));
     await expect(
-      lease.resolvePathForWrite(path.join(skillRoot, "notes", "out.txt")),
+      boundary.resolvePathForWrite(path.join(skillRoot, "notes", "out.txt")),
     ).resolves.toBe(path.join(realSkillRoot, "notes", "out.txt"));
   });
 
@@ -128,13 +128,13 @@ describe("Sandbox path boundaries", () => {
     await manager.createContext("session_1", {
       workdir,
     });
-    const lease = await manager.acquire("session_1");
+    const boundary = await manager.prepare("session_1");
 
-    expect(lease.resolveCommandContext()).toMatchObject({
+    expect(boundary.resolveCommandContext()).toMatchObject({
       cwd: await fs.realpath(workdir),
       kind: "host-local",
     });
-    expect(lease.capabilities).toEqual({
+    expect(boundary.capabilities).toEqual({
       canExecCommands: true,
       isolation: "none",
       readOnly: false,
@@ -151,23 +151,23 @@ describe("Sandbox path boundaries", () => {
     await manager.createContext("owner", {
       workdir: workspace,
     });
-    const lease = await manager.acquire("owner");
+    const boundary = await manager.prepare("owner");
     try {
-      await lease.trustPath({ kind: "session-storage", path: owner });
-      expect(resolveSessionToolResultsDir(lease.trustedRoots())).toBe(root);
+      await boundary.trustPath({ kind: "session-storage", path: owner });
+      expect(resolveSessionToolResultsDir(boundary.trustedRoots())).toBe(root);
       for (const target of [
         root,
         path.join(root, "item"),
         path.join(root, "..report.txt"),
         path.join(root, "..notes", "result.txt"),
       ]) {
-        expect(isInsideSessionToolResults(lease.trustedRoots(), target)).toBe(
-          true,
-        );
-        expect(lease.containsTrustedPath(target)).toBe(false);
-        await expect(lease.resolvePathForWrite(target)).rejects.toBeInstanceOf(
-          SandboxBoundaryError,
-        );
+        expect(
+          isInsideSessionToolResults(boundary.trustedRoots(), target),
+        ).toBe(true);
+        expect(boundary.containsTrustedPath(target)).toBe(false);
+        await expect(
+          boundary.resolvePathForWrite(target),
+        ).rejects.toBeInstanceOf(SandboxBoundaryError);
       }
       for (const target of [
         root + "-evil/a",
@@ -176,16 +176,16 @@ describe("Sandbox path boundaries", () => {
         root + "/../outside",
         path.join(root, "..", "escape"),
       ]) {
-        expect(isInsideSessionToolResults(lease.trustedRoots(), target)).toBe(
-          false,
-        );
+        expect(
+          isInsideSessionToolResults(boundary.trustedRoots(), target),
+        ).toBe(false);
       }
-      await expect(verifyToolResultsDirectory(lease)).rejects.toThrow();
-      expect(() => verifyToolResultsDirectorySync(lease)).toThrow();
+      await expect(verifyToolResultsDirectory(boundary)).rejects.toThrow();
+      expect(() => verifyToolResultsDirectorySync(boundary)).toThrow();
       expect(await fs.readdir(owner)).toEqual([]);
       await fs.mkdir(root);
       const controlled = createToolResultsReadEnvironment(
-        createTestEnvironment(lease),
+        createTestEnvironment(boundary),
         root,
       );
       const existingParent = path.join(root, "existing");
@@ -215,10 +215,10 @@ describe("Sandbox path boundaries", () => {
       expect(() => controlled.resolvePath(root)).toThrow();
       await expect(controlled.resolvePathForExisting(root)).rejects.toThrow();
       await expect(
-        verifiedToolResultsRoot(createTestEnvironment(lease), root),
+        verifiedToolResultsRoot(createTestEnvironment(boundary), root),
       ).resolves.toBeUndefined();
     } finally {
-      await lease.release();
+      await manager.dispose();
     }
   });
 

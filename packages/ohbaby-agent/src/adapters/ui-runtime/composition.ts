@@ -1245,19 +1245,20 @@ export async function createUiRuntimeComposition(
   });
 
   const runManager: RunManager = new RunManager({
-    async restoreSkillTrust(lease, configScope) {
+    async restoreSkillTrust(environment, configScope) {
       const history = await options.messageManager.listBySession(
-        lease.sessionId,
-        { contextScopeId: lease.contextScopeId },
+        environment.sessionId,
+        { contextScopeId: environment.contextScopeId },
       );
       const viewScope =
-        configScope ?? (await resolveConfigScopeForSession(lease.sessionId));
+        configScope ??
+        (await resolveConfigScopeForSession(environment.sessionId));
       await trustLoadedSkills(
         inputStore
           ? await inputStore.filterModelHistory(history)
           : history.filter((message) => !message.info.runtimeInput),
         skillRegistryFor(viewScope),
-        lease,
+        environment,
       );
     },
     async beforeFinalize(runId, outcome): Promise<void> {
@@ -1323,7 +1324,7 @@ export async function createUiRuntimeComposition(
                         ids,
                       ),
                       skillRegistryFor(identity.configScope),
-                      identity.sandboxLease,
+                      identity.environment,
                     );
                 },
               },

@@ -93,7 +93,7 @@ describe("skill shell sandbox integration", () => {
     await sandboxManager.createContext("session_1", {
       workdir: workspace,
     });
-    const lease = await sandboxManager.acquire("session_1");
+    const lease = await sandboxManager.prepare("session_1");
 
     scheduler.register(
       await createSkillTool({
@@ -169,7 +169,7 @@ describe("skill shell sandbox integration", () => {
       });
       expect(askSpy).not.toHaveBeenCalled();
     } finally {
-      await sandboxManager.release(lease);
+      await sandboxManager.dispose();
     }
   });
 });

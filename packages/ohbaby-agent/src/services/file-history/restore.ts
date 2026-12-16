@@ -52,6 +52,8 @@ interface Target {
   noBackup?: boolean;
 }
 export interface PlanItem extends Target {
+  readonly sessionId: string;
+  parentIdentity?: string;
   sensitive?: SensitiveHit[];
   metadataOnly?: boolean;
   fsId?: "local";
@@ -105,6 +107,15 @@ async function inspect(
   return kind === "other" ? "not-a-file" : kind;
 }
 
+async function parentIdentity(path: string): Promise<string> {
+  const parent = await localFiles.stat(pathApi.dirname(path), {
+    noFollow: true,
+  });
+  if (!parent.isDirectory() || !parent.version[1] || parent.version[1] === "0")
+    throw new Error("Cannot identify restore directory");
+  return JSON.stringify(parent.version.slice(0, 2));
+}
+
 async function checkTarget(
   sessionId: string,
   target: Target,
@@ -113,13 +124,14 @@ async function checkTarget(
   undo: boolean,
   metadataOnly: boolean,
 ): Promise<PlanItem> {
-  const item: PlanItem = { ...target, current: null };
+  const item: PlanItem = { ...target, sessionId, current: null };
   try {
     const location = await access(item.path);
     const kind = await inspect(item.path, location);
     if (kind === "not-a-file" || kind === "unreadable")
       return { ...item, unavailable: kind };
     item.fsId = "local";
+    item.parentIdentity = await parentIdentity(item.path);
     item.realpath = await localFiles.targetPath(item.path);
     const home = await localFiles.targetPath(resolveOhbabyHome());
     const scratch = pathApi.join(home, "sessions", sessionId, SCRATCH_DIR);
@@ -355,29 +367,40 @@ export async function applyFilePlan<T>(
     })),
   );
   try {
-    for (const item of candidates) {
-      activePath = item.path;
-      if (
-        (item.sensitive?.length ||
-          (item.metadataOnly && (!item.target || !item.version))) &&
-        !confirmed?.(item, "execute")
-      )
-        throw rewindConflict();
-      const location = await access(item.path);
-      if (
-        (!item.target && location !== "inside") ||
-        (await inspect(item.path, location)) !==
-          (item.version ? "file" : "absent") ||
-        (await localFiles.targetPath(item.path)) !== item.realpath
-      )
-        throw new Error("Path or access changed for " + item.path);
-      if (item.version)
-        assertFileVersion(
-          item.path,
-          (await localFiles.stat(item.path, { noFollow: true })).version,
-          item.version,
-        );
-    }
+    const verifyAll = async () => {
+      for (const item of candidates) {
+        activePath = item.path;
+        if (item.sessionId !== sessionId || item.fsId !== "local")
+          throw rewindConflict();
+        if (
+          confirmed &&
+          (!confirmed(item, "execute") || !confirmed(item, "compensate"))
+        )
+          throw rewindConflict();
+        if (
+          (item.sensitive?.length ||
+            (item.metadataOnly && (!item.target || !item.version))) &&
+          !confirmed
+        )
+          throw rewindConflict();
+        const location = await access(item.path);
+        if (
+          (!item.target && location !== "inside") ||
+          (await inspect(item.path, location)) !==
+            (item.version ? "file" : "absent") ||
+          (await localFiles.targetPath(item.path)) !== item.realpath ||
+          (await parentIdentity(item.path)) !== item.parentIdentity
+        )
+          throw new Error("Path or access changed for " + item.path);
+        if (item.version)
+          assertFileVersion(
+            item.path,
+            (await localFiles.stat(item.path, { noFollow: true })).version,
+            item.version,
+          );
+      }
+    };
+    await verifyAll();
     // All targets are authorized before opening the first file or backup.
     for (const item of candidates) {
       activePath = item.path;
@@ -391,6 +414,7 @@ export async function applyFilePlan<T>(
       }
       if (item.target !== null) await readBlob(sessionId, item.target);
     }
+    await verifyAll();
     for (const item of candidates) {
       const { path, version, current, target } = item;
       activePath = path;
@@ -420,7 +444,10 @@ export async function applyFilePlan<T>(
         const item = candidates.find((item) => item.path === path)!;
         if (confirmed && !confirmed(item, "compensate"))
           throw new Error("Compensation unavailable");
-        if ((await localFiles.targetPath(path)) !== item.realpath)
+        if (
+          (await localFiles.targetPath(path)) !== item.realpath ||
+          (await parentIdentity(path)) !== item.parentIdentity
+        )
           throw new Error("Target changed");
         if (afterHash !== null) {
           if (!entry.afterVersion) throw new Error("Unknown written identity");
