@@ -207,6 +207,11 @@ function ToolPanel(props: {
           size={14}
         />
       </button>
+      {isAutoReviewing(props.execution) ? (
+        <div className="ohb-tool-review" role="status">
+          <span>{AUTO_REVIEWING_LABEL}</span>
+        </div>
+      ) : null}
       {props.open &&
       (props.input !== undefined || props.output !== undefined) ? (
         <div className="ohb-tool-details">
@@ -231,6 +236,15 @@ function ToolPanel(props: {
         </div>
       ) : null}
     </div>
+  );
+}
+
+const AUTO_REVIEWING_LABEL = "Auto-reviewing…";
+
+/** Only the current round, before the call runs; a verdict removes the line. */
+function isAutoReviewing(execution: UiToolExecution | undefined): boolean {
+  return (
+    execution?.phase === "preparing" && execution.review?.status === "reviewing"
   );
 }
 

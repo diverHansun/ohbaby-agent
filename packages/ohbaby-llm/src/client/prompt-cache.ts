@@ -221,7 +221,11 @@ export function resolvePromptCacheRequest(
       reason: "legacy caller omitted request purpose",
     };
   }
-  if (input.purpose !== "agent-step" && input.purpose !== "context-summary") {
+  if (
+    input.purpose !== "agent-step" &&
+    input.purpose !== "context-summary" &&
+    input.purpose !== "auto-review"
+  ) {
     return {
       strategy: "observe-only",
       reason: `${input.purpose} is an auxiliary request`,
@@ -262,7 +266,10 @@ export function resolvePromptCacheRequest(
       strategy: capability.strategy,
       reason: capability.reason,
       key: createScopedPromptCacheKey({
-        sessionId: input.sessionId,
+        sessionId:
+          input.purpose === "auto-review"
+            ? "review:" + input.sessionId
+            : input.sessionId,
         ...(input.contextScopeId === undefined
           ? {}
           : { contextScopeId: input.contextScopeId }),

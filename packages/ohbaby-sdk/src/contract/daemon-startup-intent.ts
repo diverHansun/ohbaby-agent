@@ -8,7 +8,9 @@ export interface UiInitialPermission {
 export function isUiPermissionLevel(
   level: unknown,
 ): level is UiPermissionLevel {
-  return level === "default" || level === "full-access";
+  return (
+    level === "default" || level === "auto-review" || level === "full-access"
+  );
 }
 
 export function isUiInitialPermission(

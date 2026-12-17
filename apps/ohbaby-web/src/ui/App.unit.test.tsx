@@ -3612,7 +3612,7 @@ describe("OhbabyWebApp slash command interactions", () => {
       items.map(
         (item) => item.querySelector(".ohb-permission-menu-label")?.textContent,
       ),
-    ).toEqual(["Ask for approval", "Full access"]);
+    ).toEqual(["Ask for approval", "Auto-review", "Full access"]);
     expect(items[0]?.getAttribute("aria-current")).toBe("true");
     await choosePermissionMode("Full access");
 

@@ -1543,7 +1543,7 @@ describe("composer controls", () => {
       [...menu.querySelectorAll(".ohb-permission-menu-label")].map(
         (row) => row.textContent,
       ),
-    ).toEqual(["Ask for approval", "Full access"]);
+    ).toEqual(["Ask for approval", "Auto-review", "Full access"]);
     const fullAccess =
       menu.querySelector<HTMLButtonElement>("button.is-danger");
     if (!fullAccess) throw new Error("Full access option missing");

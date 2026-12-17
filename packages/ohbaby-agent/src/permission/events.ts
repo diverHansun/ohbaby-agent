@@ -57,8 +57,16 @@ export const PermissionEvent = {
   LevelChanged: BusEvent.define(
     "permission.level.changed",
     z.object({
-      previous: z.union([z.literal("default"), z.literal("full-access")]),
-      current: z.union([z.literal("default"), z.literal("full-access")]),
+      previous: z.union([
+        z.literal("default"),
+        z.literal("auto-review"),
+        z.literal("full-access"),
+      ]),
+      current: z.union([
+        z.literal("default"),
+        z.literal("auto-review"),
+        z.literal("full-access"),
+      ]),
     }),
   ),
   RuleAdded: BusEvent.define(

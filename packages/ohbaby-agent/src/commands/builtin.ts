@@ -608,6 +608,7 @@ async function handlePermissionLevelSelection(
         id: "default",
         label: "Ask for approval",
       },
+      { id: "auto-review", label: "Auto-review" },
       {
         id: "full-access",
         label: "Full access",
@@ -624,7 +625,11 @@ async function handlePermissionLevelSelection(
     });
     return;
   }
-  if (response.choiceId !== "default" && response.choiceId !== "full-access") {
+  if (
+    response.choiceId !== "default" &&
+    response.choiceId !== "auto-review" &&
+    response.choiceId !== "full-access"
+  ) {
     context.fail({
       code: "INVALID_INTERACTION_RESPONSE",
       message: "Permission selection did not include a valid level",

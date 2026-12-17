@@ -36,17 +36,20 @@ export function DraftPermissionCard({
         title: "Permission level",
         options: [
           { id: "default", label: "Ask for approval" },
+          { id: "auto-review", label: "Auto-review" },
           { id: "full-access", label: "Full access" },
         ],
       }}
       client={{
         respondInteraction: (_id, response) => {
-          if (
-            response.kind === "accepted" &&
-            response.choiceId === "full-access"
+          if (response.kind !== "accepted") onClose();
+          else if (response.choiceId === "full-access") setConfirm(true);
+          else if (
+            response.choiceId === "default" ||
+            response.choiceId === "auto-review"
           )
-            setConfirm(true);
-          else onClose(response.kind === "accepted" ? "default" : undefined);
+            onClose(response.choiceId);
+          else onClose();
           return Promise.resolve();
         },
       }}

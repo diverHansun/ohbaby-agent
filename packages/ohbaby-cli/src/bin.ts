@@ -813,7 +813,7 @@ export async function runOhbabyCli(
         type: "string",
       })
       .option("permission", {
-        choices: ["default", "full-access"] as const,
+        choices: ["default", "auto-review", "full-access"] as const,
         describe: "set initial permission level",
         type: "string",
       })

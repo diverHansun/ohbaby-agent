@@ -1,3 +1,4 @@
+import { prepareReview } from "../../permission/auto-review.js";
 import { requestApproval } from "../../permission/manager.js";
 import { authorizeShell } from "../../permission/shell.js";
 import {
@@ -103,6 +104,8 @@ interface PreparedCall extends ScheduledCall {
   owner: ToolExecutionOwner;
   policy?: PolicyResult;
   admission?: PolicyAdmission;
+  // Owned by the original call, including any admission restarts.
+  approvedReview?: { key: string; round: number; policy: PolicyResult };
   shellPreparation?: BashPreparation;
 }
 
@@ -860,6 +863,33 @@ export function createToolScheduler(
         error: createError("PermissionDeniedError", decision.reason),
       });
     }
+    const previous = prepared.approvedReview;
+    const key =
+      admission.automatic && (previous || decision.type === "ask")
+        ? JSON.stringify(
+            [
+              context.params,
+              context.environment?.scopeKey,
+              context.environment?.workdir,
+              facts,
+              policy.basis,
+              decision,
+            ],
+            (_name, value: unknown) =>
+              typeof value === "bigint" ? String(value) : value,
+          )
+        : undefined;
+    if (previous && previous.key === key && previous.policy.current())
+      return null;
+    if (previous && (!previous.policy.current() || previous.round >= 2)) {
+      transition(call, "rejected");
+      return makeResult(call, "rejected", {
+        error: createError(
+          "PermissionDeniedError",
+          "Auto-review scope changed. Tool not executed.",
+        ),
+      });
+    }
     if (decision.type === "allow") return null;
     const controller = controllers.get(identity(call));
     if (!controller) {
@@ -867,6 +897,72 @@ export function createToolScheduler(
     }
     if (isCancelled(call) || controller.signal.aborted) {
       return makeCancelledResult(call);
+    }
+    if (admission.automatic && key !== undefined) {
+      const round = (previous?.round ?? 0) + 1;
+      const delivery = deliveries.get(call);
+      await delivery?.update({ review: { round, status: "reviewing" } });
+      const deadline = AbortSignal.timeout(30000);
+      const signal = AbortSignal.any([controller.signal, deadline]);
+      let status: "cancelled" | "denied" | "failed" | "allowed";
+      let reason: string | undefined;
+      try {
+        const review = options.review;
+        if (!review) throw new Error("Missing review hook");
+        const answer = await waitForAbortable(
+          () =>
+            review(
+              prepareReview({
+                call,
+                rootSessionId: admission.rootSessionId,
+                round,
+                signal,
+                facts,
+                cwd: context.environment?.workdir,
+                summary: policy.summary,
+                basis: policy.basis,
+                reason: decision.reason ?? "Approval required",
+              }),
+            ),
+          signal,
+        );
+        signal.throwIfAborted();
+        status = answer === true ? "allowed" : "denied";
+        if (typeof answer === "object") reason = answer.reason;
+      } catch (error) {
+        status =
+          isStopped(call, controller) ||
+          (error instanceof Error &&
+            error.name === "AbortError" &&
+            !deadline.aborted)
+            ? "cancelled"
+            : "failed";
+        if (status === "failed")
+          reason = deadline.aborted
+            ? "Auto-review timed out."
+            : "Auto-review could not complete.";
+      }
+      await delivery?.update({ review: { round, status, reason } });
+      if (status === "cancelled" || isStopped(call, controller))
+        return makeCancelledResult(call);
+      if (status === "allowed") {
+        prepared.approvedReview = { key, round, policy };
+        return null;
+      }
+      const result = status === "denied" ? "rejected" : "error";
+      transition(call, result);
+      const message =
+        status === "denied"
+          ? ["Auto-review denied this action. Tool not executed.", reason]
+              .filter(Boolean)
+              .join("\n")
+          : [reason, "Tool not executed."].join(" ");
+      return makeResult(call, result, {
+        error: createError(
+          status === "denied" ? "PermissionDeniedError" : "ExecutionError",
+          message,
+        ),
+      });
     }
     transition(call, "awaiting_approval");
     let response: PermissionResponse;
@@ -877,7 +973,6 @@ export function createToolScheduler(
         () =>
           requestApproval({
             permission: options.permission,
-            review: options.review,
             admission,
             policy,
             signal: controller.signal,

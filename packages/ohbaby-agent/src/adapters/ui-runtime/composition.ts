@@ -13,6 +13,10 @@ import {
 } from "../../shell-jobs/recovery.js";
 import { readProcessIdentity } from "../../shell/process-identity.js";
 import fs from "node:fs/promises";
+import {
+  reviewAction,
+  loadReviewMessages,
+} from "../../permission/auto-review.js";
 import path from "node:path";
 import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
 import {
@@ -221,6 +225,9 @@ export interface UiRuntimeCompositionOptions {
   readonly bus: BusInstance;
   readonly contextManager?: ContextManager;
   readonly createRunId?: () => string;
+  readonly resolveReviewClient?: (
+    sessionId: string,
+  ) => Promise<RunModel["client"]>;
   readonly resolveRunModel: (input: {
     sessionId: string;
     modelEntryId?: string;
@@ -715,6 +722,44 @@ export async function createUiRuntimeComposition(
   const goalTools = new Set<string>(Object.values(GOAL_TOOL_NAMES));
   const { fileHistoryDb } = options;
   const toolScheduler = createToolScheduler({
+    async review(input) {
+      const { call, rootSessionId, signal } = input;
+      const runId = call.runId;
+      const resolveClient = options.resolveReviewClient;
+      if (!runId || !resolveClient) throw new Error("Auto-review unavailable");
+      const result = await permissionSource.withReviewSource(
+        { ...call, signal },
+        async (source) => {
+          if (source.rootSessionId !== rootSessionId)
+            throw new Error("Review owner changed");
+          const controller = new AbortController();
+          const release = options.permissionManager?.trackReview?.(
+            { sessionId: call.sessionId, runId, source },
+            controller,
+          );
+          try {
+            const [client, messages] = await Promise.all([
+              resolveClient(rootSessionId),
+              loadReviewMessages(
+                input,
+                options.messageManager,
+                subagentExecutionStore,
+              ),
+            ]);
+            return await reviewAction(
+              client,
+              messages,
+              AbortSignal.any([signal, controller.signal]),
+              rootSessionId,
+            );
+          } finally {
+            release?.();
+          }
+        },
+      );
+      if (result === undefined) throw new Error("Review owner expired");
+      return result;
+    },
     fileHistory: fileHistoryDb
       ? createFileHistoryRecorder({
           db: fileHistoryDb,

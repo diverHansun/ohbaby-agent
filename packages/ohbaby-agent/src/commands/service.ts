@@ -23,6 +23,7 @@ const SKILL_COMMAND_SURFACES = ["tui", "stdout", "headless"] as const;
 const RESERVED_EXTERNAL_COMMAND_ROOTS = new Set(["cancel", "mode", "model"]);
 const RESERVED_EXTERNAL_COMMAND_PATHS = new Set([
   "permission/default",
+  "permission/auto-review",
   "permission/full-access",
 ]);
 

@@ -447,3 +447,44 @@ it("labels agent sends by stable ID without showing the message", () => {
     ),
   ).toBe("Agent agent-1");
 });
+
+it.each([false, true])(
+  "shows one Auto-reviewing line only while the current round is reviewing (expanded %s)",
+  (expanded) => {
+    const reviewing = {
+      phase: "preparing" as const,
+      createdAt: 1,
+      phaseStartedAt: 1,
+      review: { round: 1, status: "reviewing" as const },
+    };
+    const rows = (execution: UiToolCall["execution"]) =>
+      renderToolDisplay(
+        {
+          id: "call",
+          name: "bash",
+          input: { command: "git push origin main" },
+          status: "pending",
+          execution,
+        },
+        undefined,
+        60,
+        expanded,
+        theme,
+      );
+    const waiting = rows(reviewing);
+    expect(waiting.map((row) => row.text)).toEqual([
+      "Bash git push origin main",
+      "  Auto-reviewing…",
+    ]);
+    expect(waiting[1]?.color).toBe(theme.status.review);
+    for (const done of [
+      {
+        ...reviewing,
+        phase: "queued" as const,
+        review: { round: 1, status: "allowed" as const },
+      },
+      { ...reviewing, review: { round: 1, status: "cancelled" as const } },
+    ])
+      expect(text(rows(done))).not.toMatch(/review|approv/iu);
+  },
+);

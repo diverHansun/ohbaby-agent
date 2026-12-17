@@ -4,6 +4,8 @@ export interface RawPalette {
   readonly gold: string;
   readonly goldBright: string;
   readonly green: string;
+  /** Auto-review: soft jasmine-leaf ink green, greyer than `green`. */
+  readonly jasmine: string;
   readonly link: string;
   readonly purple: string;
   readonly purpleBright: string;
@@ -25,6 +27,7 @@ export const darkPalette = {
   gold: "#D4A24F",
   goldBright: "#E0B463",
   green: "#8FCB9B",
+  jasmine: "#86A895",
   link: "#9AAFC1",
   purple: "#B9A3E3",
   purpleBright: "#C9B8EC",
@@ -46,6 +49,7 @@ export const lightPalette = {
   gold: "#B5832A",
   goldBright: "#C79535",
   green: "#3D9A57",
+  jasmine: "#45705A",
   link: "#53677D",
   purple: "#7C5BC4",
   purpleBright: "#8E6ED4",

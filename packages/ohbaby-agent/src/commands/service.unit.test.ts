@@ -2111,6 +2111,7 @@ describe("CommandService", () => {
         kind: "select-one",
         options: [
           { id: "default", label: "Ask for approval" },
+          { id: "auto-review", label: "Auto-review" },
           { id: "full-access", label: "Full access" },
         ],
         prompt: "Permission level",

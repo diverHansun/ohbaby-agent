@@ -81,33 +81,61 @@ function mountLevel(level: string): {
 
 it.each([
   ["default", "Ask for approval"],
+  ["auto-review", "Auto-review"],
   ["full-access", "Full access"],
 ])("names %s by its full label", (level, label) => {
   const { container } = mountLevel(level);
-  expect(container.querySelector(".ohb-permission-button")?.textContent).toBe(
-    label,
-  );
+  const button = container.querySelector(".ohb-permission-button");
+  expect(button?.textContent).toBe(label);
+  expect(button?.className).toContain(`ohb-permission-${level}`);
+});
+
+it("offers the three levels in order and applies Auto-review without a confirm", () => {
+  const { container, onSelectLevel } = mountLevel("default");
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>(".ohb-permission-button")
+      ?.click();
+  });
+  const items = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ];
+  expect(
+    items.map(
+      (item) => item.querySelector(".ohb-permission-menu-label")?.textContent,
+    ),
+  ).toEqual(["Ask for approval", "Auto-review", "Full access"]);
+  expect(items.map((item) => item.className)).toEqual([
+    "",
+    "is-jasmine",
+    "is-danger",
+  ]);
+  act(() => {
+    items[1]?.click();
+  });
+  expect(onSelectLevel.mock.calls).toEqual([["auto-review"]]);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it("shows an unknown level as itself and does not overwrite it (T13)", () => {
-  const { container, onSelectLevel } = mountLevel("auto-review");
+  const { container, onSelectLevel } = mountLevel("future-level");
   const button = container.querySelector<HTMLButtonElement>(
     ".ohb-permission-button",
   );
-  expect(button?.textContent).toBe("Unknown level (auto-review)");
+  expect(button?.textContent).toBe("Unknown level (future-level)");
   expect(button?.getAttribute("aria-label")).toBe(
-    "Permissions: Unknown level (auto-review)",
+    "Permissions: Unknown level (future-level)",
   );
   expect(button?.className).toContain("ohb-permission-unknown");
   act(() => {
     button?.click();
   });
-  // Only the two known levels are offered; none is marked current.
+  // Only the known levels are offered; none is marked current.
   expect(
     [...document.querySelectorAll(".ohb-permission-menu-label")].map(
       (label) => label.textContent,
     ),
-  ).toEqual(["Ask for approval", "Full access"]);
+  ).toEqual(["Ask for approval", "Auto-review", "Full access"]);
   expect(document.querySelector('[aria-current="true"]')).toBeNull();
   expect(onSelectLevel).not.toHaveBeenCalled();
 });

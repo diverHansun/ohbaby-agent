@@ -29,7 +29,7 @@ export interface CoreApiFactoryOptions {
   readonly inProcess?: boolean;
   readonly watchModelConfig?: boolean;
   readonly mode?: "plan" | "auto";
-  readonly permission?: "default" | "full-access";
+  readonly permission?: "default" | "auto-review" | "full-access";
   readonly resume?: string;
   readonly logger?: Logger;
   readonly diagnosticsFilePath?: string;

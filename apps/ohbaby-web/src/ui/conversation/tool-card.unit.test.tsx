@@ -558,3 +558,55 @@ it.each(["bash", "web_fetch", "subagent_status"])(
     expect(app.container.querySelector(".ohb-tool-executing")).toBeNull();
   },
 );
+
+it("shows one Auto-reviewing line under the title, collapsed or open, until the verdict", () => {
+  const reviewing = {
+    phase: "preparing" as const,
+    createdAt: 1,
+    phaseStartedAt: 1,
+    review: { round: 1, status: "reviewing" as const },
+  };
+  const app = mountCard(
+    toolCall({ status: "pending", execution: reviewing }),
+    undefined,
+  );
+  const lines = (): string[] =>
+    [...app.container.querySelectorAll(".ohb-tool-review")].map(
+      (line) => line.textContent,
+    );
+  expect(lines()).toEqual(["Auto-reviewing…"]);
+  expect(app.container.textContent).not.toMatch(/awaiting approval/iu);
+
+  act(() => {
+    app.container.querySelector("button")?.click();
+  });
+  expect(app.container.querySelector(".ohb-tool-details")).not.toBeNull();
+  expect(lines()).toEqual(["Auto-reviewing…"]);
+  // The line sits right under the title, before the details.
+  expect(
+    app.container.querySelector(
+      "button + .ohb-tool-review + .ohb-tool-details",
+    ),
+  ).not.toBeNull();
+
+  for (const execution of [
+    {
+      ...reviewing,
+      phase: "queued" as const,
+      review: { round: 1, status: "allowed" as const },
+    },
+    { ...reviewing, phase: "executing" as const, executionStartedAt: 2 },
+    {
+      ...reviewing,
+      review: {
+        round: 1,
+        status: "denied" as const,
+        reason: "outside the task",
+      },
+    },
+  ]) {
+    renderCard(app.root, toolCall({ execution }), undefined);
+    expect(lines()).toEqual([]);
+    expect(app.container.textContent).not.toMatch(/approved|passed/iu);
+  }
+});

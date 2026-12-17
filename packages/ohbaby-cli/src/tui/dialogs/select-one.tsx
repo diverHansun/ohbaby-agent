@@ -125,7 +125,16 @@ export function SelectOneDialog({
       {options.map((option, index) => (
         <Text key={option.id}>
           {index === selectedIndex ? ">" : " "} {String(index + 1)}.{" "}
-          {option.label}
+          <Text
+            color={
+              interaction.subject === "permission" &&
+              option.id === "auto-review"
+                ? theme.status.review
+                : undefined
+            }
+          >
+            {option.label}
+          </Text>
         </Text>
       ))}
       {options.length === 0 ? <Text dimColor>No options</Text> : null}

@@ -27,7 +27,7 @@ export interface WorldSession {
   pendingWorkingDirectory?: string;
   archived?: boolean;
   executionMode?: "auto" | "plan";
-  permissionLevel?: "default" | "full-access";
+  permissionLevel?: "default" | "auto-review" | "full-access";
 }
 
 interface LoggedRequest {

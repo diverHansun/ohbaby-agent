@@ -8,7 +8,7 @@ export type PermissionType =
 
 export type Mode = "plan" | "auto";
 
-export type Level = "default" | "full-access";
+export type Level = "default" | "auto-review" | "full-access";
 
 export type PermissionDecision =
   | { readonly type: "allow"; readonly reason?: string }
@@ -179,7 +179,13 @@ export interface PermissionAskInput {
   readonly rememberable?: boolean;
 }
 
+export type PermissionOwner = Pick<
+  PermissionAskInput,
+  "sessionId" | "runId" | "source"
+>;
+
 export interface PermissionManager {
+  trackReview?(input: PermissionOwner, controller: AbortController): () => void;
   readonly state: PermissionStateStore;
   ask(input: PermissionAskInput): Promise<SchedulerPermissionResponse>;
   respond(

@@ -8,6 +8,8 @@ import {
 import type { Theme } from "../../../theme/index.js";
 import { renderToolLabelParts } from "./tool-part.js";
 
+const AUTO_REVIEWING_LABEL = "Auto-reviewing…";
+
 export interface ToolDisplayLine {
   readonly text: string;
   readonly color?: string;
@@ -58,14 +60,21 @@ export function renderToolDisplay(
     for (const line of wrapAnsi(safeText(text), bodyWidth))
       rows.push({ text: `${indent}${line}`, color, dimColor });
   };
+  const execution = result?.execution ?? call.execution;
   if (result?.error) body(`failed: ${result.error}`, theme.tool.failed);
   else if (label.error)
     body(
       label.error,
-      (result?.execution ?? call.execution)?.phase === "awaiting-approval"
+      execution?.phase === "awaiting-approval"
         ? theme.status.waiting
         : theme.tool.failed,
     );
+  // One line while the AI reviewer checks the current round; a verdict ends it.
+  else if (
+    execution?.phase === "preparing" &&
+    execution.review?.status === "reviewing"
+  )
+    body(AUTO_REVIEWING_LABEL, theme.status.review);
   // Status results are machine receipts (IDs, scopes and execution arrays).
   // The existing Subagents browser owns these details, including under Ctrl+O.
   // Run/close results may contain failures without result.error: retain them.

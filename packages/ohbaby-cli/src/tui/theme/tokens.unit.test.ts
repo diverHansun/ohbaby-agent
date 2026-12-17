@@ -83,4 +83,14 @@ describe("createTheme", () => {
       highlight: "whiteBright",
     });
   });
+
+  it.each(["dark", "light"] as const)(
+    "keeps the %s Auto-review ink apart from success green",
+    (mode) => {
+      const theme = createTheme(mode, 3);
+      const palette = mode === "dark" ? darkPalette : lightPalette;
+      expect(theme.status.review).toBe(palette.jasmine);
+      expect(theme.status.review).not.toBe(theme.status.success);
+    },
+  );
 });

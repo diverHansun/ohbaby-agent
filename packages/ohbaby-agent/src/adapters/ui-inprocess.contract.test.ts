@@ -9702,6 +9702,7 @@ describe("createInProcessUiBackendClient", () => {
     );
     expect(permissionInteraction?.request.options).toEqual([
       { id: "default", label: "Ask for approval" },
+      { id: "auto-review", label: "Auto-review" },
       { id: "full-access", label: "Full access" },
     ]);
     await client.respondInteraction(

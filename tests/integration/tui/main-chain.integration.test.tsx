@@ -291,8 +291,8 @@ describe("TUI main chain with real in-process backend", () => {
       nextFrame.includes("Permission: Permission level"),
     );
     await flush();
-    app.stdin.write("2");
-    await waitForFrame(app, (frame) => frame.includes("> 2. Full access"));
+    app.stdin.write("3");
+    await waitForFrame(app, (frame) => frame.includes("> 3. Full access"));
     app.stdin.write("\r");
     await waitForFrame(app, (frame) =>
       frame.includes("Allow full access for this chat?"),
@@ -432,8 +432,8 @@ describe("TUI main chain with real in-process backend", () => {
       frame.includes("Permission: Permission level"),
     );
     await flush();
-    app.stdin.write("2");
-    await waitForFrame(app, (frame) => frame.includes("> 2. Full access"));
+    app.stdin.write("3");
+    await waitForFrame(app, (frame) => frame.includes("> 3. Full access"));
     app.stdin.write("\r");
     await waitForFrame(app, (frame) =>
       frame.includes("Allow full access for this chat?"),

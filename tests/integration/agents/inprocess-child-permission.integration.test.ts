@@ -28,7 +28,8 @@ function tool(
 }
 
 describe("actual in-process child approvals", () => {
-  it("aggregates a real child approval at root, accepts it once, and completes the original prompt", async () => {
+  const levels = ["default", "auto-review"] as const;
+  it.each(levels)("child under %s", async (level) => {
     const directory = await mkdtemp(
       join(tmpdir(), "ohbaby-inprocess-permission-"),
     );
@@ -47,6 +48,7 @@ describe("actual in-process child approvals", () => {
       agentName: "build",
       title: "Root",
     });
+    const reviews: string[] = [];
     let primaryStep = 0;
     let childStep = 0;
     const llmClient: LLMClientInstance = {
@@ -65,6 +67,12 @@ describe("actual in-process child approvals", () => {
         kind: "openai-compatible",
         isAbortError: () => false,
         async streamResponse(request) {
+          if (request.purpose === "auto-review") {
+            reviews.push(JSON.stringify(request.messages));
+            return (async function* () {
+              yield { textDelta: "ALLOW", finishReason: "stop" as const };
+            })();
+          }
           const child = JSON.stringify(request.messages).includes(
             "Task: generic",
           );
@@ -145,10 +153,27 @@ describe("actual in-process child approvals", () => {
       },
     );
     try {
+      await client.setPermission({ sessionId: "root", level });
       const receipt = await client.submitPromptAccepted(
         "Delegate the permission test",
         { sessionId: "root" },
       );
+      if (level === "auto-review") {
+        const completion = await client.waitForPrompt(receipt.promptId);
+        expect(completion.prompt.status).toBe("succeeded");
+        await vi.waitFor(
+          async () =>
+            expect(
+              await readFile(join(directory, "permission-count.txt"), "utf8"),
+            ).toBe("x"),
+          { timeout: 3000 },
+        );
+        expect(reviews).toHaveLength(1);
+        expect(reviews[0]).toContain("Delegate the permission test");
+        expect(reviews[0]).toContain("Run one harmless local command");
+        expect(events).toEqual([]);
+        return;
+      }
       const request = await requested;
       expect(request).toMatchObject({
         sessionId: "child",
@@ -210,5 +235,5 @@ describe("actual in-process child approvals", () => {
       await client.dispose();
       await rm(directory, { recursive: true, force: true });
     }
-  }, 20_000);
+  });
 });

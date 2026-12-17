@@ -300,6 +300,18 @@
   background-clip: padding-box;
 }
 
+/* While the AI reviewer checks this call: one quiet line under the title,
+   aligned with the tool name, gone as soon as the review ends. */
+.ohb-tool-review {
+  color: var(--jasmine-ink);
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow: hidden;
+  padding: 0 8px 2px 30px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Tool names stay neutral; only a failure is coloured (D5). */
 .ohb-tool-red .ohb-tool-name,
 .ohb-tool-red .ohb-tool-icon {
@@ -395,7 +407,8 @@
 }
 
 /* A running tool's label shimmers; durations stay quiet. */
-.ohb-tool-panel button span.ohb-tool-executing {
+.ohb-tool-panel button span.ohb-tool-executing,
+.ohb-tool-review > span {
   animation: ohb-tool-shimmer 2.4s linear infinite;
   background: linear-gradient(
     100deg,
@@ -463,7 +476,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ohb-tool-panel button span.ohb-tool-executing {
+  .ohb-tool-panel button span.ohb-tool-executing,
+  .ohb-tool-review > span {
     animation: none;
     background: none;
     -webkit-text-fill-color: currentColor;

@@ -34,7 +34,11 @@ export interface ResolveRequestReasoningOptions {
   readonly temperature?: number;
   readonly reasoning?: ReasoningConfig | ReasoningIntent;
   readonly override?: ReasoningConfig;
-  readonly purpose?: "agent-step" | "context-summary" | "session-title";
+  readonly purpose?:
+    | "agent-step"
+    | "context-summary"
+    | "session-title"
+    | "auto-review";
   readonly modelProfiles?: readonly ModelJsonModelProfile[];
 }
 

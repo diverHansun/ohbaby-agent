@@ -4,6 +4,7 @@ import {
   Ellipsis,
   Hand,
   ShieldAlert,
+  ShieldCheck,
   ShieldQuestion,
 } from "lucide-react";
 import type { UiPermissionLevel } from "ohbaby-sdk";
@@ -116,18 +117,28 @@ const PERMISSION_LEVELS = [
     label: permissionLevelLabel("default"),
     description: "Ask before running commands or editing files",
     Icon: Hand,
+    tone: undefined,
+  },
+  {
+    level: "auto-review",
+    label: permissionLevelLabel("auto-review"),
+    description: "Let AI review actions instead of asking you",
+    Icon: ShieldCheck,
+    tone: "is-jasmine",
   },
   {
     level: "full-access",
     label: permissionLevelLabel("full-access"),
     description: "Run commands and edit files without asking",
     Icon: ShieldAlert,
+    tone: "is-danger",
   },
 ] as const satisfies readonly {
   readonly level: UiPermissionLevel;
   readonly label: string;
   readonly description: string;
   readonly Icon: typeof Hand;
+  readonly tone: "is-jasmine" | "is-danger" | undefined;
 }[];
 
 /** The desktop permission button and the phone's More button open the same card. */
@@ -183,7 +194,7 @@ export function PermissionPolicyControl(props: {
       return;
     }
     closeMenu(true);
-    if (level === "default") props.onSelectLevel(level);
+    if (level !== "full-access") props.onSelectLevel(level);
   };
 
   const dismissFullAccessConfirm = useCallback((): void => {
@@ -251,9 +262,7 @@ export function PermissionPolicyControl(props: {
             return (
               <button
                 aria-current={active ? "true" : undefined}
-                className={
-                  option.level === "full-access" ? "is-danger" : undefined
-                }
+                className={option.tone}
                 key={option.level}
                 onClick={() => {
                   choose(option.level);
