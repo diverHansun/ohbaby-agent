@@ -2,12 +2,13 @@
 
 同一用户会话里的主代理和子代理应当按同一套规则使用工具。第一项改动是修复用户已选择 Full access，后台子代理仍弹出审批框的问题。
 
-| 轮次 | 日期 | 范围 | 状态 |
+| 轮次 | 日期 | 触发与范围 | 状态 |
 | --- | --- | --- | --- |
-| improve-1 | 2026-12-16 | 会话权限、Policy、人工审批、恢复确认与 Sandbox 交接 | [第三轮互审完成](improve-1/00-discussion.md#2026-12-16--第三轮互审结论)，尚未实施 |
-| improve-2 | 2026-12-16 | Auto-review 审核请求、模型上下文与工具行提示 | 已完成对抗性审查，尚未实施 |
+| improve-1 | 2026-12-16 | 首轮：会话权限、Policy、人工审批、恢复确认与 Sandbox 交接 | 已合入 `main` |
+| improve-2 | 2026-12-16 | 主动切割：Auto-review 审核请求、模型上下文、静默展示与四项 P1 修复 | 已完成试用并合入 `main@02388f93`，详见[验收记录](improve-2/05-implementation-acceptance.md) |
+| improve-3 | 2026-12-17 | 复发返修与增强：方案 B′ 单层 Token 上下文、三层脱敏隔离、RFC 6265 Cookie、`curl -b` 对齐、`low` 推理档与缓存断点修复 | 规划完成，待评审实施 |
 
-第一轮确定哪些操作需要审核。完成与 Sandbox 的第三轮互审后，第二轮单独讨论 [Auto-review](improve-2/00-discussion.md)。第一轮的模拟验收保持独立，不依赖真实审核服务。
+第一轮确定哪些操作需要审核。第二轮落地 Auto-review 完整链路与四项 P1 修复。第三轮针对二轮中期验收暴露的脱敏误伤、跨轮裁剪与推理延迟/缓存失效问题做系统收口，不改前端 UI 和 SDK 协议。
 
 ## improve-1 · 权限归属和审批规则
 
@@ -28,6 +29,18 @@
 | [02 改造方案](improve-2/02-optimization-plan-and-change-scope.md) | 如何审核一次操作，哪些文件和函数负责接入？ |
 | [03 参考项目](improve-2/03-reference-projects.md) | 独立请求和复用审核会话各有什么代价？ |
 | [04 测试与验收](improve-2/04-test-and-acceptance.md) | 如何验证请求次数、执行结果、取消与重连？ |
+| [05 验收记录](improve-2/05-implementation-acceptance.md) | 分支试用、静默改造与四项 P1 修复的实际结果是什么？ |
+
+## improve-3 · Auto-review 上下文、脱敏隔离与推理缓存优化
+
+| 文档 | 要回答的问题 |
+| --- | --- |
+| [00 讨论记录](improve-3/00-discussion.md) | 本轮锁定了哪些架构、脱敏与推理预算决定？ |
+| [01 现状与问题](improve-3/01-problem-analysis-and-current-state.md) | `main@02388f93` 在上下文预算、脱敏、推理档与缓存上存在哪些真实缺陷？ |
+| [02 改造方案与范围](improve-3/02-optimization-plan-and-change-scope.md) | 方案 B′、三层脱敏、`low` 推理档、缓存断点和新提示词怎么落地？ |
+| [03 参考项目](improve-3/03-reference-projects.md) | Codex、Claude Code、DeepSeek Harness 等项目的哪些做法值得借鉴，哪些明确不抄？ |
+| [04 测试与验收](improve-3/04-test-and-acceptance.md) | 如何用单测、集成测试和真实 API 验收上下文、脱敏、缓存命中与延迟？ |
+| `05-implementation-acceptance.md` | 预留：本轮实施完成后由验收模式写入 |
 
 ## 与 Sandbox 的交接
 
