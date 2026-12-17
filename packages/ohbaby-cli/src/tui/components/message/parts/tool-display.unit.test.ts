@@ -449,7 +449,7 @@ it("labels agent sends by stable ID without showing the message", () => {
 });
 
 it.each([false, true])(
-  "shows one Auto-reviewing line only while the current round is reviewing (expanded %s)",
+  "stays silent while Auto-review checks the call (expanded %s)",
   (expanded) => {
     const reviewing = {
       phase: "preparing" as const,
@@ -471,12 +471,12 @@ it.each([false, true])(
         expanded,
         theme,
       );
+    // Reviewing adds no row: the title alone, same as before the review.
     const waiting = rows(reviewing);
     expect(waiting.map((row) => row.text)).toEqual([
       "Bash git push origin main",
-      "  Auto-reviewing…",
     ]);
-    expect(waiting[1]?.color).toBe(theme.status.review);
+    expect(waiting).toEqual(rows({ ...reviewing, review: undefined }));
     for (const done of [
       {
         ...reviewing,
@@ -486,5 +486,34 @@ it.each([false, true])(
       { ...reviewing, review: { round: 1, status: "cancelled" as const } },
     ])
       expect(text(rows(done))).not.toMatch(/review|approv/iu);
+    // A denial still reports its short reason under the title.
+    const reason = "Outside the authorized path";
+    const denied = renderToolDisplay(
+      {
+        id: "call",
+        name: "bash",
+        input: { command: "git push origin main" },
+        status: "failed",
+      },
+      {
+        callId: "call",
+        output: "",
+        error: reason,
+        execution: {
+          ...reviewing,
+          phase: "ended",
+          outcome: "rejected",
+          review: { round: 1, status: "denied", reason },
+        },
+      },
+      60,
+      expanded,
+      theme,
+    );
+    expect(denied[1]).toEqual({
+      text: `  failed: ${reason}`,
+      color: theme.tool.failed,
+      dimColor: undefined,
+    });
   },
 );

@@ -45,11 +45,11 @@ PermissionManager 只登记在途审核的归属、调用标识和取消句柄�
 
 **TUI 权限入口。** 新会话的 [DraftPermissionCard](../../../../packages/ohbaby-cli/src/tui/dialogs/draft-permission-card.tsx#L38) 要把选中的 `auto-review` 传给首条消息。当前回调会把所有非 Full access 的选择写成 `default`。已有会话使用 [`/permission` 选择器](../../../../packages/ohbaby-agent/src/commands/builtin.ts#L604)，选项和返回值校验都接入第三档。选中 Auto-review 直接生效，取消保留原等级，只有 Full access 需要二次确认。沿用 [SDK 等级名称](../../../../packages/ohbaby-sdk/src/util/permission-level.ts#L7)，让[输入区底栏](../../../../packages/ohbaby-cli/src/tui/components/prompt/footer.ts#L69)、[Status](../../../../packages/ohbaby-cli/src/tui/render/status-panel.ts#L38) 和命令回显一致。运行中切档不影响已进入 Permission 的调用。
 
-**工具运行时。** 只有真正开始等待 AI 审核时，在对应工具调用下方显示一行简短的英文提示。由 Opus 在 `Reviewing…` 和 `Auto-reviewing…` 中选定一种，两端保持一致。通过后不显示 Approved、Passed 或额外的 Running 标签。参考[其他项目的运行时呈现](03-reference-projects.md#前端交接参考)。不加面板、计时器、操作按钮或额外弹窗。通过后移除这行，沿用工具的排队和执行状态。拒绝或出错时，沿用该工具的结果行显示脱敏简短原因，取消时清除提示。审核通过和执行成功分别记录。
+**工具运行时。** 12 月 17 日 owner 决定审核中完全静默：多条命令串行审核时，逐条出现又收起的提示行会让列表反复跳动，因此 Web 与 TUI 都不显示提示，也不加额外转圈。下文关于提示行的原方案保留作历史记录。原方案：只有真正开始等待 AI 审核时，在对应工具调用下方显示一行简短的英文提示。由 Opus 在 `Reviewing…` 和 `Auto-reviewing…` 中选定一种，两端保持一致。通过后不显示 Approved、Passed 或额外的 Running 标签。参考[其他项目的运行时呈现](03-reference-projects.md#前端交接参考)。不加面板、计时器、操作按钮或额外弹窗。通过后移除这行，沿用工具的排队和执行状态。拒绝或出错时，沿用该工具的结果行显示脱敏简短原因，取消时清除提示。审核通过和执行成功分别记录。
 
 **状态来源。** 复用工具执行状态的实时更新和历史投影，不建审核卡片队列。按真实来源、Run、消息、调用和审核轮次关联。Web 与 TUI 从同一份执行状态渲染。子代理的状态跟随其工具行，不在主会话虚构第二行。只要工具行可见，折叠或展开详情都在标题下方显示一次。隐藏的工具沿用原可见性。重连按当前会话恢复，忽略旧绑定和旧轮次的更新。关闭页面不取消后台工作。
 
-调度器在 Permission 选定审核方式前保持 `checking_permission`。只有实际需要人工答复才切换为 `awaiting_approval`。自动审核沿用 `preparing`，通过工具执行记录中可选的 `review` 字段携带审核轮次、状态和脱敏短因。只有当前轮次正在审核、工具尚未结束时显示提示。同一轮终态不能回到审核中。
+调度器在 Permission 选定审核方式前保持 `checking_permission`。只有实际需要人工答复才切换为 `awaiting_approval`。自动审核沿用 `preparing`，通过工具执行记录中可选的 `review` 字段携带审核轮次、状态和脱敏短因。`review.status` 仍完整记录，前端审核中不显示提示。同一轮终态不能回到审核中。
 
 自动审核不登记为人工待答请求，不占用人工审批事件的版本号，不抢焦点，不触发 `waiting-for-permission` 或子代理 `approvalBlocked`。原有人工卡片仍能独立回答。回答接口不能结算 AI 审核。
 

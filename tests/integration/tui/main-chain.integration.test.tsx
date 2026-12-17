@@ -464,6 +464,78 @@ describe("TUI main chain with real in-process backend", () => {
     app.unmount();
   });
 
+  it("keeps Auto-review silent while reviewing and runs the call once allowed", async () => {
+    const workdir = await tempWorkspace("ohbaby-cli-auto-review");
+    const base = createSequentialFakeLLMClient([
+      [
+        writeToolCallEvent({
+          callId: "call_write_reviewed",
+          content: "reviewed",
+          filePath: ".env.reviewed",
+        }),
+      ],
+      [{ textDelta: "ALLOW", finishReason: "stop" }],
+      [{ textDelta: "Reviewed write done.", finishReason: "stop" }],
+    ]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reviewStarted = false;
+    const client = createInProcessUiBackendClient({
+      llmClient: {
+        ...base,
+        provider: {
+          ...base.provider,
+          async streamResponse(request) {
+            if (
+              JSON.stringify(request).includes("output the single word ALLOW")
+            ) {
+              reviewStarted = true;
+              await gate;
+            }
+            return base.provider.streamResponse(request);
+          },
+        },
+      },
+      workdir,
+    });
+    const app = render(
+      <OhbabyTerminalApp
+        client={client}
+        initialPermission={{ level: "auto-review" }}
+        subscribeEvents={client.subscribeEvents}
+      />,
+    );
+
+    await waitForFrame(app, promptIsReady);
+    app.stdin.write("write the reviewed file");
+    app.stdin.write("\r");
+    const reviewing = await waitForFrame(
+      app,
+      (frame) => reviewStarted && frame.includes("Write .env.reviewed"),
+    );
+    await flush();
+    const held = app.lastFrame() ?? reviewing;
+    expect(held).not.toMatch(/reviewing/iu);
+    expect(held).not.toContain("Permission:");
+    // Nothing sits between the tool title and the prompt while reviewing.
+    const titleRow = held
+      .split("\n")
+      .findIndex((line) => line.includes("Write .env.reviewed"));
+    expect(held.split("\n")[titleRow + 1]?.trim() ?? "").toBe("");
+
+    release();
+    const done = await waitForFrame(app, (frame) =>
+      frame.includes("Reviewed write done."),
+    );
+    expect(done).not.toMatch(/reviewing/iu);
+    await expect(
+      readFile(join(workdir, ".env.reviewed"), "utf8"),
+    ).resolves.toBe("reviewed");
+    app.unmount();
+  });
+
   it("renders submitted user prompt and assistant tool parts in event order", async () => {
     const workdir = await tempWorkspace("ohbaby-cli-transcript-order");
     const client = createInProcessUiBackendClient({

@@ -8,8 +8,6 @@ import {
 import type { Theme } from "../../../theme/index.js";
 import { renderToolLabelParts } from "./tool-part.js";
 
-const AUTO_REVIEWING_LABEL = "Auto-reviewing…";
-
 export interface ToolDisplayLine {
   readonly text: string;
   readonly color?: string;
@@ -69,12 +67,6 @@ export function renderToolDisplay(
         ? theme.status.waiting
         : theme.tool.failed,
     );
-  // One line while the AI reviewer checks the current round; a verdict ends it.
-  else if (
-    execution?.phase === "preparing" &&
-    execution.review?.status === "reviewing"
-  )
-    body(AUTO_REVIEWING_LABEL, theme.status.review);
   // Status results are machine receipts (IDs, scopes and execution arrays).
   // The existing Subagents browser owns these details, including under Ctrl+O.
   // Run/close results may contain failures without result.error: retain them.

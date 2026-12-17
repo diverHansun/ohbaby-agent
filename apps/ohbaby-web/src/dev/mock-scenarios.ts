@@ -311,7 +311,7 @@ print('\\n'.join(lines[1139:1750]))" | grep -v "^\\s*$" | head -400`,
   };
 }
 
-/** Two calls waiting on the AI reviewer under Auto-review (improve-2 R5). */
+/** Two calls waiting on the AI reviewer under Auto-review; the UI stays silent. */
 function autoReviewing(): UiSnapshot {
   const snapshot = running(false);
   const reviewing = (createdAt: number) =>

@@ -39,7 +39,7 @@ export interface Theme {
     readonly accent: string;
     readonly error: string;
     readonly idle: string;
-    /** The Auto-review level and its one-line "Auto-reviewing…" hint. */
+    /** The Auto-review level in the permission selector. */
     readonly review: string;
     readonly running: string;
     readonly success: string;

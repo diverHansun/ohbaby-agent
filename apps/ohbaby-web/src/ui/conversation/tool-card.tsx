@@ -207,15 +207,9 @@ function ToolPanel(props: {
           size={14}
         />
       </button>
-      {isAutoReviewing(props.execution) ? (
-        <div className="ohb-tool-review" role="status">
-          <span>{AUTO_REVIEWING_LABEL}</span>
-        </div>
-      ) : !props.open && props.execution?.review?.status === "denied" ? (
-        <div
-          className="ohb-tool-review ohb-tool-denied"
-          title={props.execution.review.reason}
-        >
+      {/* Auto-review stays silent while reviewing; only a denial earns a line. */}
+      {!props.open && props.execution?.review?.status === "denied" ? (
+        <div className="ohb-tool-denied" title={props.execution.review.reason}>
           {props.execution.review.reason ?? "Auto-review denied this action"}
         </div>
       ) : null}
@@ -243,15 +237,6 @@ function ToolPanel(props: {
         </div>
       ) : null}
     </div>
-  );
-}
-
-const AUTO_REVIEWING_LABEL = "Auto-reviewing…";
-
-/** Only the current round, before the call runs; a verdict removes the line. */
-function isAutoReviewing(execution: UiToolExecution | undefined): boolean {
-  return (
-    execution?.phase === "preparing" && execution.review?.status === "reviewing"
   );
 }
 
