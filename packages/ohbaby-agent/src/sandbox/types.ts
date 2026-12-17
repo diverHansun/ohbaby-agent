@@ -44,6 +44,7 @@ export interface PreflightDenylistHit {
 export type PreflightSensitivePath = PreflightDenylistHit;
 
 export interface ShellOperationFact {
+  readonly copy?: import("../shell/analysis/types.js").CopyTarget;
   readonly operation: import("../shell/analysis/types.js").ShellPathOperation;
   readonly original: string;
   readonly absolutePath: string;

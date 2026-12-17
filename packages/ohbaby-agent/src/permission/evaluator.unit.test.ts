@@ -453,6 +453,13 @@ it.each([
 });
 
 it.each([
+  "cp -T a b",
+  "cp --backup=numbered a b",
+  "cp --parents a b",
+  "cp -S .bak a b",
+  "cp -t sub",
+  "cp a",
+  'cp "$src" dir/',
   "rm old.txt",
   "pnpm install",
   "npm install",

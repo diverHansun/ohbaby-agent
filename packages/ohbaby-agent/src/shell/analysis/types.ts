@@ -2,12 +2,17 @@ import type { ShellCommandClass } from "../command-classifier.js";
 import type { ShellKind } from "../preflight.js";
 
 export type ShellPathOperation = "read" | "write" | "execute";
+export interface CopyTarget {
+  readonly sources: readonly string[];
+  readonly recursive: boolean;
+}
 export interface ShellCommandAnalysis {
   readonly operations?: readonly {
     original: string;
     operation: ShellPathOperation;
     /** Shell redirects resolve before Git applies -C. */
     redirect?: boolean;
+    copy?: CopyTarget;
   }[];
   /** Unqualified diff/log arguments may be revisions or file paths. */
   readonly gitPathCandidates?: readonly string[];

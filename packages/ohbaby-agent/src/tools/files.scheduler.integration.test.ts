@@ -15,6 +15,7 @@ import {
   PermissionEvent,
   type PermissionInfo,
 } from "../permission/index.js";
+import type { ReviewHook } from "../permission/evaluator.js";
 import { createBuiltinTools } from "./index.js";
 import { trustedToolAdmission } from "../core/tool-scheduler/tool-admission.js";
 import * as fileLocks from "./utils/file-locks.js";
@@ -54,6 +55,71 @@ describe("file tools scheduler integration", () => {
     await fs.rm(outsideRoot, { force: true, recursive: true });
     await fs.rm(tempRoot, { force: true, recursive: true });
   });
+
+  it
+    .skipIf(process.platform === "win32")
+    .each(["default", "auto-review"] as const)(
+    "checks the actual cp destination under %s",
+    async (policyLevel) => {
+      const bus = createBus();
+      const ask = vi.fn(() => Promise.resolve("reject" as const));
+      const review = vi.fn<ReviewHook>(() => Promise.resolve(false));
+      const scheduler = createToolScheduler({
+        bus,
+        policyLevel,
+        permission: { ask },
+        review,
+      });
+      for (const tool of createBuiltinTools()) scheduler.register(tool);
+      const environment = createHostLocalEnvironment(tempRoot);
+      const run = (command: string): ReturnType<typeof scheduler.execute> =>
+        scheduler.execute({
+          sessionId: "s",
+          runId: "run",
+          messageId: "m",
+          callId: crypto.randomUUID(),
+          toolName: "bash",
+          params: { command },
+          environment,
+        });
+      const file = path.join(outsideRoot, "src");
+      await fs.writeFile(file, "original");
+      await fs.writeFile(path.join(tempRoot, "src"), "copy");
+      await fs.mkdir(path.join(tempRoot, "dir"));
+      await fs.symlink(file, path.join(tempRoot, "dir/src"));
+      await fs.mkdir(path.join(tempRoot, "dist"));
+      await fs.mkdir(path.join(tempRoot, "out/dist"), { recursive: true });
+      for (const command of [
+        "cp src dir/",
+        "cp src dir",
+        `cp -t "${outsideRoot}" src`,
+        `cp --target-directory="${outsideRoot}" src`,
+        `cp --target-directory "${outsideRoot}" src`,
+        "cp --backup=numbered src dst",
+        "cp -r dist out/",
+      ])
+        expect((await run(command)).status, command).toBe("rejected");
+      expect(ask).toHaveBeenCalledTimes(policyLevel === "default" ? 7 : 0);
+      expect(review).toHaveBeenCalledTimes(
+        policyLevel === "auto-review" ? 7 : 0,
+      );
+      if (policyLevel === "default")
+        expect(ask).toHaveBeenLastCalledWith(
+          expect.objectContaining({ rememberable: false }),
+        );
+      else
+        for (const [input] of review.mock.calls.slice(0, 5))
+          expect(input.summary).toContain("write " + file);
+      expect(await fs.readFile(file, "utf8")).toBe("original");
+      await fs.mkdir(path.join(tempRoot, "sub"));
+      for (const command of ["cp src sub/", "cp -pv -- src sub/"]) {
+        expect((await run(command)).status, command).toBe("success");
+        expect(await fs.readFile(path.join(tempRoot, "sub/src"), "utf8")).toBe(
+          "copy",
+        );
+      }
+    },
+  );
 
   it("T03 T05 shares one exact external write across agents, never the directory, a fork, or a restart", async () => {
     const bus = createBus();
@@ -782,6 +848,52 @@ describe("file tools scheduler integration", () => {
         (await call("edit", { old_string: "ours", new_string: "final" }))
           .status,
       ).toBe("success");
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([
+    ["read", "inside"],
+    ["read", "outside"],
+    ["bash", "inside"],
+    ["bash", "outside"],
+  ])(
+    "protects changes after %s reads a file %s the workspace",
+    async (toolName, location) => {
+      const bus = createBus();
+      const ask = vi.fn(() => Promise.resolve("once" as const));
+      const scheduler = createToolScheduler({ bus, permission: { ask } });
+      for (const tool of createBuiltinTools()) scheduler.register(tool);
+      const environment = createHostLocalEnvironment(tempRoot);
+      const file_path = path.join(
+        location === "inside" ? tempRoot : outsideRoot,
+        "note.txt",
+      );
+      const call = (
+        toolName: string,
+        params: Record<string, unknown>,
+      ): ReturnType<typeof scheduler.execute> =>
+        scheduler.execute({
+          environment,
+          runId: "r",
+          sessionId: "s",
+          messageId: "m",
+          callId: crypto.randomUUID(),
+          toolName,
+          params,
+        });
+      await fs.writeFile(file_path, "original");
+      const read = await call(
+        toolName,
+        toolName === "read" ? { file_path } : { command: `cat "${file_path}"` },
+      );
+      expect(read.output).toContain("original");
+      expect(ask).not.toHaveBeenCalled();
+      await fs.writeFile(file_path, "user change");
+      const write = await call("write", { file_path, content: "replacement" });
+      expect(write.error?.message).toContain(
+        "File has changed since it was last observed",
+      );
+      expect(await fs.readFile(file_path, "utf8")).toBe("user change");
     },
   );
 

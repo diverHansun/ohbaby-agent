@@ -174,11 +174,7 @@ describe("bash builtin tool", () => {
       });
       try {
         await fs.writeFile(target, "data");
-        const context = {
-          ...createContext({}, { cwd, env: {}, kind: "host-local" }),
-          resolvePathForExisting: (p: string): Promise<string> =>
-            Promise.resolve(p),
-        };
+        const context = createContext({}, { cwd, env: {}, kind: "host-local" });
         const result = bash.execute(
           {
             command:
@@ -204,7 +200,7 @@ describe("bash builtin tool", () => {
         if (scenario === "promoted")
           expect(receipt.metadata?.mode).toBe("background");
         expect(receipt.metadata?.observedReadPath).toBe(
-          scenario === "complete" ? target : undefined,
+          scenario === "complete" ? await fs.realpath(target) : undefined,
         );
       } finally {
         if (child.treeState === "running") child.emitExit(0, null);

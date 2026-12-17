@@ -12,7 +12,7 @@ import {
 } from "./denylist.js";
 import { isSessionSystemPath, type TrustedRoot } from "./trusted-roots.js";
 import type { GitTarget } from "./git.js";
-import type { PreflightResult } from "./types.js";
+import type { PreflightResult, ShellOperationFact } from "./types.js";
 
 export interface OperationInput {
   readonly operation: "read" | "write" | "execute" | "search" | "delete";
@@ -124,7 +124,10 @@ export async function inspectBoundary(
   const p = pathFor(fs.paths);
   const resources = await sensitiveResources(fs, currentRoots(env));
   const operations: OperationFact[] = [];
-  const items = [
+  const reasons = new Set(shell?.incompleteReasons);
+  type Item = OperationInput &
+    Partial<Pick<ShellOperationFact, "lexical" | "copy">>;
+  const items: Item[] = [
     ...inputs,
     ...(shell?.operations ?? []).map((item) => ({
       operation: item.operation,
@@ -132,16 +135,16 @@ export async function inspectBoundary(
       literal: true,
       cwd: item.cwd,
       lexical: item.lexical,
+      copy: item.copy,
     })),
   ];
-  for (const input of items) {
+  async function inspect(input: Item): Promise<OperationFact> {
     const cwd = input.cwd ?? workdir;
     const lexical =
-      "lexical" in input && typeof input.lexical === "string"
-        ? input.lexical
-        : input.literal
-          ? p.resolve(cwd, input.original)
-          : resolveToolPath(cwd, input.original, fs.paths);
+      input.lexical ??
+      (input.literal
+        ? p.resolve(cwd, input.original)
+        : resolveToolPath(cwd, input.original, fs.paths));
     const realpath = await fs.targetPath(lexical);
     const info = await stat(env, realpath);
     const type =
@@ -181,7 +184,7 @@ export async function inspectBoundary(
             (parent && (!parent.identity[1] || parent.identity[1] === "0"))
           ? ["missing-identity"]
           : [];
-    operations.push({
+    return {
       operation: input.operation,
       original: input.original,
       literal: input.literal,
@@ -197,7 +200,35 @@ export async function inspectBoundary(
       roots: coveringRoots(env, realpath, input.operation),
       sensitive: classifyResources(resources, lexical, realpath),
       restrictions,
-    });
+    };
+  }
+  for (const input of items) {
+    const fact = await inspect(input);
+    operations.push(fact);
+    if (!input.copy || fact.type !== "directory") continue;
+    for (const source of input.copy.sources) {
+      const name = p.basename(source);
+      // Recursive copies of directory contents (including BSD src/) may
+      // merge into an existing tree without a distinct child destination.
+      if (
+        !name ||
+        name === "." ||
+        name === ".." ||
+        (input.copy.recursive && source.endsWith("/"))
+      ) {
+        reasons.add("Copy destination contents cannot be enumerated.");
+        continue;
+      }
+      const child = await inspect({
+        operation: "write",
+        original: p.join(fact.realpath, name),
+        literal: true,
+        cwd: fact.cwd,
+      });
+      operations.push(child);
+      if (input.copy.recursive && child.type === "directory")
+        reasons.add("Recursive copy into an existing directory.");
+    }
   }
   env.assertCurrent?.();
   return {
@@ -207,8 +238,8 @@ export async function inspectBoundary(
     scopeKey,
     operations,
     git: shell?.git ?? [],
-    complete: shell?.completeness !== "incomplete",
-    incompleteReasons: shell?.incompleteReasons ?? [],
+    complete: shell?.completeness !== "incomplete" && !reasons.size,
+    incompleteReasons: [...reasons],
   };
 }
 export function assertSupportedTargets(facts: BoundaryFacts): void {

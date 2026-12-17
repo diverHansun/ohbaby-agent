@@ -69,7 +69,7 @@ export async function observeShellFile(
   file: string,
 ): Promise<{ path: string; version: FileVersion } | undefined> {
   try {
-    const target = await environment.resolvePathForExisting(
+    const target = await environment.fs.realpath(
       pathFor(environment.fs.paths).resolve(cwd, file),
     );
     const stat = await environment.fs.stat(target);
