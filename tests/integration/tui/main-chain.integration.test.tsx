@@ -452,6 +452,15 @@ describe("TUI main chain with real in-process backend", () => {
     await expect(readFile(join(workdir, "auto.txt"), "utf8")).resolves.toBe(
       "auto edit ok",
     );
+    await waitForFrame(app, promptIsReady);
+    app.stdin.write("/permission");
+    app.stdin.write("\r");
+    const picker = await waitForFrame(app, (current) =>
+      current.includes("Permission: Permission level"),
+    );
+    expect(picker).not.toContain("Permission level: Permission level");
+    app.stdin.write("\u001B");
+    await waitForFrame(app, promptIsReady);
     app.unmount();
   });
 

@@ -387,6 +387,8 @@ export interface UiSessionCreationResult extends UiSessionIndexEntry {
  * Complete production backend capability. Queue management is mandatory.
  */
 export interface UiBackendClient extends UiQueryClient, UiCommandClient {
+  /** Remote clients report support negotiated with their daemon. */
+  readonly autoReviewSupported?: boolean;
   /** Internal source lifetime hooks; not exposed by daemon transport. */
   retainSubagentConversation?(
     input: UiSubagentConversationQuery & { readonly watchId: string },

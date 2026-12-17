@@ -1424,3 +1424,91 @@ describe("readonly execution transports", () => {
     expect((await pending).status).toBe(409);
   });
 });
+
+it("blocks stale Web writes and switches events to an upgrade notice when a new RPC client enables Auto-review", async () => {
+  const { backend, server, request, binding, emit } = await setup();
+  expect(binding).toMatchObject({ autoReview: true, sessionSettings: true });
+  let level: import("ohbaby-sdk").UiPermissionLevel = "default";
+  backend.getSessionIndex = (): ReturnType<
+    UiBackendClient["getSessionIndex"]
+  > => Promise.resolve([{ ...roots[0], permissionLevel: level }, roots[1]]);
+  backend.setPermission = vi.fn<UiBackendClient["setPermission"]>((update) => {
+    level = update.level ?? level;
+    emit({
+      type: "session.changed",
+      version: baseline().version,
+      session: { ...roots[0], permissionLevel: level },
+    });
+    return Promise.resolve({ level, mode: "auto" as const, sessionRules: [] });
+  });
+  const client = createRemoteUiBackendClient({
+    clientId: "new",
+    port: server.port,
+    authToken: "recovery-token",
+    startupIntent: { resumeSessionId: "root" },
+  });
+  const response = await request("/v1/events");
+  const reader = response.body?.getReader() as
+    | ReadableStreamDefaultReader<Uint8Array>
+    | undefined;
+  if (!reader) throw new Error("Missing SSE body");
+  try {
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(
+      '"autoReview":true',
+    );
+    await expect(
+      client.setPermission({ sessionId: "root", level: "auto-review" }),
+    ).resolves.toMatchObject({ level: "auto-review" });
+    expect(client.autoReviewSupported).toBe(true);
+    const frame = new TextDecoder().decode((await reader.read()).value);
+    expect(frame).toContain("session.unavailable");
+    expect(frame).toContain("Update the client");
+    expect(frame).not.toContain('"auto-review"');
+    const index = await request("/v1/sessions/index");
+    expect(await index.json()).toMatchObject({ sessions: [{ id: "other" }] });
+    const stale = await request("/v1/permission", {
+      method: "PATCH",
+      body: JSON.stringify({
+        sessionId: "root",
+        level: "full-access",
+        context: binding,
+      }),
+    });
+    expect(stale.ok).toBe(false);
+    expect(await stale.text()).toMatch(/Update the client/);
+    const legacyRpc = await request("/api/rpc", {
+      method: "POST",
+      body: JSON.stringify({
+        id: "overwrite",
+        clientId: "client",
+        method: "setPermission",
+        params: [{ sessionId: "root", level: "default" }, binding],
+      }),
+    });
+    expect(await legacyRpc.json()).toMatchObject({
+      ok: false,
+      error: { message: "Update the client to use this Auto-review session" },
+    });
+    const registration = (autoReview: boolean): Promise<Response> =>
+      request("/v1/clients", {
+        method: "POST",
+        body: JSON.stringify({
+          clientId: "client",
+          autoReview,
+          startupIntent: {
+            resumeSessionId: "root",
+            initialPermission: { level: "default" },
+          },
+        }),
+      });
+    expect(await (await registration(false)).text()).toContain(
+      "Update the client",
+    );
+    expect(backend.setPermission).toHaveBeenCalledOnce();
+    expect((await registration(true)).ok).toBe(true);
+    expect(level).toBe("default");
+  } finally {
+    await reader.cancel();
+    await client.dispose();
+  }
+});

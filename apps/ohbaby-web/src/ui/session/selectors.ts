@@ -37,6 +37,7 @@ export interface HeaderModel {
 import type { ComposerModel } from "../composer/Composer.js";
 
 export interface ViewModel {
+  readonly autoReviewSupported: boolean;
   readonly activeGoal: UiGoal | null;
   readonly activeSession: UiSession | null;
   readonly sessionIndex: readonly UiSessionIndexEntry[];
@@ -144,6 +145,7 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
     activeGoal: selectActiveGoal(daemonSnapshot, activeSessionId),
     activeSession,
     sessionIndex: snapshot.sessionIndex,
+    autoReviewSupported: snapshot.autoReviewSupported,
     activeTodoList: selectActiveTodoList(daemonSnapshot, activeSessionId),
     commandCatalogVersion: snapshot.view.commandCatalogVersion,
     commandNotices: snapshot.view.commandNotices,

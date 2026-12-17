@@ -192,6 +192,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     ((error: unknown) => void) | undefined
   >();
   private sessionSettingsSupported = false;
+  autoReviewSupported = false;
   private permissionBinding: UiPermissionBinding | undefined;
   private connectionGeneration = 0;
   private sessionRecoveryVersion = 0;
@@ -479,7 +480,8 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     options?: Parameters<UiBackendClient["submitPromptAccepted"]>[1],
   ): ReturnType<UiBackendClient["submitPromptAccepted"]> {
     await this.ensureInitialized();
-    if (options?.initialPermission) this.assertSessionSettingsSupported();
+    if (options?.initialPermission)
+      this.assertSessionSettingsSupported(options.initialPermission.level);
     const epoch = this.permissionBinding?.permissionEpoch;
     const result = await this.rpc<
       Awaited<ReturnType<UiBackendClient["submitPromptAccepted"]>> &
@@ -675,7 +677,9 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     return this.rpc("setSearchApiKey", [input]);
   }
 
-  private assertSessionSettingsSupported(): void {
+  private assertSessionSettingsSupported(level?: string): void {
+    if (level === "auto-review" && !this.autoReviewSupported)
+      throw new Error("Update the daemon to use Auto-review");
     if (!this.sessionSettingsSupported)
       throw new Error("Update the daemon to use session settings");
   }
@@ -684,7 +688,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     input: Parameters<UiBackendClient["setPermission"]>[0],
   ): ReturnType<UiBackendClient["setPermission"]> {
     await this.ensureInitialized();
-    this.assertSessionSettingsSupported();
+    this.assertSessionSettingsSupported(input.level);
     return this.rpc("setPermission", [input, this.permissionBinding]);
   }
 
@@ -701,7 +705,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
         invocation.commandId.startsWith("skill."))
     ) {
       await this.ensureInitialized();
-      this.assertSessionSettingsSupported();
+      this.assertSessionSettingsSupported(invocation.initialPermission?.level);
     }
     const completion = await this.rpc(
       "executeCommand",
@@ -872,22 +876,40 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
       const timeout = setTimeout(() => {
         controller.abort();
       }, 10_000);
-      this.initializePromise = this.rpc<
+      const intent = { ...this.startupIntent, autoReview: true };
+      const initialize = (
+        startup: DaemonStartupIntent,
+      ): Promise<
         | (UiPermissionBinding & {
             sessionSettings?: boolean;
+            autoReview?: boolean;
             runtimeEpoch?: string;
             sessionRecoveryVersion?: number;
           })
         | undefined
-      >("initializeClient", [this.startupIntent], {
-        skipInitialize: true,
-        signal: controller.signal,
-      })
-        .then((binding) => {
+      > =>
+        this.rpc("initializeClient", [startup], {
+          skipInitialize: true,
+          signal: controller.signal,
+        });
+      // Never send a third-level startup write until the daemon advertises it.
+      const probe = intent.initialPermission?.level === "auto-review";
+      this.initializePromise = initialize(
+        probe ? { ...intent, initialPermission: undefined } : intent,
+      )
+        .then(async (binding) => {
+          if (probe) {
+            if (binding?.autoReview !== true)
+              throw new Error("Update the daemon to use Auto-review");
+            binding = await initialize(intent);
+          }
+          this.autoReviewSupported = binding?.autoReview === true;
           this.permissionBinding = binding;
           this.sessionSettingsSupported = binding?.sessionSettings === true;
           if (this.startupIntent?.initialPermission)
-            this.assertSessionSettingsSupported();
+            this.assertSessionSettingsSupported(
+              this.startupIntent.initialPermission.level,
+            );
           this.sessionRecoveryVersion =
             binding?.runtimeEpoch === binding?.permissionEpoch
               ? (binding?.sessionRecoveryVersion ?? 0)
@@ -1057,6 +1079,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
       )
         return;
       this.sessionSettingsSupported = event.sessionSettings === true;
+      this.autoReviewSupported = event.autoReview === true;
       this.permissionBinding = {
         permissionEpoch: event.permissionEpoch,
         rootSessionId: event.rootSessionId,

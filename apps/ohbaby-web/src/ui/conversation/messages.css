@@ -313,6 +313,7 @@
 }
 
 /* Tool names stay neutral; only a failure is coloured (D5). */
+.ohb-tool-denied,
 .ohb-tool-red .ohb-tool-name,
 .ohb-tool-red .ohb-tool-icon {
   color: var(--danger-ink);

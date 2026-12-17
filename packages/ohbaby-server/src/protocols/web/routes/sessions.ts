@@ -108,7 +108,10 @@ export function registerSessionReadRoutes(
     if ("response" in authorization) return authorization.response;
     return context.json({
       ok: true,
-      sessions: await ctx.options.backend.getSessionIndex(),
+      sessions: ctx.clientViews.sessionIndexForClient(
+        authorization.clientId,
+        await ctx.options.backend.getSessionIndex(),
+      ),
     });
   });
 

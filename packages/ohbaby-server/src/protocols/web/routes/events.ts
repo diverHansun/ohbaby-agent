@@ -119,7 +119,7 @@ export function registerClientRoutes(app: Hono, ctx: DaemonRouteContext): void {
       ctx.options.backend,
       ctx.clientViews,
       clientId,
-      startupIntent,
+      { ...startupIntent, autoReview: body.autoReview === true },
       ctx.permissionEpoch,
     );
     ctx.knownClientIds.add(clientId);
@@ -131,6 +131,7 @@ export function registerClientRoutes(app: Hono, ctx: DaemonRouteContext): void {
       ok: true,
       ...binding,
       sessionSettings: true,
+      autoReview: true,
       ...sessionRecoveryCapability(ctx.options.backend, ctx.permissionEpoch),
     });
   });

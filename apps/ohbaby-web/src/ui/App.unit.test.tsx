@@ -5147,7 +5147,7 @@ function createFakeRuntime(input: {
   readonly snapshot: UiSnapshot;
 }): FakeRuntime {
   const store = createOhbabyWebStore();
-  store.setSessionSettingsSupported(true);
+  store.setSessionSettingsSupported(true, true);
   const replaceFixture = store.replaceSnapshot.bind(store);
   store.replaceSnapshot = (snapshot, seq): void => {
     store.setSessionIndex(

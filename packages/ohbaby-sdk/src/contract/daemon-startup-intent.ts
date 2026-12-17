@@ -27,6 +27,8 @@ export function isUiInitialPermission(
 }
 
 export interface DaemonStartupIntent {
+  /** Client understands the third permission level. */
+  readonly autoReview?: boolean;
   readonly startupSessionMode?: { readonly type: "continue" | "fresh" };
   readonly resumeSessionId?: string;
   readonly initialPermission?: UiInitialPermission;

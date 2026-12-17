@@ -67,6 +67,7 @@ export async function initializePermissionClient(
   const parsedIntent = parseDaemonStartupIntent(intent);
   const key = JSON.stringify([
     epoch,
+    parsedIntent.autoReview,
     parsedIntent.startupSessionMode?.type,
     parsedIntent.resumeSessionId,
     parsedIntent.initialPermission?.mode,
@@ -165,7 +166,8 @@ export async function selectPermissionSession(
         "PERMISSION_SCOPE_CHANGED",
         "Session selection has changed",
       );
-    await validateRoot(backend, rootSessionId);
+    const selected = await validateRoot(backend, rootSessionId);
+    views.assertLevelSupported(clientId, selected?.permissionLevel);
     views.assertBinding(clientId, previous, epoch);
     views.selectSession(clientId, rootSessionId, previous.bindingGeneration);
     const binding = views.binding(clientId, epoch);
@@ -193,7 +195,9 @@ export async function setPermissionForClient(
       "Permission update requires the bound session",
     );
   views.assertBinding(clientId, binding, epoch);
-  await validateRoot(backend, update.sessionId);
+  const current = await validateRoot(backend, update.sessionId);
+  views.assertLevelSupported(clientId, current?.permissionLevel);
+  views.assertLevelSupported(clientId, update.level);
   views.assertBinding(clientId, binding, epoch);
   const setting = { mode: update.mode, level: update.level };
   if (!isUiInitialPermission(setting))

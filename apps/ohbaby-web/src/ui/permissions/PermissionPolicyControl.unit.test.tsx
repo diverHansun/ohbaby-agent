@@ -59,7 +59,10 @@ it("closes on a second pointer click on the permission trigger", () => {
   expect(document.querySelector('[role="menu"]')).toBeNull();
 });
 
-function mountLevel(level: string): {
+function mountLevel(
+  level: string,
+  autoReviewSupported = true,
+): {
   readonly container: HTMLElement;
   readonly onSelectLevel: ReturnType<typeof vi.fn>;
 } {
@@ -71,6 +74,7 @@ function mountLevel(level: string): {
     root?.render(
       <PermissionPolicyControl
         level={level as UiPermissionLevel}
+        autoReviewSupported={autoReviewSupported}
         disabled={false}
         onSelectLevel={onSelectLevel}
       />,
@@ -137,5 +141,19 @@ it("shows an unknown level as itself and does not overwrite it (T13)", () => {
     ),
   ).toEqual(["Ask for approval", "Auto-review", "Full access"]);
   expect(document.querySelector('[aria-current="true"]')).toBeNull();
+  expect(onSelectLevel).not.toHaveBeenCalled();
+});
+
+it("disables only Auto-review with an upgrade hint on an older daemon", () => {
+  const { container, onSelectLevel } = mountLevel("default", false);
+  act(() => container.querySelector("button")?.click());
+  const items = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ];
+  expect(items.map((item) => item.disabled)).toEqual([false, true, false]);
+  expect(items[1].textContent).toContain("Update the daemon");
+  act(() => {
+    items[1].click();
+  });
   expect(onSelectLevel).not.toHaveBeenCalled();
 });

@@ -151,7 +151,12 @@ export function DialogManager({
         client={client}
         key={interaction.interactionId}
         interaction={interaction}
-        title={interaction.title ?? "Select"}
+        title={
+          interaction.subject === "permission"
+            ? "Permission"
+            : (interaction.title ?? "Select")
+        }
+        autoReviewSupported={client.autoReviewSupported}
       />
     );
   }

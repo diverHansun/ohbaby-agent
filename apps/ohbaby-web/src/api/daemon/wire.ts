@@ -148,6 +148,7 @@ export interface StoreSnapshot {
   /** Explicit choices for the current unsent draft. */
   readonly draftPermission?: UiInitialPermission;
   readonly sessionSettingsSupported: boolean;
+  readonly autoReviewSupported: boolean;
   readonly sessionIndex: readonly UiSessionIndexEntry[];
   readonly connectionState: ConnectionState;
   /**
@@ -165,6 +166,7 @@ export interface StoreSnapshot {
 
 export interface RegisterClientResponse extends UiPermissionBinding {
   readonly sessionSettings?: boolean;
+  readonly autoReview?: boolean;
   readonly clientId: string;
   readonly ok: true;
 }
@@ -247,6 +249,7 @@ export type WebSseEvent =
   | {
       readonly type: "hello";
       readonly sessionSettings?: boolean;
+      readonly autoReview?: boolean;
       readonly heartbeatIntervalMs?: number;
       readonly runtimeEpoch?: string;
       readonly sessionRecoveryVersion?: number;

@@ -644,6 +644,7 @@ export function SessionScreen({
           permissionControl={
             <PermissionPolicyControl
               key={permissionScopeKey}
+              autoReviewSupported={view.autoReviewSupported}
               unavailable={view.composer.permissionUnavailable}
               level={view.composer.permissionLevel}
               disabled={view.composer.disabled}

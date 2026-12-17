@@ -1168,3 +1168,74 @@ describe("remote session export", () => {
     },
   );
 });
+
+it("does not send Auto-review settings to a sessionSettings-only server", async () => {
+  const calls: string[] = [];
+  const client = createRemoteUiBackendClient({
+    port: 4096,
+    fetch: (_url, init) => {
+      const body = JSON.parse(requireStringBody(init)) as {
+        id: string;
+        method: string;
+        params: unknown[];
+      };
+      calls.push(body.method);
+      expect(body.params[0]).toMatchObject({ autoReview: true });
+      return Promise.resolve(
+        Response.json({
+          id: body.id,
+          ok: true,
+          result: { sessionSettings: true },
+        }),
+      );
+    },
+  });
+  try {
+    await expect(
+      client.setPermission({ sessionId: "root", level: "auto-review" }),
+    ).rejects.toThrow(/Update the daemon to use Auto-review/);
+    await expect(
+      client.submitPromptAccepted("first", {
+        initialPermission: { level: "auto-review" },
+      }),
+    ).rejects.toThrow(/Update the daemon/);
+    expect(client.autoReviewSupported).toBe(false);
+    expect(calls).toEqual(["initializeClient"]);
+  } finally {
+    await client.dispose();
+  }
+});
+
+it("probes a daemon before sending an Auto-review startup write", async () => {
+  const client = createRemoteUiBackendClient({
+    port: 4096,
+    startupIntent: {
+      resumeSessionId: "root",
+      initialPermission: { level: "auto-review" },
+    },
+    fetch: (_url, init) => {
+      const body = JSON.parse(requireStringBody(init)) as {
+        id: string;
+        params: unknown[];
+      };
+      expect(body.params[0]).toEqual({
+        autoReview: true,
+        resumeSessionId: "root",
+      });
+      return Promise.resolve(
+        Response.json({
+          id: body.id,
+          ok: true,
+          result: { sessionSettings: true },
+        }),
+      );
+    },
+  });
+  try {
+    await expect(client.getSelectedSessionId()).rejects.toThrow(
+      /Update the daemon to use Auto-review/,
+    );
+  } finally {
+    await client.dispose();
+  }
+});

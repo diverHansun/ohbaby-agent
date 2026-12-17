@@ -5,7 +5,9 @@ import { SelectOneDialog } from "./select-one.js";
 
 export function DraftPermissionCard({
   onClose,
+  autoReviewSupported,
 }: {
+  readonly autoReviewSupported?: boolean;
   readonly onClose: (level?: UiPermissionLevel) => void;
 }): ReactElement {
   const [confirm, setConfirm] = useState(false);
@@ -29,6 +31,7 @@ export function DraftPermissionCard({
   return (
     <SelectOneDialog
       title="Permission"
+      autoReviewSupported={autoReviewSupported}
       interaction={{
         interactionId: "draft-permission",
         kind: "select-one",

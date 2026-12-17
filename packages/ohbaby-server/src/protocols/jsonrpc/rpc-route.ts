@@ -478,11 +478,15 @@ export async function callDaemonBackend(input: {
       return {
         ...binding,
         sessionSettings: true,
+        autoReview: true,
         ...sessionRecoveryCapability(backend, input.permissionEpoch),
       };
     }
     case "getSessionIndex":
-      return backend.getSessionIndex();
+      return clientViews.sessionIndexForClient(
+        request.clientId,
+        await backend.getSessionIndex(),
+      );
     case "getSelectedSessionId":
       return clientViews.binding(request.clientId, input.permissionEpoch)
         .rootSessionId;

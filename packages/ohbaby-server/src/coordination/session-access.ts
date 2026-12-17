@@ -231,6 +231,11 @@ export async function sessionReadForClient(
   const { result, binding } = await readBoundSession<
     UiSessionView | UiSessionHistory | UiSessionControl
   >(input, () => source[input.kind](input.query));
+  if ("session" in result)
+    input.views.assertLevelSupported(
+      input.clientId,
+      result.session.permissionLevel,
+    );
   const version = "version" in result ? result.version : result;
   if (
     version.runtimeEpoch !== input.epoch ||

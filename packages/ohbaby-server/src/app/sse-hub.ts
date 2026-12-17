@@ -8,7 +8,10 @@ import {
   type UiBackendClient,
   type UiEvent,
 } from "ohbaby-sdk";
-import { sessionIdForEvent } from "../coordination/client-view.js";
+import {
+  AUTO_REVIEW_UPGRADE,
+  sessionIdForEvent,
+} from "../coordination/client-view.js";
 import { type EventEnvelope } from "../coordination/event-bus.js";
 import { sessionRecoveryCapability } from "../coordination/session-access.js";
 import { emitDiagnosticSafely } from "../observability/emit.js";
@@ -204,6 +207,7 @@ export class DaemonSseHub {
           clientId,
           type: "hello",
           sessionSettings: true,
+          autoReview: true,
           heartbeatIntervalMs: SSE_HEARTBEAT_INTERVAL_MS,
           ...this.context.clientViews.binding(
             clientId,
@@ -373,6 +377,7 @@ export class DaemonSseHub {
         client.write({
           type: "hello",
           sessionSettings: true,
+          autoReview: true,
           clientId,
           ...this.context.clientViews.binding(
             clientId,
@@ -542,6 +547,46 @@ export class DaemonSseHub {
         .rootSessionId,
     );
     if (!filtered || filtered.type === "snapshot.replaced") return undefined;
+    if (!this.context.clientViews.supportsAutoReview(clientId)) {
+      if (
+        ((filtered.type === "session.changed" ||
+          filtered.type === "session.updated") &&
+          filtered.session?.permissionLevel === "auto-review") ||
+        (filtered.type === "permission.updated" &&
+          filtered.permission.level === "auto-review")
+      ) {
+        const binding = this.context.clientViews.binding(
+          clientId,
+          this.context.permissionEpoch,
+        );
+        if (!binding.rootSessionId) return undefined;
+        return {
+          type: "session.unavailable",
+          reason: AUTO_REVIEW_UPGRADE,
+          runtimeEpoch: binding.permissionEpoch,
+          sessionId: binding.rootSessionId,
+          bindingGeneration: binding.bindingGeneration,
+        };
+      }
+      if (
+        filtered.type === "permission.updated" &&
+        filtered.previousPermission?.level === "auto-review"
+      )
+        return { ...filtered, previousPermission: undefined };
+      if (
+        filtered.type === "interaction.requested" &&
+        filtered.request.subject === "permission"
+      )
+        return {
+          ...filtered,
+          request: {
+            ...filtered.request,
+            options: filtered.request.options?.filter(
+              (o) => o.id !== "auto-review",
+            ),
+          },
+        };
+    }
     if (
       filtered.type === "subagent.conversation.changed" ||
       filtered.type === "subagent.conversation.unavailable"

@@ -901,6 +901,11 @@ export class BrowserDaemonClient implements UiBackendClient {
     const binding = this.sync.binding;
     const scope = this.sync.scopeTicket;
     const state = this.sync.sessionSync.getState();
+    if (
+      input.level === "auto-review" &&
+      !this.sync.store.getSnapshot().autoReviewSupported
+    )
+      throw new Error("Update the daemon to use Auto-review");
     if (!this.sync.store.getSnapshot().sessionSettingsSupported)
       throw new Error("Update the daemon to change session settings");
     if (

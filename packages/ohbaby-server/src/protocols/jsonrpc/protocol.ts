@@ -109,6 +109,7 @@ export type DaemonSseEvent =
   | {
       readonly type: "hello";
       readonly sessionSettings?: boolean;
+      readonly autoReview?: boolean;
       readonly heartbeatIntervalMs?: number;
       readonly runtimeEpoch?: string;
       readonly sessionRecoveryVersion?: number;
@@ -295,6 +296,7 @@ export function parseDaemonSseEvent(value: unknown): DaemonSseEvent {
         ...(typeof value.runtimeEpoch === "string"
           ? { runtimeEpoch: value.runtimeEpoch }
           : {}),
+        ...(value.autoReview === true ? { autoReview: true } : {}),
         ...(value.sessionSettings === true ? { sessionSettings: true } : {}),
         ...(typeof value.sessionRecoveryVersion === "number"
           ? { sessionRecoveryVersion: value.sessionRecoveryVersion }

@@ -47,6 +47,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
   readonly fetch: typeof fetch;
   readonly sessions: Map<string, WorldSession>;
   sessionSettingsSupported: boolean;
+  autoReviewSupported: boolean;
   readonly requests: LoggedRequest[];
   readonly abortedStreams: string[];
   /** Overrides the directory a prompt for this session must move to. */
@@ -118,6 +119,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
   const daemon: ReturnType<typeof fakeDaemon> = {
     sessions,
     sessionSettingsSupported: true,
+    autoReviewSupported: true,
     requests,
     abortedStreams,
     movedTo: null as
@@ -175,13 +177,17 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
       const binding = (): Omit<
         ReturnType<typeof recoveryBinding>,
         "sessionSettings"
-      > & { sessionSettings?: true } => {
+      > & { sessionSettings?: true; autoReview?: boolean } => {
         const { sessionSettings, ...scope } = recoveryBinding(
           client?.selected ?? null,
           client?.generation ?? 1,
         );
         return daemon.sessionSettingsSupported
-          ? { ...scope, sessionSettings }
+          ? {
+              ...scope,
+              sessionSettings,
+              ...(daemon.autoReviewSupported && { autoReview: true }),
+            }
           : scope;
       };
 

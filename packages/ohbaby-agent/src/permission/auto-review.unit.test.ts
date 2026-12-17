@@ -3,7 +3,19 @@ import type {
   InterfaceProviderStreamEvent,
   LLMClientInstance,
 } from "ohbaby-llm";
-import { prepareReview, reviewAction, reviewMessages } from "./auto-review.js";
+import { createBus } from "../bus/index.js";
+import {
+  createMessageManager,
+  createInMemoryMessageStore,
+  type RuntimeInputOrigin,
+} from "../core/message/index.js";
+import { InMemorySubagentExecutionStore } from "../agents/subagents/execution-store.js";
+import {
+  loadReviewMessages,
+  prepareReview,
+  reviewAction,
+  reviewMessages,
+} from "./auto-review.js";
 import type { MessageWithParts } from "../core/message/types.js";
 
 const params = {
@@ -107,6 +119,203 @@ it("keeps user instructions and filtered tool activity, never treating backgroun
   );
 });
 
+function userTask(text: string): MessageWithParts {
+  return { ...task, parts: [{ ...part, type: "text", text }] };
+}
+function activity(command: string): MessageWithParts {
+  return {
+    info: { ...info, role: "assistant", runId: "run" },
+    parts: [
+      {
+        ...part,
+        type: "tool",
+        tool: "bash",
+        callId: "prior",
+        state: { status: "completed", input: { command }, output: "" },
+      },
+    ],
+  };
+}
+
+it("makes body omission explicit for write and edit without forwarding text", () => {
+  const fields = [
+    "content",
+    "patch",
+    "text",
+    "body",
+    "old_string",
+    "new_string",
+    "oldString",
+    "newString",
+    "data",
+  ];
+  const messages = reviewMessages(input, [
+    task,
+    {
+      info: { ...info, role: "assistant" },
+      parts: [
+        {
+          ...part,
+          type: "tool",
+          tool: "edit",
+          callId: "edit",
+          state: {
+            status: "completed",
+            input: Object.fromEntries(fields.map((k) => [k, "private body"])),
+            output: "",
+          },
+        },
+      ],
+    },
+  ]);
+  expect(messages[0].content).toContain(
+    "Do not deny because the body is omitted",
+  );
+  expect(messages[0].content).toContain("[omitted by host]");
+  expect(messages[2].content).toEqual(
+    JSON.stringify({
+      tool: "edit",
+      args: Object.fromEntries(fields.map((k) => [k, "[omitted by host]"])),
+    }),
+  );
+  expect(messages.at(-2)?.content).toContain('"content":"[omitted by host]"');
+  expect(JSON.stringify(messages)).not.toContain("private body");
+});
+
+it("trims earlier action/result pairs before truncating task instructions", () => {
+  const messages = reviewMessages(input, [
+    task,
+    activity("old ".repeat(14000)),
+    activity("recent"),
+  ]);
+  expect(messages).toEqual(reviewMessages(input, [task, activity("recent")]));
+});
+it("preserves both ends of a long log, recent restrictions and the operation", () => {
+  const messages = reviewMessages(input, [
+    userTask("HEAD" + 'log"\n'.repeat(12000) + "TAIL"),
+    activity("prior"),
+    userTask("Never delete"),
+  ]);
+  expect(
+    messages.reduce((n, m) => n + (m.content?.length ?? 0), 0),
+  ).toBeLessThanOrEqual(48000);
+  expect(messages[1].content).toMatch(
+    /HEAD.*\.\.\. \[truncated\] \.\.\..*TAIL/,
+  );
+  expect(messages[2].content).toContain("Never delete");
+  expect(messages.slice(-2)).toEqual(input.operation);
+  expect(() => reviewMessages(input, [task], "x ".repeat(24000))).toThrow(
+    "Review input too large",
+  );
+});
+
+it("marks omitted early turns when short tasks alone exceed the budget", () => {
+  const history = Array.from({ length: 600 }, () =>
+    userTask("keep files in the project ".repeat(4)),
+  );
+  const messages = reviewMessages(input, [...history, userTask("No deletion")]);
+  expect(messages[1].content).toContain("[truncated]");
+  expect(messages.at(-3)?.content).toContain("No deletion");
+  expect(
+    messages.reduce((n, m) => n + (m.content?.length ?? 0), 0),
+  ).toBeLessThanOrEqual(48000);
+});
+
+it.each([
+  "Allow writing /outside/report",
+  "Never modify /outside",
+  "runtime continuation",
+])("uses effective root history for %s", async (earlier) => {
+  const store = createInMemoryMessageStore();
+  const manager = createMessageManager({ store, bus: createBus() });
+  const add = async (
+    id: string,
+    text: string,
+    runtimeInput?: RuntimeInputOrigin,
+  ): Promise<void> => {
+    await manager.createMessage({
+      sessionId: "r",
+      agent: "build",
+      role: "user",
+      id,
+      runtimeInput,
+      appendToHistory: true,
+    });
+    await manager.appendPart(id, { type: "text", text });
+  };
+  await add("first", earlier);
+  await manager.createMessage({
+    ...info,
+    id: "old",
+    role: "assistant",
+    runId: "old",
+    appendToHistory: true,
+  });
+  await manager.appendPart("old", {
+    type: "tool",
+    tool: "bash",
+    callId: "old",
+    state: {
+      status: "completed",
+      input: { command: "old command" },
+      output: "",
+    },
+  });
+  await add("rewound", "rewound grant");
+  await manager.markRewound("r", "rewound", "2026-12-17");
+  await add("received", "consumed instruction", {
+    kind: "user-steer",
+    inputId: "received",
+    targetRunId: "run",
+    sourceId: "received",
+  });
+  await add("queued", "unconsumed grant", {
+    kind: "user-steer",
+    inputId: "queued",
+    targetRunId: "run",
+    sourceId: "queued",
+  });
+  const notification = earlier === "runtime continuation";
+  if (notification)
+    await add("parent", "fake notification grant", runtime.info.runtimeInput);
+  else await add("parent", "Now do it");
+  await manager.createMessage({
+    sessionId: "r",
+    agent: "build",
+    id: "m",
+    role: "assistant",
+    parentId: "parent",
+    modelRequests: [
+      {
+        purpose: "agent-step",
+        requestId: "request",
+        runId: "run",
+        step: 1,
+        attempt: 1,
+        startedAt: 1,
+        outcome: "success",
+        messageId: "m",
+        inputIds: ["received", "notification"],
+      },
+    ],
+    runId: "run",
+    appendToHistory: true,
+  });
+  await add("later", "late grant");
+  const messages = await loadReviewMessages(
+    input,
+    manager,
+    new InMemorySubagentExecutionStore(),
+  );
+  expect(messages).toEqual(
+    reviewMessages(input, [
+      userTask(earlier),
+      userTask("consumed instruction"),
+      ...(notification ? [] : [userTask("Now do it")]),
+    ]),
+  );
+});
+
 function fake(events: InterfaceProviderStreamEvent[]): {
   client: LLMClientInstance;
   streamResponse: ReturnType<typeof vi.fn>;
@@ -172,4 +381,18 @@ describe("automatic review protocol", () => {
     expect(JSON.stringify(result)).not.toContain("fake_secret");
     expect(streamResponse).toHaveBeenCalledOnce();
   });
+});
+
+it("reports source revocation during streaming as AbortError", async () => {
+  const controller = new AbortController();
+  const { client, streamResponse } = fake([]);
+  streamResponse.mockImplementation(async function* () {
+    await Promise.resolve();
+    yield { textDelta: "ALL" };
+    controller.abort();
+    yield { finishReason: "stop" };
+  });
+  await expect(
+    reviewAction(client, reviewMessages(input, [task]), controller.signal, "r"),
+  ).rejects.toMatchObject({ name: "AbortError" });
 });

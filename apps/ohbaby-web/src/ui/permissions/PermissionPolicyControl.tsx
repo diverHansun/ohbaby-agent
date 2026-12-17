@@ -145,6 +145,7 @@ const PERMISSION_LEVELS = [
 export function PermissionPolicyControl(props: {
   readonly level: UiPermissionLevel | undefined;
   readonly unavailable?: string;
+  readonly autoReviewSupported?: boolean;
   readonly disabled: boolean;
   readonly onSelectLevel: (level: UiPermissionLevel) => void;
 }): ReactElement {
@@ -259,11 +260,14 @@ export function PermissionPolicyControl(props: {
           </div>
           {PERMISSION_LEVELS.map((option) => {
             const active = option.level === props.level;
+            const unsupported =
+              option.level === "auto-review" && !props.autoReviewSupported;
             return (
               <button
                 aria-current={active ? "true" : undefined}
                 className={option.tone}
                 key={option.level}
+                disabled={unsupported}
                 onClick={() => {
                   choose(option.level);
                 }}
@@ -281,7 +285,9 @@ export function PermissionPolicyControl(props: {
                     {option.label}
                   </span>
                   <span className="ohb-permission-menu-description">
-                    {option.description}
+                    {unsupported
+                      ? "Update the daemon to use Auto-review"
+                      : option.description}
                   </span>
                 </span>
                 {active ? (

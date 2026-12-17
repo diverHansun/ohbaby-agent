@@ -1612,6 +1612,9 @@ export function OhbabyTerminalApp({
             ) : null}
             {activeSessionId === null && draftPermissionCardOpen ? (
               <DraftPermissionCard
+                autoReviewSupported={
+                  !remote || client.autoReviewSupported === true
+                }
                 onClose={(level) => {
                   if (level && activeSessionIdRef.current === null)
                     setDraftPermission((prev) => ({ ...prev, level }));

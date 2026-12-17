@@ -610,3 +610,28 @@ it("shows one Auto-reviewing line under the title, collapsed or open, until the 
     expect(app.container.textContent).not.toMatch(/approved|passed/iu);
   }
 });
+
+it("shows the short Auto-review denial only while collapsed", () => {
+  const reason = "Outside the authorized path " + "x".repeat(150);
+  const app = mountCard(toolCall({ status: "failed" }), {
+    callId: "call_bash",
+    output: "",
+    error: reason,
+    execution: {
+      phase: "ended",
+      createdAt: 1,
+      phaseStartedAt: 2,
+      outcome: "rejected",
+      review: { round: 1, status: "denied", reason },
+    },
+  });
+  expect(
+    app.container.querySelector("button + .ohb-tool-denied")?.textContent,
+  ).toBe(reason);
+  expect(app.container.querySelector(".ohb-tool-denied > span")).toBeNull();
+  act(() => app.container.querySelector("button")?.click());
+  expect(app.container.querySelector(".ohb-tool-denied")).toBeNull();
+  expect(
+    app.container.querySelector(".ohb-tool-output")?.textContent,
+  ).toContain(reason);
+});

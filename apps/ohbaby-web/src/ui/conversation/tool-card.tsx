@@ -211,6 +211,13 @@ function ToolPanel(props: {
         <div className="ohb-tool-review" role="status">
           <span>{AUTO_REVIEWING_LABEL}</span>
         </div>
+      ) : !props.open && props.execution?.review?.status === "denied" ? (
+        <div
+          className="ohb-tool-review ohb-tool-denied"
+          title={props.execution.review.reason}
+        >
+          {props.execution.review.reason ?? "Auto-review denied this action"}
+        </div>
       ) : null}
       {props.open &&
       (props.input !== undefined || props.output !== undefined) ? (

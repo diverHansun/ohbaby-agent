@@ -281,3 +281,22 @@ it("shares an invalidation read with model subscribers and refreshes on focus wi
     expect(runtime.store.getSnapshot().currentModel?.model).toBe("external");
   });
 });
+
+it("rejects Auto-review drafts before posting to a sessionSettings-only daemon", async () => {
+  const daemon = fakeDaemon();
+  daemon.autoReviewSupported = false;
+  const runtime = await start(daemon.fetch);
+  expect(runtime.store.getSnapshot().sessionSettingsSupported).toBe(true);
+  expect(selectViewModel(runtime.store.getSnapshot()).autoReviewSupported).toBe(
+    false,
+  );
+  await expect(
+    runtime.submitPrompt("first", {
+      clientRequestId: "draft-auto",
+      initialPermission: { level: "auto-review" },
+    }),
+  ).rejects.toThrow(/Update the daemon to use Auto-review/);
+  expect(daemon.requests.filter((req) => req.path === "/v1/prompts")).toEqual(
+    [],
+  );
+});
