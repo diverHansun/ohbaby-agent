@@ -160,6 +160,7 @@ import { createRunModel } from "./ui-runtime/run-model.js";
 import type { RunModel } from "../core/run-model.js";
 import {
   readModelDocument,
+  hasCurrentDetection,
   configurationComplete,
   ModelSettingsError,
   modelEntryNumericView,
@@ -1441,7 +1442,16 @@ export function createInProcessUiBackendClient(
           const model = await resolveSessionModel(root);
           if (model.removedEntryId)
             throw new Error("Selected review model unavailable");
-          return model.client;
+          // The projected config fills unknown windows with the runtime default.
+          // Only use a configured or current detected window for review.
+          const { client, entry } = model;
+          const contextWindowTokens = options.llmClient
+            ? client.config.contextWindowTokens
+            : (entry.contextWindowTokens ??
+              (hasCurrentDetection(entry)
+                ? entry.detectedContextWindowTokens
+                : undefined));
+          return { client, contextWindowTokens };
         },
         resolveSubagentSetting: createSubagentModelResolver(
           (directory) => modelClients.resolveSubagent(directory),

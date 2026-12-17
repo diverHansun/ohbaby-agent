@@ -1,3 +1,4 @@
+import { ReviewBudgetError } from "../../permission/auto-review.js";
 import { ShellPreflightError } from "../../shell/preflight.js";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -763,6 +764,30 @@ const request = {
   callId: "a",
 };
 
+it("reports a review budget failure without rejecting on the user's behalf or writing", async () => {
+  const ask = vi.fn();
+  const scheduler = createToolScheduler({
+    bus: createBus(),
+    policyLevel: "auto-review",
+    permission: { ask },
+    review: () => Promise.reject(new ReviewBudgetError()),
+  });
+  scheduler.register(createWriteTool());
+  const target = path.join(os.tmpdir(), crypto.randomUUID());
+  const result = await scheduler.execute({
+    ...request,
+    environment: createHostLocalEnvironment(),
+    toolName: "write",
+    params: { file_path: target, content: "blocked" },
+  });
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain(
+    "Shorten the latest message or switch to Ask for approval.",
+  );
+  expect(ask).not.toHaveBeenCalled();
+  await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 it.each([".env", "ordinary.txt"])(
   "releases the file lock and confirms directory scope when queued grep target %s changes",
   async (name) => {
@@ -983,40 +1008,49 @@ it.skipIf(process.platform === "win32")(
     expect(ask).not.toHaveBeenCalled();
   },
 );
-it("keeps raw Bash parameters for matching and publishes only the redacted command", async () => {
-  const bus = createBus();
-  const manager = createPermissionManager({ bus });
-  const command = "GH_TOKEN=secret123 git push origin main; echo end";
-  const shown: PermissionInfo[] = [];
-  bus.subscribe(PermissionEvent.Updated, ({ info }) => {
-    shown.push(info);
-    manager.respond(info.sessionId, info.id, { type: "reject" });
-  });
-  const scheduler = boundaryScheduler((input) => {
-    expect(input.params.command).toBe(command);
-    expect(input.displayCommand).toBe(
-      "GH_TOKEN=[redacted] git push origin main; echo end",
-    );
-    return manager.ask({
-      ...input,
-      category: "dangerous",
-      source: { rootSessionId: input.sessionId, ancestorSessionIds: [] },
+it.each([
+  [
+    "GH_TOKEN=secret123 git push origin main; echo end",
+    "GH_TOKEN=[redacted] git push origin main; echo end",
+  ],
+  ["curl -H 'Cookie: sid=secret123'", "curl -H 'Cookie: [redacted]'"],
+  ["curl -H 'Set-Cookie: sid=secret123'", "curl -H 'Set-Cookie: [redacted]'"],
+  ["curl -b 'sid=secret123'", "curl -b '[redacted]'"],
+  ["curl --cookie 'sid=secret123'", "curl --cookie '[redacted]'"],
+])(
+  "keeps raw Bash parameters for matching and publishes only the redacted command %#",
+  async (command, display) => {
+    const bus = createBus();
+    const manager = createPermissionManager({ bus });
+    const shown: PermissionInfo[] = [];
+    bus.subscribe(PermissionEvent.Updated, ({ info }) => {
+      shown.push(info);
+      manager.respond(info.sessionId, info.id, { type: "reject" });
     });
-  });
-  const result = await scheduler.execute({
-    ...request,
-    toolName: "bash",
-    params: { command },
-    environment: createHostLocalEnvironment(),
-  });
-  expect(result.status).toBe("rejected");
-  expect(shown).toHaveLength(1);
-  expect(JSON.stringify(shown)).not.toContain("secret123");
-  expect(shown[0].metadata).toMatchObject({
-    rememberable: false,
-    params: { command: "GH_TOKEN=[redacted] git push origin main; echo end" },
-  });
-});
+    const scheduler = boundaryScheduler((input) => {
+      expect(input.params.command).toBe(command);
+      expect(input.displayCommand).toBe(display);
+      return manager.ask({
+        ...input,
+        category: "dangerous",
+        source: { rootSessionId: input.sessionId, ancestorSessionIds: [] },
+      });
+    });
+    const result = await scheduler.execute({
+      ...request,
+      toolName: "bash",
+      params: { command },
+      environment: createHostLocalEnvironment(),
+    });
+    expect(result.status).toBe("rejected");
+    expect(shown).toHaveLength(1);
+    expect(JSON.stringify(shown)).not.toContain("secret123");
+    expect(shown[0].metadata).toMatchObject({
+      rememberable: false,
+      params: { command: display },
+    });
+  },
+);
 
 it.each(["read", "write"])(
   "B5 admits %s once while the target log grows during approval",

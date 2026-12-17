@@ -55,10 +55,24 @@ function mask(value: string): string {
   return value.length > 2 * quote.length ? quote + "[redacted]" + quote : value;
 }
 
+function redactCookie(value: string): string {
+  const path = quoted(value) ? value.slice(1, -1) : value;
+  return !path.includes("=") && /[\\/]|[.](?:txt|jar)$/iu.test(path)
+    ? value
+    : mask(value);
+}
+
 function redactWord(word: string, previous = "", curl = false): string {
   if (takesSecret(previous, curl)) return mask(word);
   const quote = quoted(word);
   const value = quote ? word.slice(1, -1) : word;
+  if (curl) {
+    if (previous === "-b" || previous === "--cookie") return redactCookie(word);
+    const header = /^(-H|--header=)(.+)$/su.exec(value);
+    if (header) return quote + header[1] + redactWord(header[2]) + quote;
+    const cookie = /^(-b|--cookie=)(.+)$/su.exec(value);
+    if (cookie) return quote + cookie[1] + redactCookie(cookie[2]) + quote;
+  }
   if (curl && value.startsWith("-u") && value.length > 2)
     return quote + "-u" + mask(value.slice(2)) + quote;
   return quote + redactValue(value) + quote;
@@ -81,13 +95,16 @@ function redactValue(word: string): string {
   }
 
   const header =
-    /^((?:[\w-]+-)?(?:authorization|password|token|api[_-]?key|secret)\s*:\s*(?:bearer\s+)?|bearer\s+)(\S.*)$/isu.exec(
+    /^((?:[\w-]+-)?(?:authorization|proxy-authorization|cookie|set-cookie|password|token|api[_-]?key|secret)\s*:\s*(?:bearer\s+)?|bearer\s+)(\S.*)$/isu.exec(
       word,
     );
   if (header) return header[1] + mask(header[2]);
 
-  return word
-    .replace(/([a-z][\w+.-]*:\/\/)[^/\s?#]*@/giu, "$1")
+  // Avoid scanning every suffix of a long log token for a URL scheme.
+  const url = word.includes("://")
+    ? word.replace(/([a-z][\w+.-]*:\/\/)[^/\s?#]*@/giu, "$1")
+    : word;
+  return url
     .replace(
       /([?&](?:token|key|secret|sig|password|passwd|auth|access[_-]token|api[_-]?key|pat)=)((?:[^&#\\]|\\(?![&#]))+)/giu,
       (_, key: string, value: string) => key + mask(value),

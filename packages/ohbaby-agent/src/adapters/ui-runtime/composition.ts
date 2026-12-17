@@ -16,6 +16,7 @@ import fs from "node:fs/promises";
 import {
   reviewAction,
   loadReviewMessages,
+  reviewCharacterBudget,
 } from "../../permission/auto-review.js";
 import path from "node:path";
 import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
@@ -227,7 +228,7 @@ export interface UiRuntimeCompositionOptions {
   readonly createRunId?: () => string;
   readonly resolveReviewClient?: (
     sessionId: string,
-  ) => Promise<RunModel["client"]>;
+  ) => Promise<{ client: RunModel["client"]; contextWindowTokens?: number }>;
   readonly resolveRunModel: (input: {
     sessionId: string;
     modelEntryId?: string;
@@ -738,14 +739,14 @@ export async function createUiRuntimeComposition(
             controller,
           );
           try {
-            const [client, messages] = await Promise.all([
-              resolveClient(rootSessionId),
-              loadReviewMessages(
-                input,
-                options.messageManager,
-                subagentExecutionStore,
-              ),
-            ]);
+            const { client, contextWindowTokens } =
+              await resolveClient(rootSessionId);
+            const messages = await loadReviewMessages(
+              input,
+              options.messageManager,
+              subagentExecutionStore,
+              reviewCharacterBudget(contextWindowTokens),
+            );
             return await reviewAction(
               client,
               messages,

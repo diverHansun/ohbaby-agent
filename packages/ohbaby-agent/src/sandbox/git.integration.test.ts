@@ -200,6 +200,18 @@ it("reads remote mirror as a Git boolean, including a key with no value", async 
 });
 it.each([
   [
+    "curl --header='Cookie: sid=secret123' -H'Set-Cookie: sid=secret123'; echo basic",
+    "curl --header='Cookie: [redacted]' -H'Set-Cookie: [redacted]'; echo basic",
+  ],
+  [
+    "curl -H 'Cookie: sid=secret123; x=secret123' && git checkout -b feature",
+    "curl -H 'Cookie: [redacted]' && git checkout -b feature",
+  ],
+  [
+    "curl -b 'sid=secret123/a.txt' --cookie=secret123|git push -u origin main",
+    "curl -b '[redacted]' --cookie=[redacted]|git push -u origin main",
+  ],
+  [
     "curl https://host/path?data=PRIVATECODE&key=secret123&&echo ok",
     "curl https://host/path?data=PRIVATECODE&key=[redacted]&&echo ok",
   ],
