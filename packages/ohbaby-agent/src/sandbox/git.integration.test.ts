@@ -208,6 +208,10 @@ it.each([
     "curl -H 'Cookie: [redacted]' && git checkout -b feature",
   ],
   [
+    "curl -sb 'sid=secret123' -su 'user:secret123' && curl -sb ./cookies.txt",
+    "curl -sb '[redacted]' -su '[redacted]' && curl -sb ./cookies.txt",
+  ],
+  [
     "curl -b 'sid=secret123/a.txt' --cookie=secret123|git push -u origin main",
     "curl -b '[redacted]' --cookie=[redacted]|git push -u origin main",
   ],

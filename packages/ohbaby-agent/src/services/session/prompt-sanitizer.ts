@@ -57,7 +57,7 @@ export function redactPromptSecrets(value: string): string {
       "$1" + REDACTION,
     )
     .replace(
-      /\b((?:set-)?cookie[ \t]*:[ \t]*)[^\s;"'&|<>]+(?:;[ \t]*[\w.-]+=[^\s;"'&|<>]*)*/giu,
+      /\b((?:set-)?cookie[ \t]*:[ \t]*)[^\s;"'&|<>=]+=[^\s;"'&|<>]*(?:;[ \t]*[\w.-]+=[^\s;"'&|<>]*)*/giu,
       "$1" + REDACTION,
     )
     .replace(

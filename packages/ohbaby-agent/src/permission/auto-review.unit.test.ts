@@ -446,10 +446,20 @@ describe("automatic review protocol", () => {
       expect(streamResponse).toHaveBeenCalledOnce();
     },
   );
+  it.each(["fix the cookie: banner bug", "curl -sb ./cookies.txt"])(
+    "preserves %s in review evidence",
+    (text) => {
+      expect(JSON.stringify(reviewMessages(input, [userTask(text)]))).toContain(
+        text,
+      );
+    },
+  );
   it.each([
     "curl -H 'Cookie: sid=secret123'",
     "curl -H 'Set-Cookie: sid=secret123'",
     "curl -b 'sid=secret123'",
+    "curl -sb 'sid=secret123'",
+    "curl -su 'user:secret123'",
     "curl --cookie 'sid=secret123'",
     "Cookie: sid=secret123; other=secret123",
     "Set-Cookie: sid=secret123",

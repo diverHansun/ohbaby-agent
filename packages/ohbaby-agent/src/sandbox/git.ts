@@ -34,7 +34,7 @@ export function displayCommand(
 }
 function takesSecret(option: string, curl: boolean): boolean {
   return (
-    (curl && option === "-u") ||
+    (curl && /^-[A-Za-z]*u$/u.test(option)) ||
     /^(?:--(?:user|oauth2-bearer|password|token|access-token|api-key)|bearer)$/iu.test(
       option,
     )
@@ -67,7 +67,8 @@ function redactWord(word: string, previous = "", curl = false): string {
   const quote = quoted(word);
   const value = quote ? word.slice(1, -1) : word;
   if (curl) {
-    if (previous === "-b" || previous === "--cookie") return redactCookie(word);
+    if (/^-[A-Za-z]*b$/u.test(previous) || previous === "--cookie")
+      return redactCookie(word);
     const header = /^(-H|--header=)(.+)$/su.exec(value);
     if (header) return quote + header[1] + redactWord(header[2]) + quote;
     const cookie = /^(-b|--cookie=)(.+)$/su.exec(value);

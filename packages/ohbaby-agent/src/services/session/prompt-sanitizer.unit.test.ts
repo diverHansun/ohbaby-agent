@@ -46,6 +46,17 @@ describe("session prompt sanitizer", () => {
     expect(sanitized).not.toContain("hunter2");
   });
 
+  it("redacts cookie pairs while preserving prose and flag attributes", () => {
+    const prose = "fix the cookie: banner bug";
+    expect(redactPromptSecrets(prose)).toBe(prose);
+    expect(redactPromptSecrets("Cookie: sid=secret123; a=1")).toBe(
+      "Cookie: [redacted]",
+    );
+    expect(redactPromptSecrets("Set-Cookie: sid=secret123; Secure")).toBe(
+      "Set-Cookie: [redacted]; Secure",
+    );
+  });
+
   it("redacts credential values from JSON-shaped prompt text", () => {
     const sanitized = sanitizePromptForSessionTitle(
       JSON.stringify({
