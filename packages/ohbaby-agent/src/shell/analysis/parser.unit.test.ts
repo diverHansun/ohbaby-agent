@@ -275,3 +275,26 @@ describe("mature shell analysis", () => {
     },
   );
 });
+
+it("keeps PowerShell cp positional semantics separate from GNU options", async () => {
+  expect(
+    await analyzeShellCommand("cp -Recurse src dir", "powershell"),
+  ).toMatchObject({
+    completeness: "complete",
+    commands: [
+      {
+        operations: [
+          { original: "src", operation: "read" },
+          {
+            original: "dir",
+            operation: "write",
+            copy: { recursive: true, sources: ["src"] },
+          },
+        ],
+      },
+    ],
+  });
+  expect(
+    (await analyzeShellCommand("cp -t dir src", "powershell")).completeness,
+  ).toBe("incomplete");
+});

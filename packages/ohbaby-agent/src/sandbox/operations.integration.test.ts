@@ -413,3 +413,41 @@ it("B5 ignores ongoing appends for read and write without discarding version inf
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "rechecks every cp child when a directory entry becomes an external symlink",
+  async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "cp-recheck-")),
+    );
+    try {
+      const workdir = path.join(root, "work");
+      const dir = path.join(workdir, "out");
+      await fs.mkdir(dir, { recursive: true });
+      const env = createTestEnvironment({ workdir });
+      const shell = await preflightSandboxCommand({
+        workdir,
+        shellKind: "bash",
+        command: "cp -t out a src/b",
+      });
+      const facts = await inspectBoundary(env, [], shell);
+      expect(
+        facts.operations
+          .filter((o) => o.operation === "write")
+          .map((o) => o.realpath),
+      ).toEqual([dir, path.join(dir, "a"), path.join(dir, "b")]);
+      const external = path.join(root, "external");
+      await fs.writeFile(external, "");
+      await fs.symlink(external, path.join(dir, "b"));
+      const review = await recheckBoundary(env, facts, shell);
+      expect(review.valid).toBe(false);
+      expect(review.current.operations.at(-1)).toMatchObject({
+        realpath: external,
+        operation: "write",
+        roots: [],
+      });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);

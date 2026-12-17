@@ -103,14 +103,33 @@ export function prepareReview(input: {
   };
 }
 
+export class ReviewBudgetError extends Error {
+  constructor() {
+    super(
+      "Auto-review context budget exceeded. Shorten the latest message or switch to Ask for approval.",
+    );
+  }
+}
+
+export function reviewCharacterBudget(contextWindowTokens?: number): number {
+  if (!contextWindowTokens || !Number.isFinite(contextWindowTokens))
+    return 48_000;
+  return Math.min(
+    256_000,
+    Math.max(48_000, Math.floor(contextWindowTokens * 0.5)),
+  );
+}
+
 export function reviewMessages(
   input: ReviewInput,
   history: readonly MessageWithParts[],
   delegation?: string,
+  budget = reviewCharacterBudget(),
 ): ModelMessage[] {
   const messages: ModelMessage[] = [{ role: "system", content: instructions }];
   const tasks = new Map<number, string>();
   const tools: number[] = [];
+  let latestTask: number | undefined;
   // Keep all task constraints and the most recent tool activity.
   for (const [index, { info, parts }] of history.entries()) {
     if (getMessageOrigin({ info, parts }) === "user") {
@@ -120,11 +139,11 @@ export function reviewMessages(
             ? [transcriptText(p)]
             : [],
         )
-        .join("\n")
-        .trim();
-      if (userTask) {
+        .join("\n");
+      if (userTask.trim()) {
         const sanitized = clean(userTask);
-        tasks.set(messages.length, sanitized);
+        latestTask = messages.length;
+        tasks.set(latestTask, sanitized);
         messages.push({
           role: "user",
           content: JSON.stringify({ userTask: sanitized }),
@@ -148,11 +167,11 @@ export function reviewMessages(
         );
       }
   }
-  if (!tasks.size) throw new Error("Missing user task");
+  if (latestTask === undefined) throw new Error("Missing user task");
   if (delegation) messages.push(record({ delegation }));
   messages.push(...input.operation);
   const size = (m: ModelMessage): number => m.content?.length ?? 0;
-  let excess = messages.reduce((n, m) => n + size(m), 0) - 48_000;
+  let excess = messages.reduce((n, m) => n + size(m), 0) - budget;
   if (excess <= 0) return messages;
 
   // Drop activity in whole action/result pairs before shortening user text.
@@ -163,9 +182,9 @@ export function reviewMessages(
     removed.add(i + 1);
     excess -= size(messages[i]) + size(messages[i + 1]);
   }
-  // Prefer recent instructions. Recheck serialized length for escaped logs.
+  // Only historical tasks can be shortened. Count the serialized log escapes.
   for (const [i, userTask] of tasks) {
-    if (excess <= 0) break;
+    if (excess <= 0 || i === latestTask) break;
     let limit = userTask.length;
     if (limit > 128) {
       limit = Math.max(128, limit - excess);
@@ -199,7 +218,7 @@ export function reviewMessages(
       else removed.add(i);
     }
   }
-  if (excess > 0) throw new Error("Review input too large");
+  if (excess > 0) throw new ReviewBudgetError();
   return messages.filter((_, i) => !removed.has(i));
 }
 
@@ -208,6 +227,7 @@ export async function loadReviewMessages(
   input: ReviewInput,
   manager: MessageManager,
   executions: SubagentExecutionStore,
+  budget = reviewCharacterBudget(),
 ): Promise<ModelMessage[]> {
   const { call, rootSessionId } = input;
   if (!call.runId) throw new Error("Missing review run");
@@ -260,7 +280,7 @@ export async function loadReviewMessages(
         ? !info.runtimeInput || received.has(info.runtimeInput.inputId)
         : info.runId === runId,
     );
-  return reviewMessages(input, history, child?.prompt);
+  return reviewMessages(input, history, child?.prompt, budget);
 }
 
 export async function reviewAction(

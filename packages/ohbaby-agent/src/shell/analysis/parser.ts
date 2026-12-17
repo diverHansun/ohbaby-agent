@@ -447,17 +447,24 @@ export async function analyzeShellCommand(
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;
           if (effective.cwdUnknown)
             reasons.add("Wrapper changes the execution cwd.");
-          const { gitWrites, ...facts } = extractShellPathFacts({
-            root,
-            tokens: safe.tokens,
-          });
+          const { gitWrites, copy, ...facts } = extractShellPathFacts(
+            {
+              root,
+              tokens: safe.tokens,
+            },
+            powershell,
+          );
+          if (root === "cp" && !copy)
+            reasons.add("Copy options or targets cannot be determined.");
           const paths = [...facts.pathArgs];
           const operations: {
             original: string;
             operation: import("./types.js").ShellPathOperation;
             redirect?: boolean;
+            copy?: typeof copy;
           }[] = paths.map((original, index) => ({
             original,
+            ...(copy && index === paths.length - 1 ? { copy } : {}),
             operation:
               original === facts.executedScript
                 ? "execute"

@@ -1,3 +1,4 @@
+import type { CopyTarget } from "./analysis/types.js";
 import type { ShellCommandFacts } from "./command-classifier.js";
 import { gitGlobalPathArgs, normalizeGitArgs } from "./git-args.js";
 import { resolveShellExecutionTarget } from "./interpreters.js";
@@ -5,7 +6,6 @@ import { resolveShellExecutionTarget } from "./interpreters.js";
 const PATH_COMMANDS = new Set([
   "cat",
   "copy",
-  "cp",
   "del",
   "dir",
   "erase",
@@ -120,6 +120,7 @@ const GIT_VALUE_OPTIONS = new Map([
 const PATH_OPTIONS = new Set(["-path", "-literalpath"]);
 const URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 export interface ShellPathFacts {
+  readonly copy?: CopyTarget;
   readonly gitWrites?: readonly string[];
   readonly gitPathCandidates?: readonly string[];
   readonly incompleteGit?: boolean;
@@ -135,12 +136,65 @@ function looksLikePath(value: string): boolean {
     /^[\w.-]+[\\/]/u.test(value)
   );
 }
+// Only model options whose effects on the destination are known. PowerShell
+// binds cp to Copy-Item, so do not apply GNU option semantics to that alias.
+function copyPaths(
+  args: readonly string[],
+  powershell: boolean,
+): ShellPathFacts {
+  const sources: string[] = [];
+  let directory: string | undefined;
+  let recursive = false;
+  let literal = false;
+  let incomplete = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (literal || !arg.startsWith("-") || arg === "-") {
+      sources.push(arg);
+    } else if (powershell) {
+      if (/^-recurse$/iu.test(arg)) recursive = true;
+      else if (!/^-force$/iu.test(arg)) incomplete = true;
+    } else if (arg === "--") {
+      literal = true;
+    } else if (
+      arg === "-t" ||
+      arg === "--target-directory" ||
+      arg.startsWith("--target-directory=")
+    ) {
+      if (directory !== undefined) incomplete = true;
+      directory = arg.includes("=")
+        ? arg.slice(arg.indexOf("=") + 1)
+        : args[++i];
+      if (!directory) incomplete = true;
+    } else if (/^-[rRapfinvLPH]+$/u.test(arg)) {
+      recursive ||= /[rRa]/u.test(arg);
+    } else if (arg === "--recursive" || arg === "--archive") {
+      recursive = true;
+    } else if (!["--force", "--no-clobber", "--verbose"].includes(arg)) {
+      incomplete = true;
+    }
+  }
+  const target = directory ?? sources.pop();
+  const pathArgs = [...sources, ...(target ? [target] : [])].filter(Boolean);
+  if (
+    incomplete ||
+    !target ||
+    !sources.length ||
+    sources.some((s) => !s) ||
+    (powershell && sources.length !== 1)
+  )
+    return { pathArgs };
+  return { pathArgs, copy: { sources, recursive } };
+}
+
 /** Command-specific argv semantics only. Shell structure and redirection come from the AST. */
 export function extractShellPathFacts(
   command: ShellCommandFacts,
+  powershell = false,
 ): ShellPathFacts {
   const root = command.root;
   const args = command.tokens.slice(1);
+  if (root === "cp") return copyPaths(args, powershell);
   const execution = resolveShellExecutionTarget(command.tokens);
   const paths = new Set<string>();
   const downloads: string[] = [];

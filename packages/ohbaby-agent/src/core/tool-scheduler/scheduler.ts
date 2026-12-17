@@ -1,4 +1,7 @@
-import { prepareReview } from "../../permission/auto-review.js";
+import {
+  prepareReview,
+  ReviewBudgetError,
+} from "../../permission/auto-review.js";
 import { requestApproval } from "../../permission/manager.js";
 import { authorizeShell } from "../../permission/shell.js";
 import {
@@ -940,7 +943,9 @@ export function createToolScheduler(
         if (status === "failed")
           reason = deadline.aborted
             ? "Auto-review timed out."
-            : "Auto-review could not complete.";
+            : error instanceof ReviewBudgetError
+              ? error.message
+              : "Auto-review could not complete.";
       }
       await delivery?.update({ review: { round, status, reason } });
       if (status === "cancelled" || isStopped(call, controller))

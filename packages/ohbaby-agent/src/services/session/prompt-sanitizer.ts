@@ -52,7 +52,14 @@ export function isDefaultSessionTitle(title: string): boolean {
 
 export function redactPromptSecrets(value: string): string {
   return value
-    .replace(/\b(authorization\s*:\s*bearer\s+)([^\s,;]+)/giu, `$1${REDACTION}`)
+    .replace(
+      /\b(authorization[ \t]*:[ \t]*(?:bearer|basic)[ \t]+)[^\s,;"'&|<>]+/giu,
+      "$1" + REDACTION,
+    )
+    .replace(
+      /\b((?:set-)?cookie[ \t]*:[ \t]*)[^\s;"'&|<>=]+=[^\s;"'&|<>]*(?:;[ \t]*[\w.-]+=[^\s;"'&|<>]*)*/giu,
+      "$1" + REDACTION,
+    )
     .replace(
       /(\b[a-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|pwd)[a-z0-9_]*)(["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^"'\s,;}\]]+)/giu,
       (_match, key: string, separator: string, rawValue: string) => {

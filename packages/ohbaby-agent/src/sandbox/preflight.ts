@@ -40,6 +40,7 @@ function maxDanger(
 }
 
 interface CommandPathFact {
+  readonly copy?: ShellOperationFact["copy"];
   readonly original: string;
   readonly operation?: ShellOperationFact["operation"];
   readonly isExecutedScript?: boolean;
@@ -224,6 +225,7 @@ export async function preflightSandboxShellAnalysis(
           paths: files.paths,
         }) === "inside";
       operations.push({
+        ...(fact.copy ? { copy: fact.copy } : {}),
         operation:
           fact.operation ?? (fact.isExecutedScript ? "execute" : "read"),
         original: fact.original,

@@ -14,6 +14,7 @@ import {
   loadReviewMessages,
   prepareReview,
   reviewAction,
+  reviewCharacterBudget,
   reviewMessages,
 } from "./auto-review.js";
 import type { MessageWithParts } from "../core/message/types.js";
@@ -182,6 +183,66 @@ it("makes body omission explicit for write and edit without forwarding text", ()
   expect(JSON.stringify(messages)).not.toContain("private body");
 });
 
+it("bounds the review budget and falls back when the window is unknown", () => {
+  expect(reviewCharacterBudget()).toBe(48_000);
+  expect(reviewCharacterBudget(16_000)).toBe(48_000);
+  expect(reviewCharacterBudget(128_001)).toBe(64_000);
+  expect(reviewCharacterBudget(1_000_000)).toBe(256_000);
+});
+
+it.each([55, 50])(
+  "sends the entire latest %i KiB task to a 128K reviewer",
+  (kb) => {
+    const prefix = "Write the external report. ";
+    const middle =
+      kb === 50 ? "I revoke permission to write the report." : "log";
+    const text = prefix.padEnd(kb * 512, "x") + middle;
+    const latest = text.padEnd(kb * 1024, "y");
+    const messages = reviewMessages(
+      input,
+      [userTask(latest)],
+      undefined,
+      reviewCharacterBudget(128_000),
+    );
+    expect(messages[1].content).toBe(JSON.stringify({ userTask: latest }));
+    expect(messages.slice(-2)).toEqual(input.operation);
+    expect(() => reviewMessages(input, [userTask(latest)])).toThrow(
+      "Shorten the latest message or switch to Ask for approval",
+    );
+  },
+);
+
+it("fails closed when the latest task alone exceeds the resolved window budget", () => {
+  expect(() =>
+    reviewMessages(
+      input,
+      [userTask("log ".repeat(16_001))],
+      undefined,
+      reviewCharacterBudget(128_000),
+    ),
+  ).toThrow("Auto-review context budget exceeded");
+});
+
+it("never shortens the latest task after dropping tool pairs and trimming older turns", () => {
+  const latest = "x".repeat(40_000) + "Do not write outside.";
+  const messages = reviewMessages(
+    input,
+    [
+      userTask("Never push." + "z".repeat(12_000) + "Never delete."),
+      ...Array.from({ length: 100 }, () => userTask("old".repeat(35))),
+      userTask(latest),
+      activity("prior"),
+    ],
+    "Only inspect",
+  );
+  expect(messages[1].content).toMatch(/Never push.*truncated.*Never delete/);
+  expect(messages[2].content).toContain('"history"');
+  expect(messages.at(-4)?.content).toBe(JSON.stringify({ userTask: latest }));
+  expect(messages.at(-3)?.content).toBe('{"delegation":"Only inspect"}');
+  expect(messages.slice(-2)).toEqual(input.operation);
+  expect(JSON.stringify(messages.slice(1))).not.toMatch(/prior|completed/);
+});
+
 it("trims earlier action/result pairs before truncating task instructions", () => {
   const messages = reviewMessages(input, [
     task,
@@ -205,7 +266,7 @@ it("preserves both ends of a long log, recent restrictions and the operation", (
   expect(messages[2].content).toContain("Never delete");
   expect(messages.slice(-2)).toEqual(input.operation);
   expect(() => reviewMessages(input, [task], "x ".repeat(24000))).toThrow(
-    "Review input too large",
+    "Auto-review context budget exceeded",
   );
 });
 
@@ -235,7 +296,7 @@ it("rejects oversized input even when dropping the first task would fit", () => 
   // The delegation wrapper alone puts the input over budget.
   const delegation = "x ".repeat(Math.floor((48000 - size) / 2));
   expect(() => reviewMessages(input, history, delegation)).toThrow(
-    "Review input too large",
+    "Auto-review context budget exceeded",
   );
 });
 
@@ -383,6 +444,41 @@ describe("automatic review protocol", () => {
         reviewAction(client, reviewMessages(input, [task]), input.signal, "r"),
       ).rejects.toThrow();
       expect(streamResponse).toHaveBeenCalledOnce();
+    },
+  );
+  it.each(["fix the cookie: banner bug", "curl -sb ./cookies.txt"])(
+    "preserves %s in review evidence",
+    (text) => {
+      expect(JSON.stringify(reviewMessages(input, [userTask(text)]))).toContain(
+        text,
+      );
+    },
+  );
+  it.each([
+    "curl -H 'Cookie: sid=secret123'",
+    "curl -H 'Set-Cookie: sid=secret123'",
+    "curl -b 'sid=secret123'",
+    "curl -sb 'sid=secret123'",
+    "curl -su 'user:secret123'",
+    "curl --cookie 'sid=secret123'",
+    "Cookie: sid=secret123; other=secret123",
+    "Set-Cookie: sid=secret123",
+    "Authorization: Basic secret123",
+  ])(
+    "redacts %s from review evidence and the displayed denial",
+    async (command) => {
+      const { client } = fake([
+        { textDelta: "DENY: " + command, finishReason: "stop" },
+      ]);
+      const messages = reviewMessages(input, [
+        userTask(command),
+        activity(command),
+      ]);
+      expect(JSON.stringify(messages)).not.toContain("secret123");
+      const result = await reviewAction(client, messages, input.signal, "r");
+      expect(result).toMatchObject({ allow: false });
+      expect(JSON.stringify(result)).toContain("[redacted]");
+      expect(JSON.stringify(result)).not.toContain("secret123");
     },
   );
   it("redacts the short reason and does not retry denial", async () => {
