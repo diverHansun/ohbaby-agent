@@ -300,10 +300,9 @@
   background-clip: padding-box;
 }
 
-/* While the AI reviewer checks this call: one quiet line under the title,
-   aligned with the tool name, gone as soon as the review ends. */
-.ohb-tool-review {
-  color: var(--jasmine-ink);
+/* An Auto-review denial while collapsed: one short red line under the
+   title, aligned with the tool name. Reviewing itself shows nothing. */
+.ohb-tool-denied {
   font-size: 12.5px;
   line-height: 18px;
   overflow: hidden;
@@ -408,8 +407,7 @@
 }
 
 /* A running tool's label shimmers; durations stay quiet. */
-.ohb-tool-panel button span.ohb-tool-executing,
-.ohb-tool-review > span {
+.ohb-tool-panel button span.ohb-tool-executing {
   animation: ohb-tool-shimmer 2.4s linear infinite;
   background: linear-gradient(
     100deg,
@@ -477,8 +475,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ohb-tool-panel button span.ohb-tool-executing,
-  .ohb-tool-review > span {
+  .ohb-tool-panel button span.ohb-tool-executing {
     animation: none;
     background: none;
     -webkit-text-fill-color: currentColor;
