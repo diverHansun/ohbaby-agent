@@ -185,18 +185,18 @@ export function reviewMessages(
       messages[i] = shorter;
     }
   }
-  // Very long sessions can overflow even with short messages. Mark the gap
-  // rather than silently dropping history, and always retain the latest task.
-  if (excess > 0 && tasks.size > 1) {
+  // Mark omitted middle turns and keep the initial constraints and latest task.
+  if (excess > 0 && tasks.size > 2) {
     const gap = record({ history: "... [truncated] ..." });
     excess += size(gap);
-    let remaining = tasks.size;
+    let turn = 0;
     for (const i of tasks.keys()) {
-      if (excess <= 0 || remaining === 1) break;
+      turn++;
+      if (turn === 1) continue;
+      if (excess <= 0 || turn === tasks.size) break;
       excess -= size(messages[i]);
-      if (remaining === tasks.size) messages[i] = gap;
+      if (turn === 2) messages[i] = gap;
       else removed.add(i);
-      remaining--;
     }
   }
   if (excess > 0) throw new Error("Review input too large");

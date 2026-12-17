@@ -22,13 +22,14 @@
 ### 实现及边界
 
 - `packages/ohbaby-agent/src/permission/auto-review.ts:207` 读取根会话未回滚历史，截止到发起工具的助手消息或原始委派。只认真实用户文本和已消费的插话，后台通知不能提供授权。通知触发的新 Run 可沿用早前任务，工具活动仅来自相关 Run 的近期窗口。
-- 同文件第 17、35、106 行说明并标记正文省略，先按对移除旧工具及其结果，再按时间从早到晚保留长消息首尾。大量短消息仍超预算时标记历史缺口并保留最新任务。操作、目标和委派不截断，核心输入仍超限时终止审核。第 286 行在判断断流前检查源信号，撤销按取消处理。
+- 同文件第 17、35、106 行说明并标记正文省略，先按对移除旧工具及其结果，再按时间从早到晚保留长消息首尾。极长会话仍超预算时保留首轮用户约束与最新任务，只删中间轮次并标记缺口。操作、目标和委派不截断，核心输入仍超限时终止审核。第 286 行在判断断流前检查源信号，撤销按取消处理。
 - Web 在 `POST /v1/clients` 顶层、远程 TUI 在 `initializeClient` 的启动参数中声明 `autoReview: true`。服务在注册应答和 SSE hello 中声明支持，重连更新能力。显式以第三档启动时先探测再提交设置。旧服务缺少声明时，Web 禁用该项、远程 TUI 隐藏该项并提示升级，草稿、技能和直接设置均受检查。见 `apps/ohbaby-web/src/api/daemon/client-sync.ts:285`、`packages/ohbaby-server/src/protocols/jsonrpc/client.ts:681`。
 - 新服务按已登记的客户端能力检查启动写入、会话选择、REST / RPC 更新和已打开的权限弹窗。旧端索引隐藏不兼容会话，拒绝读取第三档视图，在线切档发送升级提示。见 `packages/ohbaby-server/src/coordination/client-view.ts:535`、同目录 `permission-access.ts:199`、`client-view.ts:1300` 与 `../app/sse-hub.ts:550`。跨版本用缺少能力声明的协议测试覆盖，未安装旧发行包。
 - `apps/ohbaby-web/src/ui/conversation/tool-card.tsx:216` 折叠时展示脱敏短因，复用单行省略样式，展开后移除。已有会话标题由 `packages/ohbaby-cli/src/tui/dialogs/manager.tsx:155` 统一为 `Permission: Permission level`。Chrome 无头模式加载实际 ToolCard 静态渲染与原样式，在 320 和 390 像素宽的容器中验证长拒绝原因均保持单行、占高 20 像素，容器无横向溢出。本轮未新增视觉截图。
 
 ### 本轮回归
 
+- 复审后补测了 600 轮短消息裁剪和仅剩首尾两轮仍超限时拒绝审核的情况。`auto-review.unit.test.ts` 15 项全部通过，`pnpm typecheck` 通过，改动的两个 TS 文件 ESLint 0 错误、0 警告。
 - `pnpm build` 和 `pnpm typecheck` 顺序执行通过，`pnpm lint` 为 0 错误、307 警告。另对本轮改动的 40 个 TS / TSX 文件执行 ESLint，0 错误、9 警告。仓库 lint 范围以外的 TUI 主链路测试仅在本次检查进程中加入 `allowDefaultProject`，未改仓库配置。改动的 TS、TSX、CSS 通过 Prettier，`git diff --check` 通过。
 - `env -u CODEX_HOME pnpm test` 全仓 855 个文件通过，10 个跳过。11,034 项通过，28 项跳过，耗时 229.18 秒。包括自动审核 14 项、权限生命周期 42 项、调度权限 27 项、进程内子代理 2 项、命令服务 65 项、服务端权限联调 18 项、会话恢复联调 30 项、远程客户端 25 项，以及 SDK、Web 和 TUI 套件。强化已有会话标题与旧 RPC 错误文案断言后，相关 39 项另行复跑通过。
 - 首轮有两项技能测试读到本机 `CODEX_HOME` 下的额外技能，改用隔离环境复跑。另有一项 Web 导航测试发现无启动参数的请求多传了启动对象，已将 Web 能力位移到注册请求顶层。打包测试会重写 `dist`，与其同时执行的类型检查和一次 D 启动遇到缺少构建产物，均在产物恢复后复跑。

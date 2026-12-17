@@ -209,16 +209,34 @@ it("preserves both ends of a long log, recent restrictions and the operation", (
   );
 });
 
-it("marks omitted early turns when short tasks alone exceed the budget", () => {
-  const history = Array.from({ length: 600 }, () =>
+it("keeps the first and latest tasks when short turns exceed the budget", () => {
+  const middle = Array.from({ length: 598 }, () =>
     userTask("keep files in the project ".repeat(4)),
   );
-  const messages = reviewMessages(input, [...history, userTask("No deletion")]);
-  expect(messages[1].content).toContain("[truncated]");
-  expect(messages.at(-3)?.content).toContain("No deletion");
+  const messages = reviewMessages(input, [
+    userTask("GLOBAL: never push"),
+    ...middle,
+    userTask("No deletion"),
+  ]);
+  expect(messages[1].content).toBe('{"userTask":"GLOBAL: never push"}');
+  expect(messages[2].content).toBe('{"history":"... [truncated] ..."}');
+  expect(messages.at(-3)?.content).toBe('{"userTask":"No deletion"}');
   expect(
     messages.reduce((n, m) => n + (m.content?.length ?? 0), 0),
   ).toBeLessThanOrEqual(48000);
+});
+
+it("rejects oversized input even when dropping the first task would fit", () => {
+  const history = [userTask("Never push. ".repeat(10)), userTask("Continue")];
+  const size = reviewMessages(input, history).reduce(
+    (n, m) => n + (m.content?.length ?? 0),
+    0,
+  );
+  // The delegation wrapper alone puts the input over budget.
+  const delegation = "x ".repeat(Math.floor((48000 - size) / 2));
+  expect(() => reviewMessages(input, history, delegation)).toThrow(
+    "Review input too large",
+  );
 });
 
 it.each([
