@@ -40,6 +40,18 @@
   background: var(--danger-soft);
 }
 
+/* Auto-review reads in a soft jasmine-leaf green: distinct from the default,
+   calmer than full access and never the success green. */
+.ohb-permission-button.ohb-permission-auto-review,
+.ohb-permission-button.ohb-permission-auto-review svg {
+  color: var(--jasmine-ink);
+}
+
+.ohb-permission-button.ohb-permission-auto-review:hover,
+.ohb-permission-button.ohb-permission-auto-review[aria-expanded="true"] {
+  background: var(--jasmine-soft);
+}
+
 .ohb-permission-button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -95,6 +107,12 @@
 .ohb-permission-menu .is-danger .ohb-permission-menu-label,
 .ohb-permission-menu .is-danger .ohb-permission-menu-description {
   color: var(--danger-ink);
+}
+
+.ohb-menu.ohb-permission-menu [role="menuitem"].is-jasmine svg,
+.ohb-permission-menu .is-jasmine .ohb-permission-menu-label,
+.ohb-permission-menu .is-jasmine .ohb-permission-menu-description {
+  color: var(--jasmine-ink);
 }
 
 .ohb-full-access-layer {

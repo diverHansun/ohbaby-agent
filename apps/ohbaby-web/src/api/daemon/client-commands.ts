@@ -68,6 +68,11 @@ export class ClientCommands {
     };
     if (skill && clientRequestId) {
       if (
+        invocation.initialPermission?.level === "auto-review" &&
+        !store.getSnapshot().autoReviewSupported
+      )
+        return rejectLocally("Update the daemon to use Auto-review");
+      if (
         invocation.initialPermission &&
         !invocation.sessionId &&
         !store.getSnapshot().sessionSettingsSupported

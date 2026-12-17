@@ -6,7 +6,10 @@ import type {
   UiMessage,
   UiSnapshot,
 } from "ohbaby-sdk";
-import { DaemonClientViewCoordinator } from "./client-view.js";
+import {
+  DaemonClientViewCoordinator,
+  respondInteractionForClient,
+} from "./client-view.js";
 
 const timestamp = "2026-06-12T00:00:00.000Z";
 
@@ -1166,4 +1169,42 @@ describe("short session admissions", () => {
     views.beginSessionOperation("owner", "later")();
     expect(check.changedSessionIds.has("later")).toBe(false);
   });
+});
+
+it("does not accept a stale permission picker after another client enables Auto-review", async () => {
+  const views = new DaemonClientViewCoordinator();
+  const snapshot = snapshotWithSessions();
+  const clientId = "legacy";
+  views.initializeClient(clientId, snapshot, { resumeSessionId: "session_1" });
+  views.prepareCommandInvocation(clientId, {
+    ...commandInvocation("permission"),
+    sessionId: "session_1",
+  });
+  views.observeEvent(commandStarted());
+  views.observeEvent(interactionRequested());
+  const session = {
+    ...snapshot.sessions[0],
+    permissionLevel: "auto-review" as const,
+  };
+  const respondInteraction = vi.fn(() => Promise.resolve());
+  const backend = {
+    getSessionIndex: () => Promise.resolve([session]),
+    respondInteraction,
+  } as unknown as UiBackendClient;
+  expect(() =>
+    views.projectSnapshot(clientId, { ...snapshot, sessions: [session] }),
+  ).toThrow(/Update the client/);
+  await expect(
+    respondInteractionForClient({
+      clientId,
+      clientViews: views,
+      backend,
+      interactionId: "interaction_1",
+      response: { kind: "accepted", choiceId: "default" },
+    }),
+  ).rejects.toThrow(/Update the client/);
+  expect(respondInteraction).toHaveBeenCalledWith(
+    "interaction_1",
+    expect.objectContaining({ kind: "cancelled" }),
+  );
 });

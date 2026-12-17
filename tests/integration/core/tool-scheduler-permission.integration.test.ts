@@ -612,3 +612,74 @@ describe("tool approval execution identity and cancellation", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("automatic permission checks", () => {
+  const request = {
+    runId: "run",
+    callId: "one",
+    messageId: "m",
+    params: { file_path: "one.txt" },
+    sessionId: "s",
+    toolName: "edit",
+  };
+  function setup(review: () => Promise<boolean>) {
+    const bus = createBus();
+    const state = createPermissionState({ bus, initialLevel: "auto-review" });
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const execute = vi.fn<Tool["execute"]>(() => ({ output: "edited" }));
+    const scheduler = createToolScheduler({
+      bus,
+      permissionState: state,
+      permission: { ask },
+      review,
+    });
+    scheduler.register(createEditTool(execute));
+    return { scheduler, state, ask, execute };
+  }
+  it("pins the entry level, never waits for human input, and reads the new level next time", async () => {
+    const review = vi.fn(async () => {
+      state.setLevel("full-access");
+      return Promise.resolve(false);
+    });
+    const { scheduler, state, ask, execute } = setup(review);
+    const denied = await scheduler.execute(request);
+    expect(denied.status).toBe("rejected");
+    expect(denied.error?.message).toContain("Auto-review denied");
+    expect(execute).not.toHaveBeenCalled();
+    expect(
+      (await scheduler.execute({ ...request, callId: "two" })).status,
+    ).toBe("success");
+    expect(execute).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+  });
+  it("cancels without accepting a late answer or transferring it to another call", async () => {
+    const pending = Promise.withResolvers<boolean>();
+    const started = Promise.withResolvers<void>();
+    const { scheduler, execute, ask } = setup(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const abort = new AbortController();
+    const result = scheduler.execute({ ...request, signal: abort.signal });
+    await started.promise;
+    abort.abort();
+    pending.resolve(true);
+    expect((await result).status).toBe("cancelled");
+    expect(ask).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+  it("returns one sanitized tool failure with no retry or human fallback", async () => {
+    const review = vi.fn(() =>
+      Promise.reject(new Error("secret from provider")),
+    );
+    const { scheduler, ask, execute } = setup(review);
+    const result = await scheduler.execute(request);
+    expect(result.status).toBe("error");
+    expect(result.error?.message).toContain("Auto-review could not complete");
+    expect(JSON.stringify(result)).not.toContain("secret from provider");
+    expect(review).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+});

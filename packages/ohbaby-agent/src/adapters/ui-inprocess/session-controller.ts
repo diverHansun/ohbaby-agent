@@ -102,7 +102,7 @@ export function isReusableUiSession(
   return (
     !session.isSideChat &&
     session.executionMode !== "plan" &&
-    session.permissionLevel !== "full-access" &&
+    (session.permissionLevel ?? "default") === "default" &&
     session.messages.length === 0 &&
     sameSessionDirectory(session.workingDirectory, projectRoot)
   );
@@ -118,7 +118,7 @@ function isReusableCoreSession(
     isUserFacingSession(session) &&
     session.status === "active" &&
     session.executionMode !== "plan" &&
-    session.permissionLevel !== "full-access" &&
+    (session.permissionLevel ?? "default") === "default" &&
     session.stats.messageCount === 0 &&
     sameSessionDirectory(session.workingDirectory, projectRoot)
   );

@@ -165,6 +165,7 @@ export class DaemonHttpClient {
   ): Promise<RegisterClientResponse> {
     return this.request("/v1/clients", {
       body: {
+        autoReview: true,
         clientId: this.clientId,
         ...(input.startupIntent === undefined
           ? {}

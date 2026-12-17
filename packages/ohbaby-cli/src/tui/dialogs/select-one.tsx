@@ -11,15 +11,21 @@ export interface SelectOneDialogProps {
   readonly client: Pick<CoreAPI, "respondInteraction">;
   readonly interaction: TuiInteractionRequest;
   readonly title: string;
+  readonly autoReviewSupported?: boolean;
 }
 
 export function SelectOneDialog({
   client,
   interaction,
   title,
+  autoReviewSupported,
 }: SelectOneDialogProps): ReactElement {
   const theme = useTheme();
-  const options = interaction.options ?? [];
+  const oldDaemon =
+    interaction.subject === "permission" && autoReviewSupported === false;
+  const options = (interaction.options ?? []).filter(
+    (option) => !oldDaemon || option.id !== "auto-review",
+  );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const selectedIndexRef = useRef(0);
   const [pending, setPending] = useState(false);
@@ -122,10 +128,22 @@ export function SelectOneDialog({
       <Text color={theme.status.warning}>
         {title}: {interaction.title ?? "Select one"}
       </Text>
+      {oldDaemon && options.some((o) => o.id === "default") ? (
+        <Text>Update the daemon to use Auto-review</Text>
+      ) : null}
       {options.map((option, index) => (
         <Text key={option.id}>
           {index === selectedIndex ? ">" : " "} {String(index + 1)}.{" "}
-          {option.label}
+          <Text
+            color={
+              interaction.subject === "permission" &&
+              option.id === "auto-review"
+                ? theme.status.review
+                : undefined
+            }
+          >
+            {option.label}
+          </Text>
         </Text>
       ))}
       {options.length === 0 ? <Text dimColor>No options</Text> : null}

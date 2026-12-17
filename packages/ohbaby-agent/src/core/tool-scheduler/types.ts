@@ -178,6 +178,7 @@ export interface ToolCallRequest {
 }
 
 export interface ToolExecutionObservation {
+  readonly review?: import("ohbaby-sdk").UiToolExecution["review"];
   readonly endTimeSource?: "recovery";
   readonly runId?: string;
   readonly phase:
@@ -415,7 +416,7 @@ export interface ToolSchedulerOptions {
   readonly cleanupObservationMs?: number;
 
   readonly bus: BusInstance;
-  readonly policyLevel?: Level | "auto-review";
+  readonly policyLevel?: Level;
   readonly review?: import("../../permission/evaluator.js").ReviewHook;
   readonly permissionState?: PermissionStateStore;
   readonly permission?: PermissionPort;

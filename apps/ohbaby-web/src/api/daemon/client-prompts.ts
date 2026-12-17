@@ -192,6 +192,11 @@ export class ClientPrompts {
           this.sync.store.getSnapshot().draftPermission)
         : undefined;
     if (
+      initialPermission?.level === "auto-review" &&
+      !this.sync.store.getSnapshot().autoReviewSupported
+    )
+      throw new Error("Update the daemon to use Auto-review");
+    if (
       initialPermission &&
       !this.sync.store.getSnapshot().sessionSettingsSupported
     )

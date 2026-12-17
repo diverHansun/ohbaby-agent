@@ -24,7 +24,7 @@ export type UiRunStatus =
 
 export type UiPermissionMode = "plan" | "auto";
 
-export type UiPermissionLevel = "default" | "full-access";
+export type UiPermissionLevel = "default" | "auto-review" | "full-access";
 
 export type UiPermissionRuleDecision = "allow" | "deny";
 

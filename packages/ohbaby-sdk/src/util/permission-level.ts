@@ -6,6 +6,7 @@
  */
 export function uiPermissionLevelLabel(level: unknown): string {
   if (level === "default") return "Ask for approval";
+  if (level === "auto-review") return "Auto-review";
   if (level === "full-access") return "Full access";
   if (typeof level === "string" && level.trim() !== "")
     return `Unknown level (${level})`;

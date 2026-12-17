@@ -12,7 +12,11 @@ import type {
 import type { DaemonStartupIntent } from "../protocols/jsonrpc/protocol.js";
 import type { DaemonPromptItem } from "./prompt-backend.js";
 
+export const AUTO_REVIEW_UPGRADE =
+  "Update the client to use this Auto-review session";
+
 interface ClientView {
+  readonly autoReview: boolean;
   bindingGeneration: number;
   subagentWatchAdmission: number;
   subagentWatchSequence: number;
@@ -47,6 +51,7 @@ type InteractionResponseState =
 
 export interface InteractionResponseClaim {
   readonly claimToken: string;
+  readonly permissionSessionId?: string;
 }
 
 export class DaemonForbiddenError extends Error {
@@ -106,6 +111,7 @@ export function parseDaemonStartupIntent(value: unknown): DaemonStartupIntent {
     : undefined;
 
   return {
+    ...(value.autoReview === true && { autoReview: true }),
     ...(startupSessionMode === undefined ? {} : { startupSessionMode }),
     ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
     ...(initialPermission === undefined ? {} : { initialPermission }),
@@ -525,11 +531,21 @@ export class DaemonClientViewCoordinator {
     intent: DaemonStartupIntent,
   ): void {
     const activeSessionId = resolveStartupActiveSessionId(snapshot, intent);
+    if (
+      !intent.autoReview &&
+      (intent.initialPermission?.level === "auto-review" ||
+        snapshot.sessions.some(
+          (s) =>
+            s.id === activeSessionId && s.permissionLevel === "auto-review",
+        ))
+    )
+      throw new DaemonForbiddenError(AUTO_REVIEW_UPGRADE);
     const previous = this.clientViews.get(clientId);
     if (previous) this.clearSubagentWatch(previous);
     this.disconnectedClientIds.delete(clientId);
     this.provisionalPromptBindings.delete(clientId);
     this.clientViews.set(clientId, {
+      autoReview: intent.autoReview === true,
       bindingGeneration: (previous?.bindingGeneration ?? 0) + 1,
       subagentWatchAdmission: 0,
       subagentWatchSequence: 0,
@@ -554,6 +570,27 @@ export class DaemonClientViewCoordinator {
         new DaemonForbiddenError("Client registration has changed"),
         { code: "PERMISSION_SCOPE_CHANGED" },
       );
+  }
+
+  supportsAutoReview(clientId: string): boolean {
+    return this.clientViews.get(clientId)?.autoReview === true;
+  }
+
+  assertLevelSupported(
+    clientId: string,
+    level: UiSessionIndexEntry["permissionLevel"],
+  ): void {
+    if (level === "auto-review" && !this.supportsAutoReview(clientId))
+      throw new DaemonForbiddenError(AUTO_REVIEW_UPGRADE);
+  }
+
+  sessionIndexForClient(
+    clientId: string,
+    sessions: readonly UiSessionIndexEntry[],
+  ): readonly UiSessionIndexEntry[] {
+    return this.supportsAutoReview(clientId)
+      ? sessions
+      : sessions.filter((s) => s.permissionLevel !== "auto-review");
   }
 
   isRegistered(clientId: string): boolean {
@@ -638,7 +675,18 @@ export class DaemonClientViewCoordinator {
   }
 
   projectSnapshot(clientId: string, snapshot: UiSnapshot): UiSnapshot {
-    return projectSnapshotForClient(snapshot, this.clientViews.get(clientId));
+    const projected = projectSnapshotForClient(
+      snapshot,
+      this.clientViews.get(clientId),
+    );
+    if (this.supportsAutoReview(clientId)) return projected;
+    this.assertLevelSupported(clientId, projected.permission?.level);
+    return {
+      ...projected,
+      sessions: projected.sessions.filter(
+        (s) => s.permissionLevel !== "auto-review",
+      ),
+    };
   }
 
   watchSubagentConversation(
@@ -1102,7 +1150,13 @@ export class DaemonClientViewCoordinator {
       kind: "claimed",
       ownerClientId: state.ownerClientId,
     });
-    return { claimToken };
+    return {
+      claimToken,
+      ...(state.bindingGeneration !== undefined && {
+        permissionSessionId:
+          this.clientViews.get(clientId)?.activeSessionId ?? undefined,
+      }),
+    };
   }
 
   releaseInteractionClaim(interactionId: string, claimToken: string): boolean {
@@ -1241,6 +1295,25 @@ export async function respondInteractionForClient(input: {
     );
   }
   try {
+    // A second client may have changed levels while this picker was open.
+    if (
+      claim.permissionSessionId &&
+      input.response.kind === "accepted" &&
+      !input.clientViews.supportsAutoReview(input.clientId)
+    ) {
+      const sessions = await input.backend.getSessionIndex();
+      const current = sessions.find((s) => s.id === claim.permissionSessionId);
+      if (
+        current?.permissionLevel === "auto-review" ||
+        input.response.choiceId === "auto-review"
+      ) {
+        await input.backend.respondInteraction(input.interactionId, {
+          kind: "cancelled",
+          reason: "dismissed",
+        });
+        throw new DaemonForbiddenError(AUTO_REVIEW_UPGRADE);
+      }
+    }
     await input.backend.respondInteraction(input.interactionId, input.response);
     input.clientViews.consumeInteractionClaim(
       input.interactionId,

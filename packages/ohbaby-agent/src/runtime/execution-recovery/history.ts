@@ -88,6 +88,14 @@ async function repairTool(
           ? {
               execution: {
                 ...execution,
+                ...(execution.review?.status === "reviewing"
+                  ? {
+                      review: {
+                        ...execution.review,
+                        status: "cancelled" as const,
+                      },
+                    }
+                  : {}),
                 phase: "ended",
                 phaseStartedAt: recordedAt,
                 endedAt: recordedAt,

@@ -845,3 +845,17 @@ it("T04 T10 rechecks each matching target and ignores cancellation, stale target
     "cancel",
   ]);
 });
+
+it("revokes in-flight reviews by their owner without registering human approvals", () => {
+  const manager = createPermissionManager({ bus: createBus() });
+  const pending = new AbortController();
+  const finished = new AbortController();
+  manager.trackReview?.(input(), pending);
+  manager.trackReview?.(input(), finished)();
+  expect(manager.listPending()).toEqual([]);
+  manager.revokeBySession("other", "source_invalidated");
+  expect(pending.signal.aborted).toBe(false);
+  manager.revokeBySession("root", "source_invalidated");
+  expect(pending.signal.aborted).toBe(true);
+  expect(finished.signal.aborted).toBe(false);
+});

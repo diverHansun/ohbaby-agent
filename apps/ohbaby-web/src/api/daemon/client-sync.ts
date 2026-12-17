@@ -282,13 +282,29 @@ export class ClientSync {
     this.store.setConnectionState("connecting");
     this.store.setError(null);
     try {
-      const registration = await this.http.registerClient(
-        { startupIntent: this.config.startupIntent },
-        { signal: this.lifecycleController.signal },
+      const intent = this.config.startupIntent;
+      const probe = intent?.initialPermission?.level === "auto-review";
+      const options = { signal: this.lifecycleController.signal };
+      let registration = await this.http.registerClient(
+        {
+          startupIntent: probe
+            ? { ...intent, initialPermission: undefined }
+            : intent,
+        },
+        options,
       );
+      if (probe) {
+        if (registration.autoReview !== true)
+          throw new Error("Update the daemon to use Auto-review");
+        registration = await this.http.registerClient(
+          { startupIntent: intent },
+          options,
+        );
+      }
       if (this.isClosed()) return;
       this.store.setSessionSettingsSupported(
         registration.sessionSettings === true,
+        registration.autoReview === true,
       );
       if (
         registration.rootSessionId === null &&
@@ -488,6 +504,7 @@ export class ClientSync {
       readonly runtimeEpoch?: string;
       readonly sessionRecoveryVersion?: number;
       readonly sessionSettings?: boolean;
+      readonly autoReview?: boolean;
       readonly subagentConversationVersion?: number;
     },
     fromHello = false,
@@ -513,7 +530,10 @@ export class ClientSync {
     )
       return;
     if (fromHello)
-      this.store.setSessionSettingsSupported(binding.sessionSettings === true);
+      this.store.setSessionSettingsSupported(
+        binding.sessionSettings === true,
+        binding.autoReview === true,
+      );
     const changed =
       previous?.rootSessionId !== binding.rootSessionId ||
       previous.bindingGeneration !== binding.bindingGeneration ||

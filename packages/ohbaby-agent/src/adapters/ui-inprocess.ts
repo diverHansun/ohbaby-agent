@@ -1437,6 +1437,12 @@ export function createInProcessUiBackendClient(
         displayReasoning: sourceProjection.reasoning,
         goalExecutionControl: { interruptGoalExecution },
         resolveRunModel,
+        resolveReviewClient: async (root) => {
+          const model = await resolveSessionModel(root);
+          if (model.removedEntryId)
+            throw new Error("Selected review model unavailable");
+          return model.client;
+        },
         resolveSubagentSetting: createSubagentModelResolver(
           (directory) => modelClients.resolveSubagent(directory),
           configProjectDirectory,
@@ -3287,7 +3293,7 @@ export function createInProcessUiBackendClient(
     if (
       !candidate ||
       candidate.executionMode === "plan" ||
-      candidate.permissionLevel === "full-access" ||
+      (candidate.permissionLevel ?? "default") !== "default" ||
       permissionState.getSessionRules(candidate.id).length > 0 ||
       !sameSessionDirectory(candidate.workingDirectory, projectRoot)
     )

@@ -1,4 +1,4 @@
-import type { UiPermissionRequest } from "./snapshot.js";
+import type { UiPermissionLevel, UiPermissionRequest } from "./snapshot.js";
 
 export interface UiPermissionBinding {
   readonly permissionEpoch: string;
@@ -28,6 +28,7 @@ export interface UiPermissionResponseContext {
 }
 
 export interface UiSessionIndexEntry {
+  readonly permissionLevel?: UiPermissionLevel;
   /** Explicit project binding. A working directory alone does not imply one. */
   readonly workspaceDirectory?: string | null;
   readonly isSideChat?: boolean;

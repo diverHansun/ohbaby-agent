@@ -55,7 +55,7 @@ export interface CliGlobalOptions {
   readonly diagnosticsRole?: "tui";
   readonly inProcess?: boolean;
   readonly mode?: "plan" | "auto";
-  readonly permission?: "default" | "full-access";
+  readonly permission?: "default" | "auto-review" | "full-access";
   readonly remoteHost?: string;
   readonly remotePort?: number;
   readonly remoteAuthToken?: string;

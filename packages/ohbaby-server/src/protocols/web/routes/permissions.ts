@@ -13,7 +13,7 @@ import {
   webErrorBody,
 } from "../request-helpers.js";
 import type { DaemonRouteContext } from "./context.js";
-import { type UiBackendClient } from "ohbaby-sdk";
+import { isUiPermissionLevel, type UiBackendClient } from "ohbaby-sdk";
 import { respondInteractionForClient } from "../../../coordination/client-view.js";
 import { isDaemonForbiddenError } from "../../jsonrpc/rpc-route.js";
 import { errorMessage, mutationErrorStatus } from "../request-helpers.js";
@@ -47,9 +47,9 @@ export function registerPermissionRoutes(
     if (mode !== undefined && mode !== "auto" && mode !== "plan") {
       return context.json(webErrorBody("mode must be auto or plan"), 400);
     }
-    if (level !== undefined && level !== "default" && level !== "full-access") {
+    if (level !== undefined && !isUiPermissionLevel(level)) {
       return context.json(
-        webErrorBody("level must be default or full-access"),
+        webErrorBody("level must be default, auto-review or full-access"),
         400,
       );
     }

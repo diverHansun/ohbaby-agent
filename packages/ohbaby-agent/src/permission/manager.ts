@@ -19,6 +19,7 @@ import type {
   PermissionTerminal,
   PermissionRespondResult,
   PermissionAskInput,
+  PermissionOwner,
   PermissionInfo,
   PermissionManager,
   PermissionEventResponse,
@@ -148,14 +149,15 @@ export function createPermissionManager(
   const state = options.state ?? createPermissionState({ bus });
 
   const pending = new Map<string, PendingRequest>();
+  const reviews = new Map<AbortController, PermissionOwner>();
   const terminals = new Map<string, PermissionTerminal>();
   const terminalLimit = Math.max(0, options.terminalLimit ?? 1024);
   const failedRoots = new Map<string, PermissionUnavailableError>();
-  const revocationScopes = new Set<(input: PermissionAskInput) => boolean>();
+  const revocationScopes = new Set<(input: PermissionOwner) => boolean>();
   let runtimeFailure: PermissionUnavailableError | undefined;
   let disposed = false;
 
-  function isRevoking(input: PermissionAskInput): boolean {
+  function isRevoking(input: PermissionOwner): boolean {
     return [...revocationScopes].some((matches) => matches(input));
   }
 
@@ -228,6 +230,8 @@ export function createPermissionManager(
     cause: Error,
   ): PermissionUnavailableError {
     const failure = new PermissionUnavailableError(root, { cause });
+    for (const [controller, owner] of reviews)
+      if (!root || owner.source.rootSessionId === root) controller.abort();
     if (root === undefined) runtimeFailure = failure;
     else failedRoots.set(root, failure);
     for (const request of [...pending.values()]) {
@@ -356,13 +360,15 @@ export function createPermissionManager(
   }
 
   function revokeMatching(
-    matches: (input: PermissionAskInput) => boolean,
+    matches: (input: PermissionOwner) => boolean,
     reason: string,
   ): void {
     // Observers may synchronously answer or ask again while a batch settles.
     // Protect the entire scope before the first commit or notification.
     revocationScopes.add(matches);
     try {
+      for (const [controller, owner] of reviews)
+        if (matches(owner)) controller.abort();
       for (const request of [...pending.values()]) {
         if (!matches(request.input)) continue;
         // A failed commit already freezes and settles its whole root. Continue
@@ -445,6 +451,14 @@ export function createPermissionManager(
 
   return {
     state,
+    trackReview(input, controller) {
+      if (isRevoking(input) || healthError(input.source.rootSessionId))
+        controller.abort();
+      else reviews.set(controller, input);
+      return () => {
+        reviews.delete(controller);
+      };
+    },
     listPending: () => [...pending.values()].map((request) => request.info),
     getPending: (id) => pending.get(id)?.info,
     getTerminal: (id) => terminals.get(id),
@@ -630,10 +644,9 @@ export function createPermissionManager(
   };
 }
 
-/** The automatic branch is backend-only. Never fall back to the human port. */
+/** Only manual approvals enter the human port. */
 export async function requestApproval(input: {
   permission?: import("../core/tool-scheduler/types.js").PermissionPort;
-  review?: import("./evaluator.js").ReviewHook;
   admission: import("./evaluator.js").PolicyAdmission;
   policy: import("./evaluator.js").PolicyResult;
   signal: AbortSignal;
@@ -648,7 +661,6 @@ export async function requestApproval(input: {
     policy,
     signal,
     admission,
-    review,
     permission,
     params,
     shellAnalysis,
@@ -656,19 +668,8 @@ export async function requestApproval(input: {
     revalidate,
   } = input;
   if (policy.decision.type !== "ask") throw new Error("No pending approval");
-  if (admission.automatic) {
-    if (!review) throw new Error("Automatic review unavailable");
-    const accepted = await review({
-      toolName: call.toolName,
-      summary: policy.summary,
-      signal,
-    });
-    return signal.aborted
-      ? "cancel"
-      : Object.is(accepted, true)
-        ? "once"
-        : "reject";
-  }
+  if (admission.automatic)
+    throw new Error("Manual approval unavailable during auto-review");
   if (!permission) return "reject";
   if (!call.runId)
     throw new Error("Interactive tool approval requires an actual runId");

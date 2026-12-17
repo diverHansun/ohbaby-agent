@@ -311,6 +311,57 @@ print('\\n'.join(lines[1139:1750]))" | grep -v "^\\s*$" | head -400`,
   };
 }
 
+/** Two calls waiting on the AI reviewer under Auto-review (improve-2 R5). */
+function autoReviewing(): UiSnapshot {
+  const snapshot = running(false);
+  const reviewing = (createdAt: number) =>
+    ({
+      phase: "preparing",
+      phaseStartedAt: createdAt,
+      createdAt,
+      review: { round: 1, status: "reviewing" },
+    }) as const;
+  const [user, assistant] = runningMessages;
+  const parts = assistant.parts.map((part) =>
+    part.type === "tool-call" && part.call.id === "call_3"
+      ? {
+          ...part,
+          call: {
+            ...part.call,
+            status: "pending" as const,
+            execution: reviewing(now),
+          },
+        }
+      : part,
+  );
+  const write = {
+    type: "tool-call" as const,
+    call: {
+      id: "call_4",
+      name: "write",
+      input: {
+        file_path:
+          "apps/ohbaby-web/src/ui/sidebar/session-row-density-and-active-state.css",
+        content: ".ohb-session-row { min-height: 28px; }",
+      },
+      status: "pending" as const,
+      execution: reviewing(now),
+    },
+  };
+  return {
+    ...snapshot,
+    permission: { level: "auto-review", mode: "auto", sessionRules: [] },
+    sessions: [
+      {
+        ...runningSession,
+        permissionLevel: "auto-review",
+        messages: [user, { ...assistant, parts: [...parts, write] }],
+      },
+      ...history,
+    ],
+  };
+}
+
 /** The running chat, its latest step recalling `count` memories. */
 function recalling(count: number, status: "pending" | "running"): UiSnapshot {
   const [prompt, step] = runningMessages;
@@ -913,6 +964,15 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
         },
       ],
     },
+    workspace,
+    model,
+    sessions: byRecency([
+      globalRow("session_1", runningSession.title, 1, agentWorkspace),
+      ...typicalSessions(),
+    ]),
+  }),
+  "auto-review": () => ({
+    snapshot: autoReviewing(),
     workspace,
     model,
     sessions: byRecency([

@@ -8,7 +8,8 @@ export type { InterfaceProviderKind } from "../config/types.js";
 export type LLMRequestPurpose =
   | "agent-step"
   | "context-summary"
-  | "session-title";
+  | "session-title"
+  | "auto-review";
 
 export type PromptCacheRequestStrategy =
   | "observe-only"

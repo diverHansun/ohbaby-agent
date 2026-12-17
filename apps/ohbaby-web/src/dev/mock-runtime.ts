@@ -190,7 +190,7 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
   const store = createOhbabyWebStore();
   installSnapshot(store, scenario.snapshot);
   store.setCurrentModel(scenario.model);
-  store.setSessionSettingsSupported(true);
+  store.setSessionSettingsSupported(true, true);
   store.setConnectionState("live");
   if (name === "markdown") startMarkdownReplay(store, scenario.snapshot);
   if (name === "recall-replay") startRecallReplay(store, scenario.snapshot);

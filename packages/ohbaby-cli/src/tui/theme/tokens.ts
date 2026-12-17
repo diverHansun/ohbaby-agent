@@ -39,6 +39,8 @@ export interface Theme {
     readonly accent: string;
     readonly error: string;
     readonly idle: string;
+    /** The Auto-review level and its one-line "Auto-reviewing…" hint. */
+    readonly review: string;
     readonly running: string;
     readonly success: string;
     readonly waiting: string;
@@ -133,6 +135,7 @@ export function createTheme(
       accent: color("skyBlue", "cyan"),
       error: color("red", "red"),
       idle: color("textDim", "gray"),
+      review: color("jasmine", "green"),
       running: color("gold", "yellow"),
       success: color("green", "green"),
       waiting: color("yellow", "yellow"),

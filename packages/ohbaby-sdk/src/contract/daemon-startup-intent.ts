@@ -8,7 +8,9 @@ export interface UiInitialPermission {
 export function isUiPermissionLevel(
   level: unknown,
 ): level is UiPermissionLevel {
-  return level === "default" || level === "full-access";
+  return (
+    level === "default" || level === "auto-review" || level === "full-access"
+  );
 }
 
 export function isUiInitialPermission(
@@ -25,6 +27,8 @@ export function isUiInitialPermission(
 }
 
 export interface DaemonStartupIntent {
+  /** Client understands the third permission level. */
+  readonly autoReview?: boolean;
   readonly startupSessionMode?: { readonly type: "continue" | "fresh" };
   readonly resumeSessionId?: string;
   readonly initialPermission?: UiInitialPermission;

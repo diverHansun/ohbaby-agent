@@ -36,6 +36,15 @@ export interface PermissionSourcePortOptions {
 }
 
 export interface PermissionSourcePort extends PermissionPort {
+  withReviewSource<T>(
+    input: {
+      sessionId: string;
+      runId?: string;
+      contextScopeId?: string;
+      signal?: AbortSignal;
+    },
+    consume: (source: PermissionSource) => Promise<T>,
+  ): Promise<T | undefined>;
   readonly workspaceKey: string;
   resolveSource: NonNullable<PermissionPort["resolveSource"]>;
   dispose(): void;
@@ -332,6 +341,7 @@ export function createPermissionSourcePort(
 
   return {
     state: options.manager?.state,
+    withReviewSource: withResolvedSource,
     workspaceKey: workspace,
     resolveSource(input): Promise<PermissionSource | undefined> {
       return withResolvedSource(input, (source) => source);

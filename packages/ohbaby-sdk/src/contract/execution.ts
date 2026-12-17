@@ -27,7 +27,13 @@ export type UiModelActivity = UiModelRequest & {
   readonly phase?: "requesting" | "retrying";
   readonly waitingStartedAt?: number;
 };
+export interface UiToolReview {
+  readonly round: number;
+  readonly status: "reviewing" | "allowed" | "denied" | "failed" | "cancelled";
+  readonly reason?: string;
+}
 export interface UiToolExecution {
+  readonly review?: UiToolReview;
   readonly runId?: string;
   readonly phase:
     | "preparing"
@@ -208,7 +214,20 @@ export function projectToolExecution(
     outcome,
     cleanup,
   } = execution;
+  const { review } = execution;
   return {
+    ...(review
+      ? {
+          review: {
+            round: review.round,
+            status:
+              phase === "ended" && review.status === "reviewing"
+                ? "cancelled"
+                : review.status,
+            ...(review.reason ? { reason: review.reason } : {}),
+          },
+        }
+      : {}),
     runId,
     phase,
     phaseStartedAt,
@@ -254,5 +273,15 @@ export function mergeToolExecution(
     return { ...previous, cleanup: update.cleanup ?? previous.cleanup };
   if (previous && previous.phaseStartedAt > update.phaseStartedAt)
     return previous;
+  const prior = previous?.review;
+  const next = update.review;
+  if (
+    prior &&
+    (!next ||
+      next.round < prior.round ||
+      (next.round === prior.round && prior.status !== "reviewing"))
+  ) {
+    return projectToolExecution({ ...update, review: prior });
+  }
   return projectToolExecution(update);
 }

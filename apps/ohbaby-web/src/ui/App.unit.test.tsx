@@ -3612,7 +3612,7 @@ describe("OhbabyWebApp slash command interactions", () => {
       items.map(
         (item) => item.querySelector(".ohb-permission-menu-label")?.textContent,
       ),
-    ).toEqual(["Ask for approval", "Full access"]);
+    ).toEqual(["Ask for approval", "Auto-review", "Full access"]);
     expect(items[0]?.getAttribute("aria-current")).toBe("true");
     await choosePermissionMode("Full access");
 
@@ -5147,7 +5147,7 @@ function createFakeRuntime(input: {
   readonly snapshot: UiSnapshot;
 }): FakeRuntime {
   const store = createOhbabyWebStore();
-  store.setSessionSettingsSupported(true);
+  store.setSessionSettingsSupported(true, true);
   const replaceFixture = store.replaceSnapshot.bind(store);
   store.replaceSnapshot = (snapshot, seq): void => {
     store.setSessionIndex(

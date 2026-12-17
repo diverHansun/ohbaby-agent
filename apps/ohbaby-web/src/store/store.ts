@@ -54,7 +54,10 @@ export interface OhbabyWebStore {
   setHistoryState(state: "loading" | "ready" | "error", error?: string): void;
   setUnknownPromptRequests(records: readonly UnknownPromptRequest[]): void;
   setPermissionSync(state: PermissionSyncState): void;
-  setSessionSettingsSupported(supported: boolean): void;
+  setSessionSettingsSupported(
+    supported: boolean,
+    autoReviewSupported?: boolean,
+  ): void;
   setDraftPermission(permission: StoreSnapshot["draftPermission"]): void;
   setSessionIndex(sessions: readonly UiSessionIndexEntry[]): void;
   applyEvent(event: UiEvent, seqNum: number, source?: UiEventSource): boolean;
@@ -78,6 +81,7 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     historyStale: false,
     unknownPromptRequests: [],
     sessionSettingsSupported: false,
+    autoReviewSupported: false,
     permissionSync: {
       status: "idle",
       binding: null,
@@ -614,9 +618,15 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     setPermissionSync(permissionSync): void {
       publish({ ...snapshot, permissionSync });
     },
-    setSessionSettingsSupported(sessionSettingsSupported): void {
-      if (snapshot.sessionSettingsSupported !== sessionSettingsSupported)
-        publish({ ...snapshot, sessionSettingsSupported });
+    setSessionSettingsSupported(
+      sessionSettingsSupported,
+      autoReviewSupported = false,
+    ): void {
+      if (
+        snapshot.sessionSettingsSupported !== sessionSettingsSupported ||
+        snapshot.autoReviewSupported !== autoReviewSupported
+      )
+        publish({ ...snapshot, sessionSettingsSupported, autoReviewSupported });
     },
     setDraftPermission(draftPermission): void {
       publish({ ...snapshot, draftPermission });

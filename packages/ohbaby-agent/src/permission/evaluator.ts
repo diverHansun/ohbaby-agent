@@ -156,11 +156,21 @@ export function evaluatePermission(
   return evaluateLevelFallback(call, classification);
 }
 
-export type ReviewHook = (input: {
-  toolName: string;
-  summary: string;
-  signal: AbortSignal;
-}) => Promise<boolean>;
+export type ReviewHook = (
+  input: ReviewInput,
+) => Promise<boolean | { allow: false; reason: string }>;
+export interface ReviewInput {
+  readonly toolName: string;
+  readonly summary: string;
+  readonly signal: AbortSignal;
+  readonly call: Pick<
+    import("../core/tool-scheduler/types.js").ToolCall,
+    "sessionId" | "runId" | "messageId" | "contextScopeId" | "callId"
+  >;
+  readonly rootSessionId: string;
+  readonly round: number;
+  readonly operation: readonly import("ohbaby-llm").ModelMessage[];
+}
 export interface PolicyAdmission {
   readonly rootSessionId: string;
   readonly level: Level;
@@ -169,14 +179,11 @@ export interface PolicyAdmission {
 export function admit(
   store: PermissionStateStore,
   rootSessionId: string,
-  level?: Level | "auto-review",
+  level: Level = store.getLevel(rootSessionId),
 ): PolicyAdmission {
   return Object.freeze({
     rootSessionId,
-    level:
-      level === "auto-review"
-        ? "default"
-        : (level ?? store.getLevel(rootSessionId)),
+    level,
     automatic: level === "auto-review",
   });
 }
