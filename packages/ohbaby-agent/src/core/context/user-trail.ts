@@ -5,7 +5,6 @@ import {
   transcriptText,
 } from "../message/origin.js";
 import { formatEnvironmentDate } from "../system-prompt/layers/environment.js";
-import { redactPromptSecrets } from "../../services/session/prompt-sanitizer.js";
 import { slashSkillName } from "../../skill/usage.js";
 import { sliceHeadSafe, sliceTailSafe } from "../../utils/truncate.js";
 
@@ -80,7 +79,7 @@ function quoteFrom(
     created: info.time.created,
     index,
     header: `[${formatEnvironmentDate(date)} ${time}] ${source}:`,
-    body: redactPromptSecrets(body),
+    body,
   };
 }
 

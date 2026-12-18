@@ -397,7 +397,10 @@ describe("anthropic provider", () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it("streams with the prepared review budget without revalidating high against the reduced limit", async () => {
+  it.each([
+    { high: 4096, medium: 2048, effort: "medium" },
+    { high: 2048, medium: 4096, effort: "high" },
+  ])("caps review thinking at $high", async ({ high, medium, effort }) => {
     const baseUrl = "https://api.anthropic.com";
     const provider = createAnthropicProvider({
       id: "anthropic",
@@ -447,13 +450,14 @@ describe("anthropic provider", () => {
               wire: "anthropic-budget" as const,
               supportsDisabled: true,
               efforts: ["medium", "high"],
-              budgets: { medium: 2048, high: 4096 },
+              budgets: { medium, high },
             },
           },
         ],
       },
     };
     const preparedSettings = resolveReviewRequestSettings(client);
+    expect(preparedSettings.reasoning?.effort).toBe(effort);
     const frames = streamResponse(
       client,
       [{ role: "user", content: "review" }],

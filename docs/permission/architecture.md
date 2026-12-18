@@ -21,6 +21,12 @@ manager 内的 `pending` 是审批权威，按独立 permissionId 索引；每�
 
 `PermissionStateStore` 保存 mode、level 和按真实 session 分组的规则；classifier/evaluator/matcher/rule 是分类、求值和规则处理函数。其中 `internal-state` 表示会话内部状态操作，默认允许，仍受会话显式 deny 规则约束。manager 不导入 server 或 session 数据库。
 
+### Auto-review
+
+当权限级别为 `auto-review` 且工具需要审批时，调度器调用根会话的审核模型。运行时用同一份 `PreparedRequestSettings` 计算输入预算和发送请求。先校验原推理配置，再尝试降到模型支持的、不高于 `medium` 的最高档。原配置已经较低或关闭推理时保持原样。`anthropic-budget` 的目标预算缺失、超限或高于原预算时，沿用原档位和预算。
+
+审核输出上限取配置上限和 `max(4096, 推理预算 + 1024)` 的较小值，无固定推理预算时按 0 计算。已知窗口时，输入最多占窗口的一半，且不超过 128,000 tokens，还要留出审核输出和 1,024 tokens 余量。未知窗口时输入上限为 32,000 tokens。
+
 ## 二、请求登记与一次结算
 
 ### 登记

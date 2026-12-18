@@ -123,7 +123,8 @@ flowchart TD
 | --- | --- | --- | --- |
 | **审核自然语言原文** | `auto-review.ts` 中的 `userTask` 与 `delegation` | **不做正则脱敏，原文进入审核请求** | 与 Codex / Claude Code / DeepSeek 一致，从根上杜绝正则误删用户安全禁令或子代理收窄条件。审核默认复用根会话服务商；**注明**：仅当会话中途切换根模型时，旧 `userTask` 才会以原文发往新服务商 |
 | **全部机器产生内容** | `auto-review.ts` 中的全部工具参数字符串（含 `command`、`web_fetch` URL、MCP 参数与数组）、全部宿主事实（含 `facts.git[].urls` 与 `scope`）、`summary`、以及审核对外拒绝短因（先脱敏再截断 200 字） | 继续统一调用现有 `clean()`（`redactGit` + `redactPromptSecrets` + PEM，裸 `Bearer` 并入 `redactPromptSecrets`）；`record()` 仍对敏感键名 `password\|secret\|authorization\|api[_-]?key\|token\|cookie` 整值脱敏 | 工具参数与宿主事实不是授权来源，统一走 L1+L2 彻底解决非 `command` 参数与 `facts.git[].urls` 漏 URL userinfo/query 问题，同时删掉“按键名识别 `command`”和“`urls` 特例”；对外拒因保持最严格脱敏 |
-| **主会话自然语言共享 L2** | `user-trail.ts:83`（`selectUserTrail` 定义在 `:98`）、`prompt-context.ts:162`、会话标题 `prompt-sanitizer.ts:17` | 修复后的 `redactPromptSecrets()`（**不调用 `redactGit`**） | 一处修复同步消除主模型压缩摘录、摘要与标题中的禁令误删和 Cookie 泄露 |
+| **压缩历史引文** | `user-trail.ts` 的用户消息、补充指令和父 Agent 任务 | 只做预算截取和标签转义 | 保留原文。切换模型后，历史引文可能发给新服务商 |
+| **模型摘要和会话标题** | `prompt-context.ts`、`prompt-sanitizer.ts` | 继续使用 `redactPromptSecrets()` | 隐藏凭据，保留相邻指令 |
 | **审批展示** | `packages/ohbaby-agent/src/permission/evaluator.ts` | **不改动**（保持现有 L1 `redactGit`） | 不给审批展示追加 L2，避免扩大 `display !== command` 导致可记忆命令变少 |
 
 ### 2.2 共享 L2 `redactPromptSecrets` 定点修复
@@ -134,8 +135,8 @@ flowchart TD
    - 值限定为可打印 ASCII 凭据字符集（排除引号、空白、逗号、分号、非 ASCII 字符），避免 `Authorization: Basic YWxhZA==，禁止写文件` 吞掉中文尾句；`Authorization: Bearer ...` 同理。
 2. **简化 Cookie / Set-Cookie 规则**（[prompt-sanitizer.ts:59-62](../../../../packages/ohbaby-agent/src/services/session/prompt-sanitizer.ts#L59-L62)）：
    - 键名采用 RFC 6265 ASCII HTTP token 字符集（如 `[!#$%&'*+\-.^_`|~0-9A-Za-z]+`），天然不匹配中文 `Cookie:修复…`。
-   - 每个 `name=value` 的值规则简化为：**双引号串（支持转义引号 `\"`） | ASCII 非空白非分号非双引号连续段**（`"(?:[^"\\]|\\[\s\S])*"|[\x21\x23-\x3A\x3C-\x7E]+`）。
-   - 该规则天然兼容 `&`、`|`、`'`、`{`、`}` 与 JSON 形态 Cookie（如 `Cookie: user={"id":1,"token":"s"}` 与 `Cookie: sid=ab&cd; k=private`），不按 Shell 分隔符提前截断，同时删除原单引号分支和未闭合特例。
+   - 按值的开头识别裸值、双引号值和 JSON 对象或数组。裸值后的双引号可能是外层日志的字段边界，不能连同下一字段一起删除。
+   - 引号值支持转义字符，未闭合时止于行尾。JSON 值可含空格、嵌套结构和带括号的字符串。
    - 连续由 `;[ \t]*` 分隔的多组 `name=value` 合并替换为单个 `[redacted]`；无 `=` 的属性（如 `; Secure`、`; HttpOnly`）和后续中文标点/禁令完整保留。
    - 示例：
      - `Cookie: sid="demo-sid"; a='b'，禁止写文件` → `Cookie: [redacted]，禁止写文件`
@@ -184,8 +185,8 @@ flowchart TD
    - 从模型能力表 `capability.efforts` 中选取排序不高于 `"medium"` 的最高可用档位（常规为 `"medium"`；若模型能力表只有 `["low", "high"]`，则落到 `"low"`）。
    - 原配置为 `medium`、`low`、`minimal`、`none`、`disabled`、`binary` 或 `service-default` 时，**一律保持 `baseResolved` 不变**（绝不往上提档，也不为原本关闭推理的配置强开推理）。
 3. **目标档位合法性校验与安全回退**：
-   - 对选出的目标档位按 `effortMap` 映射并校验 `budgets`（若为 `anthropic-budget`，确认预算存在、为整数、`>= Math.max(1024, capability.minBudgetTokens ?? 1024)` 且严格 `< options.maxTokens`）。
-   - 若目标档位缺档、未映射或不合法，安全回退返回已校验的 `baseResolved`。绝不修改共享 `client.config`。
+   - `effortMap` 只用于解析原始配置。降档目标来自模型支持的档位，直接发送，不再映射。
+   - `anthropic-budget` 的目标预算须达到模型下限和 1024，严格小于 `options.maxTokens` 且不超过原预算。缺失或不满足条件时沿用已校验的原档位和预算。共享 `client.config` 保持不变。
 
 ### 3.2 单次解析 `PreparedRequestSettings` 与统一 `reviewMaxOutput` 公式
 
@@ -358,7 +359,7 @@ DENY: The user did not authorize writing outside the workspace.`;
 
 | Stage | 文件与符号 | 改动要点 |
 | --- | --- | --- |
-| 1 | [ohbaby-agent/src/services/session/prompt-sanitizer.ts · redactPromptSecrets](../../../../packages/ohbaby-agent/src/services/session/prompt-sanitizer.ts#L53-L74) | `Authorization` 限 ASCII；Cookie 简化为双引号串 \| ASCII 非空白非分号非双引号连续段；冒号 `key: value` 与并入的裸 `Bearer` 统一按“含数字或长度 ≥ 16”判定；同步惠及 `user-trail.ts:83`（`selectUserTrail` `:98`）、`prompt-context.ts:162` 与会话标题 `:17` |
+| 1 | [ohbaby-agent/src/services/session/prompt-sanitizer.ts · redactPromptSecrets](../../../../packages/ohbaby-agent/src/services/session/prompt-sanitizer.ts) | `Authorization` 限 ASCII，按 Cookie 值的边界脱敏。冒号赋值和裸 `Bearer` 按含数字或长度至少 16 判断。模型摘要和标题继续使用这个函数，`userTrail` 保留原文 |
 | 1 | [ohbaby-agent/src/sandbox/git.ts · takesSecret、redactCookie、redactWord](../../../../packages/ohbaby-agent/src/sandbox/git.ts#L35-L80) | `redactCookie` 改为 `data.includes("=")` 判定；维护同一张完整的 curl 单字母无参短标志白名单表（含 `0`/`4`/`6` 等数字标志），同时用于分开传参整词末尾 `b`/`u` 与紧连传参（覆盖 `source` 与 `displayCommand.tokens`） |
 | 2 | [ohbaby-llm/src/providers/reasoning.ts · resolveRequestReasoning](../../../../packages/ohbaby-llm/src/providers/reasoning.ts#L331-L420) | 新增 `purpose === "auto-review"` 分支：先用原 `config.maxTokens` 按 `"agent-step"` 校验，仅当已启用且排序高于 `medium` 时降至能力表 `<= medium` 最高可用档位；缺档或预算非法回退原已校验结果 |
 | 2 | [ohbaby-llm/src/client/review-settings.ts](../../../../packages/ohbaby-llm/src/client/review-settings.ts)（新文件，经 [client/index.ts](../../../../packages/ohbaby-llm/src/client/index.ts) 与 [index.ts](../../../../packages/ohbaby-llm/src/index.ts) 导出） | 新增并导出 `resolveReviewRequestSettings(client)`：单次调用 `resolveRequestReasoning({ ...config, purpose: "auto-review" })`，按统一公式 `Math.min(config.maxTokens, Math.max(4_096, (reasoning.budgetTokens ?? 0) + 1_024))` 计算 `reviewMaxOutput` 并返回 `PreparedRequestSettings` |

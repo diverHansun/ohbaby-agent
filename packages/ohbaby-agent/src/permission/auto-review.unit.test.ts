@@ -765,6 +765,8 @@ describe("automatic review protocol", () => {
     "https://alice:secret123@host/x?sig=secret123",
     "curl --cookie 'sid=secret123'",
     "Cookie: sid=secret123; other=secret123",
+    'Cookie: sid="secret123',
+    'Cookie: user={"id": 123, "alias": "secret123"}',
     "Set-Cookie: sid=secret123",
     "Authorization: Basic secret123",
   ])(

@@ -365,9 +365,10 @@ function resolveReviewReasoning(
   if (!target) return base;
   const order = orderedReasoningEfforts(capability);
   if (order.indexOf(base.effort) <= order.indexOf(target)) return base;
-  if (capability.wire === "anthropic-budget") {
+  if (base.budgetTokens !== undefined) {
     const budgetTokens = validBudget(capability, target, options.maxTokens);
-    if (budgetTokens === undefined) return base;
+    if (budgetTokens === undefined || budgetTokens > base.budgetTokens)
+      return base;
     return Object.freeze({ ...base, effort: target, budgetTokens });
   }
   return Object.freeze({ ...base, effort: target });

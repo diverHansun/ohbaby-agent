@@ -4,7 +4,11 @@
 
 ## 一、主数据流
 
-调度器先对调用求值。goal 工具和 `todo_write` 的权限调用类型为 `internal-state`，default 级别正常放行，匹配会话 deny 时直接拒绝。需要审批的调用才进入下图。
+调度器先对调用求值。goal 工具和 `todo_write` 的权限调用类型为 `internal-state`，default 级别正常放行，匹配会话 deny 时直接拒绝。需要审批的调用按权限级别分流。
+
+**自动审核**由调度器发起。审核请求取根会话的用户任务 `userTask` 和子代理收到的委派 `delegation`，保留原话，不用压缩摘要代替授权依据。切换根模型后，历史任务里的凭据也可能随原文发给新的服务商。工具证据和拒绝短因继续脱敏，文件正文和补丁省略。超出[输入预算](architecture.md#auto-review)时先删旧工具记录，再裁剪早期任务。裁剪用户历史会在待审操作前插入 `historyTruncated`。最新任务或必要证据仍放不下时，审核失败，工具不执行。
+
+**人工审批**走下图中的登记和结算流程。
 
 ```mermaid
 sequenceDiagram

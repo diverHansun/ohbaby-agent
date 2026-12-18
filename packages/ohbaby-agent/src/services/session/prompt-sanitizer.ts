@@ -50,13 +50,63 @@ export function isDefaultSessionTitle(title: string): boolean {
   );
 }
 
-const COOKIE_PAIR =
-  /[!#$%&'*+\-.^_`|~0-9A-Za-z]+=(?:"(?:[^"\\\r\n]|\\[\s\S])*"|[\x21\x23-\x3A\x3C-\x7E])*/
-    .source;
+const COOKIE_NAME = /[!#$%&'*+\-.^_`|~0-9A-Za-z]+/.source;
 const COOKIE_HEADER = new RegExp(
-  String.raw`\b((?:set-)?cookie[ \t]*:[ \t]*)${COOKIE_PAIR}(?:;[ \t]*${COOKIE_PAIR})*`,
+  String.raw`\b((?:set-)?cookie[ \t]*:[ \t]*)${COOKIE_NAME}=`,
   "gi",
 );
+const NEXT_COOKIE_PAIR = new RegExp(String.raw`;[ \t]*${COOKIE_NAME}=`, "y");
+
+// A Cookie header may itself be quoted in a JSON log. Keep the two kinds of
+// quotes separate so an unfinished cookie cannot consume the next log field.
+const QUOTED_VALUE = /"(?:[^"\\\r\n]|\\[^\r\n])*"?/y;
+const LOG_QUOTED_VALUE =
+  /\\"(?:[^"\\\r\n]|\\[^"\\\r\nrn]|\\\\(?:\\["\\])?)*(?:\\")?/y;
+const BARE_VALUE = /(?:\\\\|(?!\\[rn])[\x21\x23-\x3A\x3C-\x7E])*/y;
+
+function cookieValueEnd(text: string, start: number): number {
+  // Skip a quoted or structured prefix, then mask any attached bare suffix.
+  let i = start;
+  let depth = 0;
+  let canQuote = true;
+  do {
+    const char = text[i];
+    if (!char || char === "\n" || char === "\r") break;
+    if (char === '"' || text.startsWith('\\"', i)) {
+      // A quote after a JSON value closes the surrounding log field.
+      if (!canQuote) break;
+      const quote = char === '"' ? QUOTED_VALUE : LOG_QUOTED_VALUE;
+      quote.lastIndex = i;
+      quote.test(text);
+      i = quote.lastIndex;
+      canQuote = false;
+      continue;
+    }
+    if (char === "{" || char === "[") depth++;
+    else if (!depth || char === ";" || char === "\\" || char > "~") break;
+    else if (char === "}" || char === "]") depth--;
+    if (char !== " " && char !== "\t") canQuote = "{[,:".includes(char);
+    i++;
+  } while (depth > 0);
+  BARE_VALUE.lastIndex = i;
+  BARE_VALUE.test(text);
+  return BARE_VALUE.lastIndex;
+}
+
+function redactCookies(text: string): string {
+  let result = "";
+  let end = 0;
+  for (let match; (match = COOKIE_HEADER.exec(text)); ) {
+    result += text.slice(end, match.index) + match[1] + REDACTION;
+    NEXT_COOKIE_PAIR.lastIndex = COOKIE_HEADER.lastIndex;
+    do {
+      end = cookieValueEnd(text, NEXT_COOKIE_PAIR.lastIndex);
+      NEXT_COOKIE_PAIR.lastIndex = end;
+    } while (NEXT_COOKIE_PAIR.test(text));
+    COOKIE_HEADER.lastIndex = end;
+  }
+  return result + text.slice(end);
+}
 
 const UNQUOTED_VALUE = /(?:(?!["',;}\]<>])[\x21-\x7E])+/.source;
 const SECRET_ASSIGNMENT = new RegExp(
@@ -78,7 +128,7 @@ function redactCredential(match: string, prefix: string, data: string): string {
 }
 
 export function redactPromptSecrets(value: string): string {
-  return value
+  const sanitized = value
     .replace(
       /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gu,
       REDACTION,
@@ -86,8 +136,8 @@ export function redactPromptSecrets(value: string): string {
     .replace(
       /\b(authorization[ \t]*:[ \t]*(?:bearer|basic)[ \t]+)(?:(?!["',;])[\x21-\x7E])+/gi,
       "$1" + REDACTION,
-    )
-    .replace(COOKIE_HEADER, "$1" + REDACTION)
+    );
+  return redactCookies(sanitized)
     .replace(SECRET_ASSIGNMENT, redactCredential)
     .replace(BARE_BEARER, redactCredential)
     .replace(/\bsk-[a-z0-9_-]{8,}\b/giu, REDACTION)

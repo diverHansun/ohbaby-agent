@@ -31,8 +31,33 @@ describe("session prompt sanitizer", () => {
   it("does not consume the next line after an unclosed Cookie quote", () => {
     expect(
       redactPromptSecrets('Cookie: sid="unfinished\r\n禁止写文件 "report"'),
-    ).toContain('\r\n禁止写文件 "report"');
+    ).toBe('Cookie: [redacted]\r\n禁止写文件 "report"');
   });
+
+  it.each([
+    "sid=demo-sid",
+    'sid="demo sid"',
+    'sid="a\\";b"',
+    'user={"id": 1, "alias": "demo-sid"}',
+    'user={"id": 1',
+    "data=[1, 2",
+    "sid=literal\\nmore",
+    'sid="ends-in-\\\\"; k="private"',
+  ])("keeps adjacent JSON fields intact when masking %s", (pair) => {
+    const log = { log: "Cookie: " + pair, instruction: "NEVER WRITE" };
+    expect(redactPromptSecrets(JSON.stringify(log))).toBe(
+      JSON.stringify({ ...log, log: "Cookie: [redacted]" }),
+    );
+  });
+
+  it.each(["sid=demo", 'sid="unfinished', 'sid="demo"', 'user={"id": 1'])(
+    "preserves the next line inside JSON logs after %s",
+    (pair) => {
+      const log = (value: string): string =>
+        JSON.stringify({ message: `Cookie: ${value}\r\nNEVER push` });
+      expect(redactPromptSecrets(log(pair))).toBe(log("[redacted]"));
+    },
+  );
 
   it("redacts common secrets before sending prompt text to the title model", () => {
     const sanitized = sanitizePromptForSessionTitle(
@@ -102,6 +127,12 @@ describe("session prompt sanitizer", () => {
 
   it.each([
     'sid="demo-sid"',
+    'sid="unfinished',
+    'sid="abc"secret2',
+    'sid={"a":"b"}secret',
+    'user={"meta":{"id":1}, "alias": "demo-sid"}',
+    'data=["}", {"alias":"demo-sid"}]',
+    'user={"id": 123, "alias": "demo-sid"}; k=private',
     'sid="a;b"; $Version=1; k="v"',
     'sid="a\\";b"; k=private',
     "sid=ab&cd; k=private",
@@ -113,6 +144,12 @@ describe("session prompt sanitizer", () => {
   });
 
   it("preserves cookie attributes and trailing instructions", () => {
+    expect(redactPromptSecrets("Cookie: tok={abc，禁止写文件")).toBe(
+      "Cookie: [redacted]，禁止写文件",
+    );
+    expect(redactPromptSecrets("Cookie: tok={abc; Secure")).toBe(
+      "Cookie: [redacted]; Secure",
+    );
     expect(
       redactPromptSecrets("Cookie: sid=\"demo-sid\"; a='b'，禁止写文件"),
     ).toBe("Cookie: [redacted]，禁止写文件");
