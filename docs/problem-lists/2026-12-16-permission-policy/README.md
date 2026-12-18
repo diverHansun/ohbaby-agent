@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | improve-1 | 2026-12-16 | 首轮：会话权限、Policy、人工审批、恢复确认与 Sandbox 交接 | 已合入 `main` |
 | improve-2 | 2026-12-16 | 主动切割：Auto-review 审核请求、模型上下文、静默展示与四项 P1 修复 | 已完成试用并合入 `main@02388f93`，详见[验收记录](improve-2/05-implementation-acceptance.md) |
-| improve-3 | 2026-12-17 | 复发返修与增强：方案 B′ 单层 Token 上下文、三层脱敏隔离、RFC 6265 Cookie、`curl -b` 对齐、`low` 推理档与缓存断点修复 | 规划完成，待评审实施 |
+| improve-3 | 2026-12-17 | 复发返修与增强：方案 B′ 单层 Token 上下文、审核原文免脱敏与 L2/`curl -b` 定点修复、`medium` 推理降档与缓存断点修复 | 规划评审修订完成，待按 2 阶段实施 |
 
 第一轮确定哪些操作需要审核。第二轮落地 Auto-review 完整链路与四项 P1 修复。第三轮针对二轮中期验收暴露的脱敏误伤、跨轮裁剪与推理延迟/缓存失效问题做系统收口，不改前端 UI 和 SDK 协议。
 
@@ -31,15 +31,15 @@
 | [04 测试与验收](improve-2/04-test-and-acceptance.md) | 如何验证请求次数、执行结果、取消与重连？ |
 | [05 验收记录](improve-2/05-implementation-acceptance.md) | 分支试用、静默改造与四项 P1 修复的实际结果是什么？ |
 
-## improve-3 · Auto-review 上下文、脱敏隔离与推理缓存优化
+## improve-3 · Auto-review 上下文、脱敏边界与推理缓存优化
 
 | 文档 | 要回答的问题 |
 | --- | --- |
-| [00 讨论记录](improve-3/00-discussion.md) | 本轮锁定了哪些架构、脱敏与推理预算决定？ |
+| [00 讨论记录](improve-3/00-discussion.md) | 本轮锁定了哪些架构、脱敏边界与推理预算决定？ |
 | [01 现状与问题](improve-3/01-problem-analysis-and-current-state.md) | `main@02388f93` 在上下文预算、脱敏、推理档与缓存上存在哪些真实缺陷？ |
-| [02 改造方案与范围](improve-3/02-optimization-plan-and-change-scope.md) | 方案 B′、三层脱敏、`low` 推理档、缓存断点和新提示词怎么落地？ |
+| [02 改造方案与范围](improve-3/02-optimization-plan-and-change-scope.md) | 方案 B′、审核原文免脱敏与 L2/`curl -b` 修复、单次解析 `medium` 推理降档、缓存断点与新提示词怎么分 2 阶段落地？ |
 | [03 参考项目](improve-3/03-reference-projects.md) | Codex、Claude Code、DeepSeek Harness 等项目的哪些做法值得借鉴，哪些明确不抄？ |
-| [04 测试与验收](improve-3/04-test-and-acceptance.md) | 如何用单测、集成测试和真实 API 验收上下文、脱敏、缓存命中与延迟？ |
+| [04 测试与验收](improve-3/04-test-and-acceptance.md) | 如何用单测、集成测试、三协议序列化和真实 API 验收上下文、脱敏、缓存命中与三档延迟对比？ |
 | `05-implementation-acceptance.md` | 预留：本轮实施完成后由验收模式写入 |
 
 ## 与 Sandbox 的交接
