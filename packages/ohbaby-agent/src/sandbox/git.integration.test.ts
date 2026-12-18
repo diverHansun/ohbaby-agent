@@ -212,8 +212,8 @@ it.each([
     "curl -sb '[redacted]' -su '[redacted]' && curl -sb ./cookies.txt",
   ],
   [
-    "curl -b 'sid=secret123/a.txt' --cookie=secret123|git push -u origin main",
-    "curl -b '[redacted]' --cookie=[redacted]|git push -u origin main",
+    "curl -b 'sid=secret123/a.txt' --cookie=auth.cookies|git push -u origin main",
+    "curl -b '[redacted]' --cookie=auth.cookies|git push -u origin main",
   ],
   [
     "curl https://host/path?data=PRIVATECODE&key=secret123&&echo ok",
@@ -256,6 +256,37 @@ it.each([
     );
   },
 );
+it.each([
+  ["-b sid=demo", "-b [redacted]"],
+  ["--cookie=sid=secret123", "--cookie=[redacted]"],
+  ["-b ./test=a", "-b [redacted]"],
+  ["-sbsid=demo", "-sb[redacted]"],
+  ["-suuser:pass", "-su[redacted]"],
+  ["-4b sid=demo", "-4b [redacted]"],
+  ["-4u user:demo", "-4u [redacted]"],
+  ["-4bsid=demo", "-4b[redacted]"],
+  ["-4uuser:demo", "-4u[redacted]"],
+  ["-06sSLb sid=demo", "-06sSLb [redacted]"],
+  [
+    "-oub -suuser:demo https://example.test",
+    "-oub -su[redacted] https://example.test",
+  ],
+  ["-oub file=name", "-oub file=name"],
+  ["-dsub file=name", "-dsub file=name"],
+  ["-o /tmp/backup.bin", "-o /tmp/backup.bin"],
+  ["-sbauth.cookies", "-sbauth.cookies"],
+])(
+  "matches curl option boundaries in source and tokens for %s",
+  async (args, expected) => {
+    const command = "curl " + args;
+    const display = "curl " + expected;
+    expect(redactGit(command)).toBe(display);
+    const [parsed] = (await inspect(command)).commands;
+    expect(parsed.source).toBe(display);
+    expect(parsed.tokens).toEqual(display.split(" "));
+  },
+);
+
 it.each([
   ["clone https://example.test/a ../outside", "../outside"],
   ["init ../x", "../x"],

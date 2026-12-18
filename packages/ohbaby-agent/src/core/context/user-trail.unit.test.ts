@@ -274,6 +274,22 @@ describe("user quotes in a compaction summary", () => {
     ).toBeUndefined();
   });
 
+  it("preserves restrictions alongside redacted credentials in earlier messages", () => {
+    const result = trail([
+      user("one", "Authorization: Basic YWxhZA==，禁止写文件"),
+      user("two", "检查 token:修复按钮，禁止写文件"),
+      user("three", "Check token: never write outside"),
+      user("four", 'Cookie: sid="demo-sid"，禁止写文件'),
+    ]);
+    expect(result?.text).toContain(
+      "Authorization: Basic [redacted]，禁止写文件",
+    );
+    expect(result?.text).toContain("检查 token:修复按钮，禁止写文件");
+    expect(result?.text).toContain("Check token: never write outside");
+    expect(result?.text).toContain("Cookie: [redacted]，禁止写文件");
+    expect(result?.text).not.toMatch(/YWxhZA|demo-sid/u);
+  });
+
   it("redacts before clipping, escapes block delimiters, and preserves surrogate pairs", () => {
     const secret = "sk-forbidden0123456789";
     const password = "never-show-the-tail";

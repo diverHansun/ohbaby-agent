@@ -50,25 +50,46 @@ export function isDefaultSessionTitle(title: string): boolean {
   );
 }
 
+const COOKIE_PAIR =
+  /[!#$%&'*+\-.^_`|~0-9A-Za-z]+=(?:"(?:[^"\\]|\\[\s\S])*"|[\x21\x23-\x3A\x3C-\x7E])*/
+    .source;
+const COOKIE_HEADER = new RegExp(
+  String.raw`\b((?:set-)?cookie[ \t]*:[ \t]*)${COOKIE_PAIR}(?:;[ \t]*${COOKIE_PAIR})*`,
+  "gi",
+);
+
+const UNQUOTED_VALUE = /(?:(?!["',;}\]<>])[\x21-\x7E])+/.source;
+const SECRET_ASSIGNMENT = new RegExp(
+  String.raw`\b([a-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|pwd)[a-z0-9_]*["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|${UNQUOTED_VALUE})`,
+  "gi",
+);
+const BARE_BEARER = new RegExp(
+  String.raw`\b(bearer[ \t]+)(${UNQUOTED_VALUE})`,
+  "gi",
+);
+
+function redactCredential(match: string, prefix: string, data: string): string {
+  const quote = data[0];
+  if (quote === '"' || quote === "'") return prefix + quote + REDACTION + quote;
+  // Short words after a colon or Bearer may be prose, even in "password: hunter".
+  if (!prefix.includes("=") && data.length < 16 && !/\d/u.test(data))
+    return match;
+  return prefix + REDACTION;
+}
+
 export function redactPromptSecrets(value: string): string {
   return value
     .replace(
-      /\b(authorization[ \t]*:[ \t]*(?:bearer|basic)[ \t]+)[^\s,;"'&|<>]+/giu,
-      "$1" + REDACTION,
+      /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gu,
+      REDACTION,
     )
     .replace(
-      /\b((?:set-)?cookie[ \t]*:[ \t]*)[^\s;"'&|<>=]+=[^\s;"'&|<>]*(?:;[ \t]*[\w.-]+=[^\s;"'&|<>]*)*/giu,
+      /\b(authorization[ \t]*:[ \t]*(?:bearer|basic)[ \t]+)(?:(?!["',;])[\x21-\x7E])+/gi,
       "$1" + REDACTION,
     )
-    .replace(
-      /(\b[a-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|pwd)[a-z0-9_]*)(["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^"'\s,;}\]]+)/giu,
-      (_match, key: string, separator: string, rawValue: string) => {
-        const quote = rawValue[0];
-        return quote === '"' || quote === "'"
-          ? `${key}${separator}${quote}${REDACTION}${quote}`
-          : `${key}${separator}${REDACTION}`;
-      },
-    )
+    .replace(COOKIE_HEADER, "$1" + REDACTION)
+    .replace(SECRET_ASSIGNMENT, redactCredential)
+    .replace(BARE_BEARER, redactCredential)
     .replace(/\bsk-[a-z0-9_-]{8,}\b/giu, REDACTION)
     .replace(/\bgh[pousr]_[a-z0-9_]{8,}\b/giu, REDACTION);
 }

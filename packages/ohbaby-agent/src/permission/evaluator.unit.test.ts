@@ -2,6 +2,7 @@ import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { assert, describe, expect, it, vi } from "vitest";
 import { createBuiltinTools } from "../tools/builtin.js";
 import { createBus } from "../bus/index.js";
+import { createPermissionManager } from "./manager.js";
 import { createPermissionState } from "./state.js";
 import { createHostLocalEnvironment } from "../adapters/ui-runtime/host-local-environment.js";
 import { inspectBoundary } from "../sandbox/facts.js";
@@ -468,6 +469,47 @@ it.each([
     expect(policy.decision).toEqual(
       (await bashPolicy("grep -rn 'hello: ' .")).decision,
     );
+});
+
+it.each([
+  "curl -b auth.cookies",
+  "curl -b cookies",
+  "curl -b -",
+  'curl -b ""',
+  "curl --cookie=auth.cookies",
+])(
+  "keeps %s visible without granting a zero-operation command",
+  async (command) => {
+    const policy = await bashPolicy(command);
+    expect(policy.displayCommand).toBeUndefined();
+    expect(policy.summary.split("\n")[0]).toBe(command);
+    expect(policy.grantKey).toBeUndefined();
+  },
+);
+
+it("allows manual approval to remember a curl output target with a cookie file", async () => {
+  const command = "curl -b auth.cookies -o report.txt https://example.test";
+  const policy = await bashPolicy(command);
+  expect(policy.displayCommand).toBeUndefined();
+  expect(policy.grantKey).toBeDefined();
+  assert(policy.decision.type === "ask");
+  const permission = createPermissionManager({ bus: createBus() });
+  const answer = permission.ask({
+    ...call("bash", { command }, "s"),
+    shellAnalysis: await analyzeShellCommand(command, "bash"),
+    runId: "run_1",
+    signal: new AbortController().signal,
+    source: { rootSessionId: "s", ancestorSessionIds: [] },
+    category: "dangerous",
+    reason: policy.decision.reason,
+    grantKey: policy.grantKey,
+    displayCommand: policy.displayCommand,
+    rememberable: policy.decision.rememberable,
+  });
+  const [request] = permission.listPending();
+  expect(request.metadata.rememberable).toBe(true);
+  permission.respond(request.sessionId, request.id, { type: "once" });
+  await expect(answer).resolves.toBe("once");
 });
 
 it.each([

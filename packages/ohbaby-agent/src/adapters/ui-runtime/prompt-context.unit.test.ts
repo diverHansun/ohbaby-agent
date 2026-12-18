@@ -152,6 +152,20 @@ describe("createContextSummaryClient", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(streamResponseMock).not.toHaveBeenCalled();
   });
+  it("keeps restrictions in summaries containing credentials", async () => {
+    streamResponseMock.mockReturnValueOnce(
+      streamWithContent(
+        'Authorization: Basic YWxhZA==，禁止写文件\n检查 token:修复按钮，禁止写文件\nCheck token: never write outside\nCookie: sid="demo-sid"，禁止写文件',
+      ),
+    );
+    const result = await createContextSummaryClient(
+      {} as LLMClientInstance,
+    ).generateSummary(summaryInput());
+    expect(result.text).toBe(
+      "Authorization: Basic [redacted]，禁止写文件\n检查 token:修复按钮，禁止写文件\nCheck token: never write outside\nCookie: [redacted]，禁止写文件",
+    );
+  });
+
   it("redacts credentials from generated summary text", async () => {
     streamResponseMock.mockReturnValueOnce(
       streamWithContent('summary {"password":"summary-secret-canary"}'),

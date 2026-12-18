@@ -32,14 +32,14 @@ export function displayCommand(
     gitEnvironment: undefined,
   };
 }
-function takesSecret(option: string, curl: boolean): boolean {
-  return (
-    (curl && /^-[A-Za-z]*u$/u.test(option)) ||
-    /^(?:--(?:user|oauth2-bearer|password|token|access-token|api-key)|bearer)$/iu.test(
-      option,
-    )
-  );
-}
+
+// Only short options taking no argument can precede b or u (curl/src/tool_getparam.c).
+const CURL_NO_ARG_FLAGS = "#:012346aBfgGiIjJklLMnNOpqRsSvVZ";
+const CURL_SEPARATE = new RegExp(`^-[${CURL_NO_ARG_FLAGS}]*[bu]$`, "u");
+const CURL_ATTACHED = new RegExp(
+  `^(-[${CURL_NO_ARG_FLAGS}]*[bu]|--cookie=)(.+)$`,
+  "su",
+);
 
 function quoted(value: string): string {
   const first = value[0];
@@ -56,26 +56,31 @@ function mask(value: string): string {
 }
 
 function redactCookie(value: string): string {
-  const path = quoted(value) ? value.slice(1, -1) : value;
-  return !path.includes("=") && /[\\/]|[.](?:txt|jar)$/iu.test(path)
-    ? value
-    : mask(value);
+  const data = quoted(value) ? value.slice(1, -1) : value;
+  return data.includes("=") ? mask(value) : value;
 }
 
 function redactWord(word: string, previous = "", curl = false): string {
-  if (takesSecret(previous, curl)) return mask(word);
+  if (
+    /^(?:--(?:user|oauth2-bearer|password|token|access-token|api-key)|bearer)$/iu.test(
+      previous,
+    )
+  )
+    return mask(word);
   const quote = quoted(word);
   const value = quote ? word.slice(1, -1) : word;
   if (curl) {
-    if (/^-[A-Za-z]*b$/u.test(previous) || previous === "--cookie")
-      return redactCookie(word);
+    if (previous === "--cookie" || CURL_SEPARATE.test(previous))
+      return previous.endsWith("u") ? mask(word) : redactCookie(word);
     const header = /^(-H|--header=)(.+)$/su.exec(value);
     if (header) return quote + header[1] + redactWord(header[2]) + quote;
-    const cookie = /^(-b|--cookie=)(.+)$/su.exec(value);
-    if (cookie) return quote + cookie[1] + redactCookie(cookie[2]) + quote;
+    const attached = CURL_ATTACHED.exec(value);
+    if (attached) {
+      const [, option, data] = attached;
+      const masked = option.endsWith("u") ? mask(data) : redactCookie(data);
+      return quote + option + masked + quote;
+    }
   }
-  if (curl && value.startsWith("-u") && value.length > 2)
-    return quote + "-u" + mask(value.slice(2)) + quote;
   return quote + redactValue(value) + quote;
 }
 

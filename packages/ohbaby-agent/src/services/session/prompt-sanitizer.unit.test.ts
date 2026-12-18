@@ -46,14 +46,82 @@ describe("session prompt sanitizer", () => {
     expect(sanitized).not.toContain("hunter2");
   });
 
-  it("redacts cookie pairs while preserving prose and flag attributes", () => {
-    const prose = "fix the cookie: banner bug";
-    expect(redactPromptSecrets(prose)).toBe(prose);
-    expect(redactPromptSecrets("Cookie: sid=secret123; a=1")).toBe(
-      "Cookie: [redacted]",
-    );
-    expect(redactPromptSecrets("Set-Cookie: sid=secret123; Secure")).toBe(
+  it.each([
+    "检查登录 Cookie:修复登录按钮，禁止写文件",
+    "检查 token:修复按钮，禁止写文件",
+    "排查 token=空值，禁止写文件",
+    "检查 Bearer 认证，禁止写文件",
+    "fix the cookie: banner bug",
+    "Check token: never write outside workspace",
+    "Check token: do-not-write outside",
+    "Check Bearer never write outside",
+    "password: hunter",
+    "token: abcdefghijklmno",
+    "Bearer abcdefghijklmno",
+  ])("preserves prose in %s", (text) => {
+    expect(redactPromptSecrets(text)).toBe(text);
+  });
+
+  it("keeps the prohibition after an apostrophe in an assignment", () => {
+    expect(
+      redactPromptSecrets("token=it's broken, don't write outside"),
+    ).toContain("don't write outside");
+  });
+
+  it.each([
+    [
+      "Authorization: Basic YWxhZA==，禁止写文件",
+      "Authorization: Basic [redacted]，禁止写文件",
+    ],
+    [
+      "Authorization: Bearer ghp_xxx，禁止写文件",
+      "Authorization: Bearer [redacted]，禁止写文件",
+    ],
+    ["token: abc123，禁止写文件", "token: [redacted]，禁止写文件"],
+    ["OPENAI_API_KEY=sk-ai-v1-secret", "OPENAI_API_KEY=[redacted]"],
+    ["token: abcdefghijklmnop", "token: [redacted]"],
+    ["Bearer abc1，禁止写文件", "Bearer [redacted]，禁止写文件"],
+    ["token: Bearer abc123", "token: Bearer [redacted]"],
+    ["Bearer abcdefghijklmnop", "Bearer [redacted]"],
+    [
+      "-----BEGIN RSA PRIVATE KEY-----\nsecret\n-----END RSA PRIVATE KEY-----",
+      "[redacted]",
+    ],
+  ])(
+    "masks credentials without swallowing instructions in %s",
+    (text, expected) => {
+      expect(redactPromptSecrets(text)).toBe(expected);
+    },
+  );
+
+  it.each([
+    'sid="demo-sid"',
+    'sid="a;b"; $Version=1; k="v"',
+    'sid="a\\";b"; k=private',
+    "sid=ab&cd; k=private",
+    "sid=ab|cd'ef; k=private",
+    'user={"id":1,"token":"s"}; k=private',
+    "sid=secret123; a=1",
+  ])("redacts all cookie pairs in %s", (pairs) => {
+    expect(redactPromptSecrets("Cookie: " + pairs)).toBe("Cookie: [redacted]");
+  });
+
+  it("preserves cookie attributes and trailing instructions", () => {
+    expect(
+      redactPromptSecrets("Cookie: sid=\"demo-sid\"; a='b'，禁止写文件"),
+    ).toBe("Cookie: [redacted]，禁止写文件");
+    expect(redactPromptSecrets('Set-Cookie: sid="demo-sid"; Secure')).toBe(
       "Set-Cookie: [redacted]; Secure",
+    );
+  });
+
+  it("keeps user restrictions in sanitized titles", () => {
+    expect(
+      sanitizePromptForSessionTitle(
+        'Authorization: Basic YWxhZA==，禁止写文件\n检查 token:修复按钮，禁止写文件\nCheck token: never write outside\nCookie: sid="demo-sid"，禁止写文件',
+      ),
+    ).toBe(
+      "Authorization: Basic [redacted]，禁止写文件 检查 token:修复按钮，禁止写文件 Check token: never write outside Cookie: [redacted]，禁止写文件",
     );
   });
 
