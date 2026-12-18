@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | improve-1 | 2026-12-16 | 首轮：会话权限、Policy、人工审批、恢复确认与 Sandbox 交接 | 已合入 `main` |
 | improve-2 | 2026-12-16 | 主动切割：Auto-review 审核请求、模型上下文、静默展示与四项 P1 修复 | 已完成试用并合入 `main@02388f93`，详见[验收记录](improve-2/05-implementation-acceptance.md) |
-| improve-3 | 2026-12-17 | 复发返修与增强：方案 B′ 单层 Token 上下文、审核原文免脱敏与 L2/`curl -b` 定点修复、`medium` 推理降档与缓存断点修复 | 规划评审修订完成，待按 2 阶段实施 |
+| improve-3 | 2026-12-17 | 复发返修与增强：方案 B′ 单层 Token 上下文、审核原文免脱敏与 L2/`curl -b` 定点修复、`medium` 推理降档与缓存断点修复 | 两阶段已实施，真实审核与显式缓存通过，审批展示旁路待处理，见[验收记录](improve-3/05-implementation-acceptance.md) |
 
 第一轮确定哪些操作需要审核。第二轮落地 Auto-review 完整链路与四项 P1 修复。第三轮针对二轮中期验收暴露的脱敏误伤、跨轮裁剪与推理延迟/缓存失效问题做系统收口，不改前端 UI 和 SDK 协议。
 
@@ -40,7 +40,7 @@
 | [02 改造方案与范围](improve-3/02-optimization-plan-and-change-scope.md) | 方案 B′、审核原文免脱敏与 L2/`curl -b` 修复、单次解析 `medium` 推理降档、缓存断点与新提示词怎么分 2 阶段落地？ |
 | [03 参考项目](improve-3/03-reference-projects.md) | Codex、Claude Code、DeepSeek Harness 等项目的哪些做法值得借鉴，哪些明确不抄？ |
 | [04 测试与验收](improve-3/04-test-and-acceptance.md) | 如何用单测、集成测试、三协议序列化和真实 API 验收上下文、脱敏、缓存命中与三档延迟对比？ |
-| `05-implementation-acceptance.md` | 预留：本轮实施完成后由验收模式写入 |
+| [05 实施与验收](improve-3/05-implementation-acceptance.md) | 真实审核、显式缓存和三档对照结果如何？哪些发布条件仍未满足？ |
 
 ## 与 Sandbox 的交接
 
