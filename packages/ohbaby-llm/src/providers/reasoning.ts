@@ -351,34 +351,7 @@ function validBudget(
 function resolveReviewReasoning(
   options: ResolveRequestReasoningOptions,
 ): ResolvedReasoning {
-  // Profile validation checks unused entries too. Treat malformed downgrade
-  // entries as missing without changing the user's selected effort.
-  const modelProfiles = options.modelProfiles?.map((profile) => {
-    const cap = profile.reasoningCapabilities;
-    if (profile.model !== options.model || cap?.mode !== "effort")
-      return profile;
-    const target = reviewTarget(cap);
-    if (!target) return profile;
-    const key = mappedEffort(cap, target);
-    if (
-      !cap.efforts?.includes(key) &&
-      target !== (options.override?.effort ?? options.reasoning?.effort)
-    ) {
-      const { [target]: _invalid, ...effortMap } = cap.effortMap ?? {};
-      return { ...profile, reasoningCapabilities: { ...cap, effortMap } };
-    }
-    if (cap.wire !== "anthropic-budget") return profile;
-    const budget = ownMappedValue(cap.budgets, key);
-    if (budget === undefined || (Number.isInteger(budget) && budget > 0))
-      return profile;
-    const { [key]: _invalid, ...budgets } = cap.budgets ?? {};
-    return { ...profile, reasoningCapabilities: { ...cap, budgets } };
-  });
-  const original = {
-    ...options,
-    modelProfiles,
-    purpose: "agent-step" as const,
-  };
+  const original = { ...options, purpose: "agent-step" as const };
   const base = resolveRequestReasoning(original);
   if (
     base.mode !== "effort" ||
@@ -392,21 +365,12 @@ function resolveReviewReasoning(
   if (!target) return base;
   const order = orderedReasoningEfforts(capability);
   if (order.indexOf(base.effort) <= order.indexOf(target)) return base;
-  const effort = capability.effortMap
-    ? ownMappedValue(capability.effortMap, target)
-    : target;
-  if (
-    !effort ||
-    !order.includes(effort) ||
-    order.indexOf(effort) > order.indexOf(target)
-  )
-    return base;
   if (capability.wire === "anthropic-budget") {
-    const budgetTokens = validBudget(capability, effort, options.maxTokens);
+    const budgetTokens = validBudget(capability, target, options.maxTokens);
     if (budgetTokens === undefined) return base;
-    return Object.freeze({ ...base, effort, budgetTokens });
+    return Object.freeze({ ...base, effort: target, budgetTokens });
   }
-  return Object.freeze({ ...base, effort });
+  return Object.freeze({ ...base, effort: target });
 }
 
 export function resolveRequestReasoning(

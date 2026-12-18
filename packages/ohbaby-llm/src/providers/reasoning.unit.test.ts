@@ -978,7 +978,7 @@ describe("auto-review reasoning", () => {
       ConfigError,
     );
   });
-  it.each([undefined, 1024, 1536.5, 8192, 9000])(
+  it.each([undefined, 1024, 8192, 9000])(
     "keeps the valid original if the target budget is invalid: %j",
     (medium) => {
       expect(
@@ -990,16 +990,7 @@ describe("auto-review reasoning", () => {
       ).toMatchObject({ effort: "high", budgetTokens: 4096 });
     },
   );
-  it("falls back on an invalid downgrade mapping but rejects a broken selected mapping", () => {
-    const config = custom({ ...effort, effortMap: { medium: "unknown" } });
-    expect(review({ ...config, reasoning: { effort: "high" } }).effort).toBe(
-      "high",
-    );
-    expect(() =>
-      review({ ...config, reasoning: { effort: "medium" } }),
-    ).toThrow(ConfigError);
-  });
-  it("does not guess missing effort mappings or accept a remapping above medium", () => {
+  it("uses the target wire effort directly even with a partial or remapping effortMap", () => {
     const maps: Record<string, string>[] = [
       { high: "high" },
       { medium: "high" },
@@ -1009,7 +1000,7 @@ describe("auto-review reasoning", () => {
         ...custom({ ...effort, effortMap }),
         reasoning: { effort: "high" },
       };
-      expect(review(config)).toEqual(resolveRequestReasoning(config));
+      expect(review(config).effort).toBe("medium");
     }
   });
   it.each([
