@@ -241,7 +241,7 @@ export function resolvePromptCacheRequest(
   const capability = resolvePromptCacheStrategy(input);
   const messages = input.messages ?? [];
   const messageBoundary =
-    input.purpose === "context-summary" &&
+    (input.purpose === "context-summary" || input.purpose === "auto-review") &&
     (capability.strategy === "anthropic-explicit-last-block" ||
       capability.strategy === "anthropic-top-level-auto")
       ? messages.length - 2

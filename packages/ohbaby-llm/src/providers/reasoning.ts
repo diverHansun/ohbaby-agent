@@ -328,9 +328,91 @@ function validateWireProtocol(
     fail(`Reasoning wire ${wire} is incompatible with ${protocol}`);
 }
 
+function reviewTarget(capability: ReasoningCapabilities): string | undefined {
+  const ordered = orderedReasoningEfforts(capability);
+  if (ordered.includes("medium")) return "medium";
+  return ordered.findLast((value) => value === "low" || value === "minimal");
+}
+
+function validBudget(
+  capability: ReasoningCapabilities,
+  effort: string,
+  maxTokens: number,
+): number | undefined {
+  const budget = ownMappedValue(capability.budgets, effort);
+  return budget !== undefined &&
+    Number.isInteger(budget) &&
+    budget >= Math.max(1024, capability.minBudgetTokens ?? 1024) &&
+    budget < maxTokens
+    ? budget
+    : undefined;
+}
+
+function resolveReviewReasoning(
+  options: ResolveRequestReasoningOptions,
+): ResolvedReasoning {
+  // Profile validation checks unused entries too. Treat malformed downgrade
+  // entries as missing without changing the user's selected effort.
+  const modelProfiles = options.modelProfiles?.map((profile) => {
+    const cap = profile.reasoningCapabilities;
+    if (profile.model !== options.model || cap?.mode !== "effort")
+      return profile;
+    const target = reviewTarget(cap);
+    if (!target) return profile;
+    const key = mappedEffort(cap, target);
+    if (
+      !cap.efforts?.includes(key) &&
+      target !== (options.override?.effort ?? options.reasoning?.effort)
+    ) {
+      const { [target]: _invalid, ...effortMap } = cap.effortMap ?? {};
+      return { ...profile, reasoningCapabilities: { ...cap, effortMap } };
+    }
+    if (cap.wire !== "anthropic-budget") return profile;
+    const budget = ownMappedValue(cap.budgets, key);
+    if (budget === undefined || (Number.isInteger(budget) && budget > 0))
+      return profile;
+    const { [key]: _invalid, ...budgets } = cap.budgets ?? {};
+    return { ...profile, reasoningCapabilities: { ...cap, budgets } };
+  });
+  const original = {
+    ...options,
+    modelProfiles,
+    purpose: "agent-step" as const,
+  };
+  const base = resolveRequestReasoning(original);
+  if (
+    base.mode !== "effort" ||
+    !base.effort ||
+    ["minimal", "low", "medium"].includes(base.effort)
+  )
+    return base;
+  const { capability } = capabilitiesFor(original);
+  if (!capability) return base;
+  const target = reviewTarget(capability);
+  if (!target) return base;
+  const order = orderedReasoningEfforts(capability);
+  if (order.indexOf(base.effort) <= order.indexOf(target)) return base;
+  const effort = capability.effortMap
+    ? ownMappedValue(capability.effortMap, target)
+    : target;
+  if (
+    !effort ||
+    !order.includes(effort) ||
+    order.indexOf(effort) > order.indexOf(target)
+  )
+    return base;
+  if (capability.wire === "anthropic-budget") {
+    const budgetTokens = validBudget(capability, effort, options.maxTokens);
+    if (budgetTokens === undefined) return base;
+    return Object.freeze({ ...base, effort, budgetTokens });
+  }
+  return Object.freeze({ ...base, effort });
+}
+
 export function resolveRequestReasoning(
   options: ResolveRequestReasoningOptions,
 ): ResolvedReasoning {
+  if (options.purpose === "auto-review") return resolveReviewReasoning(options);
   let intent = mergeReasoningIntent(options.reasoning, options.override);
   if (
     options.temperature !== undefined &&
@@ -404,13 +486,8 @@ export function resolveRequestReasoning(
       `Unsupported reasoning effort ${intent.effort}; supported: ${capability.efforts?.join(", ") ?? "none"}. Configure an explicit effortMap to map strengths`,
     );
   if (capability.wire === "anthropic-budget") {
-    const budgetTokens = ownMappedValue(capability.budgets, effort);
-    if (
-      budgetTokens === undefined ||
-      !Number.isInteger(budgetTokens) ||
-      budgetTokens < Math.max(1024, capability.minBudgetTokens ?? 1024) ||
-      budgetTokens >= options.maxTokens
-    )
+    const budgetTokens = validBudget(capability, effort, options.maxTokens);
+    if (budgetTokens === undefined)
       fail(
         "Reasoning budget must be explicitly mapped, meet the minimum, and be strictly less than maxTokens",
       );

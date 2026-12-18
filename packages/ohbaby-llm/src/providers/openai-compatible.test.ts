@@ -1,3 +1,4 @@
+import { resolveReviewRequestSettings } from "../client/review-settings.js";
 import {
   createServer,
   type IncomingMessage,
@@ -113,6 +114,46 @@ describe("openai-compatible provider", () => {
           ],
         },
       ]);
+    },
+  );
+
+  it.each(["openai", "proxy"])(
+    "serializes the %s review limit and lowered effort",
+    async (id) => {
+      const baseUrl = "https://api.openai.com/v1";
+      const provider = createOpenAICompatibleProvider({
+        id,
+        baseUrl,
+        apiKey: "fixture",
+      });
+      const create = vi
+        .spyOn(provider.client.chat.completions, "create")
+        .mockResolvedValue(createChunkStream([]) as never);
+      const settings = resolveReviewRequestSettings({
+        provider,
+        config: {
+          baseUrl,
+          provider: id,
+          model: "gpt-5.2",
+          interfaceProvider: "openai-compatible",
+          maxTokens: 8192,
+          reasoning: { effort: "high" },
+        },
+      });
+      await provider.streamResponse({
+        ...settings,
+        purpose: "auto-review",
+        messages: [{ role: "user", content: "review" }],
+        promptCache: { strategy: "observe-only", reason: "test" },
+      });
+      const body = create.mock.calls[0][0];
+      expect(body).toMatchObject({
+        reasoning_effort: "medium",
+        [id === "openai" ? "max_completion_tokens" : "max_tokens"]: 4096,
+      });
+      expect(body).not.toHaveProperty(
+        id === "openai" ? "max_tokens" : "max_completion_tokens",
+      );
     },
   );
 

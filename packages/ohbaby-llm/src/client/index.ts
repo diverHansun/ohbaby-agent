@@ -50,6 +50,7 @@ export {
   providerErrorStatus,
   retryReason,
 } from "./retry.js";
+export { resolveReviewRequestSettings } from "./review-settings.js";
 export { streamResponse, resolvePreparedRequestSettings } from "./streaming.js";
 
 // Export type definitions for consumers

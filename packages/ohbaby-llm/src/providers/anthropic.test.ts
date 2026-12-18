@@ -1,3 +1,6 @@
+import { resolveReviewRequestSettings } from "../client/review-settings.js";
+import { streamResponse } from "../client/streaming.js";
+import { resolvePromptCacheRequest } from "../client/prompt-cache.js";
 import { APIUserAbortError } from "@anthropic-ai/sdk/error";
 import { Stream } from "@anthropic-ai/sdk/core/streaming";
 import type {
@@ -393,6 +396,160 @@ describe("anthropic provider", () => {
     ).toThrow(/boundary cannot split a tool roundtrip/u);
     expect(create).toHaveBeenCalledTimes(1);
   });
+
+  it("streams with the prepared review budget without revalidating high against the reduced limit", async () => {
+    const baseUrl = "https://api.anthropic.com";
+    const provider = createAnthropicProvider({
+      id: "anthropic",
+      apiKey: "fixture",
+      baseUrl,
+    });
+    const create = vi
+      .spyOn(provider.client.messages, "create")
+      .mockResolvedValue(
+        createRawStream([
+          messageStart,
+          {
+            type: "message_delta",
+            delta: {
+              container: null,
+              stop_reason: "end_turn",
+              stop_details: null,
+              stop_sequence: null,
+            },
+            usage: {
+              input_tokens: 12,
+              output_tokens: 4,
+              cache_creation_input_tokens: null,
+              cache_read_input_tokens: null,
+              output_tokens_details: null,
+              server_tool_use: null,
+            },
+          },
+          { type: "message_stop" },
+        ]),
+      );
+    const client = {
+      provider,
+      config: {
+        provider: "anthropic",
+        baseUrl,
+        model: "budget",
+        interfaceProvider: "anthropic" as const,
+        maxTokens: 8192,
+        reasoning: { effort: "high" },
+        modelProfiles: [
+          {
+            model: "budget",
+            contextWindowTokens: 128000,
+            reasoningCapabilities: {
+              mode: "effort" as const,
+              wire: "anthropic-budget" as const,
+              supportsDisabled: true,
+              efforts: ["medium", "high"],
+              budgets: { medium: 2048, high: 4096 },
+            },
+          },
+        ],
+      },
+    };
+    const preparedSettings = resolveReviewRequestSettings(client);
+    const frames = streamResponse(
+      client,
+      [{ role: "user", content: "review" }],
+      { purpose: "auto-review", preparedSettings },
+    );
+    for await (const frame of frames) {
+      if (frame.isComplete) expect(frame.finishReason).toBe("stop");
+    }
+    expect(create.mock.calls[0][0]).toMatchObject({
+      max_tokens: 4096,
+      thinking: { type: "enabled", budget_tokens: 2048 },
+    });
+  });
+
+  it.each(["https://api.anthropic.com", "https://zenmux.ai/api/anthropic/v1"])(
+    "moves the cache marker to each new review action on %s",
+    async (baseUrl) => {
+      const provider = createAnthropicProvider({
+        id: "anthropic",
+        apiKey: "fixture",
+        baseUrl,
+      });
+      const create = vi
+        .spyOn(provider.client.messages, "create")
+        .mockResolvedValue(createRawStream([]));
+      const config = {
+        provider: "anthropic",
+        baseUrl,
+        interfaceProvider: "anthropic" as const,
+        model: "claude-sonnet-4-6",
+        maxTokens: 8192,
+        reasoning: { effort: "high" },
+      };
+      const settings = resolveReviewRequestSettings({ provider, config });
+      const task = '{"userTask":"test"}';
+      const a1 = '{"tool":"bash","args":{"command":"one"}}';
+      const result = '{"status":"completed"}';
+      const a2 = '{"tool":"bash","args":{"command":"two"}}';
+      const pending = '{"pendingReview":true}';
+      for (const history of [
+        [task, a1],
+        [task, a1, result, a2],
+      ]) {
+        const messages: ModelMessage[] = [
+          { role: "system", content: "policy" },
+          ...[...history, pending].map((content) => ({
+            role: "user" as const,
+            content,
+          })),
+        ];
+        const promptCache = resolvePromptCacheRequest({
+          ...config,
+          policy: "auto",
+          purpose: "auto-review",
+          sessionId: "session",
+          messages,
+        });
+        await provider.streamResponse({
+          ...settings,
+          purpose: "auto-review",
+          messages,
+          promptCache,
+        });
+      }
+      const [first, next] = create.mock.calls.map(([body]) => body);
+      if (baseUrl === "https://api.anthropic.com")
+        expect(first).toMatchObject({
+          max_tokens: 4096,
+          thinking: { type: "adaptive" },
+          output_config: { effort: "medium" },
+        });
+      const block = (text: string, cached = false): object => ({
+        type: "text",
+        text,
+        ...(cached ? { cache_control: { type: "ephemeral" } } : {}),
+      });
+      expect(first.messages).toEqual([
+        {
+          role: "user",
+          content: [block(task), block(a1, true), block(pending)],
+        },
+      ]);
+      expect(next.messages).toEqual([
+        {
+          role: "user",
+          content: [
+            block(task),
+            block(a1),
+            block(result),
+            block(a2, true),
+            block(pending),
+          ],
+        },
+      ]);
+    },
+  );
 
   it("should convert model messages and tools to Anthropic params", async () => {
     const provider = createAnthropicProvider({

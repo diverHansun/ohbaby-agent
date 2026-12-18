@@ -16,7 +16,7 @@ import fs from "node:fs/promises";
 import {
   reviewAction,
   loadReviewMessages,
-  reviewCharacterBudget,
+  reviewTokenBudget,
 } from "../../permission/auto-review.js";
 import path from "node:path";
 import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
@@ -92,7 +92,10 @@ import {
   type DisplayReasoningOwner,
 } from "../../core/lifecycle/index.js";
 import type { ResolvedStepTools } from "../../core/lifecycle/index.js";
-import { resolvePreparedRequestSettings } from "ohbaby-llm";
+import {
+  resolvePreparedRequestSettings,
+  resolveReviewRequestSettings,
+} from "ohbaby-llm";
 import type { MessageManager } from "../../core/message/index.js";
 import {
   createToolScheduler,
@@ -741,17 +744,22 @@ export async function createUiRuntimeComposition(
           try {
             const { client, contextWindowTokens } =
               await resolveClient(rootSessionId);
+            const preparedSettings = resolveReviewRequestSettings(client);
             const messages = await loadReviewMessages(
               input,
               options.messageManager,
               subagentExecutionStore,
-              reviewCharacterBudget(contextWindowTokens),
+              reviewTokenBudget(
+                contextWindowTokens,
+                preparedSettings.maxTokens,
+              ),
             );
             return await reviewAction(
               client,
               messages,
               AbortSignal.any([signal, controller.signal]),
               rootSessionId,
+              { preparedSettings },
             );
           } finally {
             release?.();

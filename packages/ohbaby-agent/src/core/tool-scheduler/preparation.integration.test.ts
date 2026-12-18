@@ -774,16 +774,27 @@ it("reports a review budget failure without rejecting on the user's behalf or wr
   });
   scheduler.register(createWriteTool());
   const target = path.join(os.tmpdir(), crypto.randomUUID());
-  const result = await scheduler.execute({
-    ...request,
-    environment: createHostLocalEnvironment(),
-    toolName: "write",
-    params: { file_path: target, content: "blocked" },
+  const [result] = await scheduler.executeBatch({
+    observer: {
+      onCallState: vi.fn().mockResolvedValue(undefined),
+      onCallSettled: vi.fn().mockResolvedValue(undefined),
+    },
+    calls: [
+      {
+        ...request,
+        environment: createHostLocalEnvironment(),
+        toolName: "write",
+        params: { file_path: target, content: "blocked" },
+      },
+    ],
   });
-  expect(result.status).toBe("error");
-  expect(result.error?.message).toContain(
-    "Shorten the latest message or switch to Ask for approval.",
-  );
+  const reason =
+    "Auto-review context budget exceeded. Shorten the message, start a new session, or switch to Ask for approval.";
+  expect(result).toMatchObject({
+    status: "error",
+    error: { type: "ExecutionError", message: reason + " Tool not executed." },
+    execution: { review: { status: "failed", reason } },
+  });
   expect(ask).not.toHaveBeenCalled();
   await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
 });

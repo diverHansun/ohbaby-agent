@@ -28,6 +28,12 @@ describe("session prompt sanitizer", () => {
     expect(sessionTitleIntent("plain user request")).toBe("plain user request");
   });
 
+  it("does not consume the next line after an unclosed Cookie quote", () => {
+    expect(
+      redactPromptSecrets('Cookie: sid="unfinished\r\n禁止写文件 "report"'),
+    ).toContain('\r\n禁止写文件 "report"');
+  });
+
   it("redacts common secrets before sending prompt text to the title model", () => {
     const sanitized = sanitizePromptForSessionTitle(
       [

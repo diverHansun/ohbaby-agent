@@ -255,6 +255,27 @@ describe("scoped prompt cache identity", () => {
   it.each([
     ["https://api.anthropic.com", "anthropic-top-level-auto"],
     ["https://zenmux.ai/api/anthropic/v1", "anthropic-explicit-last-block"],
+  ])("locates the auto-review action boundary for %s", (baseUrl, strategy) => {
+    const review = resolvePromptCacheRequest({
+      baseUrl,
+      interfaceProvider: "anthropic",
+      policy: "auto",
+      provider: "fixture",
+      purpose: "auto-review",
+      sessionId: "session-a",
+      messages: [
+        { role: "system", content: "Stable system" },
+        { role: "user", content: "Real history" },
+        { role: "user", content: '{"tool":"bash","args":{}}' },
+        { role: "user", content: '{"pendingReview":true}' },
+      ],
+    });
+    expect(review).toMatchObject({ strategy, messageBoundary: 2 });
+  });
+
+  it.each([
+    ["https://api.anthropic.com", "anthropic-top-level-auto"],
+    ["https://zenmux.ai/api/anthropic/v1", "anthropic-explicit-last-block"],
   ])(
     "locates the summary's real historical boundary for %s",
     (baseUrl, strategy) => {

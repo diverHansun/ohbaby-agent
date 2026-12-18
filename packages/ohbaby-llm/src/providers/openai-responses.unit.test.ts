@@ -1,3 +1,4 @@
+import { resolveReviewRequestSettings } from "../client/review-settings.js";
 import OpenAI, { APIUserAbortError } from "openai";
 import type {
   ResponseOutputItem,
@@ -2003,6 +2004,31 @@ describe("Responses streamed reasoning parts", () => {
 });
 
 describe("Responses reasoning request wire", () => {
+  it("serializes the review output limit and lowered effort", async () => {
+    const { provider, create } = setup();
+    const settings = resolveReviewRequestSettings({
+      provider,
+      config: {
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-5.2",
+        interfaceProvider: "openai-responses",
+        maxTokens: 8192,
+        reasoning: { effort: "xhigh" },
+      },
+    });
+    await provider.streamResponse({
+      ...settings,
+      purpose: "auto-review",
+      messages: request.messages,
+      promptCache: request.promptCache,
+    });
+    expect(create.mock.calls[0][0]).toMatchObject({
+      reasoning: { effort: "medium" },
+      max_output_tokens: 4096,
+    });
+  });
+
   it.each(["medium", "high", "max", "disabled"])(
     "serializes resolved %s reasoning through the SDK without default temperature",
     async (mode) => {

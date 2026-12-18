@@ -51,7 +51,7 @@ export function isDefaultSessionTitle(title: string): boolean {
 }
 
 const COOKIE_PAIR =
-  /[!#$%&'*+\-.^_`|~0-9A-Za-z]+=(?:"(?:[^"\\]|\\[\s\S])*"|[\x21\x23-\x3A\x3C-\x7E])*/
+  /[!#$%&'*+\-.^_`|~0-9A-Za-z]+=(?:"(?:[^"\\\r\n]|\\[\s\S])*"|[\x21\x23-\x3A\x3C-\x7E])*/
     .source;
 const COOKIE_HEADER = new RegExp(
   String.raw`\b((?:set-)?cookie[ \t]*:[ \t]*)${COOKIE_PAIR}(?:;[ \t]*${COOKIE_PAIR})*`,

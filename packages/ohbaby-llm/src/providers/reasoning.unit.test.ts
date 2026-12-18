@@ -1,3 +1,5 @@
+import { resolveReviewRequestSettings } from "../client/review-settings.js";
+import { ConfigError } from "../config/types.js";
 import { describe, expect, it, vi } from "vitest";
 import { createInterfaceProvider } from "./index.js";
 import {
@@ -886,5 +888,172 @@ describe("extension efforts and own-property map lookups", () => {
         anthropic.streamResponse(req("anthropic-adaptive", bad)),
       ).toThrow(/Unsupported Anthropic output effort/);
     }
+  });
+});
+
+describe("auto-review reasoning", () => {
+  const review = (
+    options: ResolveRequestReasoningOptions,
+  ): ReturnType<typeof resolveRequestReasoning> =>
+    resolveRequestReasoning({ ...options, purpose: "auto-review" });
+  const budget = (
+    budgets: Record<string, number>,
+  ): ResolveRequestReasoningOptions => ({
+    ...custom({
+      ...effort,
+      wire: "anthropic-budget",
+      budgets,
+      minBudgetTokens: 1536,
+    }),
+    interfaceProvider: "anthropic",
+    reasoning: { effort: "high" },
+  });
+
+  it.each(["high", "xhigh", "max"])("lowers %s to medium", (level) => {
+    const options = custom({
+      ...effort,
+      efforts: ["low", "medium", "high", "xhigh", "max"],
+    });
+    expect(review({ ...options, reasoning: { effort: level } }).effort).toBe(
+      "medium",
+    );
+  });
+  it("uses the highest available lower tier, respecting effective effort and model order", () => {
+    expect(
+      review({
+        ...custom({ ...effort, efforts: ["high", "low"] }),
+        reasoning: { effort: "high" },
+      }).effort,
+    ).toBe("low");
+    expect(
+      review(
+        custom({ ...effort, efforts: ["high", "low"], defaultEffort: "high" }),
+      ).effort,
+    ).toBe("low");
+    expect(
+      review({
+        ...custom({
+          ...effort,
+          efforts: ["deep", "medium", "fast"],
+          effortOrder: ["fast", "medium", "deep"],
+        }),
+        reasoning: { effort: "deep" },
+      }).effort,
+    ).toBe("medium");
+    expect(
+      review({
+        ...custom({ ...effort, effortMap: { high: "low", medium: "medium" } }),
+        reasoning: { effort: "high" },
+      }).effort,
+    ).toBe("low");
+  });
+  it("keeps disabled, lower, binary and unknown configurations unchanged", () => {
+    const cases: ResolveRequestReasoningOptions[] = [
+      ...["minimal", "low", "medium"].map((level) => ({
+        ...openai,
+        model: "gpt-5",
+        reasoning: { effort: level },
+      })),
+      { ...openai, reasoning: { enabled: false, effort: "high" } },
+      { ...openai, model: "unknown" },
+      { ...openai, model: "gpt-4.1" },
+      {
+        ...custom({ mode: "binary", wire: "thinking", supportsDisabled: true }),
+        interfaceProvider: "openai-compatible",
+      },
+      {
+        ...custom({ ...effort, efforts: ["high", "max"] }),
+        reasoning: { effort: "max" },
+      },
+    ];
+    for (const options of cases)
+      expect(review(options)).toEqual(resolveRequestReasoning(options));
+  });
+  it("validates the original selection and temperature before applying the cap", () => {
+    expect(() => review({ ...openai, reasoning: { effort: "max" } })).toThrow(
+      ConfigError,
+    );
+    expect(() => review({ ...openai, temperature: 1 })).toThrow(ConfigError);
+    expect(() => review(budget({ high: 8192, medium: 2048 }))).toThrow(
+      ConfigError,
+    );
+  });
+  it.each([undefined, 1024, 1536.5, 8192, 9000])(
+    "keeps the valid original if the target budget is invalid: %j",
+    (medium) => {
+      expect(
+        review(
+          budget(
+            medium === undefined ? { high: 4096 } : { high: 4096, medium },
+          ),
+        ),
+      ).toMatchObject({ effort: "high", budgetTokens: 4096 });
+    },
+  );
+  it("falls back on an invalid downgrade mapping but rejects a broken selected mapping", () => {
+    const config = custom({ ...effort, effortMap: { medium: "unknown" } });
+    expect(review({ ...config, reasoning: { effort: "high" } }).effort).toBe(
+      "high",
+    );
+    expect(() =>
+      review({ ...config, reasoning: { effort: "medium" } }),
+    ).toThrow(ConfigError);
+  });
+  it("does not guess missing effort mappings or accept a remapping above medium", () => {
+    const maps: Record<string, string>[] = [
+      { high: "high" },
+      { medium: "high" },
+    ];
+    for (const effortMap of maps) {
+      const config = {
+        ...custom({ ...effort, effortMap }),
+        reasoning: { effort: "high" },
+      };
+      expect(review(config)).toEqual(resolveRequestReasoning(config));
+    }
+  });
+  it.each([
+    [8192, 4096, 2048, 4096],
+    [12000, 8192, 6000, 7024],
+    [2000, 1900, 1800, 2000],
+  ])(
+    "prepares one immutable review with max=%i, high=%i, medium=%i and output=%i",
+    (maxTokens, high, medium, expected) => {
+      const config = Object.freeze({ ...budget({ high, medium }), maxTokens });
+      const provider = createInterfaceProvider({
+        id: "fixture",
+        apiKey: "fixture",
+        baseUrl: config.baseUrl,
+        interfaceProvider: "anthropic",
+      });
+      const settings = resolveReviewRequestSettings({ config, provider });
+      expect(settings).toMatchObject({
+        model: config.model,
+        maxTokens: expected,
+        reasoning: { effort: "medium", budgetTokens: medium },
+      });
+      expect(settings).not.toHaveProperty("temperature");
+      expect(config.reasoning).toEqual({ effort: "high" });
+      expect(resolveRequestReasoning(config).budgetTokens).toBe(high);
+    },
+  );
+  it("preserves an explicit zero temperature and caps small non-reasoning outputs", () => {
+    const config = {
+      ...openai,
+      model: "gpt-4.1",
+      temperature: 0,
+      maxTokens: 1100,
+    };
+    const provider = createInterfaceProvider({
+      id: "fixture",
+      apiKey: "fixture",
+      baseUrl: config.baseUrl,
+      interfaceProvider: config.interfaceProvider,
+    });
+    expect(resolveReviewRequestSettings({ provider, config })).toMatchObject({
+      temperature: 0,
+      maxTokens: 1100,
+      reasoning: { mode: "none" },
+    });
   });
 });

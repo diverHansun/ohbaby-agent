@@ -488,9 +488,7 @@ describe("TUI main chain with real in-process backend", () => {
         provider: {
           ...base.provider,
           async streamResponse(request) {
-            if (
-              JSON.stringify(request).includes("output the single word ALLOW")
-            ) {
+            if (request.purpose === "auto-review") {
               reviewStarted = true;
               await gate;
             }
