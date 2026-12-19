@@ -448,6 +448,76 @@ describe("ShellJobRegistry", () => {
     },
   );
 
+  it("preserves session, scope and binding checks when controlling a job from a sibling workspace", async () => {
+    const store = new InMemoryShellJobStore();
+    const daemonJobOwners: NonNullable<
+      ShellJobRegistryOptions["daemonJobOwners"]
+    > = new Map();
+    const child = new FakeChild();
+    const killTree = vi.fn((): void => child.emitExit(null, "SIGTERM"));
+    const owner = new ShellJobRegistry({
+      store,
+      ownerId: "a",
+      daemonJobOwners,
+      killTree,
+      probeTree: () => child.treeState,
+    });
+    const peer = new ShellJobRegistry({
+      store,
+      ownerId: "b",
+      daemonJobOwners,
+      killTree: vi.fn(),
+    });
+    const foreign = new ShellJobRegistry({
+      store,
+      ownerId: "c",
+      daemonJobOwners: new Map(),
+      killTree: vi.fn(),
+    });
+    try {
+      const { jobId } = await startJob(owner, child, 10000, "session", "scope");
+      child.stdout.emit("data", Buffer.from("live output"));
+      expect(peer.getCurrentRecord(jobId, "session", "scope").source).toBe(
+        "live",
+      );
+      expect(foreign.getCurrentRecord(jobId, "session", "scope").source).toBe(
+        "saved",
+      );
+      await expect(peer.kill(jobId, "other", "scope")).rejects.toThrow(
+        "unavailable",
+      );
+      await expect(
+        peer.stopForUser(jobId, "session", undefined),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        peer.stopForUser(jobId, "session", "scope", () => {
+          throw new Error("binding changed");
+        }),
+      ).rejects.toThrow("binding changed");
+      expect(killTree).not.toHaveBeenCalled();
+      const task = createTaskTool(peer);
+      const caller = context("session", "scope");
+      const output = await task.execute(
+        { action: "output", job_id: jobId },
+        caller,
+      );
+      expect(output.output).toContain("live output");
+      const stopped = await task.execute(
+        { action: "stop", job_id: jobId },
+        caller,
+      );
+      expect(stopped.metadata).toMatchObject({
+        status: "cancelled",
+        stopResult: "requested",
+      });
+      expect(killTree).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(daemonJobOwners.size).toBe(0));
+      expect(store.get(jobId)?.ownerId).toBe("a");
+    } finally {
+      await Promise.all([peer.dispose(), owner.dispose(), foreign.dispose()]);
+    }
+  });
+
   it("reports accepted only for the stop that starts cleanup", async () => {
     const child = new FakeChild();
     let stopped = false;
