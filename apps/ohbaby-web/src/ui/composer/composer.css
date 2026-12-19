@@ -197,6 +197,7 @@
 }
 
 .ohb-composer-input {
+  container: composer / inline-size;
   align-items: stretch;
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -483,6 +484,34 @@
 .ohb-composer-bar-spacer {
   flex: 1;
   min-width: 0;
+}
+
+/* With both side panels open the desktop composer can be narrower than a
+   phone. Keep the permission and workspace together, then the model and send. */
+@media (min-width: 640px) {
+  @container composer (max-width: 445px) {
+    .ohb-composer-bar:has(> .ohb-workspace-picker):has(> .ohb-model-button) {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+    }
+
+    .ohb-composer-bar:has(> .ohb-model-button) > .ohb-workspace-picker {
+      grid-column: 3 / -1;
+      justify-self: start;
+      max-width: 100%;
+    }
+
+    .ohb-composer-bar:has(> .ohb-workspace-picker):has(> .ohb-model-button)
+      > .ohb-composer-bar-spacer {
+      display: none;
+    }
+
+    .ohb-composer-bar:has(> .ohb-workspace-picker) > .ohb-model-button {
+      grid-column: 1 / -2;
+      justify-self: end;
+      max-width: 100%;
+    }
+  }
 }
 
 .ohb-composer-feedback {
