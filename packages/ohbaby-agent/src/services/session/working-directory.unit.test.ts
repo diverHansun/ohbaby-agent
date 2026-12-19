@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   isSessionDirectoryCaseInsensitivePlatform,
   normalizeSessionDirectory,
+  resolveSessionWorkspaceBinding,
   sameSessionDirectory,
 } from "./working-directory.js";
 
@@ -60,3 +61,22 @@ it("requires matching current, pending and primary folders and compares addition
     false,
   );
 });
+
+it("preserves the filesystem root and never matches an absent directory", () => {
+  expect(sameSessionDirectory("/", "/")).toBe(true);
+  expect(sameSessionDirectory(undefined, "/")).toBe(false);
+});
+it.skipIf(process.platform === "win32")(
+  "distinguishes literal backslashes from nesting when moving and reusing sessions",
+  () => {
+    const current = {
+      workingDirectory: "/repo/a\\b",
+      workspaceDirectory: "/repo/a\\b",
+    };
+    expect(resolveSessionWorkspaceBinding(current, "/repo/a/b")).toEqual({
+      workspaceDirectory: "/repo/a/b",
+      pendingWorkingDirectory: "/repo/a/b",
+    });
+    expect(matchesInitialWorkspaces(current, "/repo/a/b")).toBe(false);
+  },
+);

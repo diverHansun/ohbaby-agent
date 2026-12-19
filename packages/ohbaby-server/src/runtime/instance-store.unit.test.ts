@@ -89,6 +89,22 @@ describe("resolveWorkspaceScope", () => {
     );
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps a trailing space in the selected directory name",
+    async () => {
+      const base = await mkdtemp(join(tmpdir(), "ohbaby-spaces-"));
+      cleanupDirs.push(base);
+      const name = join(base, "pkg");
+      await mkdir(name);
+      await expect(resolveWorkspaceScope(name + " ")).rejects.toMatchObject({
+        code: "directory-unavailable",
+      });
+      await mkdir(name + " ");
+      expect(await resolveWorkspaceScope(name + " ")).toBe(
+        (await realpath(name)) + " ",
+      );
+    },
+  );
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "rejects a readable directory without search permission",
     async () => {

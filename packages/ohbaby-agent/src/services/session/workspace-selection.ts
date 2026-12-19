@@ -1,6 +1,6 @@
 import { isDefaultDirectory } from "../../paths/default-directory.js";
 import type { Session } from "./types.js";
-import { isSessionDirectoryCaseInsensitivePlatform } from "./working-directory.js";
+import { normalizeSessionDirectory as workspaceKey } from "./working-directory.js";
 
 export interface WorkspaceSelection {
   readonly workspaceDirectory: string | null;
@@ -17,13 +17,6 @@ export class DefaultDirectoryNotWorkspaceError extends Error {
     super(`The default directory cannot be used as a workspace: ${directory}`);
     this.name = "DefaultDirectoryNotWorkspaceError";
   }
-}
-
-// Inputs are already real paths. A backslash can be a literal POSIX filename character.
-function workspaceKey(directory: string): string {
-  return isSessionDirectoryCaseInsensitivePlatform()
-    ? directory.toLowerCase()
-    : directory;
 }
 
 function assertHasPrimary(selection: WorkspaceSelection): void {
@@ -137,6 +130,6 @@ export function matchesInitialWorkspaces(
   if (!samePrimary(primary, expected)) return false;
   const actual = session.additionalWorkspaceDirectories ?? [];
   if (actual.length !== additional.length) return false;
-  const selected = new Set(actual.map(workspaceKey));
+  const selected = new Set(actual.map((entry) => workspaceKey(entry)));
   return additional.every((entry) => selected.has(workspaceKey(entry)));
 }

@@ -20,10 +20,9 @@ export class WorkspaceScopeError extends Error {
 }
 
 export async function resolveWorkspaceScope(
-  directory: string,
+  requestedDirectory: string,
 ): Promise<string> {
-  const requestedDirectory = directory.trim();
-  if (requestedDirectory.length === 0) {
+  if (requestedDirectory.trim().length === 0) {
     throw new WorkspaceScopeError(
       "directory-required",
       "x-ohbaby-directory is required",
