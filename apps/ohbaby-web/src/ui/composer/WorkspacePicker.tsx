@@ -32,11 +32,6 @@ export function WorkspacePicker(props: {
     >
       <Folder aria-hidden="true" size={14} />
       <span className="ohb-workspace-picker-name">{label}</span>
-      {more.length > 0 ? (
-        <span className="ohb-workspace-picker-more">
-          +{String(more.length)}
-        </span>
-      ) : null}
     </button>
   );
 }

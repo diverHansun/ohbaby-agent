@@ -66,8 +66,8 @@
   animation-delay: 110ms;
 }
 
-/* The chat's folders, next to the permission control and styled like it. A
-   narrow row shortens the name; the count always stays readable. */
+/* The chat's primary folder, next to the permission control and styled like
+   it. A narrow row shortens the name. */
 .ohb-workspace-picker {
   align-items: center;
   background: transparent;
@@ -96,10 +96,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ohb-workspace-picker-more {
-  flex: none;
 }
 
 .ohb-workspace-picker:not(:disabled):hover {

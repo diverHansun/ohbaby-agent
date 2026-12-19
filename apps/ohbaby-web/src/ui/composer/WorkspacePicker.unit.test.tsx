@@ -38,9 +38,9 @@ describe("WorkspacePicker", () => {
   it.each([
     { primary: null, additional: [], label: "Choose workspaces" },
     { primary: "/w/a", additional: [], label: "a" },
-    { primary: "/w/a", additional: ["/w/b"], label: "a+1" },
+    { primary: "/w/a", additional: ["/w/b"], label: "a" },
   ])(
-    "opens the same dialog directly for $label",
+    "shows only $label and opens the dialog for $primary with $additional",
     ({ primary, additional, label }) => {
       const onEdit = vi.fn();
       const button = render(

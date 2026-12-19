@@ -107,6 +107,11 @@
   outline: none;
 }
 
+/* No native blue clear button; Escape clears the query. */
+.ohb-workspaces-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .ohb-workspaces-search:focus-within {
   color: var(--text);
 }
