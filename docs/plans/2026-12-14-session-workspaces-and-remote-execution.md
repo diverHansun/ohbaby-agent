@@ -115,7 +115,7 @@ flowchart TD
 | --- | --- |
 | [`execution-environment`](../problem-lists/2026-12-15-execution-environment/README.md) | 阶段 1，工具执行环境、工具调度和现有工具改造 |
 | `permission-sandbox` | 阶段 2，统一讨论权限和沙箱的职责，分别实施、联合验收 |
-| [`session-multi-workspace`](../problem-lists/2026-12-18-session-multi-workspace/README.md) | 阶段 3，会话归属、本地附加目录与授权。后端设计和前端交互用例分开记录 |
+| [`session-multi-workspace`](../problem-lists/2026-12-18-session-multi-workspace/README.md) | 阶段 3，会话归属、本地附加目录与授权。[本地多工作区验收记录](../problem-lists/2026-12-18-session-multi-workspace/improve-1/05-implementation-acceptance.md) |
 | `remote-workspace-integration` | 阶段 6、7，跨设备执行、服务端与 SDK 接口、Web 和 TUI 接入 |
 
 每轮按以下顺序编写并确认文档。开发按 02 实施、按 04 自测，完成后独立验收并写入 05。

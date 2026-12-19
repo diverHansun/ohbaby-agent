@@ -1,8 +1,8 @@
 # 会话多工作区 · 本地目录
 
-[总计划阶段 3](../../plans/2026-12-14-session-workspaces-and-remote-execution.md) · 第 1 轮 `improve-1` · 2026-12-18 开始。规划文档已完成，等待审查，尚未实施。
+[总计划阶段 3](../../plans/2026-12-14-session-workspaces-and-remote-execution.md) · 第 1 轮 `improve-1` · 2026-12-18 开始。2026-12-19 已合入本地 `main`，见[实施验收](improve-1/05-implementation-acceptance.md)。
 
-一个会话需要同时修改多个本地仓库。工具执行环境和权限检查已经能表达多个目录，本轮要让会话保存用户的选择，并让工具、子代理和文件恢复使用同一份授权范围。
+一个会话可以同时修改多个本地仓库。会话保存主目录和附加目录，工具、子代理和文件恢复按当前选择检查权限。
 
 ## 本轮文档
 
@@ -18,8 +18,8 @@
 | [02 改造方案](improve-1/02-optimization-plan-and-change-scope.md) | 分阶段的改动、接口字段、兼容和回滚 |
 | [03 参考项目](improve-1/03-reference-projects.md) | Codex、Kimi Code 和 Pi 的做法，以及采用和不采用的理由 |
 | [04 测试与验收](improve-1/04-test-and-acceptance.md) | 基线、各阶段场景和通过标准 |
-| 05 实施验收 | 实施完成后编写，目前不存在 |
+| [05 实施验收](improve-1/05-implementation-acceptance.md) | 分阶段测试、Web 截图、真实模型操作和已知限制 |
 
-建议按 00、01、02、04 的顺序阅读，其余文档在需要细节时查阅。规则以 00 为准，实施以 02 和 04 为准，实施完成后独立编写 `05-implementation-acceptance.md`。
+建议按 00、01、02、04 的顺序阅读，其余文档在需要细节时查阅。规则以 00 为准，实施范围见 02，验收标准和结果见 04、05。
 
 本轮包含本地目录的会话规则、`ohbaby serve`、普通 TUI 的执行行为和 Web 界面。TUI 的选择界面、SSH 和远程执行器不在本轮。
