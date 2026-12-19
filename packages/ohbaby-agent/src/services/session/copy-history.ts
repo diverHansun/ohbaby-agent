@@ -302,15 +302,16 @@ export function copySessionHistory(
 
   tx.prepare(
     `
-    INSERT INTO session (id, project_id, working_directory, workspace_directory, pending_working_directory,
+    INSERT INTO session (id, project_id, working_directory, workspace_directory, additional_workspace_directories, pending_working_directory,
       agent, title, status, parent_id, created_at, updated_at, message_count, last_message_at, data)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?)
   `,
   ).run(
     sessionId,
     source.project_id,
     source.working_directory,
     source.workspace_directory,
+    source.additional_workspace_directories,
     source.pending_working_directory,
     source.agent,
     input.title,

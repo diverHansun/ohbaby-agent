@@ -78,6 +78,7 @@ export const schema = {
     projectId: "project_id",
     workingDirectory: "working_directory",
     workspaceDirectory: "workspace_directory",
+    additionalWorkspaceDirectories: "additional_workspace_directories",
     pendingWorkingDirectory: "pending_working_directory",
     agent: "agent",
     parentId: "parent_id",

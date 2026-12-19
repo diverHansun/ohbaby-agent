@@ -58,8 +58,16 @@ export function restoreArchivedSession(
       ? session.pendingWorkingDirectory
       : (workspace ?? input.defaultDirectory);
     db.prepare(
-      `UPDATE session SET workspace_directory = ?, pending_working_directory = ?, status = 'active', updated_at = ? WHERE id = ?`,
-    ).run(workspace ?? null, pending ?? null, input.now, sessionId);
+      `UPDATE session SET workspace_directory = ?,
+       additional_workspace_directories = CASE WHEN ? IS NULL THEN NULL ELSE additional_workspace_directories END,
+       pending_working_directory = ?, status = 'active', updated_at = ? WHERE id = ?`,
+    ).run(
+      workspace ?? null,
+      workspace ?? null,
+      pending ?? null,
+      input.now,
+      sessionId,
+    );
     const restored = readSessionRow(db, sessionId);
     if (!restored)
       throw new SessionArchiveError("SESSION_NOT_FOUND", sessionId);

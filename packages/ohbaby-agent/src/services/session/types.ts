@@ -63,6 +63,7 @@ export interface Session extends SessionSettings {
   readonly workingDirectory: string;
   /** Sidebar workspace; absent means the session has no workspace. */
   readonly workspaceDirectory?: string;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   /** Execution directory for the next turn after a workspace change. */
   readonly pendingWorkingDirectory?: string;
   readonly title: string;
@@ -90,6 +91,7 @@ export interface MessageCleaner {
 }
 
 export interface CreateSessionOptions extends SessionSettings {
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id?: string;
   readonly title?: string;
   readonly agentName?: string;
@@ -126,6 +128,7 @@ export interface RemoveSessionOptions {
 }
 
 export interface EnsureRootSessionInput extends SessionSettings {
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id: string;
   readonly agentName: string;
   readonly workingDirectory: string;

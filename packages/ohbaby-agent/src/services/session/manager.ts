@@ -92,6 +92,15 @@ function createSessionRecord(input: {
     permissionLevel: input.options.permissionLevel,
     workingDirectory: input.directory,
     ...(workspaceDirectory === undefined ? {} : { workspaceDirectory }),
+    ...(!input.parent &&
+    workspaceDirectory &&
+    input.options.additionalWorkspaceDirectories?.length
+      ? {
+          additionalWorkspaceDirectories: [
+            ...input.options.additionalWorkspaceDirectories,
+          ],
+        }
+      : {}),
     title: input.options.title ?? defaultTitle(input.now),
     agentName: input.options.agentName ?? DEFAULT_AGENT_NAME,
     createdAt: input.now,
@@ -188,6 +197,7 @@ export function createSessionManager(
 
       return create(input.workingDirectory, {
         agentName: input.agentName,
+        additionalWorkspaceDirectories: input.additionalWorkspaceDirectories,
         id: input.id,
         title: input.title,
         executionMode: input.executionMode,
