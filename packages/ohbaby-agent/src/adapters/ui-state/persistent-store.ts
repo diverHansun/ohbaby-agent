@@ -379,6 +379,9 @@ function sessionToUiSession(input: {
           : message,
       ),
     workingDirectory: input.session.workingDirectory,
+    workspaceDirectory: input.session.workspaceDirectory ?? null,
+    additionalWorkspaceDirectories:
+      input.session.additionalWorkspaceDirectories,
     executionMode: input.session.executionMode ?? "auto",
     permissionLevel: input.session.permissionLevel ?? "default",
     reasoning: normalizeSessionReasoning(input.session.reasoning),
@@ -651,6 +654,7 @@ export function createPersistentUiStateStore(
         executionMode: session.executionMode ?? "auto",
         permissionLevel: session.permissionLevel ?? "default",
         workspaceDirectory: session.workspaceDirectory ?? null,
+        additionalWorkspaceDirectories: session.additionalWorkspaceDirectories,
         id: session.id,
         title: session.title,
         ...(session.sideChat ? { isSideChat: true } : {}),

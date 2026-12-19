@@ -573,17 +573,26 @@ export function createOpenApiDocument(
     schema,
   });
   const fileRoot = { type: "string", enum: ["workspace", "session"] };
+  const fileWorkspace = {
+    type: "string",
+    minLength: 1,
+    description:
+      "Absolute path of a selected workspace. Only valid with root=workspace. Defaults to the primary directory.",
+  };
   const fileParameters = [
     ...filesBinding,
     fileQuery("fileGeneration", string, true),
   ];
-  const jsonBody = (properties: Record<string, unknown>) => ({
+  const jsonBody = (
+    properties: Record<string, unknown>,
+    required = Object.keys(properties),
+  ): Record<string, unknown> => ({
     required: true,
     content: {
       "application/json": {
         schema: {
           type: "object",
-          required: Object.keys(properties),
+          required,
           properties,
         },
       },
@@ -869,6 +878,15 @@ export function createOpenApiDocument(
     },
   };
 
+  const workspaceProperties = {
+    workspaceDirectory: { type: ["string", "null"] },
+    additionalWorkspaceDirectories: { type: "array", items: string },
+  };
+  const initialWorkspaces = {
+    type: "object",
+    properties: workspaceProperties,
+    required: Object.keys(workspaceProperties),
+  };
   const promptRoute = (imageUpload: boolean): Record<string, unknown> => ({
     post: {
       requestBody: {
@@ -881,6 +899,7 @@ export function createOpenApiDocument(
                 ? ["text", "clientRequestId", "images"]
                 : ["text", "clientRequestId"],
               properties: {
+                initialWorkspaces,
                 text: imageUpload ? string : { type: "string", minLength: 1 },
                 ...(imageUpload
                   ? {
@@ -1362,6 +1381,7 @@ export function createOpenApiDocument(
               },
             },
           },
+          requestBody: jsonBody({ initialWorkspaces }, []),
           summary: "Execute a slash command invocation",
         },
       },
@@ -1946,7 +1966,8 @@ export function createOpenApiDocument(
           responses: {
             ...fileErrors,
             "200": {
-              description: "UiSessionFileScope and X-Ohbaby-File-Generation",
+              description:
+                "UiSessionFileScope with workspaceDirectory, additionalWorkspaceDirectories and X-Ohbaby-File-Generation",
             },
             "409": { description: "Session binding changed" },
           },
@@ -1958,6 +1979,7 @@ export function createOpenApiDocument(
           parameters: [
             ...fileParameters,
             fileQuery("root", fileRoot),
+            fileQuery("workspace", fileWorkspace),
             fileQuery("dir", string),
           ],
           summary:
@@ -1971,7 +1993,7 @@ export function createOpenApiDocument(
             },
             "409": {
               description:
-                "Workspace unbound, or session or file generation changed",
+                "WORKSPACE_NOT_SELECTED, WORKSPACE_NOT_BOUND, or session or file generation changed",
             },
           },
         },
@@ -1982,6 +2004,7 @@ export function createOpenApiDocument(
           parameters: [
             ...fileParameters,
             fileQuery("root", fileRoot),
+            fileQuery("workspace", fileWorkspace),
             fileQuery("path", string),
             fileQuery("absolutePath", string),
             fileQuery("download", { enum: ["1"] }),
@@ -1991,13 +2014,19 @@ export function createOpenApiDocument(
             "Pass the client binding and fileGeneration. Use a root and relative path, or absolutePath on a loopback listener.",
           responses: {
             ...fileErrors,
-            "200": { description: "JSON preview, raster image, or attachment" },
+            "200": {
+              description:
+                "JSON preview with workspace, raster image or attachment with percent-encoded X-Ohbaby-File-Workspace for workspace files",
+            },
             "403": {
               description:
                 "System access denied, path outside the selected root, or absolutePath used on a non-loopback listener",
             },
             "404": { description: "File not found" },
-            "409": { description: "Session or file generation changed" },
+            "409": {
+              description:
+                "WORKSPACE_NOT_SELECTED, WORKSPACE_NOT_BOUND, or session or file generation changed",
+            },
             "413": { description: "Download exceeds 200 MiB" },
           },
         },
@@ -2014,7 +2043,11 @@ export function createOpenApiDocument(
               items: {
                 type: "object",
                 required: ["root", "dir"],
-                properties: { root: fileRoot, dir: string },
+                properties: {
+                  root: fileRoot,
+                  dir: string,
+                  workspace: fileWorkspace,
+                },
               },
             },
           }),
@@ -2049,6 +2082,7 @@ export function createOpenApiDocument(
                   required: ["target"],
                   properties: {
                     root: fileRoot,
+                    workspace: fileWorkspace,
                     path: string,
                     absolutePath: string,
                     target: { enum: ["vscode", "grok-build", "reveal"] },
@@ -2056,7 +2090,11 @@ export function createOpenApiDocument(
                   if: { required: ["absolutePath"] },
                   then: {
                     not: {
-                      anyOf: [{ required: ["root"] }, { required: ["path"] }],
+                      anyOf: [
+                        { required: ["root"] },
+                        { required: ["path"] },
+                        { required: ["workspace"] },
+                      ],
                     },
                   },
                   else: { required: ["root", "path"] },
@@ -2077,7 +2115,10 @@ export function createOpenApiDocument(
               description:
                 "Listener is not loopback, system access is denied, or path lies outside the selected root",
             },
-            "409": { description: "Session or file generation changed" },
+            "409": {
+              description:
+                "WORKSPACE_NOT_SELECTED, WORKSPACE_NOT_BOUND, or session or file generation changed",
+            },
           },
         },
       },
@@ -2086,9 +2127,7 @@ export function createOpenApiDocument(
           summary: "Move the session to a workspace or detach it",
           security: [{ daemonBearer: [] }],
           parameters: [sessionIdParameter],
-          requestBody: jsonBody({
-            workspaceDirectory: { type: ["string", "null"] },
-          }),
+          requestBody: jsonBody(workspaceProperties, ["workspaceDirectory"]),
           responses: {
             "200": { description: "Session and its new Files generation" },
             "400": { description: "Invalid workspace directory or JSON" },
@@ -2110,7 +2149,8 @@ export function createOpenApiDocument(
           responses: {
             "409": { description: "SESSION_NOT_ROOT" },
             "200": {
-              description: "UiSessionActiveOwner, including activeRun or null",
+              description:
+                "UiSessionActiveOwner including activeRun or null, workspaceDirectory, additionalWorkspaceDirectories and unavailableWorkspaceDirectories",
             },
             "401": { description: "Unauthorized" },
             "404": { description: "SESSION_NOT_FOUND" },

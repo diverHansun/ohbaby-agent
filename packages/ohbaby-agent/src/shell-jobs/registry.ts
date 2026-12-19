@@ -131,6 +131,8 @@ export interface ShellJobRegistryOptions {
   readonly outputDrainMs?: number;
   readonly maxOutputBytes?: number;
   readonly store?: ShellJobStore;
+  /** Live handles shared only among workspace instances of one daemon. */
+  readonly daemonJobOwners?: Map<string, ShellJobRegistry>;
   readonly ownerId?: string;
   readonly readProcessIdentity?: (pid: number) => Promise<ProcessIdentity>;
   readonly createJobId?: () => string;
@@ -327,6 +329,7 @@ export class ShellJobRegistry {
     }
     const job = this.newJob(jobId, input, handle);
     this.jobs.set(job.jobId, job);
+    this.options.daemonJobOwners?.set(job.jobId, this);
     this.persist(job, {
       ...this.outputFilePatch(job),
       status: "running",
@@ -677,6 +680,14 @@ export class ShellJobRegistry {
     );
   }
 
+  /** Resolve only from persisted identity. The owner still checks session and scope. */
+  livePeer(record: ShellJobRecord): ShellJobRegistry | undefined {
+    const owner = this.options.daemonJobOwners?.get(record.jobId);
+    return owner && owner !== this && owner.options.ownerId === record.ownerId
+      ? owner
+      : undefined;
+  }
+
   /** Raw live facts for backend readers; tool-formatted output is deliberately separate. */
   getCurrentRecord(
     jobId: string,
@@ -689,6 +700,8 @@ export class ShellJobRegistry {
     readonly cleanupReason?: string;
   } {
     const record = this.getOwnedRecord(jobId, sessionId, contextScopeId);
+    const peer = this.livePeer(record);
+    if (peer) return peer.getCurrentRecord(jobId, sessionId, contextScopeId);
     const job = this.jobs.get(jobId);
     const sampledAt = Date.now();
     if (!job) return { record, source: "saved", sampledAt };
@@ -1116,6 +1129,8 @@ export class ShellJobRegistry {
     contextScopeId?: string,
   ): Promise<ShellJobSnapshot> {
     const record = this.getOwnedRecord(jobId, sessionId, contextScopeId);
+    const peer = this.livePeer(record);
+    if (peer) return peer.output(jobId, sessionId, input, contextScopeId);
     const job = this.jobs.get(jobId);
     const ready = (): boolean =>
       job
@@ -1215,7 +1230,10 @@ export class ShellJobRegistry {
   ): Promise<{ outcome: "accepted" | "already-terminal" }> {
     const job = this.jobs.get(jobId);
     if (!job) {
-      this.getOwnedRecord(jobId, sessionId, contextScopeId);
+      const record = this.getOwnedRecord(jobId, sessionId, contextScopeId);
+      const peer = this.livePeer(record);
+      if (peer)
+        return peer.stopForUser(jobId, sessionId, contextScopeId, beforeAccept);
       if (!this.options.recovery) {
         beforeAccept?.();
         return { outcome: "already-terminal" };
@@ -1278,6 +1296,8 @@ export class ShellJobRegistry {
           : "cleanup_pending";
     } else {
       let record = this.getOwnedRecord(jobId, sessionId, contextScopeId);
+      const peer = this.livePeer(record);
+      if (peer) return peer.kill(jobId, sessionId, contextScopeId, stopReason);
       let accepted = false;
       if (record.trackingReleasedAt === null && this.options.recovery) {
         await this.options.recovery.assertCanManage(jobId);
@@ -1592,6 +1612,7 @@ export class ShellJobRegistry {
             });
           }
           this.jobs.delete(job.jobId);
+          this.options.daemonJobOwners?.delete(job.jobId);
           for (const resolve of job.confirmationWaiters ?? []) resolve();
           job.confirmationWaiters?.clear();
         }

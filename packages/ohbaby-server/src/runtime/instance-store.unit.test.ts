@@ -89,6 +89,22 @@ describe("resolveWorkspaceScope", () => {
     );
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps a trailing space in the selected directory name",
+    async () => {
+      const base = await mkdtemp(join(tmpdir(), "ohbaby-spaces-"));
+      cleanupDirs.push(base);
+      const name = join(base, "pkg");
+      await mkdir(name);
+      await expect(resolveWorkspaceScope(name + " ")).rejects.toMatchObject({
+        code: "directory-unavailable",
+      });
+      await mkdir(name + " ");
+      expect(await resolveWorkspaceScope(name + " ")).toBe(
+        (await realpath(name)) + " ",
+      );
+    },
+  );
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "rejects a readable directory without search permission",
     async () => {
@@ -107,16 +123,34 @@ describe("resolveWorkspaceScope", () => {
     },
   );
 
-  it("canonicalizes a nested directory to its git root", async () => {
+  it("isolates sibling workspaces in one Git repository", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohbaby-workspace-"));
     cleanupDirs.push(root);
     const nested = join(root, "packages", "app");
     await mkdir(join(root, ".git"));
     await mkdir(nested, { recursive: true });
 
-    await expect(resolveWorkspaceScope(nested)).resolves.toBe(
-      await resolveWorkspaceScope(root),
+    const sibling = join(root, "packages", "sdk");
+    await mkdir(sibling);
+    const create = vi.fn((directory: string) =>
+      Promise.resolve({
+        directory,
+        dispose: vi.fn(),
+      }),
     );
+    const store = new InstanceStore({
+      resolveScope: resolveWorkspaceScope,
+      create,
+    });
+    const [app, sdk, sameApp] = await Promise.all([
+      store.load(nested),
+      store.load(sibling),
+      store.load(nested),
+    ]);
+    expect(app).toBe(sameApp);
+    expect(app.directory).toBe(await realpath(nested));
+    expect(sdk.directory).toBe(await realpath(sibling));
+    expect(create).toHaveBeenCalledTimes(2);
   });
 
   it("keeps symlink and real workspace requests on the same backend", async () => {

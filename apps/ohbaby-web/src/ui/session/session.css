@@ -62,49 +62,72 @@
   animation-delay: 40ms;
 }
 
-.ohb-draft-hero > :nth-child(3) {
-  animation-delay: 80ms;
-}
-
 .ohb-main-body-empty .ohb-composer-hero .ohb-composer-input {
   animation-delay: 110ms;
 }
 
-.ohb-workspace-slot {
+/* The chat's folders, next to the permission control and styled like it. A
+   narrow row shortens the name; the count always stays readable. */
+.ohb-workspace-picker {
   align-items: center;
   background: transparent;
   border: 0;
   border-radius: var(--radius-pill);
   color: var(--text-muted);
   display: inline-flex;
+  flex: 0 1 auto;
   font-size: 13px;
-  gap: 6px;
-  max-width: min(420px, 80vw);
-  min-height: 28px;
-  padding: 0 12px;
+  gap: 5px;
+  height: 28px;
+  max-width: 260px;
+  min-width: 0;
+  padding: 0 11px 0 9px;
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
 }
 
-.ohb-workspace-slot > span {
+.ohb-workspace-picker svg {
+  color: var(--text-dim);
+  flex: none;
+}
+
+.ohb-workspace-picker-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-button.ohb-workspace-slot:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text);
+.ohb-workspace-picker-more {
+  flex: none;
 }
 
-/* Workspace names are paths; a monospace face keeps them recognizable (03 §4.2). */
-.ohb-workspace-picker > span {
-  font-family: var(--font-mono);
+.ohb-workspace-picker:not(:disabled):hover,
+.ohb-workspace-picker[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .ohb-workspace-picker:disabled {
   opacity: 0.6;
 }
 
-/* Only the workspaces scroll; No workspace and Open folder… stay in reach.
+/* Phones: the folder icon alone; its accessible name has the rest. */
+@media (max-width: 639px) {
+  .ohb-workspace-picker {
+    flex: none;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+    width: 44px;
+  }
+
+  .ohb-workspace-picker > span {
+    display: none;
+  }
+}
+
+/* Only the workspaces scroll; No workspace and the actions stay in reach.
    Seven and a half rows (WorkspacePicker VISIBLE_ROWS) hint at more below.
    The phone sheet already scrolls as a whole, so only the popup is capped. */
 .ohb-workspace-picker-list {

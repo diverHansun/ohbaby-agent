@@ -343,6 +343,37 @@ describe("copySessionHistory", () => {
     }
   });
 
+  it("copies the current additional directories independently of the historical fork point", async () => {
+    const db = getDatabase();
+    const store = createDatabaseSessionStore({ db });
+    await store.update(main, {
+      additionalWorkspaceDirectories: ["/removed", "/retained"],
+    });
+    run("old-run", 1);
+    message("old-user", "old-run", 1);
+    part("old-user", "text", { text: "old" });
+    message("old-answer", "old-run", 2, "assistant");
+    part("old-answer", "text", { text: "answer" });
+    prompt("old-prompt", "old-user", "old-run", "succeeded");
+    await store.update(main, { additionalWorkspaceDirectories: ["/retained"] });
+    const fork = await forkSession(
+      db,
+      { sessionId: main, runId: "old-run" },
+      "/next",
+    );
+    const side = await openSideChat(db, main, "/next", Date.now);
+    await store.update(main, { additionalWorkspaceDirectories: ["/new"] });
+    for (const copy of [fork, side]) {
+      expect(
+        (await store.get(copy.id))?.additionalWorkspaceDirectories,
+      ).toEqual(["/retained"]);
+    }
+    await store.update(fork.id, { additionalWorkspaceDirectories: [] });
+    expect((await store.get(main))?.additionalWorkspaceDirectories).toEqual([
+      "/new",
+    ]);
+  });
+
   it.each(["succeeded", "running"])(
     "cuts before a later %s turn and keeps view and model ordering across timestamp ties",
     async (status) => {
@@ -356,6 +387,10 @@ describe("copySessionHistory", () => {
         "succeeded",
         "/work",
       );
+      // Start with the old primary so this is a Move, not an additional-only edit.
+      await createDatabaseSessionStore().update(main, {
+        workspaceDirectory: "/next",
+      });
       await commitSessionWorkspaceMove(planSessionWorkspaceMove(main, scope));
       run("old-run-b", 2, "succeeded", "subagent");
       message("a-old-message", "old-run-b", 1, "assistant");

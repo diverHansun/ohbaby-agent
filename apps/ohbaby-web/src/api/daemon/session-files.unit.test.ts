@@ -213,6 +213,69 @@ describe("DaemonHttpClient files routes", () => {
     });
   });
 
+  it("names the selected workspace folder only for workspace requests", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json({ ok: true })),
+    );
+    const http = httpClient(fetchImpl);
+    const binding = { runtimeEpoch: "e", bindingGeneration: 1 };
+    await http.listFiles({
+      ...binding,
+      sessionId: "root",
+      root: "workspace",
+      dir: "src",
+      workspace: "/repos/b",
+      fileGeneration: "g",
+    });
+    await http.readFileContent({
+      ...binding,
+      sessionId: "root",
+      root: "workspace",
+      path: "src/index.ts",
+      workspace: "/repos/b",
+      fileGeneration: "g",
+    });
+    await http.downloadFile({
+      ...binding,
+      sessionId: "root",
+      root: "session",
+      path: "a.txt",
+      workspace: "/repos/b",
+      fileGeneration: "g",
+    });
+    await http.openFile({
+      ...binding,
+      sessionId: "root",
+      root: "workspace",
+      path: "README.md",
+      workspace: "/repos/b",
+      target: "vscode",
+      fileGeneration: "g",
+    });
+    await http.readFileContent({
+      ...binding,
+      sessionId: "root",
+      root: "host",
+      path: "/tmp/x.md",
+      workspace: "/repos/b",
+      fileGeneration: "g",
+    });
+    const urls = fetchImpl.mock.calls.map(
+      ([raw]) => new URL(raw as string).searchParams,
+    );
+    expect(urls[0]?.get("workspace")).toBe("/repos/b");
+    expect(urls[1]?.get("workspace")).toBe("/repos/b");
+    expect(urls[2]?.has("workspace")).toBe(false);
+    expect(JSON.parse(fetchImpl.mock.calls[3]?.[1]?.body as string)).toEqual({
+      root: "workspace",
+      path: "README.md",
+      workspace: "/repos/b",
+      target: "vscode",
+    });
+    expect(urls[4]?.has("workspace")).toBe(false);
+    expect(urls[4]?.get("absolutePath")).toBe("/tmp/x.md");
+  });
+
   it("queries global open-targets and archive-impact without x-ohbaby-directory", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()

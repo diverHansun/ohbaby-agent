@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -18,7 +18,9 @@ import { createDatabaseSessionStore } from "../../../ohbaby-agent/src/services/s
 import { createDaemonHttpServer } from "../runtime/daemon/server.js";
 
 it("reads a stable anchored window and its previous page over the bound daemon routes", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "ohbaby-history-anchor-"));
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), "ohbaby-history-anchor-")),
+  );
   const dbPath = join(directory, "agent.db");
   initDatabase({ dbPath });
   const sessionId = "root";

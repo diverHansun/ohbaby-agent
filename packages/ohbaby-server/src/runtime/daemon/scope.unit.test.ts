@@ -15,7 +15,7 @@ describe("resolveDaemonScope", () => {
     );
   });
 
-  it("uses one user-level server registry while retaining the git root", async () => {
+  it("uses one user-level server registry and preserves subdirectories while probing legacy services at the git root", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohbaby-scope-git-"));
     cleanupDirs.push(root);
     await mkdir(join(root, ".git"));
@@ -27,7 +27,7 @@ describe("resolveDaemonScope", () => {
       workdir: join(root, "packages", "app"),
     });
 
-    expect(scope.scopeRoot).toBe(canonicalRoot);
+    expect(scope.scopeRoot).toBe(join(canonicalRoot, "packages", "app"));
     expect(scope.pidFilePath).toBe(
       join(canonicalRoot, ".ohbaby", "server", "daemon.pid"),
     );

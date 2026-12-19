@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import {
   parsePromptImages,
+  isUiWorkspaceSelection,
   isUiInitialPermission,
   isUiPromptNamingSource,
   isUiReasoningConfig,
@@ -91,6 +92,14 @@ export function registerPromptMutationRoutes(
     }
     const body = isRecord(parsed.value) ? parsed.value : {};
     if (
+      body.initialWorkspaces !== undefined &&
+      !isUiWorkspaceSelection(body.initialWorkspaces)
+    )
+      return context.json(
+        promptRejectionBody("Invalid initial workspaces"),
+        400,
+      );
+    if (
       body.initialPermission !== undefined &&
       !isUiInitialPermission(body.initialPermission)
     )
@@ -155,6 +164,9 @@ export function registerPromptMutationRoutes(
         createSessionId: ctx.createSessionId,
         options: {
           clientRequestId,
+          ...(body.initialWorkspaces && {
+            initialWorkspaces: body.initialWorkspaces,
+          }),
           ...(body.initialPermission && {
             initialPermission: body.initialPermission,
           }),

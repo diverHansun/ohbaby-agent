@@ -1,3 +1,4 @@
+export { isUiWorkspaceSelection } from "./contract/global-sessions.js";
 export {
   isUiInitialPermission,
   isUiPermissionLevel,
@@ -65,6 +66,7 @@ export type {
   UiSessionArchiveImpact,
   UiSessionDeleteResult,
   UiSessionWorkspaceUpdate,
+  UiWorkspaceSelection,
   UiSessionSearchPage,
   UiSessionSearchResult,
 } from "./contract/global-sessions.js";
@@ -428,6 +430,7 @@ export {
   FILE_SIZE_HEADER,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   FILE_WATCH_MAX_TARGETS,
+  FILE_WORKSPACE_HEADER,
   isFileRoot,
   hasFileControlCharacter,
   isValidFileName,

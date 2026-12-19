@@ -187,6 +187,10 @@ it.each(["Move", "Remove"] as const)(
   async (change) => {
     const root = await mkdtemp(join(tmpdir(), "ohbaby-pinned-config-"));
     const project = join(root, "project");
+    const selected = join(project, "packages", "selected");
+    await mkdir(selected, { recursive: true });
+    await mkdir(join(project, ".git"));
+    await writeFile(join(project, "AGENTS.md"), "unselected-root-instructions");
     const home = join(root, "home");
     vi.stubEnv("OHBABY_HOME", home);
     async function configureSource(dir: string, marker: string): Promise<void> {
@@ -217,7 +221,7 @@ it.each(["Move", "Remove"] as const)(
         "shared",
       );
       await writeFile(
-        join(dir === home ? home : project, "AGENTS.md"),
+        join(dir === home ? home : selected, "AGENTS.md"),
         "instructions-from-" + marker,
       );
     }
@@ -361,6 +365,7 @@ it.each(["Move", "Remove"] as const)(
           marker + " / project instructions",
         )
         .toBe(expected.startsWith("project"));
+      expect(instructions).not.toContain("unselected-root-instructions");
       if (expected.startsWith("project"))
         expect.soft(instructions).toContain("instructions-from-" + expected);
       if (!marker.startsWith("child"))
@@ -376,7 +381,7 @@ it.each(["Move", "Remove"] as const)(
 
     const backend = createPersistentUiBackendClient({
       dbPath: join(root, "agent.db"),
-      workdir: project,
+      workdir: selected,
       llmClient: {
         config: {
           provider: "test",

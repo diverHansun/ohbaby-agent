@@ -173,6 +173,7 @@ export interface UiGlobalSession {
   readonly messageCount: number;
   /** Sidebar workspace; null means the session has no workspace. */
   readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   /** Directory of the current or most recent turn. */
   readonly workingDirectory: string;
   /** Directory of the next turn after a workspace change. */
@@ -200,9 +201,30 @@ export interface UiSessionSearchPage {
   readonly nextCursor?: string;
 }
 
-/** A directory selects a workspace; null removes the session from its workspace. */
+export interface UiWorkspaceSelection {
+  readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories: readonly string[];
+}
+
+export function isUiWorkspaceSelection(
+  value: unknown,
+): value is UiWorkspaceSelection {
+  if (!value || typeof value !== "object") return false;
+  const input = value as Partial<UiWorkspaceSelection>;
+  return (
+    (input.workspaceDirectory === null ||
+      typeof input.workspaceDirectory === "string") &&
+    Array.isArray(input.additionalWorkspaceDirectories) &&
+    input.additionalWorkspaceDirectories.every(
+      (entry: unknown) => typeof entry === "string",
+    )
+  );
+}
+
+/** Omitting the additional list uses legacy Move semantics. An explicit list replaces it. */
 export interface UiSessionWorkspaceUpdate {
   readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
 }
 
 /** Longest title a user may give a session. */

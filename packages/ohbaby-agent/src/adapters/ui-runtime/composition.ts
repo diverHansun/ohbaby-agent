@@ -19,6 +19,8 @@ import {
   reviewTokenBudget,
 } from "../../permission/auto-review.js";
 import path from "node:path";
+import { createSessionWorkspaces } from "./session-workspaces.js";
+import { readSessionRow } from "../../services/session/database-store.js";
 import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
 import {
   ensureSessionStorage,
@@ -219,7 +221,7 @@ import type { UiRuntimeComposition } from "./types.js";
 import { createPermissionSourcePort } from "./permission-source.js";
 
 export interface UiRuntimeCompositionOptions {
-  readonly fileHistoryDb?: DatabaseConnection;
+  readonly sessionDb?: DatabaseConnection;
   readonly onSubagentStateChanged?: (parentSessionId: string) => void;
   readonly logger?: Logger;
   readonly agentManager?: AgentManager;
@@ -274,6 +276,7 @@ export interface UiRuntimeCompositionOptions {
     owner: import("../../core/tool-scheduler/types.js").ToolExecutionOwner,
   ) => boolean;
   readonly shellJobStore?: import("../../shell-jobs/store.js").ShellJobStore;
+  readonly daemonJobOwners?: Map<string, ShellJobRegistry>;
   readonly currentRunInputStore?: CurrentRunInputStore;
   readonly subagentOwnerId?: string;
   readonly subagentOwnerPid?: number;
@@ -724,7 +727,10 @@ export async function createUiRuntimeComposition(
     },
   });
   const goalTools = new Set<string>(Object.values(GOAL_TOOL_NAMES));
-  const { fileHistoryDb } = options;
+  const { sessionDb } = options;
+  const workspaces = sessionDb
+    ? createSessionWorkspaces((id) => readSessionRow(sessionDb, id))
+    : undefined;
   const toolScheduler = createToolScheduler({
     async review(input) {
       const { call, rootSessionId, signal } = input;
@@ -769,9 +775,9 @@ export async function createUiRuntimeComposition(
       if (result === undefined) throw new Error("Review owner expired");
       return result;
     },
-    fileHistory: fileHistoryDb
+    fileHistory: sessionDb
       ? createFileHistoryRecorder({
-          db: fileHistoryDb,
+          db: sessionDb,
           sessionManager,
           logger: options.logger,
           now: options.now,
@@ -967,6 +973,7 @@ export async function createUiRuntimeComposition(
     : undefined;
   const shellJobRegistry: ShellJobRegistry = new ShellJobRegistry({
     recovery: shellRecovery,
+    daemonJobOwners: options.daemonJobOwners,
     admitsOwner: (owner) =>
       runManager.admitsTool(owner) && (options.shellAdmission?.(owner) ?? true),
     backgroundLimit: (owner) =>
@@ -1034,7 +1041,10 @@ export async function createUiRuntimeComposition(
     sessionId: string,
   ): Promise<SessionConfigScope> {
     return resolveSessionConfigScope({
-      instanceProjectDirectory: configProjectDirectory,
+      instanceProjectDirectory:
+        configProjectDirectory === null
+          ? null
+          : (options.workdir ?? configProjectDirectory),
       sessionId,
       lookupSession: (id) => sessionManager.get(id),
     });
@@ -1240,7 +1250,7 @@ export async function createUiRuntimeComposition(
           onWarning: (warning) =>
             options.onNotice?.(noticeFromInstructionWarning(warning)),
         }),
-        createEnvironmentReminderProvider(),
+        createEnvironmentReminderProvider(workspaces?.forReminder),
         createModeReminderProvider(options.permissionState),
         createMcpCatalogReminderProvider(resolveMcpToolNames),
         createGoalReminderProvider((sessionId, runId) =>
@@ -1262,7 +1272,7 @@ export async function createUiRuntimeComposition(
             ),
         }),
         createRepeatToolReminderProvider(),
-        ...(fileHistoryDb ? [createRewindReminderProvider(fileHistoryDb)] : []),
+        ...(sessionDb ? [createRewindReminderProvider(sessionDb)] : []),
       ]),
       filterModelHistory: options.currentRunInputStore?.filterModelHistory.bind(
         options.currentRunInputStore,
@@ -1307,6 +1317,7 @@ export async function createUiRuntimeComposition(
   });
 
   const runManager: RunManager = new RunManager({
+    bindWorkspaces: workspaces?.bind,
     async restoreSkillTrust(environment, configScope) {
       const history = await options.messageManager.listBySession(
         environment.sessionId,
@@ -1661,13 +1672,13 @@ export async function createUiRuntimeComposition(
     });
 
   const unsubscribeCompaction =
-    fileHistoryDb &&
+    sessionDb &&
     options.bus.subscribe(
       ContextEvent.CompactionFinished,
       ({ sessionId, contextScopeId, status }) => {
         if (!contextScopeId && status === "compacted")
           trackLifecycleCleanup(
-            cleanupFileHistory(fileHistoryDb, sessionId, options.logger),
+            cleanupFileHistory(sessionDb, sessionId, options.logger),
           );
       },
     );
@@ -1921,8 +1932,10 @@ export async function createUiRuntimeComposition(
       workdir,
       file,
     ): Promise<"inside" | "outside" | "denied"> {
-      const root = await verifyWorkdir(workdir, localPathQueries);
-      const outside = !containsOrEqualPath(root, file);
+      const roots = workspaces
+        ? await workspaces.forRewind(sessionId)
+        : [await verifyWorkdir(workdir, localPathQueries)];
+      const outside = !roots.some((root) => containsOrEqualPath(root, file));
       return restoreAccess(options.permissionState, sessionId, file, outside);
     },
     setSessionWorkdir(sessionId, workdir): Promise<void> {
@@ -2147,10 +2160,13 @@ export async function createUiRuntimeComposition(
     refreshShellRoot: (rootSessionId) =>
       shellJobRegistry.refreshRoot(rootSessionId),
     async shellJobManagement(row) {
-      let manageable = false;
+      const peer = shellJobRegistry.livePeer(row);
+      let manageable = !!peer;
       try {
-        await shellRecovery?.assertCanManage(row.jobId);
-        manageable = !!shellRecovery;
+        if (!peer && shellRecovery) {
+          await shellRecovery.assertCanManage(row.jobId);
+          manageable = true;
+        }
       } catch (error) {
         if (
           !(
@@ -2163,7 +2179,8 @@ export async function createUiRuntimeComposition(
         // Foreign or unverifiable owner remains read-only.
       }
       return {
-        managedByCurrentBackend: row.ownerId === options.subagentOwnerId,
+        managedByCurrentBackend:
+          !!peer || row.ownerId === options.subagentOwnerId,
         canStop:
           manageable &&
           row.cleanup !== "confirmed" &&

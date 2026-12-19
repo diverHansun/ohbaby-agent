@@ -1,4 +1,8 @@
-import { isUiInitialPermission, parsePromptImages } from "ohbaby-sdk";
+import {
+  isUiWorkspaceSelection,
+  isUiInitialPermission,
+  parsePromptImages,
+} from "ohbaby-sdk";
 import { MAINTENANCE_ADMISSION_MESSAGE } from "../../coordination/maintenance-admission.js";
 import { shellJobForClient } from "../../coordination/session-access.js";
 import { globalSessionErrorStatus } from "../global-sessions.js";
@@ -157,12 +161,20 @@ function submitPromptOptions(value: unknown): SubmitPromptOptions | undefined {
       code: "INVALID_NAMING_SOURCE",
     });
   if (
+    value.initialWorkspaces !== undefined &&
+    !isUiWorkspaceSelection(value.initialWorkspaces)
+  )
+    throw new Error("Invalid initial workspaces");
+  if (
     value.initialPermission !== undefined &&
     !isUiInitialPermission(value.initialPermission)
   )
     throw new Error("Invalid initial permission");
   const images = parsePromptImages(value.images);
   return {
+    ...(value.initialWorkspaces && {
+      initialWorkspaces: value.initialWorkspaces,
+    }),
     ...(value.initialPermission && {
       initialPermission: value.initialPermission,
     }),

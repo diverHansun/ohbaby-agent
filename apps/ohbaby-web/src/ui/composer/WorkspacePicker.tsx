@@ -1,4 +1,5 @@
-import { Check, ChevronDown, Folder, FolderPlus } from "lucide-react";
+import { Check, Folder, FolderPlus, Folders } from "lucide-react";
+import type { UiWorkspaceSelection } from "ohbaby-sdk";
 import { type ReactElement, useLayoutEffect, useRef, useState } from "react";
 import type { SidebarWorkspace } from "../../store/sidebar-groups.js";
 import { Menu, type MenuAnchor } from "../shared/Menu.js";
@@ -12,20 +13,28 @@ import { workspaceLabel } from "../workspace/workspace-labels.js";
 const VISIBLE_ROWS = 7;
 
 /**
- * The draft's workspace choice above the composer card (05 WorkspacePicker):
- * No workspace, the known workspaces in the order given (most recently used
- * first), then Open folder…. The middle list scrolls, so the menu keeps its
- * height however many workspaces there are. Changing it never touches the
- * composer text. When the workspace list could not be read, the menu says so
- * and offers Retry.
+ * The chat's folders, right of the permission control in the composer:
+ * folder icon, primary folder and how many more. For a draft with at most one
+ * folder it opens a menu: No workspace, the known workspaces in the order
+ * given (most recently used first), Open folder…, then Use multiple folders….
+ * Several folders, or a chat that exists, go straight to the editing dialog,
+ * so one click never replaces a whole selection. The middle list scrolls, so
+ * the menu keeps its height however many workspaces there are. Changing it
+ * never touches the composer text. When the workspace list could not be read,
+ * the menu says so and offers Retry.
  */
 export function WorkspacePicker(props: {
-  readonly value: string | null;
+  /** Absent while an existing chat's folders are still unknown. */
+  readonly selection: UiWorkspaceSelection | undefined;
+  /** An existing chat: the button always opens the dialog. */
+  readonly inSession?: boolean;
   readonly workspaces: readonly SidebarWorkspace[];
   readonly disabled?: boolean;
   readonly loadFailed?: boolean;
   readonly onChange: (directory: string | null) => void;
   readonly onOpenFolder: () => void;
+  /** Opens the dialog that edits the whole selection. */
+  readonly onEdit: () => void;
   readonly onRetry?: () => void;
 }): ReactElement {
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -34,8 +43,14 @@ export function WorkspacePicker(props: {
   // The order when the menu opened: rows never move under the pointer while
   // another chat's activity reorders the list. New workspaces join the end.
   const [openOrder, setOpenOrder] = useState<readonly string[]>([]);
-  const label =
-    props.value === null ? "No workspace" : workspaceLabel(props.value);
+  const value = props.selection?.workspaceDirectory ?? null;
+  const more = props.selection?.additionalWorkspaceDirectories ?? [];
+  const label = !props.selection
+    ? "Workspace"
+    : value === null
+      ? "No workspace"
+      : workspaceLabel(value);
+  const opensDialog = props.inSession === true || more.length > 0;
   const rank = (directory: string): number => {
     const index = openOrder.indexOf(directory);
     return index === -1 ? openOrder.length : index;
@@ -59,7 +74,7 @@ export function WorkspacePicker(props: {
   };
   const choose = (directory: string | null): void => {
     close(true);
-    if (directory !== props.value) props.onChange(directory);
+    if (directory !== value) props.onChange(directory);
   };
   const item = (
     directory: string | null,
@@ -71,15 +86,13 @@ export function WorkspacePicker(props: {
       role="menuitem"
       type="button"
       title={title}
-      aria-current={directory === props.value ? "true" : undefined}
+      aria-current={directory === value ? "true" : undefined}
       onClick={() => {
         choose(directory);
       }}
     >
       <span>{text}</span>
-      {directory === props.value ? (
-        <Check aria-hidden="true" size={13} />
-      ) : null}
+      {directory === value ? <Check aria-hidden="true" size={13} /> : null}
     </button>
   );
   return (
@@ -87,28 +100,40 @@ export function WorkspacePicker(props: {
       <button
         ref={triggerRef}
         type="button"
-        className="ohb-workspace-slot ohb-workspace-picker"
-        aria-haspopup="menu"
-        aria-expanded={anchor !== null}
-        aria-label={`Workspace: ${label}`}
-        title={props.value ?? undefined}
-        disabled={props.disabled}
+        className="ohb-workspace-picker"
+        aria-haspopup={opensDialog ? "dialog" : "menu"}
+        aria-expanded={opensDialog ? undefined : anchor !== null}
+        aria-label={`Workspace: ${label}${
+          more.length === 0
+            ? ""
+            : `, ${String(more.length)} more ${more.length === 1 ? "folder" : "folders"}`
+        }`}
+        title={value === null ? undefined : [value, ...more].join("\n")}
+        disabled={props.disabled === true || props.selection === undefined}
         onClick={(event) => {
+          if (opensDialog) {
+            props.onEdit();
+            return;
+          }
           const bounds = event.currentTarget.getBoundingClientRect();
           setOpenOrder(
             props.workspaces.map((workspace) => workspace.directory),
           );
           setAnchor({
             x: bounds.left,
-            y: bounds.bottom + 4,
-            aboveY: bounds.top - 4,
+            y: bounds.bottom + 6,
+            aboveY: bounds.top - 6,
             alignRight: false,
           });
         }}
       >
         <Folder aria-hidden="true" size={14} />
-        <span>{label}</span>
-        <ChevronDown aria-hidden="true" size={13} />
+        <span className="ohb-workspace-picker-name">{label}</span>
+        {more.length > 0 ? (
+          <span className="ohb-workspace-picker-more">
+            +{String(more.length)}
+          </span>
+        ) : null}
       </button>
       {anchor ? (
         <Menu
@@ -153,6 +178,19 @@ export function WorkspacePicker(props: {
           >
             <FolderPlus aria-hidden="true" size={13} />
             <span>Open folder…</span>
+          </button>
+          <button
+            role="menuitem"
+            type="button"
+            data-menu-filter="false"
+            onClick={() => {
+              // The dialog returns focus to whatever had it: the button.
+              close(true);
+              props.onEdit();
+            }}
+          >
+            <Folders aria-hidden="true" size={13} />
+            <span>Use multiple folders…</span>
           </button>
         </Menu>
       ) : null}

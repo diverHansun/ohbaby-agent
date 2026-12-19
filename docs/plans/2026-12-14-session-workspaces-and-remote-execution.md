@@ -7,6 +7,7 @@
 **多工作区配置跟随会话。一个会话最多归属一个主项目，可以额外选择多个工作区。** 例如，ohbaby-agent 项目下的会话 A 添加了 Pi 和树莓派上的测试目录。会话 B 仍按自己的配置工作，项目设置不变。重新打开 A 时，保留它选择的目录。
 
 - 首次多选时，第一个目录默认为主工作区。主工作区决定会话在侧栏的归属、默认工作目录和相对路径的起点。保留无项目聊天。
+- [本地工作区授权](../problem-lists/2026-12-18-session-multi-workspace/improve-1/00-discussion.md)以用户选中的目录为准。同一 Git 仓库下可以分别选择多个子目录。识别出仓库根不会扩大授权。
 - 主工作区和附加工作区都可以在本机或远端。同一台机器可以添加多个目录。工具默认使用主工作区，也可以为单次调用指定其他已添加的目录。
 - 只有用户明确切换主工作区时才移动会话，沿用现有的[会话移动规则](../../packages/ohbaby-agent/src/services/session/working-directory.ts)。增删附加目录、调整顺序或在 Files 面板浏览其他目录，都不改变默认执行位置。
 - 添加目录只影响当前会话的工作范围。操作仍遵循会话的审批设置。移除目录后，后续调用不能再沿用该目录带来的授权。
@@ -40,6 +41,8 @@ Agent 在宿主机器上做决策。调度器确定目标工作区后，本机�
 
 **执行环境可以复用，每次工具调用单独确定设备和工作目录。** 每轮运行提供默认环境。调度器在资源规划前确定本次调用的目标，审批和执行沿用该目标。单次选择不改变会话的主工作区。阶段 1 先复用本机环境，沿用现有的使用和释放机制。
 
+[阶段 3 的工作区提示和目标选择](../problem-lists/2026-12-18-session-multi-workspace/improve-1/agent-workspace-targets.md)在环境提醒中标明主目录和附加目录。本地文件工具沿用路径参数，Bash 增加单次调用的 `cwd`。阶段 6 再增加显式跨设备选择，路径始终由选定环境解析。
+
 以下跨设备示例留到阶段 6 验证。Read 可以读 Mac 上的 Pi，Edit 可以改同一台 Mac 上的 ohbaby-agent。两次调用共用本机执行能力，各自使用对应仓库的目录。接着 Bash 可以在树莓派的测试目录运行命令。下一次调用若未指定工作区，仍回到主工作区。
 
 **文件操作沿用 Pi Coding Agent 的做法，按工具实际需要封装。** 本机的普通操作直接调用 Node.js 的 `fs/promises`，只暴露工具用到的能力。涉及文件版本检查、原子写入和撤销备份时，复用 ohbaby [现有的文件处理逻辑](../../packages/ohbaby-agent/src/tools/utils/text-files.ts)。例如，Edit 和 Write 继续共用 `writeTextFileAtomic`，保留写入前的版本复查和原文件权限处理。
@@ -58,7 +61,7 @@ Agent 在宿主机器上做决策。调度器确定目标工作区后，本机�
 | --- | --- | --- |
 | 1 | 整理 [ToolExecutionEnvironment](../../packages/ohbaby-agent/src/core/tool-scheduler/types.ts)。一次工作区工具调用中，调度前的资源规划、审批时的文件系统查询，以及最终的文件、搜索和进程操作都使用同一目标环境。审批规则保持不变 | 普通 TUI 和 `ohbaby serve` 共用工具实现。用仅在测试环境中存在的文件验证整条调用链，确保没有绕过环境查询本机。保留现有本地读写、编辑冲突检查和命令取消行为 |
 | 2 | 改造 [permission](../permission/goals-duty.md) 和 [sandbox](../sandbox/goals-duty.md)。前者判断是否允许或需要审批，后者负责目标目录、路径边界和执行环境 | 调度前确定目标，审批与执行指向同一设备和目录。授权按会话生效，文件版本和锁能区分不同设备上的同名路径 |
-| 3 | 支持一个主工作区和多个本地附加目录 | 同一会话能跨仓库读写，另一会话不会继承附加目录。移除附加目录不触发会话迁移 |
+| 3 | 支持一个主工作区和多个本地附加目录，[serve 每轮只用一个主工作区实例](../problem-lists/2026-12-18-session-multi-workspace/improve-1/serve-instance-management.md) | 同一会话能跨仓库读写，另一会话不会继承附加目录。增删或访问附加目录不加载额外后端，也不迁移会话 |
 | 4 | 开发 `ohbaby-runner`，按 ohbaby 工具需求实现文件操作、搜索、命令执行和进程管理 | 通过本地管道对照验证 Node.js 实现与 Rust 执行器的行为，包括流式输出、取消和错误返回 |
 | 5 | 接入系统 SSH，按需部署、启动和复用执行器 | 在树莓派验证首次连接、再次使用、空闲退出和断线恢复。设备离线不影响本机工作 |
 | 6 | 允许同一会话组合本机和远程工作区 | 完成开篇的跨设备任务。远端不可用时明确报错，不会改在本机执行 |
@@ -112,7 +115,7 @@ flowchart TD
 | --- | --- |
 | [`execution-environment`](../problem-lists/2026-12-15-execution-environment/README.md) | 阶段 1，工具执行环境、工具调度和现有工具改造 |
 | `permission-sandbox` | 阶段 2，统一讨论权限和沙箱的职责，分别实施、联合验收 |
-| `session-multi-workspace` | 阶段 3，会话归属、本地附加目录与授权 |
+| [`session-multi-workspace`](../problem-lists/2026-12-18-session-multi-workspace/README.md) | 阶段 3，会话归属、本地附加目录与授权。后端设计和前端交互用例分开记录 |
 | `remote-workspace-integration` | 阶段 6、7，跨设备执行、服务端与 SDK 接口、Web 和 TUI 接入 |
 
 每轮按以下顺序编写并确认文档。开发按 02 实施、按 04 自测，完成后独立验收并写入 05。
@@ -160,4 +163,4 @@ docs/problem-lists/yyyy-mm-dd-<议题名>/
 
 ## 后续再定
 
-进入对应阶段时，再讨论附加目录的读写默认值、Shell 能实际限制的访问范围、工具如何指定目标，以及执行器的通信协议和空闲时长。
+本地读写和 Shell 的执行边界沿用 [Permission](../problem-lists/2026-12-16-permission-policy/README.md) 与 [Sandbox](../problem-lists/2026-12-16-sandbox-boundary/README.md) 的结论。进入远程阶段时再确定跨设备目标选择、执行器的通信协议和空闲时长。

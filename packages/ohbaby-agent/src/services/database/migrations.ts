@@ -795,4 +795,8 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
       ALTER TABLE session ADD COLUMN rewind_writer_pid INTEGER;
     `,
   },
+  {
+    version: "037_session_additional_workspaces",
+    sql: "ALTER TABLE session ADD COLUMN additional_workspace_directories TEXT;",
+  },
 ];

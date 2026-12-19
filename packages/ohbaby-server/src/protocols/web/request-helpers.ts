@@ -1,4 +1,4 @@
-import { isUiInitialPermission } from "ohbaby-sdk";
+import { isUiWorkspaceSelection, isUiInitialPermission } from "ohbaby-sdk";
 import {
   inferConnectModelInterfaceProvider,
   isConnectModelInterfaceProvider,
@@ -183,6 +183,11 @@ export function slashCommandInvocationFromBody(
   value: Record<string, unknown>,
 ): UiSlashCommandInvocation | undefined {
   if (
+    value.initialWorkspaces !== undefined &&
+    !isUiWorkspaceSelection(value.initialWorkspaces)
+  )
+    return undefined;
+  if (
     value.initialPermission !== undefined &&
     !isUiInitialPermission(value.initialPermission)
   )
@@ -217,6 +222,9 @@ export function slashCommandInvocationFromBody(
     argv,
     commandId,
     clientInvocationId,
+    ...(value.initialWorkspaces && {
+      initialWorkspaces: value.initialWorkspaces,
+    }),
     ...(value.initialPermission && {
       initialPermission: value.initialPermission,
     }),

@@ -534,8 +534,12 @@ async function startFreshDaemon(input: {
         input.options.llmClient === undefined
           ? new AbortController()
           : undefined;
+      const daemonJobOwners: NonNullable<
+        PersistentUiBackendOptions["daemonJobOwners"]
+      > = new Map();
       const createBackend = (workdir: string): PersistentUiBackendClient =>
         createPersistentUiBackendClient({
+          daemonJobOwners,
           ...(input.options.dbPath === undefined
             ? {}
             : { dbPath: input.options.dbPath }),
@@ -593,13 +597,8 @@ async function startFreshDaemon(input: {
           list: (query) => listGlobalSessions(query),
           search: (query) => searchGlobalSessions(query),
           get: (sessionId) => getGlobalSession(sessionId),
-          planMove: (sessionId, workspaceDirectory, leaveTo) =>
-            planSessionWorkspaceMove(
-              sessionId,
-              workspaceDirectory,
-              undefined,
-              leaveTo,
-            ),
+          planMove: (sessionId, change, leaveTo) =>
+            planSessionWorkspaceMove(sessionId, change, undefined, leaveTo),
           commitMove: (plan) => commitSessionWorkspaceMove(plan),
         },
         workspaceRegistry,

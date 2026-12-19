@@ -1,6 +1,10 @@
+import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { canonicalizeResourcePath } from "../../utils/path-canonicalize.js";
+import {
+  canonicalizeResourcePath,
+  pathKey,
+} from "../../utils/path-canonicalize.js";
 import {
   sanitizeReminderLine,
   type ReminderBody,
@@ -25,7 +29,53 @@ export function resolveSubagentHandoffDirectory(
   return path.join(scratch, "handoffs", safeId) + path.sep;
 }
 
-export function createEnvironmentReminderProvider(): ReminderProvider {
+function workspaceLines(
+  directory: string,
+  selected?: readonly string[],
+): string[] {
+  const cwd = "Current working directory: " + sanitizeReminderLine(directory);
+  if (!selected) return [cwd];
+  const [primary, ...additional] = selected;
+  if (!primary) return [cwd, "No workspace bound."];
+  const current = pathKey(primary) === pathKey(directory);
+  const lines = current
+    ? [cwd + " (primary)"]
+    : [
+        cwd + " (this turn only)",
+        "Primary workspace: " +
+          sanitizeReminderLine(primary) +
+          " (default next turn)",
+      ];
+  if (additional.length > 0) {
+    lines.push(
+      "Other selected directories:",
+      ...additional.map(
+        (item) => "- " + sanitizeReminderLine(item) + " (additional)",
+      ),
+    );
+  }
+  if (
+    !current &&
+    !selected.some((root) => containsOrEqualPath(root, directory))
+  ) {
+    lines.push(
+      "The current working directory is outside the selected workspaces.",
+    );
+  }
+  if (!current || additional.length > 0)
+    lines.push(
+      "Relative paths use the current working directory.",
+      "For another workspace, use an absolute path or set Bash cwd for that call.",
+    );
+  return lines;
+}
+
+export function createEnvironmentReminderProvider(
+  readWorkspaces?: (
+    sessionId: string,
+    ownerId?: string,
+  ) => Promise<readonly string[]>,
+): ReminderProvider {
   return {
     type: "environment",
     kind: "snapshot",
@@ -33,6 +83,10 @@ export function createEnvironmentReminderProvider(): ReminderProvider {
     async collect(context): Promise<ReminderBody | undefined> {
       if (context.environment === undefined) return undefined;
       const info = context.environment;
+      const selected = await readWorkspaces?.(
+        context.sessionId,
+        context.sessionOwnerId,
+      );
       const scratch = context.sessionScratchDirectory;
       let scratchLine = "unavailable";
       let same = context.scratchIsWorkingDirectory;
@@ -49,11 +103,16 @@ export function createEnvironmentReminderProvider(): ReminderProvider {
           }
         }
         scratchLine = same
-          ? "same as current working directory (no workspace bound)"
+          ? selected?.length
+            ? "same as current working directory"
+            : "same as current working directory (no workspace bound)"
           : sanitizeReminderLine(scratch);
       }
       const text = [
-        `Current working directory: ${sanitizeReminderLine(info.cwd)}`,
+        ...workspaceLines(
+          info.cwd,
+          same && !selected?.length ? undefined : selected,
+        ),
         `Platform: ${sanitizeReminderLine(info.platform)}`,
         ...(!context.isSubagent && info.osVersion
           ? [`OS version: ${sanitizeReminderLine(info.osVersion)}`]

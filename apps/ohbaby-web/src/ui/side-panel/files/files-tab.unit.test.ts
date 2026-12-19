@@ -9,6 +9,7 @@ import {
 } from "./file-paths.js";
 import {
   type FilesTabState,
+  shownPlace,
   shownRoot,
   watchTargets,
   withOpenedFile,
@@ -137,6 +138,28 @@ describe("Files tab state", () => {
       preview: { root: "session", path: "n.md" },
     });
     expect(session.preview).toEqual({ root: "session", path: "n.md" });
+  });
+
+  it("loses only the removed folder, then falls back to the primary or session files", () => {
+    const state = withoutProject(
+      {
+        root: "workspace",
+        workspace: "/b",
+        preview: { root: "workspace", path: "x.ts", workspace: "/a" },
+        expandedByRoot: { "/a": ["src"], "/b": ["lib"], session: ["notes"] },
+      },
+      new Set(["/b"]),
+    );
+    expect(state.workspace).toBeUndefined();
+    expect(state.preview).toMatchObject({ workspace: "/a" });
+    expect(state.expandedByRoot).toEqual({ "/a": ["src"], session: ["notes"] });
+    expect(shownPlace(state, { workspaceDirectory: "/a" })).toEqual({
+      root: "workspace",
+      workspace: "/a",
+    });
+    expect(shownPlace(state, { workspaceDirectory: null })).toEqual({
+      root: "session",
+    });
   });
 
   it("watches the root, the preview's folder, then open folders shallow first", () => {

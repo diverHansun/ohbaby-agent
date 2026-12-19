@@ -73,12 +73,13 @@ type Row =
 function collectRows(
   store: FilesStore,
   root: FileRoot,
+  workspace: string | undefined,
   open: ReadonlySet<string>,
   dir: string,
   depth: number,
   rows: Row[],
 ): void {
-  const state = store.directory(root, dir);
+  const state = store.directory(root, dir, workspace);
   for (const entry of ordered(state?.listing?.entries ?? [])) {
     const folder = isDirectoryEntry(entry);
     const expanded = folder && open.has(entry.path);
@@ -88,9 +89,12 @@ function collectRows(
       depth,
       folder,
       open: expanded,
-      state: expanded ? store.directory(root, entry.path) : undefined,
+      state: expanded
+        ? store.directory(root, entry.path, workspace)
+        : undefined,
     });
-    if (expanded) collectRows(store, root, open, entry.path, depth + 1, rows);
+    if (expanded)
+      collectRows(store, root, workspace, open, entry.path, depth + 1, rows);
   }
   // A folder with nothing to show says why in its own place (04 §3 item 3).
   if (state?.error === "denied" || state?.error === "failed")
@@ -249,6 +253,8 @@ export function TreeMessage(props: {
 export function FileTree(props: {
   readonly store: FilesStore;
   readonly root: FileRoot;
+  /** The selected folder shown when `root` is workspace. */
+  readonly workspace?: string;
   readonly expanded: readonly string[];
   /** The previewed file when it belongs to this root. */
   readonly selectedPath?: string;
@@ -262,11 +268,11 @@ export function FileTree(props: {
   /** Shown with the missing-project message. */
   readonly onShowSession: () => void;
 }): ReactElement {
-  const { store, root } = props;
+  const { store, root, workspace } = props;
   const open = new Set(props.expanded);
   const rows: Row[] = [];
-  collectRows(store, root, open, "", 0, rows);
-  const rootState = store.directory(root, "");
+  collectRows(store, root, workspace, open, "", 0, rows);
+  const rootState = store.directory(root, "", workspace);
   const firstLoad = useDelayed(
     rootState?.listing === undefined && !rootState?.error,
     300,
@@ -306,7 +312,7 @@ export function FileTree(props: {
           {
             label: "Retry",
             onClick: () => {
-              store.retryRoot(root);
+              store.retryRoot(root, workspace);
             },
           },
           { label: "Show session files", onClick: props.onShowSession },
@@ -326,7 +332,7 @@ export function FileTree(props: {
             {
               label: "Retry",
               onClick: () => {
-                store.loadDirectory(root, "");
+                store.loadDirectory(root, "", { workspace });
               },
             },
           ]}
@@ -416,7 +422,7 @@ export function FileTree(props: {
                 type="button"
                 className="ohb-text-button"
                 onClick={() => {
-                  store.loadDirectory(root, row.dir);
+                  store.loadDirectory(root, row.dir, { workspace });
                 }}
               >
                 Retry

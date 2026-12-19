@@ -14,7 +14,13 @@ export function normalizeSessionDirectory(
   root: string | undefined,
   options: SessionDirectoryCompareOptions = {},
 ): string {
-  const normalized = (root ?? "").replace(/\\/gu, "/").replace(/\/+$/u, "");
+  if (!root) return "";
+  // A backslash can be part of a POSIX folder name. Windows-style absolute
+  // paths are also used by hosts passing a drive or UNC share explicitly.
+  const windows =
+    process.platform === "win32" || /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(root);
+  const path = windows ? root.replace(/\\/gu, "/") : root;
+  const normalized = path.replace(/\/+$/u, "") || "/";
   return (options.caseInsensitive ??
     isSessionDirectoryCaseInsensitivePlatform())
     ? normalized.toLowerCase()

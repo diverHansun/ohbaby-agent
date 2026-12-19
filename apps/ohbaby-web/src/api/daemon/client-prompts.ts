@@ -209,6 +209,9 @@ export class ClientPrompts {
           sessionId,
           text,
           ...(initialPermission ? { initialPermission } : {}),
+          ...(sessionId === undefined && options?.initialWorkspaces
+            ? { initialWorkspaces: options.initialWorkspaces }
+            : {}),
           ...(options?.namingSource === undefined
             ? {}
             : { namingSource: options.namingSource }),

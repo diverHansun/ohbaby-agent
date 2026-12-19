@@ -14,6 +14,7 @@ import type {
   UiSessionSearchPage,
 } from "ohbaby-sdk";
 import type {
+  SessionWorkspaceUpdate,
   GlobalSession,
   GlobalSessionPage,
   SessionSearchPage,
@@ -36,6 +37,8 @@ export function toUiGlobalSession(
     updatedAt: new Date(session.updatedAt).toISOString(),
     messageCount: session.stats.messageCount,
     workspaceDirectory: session.workspaceDirectory ?? null,
+    additionalWorkspaceDirectories:
+      session.additionalWorkspaceDirectories ?? [],
     workingDirectory: session.workingDirectory,
     ...(session.pendingWorkingDirectory === undefined
       ? {}
@@ -104,17 +107,43 @@ export function parseGlobalSessionStatus(
 }
 
 /** A directory selects a workspace; an explicit null leaves the current one. */
-export function parseSessionWorkspaceUpdate(body: unknown): string | null {
+export function parseSessionWorkspaceUpdate(
+  body: unknown,
+): SessionWorkspaceUpdate {
   const requested =
     typeof body === "object" && body !== null && "workspaceDirectory" in body
       ? body.workspaceDirectory
       : undefined;
-  if (requested === null) return null;
-  if (typeof requested !== "string" || requested.length === 0) {
+  if (
+    requested !== null &&
+    (typeof requested !== "string" || requested.length === 0)
+  ) {
     throw invalid(
       "INVALID_DIRECTORY",
       "workspaceDirectory must be a directory path or null",
     );
+  }
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "additionalWorkspaceDirectories" in body
+  ) {
+    const additional = body.additionalWorkspaceDirectories;
+    if (
+      !Array.isArray(additional) ||
+      !additional.every(
+        (item: unknown) => typeof item === "string" && item.length > 0,
+      )
+    ) {
+      throw invalid(
+        "INVALID_DIRECTORY",
+        "additionalWorkspaceDirectories must be an array of directory paths",
+      );
+    }
+    return {
+      workspaceDirectory: requested,
+      additionalWorkspaceDirectories: additional,
+    };
   }
   return requested;
 }
@@ -146,6 +175,7 @@ export function globalSessionErrorStatus(
       return 500;
     case REWIND_FILES_CONFLICT_ERROR_CODE:
     case REWIND_UNDO_EXPIRED_ERROR_CODE:
+    case "WORKSPACE_MOVE_STALE":
     case "SESSION_MOVED":
     case "SIDE_CHAT_UNSUPPORTED":
     case "SESSION_NOT_ROOT":

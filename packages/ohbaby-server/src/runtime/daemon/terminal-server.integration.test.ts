@@ -273,7 +273,7 @@ describe("daemon terminal HTTP and WebSocket boundary", () => {
           "x-ohbaby-directory": encodeURIComponent(nested),
           "x-ohbaby-directory-encoding": "percent-utf8",
         });
-        expect(terminal.directory).toBe(await realpath(workspace));
+        expect(terminal.directory).toBe(await realpath(nested));
         const deleted = await fetch(
           `${url}/v1/terminals/${terminal.id}?force=1`,
           {

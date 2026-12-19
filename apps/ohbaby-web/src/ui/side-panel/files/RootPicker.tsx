@@ -1,22 +1,27 @@
 import { Check, ChevronDown, Files, Folder } from "lucide-react";
-import type { FileRoot } from "ohbaby-sdk";
 import { type ReactElement, useRef, useState } from "react";
 import { Menu, type MenuAnchor } from "../../shared/Menu.js";
+import { distinctWorkspaceLabels } from "../../workspace/workspace-labels.js";
+import { selectedFolders } from "./file-paths.js";
+import { type FilesPlace, samePlace } from "./files-tab.js";
 
 /**
- * The tree's root: “folder icon, name, chevron” opening a two-item menu
- * (03 §4.2). Without a project it is a plain title, never a disabled option.
+ * The tree's root: “folder icon, name, chevron” opening a menu of the chat's
+ * folders, the primary one (marked Workspace) first, then Session files
+ * (03 §4.2). Same-named folders show the parents that tell them apart; the
+ * full path is the tooltip. Choosing one only changes what is browsed.
+ * Without a project it is a plain title, never a disabled option.
  */
 export function RootPicker(props: {
-  readonly root: FileRoot;
-  /** The project folder's name; absent when the chat has no project. */
-  readonly workspaceName?: string;
-  readonly onSelect: (root: FileRoot) => void;
+  readonly place: FilesPlace;
+  readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
+  readonly onSelect: (place: FilesPlace) => void;
 }): ReactElement {
   const [anchor, setAnchor] = useState<MenuAnchor>();
   const trigger = useRef<HTMLButtonElement>(null);
-  const { workspaceName } = props;
-  if (workspaceName === undefined)
+  const folders = selectedFolders(props);
+  if (folders.length === 0)
     return (
       <div className="ohb-root-picker is-static">
         <Files aria-hidden="true" size={15} />
@@ -27,16 +32,26 @@ export function RootPicker(props: {
     setAnchor(undefined);
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
   };
-  const options = [
-    {
-      root: "workspace" as const,
-      label: workspaceName,
-      detail: "Workspace",
+  const labels = distinctWorkspaceLabels(folders);
+  const options: readonly {
+    readonly place: FilesPlace;
+    readonly label: string;
+    readonly title?: string;
+    readonly detail?: string;
+    readonly Icon: typeof Folder;
+  }[] = [
+    ...folders.map((folder, index) => ({
+      place: { root: "workspace" as const, workspace: folder },
+      label: labels.get(folder) ?? folder,
+      title: folder,
+      ...(index === 0 ? { detail: "Workspace" } : {}),
       Icon: Folder,
-    },
-    { root: "session" as const, label: "Session files", Icon: Files },
+    })),
+    { place: { root: "session" }, label: "Session files", Icon: Files },
   ];
-  const shown = props.root === "workspace" ? options[0] : options[1];
+  const shown =
+    options.find((option) => samePlace(option.place, props.place)) ??
+    options[0];
   return (
     <>
       <button
@@ -45,7 +60,7 @@ export function RootPicker(props: {
         className="ohb-root-picker"
         aria-haspopup="menu"
         aria-expanded={anchor !== undefined}
-        title={shown.label}
+        title={shown.title ?? shown.label}
         onClick={(event) => {
           if (anchor) {
             close(false);
@@ -78,15 +93,16 @@ export function RootPicker(props: {
           onClose={close}
         >
           {options.map((option) => {
-            const current = option.root === props.root;
+            const current = option === shown;
             return (
               <button
-                key={option.root}
+                key={option.place.workspace ?? option.place.root}
                 type="button"
                 role="menuitem"
+                title={option.title}
                 aria-current={current ? "true" : undefined}
                 onClick={() => {
-                  props.onSelect(option.root);
+                  props.onSelect(option.place);
                   close(true);
                 }}
               >

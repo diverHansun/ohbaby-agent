@@ -63,6 +63,7 @@ export interface Session extends SessionSettings {
   readonly workingDirectory: string;
   /** Sidebar workspace; absent means the session has no workspace. */
   readonly workspaceDirectory?: string;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   /** Execution directory for the next turn after a workspace change. */
   readonly pendingWorkingDirectory?: string;
   readonly title: string;
@@ -90,6 +91,7 @@ export interface MessageCleaner {
 }
 
 export interface CreateSessionOptions extends SessionSettings {
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id?: string;
   readonly title?: string;
   readonly agentName?: string;
@@ -126,6 +128,7 @@ export interface RemoveSessionOptions {
 }
 
 export interface EnsureRootSessionInput extends SessionSettings {
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id: string;
   readonly agentName: string;
   readonly workingDirectory: string;
@@ -136,7 +139,10 @@ export interface SessionManager {
   readSettings(sessionId: string): ReturnType<typeof effectiveSessionSettings>;
   ensureRoot(input: EnsureRootSessionInput): Promise<Session>;
   create(directory: string, options?: CreateSessionOptions): Promise<Session>;
-  findReusableEmptyPrimary(directory: string): Promise<Session | null>;
+  findReusableEmptyPrimary(
+    directory: string,
+    additional?: readonly string[],
+  ): Promise<Session | null>;
   get(sessionId: string): Promise<Session | null>;
   listByProject(
     projectId: string,

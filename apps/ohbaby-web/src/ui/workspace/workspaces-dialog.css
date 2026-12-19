@@ -1,0 +1,107 @@
+/* The folders of a chat (WorkspacesDialog). Hover only deepens icons and
+   text: no shadow, no fill. */
+.ohb-workspaces-list {
+  list-style: none;
+  /* Room for focus rings at the scroll edge. */
+  margin: 0 -4px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 4px;
+  scrollbar-width: thin;
+}
+
+.ohb-workspaces-row {
+  align-items: center;
+  color: var(--text);
+  display: flex;
+  font-size: 13.5px;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.ohb-workspaces-row > svg {
+  color: var(--text-dim);
+  flex: none;
+}
+
+.ohb-workspaces-row:hover > svg {
+  color: var(--text);
+}
+
+.ohb-workspaces-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ohb-workspaces-row > small {
+  color: var(--text-dim);
+  flex: none;
+  font-size: 12px;
+}
+
+.ohb-workspaces-spacer {
+  flex: 1;
+}
+
+.ohb-workspaces-primary,
+.ohb-workspaces-make-primary {
+  color: var(--text-muted);
+  flex: none;
+  font-size: 12.5px;
+}
+
+.ohb-workspaces-primary {
+  padding-right: 8px;
+}
+
+/* Always takes its room, so showing it moves nothing. */
+.ohb-workspaces-make-primary {
+  background: transparent;
+  border: 0;
+  opacity: 0;
+  padding: 4px 0;
+}
+
+.ohb-workspaces-row:hover .ohb-workspaces-make-primary,
+.ohb-workspaces-row:focus-within .ohb-workspaces-make-primary {
+  opacity: 1;
+}
+
+.ohb-workspaces-make-primary:not(:disabled):hover {
+  color: var(--text);
+}
+
+.ohb-workspaces-add {
+  align-items: center;
+  align-self: flex-start;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  display: inline-flex;
+  flex: none;
+  font-size: 13.5px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0;
+}
+
+.ohb-workspaces-add:not(:disabled):hover {
+  color: var(--text);
+}
+
+/* Touch has no hover to reveal it. */
+@media (hover: none) {
+  .ohb-workspaces-make-primary {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 639px) {
+  .ohb-workspaces-row,
+  .ohb-workspaces-add {
+    min-height: 44px;
+  }
+}

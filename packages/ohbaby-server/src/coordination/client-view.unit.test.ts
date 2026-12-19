@@ -1037,16 +1037,29 @@ it.each([
     coordinator.initializeClient("client", emptySnapshot(), {
       startupSessionMode: { type: "fresh" },
     });
+    const selection = {
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: ["/b"],
+    };
     const first = coordinator.preparePromptSubmit(
       "client",
-      undefined,
+      { initialWorkspaces: selection },
       () => "provisional",
     );
     const second = coordinator.preparePromptSubmit(
       "client",
-      undefined,
+      {
+        initialWorkspaces: {
+          ...selection,
+          additionalWorkspaceDirectories: ["/c"],
+        },
+      },
       () => "unused",
     );
+    expect(second.options).toMatchObject({
+      sessionId: "provisional",
+      initialWorkspaces: selection,
+    });
     const prepared = [first, second];
     prepared[order[0]].finishAdmission(outcomes[order[0]]);
     if (!outcomes[order[0]])

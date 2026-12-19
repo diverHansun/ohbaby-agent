@@ -75,6 +75,11 @@ describe("archived session lifecycle", () => {
       pendingWorkingDirectory,
     ) => {
       addSession("root");
+      getDatabase()
+        .prepare(
+          "UPDATE session SET additional_workspace_directories = ? WHERE id = 'root'",
+        )
+        .run(JSON.stringify(["/missing"]));
       const session = await restoreArchivedSession("root", {
         ...restoreInput,
         workspaceAvailable,
@@ -87,6 +92,17 @@ describe("archived session lifecycle", () => {
         pendingWorkingDirectory,
       });
       expect(session.workspaceDirectory).toBe(workspaceDirectory);
+      expect(session.additionalWorkspaceDirectories ?? []).toEqual(
+        workspaceAvailable ? ["/missing"] : [],
+      );
+      if (!workspaceAvailable)
+        expect(
+          getDatabase()
+            .prepare(
+              "SELECT additional_workspace_directories FROM session WHERE id = 'root'",
+            )
+            .get(),
+        ).toEqual({ additional_workspace_directories: null });
     },
   );
 

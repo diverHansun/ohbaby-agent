@@ -834,6 +834,59 @@ describe("global daemon session routes", () => {
     }
   });
 
+  it("checks the entire saved selection on active-owner without loading a workspace", async () => {
+    const { repoA, repoB } = await createRepos();
+    const session = coreSession({
+      workingDirectory: repoA,
+      workspaceDirectory: repoA,
+      additionalWorkspaceDirectories: [repoB],
+    });
+    const load = vi.fn(() => Promise.resolve(createBackend()));
+    const server = createDaemonHttpServer({
+      authToken: "owner-test",
+      port: 0,
+      scopeRoot: repoA,
+      backend: createBackend(),
+      createWorkspaceBackend: load,
+      sessionCatalog: {
+        get: () => session,
+        list: vi.fn(),
+        search: vi.fn(),
+        delete: vi.fn(),
+        restore: vi.fn(),
+        planMove: vi.fn(),
+        commitMove: vi.fn(),
+      },
+    });
+    await server.start();
+    try {
+      const check = async (unavailable: string[]): Promise<void> => {
+        const response = await fetch(
+          server.url + "/v1/sessions/s1/active-owner",
+          {
+            headers: { authorization: "Bearer owner-test" },
+          },
+        );
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          workspaceDirectory: repoA,
+          additionalWorkspaceDirectories: [repoB],
+          unavailableWorkspaceDirectories: unavailable,
+        });
+      };
+      await check([]);
+      await rm(repoB, { recursive: true });
+      await check([repoB]);
+      await rm(repoA, { recursive: true });
+      await check([repoA, repoB]);
+      await mkdir(repoB);
+      await check([repoA]);
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("rechecks the active owner if a queued Move finishes during the old instance lookup", async () => {
     const { repoA, repoB } = await createRepos();
     let session = coreSession({
@@ -874,7 +927,7 @@ describe("global daemon session routes", () => {
         get: () => session,
         planMove: () => ({
           sessionId: session.id,
-          binding: { workspaceDirectory: repoB },
+          change: repoB,
           queueRoot: repoB,
           needsQueueHandover: true,
         }),
@@ -939,19 +992,19 @@ describe("global daemon session routes", () => {
     const planMove = vi.fn(
       (
         sessionId: string,
-        workspaceDirectory: string | null,
-      ): SessionWorkspaceMovePlan => ({
-        sessionId,
-        binding:
-          workspaceDirectory === null
-            ? {}
-            : {
-                workspaceDirectory: workspaceDirectory,
-                pendingWorkingDirectory: workspaceDirectory,
-              },
-        queueRoot: workspaceDirectory ?? repoA,
-        needsQueueHandover: workspaceDirectory !== null,
-      }),
+        change: SessionWorkspaceMovePlan["change"],
+      ): SessionWorkspaceMovePlan => {
+        const workspaceDirectory =
+          typeof change === "object" && change !== null
+            ? change.workspaceDirectory
+            : change;
+        return {
+          sessionId,
+          change,
+          queueRoot: workspaceDirectory ?? repoA,
+          needsQueueHandover: workspaceDirectory !== null,
+        };
+      },
     );
     const catalog: GlobalSessionCatalog = {
       restore: vi.fn(),

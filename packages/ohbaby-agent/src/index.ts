@@ -186,6 +186,9 @@ export {
   GLOBAL_SESSION_PAGE_MAX_LIMIT,
   InvalidGlobalSessionCursorError,
   SessionMovedError,
+  DefaultDirectoryNotWorkspaceError,
+  normalizeWorkspaceSelection,
+  type SessionWorkspaceUpdate,
   SessionWorkspaceMoveError,
   commitSessionWorkspaceMove,
   createSessionIdGenerator,
@@ -282,3 +285,9 @@ export {
   type DeletedSessionData,
 } from "./services/session/archive.js";
 export { cleanupDeletedSessionFiles } from "./services/session/archive-files.js";
+
+export {
+  resolveWorkspaceScope,
+  WorkspaceScopeError,
+  type WorkspaceScopeErrorCode,
+} from "./services/session/workspace-directory.js";

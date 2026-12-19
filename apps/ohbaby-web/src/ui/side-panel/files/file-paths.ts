@@ -1,8 +1,45 @@
 import type { PreviewRoot } from "../../../api/daemon/session-files.js";
 
-/** One cache key per root and protocol path. */
-export function refKey(root: PreviewRoot, path: string): string {
-  return `${root}:${path}`;
+/**
+ * One cache key per root, selected workspace folder and protocol path. The
+ * folder is the actual directory, so two folders' same-named files never
+ * share an entry; it is ignored outside `workspace`.
+ */
+export function refKey(
+  root: PreviewRoot,
+  path: string,
+  workspace?: string,
+): string {
+  return `${root}\u0000${root === "workspace" ? (workspace ?? "") : ""}\u0000${path}`;
+}
+
+/** The parts of a `refKey`. */
+export function splitRefKey(key: string): {
+  readonly root: PreviewRoot;
+  readonly workspace?: string;
+  readonly path: string;
+} {
+  const [root = "", workspace = "", ...rest] = key.split("\u0000");
+  return {
+    root: root as PreviewRoot,
+    ...(workspace === "" ? {} : { workspace }),
+    path: rest.join("\u0000"),
+  };
+}
+
+/** The selected folders of a scope: the primary first, then the others. */
+export function selectedFolders(scope: {
+  readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
+}): readonly string[] {
+  return scope.workspaceDirectory === null
+    ? []
+    : [
+        scope.workspaceDirectory,
+        ...(scope.additionalWorkspaceDirectories ?? []).filter(
+          (directory) => directory !== scope.workspaceDirectory,
+        ),
+      ];
 }
 
 /** The protocol parent of a POSIX path; a root entry's parent is `""`, never `"."`. */

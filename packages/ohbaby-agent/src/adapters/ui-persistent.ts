@@ -42,6 +42,7 @@ import {
   createDatabaseMessageStore,
   createMessageManager,
 } from "../core/message/index.js";
+import { canonicalDirectory } from "../paths/default-directory.js";
 import { Project } from "../project/index.js";
 import { resolveDefaultDirectory, resolveOhbabyHome } from "../paths/index.js";
 import {
@@ -54,7 +55,7 @@ import {
   clearDefaultDirectoryWorkspaceBindings,
   createDatabaseSessionStore,
   createSessionManager,
-  writeSessionWorkspaceBinding,
+  applySessionWorkspaceMove,
   type SessionWorkspaceMovePlan,
 } from "../services/session/index.js";
 import { createSqliteGoalPersistence } from "../goals/index.js";
@@ -778,45 +779,6 @@ function withStartupRecovery(
   };
 }
 
-function createPersistentProjectResolver(
-  explicitDirectory: string | undefined,
-): typeof Project {
-  if (!explicitDirectory) {
-    return Project;
-  }
-  const explicitRoot = path.resolve(explicitDirectory);
-
-  return {
-    ...Project,
-    async fromDirectory(
-      directory: string,
-    ): ReturnType<typeof Project.fromDirectory> {
-      const project = await Project.fromDirectory(directory);
-      return path.resolve(directory) === explicitRoot
-        ? {
-            ...project,
-            rootPath: explicitRoot,
-          }
-        : project;
-    },
-  };
-}
-
-function persistentProjectDirectory(
-  options: PersistentUiBackendOptions,
-): string {
-  return options.workdir ?? options.projectDirectory ?? process.cwd();
-}
-
-async function resolvePersistentProjectRoot(
-  options: PersistentUiBackendOptions,
-): Promise<string> {
-  const directory = persistentProjectDirectory(options);
-  if (options.workdir || options.projectDirectory)
-    return path.resolve(directory);
-  return (await Project.fromDirectory(directory)).rootPath;
-}
-
 async function resolvePersistentStartupSession(input: {
   readonly mode: StartupSessionMode;
   readonly projectRoot: string;
@@ -910,9 +872,7 @@ export function createPersistentUiBackendClient(
       },
     },
     now,
-    projectResolver: createPersistentProjectResolver(
-      options.workdir ?? options.projectDirectory,
-    ),
+    projectResolver: Project,
     store: createDatabaseSessionStore({ db }),
   });
   const backendOwnerId = createBackendOwnerId();
@@ -925,13 +885,15 @@ export function createPersistentUiBackendClient(
   const subagentInstanceStore = new DatabaseSubagentInstanceStore({ db });
   const subagentExecutionStore = new DatabaseSubagentExecutionStore({ db });
   const startupSessionMode = resolveStartupSessionMode(options);
-  const projectRoot = resolvePersistentProjectRoot(options);
+  const projectRoot = canonicalDirectory(
+    options.workdir ?? options.projectDirectory ?? process.cwd(),
+  );
   const shellJobStore = new DatabaseShellJobStore({ db });
   const stateStore = createPersistentUiStateStore({
     shellJobStore,
     initialActiveSessionId: null,
     messageManager,
-    projectRoot: () => projectRoot,
+    projectRoot: () => Promise.resolve(projectRoot),
     runLedger,
     sessionManager,
   });
@@ -946,7 +908,7 @@ export function createPersistentUiBackendClient(
       storageRoot: options.storageRoot,
     }),
   ]);
-  const promptScopeKey = path.resolve(persistentProjectDirectory(options));
+  const promptScopeKey = projectRoot;
   const currentRunInputStore = new DatabaseCurrentRunInputStore({ db, now });
   const promptSubmissionStore = new DatabasePromptSubmissionStore({
     logger: options.logger,
@@ -1006,12 +968,9 @@ export function createPersistentUiBackendClient(
       }
     }
     await deleteOrphanSideChats(db, undefined, deletedSessionFiles);
-    const sessions = await sessionManager.listByWorkingDirectory(
-      await projectRoot,
-      {
-        status: "active",
-      },
-    );
+    const sessions = await sessionManager.listByWorkingDirectory(projectRoot, {
+      status: "active",
+    });
     // Recover roots independently. Explicit entry retries failed scopes; reads stay pure.
     await Promise.allSettled(
       sessions
@@ -1020,7 +979,7 @@ export function createPersistentUiBackendClient(
     );
     await resolvePersistentStartupSession({
       mode: startupSessionMode,
-      projectRoot: await projectRoot,
+      projectRoot,
       sessionManager,
       stateStore,
     });
@@ -1071,9 +1030,10 @@ export function createPersistentUiBackendClient(
     reminderEmptySampleStore: new DatabaseReminderEmptySampleStore(db),
     subagentExecutionStore,
     shellJobStore,
+    daemonJobOwners: options.daemonJobOwners,
     subagentOwnerId: backendOwnerId,
     subagentOwnerPid: process.pid,
-    workdir: options.workdir,
+    workdir: projectRoot,
   });
   const client = withStartupRecovery(inProcessClient, startupReady, () =>
     goalPersistence.releaseOwner(),
@@ -1112,7 +1072,7 @@ export function createPersistentUiBackendClient(
         sessionId: plan.sessionId,
         scopeKey: promptScopeKey,
         beforeAdopt: () => {
-          writeSessionWorkspaceBinding(db, plan.sessionId, plan.binding, now());
+          applySessionWorkspaceMove(db, plan, now(), promptScopeKey);
         },
       });
       inProcessClient.wakePromptQueue();

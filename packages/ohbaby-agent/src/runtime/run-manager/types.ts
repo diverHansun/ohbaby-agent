@@ -168,6 +168,10 @@ export interface RunLifecycle {
 
 export interface RunManagerDeps {
   readonly execution?: ExecutionCapabilities;
+  readonly bindWorkspaces?: (
+    sessionId: string,
+    scratchDirectory?: string,
+  ) => Promise<NonNullable<ExecutionCapabilities["workspaces"]>>;
   /** Persist task-tree and model history facts after main logic has settled. */
   readonly beforeFinalize?: (
     runId: string,

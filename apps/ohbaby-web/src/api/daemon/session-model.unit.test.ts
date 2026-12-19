@@ -13,15 +13,15 @@ it("forwards model writes and scoped reads without reusing the global model resp
     },
     store: createOhbabyWebStore(),
     fetch: (input, init) => {
-      requests.push({
-        url:
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url,
-        init,
-      });
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      // Connecting itself is not under test; the stream stays silent.
+      if (url.endsWith("/v1/events")) return new Promise(() => undefined);
+      if (!url.endsWith("/v1/clients")) requests.push({ url, init });
       return Promise.resolve(
         Response.json({
           ok: true,
@@ -33,6 +33,8 @@ it("forwards model writes and scoped reads without reusing the global model resp
       );
     },
   });
+  // Model reads wait for the registration this starts.
+  void client.connect().catch(() => undefined);
   await client.getCurrentModel();
   await client.getCurrentModel({ sessionId: "chat/a b" });
   await client.updateSessionModel({ sessionId: "chat/a b", modelEntryId: "a" });
@@ -66,4 +68,5 @@ it("forwards model writes and scoped reads without reusing the global model resp
   expect(
     new Headers(requests[4]?.init?.headers).has("x-ohbaby-directory"),
   ).toBe(false);
+  void client.close();
 });

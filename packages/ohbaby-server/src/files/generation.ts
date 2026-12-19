@@ -1,10 +1,32 @@
 import { randomUUID } from "node:crypto";
 
+import type { CoreSession } from "ohbaby-agent";
+
+type SessionDirectories = Pick<
+  CoreSession,
+  "workspaceDirectory" | "additionalWorkspaceDirectories"
+>;
+
+export interface FileWorkspaces {
+  readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories: readonly string[];
+}
+
+export function fileWorkspaces(
+  session?: SessionDirectories | null,
+): FileWorkspaces {
+  return {
+    workspaceDirectory: session?.workspaceDirectory ?? null,
+    additionalWorkspaceDirectories: session?.workspaceDirectory
+      ? (session.additionalWorkspaceDirectories ?? [])
+      : [],
+  };
+}
+
 /** What every loaded instance learns when a root session's Files context moves. */
-export interface FileScopeChange {
+export interface FileScopeChange extends FileWorkspaces {
   readonly sessionId: string;
   readonly fileGeneration: string;
-  readonly workspaceDirectory: string | null;
 }
 
 type ScopeListener = (change: FileScopeChange) => void;
@@ -61,10 +83,9 @@ export class FileGenerationRegistry {
    * Serializes one binding write. Success issues a new generation and
    * notifies instances synchronously; failure keeps the old generation.
    */
-  async commit<T>(
+  async commit<T extends SessionDirectories | null>(
     sessionId: string,
     write: () => Promise<T>,
-    workspaceOf: (result: T) => string | null,
   ): Promise<{ result: T; fileGeneration: string }> {
     // Reserve this session's place before yielding to another Move.
     const previous = this.pending.get(sessionId);
@@ -74,7 +95,7 @@ export class FileGenerationRegistry {
       const change = {
         sessionId,
         fileGeneration: this.issue(sessionId),
-        workspaceDirectory: workspaceOf(result),
+        ...fileWorkspaces(result),
       };
       for (const listener of this.listeners) {
         try {

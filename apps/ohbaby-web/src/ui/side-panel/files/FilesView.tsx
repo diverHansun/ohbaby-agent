@@ -37,12 +37,16 @@ import {
 } from "./file-paths.js";
 import type { FilesStore } from "./files-store.js";
 import {
+  type FilesPlace,
   type FilesTabState,
   expandedDirs,
-  shownRoot,
+  samePlace,
+  shownPlace,
   withExpanded,
   withOpenedFile,
   withOpenedFolder,
+  withPlace,
+  withPrimaryFolder,
 } from "./files-tab.js";
 import { fileManagerName } from "./use-files-panel.js";
 
@@ -91,18 +95,22 @@ function shownDirs(expanded: readonly string[]): string[] {
 /** Use the tree's spelling for a file the Windows daemon successfully read. */
 function listedWindowsPath(
   store: FilesStore,
-  ref: { root: FileRoot; path: string },
+  ref: { root: FileRoot; path: string; workspace?: string },
 ): string {
   const rootPath =
     ref.root === "workspace"
-      ? store.scope.workspaceDirectory
+      ? store.folderOf(ref.root, ref.workspace)
       : store.scope.sessionRootPath;
   if (!rootPath || !/^(?:[a-z]:[\\/]|\\\\)/iu.test(rootPath)) return ref.path;
 
   const requested: string[] = [];
   const listed: string[] = [];
   for (const name of ref.path.split("/")) {
-    const listing = store.directory(ref.root, requested.join("/"))?.listing;
+    const listing = store.directory(
+      ref.root,
+      requested.join("/"),
+      ref.workspace,
+    )?.listing;
     if (!listing || listing.truncated) return ref.path;
     const entry =
       listing.entries.find((item) => item.name === name) ??
@@ -154,16 +162,32 @@ export function FilesView(props: {
   useSyncExternalStore(store.subscribe, store.getVersion);
   const scope = store.scope;
   const bound = scope.workspaceDirectory !== null;
-  const root = shownRoot(state, bound);
-  const expanded = expandedDirs(state, root);
+  const shown = shownPlace(state, scope);
+  const root = shown.root;
+  const folder = shown.workspace;
+  const place: FilesPlace =
+    folder === undefined ? { root } : { root, workspace: folder };
+  const expanded = expandedDirs(state, place);
   const preview =
     state.preview && (state.preview.root !== "workspace" || bound)
       ? state.preview
       : undefined;
+  // The previewed file's own folder: a preview from before the selection
+  // was known names none and means the primary one.
+  const previewPlace: FilesPlace | undefined =
+    preview && preview.root !== "host"
+      ? preview.root === "workspace"
+        ? {
+            root: "workspace",
+            workspace:
+              preview.workspace ?? scope.workspaceDirectory ?? undefined,
+          }
+        : { root: preview.root }
+      : undefined;
   const previewEntry =
     preview && preview.root !== "host"
       ? store
-          .directory(preview.root, parentDir(preview.path))
+          .directory(preview.root, parentDir(preview.path), preview.workspace)
           ?.listing?.entries.find((entry) => entry.path === preview.path)
       : undefined;
   const [pageRef, narrow, page] = useNarrow();
@@ -190,15 +214,28 @@ export function FilesView(props: {
   const [treeWidth, setTreeWidth] = useState(treeWidthPreference);
   const drag = useRef<{ startX: number; startWidth: number } | null>(null);
 
-  // Coming back to a tab: show the cache at once and read it again quietly.
+  // Refs without a folder mean the primary one: name it once it is known.
   const ready = scope.status === "ready";
   useEffect(() => {
     if (!ready) return;
+    const pinned = withPrimaryFolder(state, scope.workspaceDirectory);
+    if (pinned !== state) onChange(pinned);
+  }, [ready, state, scope.workspaceDirectory, onChange]);
+
+  // Coming back to a tab: show the cache at once and read it again quietly.
+  useEffect(() => {
+    if (!ready) return;
     for (const dir of shownDirs(expanded))
-      if (store.directory(root, dir)?.listing)
-        store.loadDirectory(root, dir, { silent: true });
-    if (preview && store.preview(preview.root, preview.path)?.content)
-      store.loadPreview(preview.root, preview.path, { silent: true });
+      if (store.directory(root, dir, folder)?.listing)
+        store.loadDirectory(root, dir, { silent: true, workspace: folder });
+    if (
+      preview &&
+      store.preview(preview.root, preview.path, preview.workspace)?.content
+    )
+      store.loadPreview(preview.root, preview.path, {
+        silent: true,
+        workspace: preview.workspace,
+      });
     // Only on mount, a new store or a new generation.
   }, [store, ready, scope.fileGeneration]);
 
@@ -207,16 +244,24 @@ export function FilesView(props: {
   useEffect(() => {
     if (!ready) return;
     for (const dir of shownDirs(expanded))
-      if (!store.directory(root, dir)) store.loadDirectory(root, dir);
+      if (!store.directory(root, dir, folder))
+        store.loadDirectory(root, dir, { workspace: folder });
     if (!preview) return;
-    const previewState = store.preview(preview.root, preview.path);
+    const workspace = preview.workspace;
+    const previewState = store.preview(preview.root, preview.path, workspace);
     if (preview.root === "host") {
       if (!previewState) store.loadPreview(preview.root, preview.path);
       return;
     }
     if (previewEntry && isDirectoryEntry(previewEntry)) {
       onChange(
-        withOpenedFolder(state, { root: preview.root, path: preview.path }),
+        withOpenedFolder(state, {
+          root: preview.root,
+          path: preview.path,
+          ...(previewPlace?.workspace === undefined
+            ? {}
+            : { workspace: previewPlace.workspace }),
+        }),
       );
       return;
     }
@@ -224,6 +269,7 @@ export function FilesView(props: {
       const listedPath = listedWindowsPath(store, {
         root: preview.root,
         path: preview.path,
+        workspace,
       });
       if (listedPath !== preview.path) {
         const listedFolders = ancestorDirs(listedPath);
@@ -233,11 +279,12 @@ export function FilesView(props: {
             listedFolders[index],
           ]),
         );
-        const folders = expandedDirs(state, preview.root).map(
+        const placeOfPreview = previewPlace ?? { root: preview.root };
+        const folders = expandedDirs(state, placeOfPreview).map(
           (dir) => folderSpellings.get(dir) ?? dir,
         );
         onChange({
-          ...withExpanded(state, preview.root, [...new Set(folders)]),
+          ...withExpanded(state, placeOfPreview, [...new Set(folders)]),
           preview: { ...preview, path: listedPath },
         });
       }
@@ -245,19 +292,27 @@ export function FilesView(props: {
     if (previewState) return;
     // The folder's listing says whether the file is a link that must not be
     // followed, so the preview waits for it (04 §1).
-    const folder = store.directory(preview.root, parentDir(preview.path));
-    if (!folder) {
-      store.loadDirectory(preview.root, parentDir(preview.path));
+    const parent = store.directory(
+      preview.root,
+      parentDir(preview.path),
+      workspace,
+    );
+    if (!parent) {
+      store.loadDirectory(preview.root, parentDir(preview.path), {
+        workspace,
+      });
       return;
     }
-    if (folder.loading && !folder.listing) return;
+    if (parent.loading && !parent.listing) return;
     if (previewEntry && isDeadLink(previewEntry)) return;
-    store.loadPreview(preview.root, preview.path);
+    store.loadPreview(preview.root, preview.path, { workspace });
   }, [
     store,
     ready,
     version,
     root,
+    folder,
+    previewPlace?.workspace,
     expanded,
     preview,
     previewEntry,
@@ -287,18 +342,20 @@ export function FilesView(props: {
   if (!ready && !state.outside)
     return <div className="ohb-files-view" ref={pageRef} />;
 
-  const workspaceName =
-    scope.workspaceDirectory === null
-      ? undefined
-      : folderName(scope.workspaceDirectory);
-  const rootPath = (entryRoot: FileRoot, dir: string): string | undefined =>
-    store.directory(entryRoot, dir)?.listing?.rootPath ??
-    store.directory(entryRoot, "")?.listing?.rootPath;
+  const rootPath = (
+    entryRoot: FileRoot,
+    dir: string,
+    workspace?: string,
+  ): string | undefined =>
+    store.directory(entryRoot, dir, workspace)?.listing?.rootPath ??
+    store.directory(entryRoot, "", workspace)?.listing?.rootPath ??
+    store.folderOf(entryRoot, workspace);
 
   const outside =
     state.outside ??
     (preview &&
-    store.preview(preview.root, preview.path)?.error === "local-only"
+    store.preview(preview.root, preview.path, preview.workspace)?.error ===
+      "local-only"
       ? preview
       : undefined);
   const hasViewer = preview !== undefined || outside !== undefined;
@@ -320,22 +377,18 @@ export function FilesView(props: {
     >
       <div className="ohb-files-tree-header">
         <RootPicker
-          root={root}
-          workspaceName={workspaceName}
+          place={place}
+          workspaceDirectory={scope.workspaceDirectory}
+          additionalWorkspaceDirectories={scope.additionalWorkspaceDirectories}
           onSelect={(next) => {
-            onChange({
-              ...state,
-              root: next,
-              outside: undefined,
-              selectedFolder: undefined,
-            });
+            onChange(withPlace(state, next));
           }}
         />
         <IconButton
           label="Collapse folders"
           disabled={expanded.length === 0}
           onClick={() => {
-            onChange(withExpanded(state, root, []));
+            onChange(withExpanded(state, place, []));
           }}
         >
           <ChevronsDownUp aria-hidden="true" size={14} />
@@ -345,10 +398,25 @@ export function FilesView(props: {
         <FileTree
           store={store}
           root={root}
+          workspace={folder}
           expanded={expanded}
-          selectedPath={preview?.root === root ? preview.path : undefined}
+          selectedPath={
+            previewPlace && samePlace(previewPlace, place)
+              ? preview?.path
+              : undefined
+          }
           selectedFolderPath={
-            state.selectedFolder?.root === root
+            state.selectedFolder &&
+            samePlace(
+              {
+                root: state.selectedFolder.root,
+                workspace:
+                  state.selectedFolder.workspace ??
+                  scope.workspaceDirectory ??
+                  undefined,
+              },
+              place,
+            )
               ? state.selectedFolder.path
               : undefined
           }
@@ -357,7 +425,7 @@ export function FilesView(props: {
             onChange({
               ...withExpanded(
                 state,
-                root,
+                place,
                 open
                   ? [...expanded.filter((item) => item !== dir), dir]
                   : expanded.filter((item) => item !== dir),
@@ -369,14 +437,18 @@ export function FilesView(props: {
             backToTree.current = false;
             onChange({
               ...state,
-              preview: { root, path: entry.path },
+              preview: {
+                root,
+                path: entry.path,
+                ...(folder === undefined ? {} : { workspace: folder }),
+              },
               outside: undefined,
               selectedFolder: undefined,
               narrowView: "preview",
             });
           }}
           onMenu={(entry, anchor) => {
-            const path = rootPath(root, parentDir(entry.path));
+            const path = rootPath(root, parentDir(entry.path), folder);
             if (path === undefined) return;
             const focused =
               document.activeElement instanceof HTMLElement
@@ -384,7 +456,11 @@ export function FilesView(props: {
                 : null;
             props.onMenuOpen?.();
             setMenu({
-              ref: { root, path: entry.path },
+              ref: {
+                root,
+                path: entry.path,
+                ...(folder === undefined ? {} : { workspace: folder }),
+              },
               name: entry.name,
               absolutePath: absolutePath(path, entry.path),
               relativePath: entry.path,
@@ -404,7 +480,7 @@ export function FilesView(props: {
 
   const previewRootPath =
     preview && preview.root !== "host"
-      ? rootPath(preview.root, parentDir(preview.path))
+      ? rootPath(preview.root, parentDir(preview.path), preview.workspace)
       : undefined;
   const previewPath =
     preview?.root === "host"
@@ -448,7 +524,7 @@ export function FilesView(props: {
   ) : preview ? (
     <FileViewer
       {...viewerLayout}
-      key={`${preview.root}:${preview.path}`}
+      key={`${preview.root}:${preview.workspace ?? ""}:${preview.path}`}
       store={store}
       preview={preview}
       rootPath={previewRootPath}
@@ -539,7 +615,13 @@ export function FilesView(props: {
           targets={props.targets}
           onOpenIn={(target, label) => {
             props.onOpenIn?.(
-              { root: menu.ref.root, path: menu.ref.path },
+              {
+                root: menu.ref.root,
+                path: menu.ref.path,
+                ...(menu.ref.workspace === undefined
+                  ? {}
+                  : { workspace: menu.ref.workspace }),
+              },
               target,
               label,
             );

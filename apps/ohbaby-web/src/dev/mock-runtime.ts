@@ -1,8 +1,10 @@
 import type {
   UiBackendClient,
   UiCurrentModelConfig,
+  UiGlobalSession,
   UiGlobalSessionPage,
   UiSnapshot,
+  UiSessionActiveOwner,
   UiSessionSearchPage,
   UiSessionHistory,
   UiSessionSearchResult,
@@ -273,6 +275,8 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
     },
     wait: () => new Promise((resolve) => setTimeout(resolve, delayMs)),
   });
+  // SAFETY: the mocked members keep the client's signatures; any other call
+  // rejects with "not available" instead of returning a wrong shape.
   const client = new Proxy<Record<string, unknown>>(
     {},
     {
@@ -430,6 +434,7 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
     },
   ) as unknown as UiBackendClient;
 
+  const draft = createDraftStore();
   let openId: string | null = null;
   const openSession = (id: string): void => {
     const row = sessions.find((entry) => entry.id === id);
@@ -450,7 +455,7 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
     ready: Promise.resolve(),
     store,
     catalog,
-    draft: createDraftStore(),
+    draft,
     settings,
     retryPermissions: () => undefined,
     retrySession: () => undefined,
@@ -535,6 +540,41 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
       };
       sessions = sessions.map((row) => (row.id === id ? moved : row));
       catalog.upsertSession(moved);
+      return Promise.resolve();
+    },
+    updateSessionWorkspaces: async (
+      id,
+      selection,
+    ): Promise<UiGlobalSession> => {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const previous = sessions.find((row) => row.id === id);
+      if (!previous) throw new Error("Chat no longer exists");
+      const saved = {
+        ...previous,
+        ...selection,
+        fileGeneration: globalThis.crypto.randomUUID(),
+      };
+      sessions = sessions.map((row) => (row.id === id ? saved : row));
+      catalog.upsertSession(saved);
+      return saved;
+    },
+    sessionOwner: (id): Promise<UiSessionActiveOwner> => {
+      const row = sessions.find((entry) => entry.id === id);
+      if (!row) return Promise.reject(new Error("Chat no longer exists"));
+      return Promise.resolve({
+        sessionId: id,
+        activeRun: null,
+        workingDirectory: row.workingDirectory,
+        nextDirectory: row.workingDirectory,
+        workspaceDirectory: row.workspaceDirectory,
+        additionalWorkspaceDirectories:
+          row.additionalWorkspaceDirectories ?? [],
+        fileGeneration: row.fileGeneration ?? "mock",
+      });
+    },
+    openSessionId: () => openId,
+    saveDraftWorkspaces: (selection): Promise<void> => {
+      draft.setSelection(selection);
       return Promise.resolve();
     },
     searchSessions: ({

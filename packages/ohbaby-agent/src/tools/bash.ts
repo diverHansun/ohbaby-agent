@@ -1,3 +1,5 @@
+import { verifyWorkdir } from "../execution/workdir.js";
+import { resolveToolPath } from "../utils/path-canonicalize.js";
 import { consumeShell, preflightShellCommand } from "../permission/shell.js";
 import {
   currentRoots,
@@ -115,7 +117,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       );
     if (!context.environment && !("resolveCommandContext" in context))
       return localCommandContext(preparedCwd);
-    return resolveCommandContext(context);
+    const base = resolveCommandContext(context);
+    return preparedCwd === undefined ? base : { ...base, cwd: preparedCwd };
   }
   async function prepareShell(
     params: Record<string, unknown>,
@@ -134,7 +137,18 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     )
       throw new Error("Missing target command capabilities");
     const command = getStringParam(params, "command");
-    const commandContext = structuredClone(commandContextFor(context));
+    const base = commandContextFor(context);
+    const baseCwd = base.cwd;
+    const files = (context.environment ?? localExecution).fs;
+    const requestedCwd =
+      params.cwd === undefined
+        ? undefined
+        : resolveToolPath(baseCwd, getStringParam(params, "cwd"), files.paths);
+    const commandContext = structuredClone(
+      requestedCwd === undefined
+        ? base
+        : commandContextFor(context, await verifyWorkdir(requestedCwd, files)),
+    );
     const shellPath = shell.acceptable();
     const shellAnalysis = await analyzeShellCommand(
       command,
@@ -152,7 +166,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         shellAnalysis,
         workdir: commandContext.cwd,
         sessionRoots: roots,
-        explicitRoots: !!environment?.workspaces,
+        explicitRoots: !!environment?.workspaces || requestedCwd !== undefined,
         trustedRoots: roots
           ?.filter((r) => isShellTrustedRootKind(r.kind))
           .map((r) => r.path),
@@ -162,13 +176,20 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       throwIfCancelled(context.signal);
       const current = commandContextFor(context);
       if (
-        current.cwd !== commandContext.cwd ||
+        current.cwd !== baseCwd ||
         JSON.stringify(current.commandPrefix) !==
           JSON.stringify(commandContext.commandPrefix) ||
         JSON.stringify(current.env) !== JSON.stringify(commandContext.env)
       )
         throw new Error("Shell command binding changed");
     };
+    async function verifyCwd(): Promise<void> {
+      if (
+        requestedCwd !== undefined &&
+        (await verifyWorkdir(requestedCwd, files)) !== commandContext.cwd
+      )
+        throw new Error("Bash cwd changed before launch");
+    }
     async function refreshPreparation(): Promise<BashPreparation> {
       assertBinding();
       const check = {
@@ -194,6 +215,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
                 facts,
                 await refresh(),
               );
+              await verifyCwd();
               assertSupportedTargets(checked.current);
               return checked;
             }
@@ -268,6 +290,11 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           command: {
             type: "string",
             description: "Shell command to run.",
+          },
+          cwd: {
+            type: "string",
+            description:
+              "Working directory for this call only. Relative paths start at the current working directory. Use an absolute path to run in another workspace.",
           },
           description: {
             type: "string",
@@ -427,7 +454,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             owner: context.owner ?? {
               sessionId: context.sessionId,
               rootSessionId: context.sessionId,
-              workspaceKey: binding.cwd,
+              workspaceKey: environment?.workdir ?? binding.cwd,
               scopeKey: context.environment?.scopeKey,
               runId: context.runId,
               messageId: context.messageId,

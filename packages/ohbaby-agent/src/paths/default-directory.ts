@@ -13,7 +13,7 @@ export function resolveDefaultDirectory(
   return path.join(resolveOhbabyHome(options), "workspace", "default");
 }
 
-function canonicalDirectory(directory: string): string {
+export function canonicalDirectory(directory: string): string {
   try {
     return fs.realpathSync.native(directory);
   } catch {
