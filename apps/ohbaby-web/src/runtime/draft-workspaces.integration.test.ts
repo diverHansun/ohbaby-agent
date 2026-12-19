@@ -39,10 +39,20 @@ async function start(): Promise<{
   readonly daemon: ReturnType<typeof fakeDaemon>;
   readonly commands: unknown[];
   readonly imagePrompts: unknown[];
+  /** Holds the next client registration until it is allowed or refused. */
+  readonly holdRegistration: () => (allowed: boolean) => void;
 }> {
   const daemon = fakeDaemon([session("A", "/a", "/a")]);
   const commands: unknown[] = [];
   const imagePrompts: unknown[] = [];
+  let registration: Promise<boolean> | undefined;
+  const holdRegistration = (): ((allowed: boolean) => void) => {
+    let settle!: (allowed: boolean) => void;
+    registration = new Promise((resolve) => {
+      settle = resolve;
+    });
+    return settle;
+  };
   const runtime = createOhbabyWebRuntime(
     { baseUrl: "http://daemon.test", clientId: "web", token: "token" },
     {
@@ -52,6 +62,15 @@ async function start(): Promise<{
         );
         const body: unknown =
           typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+        if (pathname === "/v1/clients" && registration) {
+          const held = registration;
+          registration = undefined;
+          if (!(await held))
+            return Response.json(
+              { ok: false, error: { message: "refused" } },
+              { status: 500 },
+            );
+        }
         if (pathname === "/v1/scopes/open")
           return Response.json({ ok: true, scope: body });
         if (pathname === "/v1/prompts/images") {
@@ -81,7 +100,7 @@ async function start(): Promise<{
   runtimes.push(runtime);
   await runtime.ready;
   await live(runtime);
-  return { runtime, daemon, commands, imagePrompts };
+  return { runtime, daemon, commands, imagePrompts, holdRegistration };
 }
 
 const A_AND_B = {
@@ -203,4 +222,95 @@ it("knows the open chat while its client is replaced, and a draft as none", asyn
   });
   stop();
   expect([...seen]).toEqual(["A"]);
+});
+
+it.each([true, false])(
+  "reads a new client's model only once it is registered (allowed: %s)",
+  async (allowed) => {
+    const { runtime, daemon, holdRegistration } = await start();
+    const modelReads = (): number =>
+      daemon.requests.filter((request) => request.path === "/v1/model").length;
+    const before = modelReads();
+    // What mounts with a client reads its model as soon as it is shown.
+    const reads: Promise<unknown>[] = [];
+    const shown = runtime.client;
+    const stop = runtime.subscribeWorkspaces(() => {
+      const { client } = runtime;
+      if (!client || client === shown || reads.length > 0) return;
+      reads.push(
+        client.getCurrentModel().catch(() => "gone"),
+        client.getCurrentModel({ sessionId: "A" }).catch(() => "gone"),
+      );
+    });
+    const settle = holdRegistration();
+    const opening = runtime.openDraft("/a").then(
+      () => "open",
+      (error: unknown) => (error as Error).message,
+    );
+    await vi.waitFor(() => {
+      expect(reads).toHaveLength(2);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(modelReads()).toBe(before);
+    settle(allowed);
+    expect(await opening).toBe(allowed ? "open" : "refused");
+    expect(await Promise.all(reads)).toEqual(
+      allowed ? [null, null] : ["gone", "gone"],
+    );
+    stop();
+  },
+);
+
+it("says whether this connection still serves a chat after its primary changed", async () => {
+  const { runtime, daemon } = await start();
+  // It ran in /a and goes to /b next; this page opened it at /b.
+  daemon.sessions.set("A", {
+    ...session("A", "/b", "/a"),
+    pendingWorkingDirectory: "/b",
+  });
+  await runtime.refreshCatalog();
+  await runtime.openSession("A", "/b");
+  expect(await runtime.sessionFiles.owner("A")).toMatchObject({
+    here: true,
+    workspaceDirectory: "/b",
+  });
+  // Cleared before that turn ran: the chat is back at /a.
+  daemon.sessions.set("A", session("A", null, "/a"));
+  expect(await runtime.sessionFiles.owner("A")).toEqual({
+    here: false,
+    workspaceDirectory: null,
+    additionalWorkspaceDirectories: [],
+  });
+  await runtime.refreshCatalog();
+  await vi.waitFor(() => {
+    expect(runtime.getWorkspaceSnapshot().selectedDirectory).toBe("/a");
+  });
+  expect((await runtime.sessionFiles.owner("A")).here).toBe(true);
+});
+
+it("follows a chat to the same directory again after it had come back", async () => {
+  const { runtime, daemon } = await start();
+  const at = async (directory: string): Promise<void> => {
+    await vi.waitFor(() => {
+      expect(runtime.getWorkspaceSnapshot().selectedDirectory).toBe(directory);
+      expect(runtime.openSessionId()).toBe("A");
+      expect(
+        runtime.store.getSnapshot().permissionSync.binding?.rootSessionId,
+      ).toBe("A");
+    });
+  };
+  await runtime.openSession("A", "/a");
+  daemon.sessions.set("A", session("A", "/b", "/b"));
+  await runtime.refreshCatalog();
+  await at("/b");
+  // The user reopens it at /a after it moved back.
+  await runtime.openDraft("/a");
+  daemon.sessions.set("A", session("A", "/a", "/a"));
+  await runtime.refreshCatalog();
+  await runtime.openSession("A", "/a");
+  await at("/a");
+  await runtime.refreshCatalog();
+  daemon.sessions.set("A", session("A", "/b", "/b"));
+  await runtime.refreshCatalog();
+  await at("/b");
 });

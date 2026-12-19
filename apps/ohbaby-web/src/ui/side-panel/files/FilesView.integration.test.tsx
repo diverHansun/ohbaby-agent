@@ -114,6 +114,12 @@ function fakeApi(input: {
         timestamp: 0,
       });
     },
+    owner: () =>
+      Promise.resolve({
+        here: true,
+        workspaceDirectory,
+        additionalWorkspaceDirectories: [],
+      }),
     scope: (sessionId: string): Promise<UiSessionFileScope> => {
       if (input.scopeError) return Promise.reject(input.scopeError);
       return Promise.resolve({

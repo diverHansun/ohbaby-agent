@@ -5550,6 +5550,12 @@ function createFakeRuntime(input: {
       },
       terminalDirectory: () => null,
       sessionFiles: {
+        owner: () =>
+          Promise.resolve({
+            here: true,
+            workspaceDirectory: null,
+            additionalWorkspaceDirectories: [],
+          }),
         scope: () =>
           Promise.resolve({
             sessionId: "session_1",

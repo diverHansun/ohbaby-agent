@@ -168,8 +168,10 @@ export class ClientCommands {
   async getCurrentModel(
     input?: Parameters<UiBackendClient["getCurrentModel"]>[0],
   ): ReturnType<UiBackendClient["getCurrentModel"]> {
-    if (input?.sessionId !== undefined)
+    if (input?.sessionId !== undefined) {
+      await this.sync.whenRegistered();
       return (await this.sync.http.getCurrentModel(input)).model;
+    }
     return this.sync.getCurrentModel();
   }
 

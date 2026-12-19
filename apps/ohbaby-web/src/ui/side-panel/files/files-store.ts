@@ -3,6 +3,8 @@ import type {
   FileRoot,
   FilesSseEvent,
   UiBackendClient,
+  UiSessionFileScope,
+  UiWorkspaceSelection,
   WatchTarget,
 } from "ohbaby-sdk";
 import { FILE_ERROR_CODES, FILE_WATCH_MAX_TARGETS } from "ohbaby-sdk";
@@ -124,6 +126,8 @@ export class FilesStore {
   private readonly previewLoads = new Map<string, Load>();
   private retainedRefs: readonly PreviewRef[] = [];
   private scopeLoad: AbortController | undefined;
+  /** The chat may have left this instance: ask before using its binding. */
+  private mayHaveMoved = false;
   private readonly scopeWaiters = new Set<
     (scope: FilesScopeState | undefined) => void
   >();
@@ -292,14 +296,34 @@ export class FilesStore {
     for (const waiter of waiters) waiter(scope);
   }
 
-  /** Reads the authoritative generation; a new one resets every cache. */
-  refreshScope(): void {
+  /**
+   * Reads the authoritative generation; a new one resets every cache. After a
+   * possible move it first asks where the chat is: an instance it left refuses
+   * the old binding, and the client that follows it brings its own store.
+   */
+  refreshScope(mayHaveMoved = false): void {
+    if (mayHaveMoved) this.mayHaveMoved = true;
     this.scopeLoad?.abort();
     const controller = new AbortController();
     this.scopeLoad = controller;
-    this.api.scope(this.rootSessionId, controller.signal).then(
+    const read = async (): Promise<UiSessionFileScope | undefined> => {
+      if (this.mayHaveMoved) {
+        // Without an answer the scope read itself tells, or reports, the state.
+        const owner = await this.api
+          .owner(this.rootSessionId)
+          .catch(() => undefined);
+        if (controller.signal.aborted || this.disposed) return undefined;
+        if (owner && !owner.here) {
+          this.leave(owner);
+          return undefined;
+        }
+      }
+      return this.api.scope(this.rootSessionId, controller.signal);
+    };
+    read().then(
       (scope) => {
-        if (controller.signal.aborted || this.disposed) return;
+        if (!scope || controller.signal.aborted || this.disposed) return;
+        this.mayHaveMoved = false;
         this.acceptScope(
           scope.fileGeneration,
           scope.workspaceDirectory,
@@ -324,6 +348,35 @@ export class FilesStore {
         this.emit();
       },
     );
+  }
+
+  /**
+   * Another instance serves the chat now. Without a generation nothing more is
+   * asked of this one; removed folders leave the tabs at once.
+   */
+  private leave(next: UiWorkspaceSelection): void {
+    const before = this.scopeState;
+    this.abortAll();
+    this.directories.clear();
+    for (const preview of this.previews.values()) revokePreview(preview);
+    this.previews.clear();
+    this.scopeState = {
+      status: "loading",
+      workspaceDirectory: next.workspaceDirectory,
+      additionalWorkspaceDirectories: next.additionalWorkspaceDirectories,
+    };
+    this.notifyReset(before);
+    this.emit();
+  }
+
+  /** Tells the tabs which folders the selection lost since `before`. */
+  private notifyReset(before: FilesScopeState): void {
+    const kept = new Set(selectedFolders(this.scopeState));
+    const removed = new Set(
+      selectedFolders(before).filter((folder) => !kept.has(folder)),
+    );
+    for (const listener of this.resetListeners)
+      listener(removed, before.workspaceDirectory);
   }
 
   private acceptScope(
@@ -369,9 +422,6 @@ export class FilesStore {
       // removed ones (and a moved session area) drop everything.
       this.abortAll();
       const kept = new Set(selectedFolders(this.scopeState));
-      const removed = new Set(
-        selectedFolders(before).filter((folder) => !kept.has(folder)),
-      );
       const keep = (key: string): boolean => {
         const ref = splitRefKey(key);
         if (ref.root === "workspace")
@@ -389,8 +439,7 @@ export class FilesStore {
           this.previews.delete(key);
         }
       this.acceptedWatches = new Set();
-      for (const listener of this.resetListeners)
-        listener(removed, before.workspaceDirectory);
+      this.notifyReset(before);
       for (const key of [...this.directories.keys()]) {
         const ref = splitRefKey(key);
         if (ref.root !== "host")
@@ -429,7 +478,7 @@ export class FilesStore {
       code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND ||
       code === FILE_ERROR_CODES.WORKSPACE_NOT_SELECTED
     ) {
-      this.refreshScope();
+      this.refreshScope(true);
       return true;
     }
     return isStale(error);
@@ -761,8 +810,12 @@ export class FilesStore {
   private receive(event: FilesSseEvent): void {
     if (this.disposed || event.sessionId !== this.rootSessionId) return;
     if (event.type === "files.scope-changed") {
+      // Only a new primary can move the chat to another instance.
       if (event.fileGeneration !== this.scopeState.fileGeneration)
-        this.refreshScope();
+        this.refreshScope(
+          this.scopeState.status !== "ready" ||
+            event.workspaceDirectory !== this.scopeState.workspaceDirectory,
+        );
       return;
     }
     if (event.fileGeneration !== this.scopeState.fileGeneration) return;
@@ -939,7 +992,7 @@ export class FilesStore {
               this.watchRevision = Math.max(this.watchRevision, last);
             this.watchDirty = true;
           } else if (code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED) {
-            this.refreshScope();
+            this.refreshScope(true);
           }
           // Other failures stay quiet; the next trigger sends the list again.
           finish();
@@ -952,7 +1005,7 @@ export class FilesStore {
       entry.code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND ||
       entry.code === FILE_ERROR_CODES.WORKSPACE_NOT_SELECTED
     ) {
-      this.refreshScope();
+      this.refreshScope(true);
       return;
     }
     if (entry.code === FILE_ERROR_CODES.FILE_NOT_FOUND) {

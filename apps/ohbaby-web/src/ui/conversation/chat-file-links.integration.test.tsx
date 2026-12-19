@@ -97,6 +97,7 @@ function rootFiles(read?: SessionFilesApi["read"]): {
       Promise.resolve({ activeCount: 0, skippedMissing: [], rejected: [] }),
     open: () => Promise.resolve(),
     openTargets: () => new Promise(() => undefined),
+    owner: () => new Promise(() => undefined),
     subscribe: () => () => undefined,
   };
   const client = {

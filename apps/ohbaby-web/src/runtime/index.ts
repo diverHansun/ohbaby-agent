@@ -221,6 +221,16 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   readonly sessionFiles: SessionFilesApi = {
     scope: (rootSessionId, signal) =>
       this.instance.requireClient().getFileScope(rootSessionId, signal),
+    owner: async (rootSessionId) => {
+      const { directory } = this.instance;
+      const owner = await this.global.activeOwner(rootSessionId);
+      return {
+        here: servedAt(owner, directory),
+        workspaceDirectory: owner.workspaceDirectory,
+        additionalWorkspaceDirectories:
+          owner.additionalWorkspaceDirectories ?? [],
+      };
+    },
     list: (request) => this.instance.requireClient().listFiles(request),
     read: (request) => this.instance.requireClient().readFile(request),
     download: (request) => this.instance.requireClient().downloadFile(request),
@@ -1249,12 +1259,12 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       const row = this.catalog
         .getSnapshot()
         .sessions.find((session) => session.id === sessionId);
-      if (
-        row === undefined ||
-        row.workingDirectory === directory ||
-        row.pendingWorkingDirectory === directory
-      )
+      if (row === undefined) return;
+      if (servedAt(row, directory)) {
+        // Arrived: the same move may happen again later.
+        followed = undefined;
         return;
+      }
       const target = globalSessionRequestDirectory(row);
       const key = `${sessionId}\n${target}`;
       if (followed === key) return;
@@ -1321,6 +1331,20 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       void this.global.refresh();
     }
   }
+}
+
+/** Both the last turn's instance and the next turn's serve a chat. */
+function servedAt(
+  session: Pick<
+    UiGlobalSession,
+    "workingDirectory" | "pendingWorkingDirectory"
+  >,
+  directory: string | null,
+): boolean {
+  return (
+    session.workingDirectory === directory ||
+    session.pendingWorkingDirectory === directory
+  );
 }
 
 function workspaceName(directory: string): string {

@@ -414,7 +414,7 @@ export function useFilesPanel(input: {
               downloadBlob(file.blob, file.filename);
           },
           (error: unknown) => {
-            if (scopeMoved(error)) store.refreshScope();
+            if (scopeMoved(error)) store.refreshScope(true);
             const text = downloadErrorText(error, fileManager);
             if (text) onError(text);
           },
@@ -473,7 +473,7 @@ export function useFilesPanel(input: {
           target,
         })
         .catch((error: unknown) => {
-          if (scopeMoved(error)) store.refreshScope();
+          if (scopeMoved(error)) store.refreshScope(true);
           if (isQuiet(error)) return;
           // The app was uninstalled since the last check: ask again.
           if (

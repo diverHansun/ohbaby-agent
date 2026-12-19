@@ -71,8 +71,16 @@ function setup() {
     input: Parameters<SessionFilesApi["watch"]>[0];
     answer: Deferred<WatchSyncResult>;
   }[] = [];
+  const owner = vi.fn<SessionFilesApi["owner"]>(() =>
+    Promise.resolve({
+      here: true,
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+    }),
+  );
   let fileHandler: ((event: FilesSseEvent) => void) | undefined;
   const api: SessionFilesApi = {
+    owner,
     scope: () => {
       const answer = deferred<UiSessionFileScope>();
       scopes.push(answer);
@@ -116,6 +124,7 @@ function setup() {
     }) as unknown as UiSessionFileScope;
   return {
     store,
+    owner,
     scopes,
     lists,
     reads,
@@ -167,12 +176,102 @@ describe("FilesStore", () => {
       workspaceDirectory: "/b",
       timestamp: 0,
     });
+    await flush();
     t.scopes[1]?.resolve(t.scope("g2", "/b"));
     await flush();
     expect(reset).toHaveBeenCalledOnce();
     t.lists[0]?.answer.resolve(listing("workspace", "", ["old.ts"], "g1"));
     await flush();
     expect(t.store.directory("workspace", "")).toBeUndefined();
+  });
+
+  describe("when another page changes the folders", () => {
+    async function opened(): Promise<ReturnType<typeof setup>> {
+      const t = setup();
+      t.scopes[0]?.resolve({
+        ...t.scope("g1", "/b"),
+        additionalWorkspaceDirectories: ["/a"],
+      });
+      await flush();
+      t.store.setWatches([{ root: "workspace", dir: "" }]);
+      t.store.loadDirectory("workspace", "");
+      t.lists[0]?.answer.resolve(listing("workspace", "", ["x.ts"]));
+      await flush();
+      return t;
+    }
+    const changed = (
+      workspaceDirectory: string | null,
+      fileGeneration = "g2",
+    ): FilesSseEvent => ({
+      type: "files.scope-changed",
+      sessionId: "root-1",
+      fileGeneration,
+      workspaceDirectory,
+      timestamp: 0,
+    });
+
+    it("asks nothing more of an instance the chat left, and drops its folders", async () => {
+      const t = await opened();
+      const reset = vi.fn();
+      t.store.onReset(reset);
+      t.owner.mockResolvedValue({
+        here: false,
+        workspaceDirectory: null,
+        additionalWorkspaceDirectories: [],
+      });
+      const sent = [t.lists.length, t.reads.length, t.watches.length];
+      t.send(changed(null));
+      await flush();
+      expect(t.owner).toHaveBeenCalledOnce();
+      expect(reset).toHaveBeenCalledWith(new Set(["/b", "/a"]), "/b");
+      expect(t.store.directory("workspace", "", "/b")).toBeUndefined();
+      t.store.setWatches([{ root: "session", dir: "" }]);
+      t.store.loadDirectory("session", "");
+      t.store.loadPreview("session", "a.md");
+      t.store.refreshVisible();
+      await flush();
+      expect([t.lists.length, t.reads.length, t.watches.length]).toEqual(sent);
+      expect(t.scopes).toHaveLength(1);
+    });
+
+    it("reads the scope again here when the chat stayed", async () => {
+      const t = await opened();
+      t.send(changed(null));
+      await flush();
+      expect(t.scopes).toHaveLength(2);
+      t.scopes[1]?.resolve(t.scope("g2", null));
+      await flush();
+      expect(t.store.scope).toMatchObject({
+        status: "ready",
+        fileGeneration: "g2",
+        workspaceDirectory: null,
+      });
+    });
+
+    it("reads the scope at once when only additional folders changed", async () => {
+      const t = await opened();
+      t.send(changed("/b"));
+      expect(t.scopes).toHaveLength(2);
+      expect(t.owner).not.toHaveBeenCalled();
+    });
+
+    it("still asks first when a second change overtakes the first", async () => {
+      const t = await opened();
+      t.owner.mockReturnValueOnce(new Promise(() => undefined));
+      t.send(changed(null));
+      // Back at the primary it knows, but the chat may have left for good.
+      t.send(changed("/b", "g3"));
+      expect(t.owner).toHaveBeenCalledTimes(2);
+      expect(t.scopes).toHaveLength(1);
+    });
+
+    it("lets the scope read report when the owner cannot be asked", async () => {
+      const t = await opened();
+      t.owner.mockRejectedValue(new Error("offline"));
+      t.send(changed(null));
+      await flush();
+      expect(t.scopes).toHaveLength(2);
+    });
   });
 
   it("keeps two folders' same-named files apart and drops only a removed one", async () => {
@@ -506,6 +605,7 @@ describe("FilesStore retry on a lost project folder", () => {
       timestamp: 1,
     });
     expect(t.store.scope.sessionRootPath).toBe("/data/sessions/root/scratch");
+    await flush();
     t.scopes[1].resolve({
       sessionId: "root-1",
       workspaceBound: true,
@@ -525,6 +625,7 @@ describe("FilesStore retry on a lost project folder", () => {
       workspaceDirectory: "/repo3",
       timestamp: 2,
     });
+    await flush();
     t.scopes[2].resolve({
       sessionId: "root-1",
       workspaceBound: true,
