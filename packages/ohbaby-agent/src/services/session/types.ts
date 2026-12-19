@@ -91,6 +91,7 @@ export interface MessageCleaner {
 }
 
 export interface CreateSessionOptions extends SessionSettings {
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id?: string;
   readonly title?: string;
   readonly agentName?: string;
@@ -127,6 +128,7 @@ export interface RemoveSessionOptions {
 }
 
 export interface EnsureRootSessionInput extends SessionSettings {
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id: string;
   readonly agentName: string;
   readonly workingDirectory: string;

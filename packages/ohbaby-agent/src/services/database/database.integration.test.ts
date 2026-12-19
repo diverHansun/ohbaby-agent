@@ -266,6 +266,7 @@ describe("services/database", () => {
       { version: "034_prompt_images" },
       { version: "035_history_fts" },
       { version: "036_file_history" },
+      { version: "037_session_additional_workspaces" },
     ]);
   });
 
