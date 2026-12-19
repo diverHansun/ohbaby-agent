@@ -87,8 +87,8 @@ export function SessionRow(props: {
       if (reduced?.matches) return;
       timeout = setTimeout(() => {
         if (!rowRef.current?.matches(":hover")) return;
-        const distance =
-          text.getBoundingClientRect().width - titleElement.clientWidth;
+        // The ellipsis caps the box width; scrollWidth is the whole title.
+        const distance = text.scrollWidth - titleElement.clientWidth;
         if (distance <= 1 || typeof text.animate !== "function") return;
         titleElement.classList.add("is-scrolling");
         animation = text.animate(

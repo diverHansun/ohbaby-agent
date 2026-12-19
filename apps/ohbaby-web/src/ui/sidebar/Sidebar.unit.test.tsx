@@ -1158,3 +1158,56 @@ it("wraps sidebar sections and workspace groups in distinct collapse variants", 
     ),
   ).not.toBeNull();
 });
+
+it.each([
+  { name: "scrolls a cut-off title", full: 502, reduced: false, runs: true },
+  { name: "leaves a fitting title", full: 188, reduced: false, runs: false },
+  { name: "honours reduced motion", full: 502, reduced: true, runs: false },
+])("$name on hover", ({ full, reduced, runs }) => {
+  vi.useFakeTimers();
+  vi.stubGlobal("matchMedia", () => ({
+    matches: reduced,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const title = container.querySelector<HTMLElement>(
+    '[data-session-id="B"] .ohb-session-title',
+  );
+  const text = title?.querySelector("span");
+  const row = title?.closest<HTMLElement>(".ohb-session-row");
+  if (!title || !text || !row) throw new Error("Missing row");
+  // As in a browser: the ellipsis caps the text's box at the title's width.
+  Object.defineProperty(title, "clientWidth", { value: 188 });
+  Object.defineProperty(text, "scrollWidth", { value: full });
+  text.getBoundingClientRect = (): DOMRect => new DOMRect(0, 0, 188, 18);
+  row.matches = (selector): boolean => selector === ":hover";
+  const cancel = vi.fn();
+  const animate = vi.fn(() => ({ cancel }));
+  Object.assign(text, { animate });
+  const point = (type: "pointerover" | "pointerout"): void => {
+    act(() => {
+      row.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+    });
+  };
+
+  point("pointerover");
+  vi.advanceTimersByTime(599);
+  expect(animate).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(title.classList.contains("is-scrolling")).toBe(runs);
+  if (!runs) {
+    expect(animate).not.toHaveBeenCalled();
+    return;
+  }
+  expect(animate).toHaveBeenCalledOnce();
+  expect(animate).toHaveBeenCalledWith(
+    [{ transform: "translateX(0)" }, { transform: "translateX(-314px)" }],
+    expect.objectContaining({ duration: (314 / 24) * 1000 }),
+  );
+  point("pointerout");
+  expect(cancel).toHaveBeenCalled();
+  expect(title.classList.contains("is-scrolling")).toBe(false);
+});

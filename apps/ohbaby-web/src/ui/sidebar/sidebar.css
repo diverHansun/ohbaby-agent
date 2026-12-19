@@ -404,8 +404,11 @@ button.ohb-group-more:hover {
   white-space: nowrap;
 }
 
+/* Aligned the same with and without the ellipsis, so scrolling never shifts
+   the text vertically. */
 .ohb-session-title > span {
   display: inline-block;
+  vertical-align: bottom;
   white-space: nowrap;
 }
 
@@ -413,7 +416,6 @@ button.ohb-group-more:hover {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: bottom;
 }
 
 /* Empty room at the row end for the menu button, which sits over it on
