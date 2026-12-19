@@ -149,6 +149,7 @@ const DIAGNOSTIC_ENUM_VALUES = new Set([
   "cache_creation_input_tokens",
   "cache_read_input_tokens",
   "cli",
+  "deleteSession",
   "disconnect",
   "failed",
   "idle",

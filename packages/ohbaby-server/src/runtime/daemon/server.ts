@@ -1,3 +1,4 @@
+import { emitDiagnosticSafely } from "../../observability/emit.js";
 import { ExternalOpenService } from "../../files/external-open.js";
 import {
   externalOpenGate,
@@ -31,6 +32,9 @@ import {
 } from "ohbaby-sdk";
 import {
   assertArchivedRoot,
+  assertSessionRoot,
+  interactionCleanupFailure,
+  type PersistentUiBackendClient,
   countSessionFiles,
   KeyLockManager,
   prepareExecutionDirectory,
@@ -147,6 +151,7 @@ export type WorkspaceBackend = UiBackendClient &
     getLocalActiveRunId?(sessionId: string): Promise<string | undefined>;
     /** Persistent workspaces take over a moved session's queued prompts. */
     adoptSessionWorkspaceMove?(plan: SessionWorkspaceMovePlan): Promise<void>;
+    reserveSessionDeletion?: PersistentUiBackendClient["reserveSessionDeletion"];
     preflightSideChatShell?(sessionId: string): Promise<void>;
     releaseSideChatShell?(sessionId: string): void;
     getActivityReasons?(): Promise<readonly string[]> | readonly string[];
@@ -521,6 +526,9 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     );
     this.app.post("/v1/sessions/:sessionId/unarchive", (context) =>
       this.restoreArchivedSession(context),
+    );
+    this.app.delete("/v1/sessions/:sessionId/active", (context) =>
+      this.deleteActiveSession(context),
     );
     this.app.delete("/v1/sessions/:sessionId", (context) =>
       this.deleteArchivedSession(context),
@@ -1106,12 +1114,12 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     if (catalog instanceof Response) return catalog;
     const id = context.req.param("sessionId") ?? "";
     try {
-      assertArchivedRoot(catalog.get(id), id);
+      assertSessionRoot(catalog.get(id), id);
       const scratchFileCount = await countSessionFiles(
         id,
         context.req.raw.signal,
       );
-      assertArchivedRoot(catalog.get(id), id);
+      assertSessionRoot(catalog.get(id), id);
       return context.json({
         scratchFileCount,
       } satisfies UiSessionArchiveImpact);
@@ -1158,6 +1166,52 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         ok: true,
         session: toUiGlobalSession(session, fileGeneration),
       });
+    } catch (error) {
+      return this.globalSessionFailure(context, error);
+    }
+  }
+
+  private async deleteActiveSession(context: Context): Promise<Response> {
+    const catalog = this.globalSessionCatalog(context);
+    if (catalog instanceof Response) return catalog;
+    const { prepareActiveDelete, deleteActive } = catalog;
+    const store = this.instanceStore;
+    if (!store || !prepareActiveDelete || !deleteActive)
+      return context.notFound();
+    const id = context.req.param("sessionId") ?? "";
+    try {
+      await this.sessionLifecycle.exclusive(id, async () => {
+        const roots = prepareActiveDelete(id);
+        // A moved chat may still have a side chat or pending work in another instance.
+        const finish: ((deletedIds?: readonly string[]) => Promise<void>)[] =
+          [];
+        let deleted: readonly string[] | undefined;
+        try {
+          for (const key of store.loadedScopeKeys()) {
+            const backend = (await store.get(key))?.backend;
+            if (backend?.reserveSessionDeletion)
+              finish.push(await backend.reserveSessionDeletion(roots));
+          }
+          await this.terminalManager.closeForSession(id);
+          deleted = (await deleteActive(id, roots)).sessionIds;
+          for (const sessionId of deleted)
+            this.fileGenerations.forget(sessionId);
+        } finally {
+          const results = await Promise.allSettled(
+            finish.map((release) => release(deleted)),
+          );
+          const logger = this.options.logger;
+          if (logger)
+            for (const result of results) {
+              if (result.status === "rejected")
+                emitDiagnosticSafely(logger, interactionCleanupFailure, {
+                  operation: "deleteSession",
+                  error: result.reason,
+                });
+            }
+        }
+      });
+      return context.json({ ok: true });
     } catch (error) {
       return this.globalSessionFailure(context, error);
     }

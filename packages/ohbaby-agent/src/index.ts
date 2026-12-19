@@ -275,7 +275,10 @@ export {
 export { startModelEntryDiscovery } from "./config/llm/apply-active-model-config.js";
 
 export {
+  assertSessionRoot,
   assertArchivedRoot,
+  prepareActiveDelete,
+  deleteActiveSession,
   restoreArchivedSession,
   deleteArchivedSession,
   recoverArchivedSessionShellJobs,

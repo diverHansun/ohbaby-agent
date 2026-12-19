@@ -1,3 +1,7 @@
+import {
+  prepareActiveDelete,
+  deleteActiveSession,
+} from "../services/session/archive.js";
 import { DatabaseCurrentRunInputStore } from "../runtime/prompt-scheduler/current-run-inputs.js";
 import { DatabaseShellJobStore } from "../shell-jobs/store.js";
 import { shellJobFixture } from "../shell-jobs/fixtures/shell-job.js";
@@ -1708,6 +1712,55 @@ describe("conversation copies through the persistent backend", () => {
     await expect(
       client.submitPromptAccepted("after close", { sessionId }),
     ).rejects.toThrow();
+  });
+
+  it("reserves the main chat and side chats together and refuses busy or changed trees", async () => {
+    const mainSessionId = (await client.submitPromptAndWait("main")).prompt
+      .sessionId;
+    const first = await client.openSideChat({ mainSessionId });
+    const db = getDatabase();
+    const prepare = (): string[] => prepareActiveDelete(mainSessionId);
+    const original = prepare();
+    const other = await client.openSideChat({ mainSessionId });
+    await expect(
+      deleteActiveSession(mainSessionId, original),
+    ).rejects.toMatchObject({ code: "SESSION_RUNNING" });
+    const roots = prepare();
+    const release = await client.reserveSessionDeletion(roots);
+    await expect(client.openSideChat({ mainSessionId })).rejects.toMatchObject({
+      code: "SESSION_RUNNING",
+    });
+    db.prepare(
+      "INSERT INTO run_ledger(run_id,session_id,trigger,status,created_at) VALUES ('busy',?,'user','running',1)",
+    ).run(other.sideChatId);
+    await expect(
+      deleteActiveSession(mainSessionId, roots),
+    ).rejects.toMatchObject({ code: "SESSION_RUNNING" });
+    await release();
+    expect(
+      (await client.listSideChats({ mainSessionId })).sideChats,
+    ).toHaveLength(2);
+    db.exec("DELETE FROM run_ledger WHERE run_id='busy'");
+    db.exec(
+      `CREATE TRIGGER reject_delete BEFORE DELETE ON session WHEN OLD.id='${mainSessionId}' BEGIN SELECT RAISE(ABORT, 'injected'); END;`,
+    );
+    await expect(deleteActiveSession(mainSessionId, roots)).rejects.toThrow(
+      "injected",
+    );
+    expect(
+      (await client.listSideChats({ mainSessionId })).sideChats,
+    ).toHaveLength(2);
+    db.exec("DROP TRIGGER reject_delete");
+    const finish = await client.reserveSessionDeletion(roots);
+    const result = await deleteActiveSession(mainSessionId, roots);
+    await finish(result.sessionIds);
+    expect([...result.sessionIds].sort()).toEqual(
+      [first.sideChatId, other.sideChatId, mainSessionId].sort(),
+    );
+    expect((await client.getSnapshot()).activeSessionId).toBeNull();
+    expect(
+      db.prepare("SELECT id FROM session WHERE id=?").get(mainSessionId),
+    ).toBeUndefined();
   });
 
   it("reuses a closed side chat number and archives only the selected main session's side chats", async () => {

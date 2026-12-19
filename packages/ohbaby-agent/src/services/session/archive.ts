@@ -11,7 +11,8 @@ import {
 } from "../database/index.js";
 import { SessionRunBusyError } from "../../runtime/run-ledger/errors.js";
 import { SessionArchiveError, SideChatUnsupportedError } from "./errors.js";
-import { readSessionRow } from "./database-store.js";
+import { processOwnerId } from "../../utils/process-owner.js";
+import { readActiveMainSession, readSessionRow } from "./database-store.js";
 import type { Session } from "./types.js";
 
 export { SessionArchiveError, type SessionArchiveErrorCode } from "./errors.js";
@@ -28,13 +29,20 @@ export interface DeletedSessionData {
     readonly workdir: string;
   }[];
 }
-export function assertArchivedRoot(
+export function assertSessionRoot(
   session: Session | null | undefined,
   sessionId: string,
 ): Session {
   if (!session) throw new SessionArchiveError("SESSION_NOT_FOUND", sessionId);
   if (session.parentId !== undefined || session.isSubagent || session.sideChat)
     throw new SessionArchiveError("SESSION_NOT_ROOT", sessionId);
+  return session;
+}
+export function assertArchivedRoot(
+  row: Session | null | undefined,
+  sessionId: string,
+): Session {
+  const session = assertSessionRoot(row, sessionId);
   if (session.status !== "archived")
     throw new SessionArchiveError("SESSION_NOT_ARCHIVED", sessionId);
   return session;
@@ -105,6 +113,57 @@ export async function recoverArchivedSessionShellJobs(
       code: "SHELL_JOB_CLEANUP_UNCONFIRMED",
     });
   assertTreeIdle(db, sessionId);
+}
+
+/** Side chats reference the main session in JSON, outside the parent_id tree. */
+export function prepareActiveDelete(
+  sessionId: string,
+  db: DatabaseConnection = getDatabase(),
+): string[] {
+  readActiveMainSession(db, sessionId);
+  const sides = db
+    .prepare<{ id: string; owner: string }>(
+      `SELECT id, json_extract(data, '$.sideChat.ownerId') AS owner FROM session
+     WHERE json_extract(data, '$.sideChat.mainSessionId') = ? ORDER BY id`,
+    )
+    .all(sessionId);
+  if (sides.some((side) => side.owner !== processOwnerId))
+    throw new SessionRunBusyError(sessionId, []);
+  const roots = [sessionId, ...sides.map((side) => side.id)];
+  for (const id of roots) {
+    const busy = db
+      .prepare(
+        `${SESSION_TREE} SELECT 1 FROM subagent_execution
+       WHERE root_session_id IN (SELECT id FROM tree) AND rewound_at IS NULL AND status IN ('queued','running')
+       UNION ALL SELECT 1 FROM shell_job WHERE session_id IN (SELECT id FROM tree)
+       AND ${SHELL_JOB_UNSETTLED_SQL} LIMIT 1`,
+      )
+      .get(id);
+    if (busy) throw new SessionRunBusyError(sessionId, []);
+    assertNoPendingRunsOrPrompts(db, id);
+  }
+  return roots;
+}
+
+/** Recheck after terminal shutdown. Never delete a newly opened side chat. */
+export function deleteActiveSession(
+  sessionId: string,
+  expectedRoots: readonly string[],
+  db: DatabaseConnection = getDatabase(),
+): Promise<DeletedSessionData> {
+  return runWriteTransaction(db, (tx) => {
+    const roots = prepareActiveDelete(sessionId, tx);
+    if (
+      roots.length !== expectedRoots.length ||
+      roots.some((id, i) => id !== expectedRoots[i])
+    )
+      throw new SessionRunBusyError(sessionId, []);
+    const trees = roots.reverse().map((id) => deleteTree(tx, id));
+    return {
+      sessionIds: trees.flatMap((tree) => tree.sessionIds),
+      checkpoints: trees.flatMap((tree) => tree.checkpoints),
+    };
+  });
 }
 
 /** Checks and all relational deletes share one write transaction. */
@@ -184,6 +243,13 @@ function assertShellTreeSettled(
 
 function assertTreeIdle(db: DatabaseConnection, sessionId: string): void {
   assertShellTreeSettled(db, sessionId);
+  assertNoPendingRunsOrPrompts(db, sessionId);
+}
+
+function assertNoPendingRunsOrPrompts(
+  db: DatabaseConnection,
+  sessionId: string,
+): void {
   // Older versions allowed archiving busy sessions. Do not destroy their work.
   const activeRuns = db
     .prepare<{

@@ -23,6 +23,9 @@ import {
   cleanupDeletedSessionFiles,
   commitSessionWorkspaceMove,
   createWorkspaceRegistryStore,
+  type DeletedSessionData,
+  deleteActiveSession,
+  prepareActiveDelete,
   deleteArchivedSession,
   recoverArchivedSessionShellJobs,
   getGlobalSession,
@@ -123,6 +126,12 @@ async function start(
             planSessionWorkspaceMove(id, directory, undefined, leaveTo),
           commitMove: commitSessionWorkspaceMove,
           restore: restoreArchivedSession,
+          prepareActiveDelete,
+          deleteActive: async (id, roots): Promise<DeletedSessionData> => {
+            const result = await deleteActiveSession(id, roots);
+            await cleanupDeletedSessionFiles(result, { log: cleanupLog });
+            return result;
+          },
           prepareDelete: recoverArchivedSessionShellJobs,
           delete: async (id) => {
             const result = await deleteArchivedSession(id);
@@ -510,6 +519,49 @@ it("enforces auth and lifecycle errors, then deletes a tree and its result files
   expect(loadWorkspace).not.toHaveBeenCalled();
 });
 
+it("permanently deletes only an idle active root and its descendants", async () => {
+  add("chat", "active");
+  add("child", "active", "chat");
+  add("keep");
+  await start();
+  const request = (id: string): Promise<Response> =>
+    fetch(server.url + "/v1/sessions/" + id + "/active", {
+      method: "DELETE",
+      headers,
+    });
+  expect(
+    (await fetch(server.url + "/v1/sessions/chat/active", { method: "DELETE" }))
+      .status,
+  ).toBe(401);
+  for (const [id, code] of [
+    ["keep", "SESSION_ARCHIVED"],
+    ["child", "SESSION_NOT_ROOT"],
+  ] as const) {
+    const response = await request(id);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code } });
+  }
+  const db = getDatabase();
+  db.exec(
+    "INSERT INTO run_ledger (run_id, session_id, trigger, status, created_at) VALUES ('busy','child','user','running',1)",
+  );
+  const close = vi.spyOn(TerminalManager.prototype, "closeForSession");
+  const busy = await request("chat");
+  expect(busy.status).toBe(409);
+  expect(await busy.json()).toMatchObject({
+    error: { code: "SESSION_RUNNING" },
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(getGlobalSession("chat")?.status).toBe("active");
+  db.exec("DELETE FROM run_ledger WHERE run_id='busy'");
+  expect(await (await request("chat")).json()).toEqual({ ok: true });
+  expect(close).toHaveBeenCalledWith("chat");
+  expect(getGlobalSession("chat")).toBeNull();
+  expect(getGlobalSession("child")).toBeNull();
+  expect(getGlobalSession("keep")?.status).toBe("archived");
+  expect((await request("chat")).status).toBe(404);
+});
+
 it("rejects busy archived deletion and tolerates post-commit cleanup failures", async () => {
   add("root");
   const db = getDatabase();
@@ -560,7 +612,7 @@ it("requires auth before reporting unavailable session features in a single work
   expect((await openTerminal("root")).status).toBe(501);
 });
 
-it("restricts the impact lookup to the original archived root and counts only regular scratch files", async () => {
+it("counts only regular scratch files for active and archived roots", async () => {
   add("root");
   add("active", "active");
   add("child", "archived", "root");
@@ -573,7 +625,6 @@ it("restricts the impact lookup to the original archived root and counts only re
   const impact = (id: string): Promise<Response> =>
     fetch(`${server.url}/v1/sessions/${id}/archive-impact`, { headers });
   for (const [id, status, code] of [
-    ["active", 409, "SESSION_NOT_ARCHIVED"],
     ["child", 409, "SESSION_NOT_ROOT"],
     ["side", 409, "SESSION_NOT_ROOT"],
     ["missing", 404, "SESSION_NOT_FOUND"],
@@ -582,6 +633,9 @@ it("restricts the impact lookup to the original archived root and counts only re
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ error: { code } });
   }
+  expect(await (await impact("active")).json()).toEqual({
+    scratchFileCount: 0,
+  });
   expect(await (await impact("root")).json()).toEqual({ scratchFileCount: 0 });
   await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
   await mkdir(join(scratch, "sub"), { recursive: true });

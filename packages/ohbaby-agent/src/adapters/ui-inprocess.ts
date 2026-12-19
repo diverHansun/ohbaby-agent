@@ -602,6 +602,9 @@ export interface InProcessUiBackendClient
   releaseSubagentConversation: NonNullable<
     UiBackendClient["releaseSubagentConversation"]
   >;
+  reserveSessionDeletion(
+    roots: readonly string[],
+  ): Promise<(deletedIds?: readonly string[]) => Promise<void>>;
   preflightSideChatShell(sessionId: string): Promise<void>;
   releaseSideChatShell(sessionId: string): void;
   initialize(): Promise<void>;
@@ -4291,20 +4294,22 @@ export function createInProcessUiBackendClient(
           pendingRuntimePromptsBySession.has(sessionId),
       });
       const deleted = await deleteSideChatSession(storage.db, sessionId);
-      permission.clearSession(sessionId);
-      await sessionInitializationById.get(sessionId)?.catch(() => undefined);
-      await forgetSessionState(sessionId);
-      sourceProjection.removeSession(sessionId);
-      sessionMetadataById.delete(sessionId);
-      sessionInitializationById.delete(sessionId);
-      sessionSubviewFailures.delete(sessionId);
-      contextWindowUsage.clearSession(sessionId);
-      bus.publish(SessionEvent.Removed, { sessionId });
+      await forgetDeletedSession(sessionId);
       await cleanupDeletedSessionFiles(deleted, storage.deletedSessionFiles);
       await publishSessionIndexInvalidation();
     }
   }
 
+  async function forgetDeletedSession(sessionId: string): Promise<void> {
+    await sessionInitializationById.get(sessionId)?.catch(() => undefined);
+    await forgetSessionState(sessionId);
+    sourceProjection.removeSession(sessionId);
+    sessionSubviewFailures.delete(sessionId);
+    contextWindowUsage.clearSession(sessionId);
+    bus.publish(SessionEvent.Removed, { sessionId });
+  }
+
+  // Archive and permanent deletion share the same admission guard.
   const archivingSessions = new Set<string>();
   async function archiveSessionInternal(
     input: UiArchiveSessionInput,
@@ -6645,6 +6650,35 @@ export function createInProcessUiBackendClient(
       });
     });
   return {
+    reserveSessionDeletion(
+      roots,
+    ): ReturnType<InProcessUiBackendClient["reserveSessionDeletion"]> {
+      return withSessionAdmission("write", () => {
+        for (const id of roots) {
+          if (
+            !isMainSessionIdle(id) ||
+            archivingSessions.has(id) ||
+            rewindingSessions.has(id) ||
+            closingSideChats.has(id) ||
+            shellAdmissionFences.has(id)
+          )
+            throw new SessionRunBusyError(id, []);
+        }
+        for (const id of roots) archivingSessions.add(id);
+        return Promise.resolve(
+          async (deletedIds?: readonly string[]): Promise<void> => {
+            try {
+              if (!deletedIds) return;
+              for (const id of deletedIds) await forgetDeletedSession(id);
+              await reconcileRuntimeStatus();
+              await publishSessionIndexInvalidation();
+            } finally {
+              for (const id of roots) archivingSessions.delete(id);
+            }
+          },
+        );
+      });
+    },
     async preflightSideChatShell(sessionId): Promise<void> {
       const session = readSessionRow(sideChatStorage().db, sessionId);
       if (session?.sideChat?.ownerId !== processOwnerId)

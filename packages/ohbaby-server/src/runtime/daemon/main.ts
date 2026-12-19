@@ -6,6 +6,9 @@ import {
   getAgentPackageVersion,
   commitSessionWorkspaceMove,
   restoreArchivedSession,
+  type DeletedSessionData,
+  deleteActiveSession,
+  prepareActiveDelete,
   deleteArchivedSession,
   recoverArchivedSessionShellJobs,
   cleanupDeletedSessionFiles,
@@ -568,6 +571,16 @@ async function startFreshDaemon(input: {
       const workspaceRegistry = createWorkspaceRegistryIfAvailable();
       if (!isDefaultDirectory(input.scopeRoot))
         await workspaceRegistry?.open(input.scopeRoot);
+      const cleanupDeleted = async (
+        result: DeletedSessionData,
+      ): Promise<DeletedSessionData> => {
+        await cleanupDeletedSessionFiles(result, {
+          log: (error) => {
+            emitDiagnosticSafely(logger, sessionFilesCleanupFailed, { error });
+          },
+        });
+        return result;
+      };
       const daemon = createDaemonHttpServer({
         authToken: input.authToken,
         backend,
@@ -582,18 +595,10 @@ async function startFreshDaemon(input: {
           restore: (sessionId, restoreInput) =>
             restoreArchivedSession(sessionId, restoreInput),
           prepareDelete: recoverArchivedSessionShellJobs,
-          delete: async (sessionId) => {
-            const result = await deleteArchivedSession(sessionId);
-            // Defaults share the persistent backend's OHBABY_STORAGE_ROOT/data root.
-            await cleanupDeletedSessionFiles(result, {
-              log: (error) => {
-                emitDiagnosticSafely(logger, sessionFilesCleanupFailed, {
-                  error,
-                });
-              },
-            });
-            return result;
-          },
+          prepareActiveDelete,
+          deleteActive: (id, roots) =>
+            deleteActiveSession(id, roots).then(cleanupDeleted),
+          delete: (id) => deleteArchivedSession(id).then(cleanupDeleted),
           list: (query) => listGlobalSessions(query),
           search: (query) => searchGlobalSessions(query),
           get: (sessionId) => getGlobalSession(sessionId),

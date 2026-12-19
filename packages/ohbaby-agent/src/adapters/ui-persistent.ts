@@ -138,6 +138,7 @@ export interface PersistentUiBackendClient
   releaseSubagentConversation: NonNullable<
     UiBackendClient["releaseSubagentConversation"]
   >;
+  reserveSessionDeletion: InProcessUiBackendClient["reserveSessionDeletion"];
   preflightSideChatShell(sessionId: string): Promise<void>;
   releaseSideChatShell(sessionId: string): void;
   initialize(): Promise<void>;
@@ -299,6 +300,7 @@ function withStartupRecovery(
   }
 
   return {
+    reserveSessionDeletion: (roots) => client.reserveSessionDeletion(roots),
     getLocalActiveRunId: (id) => client.getLocalActiveRunId(id),
     async preflightSideChatShell(sessionId): Promise<void> {
       await ready();

@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeDatabase, getDatabase, initDatabase } from "../database/index.js";
 import { readSessionRow } from "./database-store.js";
-import { deleteArchivedSession, restoreArchivedSession } from "./archive.js";
+import {
+  deleteActiveSession,
+  deleteArchivedSession,
+  restoreArchivedSession,
+} from "./archive.js";
 import { listGlobalSessions } from "./global-query.js";
 
 let root: string;
@@ -37,6 +41,32 @@ const restoreInput = {
   defaultDirectory: "/default",
   now: 100,
 };
+
+it("does not interrupt a shell job or queued subagent to delete a chat", async () => {
+  addSession("root", null, "active");
+  const db = getDatabase();
+  const store = new DatabaseShellJobStore();
+  await store.insert(
+    shellJobFixture({
+      jobId: "busy",
+      sessionId: "root",
+      rootSessionId: "root",
+      status: "running",
+      settledAt: null,
+    }),
+  );
+  await expect(deleteActiveSession("root", ["root"])).rejects.toMatchObject({
+    code: "SESSION_RUNNING",
+  });
+  expect(store.listUnsettled("root")).toHaveLength(1);
+  db.exec("DELETE FROM shell_job WHERE job_id='busy'");
+  db.exec(`INSERT INTO subagent_execution (execution_id, request_id, parent_session_id, requester_scope_id, requester_run_id, root_session_id, root_run_id, subagent_id, mode, prompt, created_at, status, updated_at, artifact, delivery)
+    VALUES ('e','req','root','scope','run','root','run','agent','background','hello',1,'queued',1,'{}','{}')`);
+  await expect(deleteActiveSession("root", ["root"])).rejects.toMatchObject({
+    code: "SESSION_RUNNING",
+  });
+  expect(readSessionRow(db, "root")?.status).toBe("active");
+});
 
 describe("archived session lifecycle", () => {
   it("preserves archived data while shell cleanup is unresolved or explicitly releases tracking", async () => {

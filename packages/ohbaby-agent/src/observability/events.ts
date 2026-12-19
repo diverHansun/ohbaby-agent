@@ -166,7 +166,11 @@ export const interactionCleanupFailure = defineDiagnosticEvent({
   event: "ui.interaction.cleanup.failure",
   fields: {
     error: diagnosticField.externalError(),
-    operation: diagnosticField.stringEnum(["disconnect", "shutdown"]),
+    operation: diagnosticField.stringEnum([
+      "disconnect",
+      "shutdown",
+      "deleteSession",
+    ]),
   },
   level: "warn",
 });
