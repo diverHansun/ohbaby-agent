@@ -4,7 +4,10 @@ import {
   registerOpenTargetsRoute,
 } from "../../protocols/web/routes/files.js";
 import { stat } from "node:fs/promises";
-import { FileGenerationRegistry } from "../../files/generation.js";
+import {
+  FileGenerationRegistry,
+  fileWorkspaces,
+} from "../../files/generation.js";
 import { dirname } from "node:path";
 import { registerGlobalSettingsRoutes } from "../../protocols/web/routes/global-settings.js";
 import type {
@@ -252,7 +255,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       ...(this.options.sessionCatalog
         ? {
             workspaceOf: (id: string) =>
-              this.options.sessionCatalog?.get(id)?.workspaceDirectory ?? null,
+              fileWorkspaces(this.options.sessionCatalog?.get(id)),
           }
         : {}),
       allowExternalOpen: isLoopbackHost(this.options.host),
@@ -1036,6 +1039,21 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         if (session.isSubagent || session.parentId || session.sideChat)
           throw new SessionArchiveError("SESSION_NOT_ROOT", id);
         const fileGeneration = this.fileGenerations.current(id);
+        const selection = fileWorkspaces(session);
+        const directories = selection.workspaceDirectory
+          ? [
+              selection.workspaceDirectory,
+              ...selection.additionalWorkspaceDirectories,
+            ]
+          : [];
+        const available = await Promise.all(
+          directories.map((directory) =>
+            resolveWorkspaceScope(directory).then(
+              (resolved) => resolved === directory,
+              () => false,
+            ),
+          ),
+        );
         let activeRun: UiSessionActiveOwner["activeRun"] = null;
         for (const directory of new Set([
           session.workingDirectory,
@@ -1067,7 +1085,10 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
           workingDirectory: session.workingDirectory,
           pendingWorkingDirectory: session.pendingWorkingDirectory,
           nextDirectory: sessionTargetWorkingDirectory(session),
-          workspaceDirectory: session.workspaceDirectory ?? null,
+          ...selection,
+          unavailableWorkspaceDirectories: directories.filter(
+            (_, index) => !available[index],
+          ),
           fileGeneration,
           activeRun,
         } satisfies UiSessionActiveOwner);
@@ -1120,18 +1141,15 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       );
       const defaultDirectory = await ensureDefaultDirectory();
       const { result: session, fileGeneration } =
-        await this.fileGenerations.commit(
-          sessionId,
-          () =>
-            this.sessionLifecycle.exclusive(sessionId, () =>
-              catalog.restore(sessionId, {
-                workspaceAvailable,
-                nextDirectoryExists,
-                defaultDirectory,
-                now: this.options.now(),
-              }),
-            ),
-          (restored) => restored.workspaceDirectory ?? null,
+        await this.fileGenerations.commit(sessionId, () =>
+          this.sessionLifecycle.exclusive(sessionId, () =>
+            catalog.restore(sessionId, {
+              workspaceAvailable,
+              nextDirectoryExists,
+              defaultDirectory,
+              now: this.options.now(),
+            }),
+          ),
         );
       if (session.workspaceDirectory)
         await this.options.workspaceRegistry?.open(session.workspaceDirectory);
@@ -1182,26 +1200,22 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       const id = context.req.param("sessionId") ?? "";
       const destination = parseSessionWorkspaceUpdate(body);
       const { result: session, fileGeneration } =
-        await this.fileGenerations.commit(
-          id,
-          () =>
-            moveSessionWorkspace(
-              {
-                catalog,
-                resolveScope: resolveWorkspaceScope,
-                isDefaultDirectory: isDefaultDirectory,
-                defaultDirectory: () => ensureDefaultDirectory(),
-                discoverWorkspace: (directory) =>
-                  this.options.workspaceRegistry?.ensureDiscovered([
-                    directory,
-                  ]) ?? Promise.resolve(),
-                loadQueueOwner: async (directory) =>
-                  (await this.instanceStore?.load(directory))?.backend,
-              },
-              id,
-              destination,
-            ),
-          (updated) => updated.workspaceDirectory ?? null,
+        await this.fileGenerations.commit(id, () =>
+          moveSessionWorkspace(
+            {
+              catalog,
+              resolveScope: resolveWorkspaceScope,
+              isDefaultDirectory: isDefaultDirectory,
+              defaultDirectory: () => ensureDefaultDirectory(),
+              discoverWorkspace: (directory) =>
+                this.options.workspaceRegistry?.ensureDiscovered([directory]) ??
+                Promise.resolve(),
+              loadQueueOwner: async (directory) =>
+                (await this.instanceStore?.load(directory))?.backend,
+            },
+            id,
+            destination,
+          ),
         );
       return context.json({
         ok: true,

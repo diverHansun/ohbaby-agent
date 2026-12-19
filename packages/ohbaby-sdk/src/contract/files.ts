@@ -121,6 +121,7 @@ export interface UiSessionFileScope {
   readonly sessionId: string;
   readonly workspaceBound: boolean;
   readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly fileGeneration: string;
   /** Absolute scratch path for display and absolute `@` references. */
   readonly sessionRootPath: string;
@@ -138,7 +139,9 @@ export interface UiSessionActiveOwner {
   readonly pendingWorkingDirectory?: string;
   /** Instance for the next turn: `pendingWorkingDirectory ?? workingDirectory`. */
   readonly nextDirectory: string;
+  readonly unavailableWorkspaceDirectories?: readonly string[];
   readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly fileGeneration: string;
 }
 
@@ -158,6 +161,7 @@ export interface FilesScopeChangedEvent {
   readonly sessionId: string;
   readonly fileGeneration: string;
   readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly timestamp: number;
 }
 
@@ -267,11 +271,21 @@ export function parseFilesSseEvent(value: unknown): FilesSseEvent | undefined {
       typeof value.workspaceDirectory !== "string"
     )
       return undefined;
+    const additional = value.additionalWorkspaceDirectories;
+    if (
+      additional !== undefined &&
+      (!Array.isArray(additional) ||
+        !additional.every((path) => typeof path === "string"))
+    )
+      return undefined;
     return {
       type: "files.scope-changed",
       sessionId: value.sessionId,
       fileGeneration: value.fileGeneration,
       workspaceDirectory: value.workspaceDirectory,
+      ...(additional === undefined
+        ? {}
+        : { additionalWorkspaceDirectories: additional }),
       timestamp: value.timestamp,
     };
   }

@@ -37,6 +37,12 @@ it("decodes both temporary Files notifications without chat replay state", () =>
   for (const event of [
     { type: "files.changed", ...base, root: "session", dir: "reports" },
     { type: "files.scope-changed", ...base, workspaceDirectory: null },
+    {
+      type: "files.scope-changed",
+      ...base,
+      workspaceDirectory: "/A",
+      additionalWorkspaceDirectories: ["/B"],
+    },
   ])
     expect(parseFilesSseEvent(event)).toEqual(event);
   expect(

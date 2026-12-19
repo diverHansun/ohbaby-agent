@@ -28,7 +28,10 @@ import {
   readPreview,
 } from "../../../files/file-browser.js";
 import type { FileWatchManager } from "../../../files/file-watch-manager.js";
-import type { FileGenerationRegistry } from "../../../files/generation.js";
+import type {
+  FileGenerationRegistry,
+  FileWorkspaces,
+} from "../../../files/generation.js";
 import {
   parseAbsolutePath,
   parseRelativePath,
@@ -51,7 +54,7 @@ export interface FileRouteDeps {
   /** False unless the daemon listens on loopback only. */
   readonly allowExternalOpen: boolean;
   /** The root session's authoritative workspace binding. */
-  readonly workspaceOf?: (sessionId: string) => string | null;
+  readonly workspaceOf?: (sessionId: string) => FileWorkspaces;
 }
 
 const FILE_HEADERS = {
@@ -184,7 +187,7 @@ export function registerFileRoutes(
     fileGeneration: string | undefined,
     run: (
       check: () => Promise<void>,
-      workspace: string | null,
+      workspaces: FileWorkspaces,
       generation: string,
     ) => Promise<T>,
     discard?: (result: T) => void | Promise<void>,
@@ -202,7 +205,10 @@ export function registerFileRoutes(
           check,
           deps.workspaceOf
             ? deps.workspaceOf(query.sessionId)
-            : sessionWorkspace,
+            : {
+                workspaceDirectory: sessionWorkspace,
+                additionalWorkspaceDirectories: [],
+              },
           generation,
         ),
       discard,
@@ -220,14 +226,14 @@ export function registerFileRoutes(
         undefined,
         async (
           _check,
-          workspaceDirectory,
+          workspaces,
           fileGeneration,
         ): Promise<UiSessionFileScope> => {
           const scratch = await resolveScratchRoot(sessionId);
           return {
             sessionId,
-            workspaceBound: workspaceDirectory !== null,
-            workspaceDirectory,
+            workspaceBound: workspaces.workspaceDirectory !== null,
+            ...workspaces,
             fileGeneration,
             sessionRootPath: scratch?.path ?? scratchDisplayPath(sessionId),
           };
@@ -252,7 +258,10 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        async (_check, workspace): Promise<DirectoryListing> => {
+        async (
+          _check,
+          { workspaceDirectory: workspace },
+        ): Promise<DirectoryListing> => {
           const workspaceBound = workspace !== null;
           const resolved = await rootFor(sessionId, root, workspace);
           if (!resolved && dir !== "")
@@ -298,7 +307,7 @@ export function registerFileRoutes(
           request.clientId,
           request.query,
           fileGeneration,
-          async (check, workspace) => {
+          async (check, { workspaceDirectory: workspace }) => {
             const { root, relative } = await fileFor(
               sessionId,
               workspace,
@@ -329,7 +338,7 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        async (_check, workspace) => {
+        async (_check, { workspaceDirectory: workspace }) => {
           const { root, relative } = await fileFor(
             sessionId,
             workspace,
@@ -404,7 +413,7 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        (check, workspace): Promise<WatchSyncResult> =>
+        (check, { workspaceDirectory: workspace }): Promise<WatchSyncResult> =>
           deps.watches.sync({
             clientId: request.clientId,
             bindingGeneration: request.query.bindingGeneration,
@@ -476,7 +485,7 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        async (check, workspace) => {
+        async (check, { workspaceDirectory: workspace }) => {
           const { root, relative } = await fileFor(
             sessionId,
             workspace,

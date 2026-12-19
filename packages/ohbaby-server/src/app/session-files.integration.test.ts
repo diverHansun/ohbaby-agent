@@ -25,7 +25,10 @@ import {
 } from "../../../ohbaby-agent/src/services/database/index.js";
 import { createDatabaseSessionStore } from "../../../ohbaby-agent/src/services/session/database-store.js";
 import { ExternalOpenService } from "../files/external-open.js";
-import { FileGenerationRegistry } from "../files/generation.js";
+import {
+  FileGenerationRegistry,
+  type FileWorkspaces,
+} from "../files/generation.js";
 import { createDaemonServerApp } from "./create-app.js";
 import { listenToNodeServer } from "../transport/node-listen.js";
 
@@ -63,6 +66,7 @@ async function setup(
   realBackend?: ReturnType<typeof createPersistentUiBackendClient>,
   externalOpen?: ExternalOpenService,
   allowExternalOpen = externalOpen !== undefined,
+  additional: readonly string[] = [],
 ): Promise<{
   request: (route: string, init?: RequestInit) => Promise<Response>;
   removeRoot: () => void;
@@ -108,9 +112,11 @@ async function setup(
     workspaceOf:
       workspace === undefined
         ? undefined
-        : typeof workspace === "function"
-          ? workspace
-          : (): string | null => workspace,
+        : (): FileWorkspaces => ({
+            workspaceDirectory:
+              typeof workspace === "function" ? workspace() : workspace,
+            additionalWorkspaceDirectories: additional,
+          }),
     externalOpen,
     allowExternalOpen,
   });
@@ -467,14 +473,10 @@ describe("session Files REST contract", () => {
           }),
         ]);
         if (moveDuringDetection) {
-          const move = await fileGenerations.commit(
-            "root",
-            () => {
-              workspace = otherWorkspace;
-              return Promise.resolve(workspace);
-            },
-            (updated) => updated,
-          );
+          const move = await fileGenerations.commit("root", () => {
+            workspace = otherWorkspace;
+            return Promise.resolve({ workspaceDirectory: workspace });
+          });
           expect(move.fileGeneration).not.toBe(generation);
           const current = await request(scopeRoute);
           expect(await current.json()).toMatchObject({
@@ -653,15 +655,11 @@ describe("session Files REST contract", () => {
         expect(first.value[0]).toBe(1);
         await gate.entered;
         const moveGate = ioGate();
-        const move = fileGenerations.commit(
-          "root",
-          async () => {
-            await moveGate.pause();
-            if (!succeeds) throw new Error("Move failed");
-            return null;
-          },
-          () => null,
-        );
+        const move = fileGenerations.commit("root", async () => {
+          await moveGate.pause();
+          if (!succeeds) throw new Error("Move failed");
+          return null;
+        });
         const checked = vi.spyOn(fileGenerations, "whenSettled");
         try {
           gate.release();
@@ -721,14 +719,10 @@ describe("session Files REST contract", () => {
       });
       expect(watch.status).toBe(200);
       const checked = vi.spyOn(fileGenerations, "whenSettled");
-      const move = fileGenerations.commit(
-        "root",
-        async () => {
-          await moveGate.pause();
-          throw new Error("Move failed");
-        },
-        () => null,
-      );
+      const move = fileGenerations.commit("root", async () => {
+        await moveGate.pause();
+        throw new Error("Move failed");
+      });
       const failure = expect(move).rejects.toThrow("Move failed");
       await fs.writeFile(path.join(scratch, "note.txt"), "one save");
       await vi.waitFor(
@@ -1068,11 +1062,7 @@ describe("session Files REST contract", () => {
               .status,
           ).toBe(200);
         else if (change === "move")
-          await fileGenerations.commit(
-            "root",
-            () => Promise.resolve(null),
-            () => null,
-          );
+          await fileGenerations.commit("root", () => Promise.resolve(null));
         else removeRoot();
       } finally {
         gate.release();
