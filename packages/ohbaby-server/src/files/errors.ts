@@ -4,6 +4,7 @@ export type FileErrorStatus = 400 | 403 | 404 | 409 | 413 | 500;
 
 const STATUS: Record<FileErrorCode, FileErrorStatus> = {
   WORKSPACE_NOT_BOUND: 409,
+  WORKSPACE_NOT_SELECTED: 409,
   FILE_SCOPE_CHANGED: 409,
   WATCH_REVISION_CONFLICT: 409,
   INVALID_FILE_PATH: 400,

@@ -75,7 +75,7 @@ interface ClientRecord {
 const DEFAULT_RETRY_DELAYS = [100, 250, 500, 1_000, 2_000];
 
 function targetKey(target: WatchTarget): string {
-  return `${target.root}\u0000${target.dir}`;
+  return JSON.stringify([target.root, target.workspace, target.dir]);
 }
 
 function payloadKey(watches: readonly WatchTarget[]): string {
@@ -421,8 +421,7 @@ export class FileWatchManager {
         type: "files.changed",
         sessionId: subscriber.sessionId,
         fileGeneration: subscriber.fileGeneration,
-        root: subscriber.target.root,
-        dir: subscriber.target.dir,
+        ...subscriber.target,
         timestamp: this.now(),
       });
     } catch {

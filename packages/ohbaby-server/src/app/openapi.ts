@@ -573,6 +573,12 @@ export function createOpenApiDocument(
     schema,
   });
   const fileRoot = { type: "string", enum: ["workspace", "session"] };
+  const fileWorkspace = {
+    type: "string",
+    minLength: 1,
+    description:
+      "Absolute path of a selected workspace. Only valid with root=workspace. Defaults to the primary directory.",
+  };
   const fileParameters = [
     ...filesBinding,
     fileQuery("fileGeneration", string, true),
@@ -1973,6 +1979,7 @@ export function createOpenApiDocument(
           parameters: [
             ...fileParameters,
             fileQuery("root", fileRoot),
+            fileQuery("workspace", fileWorkspace),
             fileQuery("dir", string),
           ],
           summary:
@@ -1986,7 +1993,7 @@ export function createOpenApiDocument(
             },
             "409": {
               description:
-                "Workspace unbound, or session or file generation changed",
+                "WORKSPACE_NOT_SELECTED, WORKSPACE_NOT_BOUND, or session or file generation changed",
             },
           },
         },
@@ -1997,6 +2004,7 @@ export function createOpenApiDocument(
           parameters: [
             ...fileParameters,
             fileQuery("root", fileRoot),
+            fileQuery("workspace", fileWorkspace),
             fileQuery("path", string),
             fileQuery("absolutePath", string),
             fileQuery("download", { enum: ["1"] }),
@@ -2006,13 +2014,19 @@ export function createOpenApiDocument(
             "Pass the client binding and fileGeneration. Use a root and relative path, or absolutePath on a loopback listener.",
           responses: {
             ...fileErrors,
-            "200": { description: "JSON preview, raster image, or attachment" },
+            "200": {
+              description:
+                "JSON preview with workspace, raster image or attachment with percent-encoded X-Ohbaby-File-Workspace for workspace files",
+            },
             "403": {
               description:
                 "System access denied, path outside the selected root, or absolutePath used on a non-loopback listener",
             },
             "404": { description: "File not found" },
-            "409": { description: "Session or file generation changed" },
+            "409": {
+              description:
+                "WORKSPACE_NOT_SELECTED, WORKSPACE_NOT_BOUND, or session or file generation changed",
+            },
             "413": { description: "Download exceeds 200 MiB" },
           },
         },
@@ -2029,7 +2043,11 @@ export function createOpenApiDocument(
               items: {
                 type: "object",
                 required: ["root", "dir"],
-                properties: { root: fileRoot, dir: string },
+                properties: {
+                  root: fileRoot,
+                  dir: string,
+                  workspace: fileWorkspace,
+                },
               },
             },
           }),
@@ -2064,6 +2082,7 @@ export function createOpenApiDocument(
                   required: ["target"],
                   properties: {
                     root: fileRoot,
+                    workspace: fileWorkspace,
                     path: string,
                     absolutePath: string,
                     target: { enum: ["vscode", "grok-build", "reveal"] },
@@ -2071,7 +2090,11 @@ export function createOpenApiDocument(
                   if: { required: ["absolutePath"] },
                   then: {
                     not: {
-                      anyOf: [{ required: ["root"] }, { required: ["path"] }],
+                      anyOf: [
+                        { required: ["root"] },
+                        { required: ["path"] },
+                        { required: ["workspace"] },
+                      ],
                     },
                   },
                   else: { required: ["root", "path"] },
@@ -2092,7 +2115,10 @@ export function createOpenApiDocument(
               description:
                 "Listener is not loopback, system access is denied, or path lies outside the selected root",
             },
-            "409": { description: "Session or file generation changed" },
+            "409": {
+              description:
+                "WORKSPACE_NOT_SELECTED, WORKSPACE_NOT_BOUND, or session or file generation changed",
+            },
           },
         },
       },

@@ -402,6 +402,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         ],
         exposeHeaders: [
           "X-Ohbaby-File-Generation",
+          "X-Ohbaby-File-Workspace",
           "X-Ohbaby-File-Size",
           "X-Ohbaby-File-Mtime",
           "Content-Disposition",
