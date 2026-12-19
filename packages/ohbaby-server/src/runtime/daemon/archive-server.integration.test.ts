@@ -212,6 +212,68 @@ it("validates and replaces only explicitly submitted directories without loading
   expect(loadWorkspace).not.toHaveBeenCalled();
 });
 
+it("accepts new aliases but never rebinds a retained workspace through a replacement symlink", async () => {
+  add("chat", "active");
+  const alias = join(root, "chosen"),
+    b = join(root, "b"),
+    c = join(root, "c"),
+    d = join(root, "d");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await Promise.all([mkdir(b), mkdir(c), mkdir(d)]);
+  await symlink(b, alias, linkType);
+  await start();
+  const replace = (
+    additionalWorkspaceDirectories: string[],
+  ): Promise<Response> =>
+    saveWorkspaces({
+      workspaceDirectory: workspace,
+      additionalWorkspaceDirectories,
+    });
+  expect((await replace([alias])).status).toBe(200);
+  const saved = getGlobalSession("chat");
+  expect(saved?.additionalWorkspaceDirectories).toEqual([b]);
+  await rm(b, { recursive: true });
+  await symlink(d, b, linkType);
+  const rejected = await replace([b, c]);
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toMatchObject({
+    error: {
+      code: "directory-unavailable",
+      message: expect.stringContaining(b) as unknown,
+    },
+  });
+  expect((await saveWorkspaces({ workspaceDirectory: b })).status).toBe(400);
+  expect(getGlobalSession("chat")).toEqual(saved);
+  expect((await replace([c])).status).toBe(200);
+  expect(getGlobalSession("chat")?.additionalWorkspaceDirectories).toEqual([c]);
+  expect(loadWorkspace).not.toHaveBeenCalled();
+});
+
+it("rejects a redirected primary and uses the default route when detaching it", async () => {
+  add("chat", "active");
+  const d = join(root, "redirect");
+  await mkdir(d);
+  await start();
+  await rm(workspace, { recursive: true });
+  await symlink(
+    d,
+    workspace,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  expect(
+    (
+      await saveWorkspaces({
+        workspaceDirectory: workspace,
+        additionalWorkspaceDirectories: [],
+      })
+    ).status,
+  ).toBe(400);
+  expect((await saveWorkspaces({ workspaceDirectory: null })).status).toBe(200);
+  const detached = getGlobalSession("chat");
+  expect(detached?.workspaceDirectory).toBeUndefined();
+  expect(detached?.pendingWorkingDirectory).toBe(resolveDefaultDirectory());
+});
+
 it("repairs a missing primary with legacy Move even if an additional directory is missing", async () => {
   add("chat", "active");
   const b = join(root, "b");
