@@ -56,6 +56,7 @@ function spawnServe(input: {
     readonly gatePath: string;
     readonly startedPath: string;
     readonly movedSessionTools?: boolean;
+    readonly backgroundDirectory?: string;
   };
   readonly failingProvider?: {
     readonly message: string;
@@ -100,6 +101,16 @@ function spawnServe(input: {
             if (JSON.stringify(request.messages).includes("Write a short conversation title")) {
               return (async function* () {
                 yield { textDelta: "Process E2E", finishReason: "stop" };
+              })();
+            }
+            if (blockingProvider.backgroundDirectory && request.purpose === "agent-step" && sentTools.size < 2) {
+              const id = "job-" + sentTools.size;
+              sentTools.add(id);
+              return (async function* () {
+                yield { finishReason: "tool_calls", toolCallDeltas: [{
+                  index: 0, id, name: "bash",
+                  argumentsDelta: JSON.stringify({command:"bash heartbeat.sh",cwd:blockingProvider.backgroundDirectory,run_in_background:true,timeout:30000}),
+                }] };
               })();
             }
             if (blockingProvider.movedSessionTools && request.purpose === "agent-step") {
@@ -374,6 +385,141 @@ async function startedCount(path: string): Promise<number> {
 }
 
 describe("global single serve across real processes", () => {
+  it.skipIf(process.platform === "win32")(
+    "S3-10 keeps jobs started in B owned by A after revocation, and records cleanup across daemon restart",
+    async () => {
+      const root = await realpath(
+        await mkdtemp(join(tmpdir(), "ohbaby-job-ownership-")),
+      );
+      cleanupDirectories.push(root);
+      const primary = join(root, "a");
+      const other = join(root, "b");
+      await mkdir(primary);
+      await mkdir(other);
+      await writeFile(
+        join(other, "heartbeat.sh"),
+        'while true; do echo "$OHBABY_WORKDIR"; sleep 0.1; done',
+      );
+      const gatePath = join(root, "gate");
+      await writeFile(gatePath, "");
+      const common = {
+        authToken: "job-ownership",
+        dbPath: join(root, "agent.db"),
+        homeDirectory: join(root, "home"),
+        ohbabyHome: join(root, "config"),
+        workdir: primary,
+      };
+      const child = spawnServe({
+        ...common,
+        blockingProvider: {
+          gatePath,
+          startedPath: join(root, "started"),
+          backgroundDirectory: other,
+        },
+      });
+      const url = new URL((await waitForReady(child)).url);
+      const open = (endpoint: URL, directory: string, sessionId?: string) =>
+        createRemoteUiBackendClient({
+          authToken: common.authToken,
+          directory,
+          host: endpoint.hostname,
+          port: Number(endpoint.port),
+          ...(sessionId
+            ? { startupIntent: { resumeSessionId: sessionId } }
+            : {}),
+        });
+      const client = open(url, primary);
+      const { id: rootSessionId } = await client.createSession();
+      const select = async (
+        additionalWorkspaceDirectories: string[],
+      ): Promise<void> => {
+        const response = await fetch(
+          url.origin + "/v1/sessions/" + rootSessionId + "/workspace",
+          {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + common.authToken,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              workspaceDirectory: primary,
+              additionalWorkspaceDirectories,
+            }),
+          },
+        );
+        expect(response.status, await response.text()).toBe(200);
+      };
+      try {
+        await select([other]);
+        const completion = await client.submitPromptAndWait("Launch two jobs", {
+          sessionId: rootSessionId,
+        });
+        expect(completion.prompt.status).toBe("succeeded");
+        const jobs = await client.listShellJobs({ rootSessionId });
+        expect(jobs.rows).toHaveLength(2);
+        await select([]);
+        const [first, second] = jobs.rows;
+        const query = { rootSessionId, jobId: first.jobId };
+        await expect
+          .poll(async () => (await client.getShellJobOutput(query)).output)
+          .toContain(other);
+        const output = await client.getShellJobOutput(query);
+        expect(output.job).toMatchObject({
+          canStop: true,
+          managedByCurrentBackend: true,
+          status: "running",
+        });
+        await expect
+          .poll(async () => (await client.getShellJobOutput(query)).outputBytes)
+          .toBeGreaterThan(output.outputBytes);
+        await client.stopShellJob(query);
+        await expect
+          .poll(async () => (await client.getShellJobOutput(query)).job.cleanup)
+          .toBe("confirmed");
+        expect(
+          (
+            await client.getShellJobOutput({
+              rootSessionId,
+              jobId: second.jobId,
+            })
+          ).job.status,
+        ).toBe("running");
+      } finally {
+        await client.dispose();
+      }
+      child.kill("SIGTERM");
+      await waitForExit(child);
+      const restarted = spawnServe({ ...common, workdir: other });
+      const after = new URL((await waitForReady(restarted)).url);
+      const owner = open(after, primary, rootSessionId);
+      try {
+        const rows = (await owner.listShellJobs({ rootSessionId })).rows;
+        expect(rows).toHaveLength(2);
+        for (const row of rows)
+          expect(row).toMatchObject({ cleanup: "confirmed", canStop: false });
+        const db = new NodeSqliteConnection(common.dbPath);
+        try {
+          const jobs = db
+            .prepare(
+              "SELECT workspace_key, cwd FROM shell_job WHERE root_session_id=?",
+            )
+            .all(rootSessionId);
+          expect(jobs).toEqual(
+            Array.from({ length: 2 }, () => ({
+              workspace_key: primary,
+              cwd: other,
+            })),
+          );
+        } finally {
+          db.close();
+        }
+      } finally {
+        await owner.dispose();
+      }
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
   it.each(["approve", "stop"] as const)(
     "recovers the waiting run in A to %s after moving its session to B, and starts its next run in B",
     async (action) => {
