@@ -1,0 +1,240 @@
+import { Folder, FolderPlus, X } from "lucide-react";
+import type { UiWorkspaceSelection } from "ohbaby-sdk";
+import {
+  type ReactElement,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import type { WorkspaceSaveResult } from "../../runtime/session-workspaces.js";
+import { sameSelection } from "../../store/draft.js";
+import { ConfirmDialog } from "../shared/ConfirmDialog.js";
+import { readableError } from "../shared/error-text.js";
+import { IconButton } from "../shared/IconButton.js";
+import {
+  type DirectoryPickerApi,
+  DirectoryPickerDialog,
+} from "./directory-picker/DirectoryPickerDialog.js";
+import {
+  distinctWorkspaceLabels,
+  parentDirectory,
+} from "./workspace-labels.js";
+
+export const WORKSPACES_CHANGED =
+  "Workspaces changed elsewhere. Review and save again.";
+
+/** Rows keep their places while the primary moves between them. */
+interface Edit {
+  readonly folders: readonly string[];
+  readonly primary: string | null;
+}
+
+function toEdit(selection: UiWorkspaceSelection): Edit {
+  const primary = selection.workspaceDirectory;
+  return {
+    primary,
+    folders:
+      primary === null
+        ? []
+        : [primary, ...selection.additionalWorkspaceDirectories],
+  };
+}
+
+function toSelection(edit: Edit): UiWorkspaceSelection {
+  return {
+    workspaceDirectory: edit.primary,
+    additionalWorkspaceDirectories: edit.folders.filter(
+      (folder) => folder !== edit.primary,
+    ),
+  };
+}
+
+/**
+ * Edits a chat's folders: one primary workspace and any number of others.
+ * Nothing applies until Save. When the saved selection changes underneath
+ * (another page saved), the edits are dropped for the new list, which must
+ * be edited again before it can be saved.
+ */
+export function WorkspacesDialog(props: {
+  /** The saved folders; a new identity means they changed. */
+  readonly selection: UiWorkspaceSelection;
+  readonly unavailable: readonly string[];
+  readonly directoryPicker: DirectoryPickerApi;
+  readonly onSave: (
+    selection: UiWorkspaceSelection,
+  ) => Promise<WorkspaceSaveResult>;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { selection, onSave, onClose } = props;
+  const [edit, setEdit] = useState(() => toEdit(selection));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return (): void => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // The selection the rows started from. While a save waits, its result
+  // decides whether a change was this page's own or another's.
+  const base = useRef(selection);
+  useLayoutEffect(() => {
+    if (saving || sameSelection(base.current, selection)) return;
+    base.current = selection;
+    setEdit(toEdit(selection));
+    setError(WORKSPACES_CHANGED);
+  }, [selection, saving]);
+
+  const change = (next: Edit): void => {
+    setEdit(next);
+    setError(null);
+    // The control just used may be gone; keep the keyboard in the dialog.
+    addRef.current?.focus({ preventScroll: true });
+  };
+  const closePicker = useCallback((): void => {
+    setPicking(false);
+    addRef.current?.focus({ preventScroll: true });
+  }, []);
+  const addFolder = useCallback(
+    (directory: string): Promise<void> => {
+      setEdit((current) =>
+        current.folders.includes(directory)
+          ? current
+          : {
+              folders: [...current.folders, directory],
+              primary: current.primary ?? directory,
+            },
+      );
+      setError(null);
+      closePicker();
+      return Promise.resolve();
+    },
+    [closePicker],
+  );
+
+  const dirty = !sameSelection(toSelection(edit), selection);
+  const save = async (): Promise<void> => {
+    if (saving || !dirty) return;
+    setSaving(true);
+    setError(null);
+    const result = await onSave(toSelection(edit));
+    if (!mounted.current) return;
+    if (result.status === "saved") {
+      onClose();
+      return;
+    }
+    if (result.status === "changed") {
+      base.current = result.selection;
+      setEdit(toEdit(result.selection));
+      setError(WORKSPACES_CHANGED);
+    } else
+      setError(
+        readableError(
+          result.error instanceof Error
+            ? result.error.message
+            : String(result.error),
+        ),
+      );
+    setSaving(false);
+  };
+
+  const labels = distinctWorkspaceLabels(edit.folders);
+  return (
+    <>
+      <ConfirmDialog
+        form
+        title="Workspaces for this chat"
+        confirmLabel="Save"
+        confirmDisabled={!dirty}
+        busy={saving}
+        error={error}
+        onConfirm={() => void save()}
+        onCancel={onClose}
+      >
+        {edit.folders.length > 0 ? (
+          <ul className="ohb-workspaces-list" aria-label="Workspaces">
+            {edit.folders.map((folder) => {
+              const label = labels.get(folder) ?? folder;
+              const primary = folder === edit.primary;
+              const unavailable = props.unavailable.includes(folder);
+              return (
+                <li key={folder} className="ohb-workspaces-row" title={folder}>
+                  <Folder aria-hidden="true" size={15} />
+                  <span className="ohb-workspaces-name">{label}</span>
+                  {unavailable ? <small>Unavailable</small> : null}
+                  <span className="ohb-workspaces-spacer" />
+                  {primary ? (
+                    <span className="ohb-workspaces-primary">Primary</span>
+                  ) : unavailable ? null : (
+                    <button
+                      type="button"
+                      className="ohb-workspaces-make-primary"
+                      aria-label={`Make primary: ${label}`}
+                      disabled={saving}
+                      onClick={() => {
+                        change({ ...edit, primary: folder });
+                      }}
+                    >
+                      Make primary
+                    </button>
+                  )}
+                  {primary && edit.folders.length > 1 ? null : (
+                    <IconButton
+                      label={`Remove ${label}`}
+                      title="Remove"
+                      disabled={saving}
+                      onClick={() => {
+                        change({
+                          folders: edit.folders.filter(
+                            (item) => item !== folder,
+                          ),
+                          primary: primary ? null : edit.primary,
+                        });
+                      }}
+                    >
+                      <X aria-hidden="true" size={14} />
+                    </IconButton>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        <button
+          ref={addRef}
+          type="button"
+          className="ohb-workspaces-add"
+          disabled={saving}
+          onClick={() => {
+            setPicking(true);
+          }}
+        >
+          <FolderPlus aria-hidden="true" size={15} />
+          <span>Add folder</span>
+        </button>
+      </ConfirmDialog>
+      {picking
+        ? createPortal(
+            <DirectoryPickerDialog
+              stacked
+              directoryPicker={props.directoryPicker}
+              startDirectory={
+                edit.primary === null
+                  ? undefined
+                  : parentDirectory(edit.primary)
+              }
+              onClose={closePicker}
+              onSelect={addFolder}
+            />,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}

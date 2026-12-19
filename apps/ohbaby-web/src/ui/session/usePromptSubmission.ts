@@ -181,9 +181,10 @@ export function usePromptSubmission(input: {
     ],
   );
 
-  const submitText = useCallback(
+  const submitInput = useCallback(
     async (
       text: string,
+      onBinding: (opening: Promise<void>) => void,
       clientRequestId?: string,
       reasoning?: UiReasoningConfig,
       modelEntryId?: string,
@@ -262,6 +263,7 @@ export function usePromptSubmission(input: {
           runtime.getWorkspaceSnapshot().selectedDirectory === selectedDirectory
         ) {
           const opening = runtime.selectSession(receipt.sessionId);
+          onBinding(opening);
           // Our own selection keeps the accepted prompt visible while binding
           // completes; a later user selection will still hide it.
           receiptSelection = runtime.getSelectionGeneration();
@@ -313,6 +315,38 @@ export function usePromptSubmission(input: {
       view.composer.activeSessionId,
       view.snapshot,
     ],
+  );
+
+  // The folders a first message goes out with stay frozen until its session
+  // is bound; a failed creation hands the draft back as it was.
+  const submitText = useCallback(
+    async (
+      text: string,
+      ...rest: [
+        clientRequestId?: string,
+        reasoning?: UiReasoningConfig,
+        modelEntryId?: string,
+        images?: readonly UiPromptImage[],
+      ]
+    ): Promise<boolean> => {
+      if (view.composer.activeSessionId !== undefined)
+        return submitInput(text, () => undefined, ...rest);
+      const release = runtime.draft.hold();
+      let binding: Promise<void> | undefined;
+      try {
+        return await submitInput(
+          text,
+          (opening) => {
+            binding = opening;
+          },
+          ...rest,
+        );
+      } finally {
+        if (binding) void binding.then(release, release);
+        else release();
+      }
+    },
+    [runtime, submitInput, view.composer.activeSessionId],
   );
 
   return { promptProjection, isPromptAdmitting, submitText };

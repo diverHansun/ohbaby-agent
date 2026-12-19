@@ -28,6 +28,7 @@ afterEach(() => {
 
 function mount(input: {
   readonly directoryPicker: DirectoryPickerApi;
+  readonly startDirectory?: string;
   readonly onClose?: () => void;
   readonly onSelect?: (directory: string) => Promise<void>;
 }): HTMLDivElement {
@@ -39,6 +40,7 @@ function mount(input: {
     root.render(
       <DirectoryPickerDialog
         directoryPicker={input.directoryPicker}
+        startDirectory={input.startDirectory}
         onClose={input.onClose ?? ((): void => undefined)}
         onSelect={input.onSelect ?? ((): Promise<void> => Promise.resolve())}
       />,
@@ -177,6 +179,29 @@ describe("DirectoryPickerDialog", () => {
     ]);
     expect(picker.listDirectoryPicker).toHaveBeenCalledWith("C:\\");
     expect(picker.listDirectoryPicker).toHaveBeenCalledWith("C:\\Workspaces");
+  });
+
+  it("opens at a start directory with Locations still in reach", async () => {
+    const container = mount({
+      directoryPicker: macDirectoryPicker(),
+      startDirectory: "/Users",
+    });
+    await waitFor(() => container.textContent.includes("hansun025"));
+    expect(breadcrumbLabels(container)).toEqual(["Locations", "Users"]);
+  });
+
+  it("falls back to Locations when the start directory cannot be read", async () => {
+    const container = mount({
+      directoryPicker: macDirectoryPicker(),
+      startDirectory: "/gone",
+    });
+    await waitFor(() =>
+      [...container.querySelectorAll("button")].some(
+        (button) => button.textContent === "/",
+      ),
+    );
+    expect(container.querySelector("[role='alert']")).toBeNull();
+    expect(breadcrumbLabels(container)).toEqual([]);
   });
 
   it("returns to the parent supplied by the server", async () => {

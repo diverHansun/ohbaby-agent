@@ -10,6 +10,11 @@
   z-index: 60;
 }
 
+/* Over the dialog that opened it (confirm layer: 170). */
+.ohb-directory-picker-layer.is-stacked {
+  z-index: 180;
+}
+
 .ohb-directory-picker-dialog {
   animation: ohb-pop 160ms ease;
   background: var(--bg-elevated);

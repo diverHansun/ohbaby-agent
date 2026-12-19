@@ -13,6 +13,7 @@
 @import "./commands/notices.css";
 @import "./commands/overlays.css";
 @import "./workspace/directory-picker.css";
+@import "./workspace/workspaces-dialog.css";
 @import "./composer/composer.css";
 @import "./composer/controls.css";
 @import "./permissions/policy.css";

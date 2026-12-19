@@ -1,21 +1,17 @@
-import { type ReactElement, type ReactNode, useState } from "react";
+import { type ReactElement, useState } from "react";
 import { LycheeMark } from "../shared/LycheeMark.js";
 
 /**
- * Empty-state heading above the composer card: the Lychee mark, a greeting
- * for the time of day and, for a new-chat draft, the workspace picker. An empty
- * existing session shows no picker (04 §2.2).
+ * Empty-state heading above the composer card: the Lychee mark and a greeting
+ * for the time of day.
  */
-export function DraftHero(props: {
-  readonly picker?: ReactNode;
-}): ReactElement {
+export function DraftHero(): ReactElement {
   // Fixed for the mount so the line never changes under the user.
   const [greeting] = useState(() => greetingFor(new Date().getHours()));
   return (
     <div className="ohb-draft-hero">
       <LycheeMark size={56} />
       <p className="ohb-draft-greeting">{greeting}</p>
-      {props.picker}
     </div>
   );
 }

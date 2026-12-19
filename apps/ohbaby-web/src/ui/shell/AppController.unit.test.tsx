@@ -239,12 +239,100 @@ describe("AppController new-chat draft", () => {
     expect(openDraft).not.toHaveBeenCalled();
   });
 
-  it("shows no workspace picker once a session is open", async () => {
+  it("edits an open chat's folders from the same button", async () => {
     const runtime = createMockRuntime("running");
+    const sessionId =
+      runtime.store.getSnapshot().view.snapshot?.activeSessionId;
+    const save = vi.spyOn(runtime, "updateSessionWorkspaces");
     const container = mount(runtime);
     await settle();
-    expect(container.querySelector(".ohb-workspace-picker")).toBeNull();
+    const bar = container.querySelector(".ohb-composer-bar");
+    expect(bar?.querySelector(".ohb-workspace-picker")).not.toBeNull();
+
+    await openPicker(container);
+    const dialog = document.querySelector<HTMLElement>("[role='dialog']");
+    expect(dialog?.textContent).toContain("Workspaces for this chat");
+    act(() => {
+      dialog
+        ?.querySelector<HTMLButtonElement>(
+          ".ohb-workspaces-row .ohb-icon-button",
+        )
+        ?.click();
+    });
+    await act(async () => {
+      if (dialog) button(dialog, "Save").click();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expect(save).toHaveBeenCalledWith(sessionId, {
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+    });
+    expect(document.querySelector("[role='dialog']")).toBeNull();
+    expect(button(container, "Workspace: No workspace")).toBeTruthy();
   });
+
+  it("keeps a draft dialog open with the reason when its new primary cannot connect", async () => {
+    const { runtime, mockClient, setState } = switchableRuntime();
+    setState(mockClient, folder("/workspace"));
+    runtime.draft.setSelection({
+      workspaceDirectory: "/w/a",
+      additionalWorkspaceDirectories: ["/w/b"],
+    });
+    runtime.saveDraftWorkspaces = vi.fn(() =>
+      Promise.reject(new Error("Directory is unavailable: /w/b")),
+    );
+    const container = mount(runtime);
+    await openPicker(container);
+    act(() => {
+      button(document.body, "Make primary: b").click();
+    });
+    await act(async () => {
+      button(document.body, "Save").click();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(
+      document.querySelector("[role='dialog'] [role='alert']")?.textContent,
+    ).toBe("Directory is unavailable: /w/b");
+    expect(container.querySelector(".ohb-notice")).toBeNull();
+    expect(button(container, "Workspace: a, 1 more folder")).toBeTruthy();
+  });
+
+  it.each(["prompt", "skill"])(
+    "freezes the draft's folders until a failed first %s returns them",
+    async (kind) => {
+      const { runtime, mockClient, setState } = switchableRuntime();
+      setState(mockClient, folder("/workspace"));
+      runtime.draft.setSelection({
+        workspaceDirectory: "/w/a",
+        additionalWorkspaceDirectories: ["/w/b"],
+      });
+      let fail!: (error: Error) => void;
+      const pending = new Promise<never>((_resolve, reject) => {
+        fail = reject;
+      });
+      runtime.submitPrompt = (): Promise<never> => pending;
+      runtime.executeSlashCommand = (): Promise<never> => pending;
+      const container = mount(runtime);
+      const picker = (): HTMLButtonElement =>
+        button(container, "Workspace: a, 1 more folder");
+      expect(picker().disabled).toBe(false);
+      typeText(container, kind === "prompt" ? "Hello" : "/unknown-skill go");
+      await settle();
+      act(() => {
+        button(container, "Send message").click();
+      });
+      await settle();
+      expect(picker().disabled).toBe(true);
+      await act(async () => {
+        fail(new Error("Directory is unavailable: /w/b"));
+        await Promise.resolve();
+      });
+      await settle();
+      expect(picker().disabled).toBe(false);
+      expect(container.textContent).toContain("Directory is unavailable: /w/b");
+    },
+  );
 
   it("does not show a connection state when there is no instance to connect to", () => {
     const { runtime } = switchableRuntime();

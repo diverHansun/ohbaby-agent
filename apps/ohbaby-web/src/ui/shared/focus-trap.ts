@@ -1,5 +1,3 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-
 const FOCUSABLE = [
   "a[href]",
   "button:not(:disabled)",
@@ -30,7 +28,7 @@ export function focusableIn(container: HTMLElement): HTMLElement[] {
 
 /** Keeps Tab and Shift+Tab cycling inside `container` (a modal dialog). */
 export function trapTab(
-  event: ReactKeyboardEvent,
+  event: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
   container: HTMLElement | null,
 ): void {
   if (event.key !== "Tab" || !container) return;

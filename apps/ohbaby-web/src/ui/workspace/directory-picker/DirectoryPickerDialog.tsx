@@ -5,6 +5,7 @@ import type {
   DirectoryPickerListResponse,
   DirectoryPickerRootsResponse,
 } from "../../../api/daemon/wire.js";
+import { trapTab } from "../../shared/focus-trap.js";
 
 export interface DirectoryPickerApi {
   getDirectoryPickerRoots(): Promise<DirectoryPickerRootsResponse>;
@@ -50,9 +51,14 @@ function breadcrumbLabel(listing: DirectoryPickerListResponse): string {
 
 export function DirectoryPickerDialog(props: {
   readonly directoryPicker: DirectoryPickerApi;
+  /** Folder to open first; Locations when absent or unreadable. */
+  readonly startDirectory?: string;
+  /** Opened over another dialog. */
+  readonly stacked?: boolean;
   readonly onClose: () => void;
   readonly onSelect: (directory: string) => Promise<void>;
 }): ReactElement {
+  const dialogRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const requestVersion = useRef(0);
   const lastRequest = useRef<PendingRequest>(undefined);
@@ -91,7 +97,7 @@ export function DirectoryPickerDialog(props: {
   }, [props.directoryPicker]);
 
   const loadDirectory = useCallback(
-    async (directory: string): Promise<void> => {
+    async (directory: string, orRoots = false): Promise<void> => {
       const version = requestVersion.current + 1;
       requestVersion.current = version;
       lastRequest.current = { directory, kind: "directory" };
@@ -106,7 +112,8 @@ export function DirectoryPickerDialog(props: {
         }
       } catch (cause) {
         if (requestVersion.current === version) {
-          setError(errorMessage(cause));
+          if (orRoots) void loadRoots();
+          else setError(errorMessage(cause));
         }
       } finally {
         if (requestVersion.current === version) {
@@ -114,7 +121,7 @@ export function DirectoryPickerDialog(props: {
         }
       }
     },
-    [props.directoryPicker],
+    [props.directoryPicker, loadRoots],
   );
   const requestClose = useCallback((): void => {
     if (!selecting) {
@@ -122,18 +129,24 @@ export function DirectoryPickerDialog(props: {
     }
   }, [props.onClose, selecting]);
 
+  // Where it opens is settled once; later changes never move the user.
+  const startDirectory = useRef(props.startDirectory);
   useEffect(() => {
-    void loadRoots();
+    if (startDirectory.current === undefined) void loadRoots();
+    else void loadDirectory(startDirectory.current, true);
     return (): void => {
       requestVersion.current += 1;
     };
-  }, [loadRoots]);
+  }, [loadDirectory, loadRoots]);
   useEffect(() => {
     closeButtonRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    // On the window: opening a folder removes the button that had focus.
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         requestClose();
-      }
+      } else trapTab(event, dialogRef.current);
     };
     window.addEventListener("keydown", onKeyDown);
     return (): void => {
@@ -165,11 +178,12 @@ export function DirectoryPickerDialog(props: {
 
   return (
     <div
-      className="ohb-directory-picker-layer"
+      className={`ohb-directory-picker-layer${props.stacked ? " is-stacked" : ""}`}
       onClick={requestClose}
       role="presentation"
     >
       <section
+        ref={dialogRef}
         aria-label="Open workspace"
         aria-modal="true"
         className="ohb-directory-picker-dialog"

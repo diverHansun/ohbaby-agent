@@ -1,4 +1,4 @@
-import { sessionActionErrorText } from "ohbaby-sdk";
+import { sessionActionErrorText, type UiWorkspaceSelection } from "ohbaby-sdk";
 import {
   type ReactElement,
   useCallback,
@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
+import type { WorkspaceSaveResult } from "../../runtime/session-workspaces.js";
 import { recentWorkspaces } from "../composer/recent-workspaces.js";
 import { WorkspacePicker } from "../composer/WorkspacePicker.js";
 import { DraftFallback } from "../session/DraftFallback.js";
@@ -50,6 +51,8 @@ import type { SessionExportFormat } from "../sidebar/SessionMenu.js";
 import { SettingsDialog } from "../settings/SettingsDialog.js";
 import { useSettingsDialog } from "../settings/useSettingsDialog.js";
 import { DirectoryPickerDialog } from "../workspace/directory-picker/DirectoryPickerDialog.js";
+import { useSessionWorkspaces } from "../workspace/use-session-workspaces.js";
+import { WorkspacesDialog } from "../workspace/WorkspacesDialog.js";
 import { AppShell } from "./AppShell.js";
 import { MainHeader } from "./MainHeader.js";
 
@@ -396,11 +399,70 @@ export function AppController(props: {
     () => recentWorkspaces(catalog.workspaces, catalog.sessions),
     [catalog.workspaces, catalog.sessions],
   );
-  const draftPicker = (
+  // The chat this page is in stays the same while its client is replaced to
+  // follow a move, so neither the button nor an open dialog falls back to
+  // the draft meanwhile.
+  const workspaceSessionId =
+    activeId ?? (client ? runtime.openSessionId() : null);
+  const { workspaces: sessionWorkspaces, state: sessionWorkspacesState } =
+    useSessionWorkspaces({
+      runtime,
+      client,
+      sessionId: workspaceSessionId,
+      seed: () => {
+        const known = [
+          catalog.sessions.find((row) => row.id === workspaceSessionId),
+          view.activeSession,
+        ].find((row) => row?.workspaceDirectory !== undefined);
+        return known?.workspaceDirectory === undefined
+          ? undefined
+          : {
+              workspaceDirectory: known.workspaceDirectory,
+              additionalWorkspaceDirectories:
+                known.additionalWorkspaceDirectories ?? [],
+            };
+      },
+    });
+  // The chat (null for the draft) whose folders are being edited. It closes
+  // with that chat, e.g. when another page archives it.
+  const [editingWorkspacesOf, setEditingWorkspacesOf] = useState<
+    string | null | undefined
+  >(undefined);
+  useEffect(() => {
+    setEditingWorkspacesOf((current) =>
+      current === workspaceSessionId ? current : undefined,
+    );
+  }, [workspaceSessionId]);
+  const closeWorkspacesDialog = useCallback((): void => {
+    setEditingWorkspacesOf(undefined);
+  }, []);
+  const workspaceSelection = sessionWorkspaces
+    ? sessionWorkspacesState?.selection
+    : draft;
+  const saveWorkspaces = useCallback(
+    async (selection: UiWorkspaceSelection): Promise<WorkspaceSaveResult> => {
+      if (sessionWorkspaces) return sessionWorkspaces.save(selection);
+      try {
+        await runtime.saveDraftWorkspaces(selection);
+        return { status: "saved" };
+      } catch (error) {
+        return { status: "failed", error };
+      }
+    },
+    [runtime, sessionWorkspaces],
+  );
+  const workspaceControl = (
     <WorkspacePicker
-      value={draft.workspaceDirectory}
+      selection={workspaceSelection}
+      inSession={sessionWorkspaces !== undefined}
       workspaces={recentDraftWorkspaces}
-      disabled={workspaceActionCount > 0}
+      disabled={
+        sessionWorkspaces === undefined &&
+        (workspaceActionCount > 0 || draft.locked)
+      }
+      onEdit={() => {
+        setEditingWorkspacesOf(workspaceSessionId);
+      }}
       loadFailed={catalog.workspacesStatus === "error"}
       onChange={(directory) => {
         void runWorkspaceAction(() => runtime.openDraft(directory));
@@ -553,7 +615,7 @@ export function AppController(props: {
                   clearLocation={clearLocation}
                   client={client}
                   runtime={runtime}
-                  draftPicker={draftPicker}
+                  workspaceControl={workspaceControl}
                   onOpenModelSettings={openModelSettings}
                   onError={pushError}
                   subagentInstances={subagentInstances.state}
@@ -568,7 +630,7 @@ export function AppController(props: {
                 />
               ) : (
                 <DraftFallback
-                  picker={draftPicker}
+                  workspaceControl={workspaceControl}
                   reason={
                     workspaceActionCount > 0
                       ? "Connecting…"
@@ -648,6 +710,17 @@ export function AppController(props: {
                     onClose={settingsDialog.close}
                     onSelectSection={settingsDialog.selectSection}
                     onShowNav={settingsDialog.showNav}
+                  />
+                ) : null}
+                {editingWorkspacesOf === workspaceSessionId &&
+                workspaceSelection ? (
+                  <WorkspacesDialog
+                    key={workspaceSessionId ?? "draft"}
+                    selection={workspaceSelection}
+                    unavailable={sessionWorkspacesState?.unavailable ?? []}
+                    directoryPicker={runtime}
+                    onSave={saveWorkspaces}
+                    onClose={closeWorkspacesDialog}
                   />
                 ) : null}
                 {directoryPickerOpen !== null ? (
