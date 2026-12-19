@@ -210,6 +210,7 @@ export interface CommandServiceOptions {
     text: string,
     options?: {
       readonly sessionId?: string;
+      readonly initialWorkspaces?: import("ohbaby-sdk").UiWorkspaceSelection;
       readonly initialPermission?: import("ohbaby-sdk").SubmitPromptOptions["initialPermission"];
       readonly namingSource?: import("ohbaby-sdk").UiPromptNamingSource;
       readonly clientRequestId?: string;

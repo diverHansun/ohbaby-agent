@@ -1,3 +1,4 @@
+import { matchesInitialWorkspaces } from "./workspace-selection.js";
 import { describe, expect, it } from "vitest";
 import {
   isSessionDirectoryCaseInsensitivePlatform,
@@ -38,4 +39,24 @@ describe("session project root comparison", () => {
     expect(isSessionDirectoryCaseInsensitivePlatform("linux")).toBe(false);
     expect(isSessionDirectoryCaseInsensitivePlatform("darwin")).toBe(false);
   });
+});
+
+it("requires matching current, pending and primary folders and compares additional folders as a set", () => {
+  const selected = {
+    workingDirectory: "/a",
+    workspaceDirectory: "/a",
+    additionalWorkspaceDirectories: ["/b", "/c"],
+  };
+  expect(matchesInitialWorkspaces(selected, "/a", ["/c", "/b"])).toBe(true);
+  expect(matchesInitialWorkspaces(selected, "/a", ["/b"])).toBe(false);
+  expect(
+    matchesInitialWorkspaces(
+      { ...selected, pendingWorkingDirectory: "/b" },
+      "/a",
+      ["/c", "/b"],
+    ),
+  ).toBe(false);
+  expect(matchesInitialWorkspaces({ workingDirectory: "/a" }, "/a")).toBe(
+    false,
+  );
 });

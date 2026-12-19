@@ -1,6 +1,6 @@
 import type { UiCommandRecord } from "ohbaby-agent";
 import { describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type {
@@ -28,6 +28,8 @@ import {
   createInProcessUiBackendClient,
   closePersistentUiBackendDatabase,
   createPersistentUiBackendClient,
+  listGlobalSessions,
+  getGlobalSession,
   planSessionWorkspaceMove,
   commitSessionWorkspaceMove,
   SessionRunBusyError,
@@ -5937,3 +5939,122 @@ it("saves session model selections and exposes the requested session model throu
     await handle.dispose();
   }
 });
+
+it.each(["REST", "image", "RPC", "Skill"])(
+  "validates and persists %s draft workspaces before accepting the first prompt",
+  async (transport) => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "ohbaby-draft-roots-")),
+    );
+    const a = join(root, "a"),
+      b = join(root, "b");
+    vi.stubEnv("OHBABY_HOME", join(root, "home"));
+    const skill = join(a, ".ohbaby", "skills", "review");
+    await mkdir(skill, { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: review\ndescription: Local review\nuser-invocable: true\n---\nReview this.",
+    );
+    const backend = createPersistentUiBackendClient({
+      workdir: a,
+      dbPath: join(root, "agent.db"),
+      llmClient: createOneShotLlmClient("done"),
+    });
+    const handle = createDaemonServerApp({ backend, authToken });
+    const clientId = "workspace-editor";
+    async function post(
+      route: string,
+      body: unknown,
+    ): Promise<Record<string, unknown>> {
+      const result = await handle.app.request(route, {
+        method: "POST",
+        headers: {
+          ...authHeaders(),
+          "x-ohbaby-client-id": clientId,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      return (await result.json()) as Record<string, unknown>;
+    }
+    const submit = (): Promise<Record<string, unknown>> => {
+      const opts = {
+        clientRequestId: crypto.randomUUID(),
+        initialWorkspaces: {
+          workspaceDirectory: a,
+          additionalWorkspaceDirectories: [b, a, b],
+        },
+      };
+      switch (transport) {
+        case "RPC":
+          return post("/api/rpc", {
+            id: "rpc",
+            clientId,
+            method: "submitPromptAccepted",
+            params: ["hello", opts],
+          });
+        case "image":
+          return post("/v1/prompts/images", {
+            ...opts,
+            text: "hello",
+            images: [
+              {
+                name: "hello.png",
+                mimeType: "image/png",
+                data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+              },
+            ],
+          });
+        case "Skill":
+          return post("/v1/commands", {
+            ...opts,
+            clientInvocationId: crypto.randomUUID(),
+            surface: "tui",
+            path: ["review"],
+            argv: [],
+            raw: "/review",
+            rawArgs: "",
+            commandId: "skill.review",
+          });
+        default:
+          return post("/v1/prompts", { ...opts, text: "hello" });
+      }
+    };
+    try {
+      await handle.start();
+      expect(
+        await post("/v1/clients", {
+          clientId,
+          startupIntent: { startupSessionMode: { type: "fresh" } },
+        }),
+      ).toMatchObject({ ok: true });
+      const rejected = await submit();
+      expect(JSON.stringify(rejected)).toContain(b);
+      if (transport !== "Skill")
+        expect(JSON.stringify(rejected)).toContain(
+          "PROMPT_SUBMISSION_REJECTED",
+        );
+      expect(listGlobalSessions().sessions).toHaveLength(0);
+      await mkdir(b);
+      const response = await submit();
+      const receipt = (response.promptReceipt ??
+        response.result ??
+        response) as UiPromptSubmission;
+      expect(receipt, JSON.stringify(response)).toHaveProperty("promptId");
+      expect(getGlobalSession(receipt.sessionId)).toMatchObject({
+        workspaceDirectory: a,
+        additionalWorkspaceDirectories: [b],
+      });
+      expect(
+        (await backend.waitForPrompt(receipt.promptId)).prompt.status,
+      ).toBe("succeeded");
+      expect(listGlobalSessions().sessions).toHaveLength(1);
+    } finally {
+      await handle.dispose();
+      await backend.dispose();
+      closePersistentUiBackendDatabase();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

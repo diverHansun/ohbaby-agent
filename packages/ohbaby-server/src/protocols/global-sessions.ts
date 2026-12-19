@@ -37,6 +37,8 @@ export function toUiGlobalSession(
     updatedAt: new Date(session.updatedAt).toISOString(),
     messageCount: session.stats.messageCount,
     workspaceDirectory: session.workspaceDirectory ?? null,
+    additionalWorkspaceDirectories:
+      session.additionalWorkspaceDirectories ?? [],
     workingDirectory: session.workingDirectory,
     ...(session.pendingWorkingDirectory === undefined
       ? {}

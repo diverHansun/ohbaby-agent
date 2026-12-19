@@ -34,6 +34,7 @@ describe("global session wire format", () => {
       updatedAt: new Date(1_000).toISOString(),
       messageCount: 2,
       workspaceDirectory: "/repo/b",
+      additionalWorkspaceDirectories: [],
       workingDirectory: "/repo/a",
       pendingWorkingDirectory: "/repo/b",
     });

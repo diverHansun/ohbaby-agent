@@ -4,7 +4,7 @@ import type {
   Session as CoreSession,
   SessionManager,
 } from "../../services/session/index.js";
-import { sameSessionDirectory } from "../../services/session/index.js";
+import { matchesInitialWorkspaces } from "../../services/session/workspace-selection.js";
 import { normalizeSessionReasoning } from "../../services/session/session-reasoning.js";
 
 export type InProcessSessionManager = Pick<
@@ -34,6 +34,7 @@ export interface ResolveSessionForNewPromptInput {
   /** Checks persisted message, run, and prompt facts before reuse. */
   readonly isAuthoritativelyEmpty?: (id: string) => Promise<boolean>;
   readonly projectRoot: string;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly reuseInactiveEmptySessions?: boolean;
   readonly sessionManager?: InProcessSessionManager;
   readonly snapshot: UiSnapshot;
@@ -56,6 +57,8 @@ export function sessionMetadataToUiSession(session: CoreSession): UiSession {
     reasoning: normalizeSessionReasoning(session.reasoning),
     modelEntryId: session.modelEntryId,
     workingDirectory: session.workingDirectory,
+    workspaceDirectory: session.workspaceDirectory ?? null,
+    additionalWorkspaceDirectories: session.additionalWorkspaceDirectories,
     title: session.title,
     updatedAt: new Date(session.updatedAt).toISOString(),
   };
@@ -98,19 +101,21 @@ export function parseUiTimestamp(value: string): number | undefined {
 export function isReusableUiSession(
   session: UiSession,
   projectRoot: string,
+  additional?: readonly string[],
 ): boolean {
   return (
     !session.isSideChat &&
     session.executionMode !== "plan" &&
     (session.permissionLevel ?? "default") === "default" &&
     session.messages.length === 0 &&
-    sameSessionDirectory(session.workingDirectory, projectRoot)
+    matchesInitialWorkspaces(session, projectRoot, additional)
   );
 }
 
 function isReusableCoreSession(
   session: CoreSession | null | undefined,
   projectRoot: string,
+  additional?: readonly string[],
 ): session is CoreSession {
   return (
     session !== null &&
@@ -120,7 +125,7 @@ function isReusableCoreSession(
     session.executionMode !== "plan" &&
     (session.permissionLevel ?? "default") === "default" &&
     session.stats.messageCount === 0 &&
-    sameSessionDirectory(session.workingDirectory, projectRoot)
+    matchesInitialWorkspaces(session, projectRoot, additional)
   );
 }
 
@@ -157,13 +162,18 @@ function withCoreProjectRoot(
 
 async function resolveReusableUiSession(input: {
   readonly projectRoot: string;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly session: UiSession | null | undefined;
   readonly sessionManager?: InProcessSessionManager;
   readonly isAuthoritativelyEmpty?: (id: string) => Promise<boolean>;
 }): Promise<ResolvedSessionForNewPrompt | null> {
   if (
     !input.session ||
-    !isReusableUiSession(input.session, input.projectRoot)
+    !isReusableUiSession(
+      input.session,
+      input.projectRoot,
+      input.additionalWorkspaceDirectories,
+    )
   ) {
     return null;
   }
@@ -180,7 +190,13 @@ async function resolveReusableUiSession(input: {
   }
 
   const coreSession = await input.sessionManager.get(input.session.id);
-  if (!isReusableCoreSession(coreSession, input.projectRoot)) {
+  if (
+    !isReusableCoreSession(
+      coreSession,
+      input.projectRoot,
+      input.additionalWorkspaceDirectories,
+    )
+  ) {
     return null;
   }
   return {
@@ -232,6 +248,7 @@ export async function resolveSessionForNewPrompt(
     );
     const resolved = await resolveReusableUiSession({
       projectRoot: input.projectRoot,
+      additionalWorkspaceDirectories: input.additionalWorkspaceDirectories,
       session: activeSession,
       sessionManager: input.sessionManager,
       isAuthoritativelyEmpty: input.isAuthoritativelyEmpty,
@@ -251,14 +268,28 @@ export async function resolveSessionForNewPrompt(
   async function resolveCoreCandidate(
     candidate: CoreSession | null | undefined,
   ): Promise<ResolvedSessionForNewPrompt | null> {
-    if (!isReusableCoreSession(candidate, input.projectRoot)) return null;
+    if (
+      !isReusableCoreSession(
+        candidate,
+        input.projectRoot,
+        input.additionalWorkspaceDirectories,
+      )
+    )
+      return null;
     if (
       input.isAuthoritativelyEmpty &&
       !(await input.isAuthoritativelyEmpty(candidate.id))
     )
       return null;
     const uiSession = await resolveUiSession(input, candidate.id);
-    if (uiSession && !isReusableUiSession(uiSession, input.projectRoot))
+    if (
+      uiSession &&
+      !isReusableUiSession(
+        uiSession,
+        input.projectRoot,
+        input.additionalWorkspaceDirectories,
+      )
+    )
       return null;
     return {
       coreSession: candidate,
@@ -270,7 +301,10 @@ export async function resolveSessionForNewPrompt(
   }
 
   const firstCoreCandidate =
-    await input.sessionManager?.findReusableEmptyPrimary?.(input.projectRoot);
+    await input.sessionManager?.findReusableEmptyPrimary?.(
+      input.projectRoot,
+      input.additionalWorkspaceDirectories,
+    );
   const firstResolved = await resolveCoreCandidate(firstCoreCandidate);
   if (firstResolved) return firstResolved;
 
@@ -291,6 +325,7 @@ export async function resolveSessionForNewPrompt(
   for (const candidate of input.snapshot.sessions) {
     const resolved = await resolveReusableUiSession({
       projectRoot: input.projectRoot,
+      additionalWorkspaceDirectories: input.additionalWorkspaceDirectories,
       session: candidate,
       sessionManager: input.sessionManager,
       isAuthoritativelyEmpty: input.isAuthoritativelyEmpty,

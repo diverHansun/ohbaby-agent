@@ -206,6 +206,9 @@ async function executeSkillCommand(
     sessionId: invocation.sessionId,
     clientRequestId: invocation.clientRequestId,
     namingSource,
+    ...(invocation.initialWorkspaces && {
+      initialWorkspaces: invocation.initialWorkspaces,
+    }),
     ...(invocation.initialPermission
       ? { initialPermission: invocation.initialPermission }
       : {}),

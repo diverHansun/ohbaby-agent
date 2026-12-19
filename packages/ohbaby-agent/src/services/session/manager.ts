@@ -2,7 +2,7 @@ import { isUserFacingSession } from "./types.js";
 import { createBus, type BusInstance } from "../../bus/index.js";
 import { isDefaultDirectory } from "../../paths/index.js";
 import { createSessionIdGenerator } from "./id-generator.js";
-import { sameSessionDirectory } from "./working-directory.js";
+import { matchesInitialWorkspaces } from "./workspace-selection.js";
 import { SessionEvent } from "./events.js";
 import { createInMemorySessionStore } from "./store.js";
 import {
@@ -170,7 +170,10 @@ export function createSessionManager(
     create,
     readSettings: (sessionId) => options.store.readSettings(sessionId),
 
-    async findReusableEmptyPrimary(directory: string): Promise<Session | null> {
+    async findReusableEmptyPrimary(
+      directory: string,
+      additional?: readonly string[],
+    ): Promise<Session | null> {
       const project = await options.projectResolver.fromDirectory(directory);
       const sessions = await options.store.listByProject(project.id, {
         status: "active",
@@ -184,7 +187,7 @@ export function createSessionManager(
             session.stats.messageCount === 0 &&
             (session.executionMode ?? "auto") === "auto" &&
             (session.permissionLevel ?? "default") === "default" &&
-            sameSessionDirectory(session.workingDirectory, directory),
+            matchesInitialWorkspaces(session, directory, additional),
         ) ?? null
       );
     },

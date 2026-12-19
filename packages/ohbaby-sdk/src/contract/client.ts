@@ -66,6 +66,7 @@ import type {
 } from "./prompt.js";
 
 export interface SubmitPromptOptions {
+  readonly initialWorkspaces?: import("./global-sessions.js").UiWorkspaceSelection;
   readonly initialPermission?: import("./daemon-startup-intent.js").UiInitialPermission;
   readonly images?: readonly import("./prompt-images.js").UiPromptImage[];
   readonly namingSource?: import("./prompt.js").UiPromptNamingSource;

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
+import { copyFile, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,9 @@ describe("offline retained queue migration", () => {
   let dbPath: string;
   let backupPath: string;
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "retained-upgrade-"));
+    directory = await realpath(
+      await mkdtemp(join(tmpdir(), "retained-upgrade-")),
+    );
     dbPath = join(directory, "legacy.db");
     backupPath = join(directory, "pre-upgrade.db");
     initDatabase({ dbPath, migrations: legacy });

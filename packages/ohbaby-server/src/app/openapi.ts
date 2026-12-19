@@ -577,13 +577,16 @@ export function createOpenApiDocument(
     ...filesBinding,
     fileQuery("fileGeneration", string, true),
   ];
-  const jsonBody = (properties: Record<string, unknown>) => ({
+  const jsonBody = (
+    properties: Record<string, unknown>,
+    required = Object.keys(properties),
+  ) => ({
     required: true,
     content: {
       "application/json": {
         schema: {
           type: "object",
-          required: Object.keys(properties),
+          required,
           properties,
         },
       },
@@ -869,6 +872,15 @@ export function createOpenApiDocument(
     },
   };
 
+  const workspaceProperties = {
+    workspaceDirectory: { type: ["string", "null"] },
+    additionalWorkspaceDirectories: { type: "array", items: string },
+  };
+  const initialWorkspaces = {
+    type: "object",
+    properties: workspaceProperties,
+    required: Object.keys(workspaceProperties),
+  };
   const promptRoute = (imageUpload: boolean): Record<string, unknown> => ({
     post: {
       requestBody: {
@@ -881,6 +893,7 @@ export function createOpenApiDocument(
                 ? ["text", "clientRequestId", "images"]
                 : ["text", "clientRequestId"],
               properties: {
+                initialWorkspaces,
                 text: imageUpload ? string : { type: "string", minLength: 1 },
                 ...(imageUpload
                   ? {
@@ -1362,6 +1375,7 @@ export function createOpenApiDocument(
               },
             },
           },
+          requestBody: jsonBody({ initialWorkspaces }, []),
           summary: "Execute a slash command invocation",
         },
       },
@@ -2087,9 +2101,7 @@ export function createOpenApiDocument(
           summary: "Move the session to a workspace or detach it",
           security: [{ daemonBearer: [] }],
           parameters: [sessionIdParameter],
-          requestBody: jsonBody({
-            workspaceDirectory: { type: ["string", "null"] },
-          }),
+          requestBody: jsonBody(workspaceProperties, ["workspaceDirectory"]),
           responses: {
             "200": { description: "Session and its new Files generation" },
             "400": { description: "Invalid workspace directory or JSON" },

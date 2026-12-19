@@ -1,3 +1,4 @@
+export { isUiWorkspaceSelection } from "./contract/global-sessions.js";
 export {
   isUiInitialPermission,
   isUiPermissionLevel,
@@ -65,6 +66,7 @@ export type {
   UiSessionArchiveImpact,
   UiSessionDeleteResult,
   UiSessionWorkspaceUpdate,
+  UiWorkspaceSelection,
   UiSessionSearchPage,
   UiSessionSearchResult,
 } from "./contract/global-sessions.js";

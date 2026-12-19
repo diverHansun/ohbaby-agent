@@ -19,6 +19,7 @@ function uiSession(input: {
     id: input.id,
     messages: input.messages ?? [],
     workingDirectory: input.projectRoot ?? "D:/repo",
+    workspaceDirectory: input.projectRoot ?? "D:/repo",
     title: input.title ?? "New session",
     updatedAt: BASE_TIME,
   };
@@ -39,6 +40,7 @@ function coreSession(input: {
     isSubagent: input.isSubagent ?? false,
     projectId: "project_repo",
     workingDirectory: input.projectRoot ?? "D:/repo",
+    workspaceDirectory: input.projectRoot ?? "D:/repo",
     stats: { messageCount: input.messageCount ?? 0 },
     status: "active",
     title: input.title ?? "New session",

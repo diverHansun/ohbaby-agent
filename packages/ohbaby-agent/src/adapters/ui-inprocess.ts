@@ -302,7 +302,16 @@ import {
   PermissionUnavailableError,
 } from "../permission/index.js";
 import type { PermissionResponse as CorePermissionResponse } from "../permission/index.js";
-import { canonicalDirectory } from "../paths/default-directory.js";
+import {
+  matchesInitialWorkspaces,
+  samePrimary,
+  normalizeWorkspaceSelection,
+} from "../services/session/workspace-selection.js";
+import { resolveWorkspaceScope } from "../services/session/workspace-directory.js";
+import {
+  isDefaultDirectory,
+  canonicalDirectory,
+} from "../paths/default-directory.js";
 import { Project } from "../project/index.js";
 import { IrisError } from "../utils/index.js";
 import { AgentManager } from "../agents/index.js";
@@ -2248,6 +2257,36 @@ export function createInProcessUiBackendClient(
     return now().toISOString();
   }
 
+  async function initialDirectories(
+    request: SubmitPromptOptions | undefined,
+    root: string,
+  ): Promise<readonly string[] | undefined> {
+    if (!request?.initialWorkspaces) return undefined;
+    if (
+      request.sessionId &&
+      (options.sessionManager
+        ? await options.sessionManager.get(request.sessionId)
+        : await stateStore.getSession(request.sessionId))
+    )
+      return undefined;
+    try {
+      const selection = await normalizeWorkspaceSelection(
+        request.initialWorkspaces,
+        resolveWorkspaceScope,
+        isDefaultDirectory,
+      );
+      const expected = resolveInstanceConfigProjectDirectory(root);
+      if (!samePrimary(selection.workspaceDirectory, expected)) {
+        throw new Error(
+          `The selected workspace (${selection.workspaceDirectory ?? "No workspace"}) does not match the connected directory (${root}).`,
+        );
+      }
+      return selection.additionalWorkspaceDirectories;
+    } catch (error) {
+      throw new PromptSubmissionRejectedError(error);
+    }
+  }
+
   async function resolveSubmissionSession(
     text: string,
     submitOptions?: SubmitPromptOptions,
@@ -2277,10 +2316,16 @@ export function createInProcessUiBackendClient(
     );
     const snapshot = await stateStore.readSnapshot();
     const agentName = options.agentManager?.getDefault() ?? "build";
+    const additionalWorkspaceDirectories = await initialDirectories(
+      submitOptions,
+      baseProjectRoot,
+    );
     const resolved = await resolveSessionForNewPrompt({
+      additionalWorkspaceDirectories,
       createSession: async (id) => {
         if (options.sessionManager) {
           const created = await options.sessionManager.create(baseProjectRoot, {
+            additionalWorkspaceDirectories,
             ...sessionSettingsPatch(submitOptions?.initialPermission),
             agentName,
             id,
@@ -2292,6 +2337,7 @@ export function createInProcessUiBackendClient(
           id: id ?? sessionIds.next(),
           ...sessionSettingsPatch(submitOptions?.initialPermission),
           title: temporaryTitle,
+          additionalWorkspaceDirectories,
           messages: [],
           workingDirectory: baseProjectRoot,
           workspaceDirectory:
@@ -2304,7 +2350,11 @@ export function createInProcessUiBackendClient(
         ? false
         : undefined,
       isAuthoritativelyEmpty: (id) =>
-        isSessionIdAuthoritativelyEmpty(id, baseProjectRoot),
+        isSessionIdAuthoritativelyEmpty(
+          id,
+          baseProjectRoot,
+          additionalWorkspaceDirectories,
+        ),
       explicitSessionId: submitOptions?.sessionId,
       getUiSession: (id) => stateStore.getSession(id),
       projectRoot: baseProjectRoot,
@@ -3300,13 +3350,14 @@ export function createInProcessUiBackendClient(
   async function isAuthoritativelyEmptySession(
     candidate: CoreSession | UiSession | null | undefined,
     projectRoot: string,
+    additional?: readonly string[],
   ): Promise<boolean> {
     if (
       !candidate ||
       candidate.executionMode === "plan" ||
       (candidate.permissionLevel ?? "default") !== "default" ||
       permissionState.getSessionRules(candidate.id).length > 0 ||
-      !sameSessionDirectory(candidate.workingDirectory, projectRoot)
+      !matchesInitialWorkspaces(candidate, projectRoot, additional)
     )
       return false;
     if ("stats" in candidate) {
@@ -3334,11 +3385,12 @@ export function createInProcessUiBackendClient(
   async function isSessionIdAuthoritativelyEmpty(
     sessionId: string,
     projectRoot: string,
+    additional?: readonly string[],
   ): Promise<boolean> {
     const candidate = options.sessionManager
       ? await options.sessionManager.get(sessionId)
       : await stateStore.getSession(sessionId);
-    return isAuthoritativelyEmptySession(candidate, projectRoot);
+    return isAuthoritativelyEmptySession(candidate, projectRoot, additional);
   }
 
   async function findReusableEmptySession(
@@ -5439,12 +5491,18 @@ export function createInProcessUiBackendClient(
       );
       const snapshot = await stateStore.readSnapshot();
       let createdCoreSession: CoreSession | undefined;
+      const additionalWorkspaceDirectories = await initialDirectories(
+        submitOptions,
+        baseProjectRoot,
+      );
       const resolvedSession = await resolveSessionForNewPrompt({
+        additionalWorkspaceDirectories,
         createSession: async (id) => {
           if (options.sessionManager) {
             const created = await options.sessionManager.create(
               baseProjectRoot,
               {
+                additionalWorkspaceDirectories,
                 ...sessionSettingsPatch(submitOptions?.initialPermission),
                 agentName,
                 id,
@@ -5458,6 +5516,7 @@ export function createInProcessUiBackendClient(
             id: id ?? sessionIds.next(),
             ...sessionSettingsPatch(submitOptions?.initialPermission),
             title: temporaryTitle,
+            additionalWorkspaceDirectories,
             messages: [],
             workingDirectory: baseProjectRoot,
             workspaceDirectory:
@@ -5470,7 +5529,11 @@ export function createInProcessUiBackendClient(
           ? false
           : undefined,
         isAuthoritativelyEmpty: (id) =>
-          isSessionIdAuthoritativelyEmpty(id, baseProjectRoot),
+          isSessionIdAuthoritativelyEmpty(
+            id,
+            baseProjectRoot,
+            additionalWorkspaceDirectories,
+          ),
         explicitSessionId: submitOptions?.sessionId,
         getUiSession: (id) => stateStore.getSession(id),
         projectRoot: baseProjectRoot,

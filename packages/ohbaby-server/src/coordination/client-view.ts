@@ -73,6 +73,7 @@ interface ProvisionalPromptBinding {
   readonly previousPendingSessionId: string | undefined;
   readonly sessionId: string;
   readonly generation: number;
+  readonly initialWorkspaces?: SubmitPromptOptions["initialWorkspaces"];
   readonly initialPermission?: SubmitPromptOptions["initialPermission"];
   remaining: number;
 }
@@ -774,6 +775,16 @@ export class DaemonClientViewCoordinator {
         pending?.sessionId === submitOptions.sessionId
           ? pending.initialPermission
           : undefined;
+      const initialWorkspaces =
+        pending?.sessionId === submitOptions.sessionId
+          ? pending.initialWorkspaces
+          : undefined;
+      if (initialWorkspaces || submitOptions.initialWorkspaces) {
+        const { initialWorkspaces: _previous, ...rest } = submitOptions;
+        submitOptions = initialWorkspaces
+          ? { ...rest, initialWorkspaces }
+          : rest;
+      }
       if (initialPermission || submitOptions.initialPermission) {
         const { initialPermission: _ignored, ...rest } = submitOptions;
         submitOptions = initialPermission
@@ -811,6 +822,7 @@ export class DaemonClientViewCoordinator {
         view,
         previousSessionId,
         previousPendingSessionId,
+        initialWorkspaces: submitOptions.initialWorkspaces,
         initialPermission: submitOptions.initialPermission,
         sessionId,
         generation: view.bindingGeneration,

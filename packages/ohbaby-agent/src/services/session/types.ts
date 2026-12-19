@@ -139,7 +139,10 @@ export interface SessionManager {
   readSettings(sessionId: string): ReturnType<typeof effectiveSessionSettings>;
   ensureRoot(input: EnsureRootSessionInput): Promise<Session>;
   create(directory: string, options?: CreateSessionOptions): Promise<Session>;
-  findReusableEmptyPrimary(directory: string): Promise<Session | null>;
+  findReusableEmptyPrimary(
+    directory: string,
+    additional?: readonly string[],
+  ): Promise<Session | null>;
   get(sessionId: string): Promise<Session | null>;
   listByProject(
     projectId: string,

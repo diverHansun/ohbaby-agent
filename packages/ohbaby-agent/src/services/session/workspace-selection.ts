@@ -1,3 +1,4 @@
+import { isDefaultDirectory } from "../../paths/default-directory.js";
 import type { Session } from "./types.js";
 import { isSessionDirectoryCaseInsensitivePlatform } from "./working-directory.js";
 
@@ -94,4 +95,42 @@ export function resolveWorkspaceSelection(
         ? [primary, ...retained]
         : retained,
   };
+}
+
+export function samePrimary(
+  left: string | null,
+  right: string | null,
+): boolean {
+  return (
+    left === right ||
+    (left !== null &&
+      right !== null &&
+      workspaceKey(left) === workspaceKey(right))
+  );
+}
+
+/** Never reuse a moved or detached session just because its last CWD matches. */
+export function matchesInitialWorkspaces(
+  session: {
+    readonly workingDirectory?: string;
+    readonly pendingWorkingDirectory?: string;
+    readonly workspaceDirectory?: string | null;
+    readonly additionalWorkspaceDirectories?: readonly string[];
+  },
+  directory: string,
+  additional: readonly string[] = [],
+): boolean {
+  if (
+    !session.workingDirectory ||
+    workspaceKey(session.workingDirectory) !== workspaceKey(directory) ||
+    (session.pendingWorkingDirectory !== undefined &&
+      workspaceKey(session.pendingWorkingDirectory) !== workspaceKey(directory))
+  )
+    return false;
+  const expected = isDefaultDirectory(directory) ? null : directory;
+  if (!samePrimary(session.workspaceDirectory ?? null, expected)) return false;
+  const actual = session.additionalWorkspaceDirectories ?? [];
+  if (actual.length !== additional.length) return false;
+  const selected = new Set(actual.map(workspaceKey));
+  return additional.every((entry) => selected.has(workspaceKey(entry)));
 }

@@ -155,6 +155,77 @@ afterEach(async () => {
 });
 
 describe("moving a session between workspaces", () => {
+  it("rejects a mismatched primary before creation and ignores initial workspaces on existing sessions", async () => {
+    const client = createClient(workspaceA, createLLM({ log: { turns: [] } }));
+    const mismatch = {
+      workspaceDirectory: workspaceB,
+      additionalWorkspaceDirectories: [],
+    };
+    const sessionId = "initial_workspaces";
+    await expect(
+      client.submitPromptAccepted("wrong", {
+        sessionId,
+        initialWorkspaces: mismatch,
+      }),
+    ).rejects.toMatchObject({
+      code: "PROMPT_SUBMISSION_REJECTED",
+      message: expect.stringContaining(workspaceB) as unknown,
+    });
+    expect(getGlobalSession(sessionId)).toBeNull();
+    await client.submitPromptAndWait("start", {
+      sessionId,
+      initialWorkspaces: {
+        workspaceDirectory: workspaceA,
+        additionalWorkspaceDirectories: [workspaceB],
+      },
+    });
+    await client.submitPromptAndWait("keep selection", {
+      sessionId,
+      initialWorkspaces: mismatch,
+    });
+    expect(getGlobalSession(sessionId)).toMatchObject({
+      workspaceDirectory: workspaceA,
+      additionalWorkspaceDirectories: [workspaceB],
+    });
+  });
+
+  it.each(["createSession", "new"])(
+    "does not reuse empty sessions with extra grants via %s",
+    async (entry) => {
+      const client = createClient(
+        workspaceA,
+        createLLM({ log: { turns: [] } }),
+      );
+      const { id } = await client.createSession();
+      await commitSessionWorkspaceMove(
+        planSessionWorkspaceMove(id, {
+          workspaceDirectory: workspaceA,
+          additionalWorkspaceDirectories: [workspaceB],
+        }),
+      );
+      let next: string | null;
+      if (entry === "createSession") {
+        next = (await client.createSession({ reuseSessionId: id })).id;
+      } else {
+        await client.executeCommand({
+          argv: [],
+          clientInvocationId: "new",
+          commandId: "new",
+          path: ["new"],
+          raw: "/new",
+          rawArgs: "",
+          surface: "tui",
+        });
+        next = (await client.getSnapshot()).activeSessionId;
+      }
+      if (!next) throw new Error("Expected a new session");
+      expect(next).not.toBe(id);
+      expect(
+        getGlobalSession(next)?.additionalWorkspaceDirectories ?? [],
+      ).toEqual([]);
+    },
+  );
+
   it("lets the original turn delegate after a move and the next turn reuse that child in the new directory", async () => {
     const sessionId = "moved_parent_and_child";
     const scratch = join(resolveSessionStorageDir(sessionId), "scratch");

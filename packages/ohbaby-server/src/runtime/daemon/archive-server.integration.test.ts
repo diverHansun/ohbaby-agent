@@ -199,7 +199,11 @@ it("validates and replaces only explicitly submitted directories without loading
     ).status,
   ).toBe(400);
   await rm(b, { recursive: true });
-  expect((await replace([b])).status).toBe(400);
+  const missing = await replace([b]);
+  expect(missing.status).toBe(400);
+  expect(await missing.json()).toMatchObject({
+    error: { message: expect.stringContaining(b) as unknown },
+  });
   expect(getGlobalSession("chat")).toEqual(saved);
   expect((await replace([])).status).toBe(200);
   expect(
