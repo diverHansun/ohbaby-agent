@@ -66,14 +66,17 @@ import { registerSystemRoutes } from "../protocols/web/routes/system.js";
 import { createOpenApiDocument } from "./openapi.js";
 import { FileWatchManager } from "../files/file-watch-manager.js";
 import { ExternalOpenService } from "../files/external-open.js";
-import { registerFileRoutes } from "../protocols/web/routes/files.js";
+import {
+  registerFileRoutes,
+  type FileRouteDeps,
+} from "../protocols/web/routes/files.js";
 import { FileGenerationRegistry } from "../files/generation.js";
 import { DaemonSseHub } from "./sse-hub.js";
 import { serveWebAsset, type WebAssetsOptions } from "./static-assets.js";
 
 export interface DaemonServerAppOptions {
   readonly fileGenerations?: FileGenerationRegistry;
-  readonly workspaceOf?: (sessionId: string) => string | null;
+  readonly workspaceOf?: FileRouteDeps["workspaceOf"];
   readonly externalOpen?: ExternalOpenService;
   readonly allowExternalOpen?: boolean;
   readonly backend: UiBackendClient &
