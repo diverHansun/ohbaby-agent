@@ -30,6 +30,7 @@ export class InstanceLayer {
   /** A remembered session whose index read failed; retried when the index arrives. */
   private pendingRestore: string | null = null;
   private selectionGeneration = 0;
+  private followingSession: string | null = null;
   private navigationState: WebNavigationState;
   private queue: Promise<void> = Promise.resolve();
   /** The client whose connect finished; selecting in place needs it. */
@@ -68,6 +69,11 @@ export class InstanceLayer {
     return this.pendingRestore !== null;
   }
 
+  /** The chat being followed to its new directory; unbound until it arrives. */
+  get following(): string | null {
+    return this.followingSession;
+  }
+
   get lastSession(): WebNavigationState["lastSession"] {
     return this.navigationState.lastSession;
   }
@@ -98,6 +104,7 @@ export class InstanceLayer {
       this.store.setDraftPermission(undefined);
     this.startupIntentSpent = true;
     this.pendingRestore = null;
+    this.followingSession = null;
     return this.selectionGeneration;
   }
 
@@ -160,9 +167,15 @@ export class InstanceLayer {
   ): Promise<void> {
     return this.enqueue(async () => {
       if (generation !== this.selectionGeneration) return;
-      const client = await this.connect(directory);
-      if (this.disposed || generation !== this.selectionGeneration) return;
-      await client.selectSessionForRuntime(sessionId);
+      this.followingSession = sessionId;
+      try {
+        const client = await this.connect(directory);
+        if (this.disposed || generation !== this.selectionGeneration) return;
+        await client.selectSessionForRuntime(sessionId);
+      } finally {
+        if (generation === this.selectionGeneration)
+          this.followingSession = null;
+      }
     });
   }
 

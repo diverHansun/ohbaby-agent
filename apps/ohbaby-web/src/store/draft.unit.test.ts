@@ -22,6 +22,63 @@ describe("draft workspace", () => {
     expect(createDraftStore().getSnapshot().workspaceDirectory).toBeNull();
   });
 
+  it("keeps the whole selection together and across a reload", () => {
+    const store = createDraftStore();
+    store.setSelection({
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: ["/b", "/a", "/b", "/c"],
+    });
+    expect(createDraftStore().getSnapshot()).toMatchObject({
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: ["/b", "/c"],
+    });
+    // The same primary keeps the others; a different one starts afresh.
+    store.setWorkspace("/a");
+    expect(store.getSnapshot().additionalWorkspaceDirectories).toEqual([
+      "/b",
+      "/c",
+    ]);
+    store.resetWorkspace("/a");
+    expect(store.getSnapshot().additionalWorkspaceDirectories).toEqual([]);
+    store.setSelection({
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: ["/b"],
+    });
+    store.setWorkspace(null);
+    expect(createDraftStore().getSnapshot()).toMatchObject({
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+    });
+  });
+
+  it("reads an older draft as having no additional folders", () => {
+    sessionStorage.setItem("ohbaby:draft-workspace:new", '"/a"');
+    expect(createDraftStore().getSnapshot()).toEqual({
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: [],
+      locked: false,
+    });
+  });
+
+  it("stays locked until every hold is released, and never across a reload", () => {
+    const store = createDraftStore();
+    const first = store.hold();
+    const second = store.hold();
+    first();
+    first();
+    expect(store.getSnapshot().locked).toBe(true);
+    expect(createDraftStore().getSnapshot().locked).toBe(false);
+    second();
+    expect(store.getSnapshot().locked).toBe(false);
+    // A late release of an abandoned draft must not unlock the next one.
+    const abandoned = store.hold();
+    store.releaseHolds();
+    const current = store.hold();
+    abandoned();
+    expect(store.getSnapshot().locked).toBe(true);
+    current();
+  });
+
   it("ignores unreadable stored values", () => {
     sessionStorage.setItem("ohbaby:draft-workspace:new", "{broken");
     expect(createDraftStore().getSnapshot().workspaceDirectory).toBeNull();

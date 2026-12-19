@@ -3,6 +3,7 @@ import type {
   UiGlobalSessionPage,
   UiSessionActiveOwner,
   UiSessionSearchPage,
+  UiWorkspaceSelection,
 } from "ohbaby-sdk";
 import { GlobalSessionsClient } from "../api/daemon/global-sessions.js";
 import {
@@ -179,6 +180,24 @@ export class GlobalLayer {
         workspaceDirectory,
       );
       this.catalog.upsertSession(session);
+    } finally {
+      settle();
+      void this.refresh();
+    }
+  }
+
+  /**
+   * Saves a chat's whole folder selection. The reply never goes straight into
+   * the list: it can arrive after a later save from another page, so the list
+   * is read again instead.
+   */
+  async updateSessionWorkspaces(
+    sessionId: string,
+    selection: UiWorkspaceSelection,
+  ): Promise<UiGlobalSession> {
+    const settle = this.beginWrite();
+    try {
+      return await this.sessions.updateSessionWorkspaces(sessionId, selection);
     } finally {
       settle();
       void this.refresh();

@@ -10,9 +10,11 @@ import {
   type UiGlobalSessionPage,
   type UiPromptReceipt,
   type UiSessionExport,
+  type UiSessionActiveOwner,
   type UiSessionSearchPage,
   type UiSlashCommandInvocation,
   type UiWebCommandCatalog,
+  type UiWorkspaceSelection,
 } from "ohbaby-sdk";
 import type {
   DirectoryPickerListResponse,
@@ -20,7 +22,11 @@ import type {
   OhbabyBootstrapConfig,
   WorkspaceSnapshot,
 } from "../api/daemon/wire.js";
-import { createDraftStore, type DraftStore } from "../store/draft.js";
+import {
+  createDraftStore,
+  type DraftStore,
+  normalizeSelection,
+} from "../store/draft.js";
 import type { GlobalCatalogStore } from "../store/global-catalog.js";
 import { createOhbabyWebStore, type OhbabyWebStore } from "../store/store.js";
 import { sessionMovedTarget, waitForSessionReady } from "./session-moved.js";
@@ -86,6 +92,23 @@ export interface OhbabyWebRuntime {
     sessionId: string,
     workspaceDirectory: string | null,
   ): Promise<void>;
+  /** Replaces a chat's folders; the reply carries the new `fileGeneration`. */
+  updateSessionWorkspaces(
+    sessionId: string,
+    selection: UiWorkspaceSelection,
+  ): Promise<UiGlobalSession>;
+  /** The chat's saved folders and which of them cannot be used now. */
+  sessionOwner(sessionId: string): Promise<UiSessionActiveOwner>;
+  /**
+   * The chat this page is in, including while it reconnects to follow a move;
+   * null for a new-chat draft.
+   */
+  openSessionId(): string | null;
+  /**
+   * Saves the new-chat draft's folders. A new primary is registered and
+   * connected first; if that fails, the previous selection returns.
+   */
+  saveDraftWorkspaces(selection: UiWorkspaceSelection): Promise<void>;
   /** Settings › Archived: one page, most recently archived first. */
   listArchivedSessions(cursor?: string): Promise<UiGlobalSessionPage>;
   /** Puts an archived chat back in the sidebar, in its workspace or Recents. */
@@ -298,8 +321,13 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     options?: SubmitPromptOptions,
   ): Promise<UiPromptReceipt> {
     const generation = this.instance.selection;
+    const initialWorkspaces =
+      options?.sessionId === undefined
+        ? (options?.initialWorkspaces ?? this.initialWorkspaces())
+        : undefined;
     const promptOptions = {
       ...options,
+      ...(initialWorkspaces ? { initialWorkspaces } : {}),
       clientRequestId:
         options?.clientRequestId ?? globalThis.crypto.randomUUID(),
     };
@@ -346,12 +374,34 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     await this.instance.requireClient().createSessionForRuntime();
   }
 
-  async openDraft(workspaceDirectory: string | null = null): Promise<void> {
-    const previous = this.draft.getSnapshot().workspaceDirectory;
-    this.draft.setWorkspace(workspaceDirectory);
+  openDraft(workspaceDirectory: string | null = null): Promise<void> {
+    // Always a fresh selection, even when the primary stays the same.
+    return this.openDraftWith({
+      workspaceDirectory,
+      additionalWorkspaceDirectories: [],
+    });
+  }
+
+  async saveDraftWorkspaces(selection: UiWorkspaceSelection): Promise<void> {
+    const primary = selection.workspaceDirectory;
+    if (primary === this.draft.getSnapshot().workspaceDirectory) {
+      this.draft.setSelection(selection);
+      return;
+    }
+    await this.openDraftWith({
+      ...selection,
+      workspaceDirectory:
+        primary === null ? null : await this.openFolder(primary),
+    });
+  }
+
+  private async openDraftWith(selection: UiWorkspaceSelection): Promise<void> {
+    const previous = this.draft.getSnapshot();
+    this.draft.releaseHolds();
+    this.draft.setSelection(selection);
     const directory = this.draftDirectory();
     if (directory === null) {
-      this.draft.setWorkspace(previous);
+      this.draft.setSelection(previous);
       throw new Error("The default directory is not available yet");
     }
     const opening = this.instance.openDraft(directory);
@@ -360,8 +410,12 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       await opening;
     } catch (error) {
       // The instance rolled back; the picker must name where a send would go.
-      if (this.instance.selection === generation)
-        this.draft.setWorkspace(this.workspaceOf(this.instance.directory));
+      if (this.instance.selection === generation) {
+        const restored = this.workspaceOf(this.instance.directory);
+        if (restored === previous.workspaceDirectory)
+          this.draft.setSelection(previous);
+        else this.draft.resetWorkspace(restored);
+      }
       throw error;
     }
   }
@@ -502,6 +556,38 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     return this.global.moveSession(sessionId, workspaceDirectory);
   }
 
+  updateSessionWorkspaces(
+    sessionId: string,
+    selection: UiWorkspaceSelection,
+  ): Promise<UiGlobalSession> {
+    return this.global.updateSessionWorkspaces(sessionId, selection);
+  }
+
+  sessionOwner(sessionId: string): Promise<UiSessionActiveOwner> {
+    return this.global.activeOwner(sessionId);
+  }
+
+  openSessionId(): string | null {
+    return this.boundSessionId() ?? this.instance.following;
+  }
+
+  /**
+   * The draft's whole selection at this moment, for the prompt that creates
+   * its session. A lone folder that is not the connected one is left out, so
+   * the session keeps the connected folder as before (a daemon without
+   * workspace routes, or a chat that went away under this page).
+   */
+  private initialWorkspaces(): UiWorkspaceSelection | undefined {
+    if (this.boundSessionId() !== null) return undefined;
+    const selection = normalizeSelection(this.draft.getSnapshot());
+    const connected =
+      this.global.controlPlaneAvailable &&
+      this.draftDirectory() === this.instance.directory;
+    return connected || selection.additionalWorkspaceDirectories.length > 0
+      ? selection
+      : undefined;
+  }
+
   listArchivedSessions(cursor?: string): Promise<UiGlobalSessionPage> {
     return this.global.listArchivedSessions(cursor);
   }
@@ -619,6 +705,8 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     const selection = this.instance.selection;
     const binding = this.store.getSnapshot().permissionSync.binding;
     const sessionId = input.sessionId ?? binding?.rootSessionId ?? undefined;
+    const draftWorkspaces =
+      sessionId === undefined ? this.initialWorkspaces() : undefined;
     const catalog = await client.listWebCommandsForRuntime();
     if (
       this.instance.client !== client ||
@@ -655,8 +743,12 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         resolved.command.id === "status")
         ? this.store.getSnapshot().draftPermission
         : undefined;
+    const initialWorkspaces = resolved.command.id.startsWith("skill.")
+      ? draftWorkspaces
+      : undefined;
     const invocation = {
       ...(initialPermission ? { initialPermission } : {}),
+      ...(initialWorkspaces ? { initialWorkspaces } : {}),
       argumentMode: resolved.command.argumentMode,
       argv: resolved.argv,
       body: resolved.body,
