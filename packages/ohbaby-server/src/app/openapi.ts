@@ -1946,7 +1946,8 @@ export function createOpenApiDocument(
           responses: {
             ...fileErrors,
             "200": {
-              description: "UiSessionFileScope and X-Ohbaby-File-Generation",
+              description:
+                "UiSessionFileScope with workspaceDirectory, additionalWorkspaceDirectories and X-Ohbaby-File-Generation",
             },
             "409": { description: "Session binding changed" },
           },
@@ -2110,7 +2111,8 @@ export function createOpenApiDocument(
           responses: {
             "409": { description: "SESSION_NOT_ROOT" },
             "200": {
-              description: "UiSessionActiveOwner, including activeRun or null",
+              description:
+                "UiSessionActiveOwner including activeRun or null, workspaceDirectory, additionalWorkspaceDirectories and unavailableWorkspaceDirectories",
             },
             "401": { description: "Unauthorized" },
             "404": { description: "SESSION_NOT_FOUND" },

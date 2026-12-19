@@ -63,6 +63,7 @@ export interface Session extends SessionSettings {
   readonly workingDirectory: string;
   /** Sidebar workspace; absent means the session has no workspace. */
   readonly workspaceDirectory?: string;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   /** Execution directory for the next turn after a workspace change. */
   readonly pendingWorkingDirectory?: string;
   readonly title: string;

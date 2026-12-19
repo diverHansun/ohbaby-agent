@@ -127,10 +127,8 @@ it("keeps the embedded workspace metadata paired with its generation during a Mo
     .mockResolvedValueOnce(rows("A"))
     .mockImplementationOnce(async () => {
       const captured = rows("A");
-      await generations.commit(
-        session.id,
-        () => Promise.resolve("B"),
-        (value) => value,
+      await generations.commit(session.id, () =>
+        Promise.resolve({ workspaceDirectory: "B" }),
       );
       return captured;
     })
