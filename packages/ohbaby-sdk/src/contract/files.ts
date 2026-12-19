@@ -6,6 +6,9 @@
  * `bindingGeneration`, `x-ohbaby-client-id`) and the opaque `fileGeneration`
  * taken from the session's authoritative metadata. The bootstrap scope route
  * needs only the binding and returns the initial generation.
+ *
+ * For root "workspace", workspace is a selected absolute directory. Requests
+ * without it target the primary directory. Other roots never carry workspace.
  */
 
 export type FileRoot = "workspace" | "session";
@@ -14,6 +17,7 @@ export type FileRoot = "workspace" | "session";
 export interface FileRef {
   readonly sessionId: string;
   readonly root: FileRoot;
+  readonly workspace?: string;
   readonly path: string;
 }
 
@@ -33,6 +37,7 @@ export interface DirectoryEntry {
 
 export interface DirectoryListing {
   readonly root: FileRoot;
+  readonly workspace?: string;
   readonly dir: string;
   /** Whether the session is bound to a workspace (drives the switcher). */
   readonly workspaceBound: boolean;
@@ -54,7 +59,10 @@ export type FileImageMimeType =
  * JSON preview bodies. Raster images are served as raw bytes with
  * `Content-Type` plus the size/mtime headers instead of JSON.
  */
-export type FileContentResult = { readonly fileGeneration: string } & (
+export type FileContentResult = {
+  readonly fileGeneration: string;
+  readonly workspace?: string;
+} & (
   | {
       readonly kind: "text";
       readonly path: string;
@@ -72,6 +80,7 @@ export type FileContentResult = { readonly fileGeneration: string } & (
 
 export interface WatchTarget {
   readonly root: FileRoot;
+  readonly workspace?: string;
   readonly dir: string;
 }
 
@@ -105,6 +114,7 @@ export interface ExternalOpenCapabilities {
 export type FileOpenRequest = { readonly target: ExternalOpenAppId } & (
   | {
       readonly root: FileRoot;
+      readonly workspace?: string;
       readonly path: string;
       readonly absolutePath?: never;
     }
@@ -112,6 +122,7 @@ export type FileOpenRequest = { readonly target: ExternalOpenAppId } & (
       /** One regular file, available only when the daemon binds to loopback. */
       readonly absolutePath: string;
       readonly root?: never;
+      readonly workspace?: never;
       readonly path?: never;
     }
 );
@@ -151,6 +162,7 @@ export interface FilesChangedEvent {
   readonly sessionId: string;
   readonly fileGeneration: string;
   readonly root: FileRoot;
+  readonly workspace?: string;
   readonly dir: string;
   readonly timestamp: number;
 }
@@ -168,6 +180,8 @@ export interface FilesScopeChangedEvent {
 export type FilesSseEvent = FilesChangedEvent | FilesScopeChangedEvent;
 
 export const FILE_GENERATION_HEADER = "x-ohbaby-file-generation";
+/** Selected workspace for raw image/download responses, percent-encoded UTF-8. */
+export const FILE_WORKSPACE_HEADER = "x-ohbaby-file-workspace";
 export const FILE_SIZE_HEADER = "x-ohbaby-file-size";
 export const FILE_MTIME_HEADER = "x-ohbaby-file-mtime";
 
@@ -179,6 +193,7 @@ export const FILE_WATCH_MAX_TARGETS = 64;
 
 export const FILE_ERROR_CODES = {
   WORKSPACE_NOT_BOUND: "WORKSPACE_NOT_BOUND",
+  WORKSPACE_NOT_SELECTED: "WORKSPACE_NOT_SELECTED",
   FILE_SCOPE_CHANGED: "FILE_SCOPE_CHANGED",
   WATCH_REVISION_CONFLICT: "WATCH_REVISION_CONFLICT",
   INVALID_FILE_PATH: "INVALID_FILE_PATH",
@@ -254,13 +269,19 @@ export function parseFilesSseEvent(value: unknown): FilesSseEvent | undefined {
   )
     return undefined;
   if (value.type === "files.changed") {
-    if (!isFileRoot(value.root) || typeof value.dir !== "string")
+    if (
+      !isFileRoot(value.root) ||
+      typeof value.dir !== "string" ||
+      (value.workspace !== undefined &&
+        (value.root !== "workspace" || typeof value.workspace !== "string"))
+    )
       return undefined;
     return {
       type: "files.changed",
       sessionId: value.sessionId,
       fileGeneration: value.fileGeneration,
       root: value.root,
+      ...(value.workspace === undefined ? {} : { workspace: value.workspace }),
       dir: value.dir,
       timestamp: value.timestamp,
     };

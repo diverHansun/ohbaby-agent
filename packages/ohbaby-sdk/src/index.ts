@@ -428,6 +428,7 @@ export {
   FILE_SIZE_HEADER,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   FILE_WATCH_MAX_TARGETS,
+  FILE_WORKSPACE_HEADER,
   isFileRoot,
   hasFileControlCharacter,
   isValidFileName,

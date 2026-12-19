@@ -5,6 +5,7 @@ import {
   FILE_GENERATION_HEADER,
   FILE_MTIME_HEADER,
   FILE_SIZE_HEADER,
+  FILE_WORKSPACE_HEADER,
   isFileRoot,
   isValidFilePath,
   type DirectoryListing,
@@ -97,7 +98,11 @@ function requireRoot(value: unknown): FileRoot {
 }
 
 type FileAddress =
-  | { readonly root: FileRoot; readonly relative: string }
+  | {
+      readonly root: FileRoot;
+      readonly relative: string;
+      readonly workspace?: unknown;
+    }
   | { readonly absolutePath: string };
 
 function parseHostPath(
@@ -105,10 +110,10 @@ function parseHostPath(
   allowExternalOpen: boolean,
 ): string | undefined {
   if (!("absolutePath" in input)) return undefined;
-  if ("root" in input || "path" in input)
+  if ("root" in input || "path" in input || "workspace" in input)
     throw fileError(
       FILE_ERROR_CODES.INVALID_FILE_PATH,
-      "absolutePath cannot be combined with root or path",
+      "absolutePath cannot be combined with root, path or workspace",
     );
   if (!allowExternalOpen)
     throw fileError(
@@ -136,24 +141,57 @@ export function registerFileRoutes(
   const rootFor = async (
     sessionId: string,
     root: FileRoot,
-    workspace: string | null,
+    selection: FileWorkspaces,
+    requested?: unknown,
   ): Promise<ResolvedRoot | undefined> => {
+    if (
+      requested !== undefined &&
+      (root !== "workspace" ||
+        typeof requested !== "string" ||
+        requested === "")
+    )
+      throw fileError(
+        FILE_ERROR_CODES.INVALID_FILE_PATH,
+        "workspace requires a selected directory and root=workspace",
+      );
     if (root === "session") return resolveScratchRoot(sessionId);
-    if (workspace === null)
+    if (selection.workspaceDirectory === null)
       throw fileError(
         FILE_ERROR_CODES.WORKSPACE_NOT_BOUND,
         "This session is not bound to a workspace",
       );
-    return resolveWorkspaceRoot(workspace);
+    // Compare against the saved selection before touching the filesystem.
+    const workspace = requested ?? selection.workspaceDirectory;
+    if (
+      workspace !== selection.workspaceDirectory &&
+      !selection.additionalWorkspaceDirectories.includes(workspace)
+    )
+      throw fileError(
+        FILE_ERROR_CODES.WORKSPACE_NOT_SELECTED,
+        "This workspace is not selected for the session",
+      );
+    const resolved = await resolveWorkspaceRoot(workspace);
+    // Stored roots are canonical. A replacement symlink must not redirect a grant.
+    if (path.relative(workspace, resolved.path) !== "")
+      throw fileError(
+        FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
+        "Workspace root changed",
+      );
+    return resolved;
   };
 
   const fileFor = async (
     sessionId: string,
-    workspace: string | null,
+    selection: FileWorkspaces,
     address: FileAddress,
   ): ReturnType<typeof resolveHostFile> => {
     if ("absolutePath" in address) return resolveHostFile(address.absolutePath);
-    const root = await rootFor(sessionId, address.root, workspace);
+    const root = await rootFor(
+      sessionId,
+      address.root,
+      selection,
+      address.workspace,
+    );
     if (!root)
       throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
     return { root, relative: address.relative };
@@ -258,12 +296,14 @@ export function registerFileRoutes(
         request.clientId,
         request.query,
         fileGeneration,
-        async (
-          _check,
-          { workspaceDirectory: workspace },
-        ): Promise<DirectoryListing> => {
-          const workspaceBound = workspace !== null;
-          const resolved = await rootFor(sessionId, root, workspace);
+        async (_check, selection): Promise<DirectoryListing> => {
+          const workspaceBound = selection.workspaceDirectory !== null;
+          const resolved = await rootFor(
+            sessionId,
+            root,
+            selection,
+            request.raw.workspace,
+          );
           if (!resolved && dir !== "")
             throw fileError(FILE_ERROR_CODES.FILE_NOT_FOUND, "File not found");
           const read = resolved
@@ -274,6 +314,7 @@ export function registerFileRoutes(
             root,
             dir,
             workspaceBound,
+            ...(root === "workspace" ? { workspace: rootPath } : {}),
             fileGeneration,
             rootLabel: root === "session" ? "Session" : path.basename(rootPath),
             rootPath,
@@ -299,6 +340,7 @@ export function registerFileRoutes(
         ? { absolutePath }
         : {
             root: parseRoot(request.raw.root),
+            workspace: request.raw.workspace,
             relative: parseRelativePath(request.raw.path ?? "", false),
           };
       const sessionId = request.query.sessionId;
@@ -307,10 +349,10 @@ export function registerFileRoutes(
           request.clientId,
           request.query,
           fileGeneration,
-          async (check, { workspaceDirectory: workspace }) => {
+          async (check, selection) => {
             const { root, relative } = await fileFor(
               sessionId,
-              workspace,
+              selection,
               address,
             );
             const prepared = await openDownload(
@@ -319,11 +361,20 @@ export function registerFileRoutes(
               check,
               context.req.raw.signal,
             );
-            return { ...prepared, filename: path.posix.basename(relative) };
+            return {
+              ...prepared,
+              workspace: root.kind === "workspace" ? root.path : undefined,
+              filename: path.posix.basename(relative),
+            };
           },
           (prepared) => prepared.stream.cancel(),
         );
         context.header(FILE_GENERATION_HEADER, fileGeneration);
+        if (download.workspace)
+          context.header(
+            FILE_WORKSPACE_HEADER,
+            encodeURIComponent(download.workspace),
+          );
         context.header(FILE_SIZE_HEADER, String(download.size));
         context.header(FILE_MTIME_HEADER, String(download.modifiedAt));
         context.header("Content-Type", "application/octet-stream");
@@ -334,14 +385,14 @@ export function registerFileRoutes(
         );
         return context.body(download.stream);
       }
-      const { preview, relative } = await access(
+      const { preview, relative, workspace } = await access(
         request.clientId,
         request.query,
         fileGeneration,
-        async (_check, { workspaceDirectory: workspace }) => {
+        async (_check, selection) => {
           const { root, relative } = await fileFor(
             sessionId,
-            workspace,
+            selection,
             address,
           );
           const preview = await readPreview(
@@ -349,11 +400,17 @@ export function registerFileRoutes(
             relative,
             context.req.raw.signal,
           );
-          return { preview, relative };
+          return {
+            preview,
+            relative,
+            workspace: root.kind === "workspace" ? root.path : undefined,
+          };
         },
       );
       context.header(FILE_GENERATION_HEADER, fileGeneration);
       if (preview.kind === "image") {
+        if (workspace)
+          context.header(FILE_WORKSPACE_HEADER, encodeURIComponent(workspace));
         context.header("Content-Type", preview.mimeType);
         context.header(FILE_SIZE_HEADER, String(preview.size));
         context.header(FILE_MTIME_HEADER, String(preview.modifiedAt));
@@ -362,6 +419,7 @@ export function registerFileRoutes(
       const body: FileContentResult = {
         ...preview,
         path: relative,
+        workspace,
         fileGeneration,
       };
       return context.json({ ok: true, ...body });
@@ -390,6 +448,10 @@ export function registerFileRoutes(
           (item) =>
             isRecord(item) &&
             isFileRoot(item.root) &&
+            (item.workspace === undefined ||
+              (item.root === "workspace" &&
+                typeof item.workspace === "string" &&
+                item.workspace !== "")) &&
             typeof item.dir === "string",
         )
       )
@@ -399,21 +461,18 @@ export function registerFileRoutes(
             error: {
               code: FILE_ERROR_CODES.INVALID_WATCH_REQUEST,
               message:
-                "Expected a positive revision and watches of { root, dir }",
+                "Expected a positive revision and watches of { root, dir, workspace? }",
             },
           },
           400,
         );
-      const all = (body.watches as WatchTarget[]).map(({ root, dir }) => ({
-        root,
-        dir,
-      }));
+      const all = body.watches as WatchTarget[];
       const sessionId = request.query.sessionId;
       const result = await access(
         request.clientId,
         request.query,
         fileGeneration,
-        (check, { workspaceDirectory: workspace }): Promise<WatchSyncResult> =>
+        (check, selection): Promise<WatchSyncResult> =>
           deps.watches.sync({
             clientId: request.clientId,
             bindingGeneration: request.query.bindingGeneration,
@@ -421,14 +480,28 @@ export function registerFileRoutes(
             fileGeneration,
             revision: body.revision as number,
             // The limit counts every requested entry; invalid ones are rejected per entry.
-            watches: all,
+            watches: all.map(({ root, dir, workspace }) => ({
+              root,
+              dir,
+              ...(root === "workspace"
+                ? {
+                    workspace:
+                      workspace ?? selection.workspaceDirectory ?? undefined,
+                  }
+                : {}),
+            })),
             resolve: async (target) => {
               if (!isValidFilePath(target.dir, true))
                 throw fileError(
                   FILE_ERROR_CODES.INVALID_FILE_PATH,
                   "Invalid directory",
                 );
-              const resolved = await rootFor(sessionId, target.root, workspace);
+              const resolved = await rootFor(
+                sessionId,
+                target.root,
+                selection,
+                target.workspace,
+              );
               if (!resolved) {
                 if (target.dir === "") return "missing";
                 throw fileError(
@@ -478,17 +551,18 @@ export function registerFileRoutes(
         ? { absolutePath }
         : {
             root: requireRoot(body.root),
+            workspace: body.workspace,
             relative: parseRelativePath(body.path, true),
           };
       const sessionId = request.query.sessionId;
-      await access(
+      const workspace = await access(
         request.clientId,
         request.query,
         fileGeneration,
-        async (check, { workspaceDirectory: workspace }) => {
+        async (check, selection) => {
           const { root, relative } = await fileFor(
             sessionId,
-            workspace,
+            selection,
             address,
           );
           const entry = await resolveEntry(root, relative);
@@ -517,10 +591,11 @@ export function registerFileRoutes(
                 );
             },
           });
+          return root.kind === "workspace" ? root.path : undefined;
         },
       );
       context.header(FILE_GENERATION_HEADER, fileGeneration);
-      return context.json({ ok: true });
+      return context.json({ ok: true, workspace });
     } catch (error) {
       return failure(context, error);
     }

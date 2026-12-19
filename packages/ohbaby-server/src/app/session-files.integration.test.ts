@@ -1,3 +1,5 @@
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -5,6 +7,9 @@ import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FILE_GENERATION_HEADER,
+  FILE_WORKSPACE_HEADER,
+  parseFilesSseEvent,
+  type FilesSseEvent,
   type DirectoryListing,
   type UiBackendClient,
   type UiSessionHistory,
@@ -24,6 +29,7 @@ import {
   initDatabase,
 } from "../../../ohbaby-agent/src/services/database/index.js";
 import { createDatabaseSessionStore } from "../../../ohbaby-agent/src/services/session/database-store.js";
+import { FileWatchManager } from "../files/file-watch-manager.js";
 import { ExternalOpenService } from "../files/external-open.js";
 import {
   FileGenerationRegistry,
@@ -62,11 +68,10 @@ afterEach(async () => {
 });
 
 async function setup(
-  workspace?: string | null | (() => string | null),
+  workspace?: string | null | FileWorkspaces | (() => string | null),
   realBackend?: ReturnType<typeof createPersistentUiBackendClient>,
   externalOpen?: ExternalOpenService,
   allowExternalOpen = externalOpen !== undefined,
-  additional: readonly string[] = [],
 ): Promise<{
   request: (route: string, init?: RequestInit) => Promise<Response>;
   removeRoot: () => void;
@@ -112,11 +117,14 @@ async function setup(
     workspaceOf:
       workspace === undefined
         ? undefined
-        : (): FileWorkspaces => ({
-            workspaceDirectory:
-              typeof workspace === "function" ? workspace() : workspace,
-            additionalWorkspaceDirectories: additional,
-          }),
+        : (): FileWorkspaces => {
+            if (workspace && typeof workspace === "object") return workspace;
+            return {
+              workspaceDirectory:
+                typeof workspace === "function" ? workspace() : workspace,
+              additionalWorkspaceDirectories: [],
+            };
+          },
     externalOpen,
     allowExternalOpen,
   });
@@ -498,7 +506,7 @@ describe("session Files REST contract", () => {
         expect(spawn).not.toHaveBeenCalled();
       } else {
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ ok: true });
+        expect(await response.json()).toEqual({ ok: true, workspace });
         expect(spawn).toHaveBeenCalledTimes(1);
         expect(spawn).toHaveBeenCalledWith(
           editor,
@@ -508,6 +516,303 @@ describe("session Files REST contract", () => {
       }
     },
   );
+
+  describe("session-selected workspace roots", () => {
+    let a: string;
+    let b: string;
+    let d: string;
+    beforeEach(async () => {
+      a = path.join(home, "A");
+      b = path.join(home, "含 空格 B");
+      d = path.join(home, "D");
+      for (const dir of [a, b, d]) {
+        await fs.mkdir(path.join(dir, "src"), { recursive: true });
+        await fs.writeFile(path.join(dir, "src/index.ts"), path.basename(dir));
+      }
+    });
+
+    it("reads and opens the named workspace, with the primary as the legacy default", async () => {
+      const service = new ExternalOpenService();
+      const open = vi.spyOn(service, "open").mockResolvedValue(undefined);
+      const { request } = await setup(
+        { workspaceDirectory: a, additionalWorkspaceDirectories: [b] },
+        undefined,
+        service,
+      );
+      const base = "/v1/sessions/root/files";
+      const scope = await request(base + "/scope?" + chatBinding);
+      expect(await scope.json()).toMatchObject({
+        workspaceDirectory: a,
+        additionalWorkspaceDirectories: [b],
+      });
+      for (const workspace of [undefined, a, b]) {
+        const resolved = workspace ?? a;
+        const target =
+          binding +
+          "&root=workspace" +
+          (workspace ? "&workspace=" + encodeURIComponent(workspace) : "");
+        const list = await request(base + "?" + target + "&dir=src");
+        expect(await list.json()).toMatchObject({
+          workspace: resolved,
+          rootPath: resolved,
+          entries: [{ path: "src/index.ts" }],
+        });
+        const content = base + "/content?" + target + "&path=src/index.ts";
+        const preview = await request(content);
+        expect(await preview.json()).toMatchObject({
+          workspace: resolved,
+          text: path.basename(resolved),
+        });
+        const download = await request(content + "&download=1");
+        expect(download.headers.get(FILE_WORKSPACE_HEADER)).toBe(
+          encodeURIComponent(resolved),
+        );
+        expect(await download.text()).toBe(path.basename(resolved));
+        const result = await request(base + "/open?" + binding, {
+          method: "POST",
+          body: JSON.stringify({
+            root: "workspace",
+            workspace,
+            path: "src/index.ts",
+            target: "vscode",
+          }),
+        });
+        expect(await result.json()).toEqual({ ok: true, workspace: resolved });
+        expect(open).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            physicalPath: path.join(resolved, "src/index.ts"),
+          }),
+        );
+      }
+    });
+
+    it("rejects unselected, misplaced, escaping, and redirected roots without falling back to A", async () => {
+      const { request } = await setup(
+        { workspaceDirectory: a, additionalWorkspaceDirectories: [b] },
+        undefined,
+        undefined,
+        true,
+      );
+      const base = "/v1/sessions/root/files";
+      const content = base + "/content?" + binding;
+      const dir = "&root=workspace&workspace=" + encodeURIComponent(b);
+      const unknown = "&root=workspace&workspace=" + encodeURIComponent(d);
+      const check = async (
+        response: Response,
+        status: number,
+        code: string,
+      ): Promise<void> => {
+        expect(response.status).toBe(status);
+        expect(await response.json()).toMatchObject({ error: { code } });
+      };
+      await check(
+        await request(base + "?" + binding + unknown),
+        409,
+        "WORKSPACE_NOT_SELECTED",
+      );
+      await check(
+        await request(content + unknown + "&path=src/index.ts&download=1"),
+        409,
+        "WORKSPACE_NOT_SELECTED",
+      );
+      await check(
+        await request(base + "/open?" + binding, {
+          method: "POST",
+          body: JSON.stringify({
+            root: "workspace",
+            workspace: d,
+            path: "src/index.ts",
+            target: "vscode",
+          }),
+        }),
+        409,
+        "WORKSPACE_NOT_SELECTED",
+      );
+      await check(
+        await request(
+          base +
+            "?" +
+            binding +
+            "&root=session&workspace=" +
+            encodeURIComponent(b),
+        ),
+        400,
+        "INVALID_FILE_PATH",
+      );
+      const file = path.join(d, "src/index.ts");
+      await check(
+        await request(
+          hostContentRoute(file) + "&workspace=" + encodeURIComponent(b),
+        ),
+        400,
+        "INVALID_FILE_PATH",
+      );
+      await check(
+        await request(
+          base + "/open?" + binding,
+          hostOpen(file, { workspace: b }),
+        ),
+        400,
+        "INVALID_FILE_PATH",
+      );
+      await check(
+        await request(content + dir + "&path=../D/src/index.ts"),
+        400,
+        "INVALID_FILE_PATH",
+      );
+      await fs.symlink(d, path.join(b, "out"), "junction");
+      await check(
+        await request(content + dir + "&path=out/src/index.ts"),
+        403,
+        "PATH_OUTSIDE_ROOT",
+      );
+      await fs.rm(b, { recursive: true });
+      await check(
+        await request(content + dir + "&path=src/index.ts"),
+        404,
+        "FILE_NOT_FOUND",
+      );
+      await fs.symlink(d, b, "junction");
+      await check(
+        await request(content + dir + "&path=src/index.ts"),
+        403,
+        "PATH_OUTSIDE_ROOT",
+      );
+    });
+
+    it("keeps one SSE stream, distinguishes duplicate watch paths and revokes a pending preview on removal", async () => {
+      const additional = [b];
+      const { request } = await setup({
+        workspaceDirectory: a,
+        additionalWorkspaceDirectories: additional,
+      });
+      const sync = vi.spyOn(FileWatchManager.prototype, "sync");
+      const abort = new AbortController();
+      const response = await request("/v1/events", { signal: abort.signal });
+      if (!response.body) throw new Error("Missing event stream");
+      const lines = createInterface({
+        input: Readable.fromWeb(response.body),
+        crlfDelay: Infinity,
+      });
+      const events: FilesSseEvent[] = [];
+      const read = (async (): Promise<void> => {
+        for await (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const event = parseFilesSseEvent(
+            JSON.parse(line.slice(6)) as unknown,
+          );
+          if (event) events.push(event);
+        }
+      })().catch((error: unknown) => {
+        if (!abort.signal.aborted) throw error;
+      });
+      try {
+        const watch = (
+          token: string,
+          workspaces: (string | undefined)[],
+        ): Promise<Response> =>
+          request(
+            "/v1/sessions/root/files/watch?" +
+              chatBinding +
+              "&fileGeneration=" +
+              token,
+            {
+              method: "PUT",
+              body: JSON.stringify({
+                revision: 1,
+                watches: workspaces.map((workspace) => ({
+                  root: "workspace",
+                  dir: "src",
+                  workspace,
+                })),
+              }),
+            },
+          );
+        expect(
+          await (await watch(generation, [undefined, a, b, d])).json(),
+        ).toMatchObject({
+          activeCount: 2,
+          rejected: [{ workspace: d, code: "WORKSPACE_NOT_SELECTED" }],
+        });
+        const manager = sync.mock.contexts[0];
+        if (!(manager instanceof FileWatchManager))
+          throw new Error("Missing watch manager");
+        expect(manager.openHandleCount).toBe(2);
+        const modify = async (
+          directory: string,
+          token: string,
+        ): Promise<void> => {
+          await fs.writeFile(path.join(directory, "src/index.ts"), "modified");
+          await vi.waitFor(
+            () => {
+              expect(events).toContainEqual(
+                expect.objectContaining({
+                  type: "files.changed",
+                  workspace: directory,
+                  dir: "src",
+                  fileGeneration: token,
+                }),
+              );
+            },
+            { timeout: 5000 },
+          );
+        };
+        await modify(a, generation);
+        await modify(b, generation);
+        const gate = ioGate();
+        const original = fs.open.bind(fs);
+        vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
+          const handle = await original(...args);
+          await gate.pause();
+          return handle;
+        });
+        const pending = request(
+          contentRoute("src/index.ts") +
+            "&root=workspace&workspace=" +
+            encodeURIComponent(b),
+        );
+        await gate.entered;
+        const move = await fileGenerations
+          .commit("root", () => {
+            additional.length = 0;
+            return Promise.resolve({
+              workspaceDirectory: a,
+              additionalWorkspaceDirectories: [],
+            });
+          })
+          .finally(() => {
+            gate.release();
+          });
+        expect(await (await pending).json()).toMatchObject({
+          error: { code: "FILE_SCOPE_CHANGED" },
+        });
+        expect(manager.openHandleCount).toBe(0);
+        await vi.waitFor(
+          () => {
+            expect(events).toContainEqual(
+              expect.objectContaining({
+                type: "files.scope-changed",
+                workspaceDirectory: a,
+                additionalWorkspaceDirectories: [],
+                fileGeneration: move.fileGeneration,
+              }),
+            );
+          },
+          { timeout: 5000 },
+        );
+        expect(
+          await (await watch(move.fileGeneration, [a, b])).json(),
+        ).toMatchObject({
+          activeCount: 1,
+          rejected: [{ workspace: b, code: "WORKSPACE_NOT_SELECTED" }],
+        });
+        await modify(a, move.fileGeneration);
+      } finally {
+        abort.abort();
+        await read;
+      }
+    });
+  });
 
   it("lists one level per request, returns markup as JSON and raster images as authenticated bytes", async () => {
     const workspace = path.join(home, "project");
