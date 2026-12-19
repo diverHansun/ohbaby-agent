@@ -13,6 +13,8 @@ import { Spinner } from "./Spinner.js";
  */
 export function ConfirmDialog(props: {
   readonly title: string;
+  /** The name of what the question is about, on its own above the description. */
+  readonly subject?: string;
   readonly description?: string;
   readonly confirmLabel: string;
   /** A destructive action shows its confirm button as danger text. */
@@ -33,6 +35,7 @@ export function ConfirmDialog(props: {
   readonly onCancel: () => void;
 }): ReactElement {
   const titleId = useId();
+  const subjectId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -46,6 +49,10 @@ export function ConfirmDialog(props: {
       previous?.focus({ preventScroll: true });
     };
   }, []);
+  const describedBy = [
+    ...(props.subject ? [subjectId] : []),
+    ...(props.description ? [descriptionId] : []),
+  ].join(" ");
   // Going busy disables the focused button: keep the keyboard in the dialog.
   const busy = props.busy === true;
   useLayoutEffect(() => {
@@ -66,7 +73,7 @@ export function ConfirmDialog(props: {
         tabIndex={-1}
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={props.description ? descriptionId : undefined}
+        aria-describedby={describedBy || undefined}
         onKeyDown={(event) => {
           // Portaled, but React still bubbles keys to the dialog underneath.
           event.stopPropagation();
@@ -88,6 +95,11 @@ export function ConfirmDialog(props: {
           >
             <X aria-hidden="true" size={16} />
           </IconButton>
+        ) : null}
+        {props.subject ? (
+          <p id={subjectId} className="ohb-confirm-subject">
+            {props.subject}
+          </p>
         ) : null}
         {props.description ? (
           <p id={descriptionId}>{props.description}</p>

@@ -22,6 +22,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import type { GlobalCatalogSnapshot } from "../../store/global-catalog.js";
 import {
   baseCount,
@@ -35,6 +36,7 @@ import {
 } from "../../store/sidebar-groups.js";
 import { SearchDialog } from "../search/SearchDialog.js";
 import type { SessionSearch } from "../search/useSessionSearch.js";
+import { DeleteSessionDialog } from "../shared/DeleteSessionDialog.js";
 import { IconButton } from "../shared/IconButton.js";
 import { useDelayed } from "../shared/use-delayed.js";
 import { Wordmark } from "../shared/Wordmark.js";
@@ -73,6 +75,11 @@ export interface SidebarProps {
     search?: { messageId?: string },
   ) => void;
   readonly onArchiveSession: (session: SidebarSessionItem) => Promise<boolean>;
+  /** Deletes a listed chat for good, once confirmed here. */
+  readonly deletion: Pick<
+    OhbabyWebRuntime,
+    "deleteActiveSession" | "archiveImpact"
+  >;
   /** `title` is already normalized and differs from the current one. */
   readonly onRenameSession: (
     session: SidebarSessionItem,
@@ -98,6 +105,13 @@ export interface SidebarProps {
 
 /** Folds every workspace at once; each workspace keeps its own key. */
 const WORKSPACES_KEY = "workspaces";
+
+function focusRowPart(id: string | undefined, selector: string): void {
+  Array.from(document.querySelectorAll<HTMLElement>("[data-session-id]"))
+    .find((element) => element.dataset.sessionId === id)
+    ?.querySelector<HTMLElement>(selector)
+    ?.focus({ preventScroll: true });
+}
 
 /**
  * Wordmark, New chat and every chat across workspaces (03 §4.4): Pinned, then
@@ -173,15 +187,30 @@ export function Sidebar(props: SidebarProps): ReactElement {
     const id = movedFocus.current;
     movedFocus.current = null;
     if (document.activeElement === document.body) {
-      const row = Array.from(
-        document.querySelectorAll<HTMLElement>("[data-session-id]"),
-      ).find((element) => element.dataset.sessionId === id);
-      (
-        row?.querySelector<HTMLElement>(".ohb-session-actions") ??
-        newRef.current
-      )?.focus({ preventScroll: true });
+      focusRowPart(id, ".ohb-session-actions");
+      if (document.activeElement === document.body)
+        newRef.current?.focus({ preventScroll: true });
     }
   }, [moving, catalog.sessions, pins.pins]);
+  const [deleting, setDeleting] = useState<{
+    readonly session: SidebarSessionItem;
+    readonly nextId: string | undefined;
+  } | null>(null);
+  // The dialog returns focus to the row it came from. When that row is gone,
+  // focus goes to the next one, else to New chat.
+  const deletingNext = useRef<{ readonly id: string | undefined } | null>(null);
+  useLayoutEffect(() => {
+    if (deleting) {
+      deletingNext.current = { id: deleting.nextId };
+      return;
+    }
+    const next = deletingNext.current;
+    deletingNext.current = null;
+    if (!next || document.activeElement !== document.body) return;
+    focusRowPart(next.id, ".ohb-session-main");
+    if (document.activeElement === document.body)
+      newRef.current?.focus({ preventScroll: true });
+  }, [deleting]);
   const groups = useMemo(
     () =>
       selectSidebarGroups({
@@ -272,6 +301,9 @@ export function Sidebar(props: SidebarProps): ReactElement {
         }}
         onSelectSession={props.onSelectSession}
         onArchiveSession={props.onArchiveSession}
+        onDeleteSession={(session, nextId) => {
+          setDeleting({ session, nextId });
+        }}
         onRenameSession={props.onRenameSession}
         onExportSession={props.onExportSession}
         onForkSession={props.onForkSession}
@@ -431,6 +463,22 @@ export function Sidebar(props: SidebarProps): ReactElement {
               },
               { messageId },
             );
+          }}
+        />
+      ) : null}
+      {deleting ? (
+        <DeleteSessionDialog
+          sessionId={deleting.session.id}
+          title={deleting.session.title.trim() || "Untitled session"}
+          impact={props.deletion}
+          onDelete={async () => {
+            const { id } = deleting.session;
+            await props.deletion.deleteActiveSession(id);
+            pinsStore.setPinned(id, false);
+            setDeleting(null);
+          }}
+          onCancel={() => {
+            setDeleting(null);
           }}
         />
       ) : null}

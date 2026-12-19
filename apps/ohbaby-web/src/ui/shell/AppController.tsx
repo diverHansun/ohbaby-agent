@@ -539,6 +539,7 @@ export function AppController(props: {
                     ),
                   )
                 }
+                deletion={runtime}
                 onRenameSession={(session, title) => {
                   void runAction(() =>
                     runtime.renameSession(

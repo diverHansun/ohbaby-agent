@@ -24,6 +24,9 @@ let container: HTMLDivElement;
 let serverUrl = "";
 const select = vi.fn<(session: SidebarSessionItem) => void>();
 const archive = vi.fn<(session: SidebarSessionItem) => Promise<boolean>>();
+const deleteActive = vi.fn<SidebarProps["deletion"]["deleteActiveSession"]>();
+const archiveImpact = vi.fn<SidebarProps["deletion"]["archiveImpact"]>();
+const deletion = { deleteActiveSession: deleteActive, archiveImpact };
 const rename = vi.fn<(session: SidebarSessionItem, title: string) => void>();
 const exportSession = vi.fn();
 const newChat = vi.fn<(directory: string | null) => void>();
@@ -93,6 +96,7 @@ function render(overrides: Partial<SidebarProps> = {}): void {
         onNewChat={newChat}
         onSelectSession={select}
         onArchiveSession={archive}
+        deletion={deletion}
         onRenameSession={rename}
         onForkSession={() => undefined}
         onExportSession={exportSession}
@@ -149,6 +153,8 @@ beforeEach(() => {
   });
   select.mockReset();
   archive.mockReset().mockResolvedValue(true);
+  deleteActive.mockReset().mockResolvedValue(undefined);
+  archiveImpact.mockReset().mockResolvedValue(0);
   rename.mockReset();
   exportSession.mockReset();
   newChat.mockReset();
@@ -328,6 +334,115 @@ it("moves focus to the next row once an archived row leaves the list", async () 
   });
   render({ catalog: catalog(entries.filter((entry) => entry.id !== "B")) });
   expect(document.activeElement).toBe(button("Select Chat C"));
+});
+
+function dialog(): HTMLElement | null {
+  return document.querySelector("[role='alertdialog']");
+}
+function press(target: Element | null, key: string): void {
+  act(() => {
+    target?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+}
+async function clickDelete(): Promise<void> {
+  await act(async () => {
+    button("Delete").click();
+    await Promise.resolve();
+  });
+}
+
+it("offers a red Delete right after Archive, reached with arrow keys but no letter shortcut", () => {
+  click("Actions for Chat B");
+  const items = [...document.querySelectorAll("[role='menuitem']")];
+  expect(items.slice(-2).map((item) => item.textContent)).toEqual([
+    "Archive",
+    "Delete",
+  ]);
+  expect(items.at(-1)?.classList.contains("is-danger")).toBe(true);
+  expect(items.at(-1)?.querySelector("svg")).toBeTruthy();
+  press(document.activeElement, "d");
+  expect(dialog()).toBeNull();
+  press(document.activeElement, "End");
+  expect(document.activeElement).toBe(button("Delete"));
+  click("Delete");
+  expect(document.querySelector("[role='menu']")).toBeNull();
+  expect(dialog()?.querySelector(".ohb-confirm-subject")?.textContent).toBe(
+    "Chat B",
+  );
+  expect(document.activeElement).toBe(button("Cancel"));
+  press(document.activeElement, "Escape");
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(button("Actions for Chat B"));
+  expect(deleteActive).not.toHaveBeenCalled();
+});
+
+it("deletes for good after confirming, naming the files, then focuses the next row", async () => {
+  pin("B");
+  click("Unpin Chat B");
+  archiveImpact.mockResolvedValue(3);
+  deleteActive.mockImplementation((id) => {
+    render({ catalog: catalog(entries.filter((entry) => entry.id !== id)) });
+    return Promise.resolve();
+  });
+  click("Actions for Chat B");
+  await clickDelete();
+  expect(archiveImpact).toHaveBeenCalledWith("B", expect.any(AbortSignal));
+  expect(dialog()?.textContent).toContain("including 3 session files");
+  await clickDelete();
+  expect(deleteActive).toHaveBeenCalledOnce();
+  expect(deleteActive).toHaveBeenCalledWith("B");
+  expect(archive).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(button("Select Chat C"));
+});
+
+it("focuses New chat after deleting the last row", async () => {
+  deleteActive.mockImplementation(() => {
+    render({ catalog: catalog(entries.slice(0, 2)) });
+    return Promise.resolve();
+  });
+  click("Actions for Chat C");
+  await clickDelete();
+  await clickDelete();
+  expect(document.activeElement).toBe(
+    container.querySelector(".ohb-sidebar-new"),
+  );
+});
+
+it("keeps the chat, its pin and the dialog when deleting fails, and allows a retry", async () => {
+  pin("B");
+  deleteActive.mockRejectedValueOnce(new Error("locked"));
+  click("Actions for Chat B");
+  await clickDelete();
+  await clickDelete();
+  expect(dialog()?.querySelector("[role='alert']")?.textContent).toBe("locked");
+  expect(button("Unpin Chat B")).toBeTruthy();
+  await clickDelete();
+  expect(deleteActive).toHaveBeenCalledTimes(2);
+  expect(dialog()).toBeNull();
+  expect(container.querySelector(".ohb-session-pin")).toBeNull();
+});
+
+it("sends one request and cannot be dismissed while a delete is under way", async () => {
+  let finish!: () => void;
+  deleteActive.mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  click("Actions for Chat B");
+  await clickDelete();
+  await clickDelete();
+  await clickDelete();
+  press(dialog(), "Escape");
+  expect(dialog()).toBeTruthy();
+  expect(deleteActive).toHaveBeenCalledOnce();
+  await act(async () => {
+    finish();
+    await Promise.resolve();
+  });
+  expect(dialog()).toBeNull();
 });
 
 it("closes stale menus when the target disappears or the list order changes", () => {
@@ -609,7 +724,7 @@ it("records the open chat's own reply time, only while the page is visible", () 
   ).toHaveLength(0);
 });
 
-it("keeps Archive unavailable while a chat runs or awaits approval", () => {
+it("keeps Archive and Delete unavailable while a chat runs or awaits approval", () => {
   render({
     activity: new Map<string, SessionActivity>([
       ["A", "running"],
@@ -621,14 +736,11 @@ it("keeps Archive unavailable while a chat runs or awaits approval", () => {
     const item = button("ArchiveRunning");
     expect(item.disabled).toBe(true);
     expect(item.title).toBe("Stop the chat before archiving");
-    act(() => {
-      document
-        .querySelector(".ohb-session-menu")
-        ?.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "a", bubbles: true }),
-        );
-    });
+    expect(button("DeleteRunning").disabled).toBe(true);
+    expect(button("DeleteRunning").title).toBe("Stop the chat before deleting");
+    press(document.querySelector(".ohb-session-menu"), "a");
     expect(archive).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
     act(() => {
       document
         .querySelector(".ohb-session-menu")

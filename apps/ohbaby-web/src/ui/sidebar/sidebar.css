@@ -566,3 +566,13 @@ button.ohb-group-more:hover {
 .ohb-session-rename:focus {
   outline: none;
 }
+
+/* Delete in the row menu: danger ink, and a soft red when pointed at. */
+.ohb-menu.ohb-session-menu [role="menuitem"].is-danger svg {
+  color: inherit;
+}
+
+.ohb-menu.ohb-session-menu
+  [role="menuitem"].is-danger:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--danger-soft);
+}

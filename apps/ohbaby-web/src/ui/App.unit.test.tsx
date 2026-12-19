@@ -4352,6 +4352,30 @@ describe("OhbabyWebApp slash command interactions", () => {
     confirm.mockRestore();
   });
 
+  it("deletes a sidebar session only after confirming, without archiving it", async () => {
+    const first = snapshotWithStatus({ kind: "idle" }).sessions[0];
+    const fake = createFakeRuntime({
+      snapshot: {
+        ...snapshotWithStatus({ kind: "idle" }),
+        activeSessionId: "session_1",
+        sessions: [first, { ...first, id: "session_2", title: "Session 2" }],
+      },
+    });
+    const app = mountApp(fake.runtime);
+
+    await clickButton(app.container, "Actions for Session 2");
+    await clickButton(document.body, "Delete");
+    expect(fake.deleteActiveSession).not.toHaveBeenCalled();
+    const dialog = document.querySelector<HTMLElement>("[role='alertdialog']");
+    if (!dialog) throw new Error("Missing confirmation");
+    await clickButton(dialog, "Delete");
+
+    expect(fake.deleteActiveSession).toHaveBeenCalledOnce();
+    expect(fake.deleteActiveSession).toHaveBeenCalledWith("session_2");
+    expect(fake.archiveSession).not.toHaveBeenCalled();
+    expect(fake.selectSession).not.toHaveBeenCalled();
+  });
+
   it("selects the first listed sidebar session when no session is active", async () => {
     const first = snapshotWithStatus({ kind: "idle" }).sessions[0];
     const fake = createFakeRuntime({

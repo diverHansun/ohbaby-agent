@@ -9,6 +9,7 @@ import {
   Pencil,
   Pin,
   Split,
+  Trash2,
 } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import type { SidebarWorkspace } from "../../store/sidebar-groups.js";
@@ -20,13 +21,14 @@ export type SessionMenuAnchor = MenuAnchor;
 
 /** Why Archive is unavailable while a chat runs or waits for approval (D3). */
 export const ARCHIVE_BUSY_HINT = "Stop the chat before archiving";
+export const DELETE_BUSY_HINT = "Stop the chat before deleting";
 
 /** Session row actions. Export switches the menu to a format list in place. */
 export function SessionMenu(props: {
   readonly anchor: SessionMenuAnchor;
   readonly pinned: boolean;
   readonly title: string;
-  /** The chat is running or awaiting approval, so it cannot be archived. */
+  /** The chat is running or awaiting approval, so it cannot be archived or deleted. */
   readonly busy: boolean;
   readonly workspaceDirectory: string | null;
   readonly workspaces: readonly SidebarWorkspace[];
@@ -36,6 +38,8 @@ export function SessionMenu(props: {
   /** Turns the row title into an input. */
   readonly onRename: () => void;
   readonly onArchive: () => void;
+  /** Asks for confirmation before deleting permanently. */
+  readonly onDelete: () => void;
   /** Starts a new chat from this one's latest answer. */
   readonly onFork: () => void;
   readonly onExport: (format: SessionExportFormat) => void;
@@ -247,6 +251,19 @@ export function SessionMenu(props: {
       >
         <Archive aria-hidden="true" size={13} />
         <span>Archive</span>
+        {props.busy ? <small>Running</small> : null}
+      </button>
+      <button
+        role="menuitem"
+        type="button"
+        className="is-danger"
+        aria-haspopup="dialog"
+        disabled={props.busy}
+        title={props.busy ? DELETE_BUSY_HINT : undefined}
+        onClick={props.onDelete}
+      >
+        <Trash2 aria-hidden="true" size={13} />
+        <span>Delete</span>
         {props.busy ? <small>Running</small> : null}
       </button>
     </Menu>

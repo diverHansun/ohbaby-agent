@@ -5,9 +5,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import {
   ArchivedSection,
-  deleteDescription,
   type ArchivedSessionsApi,
 } from "./ArchivedSection.js";
+import { deleteDescription } from "../shared/DeleteSessionDialog.js";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -311,9 +311,15 @@ describe("ArchivedSection", () => {
     await click(button("Delete “Weekend plan”"));
     const dialog = document.querySelector("[role='alertdialog']");
     expect(dialog?.textContent).toContain("Delete this chat permanently?");
-    expect(dialog?.textContent).toContain(
-      "“Weekend plan” and its history will be removed. This can’t be undone.",
-    );
+    // The title stands apart from the warning; both describe the dialog.
+    const described = dialog
+      ?.getAttribute("aria-describedby")
+      ?.split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+    expect(described).toEqual([
+      "Weekend plan",
+      "This will delete the chat and its history. This can’t be undone.",
+    ]);
     expect(document.activeElement).toBe(button("Cancel"));
     expect(archive.deleteSession).not.toHaveBeenCalled();
     await click(button("Delete"));
@@ -336,7 +342,7 @@ describe("ArchivedSection", () => {
     expect(
       document.querySelector("[role='alertdialog']")?.textContent,
     ).toContain(
-      "“Refactor the sidebar” and its history will be removed, including 3 session files. This can’t be undone.",
+      "This will delete the chat and its history, including 3 session files. This can’t be undone.",
     );
   });
 
@@ -349,11 +355,11 @@ describe("ArchivedSection", () => {
     await click(button("Delete “Refactor the sidebar”"));
     const dialog = document.querySelector("[role='alertdialog']");
     expect(dialog?.textContent).toContain(
-      "“Refactor the sidebar” and its history will be removed. This can’t be undone.",
+      "This will delete the chat and its history. This can’t be undone.",
     );
     expect(dialog?.querySelector("[role='alert']")).toBeNull();
-    expect(deleteDescription("Notes", 1)).toBe(
-      "“Notes” and its history will be removed, including 1 session file. This can’t be undone.",
+    expect(deleteDescription(1)).toBe(
+      "This will delete the chat and its history, including 1 session file. This can’t be undone.",
     );
   });
 

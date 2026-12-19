@@ -13,7 +13,7 @@ import {
 } from "react";
 import { isDaemonRequestError } from "../../api/daemon/http.js";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
-import { ConfirmDialog } from "../shared/ConfirmDialog.js";
+import { DeleteSessionDialog } from "../shared/DeleteSessionDialog.js";
 import { readableError } from "../shared/error-text.js";
 import { IconButton } from "../shared/IconButton.js";
 import { SettingsRow } from "../shared/SettingsRow.js";
@@ -32,22 +32,6 @@ export type ArchivedSessionsApi = Pick<
   | "deleteSession"
   | "archiveImpact"
 >;
-
-/**
- * The delete warning (dual-workspace-files 06 §1): it names the session
- * files only once their count is known and above zero, so a slow or failed
- * count leaves the plain warning.
- */
-export function deleteDescription(
-  title: string,
-  sessionFiles: number | undefined,
-): string {
-  const files =
-    sessionFiles === undefined || sessionFiles === 0
-      ? ""
-      : `, including ${String(sessionFiles)} session ${sessionFiles === 1 ? "file" : "files"}`;
-  return `“${title}” and its history will be removed${files}. This can’t be undone.`;
-}
 
 /** Reads answered within this time show no loading line (04 §2.6). */
 const LOADING_DELAY_MS = 300;
@@ -119,12 +103,6 @@ export function ArchivedSection(props: {
     Readonly<Partial<Record<string, RowState>>>
   >({});
   const [confirm, setConfirm] = useState<UiGlobalSession | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
-  const [sessionFiles, setSessionFiles] = useState<{
-    readonly id: string;
-    readonly count: number;
-  }>();
   const [announcement, setAnnouncement] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const sectionRef = useRef<HTMLElement>(null);
@@ -285,40 +263,15 @@ export function ArchivedSection(props: {
     }
   };
 
-  // Counted while the dialog is open; a failure keeps the plain warning.
-  const confirmId = confirm?.id;
-  useEffect(() => {
-    if (confirmId === undefined) return;
-    const controller = new AbortController();
-    archive.archiveImpact(confirmId, controller.signal).then(
-      (count) => {
-        if (!controller.signal.aborted)
-          setSessionFiles({ id: confirmId, count });
-      },
-      () => undefined,
-    );
-    return (): void => {
-      controller.abort();
-    };
-  }, [archive, confirmId]);
-
-  const confirmDelete = async (): Promise<void> => {
-    if (!confirm || confirmBusy) return;
-    setConfirmBusy(true);
-    setConfirmError(null);
+  const deleteConfirmed = async (session: UiGlobalSession): Promise<void> => {
     try {
-      await archive.deleteSession(confirm.id);
-      setAnnouncement(`Deleted “${titleOf(confirm)}”.`);
-      setConfirm(null);
-      removeRow(confirm.id);
+      await archive.deleteSession(session.id);
+      setAnnouncement(`Deleted “${titleOf(session)}”.`);
     } catch (error) {
-      if (alreadyGone(error)) {
-        setConfirm(null);
-        removeRow(confirm.id);
-      } else setConfirmError(readableError(errorText(error)));
-    } finally {
-      setConfirmBusy(false);
+      if (!alreadyGone(error)) throw error;
     }
+    setConfirm(null);
+    removeRow(session.id);
   };
 
   const loading = useDelayed(
@@ -414,7 +367,6 @@ export function ArchivedSection(props: {
                         className="ohb-archived-delete"
                         disabled={row?.busy}
                         onClick={() => {
-                          setConfirmError(null);
                           setConfirm(session);
                         }}
                       >
@@ -473,21 +425,13 @@ export function ArchivedSection(props: {
         {announcement}
       </p>
       {confirm ? (
-        <ConfirmDialog
-          title="Delete this chat permanently?"
-          description={deleteDescription(
-            titleOf(confirm),
-            sessionFiles?.id === confirm.id ? sessionFiles.count : undefined,
-          )}
-          confirmLabel="Delete"
-          danger
-          busy={confirmBusy}
-          error={confirmError}
+        <DeleteSessionDialog
+          sessionId={confirm.id}
+          title={titleOf(confirm)}
+          impact={archive}
+          onDelete={() => deleteConfirmed(confirm)}
           onCancel={() => {
             setConfirm(null);
-          }}
-          onConfirm={() => {
-            void confirmDelete();
           }}
         />
       ) : null}

@@ -558,6 +558,14 @@
   margin: 8px 0 0;
 }
 
+/* What the question is about, e.g. a chat title; long ones wrap anywhere. */
+.ohb-confirm-dialog .ohb-confirm-subject {
+  color: var(--text);
+  font-weight: 500;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
 .ohb-confirm-dialog .ohb-confirm-error {
   color: var(--danger-ink);
 }

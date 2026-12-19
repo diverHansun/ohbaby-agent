@@ -30,6 +30,11 @@ export interface SessionListProps {
   readonly activeSessionId: string | null;
   readonly disabled: boolean;
   readonly onArchiveSession: (session: SidebarSessionItem) => Promise<boolean>;
+  /** Opens the delete confirmation; `nextId` is the row below, if any. */
+  readonly onDeleteSession: (
+    session: SidebarSessionItem,
+    nextId: string | undefined,
+  ) => void;
   /** Called only with a normalized title that differs from the current one. */
   readonly onRenameSession: (
     session: SidebarSessionItem,
@@ -233,6 +238,16 @@ export function SessionList(props: SessionListProps): ReactElement {
           }}
           onArchive={() => {
             archive(menuSession, menu.trigger);
+          }}
+          onDelete={() => {
+            const next =
+              menu.trigger.closest(".ohb-session-row")?.nextElementSibling;
+            // The confirmation hands focus back to the row's menu button.
+            closeMenu(true);
+            props.onDeleteSession(
+              menuSession,
+              next instanceof HTMLElement ? next.dataset.sessionId : undefined,
+            );
           }}
           onFork={() => {
             closeMenu(true);
