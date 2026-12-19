@@ -514,7 +514,10 @@ describe("file tools scheduler integration", () => {
       const selection = await sessionSelection();
       await selection.select(tempRoot, outsideRoot);
       const environment = await selection.environment("root");
-      const run = (toolName: string, params: Record<string, unknown>) =>
+      const run = (
+        toolName: string,
+        params: Record<string, unknown>,
+      ): ReturnType<typeof scheduler.execute> =>
         scheduler.execute({
           sessionId: "root",
           runId: "r",

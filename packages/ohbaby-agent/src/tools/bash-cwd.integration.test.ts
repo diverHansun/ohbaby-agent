@@ -2,7 +2,15 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import { createHostLocalEnvironment } from "../adapters/ui-runtime/host-local-environment.js";
 import { createBus } from "../bus/index.js";
 import {
@@ -28,7 +36,15 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
-function commands(options: Parameters<typeof createToolScheduler>[0]) {
+type ToolResult = ReturnType<ToolSchedulerInstance["execute"]>;
+type LocalProcess = ReturnType<typeof createHostLocalEnvironment>["process"];
+
+function commands(options: Parameters<typeof createToolScheduler>[0]): {
+  bash: (command: string, cwd?: unknown) => ToolResult;
+  run: (toolName: string, params: Record<string, unknown>) => ToolResult;
+  spawn: Mock<LocalProcess["spawn"]>;
+  readGit: Mock<NonNullable<LocalProcess["readGit"]>>;
+} {
   const scheduler = createToolScheduler(options);
   for (const tool of createBuiltinTools({
     shell: { acceptable: () => "/bin/bash" },
@@ -37,16 +53,13 @@ function commands(options: Parameters<typeof createToolScheduler>[0]) {
   const env = createHostLocalEnvironment(primary);
   const spawn = vi.fn(env.process.spawn.bind(env.process));
   const readGit = vi.fn(env.process.readGit);
-  const environment = {
+  const environment: typeof env = {
     ...env,
     fs: { ...env.fs, paths: { ...env.fs.paths, home } },
     process: { spawn, readGit },
     workspaces: () => [primary, other].map((path) => ({ fsId: "local", path })),
   };
-  const run = (
-    toolName: string,
-    params: Record<string, unknown>,
-  ): ReturnType<ToolSchedulerInstance["execute"]> =>
+  const run = (toolName: string, params: Record<string, unknown>): ToolResult =>
     scheduler.execute({
       sessionId: "s",
       runId: "r",
@@ -56,7 +69,7 @@ function commands(options: Parameters<typeof createToolScheduler>[0]) {
       params,
       environment,
     });
-  const bash = (command: string, cwd?: unknown): ReturnType<typeof run> =>
+  const bash = (command: string, cwd?: unknown): ToolResult =>
     run("bash", { command, ...(cwd === undefined ? {} : { cwd }) });
   return { bash, run, spawn, readGit };
 }

@@ -91,12 +91,12 @@ function setup(seed: UiWorkspaceSelection): World {
   const refreshCatalog = vi.fn(() => Promise.resolve());
   const workspaces = new SessionWorkspaces(
     {
-      sessionOwner: () => {
+      sessionOwner: (): Promise<UiSessionActiveOwner> => {
         const answer = deferred<UiSessionActiveOwner>();
         owners.push(answer);
         return answer.promise;
       },
-      updateSessionWorkspaces: () => {
+      updateSessionWorkspaces: (): Promise<UiGlobalSession> => {
         const answer = deferred<UiGlobalSession>();
         saves.push(answer);
         return answer.promise;

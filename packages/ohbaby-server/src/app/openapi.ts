@@ -586,7 +586,7 @@ export function createOpenApiDocument(
   const jsonBody = (
     properties: Record<string, unknown>,
     required = Object.keys(properties),
-  ) => ({
+  ): Record<string, unknown> => ({
     required: true,
     content: {
       "application/json": {
