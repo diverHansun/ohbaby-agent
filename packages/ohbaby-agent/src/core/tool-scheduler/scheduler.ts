@@ -835,8 +835,9 @@ export function createToolScheduler(
     if (!admission) throw new Error("Missing permission admission");
     transition(call, "checking_permission");
     const trusted = trustedToolAdmission(tool);
-    const facts =
-      prepared.shellPreparation?.shellExecution.facts ?? context.file?.facts;
+    const shell = prepared.shellPreparation?.shellExecution;
+    const facts = shell?.facts ?? context.file?.facts;
+    const cwd = shell?.cwd ?? context.environment?.workdir;
     const policy = decideTool(permissionState, admission, {
       callId: call.callId,
       sessionId: call.sessionId,
@@ -873,7 +874,7 @@ export function createToolScheduler(
             [
               context.params,
               context.environment?.scopeKey,
-              context.environment?.workdir,
+              cwd,
               facts,
               policy.basis,
               decision,
@@ -921,7 +922,7 @@ export function createToolScheduler(
                 round,
                 signal,
                 facts,
-                cwd: context.environment?.workdir,
+                cwd,
                 summary: policy.summary,
                 basis: policy.basis,
                 reason: decision.reason ?? "Approval required",
@@ -1537,6 +1538,7 @@ export function createToolScheduler(
             callId: request.callId,
             contextScopeId: request.contextScopeId,
             scopeKey: request.environment?.scopeKey,
+            workspaceKey: request.environment?.workdir,
           },
         },
       };

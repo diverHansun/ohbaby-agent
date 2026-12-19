@@ -1,3 +1,16 @@
+import { createSessionWorkspaces } from "../adapters/ui-runtime/session-workspaces.js";
+import { InMemoryShellJobStore } from "../shell-jobs/store.js";
+import {
+  closeDatabase,
+  getDatabase,
+  initDatabase,
+} from "../services/database/index.js";
+import {
+  createDatabaseSessionStore,
+  readSessionRow,
+  writeSessionWorkspaceBinding,
+} from "../services/session/database-store.js";
+import { createSessionManager } from "../services/session/manager.js";
 import { ShellJobRegistry } from "../shell-jobs/registry.js";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -50,7 +63,53 @@ describe("file tools scheduler integration", () => {
     );
   });
 
+  async function sessionSelection() {
+    initDatabase({ dbPath: path.join(tempRoot, "sessions.db") });
+    const db = getDatabase();
+    const manager = createSessionManager({
+      bus: createBus(),
+      store: createDatabaseSessionStore({ db }),
+      projectResolver: {
+        fromDirectory: (directory) => ({ id: "repo", rootPath: directory }),
+      },
+      messageCleaner: { removeMessages: () => Promise.resolve() },
+    });
+    for (const id of ["root", "child", "side", "other"])
+      await manager.create(tempRoot, {
+        id,
+        ...(id === "child" ? { parentId: "root" } : {}),
+      });
+    db.prepare(
+      "UPDATE session SET data=json_set(data, '$.sideChat', json(?)) WHERE id='side'",
+    ).run(
+      JSON.stringify({
+        mainSessionId: "root",
+        boundaryMessageId: "b",
+        ownerPid: process.pid,
+      }),
+    );
+    const access = createSessionWorkspaces((id) => readSessionRow(db, id));
+    return {
+      environment: async (id: string) => ({
+        ...createHostLocalEnvironment(tempRoot),
+        workspaces: await access.bind(id),
+      }),
+      select(
+        workspaceDirectory?: string,
+        ...additionalWorkspaceDirectories: string[]
+      ): void {
+        writeSessionWorkspaceBinding(
+          db,
+          "root",
+          { workspaceDirectory, additionalWorkspaceDirectories },
+          Date.now(),
+        );
+      },
+    };
+  }
+
   afterEach(async () => {
+    closeDatabase();
     vi.restoreAllMocks();
     await fs.rm(outsideRoot, { force: true, recursive: true });
     await fs.rm(tempRoot, { force: true, recursive: true });
@@ -305,7 +364,9 @@ describe("file tools scheduler integration", () => {
     "joint 10 keeps a running job observable after removing B while checking new invocations separately",
     async () => {
       const bus = createBus();
+      const store = new InMemoryShellJobStore();
       const shellJobRegistry = new ShellJobRegistry({
+        store,
         terminationManagesObservation: true,
       });
       const ask = vi.fn(() => Promise.resolve("reject" as const));
@@ -315,11 +376,10 @@ describe("file tools scheduler integration", () => {
         shell: { acceptable: () => "/bin/bash" },
       }))
         scheduler.register(tool);
-      const selected = [tempRoot, outsideRoot];
-      const environment = {
-        ...createHostLocalEnvironment(tempRoot),
-        workspaces: () => selected.map((path) => ({ path, fsId: "local" })),
-      };
+      const selection = await sessionSelection();
+      selection.select(tempRoot, outsideRoot);
+      const environment = await selection.environment("root");
+      const childEnvironment = await selection.environment("child");
       const script = path.join(outsideRoot, "test.sh");
       await fs.writeFile(
         script,
@@ -332,7 +392,7 @@ describe("file tools scheduler integration", () => {
         child = false,
       ) =>
         scheduler.execute({
-          environment,
+          environment: child ? childEnvironment : environment,
           sessionId: child ? "child" : "root",
           isSubagent: child,
           runId: "r",
@@ -342,9 +402,10 @@ describe("file tools scheduler integration", () => {
           params,
         });
       try {
-        const command = 'bash "' + script + '"';
+        const command = "bash test.sh";
         const started = await run("bash", {
           command,
+          cwd: outsideRoot,
           run_in_background: true,
           timeout: 10000,
         });
@@ -352,7 +413,11 @@ describe("file tools scheduler integration", () => {
         const job_id = started.metadata?.jobId;
         expect(job_id).toBeTruthy();
         expect(ask).not.toHaveBeenCalled();
-        selected.pop();
+        expect(store.get(String(job_id))).toMatchObject({
+          workspaceKey: tempRoot,
+          cwd: outsideRoot,
+        });
+        selection.select(tempRoot);
         expect(environment.workdir).toBe(tempRoot);
         await vi.waitFor(async () => {
           expect(
@@ -372,9 +437,9 @@ describe("file tools scheduler integration", () => {
               )
             ).status,
           ).toBe("rejected");
-          expect((await run("bash", { command }, child)).status).toBe(
-            "rejected",
-          );
+          expect(
+            (await run("bash", { command, cwd: outsideRoot }, child)).status,
+          ).toBe("rejected");
         }
         expect(ask).toHaveBeenCalledTimes(4);
         expect(await fs.readFile(script, "utf8")).toContain("echo ready");
@@ -423,62 +488,178 @@ describe("file tools scheduler integration", () => {
     expect(ask).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
-  it("B5 rechecks a removed additional workspace after waiting for a file lock", async () => {
-    const bus = createBus();
-    let queued!: () => void;
-    const waiting = new Promise<void>((resolve) => {
-      queued = resolve;
-    });
+  it.each(["default", "auto-review"] as const)(
+    "joint 5 checks concurrent file operations against the saved selection under %s",
+    async (policyLevel) => {
+      const ask = vi.fn(() => Promise.resolve("reject" as const));
+      const review = vi.fn<ReviewHook>(() => Promise.resolve(false));
+      const scheduler = createToolScheduler({
+        bus: createBus(),
+        permission: { ask },
+        policyLevel,
+        review,
+      });
+      for (const tool of createBuiltinTools()) scheduler.register(tool);
+      const selection = await sessionSelection();
+      selection.select(tempRoot, outsideRoot);
+      const environment = await selection.environment("root");
+      const run = (toolName: string, params: Record<string, unknown>) =>
+        scheduler.execute({
+          sessionId: "root",
+          runId: "r",
+          messageId: "m",
+          callId: crypto.randomUUID(),
+          environment,
+          toolName,
+          params,
+        });
+      await Promise.all(
+        [tempRoot, outsideRoot].map(async (dir) => {
+          const file = path.join(dir, "same.txt");
+          const file_path = dir === tempRoot ? "same.txt" : file;
+          expect(
+            (await run("write", { file_path, content: "before" })).status,
+          ).toBe("success");
+          expect((await run("read", { file_path })).output).toContain("before");
+          expect(
+            (
+              await run("edit", {
+                file_path,
+                old_string: "before",
+                new_string: path.basename(dir),
+              })
+            ).status,
+          ).toBe("success");
+          expect(await fs.readFile(file, "utf8")).toContain(path.basename(dir));
+        }),
+      );
+      expect(ask).not.toHaveBeenCalled();
+      expect(review).not.toHaveBeenCalled();
+      expect(environment.workdir).toBe(tempRoot);
+      selection.select(tempRoot);
+      const file_path = path.join(outsideRoot, "same.txt");
+      expect((await run("read", { file_path })).status).toBe("success");
+      expect((await run("write", { file_path, content: "no" })).status).toBe(
+        "rejected",
+      );
+      expect(ask).toHaveBeenCalledTimes(policyLevel === "default" ? 1 : 0);
+      expect(review).toHaveBeenCalledTimes(
+        policyLevel === "auto-review" ? 1 : 0,
+      );
+      expect(await fs.readFile(file_path, "utf8")).toContain(
+        path.basename(outsideRoot),
+      );
+    },
+  );
+
+  it("S3-1/5/14 shares live root grants with child and side chat, without affecting a sibling session", async () => {
     const ask = vi.fn(() => Promise.resolve("reject" as const));
-    const permissionState = createPermissionState({
-      bus,
-      initialLevel: "default",
-    });
-    permissionState.addSessionRule("s", {
-      tool: "write",
-      decision: "allow",
-      scope: "session",
-    });
     const scheduler = createToolScheduler({
-      bus,
-      permissionState,
+      bus: createBus(),
       permission: { ask },
-      onExecutionFact: (fact) => {
-        if (fact.reason === "resource") queued();
-      },
     });
     for (const tool of createBuiltinTools()) scheduler.register(tool);
-    let selected = [tempRoot, outsideRoot];
-    const environment = {
-      ...createHostLocalEnvironment(tempRoot),
-      workspaces: () => selected.map((path) => ({ fsId: "local", path })),
-    };
-    const target = path.join(outsideRoot, "test");
-    const request = {
-      sessionId: "s",
-      runId: "r",
-      messageId: "m",
-      toolName: "write",
-      environment,
-      params: { file_path: target, content: "first" },
-    };
-    const initial = await scheduler.execute({ ...request, callId: "a" });
-    expect(initial.status).toBe("success");
-    expect(ask).not.toHaveBeenCalled();
-    let execution!: ReturnType<typeof scheduler.execute>;
-    await fileLocks.withFileLock(target, async () => {
-      execution = scheduler.execute({
-        ...request,
-        callId: "b",
-        params: { file_path: target, content: "second" },
-      });
-      await waiting;
-      selected = [tempRoot];
-    });
-    expect((await execution).status).toBe("rejected");
-    expect(ask).toHaveBeenCalledOnce();
-    expect(await fs.readFile(target, "utf8")).toBe("first");
+    const nested = path.join(outsideRoot, "nested");
+    await fs.mkdir(nested);
+    const selection = await sessionSelection();
+    let serial = 0;
+    const calls = await Promise.all(
+      ["root", "child", "side", "other"].map(async (sessionId) => {
+        const environment = await selection.environment(sessionId);
+        return (dir: string) =>
+          scheduler.execute({
+            environment,
+            sessionId,
+            runId: "r",
+            messageId: "m",
+            callId: String(++serial),
+            toolName: "write",
+            params: {
+              file_path: path.join(dir, sessionId + ".txt"),
+              content: String(serial),
+            },
+          });
+      }),
+    );
+    selection.select(tempRoot, outsideRoot, nested);
+    for (const write of calls.slice(0, 3))
+      expect((await write(outsideRoot)).status).toBe("success");
+    expect((await calls[3](outsideRoot)).status).toBe("rejected");
+    selection.select(tempRoot, nested);
+    for (const write of calls.slice(0, 3))
+      expect((await write(outsideRoot)).status).toBe("rejected");
+    expect((await calls[0](nested)).status).toBe("success");
+    selection.select(tempRoot, outsideRoot);
+    expect((await calls[0](nested)).status).toBe("success");
+    selection.select();
+    expect((await calls[0](tempRoot)).status).toBe("rejected");
+    expect((await calls[3](tempRoot)).status).toBe("success");
   });
+
+  it.each(["reject", "once"] as const)(
+    "S3-2 joint 11 rechecks a removed additional workspace after waiting for a file lock (%s)",
+    async (answer) => {
+      const bus = createBus();
+      let queued!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        queued = resolve;
+      });
+      const ask = vi.fn(() => Promise.resolve(answer));
+      const permissionState = createPermissionState({
+        bus,
+        initialLevel: "default",
+      });
+      permissionState.addSessionRule("root", {
+        tool: "write",
+        decision: "allow",
+        scope: "session",
+      });
+      const scheduler = createToolScheduler({
+        bus,
+        permissionState,
+        permission: { ask },
+        onExecutionFact: (fact) => {
+          if (fact.reason === "resource") queued();
+        },
+      });
+      for (const tool of createBuiltinTools()) scheduler.register(tool);
+      const selection = await sessionSelection();
+      selection.select(tempRoot, outsideRoot);
+      const environment = await selection.environment("root");
+      const target = path.join(outsideRoot, "test");
+      const request = {
+        sessionId: "root",
+        runId: "r",
+        messageId: "m",
+        toolName: "write",
+        environment,
+        params: { file_path: target, content: "first" },
+      };
+      const initial = await scheduler.execute({ ...request, callId: "a" });
+      expect(initial.status).toBe("success");
+      expect(ask).not.toHaveBeenCalled();
+      let execution!: ReturnType<typeof scheduler.execute>;
+      await fileLocks.withFileLock(target, async () => {
+        execution = scheduler.execute({
+          ...request,
+          callId: "b",
+          params: { file_path: target, content: "second" },
+        });
+        await waiting;
+        selection.select(tempRoot);
+      });
+      expect((await execution).status).toBe(
+        answer === "reject" ? "rejected" : "success",
+      );
+      expect(ask).toHaveBeenCalledOnce();
+      expect(await fs.readFile(target, "utf8")).toBe(
+        answer === "reject" ? "first" : "second",
+      );
+      await expect(fs.stat(path.join(tempRoot, "test"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
 
   it.each(["write", "edit"] as const)(
     "cancels a queued %s before entering its protected operation",

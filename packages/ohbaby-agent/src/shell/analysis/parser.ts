@@ -286,6 +286,7 @@ export async function analyzeShellCommand(
   if (shellKind === "cmd")
     return {
       shellKind,
+      workdir,
       simpleSyntax: false,
       commands: [],
       completeness: "incomplete",

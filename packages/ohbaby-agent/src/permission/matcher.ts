@@ -361,6 +361,7 @@ export function exactGrantKey(
     | undefined,
   paths: TargetPaths,
   command?: string,
+  commandCwd?: string,
 ): string | undefined {
   if (
     !facts?.fsId ||
@@ -386,7 +387,7 @@ export function exactGrantKey(
     facts.fsId,
     paths.platform,
     paths.caseSensitive,
-    command && pathKey(facts.cwd, paths),
+    pathKey(commandCwd ?? facts.cwd, paths),
     command,
     facts.operations.map((o) => [
       o.operation,

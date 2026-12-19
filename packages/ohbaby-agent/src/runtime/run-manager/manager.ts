@@ -503,7 +503,7 @@ export class RunManager {
         retain: target.retain?.bind(target),
         workspaces: target.workspaces?.bind(target),
       };
-      const environment = await sandboxManager.prepare(
+      const prepared = await sandboxManager.prepare(
         {
           contextScopeId: record.options.contextScopeId,
           sessionId: record.sessionId,
@@ -511,6 +511,17 @@ export class RunManager {
         },
         execution,
       );
+      const environment = this.deps.bindWorkspaces
+        ? {
+            ...prepared,
+            workspaces: await this.deps.bindWorkspaces(
+              record.sessionId,
+              record.options.scratchIsWorkingDirectory
+                ? prepared.workdir
+                : undefined,
+            ),
+          }
+        : prepared;
       if (environment.fs !== target.fs || environment.fsId !== target.fs.id)
         throw new Error("Selected filesystem changed");
       record.releaseEnvironment = environment.retain?.();
