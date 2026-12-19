@@ -282,3 +282,9 @@ export {
   type DeletedSessionData,
 } from "./services/session/archive.js";
 export { cleanupDeletedSessionFiles } from "./services/session/archive-files.js";
+
+export {
+  resolveWorkspaceScope,
+  WorkspaceScopeError,
+  type WorkspaceScopeErrorCode,
+} from "./services/session/workspace-directory.js";

@@ -302,6 +302,7 @@ import {
   PermissionUnavailableError,
 } from "../permission/index.js";
 import type { PermissionResponse as CorePermissionResponse } from "../permission/index.js";
+import { canonicalDirectory } from "../paths/default-directory.js";
 import { Project } from "../project/index.js";
 import { IrisError } from "../utils/index.js";
 import { AgentManager } from "../agents/index.js";
@@ -1370,8 +1371,7 @@ export function createInProcessUiBackendClient(
     },
     createRuntime: async (changedDomains): Promise<UiRuntimeComposition> => {
       const baseProjectRoot = await resolveProjectRoot();
-      const configProjectDirectory =
-        resolveInstanceConfigProjectDirectory(baseProjectRoot);
+      const configProjectDirectory = await resolveConfigProjectDirectory();
       const globalMcpManager = McpManager.getGlobalInstance();
       const projectMcpManager =
         configProjectDirectory === null
@@ -1584,11 +1584,12 @@ export function createInProcessUiBackendClient(
     refreshSteerRecovery(sessionId);
     subagentInstances.invalidateSession(sessionId);
   });
-  const promptScopeKey =
-    options.promptScopeKey ??
-    options.workdir ??
-    options.projectDirectory ??
-    process.cwd();
+  // An embedded host may supply its own (including virtual) directory identity.
+  const explicitRoot = options.workdir ?? options.projectDirectory;
+  const instanceRoot = explicitRoot
+    ? path.resolve(explicitRoot)
+    : canonicalDirectory(process.cwd());
+  const promptScopeKey = options.promptScopeKey ?? instanceRoot;
   function getActiveGoalRunForSteer(
     sessionId: string,
   ): { runId: string; goalId: string } | undefined {
@@ -3443,45 +3444,29 @@ export function createInProcessUiBackendClient(
     };
   }
 
-  let cachedProjectRoot:
-    | { directory: string; root: Promise<string> }
-    | undefined;
-
-  async function resolveProjectRoot(): Promise<string> {
-    const directory = path.resolve(
-      options.workdir ?? options.projectDirectory ?? process.cwd(),
-    );
-    if (options.workdir || options.projectDirectory) return directory;
-
-    if (cachedProjectRoot?.directory === directory)
-      return cachedProjectRoot.root;
-    const root = Project.fromDirectory(directory)
-      .then((project) => project.rootPath)
-      .catch((error: unknown) => {
-        if (cachedProjectRoot?.root === root) cachedProjectRoot = undefined;
-        throw error;
-      });
-    cachedProjectRoot = { directory, root };
-    return root;
+  function resolveProjectRoot(): Promise<string> {
+    return Promise.resolve(instanceRoot);
   }
 
   async function mcpSettingsVersion(directory: string | null): Promise<string> {
     return (await settingsConfigVersion(directory)).mcp;
   }
 
+  // Project settings may live above the selected directory. They never widen the session scope.
+  let configRoot: Promise<string | null> | undefined;
   async function resolveConfigProjectDirectory(): Promise<string | null> {
-    return resolveInstanceConfigProjectDirectory(await resolveProjectRoot());
+    if (!resolveInstanceConfigProjectDirectory(instanceRoot)) return null;
+    return (configRoot ??= Project.getProjectRoot(instanceRoot).then(
+      (root) => root ?? instanceRoot,
+    ));
   }
 
   async function resolveSessionScope(
     sessionId?: string,
-    instanceDirectory?: string | null,
   ): Promise<SessionConfigScope> {
     const sessions = options.sessionManager;
     const projectDirectory =
-      instanceDirectory === undefined
-        ? await resolveConfigProjectDirectory()
-        : instanceDirectory;
+      resolveInstanceConfigProjectDirectory(instanceRoot);
     if (!sessions && sessionId) {
       const session = await stateStore.getSession(sessionId);
       if (session?.workspaceDirectory !== undefined)
@@ -3602,7 +3587,7 @@ export function createInProcessUiBackendClient(
     if (scope === "global") return null;
     const directory = await resolveConfigProjectDirectory();
     if (scope === "project") return directory;
-    return (await resolveSessionScope(sessionId, directory)) === "global"
+    return (await resolveSessionScope(sessionId)) === "global"
       ? null
       : directory;
   }

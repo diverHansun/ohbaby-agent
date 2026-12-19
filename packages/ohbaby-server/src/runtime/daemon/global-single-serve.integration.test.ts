@@ -745,7 +745,7 @@ describe("global single serve across real processes", () => {
       expect(await unavailable.json()).toMatchObject({
         error: {
           code: "directory-unavailable",
-          message: "The workspace folder is missing or unreadable.",
+          message: `The workspace folder is missing or unreadable: ${source}`,
         },
       });
       // Out of every workspace, the chat runs where new chats without one do.

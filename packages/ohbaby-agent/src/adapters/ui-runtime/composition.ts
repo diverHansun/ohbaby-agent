@@ -1043,7 +1043,10 @@ export async function createUiRuntimeComposition(
     sessionId: string,
   ): Promise<SessionConfigScope> {
     return resolveSessionConfigScope({
-      instanceProjectDirectory: configProjectDirectory,
+      instanceProjectDirectory:
+        configProjectDirectory === null
+          ? null
+          : (options.workdir ?? configProjectDirectory),
       sessionId,
       lookupSession: (id) => sessionManager.get(id),
     });
