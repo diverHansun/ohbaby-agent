@@ -230,6 +230,18 @@ export class GlobalLayer {
     await this.sessions.deleteSession(sessionId);
   }
 
+  /** The row stays in the list until the server confirms. */
+  async deleteActiveSession(sessionId: string): Promise<void> {
+    const settle = this.beginWrite();
+    try {
+      await this.sessions.deleteActiveSession(sessionId);
+      this.catalog.removeSession(sessionId);
+    } finally {
+      settle();
+      void this.refresh();
+    }
+  }
+
   archiveImpact(sessionId: string, signal?: AbortSignal): Promise<number> {
     return this.sessions.archiveImpact(sessionId, signal);
   }

@@ -526,6 +526,23 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
         throw new Error("The chat couldn't be deleted. Try again.");
       sessions = sessions.filter((row) => row.id !== id);
     },
+    deleteActiveSession: async (id): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (name === "archived-error")
+        throw new Error("The chat couldn't be deleted. Try again.");
+      sessions = sessions.filter((row) => row.id !== id);
+      catalog.removeSession(id);
+      if (store.getSnapshot().view.snapshot?.activeSessionId !== id) return;
+      openId = null;
+      installSnapshot(store, {
+        ...scenario.snapshot,
+        activeSessionId: null,
+        status: { kind: "idle" },
+        sessions: [],
+        runs: [],
+        permissions: [],
+      });
+    },
     archiveImpact: async (): Promise<number> => {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       return 3;

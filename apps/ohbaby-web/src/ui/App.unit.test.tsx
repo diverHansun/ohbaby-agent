@@ -44,6 +44,9 @@ interface FakeRuntime {
   readonly abortSession: ReturnType<
     typeof vi.fn<OhbabyWebRuntime["abortSession"]>
   >;
+  readonly deleteActiveSession: ReturnType<
+    typeof vi.fn<OhbabyWebRuntime["deleteActiveSession"]>
+  >;
   readonly archiveSession: ReturnType<
     typeof vi.fn<(sessionId: string) => Promise<void>>
   >;
@@ -5236,6 +5239,9 @@ function createFakeRuntime(input: {
   const archiveSession = vi.fn<(sessionId: string) => Promise<void>>(() =>
     Promise.resolve(),
   );
+  const deleteActiveSession = vi.fn<OhbabyWebRuntime["deleteActiveSession"]>(
+    () => Promise.resolve(),
+  );
   const exportSession = vi.fn<OhbabyWebRuntime["exportSession"]>(() =>
     Promise.reject(new Error("unused")),
   );
@@ -5474,6 +5480,7 @@ function createFakeRuntime(input: {
     compactSession,
     connectModel,
     createSession,
+    deleteActiveSession,
     editQueuedPrompt,
     executeSlashCommand,
     exportSession,
@@ -5508,6 +5515,7 @@ function createFakeRuntime(input: {
       listArchivedSessions: () => Promise.resolve({ sessions: [] }),
       unarchiveSession: () => Promise.resolve(),
       deleteSession: () => Promise.resolve(),
+      deleteActiveSession,
       archiveImpact: () => Promise.resolve(0),
       searchSessions: () => Promise.resolve({ results: [] }),
       exportSession,

@@ -477,6 +477,19 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
         if (session) session.archived = true;
         return Response.json({ ok: true });
       }
+      const active = /^\/v1\/sessions\/([^/]+)\/active$/.exec(path);
+      if (active?.[1] && request.method === "DELETE") {
+        if (daemon.running.has(active[1]))
+          return Response.json(
+            {
+              ok: false,
+              error: { code: "SESSION_RUNNING", message: "Session is busy" },
+            },
+            { status: 409 },
+          );
+        sessions.delete(active[1]);
+        return Response.json({ ok: true });
+      }
       const unarchive = /^\/v1\/sessions\/([^/]+)\/unarchive$/.exec(path);
       const removed =
         request.method === "DELETE"

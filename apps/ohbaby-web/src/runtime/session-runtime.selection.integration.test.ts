@@ -95,41 +95,49 @@ it("keeps the newer draft workspace when an earlier selection of the same worksp
   expect(daemon.sessions.get(receipt.sessionId)?.workingDirectory).toBe("/b");
 });
 
-it("keeps a newer session selected when archiving the previous session finishes", async () => {
-  const daemon = fakeDaemon([
-    session("s1", "/a", "/a"),
-    session("s2", "/b", "/b"),
-  ]);
-  const entered = gate();
-  const hold = gate();
-  const runtime = start(async (input, init = {}) => {
-    const request = new Request(input, init);
-    const response = await daemon.fetch(input, init);
-    if (new URL(request.url).pathname === "/v1/sessions/s1/archive") {
-      entered.release();
-      await hold.promise;
+it.each(["archive", "active"] as const)(
+  "keeps a newer session selected when removing the previous one finishes (%s)",
+  async (route) => {
+    const daemon = fakeDaemon([
+      session("s1", "/a", "/a"),
+      session("s2", "/b", "/b"),
+    ]);
+    const entered = gate();
+    const hold = gate();
+    const runtime = start(async (input, init = {}) => {
+      const request = new Request(input, init);
+      const response = await daemon.fetch(input, init);
+      if (new URL(request.url).pathname === `/v1/sessions/s1/${route}`) {
+        entered.release();
+        await hold.promise;
+      }
+      return response;
+    });
+    await runtime.ready;
+    await runtime.openSession("s1");
+    await selected(runtime, "s1");
+    const removal =
+      route === "archive"
+        ? runtime.archiveSession("s1")
+        : runtime.deleteActiveSession("s1");
+    await entered.promise;
+    try {
+      await runtime.openSession("s2");
+      await selected(runtime, "s2");
+    } finally {
+      hold.release();
     }
-    return response;
-  });
-  await runtime.ready;
-  await runtime.openSession("s1");
-  await selected(runtime, "s1");
-  const archive = runtime.archiveSession("s1");
-  await entered.promise;
-  try {
-    await runtime.openSession("s2");
-    await selected(runtime, "s2");
-  } finally {
-    hold.release();
-  }
-  await archive;
+    await removal;
 
-  expect(daemon.sessions.get("s1")?.archived).toBe(true);
-  expect(
-    runtime.store.getSnapshot().permissionSync.binding?.rootSessionId,
-  ).toBe("s2");
-  expect(runtime.getWorkspaceSnapshot().selectedDirectory).toBe("/b");
-});
+    if (route === "archive")
+      expect(daemon.sessions.get("s1")?.archived).toBe(true);
+    else expect(daemon.sessions.has("s1")).toBe(false);
+    expect(
+      runtime.store.getSnapshot().permissionSync.binding?.rootSessionId,
+    ).toBe("s2");
+    expect(runtime.getWorkspaceSnapshot().selectedDirectory).toBe("/b");
+  },
+);
 
 it.each(["accepted", "rejected", "unknown"] as const)(
   "keeps same-directory New chat independent when the old first prompt is %s",

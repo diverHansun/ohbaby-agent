@@ -115,7 +115,12 @@ export interface OhbabyWebRuntime {
   unarchiveSession(sessionId: string): Promise<void>;
   /** Permanently deletes an archived chat; the server refuses any other. */
   deleteSession(sessionId: string): Promise<void>;
-  /** Session files a permanent delete would remove with an archived chat. */
+  /**
+   * Permanently deletes a chat from the sidebar without archiving it first.
+   * The row stays until the server confirms.
+   */
+  deleteActiveSession(sessionId: string): Promise<void>;
+  /** Session files a permanent delete would remove with the chat. */
   archiveImpact(sessionId: string, signal?: AbortSignal): Promise<number>;
   searchSessions(input: {
     query: string;
@@ -497,6 +502,28 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     settle();
     void this.global.refresh();
     // The server may bind another session after archiving; the draft wins.
+    if (wasOpen && this.instance.selection === generation)
+      await this.openDraft(null).catch(() => undefined);
+  }
+
+  async deleteActiveSession(sessionId: string): Promise<void> {
+    const wasOpen = this.openSessionId() === sessionId;
+    const generation = this.instance.selection;
+    try {
+      await this.global.deleteActiveSession(sessionId);
+    } catch (error) {
+      // Covers side chats and background work the sidebar cannot see.
+      if (
+        isDaemonRequestError(error) &&
+        error.code === SESSION_RUNNING_ERROR_CODE
+      )
+        throw new Error(
+          "Stop the chat and its running tasks before deleting.",
+          { cause: error },
+        );
+      throw error;
+    }
+    // Only if the user has not opened something else meanwhile.
     if (wasOpen && this.instance.selection === generation)
       await this.openDraft(null).catch(() => undefined);
   }

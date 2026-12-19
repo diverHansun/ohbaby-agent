@@ -377,3 +377,68 @@ it.each([
     expect(runtime.catalog.getSnapshot().sessions[0]?.title).toBe(expected);
   },
 );
+
+it("deletes another chat through the global route and leaves the open one alone", async () => {
+  const daemon = fakeDaemon([
+    session("open", "/a", "/a"),
+    session("other", "/b", "/b"),
+  ]);
+  const runtime = start(daemon.fetch);
+  await runtime.ready;
+  await runtime.openSession("open");
+  await vi.waitFor(() => {
+    expect(runtime.store.getSnapshot().sessionSync.status).toBe("ready");
+  });
+  const client = runtime.client;
+  const binding = runtime.store.getSnapshot().permissionSync.binding;
+  await runtime.deleteActiveSession("other");
+  expect(daemon.sessions.has("other")).toBe(false);
+  expect(runtime.catalog.getSnapshot().sessions.map((row) => row.id)).toEqual([
+    "open",
+  ]);
+  expect(runtime.client).toBe(client);
+  expect(runtime.store.getSnapshot().permissionSync.binding).toEqual(binding);
+  const writes = daemon.requests.filter((request) =>
+    request.path.startsWith("/v1/sessions/other"),
+  );
+  expect(
+    writes.map(({ method, path, directory }) => [method, path, directory]),
+  ).toEqual([["DELETE", "/v1/sessions/other/active", undefined]]);
+});
+
+it("returns to New chat after deleting the open chat", async () => {
+  const daemon = fakeDaemon([session("open", "/a", "/a")]);
+  const runtime = start(daemon.fetch);
+  await runtime.ready;
+  await runtime.openSession("open");
+  await vi.waitFor(() => {
+    expect(runtime.store.getSnapshot().sessionSync.status).toBe("ready");
+  });
+  await runtime.deleteActiveSession("open");
+  expect(runtime.openSessionId()).toBeNull();
+  expect(runtime.draft.getSnapshot().workspaceDirectory).toBeNull();
+  expect(runtime.catalog.getSnapshot().sessions).toEqual([]);
+});
+
+it("keeps the open chat and its row when the server refuses a delete", async () => {
+  const daemon = fakeDaemon([session("busy", "/a", "/a")]);
+  const runtime = start(daemon.fetch);
+  await runtime.ready;
+  await runtime.openSession("busy");
+  await vi.waitFor(() => {
+    expect(runtime.store.getSnapshot().sessionSync.status).toBe("ready");
+  });
+  daemon.running.add("busy");
+  await expect(runtime.deleteActiveSession("busy")).rejects.toThrow(
+    "Stop the chat and its running tasks before deleting.",
+  );
+  daemon.running.clear();
+  daemon.failing.add("/v1/sessions/busy/active");
+  await expect(runtime.deleteActiveSession("busy")).rejects.toThrow(
+    "unavailable",
+  );
+  expect(runtime.openSessionId()).toBe("busy");
+  expect(runtime.catalog.getSnapshot().sessions.map((row) => row.id)).toEqual([
+    "busy",
+  ]);
+});

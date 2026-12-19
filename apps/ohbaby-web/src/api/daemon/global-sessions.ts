@@ -121,6 +121,14 @@ export class GlobalSessionsClient {
     return this.http.getActiveOwner(sessionId);
   }
 
+  /** Permanently deletes a chat that is not archived; refused while it runs. */
+  async deleteActiveSession(sessionId: string): Promise<void> {
+    await this.http.request<{ readonly ok: true }>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/active`,
+      { includeDirectory: false, method: "DELETE" },
+    );
+  }
+
   /** Permanently deletes an archived root session and its subagent sessions. */
   async deleteSession(sessionId: string): Promise<UiSessionDeleteResult> {
     const { ok: _ok, ...result } = await this.http.request<
