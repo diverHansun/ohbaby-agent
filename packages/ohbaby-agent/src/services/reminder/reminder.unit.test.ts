@@ -697,3 +697,60 @@ it("derives stable, distinct, portable handoff paths for hostile or oversized ex
   expect(new Set(dirs).size).toBe(ids.length);
   expect(resolveSubagentHandoffDirectory(scratch)).toBeUndefined();
 });
+
+it.each([true, false])(
+  "S3-11 refreshes selected roots while keeping this turn's cwd (subagent %s)",
+  async (isSubagent) => {
+    let selected = ["/code/app"];
+    const read = vi.fn(() => Promise.resolve(selected));
+    const collect = createReminderCollector([
+      createEnvironmentReminderProvider(read),
+    ]);
+    const history: MessageWithParts[] = [];
+    async function request(): Promise<string | undefined> {
+      const drafts = await collect({
+        ...context,
+        isSubagent,
+        sessionOwnerId: "root",
+        history,
+        fullHistory: history,
+        environment: {
+          cwd: "/code/app",
+          platform: "linux",
+          isGitRepo: true,
+          date: "2026-12-19",
+        },
+      });
+      const draft = drafts.at(0);
+      if (draft) {
+        const anchor = "turn-" + String(history.length);
+        history.push(reminder(draft.key, anchor, "environment"), {
+          ...owner,
+          info: { ...owner.info, id: anchor },
+        });
+      }
+      return draft?.text;
+    }
+    expect(await request()).toContain("/code/app (primary)");
+    expect(read).toHaveBeenCalledWith("s", "root");
+    expect(await request()).toBeUndefined();
+    selected = ["/code/app", "/code/web", "/code/another\nfolder"];
+    expect(await request()).toContain(
+      "Other selected directories:\n- /code/web (additional)\n- /code/another folder (additional)",
+    );
+    selected = ["/code/web", "/code/app"];
+    const moved = await request();
+    expect(moved).toContain("/code/app (this turn only)");
+    expect(moved).toContain("Primary workspace: /code/web (default next turn)");
+    expect(moved).not.toContain("outside");
+    selected = ["/code/web", "/code"];
+    expect(await request()).not.toContain("outside");
+    selected = ["/code/web"];
+    expect(await request()).toContain("outside the selected workspaces");
+    selected = [];
+    expect(await request()).toContain("No workspace bound.");
+    expect(await request()).toBeUndefined();
+    history.length = 0;
+    expect(await request()).toContain("No workspace bound.");
+  },
+);

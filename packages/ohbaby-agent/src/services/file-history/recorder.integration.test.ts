@@ -362,7 +362,7 @@ function compose(
     workdir,
     sessionManager,
     subagentExecutionStore,
-    fileHistoryDb: db,
+    sessionDb: db,
     resolveRunModel: () =>
       Promise.reject(new Error("No model request expected")),
     messageManager: createMessageManager({

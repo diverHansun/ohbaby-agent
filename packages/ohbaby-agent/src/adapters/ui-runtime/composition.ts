@@ -19,7 +19,13 @@ import {
   reviewTokenBudget,
 } from "../../permission/auto-review.js";
 import path from "node:path";
-import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
+import { createSessionWorkspaces } from "./session-workspaces.js";
+import { readSessionRow } from "../../services/session/database-store.js";
+import { sessionTargetWorkingDirectory } from "../../services/session/working-directory.js";
+import {
+  sessionExecutionTarget,
+  resolveSessionOwnerId,
+} from "../../paths/execution-directory.js";
 import {
   ensureSessionStorage,
   resolveSessionStorageRoot,
@@ -219,7 +225,7 @@ import type { UiRuntimeComposition } from "./types.js";
 import { createPermissionSourcePort } from "./permission-source.js";
 
 export interface UiRuntimeCompositionOptions {
-  readonly fileHistoryDb?: DatabaseConnection;
+  readonly sessionDb?: DatabaseConnection;
   readonly onSubagentStateChanged?: (parentSessionId: string) => void;
   readonly logger?: Logger;
   readonly agentManager?: AgentManager;
@@ -724,7 +730,10 @@ export async function createUiRuntimeComposition(
     },
   });
   const goalTools = new Set<string>(Object.values(GOAL_TOOL_NAMES));
-  const { fileHistoryDb } = options;
+  const { sessionDb } = options;
+  const workspaces = sessionDb
+    ? createSessionWorkspaces((id) => readSessionRow(sessionDb, id))
+    : undefined;
   const toolScheduler = createToolScheduler({
     async review(input) {
       const { call, rootSessionId, signal } = input;
@@ -769,9 +778,9 @@ export async function createUiRuntimeComposition(
       if (result === undefined) throw new Error("Review owner expired");
       return result;
     },
-    fileHistory: fileHistoryDb
+    fileHistory: sessionDb
       ? createFileHistoryRecorder({
-          db: fileHistoryDb,
+          db: sessionDb,
           sessionManager,
           logger: options.logger,
           now: options.now,
@@ -1240,7 +1249,7 @@ export async function createUiRuntimeComposition(
           onWarning: (warning) =>
             options.onNotice?.(noticeFromInstructionWarning(warning)),
         }),
-        createEnvironmentReminderProvider(),
+        createEnvironmentReminderProvider(workspaces?.forReminder),
         createModeReminderProvider(options.permissionState),
         createMcpCatalogReminderProvider(resolveMcpToolNames),
         createGoalReminderProvider((sessionId, runId) =>
@@ -1262,7 +1271,7 @@ export async function createUiRuntimeComposition(
             ),
         }),
         createRepeatToolReminderProvider(),
-        ...(fileHistoryDb ? [createRewindReminderProvider(fileHistoryDb)] : []),
+        ...(sessionDb ? [createRewindReminderProvider(sessionDb)] : []),
       ]),
       filterModelHistory: options.currentRunInputStore?.filterModelHistory.bind(
         options.currentRunInputStore,
@@ -1307,6 +1316,7 @@ export async function createUiRuntimeComposition(
   });
 
   const runManager: RunManager = new RunManager({
+    bindWorkspaces: workspaces?.bind,
     async restoreSkillTrust(environment, configScope) {
       const history = await options.messageManager.listBySession(
         environment.sessionId,
@@ -1661,13 +1671,13 @@ export async function createUiRuntimeComposition(
     });
 
   const unsubscribeCompaction =
-    fileHistoryDb &&
+    sessionDb &&
     options.bus.subscribe(
       ContextEvent.CompactionFinished,
       ({ sessionId, contextScopeId, status }) => {
         if (!contextScopeId && status === "compacted")
           trackLifecycleCleanup(
-            cleanupFileHistory(fileHistoryDb, sessionId, options.logger),
+            cleanupFileHistory(sessionDb, sessionId, options.logger),
           );
       },
     );
@@ -1921,8 +1931,21 @@ export async function createUiRuntimeComposition(
       workdir,
       file,
     ): Promise<"inside" | "outside" | "denied"> {
-      const root = await verifyWorkdir(workdir, localPathQueries);
-      const outside = !containsOrEqualPath(root, file);
+      // Rewind targets root sessions while idle. A retained execution directory
+      // after Move(null) cannot provide workspace access on its own.
+      const owner = sessionDb && readSessionRow(sessionDb, sessionId);
+      const scratch =
+        owner &&
+        sessionExecutionTarget(
+          sessionId,
+          sessionTargetWorkingDirectory(owner),
+          owner.workspaceDirectory,
+        ).useScratch;
+      const roots =
+        workspaces && !scratch
+          ? workspaces.selected(sessionId)
+          : [await verifyWorkdir(workdir, localPathQueries)];
+      const outside = !roots.some((root) => containsOrEqualPath(root, file));
       return restoreAccess(options.permissionState, sessionId, file, outside);
     },
     setSessionWorkdir(sessionId, workdir): Promise<void> {

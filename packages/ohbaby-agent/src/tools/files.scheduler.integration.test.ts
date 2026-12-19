@@ -1,3 +1,4 @@
+import { createSessionWorkspaces } from "../adapters/ui-runtime/session-workspaces.js";
 import { ShellJobRegistry } from "../shell-jobs/registry.js";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -423,6 +424,70 @@ describe("file tools scheduler integration", () => {
     expect(ask).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
+  it("S3-1/5/14 shares live root grants with child and side chat, without affecting a sibling session", async () => {
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const scheduler = createToolScheduler({
+      bus: createBus(),
+      permission: { ask },
+    });
+    for (const tool of createBuiltinTools()) scheduler.register(tool);
+    const nested = path.join(outsideRoot, "nested");
+    await fs.mkdir(nested);
+    let primary: string | undefined = tempRoot;
+    let additional: string[] = [];
+    const selection = createSessionWorkspaces((id) => ({
+      id,
+      isSubagent: id === "child",
+      parentId: id === "child" ? "root" : undefined,
+      sideChat:
+        id === "side"
+          ? {
+              mainSessionId: "root",
+              boundaryMessageId: "b",
+              ownerPid: process.pid,
+            }
+          : undefined,
+      workspaceDirectory: id === "root" ? primary : tempRoot,
+      additionalWorkspaceDirectories: id === "root" ? additional : [],
+    }));
+    let serial = 0;
+    const calls = await Promise.all(
+      ["root", "child", "side", "other"].map(async (sessionId) => {
+        const environment = {
+          ...createHostLocalEnvironment(tempRoot),
+          workspaces: await selection.bind(sessionId),
+        };
+        return (dir: string) =>
+          scheduler.execute({
+            environment,
+            sessionId,
+            runId: "r",
+            messageId: "m",
+            callId: String(++serial),
+            toolName: "write",
+            params: {
+              file_path: path.join(dir, sessionId + ".txt"),
+              content: String(serial),
+            },
+          });
+      }),
+    );
+    additional = [outsideRoot, nested];
+    for (const write of calls.slice(0, 3))
+      expect((await write(outsideRoot)).status).toBe("success");
+    expect((await calls[3](outsideRoot)).status).toBe("rejected");
+    additional = [nested];
+    for (const write of calls.slice(0, 3))
+      expect((await write(outsideRoot)).status).toBe("rejected");
+    expect((await calls[0](nested)).status).toBe("success");
+    additional = [outsideRoot];
+    expect((await calls[0](nested)).status).toBe("success");
+    primary = undefined;
+    additional = [];
+    expect((await calls[0](tempRoot)).status).toBe("rejected");
+    expect((await calls[3](tempRoot)).status).toBe("success");
+  });
+
   it("B5 rechecks a removed additional workspace after waiting for a file lock", async () => {
     const bus = createBus();
     let queued!: () => void;

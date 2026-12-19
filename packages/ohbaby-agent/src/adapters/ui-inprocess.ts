@@ -1422,7 +1422,7 @@ export function createInProcessUiBackendClient(
         (usesPersistentStateStore() ? undefined : (): string => runIds.next());
 
       const runtime: UiRuntimeComposition = await createUiRuntimeComposition({
-        fileHistoryDb: options.sideChatStorage?.db,
+        sessionDb: options.sideChatStorage?.db,
         logger: options.logger,
         agentManager: options.agentManager,
         configProjectDirectory,

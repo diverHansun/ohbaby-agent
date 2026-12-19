@@ -155,6 +155,74 @@ afterEach(async () => {
 });
 
 describe("moving a session between workspaces", () => {
+  it("S3-3 revokes writes in the original cwd before the running turn ends", async () => {
+    const sessionId = "revoked_mid_turn";
+    const log: ProviderLog = { turns: [] };
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tools = [
+      {
+        name: "write",
+        args: { file_path: join(workspaceB, "new.txt"), content: "allowed" },
+      },
+      {
+        name: "write",
+        args: { file_path: "revoked.txt", content: "forbidden" },
+      },
+    ];
+    const client = createClient(
+      workspaceA,
+      createLLM({
+        log,
+        blockOn: "change the workspace",
+        release: released,
+        nextTool: () => tools.shift(),
+      }),
+    );
+    let asked = 0;
+    client.subscribePermissionEvents((event) => {
+      if (event.type !== "permission.requested") return;
+      asked++;
+      void client.respondPermission(
+        event.request.id,
+        { choiceId: "reject" },
+        {
+          rootSessionId: event.rootSessionId,
+          permissionEpoch: event.permissionEpoch,
+        },
+      );
+    });
+    try {
+      const receipt = await client.submitPromptAccepted(
+        "change the workspace",
+        { sessionId },
+      );
+      await vi.waitFor(() => {
+        expect(log.turns).toHaveLength(1);
+      });
+      expect(log.turns[0]).toContain(workspaceA + " (primary)");
+      await commitSessionWorkspaceMove(
+        planSessionWorkspaceMove(sessionId, workspaceB),
+      );
+      release();
+      await client.waitForPrompt(receipt.promptId);
+      expect(await readFile(join(workspaceB, "new.txt"), "utf8")).toBe(
+        "allowed",
+      );
+      expect(asked).toBe(1);
+      for (const root of [workspaceA, workspaceB])
+        await expect(readFile(join(root, "revoked.txt"))).rejects.toMatchObject(
+          { code: "ENOENT" },
+        );
+      expect(log.turns[1]).toContain(workspaceA + " (this turn only)");
+      expect(log.turns[1]).toContain(workspaceB + " (default next turn)");
+    } finally {
+      release();
+    }
+  });
+
   it("lets the original turn delegate after a move and the next turn reuse that child in the new directory", async () => {
     const sessionId = "moved_parent_and_child";
     const scratch = join(resolveSessionStorageDir(sessionId), "scratch");
