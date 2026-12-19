@@ -385,9 +385,9 @@ async function startedCount(path: string): Promise<number> {
 }
 
 describe("global single serve across real processes", () => {
-  it.skipIf(process.platform === "win32")(
-    "S3-10 keeps jobs started in B owned by A after revocation, and records cleanup across daemon restart",
-    async () => {
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "S3-10 keeps A-owned jobs controllable after removal and verifies cleanup on restart (switch primary to B: %s)",
+    async (switchPrimary) => {
       const root = await realpath(
         await mkdtemp(join(tmpdir(), "ohbaby-job-ownership-")),
       );
@@ -432,9 +432,10 @@ describe("global single serve across real processes", () => {
             ? { startupIntent: { resumeSessionId: sessionId } }
             : {}),
         });
-      const client = open(url, primary);
+      let client = open(url, primary);
       const { id: rootSessionId } = await client.createSession();
       const select = async (
+        workspaceDirectory: string,
         additionalWorkspaceDirectories: string[],
       ): Promise<void> => {
         const response = await fetch(
@@ -446,7 +447,7 @@ describe("global single serve across real processes", () => {
               "content-type": "application/json",
             },
             body: JSON.stringify({
-              workspaceDirectory: primary,
+              workspaceDirectory,
               additionalWorkspaceDirectories,
             }),
           },
@@ -454,14 +455,32 @@ describe("global single serve across real processes", () => {
         expect(response.status, await response.text()).toBe(200);
       };
       try {
-        await select([other]);
+        await select(primary, [other]);
         const completion = await client.submitPromptAndWait("Launch two jobs", {
           sessionId: rootSessionId,
         });
         expect(completion.prompt.status).toBe("succeeded");
         const jobs = await client.listShellJobs({ rootSessionId });
         expect(jobs.rows).toHaveLength(2);
-        await select([]);
+        if (switchPrimary) {
+          await select(other, [primary]);
+          await client.dispose();
+          client = open(url, other, rootSessionId);
+          const moved = await client.submitPromptAndWait("continue in B", {
+            sessionId: rootSessionId,
+          });
+          expect(moved.prompt.status).toBe("succeeded");
+        }
+        await select(switchPrimary ? other : primary, []);
+        const remaining = await client.listShellJobs({ rootSessionId });
+        expect(remaining.rows).toHaveLength(2);
+        for (const row of remaining.rows) {
+          expect(row).toMatchObject({
+            canStop: true,
+            managedByCurrentBackend: true,
+            status: "running",
+          });
+        }
         const [first, second] = jobs.rows;
         const query = { rootSessionId, jobId: first.jobId };
         await expect
@@ -495,7 +514,7 @@ describe("global single serve across real processes", () => {
       await waitForExit(child);
       const restarted = spawnServe({ ...common, workdir: other });
       const after = new URL((await waitForReady(restarted)).url);
-      const owner = open(after, primary, rootSessionId);
+      const owner = open(after, switchPrimary ? other : primary, rootSessionId);
       try {
         const rows = (await owner.listShellJobs({ rootSessionId })).rows;
         expect(rows).toHaveLength(2);
