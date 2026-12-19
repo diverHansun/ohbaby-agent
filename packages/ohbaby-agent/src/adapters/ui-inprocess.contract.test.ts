@@ -9302,29 +9302,21 @@ describe("createInProcessUiBackendClient", () => {
     },
   );
 
-  it("retries failed project discovery and reuses the root until cwd changes", async () => {
+  it("uses the exact cwd for new sessions independently of Git discovery", async () => {
     const directory = await mkdtemp(join(tmpdir(), "ohbaby-cwd-"));
     const original = process.cwd();
-    const discover = vi
-      .spyOn(Project, "fromDirectory")
-      .mockRejectedValueOnce(new Error("discovery failed"))
-      .mockImplementation((rootPath) =>
-        Promise.resolve({ id: "project", rootPath }),
-      );
+    const discover = vi.spyOn(Project, "fromDirectory");
     const client = createInProcessUiBackendClient();
     try {
-      await expect(client.createSession()).rejects.toThrow("discovery failed");
+      await mkdir(join(directory, ".git"));
+      const child = join(directory, "child");
+      await mkdir(child);
       expect((await client.createSession()).workingDirectory).toBe(original);
-      expect((await client.createSession()).workingDirectory).toBe(original);
-      process.chdir(directory);
+      process.chdir(child);
       expect((await client.createSession()).workingDirectory).toBe(
         process.cwd(),
       );
-      expect(discover.mock.calls).toEqual([
-        [original],
-        [original],
-        [process.cwd()],
-      ]);
+      expect(discover).not.toHaveBeenCalled();
     } finally {
       process.chdir(original);
       await client.dispose();
@@ -10499,6 +10491,7 @@ describe("createInProcessUiBackendClient", () => {
       isSubagent: false,
       projectId: "project_repo",
       workingDirectory: "D:/repo",
+      workspaceDirectory: "D:/repo",
       stats: { messageCount: 0 },
       status: "active" as const,
       title: "Primary empty",

@@ -3497,7 +3497,9 @@ export function createInProcessUiBackendClient(
   }
 
   function resolveProjectRoot(): Promise<string> {
-    return Promise.resolve(instanceRoot);
+    return Promise.resolve(
+      explicitRoot ? instanceRoot : canonicalDirectory(process.cwd()),
+    );
   }
 
   async function mcpSettingsVersion(directory: string | null): Promise<string> {
@@ -3505,20 +3507,30 @@ export function createInProcessUiBackendClient(
   }
 
   // Project settings may live above the selected directory. They never widen the session scope.
-  let configRoot: Promise<string | null> | undefined;
+  let configRoot: { directory: string; root: Promise<string> } | undefined;
   async function resolveConfigProjectDirectory(): Promise<string | null> {
-    if (!resolveInstanceConfigProjectDirectory(instanceRoot)) return null;
-    return (configRoot ??= Project.getProjectRoot(instanceRoot).then(
-      (root) => root ?? instanceRoot,
-    ));
+    const directory = resolveInstanceConfigProjectDirectory(
+      await resolveProjectRoot(),
+    );
+    if (!directory) return null;
+    if (configRoot?.directory === directory) return configRoot.root;
+    const root = Project.getProjectRoot(directory)
+      .then((found) => found ?? directory)
+      .catch((error: unknown) => {
+        if (configRoot?.root === root) configRoot = undefined;
+        throw error;
+      });
+    configRoot = { directory, root };
+    return root;
   }
 
   async function resolveSessionScope(
     sessionId?: string,
   ): Promise<SessionConfigScope> {
     const sessions = options.sessionManager;
-    const projectDirectory =
-      resolveInstanceConfigProjectDirectory(instanceRoot);
+    const projectDirectory = resolveInstanceConfigProjectDirectory(
+      await resolveProjectRoot(),
+    );
     if (!sessions && sessionId) {
       const session = await stateStore.getSession(sessionId);
       if (session?.workspaceDirectory !== undefined)

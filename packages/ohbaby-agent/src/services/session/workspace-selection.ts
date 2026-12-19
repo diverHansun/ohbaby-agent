@@ -128,7 +128,13 @@ export function matchesInitialWorkspaces(
   )
     return false;
   const expected = isDefaultDirectory(directory) ? null : directory;
-  if (!samePrimary(session.workspaceDirectory ?? null, expected)) return false;
+  // Only legacy, UI-only snapshots lack an explicit binding. Persisted roots
+  // use undefined for detached sessions, whose former CWD grants no access.
+  const primary =
+    session.workspaceDirectory === undefined && "messages" in session
+      ? expected
+      : (session.workspaceDirectory ?? null);
+  if (!samePrimary(primary, expected)) return false;
   const actual = session.additionalWorkspaceDirectories ?? [];
   if (actual.length !== additional.length) return false;
   const selected = new Set(actual.map(workspaceKey));
