@@ -387,6 +387,10 @@ describe("copySessionHistory", () => {
         "succeeded",
         "/work",
       );
+      // Start with the old primary so this is a Move, not an additional-only edit.
+      await createDatabaseSessionStore().update(main, {
+        workspaceDirectory: "/next",
+      });
       await commitSessionWorkspaceMove(planSessionWorkspaceMove(main, scope));
       run("old-run-b", 2, "succeeded", "subagent");
       message("a-old-message", "old-run-b", 1, "assistant");

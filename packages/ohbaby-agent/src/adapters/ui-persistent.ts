@@ -55,7 +55,7 @@ import {
   clearDefaultDirectoryWorkspaceBindings,
   createDatabaseSessionStore,
   createSessionManager,
-  writeSessionWorkspaceBinding,
+  applySessionWorkspaceMove,
   type SessionWorkspaceMovePlan,
 } from "../services/session/index.js";
 import { createSqliteGoalPersistence } from "../goals/index.js";
@@ -1071,7 +1071,7 @@ export function createPersistentUiBackendClient(
         sessionId: plan.sessionId,
         scopeKey: promptScopeKey,
         beforeAdopt: () => {
-          writeSessionWorkspaceBinding(db, plan.sessionId, plan.binding, now());
+          applySessionWorkspaceMove(db, plan, now(), promptScopeKey);
         },
       });
       inProcessClient.wakePromptQueue();

@@ -874,7 +874,7 @@ describe("global daemon session routes", () => {
         get: () => session,
         planMove: () => ({
           sessionId: session.id,
-          binding: { workspaceDirectory: repoB },
+          change: repoB,
           queueRoot: repoB,
           needsQueueHandover: true,
         }),
@@ -939,19 +939,19 @@ describe("global daemon session routes", () => {
     const planMove = vi.fn(
       (
         sessionId: string,
-        workspaceDirectory: string | null,
-      ): SessionWorkspaceMovePlan => ({
-        sessionId,
-        binding:
-          workspaceDirectory === null
-            ? {}
-            : {
-                workspaceDirectory: workspaceDirectory,
-                pendingWorkingDirectory: workspaceDirectory,
-              },
-        queueRoot: workspaceDirectory ?? repoA,
-        needsQueueHandover: workspaceDirectory !== null,
-      }),
+        change: SessionWorkspaceMovePlan["change"],
+      ): SessionWorkspaceMovePlan => {
+        const workspaceDirectory =
+          typeof change === "object" && change !== null
+            ? change.workspaceDirectory
+            : change;
+        return {
+          sessionId,
+          change,
+          queueRoot: workspaceDirectory ?? repoA,
+          needsQueueHandover: workspaceDirectory !== null,
+        };
+      },
     );
     const catalog: GlobalSessionCatalog = {
       restore: vi.fn(),

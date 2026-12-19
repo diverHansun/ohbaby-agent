@@ -17,6 +17,7 @@ import {
 } from "./database-store.js";
 import { createSessionManager } from "./manager.js";
 import {
+  applySessionWorkspaceMove,
   commitSessionWorkspaceMove,
   planSessionWorkspaceMove,
   SessionWorkspaceMoveError,
@@ -190,7 +191,8 @@ describe("session project binding", () => {
     const db = getDatabase();
     const leave = planSessionWorkspaceMove(session.id, null, db, "/default");
     expect(leave).toMatchObject({
-      binding: { pendingWorkingDirectory: "/default" },
+      change: null,
+      leaveTo: "/default",
       queueRoot: "/default",
     });
     const removed = await commitSessionWorkspaceMove(leave);
@@ -200,9 +202,10 @@ describe("session project binding", () => {
     });
     expect(removed.workspaceDirectory).toBeUndefined();
     // Naming the directory it already runs in leaves nothing pending.
-    expect(
-      planSessionWorkspaceMove(session.id, null, db, "/repo/a").binding,
-    ).toEqual({});
+    const reset = await commitSessionWorkspaceMove(
+      planSessionWorkspaceMove(session.id, null, db, "/repo/a"),
+    );
+    expect(reset.pendingWorkingDirectory).toBeUndefined();
     expect(planSessionWorkspaceMove(session.id, null, db).queueRoot).toBe(
       "/repo/a",
     );
@@ -213,10 +216,7 @@ describe("session project binding", () => {
 
     const toB = planSessionWorkspaceMove(session.id, "/repo/b");
     expect(toB).toMatchObject({
-      binding: {
-        workspaceDirectory: "/repo/b",
-        pendingWorkingDirectory: "/repo/b",
-      },
+      change: "/repo/b",
       queueRoot: "/repo/b",
       needsQueueHandover: false,
     });
@@ -238,7 +238,9 @@ describe("session project binding", () => {
 
     // Moving back to the directory it runs in needs no pending change.
     const back = planSessionWorkspaceMove(session.id, "/repo/a");
-    expect(back.binding).toEqual({ workspaceDirectory: "/repo/a" });
+    const returned = await commitSessionWorkspaceMove(back);
+    expect(returned.workspaceDirectory).toBe("/repo/a");
+    expect(returned.pendingWorkingDirectory).toBeUndefined();
   });
 
   it("applies a pending directory only for the turn that runs there", async () => {
@@ -320,12 +322,7 @@ describe("session project binding", () => {
       sessionId: session.id,
       scopeKey: "/repo/b",
       beforeAdopt: () => {
-        writeSessionWorkspaceBinding(
-          getDatabase(),
-          session.id,
-          plan.binding,
-          99,
-        );
+        applySessionWorkspaceMove(getDatabase(), plan, 99, "/repo/b");
       },
     });
 
@@ -339,6 +336,167 @@ describe("session project binding", () => {
     expect(
       readSessionRow(getDatabase(), session.id)?.pendingWorkingDirectory,
     ).toBe("/repo/b");
+  });
+
+  describe.each([false, true])(
+    "workspace selection with pending prompts=%s",
+    (queued) => {
+      const a = "/repo/a";
+      const b = "/repo/b";
+      const c = "/repo/c";
+      const d = "/repo/d";
+      it("refuses additional directories without a primary before any write", async () => {
+        const chat = await manager.create(a);
+        if (queued)
+          queuePrompt({
+            promptId: "p",
+            sessionId: chat.id,
+            scopeKey: a,
+            createdAt: 10,
+          });
+        expect(() =>
+          planSessionWorkspaceMove(chat.id, {
+            workspaceDirectory: null,
+            additionalWorkspaceDirectories: [b],
+          }),
+        ).toThrow("require a primary");
+        expect(await manager.get(chat.id)).toEqual(chat);
+      });
+
+      it.each([
+        [
+          { workspaceDirectory: b, additionalWorkspaceDirectories: [a, c] },
+          b,
+          [a, c],
+        ],
+        [
+          { workspaceDirectory: b, additionalWorkspaceDirectories: [c] },
+          b,
+          [c],
+        ],
+        [
+          { workspaceDirectory: null, additionalWorkspaceDirectories: [] },
+          undefined,
+          [],
+        ],
+        [
+          { workspaceDirectory: a, additionalWorkspaceDirectories: [d] },
+          a,
+          [d],
+        ],
+        [a, a, [b, c]],
+        [b, b, [a, c]],
+        [d, d, [b, c]],
+        [null, undefined, []],
+      ] as const)(
+        "applies %j against the current selection",
+        async (change, primary, extra) => {
+          const session = await manager.create("/running");
+          const db = getDatabase();
+          writeSessionWorkspaceBinding(
+            db,
+            session.id,
+            {
+              workspaceDirectory: a,
+              additionalWorkspaceDirectories: [b, c],
+              pendingWorkingDirectory: a,
+            },
+            50,
+          );
+          if (queued)
+            queuePrompt({
+              promptId: "p",
+              sessionId: session.id,
+              scopeKey: a,
+              createdAt: 51,
+            });
+          const plan = planSessionWorkspaceMove(session.id, change);
+          expect(plan.needsQueueHandover).toBe(queued && primary !== a);
+          const prompts = new DatabasePromptSubmissionStore({
+            ownerId: "target",
+            ownerPid: process.pid,
+          });
+          if (plan.needsQueueHandover) {
+            await prompts.adoptQueuedSession({
+              sessionId: session.id,
+              scopeKey: plan.queueRoot,
+              beforeAdopt: () => {
+                applySessionWorkspaceMove(db, plan, 52, plan.queueRoot);
+              },
+            });
+          } else await commitSessionWorkspaceMove(plan);
+          const moved = readSessionRow(db, session.id);
+          expect(moved?.workspaceDirectory).toEqual(primary);
+          expect(moved?.additionalWorkspaceDirectories ?? []).toEqual(extra);
+          expect(moved?.pendingWorkingDirectory).toBe(primary);
+          if (queued)
+            expect((await prompts.get("p"))?.scopeKey).toBe(
+              primary ?? "/running",
+            );
+        },
+      );
+    },
+  );
+
+  it("recalculates legacy selection and pending directory after concurrent changes", async () => {
+    const session = await manager.create("/repo/a");
+    const db = getDatabase();
+    const change = planSessionWorkspaceMove(session.id, "/repo/a");
+    writeSessionWorkspaceBinding(
+      db,
+      session.id,
+      {
+        workspaceDirectory: "/repo/b",
+        pendingWorkingDirectory: "/repo/b",
+        additionalWorkspaceDirectories: ["/repo/c"],
+      },
+      55,
+    );
+    await manager.recordWorkingDirectory(session.id, "/repo/b");
+    const moved = await commitSessionWorkspaceMove(change);
+    expect(moved).toMatchObject({
+      workspaceDirectory: "/repo/a",
+      additionalWorkspaceDirectories: ["/repo/c"],
+      workingDirectory: "/repo/b",
+      pendingWorkingDirectory: "/repo/a",
+    });
+    const remove = planSessionWorkspaceMove(session.id, null);
+    await manager.recordWorkingDirectory(session.id, "/repo/a");
+    await expect(commitSessionWorkspaceMove(remove)).rejects.toMatchObject({
+      code: "WORKSPACE_MOVE_STALE",
+    });
+    expect(readSessionRow(db, session.id)?.workspaceDirectory).toBe("/repo/a");
+  });
+
+  it("rolls back a stale direct commit and a mismatched queue owner without losing a newly queued message", async () => {
+    const session = await manager.create("/repo/a");
+    const db = getDatabase();
+    const plan = planSessionWorkspaceMove(session.id, "/repo/b");
+    queuePrompt({
+      promptId: "p",
+      sessionId: session.id,
+      scopeKey: "/repo/a",
+      createdAt: 10,
+    });
+    await expect(commitSessionWorkspaceMove(plan)).rejects.toMatchObject({
+      code: "WORKSPACE_MOVE_STALE",
+    });
+    const nowQueued = planSessionWorkspaceMove(session.id, "/repo/b");
+    const prompts = new DatabasePromptSubmissionStore({
+      ownerId: "target",
+      ownerPid: process.pid,
+    });
+    await expect(
+      prompts.adoptQueuedSession({
+        sessionId: session.id,
+        scopeKey: "/wrong",
+        beforeAdopt: () => {
+          applySessionWorkspaceMove(db, nowQueued, 99, "/wrong");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "WORKSPACE_MOVE_STALE" });
+    expect((await prompts.get("p"))?.scopeKey).toBe("/repo/a");
+    expect(readSessionRow(db, session.id)).toEqual(session);
   });
 
   it("returns queued prompts to the kept directory when leaving before the change starts", async () => {
@@ -358,7 +516,7 @@ describe("session project binding", () => {
 
     const leave = planSessionWorkspaceMove(session.id, null);
     expect(leave).toMatchObject({
-      binding: {},
+      change: null,
       queueRoot: "/repo/a",
       needsQueueHandover: true,
     });
