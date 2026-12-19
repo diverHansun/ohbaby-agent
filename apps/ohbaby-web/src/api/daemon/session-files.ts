@@ -38,6 +38,8 @@ export interface FileRequest {
   readonly root: PreviewRoot;
   /** Absolute for `host`, POSIX-relative otherwise. */
   readonly path: string;
+  /** The selected folder a `workspace` request reads; absent is the primary one. */
+  readonly workspace?: string;
   readonly signal?: AbortSignal;
 }
 

@@ -22,20 +22,24 @@ import { writeClipboard } from "../../shared/clipboard.js";
 import { downloadBlob } from "../../shared/download-file.js";
 import type { MarkdownImageLoader } from "../../shared/markdown-images.js";
 import type { SidePanelControls } from "../use-side-panel.js";
-import { refKey } from "./file-paths.js";
 import {
   parseFileLinkTarget,
   resolveFileRefTarget,
 } from "./file-ref-target.js";
-import { type FilesScopeState, FilesStore } from "./files-store.js";
+import {
+  type FilesScopeState,
+  FilesStore,
+  type PreviewRef,
+} from "./files-store.js";
 import {
   type FilesTabState,
   type OpenFileRef,
-  shownRoot,
+  shownPlace,
   watchTargets,
   withOpenedFile,
   withOpenedOutside,
   withoutProject,
+  withPrimaryFolder,
 } from "./files-tab.js";
 
 /** Switching back to the window re-reads at most this often (06 §2.3 item 3). */
@@ -132,6 +136,8 @@ export function downloadErrorText(
 interface EntryRef {
   readonly root: PreviewRoot;
   readonly path: string;
+  /** The selected folder of a `workspace` entry; absent is the primary one. */
+  readonly workspace?: string;
 }
 
 const NO_SUBSCRIPTION = (): (() => void) => () => undefined;
@@ -178,15 +184,14 @@ export function useFilesPanel(input: {
   useEffect(() => {
     if (!client || !rootSessionId) return;
     const next = new FilesStore(api, client, rootSessionId);
-    const stopReset = next.onReset(() => {
+    const stopReset = next.onReset((removed, previousPrimary) => {
       setResetVersion((value) => value + 1);
-      // Tabs with nothing of the project keep their identity (no re-render).
+      // Only removed folders lose their previews and open folders; tabs
+      // without them keep their identity (no re-render). A ref without a
+      // folder meant the old primary, so it is pinned there first.
+      if (removed.size === 0) return;
       updateTabs("files", (state: FilesTabState) =>
-        state.preview?.root === "workspace" ||
-        state.selectedFolder?.root === "workspace" ||
-        state.expandedByRoot?.workspace
-          ? withoutProject(state)
-          : state,
+        withoutProject(withPrimaryFolder(state, previousPrimary), removed),
       );
     });
     setStore(next);
@@ -201,8 +206,7 @@ export function useFilesPanel(input: {
     store?.subscribe ?? NO_SUBSCRIPTION,
     store?.getVersion ?? NO_VERSION,
   );
-  const directory = store?.scope.workspaceDirectory;
-  const bound = directory !== undefined && directory !== null;
+  const scope = store?.scope;
 
   // Only the selected Files tab of an open panel is watched; anything else
   // releases the server's watchers (06 §2.2 item 2).
@@ -211,22 +215,30 @@ export function useFilesPanel(input: {
   const activeFiles = active?.kind === "files" ? active.state : undefined;
   const watched = open ? activeFiles : undefined;
   useEffect(() => {
-    if (!store) return;
+    if (!store || !scope) return;
     store.setWatches(
-      watched ? watchTargets(watched, shownRoot(watched, bound)) : [],
+      watched ? watchTargets(watched, shownPlace(watched, scope)) : [],
     );
-  }, [store, watched, bound]);
+  }, [store, watched, scope]);
 
   // Previews of every Files tab stay cached so switching tabs shows them at once.
-  const retainedKey = tabs
-    .flatMap((tab) =>
+  const retainedKey = JSON.stringify(
+    tabs.flatMap((tab) =>
       tab.kind === "files" && tab.state.preview
-        ? [refKey(tab.state.preview.root, tab.state.preview.path)]
+        ? [
+            {
+              root: tab.state.preview.root,
+              path: tab.state.preview.path,
+              ...(tab.state.preview.workspace === undefined
+                ? {}
+                : { workspace: tab.state.preview.workspace }),
+            },
+          ]
         : [],
-    )
-    .join("\n");
+    ),
+  );
   useEffect(() => {
-    store?.retainPreviews(retainedKey === "" ? [] : retainedKey.split("\n"));
+    store?.retainPreviews(JSON.parse(retainedKey) as PreviewRef[]);
   }, [store, retainedKey]);
 
   // Switching back to the window catches changes a network drive never reported.
@@ -332,6 +344,9 @@ export function useFilesPanel(input: {
           sessionId: rootSessionId,
           root: resolved.kind === "in-root" ? resolved.root : "host",
           path: resolved.path,
+          ...(resolved.kind === "in-root" && resolved.workspace !== undefined
+            ? { workspace: resolved.workspace }
+            : {}),
           ...(resolved.line !== undefined ? { line: resolved.line } : {}),
         });
       };
@@ -369,6 +384,7 @@ export function useFilesPanel(input: {
         resolved.kind === "in-root" ? resolved.root : "host",
         resolved.path,
         signal,
+        resolved.kind === "in-root" ? resolved.workspace : undefined,
       );
     },
     [store, rootSessionId, resetVersion],
@@ -385,6 +401,12 @@ export function useFilesPanel(input: {
           fileGeneration: generation,
           root: ref.root,
           path: ref.path,
+          ...(ref.root === "workspace"
+            ? {
+                workspace:
+                  ref.workspace ?? store.scope.workspaceDirectory ?? undefined,
+              }
+            : {}),
         })
         .then(
           (file) => {
@@ -442,6 +464,12 @@ export function useFilesPanel(input: {
           fileGeneration: generation,
           root: ref.root,
           path: ref.path,
+          ...(ref.root === "workspace"
+            ? {
+                workspace:
+                  ref.workspace ?? store.scope.workspaceDirectory ?? undefined,
+              }
+            : {}),
           target,
         })
         .catch((error: unknown) => {

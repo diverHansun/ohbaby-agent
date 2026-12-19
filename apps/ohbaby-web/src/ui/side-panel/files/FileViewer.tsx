@@ -212,7 +212,13 @@ function absoluteRef(
 ): ViewerAction | undefined {
   const ref = resolveFileRefTarget(path, scope);
   if (!ref) return undefined;
-  return { root: ref.kind === "in-root" ? ref.root : "host", path: ref.path };
+  return ref.kind === "in-root"
+    ? {
+        root: ref.root,
+        path: ref.path,
+        ...(ref.workspace === undefined ? {} : { workspace: ref.workspace }),
+      }
+    : { root: "host", path: ref.path };
 }
 
 function resolveDocumentLink(
@@ -232,7 +238,14 @@ function resolveDocumentLink(
   } else {
     const dir = parentDir(preview.path);
     const relative = resolveLink(dir, href);
-    if (relative !== undefined) return { root: preview.root, path: relative };
+    if (relative !== undefined)
+      return {
+        root: preview.root,
+        path: relative,
+        ...(preview.workspace === undefined
+          ? {}
+          : { workspace: preview.workspace }),
+      };
     if (rootPath)
       target = resolveAbsoluteLink(absolutePath(rootPath, dir), href, dir);
   }
@@ -242,7 +255,7 @@ function resolveDocumentLink(
     : absoluteRef(encodeURIComponent(target), scope);
 }
 
-export type ViewerAction = Pick<OpenFileRef, "root" | "path">;
+export type ViewerAction = Pick<OpenFileRef, "root" | "path" | "workspace">;
 
 /**
  * The left column (03 §4.1): the file's path and a few icon actions above
@@ -273,7 +286,7 @@ export function FileViewer(props: {
   const { store, preview, rootPath } = props;
   const host = preview.root === "host";
   const name = host ? folderName(preview.path) : baseName(preview.path);
-  const state = store.preview(preview.root, preview.path);
+  const state = store.preview(preview.root, preview.path, preview.workspace);
   const content = state?.content;
   const markdown = isMarkdown(name);
   const [source, setSource] = useState(markdown && preview.line !== undefined);
@@ -294,9 +307,9 @@ export function FileViewer(props: {
       ) {
         ref = absoluteRef(trimmed, scope);
       }
-      return ref && store.readImage(ref.root, ref.path, signal);
+      return ref && store.readImage(ref.root, ref.path, signal, ref.workspace);
     },
-    [store, preview.root, preview.path, rootPath],
+    [store, preview, rootPath],
   );
   const loading = useDelayed(
     state === undefined || (state.loading && !content && !state.error),
@@ -379,7 +392,9 @@ export function FileViewer(props: {
           {
             label: "Retry",
             onClick: () => {
-              store.loadPreview(preview.root, preview.path);
+              store.loadPreview(preview.root, preview.path, {
+                workspace: preview.workspace,
+              });
             },
           },
         ]}

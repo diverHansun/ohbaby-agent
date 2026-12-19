@@ -276,7 +276,7 @@ describe("Files panel open targets", () => {
     expect(read).toHaveBeenCalledOnce();
     expect(watch).toHaveBeenCalledWith(
       expect.objectContaining({
-        watches: [{ root: "workspace", dir: "" }],
+        watches: [{ root: "workspace", dir: "", workspace: "/repo" }],
       }),
     );
 

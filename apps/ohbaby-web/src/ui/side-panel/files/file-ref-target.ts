@@ -2,6 +2,7 @@ import type { FileRoot } from "ohbaby-sdk";
 
 export interface FileRefScope {
   readonly workspaceDirectory: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly sessionRootPath?: string;
 }
 
@@ -10,6 +11,8 @@ export type ResolvedFileRef =
       readonly kind: "in-root";
       readonly root: FileRoot;
       readonly path: string;
+      /** The selected folder an absolute `workspace` path fell in. */
+      readonly workspace?: string;
       readonly line?: number;
     }
   | {
@@ -325,13 +328,25 @@ export function resolveFileRefTarget(
   }
 
   let best:
-    | { readonly root: FileRoot; readonly path: string; readonly depth: number }
+    | {
+        readonly root: FileRoot;
+        readonly path: string;
+        readonly depth: number;
+        readonly workspace?: string;
+      }
     | undefined;
+  // The primary folder first: on a tie (same folder twice) it wins.
   const candidates: readonly {
     readonly root: FileRoot;
     readonly directory: string | null | undefined;
   }[] = [
     { root: "workspace", directory: scope.workspaceDirectory },
+    ...(scope.workspaceDirectory === null
+      ? []
+      : (scope.additionalWorkspaceDirectories ?? []).map((directory) => ({
+          root: "workspace" as const,
+          directory,
+        }))),
     { root: "session", directory: scope.sessionRootPath },
   ];
   for (const candidate of candidates) {
@@ -339,7 +354,15 @@ export function resolveFileRefTarget(
     const match = relativeInsideRoot(parsed, candidate.directory);
     if (!match) continue;
     if (!best || match.depth > best.depth) {
-      best = { root: candidate.root, path: match.path, depth: match.depth };
+      best = {
+        root: candidate.root,
+        path: match.path,
+        depth: match.depth,
+        ...(candidate.root === "workspace" &&
+        candidate.directory !== scope.workspaceDirectory
+          ? { workspace: candidate.directory }
+          : {}),
+      };
     }
   }
   if (best) {
@@ -347,6 +370,7 @@ export function resolveFileRefTarget(
       kind: "in-root",
       root: best.root,
       path: best.path,
+      ...(best.workspace === undefined ? {} : { workspace: best.workspace }),
       ...(parsed.line !== undefined ? { line: parsed.line } : {}),
     };
   }
