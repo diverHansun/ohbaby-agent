@@ -46,7 +46,7 @@ export async function resolveDaemonScope(
 ): Promise<DaemonScope> {
   const workdir = await canonicalDirectory(options.workdir ?? process.cwd());
   const projectRoot = await Project.getProjectRoot(workdir);
-  const scopeRoot = projectRoot
+  const legacyRoot = projectRoot
     ? await canonicalDirectory(projectRoot)
     : workdir;
   const configHome = await canonicalPath(
@@ -56,13 +56,13 @@ export async function resolveDaemonScope(
     }),
   );
   const serverDir = join(configHome, "server");
-  const legacyServerDir = join(scopeRoot, ".ohbaby", "server");
+  const legacyServerDir = join(legacyRoot, ".ohbaby", "server");
 
   return {
     legacyPidFilePath: join(legacyServerDir, "daemon.pid"),
     legacyStateFilePath: join(legacyServerDir, "daemon-state.json"),
     pidFilePath: join(serverDir, "daemon.pid"),
-    scopeRoot,
+    scopeRoot: workdir,
     stateFilePath: join(serverDir, "daemon-state.json"),
   };
 }

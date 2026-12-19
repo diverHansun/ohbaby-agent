@@ -819,7 +819,7 @@ describe("startDaemonServer", () => {
     }
   });
 
-  it("reuses the running server when the workdir resolves to the same git root", async () => {
+  it("reuses the daemon but targets the selected Git subdirectory", async () => {
     vi.resetModules();
     const tempDir = await mkdtemp(join(tmpdir(), "ohbaby-daemon-scope-"));
     const repo = join(tempDir, "repo");
@@ -854,7 +854,10 @@ describe("startDaemonServer", () => {
       });
 
       expect(second.reused).toBe(true);
-      expect(second.scopeRoot).toBe(first.scopeRoot);
+      expect(second.scopeRoot).toBe(await realpath(child));
+      expect(
+        new URLSearchParams(new URL(second.url).hash.slice(1)).get("directory"),
+      ).toBe(second.scopeRoot);
       expect(new URL(second.url).origin).toBe(new URL(first.url).origin);
 
       await first.stop();

@@ -166,8 +166,8 @@ describe("SessionManager", () => {
     expect(session).toEqual({
       id: "session_test_1",
       projectId: "project:D:/repo",
-      workingDirectory: "root:D:/repo",
-      workspaceDirectory: "root:D:/repo",
+      workingDirectory: "D:/repo",
+      workspaceDirectory: "D:/repo",
       title: "Implement daemon",
       agentName: "coder",
       createdAt: 1_000,
@@ -204,8 +204,8 @@ describe("SessionManager", () => {
     expect(session).toEqual({
       id: "root_session",
       projectId: "project:D:/repo",
-      workingDirectory: "root:D:/repo",
-      workspaceDirectory: "root:D:/repo",
+      workingDirectory: "D:/repo",
+      workspaceDirectory: "D:/repo",
       title: "Root",
       agentName: "build",
       createdAt: 1_000,

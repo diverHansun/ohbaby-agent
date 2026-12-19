@@ -290,6 +290,7 @@ describe("moving a session between workspaces", () => {
   });
 
   it("rejects the old workspace and continues the same session in the target", async () => {
+    await mkdir(join(root, ".git"));
     const logA: ProviderLog = { turns: [] };
     const logB: ProviderLog = { turns: [] };
     const clientA = createClient(workspaceA, createLLM({ log: logA }));

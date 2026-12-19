@@ -73,7 +73,8 @@ async function getExistingSession(
 
 function createSessionRecord(input: {
   readonly id: string;
-  readonly project: ProjectInfo;
+  readonly projectId: string;
+  readonly directory: string;
   readonly options: CreateSessionOptions;
   readonly now: number;
   readonly parent?: Session;
@@ -81,15 +82,15 @@ function createSessionRecord(input: {
   // Subagents keep their parent's workspace; the default directory has none.
   const workspaceDirectory = input.parent
     ? input.parent.workspaceDirectory
-    : isDefaultDirectory(input.project.rootPath)
+    : isDefaultDirectory(input.directory)
       ? undefined
-      : input.project.rootPath;
+      : input.directory;
   return {
     id: input.id,
-    projectId: input.project.id,
+    projectId: input.projectId,
     executionMode: input.options.executionMode,
     permissionLevel: input.options.permissionLevel,
-    workingDirectory: input.project.rootPath,
+    workingDirectory: input.directory,
     ...(workspaceDirectory === undefined ? {} : { workspaceDirectory }),
     title: input.options.title ?? defaultTitle(input.now),
     agentName: input.options.agentName ?? DEFAULT_AGENT_NAME,
@@ -129,7 +130,8 @@ export function createSessionManager(
 
     const session = createSessionRecord({
       id: createOptions.id ?? createSessionId(),
-      project,
+      projectId: project.id,
+      directory: parent?.workingDirectory ?? directory,
       options: createOptions,
       now: createdAt,
       parent,
@@ -173,7 +175,7 @@ export function createSessionManager(
             session.stats.messageCount === 0 &&
             (session.executionMode ?? "auto") === "auto" &&
             (session.permissionLevel ?? "default") === "default" &&
-            sameSessionDirectory(session.workingDirectory, project.rootPath),
+            sameSessionDirectory(session.workingDirectory, directory),
         ) ?? null
       );
     },
@@ -288,7 +290,7 @@ export function createSessionManager(
         await options.projectResolver.fromDirectory(workingDirectory);
       const updated = await options.store.recordWorkingDirectory(sessionId, {
         projectId: project.id,
-        workingDirectory: project.rootPath,
+        workingDirectory,
         updatedAt: now(),
       });
       options.bus.publish(SessionEvent.Updated, { session: updated });

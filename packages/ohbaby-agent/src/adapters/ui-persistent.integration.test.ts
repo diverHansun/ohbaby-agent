@@ -18,6 +18,7 @@ import {
   chmod,
   readFile,
   realpath,
+  symlink,
   stat,
   mkdir,
   mkdtemp,
@@ -795,7 +796,7 @@ function withTimeout<T>(
 }
 
 async function tempDir(prefix: string): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), prefix));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), prefix)));
   await mkdir(join(directory, "workspace"), { recursive: true });
   return directory;
 }
@@ -2478,6 +2479,70 @@ describe("createPersistentUiBackendClient", () => {
     } finally {
       closeDatabase();
       await rm(directory, { force: true, recursive: true });
+    }
+  });
+
+  it("resumes the selected Git subdirectory and queued prompt after starting via an alias", async () => {
+    const directory = await tempDir("ohbaby-alias-");
+    const workspace = join(directory, "workspace");
+    const alias = join(directory, "alias");
+    const dbPath = join(directory, "agent.db");
+    await mkdir(join(directory, ".git"));
+    await symlink(
+      workspace,
+      alias,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const client = createPersistentUiBackendClient({
+      dbPath,
+      workdir: alias,
+      llmClient: createFakeLLMClient([
+        { textDelta: "ok", finishReason: "stop" },
+      ]),
+    });
+    try {
+      await client.submitPromptAndWait("hello");
+      const { activeSessionId: sessionId, sessions } =
+        await client.getSnapshot();
+      if (!sessionId) throw new Error("Missing session");
+      expect(sessions.find((s) => s.id === sessionId)?.workingDirectory).toBe(
+        workspace,
+      );
+      const prompts = new DatabasePromptSubmissionStore({
+        ownerId: "dead",
+        ownerPid: 2147483647,
+      });
+      await prompts.accept({
+        promptId: "queued-alias",
+        clientRequestId: "queued-alias",
+        scopeKey: workspace,
+        sessionId,
+        text: "stay queued",
+        userMessageId: "alias-user",
+        maxQueuedPrompts: 100,
+      });
+      await client.dispose();
+      closeDatabase();
+      const restored = createPersistentUiBackendClient({
+        dbPath,
+        workdir: workspace,
+        llmClient: createFakeLLMClient([]),
+        startupSessionMode: { type: "continue" },
+      });
+      try {
+        expect((await restored.getSnapshot()).activeSessionId).toBe(sessionId);
+        await restored.initializeSession(sessionId);
+        expect(
+          (await restored.getSessionView?.({ sessionId }))?.prompts.some(
+            (p) => p.promptId === "queued-alias",
+          ),
+        ).toBe(true);
+      } finally {
+        await restored.dispose();
+      }
+    } finally {
+      closeDatabase();
+      await rm(directory, { recursive: true, force: true });
     }
   });
 
