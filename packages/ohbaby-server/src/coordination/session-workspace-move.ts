@@ -1,5 +1,7 @@
+import { relative } from "node:path";
 import {
   SessionWorkspaceMoveError,
+  WorkspaceScopeError,
   normalizeWorkspaceSelection,
   type SessionWorkspaceUpdate,
   type CoreSession,
@@ -69,11 +71,31 @@ export async function moveSessionWorkspace(
   requested: SessionWorkspaceUpdate,
 ): Promise<CoreSession> {
   const replace = typeof requested === "object" && requested !== null;
+  const saved = deps.catalog.get(sessionId);
+  const selected = saved?.workspaceDirectory
+    ? [
+        saved.workspaceDirectory,
+        ...(saved.additionalWorkspaceDirectories ?? []),
+      ]
+    : [];
   const selection = await normalizeWorkspaceSelection(
     replace
       ? requested
       : { workspaceDirectory: requested, additionalWorkspaceDirectories: [] },
-    deps.resolveScope,
+    async (directory) => {
+      const resolved = await deps.resolveScope(directory);
+      // A new alias is a choice; a saved real path must still name itself.
+      if (
+        relative(directory, resolved) !== "" &&
+        selected.some((root) => relative(root, directory) === "")
+      ) {
+        throw new WorkspaceScopeError(
+          "directory-unavailable",
+          `Saved workspace now points to a different directory: ${directory}`,
+        );
+      }
+      return resolved;
+    },
     deps.isDefaultDirectory,
   );
   const primary = selection.workspaceDirectory;
@@ -83,7 +105,7 @@ export async function moveSessionWorkspace(
     let leaveTo: string | undefined;
     if (primary === null && session) {
       const reachable = await deps.resolveScope(session.workingDirectory).then(
-        () => true,
+        (resolved) => relative(session.workingDirectory, resolved) === "",
         () => false,
       );
       if (!reachable) leaveTo = await deps.defaultDirectory();
