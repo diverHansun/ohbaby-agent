@@ -3,7 +3,7 @@
  * Kept beside model-idle.e2e.test.ts so both use the existing E2E runner.
  */
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -94,7 +94,7 @@ async function withDaemon(
       client,
       events,
       persistence: createSqliteGoalPersistence(getDatabase()),
-      workdir,
+      workdir: await realpath(workdir),
       reconnect: () => {
         const reconnected = createRemoteUiBackendClient({
           authToken,
