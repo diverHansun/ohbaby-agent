@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   stat,
   rm,
   symlink,
@@ -9292,7 +9293,7 @@ describe("createInProcessUiBackendClient", () => {
       const client = createInProcessUiBackendClient({ [option]: "." });
       try {
         expect((await client.createSession()).workingDirectory).toBe(
-          process.cwd(),
+          await realpath(process.cwd()),
         );
         expect(discover).not.toHaveBeenCalled();
       } finally {
@@ -9311,10 +9312,12 @@ describe("createInProcessUiBackendClient", () => {
       await mkdir(join(directory, ".git"));
       const child = join(directory, "child");
       await mkdir(child);
-      expect((await client.createSession()).workingDirectory).toBe(original);
+      expect((await client.createSession()).workingDirectory).toBe(
+        await realpath(original),
+      );
       process.chdir(child);
       expect((await client.createSession()).workingDirectory).toBe(
-        process.cwd(),
+        await realpath(child),
       );
       expect(discover).not.toHaveBeenCalled();
     } finally {
