@@ -418,7 +418,11 @@ describe("global single serve across real processes", () => {
         },
       });
       const url = new URL((await waitForReady(child)).url);
-      const open = (endpoint: URL, directory: string, sessionId?: string) =>
+      const open = (
+        endpoint: URL,
+        directory: string,
+        sessionId?: string,
+      ): ReturnType<typeof createRemoteUiBackendClient> =>
         createRemoteUiBackendClient({
           authToken: common.authToken,
           directory,

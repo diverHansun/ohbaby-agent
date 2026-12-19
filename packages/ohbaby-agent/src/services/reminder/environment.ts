@@ -1,8 +1,10 @@
-import { sameSessionDirectory } from "../session/working-directory.js";
 import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { canonicalizeResourcePath } from "../../utils/path-canonicalize.js";
+import {
+  canonicalizeResourcePath,
+  pathKey,
+} from "../../utils/path-canonicalize.js";
 import {
   sanitizeReminderLine,
   type ReminderBody,
@@ -35,7 +37,7 @@ function workspaceLines(
   if (!selected) return [cwd];
   const [primary, ...additional] = selected;
   if (!primary) return [cwd, "No workspace bound."];
-  const current = sameSessionDirectory(primary, directory);
+  const current = pathKey(primary) === pathKey(directory);
   const lines = current
     ? [cwd + " (primary)"]
     : [
