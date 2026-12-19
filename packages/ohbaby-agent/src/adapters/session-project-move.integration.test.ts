@@ -1,4 +1,3 @@
-import { writeSessionWorkspaceBinding } from "../services/session/database-store.js";
 import {
   mkdir,
   mkdtemp,
@@ -38,6 +37,7 @@ const TITLE_MARKER =
 
 interface ProviderLog {
   readonly turns: string[];
+  readonly tools?: string[][];
 }
 
 interface ToolCall {
@@ -71,6 +71,8 @@ function createLLM(input: {
           .join("\n");
         const isTitle = all.includes(TITLE_MARKER);
         if (!isTitle) input.log.turns.push(all);
+        if (request.purpose === "agent-step")
+          input.log.tools?.push(request.tools?.map((tool) => tool.name) ?? []);
         const block =
           !isTitle &&
           input.blockOn !== undefined &&
@@ -188,17 +190,31 @@ describe("moving a session between workspaces", () => {
         approvals++;
         void client.respondPermission(event.request.id, { choiceId: "reject" });
       });
-      await client.submitPromptAndWait("scratch check", { sessionId });
+      const { prompt } = await client.submitPromptAndWait("scratch check", {
+        sessionId,
+      });
       expect(approvals).toBe(0);
       expect(await readFile(join(scratch, "note.txt"), "utf8")).toBe("scratch");
       expect(log.turns.at(-1)).toContain("scratch-npm-passed");
+      const target = { sessionId, promptId: prompt.promptId };
+      const preview = await client.previewRewind(target);
+      expect(preview.unavailable).toEqual([]);
+      await client.rewindSession({
+        ...target,
+        files: "restore",
+        planHash: preview.planHash,
+      });
+      await expect(readFile(join(scratch, "note.txt"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(approvals).toBe(0);
     },
   );
 
   it.skipIf(process.platform === "win32")(
     "S3-12/13/15 keeps additional directories out of instructions and checks current grants at rewind",
     async () => {
-      const log: ProviderLog = { turns: [] };
+      const log: ProviderLog = { turns: [], tools: [] };
       await writeFile(
         join(workspaceA, "AGENTS.md"),
         "instructions-for-primary-A",
@@ -209,10 +225,8 @@ describe("moving a session between workspaces", () => {
       );
       const note = join(workspaceB, "note.txt");
       await writeFile(note, "original");
-      const tools = [
-        { name: "bash", args: { command: "pwd", cwd: workspaceB } },
-        { name: "write", args: { file_path: note, content: "revised" } },
-      ];
+      const outside = join(root, "outside.txt");
+      const tools: ToolCall[] = [];
       const client = createClient(
         workspaceA,
         createLLM({ log, nextTool: () => tools.shift() }),
@@ -221,30 +235,47 @@ describe("moving a session between workspaces", () => {
       const second = createClient(workspaceB, createLLM({ log: secondLog }));
       const other = await second.createSession();
       const { id: sessionId } = await client.createSession();
-      const select = (additional: string[]): void => {
-        writeSessionWorkspaceBinding(
-          getDatabase(),
-          sessionId,
-          {
+      const select = (
+        additional: string[],
+      ): ReturnType<typeof commitSessionWorkspaceMove> =>
+        commitSessionWorkspaceMove(
+          planSessionWorkspaceMove(sessionId, {
             workspaceDirectory: workspaceA,
             additionalWorkspaceDirectories: additional,
-          },
-          Date.now(),
+          }),
         );
-      };
-      select([workspaceB]);
-      client.subscribePermissionEvents((event) => {
-        if (event.type === "permission.requested")
-          void client.respondPermission(event.request.id, {
-            choiceId: "reject",
-          });
+      await client.submitPromptAndWait("before adding B", { sessionId });
+      expect(log.turns[0]).toContain("instructions-for-primary-A");
+      expect(log.turns[0]).not.toContain(workspaceB + " (additional)");
+      await select([workspaceB]);
+      const approvals: string[] = [];
+      second.subscribePermissionEvents((event) => {
+        if (event.type === "permission.requested") approvals.push("B");
       });
+      client.subscribePermissionEvents((event) => {
+        if (event.type !== "permission.requested") return;
+        approvals.push("A");
+        void client.respondPermission(event.request.id, {
+          choiceId: "reject",
+        });
+      });
+      tools.push(
+        { name: "bash", args: { command: "pwd", cwd: workspaceB } },
+        { name: "write", args: { file_path: note, content: "revised" } },
+        {
+          name: "bash",
+          args: { command: "echo review > ../outside.txt", cwd: workspaceB },
+        },
+      );
       const { prompt } = await client.submitPromptAndWait(
         "check both directories",
         { sessionId },
       );
-      expect(log.turns[0]).toContain("instructions-for-primary-A");
-      expect(log.turns[0]).toContain(workspaceB + " (additional)");
+      expect(log.tools?.[0]).toContain("bash");
+      expect(log.tools?.[1]).toEqual(log.tools?.[0]);
+      expect(log.turns[1]).toContain(workspaceB + " (additional)");
+      expect(approvals).toEqual(["A"]);
+      await expect(readFile(outside)).rejects.toMatchObject({ code: "ENOENT" });
       expect(log.turns.join("\n")).not.toContain(
         "instructions-for-secondary-B",
       );
@@ -265,7 +296,7 @@ describe("moving a session between workspaces", () => {
         sessionId,
         revision: result.undoRewindRevision,
       });
-      select([]);
+      await select([]);
       expect((await client.previewRewind(target)).unavailable).toMatchObject([
         { path: note, reason: "unreadable" },
       ]);

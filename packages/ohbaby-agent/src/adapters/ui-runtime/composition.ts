@@ -21,11 +21,7 @@ import {
 import path from "node:path";
 import { createSessionWorkspaces } from "./session-workspaces.js";
 import { readSessionRow } from "../../services/session/database-store.js";
-import { sessionTargetWorkingDirectory } from "../../services/session/working-directory.js";
-import {
-  sessionExecutionTarget,
-  resolveSessionOwnerId,
-} from "../../paths/execution-directory.js";
+import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
 import {
   ensureSessionStorage,
   resolveSessionStorageRoot,
@@ -1934,20 +1930,9 @@ export async function createUiRuntimeComposition(
       workdir,
       file,
     ): Promise<"inside" | "outside" | "denied"> {
-      // Rewind targets root sessions while idle. A retained execution directory
-      // after Move(null) cannot provide workspace access on its own.
-      const owner = sessionDb && readSessionRow(sessionDb, sessionId);
-      const scratch =
-        owner &&
-        sessionExecutionTarget(
-          sessionId,
-          sessionTargetWorkingDirectory(owner),
-          owner.workspaceDirectory,
-        ).useScratch;
-      const roots =
-        workspaces && !scratch
-          ? workspaces.selected(sessionId)
-          : [await verifyWorkdir(workdir, localPathQueries)];
+      const roots = workspaces
+        ? await workspaces.forRewind(sessionId)
+        : [await verifyWorkdir(workdir, localPathQueries)];
       const outside = !roots.some((root) => containsOrEqualPath(root, file));
       return restoreAccess(options.permissionState, sessionId, file, outside);
     },

@@ -1,3 +1,4 @@
+import type { ToolExecutionEnvironment } from "../execution/types.js";
 import { createSessionWorkspaces } from "../adapters/ui-runtime/session-workspaces.js";
 import { InMemoryShellJobStore } from "../shell-jobs/store.js";
 import {
@@ -8,8 +9,11 @@ import {
 import {
   createDatabaseSessionStore,
   readSessionRow,
-  writeSessionWorkspaceBinding,
 } from "../services/session/database-store.js";
+import {
+  planSessionWorkspaceMove,
+  commitSessionWorkspaceMove,
+} from "../services/session/workspace-move.js";
 import { createSessionManager } from "../services/session/manager.js";
 import { ShellJobRegistry } from "../shell-jobs/registry.js";
 import fs from "node:fs/promises";
@@ -63,7 +67,10 @@ describe("file tools scheduler integration", () => {
     );
   });
 
-  async function sessionSelection() {
+  async function sessionSelection(): Promise<{
+    environment(id: string): Promise<ToolExecutionEnvironment>;
+    select(primary?: string, ...additional: string[]): Promise<void>;
+  }> {
     initDatabase({ dbPath: path.join(tempRoot, "sessions.db") });
     const db = getDatabase();
     const manager = createSessionManager({
@@ -90,19 +97,23 @@ describe("file tools scheduler integration", () => {
     );
     const access = createSessionWorkspaces((id) => readSessionRow(db, id));
     return {
-      environment: async (id: string) => ({
+      environment: async (id: string): Promise<ToolExecutionEnvironment> => ({
         ...createHostLocalEnvironment(tempRoot),
         workspaces: await access.bind(id),
       }),
-      select(
+      async select(
         workspaceDirectory?: string,
         ...additionalWorkspaceDirectories: string[]
-      ): void {
-        writeSessionWorkspaceBinding(
+      ): Promise<void> {
+        await commitSessionWorkspaceMove(
+          planSessionWorkspaceMove(
+            "root",
+            workspaceDirectory
+              ? { workspaceDirectory, additionalWorkspaceDirectories }
+              : null,
+            db,
+          ),
           db,
-          "root",
-          { workspaceDirectory, additionalWorkspaceDirectories },
-          Date.now(),
         );
       },
     };
@@ -377,7 +388,7 @@ describe("file tools scheduler integration", () => {
       }))
         scheduler.register(tool);
       const selection = await sessionSelection();
-      selection.select(tempRoot, outsideRoot);
+      await selection.select(tempRoot, outsideRoot);
       const environment = await selection.environment("root");
       const childEnvironment = await selection.environment("child");
       const script = path.join(outsideRoot, "test.sh");
@@ -390,7 +401,7 @@ describe("file tools scheduler integration", () => {
         toolName: string,
         params: Record<string, unknown>,
         child = false,
-      ) =>
+      ): ReturnType<ToolSchedulerInstance["execute"]> =>
         scheduler.execute({
           environment: child ? childEnvironment : environment,
           sessionId: child ? "child" : "root",
@@ -417,7 +428,7 @@ describe("file tools scheduler integration", () => {
           workspaceKey: tempRoot,
           cwd: outsideRoot,
         });
-        selection.select(tempRoot);
+        await selection.select(tempRoot);
         expect(environment.workdir).toBe(tempRoot);
         await vi.waitFor(async () => {
           expect(
@@ -501,7 +512,7 @@ describe("file tools scheduler integration", () => {
       });
       for (const tool of createBuiltinTools()) scheduler.register(tool);
       const selection = await sessionSelection();
-      selection.select(tempRoot, outsideRoot);
+      await selection.select(tempRoot, outsideRoot);
       const environment = await selection.environment("root");
       const run = (toolName: string, params: Record<string, unknown>) =>
         scheduler.execute({
@@ -536,7 +547,7 @@ describe("file tools scheduler integration", () => {
       expect(ask).not.toHaveBeenCalled();
       expect(review).not.toHaveBeenCalled();
       expect(environment.workdir).toBe(tempRoot);
-      selection.select(tempRoot);
+      await selection.select(tempRoot);
       const file_path = path.join(outsideRoot, "same.txt");
       expect((await run("read", { file_path })).status).toBe("success");
       expect((await run("write", { file_path, content: "no" })).status).toBe(
@@ -566,32 +577,37 @@ describe("file tools scheduler integration", () => {
     const calls = await Promise.all(
       ["root", "child", "side", "other"].map(async (sessionId) => {
         const environment = await selection.environment(sessionId);
-        return (dir: string) =>
+        return (
+          dir: string,
+          toolName = "write",
+        ): ReturnType<ToolSchedulerInstance["execute"]> =>
           scheduler.execute({
             environment,
             sessionId,
             runId: "r",
             messageId: "m",
             callId: String(++serial),
-            toolName: "write",
+            toolName,
             params: {
               file_path: path.join(dir, sessionId + ".txt"),
-              content: String(serial),
+              ...(toolName === "write" ? { content: String(serial) } : {}),
             },
           });
       }),
     );
-    selection.select(tempRoot, outsideRoot, nested);
+    await selection.select(tempRoot, outsideRoot, nested);
     for (const write of calls.slice(0, 3))
       expect((await write(outsideRoot)).status).toBe("success");
     expect((await calls[3](outsideRoot)).status).toBe("rejected");
-    selection.select(tempRoot, nested);
+    await selection.select(tempRoot, nested);
     for (const write of calls.slice(0, 3))
       expect((await write(outsideRoot)).status).toBe("rejected");
     expect((await calls[0](nested)).status).toBe("success");
-    selection.select(tempRoot, outsideRoot);
+    await selection.select(tempRoot, outsideRoot);
     expect((await calls[0](nested)).status).toBe("success");
-    selection.select();
+    await fs.writeFile(path.join(tempRoot, "root.txt"), "before");
+    await selection.select();
+    expect((await calls[0](tempRoot, "read")).output).toContain("before");
     expect((await calls[0](tempRoot)).status).toBe("rejected");
     expect((await calls[3](tempRoot)).status).toBe("success");
   });
@@ -624,7 +640,7 @@ describe("file tools scheduler integration", () => {
       });
       for (const tool of createBuiltinTools()) scheduler.register(tool);
       const selection = await sessionSelection();
-      selection.select(tempRoot, outsideRoot);
+      await selection.select(tempRoot, outsideRoot);
       const environment = await selection.environment("root");
       const target = path.join(outsideRoot, "test");
       const request = {
@@ -646,7 +662,7 @@ describe("file tools scheduler integration", () => {
           params: { file_path: target, content: "second" },
         });
         await waiting;
-        selection.select(tempRoot);
+        await selection.select(tempRoot);
       });
       expect((await execution).status).toBe(
         answer === "reject" ? "rejected" : "success",
