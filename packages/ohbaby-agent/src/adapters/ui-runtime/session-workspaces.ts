@@ -22,12 +22,15 @@ type WorkspaceSession = Pick<
 >;
 
 interface SessionWorkspaces {
-  forRewind(sessionId: string): Promise<readonly string[]>;
-  forReminder(sessionId: string, ownerId?: string): Promise<readonly string[]>;
-  bind(
+  readonly forRewind: (sessionId: string) => Promise<readonly string[]>;
+  readonly forReminder: (
+    sessionId: string,
+    ownerId?: string,
+  ) => Promise<readonly string[]>;
+  readonly bind: (
     sessionId: string,
     scratch?: string,
-  ): Promise<NonNullable<ToolExecutionEnvironment["workspaces"]>>;
+  ) => Promise<NonNullable<ToolExecutionEnvironment["workspaces"]>>;
 }
 
 /** Resolve ancestry once per run; never freeze directory grants in a run snapshot. */
