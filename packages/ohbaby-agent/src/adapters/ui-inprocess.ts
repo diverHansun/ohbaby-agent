@@ -514,6 +514,10 @@ export interface InProcessUiBackendOptions {
   readonly reminderEmptySampleStore?: import("../services/reminder/empty-sample-store.js").ReminderEmptySampleStore;
   readonly subagentExecutionStore?: import("../agents/index.js").SubagentExecutionStore;
   readonly shellJobStore?: import("../shell-jobs/store.js").ShellJobStore;
+  readonly daemonJobOwners?: Map<
+    string,
+    import("../shell-jobs/registry.js").ShellJobRegistry
+  >;
   readonly subagentOwnerId?: string;
   readonly subagentOwnerPid?: number;
   readonly workdir?: string;
@@ -1492,6 +1496,7 @@ export function createInProcessUiBackendClient(
         subagentExecutionStore,
         reminderEmptySampleStore: options.reminderEmptySampleStore,
         shellJobStore,
+        daemonJobOwners: options.daemonJobOwners,
         shellAdmission: (owner) =>
           !shellAdmissionFences.has(owner.sessionId) &&
           !shellAdmissionFences.has(owner.rootSessionId ?? owner.sessionId) &&

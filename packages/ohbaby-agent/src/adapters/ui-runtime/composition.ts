@@ -276,6 +276,7 @@ export interface UiRuntimeCompositionOptions {
     owner: import("../../core/tool-scheduler/types.js").ToolExecutionOwner,
   ) => boolean;
   readonly shellJobStore?: import("../../shell-jobs/store.js").ShellJobStore;
+  readonly daemonJobOwners?: Map<string, ShellJobRegistry>;
   readonly currentRunInputStore?: CurrentRunInputStore;
   readonly subagentOwnerId?: string;
   readonly subagentOwnerPid?: number;
@@ -972,6 +973,7 @@ export async function createUiRuntimeComposition(
     : undefined;
   const shellJobRegistry: ShellJobRegistry = new ShellJobRegistry({
     recovery: shellRecovery,
+    daemonJobOwners: options.daemonJobOwners,
     admitsOwner: (owner) =>
       runManager.admitsTool(owner) && (options.shellAdmission?.(owner) ?? true),
     backgroundLimit: (owner) =>
@@ -2158,10 +2160,13 @@ export async function createUiRuntimeComposition(
     refreshShellRoot: (rootSessionId) =>
       shellJobRegistry.refreshRoot(rootSessionId),
     async shellJobManagement(row) {
-      let manageable = false;
+      const peer = shellJobRegistry.livePeer(row);
+      let manageable = !!peer;
       try {
-        await shellRecovery?.assertCanManage(row.jobId);
-        manageable = !!shellRecovery;
+        if (!peer && shellRecovery) {
+          await shellRecovery.assertCanManage(row.jobId);
+          manageable = true;
+        }
       } catch (error) {
         if (
           !(
@@ -2174,7 +2179,8 @@ export async function createUiRuntimeComposition(
         // Foreign or unverifiable owner remains read-only.
       }
       return {
-        managedByCurrentBackend: row.ownerId === options.subagentOwnerId,
+        managedByCurrentBackend:
+          !!peer || row.ownerId === options.subagentOwnerId,
         canStop:
           manageable &&
           row.cleanup !== "confirmed" &&

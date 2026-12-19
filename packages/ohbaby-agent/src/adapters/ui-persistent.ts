@@ -1030,6 +1030,7 @@ export function createPersistentUiBackendClient(
     reminderEmptySampleStore: new DatabaseReminderEmptySampleStore(db),
     subagentExecutionStore,
     shellJobStore,
+    daemonJobOwners: options.daemonJobOwners,
     subagentOwnerId: backendOwnerId,
     subagentOwnerPid: process.pid,
     workdir: projectRoot,
