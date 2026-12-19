@@ -30,6 +30,7 @@ export interface SessionRow {
   readonly project_id: string;
   readonly working_directory: string;
   readonly workspace_directory: string | null;
+  readonly additional_workspace_directories: string | null;
   readonly pending_working_directory: string | null;
   readonly agent: string | null;
   readonly parent_id: string | null;
@@ -82,9 +83,19 @@ export function listKnownSessionWorkingDirectories(
   return [...workingDirectories.values()];
 }
 
+function encodeAdditionalWorkspaces(
+  binding: SessionWorkspaceBinding,
+): string | null {
+  return binding.workspaceDirectory &&
+    binding.additionalWorkspaceDirectories?.length
+    ? JSON.stringify(binding.additionalWorkspaceDirectories)
+    : null;
+}
+
 export interface SessionWorkspaceBinding {
   /** Sidebar workspace; undefined removes the session from every workspace. */
   readonly workspaceDirectory?: string;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   /** Next-turn execution directory; undefined cancels a pending change. */
   readonly pendingWorkingDirectory?: string;
 }
@@ -108,11 +119,12 @@ export function writeSessionWorkspaceBinding(
   const result = db
     .prepare(
       `UPDATE ${schema.session.tableName}
-       SET workspace_directory = ?, pending_working_directory = ?, updated_at = ?
+       SET workspace_directory = ?, additional_workspace_directories = ?, pending_working_directory = ?, updated_at = ?
        WHERE id = ?`,
     )
     .run(
       binding.workspaceDirectory ?? null,
+      encodeAdditionalWorkspaces(binding),
       binding.pendingWorkingDirectory ?? null,
       updatedAt,
       sessionId,
@@ -145,7 +157,7 @@ export function clearDefaultDirectoryWorkspaceBindings(
     changed += db
       .prepare(
         `UPDATE ${schema.session.tableName}
-         SET workspace_directory = NULL WHERE workspace_directory = ?`,
+         SET workspace_directory = NULL, additional_workspace_directories = NULL WHERE workspace_directory = ?`,
       )
       .run(directory).changes;
   }
@@ -227,6 +239,13 @@ export function rowToSession(row: SessionRow): Session {
     ...(row.workspace_directory === null
       ? {}
       : { workspaceDirectory: row.workspace_directory }),
+    ...(row.workspace_directory && row.additional_workspace_directories
+      ? {
+          additionalWorkspaceDirectories: JSON.parse(
+            row.additional_workspace_directories,
+          ) as string[],
+        }
+      : {}),
     ...(row.pending_working_directory === null
       ? {}
       : { pendingWorkingDirectory: row.pending_working_directory }),
@@ -283,13 +302,14 @@ export function createDatabaseSessionStore(
     try {
       db.prepare(
         `INSERT INTO ${schema.session.tableName}
-          (id, project_id, working_directory, workspace_directory, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, project_id, working_directory, workspace_directory, additional_workspace_directories, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         session.id,
         session.projectId,
         session.workingDirectory,
         session.workspaceDirectory ?? null,
+        encodeAdditionalWorkspaces(session),
         session.pendingWorkingDirectory ?? null,
         session.agentName,
         session.parentId ?? null,
@@ -312,7 +332,7 @@ export function createDatabaseSessionStore(
   function writeRow(session: Session): void {
     db.prepare(
       `UPDATE ${schema.session.tableName}
-       SET project_id = ?, working_directory = ?, workspace_directory = ?, pending_working_directory = ?,
+       SET project_id = ?, working_directory = ?, workspace_directory = ?, additional_workspace_directories = ?, pending_working_directory = ?,
            agent = ?, parent_id = ?, title = ?, status = ?,
            created_at = ?, updated_at = ?, message_count = ?, last_message_at = ?, data = ?
        WHERE id = ?`,
@@ -320,6 +340,7 @@ export function createDatabaseSessionStore(
       session.projectId,
       session.workingDirectory,
       session.workspaceDirectory ?? null,
+      encodeAdditionalWorkspaces(session),
       session.pendingWorkingDirectory ?? null,
       session.agentName,
       session.parentId ?? null,
@@ -337,12 +358,13 @@ export function createDatabaseSessionStore(
   function upsertRow(session: Session): void {
     db.prepare(
       `INSERT INTO ${schema.session.tableName}
-        (id, project_id, working_directory, workspace_directory, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, project_id, working_directory, workspace_directory, additional_workspace_directories, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
         project_id = excluded.project_id,
         working_directory = excluded.working_directory,
         workspace_directory = excluded.workspace_directory,
+        additional_workspace_directories = excluded.additional_workspace_directories,
         pending_working_directory = excluded.pending_working_directory,
         agent = excluded.agent,
         parent_id = excluded.parent_id,
@@ -358,6 +380,7 @@ export function createDatabaseSessionStore(
       session.projectId,
       session.workingDirectory,
       session.workspaceDirectory ?? null,
+      encodeAdditionalWorkspaces(session),
       session.pendingWorkingDirectory ?? null,
       session.agentName,
       session.parentId ?? null,

@@ -10,6 +10,8 @@ import { closeDatabase, getDatabase, initDatabase } from "../database/index.js";
 import { INITIAL_MIGRATIONS } from "../database/migrations.js";
 import {
   createDatabaseSessionStore,
+  clearDefaultDirectoryWorkspaceBindings,
+  listKnownSessionWorkingDirectories,
   readSessionRow,
   writeSessionWorkspaceBinding,
 } from "./database-store.js";
@@ -103,6 +105,53 @@ describe("session project binding", () => {
     expect(readSessionRow(getDatabase(), chat.id)?.workspaceDirectory).toBe(
       undefined,
     );
+  });
+
+  it("persists additional directories without indexing them or copying grants to children", async () => {
+    const db = getDatabase();
+    const root = await manager.create("/repo/a", {
+      additionalWorkspaceDirectories: ["/repo/b", "/repo/c"],
+    });
+    await manager.update(root.id, { title: "edited" });
+    await manager.recordWorkingDirectory(root.id, "/repo/a");
+    expect(
+      (await manager.get(root.id))?.additionalWorkspaceDirectories,
+    ).toEqual(["/repo/b", "/repo/c"]);
+    const child = await manager.create("/repo/a", { parentId: root.id });
+    expect(child.additionalWorkspaceDirectories).toBeUndefined();
+    expect(listKnownSessionWorkingDirectories(db)).toEqual(["/repo/a"]);
+    expect(clearDefaultDirectoryWorkspaceBindings(db, ["/repo/a"])).toBe(2);
+    expect(
+      db
+        .prepare(
+          "SELECT workspace_directory, additional_workspace_directories FROM session WHERE id = ?",
+        )
+        .get(root.id),
+    ).toEqual({
+      workspace_directory: null,
+      additional_workspace_directories: null,
+    });
+  });
+
+  it("opens pre-037 sessions without inventing extra directories", () => {
+    closeDatabase();
+    const dbPath = join(root, "036.db");
+    initDatabase({
+      dbPath,
+      migrations: INITIAL_MIGRATIONS.filter((m) => m.version < "037"),
+    });
+    getDatabase()
+      .prepare(
+        `INSERT INTO session
+      (id, project_id, working_directory, workspace_directory, status, created_at, updated_at)
+      VALUES ('legacy','global','/repo/a','/repo/a','active',1,1)`,
+      )
+      .run();
+    closeDatabase();
+    initDatabase({ dbPath });
+    const session = readSessionRow(getDatabase(), "legacy");
+    expect(session?.workspaceDirectory).toBe("/repo/a");
+    expect(session?.additionalWorkspaceDirectories ?? []).toEqual([]);
   });
 
   it("backfills existing sessions once and keeps a later removal", () => {
