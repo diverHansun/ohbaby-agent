@@ -454,13 +454,15 @@ describe("ShellJobRegistry", () => {
       ShellJobRegistryOptions["daemonJobOwners"]
     > = new Map();
     const child = new FakeChild();
-    const killTree = vi.fn((): void => child.emitExit(null, "SIGTERM"));
+    const killTree = vi.fn((): void => {
+      child.emitExit(null, "SIGTERM");
+    });
     const owner = new ShellJobRegistry({
       store,
       ownerId: "a",
       daemonJobOwners,
       killTree,
-      probeTree: () => child.treeState,
+      probeTree: (): typeof child.treeState => child.treeState,
     });
     const peer = new ShellJobRegistry({
       store,
@@ -511,7 +513,9 @@ describe("ShellJobRegistry", () => {
         stopResult: "requested",
       });
       expect(killTree).toHaveBeenCalledOnce();
-      await vi.waitFor(() => expect(daemonJobOwners.size).toBe(0));
+      await vi.waitFor(() => {
+        expect(daemonJobOwners.size).toBe(0);
+      });
       expect(store.get(jobId)?.ownerId).toBe("a");
     } finally {
       await Promise.all([peer.dispose(), owner.dispose(), foreign.dispose()]);
