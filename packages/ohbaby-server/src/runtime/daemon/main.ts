@@ -534,8 +534,12 @@ async function startFreshDaemon(input: {
         input.options.llmClient === undefined
           ? new AbortController()
           : undefined;
+      const daemonJobOwners: NonNullable<
+        PersistentUiBackendOptions["daemonJobOwners"]
+      > = new Map();
       const createBackend = (workdir: string): PersistentUiBackendClient =>
         createPersistentUiBackendClient({
+          daemonJobOwners,
           ...(input.options.dbPath === undefined
             ? {}
             : { dbPath: input.options.dbPath }),
