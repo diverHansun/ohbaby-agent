@@ -158,6 +158,8 @@ export class ClientSync {
   private connectPromise: Promise<void> | undefined;
   private connected = false;
   private closedValue = false;
+  private markRegistered: () => void = () => undefined;
+  private readonly registration: Promise<void>;
 
   constructor(input: {
     readonly config: OhbabyBootstrapConfig;
@@ -172,6 +174,18 @@ export class ClientSync {
     this.http = input.http;
     this.store = input.store;
     this.hooks = input.hooks;
+    this.registration = new Promise((resolve, reject) => {
+      this.markRegistered = resolve;
+      this.signal.addEventListener(
+        "abort",
+        () => {
+          reject(this.signal.reason as Error);
+        },
+        { once: true },
+      );
+    });
+    // Closing with nobody waiting is not an error.
+    this.registration.catch(() => undefined);
     this.restartReload =
       input.autoReloadOnRestart === true
         ? {}
@@ -258,6 +272,15 @@ export class ClientSync {
     return ++this.modelTicketValue;
   }
 
+  /**
+   * Settles once the server knows this client; it refuses client-scoped reads
+   * before that. The page shows a new client while it still connects, so what
+   * mounts with it waits here. Closing the client rejects.
+   */
+  whenRegistered(): Promise<void> {
+    return this.registration;
+  }
+
   async connect(): Promise<void> {
     if (this.closedValue) {
       return;
@@ -302,6 +325,7 @@ export class ClientSync {
         );
       }
       if (this.isClosed()) return;
+      this.markRegistered();
       this.store.setSessionSettingsSupported(
         registration.sessionSettings === true,
         registration.autoReview === true,
@@ -434,10 +458,12 @@ export class ClientSync {
     const scope = this.scopeTicketValue;
     if (this.modelRead?.scope === scope) return this.modelRead.promise;
     const ticket = this.nextModelTicket();
-    const promise = this.http
-      .getCurrentModel({
-        signal: this.lifecycleController.signal,
-      })
+    const promise = this.whenRegistered()
+      .then(() =>
+        this.http.getCurrentModel({
+          signal: this.lifecycleController.signal,
+        }),
+      )
       .then(({ model }) => {
         if (
           !this.closedValue &&

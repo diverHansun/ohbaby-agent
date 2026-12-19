@@ -280,3 +280,22 @@ describe("file-ref-target", () => {
     });
   });
 });
+
+it("sends an absolute path to the deepest selected folder that holds it", () => {
+  const scope = {
+    workspaceDirectory: "/w/a",
+    additionalWorkspaceDirectories: ["/w/b", "/w/a/packages/sdk"],
+  };
+  expect(resolveFileRefTarget("/w/b/src/x.ts", scope)).toMatchObject({
+    root: "workspace",
+    workspace: "/w/b",
+    path: "src/x.ts",
+  });
+  expect(resolveFileRefTarget("/w/a/packages/sdk/x.ts", scope)).toMatchObject({
+    workspace: "/w/a/packages/sdk",
+    path: "x.ts",
+  });
+  expect(resolveFileRefTarget("/w/a/x.ts", scope)).not.toHaveProperty(
+    "workspace",
+  );
+});

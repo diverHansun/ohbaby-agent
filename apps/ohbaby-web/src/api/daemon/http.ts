@@ -82,10 +82,18 @@ import type {
 } from "ohbaby-sdk";
 import type { FileRequest } from "./session-files.js";
 
-type FileAddress = Pick<FileRequest, "root" | "path">;
+type FileAddress = Pick<FileRequest, "root" | "path" | "workspace">;
 
-function fileAddress({ root, path }: FileAddress): Record<string, string> {
-  return root === "host" ? { absolutePath: path } : { root, path };
+/** `workspace` names a selected folder and applies only to `root=workspace`. */
+function fileAddress({
+  root,
+  path,
+  workspace,
+}: FileAddress): Record<string, string> {
+  if (root === "host") return { absolutePath: path };
+  return root === "workspace" && workspace !== undefined
+    ? { root, path, workspace }
+    : { root, path };
 }
 
 export interface DaemonHttpClientOptions {
@@ -349,12 +357,15 @@ export class DaemonHttpClient {
     input: UiSessionScope & {
       readonly root: FileRoot;
       readonly dir: string;
+      readonly workspace?: string;
       readonly fileGeneration: string;
     },
   ): Promise<OkResponse & DirectoryListing> {
     const query = scopeQuery(input);
     query.set("root", input.root);
     query.set("dir", input.dir);
+    if (input.root === "workspace" && input.workspace !== undefined)
+      query.set("workspace", input.workspace);
     query.set("fileGeneration", input.fileGeneration);
     return this.request(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files?${query}`,

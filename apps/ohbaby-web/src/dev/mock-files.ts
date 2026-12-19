@@ -266,6 +266,13 @@ function findNode(root: PreviewRoot, path: string): MockNode | undefined {
 
 /** The mock has no daemon; one workspace tree and one scratch folder preview the page. */
 export const mockSessionFiles: SessionFilesApi = {
+  owner: () =>
+    Promise.resolve({
+      here: true,
+      workspaceDirectory: WORKSPACE_DIRECTORY,
+      additionalWorkspaceDirectories: [],
+    }),
+
   scope(rootSessionId): Promise<UiSessionFileScope> {
     return Promise.resolve({
       sessionId: rootSessionId,

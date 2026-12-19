@@ -60,6 +60,7 @@ function setup(
       Promise.resolve({ activeCount: 0, skippedMissing: [], rejected: [] }),
     open: () => Promise.resolve(),
     openTargets: () => Promise.resolve(TARGETS),
+    owner: () => new Promise(() => undefined),
     subscribe: () => () => undefined,
     ...api,
   };
@@ -276,7 +277,7 @@ describe("Files panel open targets", () => {
     expect(read).toHaveBeenCalledOnce();
     expect(watch).toHaveBeenCalledWith(
       expect.objectContaining({
-        watches: [{ root: "workspace", dir: "" }],
+        watches: [{ root: "workspace", dir: "", workspace: "/repo" }],
       }),
     );
 

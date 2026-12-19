@@ -7,6 +7,7 @@ import type {
   FileRoot,
   FilesSseEvent,
   UiSessionFileScope,
+  UiWorkspaceSelection,
   WatchSyncResult,
   WatchTarget,
 } from "ohbaby-sdk";
@@ -38,6 +39,8 @@ export interface FileRequest {
   readonly root: PreviewRoot;
   /** Absolute for `host`, POSIX-relative otherwise. */
   readonly path: string;
+  /** The selected folder a `workspace` request reads; absent is the primary one. */
+  readonly workspace?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -49,6 +52,12 @@ export class FileBindingChangedError extends Error {
     super(`Session binding changed during ${during}`);
     this.name = "FileBindingChangedError";
   }
+}
+
+/** The chat's saved folders, and whether this connection still serves it. */
+export interface FilesOwner extends UiWorkspaceSelection {
+  /** False once the chat left this instance: its binding here is void. */
+  readonly here: boolean;
 }
 
 /** A completed download, ready to be saved under `filename`. */
@@ -70,6 +79,8 @@ export interface SessionFilesApi {
     rootSessionId: string,
     signal?: AbortSignal,
   ): Promise<UiSessionFileScope>;
+  /** Asks without the chat binding, so it also answers after a move. */
+  owner(rootSessionId: string): Promise<FilesOwner>;
   /** One directory level; `path` is the directory. */
   list(request: DirectoryRequest): Promise<DirectoryListing>;
   /** A preview: text/binary/too-large JSON, or an image object URL. */

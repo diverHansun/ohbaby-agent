@@ -5494,6 +5494,10 @@ function createFakeRuntime(input: {
       archiveSession,
       renameSession: () => Promise.resolve(),
       moveSession: () => Promise.resolve(),
+      updateSessionWorkspaces: () => Promise.reject(new Error("no daemon")),
+      sessionOwner: () => Promise.reject(new Error("no daemon")),
+      openSessionId: () => null,
+      saveDraftWorkspaces: () => Promise.resolve(),
       forkSession: () => Promise.resolve(),
       openSideChat: () => Promise.reject(new Error("no side chat")),
       listSideChats: () => Promise.resolve([]),
@@ -5546,6 +5550,12 @@ function createFakeRuntime(input: {
       },
       terminalDirectory: () => null,
       sessionFiles: {
+        owner: () =>
+          Promise.resolve({
+            here: true,
+            workspaceDirectory: null,
+            additionalWorkspaceDirectories: [],
+          }),
         scope: () =>
           Promise.resolve({
             sessionId: "session_1",

@@ -84,6 +84,32 @@ describe("global session transport", () => {
     expect(fake.requests[0]?.init?.method).toBe("POST");
     expect(fake.requests[0]?.init?.body).toBe('{"workspaceDirectory":null}');
   });
+
+  it("replaces the whole folder selection, an empty list included", async () => {
+    const fake = recorder(() => Response.json({ ok: true, session }));
+    const client = new GlobalSessionsClient(http(fake.fetch, "/workspace"));
+    await client.updateSessionWorkspaces("s/1", {
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: ["/b", "/c"],
+    });
+    await client.updateSessionWorkspaces("s/1", {
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+    });
+    expect(fake.requests[0]?.url).toBe(
+      "http://localhost:4096/v1/sessions/s%2F1/workspace",
+    );
+    expect(JSON.parse(fake.requests[0]?.init?.body as string)).toEqual({
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: ["/b", "/c"],
+    });
+    expect(JSON.parse(fake.requests[1]?.init?.body as string)).toEqual({
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+    });
+    const headers = new Headers(fake.requests[0]?.init?.headers);
+    expect(headers.get("x-ohbaby-directory")).toBeNull();
+  });
 });
 
 describe("daemon error parsing", () => {

@@ -81,6 +81,7 @@ type Tree = Partial<
 /** A daemon that answers at once from `tree` and `contents`. */
 function fakeApi(input: {
   readonly workspaceDirectory?: string | null;
+  readonly additionalWorkspaceDirectories?: readonly string[];
   readonly tree: Tree;
   readonly contents?: Record<string, FilePreviewContent>;
   readonly scopeError?: Error;
@@ -113,12 +114,19 @@ function fakeApi(input: {
         timestamp: 0,
       });
     },
+    owner: () =>
+      Promise.resolve({
+        here: true,
+        workspaceDirectory,
+        additionalWorkspaceDirectories: [],
+      }),
     scope: (sessionId: string): Promise<UiSessionFileScope> => {
       if (input.scopeError) return Promise.reject(input.scopeError);
       return Promise.resolve({
         sessionId,
         workspaceBound: workspaceDirectory !== null,
         workspaceDirectory,
+        additionalWorkspaceDirectories: input.additionalWorkspaceDirectories,
         fileGeneration: generation,
         sessionRootPath: "/data/root/scratch",
       } satisfies UiSessionFileScope);
@@ -285,6 +293,35 @@ async function click(target: HTMLElement): Promise<void> {
 }
 
 describe("Files view", () => {
+  it("lists every selected folder before Session files and browses the chosen one", async () => {
+    const api = fakeApi({
+      workspaceDirectory: "/work/frontend/src",
+      additionalWorkspaceDirectories: ["/work/backend/src"],
+      tree: { workspace: { "": [file("index.ts")] } },
+    });
+    const { view, state } = await render(api);
+    const trigger = view.querySelector<HTMLElement>(".ohb-root-picker");
+    if (!trigger) throw new Error("no root picker");
+    await click(trigger);
+    const items = [
+      ...document.querySelectorAll<HTMLElement>("[role='menuitem']"),
+    ];
+    expect(items.map((item) => item.textContent)).toEqual([
+      "frontend/srcWorkspace",
+      "backend/src",
+      "Session files",
+    ]);
+    expect(items[1]?.title).toBe("/work/backend/src");
+    await click(items[1]);
+    expect(state()).toMatchObject({
+      root: "workspace",
+      workspace: "/work/backend/src",
+    });
+    expect(api.list.mock.calls.at(-1)?.[0]).toMatchObject({
+      workspace: "/work/backend/src",
+    });
+  });
+
   it("shows the project tree with folders first and previews a file beside it", async () => {
     const api = fakeApi({
       tree: {
@@ -306,7 +343,11 @@ describe("Files view", () => {
     });
 
     await click(row(view, "README.md"));
-    expect(state().preview).toEqual({ root: "workspace", path: "README.md" });
+    expect(state().preview).toEqual({
+      root: "workspace",
+      path: "README.md",
+      workspace: "/work/repo",
+    });
     expect(view.querySelector(".ohb-file-viewer")?.textContent).toContain(
       "plain notes",
     );
@@ -367,6 +408,7 @@ describe("Files view", () => {
     expect(state().preview).toEqual({
       root: "workspace",
       path: "docs/next.md",
+      workspace: "/work/repo",
     });
     expect(view.querySelector(".ohb-file-viewer")?.textContent).toContain(
       "second page",
@@ -431,6 +473,7 @@ describe("Files view", () => {
     expect(state().preview).toEqual({
       root: "workspace",
       path: "docs/next page %#.md",
+      workspace: String.raw`C:\work\repo`,
     });
     expect(view.querySelector(".ohb-file-markdown h1")?.textContent).toBe(
       "Windows file",
@@ -555,6 +598,7 @@ describe("Files view", () => {
     expect(onDownload).toHaveBeenCalledWith({
       root: "workspace",
       path: "app.bin",
+      workspace: "/work/repo",
     });
   });
 
@@ -622,7 +666,7 @@ describe("Files view", () => {
     expect(items().slice(2)).toEqual(["Finder", "Grok Build"]);
     await click(button(document.body, "Grok Build"));
     expect(onOpenIn).toHaveBeenCalledWith(
-      { root: "workspace", path: "docs/a.md" },
+      { root: "workspace", path: "docs/a.md", workspace: "/work/repo" },
       "grok-build",
       "Grok Build",
     );
@@ -937,8 +981,12 @@ describe("Files view", () => {
       preview: { root: "workspace", path: "src" },
     });
     expect(state().preview).toBeUndefined();
-    expect(state().selectedFolder).toEqual({ root: "workspace", path: "src" });
-    expect(state().expandedByRoot?.workspace).toContain("src");
+    expect(state().selectedFolder).toEqual({
+      root: "workspace",
+      path: "src",
+      workspace: "/work/repo",
+    });
+    expect(state().expandedByRoot?.["/work/repo"]).toContain("src");
     expect(api.read).not.toHaveBeenCalled();
     const srcRow = row(view, "src");
     expect(srcRow.getAttribute("aria-selected")).toBe("true");

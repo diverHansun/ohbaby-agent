@@ -17,7 +17,7 @@ const DRAFT_KEY = composerDraftKey("new");
  * until then (04 §2.1).
  */
 export function DraftFallback(props: {
-  readonly picker: ReactNode;
+  readonly workspaceControl: ReactNode;
   readonly reason: string;
 }): ReactElement {
   const [text, setText] = useState(
@@ -26,7 +26,7 @@ export function DraftFallback(props: {
   );
   return (
     <div className="ohb-main-body ohb-main-body-empty">
-      <DraftHero picker={props.picker} />
+      <DraftHero />
       <section className="ohb-composer ohb-composer-hero">
         <p className="ohb-draft-fallback-reason" role="status">
           {props.reason}
@@ -47,6 +47,7 @@ export function DraftFallback(props: {
             />
           </div>
           <div className="ohb-composer-bar">
+            {props.workspaceControl}
             <div className="ohb-composer-bar-spacer" />
             <button
               type="button"

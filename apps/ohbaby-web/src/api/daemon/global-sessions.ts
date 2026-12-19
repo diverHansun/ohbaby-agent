@@ -5,6 +5,7 @@ import type {
   UiSessionActiveOwner,
   UiSessionDeleteResult,
   UiSessionSearchPage,
+  UiWorkspaceSelection,
 } from "ohbaby-sdk";
 import type { DaemonHttpClient } from "./http.js";
 
@@ -64,6 +65,30 @@ export class GlobalSessionsClient {
       readonly session: UiGlobalSession;
     }>(`/v1/sessions/${encodeURIComponent(sessionId)}/workspace`, {
       body: { workspaceDirectory },
+      includeDirectory: false,
+      method: "POST",
+    });
+    return response.session;
+  }
+
+  /**
+   * Replaces the session's whole folder selection: the primary workspace and
+   * every additional one (`[]` clears them). The reply carries the new
+   * `fileGeneration` that the matching `files.scope-changed` event echoes.
+   */
+  async updateSessionWorkspaces(
+    sessionId: string,
+    selection: UiWorkspaceSelection,
+  ): Promise<UiGlobalSession> {
+    const response = await this.http.request<{
+      readonly ok: true;
+      readonly session: UiGlobalSession;
+    }>(`/v1/sessions/${encodeURIComponent(sessionId)}/workspace`, {
+      body: {
+        workspaceDirectory: selection.workspaceDirectory,
+        additionalWorkspaceDirectories:
+          selection.additionalWorkspaceDirectories,
+      },
       includeDirectory: false,
       method: "POST",
     });

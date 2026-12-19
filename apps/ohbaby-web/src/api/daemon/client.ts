@@ -428,6 +428,9 @@ export class BrowserDaemonClient implements UiBackendClient {
       sessionId: request.rootSessionId,
       root: request.root,
       dir: request.path,
+      ...(request.workspace === undefined
+        ? {}
+        : { workspace: request.workspace }),
       fileGeneration: request.fileGeneration,
       runtimeEpoch: binding?.permissionEpoch,
       bindingGeneration: binding?.bindingGeneration,
@@ -443,6 +446,9 @@ export class BrowserDaemonClient implements UiBackendClient {
       sessionId: request.rootSessionId,
       root: request.root,
       path: request.path,
+      ...(request.workspace === undefined
+        ? {}
+        : { workspace: request.workspace }),
       fileGeneration: request.fileGeneration,
       runtimeEpoch: binding?.permissionEpoch,
       bindingGeneration: binding?.bindingGeneration,
@@ -464,6 +470,9 @@ export class BrowserDaemonClient implements UiBackendClient {
       sessionId: request.rootSessionId,
       root: request.root,
       path: request.path,
+      ...(request.workspace === undefined
+        ? {}
+        : { workspace: request.workspace }),
       fileGeneration: request.fileGeneration,
       runtimeEpoch: binding?.permissionEpoch,
       bindingGeneration: binding?.bindingGeneration,
@@ -516,6 +525,9 @@ export class BrowserDaemonClient implements UiBackendClient {
       fileGeneration: request.fileGeneration,
       root: request.root,
       path: request.path,
+      ...(request.workspace === undefined
+        ? {}
+        : { workspace: request.workspace }),
       target: request.target,
       runtimeEpoch: binding?.permissionEpoch,
       bindingGeneration: binding?.bindingGeneration,

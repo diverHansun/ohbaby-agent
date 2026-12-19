@@ -1,7 +1,10 @@
+import { X } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { trapTab } from "./focus-trap.js";
+import { IconButton } from "./IconButton.js";
+import { Spinner } from "./Spinner.js";
 
 /**
  * A small modal question with Cancel and a confirm button. Focus starts on
@@ -15,6 +18,10 @@ export function ConfirmDialog(props: {
   /** A destructive action shows its confirm button as danger text. */
   readonly danger?: boolean;
   readonly busy?: boolean;
+  /** Nothing to confirm yet, e.g. a form without changes. */
+  readonly confirmDisabled?: boolean;
+  /** An editing dialog rather than a question: adds a close button. */
+  readonly form?: boolean;
   readonly error?: string | null;
   /** Controls or details between the description and the buttons. */
   readonly children?: ReactNode;
@@ -39,12 +46,24 @@ export function ConfirmDialog(props: {
       previous?.focus({ preventScroll: true });
     };
   }, []);
+  // Going busy disables the focused button: keep the keyboard in the dialog.
+  const busy = props.busy === true;
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const active = document.activeElement;
+    if (busy) dialog?.focus({ preventScroll: true });
+    else if (active === dialog || active === document.body)
+      cancelRef.current?.focus();
+  }, [busy]);
   return createPortal(
     <div className="ohb-confirm-layer" role="presentation">
       <section
         ref={dialogRef}
-        className={`ohb-confirm-dialog${props.wide ? " is-wide" : ""}`}
-        role="alertdialog"
+        className={`ohb-confirm-dialog${props.wide ? " is-wide" : ""}${
+          props.form ? " is-form" : ""
+        }`}
+        role={props.form ? "dialog" : "alertdialog"}
+        tabIndex={-1}
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={props.description ? descriptionId : undefined}
@@ -60,6 +79,16 @@ export function ConfirmDialog(props: {
         }}
       >
         <h2 id={titleId}>{props.title}</h2>
+        {props.form ? (
+          <IconButton
+            label="Close"
+            className="ohb-confirm-close"
+            disabled={props.busy}
+            onClick={props.onCancel}
+          >
+            <X aria-hidden="true" size={16} />
+          </IconButton>
+        ) : null}
         {props.description ? (
           <p id={descriptionId}>{props.description}</p>
         ) : null}
@@ -95,9 +124,10 @@ export function ConfirmDialog(props: {
               props.danger ? "ohb-text-button is-danger" : "ohb-primary-button"
             }
             aria-busy={props.busy}
-            disabled={props.busy}
+            disabled={props.busy === true || props.confirmDisabled}
             onClick={props.onConfirm}
           >
+            {props.form && busy ? <Spinner size={12} /> : null}
             {props.confirmLabel}
           </button>
         </div>

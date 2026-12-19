@@ -276,6 +276,8 @@ export type WebSseEvent =
 
 export interface SubmitPromptRequest {
   readonly initialPermission?: UiInitialPermission;
+  /** The new chat's folders; only read when the prompt creates the session. */
+  readonly initialWorkspaces?: import("ohbaby-sdk").UiWorkspaceSelection;
   /** Raw base64 bytes the browser read; sent to `/v1/prompts/images`. */
   readonly images?: readonly import("ohbaby-sdk").UiPromptImage[];
   readonly modelEntryId?: string;

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import type { UiWorkspaceSelection } from "ohbaby-sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SidebarWorkspace } from "../../store/sidebar-groups.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
 
@@ -24,6 +25,11 @@ function workspaces(...names: string[]): SidebarWorkspace[] {
 
 function render(
   list: readonly SidebarWorkspace[],
+  options: {
+    readonly selection?: UiWorkspaceSelection;
+    readonly inSession?: boolean;
+    readonly onEdit?: () => void;
+  } = {},
 ): (next: readonly SidebarWorkspace[]) => void {
   const host = document.createElement("div");
   document.body.append(host);
@@ -33,7 +39,14 @@ function render(
     act(() => {
       root.render(
         <WorkspacePicker
-          value={null}
+          selection={
+            options.selection ?? {
+              workspaceDirectory: null,
+              additionalWorkspaceDirectories: [],
+            }
+          }
+          inSession={options.inSession}
+          onEdit={options.onEdit ?? ((): void => undefined)}
           workspaces={next}
           onChange={() => undefined}
           onOpenFolder={() => undefined}
@@ -60,14 +73,63 @@ function listed(): string[] {
 }
 
 describe("WorkspacePicker", () => {
-  it("keeps No workspace and Open folder… outside the scrolling list", () => {
+  it("names the primary, counts the others and lists every path on hover", () => {
+    render(workspaces("a"), {
+      selection: {
+        workspaceDirectory: "/w/a",
+        additionalWorkspaceDirectories: ["/w/b"],
+      },
+    });
+    const button = document.querySelector(".ohb-workspace-picker");
+    expect(button?.textContent).toBe("a+1");
+    expect(button?.getAttribute("title")).toBe("/w/a\n/w/b");
+    expect(button?.getAttribute("aria-label")).toBe(
+      "Workspace: a, 1 more folder",
+    );
+  });
+
+  it.each([
+    { name: "several folders", additional: ["/w/b"], inSession: false },
+    { name: "an existing chat", additional: [], inSession: true },
+  ])("goes straight to the dialog for $name", ({ additional, inSession }) => {
+    const onEdit = vi.fn();
+    render(workspaces("a", "b"), {
+      selection: {
+        workspaceDirectory: "/w/a",
+        additionalWorkspaceDirectories: additional,
+      },
+      inSession,
+      onEdit,
+    });
+    open();
+    expect(onEdit).toHaveBeenCalledOnce();
+    expect(document.querySelector("[role='menu']")).toBeNull();
+  });
+
+  it("offers Use multiple folders… last and returns focus to the button first", () => {
+    const onEdit = vi.fn(() => {
+      expect(document.activeElement?.className).toBe("ohb-workspace-picker");
+    });
+    render(workspaces("a"), { onEdit });
+    open();
+    const last = [
+      ...document.querySelectorAll<HTMLElement>("[role='menuitem']"),
+    ].at(-1);
+    expect(last?.textContent).toBe("Use multiple folders…");
+    act(() => {
+      last?.click();
+    });
+    expect(onEdit).toHaveBeenCalledOnce();
+  });
+
+  it("keeps No workspace and the actions outside the scrolling list", () => {
     render(workspaces("a", "b"));
     open();
     expect(listed()).toEqual(["a", "b"]);
     const menu = document.querySelector(".ohb-workspace-picker-menu");
     const items = [...(menu?.querySelectorAll("[role='menuitem']") ?? [])];
     expect(items.at(0)?.textContent).toBe("No workspace");
-    expect(items.at(-1)?.textContent).toBe("Open folder…");
+    expect(items.at(-2)?.textContent).toBe("Open folder…");
     expect(document.querySelector(".ohb-menu-filter")).toBeNull();
   });
 

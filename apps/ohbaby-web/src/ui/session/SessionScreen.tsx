@@ -52,7 +52,7 @@ import { useUndoRevert } from "./use-undo-revert.js";
 export function SessionScreen({
   client,
   runtime,
-  draftPicker,
+  workspaceControl,
   location,
   clearLocation,
   onOpenModelSettings,
@@ -66,8 +66,8 @@ export function SessionScreen({
   readonly location?: SearchLocation;
   readonly clearLocation?: () => void;
   readonly client: UiBackendClient;
-  /** Workspace picker for a new-chat draft; hidden once a session is bound. */
-  readonly draftPicker?: ReactNode;
+  /** The chat's folders, right of the permission control. */
+  readonly workspaceControl?: ReactNode;
   /** Opens Settings › Models; `fromDraft` when a draft send found no model. */
   readonly onOpenModelSettings: (fromDraft: boolean) => void;
   /** Failures away from where the user is looking: the top-right notices. */
@@ -552,13 +552,7 @@ export function SessionScreen({
       ) : loading ? (
         <SessionLoading />
       ) : (
-        <DraftHero
-          picker={
-            view.composer.activeSessionId === undefined
-              ? draftPicker
-              : undefined
-          }
-        />
+        <DraftHero />
       )}
       <div
         className="ohb-root-composer"
@@ -642,16 +636,19 @@ export function SessionScreen({
             </>
           }
           permissionControl={
-            <PermissionPolicyControl
-              key={permissionScopeKey}
-              autoReviewSupported={view.autoReviewSupported}
-              unavailable={view.composer.permissionUnavailable}
-              level={view.composer.permissionLevel}
-              disabled={view.composer.disabled}
-              onSelectLevel={(level) => {
-                updateSessionSettings({ level });
-              }}
-            />
+            <>
+              <PermissionPolicyControl
+                key={permissionScopeKey}
+                autoReviewSupported={view.autoReviewSupported}
+                unavailable={view.composer.permissionUnavailable}
+                level={view.composer.permissionLevel}
+                disabled={view.composer.disabled}
+                onSelectLevel={(level) => {
+                  updateSessionSettings({ level });
+                }}
+              />
+              {workspaceControl}
+            </>
           }
         />
       </div>

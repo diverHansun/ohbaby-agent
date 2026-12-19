@@ -3,6 +3,8 @@ import type {
   FileRoot,
   FilesSseEvent,
   UiBackendClient,
+  UiSessionFileScope,
+  UiWorkspaceSelection,
   WatchTarget,
 } from "ohbaby-sdk";
 import { FILE_ERROR_CODES, FILE_WATCH_MAX_TARGETS } from "ohbaby-sdk";
@@ -13,7 +15,12 @@ import {
   type PreviewRoot,
   type SessionFilesApi,
 } from "../../../api/daemon/session-files.js";
-import { parentDir, refKey } from "./file-paths.js";
+import {
+  parentDir,
+  refKey,
+  selectedFolders,
+  splitRefKey,
+} from "./file-paths.js";
 
 /**
  * Why a directory has no listing to show; silent reloads never set it except
@@ -43,7 +50,23 @@ export interface FilesScopeState {
   readonly status: "loading" | "ready" | "error";
   readonly fileGeneration?: string;
   readonly workspaceDirectory: string | null;
+  /** The session's other selected folders, after the primary one. */
+  readonly additionalWorkspaceDirectories: readonly string[];
   readonly sessionRootPath?: string;
+}
+
+/** A file some tab previews. */
+export interface PreviewRef {
+  readonly root: PreviewRoot;
+  readonly path: string;
+  readonly workspace?: string;
+}
+
+/** Where a read goes: `workspace` names a selected folder, absent the primary one. */
+export interface LoadOptions {
+  readonly silent?: boolean;
+  readonly retried?: boolean;
+  readonly workspace?: string;
 }
 
 interface Load {
@@ -95,18 +118,23 @@ export class FilesStore {
   private scopeState: FilesScopeState = {
     status: "loading",
     workspaceDirectory: null,
+    additionalWorkspaceDirectories: [],
   };
   private readonly directories = new Map<string, DirectoryState>();
   private readonly previews = new Map<string, PreviewState>();
   private readonly directoryLoads = new Map<string, Load>();
   private readonly previewLoads = new Map<string, Load>();
-  private retained = new Set<string>();
+  private retainedRefs: readonly PreviewRef[] = [];
   private scopeLoad: AbortController | undefined;
+  /** The chat may have left this instance: ask before using its binding. */
+  private mayHaveMoved = false;
   private readonly scopeWaiters = new Set<
     (scope: FilesScopeState | undefined) => void
   >();
   private readonly listeners = new Set<() => void>();
-  private readonly resetListeners = new Set<() => void>();
+  private readonly resetListeners = new Set<
+    (removed: ReadonlySet<string>, previousPrimary: string | null) => void
+  >();
   private version = 0;
   private disposed = false;
   private readonly cleanups: (() => void)[] = [];
@@ -170,10 +198,16 @@ export class FilesStore {
   readonly getVersion = (): number => this.version;
 
   /**
-   * Fires when the file generation moves on (a move, removal or restore):
-   * tabs drop their project previews and expanded folders (04 §2.1).
+   * Fires when the file generation moves on (a move, removal or restore)
+   * with the folders that left the selection: tabs drop their previews and
+   * expanded folders there, and keep the rest (04 §2.1).
    */
-  onReset(listener: () => void): () => void {
+  onReset(
+    listener: (
+      removed: ReadonlySet<string>,
+      previousPrimary: string | null,
+    ) => void,
+  ): () => void {
     this.resetListeners.add(listener);
     return () => {
       this.resetListeners.delete(listener);
@@ -184,12 +218,44 @@ export class FilesStore {
     return this.scopeState;
   }
 
-  directory(root: FileRoot, dir: string): DirectoryState | undefined {
-    return this.directories.get(refKey(root, dir));
+  directory(
+    root: FileRoot,
+    dir: string,
+    workspace?: string,
+  ): DirectoryState | undefined {
+    return this.directories.get(this.key(root, dir, workspace));
   }
 
-  preview(root: PreviewRoot, path: string): PreviewState | undefined {
-    return this.previews.get(refKey(root, path));
+  preview(
+    root: PreviewRoot,
+    path: string,
+    workspace?: string,
+  ): PreviewState | undefined {
+    return this.previews.get(this.key(root, path, workspace));
+  }
+
+  /** The actual folder a `workspace` read goes to; absent means the primary one. */
+  folderOf(root: PreviewRoot, workspace?: string): string | undefined {
+    if (root !== "workspace") return undefined;
+    return workspace ?? this.scopeState.workspaceDirectory ?? undefined;
+  }
+
+  private key(root: PreviewRoot, path: string, workspace?: string): string {
+    return refKey(root, path, this.folderOf(root, workspace));
+  }
+
+  /** Older servers echo watch entries without their folder: the primary one. */
+  private watchKey(target: WatchTarget): string {
+    return this.key(target.root, target.dir, target.workspace);
+  }
+
+  /** Keys of the previews tabs show; a ref without a folder means the primary. */
+  private retained(): Set<string> {
+    return new Set(
+      this.retainedRefs.map((ref) =>
+        this.key(ref.root, ref.path, ref.workspace),
+      ),
+    );
   }
 
   private emit(): void {
@@ -230,17 +296,38 @@ export class FilesStore {
     for (const waiter of waiters) waiter(scope);
   }
 
-  /** Reads the authoritative generation; a new one resets every cache. */
-  refreshScope(): void {
+  /**
+   * Reads the authoritative generation; a new one resets every cache. After a
+   * possible move it first asks where the chat is: an instance it left refuses
+   * the old binding, and the client that follows it brings its own store.
+   */
+  refreshScope(mayHaveMoved = false): void {
+    if (mayHaveMoved) this.mayHaveMoved = true;
     this.scopeLoad?.abort();
     const controller = new AbortController();
     this.scopeLoad = controller;
-    this.api.scope(this.rootSessionId, controller.signal).then(
+    const read = async (): Promise<UiSessionFileScope | undefined> => {
+      if (this.mayHaveMoved) {
+        // Without an answer the scope read itself tells, or reports, the state.
+        const owner = await this.api
+          .owner(this.rootSessionId)
+          .catch(() => undefined);
+        if (controller.signal.aborted || this.disposed) return undefined;
+        if (owner && !owner.here) {
+          this.leave(owner);
+          return undefined;
+        }
+      }
+      return this.api.scope(this.rootSessionId, controller.signal);
+    };
+    read().then(
       (scope) => {
-        if (controller.signal.aborted || this.disposed) return;
+        if (!scope || controller.signal.aborted || this.disposed) return;
+        this.mayHaveMoved = false;
         this.acceptScope(
           scope.fileGeneration,
           scope.workspaceDirectory,
+          scope.additionalWorkspaceDirectories ?? [],
           scope.sessionRootPath,
         );
       },
@@ -263,12 +350,43 @@ export class FilesStore {
     );
   }
 
+  /**
+   * Another instance serves the chat now. Without a generation nothing more is
+   * asked of this one; removed folders leave the tabs at once.
+   */
+  private leave(next: UiWorkspaceSelection): void {
+    const before = this.scopeState;
+    this.abortAll();
+    this.directories.clear();
+    for (const preview of this.previews.values()) revokePreview(preview);
+    this.previews.clear();
+    this.scopeState = {
+      status: "loading",
+      workspaceDirectory: next.workspaceDirectory,
+      additionalWorkspaceDirectories: next.additionalWorkspaceDirectories,
+    };
+    this.notifyReset(before);
+    this.emit();
+  }
+
+  /** Tells the tabs which folders the selection lost since `before`. */
+  private notifyReset(before: FilesScopeState): void {
+    const kept = new Set(selectedFolders(this.scopeState));
+    const removed = new Set(
+      selectedFolders(before).filter((folder) => !kept.has(folder)),
+    );
+    for (const listener of this.resetListeners)
+      listener(removed, before.workspaceDirectory);
+  }
+
   private acceptScope(
     fileGeneration: string,
     workspaceDirectory: string | null,
+    additionalWorkspaceDirectories: readonly string[],
     sessionRootPath: string | undefined,
   ): void {
     const previous = this.scopeState.fileGeneration;
+    const before = this.scopeState;
     const nextSessionRoot =
       previous === fileGeneration
         ? (sessionRootPath ?? this.scopeState.sessionRootPath)
@@ -276,6 +394,10 @@ export class FilesStore {
     if (
       previous === fileGeneration &&
       this.scopeState.workspaceDirectory === workspaceDirectory &&
+      sameList(
+        this.scopeState.additionalWorkspaceDirectories,
+        additionalWorkspaceDirectories,
+      ) &&
       this.scopeState.sessionRootPath === nextSessionRoot
     ) {
       if (this.scopeState.status !== "ready") {
@@ -289,18 +411,52 @@ export class FilesStore {
       status: "ready",
       fileGeneration,
       workspaceDirectory,
+      additionalWorkspaceDirectories,
       ...(nextSessionRoot !== undefined
         ? { sessionRootPath: nextSessionRoot }
         : {}),
     };
-    if (previous !== undefined) {
-      // Nothing read under the old generation may show or land any more.
+    if (previous !== undefined && previous !== fileGeneration) {
+      // Nothing read under the old generation may land any more. Folders
+      // still selected keep what they show until the new reads replace it;
+      // removed ones (and a moved session area) drop everything.
       this.abortAll();
-      this.directories.clear();
-      for (const preview of this.previews.values()) revokePreview(preview);
-      this.previews.clear();
+      const kept = new Set(selectedFolders(this.scopeState));
+      const keep = (key: string): boolean => {
+        const ref = splitRefKey(key);
+        if (ref.root === "workspace")
+          return ref.workspace !== undefined && kept.has(ref.workspace);
+        return (
+          ref.root === "host" || before.sessionRootPath === nextSessionRoot
+        );
+      };
+      for (const [key, state] of this.directories)
+        if (!keep(key) || state.listing === undefined)
+          this.directories.delete(key);
+      for (const [key, preview] of this.previews)
+        if (!keep(key) || preview.content === undefined) {
+          revokePreview(preview);
+          this.previews.delete(key);
+        }
       this.acceptedWatches = new Set();
-      for (const listener of this.resetListeners) listener();
+      this.notifyReset(before);
+      for (const key of [...this.directories.keys()]) {
+        const ref = splitRefKey(key);
+        if (ref.root !== "host")
+          this.loadDirectory(ref.root, ref.path, {
+            silent: true,
+            ...(ref.workspace === undefined
+              ? {}
+              : { workspace: ref.workspace }),
+          });
+      }
+      for (const key of [...this.previews.keys()]) {
+        const ref = splitRefKey(key);
+        this.loadPreview(ref.root, ref.path, {
+          silent: true,
+          ...(ref.workspace === undefined ? {} : { workspace: ref.workspace }),
+        });
+      }
     }
     this.resolveScopeWaiters(this.scopeState);
     this.emit();
@@ -319,9 +475,10 @@ export class FilesStore {
     const code = codeOf(error);
     if (
       code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED ||
-      code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND
+      code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND ||
+      code === FILE_ERROR_CODES.WORKSPACE_NOT_SELECTED
     ) {
-      this.refreshScope();
+      this.refreshScope(true);
       return true;
     }
     return isStale(error);
@@ -333,14 +490,11 @@ export class FilesStore {
    * Reads one directory level. A `silent` read (event, focus, tab switch)
    * keeps what is shown and reports nothing unless the directory is gone.
    */
-  loadDirectory(
-    root: FileRoot,
-    dir: string,
-    options: { readonly silent?: boolean; readonly retried?: boolean } = {},
-  ): void {
+  loadDirectory(root: FileRoot, dir: string, options: LoadOptions = {}): void {
     const generation = this.scopeState.fileGeneration;
     if (generation === undefined || this.disposed) return;
-    const key = refKey(root, dir);
+    const workspace = this.folderOf(root, options.workspace);
+    const key = refKey(root, dir, workspace);
     this.directoryLoads.get(key)?.controller.abort();
     const controller = new AbortController();
     this.directoryLoads.set(key, { controller, generation });
@@ -363,6 +517,7 @@ export class FilesStore {
         fileGeneration: generation,
         root,
         path: dir,
+        ...(workspace === undefined ? {} : { workspace }),
         signal: controller.signal,
       })
       .then(
@@ -380,7 +535,7 @@ export class FilesStore {
           this.directories.set(key, { listing, loading: false });
           // A folder that came back may be read again.
           for (const entry of listing.entries) {
-            const child = refKey(root, entry.path);
+            const child = refKey(root, entry.path, workspace);
             if (this.directories.get(child)?.error === "gone")
               this.directories.delete(child);
           }
@@ -393,7 +548,7 @@ export class FilesStore {
             this.settle(key);
             return;
           }
-          this.directoryFailed(root, dir, error, options);
+          this.directoryFailed(root, dir, error, { ...options, workspace });
         },
       );
   }
@@ -410,9 +565,9 @@ export class FilesStore {
     root: FileRoot,
     dir: string,
     error: unknown,
-    options: { readonly silent?: boolean; readonly retried?: boolean },
+    options: LoadOptions,
   ): void {
-    const key = refKey(root, dir);
+    const key = this.key(root, dir, options.workspace);
     const code = codeOf(error);
     if (dir === "" && root === "workspace" && isMissingRoot(error)) {
       this.directories.set(key, { loading: false, error: "missing-root" });
@@ -423,7 +578,10 @@ export class FilesStore {
       // The folder went away: its parent's listing will say so.
       this.directories.set(key, { loading: false, error: "gone" });
       this.emit();
-      this.loadDirectory(root, parentDir(dir), { silent: true });
+      this.loadDirectory(root, parentDir(dir), {
+        silent: true,
+        workspace: options.workspace,
+      });
       return;
     }
     if (
@@ -454,11 +612,12 @@ export class FilesStore {
   // ---- Previews -------------------------------------------------------------
 
   /** Previews no tab shows any more are dropped (and their images revoked). */
-  retainPreviews(keys: readonly string[]): void {
-    this.retained = new Set(keys);
+  retainPreviews(refs: readonly PreviewRef[]): void {
+    this.retainedRefs = refs;
+    const retained = this.retained();
     let changed = false;
     for (const [key, preview] of this.previews) {
-      if (this.retained.has(key)) continue;
+      if (retained.has(key)) continue;
       this.previewLoads.get(key)?.controller.abort();
       this.previewLoads.delete(key);
       revokePreview(preview);
@@ -477,6 +636,7 @@ export class FilesStore {
     root: PreviewRoot,
     path: string,
     signal?: AbortSignal,
+    folder?: string,
   ): Promise<string | undefined> {
     const alive = (): boolean => !this.disposed;
     const aborted = (): boolean => signal?.aborted ?? false;
@@ -490,12 +650,14 @@ export class FilesStore {
       return undefined;
     if (root === "workspace" && scope.workspaceDirectory === null)
       return undefined;
+    const workspace = this.folderOf(root, folder);
     try {
       const content = await this.api.read({
         rootSessionId: this.rootSessionId,
         fileGeneration: generation,
         root,
         path,
+        ...(workspace === undefined ? {} : { workspace }),
         signal,
       });
       if (content.kind !== "image") return undefined;
@@ -523,11 +685,12 @@ export class FilesStore {
   loadPreview(
     root: PreviewRoot,
     path: string,
-    options: { readonly silent?: boolean; readonly retried?: boolean } = {},
+    options: LoadOptions = {},
   ): void {
     const generation = this.scopeState.fileGeneration;
     if (generation === undefined || this.disposed) return;
-    const key = refKey(root, path);
+    const workspace = this.folderOf(root, options.workspace);
+    const key = refKey(root, path, workspace);
     this.previewLoads.get(key)?.controller.abort();
     const controller = new AbortController();
     this.previewLoads.set(key, { controller, generation });
@@ -551,6 +714,7 @@ export class FilesStore {
         fileGeneration: generation,
         root,
         path,
+        ...(workspace === undefined ? {} : { workspace }),
         signal: controller.signal,
       })
       .then(
@@ -581,7 +745,7 @@ export class FilesStore {
             }
             return;
           }
-          this.previewFailed(root, path, error, options);
+          this.previewFailed(root, path, error, { ...options, workspace });
         },
       );
   }
@@ -590,9 +754,9 @@ export class FilesStore {
     root: PreviewRoot,
     path: string,
     error: unknown,
-    options: { readonly silent?: boolean; readonly retried?: boolean },
+    options: LoadOptions,
   ): void {
-    const key = refKey(root, path);
+    const key = this.key(root, path, options.workspace);
     const code = codeOf(error);
     const before = this.previews.get(key);
     if (
@@ -608,7 +772,10 @@ export class FilesStore {
       this.emit();
       // Walk up (06 §3): the parent read tells a deleted file from a lost project.
       if (gone && root !== "host")
-        this.loadDirectory(root, parentDir(path), { silent: true });
+        this.loadDirectory(root, parentDir(path), {
+          silent: true,
+          workspace: options.workspace,
+        });
       return;
     }
     if (
@@ -643,22 +810,31 @@ export class FilesStore {
   private receive(event: FilesSseEvent): void {
     if (this.disposed || event.sessionId !== this.rootSessionId) return;
     if (event.type === "files.scope-changed") {
+      // Only a new primary can move the chat to another instance.
       if (event.fileGeneration !== this.scopeState.fileGeneration)
-        this.refreshScope();
+        this.refreshScope(
+          this.scopeState.status !== "ready" ||
+            event.workspaceDirectory !== this.scopeState.workspaceDirectory,
+        );
       return;
     }
     if (event.fileGeneration !== this.scopeState.fileGeneration) return;
-    this.directoryChanged(event.root, event.dir);
+    this.directoryChanged(event.root, event.dir, event.workspace);
   }
 
   /** One directory changed: re-read it if shown, and every preview inside it. */
-  private directoryChanged(root: FileRoot, dir: string): void {
-    if (this.directories.has(refKey(root, dir)))
-      this.loadDirectory(root, dir, { silent: true });
-    for (const key of this.retained) {
-      const ref = splitKey(key);
-      if (ref.root === root && parentDir(ref.path) === dir)
-        this.loadPreview(ref.root, ref.path, { silent: true });
+  private directoryChanged(root: FileRoot, dir: string, folder?: string): void {
+    const workspace = this.folderOf(root, folder);
+    if (this.directories.has(refKey(root, dir, workspace)))
+      this.loadDirectory(root, dir, { silent: true, workspace });
+    for (const key of this.retained()) {
+      const ref = splitRefKey(key);
+      if (
+        ref.root === root &&
+        ref.workspace === workspace &&
+        parentDir(ref.path) === dir
+      )
+        this.loadPreview(ref.root, ref.path, { silent: true, workspace });
     }
   }
 
@@ -668,11 +844,17 @@ export class FilesStore {
    */
   refreshVisible(): void {
     for (const target of this.desiredWatches)
-      this.loadDirectory(target.root, target.dir, { silent: true });
-    for (const key of this.retained) {
-      const ref = splitKey(key);
+      this.loadDirectory(target.root, target.dir, {
+        silent: true,
+        workspace: target.workspace,
+      });
+    for (const key of this.retained()) {
+      const ref = splitRefKey(key);
       if (this.previews.has(key))
-        this.loadPreview(ref.root, ref.path, { silent: true });
+        this.loadPreview(ref.root, ref.path, {
+          silent: true,
+          workspace: ref.workspace,
+        });
     }
     this.resyncWatches();
   }
@@ -681,13 +863,17 @@ export class FilesStore {
    * Retry on a lost project folder (04 §2): the folder may be back, so read
    * it with the preview and folders the tab shows, and watch them again.
    */
-  retryRoot(root: FileRoot): void {
+  retryRoot(root: FileRoot, folder?: string): void {
+    const workspace = this.folderOf(root, folder);
     if (
       !this.desiredWatches.some(
-        (target) => target.root === root && target.dir === "",
+        (target) =>
+          target.root === root &&
+          target.workspace === workspace &&
+          target.dir === "",
       )
     )
-      this.loadDirectory(root, "");
+      this.loadDirectory(root, "", { workspace });
     this.refreshVisible();
   }
 
@@ -704,18 +890,21 @@ export class FilesStore {
     const unique = new Map<string, WatchTarget>();
     for (const target of targets) {
       if (unique.size >= FILE_WATCH_MAX_TARGETS) break;
-      unique.set(refKey(target.root, target.dir), target);
+      // Each watch names its actual folder, so the server never guesses.
+      const workspace = this.folderOf(target.root, target.workspace);
+      unique.set(
+        this.watchKey(target),
+        workspace === undefined
+          ? { root: target.root, dir: target.dir }
+          : { root: target.root, dir: target.dir, workspace },
+      );
     }
     const next = [...unique.values()];
     if (
       next.length === this.desiredWatches.length &&
       next.every(
         (target, index) =>
-          refKey(target.root, target.dir) ===
-          refKey(
-            this.desiredWatches[index].root,
-            this.desiredWatches[index].dir,
-          ),
+          this.watchKey(target) === this.watchKey(this.desiredWatches[index]),
       )
     )
       return;
@@ -775,20 +964,20 @@ export class FilesStore {
           }
           this.waitingForScratch = result.skippedMissing.length > 0;
           const rejected = new Set(
-            result.rejected.map((entry) => refKey(entry.root, entry.dir)),
+            result.rejected.map((entry) => this.watchKey(entry)),
           );
           const previous = this.acceptedWatches;
           this.acceptedWatches = new Set(
             watches
-              .map((target) => refKey(target.root, target.dir))
+              .map((target) => this.watchKey(target))
               .filter((key) => !rejected.has(key)),
           );
           for (const entry of result.rejected) this.watchRejected(entry);
           // A watch that just became live may have missed a change: read once.
           for (const target of watches) {
-            const key = refKey(target.root, target.dir);
+            const key = this.watchKey(target);
             if (previous.has(key) || rejected.has(key)) continue;
-            this.directoryChanged(target.root, target.dir);
+            this.directoryChanged(target.root, target.dir, target.workspace);
           }
           finish();
         },
@@ -803,7 +992,7 @@ export class FilesStore {
               this.watchRevision = Math.max(this.watchRevision, last);
             this.watchDirty = true;
           } else if (code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED) {
-            this.refreshScope();
+            this.refreshScope(true);
           }
           // Other failures stay quiet; the next trigger sends the list again.
           finish();
@@ -812,13 +1001,16 @@ export class FilesStore {
   }
 
   private watchRejected(entry: WatchTarget & { readonly code: string }): void {
-    if (entry.code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND) {
-      this.refreshScope();
+    if (
+      entry.code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND ||
+      entry.code === FILE_ERROR_CODES.WORKSPACE_NOT_SELECTED
+    ) {
+      this.refreshScope(true);
       return;
     }
     if (entry.code === FILE_ERROR_CODES.FILE_NOT_FOUND) {
       if (entry.root === "workspace" && entry.dir === "") {
-        this.directories.set(refKey("workspace", ""), {
+        this.directories.set(this.key("workspace", "", entry.workspace), {
           loading: false,
           error: "missing-root",
         });
@@ -826,7 +1018,10 @@ export class FilesStore {
         return;
       }
       if (entry.dir !== "")
-        this.loadDirectory(entry.root, parentDir(entry.dir), { silent: true });
+        this.loadDirectory(entry.root, parentDir(entry.dir), {
+          silent: true,
+          workspace: entry.workspace,
+        });
     }
   }
 }
@@ -836,10 +1031,6 @@ function revokePreview(preview: PreviewState): void {
     URL.revokeObjectURL(preview.content.url);
 }
 
-function splitKey(key: string): { root: PreviewRoot; path: string } {
-  const separator = key.indexOf(":");
-  return {
-    root: key.slice(0, separator) as PreviewRoot,
-    path: key.slice(separator + 1),
-  };
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
 }
