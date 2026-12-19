@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
@@ -70,7 +70,9 @@ export interface NewSessionFixture {
 
 export async function fixture(): Promise<NewSessionFixture> {
   vi.stubGlobal("localStorage", undefined);
-  const root = await mkdtemp(join(tmpdir(), "ohbaby-new-session-regression-"));
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "ohbaby-new-session-regression-")),
+  );
   const workdir = join(root, "workspace");
   await mkdir(workdir);
   vi.stubEnv("OHBABY_HOME", join(root, "home"));

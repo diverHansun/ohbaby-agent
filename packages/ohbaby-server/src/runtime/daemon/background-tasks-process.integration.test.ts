@@ -604,6 +604,7 @@ it.skipIf(
       {
         command: "printf FORE_READY; sleep 180",
         run_in_background: false,
+        auto_background: false,
       },
     ];
     await backend.call("queue", ...calls.slice(0, 3));
@@ -713,6 +714,7 @@ it.skipIf(
     await backend.call("queue", {
       command: "printf ABORT_READY; sleep 30",
       run_in_background: false,
+      auto_background: false,
     });
     const aborted = client.submitPromptAndWait(
       "Start the foreground command to be stopped.",
