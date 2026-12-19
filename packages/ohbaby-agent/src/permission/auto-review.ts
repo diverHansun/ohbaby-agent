@@ -78,7 +78,7 @@ export function prepareReview(input: {
   const operation = [
     record(action(call.toolName, call.params)),
     record({
-      cwd: facts?.cwd ?? input.cwd,
+      cwd: input.cwd ?? facts?.cwd,
       environment: facts?.fsId,
       operations: facts?.operations.map((op, i) => ({
         operation: op.operation,

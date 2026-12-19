@@ -342,7 +342,9 @@ export function decideTool(
       : undefined;
   const display = command && redactGit(command);
   const parts = [
-    display,
+    display && shellAnalysis?.workdir && shellAnalysis.workdir !== facts?.cwd
+      ? display + "\ncwd: " + redactGit(shellAnalysis.workdir)
+      : display,
     ...targets.map((o) =>
       [
         o.operation,
@@ -473,7 +475,14 @@ export function decideTool(
       base.type === "ask" && !evaluateSessionAllowRules(input, rules);
     if (!missing.length && !commandApproval) return allow();
     const identity =
-      env && exactGrantKey(toolName, facts, env.fs.paths, command);
+      env &&
+      exactGrantKey(
+        toolName,
+        facts,
+        env.fs.paths,
+        command,
+        shellAnalysis?.workdir,
+      );
     // Remember only the gap shown to the user. Losing workspace coverage
     // cannot make a report-only grant authorize its producer.
     if (identity)
