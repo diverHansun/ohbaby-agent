@@ -6029,11 +6029,16 @@ it.each(["REST", "image", "RPC", "Skill"])(
         }),
       ).toMatchObject({ ok: true });
       const rejected = await submit();
-      expect(JSON.stringify(rejected)).toContain(b);
-      if (transport !== "Skill")
-        expect(JSON.stringify(rejected)).toContain(
-          "PROMPT_SUBMISSION_REJECTED",
-        );
+      expect(rejected).toHaveProperty(
+        "error.message",
+        expect.stringContaining(b),
+      );
+      expect(rejected).toHaveProperty(
+        "error.code",
+        transport === "Skill"
+          ? "EXECUTION_ERROR"
+          : "PROMPT_SUBMISSION_REJECTED",
+      );
       expect(listGlobalSessions().sessions).toHaveLength(0);
       await mkdir(b);
       const response = await submit();
