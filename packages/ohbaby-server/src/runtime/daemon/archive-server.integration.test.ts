@@ -144,6 +144,169 @@ it("locates a running turn on a single backend with a catalog", async () => {
     activeRun: { runId: "run-A", directory: workspace },
   });
 });
+function saveWorkspaces(body: unknown): Promise<Response> {
+  return fetch(server.url + "/v1/sessions/chat/workspace", {
+    headers: { ...headers, "content-type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+it("validates and replaces only explicitly submitted directories without loading additional instances", async () => {
+  add("chat", "active");
+  const b = join(root, "other");
+  const child = join(workspace, "child");
+  const alias = join(root, "alias");
+  await mkdir(b);
+  await mkdir(child);
+  await symlink(
+    workspace,
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const defaultDirectory = resolveDefaultDirectory();
+  await mkdir(defaultDirectory, { recursive: true });
+  await start();
+  const replace = (directories: readonly string[]): Promise<Response> =>
+    saveWorkspaces({
+      workspaceDirectory: workspace,
+      additionalWorkspaceDirectories: directories,
+    });
+  expect((await replace([alias, b, b, child])).status).toBe(200);
+  const saved = getGlobalSession("chat");
+  expect(saved?.additionalWorkspaceDirectories).toEqual([b, child]);
+  expect(
+    createWorkspaceRegistryStore()
+      .list()
+      .some((entry) => entry.scopeKey === b),
+  ).toBe(false);
+  for (const invalid of [null, [["/wrong"]], [12], [""], [defaultDirectory]]) {
+    expect(
+      (
+        await saveWorkspaces({
+          workspaceDirectory: workspace,
+          additionalWorkspaceDirectories: invalid,
+        })
+      ).status,
+    ).toBe(400);
+  }
+  expect(
+    (
+      await saveWorkspaces({
+        workspaceDirectory: null,
+        additionalWorkspaceDirectories: [b],
+      })
+    ).status,
+  ).toBe(400);
+  await rm(b, { recursive: true });
+  expect((await replace([b])).status).toBe(400);
+  expect(getGlobalSession("chat")).toEqual(saved);
+  expect((await replace([])).status).toBe(200);
+  expect(
+    getGlobalSession("chat")?.additionalWorkspaceDirectories ?? [],
+  ).toEqual([]);
+  expect(loadWorkspace).not.toHaveBeenCalled();
+});
+
+it("repairs a missing primary with legacy Move even if an additional directory is missing", async () => {
+  add("chat", "active");
+  const b = join(root, "b");
+  const d = join(root, "d");
+  await mkdir(b);
+  await mkdir(d);
+  await start();
+  expect(
+    (
+      await saveWorkspaces({
+        workspaceDirectory: workspace,
+        additionalWorkspaceDirectories: [b],
+      })
+    ).status,
+  ).toBe(200);
+  await rm(workspace, { recursive: true });
+  await rm(b, { recursive: true });
+  expect((await saveWorkspaces({ workspaceDirectory: d })).status).toBe(200);
+  expect(getGlobalSession("chat")).toMatchObject({
+    workspaceDirectory: d,
+    pendingWorkingDirectory: d,
+    additionalWorkspaceDirectories: [b],
+  });
+  expect(loadWorkspace).not.toHaveBeenCalled();
+});
+
+it("does not transfer queued prompts on additional edits and rolls back a failed target load", async () => {
+  add("chat", "active");
+  const b = join(root, "b");
+  await mkdir(b);
+  const db = getDatabase();
+  db.prepare(
+    `INSERT INTO prompt_submission (prompt_id,client_request_id,scope_key,session_id,user_message_id,text,status,created_at,updated_at,owner_id,owner_pid,accepted_at,admission_order)
+    VALUES('p','r',?,'chat','u','question','queued',1,1,'owner',?,1,1)`,
+  ).run(workspace, process.pid);
+  const queued = (): unknown =>
+    db.prepare("SELECT * FROM prompt_submission WHERE prompt_id='p'").get();
+  const original = queued();
+  await start();
+  expect(
+    (
+      await saveWorkspaces({
+        workspaceDirectory: workspace,
+        additionalWorkspaceDirectories: [b],
+      })
+    ).status,
+  ).toBe(200);
+  const saved = getGlobalSession("chat");
+  expect(loadWorkspace).not.toHaveBeenCalled();
+  expect(queued()).toEqual(original);
+  loadWorkspace.mockRejectedValueOnce(
+    new Error("fixture failed to load queue target"),
+  );
+  const failure = await saveWorkspaces({
+    workspaceDirectory: b,
+    additionalWorkspaceDirectories: [workspace],
+  });
+  expect(failure.ok).toBe(false);
+  expect(loadWorkspace).toHaveBeenCalledTimes(1);
+  expect(getGlobalSession("chat")).toEqual(saved);
+  expect(queued()).toEqual(original);
+});
+
+it.each(["primary", "additional"])(
+  "restores after the %s directory was deleted",
+  async (missing) => {
+    add("chat", "active");
+    const b = join(root, "b");
+    await mkdir(b);
+    await start();
+    expect(
+      (
+        await saveWorkspaces({
+          workspaceDirectory: workspace,
+          additionalWorkspaceDirectories: [b],
+        })
+      ).status,
+    ).toBe(200);
+    getDatabase()
+      .prepare("UPDATE session SET status = 'archived' WHERE id = 'chat'")
+      .run();
+    const lost = missing === "primary" ? workspace : b;
+    await rm(lost, { recursive: true });
+    const result = await fetch(server.url + "/v1/sessions/chat/unarchive", {
+      headers,
+      method: "POST",
+    });
+    expect(result.status).toBe(200);
+    const restored = getGlobalSession("chat");
+    expect(restored?.workspaceDirectory).toBe(
+      missing === "primary" ? undefined : workspace,
+    );
+    expect(restored?.additionalWorkspaceDirectories ?? []).toEqual(
+      missing === "primary" ? [] : [b],
+    );
+    expect(loadWorkspace).not.toHaveBeenCalled();
+  },
+);
+
 it("lists archived roots including hidden workspaces, paginates, and rejects invalid status", async () => {
   add("a");
   add("b");

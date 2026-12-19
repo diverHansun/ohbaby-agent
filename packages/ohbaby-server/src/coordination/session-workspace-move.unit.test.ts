@@ -34,10 +34,7 @@ function plan(
 ): SessionWorkspaceMovePlan {
   return {
     sessionId: "s1",
-    binding: {
-      workspaceDirectory: "/repo/b",
-      pendingWorkingDirectory: "/repo/b",
-    },
+    change: "/repo/b",
     queueRoot: "/repo/b",
     needsQueueHandover: false,
     ...overrides,
@@ -116,7 +113,7 @@ describe("moveSessionWorkspace", () => {
   });
 
   it("leaves a project without registering a directory", async () => {
-    const fixture = createDeps(plan({ binding: {}, queueRoot: "/repo/a" }));
+    const fixture = createDeps(plan({ change: null, queueRoot: "/repo/a" }));
 
     await moveSessionWorkspace(fixture.deps, "s1", null);
 
@@ -125,7 +122,7 @@ describe("moveSessionWorkspace", () => {
   });
 
   it("runs a chat leaving its project in the default directory once its own is gone", async () => {
-    const fixture = createDeps(plan({ binding: {}, queueRoot: "/repo/a" }));
+    const fixture = createDeps(plan({ change: null, queueRoot: "/repo/a" }));
     const deps: SessionWorkspaceMoveDeps = {
       ...fixture.deps,
       resolveScope: (directory) =>
@@ -144,7 +141,7 @@ describe("moveSessionWorkspace", () => {
   });
 
   it("checks the updated working directory when a turn starts during removal", async () => {
-    const fixture = createDeps(plan({ binding: {}, queueRoot: "/repo/b" }));
+    const fixture = createDeps(plan({ change: null, queueRoot: "/repo/b" }));
     let workingDirectory = "/repo/a";
     const resolveScope = vi.fn((directory: string) => {
       if (directory !== "/repo/a") return Promise.resolve(directory);
@@ -186,6 +183,31 @@ describe("moveSessionWorkspace", () => {
     await expect(
       moveSessionWorkspace(fixture.deps, "s1", "/repo/b"),
     ).rejects.toThrow("Workspace cannot take over queued prompts");
+  });
+
+  it("replans on a stale direct commit and hands the new queue to the right owner", async () => {
+    const fixture = createDeps(plan());
+    fixture.commitMove.mockRejectedValueOnce(
+      new SessionWorkspaceMoveError("WORKSPACE_MOVE_STALE", "changed"),
+    );
+    fixture.planMove
+      .mockReturnValueOnce(plan())
+      .mockReturnValueOnce(plan({ needsQueueHandover: true }));
+    await moveSessionWorkspace(fixture.deps, "s1", "/repo/b");
+    expect(fixture.planMove).toHaveBeenCalledTimes(2);
+    expect(fixture.adopt).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops after three stale handover attempts", async () => {
+    const fixture = createDeps(plan({ needsQueueHandover: true }));
+    fixture.adopt.mockRejectedValue(
+      new SessionWorkspaceMoveError("WORKSPACE_MOVE_STALE", "changed"),
+    );
+    await expect(
+      moveSessionWorkspace(fixture.deps, "s1", "/repo/b"),
+    ).rejects.toMatchObject({ code: "WORKSPACE_MOVE_STALE" });
+    expect(fixture.planMove).toHaveBeenCalledTimes(3);
+    expect(fixture.commitMove).not.toHaveBeenCalled();
   });
 
   it("passes catalog errors through", async () => {

@@ -20,6 +20,12 @@ export {
   type SessionWorkspaceBinding,
 } from "./database-store.js";
 export {
+  DefaultDirectoryNotWorkspaceError,
+  normalizeWorkspaceSelection,
+  type SessionWorkspaceUpdate,
+} from "./workspace-selection.js";
+export {
+  applySessionWorkspaceMove,
   SessionWorkspaceMoveError,
   commitSessionWorkspaceMove,
   planSessionWorkspaceMove,

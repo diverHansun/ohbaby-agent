@@ -1,5 +1,7 @@
 import {
   SessionWorkspaceMoveError,
+  normalizeWorkspaceSelection,
+  type SessionWorkspaceUpdate,
   type CoreSession,
   type RestoreArchivedSessionInput,
   type DeletedSessionData,
@@ -30,7 +32,7 @@ export interface GlobalSessionCatalog {
   get(sessionId: string): CoreSession | null;
   planMove(
     sessionId: string,
-    workspaceDirectory: string | null,
+    change: SessionWorkspaceUpdate,
     leaveTo?: string,
   ): SessionWorkspaceMovePlan;
   commitMove(plan: SessionWorkspaceMovePlan): Promise<CoreSession>;
@@ -55,69 +57,78 @@ export interface SessionWorkspaceMoveDeps {
   ) => Promise<SessionQueueOwner | undefined>;
 }
 
-export class DefaultDirectoryNotWorkspaceError extends Error {
-  readonly code = "DEFAULT_DIRECTORY_NOT_WORKSPACE";
-
-  constructor() {
-    super("The default directory cannot be used as a workspace");
-    this.name = "DefaultDirectoryNotWorkspaceError";
-  }
-}
+export { DefaultDirectoryNotWorkspaceError } from "ohbaby-agent";
 
 /**
- * Moves a session into a workspace, or out of its workspace with `null`.
- * Queued prompts held by another directory move with the binding in the
- * target workspace's own write; otherwise the binding is written directly.
+ * A legacy Move validates only its destination. An explicit list validates
+ * all retained directories, including the primary, before any write.
  */
 export async function moveSessionWorkspace(
   deps: SessionWorkspaceMoveDeps,
   sessionId: string,
-  requestedDirectory: string | null,
+  requested: SessionWorkspaceUpdate,
 ): Promise<CoreSession> {
-  let workspaceDirectory: string | null = null;
-  let leaveTo: string | undefined;
-  if (requestedDirectory !== null) {
-    workspaceDirectory = await deps.resolveScope(requestedDirectory);
-    if (deps.isDefaultDirectory(workspaceDirectory)) {
-      throw new DefaultDirectoryNotWorkspaceError();
-    }
-  } else {
-    // A chat leaving its workspace keeps its directory. If that folder is
-    // gone the chat could not open again, so it runs where chats without a
-    // workspace do.
-    let current = deps.catalog.get(sessionId)?.workingDirectory;
-    while (current !== undefined) {
-      const reachable = await deps.resolveScope(current).then(
+  const replace = typeof requested === "object" && requested !== null;
+  const selection = await normalizeWorkspaceSelection(
+    replace
+      ? requested
+      : { workspaceDirectory: requested, additionalWorkspaceDirectories: [] },
+    deps.resolveScope,
+    deps.isDefaultDirectory,
+  );
+  const primary = selection.workspaceDirectory;
+  const change = replace ? selection : primary;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const session = deps.catalog.get(sessionId);
+    let leaveTo: string | undefined;
+    if (primary === null && session) {
+      const reachable = await deps.resolveScope(session.workingDirectory).then(
         () => true,
         () => false,
       );
-      const fallback = reachable ? undefined : await deps.defaultDirectory();
-      const latest = deps.catalog.get(sessionId)?.workingDirectory;
-      if (latest === current) {
-        leaveTo = fallback;
-        break;
+      if (!reachable) leaveTo = await deps.defaultDirectory();
+      if (
+        deps.catalog.get(sessionId)?.workingDirectory !==
+        session.workingDirectory
+      )
+        continue;
+    }
+    const plan = deps.catalog.planMove(sessionId, change, leaveTo);
+    if (
+      primary !== null &&
+      (!replace || primary !== session?.workspaceDirectory)
+    ) {
+      await deps.discoverWorkspace?.(primary);
+    }
+    try {
+      if (!plan.needsQueueHandover) {
+        return await deps.catalog.commitMove(plan);
       }
-      // A turn may have applied a pending directory while we checked the old one.
-      current = latest;
+      const owner = await deps.loadQueueOwner(plan.queueRoot);
+      if (!owner?.adoptSessionWorkspaceMove) {
+        throw new Error("Workspace cannot take over queued prompts");
+      }
+      await owner.adoptSessionWorkspaceMove(plan);
+      const moved = deps.catalog.get(sessionId);
+      if (!moved) {
+        throw new SessionWorkspaceMoveError(
+          "SESSION_NOT_FOUND",
+          `Session not found: ${sessionId}`,
+        );
+      }
+      return moved;
+    } catch (error) {
+      if (
+        !(
+          error instanceof SessionWorkspaceMoveError &&
+          error.code === "WORKSPACE_MOVE_STALE"
+        )
+      )
+        throw error;
     }
   }
-  const plan = deps.catalog.planMove(sessionId, workspaceDirectory, leaveTo);
-  if (workspaceDirectory !== null)
-    await deps.discoverWorkspace?.(workspaceDirectory);
-  if (!plan.needsQueueHandover) {
-    return deps.catalog.commitMove(plan);
-  }
-  const owner = await deps.loadQueueOwner(plan.queueRoot);
-  if (!owner?.adoptSessionWorkspaceMove) {
-    throw new Error("Workspace cannot take over queued prompts");
-  }
-  await owner.adoptSessionWorkspaceMove(plan);
-  const session = deps.catalog.get(sessionId);
-  if (!session) {
-    throw new SessionWorkspaceMoveError(
-      "SESSION_NOT_FOUND",
-      `Session not found: ${sessionId}`,
-    );
-  }
-  return session;
+  throw new SessionWorkspaceMoveError(
+    "WORKSPACE_MOVE_STALE",
+    "The session changed while moving. Retry the workspace update.",
+  );
 }
