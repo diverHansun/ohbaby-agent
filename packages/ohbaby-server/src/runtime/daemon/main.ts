@@ -593,13 +593,8 @@ async function startFreshDaemon(input: {
           list: (query) => listGlobalSessions(query),
           search: (query) => searchGlobalSessions(query),
           get: (sessionId) => getGlobalSession(sessionId),
-          planMove: (sessionId, workspaceDirectory, leaveTo) =>
-            planSessionWorkspaceMove(
-              sessionId,
-              workspaceDirectory,
-              undefined,
-              leaveTo,
-            ),
+          planMove: (sessionId, change, leaveTo) =>
+            planSessionWorkspaceMove(sessionId, change, undefined, leaveTo),
           commitMove: (plan) => commitSessionWorkspaceMove(plan),
         },
         workspaceRegistry,

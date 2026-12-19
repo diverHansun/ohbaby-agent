@@ -14,8 +14,13 @@ import {
   sameSessionDirectory,
 } from "./working-directory.js";
 import type { Session } from "./types.js";
+import {
+  resolveWorkspaceSelection,
+  type SessionWorkspaceUpdate,
+} from "./workspace-selection.js";
 
 export type SessionWorkspaceMoveErrorCode =
+  | "WORKSPACE_MOVE_STALE"
   | "SESSION_NOT_FOUND"
   | "SESSION_NOT_ROOT"
   | "SESSION_ARCHIVED";
@@ -32,24 +37,20 @@ export class SessionWorkspaceMoveError extends Error {
 
 export interface SessionWorkspaceMovePlan {
   readonly sessionId: string;
-  readonly binding: SessionWorkspaceBinding;
-  /** Directory whose workspace must own the session's queued prompts. */
+  readonly change: SessionWorkspaceUpdate;
+  readonly leaveTo?: string;
+  /** Only removal depends on an asynchronous reachability check. */
+  readonly checkedWorkingDirectory?: string;
   readonly queueRoot: string;
-  /** Queued prompts currently held by another directory's workspace. */
   readonly needsQueueHandover: boolean;
 }
 
-/**
- * Plans a workspace change. `workspaceDirectory` must already be a validated
- * workspace scope; null removes the session from its workspace, and then
- * `leaveTo` can name the next turn's directory.
- */
-export function planSessionWorkspaceMove(
+function prepareMove(
+  db: DatabaseConnection,
   sessionId: string,
-  workspaceDirectory: string | null,
-  db: DatabaseConnection = getDatabase(),
+  change: SessionWorkspaceUpdate,
   leaveTo?: string,
-): SessionWorkspaceMovePlan {
+): { plan: SessionWorkspaceMovePlan; binding: SessionWorkspaceBinding } {
   const session = readSessionRow(db, sessionId);
   if (!session) {
     throw new SessionWorkspaceMoveError(
@@ -58,50 +59,83 @@ export function planSessionWorkspaceMove(
     );
   }
   assertMovable(session);
-  const binding = resolveSessionWorkspaceBinding(
-    session,
-    workspaceDirectory,
-    leaveTo,
-  );
+  const selection = resolveWorkspaceSelection(session, change);
+  const primary = selection.workspaceDirectory;
+  const samePrimary =
+    primary !== null && primary === session.workspaceDirectory;
+  const binding: SessionWorkspaceBinding = {
+    ...(samePrimary
+      ? {
+          workspaceDirectory: session.workspaceDirectory,
+          pendingWorkingDirectory: session.pendingWorkingDirectory,
+        }
+      : resolveSessionWorkspaceBinding(session, primary, leaveTo)),
+    additionalWorkspaceDirectories: selection.additionalWorkspaceDirectories,
+  };
   const queueRoot = binding.pendingWorkingDirectory ?? session.workingDirectory;
-  const queuedScopes = db
-    .prepare<{ readonly scope_key: string }>(
-      `SELECT DISTINCT scope_key FROM prompt_submission
-       WHERE session_id = ? AND status = 'queued'`,
-    )
-    .all(sessionId);
+  const needsQueueHandover =
+    !samePrimary &&
+    db
+      .prepare<{ readonly scope_key: string }>(
+        `SELECT DISTINCT scope_key FROM prompt_submission
+         WHERE session_id = ? AND status = 'queued'`,
+      )
+      .all(sessionId)
+      .some((row) => !sameSessionDirectory(row.scope_key, queueRoot));
   return {
-    sessionId,
     binding,
-    queueRoot,
-    needsQueueHandover: queuedScopes.some(
-      (row) => !sameSessionDirectory(row.scope_key, queueRoot),
-    ),
+    plan: {
+      sessionId,
+      change,
+      queueRoot,
+      needsQueueHandover,
+      ...(primary === null
+        ? { checkedWorkingDirectory: session.workingDirectory, leaveTo }
+        : {}),
+    },
   };
 }
 
-/** Commits a plan that has no queued prompts to hand over. */
+/** The change must have already passed directory validation. */
+export function planSessionWorkspaceMove(
+  sessionId: string,
+  change: SessionWorkspaceUpdate,
+  db: DatabaseConnection = getDatabase(),
+  leaveTo?: string,
+): SessionWorkspaceMovePlan {
+  return prepareMove(db, sessionId, change, leaveTo).plan;
+}
+
+/** Both direct commits and queue adoption call this inside the same transaction as their writes. */
+export function applySessionWorkspaceMove(
+  db: DatabaseConnection,
+  plan: SessionWorkspaceMovePlan,
+  now: number,
+  adoptingScope?: string,
+): Session {
+  const current = prepareMove(db, plan.sessionId, plan.change, plan.leaveTo);
+  if (
+    current.plan.checkedWorkingDirectory !== plan.checkedWorkingDirectory ||
+    current.plan.needsQueueHandover !== (adoptingScope !== undefined) ||
+    (adoptingScope !== undefined &&
+      !sameSessionDirectory(adoptingScope, current.plan.queueRoot))
+  ) {
+    throw new SessionWorkspaceMoveError(
+      "WORKSPACE_MOVE_STALE",
+      "The session changed while moving. Retry the workspace update.",
+    );
+  }
+  return writeSessionWorkspaceBinding(db, plan.sessionId, current.binding, now);
+}
+
 export function commitSessionWorkspaceMove(
   plan: SessionWorkspaceMovePlan,
   db: DatabaseConnection = getDatabase(),
   now: () => number = Date.now,
 ): Promise<Session> {
-  return runWriteTransaction(db, () => {
-    const session = readSessionRow(db, plan.sessionId);
-    if (!session) {
-      throw new SessionWorkspaceMoveError(
-        "SESSION_NOT_FOUND",
-        `Session not found: ${plan.sessionId}`,
-      );
-    }
-    assertMovable(session);
-    return writeSessionWorkspaceBinding(
-      db,
-      plan.sessionId,
-      plan.binding,
-      now(),
-    );
-  });
+  return runWriteTransaction(db, () =>
+    applySessionWorkspaceMove(db, plan, now()),
+  );
 }
 
 function assertMovable(session: Session): void {
