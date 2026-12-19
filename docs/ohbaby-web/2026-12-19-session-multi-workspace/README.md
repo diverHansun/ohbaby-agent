@@ -8,14 +8,12 @@
 
 输入框底部常驻一个工作区按钮，放在权限按钮右侧。发送首条消息前后，按钮位置不变。它替代问候语下方的 `WorkspacePicker`。
 
-- 按钮沿用无边框文字样式，由文件夹图标、主目录名和附加目录数量组成，例如 `ohbaby-agent +1`。没有目录时显示 `No workspace`。
+- 按钮沿用无边框文字样式，由文件夹图标、主目录名和附加目录数量组成，例如 `ohbaby-agent +1`。
+- 从命令行启动 `ohbaby serve` 时，Web 按实际启动目录打开。示例中的目录名不作为默认值。
+- 普通新会话默认不绑定目录，按钮显示 `Choose workspaces`。从侧栏某个目录新建会话时，该目录就是主目录。后续 App 直接启动时，默认也显示 `Choose workspaces`。
 - 鼠标悬停时，按主目录、附加目录的顺序列出所有目录在运行 `ohbaby serve` 的机器上的绝对路径。
 
-| 会话状态 | 点击按钮 |
-| --- | --- |
-| 新会话，选了零个或一个目录 | 打开现有的单选菜单，底部增加 `Use multiple folders…`，点它打开对话框 |
-| 新会话，选了多个目录 | 直接打开对话框，避免误点菜单替换整组选择 |
-| 已有会话 | 直接打开对话框 |
+点击文件夹图标或目录名，直接打开 `Workspaces for this chat` 面板。无论当前选了几个目录，都能在同一个面板中查看选择、搜索工作区或点 `Open folder…` 浏览其他位置。
 
 ## 2. 编辑对话框（已确认）
 
@@ -23,25 +21,27 @@
 
 ```text
 ┌ Workspaces for this chat ───────────────── × ┐
+│ 🔍 Search workspaces…         Open folder…    │
 │ 📁 ohbaby-agent                      Primary │
 │ 📁 pi                      Make primary    × │  ← 鼠标停在这一行
 │ 📁 kimi-code                               × │
-│ 📁 Add folder                                │
 │                                Cancel   Save │
 └──────────────────────────────────────────────┘
 ```
 
-- 每行显示文件夹图标和目录名。`Add folder` 固定为最后一行。
+- 每行显示文件夹图标和目录名。顶部固定显示搜索框和 `Open folder…`，下方默认只列出已选目录。
 - **同名目录直接显示能区分它们的最短父路径。** 例如两个 `src` 显示为 `frontend/src` 和 `backend/src`。若父目录也同名，继续向上补一级，直到能区分。鼠标悬停在目录行时显示该目录的本机绝对路径。编辑列表和 Files 根目录菜单共用这条规则，触屏上也能直接区分。显示名不参与目录匹配。
 - 主目录始终显示 `Primary`。它和 `Make primary` 都是普通文字，不加边框或底色。
 - `Make primary` 只在鼠标停到该行，或键盘焦点进入该行时出现。出现时不改变行高，也不推动其他内容。触屏没有悬停状态，始终显示。
-- 还有附加目录时，主目录不显示移除按钮。用户先将另一个目录设为主，原主目录变为附加目录后即可移除。只剩一个目录时显示移除按钮，移除后为 `No workspace`。
+- 还有附加目录时，主目录不显示移除按钮。用户先将另一个目录设为主，原主目录变为附加目录后即可移除。只剩一个目录时显示移除按钮，移除后按钮恢复为 `Choose workspaces`。
 - 新会话点 `Save` 更新草稿，发送首条消息时随会话保存。主目录有变化时，先完成登记和连接，成功后再关闭对话框。已有会话点 `Save` 一次提交主目录和全部附加目录。
 - 点 `Cancel`、右上角关闭按钮或按 Esc，只放弃本窗口未保存的修改，保留其他窗口已经保存的选择。
 
 ### 添加目录（已确认）
 
-点 `Add folder` 直接打开文件夹选择窗口，中间不经过最近目录菜单，也没有 `Open folder…` 选项。
+输入目录名或路径，面板内直接显示匹配的已选目录和最近用过的工作区。搜索忽略大小写。点击带 `+` 的结果就会添加该目录，清空搜索并显示完整选择。搜索框里有内容时，按 Esc 先清空搜索。搜索不会改变已选目录。
+
+点 `Open folder…` 直接打开文件夹选择窗口。即使搜索没有匹配项，仍然可以浏览其他目录。
 
 | 运行形态 | 打开的窗口 |
 | --- | --- |
@@ -51,18 +51,18 @@
 - 每次选一个目录。选中后追加到列表末尾，作为附加目录。原来没有目录时，它就是主目录。
 - 网页内浏览窗口从当前主目录的上一级开始，方便选择相邻的仓库。没有主目录，或上一级目录无法读取时，从最顶层的 `Locations` 开始。用户仍可返回上级或点 `Locations` 去其他位置。
 - 取消选择时列表不变。选中的目录已在列表中时不重复添加。
-- 新会话菜单和侧栏的打开文件夹入口遵循同一分工，选完后的行为不变。
+- 侧栏保留 `Open folder…`，用于登记工作区，不改变当前会话或草稿的目录选择。
 
 浏览器中不由 `ohbaby serve` 弹出系统窗口。项目曾经这样实现，2026-07-14 因 Windows 上的问题移除：隐藏 PowerShell 控制台时窗口可能不可见，显示窗口又会露出控制台。详见[当时的分析](../../problem-lists/2026-07-14-web-directory-picker/01-problem-analysis.md)。
 
 ## 3. 悬停样式（已确认）
 
-对话框内的目录行、`Make primary`、移除按钮和 `Add folder` 在悬停时都不加阴影或底色，只加深图标和文字。
+对话框内的目录行、`Make primary`、移除按钮和 `Open folder…` 在悬停时都不加阴影或底色，只加深图标和文字。
 
 | 元素 | 默认 | 悬停 |
 | --- | --- | --- |
 | 移除按钮、关闭按钮 | `--text-dim` | `--text` |
-| `Add folder` 的图标和文字 | `--text-muted` | `--text` |
+| `Open folder…` 的图标和文字 | `--text-muted` | `--text` |
 | `Make primary` | `--text-muted` | 鼠标停在文字上时为 `--text` |
 | 目录行的文件夹图标 | `--text-dim` | `--text` |
 
@@ -89,18 +89,18 @@
 - **侧栏 `Move to workspace…`** 保留，行为不变，用于快速更换主目录。它与附加目录的关系见后端讨论结论第 05 节。
 - **侧栏新建会话** 沿用现有行为，以所点的工作区作为唯一目录开始新草稿，不带入上一份草稿的附加目录。在侧栏隐藏草稿的主目录时，整组选择一并清空。
 - **Files 面板** 在现有的根目录下拉中，将附加目录列在主目录之后，再列 `Session files`。主目录仍标注 `Workspace`。切换只影响浏览，不改变会话的主目录。增删目录后，仍在列表中的目录保留预览和展开状态，被移除的目录则清除。若正在浏览该目录，切回主目录，没有主目录时切到 `Session files`。
-- **手机**。工作区按钮只显示文件夹图标，朗读文字包含主目录名和附加数量。对话框宽度随屏幕收窄。目录过多时只滚动目录列表，标题和按钮始终可见。
+- **手机**。视口宽度小于 520 px 时，工作区按钮只显示文件夹图标，朗读文字保留选择提示或目录信息。对话框宽度随屏幕收窄。目录过多时只滚动目录列表，标题和按钮始终可见。
 - **桌面窄栏**。桌面视口至少 640 px，输入框容器不超过 445 px 时，权限和工作区排在第一行，模型和发送按钮排在第二行。收起侧栏后，空间足够就恢复单行。
 
 ## 5. 前端接入位置
 
 | 位置 | 改动 |
 | --- | --- |
-| [`WorkspacePicker.tsx`](../../../apps/ohbaby-web/src/ui/composer/WorkspacePicker.tsx) | 保留单选菜单，增加 `Use multiple folders…` 和附加数量 |
+| [`WorkspacePicker.tsx`](../../../apps/ohbaby-web/src/ui/composer/WorkspacePicker.tsx) | 显示主目录和附加目录数量，点击直接打开工作区面板 |
 | [`ComposerControls.tsx`](../../../apps/ohbaby-web/src/ui/composer/ComposerControls.tsx)、[`DraftHero.tsx`](../../../apps/ohbaby-web/src/ui/session/DraftHero.tsx)、[`DraftFallback.tsx`](../../../apps/ohbaby-web/src/ui/session/DraftFallback.tsx) | 将工作区按钮从问候语下方移到输入框底部。连接失败时的草稿页也保留这个按钮 |
 | 新增编辑对话框 | 复用 [`ConfirmDialog.tsx`](../../../apps/ohbaby-web/src/ui/shared/ConfirmDialog.tsx) 的样式、焦点管理和错误位置 |
-| [`DirectoryPickerDialog.tsx`](../../../apps/ohbaby-web/src/ui/workspace/directory-picker/DirectoryPickerDialog.tsx) | 增加起始目录参数，界面不变。与编辑对话框并列渲染，显示在最上层。打开期间焦点留在窗口内，按 Esc 只关闭它，关闭后焦点回到 `Add folder` |
-| [`AppController.tsx`](../../../apps/ohbaby-web/src/ui/shell/AppController.tsx) | `Add folder` 只把路径交回对话框，不调用会登记工作区的 `openFolder`。新会话保存失败时，原因交给对话框显示，不走右上角通知 |
+| [`DirectoryPickerDialog.tsx`](../../../apps/ohbaby-web/src/ui/workspace/directory-picker/DirectoryPickerDialog.tsx) | 增加起始目录参数，界面不变。与编辑对话框并列渲染，显示在最上层。打开期间焦点留在窗口内，按 Esc 只关闭它，关闭后焦点回到 `Open folder…` |
+| [`AppController.tsx`](../../../apps/ohbaby-web/src/ui/shell/AppController.tsx) | `Open folder…` 只把路径交回对话框，不调用会登记工作区的 `openFolder`。新会话保存失败时，原因交给对话框显示，不走右上角通知 |
 | [`draft.ts`](../../../apps/ohbaby-web/src/store/draft.ts) | 草稿同时保存主目录和附加目录，刷新页面后仍在。旧草稿按没有附加目录读取。两者作为一个整体更新、清空和恢复，规则见下文 |
 | [`usePromptSubmission.ts`](../../../apps/ohbaby-web/src/ui/session/usePromptSubmission.ts)、[`runtime/index.ts`](../../../apps/ohbaby-web/src/runtime/index.ts) | 普通消息（含图片）和 Skill 命令走不同的发送路径。创建会话时都提交发送那一刻的完整选择，并按第 4 节暂时禁止修改该草稿的工作区 |
 | [`RootPicker.tsx`](../../../apps/ohbaby-web/src/ui/side-panel/files/RootPicker.tsx)、[`files-tab.ts`](../../../apps/ohbaby-web/src/ui/side-panel/files/files-tab.ts) | 根目录选项和面板状态按实际目录区分 |

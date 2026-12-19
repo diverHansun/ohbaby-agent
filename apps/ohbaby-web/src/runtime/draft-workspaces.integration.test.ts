@@ -159,6 +159,19 @@ it("says No workspace outright, and never sends folders to an existing chat", as
   expect(bodies()[1]).not.toHaveProperty("initialWorkspaces");
 });
 
+it("leaves ordinary new chats unbound even with recent workspaces", async () => {
+  const { runtime } = await start();
+  const unbound = {
+    workspaceDirectory: null,
+    additionalWorkspaceDirectories: [],
+  };
+  expect(runtime.draft.getSnapshot()).toMatchObject(unbound);
+  await runtime.saveDraftWorkspaces(A_AND_B);
+  await runtime.openDraft();
+  expect(runtime.draft.getSnapshot()).toMatchObject(unbound);
+  expect(runtime.getWorkspaceSnapshot().selectedDirectory).toBe(DEFAULT);
+});
+
 it("edits additional folders in place and starts every new chat afresh", async () => {
   const { runtime, daemon } = await start();
   await runtime.openDraft("/a");

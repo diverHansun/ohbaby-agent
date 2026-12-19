@@ -109,11 +109,7 @@ export function AppController(props: {
     },
     [openSettings],
   );
-  // Where the folder picker was opened: from the draft it also selects the
-  // new workspace; from the sidebar it only registers it (06 §1.1).
-  const [directoryPickerOpen, setDirectoryPickerOpen] = useState<
-    "draft" | "sidebar" | null
-  >(null);
+  const [directoryPickerOpen, setDirectoryPickerOpen] = useState(false);
   const [workspaceActionCount, setWorkspaceActionCount] = useState(0);
   const catalog = useSyncExternalStore(
     (listener) => runtime.catalog.subscribe(listener),
@@ -221,14 +217,13 @@ export function AppController(props: {
     async (directory: string): Promise<void> => {
       if (
         await runWorkspaceAction(async () => {
-          const opened = await runtime.openFolder(directory);
-          if (directoryPickerOpen === "draft") await runtime.openDraft(opened);
+          await runtime.openFolder(directory);
         })
       ) {
-        setDirectoryPickerOpen(null);
+        setDirectoryPickerOpen(false);
       }
     },
-    [directoryPickerOpen, runWorkspaceAction, runtime],
+    [runWorkspaceAction, runtime],
   );
 
   // Only the connected instance reports runs and approvals (06 §3.4).
@@ -395,10 +390,6 @@ export function AppController(props: {
     [revealPage, activeId],
   );
 
-  const recentDraftWorkspaces = useMemo(
-    () => recentWorkspaces(catalog.workspaces, catalog.sessions),
-    [catalog.workspaces, catalog.sessions],
-  );
   // The chat this page is in stays the same while its client is replaced to
   // follow a move, so neither the button nor an open dialog falls back to
   // the draft meanwhile.
@@ -454,24 +445,12 @@ export function AppController(props: {
   const workspaceControl = (
     <WorkspacePicker
       selection={workspaceSelection}
-      inSession={sessionWorkspaces !== undefined}
-      workspaces={recentDraftWorkspaces}
       disabled={
         sessionWorkspaces === undefined &&
         (workspaceActionCount > 0 || draft.locked)
       }
       onEdit={() => {
         setEditingWorkspacesOf(workspaceSessionId);
-      }}
-      loadFailed={catalog.workspacesStatus === "error"}
-      onChange={(directory) => {
-        void runWorkspaceAction(() => runtime.openDraft(directory));
-      }}
-      onOpenFolder={() => {
-        setDirectoryPickerOpen("draft");
-      }}
-      onRetry={() => {
-        void runtime.refreshCatalog();
       }}
     />
   );
@@ -582,7 +561,7 @@ export function AppController(props: {
                   void runAction(() => runtime.hideWorkspace(directory));
                 }}
                 onOpenFolder={() => {
-                  setDirectoryPickerOpen("sidebar");
+                  setDirectoryPickerOpen(true);
                 }}
                 onRetry={() => {
                   void runtime.refreshCatalog();
@@ -717,17 +696,23 @@ export function AppController(props: {
                   <WorkspacesDialog
                     key={workspaceSessionId ?? "draft"}
                     selection={workspaceSelection}
+                    recentFolders={recentWorkspaces(
+                      catalog.workspaces,
+                      catalog.sessions,
+                    )
+                      .filter((workspace) => workspace.available)
+                      .map((workspace) => workspace.directory)}
                     unavailable={sessionWorkspacesState?.unavailable ?? []}
                     directoryPicker={runtime}
                     onSave={saveWorkspaces}
                     onClose={closeWorkspacesDialog}
                   />
                 ) : null}
-                {directoryPickerOpen !== null ? (
+                {directoryPickerOpen ? (
                   <DirectoryPickerDialog
                     directoryPicker={runtime}
                     onClose={() => {
-                      setDirectoryPickerOpen(null);
+                      setDirectoryPickerOpen(false);
                     }}
                     onSelect={selectDirectory}
                   />

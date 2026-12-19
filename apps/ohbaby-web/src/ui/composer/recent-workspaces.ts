@@ -2,7 +2,7 @@ import type { UiGlobalSession } from "ohbaby-sdk";
 import type { WorkspaceScopeSummary } from "../../api/daemon/wire.js";
 
 /**
- * The draft picker's order (05 WorkspacePicker): most recently used first.
+ * Workspace search results: most recently used first.
  * A workspace was last used when its newest loaded chat changed, or when it
  * was last opened, whichever is later; ties keep the sidebar's order.
  */

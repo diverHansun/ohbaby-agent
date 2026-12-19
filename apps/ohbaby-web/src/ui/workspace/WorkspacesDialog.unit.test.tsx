@@ -78,6 +78,7 @@ function mount(
       root.render(
         <WorkspacesDialog
           selection={next}
+          recentFolders={["/w/a", "/w/pi", "/other/pi", "/w/kimi"]}
           unavailable={options.unavailable ?? []}
           directoryPicker={picker}
           onSave={onSave}
@@ -125,7 +126,53 @@ async function escape(): Promise<void> {
   await settle();
 }
 
+function search(query: string): void {
+  const field = document.querySelector<HTMLInputElement>(
+    'input[type="search"]',
+  );
+  if (!field) throw new Error("workspace search missing");
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.call(field, query);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 describe("WorkspacesDialog", () => {
+  it("searches recent folders in place and adds without replacing the primary", async () => {
+    const { onSave } = mount(pick("/w/a"));
+    expect(rows()).toEqual(["aPrimary"]);
+    search(" PI ");
+    expect(rows()).toEqual(["w/pi", "other/pi"]);
+    expect(find("Add other/pi")?.title).toBe("/other/pi");
+    await press("Add other/pi");
+    expect(rows()).toEqual(["aPrimary", "piMake primary"]);
+    search("pi");
+    expect(find("Add other/pi")).toBeUndefined();
+    expect(find("Add w/pi")).toBeDefined();
+    await press("Save");
+    expect(onSave).toHaveBeenCalledWith(pick("/w/a", "/other/pi"));
+  });
+
+  it("keeps Open folder available with no matches and clears search before closing", async () => {
+    const { onClose, onSave } = mount(pick(null));
+    search("missing");
+    expect(document.querySelector('[role="status"]')?.textContent).toBe(
+      "No matching workspaces",
+    );
+    expect(find("Open folder…")?.disabled).toBe(false);
+    await escape();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    search("kimi");
+    await press("Add kimi");
+    expect(rows()).toEqual(["kimiPrimary"]);
+    await press("Save");
+    expect(onSave).toHaveBeenCalledWith(pick("/w/kimi"));
+  });
+
   it("names same-named folders apart and shows the full path on hover", () => {
     mount(pick("/w/frontend/src", "/w/backend/src", "/w/pi"));
     expect(rows()).toEqual([
@@ -165,7 +212,7 @@ describe("WorkspacesDialog", () => {
   it("adds folders from the picker, the first one as primary, never twice", async () => {
     const { onSave } = mount(pick(null));
     for (const name of ["pi", "kimi", "pi"]) {
-      await press("Add folder");
+      await press("Open folder…");
       // Without a primary it starts at Locations.
       if (find("/")) await press("/");
       const entry = [
@@ -178,7 +225,7 @@ describe("WorkspacesDialog", () => {
       });
       await settle();
       await press("Choose this folder");
-      expect(document.activeElement).toBe(find("Add folder"));
+      expect(document.activeElement).toBe(find("Open folder…"));
     }
     expect(rows()).toEqual(["piPrimary", "kimiMake primary"]);
     await press("Save");
@@ -188,12 +235,12 @@ describe("WorkspacesDialog", () => {
   it("opens the picker beside the primary; Escape there closes only the picker", async () => {
     listDirectoryPicker.mockClear();
     const { onClose } = mount(pick("/w/a"));
-    await press("Add folder");
+    await press("Open folder…");
     expect(listDirectoryPicker).toHaveBeenCalledWith("/w");
     await escape();
     expect(document.querySelector(".ohb-directory-picker-dialog")).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(find("Add folder"));
+    expect(document.activeElement).toBe(find("Open folder…"));
     await escape();
     expect(onClose).toHaveBeenCalledOnce();
   });

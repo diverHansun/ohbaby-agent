@@ -5,6 +5,7 @@
   /* Room for focus rings at the scroll edge. */
   margin: 0 -4px;
   min-height: 0;
+  max-height: 40vh;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 4px;
@@ -72,6 +73,53 @@
 
 .ohb-workspaces-make-primary:not(:disabled):hover {
   color: var(--text);
+}
+
+.ohb-workspaces-toolbar {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex: none;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.ohb-workspaces-search {
+  align-items: center;
+  color: var(--text-dim);
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ohb-workspaces-search input {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  min-width: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.ohb-workspaces-search input:focus-visible {
+  outline: none;
+}
+
+.ohb-workspaces-search:focus-within {
+  color: var(--text);
+}
+
+.ohb-workspaces-result {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.ohb-workspaces-result svg:last-child {
+  margin-left: auto;
 }
 
 .ohb-workspaces-add {

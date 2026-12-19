@@ -152,61 +152,76 @@ describe("AppController new-chat draft", () => {
     expect(textarea(container).value).toBe("Keep this draft");
   });
 
-  it("changes the draft's workspace without touching its text", async () => {
+  it("opens the selected draft folder directly and cancels without changing the draft", async () => {
     const { runtime, mockClient, setState } = switchableRuntime();
-    setState(mockClient, folder("/Users/demo/Projects/ohbaby-agent"));
-    const openDraft = vi.fn((directory?: string | null): Promise<void> => {
-      runtime.draft.setWorkspace(directory ?? null);
-      return Promise.resolve();
-    });
-    runtime.openDraft = openDraft;
+    setState(mockClient, folder("/w/ohbaby-cli"));
+    runtime.draft.setWorkspace("/w/ohbaby-cli");
+    const save = vi.spyOn(runtime, "saveDraftWorkspaces");
     const container = mount(runtime);
     typeText(container, "Same words");
-    expect(button(container, "Workspace: No workspace")).toBeTruthy();
 
     await openPicker(container);
-    await act(async () => {
-      const menu = document.querySelector('[role="menu"]');
-      if (!menu) throw new Error("picker menu not open");
-      button(menu, "pi-web").click();
-      await Promise.resolve();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) throw new Error("workspace dialog not open");
+    expect(dialog.textContent).toContain("Workspaces for this chat");
+    const row = dialog.querySelector(".ohb-workspaces-row");
+    expect(row?.querySelector(".ohb-workspaces-name")?.textContent).toBe(
+      "ohbaby-cli",
+    );
+    expect(row?.querySelector(".ohb-workspaces-primary")?.textContent).toBe(
+      "Primary",
+    );
+    act(() => {
+      button(dialog, "Remove ohbaby-cli").click();
     });
-    await settle();
-
-    expect(openDraft).toHaveBeenCalledWith("/Users/demo/Projects/pi-web");
-    expect(button(container, "Workspace: pi-web")).toBeTruthy();
+    act(() => {
+      button(dialog, "Cancel").click();
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(button(container, "Workspace: ohbaby-cli")).toBeTruthy();
     expect(textarea(container).value).toBe("Same words");
   });
 
-  it("selects a folder opened from the picker and keeps the text", async () => {
+  it("opens the empty editor directly and makes the first folder primary on save", async () => {
     const { runtime, mockClient, setState } = switchableRuntime();
     setState(mockClient, folder("/workspace"));
-    const openFolder = vi.fn((directory: string) => Promise.resolve(directory));
-    const openDraft = vi.fn((): Promise<void> => Promise.resolve());
-    runtime.openFolder = openFolder;
-    runtime.openDraft = openDraft;
+    const save = vi.spyOn(runtime, "saveDraftWorkspaces");
     const container = mount(runtime);
     typeText(container, "Question for the new folder");
+    expect(button(container, "Workspace: Choose workspaces")).toBeTruthy();
 
     await openPicker(container);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) throw new Error("workspace dialog not open");
     act(() => {
-      const menu = document.querySelector('[role="menu"]');
-      if (!menu) throw new Error("picker menu not open");
-      button(menu, "Open folder…").click();
+      button(dialog, "Open folder…").click();
     });
     await settle();
     act(() => {
-      button(container, "/").click();
+      button(document.body, "/").click();
     });
     await settle();
+    act(() => {
+      button(document.body, "Choose this folder").click();
+    });
+    await settle();
+    expect(save).not.toHaveBeenCalled();
+    expect(document.querySelector(".ohb-workspaces-primary")?.textContent).toBe(
+      "Primary",
+    );
     await act(async () => {
-      button(container, "Choose this folder").click();
+      button(document.body, "Save").click();
       await Promise.resolve();
     });
     await settle();
 
-    expect(openFolder).toHaveBeenCalledWith("/");
-    expect(openDraft).toHaveBeenCalledWith("/");
+    expect(save).toHaveBeenCalledWith({
+      workspaceDirectory: "/",
+      additionalWorkspaceDirectories: [],
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(textarea(container).value).toBe("Question for the new folder");
   });
 
@@ -268,7 +283,7 @@ describe("AppController new-chat draft", () => {
       additionalWorkspaceDirectories: [],
     });
     expect(document.querySelector("[role='dialog']")).toBeNull();
-    expect(button(container, "Workspace: No workspace")).toBeTruthy();
+    expect(button(container, "Workspace: Choose workspaces")).toBeTruthy();
   });
 
   it("keeps a draft dialog open with the reason when its new primary cannot connect", async () => {

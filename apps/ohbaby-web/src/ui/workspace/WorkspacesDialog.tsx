@@ -1,4 +1,4 @@
-import { Folder, FolderPlus, X } from "lucide-react";
+import { Folder, FolderPlus, Plus, Search, X } from "lucide-react";
 import type { UiWorkspaceSelection } from "ohbaby-sdk";
 import {
   type ReactElement,
@@ -12,6 +12,8 @@ import type { WorkspaceSaveResult } from "../../runtime/session-workspaces.js";
 import { sameSelection } from "../../store/draft.js";
 import { ConfirmDialog } from "../shared/ConfirmDialog.js";
 import { readableError } from "../shared/error-text.js";
+import { menuItemMatches } from "../shared/Menu.js";
+import { isPhoneViewport } from "../shared/viewport.js";
 import { IconButton } from "../shared/IconButton.js";
 import {
   type DirectoryPickerApi,
@@ -60,6 +62,7 @@ function toSelection(edit: Edit): UiWorkspaceSelection {
 export function WorkspacesDialog(props: {
   /** The saved folders; a new identity means they changed. */
   readonly selection: UiWorkspaceSelection;
+  readonly recentFolders: readonly string[];
   readonly unavailable: readonly string[];
   readonly directoryPicker: DirectoryPickerApi;
   readonly onSave: (
@@ -72,10 +75,13 @@ export function WorkspacesDialog(props: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const mounted = useRef(true);
   useLayoutEffect(() => {
     mounted.current = true;
+    if (!isPhoneViewport()) searchRef.current?.focus();
     return (): void => {
       mounted.current = false;
     };
@@ -88,11 +94,13 @@ export function WorkspacesDialog(props: {
     if (saving || sameSelection(base.current, selection)) return;
     base.current = selection;
     setEdit(toEdit(selection));
+    setQuery("");
     setError(WORKSPACES_CHANGED);
   }, [selection, saving]);
 
   const change = (next: Edit): void => {
     setEdit(next);
+    setQuery("");
     setError(null);
     // The control just used may be gone; keep the keyboard in the dialog.
     addRef.current?.focus({ preventScroll: true });
@@ -112,6 +120,7 @@ export function WorkspacesDialog(props: {
             },
       );
       setError(null);
+      setQuery("");
       closePicker();
       return Promise.resolve();
     },
@@ -132,6 +141,7 @@ export function WorkspacesDialog(props: {
     if (result.status === "changed") {
       base.current = result.selection;
       setEdit(toEdit(result.selection));
+      setQuery("");
       setError(WORKSPACES_CHANGED);
     } else
       setError(
@@ -144,11 +154,20 @@ export function WorkspacesDialog(props: {
     setSaving(false);
   };
 
-  const labels = distinctWorkspaceLabels(edit.folders);
+  const searching = query.trim() !== "";
+  const matches = (folder: string): boolean => menuItemMatches(folder, query);
+  const selected = edit.folders.filter(matches);
+  const results = searching
+    ? props.recentFolders.filter(
+        (folder) => !edit.folders.includes(folder) && matches(folder),
+      )
+    : [];
+  const labels = distinctWorkspaceLabels([...edit.folders, ...results]);
   return (
     <>
       <ConfirmDialog
         form
+        wide
         title="Workspaces for this chat"
         confirmLabel="Save"
         confirmDisabled={!dirty}
@@ -157,9 +176,45 @@ export function WorkspacesDialog(props: {
         onConfirm={() => void save()}
         onCancel={onClose}
       >
-        {edit.folders.length > 0 ? (
+        <div className="ohb-workspaces-toolbar">
+          <label className="ohb-workspaces-search">
+            <Search aria-hidden="true" size={14} />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="Search workspaces"
+              placeholder="Search workspaces…"
+              disabled={saving}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Escape" && query) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setQuery("");
+                }
+              }}
+            />
+          </label>
+          <button
+            ref={addRef}
+            type="button"
+            className="ohb-workspaces-add"
+            disabled={saving}
+            onClick={() => {
+              setPicking(true);
+            }}
+          >
+            <FolderPlus aria-hidden="true" size={15} />
+            <span>Open folder…</span>
+          </button>
+        </div>
+        {selected.length + results.length > 0 ? (
           <ul className="ohb-workspaces-list" aria-label="Workspaces">
-            {edit.folders.map((folder) => {
+            {selected.map((folder) => {
               const label = labels.get(folder) ?? folder;
               const primary = folder === edit.primary;
               const unavailable = props.unavailable.includes(folder);
@@ -204,20 +259,28 @@ export function WorkspacesDialog(props: {
                 </li>
               );
             })}
+            {results.map((folder) => (
+              <li key={folder}>
+                <button
+                  type="button"
+                  className="ohb-workspaces-row ohb-workspaces-result"
+                  title={folder}
+                  aria-label={`Add ${labels.get(folder) ?? folder}`}
+                  disabled={saving}
+                  onClick={() => void addFolder(folder)}
+                >
+                  <Folder aria-hidden="true" size={15} />
+                  <span className="ohb-workspaces-name">
+                    {labels.get(folder) ?? folder}
+                  </span>
+                  <Plus aria-hidden="true" size={14} />
+                </button>
+              </li>
+            ))}
           </ul>
+        ) : searching ? (
+          <p role="status">No matching workspaces</p>
         ) : null}
-        <button
-          ref={addRef}
-          type="button"
-          className="ohb-workspaces-add"
-          disabled={saving}
-          onClick={() => {
-            setPicking(true);
-          }}
-        >
-          <FolderPlus aria-hidden="true" size={15} />
-          <span>Add folder</span>
-        </button>
       </ConfirmDialog>
       {picking
         ? createPortal(
