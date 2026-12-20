@@ -91,9 +91,28 @@ export {
 } from "./compaction-policy.js";
 export type { CompactionRung, ContextCutPoint } from "./compaction-policy.js";
 
-const CALIBRATION_EMA_ALPHA = 0.5;
-const CALIBRATION_FACTOR_MIN = 0.5;
-const CALIBRATION_FACTOR_MAX = 3.0;
+type InputEstimate = { actual: number; sent: number } | { scale: number };
+
+interface MeasurementState {
+  estimate?: InputEstimate;
+  pending?: string;
+  compactionFloor?: CompactionFloor;
+}
+
+function currentInputTokens(raw: number, estimate?: InputEstimate): number {
+  if (!Number.isSafeInteger(raw) || raw < 0)
+    throw new Error("Invalid context token estimate");
+  if (!estimate || raw === 0) return raw;
+  // Keep the measured prefix intact on growth. When history shrinks,
+  // keeping its entire previous error could even give a negative count.
+  const tokens =
+    "scale" in estimate
+      ? Math.round(estimate.scale * raw)
+      : raw >= estimate.sent
+        ? estimate.actual + (raw - estimate.sent)
+        : Math.round(estimate.actual * (raw / estimate.sent));
+  return Number.isSafeInteger(tokens) ? Math.max(1, tokens) : raw;
+}
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
   if (value === null || typeof value !== "object" || seen.has(value)) {
@@ -142,6 +161,7 @@ interface RequestTail {
 }
 
 interface CompactionRequest {
+  readonly sentHeuristic: number;
   readonly protectedMessageCount?: number;
   readonly manual?: boolean;
   readonly instructions?: string;
@@ -163,6 +183,7 @@ interface CompactionRequest {
 }
 
 type AcceptedCompactionRequest = CompactionRequest & {
+  readonly scale: number;
   readonly attemptId: string;
 };
 
@@ -291,10 +312,7 @@ export function createContextManager(
   const scopes = new Map<
     string,
     {
-      readonly models: WeakMap<
-        ContextModel,
-        { calibrationFactor?: number; compactionFloor?: CompactionFloor }
-      >;
+      readonly models: WeakMap<ContextModel, MeasurementState>;
       executionModel?: ContextModel;
       inspectionModel?: ContextModel;
     }
@@ -310,10 +328,7 @@ export function createContextManager(
     return scope;
   }
 
-  function modelState(
-    key: string,
-    model: ContextModel,
-  ): { calibrationFactor?: number; compactionFloor?: CompactionFloor } {
+  function modelState(key: string, model: ContextModel): MeasurementState {
     const scope = scopeState(key);
     let state = scope.models.get(model);
     if (!state) {
@@ -336,9 +351,9 @@ export function createContextManager(
       scope[mode] !== runModel &&
       (mode === "executionModel" || scope.executionModel !== runModel)
     ) {
-      // Reset only the newly selected model. The old execution may still
-      // receive provider feedback or finish a summary while it is in flight.
-      // Inspecting that execution again must preserve its calibration and floor.
+      // A different execution retires the previous request and its feedback.
+      // Merely inspecting another model must leave the active run intact.
+      if (mode === "executionModel") scope.models.delete(scope[mode]);
       scope.models.set(runModel, {});
     }
     scope[mode] = runModel;
@@ -349,16 +364,7 @@ export function createContextManager(
         compactionThresholds,
         summaryAgentName,
         mutationLane,
-        getCalibrationFactor: (id, scopeId): number =>
-          modelState(
-            scopedSessionKey({ sessionId: id, contextScopeId: scopeId }),
-            runModel,
-          ).calibrationFactor ?? 1,
-        getCompactionFloor: (key): CompactionFloor | undefined =>
-          modelState(key, runModel).compactionFloor,
-        setCompactionFloor: (key, floor): void => {
-          modelState(key, runModel).compactionFloor = floor;
-        },
+        measurement: (key) => modelState(key, runModel),
         updateCalibrationFactor,
         disposeScope,
         disposeSession,
@@ -374,24 +380,24 @@ export function createContextManager(
     sentHeuristic: number,
     contextScopeId: string | undefined,
     runModel: ContextModel,
+    measurementId?: string,
   ): void {
+    const key = scopedSessionKey({ sessionId, contextScopeId });
+    // Do not recreate an expired scope when an old stream finishes.
+    const state = scopes.get(key)?.models.get(runModel);
     if (
-      sentHeuristic <= 0 ||
-      !Number.isFinite(sentHeuristic) ||
-      !Number.isFinite(actualInputTokens)
+      !state ||
+      (measurementId !== undefined && measurementId !== state.pending)
     )
       return;
-    const clamped = Math.min(
-      CALIBRATION_FACTOR_MAX,
-      Math.max(CALIBRATION_FACTOR_MIN, actualInputTokens / sentHeuristic),
-    );
-    const state = modelState(
-      scopedSessionKey({ sessionId, contextScopeId }),
-      runModel,
-    );
-    state.calibrationFactor =
-      CALIBRATION_EMA_ALPHA * clamped +
-      (1 - CALIBRATION_EMA_ALPHA) * (state.calibrationFactor ?? 1);
+    delete state.pending;
+    if (
+      Number.isSafeInteger(actualInputTokens) &&
+      actualInputTokens > 0 &&
+      Number.isSafeInteger(sentHeuristic) &&
+      sentHeuristic > 0
+    )
+      state.estimate = { actual: actualInputTokens, sent: sentHeuristic };
   }
 
   function disposeSession(sessionId: string): void {
@@ -464,13 +470,8 @@ function bindModel(
     now: () => number;
     compactionThresholds: CompactionThresholds;
     summaryAgentName: string;
-    getCompactionFloor: (key: string) => CompactionFloor | undefined;
-    setCompactionFloor: (key: string, floor: CompactionFloor) => void;
+    measurement: (key: string) => MeasurementState;
     mutationLane: ReturnType<typeof createScopedExclusiveLane>;
-    getCalibrationFactor: (
-      sessionId: string,
-      contextScopeId?: string,
-    ) => number;
     updateCalibrationFactor: ContextManager["updateCalibrationFactor"];
     disposeScope: ContextManager["disposeScope"];
     disposeSession: ContextManager["disposeSession"];
@@ -480,10 +481,8 @@ function bindModel(
     now,
     compactionThresholds,
     summaryAgentName,
-    getCompactionFloor,
-    setCompactionFloor,
+    measurement,
     mutationLane,
-    getCalibrationFactor,
     updateCalibrationFactor,
     disposeScope,
     disposeSession,
@@ -498,6 +497,7 @@ function bindModel(
     );
   }
   function assembleModelRequest(input: {
+    readonly messageRanges?: Map<string, { before: number; after: number }>;
     readonly requestSettings?: PreparedRequestSettings;
     readonly inputIds?: readonly string[];
     readonly tailDirectives?: RequestTail;
@@ -507,11 +507,12 @@ function bindModel(
     readonly tools: PrepareStepInput["tools"];
   }): PreparedModelRequest {
     const ranges = input.requestSettings?.conversationCapabilities
-      ? new Map<string, { before: number; after: number }>()
+      ? (input.messageRanges ??
+        new Map<string, { before: number; after: number }>())
       : undefined;
     const messages = serializeForLlm({
       media: input.context.media,
-      messageRanges: ranges,
+      messageRanges: ranges ?? input.messageRanges,
       activeReasoningByMessageId: input.activeReasoningByMessageId,
       history: input.context.history,
       modelOrigin: input.context.modelOrigin,
@@ -561,6 +562,7 @@ function bindModel(
       readonly modelId: string;
       readonly sessionId: string;
       readonly contextScopeId?: string;
+      readonly scale?: number;
     },
     requestedOutput = request.settings?.maxTokens,
   ): { readonly sentHeuristic: number; readonly usage: ContextUsage } {
@@ -568,9 +570,11 @@ function bindModel(
       request,
       runModel.tokenCounter,
     );
-    const currentTokens = Math.round(
-      sentHeuristic *
-        getCalibrationFactor(input.sessionId, input.contextScopeId),
+    const currentTokens = currentInputTokens(
+      sentHeuristic,
+      input.scale === undefined
+        ? measurement(scopedSessionKey(input)).estimate
+        : { scale: input.scale },
     );
     return {
       sentHeuristic,
@@ -584,6 +588,8 @@ function bindModel(
   }
 
   function measureContext(input: {
+    readonly messageRanges?: Map<string, { before: number; after: number }>;
+    readonly scale?: number;
     readonly requestSettings?: PreparedRequestSettings;
     readonly inputIds?: readonly string[];
     readonly tailDirectives?: RequestTail;
@@ -598,6 +604,7 @@ function bindModel(
     readonly usage: ContextUsage;
   } {
     const request = assembleModelRequest({
+      messageRanges: input.messageRanges,
       requestSettings: input.requestSettings,
       inputIds: input.inputIds,
       tailDirectives: input.tailDirectives,
@@ -610,6 +617,7 @@ function bindModel(
       modelId: input.modelId,
       sessionId: input.context.sessionId,
       contextScopeId: input.context.contextScopeId,
+      scale: input.scale,
     });
     if (options.onRequestMeasured !== undefined) {
       try {
@@ -1417,7 +1425,7 @@ function bindModel(
       req.request.settings?.maxTokens ??
       req.usageBefore.reservedOutputTokens ??
       defaultMaxOutputTokens(window);
-    const calibration = getCalibrationFactor(req.sessionId, req.contextScopeId);
+    const calibration = req.scale;
     const fixedTokens = (tailDirectives?: RequestTail): number => {
       const request = assembleModelRequest({
         requestSettings: req.request.settings,
@@ -1488,7 +1496,8 @@ function bindModel(
       req.usageBefore.safetyMarginTokens ?? 0,
       budget.summaryOutput,
     ]);
-    const floor = getCompactionFloor(key);
+    const state = measurement(key);
+    const floor = state.compactionFloor;
     const floorApplies =
       !req.force &&
       floor?.capacity === capacity &&
@@ -1591,6 +1600,7 @@ function bindModel(
         compactedAt: req.assembled.assembledAt,
       });
       return measureContext({
+        scale: req.scale,
         requestSettings: req.request.settings,
         inputIds: req.request.inputIds,
         tailDirectives: req.tailDirectives,
@@ -1724,10 +1734,10 @@ function bindModel(
       candidate.requests.filter((record) => record.outcome !== "success"),
       "failed",
     );
-    setCompactionFloor(key, {
-      tokens: projectedUsage.currentTokens,
-      capacity,
-    });
+    // Only a committed replacement retires the old request and its pending reply.
+    delete state.pending;
+    state.estimate = { scale: req.scale };
+    state.compactionFloor = { tokens: projectedUsage.currentTokens, capacity };
     const current = await reloadCompactionState(req);
     return {
       status: "compacted",
@@ -1751,7 +1761,12 @@ function bindModel(
         : {}),
     });
     try {
-      const outcome = await runCompactionCore({ ...req, attemptId });
+      // All trial requests in this operation share units with usageBefore.
+      const scale =
+        req.sentHeuristic > 0 && req.usageBefore.currentTokens > 0
+          ? req.usageBefore.currentTokens / req.sentHeuristic
+          : 1;
+      const outcome = await runCompactionCore({ ...req, attemptId, scale });
       options.bus.publish(ContextEvent.CompactionFinished, {
         ...identity,
         attemptId,
@@ -1801,6 +1816,7 @@ function bindModel(
     const usageBefore = preparedBefore.usage;
     const outcome = await runCompaction({
       request: preparedBefore.request,
+      sentHeuristic: preparedBefore.sentHeuristic,
       manual: true,
       instructions: input.instructions?.trim() || undefined,
       reasoning: input.reasoning,
@@ -1985,6 +2001,7 @@ function bindModel(
     const usageBefore = preparedBefore.usage;
     const outcome = await runCompaction({
       request: preparedBefore.request,
+      sentHeuristic: preparedBefore.sentHeuristic,
       reasoning: input.reasoning,
       protectedMessageCount: input.protectedTail.messages.length,
       tailDirectives,
@@ -2014,7 +2031,9 @@ function bindModel(
       outcome.status === "not-needed"
         ? undefined
         : mapOutcomeToCompactResult(outcome);
+    const messageRanges = new Map<string, { before: number; after: number }>();
     const finalMeasurement = measureContext({
+      messageRanges,
       requestSettings: input.requestSettings,
       inputIds: input.inputIds,
       tailDirectives,
@@ -2031,6 +2050,9 @@ function bindModel(
         activeReasoningByMessageId: input.activeReasoningByMessageId,
         context: finalContext,
         request,
+        messageRanges,
+        currentTokens: usage.currentTokens,
+        protectedInputs: input.protectedInputs,
         tailDirectives: tailDirectives?.messages,
         toolDefinitions: input.toolDefinitions,
       },
@@ -2068,7 +2090,10 @@ function bindModel(
       usage,
     });
 
+    const measurementId = randomUUID();
+    if (ready) measurement(scopedSessionKey(input)).pending = measurementId;
     return {
+      measurementId,
       assembledAt: finalContext.assembledAt,
       context: {
         initiatingUserMessageId: finalContext.initiatingUserMessageId,
@@ -2184,7 +2209,13 @@ function bindModel(
     assemble,
     createRunPromptSnapshot,
     getUsage(input): ReturnType<ContextManager["getUsage"]> {
+      const messageRanges = new Map<
+        string,
+        { before: number; after: number }
+      >();
       const measurement = measureContext({
+        messageRanges,
+        requestSettings: input.requestSettings,
         context: input.context,
         isSubagent: input.context.isSubagent,
         modelId: input.modelId,
@@ -2194,6 +2225,8 @@ function bindModel(
         {
           context: input.context,
           request: measurement.request,
+          messageRanges,
+          currentTokens: measurement.usage.currentTokens,
           toolDefinitions: input.toolDefinitions,
         },
         runModel.tokenCounter,

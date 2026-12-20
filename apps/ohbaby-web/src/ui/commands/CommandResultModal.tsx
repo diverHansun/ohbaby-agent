@@ -199,7 +199,7 @@ function StatusCommandResult(props: {
     <div className="ohb-command-modal-body">
       <div className="ohb-status-result">
         {statusRows(props.data, props.header).map((row) =>
-          row.label === "context" && usage?.composition ? (
+          row.label === "context" && usage ? (
             <div className="ohb-status-context-row" key={row.label}>
               <span>{row.label}</span>
               <ContextUsageDetails usage={usage} />

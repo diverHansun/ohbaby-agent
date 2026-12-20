@@ -44,7 +44,7 @@ Context 不访问 MCP registry、UI state 或 Provider transport；这些 adapte
 5. onRequestMeasured(request)
 6. Lifecycle 在压缩失败／无收益时终止本次运行，否则把同一 request 交给 Provider adapter
 7. Provider 返回 stream + normalized TokenUsage/cache breakdown
-8. Lifecycle 更新 scoped calibration；adapter 更新 primary UI tracker
+8. Lifecycle 用 measurementId 匹配实测输入与发送时的估值。主会话结束后，adapter 根据已提交历史刷新当前占用
 ```
 
 主代理和子代理在准备下一步时都会检查本 run 的工具调用。相同调用连续出现 3、5、8 次时，`repeat-tool` 各提醒一次。第 3 次请模型先检查上次结果，第 5 次请它判断是否已经满足用户要求。需要继续就执行下一步，满足要求就按用户指定的格式回答。第 8 次要求停止调用工具并收尾。去重依据是本 run、这一串调用的首个工具部分 ID 和提醒档位。

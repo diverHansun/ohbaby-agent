@@ -5259,18 +5259,20 @@ export function createInProcessUiBackendClient(
       compactOptions.signal?.throwIfAborted();
       const workdir = await prepareExecutionDirectory(target.target);
       await runtime.setSessionWorkdir(target.sessionId, workdir);
+      const reasoning = await sessionReasoningPreference(target.sessionId);
       const result = await runtime.compactSession({
         workdir,
         signal: compactOptions.signal,
         force: compactOptions.force ?? true,
         instructions: compactOptions.instructions,
-        reasoning: await sessionReasoningPreference(target.sessionId),
+        reasoning,
         projectRoot: target.projectRoot,
         sessionId: target.sessionId,
       });
       // Compaction has already finished; a failed refresh only degrades this estimate.
       const measured = await runtime
         .getContextUsage({
+          reasoning,
           workdir,
           projectRoot: target.projectRoot,
           sessionId: target.sessionId,
@@ -5315,9 +5317,12 @@ export function createInProcessUiBackendClient(
     return usageBindings.get(sessionId) === binding;
   }
 
-  async function getContextWindowUsageInternal(input: {
-    readonly sessionId: string;
-  }): Promise<UiContextWindowUsage | null> {
+  async function getContextWindowUsageInternal(
+    input: {
+      readonly sessionId: string;
+    },
+    completed?: { runId: string; binding: string; runModel: RunModel },
+  ): Promise<UiContextWindowUsage | null> {
     await refreshRewoundSessionIfNeeded(input.sessionId);
     const measuredRevision = appliedRewinds.get(input.sessionId);
     const [coreSession, uiSession] = await Promise.all([
@@ -5344,9 +5349,14 @@ export function createInProcessUiBackendClient(
     const binding = usageBinding(projectRoot, coreSession);
     observeUsageBinding(input.sessionId, binding);
     const cached = contextWindowUsage.get(input.sessionId);
-    if (cached) {
-      return cached;
-    }
+    if (completed) {
+      if (
+        completed.binding !== binding ||
+        completed.runModel !== runModel ||
+        activePromptsBySession.get(input.sessionId)?.runId !== completed.runId
+      )
+        return cached;
+    } else if (cached) return cached;
 
     if (!runModel) {
       return null;
@@ -5356,23 +5366,31 @@ export function createInProcessUiBackendClient(
     );
 
     const runtime = await runtimeController.getRuntime();
+    const preference = normalizeSessionReasoning(
+      (coreSession ?? uiSession)?.reasoning,
+    );
+    const reasoning =
+      preference && compatibleReasoning(preference, runModel.client.config)
+        ? preference
+        : undefined;
     const usage = await runtime.getContextUsage({
       workdir,
       runModel,
+      ...(reasoning ? { reasoning } : {}),
       projectRoot,
       sessionId: input.sessionId,
     });
-    // A rewind or model switch can finish while the history query is pending.
+    // A live preparation, rewind, move or model change wins over this static read.
     if (
       !(await usageBindingStillCurrent(input.sessionId, binding)) ||
       appliedRewinds.get(input.sessionId) !== measuredRevision ||
-      !matchesSelectedModel(input.sessionId, runModel)
+      !matchesSelectedModel(input.sessionId, runModel) ||
+      (completed &&
+        activePromptsBySession.get(input.sessionId)?.runId !==
+          completed.runId) ||
+      contextWindowUsage.get(input.sessionId) !== cached
     )
-      return contextWindowUsage.get(input.sessionId) ?? null;
-    // A live preparation or compact may have published newer context while
-    // this static read was awaiting assembly. Keep that committed value.
-    const newer = contextWindowUsage.get(input.sessionId);
-    if (newer) return newer;
+      return contextWindowUsage.get(input.sessionId);
     const result = contextWindowUsage.updateFromContextUsage(
       input.sessionId,
       usage,
@@ -5947,6 +5965,39 @@ export function createInProcessUiBackendClient(
         }
         await reconcileRuntimeStatus();
         throw error;
+      } finally {
+        // The final assistant turn is now durable. Do not leave the ring showing
+        // the estimate from before the last request, or replace a run outcome.
+        if (
+          matchesSelectedModel(session.id, runModel) &&
+          usageBindings.get(session.id) === binding
+        ) {
+          const cached = contextWindowUsage.get(session.id);
+          const revision = appliedRewinds.get(session.id);
+          try {
+            await getContextWindowUsageInternal(
+              { sessionId: session.id },
+              { runId, binding, runModel },
+            );
+          } catch {
+            // A failed static read must not leave the last pre-send estimate on screen.
+            if (
+              activePromptsBySession.get(session.id)?.runId === runId &&
+              matchesSelectedModel(session.id, runModel) &&
+              usageBindings.get(session.id) === binding &&
+              appliedRewinds.get(session.id) === revision &&
+              contextWindowUsage.get(session.id) === cached
+            ) {
+              contextWindowUsage.clearSession(session.id);
+              sourceProjection.owner.commit(session.id, {
+                context: {
+                  status: "unavailable",
+                  reason: "Context statistics could not be refreshed",
+                },
+              });
+            }
+          }
+        }
       }
     } finally {
       todoWorkScopeLease?.release();

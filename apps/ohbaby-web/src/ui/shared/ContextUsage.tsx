@@ -1,39 +1,24 @@
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import type {
   UiContextOccupancyComposition,
   UiContextWindowUsage,
 } from "ohbaby-sdk";
-import type { CSSProperties, ReactElement } from "react";
+import type { ReactElement } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-type CompositionKey = keyof UiContextOccupancyComposition;
-
-interface CompositionRow {
-  readonly color: string;
-  readonly key: CompositionKey;
+interface UsageItem {
   readonly label: string;
+  readonly tokens: number;
 }
 
-// Chart colours come from tokens.css (`--chart-1`…`--chart-7`).
-const COMPOSITION_ROWS: readonly CompositionRow[] = [
-  { color: "var(--chart-1)", key: "system-prompt", label: "System prompt" },
-  { color: "var(--chart-2)", key: "builtin-tools", label: "Built-in tools" },
-  { color: "var(--chart-3)", key: "mcp", label: "MCP tools" },
-  { color: "var(--chart-4)", key: "skills", label: "Skills" },
-  { color: "var(--chart-5)", key: "conversation", label: "Conversation" },
-  {
-    color: "var(--chart-6)",
-    key: "summarized-conversation",
-    label: "Summarized conversation",
-  },
-  {
-    color: "var(--chart-7)",
-    key: "subagent-exchanges",
-    label: "Subagent exchanges",
-  },
-];
+interface CompositionRow extends UsageItem {
+  readonly color: string;
+  readonly children?: readonly UsageItem[];
+}
 
 export function ContextUsageControl(props: {
+  /** Asks for a fresh reading when the detail is opened without one. */
+  readonly onRequestUsage?: () => void;
   readonly sessionId: string | null;
   readonly usage: UiContextWindowUsage | null;
 }): ReactElement {
@@ -72,15 +57,17 @@ export function ContextUsageControl(props: {
     };
   }, [open]);
 
-  const percent = usage ? usagePercent(usage) : null;
+  const percent = usage
+    ? formatShare(usage.currentTokens, usage.contextWindowTokens)
+    : null;
   // The ring is blue, and turns warning orange at 70%; colour only, no badge.
-  const level = percent !== null && percent >= 70 ? " is-warning" : "";
+  const level = usage && usage.contextWindowRatio >= 0.7 ? " is-warning" : "";
   const circumference = 2 * Math.PI * 6;
   const progress = usage
     ? clamp01(usage.contextWindowRatio) * circumference
     : null;
   const ariaLabel = usage
-    ? `${String(percent)}% context used, approximately ${formatTokens(
+    ? `${String(percent)} context used, approximately ${formatTokens(
         usage.currentTokens,
       )} of ${formatTokens(usage.contextWindowTokens)} tokens`
     : "Context usage unavailable";
@@ -98,7 +85,8 @@ export function ContextUsageControl(props: {
         aria-label={ariaLabel}
         className="ohb-context-ring-button"
         onClick={() => {
-          setOpen((current) => !current);
+          if (!open && !usage) props.onRequestUsage?.();
+          setOpen(!open);
         }}
         type="button"
       >
@@ -119,7 +107,7 @@ export function ContextUsageControl(props: {
         <div className="ohb-context-tooltip" id={tooltipId} role="tooltip">
           {usage ? (
             <>
-              <strong>{percent}% context used</strong>
+              <strong>{percent} context used</strong>
               <span>
                 ~{formatTokens(usage.currentTokens)} /{" "}
                 {formatTokens(usage.contextWindowTokens)} tokens
@@ -166,80 +154,261 @@ export function ContextUsageDetails(props: {
   readonly usage: UiContextWindowUsage;
 }): ReactElement {
   const usage = props.usage;
-  const composition = usage.composition;
-  const usedWidth = clamp01(usage.contextWindowRatio) * 100;
-  // Empty categories are left out of the bar and the legend, as Claude Code's
-  // /context does; the order stays fixed so each colour keeps its place.
-  const visibleRows = composition
-    ? COMPOSITION_ROWS.filter((row) => composition[row.key] > 0)
-    : [];
+  const windowTokens = usage.contextWindowTokens;
+  const rows = usage.composition ? compositionRows(usage.composition) : [];
+  const segments: readonly CompositionRow[] =
+    rows.length > 0
+      ? rows
+      : [
+          {
+            color: "var(--chart-5)",
+            label: "Used",
+            tokens: usage.currentTokens,
+          },
+        ];
+  // Segments are drawn against the whole window; past it, they fill the bar.
+  const barTokens = Math.max(windowTokens, sumTokens(segments));
+  const budget = budgetItems(usage);
 
   return (
     <div className="ohb-context-details">
       <div className="ohb-context-summary">
-        <strong>{usagePercent(usage)}% Full</strong>
+        <strong>{formatShare(usage.currentTokens, windowTokens)} used</strong>
         <span>
-          ~{formatTokens(usage.currentTokens)} /{" "}
-          {formatTokens(usage.contextWindowTokens)} tokens
+          ~{formatTokens(usage.currentTokens)} / {formatTokens(windowTokens)}{" "}
+          tokens
         </span>
       </div>
-      {composition ? (
-        <>
-          <div
-            aria-label="Estimated context composition"
-            className="ohb-context-stack"
-          >
-            <span
-              className="ohb-context-stack-used"
-              style={{ width: `${String(usedWidth)}%` }}
-            >
-              {visibleRows.map((row) => (
-                <span
-                  aria-hidden="true"
-                  className="ohb-context-stack-segment"
-                  key={row.key}
-                  style={
-                    {
-                      "--ohb-context-segment-color": row.color,
-                      flexGrow: composition[row.key],
-                    } as CSSProperties
-                  }
-                />
-              ))}
-            </span>
-          </div>
-          <div className="ohb-context-composition">
-            {visibleRows.map((row) => (
-              <div className="ohb-context-composition-row" key={row.key}>
-                <span
-                  aria-hidden="true"
-                  className="ohb-context-composition-swatch"
-                  style={{ backgroundColor: row.color }}
-                />
-                <span className="ohb-context-composition-label">
-                  {row.label}
-                </span>
-                <span className="ohb-context-composition-tokens">
-                  {formatTokens(composition[row.key])}
-                </span>
-                <span className="ohb-context-composition-percent">
-                  {formatShare(composition[row.key], usage.contextWindowTokens)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </>
+      <div aria-hidden="true" className="ohb-context-stack">
+        {segments.map((segment) => (
+          <span
+            className="ohb-context-stack-segment"
+            key={segment.label}
+            style={{
+              backgroundColor: segment.color,
+              width: `${String((segment.tokens / barTokens) * 100)}%`,
+            }}
+          />
+        ))}
+      </div>
+      {rows.length > 0 ? (
+        // Keyed by session so expanded rows never carry over to another chat.
+        <div className="ohb-context-composition" key={usage.sessionId}>
+          {rows.map((row) => (
+            <CompositionRowView
+              key={row.label}
+              row={row}
+              windowTokens={windowTokens}
+            />
+          ))}
+        </div>
+      ) : null}
+      {budget.length > 0 ? (
+        <div className="ohb-context-budget">
+          {budget.map((item) => (
+            <div className="ohb-context-composition-row" key={item.label}>
+              <span className="ohb-context-composition-label">
+                {item.label}
+              </span>
+              <UsageFigures tokens={item.tokens} windowTokens={windowTokens} />
+            </div>
+          ))}
+        </div>
       ) : null}
     </div>
   );
 }
 
-function usagePercent(usage: UiContextWindowUsage): number {
-  return Math.round(clamp01(usage.contextWindowRatio) * 100);
+function CompositionRowView(props: {
+  readonly row: CompositionRow;
+  readonly windowTokens: number;
+}): ReactElement {
+  const { row, windowTokens } = props;
+  const [expanded, setExpanded] = useState(false);
+  const childrenId = useId();
+  const children = (row.children ?? []).filter((child) => child.tokens > 0);
+  const content = (
+    <>
+      <span
+        aria-hidden="true"
+        className="ohb-context-composition-swatch"
+        style={{ backgroundColor: row.color }}
+      />
+      <span className="ohb-context-composition-label">
+        {row.label}
+        {children.length > 1 ? (
+          <ChevronRight
+            aria-hidden="true"
+            className="ohb-context-composition-chevron"
+            size={13}
+          />
+        ) : null}
+      </span>
+      <UsageFigures tokens={row.tokens} windowTokens={windowTokens} />
+    </>
+  );
+  // One child would only repeat its parent, so it takes two to expand.
+  if (children.length < 2) {
+    return <div className="ohb-context-composition-row">{content}</div>;
+  }
+  return (
+    <>
+      <button
+        aria-controls={expanded ? childrenId : undefined}
+        aria-expanded={expanded}
+        className="ohb-context-composition-row"
+        onClick={() => {
+          setExpanded(!expanded);
+        }}
+        type="button"
+      >
+        {content}
+      </button>
+      {expanded ? (
+        <div className="ohb-context-composition-children" id={childrenId}>
+          {children.map((child) => (
+            <div className="ohb-context-composition-child" key={child.label}>
+              <span className="ohb-context-composition-label">
+                {child.label}
+              </span>
+              <span className="ohb-context-composition-tokens">
+                {formatTokens(child.tokens)}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function UsageFigures(props: {
+  readonly tokens: number;
+  readonly windowTokens: number;
+}): ReactElement {
+  return (
+    <>
+      <span className="ohb-context-composition-tokens">
+        {formatTokens(props.tokens)}
+      </span>
+      <span className="ohb-context-composition-percent">
+        {formatShare(props.tokens, props.windowTokens)}
+      </span>
+    </>
+  );
+}
+
+/**
+ * Non-empty categories in a fixed order, so each colour (`--chart-N` in
+ * tokens.css) keeps its place. Older servers send no breakdown; their
+ * conversation total then stays a single row.
+ */
+function compositionRows(
+  composition: UiContextOccupancyComposition,
+): readonly CompositionRow[] {
+  const breakdown = composition.breakdown;
+  const rows: readonly CompositionRow[] = [
+    {
+      color: "var(--chart-1)",
+      label: "System prompt",
+      tokens: composition["system-prompt"],
+    },
+    {
+      color: "var(--chart-2)",
+      label: "System tools",
+      tokens: composition["builtin-tools"],
+    },
+    { color: "var(--chart-3)", label: "MCP tools", tokens: composition.mcp },
+    { color: "var(--chart-4)", label: "Skills", tokens: composition.skills },
+    ...(breakdown
+      ? [
+          {
+            color: "var(--chart-9)",
+            label: "System reminders",
+            tokens: breakdown.systemReminders,
+          },
+          parentRow("Messages", "var(--chart-5)", [
+            { label: "User", tokens: breakdown.messages.user },
+            { label: "Assistant", tokens: breakdown.messages.assistant },
+            {
+              label: "Replayed reasoning",
+              tokens: breakdown.messages.replayedReasoning,
+            },
+            {
+              label: "User attachments",
+              tokens: breakdown.messages.userAttachments,
+            },
+          ]),
+          parentRow("Tool activity", "var(--chart-8)", [
+            { label: "Tool calls", tokens: breakdown.toolActivity.toolCalls },
+            {
+              label: "Tool results",
+              tokens: breakdown.toolActivity.toolResults,
+            },
+            {
+              label: "Tool attachments",
+              tokens: breakdown.toolActivity.toolAttachments,
+            },
+            {
+              label: "Background results",
+              tokens: breakdown.toolActivity.backgroundResults,
+            },
+          ]),
+        ]
+      : [
+          {
+            color: "var(--chart-5)",
+            label: "Conversation",
+            tokens: composition.conversation,
+          },
+        ]),
+    {
+      color: "var(--chart-7)",
+      label: "Subagent exchanges",
+      tokens: composition["subagent-exchanges"],
+    },
+    {
+      color: "var(--chart-6)",
+      label: "Summarized conversation",
+      tokens: composition["summarized-conversation"],
+    },
+  ];
+  return rows.filter((row) => row.tokens > 0);
+}
+
+function parentRow(
+  label: string,
+  color: string,
+  children: readonly UsageItem[],
+): CompositionRow {
+  return { children, color, label, tokens: sumTokens(children) };
+}
+
+function budgetItems(usage: UiContextWindowUsage): readonly UsageItem[] {
+  const { reservedOutputTokens, safetyMarginTokens } = usage;
+  if (reservedOutputTokens === undefined || safetyMarginTokens === undefined) {
+    return [];
+  }
+  const reserved = reservedOutputTokens + safetyMarginTokens;
+  return [
+    { label: "Reserved", tokens: reserved },
+    {
+      label: "Input budget left",
+      tokens: Math.max(
+        0,
+        usage.contextWindowTokens - reserved - usage.currentTokens,
+      ),
+    },
+  ];
+}
+
+function sumTokens(items: readonly UsageItem[]): number {
+  return items.reduce((sum, item) => sum + item.tokens, 0);
 }
 
 function formatTokens(value: number): string {
-  if (value >= 1_000_000) {
+  // From 999,950 the K form would round up to "1000K".
+  if (value >= 999_950) {
     return `${String(Math.round(value / 100_000) / 10)}M`;
   }
   if (value >= 1_000) {
@@ -248,12 +417,12 @@ function formatTokens(value: number): string {
   return String(Math.round(value));
 }
 
-/** Share of the whole window, so the rows add up to the "% Full" headline. */
+/** Every percentage is a share of the whole window; whole numbers drop ".0". */
 function formatShare(tokens: number, windowTokens: number): string {
   if (windowTokens <= 0) return "0%";
   const percent = (tokens / windowTokens) * 100;
   if (percent > 0 && percent < 0.1) return "<0.1%";
-  return `${percent.toFixed(1)}%`;
+  return `${String(Number(percent.toFixed(1)))}%`;
 }
 
 function clamp01(value: number): number {

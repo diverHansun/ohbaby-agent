@@ -234,6 +234,60 @@ describe("ohbaby-web slash commands UI helpers", () => {
     });
   });
 
+  it("reads the breakdown and complete budgets from status output", () => {
+    const breakdown = {
+      systemReminders: 5,
+      messages: {
+        user: 10,
+        assistant: 15,
+        replayedReasoning: 0,
+        userAttachments: 0,
+      },
+      toolActivity: {
+        toolCalls: 5,
+        toolResults: 15,
+        toolAttachments: 0,
+        backgroundResults: 0,
+      },
+    };
+    const contextWindow = {
+      composition: {
+        "system-prompt": 10,
+        "builtin-tools": 20,
+        mcp: 30,
+        skills: 40,
+        conversation: 50,
+        "summarized-conversation": 60,
+        "subagent-exchanges": 0,
+        breakdown,
+      },
+      contextWindowRatio: 0.21,
+      contextWindowTokens: 1_000,
+      currentTokens: 210,
+      estimatedAt: "2026-12-20T00:00:00.000Z",
+      modelId: "model-a",
+      reservedOutputTokens: 100,
+      safetyMarginTokens: 10,
+      sessionId: "session_1",
+    };
+    expect(statusContextWindowUsage({ contextWindow })).toEqual(contextWindow);
+
+    // A breakdown that does not add up is dropped; the totals stay.
+    const broken = statusContextWindowUsage({
+      contextWindow: {
+        ...contextWindow,
+        composition: {
+          ...contextWindow.composition,
+          breakdown: { ...breakdown, systemReminders: 6 },
+        },
+        safetyMarginTokens: undefined,
+      },
+    });
+    expect(broken?.currentTokens).toBe(210);
+    expect(broken).not.toHaveProperty("composition");
+    expect(broken).not.toHaveProperty("reservedOutputTokens");
+  });
+
   it("keeps valid status totals but drops malformed composition", () => {
     const usage = statusContextWindowUsage({
       contextWindow: {

@@ -680,7 +680,6 @@ describe.skipIf(!enabled)("real Responses migration matrix", () => {
             model: profile.model,
             promptCache: "auto",
             provider: profile.providerId,
-            temperature: 0.2,
           },
           provider: {
             ...provider,
@@ -733,6 +732,7 @@ describe.skipIf(!enabled)("real Responses migration matrix", () => {
             sentHeuristic,
             contextScopeId,
             model,
+            measurementId,
           ) {
             calibrations.push({
               actualInputTokens,
@@ -745,6 +745,7 @@ describe.skipIf(!enabled)("real Responses migration matrix", () => {
               sentHeuristic,
               contextScopeId,
               model,
+              measurementId,
             );
           },
         };
@@ -916,18 +917,15 @@ describe.skipIf(!enabled)("real Responses migration matrix", () => {
           expect(firstToolPreparation.usage.currentTokens).toBe(
             firstToolPreparation.sentHeuristic,
           );
-          const observedToolFactor =
-            firstToolCalibration.actualInputTokens /
-            firstToolCalibration.sentHeuristic;
-          const clampedToolFactor = Math.min(
-            3,
-            Math.max(0.5, observedToolFactor),
-          );
-          const expectedNextToolFactor = 0.5 * clampedToolFactor + 0.5 * 1;
+          const { actualInputTokens, sentHeuristic } = firstToolCalibration;
+          const current = nextToolPreparation.sentHeuristic;
           expect(nextToolPreparation.usage.currentTokens).toBe(
-            Math.round(
-              nextToolPreparation.sentHeuristic * expectedNextToolFactor,
-            ),
+            current >= sentHeuristic
+              ? actualInputTokens + (current - sentHeuristic)
+              : Math.max(
+                  1,
+                  Math.round(actualInputTokens * (current / sentHeuristic)),
+                ),
           );
           if (verification === undefined || callId === undefined) {
             throw new Error("Tool execution evidence is incomplete.");

@@ -1,3 +1,4 @@
+import { parseContextOccupancyComposition } from "../index.js";
 import { describe, expect, it } from "vitest";
 import type {
   CoreAPI,
@@ -307,4 +308,52 @@ describe("context window UI contract", () => {
       core.getContextWindowUsage({ sessionId: "session_1" }),
     ).resolves.toEqual(usage);
   });
+});
+
+it("rejects inconsistent totals and strips unrecognized context data", () => {
+  const original = {
+    "system-prompt": 10,
+    "builtin-tools": 4,
+    mcp: 1,
+    skills: 2,
+    conversation: 15,
+    "summarized-conversation": 0,
+    "subagent-exchanges": 3,
+  };
+  const breakdown = {
+    systemReminders: 1,
+    messages: {
+      user: 3,
+      assistant: 1,
+      replayedReasoning: 0,
+      userAttachments: 1,
+    },
+    toolActivity: {
+      toolCalls: 1,
+      toolResults: 5,
+      toolAttachments: 2,
+      backgroundResults: 1,
+    },
+  };
+  const data = { ...original, breakdown };
+  expect(parseContextOccupancyComposition(original, 200)).toEqual(original);
+  expect(
+    parseContextOccupancyComposition(
+      { ...data, breakdown: { ...breakdown, raw: "private" } },
+      35,
+    ),
+  ).toEqual(data);
+  expect(parseContextOccupancyComposition(data, 36)).toBeUndefined();
+  expect(
+    parseContextOccupancyComposition(
+      { ...data, breakdown: { ...breakdown, systemReminders: 2 } },
+      35,
+    ),
+  ).toBeUndefined();
+  expect(
+    parseContextOccupancyComposition(
+      { ...data, breakdown: { ...breakdown, messages: { user: -1 } } },
+      35,
+    ),
+  ).toBeUndefined();
 });

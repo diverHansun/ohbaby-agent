@@ -72,6 +72,7 @@ export interface UiRuntimeComposition {
     readonly sessionId: string;
   }): Promise<CompactResult>;
   getContextUsage(input: {
+    readonly reasoning?: ReasoningConfig;
     readonly workdir?: string;
     readonly runModel?: import("../../core/run-model.js").RunModel;
     readonly projectRoot: string;

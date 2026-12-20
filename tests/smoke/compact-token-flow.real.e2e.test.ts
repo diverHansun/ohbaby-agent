@@ -1,6 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import * as context from "../../packages/ohbaby-agent/src/core/context/index.js";
+import {
+  matchAssembly,
+  observeAssembly,
+  type AssemblyRecord,
+} from "./agent-loop-assembly.js";
 import { createFormalCacheSession } from "./formal-cache-session.js";
 import {
   COMPACT_TOKEN_PROFILES,
@@ -12,7 +18,7 @@ const enabled = process.env.OHBABY_RUN_COMPACT_TOKEN_E2E === "1";
 const acceptance = "AMBER-731";
 const question = "Without tools, reply with only the retained release code.";
 const lines = Array.from(
-  { length: 900 },
+  { length: 1200 },
   (_, i) =>
     `fixture ${String(i + 1).padStart(4, "0")}: component=preview status=passed duration_ms=${String(20 + (i % 19))} cache=warm note=synthetic layout observation; no changes required; keep only aggregate result.`,
 );
@@ -46,6 +52,7 @@ describe.runIf(enabled)("real compact token data flow", () => {
       sequence: number;
       purpose?: string;
       rawLines: number;
+      retainedLines: number;
       summary: boolean;
       code: boolean;
     }[] = [];
@@ -55,10 +62,36 @@ describe.runIf(enabled)("real compact token data flow", () => {
       protocol: profile.protocol,
       recordedAt: new Date().toISOString(),
     };
+    // Match the prepared input before sending. The idle UI and compact snapshots
+    // have different messages and cannot be paired with a provider receipt.
+    const prepared: AssemblyRecord[] = [];
+    const steps = new Map<number, AssemblyRecord>();
+    const create = context.createContextManager;
+    const spy = vi
+      .spyOn(context, "createContextManager")
+      .mockImplementation((options) =>
+        observeAssembly(create, options, prepared),
+      );
+    onTestFinished(() => {
+      spy.mockRestore();
+    });
     const session = await createFormalCacheSession(profile.id, {
       profile,
       reasoningEnabled: false,
       maxRequests: 12,
+      onProviderRequest(request, id) {
+        if (request.purpose !== "agent-step") return;
+        const match = matchAssembly(prepared, {
+          ...request,
+          tools: request.tools,
+        });
+        const step = prepared.find(
+          (item) => item.sequence === match.preparedSequence,
+        );
+        if (!match.matchesPrepared || !step?.measuredSamePayload)
+          throw new Error("No matching context measurement for " + phase);
+        steps.set(id, step);
+      },
       observeWireRequest: {
         generationEndpoint: {
           url: generationEndpoint(profile),
@@ -66,10 +99,18 @@ describe.runIf(enabled)("real compact token data flow", () => {
         },
         onRequest(body, row) {
           const text = JSON.stringify(body);
+          // Only the explicit user trail may replay part of the retired fixture.
+          const outside = text.replace(
+            /<earlier_user_messages>.*?<\/earlier_user_messages>/gu,
+            "",
+          );
           markers.push({
             sequence: row.sequence,
             purpose: row.context?.purpose,
-            rawLines: lines.filter((line) => text.includes(line)).length,
+            rawLines: lines.filter((line) => outside.includes(line)).length,
+            retainedLines: lines.filter(
+              (line) => text.includes(line) && !outside.includes(line),
+            ).length,
             summary: text.includes("<context_summary>"),
             code: text.includes(acceptance),
           });
@@ -97,14 +138,15 @@ describe.runIf(enabled)("real compact token data flow", () => {
     try {
       phase = "seed";
       await ask(
-        `This is a synthetic compaction acceptance test. Retain release code ${acceptance}, project Amber Beacon, keyboard navigation required, and no new dependencies. The following 900 redundant observations can later be summarized as all passed. Do not use tools or write files. Reply only READY.\n\n${lines.join("\n")}`,
+        `This is a synthetic compaction acceptance test. Retain release code ${acceptance}, project Amber Beacon, keyboard navigation required, and no new dependencies. The following ${lines.length} redundant observations can later be summarized as all passed. Do not use tools or write files. Reply only READY.\n\n${lines.join("\n")}`,
       );
+      const seed = latestAgentWire();
       phase = "before";
       await ask(question);
       const before = latestAgentWire();
       expect(
         markers.find((m) => m.sequence === before.sequence)?.rawLines,
-      ).toBe(900);
+      ).toBe(lines.length);
       const beforeUsage = await session.backend.getContextWindowUsage({
         sessionId: (await session.status()).sessionId,
       });
@@ -125,6 +167,9 @@ describe.runIf(enabled)("real compact token data flow", () => {
       phase = "after";
       await ask(question);
       const after = latestAgentWire();
+      phase = "followup";
+      await ask(question);
+      const followup = latestAgentWire();
       phase = "reopen";
       await session.reopen();
       await ask(question);
@@ -134,14 +179,36 @@ describe.runIf(enabled)("real compact token data flow", () => {
       const mainRows = session.providerRequests.filter(
         (r) => r.purpose === "agent-step",
       );
-      for (const row of [before, after, reopened]) {
+      const measurements = [];
+      for (const [stage, row] of Object.entries({
+        seed,
+        before,
+        after,
+        followup,
+        reopened,
+      })) {
         expect(row.status).toBe(200);
         expect(row.captureError).toBeUndefined();
         const normalized = mainRows.find((r) => r.id === row.context?.id)?.usage
           ?.inputTokens;
-        expect(normalized).toBe(rawInput(row));
+        const actual = rawInput(row);
+        expect(normalized).toBe(actual);
+        const step =
+          row.context?.id === undefined ? undefined : steps.get(row.context.id);
+        if (!step) throw new Error("Missing measurement for " + stage);
+        const estimated = step.usage.currentTokens;
+        measurements.push({
+          stage,
+          sequence: step.sequence,
+          raw: step.sentHeuristic,
+          estimated,
+          actual,
+          error: estimated - actual,
+        });
       }
-      for (const row of [after, reopened]) {
+      evidence.measurements = measurements;
+      expect(new Set(measurements.map((item) => item.sequence)).size).toBe(5);
+      for (const row of [after, followup, reopened]) {
         expect(markers.find((m) => m.sequence === row.sequence)).toMatchObject({
           rawLines: 0,
           summary: true,

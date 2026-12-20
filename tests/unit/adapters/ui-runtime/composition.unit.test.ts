@@ -1015,6 +1015,14 @@ describe("createUiRuntimeComposition skill tools", () => {
       toolNames,
     });
     expect(getUsage).toHaveBeenCalledWith({
+      requestSettings: {
+        model: "fake-model",
+        maxTokens: 128,
+        temperature: 0,
+        reasoning: expect.objectContaining({ mode: "none" }) as {
+          mode: "none";
+        },
+      },
       runModel: expect.objectContaining({ entryId: "fixture" }) as RunModel,
       context: assembledContext,
       modelId: "fake-model",

@@ -108,6 +108,7 @@ export type {
   UiCompactSessionStatus,
   UiCompactSessionUsage,
 } from "./contract/compact.js";
+export { parseContextOccupancyComposition } from "./contract/context-window.js";
 export type {
   UiContextOccupancyComposition,
   UiContextWindowUsage,

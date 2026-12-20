@@ -473,7 +473,7 @@ async function runProtocol(
       });
       const repeatedB = (await prepareIsolated())[0];
       expect(repeatedB?.sentHeuristic).toBe(83);
-      expect(repeatedB?.usage.currentTokens).toBe(162);
+      expect(repeatedB?.usage.currentTokens).toBe(240);
     }
     const calibrationCalls = [...updateSpy.mock.calls];
     const usageParts = (
@@ -548,7 +548,7 @@ describe("usage calibration across native provider streams", () => {
       ]);
       expect(output.prepared[0]?.sentHeuristic).toBe(83);
       expect(output.repeatedSentHeuristic).toBe(83);
-      expect(output.recalibratedCurrentTokens).toBe(102);
+      expect(output.recalibratedCurrentTokens).toBe(120);
       expect(output.usagePartCount).toBe(1);
       const expectedUsage = { ...output.result.usage };
       delete expectedUsage.usageComplete;
@@ -600,7 +600,7 @@ describe("usage calibration across native provider streams", () => {
         [`session_${protocol}`, 240, 83, "scope_b"],
       ]);
       expect(output.repeatedSentHeuristic).toBe(83);
-      expect(output.recalibratedCurrentTokens).toBe(102);
+      expect(output.recalibratedCurrentTokens).toBe(120);
       // This private observation does not create child-facing cache statistics.
       // Actual backend identity filtering is covered by the foreground subagent integration.
       expect(output.cacheTotals).toMatchObject({
@@ -965,8 +965,8 @@ describe("usage calibration across native provider streams", () => {
         ],
       });
       expect(repeated.sentHeuristic).toBe(201);
-      // EMA: first observed ratio clamps to 0.5, then blends 200 / 389.
-      expect(repeated.usage.currentTokens).toBe(127);
+      // The smaller replay retains the proportion of the latest measured input.
+      expect(repeated.usage.currentTokens).toBe(Math.round((200 * 201) / 389));
     } finally {
       await close(server);
     }

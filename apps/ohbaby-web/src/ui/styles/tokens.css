@@ -96,17 +96,18 @@
   --brand-lychee: #c0444f;
   --brand-lychee-leaf: #639922;
   --brand-lychee-leaf-edge: #3b6d11;
-  /* Categorical chart colours (context composition): distinct hues in a fixed
-     order, checked for colour-blind separation on white. Conversation, usually
-     the largest share, takes blue. Three sit below 3:1
-     contrast, so every segment also has a text label in the legend. */
-  --chart-1: #6250d6;
-  --chart-2: #eb6834;
-  --chart-3: #1baf7a;
-  --chart-4: #eda100;
-  --chart-5: #2a78d6;
-  --chart-6: #e87ba4;
-  --chart-7: #008300;
+  /* Categorical chart colours (context composition): bright hues in a
+     fixed order. Nine hues cannot all stay apart for colour-blind readers and
+     several sit below 3:1 contrast, so the legend names every segment. */
+  --chart-1: #85c5f7;
+  --chart-2: #f4703a;
+  --chart-3: #12b886;
+  --chart-4: #f7bd0a;
+  --chart-5: #2f80ed;
+  --chart-6: #f27bb0;
+  --chart-7: #4a9e1f;
+  --chart-8: #cfa27a;
+  --chart-9: #8e8e99;
 
   /* Terminal ANSI palette for the light canvas (VS Code Light+), so prompts
      and ls colours stay readable on white like Codex and Cursor. */

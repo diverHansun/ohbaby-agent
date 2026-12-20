@@ -441,30 +441,35 @@ describe("native occupancy provenance", () => {
     expect(withProxy?.["subagent-exchanges"]).toBe(
       withoutProxy?.["subagent-exchanges"],
     );
-    const subagentMaterial = [
-      {
-        role: "assistant",
-        toolCalls: [
-          { callId: "call1", name: "subagent_run", argumentsJson: "{}" },
-        ],
-      },
-      { role: "tool", callId: "call1", content: "result".repeat(100) },
-    ]
-      .map((item) => JSON.stringify(item))
-      .join("\n");
-    expect(withProxy?.["subagent-exchanges"]).toBe(subagentMaterial.length);
-    const ordinaryMaterial = [
-      { role: "assistant", content: "ordinary explanation" },
-      {
-        role: "assistant",
-        toolCalls: [{ callId: "ordinary", name: "read", argumentsJson: "{}" }],
-      },
-      { role: "tool", callId: "ordinary", content: "ordinary result" },
-    ]
-      .map((item) => JSON.stringify(item))
-      .join("\n");
-    expect(withoutProxy?.conversation).toBe(
-      ordinaryMaterial.length + "summary".length,
+    const subagentCall = {
+      callId: "call1",
+      name: "subagent_run",
+      argumentsJson: "{}",
+    };
+    const result = {
+      role: "tool",
+      callId: "call1",
+      content: "result".repeat(100),
+    };
+    expect(withProxy?.["subagent-exchanges"]).toBe(
+      JSON.stringify(subagentCall).length + JSON.stringify(result).length,
+    );
+    const detail = withoutProxy?.breakdown;
+    expect(detail?.messages.replayedReasoning).toBe("summary".length);
+    expect(detail?.messages.assistant).toBe(
+      JSON.stringify({ role: "assistant", content: "ordinary explanation" })
+        .length,
+    );
+    expect(detail?.toolActivity.toolCalls).toBe(
+      JSON.stringify({ callId: "ordinary", name: "read", argumentsJson: "{}" })
+        .length,
+    );
+    expect(detail?.toolActivity.toolResults).toBe(
+      JSON.stringify({
+        role: "tool",
+        callId: "ordinary",
+        content: "ordinary result",
+      }).length,
     );
   });
   it.each(["estimate", "cipher"])(

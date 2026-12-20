@@ -248,12 +248,15 @@ export function AppController(props: {
   // chat opens so the ring shows real numbers without a click. The answer
   // arrives as a context.window.updated event.
   const hasUsage = view.header.contextWindowUsage !== null;
-  useEffect(() => {
-    if (!activeId || !client || hasUsage) return;
+  const requestContextUsage = useCallback((): void => {
+    if (!activeId || !client) return;
     void client
       .getContextWindowUsage({ sessionId: activeId })
       .catch(() => undefined);
-  }, [activeId, client, hasUsage]);
+  }, [activeId, client]);
+  useEffect(() => {
+    if (!hasUsage) requestContextUsage();
+  }, [hasUsage, requestContextUsage]);
 
   const backgroundTaskProbe = useBackgroundTaskProbe(client, activeId);
   // An entry line in the chat proves a task exists before the probe hears of
@@ -581,6 +584,7 @@ export function AppController(props: {
                 header={view.header}
                 hasClient={client !== null}
                 sessionId={view.activeSession?.id ?? null}
+                onRequestContextUsage={requestContextUsage}
                 sidePanelOpen={sidePanel.state.open}
                 onOpenSidePanel={() => {
                   setPanelOpenedByUser(true);

@@ -1071,6 +1071,7 @@ export class Lifecycle {
           prepared.sentHeuristic,
           params.contextScopeId,
           params.runModel,
+          prepared.measurementId,
         );
       }
       if (

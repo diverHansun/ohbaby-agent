@@ -209,5 +209,65 @@ it("preserves the active model calibration while inspecting another selected mod
   ).toBe(cleanB.currentTokens);
   // Starting B after A clears any older B execution calibration.
   manager.updateCalibrationFactor("session", 300, 100, undefined, b);
+  const lastA = await prepare(a);
   expect((await prepare(b)).usage.currentTokens).toBe(cleanB.currentTokens);
+  manager.updateCalibrationFactor(
+    "session",
+    999,
+    lastA.sentHeuristic,
+    undefined,
+    a,
+    lastA.measurementId,
+  );
+  expect(
+    manager.getUsage({
+      context: activeContext,
+      modelId: "same-name",
+      tools: [],
+      runModel: a,
+    }).currentTokens,
+  ).toBe(lastA.sentHeuristic);
+});
+
+it("rejects duplicate, superseded and disposed step feedback", async () => {
+  const bus = createBus();
+  const runModel = model("main", 128000);
+  const manager = createContextManager({
+    bus,
+    messageManager: createMessageManager({
+      bus,
+      store: createInMemoryMessageStore(),
+    }),
+    systemPromptProvider: { build: () => Promise.resolve("system") },
+  });
+  const prepare = (): ReturnType<typeof manager.prepareStep> =>
+    manager.prepareStep({
+      runModel,
+      sessionId: "s",
+      directory: "/tmp",
+      modelId: "main",
+      tools: [],
+      toolNames: [],
+    });
+  const older = await prepare();
+  const latest = await prepare();
+  const respond = (id: string | undefined, n: number): void => {
+    manager.updateCalibrationFactor(
+      "s",
+      n,
+      latest.sentHeuristic,
+      undefined,
+      runModel,
+      id,
+    );
+  };
+  respond(older.measurementId, 800);
+  respond(latest.measurementId, 700);
+  respond(latest.measurementId, 600);
+  const measured = await prepare();
+  expect(measured.usage.currentTokens).toBe(700);
+  manager.disposeSession("s");
+  respond(measured.measurementId, 999);
+  const clean = await prepare();
+  expect(clean.usage.currentTokens).toBe(clean.sentHeuristic);
 });

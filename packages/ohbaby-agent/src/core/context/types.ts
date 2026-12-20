@@ -140,15 +140,8 @@ export interface ContextUsage {
   readonly modelId: string;
 }
 
-export interface ContextOccupancyComposition {
-  readonly "system-prompt": number;
-  readonly "builtin-tools": number;
-  readonly mcp: number;
-  readonly skills: number;
-  readonly conversation: number;
-  readonly "summarized-conversation": number;
-  readonly "subagent-exchanges": number;
-}
+export type ContextOccupancyComposition =
+  import("ohbaby-sdk").UiContextOccupancyComposition;
 
 export type CompressionStatus =
   | "compressed"
@@ -265,6 +258,8 @@ export interface PreparedStep {
   readonly hasSummary: boolean;
   /** Raw model-request estimate for this exact request, not provider wire-token usage. */
   readonly sentHeuristic: number;
+  /** Local response correlation only. Never part of the provider request. */
+  readonly measurementId?: string;
 }
 
 export interface ContextManager {
@@ -274,6 +269,7 @@ export interface ContextManager {
     options: ContextAssemblyOptions,
   ): Promise<AssembledContext>;
   getUsage(input: {
+    readonly requestSettings?: PreparedRequestSettings;
     readonly runModel: ContextModel;
     readonly context: AssembledContext;
     readonly modelId: string;
@@ -289,6 +285,7 @@ export interface ContextManager {
     sentHeuristic: number,
     contextScopeId: string | undefined,
     runModel: ContextModel,
+    measurementId?: string,
   ): void;
   compact(sessionId: string, options: CompactOptions): Promise<CompactResult>;
   prepareStep(input: PrepareStepInput): Promise<PreparedStep>;

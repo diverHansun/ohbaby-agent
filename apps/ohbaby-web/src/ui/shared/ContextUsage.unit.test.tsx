@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import type { UiContextWindowUsage } from "ohbaby-sdk";
+import type {
+  UiContextOccupancyComposition,
+  UiContextWindowUsage,
+} from "ohbaby-sdk";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
-import { ContextUsageControl } from "./ContextUsage.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ContextUsageControl, ContextUsageDetails } from "./ContextUsage.js";
 
 (
   globalThis as typeof globalThis & {
@@ -62,6 +65,72 @@ function render(
   return container;
 }
 
+/** 18,967 of 1M tokens, with the breakdown newer servers send. */
+function detailedUsage(
+  toolActivity: Partial<
+    NonNullable<UiContextOccupancyComposition["breakdown"]>["toolActivity"]
+  > = {},
+): UiContextWindowUsage {
+  return {
+    composition: {
+      "system-prompt": 3_000,
+      "builtin-tools": 4_000,
+      mcp: 0,
+      skills: 500,
+      conversation: 10_423,
+      "summarized-conversation": 0,
+      "subagent-exchanges": 1_044,
+      breakdown: {
+        systemReminders: 50,
+        messages: {
+          user: 1_950,
+          assistant: 0,
+          replayedReasoning: 0,
+          userAttachments: 0,
+        },
+        toolActivity: {
+          toolCalls: 423,
+          toolResults: 8_000,
+          toolAttachments: 0,
+          backgroundResults: 0,
+          ...toolActivity,
+        },
+      },
+    },
+    contextWindowRatio: 0.018967,
+    contextWindowTokens: 1_000_000,
+    currentTokens: 18_967,
+    estimatedAt: "2026-12-20T00:00:00.000Z",
+    modelId: "model-a",
+    reservedOutputTokens: 32_768,
+    safetyMarginTokens: 1_024,
+    sessionId: "session_1",
+  };
+}
+
+function renderDetails(value: UiContextWindowUsage): HTMLDivElement {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  act(() => {
+    root.render(<ContextUsageDetails usage={value} />);
+  });
+  return container;
+}
+
+function texts(container: Element, selector: string): (string | null)[] {
+  return Array.from(container.querySelectorAll(selector)).map(
+    (element) => element.textContent,
+  );
+}
+
+function segmentWidths(container: Element): string[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(".ohb-context-stack-segment"),
+  ).map((segment) => segment.style.width);
+}
+
 function click(element: Element): void {
   act(() => {
     element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -95,7 +164,35 @@ describe("ContextUsageControl", () => {
         currentTokens: ratio * 100_000,
       }).querySelector(".ohb-context-usage-control")?.className;
     expect(at(0.69)).not.toContain("is-warning");
+    expect(at(0.699)).not.toContain("is-warning");
     expect(at(0.7)).toContain("is-warning");
+  });
+
+  it.each([
+    [2_000, "0.2%"],
+    [400, "<0.1%"],
+    [719_000, "71.9%"],
+    [720_000, "72%"],
+  ])("shows %i of 1M tokens as %s everywhere", (currentTokens, percent) => {
+    const container = render({
+      ...usage(false),
+      contextWindowRatio: currentTokens / 1_000_000,
+      contextWindowTokens: 1_000_000,
+      currentTokens,
+    });
+    const trigger = container.querySelector(".ohb-context-ring-button");
+    if (!trigger) throw new Error("context trigger missing");
+
+    expect(trigger.getAttribute("aria-label")).toContain(
+      `${percent} context used`,
+    );
+    expect(texts(container, ".ohb-context-tooltip strong")).toEqual([
+      `${percent} context used`,
+    ]);
+    click(trigger);
+    expect(texts(container, ".ohb-context-summary strong")).toEqual([
+      `${percent} used`,
+    ]);
   });
 
   it("opens a total-only detail without inventing composition rows", () => {
@@ -112,6 +209,8 @@ describe("ContextUsageControl", () => {
       "~37K / 100K",
     );
     expect(container.querySelector(".ohb-context-composition")).toBeNull();
+    expect(container.querySelector(".ohb-context-budget")).toBeNull();
+    expect(segmentWidths(container)).toEqual(["37%"]);
   });
 
   it("renders non-empty rows in fixed order with tokens and window share", () => {
@@ -126,12 +225,12 @@ describe("ContextUsageControl", () => {
       container.querySelectorAll(".ohb-context-composition-row"),
     ).map((row) => row.textContent);
     expect(rows).toEqual([
-      "System prompt10K10.0%",
-      "Built-in tools5K5.0%",
-      "MCP tools2K2.0%",
-      "Skills1K1.0%",
-      "Conversation15K15.0%",
-      "Summarized conversation4K4.0%",
+      "System prompt10K10%",
+      "System tools5K5%",
+      "MCP tools2K2%",
+      "Skills1K1%",
+      "Conversation15K15%",
+      "Summarized conversation4K4%",
     ]);
     expect(
       container.querySelectorAll(".ohb-context-stack-segment"),
@@ -240,4 +339,151 @@ it("keeps cache out of context details", () => {
   expect(container.querySelector('[role="dialog"]')?.textContent).not.toContain(
     "Cache",
   );
+});
+
+it("requests usage once each time the detail opens without a reading", () => {
+  const onRequestUsage = vi.fn();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  const show = (value: UiContextWindowUsage | null): void => {
+    act(() => {
+      root.render(
+        <ContextUsageControl
+          onRequestUsage={onRequestUsage}
+          sessionId="session_1"
+          usage={value}
+        />,
+      );
+    });
+  };
+  show(null);
+  const trigger = container.querySelector(".ohb-context-ring-button");
+  if (!trigger) throw new Error("context trigger missing");
+
+  click(trigger);
+  expect(onRequestUsage).toHaveBeenCalledTimes(1);
+  click(trigger);
+  expect(onRequestUsage).toHaveBeenCalledTimes(1);
+  click(trigger);
+  expect(onRequestUsage).toHaveBeenCalledTimes(2);
+
+  click(trigger);
+  show(usage(true));
+  click(trigger);
+  expect(onRequestUsage).toHaveBeenCalledTimes(2);
+});
+
+describe("ContextUsageDetails", () => {
+  it("measures every row and segment against the whole window", () => {
+    const container = renderDetails(detailedUsage());
+
+    expect(texts(container, ".ohb-context-summary > *")).toEqual([
+      "1.9% used",
+      "~19K / 1M tokens",
+    ]);
+    expect(
+      texts(
+        container,
+        ".ohb-context-composition > .ohb-context-composition-row",
+      ),
+    ).toEqual([
+      "System prompt3K0.3%",
+      "System tools4K0.4%",
+      "Skills500<0.1%",
+      "System reminders50<0.1%",
+      "Messages2K0.2%",
+      "Tool activity8.4K0.8%",
+      "Subagent exchanges1K0.1%",
+    ]);
+    const widths = segmentWidths(container).map(Number.parseFloat);
+    expect(widths).toHaveLength(7);
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(1.8967);
+  });
+
+  it("shows the reserve and the input budget left", () => {
+    expect(
+      texts(
+        renderDetails(detailedUsage()),
+        ".ohb-context-budget > .ohb-context-composition-row",
+      ),
+    ).toEqual(["Reserved33.8K3.4%", "Input budget left947.2K94.7%"]);
+  });
+
+  it("hides the budget when one of its fields is missing", () => {
+    const { safetyMarginTokens: _omitted, ...partial } = detailedUsage();
+    expect(
+      renderDetails(partial).querySelector(".ohb-context-budget"),
+    ).toBeNull();
+  });
+
+  it("keeps real figures past the window but never overfills the bar", () => {
+    const container = renderDetails({
+      ...usage(true),
+      contextWindowRatio: 1.48,
+      contextWindowTokens: 25_000,
+      reservedOutputTokens: 4_000,
+      safetyMarginTokens: 1_000,
+    });
+
+    expect(container.textContent).toContain("148% used");
+    expect(container.textContent).toContain("Input budget left00%");
+    expect(
+      segmentWidths(container)
+        .map(Number.parseFloat)
+        .reduce((sum, width) => sum + width, 0),
+    ).toBeCloseTo(100);
+  });
+
+  it("expands only rows with at least two non-empty parts", () => {
+    const container = renderDetails(detailedUsage());
+    const buttons = container.querySelectorAll("button");
+    expect(buttons).toHaveLength(1);
+    const button = buttons[0];
+    expect(button.textContent).toContain("Tool activity");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+
+    click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      document.getElementById(button.getAttribute("aria-controls") ?? ""),
+    ).not.toBeNull();
+    expect(texts(container, ".ohb-context-composition-child")).toEqual([
+      "Tool calls423",
+      "Tool results8K",
+    ]);
+
+    click(button);
+    expect(
+      container.querySelector(".ohb-context-composition-child"),
+    ).toBeNull();
+  });
+
+  it("offers no control when a category has a single part", () => {
+    const container = renderDetails(
+      detailedUsage({ toolCalls: 0, toolResults: 8_423 }),
+    );
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.textContent).toContain("Tool activity8.4K0.8%");
+  });
+
+  it("collapses expanded rows when the session changes", () => {
+    const container = renderDetails(detailedUsage());
+    const button = container.querySelector("button");
+    if (!button) throw new Error("expandable row missing");
+    click(button);
+    act(() => {
+      roots
+        .at(-1)
+        ?.render(
+          <ContextUsageDetails
+            usage={{ ...detailedUsage(), sessionId: "session_2" }}
+          />,
+        );
+    });
+    expect(
+      container.querySelector("button")?.getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
 });

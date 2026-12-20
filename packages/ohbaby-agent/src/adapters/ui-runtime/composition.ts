@@ -2032,6 +2032,9 @@ export async function createUiRuntimeComposition(
         },
       );
       return contextManager.getUsage({
+        requestSettings: resolvePreparedRequestSettings(runModel.client, {
+          reasoning: input.reasoning,
+        }),
         runModel,
         context: assembled,
         modelId: runModel.client.config.model,

@@ -19,7 +19,7 @@ import { serializeForLlm } from "./serializer.js";
 import { toModelTools } from "../agents/runner.js";
 import { estimateTokensForText } from "../../services/llm-model/tokenCounting.js";
 
-it("records canonical totals and all seven buckets after retiring Chat measurement", () => {
+it("reconciles all nine categories with the prepared total under both counters", () => {
   const baselineTool = (id: string, name: string): Part =>
     ({
       ...toolPart(id, name),
@@ -101,34 +101,37 @@ it("records canonical totals and all seven buckets after retiring Chat measureme
     1233 + preamble.length,
   );
   expect(
-    estimateContextOccupancyComposition(input, characterCounter()),
-  ).toEqual({
-    "system-prompt": 139,
-    "builtin-tools": 287,
-    mcp: 148,
-    skills: 138,
-    conversation: 292,
-    "summarized-conversation": 82 + preamble.length,
-    "subagent-exchanges": 212,
-  });
-  expect(
     estimatePreparedRequestHeuristic(request, {
       estimateTokens: estimateTokensForText,
     }),
   ).toBe(estimateTokensForText(wireText));
-  expect(
-    estimateContextOccupancyComposition(input, {
-      estimateTokens: estimateTokensForText,
-    }),
-  ).toEqual({
-    "system-prompt": 35,
-    "builtin-tools": 72,
-    mcp: 37,
-    skills: 35,
-    conversation: 80,
-    "summarized-conversation": estimateTokensForText(JSON.stringify(summary)),
-    "subagent-exchanges": 56,
-  });
+  for (const counter of [
+    characterCounter(),
+    { estimateTokens: estimateTokensForText },
+  ]) {
+    const total = estimatePreparedRequestHeuristic(request, counter);
+    const result = estimateContextOccupancyComposition(
+      { ...input, currentTokens: total },
+      counter,
+    );
+    if (!result?.breakdown) throw new Error("missing details");
+    const { breakdown, ...base } = result;
+    const sum = (x: Record<string, number>): number =>
+      Object.values(x).reduce((a, b) => a + b, 0);
+    expect(sum(base)).toBe(total);
+    expect(
+      sum(breakdown.messages) +
+        sum(breakdown.toolActivity) +
+        breakdown.systemReminders,
+    ).toBe(base.conversation);
+    expect(breakdown.messages.replayedReasoning).toBeGreaterThan(0);
+    expect(breakdown.toolActivity.toolResults).toBeGreaterThan(0);
+    expect(breakdown.toolActivity.toolCalls).toBeGreaterThan(0);
+    expect(breakdown.systemReminders).toBeGreaterThan(0);
+    expect(base["summarized-conversation"]).toBeGreaterThan(
+      base["system-prompt"],
+    );
+  }
 });
 
 it("measures the project's flat message and tool contract without a Chat conversion", () => {
@@ -329,6 +332,15 @@ function matchingRequest(
 }
 
 describe("estimatePreparedRequestHeuristic", () => {
+  it("rounds fractional token counts and rejects invalid estimates", () => {
+    const estimate = (value: number): number =>
+      estimatePreparedRequestHeuristic(matchingRequest(assembledContext([])), {
+        estimateTokens: () => value,
+      });
+    expect(estimate(8.6)).toBe(9);
+    for (const value of [-0.1, NaN, Infinity])
+      expect(() => estimate(value)).toThrow("Invalid context token estimate");
+  });
   it("preserves canonical keys, empty values, raw schema, and argument text", () => {
     const request = deepFreeze({
       messages: [
@@ -559,8 +571,8 @@ describe("estimateContextOccupancyComposition", () => {
     );
 
     expect(composition).toBeDefined();
-    for (const tokens of Object.values(composition ?? {})) {
-      expect(tokens).toBeGreaterThan(0);
+    for (const [key, tokens] of Object.entries(composition ?? {})) {
+      if (key !== "breakdown") expect(tokens).toBeGreaterThan(0);
     }
   });
 
@@ -657,8 +669,8 @@ describe("estimateContextOccupancyComposition", () => {
       characterCounter(),
     );
 
-    expect(composition?.["system-prompt"]).toBeGreaterThan(0);
-    expect(composition?.conversation).toBe(0);
+    expect(composition?.breakdown?.systemReminders).toBeGreaterThan(0);
+    expect(composition?.breakdown?.messages.user).toBe(0);
   });
 
   it("keeps context summaries out of ordinary conversation", () => {
@@ -682,7 +694,7 @@ describe("estimateContextOccupancyComposition", () => {
     expect(composition?.conversation).toBe(0);
   });
 
-  it("keeps loaded skill results in conversation rather than skill schemas", () => {
+  it("attributes loaded skill bodies to skills and their invocation to tool activity", () => {
     const skillResult = message("assistant_1", "assistant", [
       toolPart("assistant_1", "skill"),
     ]);
@@ -708,7 +720,9 @@ describe("estimateContextOccupancyComposition", () => {
     expect(withResult?.conversation).toBeGreaterThan(
       withoutResult?.conversation ?? 0,
     );
-    expect(withResult?.skills).toBe(0);
+    expect(withResult?.skills).toBeGreaterThan(0);
+    expect(withResult?.breakdown?.toolActivity.toolResults).toBe(0);
+    expect(withResult?.breakdown?.toolActivity.toolCalls).toBeGreaterThan(0);
   });
 
   it("counts active reasoning only when the wire request carries it on a tool call", () => {
@@ -806,4 +820,59 @@ describe("estimateContextOccupancyComposition", () => {
       ),
     ).toBeUndefined();
   });
+});
+
+it("attributes protected runtime inputs by source before and after commit", () => {
+  const inputs = (
+    [
+      "user-steer",
+      "background-task-result",
+      "background-task-result",
+      "subagent-result",
+      "subagent-message",
+      "subagent-status",
+    ] as const
+  ).map((kind, i) => {
+    const id = String(i);
+    const original = message(id, "user", [
+      textPart(id, "<system-reminder>literal</system-reminder>"),
+    ]);
+    return {
+      ...original,
+      info: {
+        ...original.info,
+        runtimeInput: {
+          kind,
+          inputId: id,
+          sourceId: i === 2 ? "goal-reminder:run" : id,
+          targetRunId: "run",
+        },
+      },
+    };
+  });
+  const context = assembledContext(inputs);
+  const request = matchingRequest(context);
+  const currentTokens = 1901;
+  const saved = estimateContextOccupancyComposition(
+    { request, context, currentTokens },
+    characterCounter(),
+  );
+  const pending = estimateContextOccupancyComposition(
+    {
+      request,
+      context: assembledContext([]),
+      currentTokens,
+      tailDirectives: request.messages.slice(1),
+      protectedInputs: inputs,
+    },
+    characterCounter(),
+  );
+  expect(saved).toEqual(pending);
+  if (!saved?.breakdown) throw new Error("missing details");
+  const { breakdown, ...base } = saved;
+  expect(breakdown.messages.user).toBeGreaterThan(0);
+  expect(breakdown.systemReminders).toBeGreaterThan(0);
+  expect(breakdown.toolActivity.backgroundResults).toBeGreaterThan(0);
+  expect(base["subagent-exchanges"]).toBeGreaterThan(breakdown.messages.user);
+  expect(Object.values(base).reduce((a, b) => a + b, 0)).toBe(currentTokens);
 });

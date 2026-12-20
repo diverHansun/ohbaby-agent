@@ -94,7 +94,7 @@ durable store 是事实源。摘要正文、成功请求 records、遗漏 metada
 - 把 system、active history、active reasoning、tail directives 序列化为 Provider messages；
 - 把调用方已经解析的 ordered tools 放入同一请求；
 - 对同一个 wire heuristic 计算 `ContextUsage`；
-- 仅在最终 compaction 投影确定后，用同一步 tool definitions 对七类 `ContextOccupancyComposition` 估算一次；provenance 不足时省略而不猜测；
+- 仅在最终 compaction 投影确定后，依据同一步工具定义和实际消息给出[九类用量](improve-11/02-change-spec.md)；provenance 不足时省略而不猜测；
 - 返回深冻结的 `PreparedModelRequest`。
 
 ### D4：选择 compaction rung
@@ -111,7 +111,7 @@ Context 先按 scope 检查成功占用地板；`decideCompactionRung()` 根据 
 
 ### D6：维护 scoped ephemeral 状态
 
-calibration factor 与成功 compaction floor 按 `sessionId + contextScopeId` 管理。地板在同进程跨 run 保留；`disposeScope()` 只清一个 child scope，`disposeSession()` 清理整个 session。
+按会话、作用域和运行模型保存最近实测输入及对应估值，压缩成功后保留临时换算比例和占用地板。地板在同进程跨 run 保留；`disposeScope()` 只清一个 child scope，`disposeSession()` 清理整个 session。
 
 ### D7：发布 Context 观测事件
 

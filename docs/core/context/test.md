@@ -32,6 +32,7 @@ E2E 不替代 unit/contract/fault；real-provider skip 不等于 pass。
 - `PreparedModelRequest` 创建后不可被 MCP load、permission change、retry 或调用方 mutation 改写。
 - `ContextUsage.usageRatio` 使用完整输出预留后的 input budget；无半窗触发计算。summary 使用 `currentTokens / contextLimit >= 0.90`，并验证 `ordinaryInput > ordinaryInputBudget || summaryInput + min(ordinaryMaxTokens, bodyTarget) >= summaryInputBudget`；成功地板只抑制相同容量且未增长的自动重复触发。
 - cache read/write/uncached 是 inclusive input breakdown，不改变窗口占用总量。
+- [当前窗口计量](improve-11/03-test-criteria.md)覆盖净增减、反馈失效和结束刷新。九类之和应等于总量，分项不影响压缩决策。
 - summary 与被替代原文不同时 active；失败不声称成功。
 - 同 initiating message 的 runtime part 基数不超过 1，包括并发/多 manager/restart。
 - 同 scope compaction/prompt mutation 串行，store 在实际写入口检查 Stop 并校验退场 parts 和相关完整 messages；冲突返回 failed，异 scope 可并发，新建独立输入消息不误冲突。

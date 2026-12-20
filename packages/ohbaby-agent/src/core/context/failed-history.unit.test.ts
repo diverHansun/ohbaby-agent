@@ -438,7 +438,8 @@ describe("failed history shared by requests and summary material", () => {
         },
       },
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
+      breakdown: { messages: { assistant: 1 }, systemReminders: 0 },
       "system-prompt": 0,
       "builtin-tools": 0,
       mcp: 0,

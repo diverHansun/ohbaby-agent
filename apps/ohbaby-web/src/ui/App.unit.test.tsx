@@ -3545,12 +3545,12 @@ describe("OhbabyWebApp slash command interactions", () => {
         contextRow?.querySelectorAll(".ohb-context-composition-row") ?? [],
       ).map((row) => row.textContent),
     ).toEqual([
-      "System prompt10K10.0%",
-      "Built-in tools5K5.0%",
-      "MCP tools2K2.0%",
-      "Skills1K1.0%",
-      "Conversation15K15.0%",
-      "Summarized conversation4K4.0%",
+      "System prompt10K10%",
+      "System tools5K5%",
+      "MCP tools2K2%",
+      "Skills1K1%",
+      "Conversation15K15%",
+      "Summarized conversation4K4%",
     ]);
     expect(contextRow?.textContent).not.toContain("Cache");
     const cacheRow = Array.from(
@@ -3785,7 +3785,7 @@ describe("OhbabyWebApp slash command interactions", () => {
     const ring = app.container.querySelector(
       ".ohb-main-header .ohb-context-ring-button",
     );
-    expect(ring?.getAttribute("aria-label")).toMatch(/^76% context used/);
+    expect(ring?.getAttribute("aria-label")).toMatch(/^76\.3% context used/);
     expect(ring?.closest(".ohb-context-usage-control")?.className).toContain(
       "is-warning",
     );
@@ -3804,6 +3804,11 @@ describe("OhbabyWebApp slash command interactions", () => {
     expect(getUsage).toHaveBeenCalledWith({
       sessionId: "session_1",
     });
+
+    // Still no reading: opening the detail asks again, without a retry loop.
+    const calls = getUsage.mock.calls.length;
+    await clickButton(document, "Context usage unavailable");
+    expect(getUsage).toHaveBeenCalledTimes(calls + 1);
   });
 
   it("leaves default permission unchanged when full-access confirmation is dismissed", async () => {

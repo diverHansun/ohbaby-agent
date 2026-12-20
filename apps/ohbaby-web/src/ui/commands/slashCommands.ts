@@ -3,6 +3,7 @@ import type { UiContextWindowUsage, UiPromptCacheUsage } from "ohbaby-sdk";
 import {
   filterSlashCommandCatalog,
   isWebPassthroughCommandId,
+  parseContextOccupancyComposition,
   type UiSlashCommandOutput,
   type UiWebCommandCatalog,
   type UiWebCommandSpec,
@@ -316,9 +317,17 @@ export function statusContextWindowUsage(
   ) {
     return null;
   }
-  const composition = contextComposition(value?.composition);
+  const composition = parseContextOccupancyComposition(
+    value?.composition,
+    currentTokens,
+  );
+  const reservedOutputTokens = nonNegativeInteger(value?.reservedOutputTokens);
+  const safetyMarginTokens = nonNegativeInteger(value?.safetyMarginTokens);
   return {
     ...(composition === undefined ? {} : { composition }),
+    ...(reservedOutputTokens === undefined || safetyMarginTokens === undefined
+      ? {}
+      : { reservedOutputTokens, safetyMarginTokens }),
     contextWindowRatio,
     contextWindowTokens,
     currentTokens,
@@ -421,43 +430,6 @@ function nonNegativeInteger(value: unknown): number | undefined {
 function positiveNumber(value: unknown): number | undefined {
   const parsed = numberValue(value);
   return parsed !== undefined && parsed > 0 ? parsed : undefined;
-}
-
-function contextComposition(
-  value: unknown,
-): UiContextWindowUsage["composition"] | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const systemPrompt = nonNegativeInteger(value["system-prompt"]);
-  const builtinTools = nonNegativeInteger(value["builtin-tools"]);
-  const mcp = nonNegativeInteger(value.mcp);
-  const skills = nonNegativeInteger(value.skills);
-  const conversation = nonNegativeInteger(value.conversation);
-  const summarizedConversation = nonNegativeInteger(
-    value["summarized-conversation"],
-  );
-  const subagentExchanges = nonNegativeInteger(value["subagent-exchanges"]);
-  if (
-    systemPrompt === undefined ||
-    builtinTools === undefined ||
-    mcp === undefined ||
-    skills === undefined ||
-    conversation === undefined ||
-    summarizedConversation === undefined ||
-    subagentExchanges === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    "system-prompt": systemPrompt,
-    "builtin-tools": builtinTools,
-    mcp,
-    skills,
-    conversation,
-    "summarized-conversation": summarizedConversation,
-    "subagent-exchanges": subagentExchanges,
-  };
 }
 
 function stringValue(value: unknown): string | undefined {

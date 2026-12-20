@@ -439,16 +439,13 @@ describe("ContextManager", () => {
       toolNames: ["read_file"],
       tools,
     });
-    expect(calibrated.usage.currentTokens).toBe(
-      Math.round(calibrated.sentHeuristic * 1.5),
+    expect(calibrated.usage.currentTokens).toBe(calibrated.sentHeuristic * 2);
+    if (!calibrated.composition) throw new Error("missing breakdown");
+    const { breakdown, ...parent } = calibrated.composition;
+    expect(Object.values(parent).reduce((sum, n) => sum + n, 0)).toBe(
+      calibrated.usage.currentTokens,
     );
-    expect(calibrated.composition).toEqual(withToolDefinitions.composition);
-    const compositionTokens = Object.values(
-      calibrated.composition ?? {},
-    ) as number[];
-    expect(
-      compositionTokens.reduce((total, tokens) => total + tokens, 0),
-    ).not.toBe(calibrated.usage.currentTokens);
+    expect(breakdown?.messages.user).toBe(parent.conversation);
   });
 
   it("includes tail directives in the measured request without persisting them", async () => {
@@ -803,12 +800,8 @@ describe("ContextManager", () => {
       prepareScope("subagent_b"),
     ]);
 
-    expect(calibratedA.usage.currentTokens).toBe(
-      Math.round(calibratedA.sentHeuristic * 1.5),
-    );
-    expect(calibratedB.usage.currentTokens).toBe(
-      Math.round(calibratedB.sentHeuristic * 2),
-    );
+    expect(calibratedA.usage.currentTokens).toBe(calibratedA.sentHeuristic * 2);
+    expect(calibratedB.usage.currentTokens).toBe(calibratedB.sentHeuristic * 3);
     expect(baselineA.sentHeuristic).toBe(baselineB.sentHeuristic);
 
     manager.disposeScope("child_1", "subagent_a");
@@ -817,9 +810,7 @@ describe("ContextManager", () => {
       prepareScope("subagent_b"),
     ]);
     expect(resetA.usage.currentTokens).toBe(resetA.sentHeuristic);
-    expect(retainedB.usage.currentTokens).toBe(
-      Math.round(retainedB.sentHeuristic * 2),
-    );
+    expect(retainedB.usage.currentTokens).toBe(retainedB.sentHeuristic * 3);
   });
 
   it("assembles system prompt and message history", async () => {
@@ -1241,7 +1232,7 @@ describe("ContextManager", () => {
     expect(onCompactionStarted).not.toHaveBeenCalled();
   });
 
-  it("applies session calibration with EMA when measuring prepared turns", async () => {
+  it("uses exact measured input for an identical request", async () => {
     const messageManager = createMessageManagerFixture();
     await addTextMessage(messageManager, {
       sessionId: "session_1",
@@ -1266,9 +1257,7 @@ describe("ContextManager", () => {
       sessionId: "session_1",
     });
 
-    expect(calibrated.usage.currentTokens).toBe(
-      Math.round(calibrated.sentHeuristic * 1.5),
-    );
+    expect(calibrated.usage.currentTokens).toBe(calibrated.sentHeuristic * 2);
   });
 
   it("isolates calibration and disposal across sessions", async () => {
@@ -1309,12 +1298,8 @@ describe("ContextManager", () => {
       prepareSession("session_b"),
     ]);
     expect(calibratedA.sentHeuristic).toBe(calibratedB.sentHeuristic);
-    expect(calibratedA.usage.currentTokens).toBe(
-      Math.round(calibratedA.sentHeuristic * 1.5),
-    );
-    expect(calibratedB.usage.currentTokens).toBe(
-      Math.round(calibratedB.sentHeuristic * 2),
-    );
+    expect(calibratedA.usage.currentTokens).toBe(calibratedA.sentHeuristic * 2);
+    expect(calibratedB.usage.currentTokens).toBe(calibratedB.sentHeuristic * 3);
 
     manager.disposeSession("session_a");
     const [resetA, retainedB] = await Promise.all([
@@ -1322,12 +1307,10 @@ describe("ContextManager", () => {
       prepareSession("session_b"),
     ]);
     expect(resetA.usage.currentTokens).toBe(resetA.sentHeuristic);
-    expect(retainedB.usage.currentTokens).toBe(
-      Math.round(retainedB.sentHeuristic * 2),
-    );
+    expect(retainedB.usage.currentTokens).toBe(retainedB.sentHeuristic * 3);
   });
 
-  it("moves calibration toward repeated observations without jumping directly to them", async () => {
+  it("adds only the net growth to the most recent measurement", async () => {
     const messageManager = createMessageManagerFixture();
     await addTextMessage(messageManager, {
       sessionId: "session_1",
@@ -1341,13 +1324,13 @@ describe("ContextManager", () => {
       sessionId: "session_1",
     });
 
-    for (let index = 0; index < 4; index += 1) {
-      manager.updateCalibrationFactor(
-        "session_1",
-        baseline.sentHeuristic * 2,
-        baseline.sentHeuristic,
-      );
-    }
+    manager.updateCalibrationFactor("session_1", 400, baseline.sentHeuristic);
+    manager.updateCalibrationFactor("session_1", 123, baseline.sentHeuristic);
+    await addTextMessage(messageManager, {
+      sessionId: "session_1",
+      role: "user",
+      text: "next question",
+    });
     const calibrated = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
@@ -1355,11 +1338,11 @@ describe("ContextManager", () => {
     });
 
     expect(calibrated.usage.currentTokens).toBe(
-      Math.round(calibrated.sentHeuristic * 1.9375),
+      123 + calibrated.sentHeuristic - baseline.sentHeuristic,
     );
   });
 
-  it("clamps calibration observations before applying EMA", async () => {
+  it("uses the measured value without clamping and scales a smaller replay", async () => {
     const messageManager = createMessageManagerFixture();
     await addTextMessage(messageManager, {
       sessionId: "session_1",
@@ -1378,31 +1361,31 @@ describe("ContextManager", () => {
       baseline.sentHeuristic * 10,
       baseline.sentHeuristic,
     );
-    const highClamped = await manager.prepareStep({
+    const large = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
     });
     manager.updateCalibrationFactor(
       "session_1",
-      baseline.sentHeuristic * 0.1,
-      baseline.sentHeuristic,
+      13,
+      baseline.sentHeuristic * 2,
     );
-    const lowClamped = await manager.prepareStep({
+    const smaller = await manager.prepareStep({
       directory: "D:/repo",
       modelId: "model-a",
       sessionId: "session_1",
     });
 
-    expect(highClamped.usage.currentTokens).toBe(
-      Math.round(highClamped.sentHeuristic * 2),
-    );
-    expect(lowClamped.usage.currentTokens).toBe(
-      Math.round(lowClamped.sentHeuristic * 1.25),
-    );
+    expect(large.usage.currentTokens).toBe(large.sentHeuristic * 10);
+    expect(smaller.usage.currentTokens).toBe(7);
   });
 
   it.each([
+    { actual: 0, sent: 10 },
+    { actual: -1, sent: 10 },
+    { actual: 0.5, sent: 10 },
+    { actual: Number.MAX_SAFE_INTEGER + 1, sent: 10 },
     { actual: 100, sent: 0 },
     { actual: 100, sent: -1 },
     { actual: 100, sent: Number.NaN },
@@ -2540,11 +2523,12 @@ describe("ContextManager", () => {
       llmClient: { generateSummary },
       messageManager,
     });
-    manager.updateCalibrationFactor("session_1", 300, 100);
     const context = await manager.assemble("session_1", "D:/repo", {
       isSubagent: false,
       toolNames: [],
     });
+    manager.getUsage({ context, modelId: "model-a", tools: undefined });
+    manager.updateCalibrationFactor("session_1", 300, 100);
     const calibratedUsage = manager.getUsage({
       context,
       modelId: "model-a",

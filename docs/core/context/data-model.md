@@ -84,6 +84,7 @@ interface PreparedStep {
   readonly assembledAt: number
   readonly hasSummary: boolean
   readonly sentHeuristic: number
+  readonly measurementId?: string
 }
 ```
 
@@ -98,15 +99,20 @@ interface ContextOccupancyComposition {
   readonly mcp: number
   readonly skills: number
   readonly conversation: number
+  readonly breakdown?: {
+    readonly systemReminders: number
+    readonly messages: { user: number, assistant: number, replayedReasoning: number, userAttachments: number }
+    readonly toolActivity: { toolCalls: number, toolResults: number, toolAttachments: number, backgroundResults: number }
+  }
   readonly "summarized-conversation": number
   readonly "subagent-exchanges": number
 }
 ```
 
-- 七个值是用现有 `TokenCounter` 得出的非负整数 heuristic，允许加总不等于校准后的 `ContextUsage.currentTokens`；UI 必须用 `~` 表达分类估算。
-- runtime `model-context:runtime:v1` 按 provenance 归 `system-prompt`，不按物理 user wire role 归 Conversation。
+- 新数据的七个数字之和等于当前占用。`breakdown` 细分 `conversation`，包含提醒、消息和工具活动。展示时用三项替换这个兼容小计，旧客户端仍能读取原七项。
+- 运行时注入的环境信息按来源归 System reminders。
 - context summary 单列；父窗口中的 `subagent_run/status/close` call 与回写单列，child transcript 不聚合进 primary。
-- tool schema 来源取同一步 `ToolDefinition.source`：`builtin/module → builtin-tools`、`mcp → mcp`、`skill → skills`；加载后的 SKILL.md 正文作为 tool result 归 Conversation。
+- tool schema 来源取同一步 `ToolDefinition.source`：`builtin/module → builtin-tools`、`mcp → mcp`、`skill → skills`；成功加载的技能正文归 Skills。
 - 当最终 `request.messages` 与同一 final context/reasoning/tail directives 的重建结果不一致，或请求含非空 flattened tools 却没有同一步 definitions、两者名称/顺序不一致时，composition 整体省略。final step 同时把 definitions/request tools 清空。
 
 ## 三、Token 与预算语义
@@ -201,7 +207,7 @@ Message port 一次提交上述摘要状态与退场标记；`metadata.kind` 固
 
 | 状态 | Key | 重启语义 |
 |---|---|---|
-| calibration factor | session + scope | 重置为 `1.0` |
+| 输入测量基准和待响应的 `measurementId` | session + scope + RunModel | 重新估算，不保存旧请求 |
 | compaction floor | session + scope | 重启清空；同进程跨 run 保留成功后绝对占用和容量签名，容量变化重新判断 |
 | force recovery step | Lifecycle run + model step | 新运行／新 step 重新获额，同一步输入快照重入不重置 |
 | mutation lane owner/queue | session + scope | 进程内；store 事务内的 message/part snapshot precondition 防跨 manager stale commit |

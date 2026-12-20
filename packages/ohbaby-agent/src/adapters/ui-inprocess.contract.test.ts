@@ -1985,15 +1985,54 @@ describe("createInProcessUiBackendClient", () => {
         sessionId: snapshot.sessions[0].id,
       }),
     ]);
+    const settledUsage = snapshot.contextWindowUsages?.[0];
+    expect(
+      settledUsage?.composition?.breakdown?.messages.assistant,
+    ).toBeGreaterThan(0);
+    expect(settledUsage?.reservedOutputTokens).toBeGreaterThan(0);
+    expect(settledUsage?.safetyMarginTokens).toBeGreaterThan(0);
     await expect(
       client.getContextWindowUsage({ sessionId: snapshot.sessions[0].id }),
-    ).resolves.toEqual(snapshot.contextWindowUsages?.[0]);
+    ).resolves.toEqual(settledUsage);
     expect(
       snapshot.sessions[0].messages.map((message) => message.role),
     ).toEqual(["user", "assistant"]);
     expect(snapshot.sessions[0].messages[1].parts).toMatchObject([
       { type: "text", text: "Hello world" },
     ]);
+  });
+
+  it("drops stale pre-send usage when the final inspection fails and allows a retry", async () => {
+    const createContext = contextModule.createContextManager;
+    const factory = vi
+      .spyOn(contextModule, "createContextManager")
+      .mockImplementation((options) => {
+        const manager = createContext(options);
+        vi.spyOn(manager, "getUsage").mockImplementationOnce(() => {
+          throw new Error("inspection failed");
+        });
+        return manager;
+      });
+    const client = createInProcessUiBackendClient({
+      llmClient: createFakeLLMClient(
+        [{ textDelta: "Done", finishReason: "stop" }],
+        { contextWindowTokens: 1_000_000 },
+      ),
+    });
+    try {
+      await client.submitPromptAndWait("Say hello");
+      const sessionId = (await client.getSnapshot()).sessions[0].id;
+      expect((await client.getSessionView({ sessionId })).context.status).toBe(
+        "unavailable",
+      );
+      const recovered = await client.getContextWindowUsage({ sessionId });
+      expect(
+        recovered?.composition?.breakdown?.messages.assistant,
+      ).toBeGreaterThan(0);
+    } finally {
+      await client.dispose();
+      factory.mockRestore();
+    }
   });
 
   it("accumulates trusted cache-read usage across primary-session runs", async () => {
@@ -2683,6 +2722,7 @@ describe("createInProcessUiBackendClient", () => {
         preparations.at(-1)?.result.sentHeuristic,
         undefined,
         preparations.at(-1)?.runModel,
+        preparations.at(-1)?.result.measurementId,
       ]);
       // Seed a distinct calibration through the public API so reset checks cannot
       // accidentally pass because the first provider sample matched the estimate.
@@ -4092,11 +4132,11 @@ describe("createInProcessUiBackendClient", () => {
           cacheRead,
           cacheWrite: 0,
           observed: { cacheRead: true, cacheWrite: false },
-          uncached: 100 - cacheRead,
+          uncached: 40_000 - cacheRead,
         },
-        inputTokens: 100,
+        inputTokens: 40_000,
         outputTokens: 10,
-        totalTokens: 110,
+        totalTokens: 40_010,
       },
     });
     const client = createInProcessUiBackendClient({
@@ -4118,7 +4158,7 @@ describe("createInProcessUiBackendClient", () => {
       },
       llmClient: createSequentialFakeLLMClient(
         [
-          [cacheUsage(50)],
+          [cacheUsage(20_000)],
           [
             {
               finishReason: "stop",
@@ -4136,7 +4176,7 @@ describe("createInProcessUiBackendClient", () => {
               },
             },
           ],
-          [cacheUsage(20)],
+          [cacheUsage(8_000)],
         ],
         requests,
       ),
@@ -4178,9 +4218,9 @@ describe("createInProcessUiBackendClient", () => {
 
       expect(beforeCompact.promptCacheUsage).toEqual({
         latestCacheReadShare: 0.5,
-        accountedInputTokens: 100,
+        accountedInputTokens: 40_000,
         cacheReadShare: 0.5,
-        cacheReadTokens: 50,
+        cacheReadTokens: 20_000,
         sessionId: "session_1",
       });
       expect(afterCompact.promptCacheUsage).toEqual(
@@ -4188,9 +4228,9 @@ describe("createInProcessUiBackendClient", () => {
       );
       expect(afterNextRun.promptCacheUsage).toEqual({
         latestCacheReadShare: 0.2,
-        accountedInputTokens: 200,
+        accountedInputTokens: 80_000,
         cacheReadShare: 0.35,
-        cacheReadTokens: 70,
+        cacheReadTokens: 28_000,
         sessionId: "session_1",
       });
       expect(requests.map((request) => request.purpose)).toEqual([

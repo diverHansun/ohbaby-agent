@@ -269,10 +269,12 @@ describe("compaction user quotes", () => {
       expect(plainStep.request.messages).toContainEqual(plain);
       if (!prepared.composition || !plainStep.composition)
         throw new Error("missing occupancy composition");
-      expect(
+      expect(prepared.sentHeuristic - plainStep.sentHeuristic).toBe(delta);
+      // The independently rounded shares can differ by a token.
+      const summaryDelta =
         prepared.composition["summarized-conversation"] -
-          plainStep.composition["summarized-conversation"],
-      ).toBe(delta);
+        plainStep.composition["summarized-conversation"];
+      expect(Math.abs(summaryDelta - delta)).toBeLessThanOrEqual(1);
       if (entry === "force") {
         await f.append("next tail".repeat(3100));
         const migrated = await f.manager.prepareStep({
@@ -294,11 +296,20 @@ describe("compaction user quotes", () => {
     "fits leftover space at calibration %i without shortening the ordinary tail",
     async (factor) => {
       const f = await fixture(64000, []);
-      if (factor === 2) f.manager.updateCalibrationFactor("s", 3, 1);
       await addUser(f, "SOURCE " + "u".repeat(35000));
       await f.append("discardable".repeat(3000));
       const tail = "KEEP " + "v".repeat(9000);
       await f.append(tail);
+      if (factor === 2) {
+        f.setWindow(500000);
+        const before = await f.manager.prepareStep(f.input);
+        f.manager.updateCalibrationFactor(
+          "s",
+          before.sentHeuristic * 2,
+          before.sentHeuristic,
+        );
+        f.setWindow(64000);
+      }
       const step = await f.manager.prepareStep({
         ...f.input,
         requestSettings: { model: "m", maxTokens: 32000 },
