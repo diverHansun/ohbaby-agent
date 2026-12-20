@@ -37,13 +37,6 @@ export function contextUsageToContextWindowUsage(
     contextWindowRatio: currentTokens / contextWindowTokens,
     contextWindowTokens,
     currentTokens,
-    ...(input.usage.reservedOutputTokens !== undefined &&
-    input.usage.safetyMarginTokens !== undefined
-      ? {
-          reservedOutputTokens: input.usage.reservedOutputTokens,
-          safetyMarginTokens: input.usage.safetyMarginTokens,
-        }
-      : {}),
     ...(input.composition === undefined
       ? {}
       : { composition: input.composition }),

@@ -168,7 +168,6 @@ export function ContextUsageDetails(props: {
         ];
   // Segments are drawn against the whole window; past it, they fill the bar.
   const barTokens = Math.max(windowTokens, sumTokens(segments));
-  const budget = budgetItems(usage);
 
   return (
     <div className="ohb-context-details">
@@ -200,18 +199,6 @@ export function ContextUsageDetails(props: {
               row={row}
               windowTokens={windowTokens}
             />
-          ))}
-        </div>
-      ) : null}
-      {budget.length > 0 ? (
-        <div className="ohb-context-budget">
-          {budget.map((item) => (
-            <div className="ohb-context-composition-row" key={item.label}>
-              <span className="ohb-context-composition-label">
-                {item.label}
-              </span>
-              <UsageFigures tokens={item.tokens} windowTokens={windowTokens} />
-            </div>
           ))}
         </div>
       ) : null}
@@ -382,24 +369,6 @@ function parentRow(
   children: readonly UsageItem[],
 ): CompositionRow {
   return { children, color, label, tokens: sumTokens(children) };
-}
-
-function budgetItems(usage: UiContextWindowUsage): readonly UsageItem[] {
-  const { reservedOutputTokens, safetyMarginTokens } = usage;
-  if (reservedOutputTokens === undefined || safetyMarginTokens === undefined) {
-    return [];
-  }
-  const reserved = reservedOutputTokens + safetyMarginTokens;
-  return [
-    { label: "Reserved", tokens: reserved },
-    {
-      label: "Input budget left",
-      tokens: Math.max(
-        0,
-        usage.contextWindowTokens - reserved - usage.currentTokens,
-      ),
-    },
-  ];
 }
 
 function sumTokens(items: readonly UsageItem[]): number {

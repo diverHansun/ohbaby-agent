@@ -209,7 +209,6 @@ describe("ContextUsageControl", () => {
       "~37K / 100K",
     );
     expect(container.querySelector(".ohb-context-composition")).toBeNull();
-    expect(container.querySelector(".ohb-context-budget")).toBeNull();
     expect(segmentWidths(container)).toEqual(["37%"]);
   });
 
@@ -402,20 +401,10 @@ describe("ContextUsageDetails", () => {
     expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(1.8967);
   });
 
-  it("shows the reserve and the input budget left", () => {
-    expect(
-      texts(
-        renderDetails(detailedUsage()),
-        ".ohb-context-budget > .ohb-context-composition-row",
-      ),
-    ).toEqual(["Reserved33.8K3.4%", "Input budget left947.2K94.7%"]);
-  });
-
-  it("hides the budget when one of its fields is missing", () => {
-    const { safetyMarginTokens: _omitted, ...partial } = detailedUsage();
-    expect(
-      renderDetails(partial).querySelector(".ohb-context-budget"),
-    ).toBeNull();
+  it("shows only occupancy even when an older backend sends budget fields", () => {
+    const container = renderDetails(detailedUsage());
+    expect(container.textContent).not.toContain("Reserved");
+    expect(container.textContent).not.toContain("Input budget left");
   });
 
   it("keeps real figures past the window but never overfills the bar", () => {
@@ -423,12 +412,9 @@ describe("ContextUsageDetails", () => {
       ...usage(true),
       contextWindowRatio: 1.48,
       contextWindowTokens: 25_000,
-      reservedOutputTokens: 4_000,
-      safetyMarginTokens: 1_000,
     });
 
     expect(container.textContent).toContain("148% used");
-    expect(container.textContent).toContain("Input budget left00%");
     expect(
       segmentWidths(container)
         .map(Number.parseFloat)

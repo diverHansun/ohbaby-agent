@@ -44,7 +44,7 @@ Context 同时按来源估计各项权重，把已经算出的总量分到九类
 - 顶部显示 `~19K / 1M tokens` 和 `1.9% used`。数字从千位起用 K、M 缩写，最多一位小数。沿用已有入口和圆环的 70% 提示色规则。
 - 只画一条分段进度条，各项都除以完整窗口。例中 Tool activity 的 8,423 显示为 8.4K 和 0.8%。省去分类标题和占比说明。
 - 百分比最多显示一位小数，非零但不足 0.1% 的分类显示 `<0.1%`。条宽取原始分数，取消挤占比例的最小宽度和分段间距。图形最多填满，超出预算仍展示真实数值。占用为零时隐藏组成条。
-- 底部 Reserved 为输出预留加安全余量，Input budget left 为扣除预留和已用量后剩余的输入预算，最低为零。两项均不可展开。预算字段不全就隐藏这两行。例中窗口 1,000,000，预留 32,768 + 1,024，显示 Reserved 33.8K，Input budget left 947.2K。
+- 面板只展示当前占用及其分类。输出预留和安全余量用于后端容量检查，无法据此推算离自动压缩还剩多少空间。
 - 弹层和 `/status` 复用同一组件。命令展示执行时的快照，重新执行后应与同时刻的弹层一致。窄屏文字可换行，数字右对齐，展开项支持键盘和读屏。切换会话重置展开状态。若末次刷新失败，清除同版本的旧值并标为暂不可用，打开弹层时如仍无值便请求一次，避免自动重试循环。TUI 继续只消费总量。
 
 ## 2.3 分阶段实施
@@ -68,7 +68,7 @@ Context 同时按来源估计各项权重，把已经算出的总量分到九类
 
 ## 2.5 接口与兼容
 
-`UiContextWindowUsage` 延续 `currentTokens`、`contextWindowTokens`、`contextWindowRatio` 和可选的 `composition`。增加可选的 `reservedOutputTokens`、`safetyMarginTokens`。预算字段成对存在时再展示预留。`composition` 中原有七个数字保留，新增可选的 `breakdown` 对象。
+`UiContextWindowUsage` 延续 `currentTokens`、`contextWindowTokens`、`contextWindowRatio` 和可选的 `composition`。SDK 为兼容旧版本保留可选的 `reservedOutputTokens`、`safetyMarginTokens`。新后端不再向占用面板发送这两个字段。`composition` 中原有七个数字保留，新增可选的 `breakdown` 对象。
 
 | `breakdown` 字段 | 结构 |
 | --- | --- |

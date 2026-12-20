@@ -1989,8 +1989,8 @@ describe("createInProcessUiBackendClient", () => {
     expect(
       settledUsage?.composition?.breakdown?.messages.assistant,
     ).toBeGreaterThan(0);
-    expect(settledUsage?.reservedOutputTokens).toBeGreaterThan(0);
-    expect(settledUsage?.safetyMarginTokens).toBeGreaterThan(0);
+    expect(settledUsage).not.toHaveProperty("reservedOutputTokens");
+    expect(settledUsage).not.toHaveProperty("safetyMarginTokens");
     await expect(
       client.getContextWindowUsage({ sessionId: snapshot.sessions[0].id }),
     ).resolves.toEqual(settledUsage);

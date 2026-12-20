@@ -84,7 +84,7 @@
 ## 5. 发布与接口
 
 1. `prepareStep` 及 `getUsage` 调用相同的计量与归类函数。为 `getUsage` 补齐 `requestSettings`，`adapters/ui-runtime/composition.ts` 的 `getContextUsage` 按当前模型和会话解析普通步骤对应的输出上限、推理设置与会话投影能力。静态查询用已提交历史和现有工具重新生成投影，不复用上次的临时指令、活动推理映射或已生成的旧投影。
-2. `context:prepared` 继续发布本次准备值。`context-window-usage.ts` 从同一次 `ContextUsage` 取预算字段，按[全局接口约定](../../../problem-lists/2026-12-20-context-usage/improve-1/02-optimization-plan-and-change-scope.md) 生成一个完整快照。
+2. `context:prepared` 继续发布本次准备值。`context-window-usage.ts` 从同一次 `ContextUsage` 取当前占用和窗口容量，按[全局接口约定](../../../problem-lists/2026-12-20-context-usage/improve-1/02-optimization-plan-and-change-scope.md) 生成一个完整快照。
 3. `adapters/ui-inprocess.ts` 在主运行 `waitForCompletion` 与 `projection.done` 均结束后、释放本次运行占用前，通过 `runtime.getContextUsage` 重读一次已提交状态，绕过普通缓存命中。失败或中断也只看真正提交的内容，不把中途输出强算进去。
 4. 沿用工作区绑定、已应用回退版本、所选模型检查，额外核对启动读取时的运行和快照是否仍为最新。旧读数不得覆盖较新的准备或压缩事件。成功时更新 tracker，先 `sourceProjection.commitEvent` 后发布 `context.window.updated`。若读取失败且版本未变，只清这个会话的 tracker，并把 `UiSessionView.context` 提交为 `unavailable`，使客户端丢弃旧数值。保留已有自动读取入口。失败不改变运行结果，不清掉后来发布的值。
 5. 只传总数、预算、数字分项和原有标识。正常步骤不增加模型调用，流式片段不触发全量重算。计量明细失败不阻断推理和压缩。实施后同步 [目标](../goals-duty.md)、[架构](../architecture.md)、[数据模型](../data-model.md)、[接口](../dfd-interface.md) 和 [测试](../test.md)，保留历史改进记录。
