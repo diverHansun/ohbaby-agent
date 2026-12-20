@@ -383,6 +383,8 @@ it.each([
       if (agent) main += 1;
       sequence += 1;
       const tool = agent && main === 1;
+      // The long notes must count toward the measured window before compaction.
+      const inputTokens = Math.ceil(init.body.length / 4);
       const frame = {
         id: `fixture-summary-${String(sequence)}`,
         object: "chat.completion.chunk",
@@ -419,7 +421,11 @@ it.each([
             finish_reason: tool ? "tool_calls" : "stop",
           },
         ],
-        usage: { prompt_tokens: 40, completion_tokens: 8, total_tokens: 48 },
+        usage: {
+          prompt_tokens: inputTokens,
+          completion_tokens: 8,
+          total_tokens: inputTokens + 8,
+        },
       };
       return new Response(
         `data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`,
