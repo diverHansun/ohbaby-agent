@@ -414,6 +414,31 @@ describe("estimatePreparedRequestHeuristic", () => {
     expect(request).toEqual(before);
   });
 
+  it("excludes later effort changes from the recovered input prefix", () => {
+    const messages = [
+      { role: "user" as const, content: "question" },
+      { role: "assistant" as const, content: "response" },
+    ];
+    const counter = characterCounter();
+    const request = {
+      messages,
+      tools: undefined,
+      settings: {
+        model: "model-a",
+        maxTokens: 1024,
+        conversationProjection: {
+          updates: [{ beforeMessage: 1, effort: "high" }],
+        },
+      },
+    };
+    expect(estimatePreparedRequestHeuristic(request, counter, 1)).toBe(
+      JSON.stringify(messages[0]).length,
+    );
+    expect(estimatePreparedRequestHeuristic(request, counter)).toBeGreaterThan(
+      estimatePreparedRequestHeuristic({ messages, tools: undefined }, counter),
+    );
+  });
+
   it("counts non-empty tool schemas in their request order", () => {
     const messages = [{ role: "user" as const, content: "hello" }];
     const tools = [

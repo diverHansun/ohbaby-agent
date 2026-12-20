@@ -1710,6 +1710,14 @@ describe("createPersistentUiBackendClient", () => {
       // A committed summary prevents a rewind across its cut. Exercise the
       // two supported operations against identical retained histories.
       const fork = await client.forkSession({ sessionId });
+      // Only the source can reuse the mock's 1,000-token input for the long trace.
+      const original = await client.getContextWindowUsage({ sessionId });
+      const copied = await client.getContextWindowUsage({
+        sessionId: fork.sessionId,
+      });
+      if (!original) throw new Error("Missing source usage");
+      expect(original.currentTokens).toBeGreaterThan(1000);
+      expect(copied?.currentTokens).toBeGreaterThan(original.currentTokens);
       const beforeCompaction = await cache(fork.sessionId);
       expect(beforeCompaction).toMatchObject({
         ...afterTwo,

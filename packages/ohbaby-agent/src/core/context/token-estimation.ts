@@ -1,15 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
 import { estimateNativeStateTokens } from "./native-context.js";
-import type { ModelMessage } from "ohbaby-llm";
+import { sameModelOrigin, type ModelMessage } from "ohbaby-llm";
 import {
   isContextSummaryPart,
   isModelContextPart,
+  readTokenUsageMetadata,
   isSkillBodyPart,
   type MessageWithParts,
   isSystemReminderPart,
 } from "../message/index.js";
 import type { ToolDefinition, ToolSource } from "../tool-scheduler/index.js";
+import { copiedHistoryIdPrefix } from "../message/id-generator.js";
 import { isActivePart } from "./filters.js";
+import { isSummaryMessage } from "./summary.js";
 import { serializeForLlm } from "./serializer.js";
 import type {
   AssembledContext,
@@ -86,14 +89,18 @@ function mediaTokens(message: ModelMessage): number {
 export function estimatePreparedRequestHeuristic(
   request: PreparedModelRequest,
   tokenCounter: Pick<TokenCounter, "estimateTokens">,
+  end?: number,
 ): number {
-  const payloads = request.messages.map((message) =>
+  const messages =
+    end === undefined ? request.messages : request.messages.slice(0, end);
+  const payloads = messages.map((message) =>
     JSON.stringify(messageForEstimation(message)),
   );
   const projection = request.settings?.conversationProjection;
   const tools = projection?.baseTools ?? request.tools;
   if (tools?.length) payloads.push(JSON.stringify(tools));
   for (const update of projection?.updates ?? []) {
+    if (end !== undefined && update.beforeMessage >= end) continue;
     if (update.tools)
       payloads.push(
         JSON.stringify({ type: "additional_tools", tools: update.tools }),
@@ -105,7 +112,7 @@ export function estimatePreparedRequestHeuristic(
     throw new Error("Invalid context token estimate");
   return Math.round(
     textTokens +
-      request.messages.reduce(
+      messages.reduce(
         (sum, message) =>
           sum +
           mediaTokens(message) +
@@ -118,6 +125,97 @@ export function estimatePreparedRequestHeuristic(
 }
 
 type MessageRanges = Map<string, { before: number; after: number }>;
+
+function reportedInputTokens(message: MessageWithParts): number | undefined {
+  const { info } = message;
+  if (info.role !== "assistant" || info.error || info.finish === "error")
+    return;
+  const last = info.modelRequests?.at(-1);
+  if (last) {
+    if (last.purpose !== "agent-step" || last.outcome !== "success") return;
+    if (last.usage) return last.usage.inputTokens;
+  } else if (info.time.completed === undefined) return;
+
+  // Older records only saved the same usage on one or more output parts.
+  let input: number | undefined;
+  for (const part of message.parts) {
+    if (!isActivePart(part)) continue;
+    const tokens = readTokenUsageMetadata(part.metadata)?.inputTokens;
+    if (tokens === undefined) continue;
+    if (input !== undefined && input !== tokens) return;
+    input = tokens;
+  }
+  return input;
+}
+
+/** Reconstruct the last measured prefix once, using only the already loaded history.
+ * The original system prompt and temporary directives may no longer be available.
+ */
+export function recoverInputEstimate(
+  context: AssembledContext,
+  modelId: string,
+  request: PreparedModelRequest,
+  ranges: MessageRanges,
+  counter: Pick<TokenCounter, "estimateTokens">,
+): { actual: number; sent: number } | undefined {
+  // The serialized history moves the summary ahead of retained messages.
+  // Only storage order tells us which requests actually followed compaction.
+  const history = context.fullHistory;
+  if (!history) return;
+  const index = history.findLastIndex(
+    (m) => m.info.role === "assistant" && m.parts.some(isActivePart),
+  );
+  if (index < 0) return;
+  const message = history[index];
+  if (message.info.id.startsWith(copiedHistoryIdPrefix("message"))) return;
+  const range = ranges.get(message.info.id);
+  if (!range) return;
+  const summary = message.parts.find(
+    (p) => isActivePart(p) && isContextSummaryPart(p),
+  );
+  // Summaries have no model id of their own. Check the last ordinary turn.
+  const previous = summary
+    ? history.findLast(
+        (m, i) =>
+          i < index && m.info.role === "assistant" && !isSummaryMessage(m),
+      )
+    : message;
+  const origin = context.modelOrigin;
+  if (
+    previous?.info.role !== "assistant" ||
+    previous.info.modelId !== modelId ||
+    (origin && previous.info.providerId !== origin.provider)
+  )
+    return;
+  const native = previous.parts.find((p) => p.type === "model-state");
+  if (native && origin && !sameModelOrigin(native.modelState.origin, origin))
+    return;
+
+  let actual: unknown;
+  let end = range.before;
+  if (summary?.type === "text") {
+    // The checkpoint includes all retained history, not just the summary text.
+    // A protected input may still be in flight and cannot safely be counted twice.
+    const protectedIds = summary.metadata?.protectedInputIds;
+    if (Array.isArray(protectedIds) && protectedIds.length) return;
+    actual = summary.metadata?.usageAfterTokens;
+    end = range.after;
+    for (let i = 0; i < index; i++) {
+      end = Math.max(end, ranges.get(history[i].info.id)?.after ?? 0);
+    }
+  } else {
+    // Input usage excludes this assistant's output and its local tool results.
+    actual = reportedInputTokens(message);
+  }
+  if (
+    typeof actual !== "number" ||
+    !Number.isSafeInteger(actual) ||
+    actual <= 0
+  )
+    return;
+  const sent = estimatePreparedRequestHeuristic(request, counter, end);
+  return Number.isSafeInteger(sent) && sent > 0 ? { actual, sent } : undefined;
+}
 
 type Breakdown = NonNullable<ContextOccupancyComposition["breakdown"]>;
 type WeightKey =

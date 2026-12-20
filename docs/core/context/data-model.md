@@ -207,7 +207,7 @@ Message port 一次提交上述摘要状态与退场标记；`metadata.kind` 固
 
 | 状态 | Key | 重启语义 |
 |---|---|---|
-| 输入测量基准和待响应的 `measurementId` | session + scope + RunModel | 重新估算，不保存旧请求 |
+| 输入测量基准和待响应的 `measurementId` | session + scope + RunModel | 首次读取时，用现有请求回执或压缩后的占用估值恢复基准。无法确认来源时完整估算。旧 `measurementId` 作废 |
 | compaction floor | session + scope | 重启清空；同进程跨 run 保留成功后绝对占用和容量签名，容量变化重新判断 |
 | force recovery step | Lifecycle run + model step | 新运行／新 step 重新获额，同一步输入快照重入不重置 |
 | mutation lane owner/queue | session + scope | 进程内；store 事务内的 message/part snapshot precondition 防跨 manager stale commit |

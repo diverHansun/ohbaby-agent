@@ -353,6 +353,120 @@ async function summaryMessageCount(
   return history.filter(isSummaryMessage).length;
 }
 
+describe("Context usage after restart", () => {
+  const input = { sessionId: "s", modelId: "model-a", directory: "/tmp" };
+  const user = { sessionId: "s", role: "user", text: "question" } as const;
+  const usage = { inputTokens: 2000, outputTokens: 900, totalTokens: 2900 };
+  async function fixture(
+    outcome: "success" | "error" | "legacy" = "success",
+  ): Promise<{
+    fresh: () => FixtureContextManager;
+    messageManager: MessageManager;
+    seed: { sentHeuristic: number };
+  }> {
+    const messageManager = createMessageManagerFixture();
+    const fresh = (): FixtureContextManager =>
+      createManager({ messageManager }).manager;
+    await addTextMessage(messageManager, user);
+    const seed = await fresh().prepareStep(input);
+    const assistant = await messageManager.createMessage({
+      id: "answer",
+      sessionId: "s",
+      role: "assistant",
+      agent: "test",
+      providerId: "test",
+      modelId: input.modelId,
+      modelRequests:
+        outcome === "legacy"
+          ? undefined
+          : [
+              {
+                messageId: "answer",
+                requestId: "req",
+                runId: "run",
+                step: 1,
+                purpose: "agent-step",
+                attempt: 1,
+                startedAt: 1,
+                endedAt: 2,
+                outcome,
+                usage,
+              },
+            ],
+    });
+    await messageManager.appendPart(assistant.id, {
+      type: "text",
+      text: "answer",
+      metadata: { tokenUsage: { ...usage, inputTokens: 4000 } },
+    });
+    await messageManager.updateMessage(assistant.id, {
+      finish: "stop",
+      time: { completed: 5000 },
+    });
+    return { fresh, messageManager, seed };
+  }
+
+  it.each([
+    ["success", 2000],
+    ["legacy", 4000],
+  ] as const)(
+    "recovers %s input and counts only the reply and new messages, until fresh usage arrives",
+    async (source, actual) => {
+      const { fresh, messageManager, seed } = await fixture(source);
+      await addTextMessage(messageManager, { ...user, text: "next" });
+      const manager = fresh();
+      const context = await manager.assemble("s", input.directory, {
+        isSubagent: false,
+        toolNames: [],
+      });
+      const snapshot = manager.getUsage({
+        context,
+        modelId: input.modelId,
+        tools: undefined,
+      });
+      const step = await manager.prepareStep(input);
+      expect(step.usage.currentTokens).toBe(
+        actual + step.sentHeuristic - seed.sentHeuristic,
+      );
+      expect(snapshot.currentTokens).toBe(step.usage.currentTokens);
+      manager.updateCalibrationFactor("s", 3456, step.sentHeuristic);
+      expect((await manager.prepareStep(input)).usage.currentTokens).toBe(3456);
+    },
+  );
+
+  it("ignores failed attempts and mismatched models even with part usage", async () => {
+    const error = await fixture("error");
+    const success = await fixture();
+    const failed = await error.fresh().prepareStep(input);
+    const switched = await success
+      .fresh()
+      .prepareStep({ ...input, modelId: "model-b" });
+    for (const step of [failed, switched])
+      expect(step.usage.currentTokens).toBe(step.sentHeuristic);
+  });
+
+  it("includes the retained tail exactly once and ignores the summarizer's own usage", async () => {
+    const { fresh, messageManager } = await fixture();
+    await addTextMessage(messageManager, {
+      sessionId: "s",
+      role: "assistant",
+      text: "summary",
+      metadata: {
+        kind: "context-summary",
+        usageAfterTokens: 1250,
+        tokenUsage: usage,
+      },
+    });
+    const restored = await fresh().prepareStep(input);
+    expect(restored.usage.currentTokens).toBe(1250);
+    await addTextMessage(messageManager, { ...user, text: "after" });
+    const next = await fresh().prepareStep(input);
+    expect(next.usage.currentTokens).toBe(
+      1250 + next.sentHeuristic - restored.sentHeuristic,
+    );
+  });
+});
+
 describe("ContextManager", () => {
   it("includes tool schemas in prepared heuristic and current usage", async () => {
     const messageManager = createMessageManagerFixture();

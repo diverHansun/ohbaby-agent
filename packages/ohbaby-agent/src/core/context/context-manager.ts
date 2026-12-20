@@ -34,6 +34,7 @@ import {
 import {
   estimateContextOccupancyComposition,
   estimatePreparedRequestHeuristic,
+  recoverInputEstimate,
 } from "./token-estimation.js";
 import {
   decideCompactionRung,
@@ -94,12 +95,16 @@ export type { CompactionRung, ContextCutPoint } from "./compaction-policy.js";
 type InputEstimate = { actual: number; sent: number } | { scale: number };
 
 interface MeasurementState {
-  estimate?: InputEstimate;
+  // undefined before the first read, null when history has no usable measurement.
+  estimate?: InputEstimate | null;
   pending?: string;
   compactionFloor?: CompactionFloor;
 }
 
-function currentInputTokens(raw: number, estimate?: InputEstimate): number {
+function currentInputTokens(
+  raw: number,
+  estimate?: InputEstimate | null,
+): number {
   if (!Number.isSafeInteger(raw) || raw < 0)
     throw new Error("Invalid context token estimate");
   if (!estimate || raw === 0) return raw;
@@ -314,7 +319,6 @@ export function createContextManager(
     {
       readonly models: WeakMap<ContextModel, MeasurementState>;
       executionModel?: ContextModel;
-      inspectionModel?: ContextModel;
     }
   >();
   const boundManagers = new WeakMap<ContextModel, ContextManager>();
@@ -346,17 +350,13 @@ export function createContextManager(
   ): ContextManager {
     const key = scopedSessionKey({ sessionId, contextScopeId });
     const scope = scopeState(key);
-    if (
-      scope[mode] !== undefined &&
-      scope[mode] !== runModel &&
-      (mode === "executionModel" || scope.executionModel !== runModel)
-    ) {
-      // A different execution retires the previous request and its feedback.
-      // Merely inspecting another model must leave the active run intact.
-      if (mode === "executionModel") scope.models.delete(scope[mode]);
-      scope.models.set(runModel, {});
+    // Before the first execution, inspecting other models must not disable
+    // recovery for the model that actually produced the stored history.
+    if (scope.executionModel && scope.executionModel !== runModel) {
+      if (mode === "executionModel") scope.models.delete(scope.executionModel);
+      scope.models.set(runModel, { estimate: null });
     }
-    scope[mode] = runModel;
+    if (mode === "executionModel") scope.executionModel = runModel;
     let manager = boundManagers.get(runModel);
     if (!manager) {
       manager = bindModel(options, runModel, {
@@ -603,8 +603,17 @@ function bindModel(
     readonly sentHeuristic: number;
     readonly usage: ContextUsage;
   } {
+    const state =
+      input.scale === undefined
+        ? measurement(scopedSessionKey(input.context))
+        : undefined;
+    const ranges =
+      input.messageRanges ??
+      (state && state.estimate === undefined
+        ? new Map<string, { before: number; after: number }>()
+        : undefined);
     const request = assembleModelRequest({
-      messageRanges: input.messageRanges,
+      messageRanges: ranges,
       requestSettings: input.requestSettings,
       inputIds: input.inputIds,
       tailDirectives: input.tailDirectives,
@@ -613,7 +622,17 @@ function bindModel(
       isSubagent: input.isSubagent,
       tools: input.tools,
     });
-    const measurement = measureUsage(request, {
+    if (state && state.estimate === undefined && ranges) {
+      state.estimate =
+        recoverInputEstimate(
+          input.context,
+          input.modelId,
+          request,
+          ranges,
+          runModel.tokenCounter,
+        ) ?? null;
+    }
+    const result = measureUsage(request, {
       modelId: input.modelId,
       sessionId: input.context.sessionId,
       contextScopeId: input.context.contextScopeId,
@@ -628,7 +647,7 @@ function bindModel(
     }
     return {
       request,
-      ...measurement,
+      ...result,
     };
   }
 

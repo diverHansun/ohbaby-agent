@@ -61,6 +61,60 @@ describe("per-call context model", () => {
   });
 });
 
+it("recovers A after inspecting B before the first execution", async () => {
+  const bus = createBus();
+  const messageManager = createMessageManager({
+    bus,
+    store: createInMemoryMessageStore(),
+  });
+  const assistant = await messageManager.createMessage({
+    role: "assistant",
+    agent: "test",
+    modelId: "a",
+    sessionId: "s",
+  });
+  await messageManager.appendPart(assistant.id, {
+    type: "text",
+    text: "reply",
+    metadata: {
+      tokenUsage: { inputTokens: 2300, outputTokens: 1, totalTokens: 2301 },
+    },
+  });
+  await messageManager.updateMessage(assistant.id, {
+    time: { completed: Date.now() },
+  });
+  const manager = createContextManager({
+    bus,
+    messageManager,
+    systemPromptProvider: { build: () => Promise.resolve("system") },
+  });
+  const a = model("a", 128000);
+  const b = model("b", 128000);
+  const context = await manager.assemble("s", "/tmp", {
+    isSubagent: false,
+    toolNames: [],
+    runModel: b,
+  });
+  const inspect = (runModel: ContextModel): number =>
+    manager.getUsage({
+      context,
+      runModel,
+      modelId: runModel.entryId,
+      tools: [],
+    }).currentTokens;
+  expect(inspect(b)).toBeLessThan(2300);
+  expect(inspect(a)).toBeGreaterThan(2300);
+  const step = await manager.prepareStep({
+    sessionId: "s",
+    directory: "/tmp",
+    modelId: "a",
+    runModel: a,
+    tools: [],
+    toolNames: [],
+  });
+  expect(step.usage.currentTokens).toBeGreaterThan(2300);
+});
+
 it("resets calibration when the same entry receives a new model configuration", async () => {
   const bus = createBus();
   const manager = createContextManager({

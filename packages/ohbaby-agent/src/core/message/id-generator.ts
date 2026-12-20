@@ -1,5 +1,10 @@
 import type { MessageIdGenerator } from "./types.js";
 
+// Copied records keep their source usage, but have no measurements in the new session.
+export function copiedHistoryIdPrefix(kind: "message" | "run"): string {
+  return `${kind}_-copy_`;
+}
+
 export function createMessageIdGenerator(): MessageIdGenerator {
   return {
     messageId(): string {

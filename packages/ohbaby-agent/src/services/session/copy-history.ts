@@ -7,7 +7,10 @@ import {
   transcriptText,
 } from "../../core/message/origin.js";
 import type { Part } from "../../core/message/types.js";
-import { createMessageIdGenerator } from "../../core/message/id-generator.js";
+import {
+  copiedHistoryIdPrefix,
+  createMessageIdGenerator,
+} from "../../core/message/id-generator.js";
 import type { DatabaseConnection, SqliteValue } from "../database/types.js";
 import type { SessionData, SessionRow } from "./database-store.js";
 import { HistoryCutInvalidError, SessionNotFoundError } from "./errors.js";
@@ -276,7 +279,7 @@ export function copySessionHistory(
     sourceIds.forEach((sourceId, rank) =>
       ids.set(
         sourceId,
-        `${kind}_-copy_${String(rank).padStart(width, "0")}_${nonce}`,
+        `${copiedHistoryIdPrefix(kind)}${String(rank).padStart(width, "0")}_${nonce}`,
       ),
     );
   }

@@ -15,6 +15,7 @@ import {
 import type { FormalCacheGenerationEvidence } from "./formal-cache-observer.js";
 
 const enabled = process.env.OHBABY_RUN_COMPACT_TOKEN_E2E === "1";
+const restart = process.env.OHBABY_COMPACT_TOKEN_RESTART === "1";
 const acceptance = "AMBER-731";
 const question = "Without tools, reply with only the retained release code.";
 const lines = Array.from(
@@ -58,6 +59,7 @@ describe.runIf(enabled)("real compact token data flow", () => {
     }[] = [];
     const evidence: Record<string, unknown> = {
       profile: profile.id,
+      restart,
       model: profile.model,
       protocol: profile.protocol,
       recordedAt: new Date().toISOString(),
@@ -142,6 +144,7 @@ describe.runIf(enabled)("real compact token data flow", () => {
       );
       const seed = latestAgentWire();
       phase = "before";
+      if (restart) await session.reopen();
       await ask(question);
       const before = latestAgentWire();
       expect(
@@ -165,6 +168,16 @@ describe.runIf(enabled)("real compact token data flow", () => {
       evidence.compaction = compact.result;
       evidence.beforeUsage = beforeUsage;
       phase = "after";
+      if (restart) {
+        await session.reopen();
+        const restored = await session.backend.getContextWindowUsage({
+          sessionId: compact.result.sessionId,
+        });
+        evidence.restoredAfterCompact = restored?.currentTokens;
+        expect(restored?.currentTokens).toBe(
+          compact.result.usageAfter.currentTokens,
+        );
+      }
       await ask(question);
       const after = latestAgentWire();
       phase = "followup";
@@ -207,6 +220,16 @@ describe.runIf(enabled)("real compact token data flow", () => {
         });
       }
       evidence.measurements = measurements;
+      if (restart) {
+        // These fixed, append-only turns have the same system prompt and tools.
+        for (const i of [1, 4]) {
+          const previous = measurements[i - 1];
+          const current = measurements[i];
+          expect(current.estimated).toBe(
+            previous.actual + current.raw - previous.raw,
+          );
+        }
+      }
       expect(new Set(measurements.map((item) => item.sequence)).size).toBe(5);
       for (const row of [after, followup, reopened]) {
         expect(markers.find((m) => m.sequence === row.sequence)).toMatchObject({
