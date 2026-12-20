@@ -152,6 +152,16 @@ describe("actual in-process child approvals", () => {
         deliveryErrors.push(error);
       },
     );
+    // The parent can finish while the approved child process is still starting.
+    async function expectChildCommand(): Promise<void> {
+      await vi.waitFor(
+        async () =>
+          expect(
+            await readFile(join(directory, "permission-count.txt"), "utf8"),
+          ).toBe("x"),
+        { timeout: 3000 },
+      );
+    }
     try {
       await client.setPermission({ sessionId: "root", level });
       const receipt = await client.submitPromptAccepted(
@@ -161,13 +171,7 @@ describe("actual in-process child approvals", () => {
       if (level === "auto-review") {
         const completion = await client.waitForPrompt(receipt.promptId);
         expect(completion.prompt.status).toBe("succeeded");
-        await vi.waitFor(
-          async () =>
-            expect(
-              await readFile(join(directory, "permission-count.txt"), "utf8"),
-            ).toBe("x"),
-          { timeout: 3000 },
-        );
+        await expectChildCommand();
         expect(reviews).toHaveLength(1);
         expect(reviews[0]).toContain("Delegate the permission test");
         expect(reviews[0]).toContain("Run one harmless local command");
@@ -206,12 +210,7 @@ describe("actual in-process child approvals", () => {
       ]);
       const completion = await client.waitForPrompt(receipt.promptId);
       expect(completion.prompt.status).toBe("succeeded");
-      // The background child runs its approved command after the parent turn.
-      await vi.waitFor(async () => {
-        expect(
-          await readFile(join(directory, "permission-count.txt"), "utf8"),
-        ).toBe("x");
-      });
+      await expectChildCommand();
       expect(
         await client.getPermissionSnapshot({ rootSessionId: "root" }),
       ).toMatchObject({ permissionRevision: 2, requests: [] });
