@@ -10,6 +10,10 @@
   },
   "scripts": {
     "dev": "pnpm -r --filter \"ohbaby-cli^...\" --sort build && pnpm --filter ohbaby-cli dev",
+    "desktop:dev": "pnpm --filter ohbaby-cli build && pnpm desktop:start",
+    "desktop:start": "pnpm --filter ohbaby-desktop start",
+    "desktop:test": "pnpm --filter ohbaby-desktop test",
+    "desktop:e2e": "pnpm --filter ohbaby-desktop smoke && pnpm --filter ohbaby-desktop test:shared",
     "dev:inspect": "pnpm --filter ohbaby-agent dev:inspect",
     "start": "pnpm --filter ohbaby-cli start",
     "build": "pnpm -r --workspace-concurrency=1 --filter \"./packages/**\" --filter \"./apps/**\" --filter \"!ohbaby-cli\" --sort build && pnpm --filter ohbaby-cli build:package",

@@ -24,5 +24,6 @@
 @import "./side-panel/background-tasks/background-tasks.css";
 @import "./side-panel/files/files.css";
 @import "./side-panel/terminal/terminal-page.css";
+@import "./side-panel/browser/browser-page.css";
 @import "./side-chat/side-chat.css";
 @import "./settings/settings.css";

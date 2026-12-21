@@ -1,0 +1,17 @@
+{
+  "name": "ohbaby-desktop",
+  "version": "0.1.24",
+  "productName": "ohbaby",
+  "private": true,
+  "description": "Desktop host for the local ohbaby Web UI",
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "smoke": "electron test/smoke.cjs",
+    "test:shared": "electron test/shared.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

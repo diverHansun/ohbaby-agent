@@ -1,12 +1,14 @@
 import {
   Bot,
   FolderOpen,
+  Globe,
   MessageCircleQuestion,
   SquareTerminal,
   Timer,
   type LucideIcon,
 } from "lucide-react";
 import type { TerminalInfo } from "ohbaby-sdk";
+import type { BrowserState } from "../../ohbaby-desktop.js";
 import type { SideChatEntry } from "../../runtime/side-chat.js";
 import { baseName } from "./files/file-paths.js";
 import type { FilesTabState } from "./files/files-tab.js";
@@ -28,6 +30,7 @@ export interface SidePageStates {
     readonly jobId?: string;
   };
   readonly files: FilesTabState;
+  readonly browser: { readonly page?: BrowserState };
   readonly terminal: {
     /** Always a real server terminal; tabs open only after it exists (D1). */
     readonly terminal: TerminalInfo;
@@ -128,6 +131,13 @@ export const SIDE_PAGES: {
     }),
     sessionScoped: false,
   },
+  browser: {
+    title: "Browser",
+    description: "Open a website or local preview",
+    icon: Globe,
+    initialState: {},
+    sessionScoped: false,
+  },
   sideChat: {
     title: "Side chat",
     description: "Ask about this chat without changing it",
@@ -150,6 +160,14 @@ export function sideTabLabel(
   tabs: readonly SidePanelTab[] = [],
 ): SideTabLabel {
   switch (tab.kind) {
+    case "browser": {
+      const { page } = tab.state;
+      if (!page?.url) return { title: "Browser" };
+      return {
+        title: page.title.trim() || page.url,
+        detail: page.url,
+      };
+    }
     case "files": {
       const preview = tab.state.preview;
       const several = tabs.filter((other) => other.kind === "files").length > 1;
