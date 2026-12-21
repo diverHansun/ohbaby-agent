@@ -6,6 +6,50 @@ import type { CoreAPI, UiPromptCompletion } from "ohbaby-sdk";
 import type { CliCommandRuntime } from "./cli/commands/types.js";
 
 describe("runOhbabyCli", () => {
+  it("consumes desktop launch credentials before runtime setup and sends them only to serve", async () => {
+    const { runOhbabyCli } = await import("./bin.js");
+    const key = "test-private-launch-key";
+    vi.stubEnv("OHBABY_DESKTOP", "1");
+    vi.stubEnv("OHBABY_DESKTOP_KEY", key);
+    const chunks: string[] = [];
+    const output = { write: (chunk: string): number => chunks.push(chunk) };
+    const startDaemonServer = vi.fn(() =>
+      Promise.resolve({
+        host: "127.0.0.1",
+        port: 4096,
+        url: "http://127.0.0.1:4096",
+        scopeRoot: "/repo",
+        reused: false,
+        stop: () => Promise.resolve(),
+      }),
+    );
+    const runServe = (): Promise<number> =>
+      runOhbabyCli(
+        ["node", "ohbaby", "serve", "--no-open"],
+        { stdout: output, stderr: output },
+        {
+          createCoreHost: vi.fn(),
+          loadRuntimeEnvIntoProcessEnv: () => {
+            expect(process.env.OHBABY_DESKTOP).toBeUndefined();
+            expect(process.env.OHBABY_DESKTOP_KEY).toBeUndefined();
+          },
+          startDaemonServer,
+        },
+      );
+    try {
+      expect(await runServe()).toBe(0);
+      expect(startDaemonServer).toHaveBeenCalledWith(
+        expect.objectContaining({ desktopKey: key }),
+      );
+      expect(chunks.join("")).not.toContain(key);
+      vi.stubEnv("OHBABY_DESKTOP", "1");
+      expect(await runServe()).not.toBe(0);
+      expect(startDaemonServer).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("initializes proxy after env and disposes it when host startup fails", async () => {
     const { runOhbabyCli } = await import("./bin.js");
     const order: string[] = [];

@@ -500,6 +500,80 @@ describe("startDaemonServer", () => {
     }
   });
 
+  it("keeps desktop assets private while preserving authenticated daemon APIs", async () => {
+    vi.resetModules();
+    const tempDir = await mkdtemp(join(tmpdir(), "ohbaby-desktop-owner-"));
+    vi.stubEnv("OHBABY_HOME", tempDir);
+    vi.stubEnv("OHBABY_DB_PATH", join(tempDir, "test.db"));
+    vi.stubEnv("OHBABY_STORAGE_ROOT", join(tempDir, "storage"));
+    const desktopKey = "test-private-launch-key";
+    const authToken = "test-daemon-bearer";
+    const headers = { "x-ohbaby-desktop-key": desktopKey, accept: "text/html" };
+    const webAssetsDir = join(tempDir, "web");
+    const options = {
+      webAssetsDir,
+      workdir: tempDir,
+      port: 0,
+      authToken,
+      llmClient: createFakeLLMClient("unused"),
+    };
+    try {
+      await mkdir(webAssetsDir);
+      await writeFile(join(webAssetsDir, "index.html"), "<head></head>");
+      await writeFile(join(webAssetsDir, "bundle.js"), "window.test = true");
+      const { startDaemonServer, readDaemonStatus } = await import("./main.js");
+      const daemon = await startDaemonServer({ ...options, desktopKey });
+      try {
+        const state = await readDaemonStatus({ workdir: tempDir });
+        expect(state?.desktop).toBe(true);
+        expect(
+          await readFile(join(tempDir, "server", "daemon-state.json"), "utf8"),
+        ).not.toContain(desktopKey);
+        const healthCheck = vi.fn(() => Promise.resolve(true));
+        await expect(
+          startDaemonServer({ ...options, healthCheck }),
+        ).rejects.toThrow("Close the ohbaby desktop app before starting Web.");
+        await expect(
+          startDaemonServer({ ...options, desktopKey, healthCheck }),
+        ).rejects.toThrow("desktop service is already running");
+        expect(healthCheck).not.toHaveBeenCalled();
+
+        const origin = new URL(daemon.url).origin;
+        for (const path of ["/", "/index.html", "/bundle.js", "/fallback"]) {
+          for (const key of [undefined, "wrong-key"]) {
+            const blocked = await fetch(origin + path, {
+              headers: key ? { "x-ohbaby-desktop-key": key } : {},
+            });
+            expect(blocked.status).toBe(403);
+            expect(await blocked.text()).toBe(
+              "Close the ohbaby desktop app before starting Web.",
+            );
+          }
+          const response = await fetch(origin + path, { headers });
+          expect(response.status).toBe(200);
+          expect(response.headers.get("cache-control")).toBe("no-store");
+          const body = await response.text();
+          expect(body).not.toContain(desktopKey);
+          expect(body).toContain(
+            path === "/bundle.js" ? "window.test" : authToken,
+          );
+        }
+        const health = await fetch(origin + "/api/health", {
+          headers: { authorization: `Bearer ${authToken}` },
+        });
+        expect(await health.json()).toEqual({
+          ok: true,
+          packageVersion: state?.packageVersion,
+        });
+      } finally {
+        await daemon.stop();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(tempDir, { force: true, recursive: true });
+    }
+  });
+
   it("reuses a healthy server state for the same scope", async () => {
     const beforeBackendStart = vi.fn(() => Promise.resolve());
     vi.resetModules();
@@ -530,6 +604,16 @@ describe("startDaemonServer", () => {
 
     try {
       const { startDaemonServer } = await import("./main.js");
+      await expect(
+        startDaemonServer({
+          desktopKey: "test-private-launch-key",
+          beforeBackendStart,
+          packageVersion: "0.1.0",
+          pidFilePath: join(tempDir, "daemon.pid"),
+          scopeRoot,
+          stateFilePath,
+        }),
+      ).rejects.toThrow("Stop ohbaby Web");
       const daemon = await startDaemonServer({
         beforeBackendStart,
         healthCheck: () => Promise.resolve(true),

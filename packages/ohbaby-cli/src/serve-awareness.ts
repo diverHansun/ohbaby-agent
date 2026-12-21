@@ -9,6 +9,7 @@ interface DaemonPidRecord {
 
 interface DaemonState {
   readonly authToken: string;
+  readonly desktop?: boolean;
   readonly host: string;
   readonly packageVersion: string;
   readonly pid: number;
@@ -45,6 +46,7 @@ function isDaemonState(value: unknown): value is DaemonState {
     value !== null &&
     "authToken" in value &&
     typeof value.authToken === "string" &&
+    (!("desktop" in value) || typeof value.desktop === "boolean") &&
     "host" in value &&
     typeof value.host === "string" &&
     "packageVersion" in value &&
@@ -110,6 +112,9 @@ export async function readServeCoexistenceNotice(
       health.packageVersion !== options.packageVersion
     ) {
       return undefined;
+    }
+    if (stateValue.desktop) {
+      return "The ohbaby desktop app is also running. You can use both at once, but only one can run a prompt in the same session at a time.\n";
     }
     return `ohbaby serve is also running at ${url}. This terminal remains in-process; the same session is protected by the shared run claim.\n`;
   } catch {

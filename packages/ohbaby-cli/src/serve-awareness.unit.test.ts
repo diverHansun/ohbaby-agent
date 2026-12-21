@@ -17,9 +17,13 @@ describe("readServeCoexistenceNotice", () => {
     );
   });
 
-  it.each([false, true])(
-    "notices a live matching server with environment injection = %s",
-    async (useEnvironment) => {
+  it.each([
+    { useEnvironment: false, desktop: undefined },
+    { useEnvironment: true, desktop: undefined },
+    { useEnvironment: true, desktop: true },
+  ])(
+    "notices a live matching server (environment=$useEnvironment, desktop=$desktop)",
+    async ({ useEnvironment, desktop }) => {
       const homeDirectory = await mkdtemp(join(tmpdir(), "ohbaby-awareness-"));
       cleanup.push(homeDirectory);
       const serverDirectory = useEnvironment
@@ -35,6 +39,7 @@ describe("readServeCoexistenceNotice", () => {
         join(serverDirectory, "daemon-state.json"),
         JSON.stringify({
           authToken: "auth-token",
+          desktop,
           host: "127.0.0.1",
           packageVersion: "0.1.7",
           pid: process.pid,
@@ -49,21 +54,26 @@ describe("readServeCoexistenceNotice", () => {
         Promise.resolve(Response.json({ ok: true, packageVersion: "0.1.7" })),
       );
 
-      await expect(
-        readServeCoexistenceNotice(
-          {
-            fetch: fetchImpl,
-            ...(useEnvironment
-              ? { environment: { OHBABY_HOME: homeDirectory } }
-              : {
-                  homeDirectory,
-                  environment: { OHBABY_HOME: join(homeDirectory, "ignored") },
-                }),
-            packageVersion: "0.1.7",
-          },
-          resolveOhbabyHome,
-        ),
-      ).resolves.toContain("http://127.0.0.1:4567");
+      const notice = await readServeCoexistenceNotice(
+        {
+          fetch: fetchImpl,
+          ...(useEnvironment
+            ? { environment: { OHBABY_HOME: homeDirectory } }
+            : {
+                homeDirectory,
+                environment: { OHBABY_HOME: join(homeDirectory, "ignored") },
+              }),
+          packageVersion: "0.1.7",
+        },
+        resolveOhbabyHome,
+      );
+      if (desktop) {
+        expect(notice).toContain("ohbaby desktop app");
+        expect(notice).toContain("use both at once");
+        expect(notice).not.toMatch(/http:|serve stop|auth-token/);
+      } else {
+        expect(notice).toContain("http://127.0.0.1:4567");
+      }
       expect(fetchImpl).toHaveBeenCalledWith(
         "http://127.0.0.1:4567/api/health",
         expect.objectContaining({

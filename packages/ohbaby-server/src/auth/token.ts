@@ -18,17 +18,21 @@ function digest(value: string): Buffer {
  * Fails closed: with no configured token nothing is authorized. Comparing
  * fixed-length digests keeps the check constant-time for any header length.
  */
+export function matchesSecret(
+  presented: string | undefined,
+  expected: string | undefined,
+): boolean {
+  if (!expected || presented === undefined) {
+    return false;
+  }
+  return timingSafeEqual(digest(presented), digest(expected));
+}
+
 export function isAuthorizedDaemonRequest(
   authorization: string | undefined,
   token: string | undefined,
 ): boolean {
-  if (!token || authorization === undefined) {
-    return false;
-  }
-  return timingSafeEqual(
-    digest(authorization),
-    digest(daemonAuthHeader(token)),
-  );
+  return !!token && matchesSecret(authorization, daemonAuthHeader(token));
 }
 
 export function redactDaemonAuthToken(token: string | undefined): string {
