@@ -41,3 +41,52 @@ describe("permission rule DSL", () => {
     ).toBe("bash(git *) -> allow");
   });
 });
+
+import { deniesDirectoryRead, matchesPermissionRule } from "./matcher.js";
+it("matches directory denies against the target platform and filesystem", () => {
+  const rule = {
+    tool: "grep",
+    decision: "deny",
+    scope: "session",
+    fsId: "windows",
+    pattern: "..\\private\\**",
+  } as const;
+  const paths = {
+    platform: "win32",
+    caseSensitive: false,
+    home: "D:\\home",
+  } as const;
+  expect(
+    deniesDirectoryRead(
+      rule,
+      "grep",
+      "D:\\private",
+      "D:\\work",
+      "windows",
+      paths,
+    ),
+  ).toBe(true);
+  expect(
+    deniesDirectoryRead(
+      rule,
+      "grep",
+      "D:\\private",
+      "D:\\work",
+      "different",
+      paths,
+    ),
+  ).toBe(false);
+});
+it("keeps legacy allow rules local", () => {
+  const rule = { tool: "read", decision: "allow", scope: "session" } as const;
+  const call = {
+    toolName: "read",
+    category: "readonly",
+    sessionId: "a",
+    messageId: "msg",
+    callId: "c",
+    params: { file_path: "note" },
+  } as const;
+  expect(matchesPermissionRule(call, rule)).toBe(true);
+  expect(matchesPermissionRule({ ...call, fsId: "pi" }, rule)).toBe(false);
+});

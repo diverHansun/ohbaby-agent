@@ -30,6 +30,45 @@ describe.each(["memory", "database"] as const)("%s shell notices", (kind) => {
       .run();
     return new DatabaseShellJobStore();
   }
+  it("B4 skips cancelled and disconnected remote jobs before the wake limit", async () => {
+    const store = setup();
+    for (let i = 0; i < 23; i++)
+      await store.insert(
+        shellJobFixture({
+          remoteWorkspace: "a",
+          remoteFsId: "device",
+          jobId: "old-" + String(i),
+          status: i % 2 === 0 ? "cancelled" : "completed",
+          remoteDelivery: i % 2 === 0 ? null : "disconnected",
+          resultReadyAt: 1,
+          noticeState: "pending",
+        }),
+      );
+    expect(store.listWakeableNoticeSessions()).toEqual([]);
+    await store.insert(
+      shellJobFixture({
+        remoteWorkspace: "b",
+        remoteFsId: "device",
+        jobId: "ready",
+        status: "completed",
+        resultReadyAt: 2,
+        noticeState: "pending",
+      }),
+    );
+    expect(store.listWakeableNoticeSessions()).toEqual(["s"]);
+    const batch = requireBatch(
+      await store.allocateNoticeBatch(
+        { sessionId: "s", contextScopeId: null },
+        { wakeGoalId: null },
+      ),
+    );
+    expect(store.getNoticeBatch(batch).map((row) => row.jobId)).toEqual([
+      "ready",
+    ]);
+    expect(await store.claimNoticeWake(batch, "wake", null)).toBe(true);
+    expect(await store.claimNoticeWake(batch, "again", null)).toBe(false);
+    expect(store.listWakeableNoticeSessions()).toEqual([]);
+  });
   it("allocates disjoint frozen batches and keeps late result facts out of retries", async () => {
     const store = setup();
     for (let i = 0; i < 25; i++)

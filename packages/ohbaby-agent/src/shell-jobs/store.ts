@@ -31,6 +31,14 @@ export type ShellJobStopReason =
   | "shutdown";
 export type ShellJobCleanup = "in-progress" | "confirmed" | "unconfirmed";
 export interface ShellJobRecord {
+  readonly remoteFsId?: string | null;
+  readonly remoteWorkspace?: string | null;
+  readonly remoteDelivery?:
+    | "not-sent"
+    | "rejected"
+    | "disconnected"
+    | "unknown"
+    | null;
   readonly jobId: string;
   readonly sessionId: string;
   readonly contextScopeId: string | null;
@@ -180,6 +188,21 @@ function matchesNoticeOwner(
       (owner.runId !== undefined && row.rootRunId === owner.runId))
   );
 }
+// Keep the database filter before LIMIT equivalent to canWakeShellJob.
+const WAKEABLE_SQL =
+  "status != 'lost' AND (remote_fs_id IS NULL OR (status <> 'cancelled' AND COALESCE(remote_delivery,'') NOT IN ('disconnected','unknown','not-sent')))";
+export function canWakeShellJob(
+  row: Pick<ShellJobRecord, "status" | "remoteFsId" | "remoteDelivery">,
+): boolean {
+  return (
+    row.status !== "lost" &&
+    (!row.remoteFsId ||
+      (row.status !== "cancelled" &&
+        row.remoteDelivery !== "disconnected" &&
+        row.remoteDelivery !== "unknown" &&
+        row.remoteDelivery !== "not-sent"))
+  );
+}
 function noticeCandidates(
   rows: readonly ShellJobRecord[],
   owner: ShellJobNoticeOwner,
@@ -194,13 +217,13 @@ function noticeCandidates(
         row.resultReadyAt !== null &&
         row.status !== null &&
         row.status !== "running" &&
-        (options.includeLost !== false || row.status !== "lost") &&
+        (options.includeLost !== false || canWakeShellJob(row)) &&
         (options.deliveryGoalId === undefined ||
           row.goalId === null ||
           row.goalId === options.deliveryGoalId) &&
         (options.wakeGoalId === undefined ||
           (row.contextScopeId === null &&
-            row.status !== "lost" &&
+            canWakeShellJob(row) &&
             row.goalId === options.wakeGoalId &&
             row.noticeWakeRunId === null)),
     )
@@ -216,7 +239,7 @@ function noticeCandidates(
     .filter(
       (row) =>
         row.goalId === first.goalId &&
-        (row.status === "lost") === (first.status === "lost"),
+        canWakeShellJob(row) === canWakeShellJob(first),
     );
 }
 function canClaimNoticeWake(
@@ -229,7 +252,7 @@ function canClaimNoticeWake(
       (row) =>
         row.contextScopeId === null &&
         row.goalId === goalId &&
-        row.status !== "lost" &&
+        canWakeShellJob(row) &&
         row.resultReadyAt !== null &&
         row.noticeState === "pending" &&
         row.noticeInputId === null &&
@@ -381,7 +404,7 @@ export class InMemoryShellJobStore implements ShellJobStore {
               row.resultReadyAt !== null &&
               row.status !== null &&
               row.status !== "running" &&
-              row.status !== "lost" &&
+              canWakeShellJob(row) &&
               row.noticeWakeRunId === null,
           )
           .map((row) => row.sessionId),
@@ -573,7 +596,7 @@ const columns = schema.shellJob.columns;
 type Key = keyof typeof columns;
 const keys = Object.keys(columns) as Key[];
 function value(input: ShellJobRecord[Key]): SqliteValue {
-  return typeof input === "boolean" ? Number(input) : input;
+  return typeof input === "boolean" ? Number(input) : (input ?? null);
 }
 function fromRow(row: Record<string, unknown>): ShellJobRecord {
   const record: Record<string, unknown> = {};
@@ -652,7 +675,7 @@ export class DatabaseShellJobStore implements ShellJobStore {
         conditions.push("root_run_id = ?");
         parameters.push(owner.runId ?? null);
       }
-      if (options.includeLost === false) conditions.push("status != 'lost'");
+      if (options.includeLost === false) conditions.push(WAKEABLE_SQL);
       if (options.deliveryGoalId !== undefined) {
         conditions.push("(goal_id IS NULL OR goal_id = ?)");
         parameters.push(options.deliveryGoalId);
@@ -660,7 +683,7 @@ export class DatabaseShellJobStore implements ShellJobStore {
       if (options.wakeGoalId !== undefined) {
         conditions.push(
           "context_scope_id IS NULL",
-          "status != 'lost'",
+          WAKEABLE_SQL,
           "goal_id IS ?",
           "notice_wake_run_id IS NULL",
         );
@@ -734,7 +757,7 @@ export class DatabaseShellJobStore implements ShellJobStore {
       throw new Error("Notice session limit must be 1..100.");
     return this.db
       .prepare<{ session_id: string }>(
-        `SELECT DISTINCT session_id FROM shell_job WHERE context_scope_id IS NULL AND notice_state = 'pending' AND result_ready_at IS NOT NULL AND status IS NOT NULL AND status NOT IN ('running','lost') AND notice_wake_run_id IS NULL ${afterSessionId === undefined ? "" : "AND session_id > ?"} ORDER BY session_id LIMIT ?`,
+        `SELECT DISTINCT session_id FROM shell_job WHERE context_scope_id IS NULL AND notice_state = 'pending' AND result_ready_at IS NOT NULL AND status IS NOT NULL AND status != 'running' AND ${WAKEABLE_SQL} AND notice_wake_run_id IS NULL ${afterSessionId === undefined ? "" : "AND session_id > ?"} ORDER BY session_id LIMIT ?`,
       )
       .all(...(afterSessionId === undefined ? [] : [afterSessionId]), limit)
       .map((row) => row.session_id);

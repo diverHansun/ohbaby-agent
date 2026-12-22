@@ -12,6 +12,7 @@ import {
   closeDatabase,
   getDatabase,
 } from "../../../packages/ohbaby-agent/src/services/database/index.js";
+import { createRewindReminderProvider } from "../../../packages/ohbaby-agent/src/services/reminder/rewind.js";
 import { recordFileWrite } from "../../../packages/ohbaby-agent/src/services/file-history/store.js";
 import { contentHash } from "../../../packages/ohbaby-agent/src/services/file-history/blobs.js";
 import type { UiRewindSessionResult, UiPreviewRewindResult } from "ohbaby-sdk";
@@ -125,6 +126,11 @@ it.each(["HTTP", "JSON-RPC"] as const)(
         expect(response.status, JSON.stringify(json)).toBe(status);
         return http || status !== 200 ? json : json.result;
       };
+      const db = getDatabase();
+      const seedRemote = db.prepare(
+        `INSERT INTO remote_write (id,session_id,run_id,call_id,workspace,fs_id,path,previous,size_bytes,sha256,status)
+         VALUES (?,?,?,?,'pi','device',?,NULL,1,'hash',?)`,
+      );
       for (const files of [undefined, "restore"] as const)
         for (const text of [undefined, "replacement"]) {
           const { prompt } = await backend.submitPromptAndWait("original", {
@@ -140,6 +146,16 @@ it.each(["HTTP", "JSON-RPC"] as const)(
             contentHash("tracked"),
             { backupState: "absent", beforeHash: null, createdAt: Date.now() },
           );
+          const mixed = files && text;
+          if (mixed)
+            seedRemote.run(
+              "mixed",
+              sessionId,
+              prompt.runId,
+              "other-call",
+              file,
+              "committed",
+            );
           const preview = http
             ? ((await post("previewRewind", "/preview", {
                 promptId,
@@ -148,6 +164,7 @@ it.each(["HTTP", "JSON-RPC"] as const)(
           expect(preview).toEqual({
             planHash: expect.any(String) as unknown,
             changedFileCount: 1,
+            ...(mixed ? { remoteWrites: { retained: 1, pending: 0 } } : {}),
             conflicts: [],
             unavailable: [],
           });
@@ -175,7 +192,6 @@ it.each(["HTTP", "JSON-RPC"] as const)(
             ),
           ).toMatchObject({ error: { code: "REWIND_FILES_CONFLICT" } });
           if (files && !text) {
-            const db = getDatabase();
             db.exec(
               "CREATE TRIGGER prevent_commit BEFORE UPDATE OF rewind_revision ON session BEGIN SELECT RAISE(ABORT,'failed transaction'); END",
             );
@@ -202,6 +218,7 @@ it.each(["HTTP", "JSON-RPC"] as const)(
               )) as UiRewindSessionResult)
             : await remote.rewindSession({ sessionId, ...input });
           expect(result.restoredText).toBe("original");
+          expect(result.remoteWrites).toEqual(preview.remoteWrites);
           expect(Boolean(result.prompt)).toBe(text !== undefined);
           if (result.prompt)
             await backend.waitForPrompt(result.prompt.promptId);
@@ -227,11 +244,94 @@ it.each(["HTTP", "JSON-RPC"] as const)(
             ? await post("undoRewind", "/undo", { revision })
             : await remote.undoRewind({ sessionId, revision });
           expect(resultUndo).toEqual({ sessionId, revision: revision + 1 });
+          if (mixed)
+            expect(
+              db
+                .prepare("SELECT status FROM remote_write WHERE id='mixed'")
+                .get(),
+            ).toEqual({ status: "committed" });
           expect(await readFile(file, "utf8")).toBe("tracked");
           expect(
             await post("undoRewind", "/undo", { revision }, 409),
           ).toMatchObject({ error: { code: "REWIND_UNDO_EXPIRED" } });
         }
+      // A released remote job retains its cleanup uncertainty. Rewinding
+      // messages cannot reopen it, even with a same-named local file.
+      const { prompt } = await backend.submitPromptAndWait("remote only", {
+        sessionId,
+      });
+      if (!prompt.runId) throw new Error("Missing remote turn");
+      const { promptId, runId } = prompt;
+      const twin = join(workdir, "file");
+      await writeFile(twin, "local");
+      seedRemote.run("remote", sessionId, runId, "first", twin, "committed");
+      seedRemote.run("unknown", sessionId, runId, "second", twin, "pending");
+      db.prepare(
+        `INSERT INTO shell_job(job_id,session_id,root_session_id,root_run_id,mode,command,cwd,shell,
+         created_at,status,cleanup,tracking_released_at,settled_at,remote_fs_id,remote_workspace,remote_delivery)
+         VALUES('disconnected',?,?,?,'background','sleep','/tmp','/bin/sh',1,'lost','unconfirmed',2,2,'device','pi','unknown')`,
+      ).run(sessionId, sessionId, runId);
+      const preview = http
+        ? ((await post("previewRewind", "/preview", {
+            promptId,
+          })) as UiPreviewRewindResult)
+        : await remote.previewRewind({ sessionId, promptId });
+      expect(preview).toMatchObject({
+        changedFileCount: 0,
+        conflicts: [],
+        unavailable: [],
+        remoteWrites: { retained: 1, pending: 1 },
+      });
+      const result = http
+        ? ((await post("rewindSession", "", {
+            promptId,
+          })) as UiRewindSessionResult)
+        : await remote.rewindSession({
+            sessionId,
+            promptId,
+            files: "force",
+            planHash: preview.planHash,
+          });
+      expect(result.remoteWrites).toEqual(preview.remoteWrites);
+      expect(await readFile(twin, "utf8")).toBe("local");
+      if (!http) {
+        if (!result.undoRewindRevision)
+          throw new Error("Expected an Undo revision");
+        await remote.undoRewind({
+          sessionId,
+          revision: result.undoRewindRevision,
+        });
+        expect(await readFile(twin, "utf8")).toBe("local");
+      }
+      expect(
+        db.prepare("SELECT status FROM remote_write WHERE id='unknown'").get(),
+      ).toEqual({ status: "pending" });
+      if (http) {
+        const provider = createRewindReminderProvider(db);
+        const ctx = {
+          sessionId,
+          isSubagent: false,
+          history: [],
+          fullHistory: [],
+          protectedInputs: [],
+        };
+        expect((await provider.collect(ctx))?.text).toContain(
+          "1 remote write remains unconfirmed.",
+        );
+        db.prepare(
+          "UPDATE remote_write SET status='verified' WHERE id='unknown'",
+        ).run();
+        const reminder = await provider.collect(ctx);
+        expect(reminder?.text).toContain("Remote file changes were kept.");
+        expect(reminder?.text).not.toContain("unconfirmed");
+      }
+      expect(
+        db
+          .prepare(
+            "SELECT status,cleanup FROM shell_job WHERE job_id='disconnected'",
+          )
+          .get(),
+      ).toEqual({ status: "lost", cleanup: "unconfirmed" });
     } finally {
       await remote.dispose();
       await server.stop();

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { coveringRoots, type BoundaryFacts } from "../sandbox/facts.js";
 import { redactGit } from "../sandbox/git.js";
 import { deniesDirectoryRead, exactGrantKey, fileGrantKey } from "./matcher.js";
@@ -333,6 +334,7 @@ export function decideTool(
 ): PolicyResult {
   const { rootSessionId, level, automatic } = admission;
   const { facts, environment: env, sessionId, toolName, shellAnalysis } = input;
+  input = { ...input, fsId: env?.fs.id };
   const state = permissionForCall(store, sessionId, level);
   const rules = state.sessionRules.get(sessionId) ?? [];
   const targets = facts?.operations ?? [];
@@ -411,7 +413,14 @@ export function decideTool(
       if (input.directory && env) {
         const hit = rules.find((r) =>
           [op.lexical, op.realpath].some((path) =>
-            deniesDirectoryRead(r, toolName, path, env.workdir),
+            deniesDirectoryRead(
+              r,
+              toolName,
+              path,
+              env.workdir,
+              env.fs.id,
+              env.fs.paths,
+            ),
           ),
         );
         if (hit)
@@ -489,6 +498,22 @@ export function decideTool(
       key = command
         ? JSON.stringify([identity, missing, commandApproval])
         : identity;
+    if (key && env?.workspace && env.fs.id !== "local") {
+      const commandScope = command && [
+        env.platform,
+        env.process.shellPath,
+        createHash("sha256")
+          .update(JSON.stringify(Object.entries(env.commandEnv ?? {})))
+          .digest("hex"),
+      ];
+      key = JSON.stringify([
+        env.workspace,
+        env.workspaceGrant,
+        env.workdir,
+        key,
+        commandScope,
+      ]);
+    }
     if (key && store.hasGrant(rootSessionId, key)) {
       matched = true;
       for (const index of missing) basis[index] = "rule";
@@ -515,7 +540,37 @@ export function decideTool(
   return {
     decision,
     basis,
-    summary,
+    summary: env?.workspace
+      ? [
+          "Workspace " +
+            env.workspace +
+            " (" +
+            env.fs.id +
+            ") " +
+            redactGit(env.workdir),
+          ...(command && env.platform
+            ? [
+                "Shell: " +
+                  (env.process.shellPath ?? "unavailable") +
+                  " (" +
+                  env.platform +
+                  ")",
+                "cwd: " + redactGit(shellAnalysis?.workdir ?? env.workdir),
+                ...Object.entries(env.commandEnv ?? {}).map(
+                  ([key, value]) =>
+                    "env " +
+                    key +
+                    (value === undefined
+                      ? " (unset)"
+                      : value === ""
+                        ? " (empty)"
+                        : " (set)"),
+                ),
+              ]
+            : []),
+          summary,
+        ].join("\n")
+      : summary,
     grantKey: key,
     useGrant: (): void => {
       matched = !!key && store.hasGrant(rootSessionId, key);

@@ -18,8 +18,13 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  unpack,
+  verify,
+  version as execVersion,
+} from "../../../packages/ohbaby-exec/scripts/release.mjs";
 import { withCliPackageBuildLock } from "./package-build-lock";
 
 interface CommandResult {
@@ -737,6 +742,7 @@ async function buildAndPackWorkspace(packDestination: string) {
     expectSuccess(buildResult, "pnpm package build");
   }
 
+  const execPack = await prepareExecPackage(packDestination);
   const sdkPack = await packWorkspacePackage({
     packDestination,
     packageDirectory: join(repoRoot, "packages", "ohbaby-sdk"),
@@ -749,6 +755,9 @@ async function buildAndPackWorkspace(packDestination: string) {
     packDestination,
     packageDirectory: join(repoRoot, "packages", "ohbaby-agent"),
   });
+  expect(agentPack.packageJson.dependencies?.["ohbaby-exec"]).toBe(
+    execPack.packageJson.version,
+  );
   expect(agentPack.packageJson.dependencies).not.toHaveProperty(
     "tree-sitter-bash",
   );
@@ -764,7 +773,7 @@ async function buildAndPackWorkspace(packDestination: string) {
     packageDirectory: join(repoRoot, "packages", "ohbaby-cli"),
   });
   expectCliPackIncludesWebAssets(cliPack.entry);
-  return { sdkPack, llmPack, agentPack, serverPack, cliPack };
+  return { sdkPack, llmPack, execPack, agentPack, serverPack, cliPack };
 }
 
 async function runPackedCliSmoke(tempRoot: string): Promise<void> {
@@ -798,7 +807,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
   await mkdir(cliCwd, { recursive: true });
 
   // Only building and packing touch the shared workspace output.
-  const { sdkPack, llmPack, agentPack, serverPack, cliPack } =
+  const { sdkPack, llmPack, execPack, agentPack, serverPack, cliPack } =
     await withCliPackageBuildLock(() => buildAndPackWorkspace(packDestination));
   const cliPackageJson = cliPack.packageJson;
   const target = await repackCliVersion(cliPack, packDestination);
@@ -808,6 +817,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
   const registry = await startLocalNpmRegistry([
     sdkPack,
     llmPack,
+    execPack,
     agentPack,
     serverPack,
     cliPack,
@@ -852,6 +862,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
   }
 
   const installedCliPackage = installedGlobalPackagePath(prefix, "ohbaby-cli");
+  await checkInstalledExec(installedCliPackage, isolatedEnv, execPack);
   await expect(
     readFile(join(installedCliPackage, "dist", "web", "index.html"), "utf8"),
   ).resolves.toContain("<!doctype html>");
@@ -1118,6 +1129,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
     });
     expectSuccess(installedVersion, "ohbaby --version after update");
     expect(installedVersion.stdout.trim()).toBe(target.packageJson.version);
+    await checkInstalledExec(installedCliPackage, isolatedEnv, execPack);
     const futureDatabase = new (process.getBuiltinModule(
       "node:sqlite",
     ).DatabaseSync)(isolatedEnv.OHBABY_DB_PATH);
@@ -1209,16 +1221,101 @@ async function repackCliVersion(
     }),
     "pack CLI fixture for its second version",
   );
+  return registryTarball(tarballPath, packageJson);
+}
+
+async function registryTarball(
+  tarballPath: string,
+  packageJson: PackageJson,
+): Promise<PackedWorkspacePackage> {
   const tarball = await readFile(tarballPath);
   return {
     entry: {
-      name: "ohbaby-cli",
-      version,
-      filename,
+      name: packageJson.name,
+      version: packageJson.version,
+      filename: basename(tarballPath),
       integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
       shasum: createHash("sha1").update(tarball).digest("hex"),
     },
     packageJson,
     tarballPath,
   };
+}
+
+async function prepareExecPackage(
+  directory: string,
+): Promise<PackedWorkspacePackage> {
+  const { OHBABY_EXEC_TARBALL: archive, OHBABY_EXEC_SCOPE: scope } =
+    process.env;
+  const source = join(directory, "exec");
+  if (archive !== undefined || scope !== undefined) {
+    if (!archive || !scope)
+      throw new Error("Exec smoke requires both tarball and scope");
+    const tarball = resolve(archive);
+    const root = unpack(tarball, source, scope);
+    return registryTarball(
+      tarball,
+      JSON.parse(await readFile(join(root, "package.json"), "utf8")),
+    );
+  }
+
+  // Daily CI must work without Cargo or bin/, even if a developer has built locally.
+  const pkg = JSON.parse(
+    await readFile(join(repoRoot, "packages/ohbaby-exec/package.json"), "utf8"),
+  );
+  delete pkg.scripts;
+  pkg.private = true;
+  const path = join(directory, "ohbaby-exec-" + execVersion() + ".tgz");
+  await mkdir(join(source, "package"), { recursive: true });
+  await writeFile(join(source, "package/package.json"), JSON.stringify(pkg));
+  expectSuccess(
+    await runCommand({
+      command: tarCommand(),
+      args: ["-czf", path, "-C", source, "package"],
+    }),
+    "pack metadata-only Exec fixture",
+  );
+  return registryTarball(path, pkg);
+}
+
+async function checkInstalledExec(
+  cli: string,
+  env: NodeJS.ProcessEnv,
+  pack: PackedWorkspacePackage,
+): Promise<void> {
+  // Resolve from the installed agent, with the workspace NODE_PATH removed.
+  const result = await runCommand({
+    command: nodeCommand(),
+    args: [
+      "--input-type=module",
+      "--eval",
+      [
+        'import { createRequire } from "node:module";',
+        'const require = createRequire(import.meta.resolve("ohbaby-agent"));',
+        'console.log(require.resolve("ohbaby-exec/package.json"));',
+      ].join("\n"),
+    ],
+    cwd: cli,
+    env,
+  });
+  expectSuccess(result, "resolve installed ohbaby-exec");
+  const file = await realpath(result.stdout.trim());
+  expect(file.startsWith(join(await realpath(cli), "node_modules") + sep)).toBe(
+    true,
+  );
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual(pack.packageJson);
+  const root = dirname(file);
+  if (!process.env.OHBABY_EXEC_SCOPE) {
+    await expect(
+      readFile(join(root, "bin/manifest.json")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    return;
+  }
+  const installed = verify(root, process.env.OHBABY_EXEC_SCOPE);
+  const expected = await runCommand({
+    command: tarCommand(),
+    args: ["-xOzf", pack.tarballPath, "package/bin/manifest.json"],
+  });
+  expectSuccess(expected, "read original Exec manifest");
+  expect(installed).toEqual(JSON.parse(expected.stdout));
 }

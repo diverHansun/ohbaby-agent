@@ -38,3 +38,12 @@ it("lists skipped files with reasons and only mentions tools actually used", () 
     "used MCP tools",
   );
 });
+
+it("distinguishes retained remote changes from writes pending verification", () => {
+  const pending = rewindNoticeBody(base, { retained: 1, pending: 2 });
+  expect(pending.text).toContain("Remote file changes were kept.");
+  expect(pending.text).toContain("2 remote writes remain unconfirmed.");
+  expect(
+    rewindNoticeBody(base, { retained: 3, pending: 0 }).text,
+  ).not.toContain("unconfirmed");
+});

@@ -102,6 +102,38 @@ describe("RewindPanel", () => {
     app.unmount();
   });
 
+  it("keeps remote changes without a file prompt and distinguishes pending writes", async () => {
+    onPreview.mockResolvedValueOnce({
+      changedFileCount: 0,
+      conflicts: [],
+      unavailable: [],
+      planHash: "none",
+      remoteWrites: { retained: 1, pending: 1 },
+    });
+    const app = render(panel([prompt("only")]));
+    await press(app, "\r");
+    expect(app.lastFrame()).toContain("Remote changes are kept.");
+    expect(app.lastFrame()).toContain("One remote write is unconfirmed.");
+    await press(app, "\r");
+    expect(onConfirm).toHaveBeenCalledWith("only", undefined);
+    app.unmount();
+  });
+
+  it("offers local-only restore and overwrite for mixed turns", async () => {
+    onPreview.mockResolvedValueOnce({
+      ...changed,
+      remoteWrites: { retained: 2, pending: 0 },
+    });
+    const app = render(panel([prompt("only")]));
+    await press(app, "\r");
+    await press(app, "\r");
+    expect(app.lastFrame()).toContain("Also rewind 2 local files? (y/N)");
+    await press(app, "y");
+    expect(app.lastFrame()).toContain("Overwrite local files anyway? (y/N)");
+    expect(app.lastFrame()).toContain("Remote changes are kept.");
+    app.unmount();
+  });
+
   async function openFiles(): Promise<ReturnType<typeof render>> {
     onPreview.mockResolvedValue(changed);
     const app = render(panel([prompt("only")]));

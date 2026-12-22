@@ -1,3 +1,4 @@
+import { pendingRemoteWrites } from "../remote-writes.js";
 import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -109,17 +110,44 @@ export function createEnvironmentReminderProvider(
           : sanitizeReminderLine(scratch);
       }
       const text = [
-        ...workspaceLines(
-          info.cwd,
-          same && !selected?.length ? undefined : selected,
-        ),
+        ...(context.targets
+          ? [
+              "Host directory: " + sanitizeReminderLine(info.cwd),
+              "Use workspace IDs for file tools and Bash. Turn default: " +
+                sanitizeReminderLine(context.targets.defaultId ?? "host"),
+              ...context.targets
+                .list()
+                .filter((t) => !t.revoked.aborted)
+                .map((t) =>
+                  sanitizeReminderLine(
+                    "- " + t.id + " (" + t.fsId + ") " + t.root,
+                  ),
+                ),
+              "Remote files stay on the target and cannot be restored by rewind.",
+              ...pendingRemoteWrites(
+                context.sessionOwnerId ?? context.sessionId,
+              ).map((row) =>
+                sanitizeReminderLine(
+                  "Remote write outcome unknown. Verify via read workspace=" +
+                    row.workspace +
+                    " file_path=" +
+                    row.path +
+                    " verify_write=" +
+                    row.id,
+                ),
+              ),
+            ]
+          : workspaceLines(
+              info.cwd,
+              same && !selected?.length ? undefined : selected,
+            )),
         `Platform: ${sanitizeReminderLine(info.platform)}`,
         ...(!context.isSubagent && info.osVersion
           ? [`OS version: ${sanitizeReminderLine(info.osVersion)}`]
           : []),
         `Date: ${sanitizeReminderLine(info.date)}`,
         `Git repository: ${String(info.isGitRepo)}`,
-        ...(!info.isGitRepo && !same
+        ...(!context.targets && !info.isGitRepo && !same
           ? [
               "File changes here can't be recovered with git; rewind can only restore changes made with the edit and write tools.",
             ]

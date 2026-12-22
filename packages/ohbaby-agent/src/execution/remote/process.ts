@@ -78,7 +78,7 @@ function spawn(
   function waitForClose(): void {
     // The client still owns the request after the caller's wait expires.
     closeTimer ??= setTimeout(() => {
-      close({ cleanup: "unconfirmed" });
+      close({ cleanup: "unconfirmed", pending: true });
     }, CLOSE_WAIT_MS);
     closeTimer.unref();
   }
@@ -88,10 +88,7 @@ function spawn(
     cleanup = { status: info.cleanup };
     settleStop?.(cleanup);
     if (!closed) close(info, refused);
-    else if (
-      info.cleanup === "confirmed" ||
-      info.terminatedChildren !== undefined
-    ) {
+    else {
       notify((events) => {
         events.cleanup?.(info);
       });
@@ -167,7 +164,7 @@ function spawn(
       });
     } catch (error) {
       if (error instanceof ExecError && error.outcomeUnknown) {
-        finish({ cleanup: "unconfirmed" });
+        finish({ cleanup: "unconfirmed", delivery: "disconnected" });
       } else {
         if (
           !closed &&
@@ -184,7 +181,16 @@ function spawn(
             );
           });
         }
-        finish({ cleanup: "confirmed" }, true);
+        finish(
+          {
+            cleanup: "confirmed",
+            delivery:
+              error instanceof ExecError && error.sent
+                ? "rejected"
+                : "not-sent",
+          },
+          true,
+        );
       }
       return;
     }

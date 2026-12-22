@@ -46,14 +46,17 @@ export function buildRewindNotice(
     executionIds: string[];
     restored: string[];
     retained: string[];
+    remoteRunIds: string[];
     skipped: readonly UiRewindSkippedFile[];
   },
 ): string | null {
   const { revision, restored, skipped } = input;
   const retained = new Set(input.retained);
+  const remoteRunIds = new Set(input.remoteRunIds);
   if (input.previous) {
     const previous = JSON.parse(input.previous) as RewindNotice;
     if (!delivered(db, sessionId, previous.revision)) {
+      for (const id of previous.remoteRunIds ?? []) remoteRunIds.add(id);
       for (const file of previous.retained) retained.add(file);
       for (const file of previous.skipped) retained.add(file.path);
       for (const file of restored) retained.delete(file);
@@ -77,6 +80,7 @@ export function buildRewindNotice(
   if (
     !restored.length &&
     !retained.size &&
+    !remoteRunIds.size &&
     !skipped.length &&
     !bash &&
     !mcp &&
@@ -87,6 +91,7 @@ export function buildRewindNotice(
     revision,
     restored,
     retained: [...retained],
+    ...(remoteRunIds.size ? { remoteRunIds: [...remoteRunIds] } : {}),
     skipped,
     bash,
     mcp,

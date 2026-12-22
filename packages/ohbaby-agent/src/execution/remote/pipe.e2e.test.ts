@@ -150,7 +150,8 @@ unix(
   "keeps draining stdout while the command handles cancellation",
   async () => {
     const a = command(
-      "trap 'echo first; sleep 0.03; echo last; touch cleaned; exit 0' TERM; echo ready; sleep 12 & wait",
+      // Announce readiness from the background job after the shell installed its trap.
+      "trap 'echo first; sleep 0.03; echo last; touch cleaned; exit 0' TERM; (echo ready; exec sleep 12) & wait",
     );
     await a.ready;
     await a.handle.stop();

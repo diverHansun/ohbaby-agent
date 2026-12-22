@@ -137,7 +137,11 @@ export function remoteSearch(
         grep ? "search.grep" : "search.glob",
         { root: binding.root, target, filter, ...params },
         {
-          signal: AbortSignal.any([input.signal, controller.signal]),
+          signal: AbortSignal.any([
+            input.signal,
+            controller.signal,
+            ...(binding.disconnected ? [binding.disconnected] : []),
+          ]),
           revoked: binding.revoked,
           check: binding.check,
           onEvent,

@@ -803,4 +803,20 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
     version: "038_shell_job_terminated_children",
     sql: "ALTER TABLE shell_job ADD COLUMN terminated_children INTEGER NOT NULL DEFAULT 0;",
   },
+  {
+    version: "039_remote_shell_job",
+    sql: `ALTER TABLE shell_job ADD COLUMN remote_fs_id TEXT;
+         ALTER TABLE shell_job ADD COLUMN remote_workspace TEXT;
+         ALTER TABLE shell_job ADD COLUMN remote_delivery TEXT;`,
+  },
+  {
+    version: "040_remote_write",
+    sql: `CREATE TABLE remote_write (
+      id TEXT PRIMARY KEY, session_id TEXT NOT NULL, run_id TEXT NOT NULL, call_id TEXT NOT NULL,
+      workspace TEXT NOT NULL, fs_id TEXT NOT NULL, path TEXT NOT NULL, previous TEXT,
+      size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','committed','verified')), verified_version TEXT
+    );
+    CREATE INDEX idx_remote_write_session ON remote_write(session_id,run_id);`,
+  },
 ];

@@ -29,7 +29,10 @@ export function realpathNative(target: string): Promise<string> {
   return promisify(realpath.native)(target);
 }
 
-type StorageEnvironment = Pick<ToolExecutionEnvironment, "trustedRoots">;
+type StorageEnvironment = Pick<
+  ToolExecutionEnvironment,
+  "trustedRoots" | "outputRoot"
+>;
 
 function toolResultsDirectory(environment: StorageEnvironment): string {
   const dir = resolveSessionToolResultsDir(environment.trustedRoots?.() ?? []);
@@ -68,12 +71,14 @@ export function verifyToolResultsDirectorySync(
 
 /** Use the already prepared owner root; execution session IDs can belong to a child. */
 export async function prepareToolOutputDirectory(
-  environment?: Pick<ToolExecutionEnvironment, "trustedRoots">,
+  environment?: Pick<ToolExecutionEnvironment, "trustedRoots" | "outputRoot">,
 ): Promise<string | undefined> {
   try {
-    const root = environment
-      ?.trustedRoots?.()
-      .find((root) => root.kind === "session-storage")?.path;
+    const root =
+      environment?.outputRoot ??
+      environment
+        ?.trustedRoots?.()
+        .find((root) => root.kind === "session-storage")?.path;
     if (
       !root ||
       !(await fs.lstat(root)).isDirectory() ||
@@ -105,7 +110,10 @@ export async function prepareToolOutputDirectory(
 }
 
 export async function writeToolOutput(input: {
-  readonly environment?: Pick<ToolExecutionEnvironment, "trustedRoots">;
+  readonly environment?: Pick<
+    ToolExecutionEnvironment,
+    "trustedRoots" | "outputRoot"
+  >;
   readonly callId: string;
   readonly text: string;
 }): Promise<OutputFileSnapshot> {
@@ -123,7 +131,9 @@ export async function writeToolOutput(input: {
 
 /** Persist an already budgeted MCP resource byte-for-byte. */
 export async function writeToolBinaryOutput(
-  environment: Pick<ToolExecutionEnvironment, "trustedRoots"> | undefined,
+  environment:
+    | Pick<ToolExecutionEnvironment, "trustedRoots" | "outputRoot">
+    | undefined,
   bytes: Buffer,
   mimeType: string,
 ): Promise<string | undefined> {

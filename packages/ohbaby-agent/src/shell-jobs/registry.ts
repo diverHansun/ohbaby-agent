@@ -12,6 +12,7 @@ import {
   type ShellJobPublicSummary,
 } from "./reader.js";
 import {
+  canWakeShellJob,
   InMemoryShellJobStore,
   ShellJobCapacityError,
   type ShellJobStore,
@@ -26,7 +27,11 @@ import {
   type RunCleanupSnapshot,
   type ToolCleanupState,
 } from "../core/tool-scheduler/run-cleanup.js";
-import type { ProcessHandle, ProcessTreeState } from "../execution/types.js";
+import type {
+  ProcessHandle,
+  ProcessTreeState,
+  ProcessCleanup,
+} from "../execution/types.js";
 import { beginSourceCleanup } from "../core/tool-scheduler/source-cleanup.js";
 import type { ToolExecutionOwner } from "../core/tool-scheduler/types.js";
 import { randomUUID } from "node:crypto";
@@ -71,6 +76,7 @@ type PromotionBlock =
     };
 
 export interface ShellJobStartInput {
+  readonly disconnected?: AbortSignal;
   /** Already prepared by the caller; the registry owns only jobId.log and capture. */
   readonly outputDirectory?: string;
   readonly background?: boolean;
@@ -201,6 +207,9 @@ interface ShellJob {
   /** Why cleanup is unconfirmed; kept in memory for errors and snapshots. */
   cleanupReason?: string;
   readonly handle: ProcessHandle;
+  removeDisconnect?: () => void;
+  remoteDelivery?: ShellJobRecord["remoteDelivery"];
+  remoteEnded?: boolean;
   readonly contextScopeId?: string;
   readonly jobId: string;
   readonly startedAt: number;
@@ -347,6 +356,18 @@ export class ShellJobRegistry {
     let observing = false;
     try {
       this.attach(job);
+      const disconnected = input.disconnected;
+      if (disconnected && !job.closed) {
+        const stop = (): void => {
+          job.remoteDelivery = "disconnected";
+          this.terminate(job, "cancelled", "user");
+        };
+        job.removeDisconnect = (): void => {
+          disconnected.removeEventListener("abort", stop);
+        };
+        disconnected.addEventListener("abort", stop, { once: true });
+        if (disconnected.aborted) stop();
+      }
       observing = true;
       // An explicit background launch detached from its turn at reservation.
       if (
@@ -398,6 +419,9 @@ export class ShellJobRegistry {
       contextScopeId: input.contextScopeId ?? null,
       rootSessionId: owner?.rootSessionId ?? input.sessionId,
       workspaceKey: owner?.workspaceKey ?? null,
+      remoteFsId: text("remoteFsId") ?? null,
+      remoteWorkspace: text("remoteWorkspace") ?? null,
+      remoteDelivery: null,
       rootRunId: owner?.rootRunId ?? null,
       runId: owner?.runId ?? null,
       messageId: owner?.messageId ?? null,
@@ -481,6 +505,7 @@ export class ShellJobRegistry {
         outputComplete: true,
         noticeState:
           input.background &&
+          !input.metadata?.remoteFsId &&
           !cancelled &&
           !(error instanceof AdmissionChangedError)
             ? "pending"
@@ -595,9 +620,43 @@ export class ShellJobRegistry {
         if (job.handle.local && !job.terminationStarted && !job.cleanup)
           this.cleanupAfterExit(job);
       },
-      close: (exitCode, signal) => {
+      close: (exitCode, signal, info) => {
+        if (info && !job.closed) {
+          job.outputComplete =
+            job.outputComplete !== false && info.outputComplete;
+          job.remoteDelivery ??= info.outcomeUnknown
+            ? "unknown"
+            : info.delivery;
+          this.recordRemoteCleanup(job, info);
+        }
         this.finishOutput(job, exitCode, signal);
       },
+      cleanup: (info) => {
+        this.recordRemoteCleanup(job, info);
+        this.settle(job);
+      },
+    });
+  }
+
+  private recordRemoteCleanup(job: ShellJob, info: ProcessCleanup): void {
+    job.cleanup = info.cleanup;
+    if (info.terminatedChildren) job.terminatedChildren = true;
+    job.remoteEnded = !info.pending;
+    clearTimeout(job.timeoutId);
+    if (job.observation) clearTimeout(job.observation);
+    if (job.remoteEnded) {
+      job.removeDisconnect?.();
+      job.resolveCleanup?.();
+      job.sourceCleanup?.confirm();
+      job.reportCleanup?.(info.cleanup);
+    }
+    this.persist(job, {
+      cleanup: job.cleanup,
+      remoteDelivery: job.remoteDelivery,
+      terminatedChildren: job.terminatedChildren,
+      ...(job.remoteEnded && info.cleanup === "unconfirmed"
+        ? { trackingReleasedAt: Date.now() }
+        : {}),
     });
   }
 
@@ -1486,12 +1545,20 @@ export class ShellJobRegistry {
     job.resultWaiters.clear();
     return {
       resultReadyAt: job.resultReadyAt,
-      noticeState: initialShellJobNoticeState({
-        mode: job.background ? "background" : "foreground",
-        status: job.status,
-        stopReason: job.stopReason,
-        contextScopeId: job.contextScopeId ?? null,
-      }),
+      noticeState:
+        typeof job.metadata.remoteFsId === "string" &&
+        !canWakeShellJob({
+          status: job.status,
+          remoteFsId: job.metadata.remoteFsId,
+          remoteDelivery: job.remoteDelivery,
+        })
+          ? "suppressed"
+          : initialShellJobNoticeState({
+              mode: job.background ? "background" : "foreground",
+              status: job.status,
+              stopReason: job.stopReason,
+              contextScopeId: job.contextScopeId ?? null,
+            }),
     };
   }
 
@@ -1524,7 +1591,7 @@ export class ShellJobRegistry {
         if (job.closed && Object.keys(job.pendingPatch).length > 0) {
           if (
             !job.settling &&
-            job.cleanup === "confirmed" &&
+            (job.cleanup === "confirmed" || job.remoteEnded) &&
             job.releaseComplete &&
             !job.identityPending
           )
@@ -1583,7 +1650,7 @@ export class ShellJobRegistry {
     if (
       !job.closed ||
       job.closing ||
-      job.cleanup !== "confirmed" ||
+      (job.cleanup !== "confirmed" && !job.remoteEnded) ||
       job.identityPending ||
       job.settling ||
       !isTerminal(job.status)
@@ -1594,7 +1661,7 @@ export class ShellJobRegistry {
     if (job.resolveCleanup) {
       job.resolveCleanup = undefined;
       job.sourceCleanup?.confirm();
-      job.reportCleanup?.("confirmed");
+      if (!job.remoteEnded) job.reportCleanup?.("confirmed");
     }
     if (!job.releaseComplete && job.release) {
       job.releaseTask ??= Promise.resolve()
@@ -1617,7 +1684,11 @@ export class ShellJobRegistry {
     this.persist(job, { settledAt: Date.now(), ...this.outputFilePatch(job) });
     void job.persist
       .then(() => {
-        if (job.closed && job.cleanup === "confirmed" && job.releaseComplete) {
+        if (
+          job.closed &&
+          (job.cleanup === "confirmed" || job.remoteEnded) &&
+          job.releaseComplete
+        ) {
           if (!job.background && !job.foregroundObserved) {
             this.foregroundResults.set(job.jobId, {
               snapshot: this.snapshot(job),
@@ -1721,6 +1792,9 @@ export class ShellJobRegistry {
           record.mode === "background" && record.outputTail !== null,
         resultReadyAt: record.resultReadyAt,
         settledAt: record.settledAt,
+        remoteFsId: record.remoteFsId,
+        remoteWorkspace: record.remoteWorkspace,
+        remoteDelivery: record.remoteDelivery,
         trackingReleasedAt: record.trackingReleasedAt,
         outputBytes: record.outputBytes,
         startedAt: record.startedAt,
@@ -1759,6 +1833,7 @@ export class ShellJobRegistry {
     );
     const metadata = {
       ...job.metadata,
+      remoteDelivery: job.remoteDelivery,
       mode: job.background ? "background" : "foreground",
       promotedAt: job.promotedAt,
       timeoutMs: job.timeoutMs,
@@ -1799,7 +1874,35 @@ export class ShellJobRegistry {
       const preview = prepareForegroundBashOutput({
         text: text || (stopped ? "" : emptyOutputMessage(job)),
         omittedUnits,
-        prefix: [cleanup, sshResultHint(job.metadata.command, job, text)]
+        prefix: [
+          typeof job.metadata.remoteWorkspace === "string" &&
+          isTerminal(job.status)
+            ? [
+                "Workspace " + job.metadata.remoteWorkspace,
+                job.stopReason === "user" &&
+                job.remoteDelivery === "disconnected"
+                  ? "disconnected by user"
+                  : "",
+                job.remoteDelivery === "unknown"
+                  ? "command may have executed, outcome unknown"
+                  : job.remoteDelivery === "not-sent"
+                    ? "command not sent"
+                    : job.remoteDelivery === "rejected"
+                      ? "launch rejected"
+                      : job.signal
+                        ? "signal " + job.signal
+                        : job.exitCode === null || job.exitCode === undefined
+                          ? "exit unknown"
+                          : "exit " + String(job.exitCode),
+                job.outputComplete ? "output complete" : "output incomplete",
+                "cleanup " + (job.cleanup ?? "unconfirmed"),
+              ]
+                .filter(Boolean)
+                .join(", ")
+            : "",
+          cleanup,
+          sshResultHint(job.metadata.command, job, text),
+        ]
           .filter(Boolean)
           .join("\n"),
         file: outputFile,
@@ -1835,6 +1938,10 @@ export class ShellJobRegistry {
   ): void {
     if (job.terminationReason !== undefined) {
       this.finish(job, job.terminationReason, exitCode, signal);
+      return;
+    }
+    if (job.remoteDelivery === "unknown") {
+      this.finish(job, "lost", exitCode, signal);
       return;
     }
     if (job.error) {

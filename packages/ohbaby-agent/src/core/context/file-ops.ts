@@ -50,7 +50,12 @@ function fileFact(part: ToolPart): { kind: Kind; path: string } | undefined {
       (fact.kind === "read" || fact.kind === "modified") &&
       validPath(fact.path)
     )
-      return { kind: fact.kind, path: fact.path };
+      return {
+        kind: fact.kind,
+        path: validPath(fact.fsId)
+          ? "[" + fact.fsId + "] " + fact.path
+          : fact.path,
+      };
     return;
   }
   if (!FILE_PATH_TOOL_NAMES.has(part.tool)) return;

@@ -1,0 +1,139 @@
+name: Validate ohbaby-exec
+
+on:
+  push:
+    branches: ["ci/exec-validation-*"]
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Targets to build and test
+        type: choice
+        options: [linux, full]
+        required: true
+        default: linux
+
+permissions:
+  contents: read
+
+env:
+  SCOPE: ${{ inputs.scope || 'full' }}
+  RUSTUP_TOOLCHAIN: "1.91.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test packages/ohbaby-exec/scripts/release.test.mjs
+      - id: targets
+        run: echo "matrix=$(node packages/ohbaby-exec/scripts/release.mjs matrix "$SCOPE")" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target ${{ matrix.target }}
+      - run: node packages/ohbaby-exec/scripts/release.mjs build ${{ matrix.name }}
+      - name: Check static Linux binary
+        if: runner.os == 'Linux'
+        run: |
+          exe=packages/ohbaby-exec/${{ matrix.path }}
+          file "$exe"
+          readelf -l -d "$exe" > "$RUNNER_TEMP/elf.txt"
+          if grep -E 'INTERP|NEEDED' "$RUNNER_TEMP/elf.txt"; then exit 1; fi
+      - name: Run native Rust tests, including installation locks and process cleanup
+        working-directory: packages/ohbaby-exec/daemon
+        env:
+          RUSTFLAGS: ${{ matrix.platform == 'win32' && '-C target-feature=+crt-static' || '' }}
+        run: cargo test --locked --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.name }}
+          path: packages/ohbaby-exec/bin/
+          if-no-files-found: error
+
+  pack:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: packages/ohbaby-exec/bin/
+      - run: node packages/ohbaby-exec/scripts/release.mjs pack "$SCOPE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ohbaby-exec-${{ env.SCOPE }}
+          path: packages/ohbaby-exec/dist/
+          if-no-files-found: error
+
+  verify:
+    name: Verify ${{ matrix.name }}
+    needs: [plan, pack]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      OHBABY_EXEC_PACKAGE_ROOT: ${{ github.workspace }}/dist/package
+      OHBABY_EXEC_SCOPE: ${{ inputs.scope || 'full' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: ohbaby-exec-${{ env.SCOPE }}
+          path: candidate/
+      - run: |
+          node packages/ohbaby-exec/scripts/release.mjs unpack "$SCOPE" candidate/ohbaby-exec-*.tgz
+          cmp candidate/manifest.json dist/package/bin/manifest.json
+      - run: pnpm install --frozen-lockfile
+      - name: Native tests from the unpacked archive
+        run: pnpm exec vitest run --config vitest.e2e.config.ts packages/ohbaby-agent/src/execution/remote/ tests/e2e/exec/
+      - name: SSH deployment on an isolated loopback server
+        if: runner.os == 'Linux' && hashFiles('packages/ohbaby-agent/src/execution/ssh/delivery.integration.test.ts') != ''
+        run: bash packages/ohbaby-exec/scripts/verify-ssh.sh
+      - name: Install and upgrade the CLI from the same archive
+        if: matrix.name == 'linux-x64'
+        run: |
+          pnpm build
+          export OHBABY_EXEC_TARBALL=$(realpath candidate/ohbaby-exec-*.tgz)
+          OHBABY_TEST_SKIP_PACKAGE_BUILD=1 pnpm exec vitest run tests/integration/cli/packaging-smoke.integration.test.ts

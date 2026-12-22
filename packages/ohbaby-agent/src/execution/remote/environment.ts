@@ -6,8 +6,11 @@ import { remoteSearch } from "./search.js";
 
 export interface RemoteBinding {
   readonly fsId: string;
+  readonly workspace?: string;
+  readonly workspaceGrant?: string;
   readonly root: string;
   readonly revoked?: AbortSignal;
+  readonly disconnected?: AbortSignal;
   readonly check?: () => void;
   readonly retain?: ExecutionCapabilities["retain"];
 }
@@ -16,9 +19,26 @@ export interface RemoteBinding {
 // The caller owns the lease and combines these capabilities with its boundary.
 export function remoteExecution(
   client: ExecClient,
-  { root, fsId, revoked, check, retain }: RemoteBinding,
+  {
+    root,
+    fsId,
+    workspace,
+    workspaceGrant,
+    revoked,
+    disconnected,
+    check,
+    retain,
+  }: RemoteBinding,
 ): ExecutionCapabilities {
-  const binding = { root, fsId, revoked, check };
+  const binding = {
+    root,
+    fsId,
+    workspace,
+    workspaceGrant,
+    revoked,
+    disconnected,
+    check,
+  };
   return {
     fs: remoteFiles(client, binding),
     process: remoteProcess(client, binding),

@@ -25,6 +25,9 @@ export const schema = {
     createdAt: "created_at",
   }),
   shellJob: table("shell_job", {
+    remoteFsId: "remote_fs_id",
+    remoteWorkspace: "remote_workspace",
+    remoteDelivery: "remote_delivery",
     jobId: "job_id",
     sessionId: "session_id",
     contextScopeId: "context_scope_id",

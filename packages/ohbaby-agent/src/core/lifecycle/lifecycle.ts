@@ -347,7 +347,7 @@ function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
   };
 }
 
-function resultToToolState(
+export function resultToToolState(
   result: ToolCallResult,
   input: Record<string, unknown>,
 ): ToolState {
@@ -749,6 +749,7 @@ export class Lifecycle {
           ?.trustedRoots?.()
           .find((root) => root.kind === "session-scratch");
         stepInput = {
+          targets: params.environment?.targets,
           projectRoot: params.projectRoot,
           configScope: params.configScope,
           promptCacheSessionId: params.promptCacheSessionId,

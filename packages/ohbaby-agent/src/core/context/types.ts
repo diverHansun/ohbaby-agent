@@ -206,6 +206,7 @@ export interface CompactResult {
 }
 
 export interface PrepareStepInput {
+  readonly targets?: import("../../execution/types.js").ExecutionTargets;
   readonly executionId?: string;
   readonly promptCacheSessionId?: string;
   readonly sessionOwnerId?: string;

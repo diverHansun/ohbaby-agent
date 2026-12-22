@@ -157,6 +157,19 @@ export function RewindPanel(props: {
   const errorLine = error ? (
     <Text color={theme.status.error}>{error}</Text>
   ) : null;
+  const remote = preview?.remoteWrites;
+  const remoteLine = remote ? (
+    <Text color={theme.status.warning}>
+      {remote.retained
+        ? "Remote changes are kept."
+        : "Remote files stay as they are."}
+      {remote.pending === 1
+        ? " One remote write is unconfirmed."
+        : remote.pending > 1
+          ? ` ${String(remote.pending)} remote writes are unconfirmed.`
+          : ""}
+    </Text>
+  ) : null;
   if (step === "overwrite" && preview) {
     return (
       <Box flexDirection="column">
@@ -178,7 +191,12 @@ export function RewindPanel(props: {
           ))}
         </OverlayCard>
         {errorLine}
-        <Text color={theme.status.warning}>Overwrite anyway? (y/N)</Text>
+        {remoteLine}
+        <Text color={theme.status.warning}>
+          {remote
+            ? "Overwrite local files anyway? (y/N)"
+            : "Overwrite anyway? (y/N)"}
+        </Text>
       </Box>
     );
   }
@@ -231,6 +249,7 @@ export function RewindPanel(props: {
       )}
       <Text color={theme.text.dim}>{rule}</Text>
       {errorLine}
+      {step === "confirm" || step === "files" ? remoteLine : null}
       {step === "busy" ? (
         <Text color={theme.text.dim}>Rewinding…</Text>
       ) : step === "preview" ? (
@@ -241,7 +260,9 @@ export function RewindPanel(props: {
         </Text>
       ) : step === "files" ? (
         <Text color={theme.status.warning}>
-          {fileChangeSummary(count)} Also rewind file changes? (y/N)
+          {remote
+            ? `Also rewind ${String(count)} local ${count === 1 ? "file" : "files"}? (y/N)`
+            : `${fileChangeSummary(count)} Also rewind file changes? (y/N)`}
         </Text>
       ) : null}
     </Box>

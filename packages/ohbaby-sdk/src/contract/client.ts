@@ -116,7 +116,14 @@ export interface UiPreviewRewindInput {
   readonly sessionId: string;
   readonly promptId: string;
 }
+/** Counts write attempts on remote devices, separately from local files. */
+interface RemoteWriteSummary {
+  readonly retained: number;
+  readonly pending: number;
+}
+
 export interface UiPreviewRewindResult {
+  readonly remoteWrites?: RemoteWriteSummary;
   readonly changedFileCount: number;
   readonly planHash: string;
   readonly conflicts: readonly {
@@ -147,6 +154,7 @@ export interface UiRewindSessionInput {
 }
 
 export interface UiRewindSessionResult {
+  readonly remoteWrites?: RemoteWriteSummary;
   readonly restoredImages?: readonly import("./prompt-images.js").UiPromptImage[];
   readonly undoRewindRevision?: number;
   readonly files?: { readonly skipped: readonly UiRewindSkippedFile[] };

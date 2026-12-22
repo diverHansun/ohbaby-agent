@@ -1,4 +1,5 @@
 import type { UiRewindSkippedFile } from "ohbaby-sdk";
+import { remoteWriteSummary } from "../remote-writes.js";
 import type { DatabaseConnection } from "../database/index.js";
 import {
   sanitizeReminderLine,
@@ -8,6 +9,7 @@ import {
 
 export interface RewindNotice {
   revision: number;
+  remoteRunIds?: string[];
   restored: string[];
   retained: string[];
   skipped: readonly UiRewindSkippedFile[];
@@ -16,7 +18,10 @@ export interface RewindNotice {
   subagent: boolean;
 }
 
-export function rewindNoticeBody(notice: RewindNotice): ReminderBody {
+export function rewindNoticeBody(
+  notice: RewindNotice,
+  remote?: ReturnType<typeof remoteWriteSummary>,
+): ReminderBody {
   const lines = [
     "Earlier turns were removed from this conversation. Their actions are no longer visible in the conversation.",
   ];
@@ -41,6 +46,14 @@ export function rewindNoticeBody(notice: RewindNotice): ReminderBody {
     notice.restored,
   );
   list("Changes to these files may still be on disk.", notice.retained);
+  if (remote?.retained)
+    lines.push(
+      "Remote file changes were kept. File restoration only affected local files.",
+    );
+  if (remote?.pending)
+    lines.push(
+      `${String(remote.pending)} remote ${remote.pending === 1 ? "write remains" : "writes remain"} unconfirmed. Rewind made no retry.`,
+    );
   const tools = [
     notice.bash && "bash",
     notice.mcp && "MCP tools",
@@ -66,9 +79,14 @@ export function createRewindReminderProvider(
           rewind_notice: string | null;
         }>("SELECT rewind_notice FROM session WHERE id=?")
         .get(sessionId)?.rewind_notice;
-      return json
-        ? rewindNoticeBody(JSON.parse(json) as RewindNotice)
+      if (!json) return undefined;
+      const notice = JSON.parse(json) as RewindNotice;
+      // Recheck the journal so a write verified since rewind is no longer
+      // reported as pending. No device connection is needed.
+      const remote = notice.remoteRunIds?.length
+        ? remoteWriteSummary(db, sessionId, new Set(notice.remoteRunIds))
         : undefined;
+      return rewindNoticeBody(notice, remote);
     },
   };
 }

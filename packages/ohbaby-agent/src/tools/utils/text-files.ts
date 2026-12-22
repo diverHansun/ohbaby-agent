@@ -1,3 +1,4 @@
+import { submitRemoteWrite } from "../../services/remote-writes.js";
 import { pathFor } from "../../utils/path-canonicalize.js";
 import {
   assertMutationBudget,
@@ -594,15 +595,36 @@ export async function writeWithFileHistory(
   previous: FileVersion | undefined,
   original?: Buffer | string,
 ): ReturnType<WorkspaceFiles["writeAtomic"]> {
-  const files = requireEnvironment(context).fs;
-  const pending = await context.fileHistory?.prepare({
-    owner: context.owner,
-    path: filePath,
-    version: previous,
-    original,
-    readBounded: (input) =>
-      files.readBounded({ ...input, signal: context.signal }),
-  });
+  const environment = requireEnvironment(context);
+  const files = environment.fs;
+  if (environment.workspace && files.id !== "local") {
+    const approved = environment.approvedWrite;
+    if (
+      !approved ||
+      JSON.stringify(approved.version) !== JSON.stringify(previous)
+    )
+      throw new Error(
+        "Approved version changed. Read the original file again.",
+      );
+    await approved.check();
+    return submitRemoteWrite(context, environment, {
+      filePath,
+      content,
+      previous: approved.version,
+      signal: context.signal,
+    });
+  }
+  const pending =
+    files.id === "local"
+      ? await context.fileHistory?.prepare({
+          owner: context.owner,
+          path: filePath,
+          version: previous,
+          original,
+          readBounded: (input) =>
+            files.readBounded({ ...input, signal: context.signal }),
+        })
+      : undefined;
   let written;
   try {
     written = await files.writeAtomic({

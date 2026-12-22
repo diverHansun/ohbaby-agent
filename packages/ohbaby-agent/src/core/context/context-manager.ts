@@ -1864,6 +1864,7 @@ function bindModel(
     )
       return [];
     return options.collectReminders({
+      targets: input.targets,
       subagentHandoffDirectory: input.isSubagent
         ? resolveSubagentHandoffDirectory(
             input.sessionScratchDirectory,

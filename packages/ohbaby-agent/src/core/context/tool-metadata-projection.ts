@@ -14,6 +14,8 @@ import {
 type ToolMetadata = Record<string, unknown>;
 
 const SHELL_JOB_FACT_FIELDS = [
+  "remoteWorkspace",
+  "remoteDelivery",
   "jobId",
   "mode",
   "promotedAt",
@@ -41,6 +43,8 @@ const SHELL_JOB_FACT_FIELDS = [
  * and output counters stay in stored metadata instead of repeating on every page.
  */
 const TASK_LIST_JOB_FIELDS = [
+  "remoteWorkspace",
+  "remoteDelivery",
   "jobId",
   "mode",
   "status",
@@ -207,8 +211,11 @@ export function projectToolMetadataForModel(
         "waitReason",
       ]);
     }
+    case "view_image":
+      return copyMetadataFields(metadata, ["workspace"]);
     case "read":
       return copyMetadataFields(metadata, [
+        "workspace",
         "path",
         "mtimeMs",
         "hasMore",
@@ -218,6 +225,7 @@ export function projectToolMetadataForModel(
       ]);
     case "write":
       return copyMetadataFields(metadata, [
+        "workspace",
         "path",
         "mtimeMs",
         "created",
@@ -225,6 +233,7 @@ export function projectToolMetadataForModel(
       ]);
     case "edit":
       return copyMetadataFields(metadata, [
+        "workspace",
         "path",
         "mtimeMs",
         "replacementCount",
@@ -232,6 +241,7 @@ export function projectToolMetadataForModel(
       ]);
     case "glob":
       return copyMetadataFields(metadata, [
+        "workspace",
         "count",
         "truncated",
         "scanComplete",
@@ -240,6 +250,7 @@ export function projectToolMetadataForModel(
       ]);
     case "list":
       return copyMetadataFields(metadata, [
+        "workspace",
         "count",
         "truncated",
         "skippedBinaryFiles",
@@ -247,6 +258,7 @@ export function projectToolMetadataForModel(
       ]);
     case "grep":
       return copyMetadataFields(metadata, [
+        "workspace",
         "count",
         "truncated",
         "scanComplete",

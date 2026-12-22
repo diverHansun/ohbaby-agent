@@ -168,6 +168,9 @@ export interface RunLifecycle {
 
 export interface RunManagerDeps {
   readonly execution?: ExecutionCapabilities;
+  readonly bindTargets?: (
+    sessionId: string,
+  ) => Promise<import("../../execution/types.js").ExecutionTargets>;
   readonly bindWorkspaces?: (
     sessionId: string,
     scratchDirectory?: string,
