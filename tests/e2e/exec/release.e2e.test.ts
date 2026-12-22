@@ -152,11 +152,13 @@ it("refuses managed startup without the pre-created lock", () => {
   const out = spawnSync(
     join(install, copy.path),
     ["--managed", install, copy.id],
-    { input: hello(1), timeout: 5_000 },
+    // Missing locks fail before stdin is read. Sending a frame here races EPIPE.
+    { stdio: ["ignore", "pipe", "pipe"], timeout: 5_000 },
   );
   expect(out.error).toBeUndefined();
   expect(out.status).toBeGreaterThan(0);
   expect(out.stdout.length).toBe(0);
+  expect(out.stderr.toString()).toContain("Invalid executor installation");
   expect(existsSync(lock(copy.id))).toBe(false);
 });
 
