@@ -276,6 +276,8 @@ importers:
         specifier: ^17.0.33
         version: 17.0.35
 
+  packages/ohbaby-exec: {}
+
   packages/ohbaby-llm:
     dependencies:
       '@anthropic-ai/sdk':

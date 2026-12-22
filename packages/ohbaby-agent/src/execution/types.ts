@@ -176,12 +176,26 @@ export interface LocalProcessIdentity {
   readonly pgid: number | null;
   readIdentity(): Promise<ProcessIdentity>;
 }
+export interface ProcessCleanup {
+  readonly cleanup: StopResult["status"];
+  readonly terminatedChildren?: boolean;
+}
+export interface ProcessCloseInfo extends ProcessCleanup {
+  readonly outputComplete: boolean;
+  readonly outcomeUnknown: boolean;
+}
 export interface ProcessEvents {
   stdout(chunk: Uint8Array): void;
   stderr(chunk: Uint8Array): void;
   error(error: Error, source: "spawn" | "stdin" | "stdout" | "stderr"): void;
   exit(code: number | null, signal: string | null): void;
-  close(code: number | null, signal: string | null): void;
+  close(
+    code: number | null,
+    signal: string | null,
+    info?: ProcessCloseInfo,
+  ): void;
+  /** A remote cleanup receipt arrived after the local close deadline. */
+  cleanup?(info: ProcessCleanup): void;
 }
 export interface ProcessHandle {
   readonly local?: LocalProcessIdentity;
@@ -193,6 +207,8 @@ export interface ProcessHandle {
   probeTree(): ProcessTreeState;
 }
 export interface WorkspaceProcess {
+  /** Undefined for a host-selected shell, null when the target has no shell. */
+  readonly shellPath?: string | null;
   readonly readGit?: import("../sandbox/git.js").GitReader;
   spawn(input: PreparedCommand): ProcessHandle;
 }
