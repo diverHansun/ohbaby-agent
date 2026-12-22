@@ -203,8 +203,12 @@ fn either_linux_process_keeps_the_usage_lock_alone() {
         let workers = fs::read_to_string(format!("/proc/{parent}/task/{parent}/children")).unwrap();
         let worker = workers.trim().parse::<i32>().unwrap();
         if kill_supervisor {
+            // Child::wait closes the piped stdin, which would also stop the
+            // surviving worker. Keep it open through the lock assertion.
+            let _input = child.stdin.take().unwrap();
             child.kill().unwrap();
             child.wait().unwrap();
+            assert!(has_open(worker as u32, &lock(root, A)));
             assert!(in_use(&lock(root, A)));
             assert_eq!(unsafe { libc::kill(worker, libc::SIGKILL) }, 0);
         } else {
