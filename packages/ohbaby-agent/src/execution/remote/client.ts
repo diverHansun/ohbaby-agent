@@ -1,0 +1,519 @@
+import type { Readable, Writable } from "node:stream";
+import {
+  encodeFrame,
+  ExecError,
+  type ExecInfo,
+  type ExpectedTarget,
+  type Fields,
+  FrameDecoder,
+  type Reply,
+  ResponseState,
+  SEND_BYTES,
+  validateHello,
+} from "./protocol.js";
+
+export { ExecError, type ExecInfo } from "./protocol.js";
+
+export interface ExecChannel {
+  readable: Readable;
+  writable: Writable;
+  /** Process exit can precede the final bytes on readable. */
+  exited?: Promise<unknown>;
+  close?(): void | Promise<void>;
+}
+
+export interface ExecClientOptions extends ExpectedTarget {
+  handshakeTimeoutMs?: number;
+  closeTimeoutMs?: number;
+  check?(): void;
+}
+
+export interface ExecRequestOptions {
+  signal?: AbortSignal;
+  /** Retiring this binding must not stop an already dispatched command. */
+  revoked?: AbortSignal;
+  check?(): void;
+  onEvent?(kind: string, data: Fields): void;
+  upload?: Uint8Array;
+}
+
+interface Pending {
+  id: number;
+  op: string;
+  frame?: Buffer;
+  options: Omit<ExecRequestOptions, "upload">;
+  upload?: Uint8Array;
+  size?: number;
+  sentBytes: number;
+  acknowledged: number;
+  cancelled?: boolean;
+  callbackError?: Error;
+  response: ResponseState;
+  dispose(): void;
+  resolve(value: Fields): void;
+  reject(error: Error): void;
+}
+
+// One encoded request per slot, plus one active write. Uploads are encoded
+// only as the channel accepts them, never copied into an outbound frame queue.
+const MAX_PENDING = 32;
+const MAX_CHUNK = 48 * 1024 - 256; // Leave room for the JSON envelope after Base64.
+const lost = (): ExecError =>
+  new ExecError("DISCONNECTED", "Execution channel closed");
+
+export class ExecClient {
+  private readonly decoder = new FrameDecoder();
+  private readonly pending = new Map<number, Pending>();
+  private readonly cancels = new Set<number>();
+  private nextId = 1;
+  private writing = false;
+  private draining = false;
+  private stopped = false;
+  private loss?: ExecError;
+  private deadline?: NodeJS.Timeout;
+  private heartbeat?: NodeJS.Timeout;
+  private lastReceived = 0;
+  private lastSent = 0;
+  private pingDue = false;
+  private hello?: ExecInfo;
+  private resolveClosed!: () => void;
+  readonly closed = new Promise<void>((resolve) => {
+    this.resolveClosed = resolve;
+  });
+
+  private constructor(
+    private readonly channel: ExecChannel,
+    private readonly options: ExecClientOptions,
+  ) {}
+
+  static async connect(
+    channel: ExecChannel,
+    options: ExecClientOptions,
+  ): Promise<ExecClient> {
+    const client = new ExecClient(channel, options);
+    const timeout = options.handshakeTimeoutMs ?? 10_000;
+    const timer = setTimeout(() => {
+      client.finish(new ExecError("TIMEOUT", "Executor handshake timed out"));
+    }, timeout);
+    try {
+      channel.readable
+        .on("error", client.onEnd)
+        .on("end", client.onEnd)
+        .on("close", client.onEnd)
+        .on("data", client.onData);
+      channel.writable.on("error", client.onExit).on("close", client.onExit);
+      void channel.exited?.then(client.onExit, client.onExit);
+      if (
+        channel.readable.destroyed ||
+        !channel.writable.writable ||
+        client.stopped
+      )
+        throw lost();
+      if (timeout <= 0)
+        throw new ExecError("TIMEOUT", "Executor handshake timed out");
+      await client.enqueue("hello", { protocol: 1 }, {});
+      if (client.loss) throw client.loss;
+      return client;
+    } catch (error) {
+      client.finish(lost());
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  get info(): ExecInfo {
+    if (!this.hello) throw lost();
+    return this.hello;
+  }
+
+  async request(
+    op: string,
+    params: Fields,
+    options: ExecRequestOptions = {},
+  ): Promise<Fields> {
+    if (this.draining || !this.canWrite()) throw lost();
+    if (op === "hello" || !this.info.capabilities.includes(op)) {
+      throw new ExecError(
+        "UNSUPPORTED",
+        "Executor does not support this operation",
+      );
+    }
+    if (
+      this.pending.size >= MAX_PENDING ||
+      !Number.isSafeInteger(this.nextId)
+    ) {
+      throw new ExecError("BUSY", "Too many outstanding execution requests");
+    }
+    return this.enqueue(op, params, options);
+  }
+
+  private enqueue(
+    op: string,
+    params: Fields,
+    { upload, ...options }: ExecRequestOptions,
+  ): Promise<Fields> {
+    if (options.signal?.aborted || options.revoked?.aborted) {
+      throw new ExecError("CANCELLED", "Request cancelled before dispatch");
+    }
+    const id = this.nextId++;
+    const request = { type: "request", id, op, params };
+    let frame = encodeFrame(request);
+    const size = upload?.length;
+    if (op === "fs.writeAtomic") {
+      if (
+        !upload ||
+        params.sizeBytes !== upload.length ||
+        params.base64 !== undefined
+      ) {
+        throw new ExecError("EINVAL", "Invalid upload");
+      }
+      if (frame.length + 12 + Math.ceil(upload.length / 3) * 4 <= SEND_BYTES) {
+        frame = encodeFrame({
+          ...request,
+          params: { ...params, base64: Buffer.from(upload).toString("base64") },
+        });
+        upload = undefined;
+      } else if (!upload.length) {
+        throw new ExecError(
+          "LIMIT_EXCEEDED",
+          "Empty upload exceeds the frame budget",
+        );
+      }
+    } else if (upload) {
+      throw new ExecError("EINVAL", "Unexpected upload");
+    }
+
+    return new Promise<Fields>((resolve, reject) => {
+      const abort = (): void => {
+        this.cancel(entry);
+      };
+      const revoke = (): void => {
+        if (entry.frame || entry.upload) this.cancel(entry);
+      };
+      const entry: Pending = {
+        id,
+        op,
+        frame,
+        options,
+        upload,
+        size,
+        sentBytes: 0,
+        acknowledged: 0,
+        response: new ResponseState(op, params.mode),
+        resolve,
+        reject,
+        dispose() {
+          options.signal?.removeEventListener("abort", abort);
+          options.revoked?.removeEventListener("abort", revoke);
+        },
+      };
+      this.pending.set(id, entry);
+      options.signal?.addEventListener("abort", abort, { once: true });
+      options.revoked?.addEventListener("abort", revoke, { once: true });
+      this.pump();
+    });
+  }
+
+  private remove(p: Pending): void {
+    this.pending.delete(p.id);
+    this.cancels.delete(p.id);
+    p.dispose();
+  }
+
+  private cancel(p: Pending, error?: Error): void {
+    if (p.cancelled || !this.pending.has(p.id)) return;
+    p.cancelled = true;
+    p.upload = undefined;
+    if (p.frame) {
+      this.remove(p);
+      p.reject(
+        error ??
+          new ExecError("CANCELLED", "Request cancelled before dispatch"),
+      );
+    } else {
+      this.cancels.add(p.id);
+      this.pump();
+    }
+  }
+
+  private canWrite(): boolean {
+    return !this.loss && this.channel.writable.writable;
+  }
+
+  private pump(): void {
+    if (this.writing || !this.canWrite()) return;
+    this.writing = true;
+    try {
+      const cancel = this.cancels.values().next().value;
+      if (cancel !== undefined) {
+        this.cancels.delete(cancel);
+        this.write(encodeFrame({ type: "cancel", id: cancel }));
+        return;
+      }
+      if (this.pingDue) {
+        this.pingDue = false;
+        this.write(encodeFrame({ type: "ping" }));
+        return;
+      }
+      const outstanding = [...this.pending.values()];
+      const p =
+        outstanding.find((p) => p.frame) ??
+        outstanding.find(
+          (p) =>
+            p.upload &&
+            p.sentBytes - p.acknowledged < (this.info.writeWindowBytes ?? 0),
+        );
+      if (!p) {
+        this.writing = false;
+        if (this.draining && !this.pending.size) this.endInput();
+        return;
+      }
+
+      try {
+        if (p.id !== 1) this.options.check?.();
+        p.options.check?.();
+      } catch (err) {
+        this.cancel(
+          p,
+          err instanceof Error
+            ? err
+            : new ExecError("CANCELLED", "Authority revoked"),
+        );
+      }
+      if (p.cancelled || !this.pending.has(p.id) || !this.canWrite()) {
+        this.writing = false;
+        this.pump();
+        return;
+      }
+      // Record progress *before* handing bytes to the transport. The peer can
+      // reply even while the transport's write callback is still blocked.
+      if (p.frame) {
+        const frame = p.frame;
+        p.frame = undefined;
+        if (!p.upload) p.sentBytes = p.size ?? 0;
+        this.write(frame);
+      } else if (p.upload) {
+        const offset = p.sentBytes;
+        const credit =
+          (this.info.writeWindowBytes ?? 0) - (offset - p.acknowledged);
+        const block = p.upload.subarray(
+          offset,
+          offset + Math.min(credit, MAX_CHUNK),
+        );
+        const frame = encodeFrame({
+          type: "event",
+          id: p.id,
+          kind: "writeChunk",
+          data: { offset, base64: Buffer.from(block).toString("base64") },
+        });
+        p.sentBytes += block.length;
+        if (p.sentBytes === p.size) p.upload = undefined;
+        // Rotate bulk transfers, keeping the unsent requests in ID order.
+        this.pending.delete(p.id);
+        this.pending.set(p.id, p);
+        this.write(frame);
+      }
+    } catch {
+      this.onExit();
+    }
+  }
+
+  private write(frame: Buffer): void {
+    this.lastSent = performance.now();
+    this.channel.writable.write(frame, (err) => {
+      this.writing = false;
+      if (err) this.onExit();
+      else this.pump();
+    });
+  }
+
+  private readonly onData = (chunk: Uint8Array): void => {
+    try {
+      this.decoder.push(chunk, (reply) => {
+        this.receive(reply);
+      });
+    } catch (error) {
+      this.finish(
+        error instanceof ExecError
+          ? error
+          : new ExecError("PROTOCOL_ERROR", "Malformed executor reply"),
+      );
+    }
+  };
+
+  private receive(msg: Reply): void {
+    this.lastReceived = performance.now();
+    if (msg.type === "ping") {
+      if (!this.hello) this.protocolError("Heartbeat before handshake");
+      return;
+    }
+    const p = this.pending.get(msg.id);
+    if (!p || p.frame) this.protocolError("Unexpected reply ID");
+
+    if (msg.type === "event") {
+      const { kind, data } = msg;
+      if (p.op === "fs.writeAtomic" && kind === "writeProgress") {
+        const n = data.writtenBytes;
+        if (
+          typeof n !== "number" ||
+          !Number.isSafeInteger(n) ||
+          n < p.acknowledged ||
+          n > p.sentBytes
+        ) {
+          this.protocolError("Invalid write progress");
+        }
+        p.acknowledged = n;
+      } else {
+        p.response.event(kind, data);
+      }
+      try {
+        p.options.onEvent?.(kind, data);
+      } catch {
+        p.options.onEvent = undefined;
+        p.callbackError = new ExecError(
+          "CALLBACK_ERROR",
+          "Execution event handler failed",
+          true,
+          p.op === "exec",
+        );
+        this.cancel(p);
+      }
+      this.pump();
+      return;
+    }
+
+    let error: Error | undefined;
+    if (msg.type === "error") {
+      if (
+        msg.code === "PROTOCOL_MISMATCH" &&
+        (p.id !== 1 || !msg.protocol || msg.protocol === 1)
+      ) {
+        this.protocolError("Invalid protocol mismatch");
+      }
+      error = new ExecError(
+        msg.code,
+        msg.message,
+        true,
+        false,
+        msg.path,
+        msg.syscall,
+        msg.protocol,
+      );
+    } else if (p.id === 1) {
+      this.hello = validateHello(msg.value, this.options);
+      this.lastSent = this.lastReceived;
+      this.tick();
+    } else {
+      p.response.result(msg.value);
+      if (
+        p.size !== undefined &&
+        (p.sentBytes !== p.size || msg.value.sizeBytes !== p.size)
+      ) {
+        this.protocolError("Incomplete write receipt");
+      }
+    }
+    this.remove(p);
+    if (p.callbackError) p.reject(p.callbackError);
+    else if (msg.type === "result") p.resolve(msg.value);
+    else if (error) p.reject(error);
+    this.pump();
+  }
+
+  private readonly tick = (): void => {
+    if (this.loss || this.stopped) return;
+    const now = performance.now();
+    const t = this.info.heartbeatMs;
+    const remaining = 3 * t - (now - this.lastReceived);
+    if (remaining <= 0) {
+      this.beginDrain(new ExecError("TIMEOUT", "Executor heartbeat expired"));
+      return;
+    }
+    if (now - this.lastSent >= t) {
+      this.pingDue = true;
+      this.pump();
+    }
+    const next = this.pingDue ? t : t - (now - this.lastSent);
+    this.heartbeat = setTimeout(
+      this.tick,
+      Math.max(1, Math.ceil(Math.min(remaining, next))),
+    );
+  };
+
+  protocolError(message: string): never {
+    const err = new ExecError("PROTOCOL_ERROR", message);
+    this.finish(err);
+    throw err;
+  }
+
+  /** Wait for outstanding receipts before closing stdin, under a single deadline. */
+  close(): Promise<void> {
+    this.beginDrain();
+    return this.closed;
+  }
+
+  private readonly onExit = (): void => {
+    this.beginDrain(lost());
+  };
+  private readonly onEnd = (): void => {
+    this.finish(this.loss ?? lost());
+  };
+
+  private endInput(): void {
+    clearTimeout(this.heartbeat);
+    if (this.channel.writable.writable) this.channel.writable.end();
+  }
+
+  private beginDrain(failure?: ExecError): void {
+    if (this.stopped) return;
+    this.draining = true;
+    this.loss ??= failure;
+    this.limitClose();
+    for (const p of this.pending.values()) {
+      if (p.frame) this.cancel(p, this.loss ?? lost());
+    }
+    if (this.loss || !this.pending.size) this.endInput();
+  }
+
+  private limitClose(): void {
+    this.deadline ??= setTimeout(() => {
+      this.onEnd();
+      this.resolveClosed();
+    }, this.options.closeTimeoutMs ?? 2000);
+  }
+
+  private finish(failure: ExecError): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.loss = failure;
+    clearTimeout(this.heartbeat);
+    for (const p of this.pending.values()) {
+      this.remove(p);
+      const sent = !p.frame;
+      const unknown =
+        sent &&
+        (p.op === "exec" ||
+          p.op === "fs.mkdir" ||
+          (p.size !== undefined && p.sentBytes === p.size));
+      p.reject(new ExecError(failure.code, failure.message, sent, unknown));
+    }
+
+    const { readable, writable } = this.channel;
+    readable
+      .off("data", this.onData)
+      .off("end", this.onEnd)
+      .off("close", this.onEnd)
+      .off("error", this.onEnd);
+    writable.off("error", this.onExit).off("close", this.onExit);
+    readable.destroy();
+    writable.destroy();
+    this.limitClose();
+    void Promise.resolve()
+      .then(() => this.channel.close?.())
+      .catch(() => undefined)
+      .then(() => {
+        clearTimeout(this.deadline);
+        this.resolveClosed();
+      });
+  }
+}
