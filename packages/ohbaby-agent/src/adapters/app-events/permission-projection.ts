@@ -1,3 +1,4 @@
+import { simpleSshTarget } from "../../shell/ssh-hints.js";
 import { UI_PERMISSION_CHOICES } from "ohbaby-sdk";
 import { randomUUID } from "node:crypto";
 import type {
@@ -32,6 +33,11 @@ export function toUiPermissionRequest(input: {
   // createInfo stores the tool's own params; the pattern may be a shortened rule.
   const params = info.metadata.params as Record<string, unknown> | undefined;
   const command = info.type === "bash" ? params?.command : undefined;
+  const target = simpleSshTarget(command);
+  const summary =
+    typeof info.metadata.summary === "string" && info.metadata.summary
+      ? info.metadata.summary
+      : info.pattern;
   const commandDescription =
     info.type === "bash" && typeof params?.description === "string"
       ? params.description.trim()
@@ -40,10 +46,7 @@ export function toUiPermissionRequest(input: {
     choices: allowAlways
       ? UI_PERMISSION_CHOICES.rememberable
       : UI_PERMISSION_CHOICES.once,
-    description:
-      typeof info.metadata.summary === "string" && info.metadata.summary
-        ? info.metadata.summary
-        : info.pattern,
+    description: target ? `${summary}\nSSH target: ${target}` : summary,
     ...(typeof command === "string" ? { command } : {}),
     ...(typeof command === "string" && commandDescription !== ""
       ? { commandDescription }

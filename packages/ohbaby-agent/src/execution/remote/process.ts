@@ -1,0 +1,220 @@
+import type { RemoteBinding } from "./environment.js";
+import type {
+  PreparedCommand,
+  ProcessCleanup,
+  ProcessEvents,
+  ProcessHandle,
+  StopResult,
+  WorkspaceProcess,
+} from "../types.js";
+import { ExecError, type ExecClient } from "./client.js";
+
+// Stopping a job and draining its final output have separate deadlines.
+const STOP_WAIT_MS = 1_200;
+const CLOSE_WAIT_MS = 5_000;
+
+type Client = Pick<ExecClient, "request"> & {
+  readonly info: Pick<ExecClient["info"], "shellPath">;
+};
+
+type Binding = Pick<RemoteBinding, "root" | "revoked" | "check">;
+
+export function remoteProcess(
+  client: Client,
+  binding: Binding,
+): WorkspaceProcess {
+  return {
+    shellPath: client.info.shellPath,
+    spawn: (input) => spawn(client, binding, input),
+  };
+}
+
+function spawn(
+  client: Client,
+  { root, revoked, check }: Binding,
+  input: PreparedCommand,
+): ProcessHandle {
+  const command = {
+    root,
+    file: input.file,
+    args: [...input.args],
+    cwd: input.cwd,
+    env: Object.fromEntries(
+      Object.entries(input.env).map(([key, value]) => [key, value ?? null]),
+    ),
+  };
+  const controller = new AbortController();
+  let observer: ProcessEvents | undefined;
+  let exitCode: number | null = null;
+  let signal: string | null = null;
+  let outputComplete: boolean | undefined;
+  let discardOutput = false;
+  let closed = false;
+  let cleanup: StopResult | undefined;
+  let closeTimer: NodeJS.Timeout | undefined;
+  let stopping: Promise<StopResult> | undefined;
+  let settleStop: ((result: StopResult) => void) | undefined;
+
+  function notify(callback: (events: ProcessEvents) => void): void {
+    if (!observer) return;
+    try {
+      callback(observer);
+    } catch {
+      // An observer cannot veto process cleanup or throw from a timer.
+    }
+  }
+
+  function close(info: ProcessCleanup, refused = false): void {
+    closed = true;
+    notify((events) => {
+      events.close(exitCode, signal, {
+        ...info,
+        outputComplete: !discardOutput && outputComplete === true,
+        outcomeUnknown: !refused && exitCode === null && signal === null,
+      });
+    });
+  }
+
+  function waitForClose(): void {
+    // The client still owns the request after the caller's wait expires.
+    closeTimer ??= setTimeout(() => {
+      close({ cleanup: "unconfirmed" });
+    }, CLOSE_WAIT_MS);
+    closeTimer.unref();
+  }
+
+  function finish(info: ProcessCleanup, refused = false): void {
+    clearTimeout(closeTimer);
+    cleanup = { status: info.cleanup };
+    settleStop?.(cleanup);
+    if (!closed) close(info, refused);
+    else if (
+      info.cleanup === "confirmed" ||
+      info.terminatedChildren !== undefined
+    ) {
+      notify((events) => {
+        events.cleanup?.(info);
+      });
+    }
+  }
+
+  function stop(): Promise<StopResult> {
+    if (cleanup) return Promise.resolve(cleanup);
+    if (!observer) {
+      cleanup = { status: "confirmed" };
+      return Promise.resolve(cleanup);
+    }
+    if (stopping) return stopping;
+    stopping = new Promise<StopResult>((resolve) => {
+      const timer = setTimeout(() => {
+        resolve({ status: "unconfirmed", reason: "observation-expired" });
+      }, STOP_WAIT_MS);
+      timer.unref();
+      settleStop = (result): void => {
+        clearTimeout(timer);
+        resolve(result);
+      };
+    });
+    waitForClose();
+    controller.abort();
+    return stopping;
+  }
+
+  // Client validation guarantees the payload types and event order.
+  function onEvent(kind: string, data: Record<string, unknown>): void {
+    if (closed) return;
+    closeTimer?.refresh();
+    switch (kind) {
+      case "stdout":
+      case "stderr":
+        if (discardOutput) return;
+        try {
+          observer?.[kind](Buffer.from(data.base64 as string, "base64"));
+        } catch (error) {
+          discardOutput = true;
+          void stop();
+          notify((events) => {
+            events.error(
+              error instanceof Error ? error : new Error(String(error)),
+              kind,
+            );
+          });
+        }
+        break;
+      case "exit":
+        exitCode = data.exitCode as number | null;
+        signal = data.signal as string | null;
+        waitForClose();
+        notify((events) => {
+          events.exit(exitCode, signal);
+        });
+        break;
+      case "outputClosed":
+        // A command can close both pipes and keep running.
+        outputComplete = data.outputComplete === true;
+        break;
+    }
+  }
+
+  async function run(): Promise<void> {
+    let result: Record<string, unknown>;
+    try {
+      result = await client.request("exec", command, {
+        signal: controller.signal,
+        revoked,
+        check,
+        onEvent,
+      });
+    } catch (error) {
+      if (error instanceof ExecError && error.outcomeUnknown) {
+        finish({ cleanup: "unconfirmed" });
+      } else {
+        if (
+          !closed &&
+          !(
+            controller.signal.aborted &&
+            error instanceof ExecError &&
+            error.code === "CANCELLED"
+          )
+        ) {
+          notify((events) => {
+            events.error(
+              error instanceof Error ? error : new Error(String(error)),
+              "spawn",
+            );
+          });
+        }
+        finish({ cleanup: "confirmed" }, true);
+      }
+      return;
+    }
+    finish({
+      cleanup: result.cleanup as ProcessCleanup["cleanup"],
+      terminatedChildren: result.terminatedChildren as boolean,
+    });
+  }
+
+  return {
+    observe(events): void {
+      if (observer) throw new Error("Process already has an observer");
+      for (const key of [
+        "stdout",
+        "stderr",
+        "error",
+        "exit",
+        "close",
+      ] as const) {
+        if (typeof events[key] !== "function")
+          throw new TypeError("Invalid process observer");
+      }
+      observer = events;
+      if (cleanup) close({ cleanup: cleanup.status }, true);
+      else void run();
+    },
+    closeOutput(): void {
+      if (outputComplete === undefined) discardOutput = true;
+    },
+    stop,
+    probeTree: () => (cleanup?.status === "confirmed" ? "stopped" : "unknown"),
+  };
+}

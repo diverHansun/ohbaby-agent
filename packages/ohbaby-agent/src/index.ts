@@ -179,6 +179,7 @@ export * from "./runtime/prompt-scheduler/index.js";
 export { SessionRunBusyError } from "./runtime/run-ledger/index.js";
 export * from "./sandbox/index.js";
 export * from "./shell/index.js";
+export * as Ssh from "./execution/ssh/index.js";
 export * from "./snapshot/index.js";
 export { getAgentPackageVersion } from "./package-version.js";
 export {

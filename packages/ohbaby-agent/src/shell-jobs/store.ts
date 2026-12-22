@@ -72,6 +72,8 @@ export interface ShellJobRecord {
   readonly outputTail: string | null;
   readonly outputCheckpointAt: number | null;
   readonly outputComplete: boolean | null;
+  /** Signalled remaining children after the main process exited. Cleanup may still be unconfirmed. */
+  readonly terminatedChildren: boolean;
   readonly cleanup: ShellJobCleanup | null;
   readonly trackingReleasedAt: number | null;
   readonly noticeState: "pending" | "accepted" | "suppressed" | null;
@@ -577,6 +579,7 @@ function fromRow(row: Record<string, unknown>): ShellJobRecord {
   const record: Record<string, unknown> = {};
   for (const key of keys) record[key] = row[columns[key]];
   record.outputTruncated = Boolean(record.outputTruncated);
+  record.terminatedChildren = Boolean(record.terminatedChildren);
   if (record.outputComplete !== null)
     record.outputComplete = Boolean(record.outputComplete);
   return record as unknown as ShellJobRecord;

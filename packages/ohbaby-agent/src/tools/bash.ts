@@ -260,23 +260,25 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
   }
 
   const routingDescription = [
-    "Use bash for builds, tests, git, package managers, scripts, output pipelines (| grep, | tail, wc -l, sort | uniq -c, du), binary/non-UTF-8 files, or when dedicated tools cannot do the job or the user asks for shell.",
-    "For file operations, read offers line numbers and pagination; shell reads can also provide editing context. Other dedicated tools: list (ls), glob (find, ls -R), grep (grep, rg), write/edit (echo >, cat <<EOF, sed -i).",
-    "Run independent lookups as parallel dedicated-tool calls; use && only for dependent commands.",
+    "Use bash for builds, tests, git, package managers, scripts, pipelines (| grep, | tail, wc -l), binary/non-UTF-8 files, explicit shell requests or gaps in dedicated tools.",
+    "For files prefer read (line numbers, pagination), list, glob, grep and write/edit. Shell reads also provide editing context. Parallelize independent lookups with dedicated tools. Use && for dependencies.",
+    "When the main process exits, the tool tries to stop managed child processes. Verify service availability.",
+    "For SSH, use non-interactive login, include a remote command and set a timeout. Stopping local ssh does not confirm remote termination. Check remote state before retrying.",
   ].join("\n");
 
   function describe(canManageBackground: boolean): string {
-    const interpreterIntro = `Run a shell command using ${interpreterDescription} in the execution workspace.`;
-    const executionNote = `${dialectNote ? `${dialectNote} ` : ""}Commands execute unchanged with no interpreter fallback after preparation. On Windows, select Git Bash only with a usable native full SHELL path. WSL launchers are unsupported.`;
+    const interpreterIntro = `Run a command with ${interpreterDescription} in the execution workspace.`;
+    const executionNote = `${dialectNote ? `${dialectNote} ` : ""}Commands run unchanged without interpreter fallback. Windows Git Bash needs a full native SHELL path. WSL launchers are unsupported.`;
     const commandDescription = `${interpreterIntro}\n${routingDescription}\n${executionNote}`;
-    const foregroundTimeout = `For pure foreground execution, timeout defaults to ${String(DEFAULT_FOREGROUND_TIMEOUT_MS)}ms and has a maximum of ${String(MAX_FOREGROUND_TIMEOUT_MS)}ms.`;
+    const foregroundTimeout = `Foreground-only timeout defaults to ${String(DEFAULT_FOREGROUND_TIMEOUT_MS)}ms, max ${String(MAX_FOREGROUND_TIMEOUT_MS)}ms.`;
     if (!canManageBackground)
-      return `${commandDescription} This role can only run foreground commands. Background task management is unavailable. Omit run_in_background, auto_background and wait_ms. ${foregroundTimeout}`;
-    const backgroundDescription = `Set run_in_background=true to start a background job immediately. Completion is reported automatically. Do not poll or sleep for completion. Use task with action=list to find your jobs, action=output to read or wait for a result, and action=stop to stop one. Background jobs end when their managing service stops.`;
+      return `${commandDescription} This role can only run foreground commands. Omit run_in_background, auto_background and wait_ms. ${foregroundTimeout}`;
+    const backgroundDescription =
+      "Use run_in_background=true for immediate background jobs. Keep services in the foreground within the job. Avoid detaching with nohup or a trailing &. Wait for completion notices without polling or sleeping. Use task actions list, output and stop. Jobs end when the managing service stops.";
     const automaticDescription = autoBackgroundEnabled
-      ? `By default, a foreground command still running after ${String(defaultWaitMs)}ms moves to the background and returns its job_id. Use wait_ms to set this wait for one call, or set auto_background=false for pure foreground execution. Omit both options when starting an explicit background job.`
+      ? `A command still running after ${String(defaultWaitMs)}ms moves to the background and returns job_id. Adjust wait_ms or set auto_background=false for foreground only. Omit both for explicit background jobs.`
       : "Automatic backgrounding is disabled. Omit wait_ms and leave auto_background unset or false.";
-    return `${commandDescription} ${backgroundDescription} ${automaticDescription} timeout is the process lifetime in milliseconds and its deadline stays fixed if the command moves to the background. Jobs allowed to run in the background have no default timeout and accept up to ${String(MAX_BACKGROUND_TIMEOUT_MS)}ms. ${foregroundTimeout}`;
+    return `${commandDescription} ${backgroundDescription} ${automaticDescription} timeout (ms) covers the process lifetime, including after backgrounding. Jobs that can run in the background have no default timeout, max ${String(MAX_BACKGROUND_TIMEOUT_MS)}ms. ${foregroundTimeout}`;
   }
 
   return withToolAdmission(

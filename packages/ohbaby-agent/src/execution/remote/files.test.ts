@@ -1,0 +1,286 @@
+import { expect, it, vi } from "vitest";
+import { MAX_READ_OUTPUT_BYTES } from "../../tools/utils/read-file-page.js";
+import { BinaryTextFileError } from "../../tools/utils/text-files.js";
+import type { FileVersion } from "../types.js";
+import { ExecError, type ExecClient } from "./client.js";
+import { remoteFiles } from "./files.js";
+
+const filePath = "/srv/project/file.txt";
+const binding = { root: "/srv/project", fsId: "ssh:pi" };
+const input = {
+  filePath,
+  offset: 1,
+  limit: 2,
+  signal: new AbortController().signal,
+};
+const version = (size: number): FileVersion => [
+  "1",
+  "42",
+  String(size),
+  "2200000",
+  "3000000",
+];
+
+class Fixture {
+  readonly request = vi.fn<ExecClient["request"]>();
+  readonly client = {
+    info: { platform: "linux", home: "/home/pi", caseSensitive: true } as const,
+    request: this.request,
+    protocolError(message: string): never {
+      throw new ExecError("PROTOCOL_ERROR", message);
+    },
+  };
+  readonly files = remoteFiles(this.client, binding);
+
+  reply(text: string, start = 0, end?: number, extra = {}): void {
+    const file = Buffer.from(text);
+    const slice = file.subarray(start, end);
+    this.request.mockImplementationOnce((_op, _args, options) => {
+      if (slice.length)
+        options?.onEvent?.("fileChunk", {
+          offset: start,
+          base64: slice.toString("base64"),
+        });
+      return Promise.resolve({
+        version: version(file.length),
+        startByte: start,
+        sizeBytes: slice.length,
+        eof: start + slice.length === file.length,
+        ...extra,
+      });
+    });
+  }
+}
+
+it("binds paths to each caller and uses the target's path rules", async () => {
+  const f = new Fixture();
+  const other = remoteFiles(f.client, { ...binding, root: "/srv/other" });
+  f.request.mockResolvedValue({ path: "/srv/project/target" });
+  expect(await f.files.realpath(filePath)).toBe("/srv/project/target");
+  await other.targetPath("/srv/other/missing");
+  await f.files.resourcePath(filePath);
+  await f.files.mkdir("/srv/project/sub", { recursive: true });
+  expect(
+    f.request.mock.calls.map(([op, args]) => [
+      op,
+      args.root,
+      args.mode,
+      args.recursive,
+    ]),
+  ).toEqual([
+    ["fs.path", binding.root, "realpath", undefined],
+    ["fs.path", "/srv/other", "targetPath", undefined],
+    ["fs.path", binding.root, "resourcePath", undefined],
+    ["fs.mkdir", binding.root, undefined, true],
+  ]);
+  expect(f.files.id).toBe(binding.fsId);
+  expect(f.files.paths).toEqual({
+    platform: "posix",
+    home: "/home/pi",
+    caseSensitive: true,
+  });
+  await expect(f.files.stat("relative")).rejects.toMatchObject({
+    code: "EINVAL",
+  });
+  expect(() => remoteFiles(f.client, { ...binding, fsId: "local" })).toThrow();
+  expect(f.request).toHaveBeenCalledTimes(4);
+});
+
+it("keeps Node error codes, file versions, and directory entries across batches", async () => {
+  const f = new Fixture();
+  f.request.mockRejectedValueOnce(
+    new ExecError("ENOENT", "missing", true, false, filePath, "stat"),
+  );
+  await expect(f.files.stat(filePath)).rejects.toMatchObject({
+    code: "ENOENT",
+    path: filePath,
+    syscall: "stat",
+  });
+  f.request.mockResolvedValueOnce({ kind: "symlink", version: version(3) });
+  const info = await f.files.stat(filePath, { noFollow: true });
+  expect(f.request.mock.calls[1][1]).toMatchObject({ noFollow: true });
+  expect(info).toMatchObject({
+    dev: 1,
+    ino: 42,
+    size: 3,
+    mtimeMs: 2.2,
+    version: version(3),
+  });
+  expect(info.isSymbolicLink()).toBe(true);
+  f.request.mockImplementationOnce((_op, _params, options) => {
+    for (const kind of ["directory", "file"])
+      options?.onEvent?.("entries", { entries: [{ kind, name: kind }] });
+    return Promise.resolve({ count: 2 });
+  });
+  const [dir, file] = await f.files.readdir(binding.root);
+  expect(dir.isDirectory()).toBe(true);
+  expect(file.isFile()).toBe(true);
+});
+
+it("resumes CRLF pages only on the same target, canonical key and version", async () => {
+  const f = new Fixture();
+  const text = "\uFEFFalpha\r\nbeta\r\ngamma";
+  const offset = Buffer.byteLength("\uFEFFalpha\r\nbeta\r\n");
+  f.reply(text, 0, offset);
+  const first = await f.files.readPage(input);
+  expect(first.output).toContain("1: alpha\n2: beta\n");
+  expect(first.metadata).toMatchObject({
+    nextOffset: 3,
+    lineEnding: "CRLF",
+    hasMore: true,
+  });
+  const resume = { ...input, cursor: first.metadata.nextCursor as string };
+  const other = remoteFiles(f.client, { ...binding, fsId: "ssh:desktop" });
+  await expect(other.readPage(resume)).rejects.toThrow(/Invalid Read cursor/u);
+  await expect(
+    f.files.readPage({ ...resume, filePath: "/srv/project/other" }),
+  ).rejects.toThrow(/Invalid Read cursor/u);
+  await expect(
+    f.files.readPage({ ...resume, cursor: resume.cursor + "=" }),
+  ).rejects.toThrow(/Invalid Read cursor/u);
+  expect(f.request).toHaveBeenCalledOnce();
+  f.reply(text, offset);
+  const next = await remoteFiles(f.client, binding).readPage(resume);
+  expect(f.request.mock.calls[1][1]).toMatchObject({
+    offset,
+    partial: false,
+    expected: first.version,
+  });
+  expect(next.output).toBe("3: gamma");
+  expect(next.metadata).toMatchObject({ lineCount: 3, hasMore: false });
+  f.reply(text + "!", offset);
+  await expect(f.files.readPage(resume)).rejects.toMatchObject({
+    code: "VERSION_CONFLICT",
+  });
+});
+
+it("charges line labels against the byte budget without splitting UTF-8 or skipping bytes", async () => {
+  const f = new Fixture();
+  const long = "🧪".repeat(15_000);
+  const text = long + "\r\n尾";
+  f.reply(text, 0, MAX_READ_OUTPUT_BYTES);
+  const first = await f.files.readPage(input);
+  const shown = first.output.split("\n")[0].slice(3);
+  const offset = Buffer.byteLength(shown);
+  expect(Buffer.byteLength(first.output)).toBeLessThanOrEqual(
+    MAX_READ_OUTPUT_BYTES,
+  );
+  expect(first.metadata.nextOffset).toBe(1);
+  f.reply(text, offset);
+  const rest = await f.files.readPage({
+    ...input,
+    cursor: first.metadata.nextCursor as string,
+  });
+  expect(f.request.mock.calls[1][1]).toMatchObject({ offset, partial: true });
+  expect(rest.output).toBe(`1 [continued]: ${long.slice(shown.length)}\n2: 尾`);
+  expect(rest.metadata).toMatchObject({ shownLineCount: 2, lineCount: 2 });
+});
+
+it("records empty and BOM-only files but not a skipped range beyond EOF", async () => {
+  const f = new Fixture();
+  for (const text of ["", "\uFEFF"]) {
+    f.reply(text);
+    const page = await f.files.readPage(input);
+    expect(page.output).toBe("");
+    expect(page.version).toEqual(version(Buffer.byteLength(text)));
+    expect(page.metadata.lineCount).toBe(0);
+  }
+  f.reply("hi", 2, 2, { lineCount: 1 });
+  const page = await f.files.readPage({ ...input, offset: 10 });
+  expect(page.version).toBeUndefined();
+  expect(page.metadata.lineCount).toBe(1);
+});
+
+it("checks size, identity and completeness before delivering a bounded read", async () => {
+  const f = new Fixture();
+  const request = {
+    filePath,
+    limit: 3,
+    label: "Edit original",
+    noFollow: true,
+    expectedDeviceInode: { dev: 1, ino: 42 },
+  };
+  f.reply("a\0b");
+  expect(
+    await f.files.readBounded({ ...request, expected: version(3) }),
+  ).toEqual(Buffer.from("a\0b"));
+  expect(f.request.mock.calls[0][1]).toMatchObject({
+    mode: "bytes",
+    noFollow: true,
+    expected: version(3),
+    expectedDeviceInode: { dev: "1", ino: "42" },
+  });
+  f.reply("abcd", 0, 3);
+  await expect(f.files.readBounded(request)).rejects.toThrow(
+    /Edit original budget exceeded/u,
+  );
+  f.reply("abc", 0, 2);
+  await expect(f.files.readBounded(request)).rejects.toMatchObject({
+    code: "PROTOCOL_ERROR",
+  });
+  await expect(
+    f.files.readBounded({
+      ...request,
+      expectedDeviceInode: { dev: 1, ino: 2 ** 54 },
+    }),
+  ).rejects.toMatchObject({ code: "EINVAL" });
+});
+
+it("keeps BOM bytes in a write preview and honors a fully scanned omitted preview", async () => {
+  const f = new Fixture();
+  const text = "\uFEFFtext";
+  f.reply(text, 0, undefined, { bom: true });
+  expect(
+    await f.files.readWriteTarget({ filePath, previewBudget: 7 }),
+  ).toMatchObject({
+    bom: true,
+    previewText: text,
+    version: version(7),
+  });
+  f.reply(text, 0, 0, { bom: true, eof: true });
+  const target = await f.files.readWriteTarget({ filePath, previewBudget: 6 });
+  expect(target.previewText).toBeUndefined();
+  expect(target.bom).toBe(true);
+  f.request.mockRejectedValueOnce(new ExecError("BINARY_FILE", "binary"));
+  await expect(
+    f.files.readWriteTarget({ filePath, previewBudget: 0 }),
+  ).rejects.toBeInstanceOf(BinaryTextFileError);
+});
+
+it("sends exact bytes and approval version, retaining commit warnings and ambiguous outcomes", async () => {
+  const f = new Fixture();
+  const previous = version(9);
+  f.request.mockResolvedValueOnce({
+    version: version(3),
+    sizeBytes: 3,
+    metadataWarning: "committed",
+  });
+  const result = await f.files.writeAtomic({
+    filePath,
+    content: "字",
+    previous,
+    mode: 0o600,
+  });
+  expect(f.request.mock.calls[0][1]).toMatchObject({
+    path: filePath,
+    previous,
+    mode: 0o600,
+    sizeBytes: 3,
+  });
+  expect(f.request.mock.calls[0][2]?.upload).toEqual(Buffer.from("字"));
+  expect(result).toEqual({
+    version: version(3),
+    sizeBytes: 3,
+    metadataWarning: "committed",
+  });
+  const lost = new ExecError("DISCONNECTED", "no receipt", true, true);
+  f.request.mockRejectedValueOnce(lost);
+  await expect(
+    f.files.writeAtomic({
+      filePath,
+      content: Buffer.alloc(0),
+      previous: undefined,
+    }),
+  ).rejects.toBe(lost);
+  expect(f.request).toHaveBeenCalledTimes(2);
+});

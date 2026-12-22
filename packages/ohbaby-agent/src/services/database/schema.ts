@@ -65,6 +65,7 @@ export const schema = {
     outputTail: "output_tail",
     outputCheckpointAt: "output_checkpoint_at",
     outputComplete: "output_complete",
+    terminatedChildren: "terminated_children",
     cleanup: "cleanup",
     trackingReleasedAt: "tracking_released_at",
     noticeState: "notice_state",

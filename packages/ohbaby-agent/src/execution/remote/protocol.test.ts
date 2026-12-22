@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest";
+import {
+  encodeFrame,
+  FrameDecoder,
+  ResponseState,
+  SEND_BYTES,
+  type Reply,
+} from "./protocol.js";
+
+function body(bytes: Uint8Array): Buffer {
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(bytes.length);
+  return Buffer.concat([header, bytes]);
+}
+
+describe("Exec wire frames", () => {
+  it("accepts fragmented UTF-8 and multiple coalesced replies", () => {
+    const decoder = new FrameDecoder();
+    const frames: Reply[] = [];
+    const message = { type: "result", id: 12, value: { path: "/π/猫" } };
+    const encoded = encodeFrame(message);
+    expect(encoded.readUInt32BE()).toBe(
+      Buffer.byteLength(JSON.stringify(message)),
+    );
+    for (const byte of encoded) {
+      decoder.push(Uint8Array.of(byte), (value) => {
+        frames.push(value);
+      });
+    }
+    decoder.push(
+      Buffer.concat([encodeFrame({ type: "ping" }), encoded]),
+      (value) => {
+        frames.push(value);
+      },
+    );
+    expect(frames).toEqual([message, { type: "ping" }, message]);
+  });
+
+  it("bounds outgoing frames including their headers, separately from the 1 MiB receive limit", () => {
+    const value = { type: "result", id: 1, value: { content: "" } };
+    const envelope = JSON.stringify(value).length;
+    value.value.content = "x".repeat(SEND_BYTES - envelope - 4);
+    expect(encodeFrame(value)).toHaveLength(SEND_BYTES);
+    value.value.content += "x";
+    expect(() => encodeFrame(value)).toThrow(/budget/);
+    value.value.content = "x".repeat(1024 * 1024 - envelope);
+    const decoder = new FrameDecoder();
+    decoder.push(body(Buffer.from(JSON.stringify(value))), (reply) => {
+      expect(reply).toEqual(value);
+    });
+    expect(() => {
+      decoder.push(Buffer.from([0, 16, 0, 1]), () => undefined);
+    }).toThrow();
+  });
+
+  it.each([
+    Buffer.alloc(4),
+    body(Buffer.from("{")),
+    body(Buffer.from("[1]")),
+    body(Buffer.from('{"type":"ping","id":2}')),
+    body(Buffer.from([0x22, 0xff, 0x22])),
+    encodeFrame({ type: "cancel", id: 2 }),
+    encodeFrame({ type: "result", id: Number.MAX_SAFE_INTEGER + 1, value: {} }),
+    encodeFrame({ type: "error", id: 0, code: "INVALID", message: "x" }),
+    encodeFrame({ type: "event", id: 1, kind: "stdout", data: [] }),
+  ])(
+    "rejects malformed or wrong-direction replies without scanning for another header %#",
+    (bad) => {
+      const frames: Reply[] = [];
+      expect(() => {
+        new FrameDecoder().push(
+          Buffer.concat([bad, encodeFrame({ type: "ping" })]),
+          (frame) => {
+            frames.push(frame);
+          },
+        );
+      }).toThrow();
+      expect(frames).toHaveLength(0);
+    },
+  );
+
+  it("requires contiguous chunks, a complete version and a matching byte count", () => {
+    const state = new ResponseState("fs.read", "bytes");
+    state.event("fileChunk", { offset: 42, base64: "YQ==" });
+    expect(() => {
+      state.event("fileChunk", { offset: 42, base64: "YQ==" });
+    }).toThrow();
+    expect(() => {
+      state.event("fileChunk", { offset: 43, base64: "YQ" });
+    }).toThrow();
+    const result = {
+      startByte: 42,
+      sizeBytes: 1,
+      eof: true,
+      version: ["1", "2", "43", "3", "4"],
+    };
+    expect(() => {
+      state.result({ ...result, version: [1, 2, 43, 3, 4] });
+    }).toThrow();
+    expect(() => {
+      state.result({ ...result, sizeBytes: 2 });
+    }).toThrow();
+    state.result(result);
+  });
+
+  it("checks command output and exit independently before the receipt", () => {
+    const state = new ResponseState("exec", undefined);
+    const exit = { exitCode: 1, signal: null };
+    const value = {
+      ...exit,
+      cleanup: "confirmed",
+      outputComplete: true,
+      terminatedChildren: false,
+    };
+    state.event("outputClosed", { outputComplete: true });
+    expect(() => {
+      state.event("stdout", { base64: "YQ==" });
+    }).toThrow();
+    expect(() => {
+      state.result(value);
+    }).toThrow();
+    state.event("exit", exit);
+    expect(() => {
+      state.event("exit", exit);
+    }).toThrow();
+    expect(() => {
+      state.result({ ...value, exitCode: 0 });
+    }).toThrow();
+    state.result(value);
+  });
+});

@@ -4,6 +4,7 @@ import type {
   ToolExecutionResult,
 } from "../core/tool-scheduler/index.js";
 import { withToolAdmission } from "../core/tool-scheduler/tool-admission.js";
+import { sshResultHint } from "../shell/ssh-hints.js";
 import { shellJobStatusLine, boundedText } from "../shell-jobs/notice.js";
 import {
   SHELL_JOB_STATUSES,
@@ -153,6 +154,10 @@ function snapshotResult(
         : null,
     cleanup: typeof meta.cleanup === "string" ? meta.cleanup : null,
   });
+  const hint =
+    meta.mode === "background"
+      ? sshResultHint(meta.command, snapshot, snapshot.output)
+      : "";
   const operation =
     action === "stop"
       ? meta.stopResult === "tracking_released"
@@ -175,7 +180,7 @@ function snapshotResult(
         : "Shell job";
   return {
     metadata: { ...meta, taskAction: action },
-    output: `${operation}${snapshot.jobId} (${boundedText(description, 256)}): ${line}\n${snapshot.output}`,
+    output: `${operation}${snapshot.jobId} (${boundedText(description, 256)}): ${line}\n${hint ? hint + "\n" : ""}${snapshot.output}`,
   };
 }
 

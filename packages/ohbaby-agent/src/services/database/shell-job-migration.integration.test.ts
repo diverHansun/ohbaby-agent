@@ -22,7 +22,7 @@ afterEach(async () => {
   );
 });
 async function legacy(
-  through: "031" | "032",
+  through: "031" | "032" | "038",
 ): Promise<{ dbPath: string; backupPath: string }> {
   const directory = await mkdtemp(join(tmpdir(), "ohbaby-shell-migration-"));
   directories.push(directory);
@@ -55,6 +55,26 @@ async function legacy(
   return { dbPath, backupPath: join(directory, "before-upgrade.db") };
 }
 describe("shell task offline schema upgrade", () => {
+  it("keeps child termination evidence separate from cleanup after reopening", async () => {
+    const { dbPath } = await legacy("038");
+    getDatabase().exec(`
+      INSERT INTO shell_job(job_id,session_id,root_session_id,mode,command,cwd,shell,created_at,status,exit_code,cleanup)
+      VALUES('job','s','s','background','build','/tmp','/bin/sh',1,'completed',0,'unconfirmed')
+    `);
+    closeDatabase();
+    initDatabase({ dbPath });
+    const store = new DatabaseShellJobStore();
+    expect(store.get("job")?.terminatedChildren).toBe(false);
+    await store.update("job", { terminatedChildren: true });
+    closeDatabase();
+    initDatabase({ dbPath });
+    expect(new DatabaseShellJobStore().get("job")).toMatchObject({
+      terminatedChildren: true,
+      cleanup: "unconfirmed",
+      exitCode: 0,
+    });
+  });
+
   it("upgrades a populated 030 database without changing old inputs and retains the pre-upgrade backup", async () => {
     const { dbPath, backupPath } = await legacy("031");
     const oldInput = getDatabase()

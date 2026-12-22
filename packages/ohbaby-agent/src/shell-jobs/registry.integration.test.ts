@@ -80,6 +80,48 @@ async function writeNodeCommand(
   return nodeCommand(script);
 }
 
+async function writeParentWithChild(workdir: string): Promise<string> {
+  await writeFile(
+    path.join(workdir, "child.mjs"),
+    `
+import fs from 'node:fs';
+if (process.argv[2] === 'inherit') {
+  process.on('SIGTERM', () => fs.writeSync(2, 'child-final-output'));
+}
+fs.writeFileSync('child.pid', String(process.pid));
+setTimeout(() => process.exit(2), 10000);
+`,
+  );
+  const parent = path.join(workdir, "parent.mjs");
+  await writeFile(
+    parent,
+    `
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+const stdio = process.argv[2];
+// Windows needs detached for the child to outlive Node; POSIX must keep the group.
+const child = spawn(process.execPath, ['child.mjs', stdio], {
+  stdio, windowsHide: true, detached: process.platform === 'win32',
+});
+child.unref();
+// Wait until the child has installed its signal handler before exiting.
+const ready = setInterval(() => {
+  if (!fs.existsSync('child.pid')) return;
+  clearInterval(ready);
+  console.log('parent-exiting');
+  process.exitCode = stdio === 'inherit' ? 7 : 0;
+}, 10);
+`,
+  );
+  return parent;
+}
+
+async function expectChildGone(workdir: string): Promise<void> {
+  const pid = Number(await readFile(path.join(workdir, "child.pid"), "utf8"));
+  expect(pid).toBeGreaterThan(0);
+  expect(() => process.kill(pid, 0)).toThrow();
+}
+
 describe("shell job real-process integration", () => {
   it.runIf(process.platform === "darwin" || process.platform === "linux")(
     "T8 persists the real local process group and birth tokens",
@@ -335,7 +377,7 @@ setTimeout(() => process.exit(0), 2300);
     }
   });
 
-  it("keeps a finished command's owned child charged until observation confirms it is gone", async () => {
+  it("cleans up a redirected child after a successful exit and frees the background slot", async () => {
     const workdir = await mkdtemp(
       path.join(os.tmpdir(), "ohbaby-shell-descendant-"),
     );
@@ -346,73 +388,104 @@ setTimeout(() => process.exit(0), 2300);
     });
     const bash = createBashTool({ registry, shell: fixtureShell });
     const context = createContext(workdir);
+    let firstNotice: ShellJobRecord | undefined;
+    const unsubscribe = store.subscribe((row) => {
+      if (row.noticeState === "pending") firstNotice ??= row;
+    });
     try {
-      const script = path.join(workdir, "parent.mjs");
-      await writeFile(
-        script,
-        `
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-// Windows needs detached for the child to outlive Node; POSIX must keep the group.
-const child = spawn(process.execPath, ['-e',
-  "const fs = require('node:fs'); fs.writeFileSync('child.pid', String(process.pid)); const deadline = setTimeout(() => process.exit(2), 10000); const timer = setInterval(() => { if (fs.existsSync('release')) { clearTimeout(deadline); clearInterval(timer); } }, 10);"
-], { stdio: 'ignore', windowsHide: true, detached: process.platform === 'win32' });
-child.unref();
-const ready = setInterval(() => {
-  if (!fs.existsSync('child.pid')) return;
-  clearInterval(ready);
-  console.log('started');
-}, 10);
-`,
-      );
+      const script = await writeParentWithChild(workdir);
       const first = await registry.start({
         sessionId: context.sessionId,
         background: true,
         timeoutMs: 10000,
-        spawn: () => spawnNode([script], workdir),
+        spawn: () => spawnNode([script, "ignore"], workdir),
       });
       const exitCommand = await writeNodeCommand(workdir, "process.exit(0);");
       const id = first.jobId;
       await vi.waitFor(
-        async () => {
-          const pid = Number(
-            await readFile(path.join(workdir, "child.pid"), "utf8"),
-          );
-          expect(() => process.kill(pid, 0)).not.toThrow();
+        () => {
           expect(store.get(id)).toMatchObject({
             status: "completed",
-            cleanup: null,
+            exitCode: 0,
+            stopReason: null,
+            cleanup: "confirmed",
+            outputComplete: true,
+            noticeState: "pending",
           });
+          expect(store.get(id)?.settledAt).toBeTypeOf("number");
         },
-        { timeout: 2000 },
+        { timeout: 4000 },
       );
-      await expect(
-        bash.execute(
-          { command: exitCommand, run_in_background: true },
-          context,
-        ),
-      ).rejects.toThrow("capacity");
-      await writeFile(path.join(workdir, "release"), "");
-      await vi.waitFor(async () => {
-        await registry.refreshLocalOwner(context.sessionId, null);
-        expect(store.get(id)?.cleanup).toBe("confirmed");
+      expect(firstNotice).toMatchObject({
+        cleanup: "confirmed",
+        terminatedChildren: true,
       });
+      await expectChildGone(workdir);
       const second = await bash.execute(
         { command: exitCommand, run_in_background: true },
         context,
       );
       expect(second.metadata?.jobId).toBeTruthy();
-      await vi.waitFor(() => {
-        expect(store.get(id)).toMatchObject({
-          cleanup: "confirmed",
-        });
-      });
-      expect(typeof store.get(id)?.settledAt).toBe("number");
     } finally {
-      await registry.dispose();
-      await rm(workdir, { force: true, recursive: true });
+      unsubscribe();
+      await registry
+        .dispose()
+        .finally(() => rm(workdir, { force: true, recursive: true }));
     }
   });
+
+  it.runIf(process.platform !== "win32")(
+    "keeps the exit code and final output when a child holds the pipes and ignores TERM, without stopping a sibling",
+    async () => {
+      const workdir = await mkdtemp(
+        path.join(os.tmpdir(), "ohbaby-shell-pipes-"),
+      );
+      const registry = new ShellJobRegistry({
+        terminationManagesObservation: true,
+      });
+      const context = createContext(workdir);
+      const bash = createBashTool({ registry, shell: fixtureShell });
+      try {
+        const sibling = await registry.start({
+          sessionId: context.sessionId,
+          background: true,
+          timeoutMs: 10000,
+          spawn: () =>
+            spawnNode(["-e", "setTimeout(() => {}, 15000)"], workdir),
+        });
+        const command = nodeCommand(
+          await writeParentWithChild(workdir),
+          "inherit",
+        );
+        const result = await bash.execute(
+          { command, auto_background: false, timeout: 4000 },
+          context,
+        );
+        expect(result.metadata).toMatchObject({
+          status: "failed",
+          exitCode: 7,
+          stopReason: null,
+          terminatedChildren: true,
+          cleanup: "confirmed",
+          outputComplete: false,
+        });
+        expect(result.output).toContain("parent-exiting");
+        expect(result.output).toContain("child-final-output");
+        expect(result.output).toContain("child processes");
+        await expectChildGone(workdir);
+        expect(registry.get(sibling.jobId, context.sessionId).status).toBe(
+          "running",
+        );
+        expect(() =>
+          process.kill(Number(sibling.metadata.pid), 0),
+        ).not.toThrow();
+      } finally {
+        await registry
+          .dispose()
+          .finally(() => rm(workdir, { force: true, recursive: true }));
+      }
+    },
+  );
 
   it.each([false, true])(
     "persists real stdout and stderr beyond capture (background=%s)",

@@ -21,8 +21,40 @@ export interface SearchFilter {
   /** Literal entry names to prune at any depth, before descending. */
   readonly excludeNames: readonly string[];
   readonly caseSensitive: boolean;
-  allowFile(path: string): Promise<boolean>;
+  readonly allowFile: (path: string) => Promise<boolean>;
 }
+interface SearchRules extends Omit<SearchFilter, "allowFile"> {
+  readonly excludeFiles: readonly string[];
+  readonly allowSensitive: boolean;
+}
+
+// Only a filter made here has a known, serializable equivalent. Copying the
+// object or replacing its callback must not silently weaken a remote search.
+const remoteRules = new WeakMap<
+  SearchFilter,
+  {
+    root: string;
+    fsId: string;
+    callback: SearchFilter["allowFile"];
+    rules: SearchRules;
+  }
+>();
+
+export function remoteSearchRules(
+  filter: SearchFilter,
+  fsId: string,
+  root: string,
+): SearchRules | undefined {
+  const saved = remoteRules.get(filter);
+  if (
+    saved?.fsId !== fsId ||
+    saved.root !== root ||
+    saved.callback !== filter.allowFile
+  )
+    return undefined;
+  return saved.rules;
+}
+
 export async function searchFilter(
   environment: ToolExecutionEnvironment,
   root: string,
@@ -70,7 +102,7 @@ export async function searchFilter(
         throw error;
     }
   }
-  return {
+  const filter: SearchFilter = {
     restricted,
     excludeTrees,
     excludeNames,
@@ -95,6 +127,37 @@ export async function searchFilter(
       );
     },
   };
+  if (fs.id !== "local") {
+    const allowSensitive = !!scope?.allowSensitive;
+    const ignoreProduct = (reason: string): boolean =>
+      !!environment.expectedReadIdentity &&
+      ["ohbaby-config", "ohbaby-data", "session-data"].includes(reason);
+    const blockedRoot =
+      !allowSensitive &&
+      resources.trees.some(
+        ([tree, reason]) => under(tree, root) && !ignoreProduct(reason),
+      );
+    remoteRules.set(filter, {
+      root,
+      fsId: fs.id,
+      callback: filter.allowFile,
+      rules: {
+        restricted,
+        caseSensitive: paths.caseSensitive,
+        allowSensitive,
+        excludeTrees: blockedRoot ? [root] : [...excludeTrees],
+        excludeNames: [...excludeNames],
+        excludeFiles: allowSensitive
+          ? []
+          : [...resources.files]
+              .filter(
+                ([file, reason]) => under(root, file) && !ignoreProduct(reason),
+              )
+              .map(([file]) => file),
+      },
+    });
+  }
+  return filter;
 }
 /** Negative globs go last so user patterns cannot re-open excluded trees. */
 export function exclusionArgs(root: string, filter: SearchFilter): string[] {

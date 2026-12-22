@@ -57,6 +57,7 @@ const record: ShellJobRecord = {
   outputTail: null,
   outputCheckpointAt: null,
   outputComplete: null,
+  terminatedChildren: false,
   cleanup: null,
   trackingReleasedAt: null,
   noticeState: null,

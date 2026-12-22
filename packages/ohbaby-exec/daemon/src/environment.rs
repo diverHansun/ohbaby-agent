@@ -1,0 +1,61 @@
+use serde_json::{Value, json};
+use std::{env, path::PathBuf};
+
+#[cfg(unix)]
+fn shell() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
+#[cfg(windows)]
+fn shell() -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    ["pwsh.exe", "powershell.exe", "cmd.exe"]
+        .iter()
+        .find_map(|name| {
+            env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(name))
+                .find(|p| p.is_file())
+        })
+}
+
+pub fn hello() -> Value {
+    let platform = match env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    let arch = match env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    let home = env::home_dir().filter(|p| p.is_absolute());
+    let shell = shell();
+    let mut caps = vec![
+        "fs.path",
+        "fs.stat",
+        "fs.mkdir",
+        "fs.readdir",
+        "fs.read",
+        "fs.writeAtomic",
+        "search.grep",
+        "search.glob",
+    ];
+    if shell.is_some() {
+        caps.push("exec");
+    }
+    json!({
+        "protocol":1, "executorVersion":env!("CARGO_PKG_VERSION"),
+        "platform":platform, "arch":arch, "home":home, "caseSensitive":cfg!(target_os="linux"),
+        "shellPath":shell, "cleanupMode":crate::process::cleanup_mode(),"capabilities":caps,
+        "writeWindowBytes":crate::upload::WINDOW,"heartbeatMs":crate::HEARTBEAT.as_millis()
+    })
+}

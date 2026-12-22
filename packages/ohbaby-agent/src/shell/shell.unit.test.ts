@@ -29,6 +29,21 @@ describe("killTree", () => {
     expect(result).toEqual({ status: "unconfirmed", reason: "missing-pid" });
   });
 
+  it("does not signal a group whose membership cannot be verified after exit", async () => {
+    const killProcess = vi.fn();
+    const result = await killTreeWithPlatform(
+      { pid: 123 },
+      {
+        platform: "linux",
+        exited: () => true,
+        probeGroup: () => "unknown",
+        killProcess,
+      },
+    );
+    expect(result).toEqual({ status: "unconfirmed", reason: "probe-failed" });
+    expect(killProcess).not.toHaveBeenCalled();
+  });
+
   it("confirms an absent group without signaling a potentially reused leader", async () => {
     const killProcess = vi.fn();
     const result = await killTreeWithPlatform(
