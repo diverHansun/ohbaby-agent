@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import * as tree from "../../shell/process.js";
-import { testLogin } from "./openssh.js";
+import { openVerified, testLogin } from "./openssh.js";
 
 // Exercise real pipes, process exit and the exact KnownHostsCommand helper without a server.
 const fixture = vi.hoisted(() => ({
@@ -33,7 +33,16 @@ if (host === "ambiguous") observe("HOSTNAME","SHA256:"+"B".repeat(43));
 if (host === "noisy") console.log("unexpected banner");
 if (host === "huge") console.log("x".repeat(6000));
 if (["windows","changed"].includes(host) && !windows) process.exit(1);
-if (host === "remote-timeout") {
+if (host === "binary") {
+  process.stdout.write("ohbaby-ssh ");
+  setImmediate(()=>console.log("alice"));
+  process.stdin.once("data",buf=>{
+    if (buf[0] !== 49) process.exit(9);
+    process.stdout.write(Buffer.from([0,255,1]));
+    process.stdout.write(buf.subarray(1));
+    process.stdin.pipe(process.stdout);
+  });
+} else if (host === "remote-timeout") {
   console.log("ohbaby-ssh alice");
   process.stdin.once("data",()=>process.exit(31));
 } else if (host === "slow") {
@@ -247,4 +256,43 @@ it("aborts a hung login and waits for shutdown", async () => {
   });
   cancel.abort();
   await expect(pending).rejects.toMatchObject({ code: "CANCELLED" });
+});
+
+it("hands off exact binary bytes even with immediate output and early exit", async () => {
+  const grant = vi.fn();
+  const channel = await openVerified(
+    { host: "binary", expectedIdentity: identity },
+    false,
+    "exit 0",
+    new AbortController().signal,
+    grant,
+  );
+  expect(grant).toHaveBeenCalledWith(identity);
+  channel.writable.end(Buffer.from([0, 128, 10]));
+  const data: Buffer[] = [];
+  for await (const part of channel.readable) data.push(part as Buffer);
+  expect(await channel.exited).toBe(0);
+  expect(Buffer.concat(data)).toEqual(Buffer.from([0, 255, 1, 0, 128, 10]));
+  await channel.closed;
+});
+
+it("never grants a different account and stops at the last authorization check", async () => {
+  const grant = vi.fn(() => {
+    throw new Error("revoked");
+  });
+  const open = (account: string): ReturnType<typeof openVerified> =>
+    openVerified(
+      { host: "binary", expectedIdentity: { ...identity, account } },
+      false,
+      "exit 0",
+      new AbortController().signal,
+      grant,
+    );
+  await expect(open("bob")).rejects.toMatchObject({
+    stage: "identity",
+    code: "MISMATCH",
+  });
+  expect(grant).not.toHaveBeenCalled();
+  await expect(open("alice")).rejects.toThrow("revoked");
+  expect(grant).toHaveBeenCalledOnce();
 });

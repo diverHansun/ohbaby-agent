@@ -15,9 +15,25 @@ $byte = [byte[]]@(0)
 $read = $stdin.ReadAsync($byte, 0, 1)
 if (!$read.Wait(5000)) { exit 31 }
 if ($read.Result -ne 1 -or $byte[0] -ne 49) { exit 32 }
-[Console]::WriteLine('ok')
 `;
 
-export const windowsProbe =
-  "powershell.exe -NoProfile -NonInteractive -EncodedCommand " +
-  Buffer.from(windowsScript, "utf16le").toString("base64");
+export function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+// Only internal bootstrap scripts. The byte following '1' belongs to the
+// upload, maintenance JSON or binary protocol, never a buffered shell read.
+export function gatedCommand(windows: boolean, script: string): string {
+  if (windows)
+    return (
+      "powershell.exe -NoProfile -NonInteractive -EncodedCommand " +
+      Buffer.from(windowsScript + script, "utf16le").toString("base64")
+    );
+  return (
+    "/bin/bash -c " +
+    shellQuote(
+      "set -e; printf 'ohbaby-ssh '; id -un; IFS= read -r -t 5 -n 1 || exit 31; test x$REPLY = x1 || exit 32; " +
+        script,
+    )
+  );
+}
+export const windowsProbe = gatedCommand(true, "[Console]::WriteLine('ok')");

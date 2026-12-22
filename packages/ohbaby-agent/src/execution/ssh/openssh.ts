@@ -1,4 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import {
+  spawn,
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import { killTree, manageWithWindowsJob } from "../../shell/process.js";
 import {
   SshLoginError,
@@ -6,7 +10,9 @@ import {
   withHostKey,
   type HostKeyObserver,
 } from "./identity.js";
-import { unixProbe, windowsProbe } from "./probe.js";
+import { PassThrough } from "node:stream";
+import type { ExecChannel } from "../remote/client.js";
+import { gatedCommand, unixProbe, windowsProbe } from "./probe.js";
 import { targetArgs, type SshIdentity, type SshTarget } from "./target.js";
 
 const options = [
@@ -36,9 +42,43 @@ interface Attempt {
   readonly expected?: SshIdentity;
   priorKey?: string;
   child?: ChildProcess;
+  windows?: boolean;
+}
+
+export interface VerifiedChannel extends ExecChannel {
+  readonly exited: Promise<number | null>;
+  readonly closed: Promise<void>;
+  close(): Promise<void>;
+}
+
+// Attach readers before granting access. SSH can already produce bytes
+// while the temporary observer files are being removed.
+function takeChannel(child: ChildProcessWithoutNullStreams): VerifiedChannel {
+  const readable = new PassThrough();
+  const exited = new Promise<number | null>((resolve) =>
+    child.once("exit", resolve),
+  );
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> =>
+    (closing ??= (async () => {
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      await killTree(child);
+    })());
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => {
+      void close().then(resolve, resolve);
+    }),
+  );
+  child.stdout.on("error", () => readable.destroy());
+  child.stdout.pipe(readable);
+  child.stdin.write("1");
+  return { readable, writable: child.stdin, exited, closed, close };
 }
 
 interface Result {
+  readonly channel?: VerifiedChannel;
   readonly code: number | null;
   readonly text: string;
   readonly identity?: SshIdentity;
@@ -56,6 +96,7 @@ async function runSsh(
   args: string[],
   attempt: Attempt,
   observer?: HostKeyObserver,
+  grant?: (identity: SshIdentity) => void,
 ): Promise<Result> {
   checkDeadline(attempt, "login");
   const child = spawn("ssh", args, {
@@ -69,6 +110,7 @@ async function runSsh(
   let stage: "login" | "identity" = "login";
   let output = Buffer.alloc(0);
   let diagnostic = Buffer.alloc(0);
+  let channel: VerifiedChannel | undefined;
   let identity: SshIdentity | undefined;
   let timer: NodeJS.Timeout | undefined;
   let cancel: (() => void) | undefined;
@@ -94,7 +136,7 @@ async function runSsh(
         diagnostic = Buffer.concat([diagnostic, chunk]).subarray(-64 * 1024);
       });
       child.once("close", resolve);
-      child.stdout.on("data", (chunk: Buffer) => {
+      const onData = (chunk: Buffer): void => {
         if (output.length + chunk.length > (observer ? 4096 : 256 * 1024)) {
           child.stdout.pause();
           reject(new SshLoginError("identity", "UNVERIFIED"));
@@ -116,6 +158,14 @@ async function runSsh(
           if (attempt.priorKey && identity.fingerprint !== attempt.priorKey)
             throw new SshLoginError("identity", "MISMATCH");
           checkDeadline(attempt, stage);
+          if (grant) {
+            grant(identity);
+            checkDeadline(attempt, stage);
+            child.stdout.off("data", onData);
+            channel = takeChannel(child);
+            resolve(null);
+            return;
+          }
           child.stdin.end("1");
           clearTimeout(timer);
           timer = setTimeout(
@@ -130,8 +180,10 @@ async function runSsh(
               : new SshLoginError("identity", "UNVERIFIED"),
           );
         }
-      });
+      };
+      child.stdout.on("data", onData);
     });
+    if (channel) return { code, text: "", identity, channel };
     checkDeadline(attempt, stage);
     if (observer && code === 255) {
       if (/^Host key verification failed\.?\s*$/m.test(diagnostic.toString()))
@@ -155,19 +207,22 @@ async function runSsh(
   } finally {
     clearTimeout(timer);
     if (cancel) attempt.signal?.removeEventListener("abort", cancel);
-    child.stdin.destroy();
-    child.stdout.destroy();
-    child.stderr.destroy();
-    // Also close the Windows Job on a normal exit.
-    await killTree(child);
+    if (!channel) {
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      // Also close the Windows Job on a normal exit.
+      await killTree(child);
+    }
   }
 }
 
-async function probe(
+async function connect(
   args: string[],
   command: string,
   attempt: Attempt,
-): Promise<SshIdentity> {
+  grant?: (identity: SshIdentity) => void,
+): Promise<Result> {
   const route = ["-T", "-a", "-x", ...options, ...args, command];
   const config = await runSsh(["-G", ...route], attempt);
   if (config.code !== 0)
@@ -191,9 +246,14 @@ async function probe(
       ["-o", observer.option, ...route],
       attempt,
       observer,
+      grant,
     );
     if (result.code === 31 && result.identity)
       throw new SshLoginError("identity", "TIMEOUT");
+    if (grant) {
+      if (!result.channel) throw new SshLoginError("identity", "UNVERIFIED");
+      return result;
+    }
     // cmd.exe and PowerShell cannot launch /bin/bash. Only try their fixed
     // probe on a clean command-not-found exit, never after an identity reply.
     if (
@@ -206,7 +266,8 @@ async function probe(
       if (attempt.expected && key !== attempt.expected.fingerprint)
         throw new SshLoginError("identity", "MISMATCH");
       attempt.priorKey = key;
-      return probe(args, windowsProbe, attempt);
+      attempt.windows = true;
+      return connect(args, windowsProbe, attempt);
     }
     if (
       !result.identity ||
@@ -214,7 +275,7 @@ async function probe(
       result.code !== 0
     )
       throw new SshLoginError("identity", "UNVERIFIED");
-    return result.identity;
+    return result;
   });
 }
 
@@ -232,7 +293,8 @@ export async function testLogin(
   if (active >= maxLogins) throw new SshLoginError("admission", "BUSY");
   active++;
   try {
-    const identity = await probe(args, unixProbe, attempt);
+    const { identity } = await connect(args, unixProbe, attempt);
+    if (!identity) throw new SshLoginError("identity", "UNVERIFIED");
     checkDeadline(attempt, "identity");
     return identity;
   } catch (error) {
@@ -247,4 +309,40 @@ export async function testLogin(
       });
     } else active--;
   }
+}
+
+/** The manager already holds an admission slot during preparation. */
+export async function identify(
+  target: SshTarget,
+  signal: AbortSignal,
+): Promise<{ identity: SshIdentity; windows: boolean }> {
+  const attempt: Attempt = {
+    signal,
+    expected: target.expectedIdentity,
+    deadline: performance.now() + loginMs,
+  };
+  const { identity } = await connect(targetArgs(target), unixProbe, attempt);
+  if (!identity) throw new SshLoginError("identity", "UNVERIFIED");
+  return { identity, windows: attempt.windows === true };
+}
+
+export async function openVerified(
+  target: SshTarget & { expectedIdentity: SshIdentity },
+  windows: boolean,
+  script: string,
+  signal: AbortSignal,
+  grant: (identity: SshIdentity) => void,
+): Promise<VerifiedChannel> {
+  const { channel } = await connect(
+    targetArgs(target),
+    gatedCommand(windows, script),
+    {
+      signal,
+      expected: target.expectedIdentity,
+      deadline: performance.now() + loginMs,
+    },
+    grant,
+  );
+  if (!channel) throw new SshLoginError("identity", "UNVERIFIED");
+  return channel;
 }
