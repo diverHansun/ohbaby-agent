@@ -78,6 +78,28 @@ it("requires the packaged version, full capabilities and native cleanup mode", a
   });
 });
 
+it.runIf(process.platform === "win32")(
+  "starts with only the Windows system shell on PATH",
+  () => {
+    const windows = process.env.SystemRoot ?? "C:\\Windows";
+    const reply = execFileSync(binary, {
+      env: { ...process.env, PATH: join(windows, "System32") },
+      input: hello(1),
+      timeout: 10_000,
+    });
+    expect(
+      JSON.parse(reply.subarray(4, 4 + reply.readUInt32BE(0)).toString()),
+    ).toMatchObject({
+      type: "result",
+      value: {
+        ...target,
+        shellPath: join(windows, "System32", "cmd.exe"),
+        cleanupMode: "windowsJob",
+      },
+    });
+  },
+);
+
 interface Copy {
   id: string;
   path: string;

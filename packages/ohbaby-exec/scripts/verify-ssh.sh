@@ -43,5 +43,5 @@ printf '#!/bin/bash\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$dir" > "$dir/ssh
 chmod 700 "$dir/ssh"
 sudo mkdir -p /run/sshd
 sudo /usr/sbin/sshd -f "$dir/sshd_config"
-export PATH="$dir:$PATH" OHBABY_SSH_EXEC_TEST_HOST=exec-loopback
+export PATH="$dir:$PATH" OHBABY_SSH_EXEC_TEST_HOST=exec-loopback OHBABY_SSH_WRITE_FIXTURE=1
 pnpm exec vitest run packages/ohbaby-agent/src/execution/ssh/{delivery,install.live}.integration.test.ts
