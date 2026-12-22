@@ -125,10 +125,13 @@ impl Transaction {
         let mut temp = NamedTempFile::new_in(self.path.parent().ok_or_else(invalid)?)?;
         temp.write_all(&bytes)?;
         temp.as_file().sync_all()?;
-        // Both the record reader and the staging writer are closed for Windows.
-        temp.into_temp_path()
-            .persist(&self.path)
-            .map_err(|e| e.error)
+        // Close the writer and clear Windows' temporary attribute. Unlike
+        // tempfile::persist, std::fs::rename can use FileRenameInfoEx when
+        // another host still has the old record open with delete sharing.
+        let staged = temp.into_temp_path().keep().map_err(|e| e.error)?;
+        std::fs::rename(&staged, &self.path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&staged);
+        })
     }
 }
 

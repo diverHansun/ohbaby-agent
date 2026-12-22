@@ -296,7 +296,9 @@ fn concurrent_repair_keeps_the_healthy_backup_and_never_adopts_the_loser() {
     assert_eq!(maintain(root, A, &publish(A, None, None, None)), "ok");
     let reader = File::open(root.join("install.json")).unwrap();
     assert_eq!(maintain(root, B, &publish(B, Some(A), None, Some(A))), "ok");
-    drop(reader);
+    let earlier: Value = serde_json::from_reader(reader).unwrap();
+    assert_eq!(earlier["current"]["id"], A);
+    assert_eq!(record(root)["current"]["id"], B);
     let c = command(root, C, "--maintain").spawn().unwrap();
     let d = command(root, D, "--maintain").spawn().unwrap();
     wait_until(|| in_use(&lock(root, C)) && in_use(&lock(root, D)));
@@ -371,10 +373,28 @@ fn interrupted_input_and_busy_installation_do_not_switch_or_register() {
         .unwrap();
     let _ = fallback.stdin.take().unwrap().write_all(&greeting());
     let out = fallback.wait_with_output().unwrap();
-    assert!(!out.status.success() && out.stdout.is_empty());
+    assert_eq!(out.status.code(), Some(46));
+    assert!(out.stdout.is_empty());
     assert!(!root.join("install.json").exists());
+    assert!(!in_use(&lock(root, B)));
     drop(guard);
     assert_eq!(maintain(root, A, &publish(A, None, None, None)), "ok");
+    let mut retry = command(root, B, "--managed")
+        .arg("--fallback")
+        .spawn()
+        .unwrap();
+    hello(&mut retry);
+    assert!(retry.wait().unwrap().success());
+    assert_eq!(record(root)["pendingCleanup"], json!([B]));
+
+    // A duplicate registration is a data error, never a retryable lock miss.
+    let denied = command(root, B, "--managed")
+        .arg("--fallback")
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(1));
+    assert!(denied.stdout.is_empty());
+    assert_eq!(record(root)["pendingCleanup"], json!([B]));
 }
 
 fn reject(root: &Path, id: &str, bytes: &[u8]) {
