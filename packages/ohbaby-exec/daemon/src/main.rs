@@ -1,6 +1,7 @@
 mod dispatch;
 mod environment;
 mod fs;
+mod install;
 mod paths;
 mod process;
 mod protocol;
@@ -20,6 +21,10 @@ const SHUTDOWN: Duration = Duration::from_secs(3);
 type Output = mpsc::Sender<Vec<u8>>;
 
 fn main() -> io::Result<()> {
+    install::run(execute)
+}
+
+fn execute() -> io::Result<()> {
     process::supervise();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

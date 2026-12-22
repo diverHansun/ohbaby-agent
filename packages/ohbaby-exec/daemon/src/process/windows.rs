@@ -45,6 +45,11 @@ pub(super) fn spawn(cmd: &mut Command) -> io::Result<(Child, Group)> {
         }
         handle
     };
+    let child = spawn_in_job(cmd, &job)?;
+    Ok((child, Group(job)))
+}
+
+fn spawn_in_job(cmd: &mut Command, job: &OwnedHandle) -> io::Result<Child> {
     // Any failure before resume drops the kill-on-drop child and the job.
     let child = cmd
         .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
@@ -54,7 +59,28 @@ pub(super) fn spawn(cmd: &mut Command) -> io::Result<(Child, Group)> {
         return Err(io::Error::last_os_error());
     }
     resume(child.id().expect("unreaped child"))?;
-    Ok((child, Group(job)))
+    Ok(child)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn failed_job_assignment_never_runs_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new("cmd.exe");
+    cmd.current_dir(dir.path())
+        .args(["/d", "/c", "echo ran > marker"])
+        .kill_on_drop(true);
+    // A real handle of the wrong object type forces AssignProcessToJobObject
+    // to fail without modifying the runner's own job.
+    let wrong_job: OwnedHandle = std::fs::File::create(dir.path().join("file"))
+        .unwrap()
+        .into();
+    assert!(spawn_in_job(&mut cmd, &wrong_job).is_err());
+    let marker = dir.path().join("marker");
+    assert!(!marker.exists());
+    let (mut child, _job) = spawn(&mut cmd).unwrap();
+    assert!(child.wait().await.unwrap().success());
+    assert!(marker.exists());
 }
 
 // std::process does not retain the primary thread handle. A newly created
