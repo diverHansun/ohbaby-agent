@@ -6,6 +6,8 @@ import { createWindowsJob, type WindowsJobAttachment } from "./windows-job.js";
 export type ProcessTreeState = "running" | "stopped" | "unknown";
 
 export interface KillTreeResult {
+  /** A signal was sent to the owned tree after the leader exited. */
+  readonly terminatedChildren?: true;
   readonly status: "confirmed" | "unconfirmed";
   readonly reason?:
     | "missing-pid"
@@ -20,6 +22,7 @@ export interface KillTreeResult {
 }
 
 export interface KillTreeOptions {
+  readonly onSignal?: () => void;
   readonly exited?: () => boolean;
 }
 
@@ -179,9 +182,13 @@ export async function killTreeWithPlatform(
     const attachment = windowsJobFor(proc, options);
     if (attachment?.kind === "job") {
       const probe = (): ProcessTreeState => windowsJobState(attachment);
-      if (probe() === "stopped") return { status: "confirmed" };
+      const initial = probe();
+      if (initial === "stopped") return { status: "confirmed" };
+      if (initial === "unknown" && options.exited?.())
+        return observedResult(initial);
       // The Job handle names our tree, so terminating is safe after leader exit.
-      if (!attachment.job.terminate() && probe() !== "stopped")
+      if (attachment.job.terminate()) options.onSignal?.();
+      else if (probe() !== "stopped")
         return { status: "unconfirmed", reason: "termination-failed" };
       return observedResult(await observe(probe, observationMs, options));
     }
@@ -261,6 +268,7 @@ export async function killTreeWithPlatform(
       if (probe() === "stopped") return { status: "confirmed" };
       return { status: "unconfirmed", reason: "termination-failed" };
     }
+    options.onSignal?.();
     const state = await observe(
       probe,
       signal === "SIGTERM" ? SIGKILL_TIMEOUT_MS : observationMs,

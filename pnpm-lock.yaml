@@ -174,6 +174,9 @@ importers:
       koffi:
         specifier: 3.1.1
         version: 3.1.1
+      ohbaby-exec:
+        specifier: workspace:*
+        version: link:../ohbaby-exec
       ohbaby-llm:
         specifier: workspace:*
         version: link:../ohbaby-llm
@@ -275,6 +278,8 @@ importers:
       '@types/yargs':
         specifier: ^17.0.33
         version: 17.0.35
+
+  packages/ohbaby-exec: {}
 
   packages/ohbaby-llm:
     dependencies:

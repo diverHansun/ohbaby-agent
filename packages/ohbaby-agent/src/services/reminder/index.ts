@@ -28,6 +28,7 @@ export function sanitizeReminderLine(text: string): string {
 }
 
 export interface ReminderContext {
+  readonly targets?: import("../../execution/types.js").ExecutionTargets;
   readonly sessionOwnerId?: string;
   readonly subagentHandoffDirectory?: string;
   readonly reminderAnchorId?: string;

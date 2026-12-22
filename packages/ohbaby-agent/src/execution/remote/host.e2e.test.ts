@@ -1,0 +1,1172 @@
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ExecutionLease, ExecutionTarget } from "../types.js";
+import { createToolHost } from "./host.test-utils.js";
+import { PipeFixture } from "./pipe.test-utils.js";
+import { ExecError, type ExecClient } from "./client.js";
+import { resultToToolState } from "../../core/lifecycle/lifecycle.js";
+import { serializeHistoryMessages } from "../../core/context/serializer.js";
+import { createHash } from "node:crypto";
+import { userInfo } from "node:os";
+import {
+  initDatabase,
+  closeDatabase,
+  getDatabase,
+} from "../../services/database/index.js";
+import {
+  remoteWriteSummary,
+  pendingRemoteWrites,
+} from "../../services/remote-writes.js";
+import { remoteFiles } from "./files.js";
+import { extractFileOps } from "../../core/context/file-ops.js";
+import { createBashTool } from "../../tools/bash.js";
+import {
+  trustedToolAdmission,
+  withToolAdmission,
+} from "../../core/tool-scheduler/tool-admission.js";
+import { DIFF_INPUT_MAX_BYTES } from "../../tools/utils/mutation-budgets.js";
+import { TargetBinding } from "../targets.js";
+import { currentRoots } from "../../sandbox/facts.js";
+
+let execParams: Record<string, unknown> | undefined;
+let client: ExecClient;
+let writeFault: ExecClient["request"] | undefined;
+let original: ExecClient["request"];
+let fault: ExecClient["request"] | undefined;
+let pipes: PipeFixture;
+let host: string, root: string;
+let selected: ExecutionTarget[];
+let grant: AbortController;
+let leases: number;
+let acquired: string[];
+let calls: string[];
+let readModes: unknown[];
+beforeEach(async () => {
+  pipes = await PipeFixture.create();
+  client = await pipes.connect();
+  fault = undefined;
+  host = join(pipes.root, "host");
+  root = join(pipes.root, "pi");
+  grant = new AbortController();
+  acquired = [];
+  calls = [];
+  readModes = [];
+  leases = 0;
+  original = client.request.bind(client);
+  writeFault = undefined;
+  vi.spyOn(client, "request").mockImplementation((op, params, options) => {
+    calls.push(op);
+    if (op === "fs.read") readModes.push(params.mode);
+    if (op === "exec") execParams = params;
+    if (writeFault && op === "fs.writeAtomic")
+      return writeFault(op, params, options);
+    if (fault && op === "exec") return fault(op, params, options);
+    return original(op, params, options);
+  });
+  function retain(): () => void {
+    leases++;
+    return () => {
+      leases--;
+    };
+  }
+  selected = await Promise.all(
+    ["host", "pi", "test"].map(async (id) => {
+      const root = join(pipes.root, id);
+      await mkdir(root);
+      await writeFile(join(root, "note.txt"), id);
+      return {
+        id,
+        fsId: id === "host" ? "local" : "device-" + id,
+        root,
+        revoked: id === "pi" ? grant.signal : new AbortController().signal,
+        acquire: (
+          _signal: AbortSignal,
+          check: () => void,
+        ): Promise<ExecutionLease> => {
+          acquired.push(id);
+          return Promise.resolve({
+            client,
+            check,
+            revoked: new AbortController().signal,
+            retain,
+            release: retain(),
+          });
+        },
+      };
+    }),
+  );
+});
+afterEach(async () => {
+  await pipes.close();
+  expect(leases).toBe(0);
+});
+const note = { file_path: "note.txt" };
+it("A1 shows target parameters only in turns with execution targets", async () => {
+  const { scheduler } = createToolHost(host, { list: () => selected });
+  for (const hasExecutionTargets of [false, true, false]) {
+    const tools = await scheduler.getAvailableTools({ hasExecutionTargets });
+    for (const name of ["read", "bash"]) {
+      const parameters = tools.find((t) => t.name === name)?.parameters;
+      expect(parameters).toBeDefined();
+      const props = parameters?.properties as Record<string, unknown>;
+      expect(Object.hasOwn(props, "workspace")).toBe(hasExecutionTargets);
+      expect(Object.hasOwn(props, "verify_write")).toBe(
+        hasExecutionTargets && name === "read",
+      );
+    }
+  }
+});
+it("A1 binds real reads per invocation without switching the host or inspecting bad targets", async () => {
+  const { execute, scheduler } = createToolHost(host, { list: () => selected });
+  expect((await execute("1", "read", note)).output).toBe("1: host");
+  for (const id of ["pi", "test"]) {
+    const result = await execute(id, "read", { ...note, workspace: id });
+    expect(result.output, result.error?.message).toBe("1: " + id);
+  }
+  expect((await execute("2", "read", note)).output).toBe("1: host");
+  grant.abort();
+  calls.length = 0;
+  for (const [index, workspace] of [
+    null,
+    undefined,
+    "",
+    "   ",
+    "unknown",
+    "pi",
+  ].entries())
+    expect(
+      (await execute("bad" + String(index), "read", { workspace, ...note }))
+        .status,
+    ).toBe("error");
+  scheduler.unregister("read");
+  scheduler.register({
+    name: "read",
+    source: "builtin",
+    category: "readonly",
+    description: "extension",
+    parametersJsonSchema: { type: "object" },
+    execute: (_params, ctx) => ({ output: ctx.environment?.fs.id ?? "" }),
+  });
+  expect(
+    (await execute("extension", "read", { workspace: "test" })).output,
+  ).toBe("local");
+  expect(acquired).toEqual(["pi", "test"]);
+  expect(calls).toEqual([]);
+});
+it("A1 leaves explicit host calls available while the turn default is offline", async () => {
+  selected[1] = { ...selected[1], acquire: undefined };
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+  });
+  expect((await execute("offline", "read", note)).status).toBe("error");
+  expect(
+    (await execute("host", "read", { ...note, workspace: "host" })).output,
+  ).toBe("1: host");
+  expect(calls).toEqual([]);
+});
+it("A2 releases a late lease exactly once and lets a second device run during acquisition", async () => {
+  const { promise, resolve } = deferred();
+  const acquire = selected[1].acquire?.bind(selected[1]);
+  if (!acquire) throw new Error("Missing test lease");
+  selected[1] = {
+    ...selected[1],
+    acquire: async (...args): Promise<ExecutionLease> => {
+      await promise;
+      return acquire(...args);
+    },
+  };
+  const { request, scheduler } = createToolHost(host, { list: () => selected });
+  const batch = scheduler.executeBatch({
+    calls: [
+      request("slow", "read", { workspace: "pi", ...note }),
+      request("fast", "read", { workspace: "test", ...note }),
+    ],
+  });
+  await expect.poll(() => calls.includes("fs.read")).toBe(true);
+  grant.abort();
+  const [a, b] = await batch;
+  expect(a.status).toBe("error");
+  expect(b.output).toBe("1: test");
+  resolve();
+  await expect.poll(() => acquired.length).toBe(2);
+  expect(leases).toBe(0);
+});
+it("A2 a later alias read waits for an earlier writer on the same device", async () => {
+  await symlink("note.txt", join(root, "alias"));
+  const { promise, resolve } = deferred();
+  const acquire = selected[1].acquire?.bind(selected[1]);
+  if (!acquire) throw new Error("Missing test lease");
+  let first = true;
+  selected[1] = {
+    ...selected[1],
+    acquire: async (...args): Promise<ExecutionLease> => {
+      if (first) {
+        first = false;
+        await promise;
+      }
+      return acquire(...args);
+    },
+  };
+  const { request, scheduler } = createToolHost(host, { list: () => selected });
+  const batch = scheduler.executeBatch({
+    calls: [
+      request("slow", "write", {
+        workspace: "pi",
+        ...note,
+        content: "dry",
+        dry_run: true,
+      }),
+      request("alias", "read", { workspace: "pi", file_path: "alias" }),
+    ],
+  });
+  await expect.poll(() => calls.includes("fs.path")).toBe(true);
+  expect(calls).not.toContain("fs.read");
+  resolve();
+  const [a, b] = await batch;
+  expect(a.status, a.error?.message).toBe("success");
+  expect(b.output, b.error?.message).toBe("1: pi");
+});
+it("A3 removes an outstanding approval on revocation and cannot read another workspace", async () => {
+  const { execute, manager } = createToolHost(host, { list: () => selected });
+  await writeFile(join(root, ".env"), "secret");
+  expect(
+    (
+      await execute("escape", "read", {
+        workspace: "pi",
+        file_path: join(host, "note.txt"),
+      })
+    ).status,
+  ).toBe("error");
+  const waiting = execute("sensitive", "read", {
+    workspace: "pi",
+    file_path: ".env",
+  });
+  await expect.poll(() => manager.listPending().length).toBe(1);
+  const [pending] = manager.listPending();
+  expect(pending.metadata.summary).toContain("pi (device-pi)");
+  grant.abort();
+  expect((await waiting).status).toBe("error");
+  expect(manager.respond("host", pending.id, { type: "once" })).toBe("revoked");
+  expect(calls).not.toContain("fs.read");
+});
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+it.skipIf(process.platform === "win32")(
+  "B1 starts the target shell with its own cwd and environment delta",
+  async () => {
+    selected[1] = {
+      ...selected[1],
+      env: { MARK: "hello", EMPTY: "", REMOVED_BY_EXEC: undefined },
+    };
+    await mkdir(join(root, "with spaces"));
+    const { execute, manager, store } = createToolHost(host, {
+      list: () => selected,
+    });
+    manager.state.setLevel("full-access");
+    const result = await execute("shell", "bash", {
+      workspace: "pi",
+      cwd: "with spaces",
+      command:
+        'pwd && printf "%s|%s|%s" "$MARK" "${EMPTY-x}" "${REMOVED_BY_EXEC-x}"',
+    });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).toContain(join(root, "with spaces"));
+    expect(result.output).toContain("hello||x");
+    expect(execParams).toMatchObject({
+      root,
+      file: client.info.shellPath,
+      cwd: join(root, "with spaces"),
+      env: { MARK: "hello", EMPTY: "", REMOVED_BY_EXEC: null },
+    });
+    expect(store.listByOwner("host", null)[0]).toMatchObject({
+      remoteWorkspace: "pi",
+      workspaceKey: host,
+      exitCode: 0,
+      outputComplete: true,
+      cleanup: "confirmed",
+    });
+  },
+);
+it("B1 keeps file tools usable when the target has no interpreter", async () => {
+  vi.spyOn(client, "info", "get").mockReturnValue({
+    ...client.info,
+    shellPath: null,
+  });
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+  });
+  const result = await execute("noshell", "bash", { command: "pwd" });
+  expect(result.error?.message).toContain("not sent");
+  expect(calls).not.toContain("exec");
+  expect((await execute("read", "read", note)).output).toBe("1: pi");
+});
+
+it.each(["unsent", "unknown", "exited"])(
+  "B2 projects one original tool message after %s",
+  async (phase) => {
+    const { execute, manager, store } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    manager.state.setLevel("full-access");
+    fault = (_op, _params, options): Promise<never> => {
+      if (phase !== "unsent")
+        options?.onEvent?.("stdout", {
+          base64: Buffer.from("known output").toString("base64"),
+        });
+      if (phase === "exited")
+        options?.onEvent?.("exit", { exitCode: 0, signal: null });
+      return Promise.reject(
+        new ExecError(
+          "DISCONNECTED",
+          "pipe lost",
+          phase !== "unsent",
+          phase !== "unsent",
+        ),
+      );
+    };
+    const input = { command: "pwd" };
+    const result = await execute(phase, "bash", input);
+    const messages = serializeHistoryMessages([
+      {
+        info: {
+          id: "message",
+          sessionId: "host",
+          role: "assistant",
+          agent: "main",
+          time: { created: 1 },
+          finish: "tool_calls",
+        },
+        parts: [
+          {
+            id: "part",
+            messageId: "message",
+            sessionId: "host",
+            orderIndex: 0,
+            type: "tool",
+            tool: "bash",
+            callId: result.callId,
+            state: resultToToolState(result, input),
+          },
+        ],
+      },
+    ]).filter((m) => m.role === "tool");
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      callId: phase,
+      ...(phase === "exited" ? {} : { isError: true }),
+    });
+    expect(messages[0].content).toContain("Workspace pi");
+    expect(messages[0].content).toContain(
+      phase === "exited"
+        ? "exit 0"
+        : phase === "unsent"
+          ? "not sent"
+          : "outcome unknown",
+    );
+    if (phase !== "unsent")
+      expect(messages[0].content).toContain("known output");
+    expect(result.status).toBe(phase === "exited" ? "success" : "error");
+    expect(calls.filter((op) => op === "exec")).toHaveLength(1);
+    await expect.poll(() => leases).toBe(0);
+    expect(store.listByOwner("host", null)[0]).toMatchObject({
+      status:
+        phase === "exited"
+          ? "completed"
+          : phase === "unsent"
+            ? "failed"
+            : "lost",
+      outputComplete: false,
+      cleanup: phase === "unsent" ? "confirmed" : "unconfirmed",
+    });
+    expect((await execute("verify", "read", note)).status).toBe("success");
+  },
+);
+it.skipIf(process.platform === "win32")(
+  "B4 disconnects only one root session even with a shared client",
+  async () => {
+    const disconnect = new AbortController();
+    selected[1] = { ...selected[1], disconnected: disconnect.signal };
+    const a = createToolHost(host, { defaultId: "pi", list: () => selected });
+    const b = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [{ ...selected[1], disconnected: undefined }],
+    });
+    a.manager.state.setLevel("full-access");
+    b.manager.state.setLevel("full-access");
+    const job = await a.execute(
+      "A",
+      "bash",
+      { command: "sleep 30", run_in_background: true },
+      "a",
+    );
+    expect(job.status, job.error?.message).toBe("success");
+    const id = String(job.metadata?.jobId);
+    disconnect.abort();
+    const other = await b.execute(
+      "B",
+      "bash",
+      { command: "pwd", run_in_background: true },
+      "b",
+    );
+    expect(other.status, other.error?.message).toBe("success");
+    await expect.poll(() => leases).toBe(0);
+    expect(a.store.get(id)).toMatchObject({
+      status: "cancelled",
+      noticeState: "suppressed",
+    });
+    expect(a.store.listWakeableNoticeSessions()).toEqual([]);
+    expect(b.store.listWakeableNoticeSessions()).toEqual(["b"]);
+    expect(
+      (await a.execute("check", "task", { action: "output", job_id: id }, "a"))
+        .status,
+    ).toBe("success");
+    expect((await a.execute("retry", "read", note, "a")).status).toBe("error");
+    selected[1] = {
+      ...selected[1],
+      disconnected: new AbortController().signal,
+    };
+    expect((await a.execute("restore", "read", note, "a")).status).toBe(
+      "success",
+    );
+  },
+);
+
+it("keeps listening to the selected local grant during execution", async () => {
+  const revoke = new AbortController();
+  selected[0] = { ...selected[0], revoked: revoke.signal };
+  const { scheduler, request } = createToolHost(host, { list: () => selected });
+  const call = request("local", "read", { ...note, workspace: "host" });
+  if (!call.environment) throw new Error("Missing test environment");
+  const started = deferred();
+  const page = vi
+    .spyOn(call.environment.fs, "readPage")
+    .mockImplementation(({ signal }) => {
+      started.resolve();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            reject(new Error("stopped"));
+          },
+          { once: true },
+        );
+      });
+    });
+  try {
+    const reading = scheduler.execute(call);
+    await started.promise;
+    revoke.abort();
+    expect((await reading).status).toBe("error");
+    expect(page).toHaveBeenCalledOnce();
+  } finally {
+    page.mockRestore();
+  }
+});
+
+const locks: string[] = [];
+afterEach(async () => {
+  closeDatabase();
+  for (const path of locks.splice(0)) await rm(path, { force: true });
+});
+async function trackCommitLock(relative: string): Promise<void> {
+  const key = await remoteFiles(client, {
+    root,
+    fsId: "device-pi",
+  }).resourcePath(join(root, relative));
+  const name = createHash("sha256").update(key).digest("hex") + ".lock";
+  const path = join(
+    userInfo().homedir,
+    ".ohbaby",
+    "execute",
+    "commit-locks",
+    name,
+  );
+  await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  locks.push(path);
+}
+
+it("C1 searches on the target and keeps ordinary results free of restricted text", async () => {
+  const { execute } = createToolHost(host, { list: () => selected });
+  await writeFile(join(root, ".env"), "needle secret");
+  await writeFile(join(root, "test.txt"), "needle public");
+  for (const [tool, params] of [
+    ["list", {}],
+    ["grep", { pattern: "needle" }],
+    ["glob", { pattern: "**/*.txt" }],
+  ] as const) {
+    const result = await execute(tool, tool, { ...params, workspace: "pi" });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).toContain("test.txt");
+    expect(result.output).not.toContain("secret");
+    expect(result.metadata?.workspace).toBe("pi");
+  }
+  expect(calls).not.toContain("fs.read");
+});
+it("C1 keeps cursors tied to the original workspace grant", async () => {
+  const { execute } = createToolHost(host, { list: () => selected });
+  await writeFile(join(root, "note.txt"), "x\r\ny\n");
+  const page = await execute("start", "read", {
+    ...note,
+    workspace: "pi",
+    limit: 1,
+  });
+  const cursor = page.metadata?.nextCursor;
+  expect(typeof cursor).toBe("string");
+  selected.push({
+    ...selected[1],
+    id: "alias",
+    revoked: new AbortController().signal,
+  });
+  expect(
+    (await execute("wrong", "read", { ...note, workspace: "alias", cursor }))
+      .status,
+  ).toBe("error");
+  expect(
+    (await execute("continue", "read", { ...note, workspace: "pi", cursor }))
+      .output,
+  ).toBe("2: y");
+  grant.abort();
+  selected[1] = { ...selected[1], revoked: new AbortController().signal };
+  const stale = await execute("stale", "read", {
+    ...note,
+    workspace: "pi",
+    cursor,
+  });
+  expect(stale.status).toBe("error");
+});
+it("C1/C2 commits the approved version with its BOM, never preparing local history", async () => {
+  const db = initDatabase({ dbPath: join(host, "host.db") });
+  const prepare = vi.fn();
+  const { execute } = createToolHost(
+    host,
+    { defaultId: "pi", list: () => selected },
+    { fileHistory: { prepare } },
+  );
+  const path = join(root, "note.txt");
+  await writeFile(path, "\uFEFFone\r\ntwo\r\n");
+  await trackCommitLock("note.txt");
+  const edit = await execute("edit", "edit", {
+    ...note,
+    old_string: "one",
+    new_string: "ONE",
+  });
+  expect(edit.status, edit.error?.message).toBe("success");
+  expect(await readFile(path, "utf8")).toBe("\uFEFFONE\r\ntwo\r\n");
+  const history = extractFileOps([
+    {
+      info: {
+        id: "message",
+        sessionId: "host",
+        role: "assistant",
+        agent: "main",
+        time: { created: 1 },
+      },
+      parts: [
+        {
+          id: "part",
+          messageId: "message",
+          sessionId: "host",
+          orderIndex: 0,
+          type: "tool",
+          tool: "edit",
+          callId: "edit",
+          state: resultToToolState(edit, note),
+        },
+      ],
+    },
+  ]);
+  expect(history.fileOps.modified).toEqual(["[device-pi] " + path]);
+  const dry = await execute("dry", "write", {
+    ...note,
+    content: "preview",
+    dry_run: true,
+  });
+  expect(dry.status).toBe("success");
+  expect(remoteWriteSummary(db, "host")).toEqual({ retained: 1, pending: 0 });
+  expect(prepare).not.toHaveBeenCalled();
+  expect(await readdir(root)).toEqual(["note.txt"]);
+  expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(1);
+});
+it.each([true, false])(
+  "C2 fails a first Write if the approved target changes (exists=%s)",
+  async (exists) => {
+    initDatabase({ dbPath: join(host, "host.db") });
+    const path = join(root, ".env");
+    if (exists) await writeFile(path, "original");
+    const { execute, manager } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    const waiting = execute("first", "write", {
+      file_path: ".env",
+      content: "replacement",
+    });
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    await writeFile(path, "editor");
+    manager.respond("host", manager.listPending()[0].id, { type: "once" });
+    const result = await waiting;
+    expect(result.status).toBe("error");
+    expect(result.error?.message).toContain("approved version changed");
+    expect(await readFile(path, "utf8")).toBe("editor");
+    expect(calls).not.toContain("fs.writeAtomic");
+  },
+);
+it("C2 records directory creation separately when registration fails", async () => {
+  const db = initDatabase({ dbPath: join(host, "host.db") });
+  db.exec("DROP TABLE remote_write");
+  const { execute } = createToolHost(host, { list: () => selected });
+  const result = await execute("fail", "write", {
+    workspace: "pi",
+    file_path: "a/b/note.txt",
+    content: "x",
+  });
+  expect(result.error?.message).toContain("Parent directories created");
+  expect(await readdir(join(root, "a/b"))).toEqual([]);
+  expect(calls).not.toContain("fs.writeAtomic");
+});
+it("C3 keeps only unknown attempts across restart, verifies complete bytes on explicit read", async () => {
+  const dbPath = join(host, "host.db");
+  initDatabase({ dbPath });
+  const { execute } = createToolHost(host, { list: () => selected });
+  await trackCommitLock("note.txt");
+  const first = await execute("good", "write", {
+    ...note,
+    workspace: "pi",
+    content: "first",
+  });
+  expect(first.status, first.error?.message).toBe("success");
+  const content = "changed".repeat(175000);
+  writeFault = async (op, params, options): Promise<never> => {
+    expect(pendingRemoteWrites("host")).toHaveLength(1);
+    await original(op, params, options);
+    throw new ExecError("DISCONNECTED", "lost", true, true);
+  };
+  const result = await execute("lost", "write", {
+    ...note,
+    workspace: "pi",
+    content,
+  });
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain("Outcome unknown");
+  expect(await readFile(join(root, "note.txt"), "utf8")).toBe(content);
+  closeDatabase();
+  const db = initDatabase({ dbPath });
+  expect(remoteWriteSummary(db, "host")).toEqual({ retained: 1, pending: 1 });
+  const [row] = pendingRemoteWrites("host");
+  expect(
+    JSON.stringify(db.prepare("SELECT * FROM remote_write").all()),
+  ).not.toContain("changed");
+  const verify = { ...note, verify_write: row.id };
+  const reads = calls.filter((op) => op === "fs.read").length;
+  const skipped = await execute("wrong", "read", {
+    ...verify,
+    workspace: "test",
+  });
+  expect(skipped.status).toBe("error");
+  expect(calls.filter((op) => op === "fs.read")).toHaveLength(reads);
+  await writeFile(join(root, "note.txt"), "?" + content.slice(1));
+  const mismatch = await execute("wrong-bytes", "read", {
+    ...verify,
+    workspace: "pi",
+  });
+  expect(mismatch.output).toContain("differ");
+  expect(pendingRemoteWrites("host")).toHaveLength(1);
+  await writeFile(join(root, "note.txt"), content);
+  const check = await execute("check", "read", { ...verify, workspace: "pi" });
+  expect(check.output, check.error?.message).toContain("match exactly");
+  expect(calls.filter((op) => op === "fs.read")).toHaveLength(reads + 4);
+  expect(remoteWriteSummary(db, "host")).toEqual({ retained: 2, pending: 0 });
+  expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(2);
+});
+it("C3 clears an attempt known not to have published", async () => {
+  initDatabase({ dbPath: join(host, "host.db") });
+  const { execute } = createToolHost(host, { list: () => selected });
+  writeFault = (): Promise<never> =>
+    Promise.reject(new ExecError("DISCONNECTED", "upload cut", true, false));
+  const result = await execute("dropped", "write", {
+    ...note,
+    workspace: "pi",
+    content: "new",
+  });
+  expect(result.status).toBe("error");
+  expect(remoteWriteSummary(getDatabase(), "host")).toBeUndefined();
+  expect(await readFile(join(root, "note.txt"), "utf8")).toBe("pi");
+});
+
+it.skipIf(process.platform === "win32")(
+  "A3 reopens local Bash approval if facts change just before spawn",
+  async () => {
+    await writeFile(join(host, ".env"), "local");
+    const { execute, scheduler, manager } = createToolHost(host, {
+      list: () => selected,
+    });
+    const bash = createBashTool({ shell: { acceptable: () => "/bin/bash" } });
+    const admission = trustedToolAdmission(bash);
+    const prepare = admission?.prepareShell;
+    if (!prepare) throw new Error("Missing Bash admission");
+    let checks = 0;
+    scheduler.unregister("bash");
+    scheduler.register(
+      withToolAdmission(bash, {
+        ...admission,
+        prepareShell: async (...args) => {
+          const access = await prepare(...args);
+          const review = access.shellExecution.review?.bind(
+            access.shellExecution,
+          );
+          if (!review) throw new Error("Missing Bash review");
+          access.shellExecution.review = async (): ReturnType<
+            typeof review
+          > => {
+            const result = await review();
+            return ++checks === 2
+              ? { ...result, changed: [0], valid: false }
+              : result;
+          };
+          return access;
+        },
+      }),
+    );
+    const pending = execute("recheck", "bash", {
+      command: "cat .env",
+      workspace: "host",
+    });
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    const first = manager.listPending()[0].id;
+    manager.respond("host", first, { type: "once" });
+    await expect
+      .poll(() => manager.listPending().some((p) => p.id !== first))
+      .toBe(true);
+    manager.respond("host", manager.listPending()[0].id, { type: "once" });
+    const result = await pending;
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).toContain("local");
+    expect(calls).toEqual([]);
+  },
+);
+it("A3 checks the live identity again after automatic review", async () => {
+  await writeFile(join(root, ".env"), "private");
+  const reviews: string[] = [];
+  const { execute, manager } = createToolHost(
+    host,
+    { list: () => selected },
+    {
+      review: (input) => {
+        reviews.push(input.summary);
+        selected[1] = { ...selected[1], revoked: new AbortController().signal };
+        return Promise.resolve(true);
+      },
+    },
+  );
+  manager.state.setLevel("auto-review");
+  const result = await execute("review", "read", {
+    workspace: "pi",
+    file_path: ".env",
+  });
+  expect(reviews).toHaveLength(1);
+  expect(reviews[0]).toContain("pi (device-pi)");
+  expect(result.status).not.toBe("success");
+  expect(calls).not.toContain("fs.read");
+});
+it("C1 omits an oversized diff without transferring a backup", async () => {
+  initDatabase({ dbPath: join(host, "host.db") });
+  const prepare = vi.fn();
+  const { execute } = createToolHost(
+    host,
+    { list: () => selected },
+    { fileHistory: { prepare } },
+  );
+  await writeFile(join(root, "note.txt"), "x".repeat(DIFF_INPUT_MAX_BYTES + 1));
+  await trackCommitLock("note.txt");
+  const result = await execute("large", "write", {
+    ...note,
+    workspace: "pi",
+    content: "short",
+  });
+  expect(result.status, result.error?.message).toBe("success");
+  expect(result.metadata?.diffOmitted).toBe(true);
+  expect(prepare).not.toHaveBeenCalled();
+  expect(readModes).toEqual(["writeTarget"]);
+  expect(await readFile(join(root, "note.txt"), "utf8")).toBe("short");
+  expect(await readdir(root)).toEqual(["note.txt"]);
+});
+it("C3 does not publish a registered attempt when authority expires during registration", async () => {
+  initDatabase({ dbPath: join(host, "host.db") });
+  const acquire = selected[1].acquire?.bind(selected[1]);
+  if (!acquire) throw new Error("Missing grant");
+  selected[1] = {
+    ...selected[1],
+    acquire: async (...args): Promise<ExecutionLease> => {
+      const lease = await acquire(...args);
+      return {
+        ...lease,
+        check: (): void => {
+          if (pendingRemoteWrites("host").length) grant.abort();
+          lease.check();
+        },
+      };
+    },
+  };
+  const { execute } = createToolHost(host, { list: () => selected });
+  const result = await execute("expire", "write", {
+    ...note,
+    workspace: "pi",
+    content: "no",
+  });
+  expect(result.status).toBe("error");
+  expect(grant.signal.aborted).toBe(true);
+  expect(pendingRemoteWrites("host")).toEqual([]);
+  expect(calls).not.toContain("fs.writeAtomic");
+});
+
+it.skipIf(process.platform === "win32").each([false, true])(
+  "shares a client across approval, shell and upload (lose pipe=%s)",
+  async (losePipe) => {
+    const db = initDatabase({ dbPath: join(host, "host.db") });
+    const previous = new AbortController();
+    const a = createToolHost(host, { defaultId: "pi", list: () => selected });
+    const b = createToolHost(host, {
+      defaultId: "test",
+      list: () => [{ ...selected[2], disconnected: previous.signal }],
+    });
+    // This is a separate session authorized for the same device as A.
+    const other = new AbortController();
+    const c = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [{ ...selected[1], revoked: other.signal }],
+    });
+    b.manager.state.setLevel("full-access");
+    c.manager.state.setLevel("full-access");
+    await writeFile(join(root, ".env"), "private");
+    await trackCommitLock("note.txt");
+    const waiting = a.execute(
+      "A",
+      "write",
+      { file_path: ".env", content: "forbidden" },
+      "a",
+    );
+    await expect.poll(() => a.manager.listPending().length).toBe(1);
+    const approval = a.manager.listPending()[0];
+    const running = b.execute(
+      "B",
+      "bash",
+      {
+        command: "while [ ! -e ready ]; do sleep 0.01; done; printf done",
+        timeout: 3000,
+      },
+      "b",
+    );
+    await expect.poll(() => calls.includes("exec")).toBe(true);
+    const upload = "z".repeat(
+      2 * (client.info.writeWindowBytes ?? 0) + 1024 * 1024,
+    );
+    let progressed = false;
+    writeFault = (op, params, options): ReturnType<ExecClient["request"]> =>
+      original(op, params, {
+        ...options,
+        onEvent: (kind, data) => {
+          options?.onEvent?.(kind, data);
+          if (progressed || kind !== "writeProgress") return;
+          progressed = true;
+          grant.abort();
+          if (losePipe) {
+            try {
+              client.protocolError("Injected channel loss before final chunk");
+            } catch (error) {
+              if (!(error instanceof ExecError)) throw error;
+            }
+          }
+        },
+      });
+    const written = await c.execute(
+      "C",
+      "write",
+      { ...note, content: upload },
+      "c",
+    );
+    expect(progressed).toBe(true);
+    if (!losePipe) await writeFile(join(selected[2].root, "ready"), "go");
+    const [denied, shell] = await Promise.all([waiting, running]);
+    expect(denied.status).toBe("error");
+    expect(await readFile(join(root, ".env"), "utf8")).toBe("private");
+    expect(written.status, written.error?.message).toBe(
+      losePipe ? "error" : "success",
+    );
+    expect(shell.status, shell.error?.message).toBe(
+      losePipe ? "error" : "success",
+    );
+    if (losePipe) expect(shell.error?.message).toContain("outcome unknown");
+    else expect(shell.output).toContain("done");
+    expect(await readFile(join(root, "note.txt"), "utf8")).toBe(
+      losePipe ? "pi" : upload,
+    );
+    expect(remoteWriteSummary(db, "c")).toEqual(
+      losePipe ? undefined : { retained: 1, pending: 0 },
+    );
+    expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(1);
+
+    client = await pipes.connect();
+    const next = createToolHost(host, {
+      defaultId: "test",
+      list: () => selected,
+    });
+    next.manager.state.setLevel("full-access");
+    const started = vi.spyOn(client, "request");
+    const fresh = next.execute(
+      "B",
+      "bash",
+      { command: "sleep 0.05; printf fresh" },
+      "b",
+    );
+    await expect
+      .poll(() => started.mock.calls.some(([op]) => op === "exec"))
+      .toBe(true);
+    previous.abort();
+    expect(a.manager.respond("a", approval.id, { type: "once" })).toBe(
+      "revoked",
+    );
+    expect((await fresh).output).toContain("fresh");
+  },
+);
+
+it("A3 keeps host-only protected roots, without inheriting the previous workspace's callbacks", async () => {
+  const { request } = createToolHost(host, { list: () => selected });
+  const env = request("local", "read", note).environment;
+  if (!env) throw new Error("Missing local environment");
+  const protectedRoots = (
+    ["sessions", "session-scratch", "session-storage", "active-skill"] as const
+  ).map((kind) => ({ kind, path: join(host, kind) }));
+  const binding = new TargetBinding(
+    {
+      ...env,
+      workspaces: (): { fsId: string; path: string }[] => [
+        { fsId: "local", path: root },
+      ],
+      trustedRoots:
+        (): import("../../sandbox/trusted-roots.js").TrustedRoot[] => [
+          { kind: "workspace", path: root },
+          ...protectedRoots,
+        ],
+      preflight: vi.fn(),
+      trustPath: vi.fn(),
+    },
+    selected[0],
+    new AbortController(),
+  );
+  try {
+    const local = await binding.acquire();
+    expect(currentRoots(local)).toEqual([
+      ...protectedRoots,
+      { kind: "workspace", path: host },
+    ]);
+    expect(local).not.toHaveProperty("preflight");
+    expect(local).not.toHaveProperty("trustPath");
+    expect(local.outputRoot).toBe(join(host, "session-storage"));
+    expect(() => local.resolvePath("session-storage/state.db")).toThrow();
+    expect(() => local.resolvePath(join(root, "note.txt"))).toThrow();
+    const extraDir = join(pipes.root, "second-local");
+    await mkdir(extraDir);
+    const extra = new AbortController();
+    selected.push({
+      ...selected[0],
+      root: extraDir,
+      revoked: extra.signal,
+      id: "local-2",
+    });
+    const path = join(extraDir, "tool.txt");
+    await writeFile(path, "second-local");
+    expect(local.resolvePath(path)).toBe(path);
+    expect(await local.resolvePathForExisting(path)).toBe(path);
+    expect(await local.resolvePathForWrite(path)).toBe(path);
+    expect(local.containsTrustedPath?.(path)).toBe(true);
+    const { execute } = createToolHost(host, {
+      defaultId: "host",
+      list: () => selected,
+    });
+    const read = await execute("extra-local", "read", { file_path: path });
+    expect(read.output, read.error?.message).toBe("1: second-local");
+    extra.abort();
+    expect(() => local.resolvePath(path)).toThrow();
+  } finally {
+    await binding.release();
+  }
+});
+it("A3 rejects relative roots and root symlinks before reading", async () => {
+  const alias = join(pipes.root, "alias");
+  await symlink(host, alias, "dir");
+  const { execute, manager } = createToolHost(host, { list: () => selected });
+  manager.state.setLevel("full-access");
+  for (const path of ["relative", alias]) {
+    selected[0] = { ...selected[0], root: path };
+    const result = await execute(path, "read", { ...note, workspace: "host" });
+    expect(result.error?.message).toContain("canonical workspace directory");
+  }
+  expect(calls).toEqual([]);
+});
+
+it("C1 transfers a remote image and stores the snapshot only on the host", async () => {
+  const { default: sharp } = await import("sharp");
+  const bytes = await sharp({
+    create: { width: 2, height: 2, channels: 3, background: "red" },
+  })
+    .png()
+    .toBuffer();
+  const storage = join(host, "storage");
+  await mkdir(storage);
+  await writeFile(join(root, "pic.png"), bytes);
+  await writeFile(join(host, "pic.png"), "not an image");
+  const { scheduler, request } = createToolHost(host, { list: () => selected });
+  const req = request("image", "view_image", {
+    workspace: "pi",
+    file_path: "pic.png",
+  });
+  if (!req.environment) throw new Error("Missing environment");
+  const result = await scheduler.execute({
+    ...req,
+    environment: {
+      ...req.environment,
+      trustedRoots: () => [{ kind: "session-storage", path: storage }],
+    },
+  });
+  expect(result.status, result.error?.message).toBe("success");
+  const image = result.media?.[0];
+  if (!image) throw new Error("Missing snapshot");
+  expect(image.path.startsWith(storage)).toBe(true);
+  expect(await readFile(image.path)).toEqual(bytes);
+  expect(await readdir(root)).toEqual(["note.txt", "pic.png"]);
+});
+it("C2 rechecks new parent directories when they are redirected immediately after mkdir", async () => {
+  initDatabase({ dbPath: join(host, "host.db") });
+  await mkdir(join(root, "other"));
+  const { execute } = createToolHost(host, { list: () => selected });
+  vi.spyOn(client, "request").mockImplementation(
+    async (op, params, options) => {
+      calls.push(op);
+      const result = await original(op, params, options);
+      if (op === "fs.mkdir") {
+        await rm(join(root, "a/b"), { recursive: true });
+        await symlink(join(root, "other"), join(root, "a/b"), "dir");
+      }
+      return result;
+    },
+  );
+  const result = await execute("moved", "write", {
+    workspace: "pi",
+    file_path: "a/b/text.txt",
+    content: "incorrect",
+  });
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain("Parent directories created");
+  expect(calls).not.toContain("fs.writeAtomic");
+  expect(await readdir(join(root, "other"))).toEqual([]);
+  expect(pendingRemoteWrites("host")).toEqual([]);
+});
+it("A3 invalidates an outstanding rememberable approval after a long pause", async () => {
+  const acquire = selected[1].acquire?.bind(selected[1]);
+  if (!acquire) throw new Error("Missing grant");
+  let paused = false;
+  selected[1] = {
+    ...selected[1],
+    acquire: async (...args): Promise<ExecutionLease> => {
+      const lease = await acquire(...args);
+      return {
+        ...lease,
+        check: (): void => {
+          if (paused) throw new Error("Executor suspended");
+          lease.check();
+        },
+      };
+    },
+  };
+  const { execute, manager } = createToolHost(host, { list: () => selected });
+  const remembered = vi.spyOn(manager.state, "rememberGrant");
+  const waiting = execute("pause", "bash", {
+    workspace: "pi",
+    command: "curl -b auth.cookies -o report.txt https://example.test",
+  });
+  await expect.poll(() => manager.listPending().length).toBe(1);
+  const [pending] = manager.listPending();
+  expect(pending.metadata.rememberable).toBe(true);
+  paused = true;
+  expect(manager.respond("host", pending.id, { type: "always" })).toBe(
+    "revoked",
+  );
+  expect((await waiting).status).not.toBe("success");
+  expect(remembered).not.toHaveBeenCalled();
+  expect(calls).not.toContain("exec");
+});
+it.skipIf(process.platform === "win32")(
+  "A1 uses system SSH through local Bash without acquiring Exec",
+  async () => {
+    const { execute, manager } = createToolHost(host, { list: () => selected });
+    manager.state.setLevel("full-access");
+    const result = await execute("local-ssh", "bash", {
+      workspace: "host",
+      command: "ssh -V",
+    });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).toMatch(/SSH/iu);
+    expect(acquired).toEqual([]);
+  },
+);
+it.each([true, false])(
+  "A3 checks shell paths before saving an always grant (changed=%s)",
+  async (changed) => {
+    const { execute, manager } = createToolHost(host, { list: () => selected });
+    const remembered = vi.spyOn(manager.state, "rememberGrant");
+    const command = "curl -b auth.cookies -o report.txt https://example.test";
+    fault = (): Promise<never> =>
+      Promise.reject(new ExecError("DISCONNECTED", "no network"));
+    await writeFile(join(root, "report.txt"), "original");
+    const waiting = execute("moved-grant", "bash", {
+      workspace: "pi",
+      command,
+    });
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    const [pending] = manager.listPending();
+    expect(pending.metadata.rememberable).toBe(true);
+    if (changed) {
+      await rm(join(root, "report.txt"));
+      await symlink("note.txt", join(root, "report.txt"));
+    }
+    manager.respond("host", pending.id, { type: "always" });
+    expect((await waiting).status).not.toBe("success");
+    expect(calls.includes("exec")).toBe(!changed);
+    expect(remembered).toHaveBeenCalledTimes(changed ? 0 : 1);
+    if (changed) return;
+
+    // Fresh invocation and lease, same directory grant.
+    const input = { workspace: "pi", command };
+    const second = await execute("reused", "bash", input);
+    expect(second.status).toBe("error");
+    expect(calls.filter((op) => op === "exec")).toHaveLength(2);
+
+    // A directory added again never inherits approval from the previous grant.
+    grant.abort();
+    selected[1] = { ...selected[1], revoked: new AbortController().signal };
+    const next = execute("readded", "bash", input);
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    manager.respond("host", manager.listPending()[0].id, { type: "reject" });
+    expect((await next).status).toBe("rejected");
+    expect(calls.filter((op) => op === "exec")).toHaveLength(2);
+  },
+);

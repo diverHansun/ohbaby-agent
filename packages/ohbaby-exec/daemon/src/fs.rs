@@ -1,0 +1,193 @@
+use crate::{Error, Request, Result, paths};
+use serde_json::{Value, json};
+use std::fs::{self, File, Metadata};
+use std::path::Path;
+
+pub type Version = [String; 5];
+
+pub fn opened_version(file: &File) -> Result<Version> {
+    #[cfg(unix)]
+    {
+        unix_version(&file.metadata()?)
+    }
+    #[cfg(windows)]
+    {
+        win_version(file)
+    }
+}
+
+pub fn version(path: &Path, meta: &Metadata) -> Result<Version> {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        unix_version(meta)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        let flags = FILE_FLAG_BACKUP_SEMANTICS
+            | if meta.is_symlink() {
+                FILE_FLAG_OPEN_REPARSE_POINT
+            } else {
+                0
+            };
+        win_version(
+            &File::options()
+                .access_mode(windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES)
+                .custom_flags(flags)
+                .open(path)?,
+        )
+    }
+}
+
+#[cfg(unix)]
+fn unix_version(meta: &Metadata) -> Result<Version> {
+    use std::os::unix::fs::MetadataExt;
+    let nanos =
+        |secs: i64, ns: i64| (i128::from(secs) * 1_000_000_000 + i128::from(ns)).to_string();
+    Ok([
+        meta.dev().to_string(),
+        meta.ino().to_string(),
+        meta.len().to_string(),
+        nanos(meta.mtime(), meta.mtime_nsec()),
+        nanos(meta.ctime(), meta.ctime_nsec()),
+    ])
+}
+
+#[cfg(windows)]
+fn win_version(file: &File) -> Result<Version> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let mut basic = FILE_BASIC_INFO::default();
+    // Both structures are fixed-size outputs owned by this stack frame.
+    let handle = file.as_raw_handle();
+    unsafe {
+        if GetFileInformationByHandle(handle, &mut info) == 0
+            || GetFileInformationByHandleEx(
+                handle,
+                FileBasicInfo,
+                (&raw mut basic).cast(),
+                size_of::<FILE_BASIC_INFO>() as u32,
+            ) == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    let nanos = |v: i64| ((i128::from(v) - 116444736000000000) * 100).to_string();
+    let pair = |high: u32, low: u32| ((u64::from(high) << 32) | u64::from(low)).to_string();
+    Ok([
+        info.dwVolumeSerialNumber.to_string(),
+        pair(info.nFileIndexHigh, info.nFileIndexLow),
+        pair(info.nFileSizeHigh, info.nFileSizeLow),
+        nanos(basic.LastWriteTime),
+        nanos(basic.ChangeTime),
+    ])
+}
+
+fn kind(ty: fs::FileType) -> &'static str {
+    if ty.is_file() {
+        "file"
+    } else if ty.is_dir() {
+        "directory"
+    } else if ty.is_symlink() {
+        "symlink"
+    } else {
+        "other"
+    }
+}
+
+fn list(ctx: &Request, dir: &Path) -> Result<Value> {
+    let mut count = 0u64;
+    let mut batch = Vec::new();
+    let mut bytes = 0;
+    for entry in fs::read_dir(dir)? {
+        ctx.check()?;
+        let entry = entry?;
+        let name = entry.file_name();
+        let record = json!({"name":name.to_str().ok_or_else(Error::invalid)?,"kind":kind(entry.file_type()?)});
+        let len = record.to_string().len() + 1;
+        if bytes + len > crate::protocol::SEND_LIMIT - 128 && !batch.is_empty() {
+            ctx.blocking_event("entries", json!({"entries":batch}))?;
+            batch.clear();
+            bytes = 0;
+        }
+        batch.push(record);
+        bytes += len;
+        count += 1;
+    }
+    if !batch.is_empty() {
+        ctx.blocking_event("entries", json!({"entries":batch}))?;
+    }
+    Ok(json!({"count":count}))
+}
+
+pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
+    let root = Path::new(params["root"].as_str().ok_or_else(Error::invalid)?);
+    let path = Path::new(params["path"].as_str().ok_or_else(Error::invalid)?);
+    let flag = |key: &str| match params.get(key) {
+        None => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(Error::invalid),
+    };
+    match op {
+        "fs.path" => {
+            let path = match params["mode"].as_str() {
+                Some("realpath") => paths::existing(root, path)?,
+                Some("targetPath") => paths::target(root, path)?,
+                Some("resourcePath") => {
+                    return Ok(json!({"path":paths::key(&paths::target(root,path)?)?}));
+                }
+                _ => return Err(Error::invalid()),
+            };
+            Ok(json!({"path":paths::text(&path)?}))
+        }
+        "fs.stat" => {
+            let (path, meta) = if flag("noFollow")? && root != path {
+                paths::check(root, path)?;
+                let parent = paths::existing(root, path.parent().ok_or_else(Error::invalid)?)?;
+                let path = parent.join(path.file_name().ok_or_else(Error::invalid)?);
+                let meta = path.symlink_metadata()?;
+                (path, meta)
+            } else {
+                let path = paths::existing(root, path)?;
+                let meta = path.metadata()?;
+                (path, meta)
+            };
+            Ok(json!({"kind":kind(meta.file_type()),"version":version(&path,&meta)?}))
+        }
+        "fs.mkdir" => {
+            let target = paths::target(root, path)?;
+            if flag("recursive")? {
+                let base = paths::canonical_root(root)?;
+                let mut current = base.clone();
+                for name in target.strip_prefix(&base).map_err(|_| Error::invalid())? {
+                    ctx.check()?;
+                    current.push(name);
+                    match fs::create_dir(&current) {
+                        Ok(()) => (),
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::AlreadyExists
+                                && current.is_dir() => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                    if paths::existing(root, &current)? != current {
+                        return Err(Error::new("EACCES", "Directory changed"));
+                    }
+                }
+            } else {
+                ctx.check()?;
+                fs::create_dir(target)?;
+            }
+            Ok(json!({}))
+        }
+        "fs.readdir" => list(ctx, &paths::existing(root, path)?),
+        "fs.read" => crate::read_file::run(ctx, params),
+        _ => Err(Error::invalid()),
+    }
+}

@@ -288,8 +288,22 @@ export function createPermissionManager(
     revoked = false,
   ): PermissionRespondResult {
     if (!revoked && isRevoking(request.input)) return "revoked";
+    if (
+      response.type === "always" ||
+      response.type === "once" ||
+      response.type === "auto_approved"
+    ) {
+      try {
+        request.input.assertTarget?.();
+      } catch {
+        revoke(request.info.id, "target_changed");
+        return "revoked";
+      }
+    }
     if (!claim(request)) return existingResult(request.info.id);
     const key = response.type === "always" ? request.input.grantKey : undefined;
+    const { assertTarget, revalidate } = request.input;
+    const checkGrant = key && assertTarget && revalidate;
     let terminal = terminalFor(
       request,
       revoked ? "revoked" : "resolved",
@@ -301,9 +315,8 @@ export function createPermissionManager(
         identity: terminal,
         response,
       });
-      if (key) {
+      if (key && !checkGrant)
         state.rememberGrant(request.info.rootSessionId, key);
-      }
       remember(terminal);
     } catch (cause) {
       terminal = terminalFor(request, "revoked", "unavailable");
@@ -315,7 +328,29 @@ export function createPermissionManager(
       request.reject(failure);
       throw failure;
     }
-    if (response.type === "reject")
+    // Approval is a synchronous UI decision. A grant for future calls additionally
+    // requires fresh path/link facts, which can involve a trip to the target.
+    if (key && checkGrant) {
+      void checkGrant()
+        .then((valid) => {
+          request.input.signal.throwIfAborted();
+          assertTarget();
+          if (!valid || healthError(request.info.rootSessionId)) {
+            request.resolve("cancel");
+            return;
+          }
+          state.rememberGrant(request.info.rootSessionId, key);
+          request.resolve("always");
+          autoApproveMatching(
+            request.info.rootSessionId,
+            key,
+            request.info.pattern,
+          );
+        })
+        .catch(() => {
+          request.resolve("cancel");
+        });
+    } else if (response.type === "reject")
       request.reject(new PermissionRejectedError(request.info.id));
     else if (response.type === "suggest")
       request.reject(
@@ -343,7 +378,7 @@ export function createPermissionManager(
         response,
       });
     });
-    if (key)
+    if (key && !checkGrant)
       autoApproveMatching(
         request.info.rootSessionId,
         key,
@@ -654,6 +689,8 @@ export async function requestApproval(input: {
   params: Record<string, unknown>;
   shellAnalysis?: PermissionAskInput["shellAnalysis"];
   explicitApproval: boolean;
+  fsId?: string;
+  assertTarget?: () => void;
   revalidate: () => Promise<boolean>;
 }): Promise<SchedulerPermissionResponse> {
   const {
@@ -675,6 +712,7 @@ export async function requestApproval(input: {
     throw new Error("Interactive tool approval requires an actual runId");
   const answer = await permission.ask({
     admission,
+    fsId: input.fsId,
     grantKey: policy.grantKey,
     explicitApproval,
     runId: call.runId,
@@ -690,6 +728,7 @@ export async function requestApproval(input: {
     rememberable: policy.decision.rememberable,
     displayCommand: policy.displayCommand,
     metadata: { summary: policy.summary },
+    assertTarget: input.assertTarget,
     shellAnalysis,
     revalidate,
   });

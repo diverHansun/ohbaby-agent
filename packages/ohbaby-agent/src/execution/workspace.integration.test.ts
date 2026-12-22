@@ -15,7 +15,6 @@ import {
   createFileHistoryRecorder,
   listFileHistory,
 } from "../services/file-history/index.js";
-import { readBlob } from "../services/file-history/blobs.js";
 import {
   createDatabaseSessionStore,
   createSessionManager,
@@ -521,7 +520,7 @@ it.each([
   ["only.txt", "target only"],
   ["same.txt", "target B"],
 ])(
-  "T9 keeps all eight builtins, approval, locks and backups on the selected target for %s",
+  "T9 keeps eight builtins and locks on the target without creating local history for %s",
   async (file_path, original) => {
     vi.stubEnv("OHBABY_HOME", path.join(root, "home"));
     const db = initDatabase({ dbPath: path.join(root, "history.db") });
@@ -535,7 +534,7 @@ it.each([
         },
         messageCleaner: { removeMessages: () => Promise.resolve() },
       });
-      // The host session owns the backup store. Only the environment names the target.
+      // A nonlocal target must never put a same-named host path in the recovery ledger.
       await sessionManager.create(storage, { id: "session" });
       const approvals: string[] = [];
       scheduler = schedulerWithTools({
@@ -560,7 +559,6 @@ it.each([
 
       const target = path.join(workdir, file_path);
       const source = path.join(backing, file_path);
-      const before = await fs.readFile(source);
       const keys = vi.spyOn(files, "resourcePath");
       const publish = vi.spyOn(files, "writeAtomic");
       const search: WorkspaceSearch = {
@@ -629,10 +627,7 @@ it.each([
         expect.objectContaining({ filePath: target }),
       );
       expect(await fs.readFile(source, "utf8")).toContain("edited on target");
-      const [row] = listFileHistory(db, "session", ["run"]);
-      expect(row).toMatchObject({ path: target, backupState: "stored" });
-      if (!row.beforeHash) throw new Error("Missing backup");
-      expect(await readBlob("session", row.beforeHash)).toEqual(before);
+      expect(listFileHistory(db, "session", ["run"])).toEqual([]);
 
       const nested = "new/deep/file.txt";
       const write = await run("write", {

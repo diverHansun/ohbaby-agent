@@ -1,3 +1,4 @@
+import { canWakeShellJob } from "../../shell-jobs/store.js";
 import { buildRuntimeInputMessage } from "../../core/message/index.js";
 import {
   CurrentRunInputConflictError,
@@ -76,7 +77,7 @@ export function createBackgroundTaskInputSource(options: {
       !rows.every(
         (row) =>
           belongs(row) &&
-          (selection.includeLost !== false || row.status !== "lost") &&
+          (selection.includeLost !== false || canWakeShellJob(row)) &&
           (selection.deliveryGoalId === undefined ||
             row.goalId === null ||
             row.goalId === selection.deliveryGoalId),

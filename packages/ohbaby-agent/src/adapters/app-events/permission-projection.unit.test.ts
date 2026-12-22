@@ -101,6 +101,25 @@ describe("approval projection", () => {
     ).not.toHaveProperty("command");
   });
 
+  it("adds only a literal SSH target to the displayed Bash summary", () => {
+    const project = (command: string): UiPermissionRequest =>
+      toUiPermissionRequest({
+        info: info({
+          type: "bash",
+          metadata: { summary: "Original summary", params: { command } },
+        }),
+      });
+    const command = "ssh openwrt uptime";
+    expect(project(command)).toMatchObject({
+      command,
+      description: "Original summary\nSSH target: openwrt",
+      choices: project("uptime").choices,
+    });
+    expect(project("ssh [redacted] uptime").description).toBe(
+      "Original summary",
+    );
+  });
+
   it("passes a bash call's own description through, trimmed, when it has one", () => {
     const bash = (params: Record<string, unknown>): UiPermissionRequest =>
       toUiPermissionRequest({

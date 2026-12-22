@@ -228,6 +228,8 @@ export type ShellJobPublicSummary = Pick<
   | "command"
   | "description"
   | "mode"
+  | "remoteWorkspace"
+  | "remoteDelivery"
   | "stopReason"
   | "cleanup"
   | "createdAt"
@@ -256,6 +258,12 @@ export function shellJobSummary(record: ShellJobRecord): ShellJobPublicSummary {
       record.description === null ? null : boundedText(record.description, 512),
     mode: record.mode,
     status: record.status,
+    ...(record.remoteWorkspace
+      ? {
+          remoteWorkspace: record.remoteWorkspace,
+          remoteDelivery: record.remoteDelivery,
+        }
+      : {}),
     stopReason: record.stopReason,
     cleanup: record.cleanup,
     createdAt: record.createdAt,

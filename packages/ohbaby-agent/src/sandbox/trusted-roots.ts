@@ -18,6 +18,21 @@ export interface TrustedRoot {
   readonly source?: string;
 }
 
+export function containsTrustedPath(
+  roots: readonly TrustedRoot[],
+  absolutePath: string,
+  paths: PathQueries["paths"],
+): boolean {
+  return (
+    !isSessionSystemPath(roots, absolutePath) &&
+    roots.some(
+      (root) =>
+        isShellTrustedRootKind(root.kind) &&
+        containsOrEqualPath(root.path, absolutePath, paths),
+    )
+  );
+}
+
 export class TrustedRootRegistry {
   private readonly roots = new Map<string, TrustedRoot>();
 
@@ -60,14 +75,7 @@ export class TrustedRootRegistry {
   }
 
   contains(absolutePath: string): boolean {
-    const roots = this.snapshot();
-    const systemPath = isSessionSystemPath(roots, absolutePath);
-    return roots.some(
-      (root) =>
-        isShellTrustedRootKind(root.kind) &&
-        !systemPath &&
-        containsOrEqualPath(root.path, absolutePath, this.files.paths),
-    );
+    return containsTrustedPath(this.snapshot(), absolutePath, this.files.paths);
   }
 
   snapshot(): readonly TrustedRoot[] {

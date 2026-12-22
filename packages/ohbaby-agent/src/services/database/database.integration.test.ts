@@ -267,6 +267,9 @@ describe("services/database", () => {
       { version: "035_history_fts" },
       { version: "036_file_history" },
       { version: "037_session_additional_workspaces" },
+      { version: "038_shell_job_terminated_children" },
+      { version: "039_remote_shell_job" },
+      { version: "040_remote_write" },
     ]);
   });
 

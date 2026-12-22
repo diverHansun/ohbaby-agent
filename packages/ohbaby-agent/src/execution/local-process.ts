@@ -110,9 +110,15 @@ export function localProcessHandle(child: ChildProcess): ProcessHandle {
     },
     async stop(): Promise<StopResult> {
       if (spawnFailed) return { status: "confirmed" };
-      const result = await killTree(child);
+      const cleanup: { terminatedChildren?: true } = {};
+      const result = await killTree(child, {
+        exited: () => exited,
+        onSignal: () => {
+          if (exited) cleanup.terminatedChildren = true;
+        },
+      });
       terminationSucceeded = result.terminationSucceeded === true;
-      return result;
+      return { ...result, ...cleanup };
     },
     probeTree: () =>
       spawnFailed

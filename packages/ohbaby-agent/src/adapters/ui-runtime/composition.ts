@@ -1081,6 +1081,7 @@ export async function createUiRuntimeComposition(
   }
 
   async function resolvePromptTools(input: {
+    readonly hasExecutionTargets?: boolean;
     readonly agentName?: string;
     readonly configScope?: SessionConfigScope;
     readonly runId?: string;
@@ -1097,6 +1098,7 @@ export async function createUiRuntimeComposition(
     });
     const tools = await toolScheduler.getAvailableTools({
       agentName,
+      hasExecutionTargets: input.hasExecutionTargets,
       isSubagent: input.isSubagent,
       runId: input.runId,
       sessionId: input.sessionId,
@@ -1301,6 +1303,7 @@ export async function createUiRuntimeComposition(
     messageManager: options.messageManager,
     resolveTools: async (input): Promise<ResolvedStepTools> => {
       const definitions = await resolvePromptTools({
+        hasExecutionTargets: input.hasExecutionTargets,
         runId: input.runId,
         configScope: input.configScope,
         agentName: input.agentName,

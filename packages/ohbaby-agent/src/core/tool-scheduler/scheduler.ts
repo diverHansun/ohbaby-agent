@@ -1,4 +1,9 @@
 import {
+  selectTarget,
+  TargetBinding,
+  TargetRevoked,
+} from "../../execution/targets.js";
+import {
   prepareReview,
   ReviewBudgetError,
 } from "../../permission/auto-review.js";
@@ -101,7 +106,9 @@ interface PreparedCall extends ScheduledCall {
   readonly call: ToolCall;
   readonly tool: Tool;
   readonly controller: AbortController;
-  readonly cleanup: () => void;
+  readonly cleanup: () => Promise<void>;
+  readonly source: ToolCallRequest;
+  readonly target?: TargetBinding;
   readonly canManageBackgroundShellJobs?: boolean;
   permissionContext: ToolPermissionContext;
   owner: ToolExecutionOwner;
@@ -165,6 +172,12 @@ export function timeoutForTool(
   return config.byTool?.[toolName] ?? config.defaultTimeout;
 }
 
+function envError(prepared: PreparedCall, error: unknown): string {
+  const id = prepared.request.environment?.workspace;
+  return id
+    ? "Workspace " + id + ", not sent: " + errorMessage(error)
+    : errorMessage(error);
+}
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -181,6 +194,12 @@ function hostResultMetadata(
   const metadata: Record<string, unknown> = {
     ...returned,
     uiToolSource: tool.source,
+    ...(request.environment?.workspace
+      ? {
+          workspace: request.environment.workspace,
+          fsId: request.environment.fs.id,
+        }
+      : {}),
   };
   Reflect.deleteProperty(metadata, HOST_FILE_OP_KEY);
   const role = trustedToolAdmission(tool)?.fileOpKind;
@@ -203,6 +222,10 @@ function hostResultMetadata(
       metadata[HOST_FILE_OP_KEY] = {
         version: 1,
         kind: role === "modified" ? "modified" : "read",
+        ...(request.environment?.workspace &&
+        request.environment.fs.id !== "local"
+          ? { fsId: request.environment.fs.id }
+          : {}),
         path: workdir
           ? resolveToolPath(workdir, rawPath, request.environment.fs.paths)
           : path.normalize(rawPath),
@@ -532,6 +555,13 @@ export function createToolScheduler(
     message = "Tool call was cancelled",
     knownResult?: ToolCallResult,
   ): ToolCallResult {
+    const reason: unknown = controllers.get(identity(call))?.signal.reason;
+    if (reason instanceof TargetRevoked) {
+      transition(call, "error");
+      return makeResult(call, "error", {
+        error: createError("ExecutionError", reason.message),
+      });
+    }
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
       ...(knownResult && cancelledAfterToolReturn(knownResult)),
@@ -633,6 +663,9 @@ export function createToolScheduler(
       }
       throw error;
     }
+    // Remote adapters own cancellation after dispatch. A selected host directory
+    // has no transport, so keep its grant listener through local execution.
+    if (environment?.fs.id !== "local") prepared.target?.handoff();
     takeOwnership();
     const cleanup = runCleanup.begin(owner.runId);
     let timedOut = false;
@@ -715,7 +748,8 @@ export function createToolScheduler(
           resourceLease,
           owner,
           permissionLevel: prepared.admission?.level,
-          fileHistory: options.fileHistory,
+          fileHistory:
+            environment?.fs.id === "local" ? options.fileHistory : undefined,
           canManageBackgroundShellJobs: prepared.canManageBackgroundShellJobs,
           detachCleanupOwnership:
             toolOwnsCleanup && admission.bashBackground
@@ -931,6 +965,7 @@ export function createToolScheduler(
           signal,
         );
         signal.throwIfAborted();
+        context.environment?.assertCurrent?.();
         status = answer === true ? "allowed" : "denied";
         if (typeof answer === "object") reason = answer.reason;
       } catch (error) {
@@ -991,6 +1026,10 @@ export function createToolScheduler(
               : context.params,
             shellAnalysis: context.shellAnalysis,
             explicitApproval: context.requireExplicitApproval,
+            fsId: context.environment?.fs.id,
+            assertTarget: prepared.target
+              ? (): void => context.environment?.assertCurrent?.()
+              : undefined,
             revalidate: async () =>
               (await reviewPreparedAccess(prepared, policy)) &&
               policy.current(),
@@ -1023,6 +1062,8 @@ export function createToolScheduler(
     if (isCancelled(call)) {
       return makeCancelledResult(call);
     }
+    if (response !== "cancel" && response !== "reject")
+      context.environment?.assertCurrent?.();
     if (response === "cancel") {
       return makeCancelledResult(call, "Tool permission was cancelled");
     }
@@ -1419,6 +1460,7 @@ export function createToolScheduler(
   async function prepareCall(
     request: ToolCallRequest,
     index: number,
+    selected?: (fsId: string) => void,
   ): Promise<
     { readonly prepared: PreparedCall } | { readonly result: ToolCallResult }
   > {
@@ -1445,9 +1487,12 @@ export function createToolScheduler(
     const controller = new AbortController();
     controllers.set(identity(call), controller);
     const unbind = bindRequestSignal(call, request.signal);
-    const cleanup = (): void => {
+    let selectedId: string | undefined;
+    let target: TargetBinding | undefined;
+    const cleanup = async (): Promise<void> => {
       unbind();
       controllers.delete(identity(call));
+      await target?.release();
     };
     let transferred = false;
     try {
@@ -1507,7 +1552,28 @@ export function createToolScheduler(
           }),
         };
       }
-      const bashBackground = trustedToolAdmission(tool)?.bashBackground;
+      const admission = trustedToolAdmission(tool);
+      const bashBackground = admission?.bashBackground;
+      const host = request.environment;
+      let environment = host?.targets ? { ...host, targets: undefined } : host;
+      if (
+        tool.source === "builtin" &&
+        registry.get(tool.name) === tool &&
+        ((admission?.fileAccess && admission.pathParam) ||
+          admission?.prepareShell)
+      ) {
+        const workspace = selectTarget(host, request.params);
+        if (host && workspace) {
+          if (admission.pathParam) selected?.(workspace.fsId);
+          selectedId = workspace.id;
+          const binding = new TargetBinding(host, workspace, controller);
+          target = binding;
+          environment = await waitForAbortable(
+            () => binding.acquire(),
+            controller.signal,
+          );
+        } else if (host && admission.pathParam) selected?.(host.fs.id);
+      }
       transferred = true;
       return {
         prepared: {
@@ -1523,11 +1589,12 @@ export function createToolScheduler(
           controller,
           cleanup,
           index,
-          request,
+          source: request,
+          target,
+          request: environment === host ? request : { ...request, environment },
           tool,
           permissionContext: {
-            environment: request.environment,
-
+            environment,
             requireExplicitApproval: tool.requireExplicitApproval === true,
             params: request.params,
           },
@@ -1549,11 +1616,16 @@ export function createToolScheduler(
       transition(call, "error");
       return {
         result: makeResult(call, "error", {
-          error: createError("ExecutionError", errorMessage(error)),
+          error: createError(
+            "ExecutionError",
+            selectedId
+              ? "Workspace " + selectedId + ", not sent: " + errorMessage(error)
+              : errorMessage(error),
+          ),
         }),
       };
     } finally {
-      if (!transferred) cleanup();
+      if (!transferred) await cleanup();
     }
   }
 
@@ -1566,7 +1638,7 @@ export function createToolScheduler(
       const resolveOwner = options.resolveOwner;
       if (resolveOwner)
         prepared.owner = await waitForAbortable(
-          () => resolveOwner(prepared.request),
+          () => resolveOwner(prepared.source),
           prepared.controller.signal,
         );
       publish = factPublisher(prepared.owner, deliveries.get(prepared.call));
@@ -1638,13 +1710,23 @@ export function createToolScheduler(
               () => reviewFileAccess(env, file),
               prepared.controller.signal,
             );
-            if (!prepared.policy.covers(check)) continue;
+            if (!prepared.policy.covers(check)) {
+              if (prepared.target)
+                throw new Error("Approved workspace target changed");
+              continue;
+            }
           }
           if (!prepared.policy?.current()) continue;
           return await runTool(prepared, publish);
         } catch (error) {
           if (error instanceof ToolDeliveryError) throw error;
           if (!(error instanceof AdmissionChangedError)) throw error;
+          // Registered Bash raises AdmissionChangedError only before spawn.
+          if (
+            (prepared.target && env?.fs.id !== "local") ||
+            (prepared.call.startedAt !== undefined && !prepareShell)
+          )
+            throw new Error("Execution target or permission changed");
         }
         // Policy/target changed during admission. Locks and capacity have been
         // returned by runTool; permission preparation may safely ask again.
@@ -1667,7 +1749,7 @@ export function createToolScheduler(
       }
       transition(prepared.call, "error");
       return makeResult(prepared.call, "error", {
-        error: createError("ExecutionError", errorMessage(error)),
+        error: createError("ExecutionError", envError(prepared, error)),
       });
     } finally {
       if (prepared.call.result) {
@@ -1679,7 +1761,7 @@ export function createToolScheduler(
           timestamp: now(),
         });
       }
-      prepared.cleanup();
+      await prepared.cleanup();
     }
   }
 
@@ -1781,47 +1863,33 @@ export function createToolScheduler(
         );
       return bound;
     });
+    const selectedFilesystems: (string | undefined)[] = [];
     const preparations = batchCalls.map((call, index) =>
-      prepareCall(call, index),
-    );
-    const plannedTools = batchCalls.map((call) =>
-      call.parseError !== undefined || !call.toolName.trim()
-        ? undefined
-        : lookupTool(call.toolName, {
-            runId: call.runId,
-            sessionId: call.sessionId,
-            contextScopeId: call.contextScopeId,
-            configScope: call.configScope,
-          }),
+      prepareCall(call, index, (fsId) => {
+        selectedFilesystems[index] = fsId;
+      }),
     );
     const resolvedPlans: (
       | { tool?: Tool; resources?: readonly ResourceAccess[] }
       | undefined
     )[] = [];
     const plans = batchCalls.map(async (call, index) => {
-      const tool = plannedTools[index];
-      if (call.parseError !== undefined || !call.toolName.trim()) {
-        const plan = { tool, resources: [] };
+      const item = await preparations[index].catch(() => undefined);
+      if (!item || "result" in item) {
+        const plan = { resources: [] };
         resolvedPlans[index] = plan;
         return plan;
       }
+      const { tool, controller } = item.prepared;
       let resources: readonly ResourceAccess[] | undefined;
-      const signal = controllers.get(identity(call))?.signal ?? call.signal;
       try {
         resources = await waitForAbortable(
           () =>
-            tool
-              ? trustedToolAdmission(tool)?.plan?.(call.params, {
-                  callId: call.callId,
-                  runId: call.runId,
-                  sessionId: call.sessionId,
-                  messageId: call.messageId,
-                  contextScopeId: call.contextScopeId,
-                  environment: call.environment,
-                  signal,
-                })
-              : [],
-          signal,
+            trustedToolAdmission(tool)?.plan?.(
+              call.params,
+              contextFor(item.prepared),
+            ),
+          controller.signal,
         );
       } catch {
         /* Actual preparation reports errors; unknown scope stays conservative. */
@@ -1840,13 +1908,13 @@ export function createToolScheduler(
             .slice(0, index)
             .flatMap((previousPlan, previousIndex) => {
               const known = resolvedPlans[previousIndex];
-              const previousTool = plannedTools[previousIndex];
+              const previousTool = known?.tool;
               if (
-                previousTool &&
-                trustedToolAdmission(previousTool)?.pathParam &&
-                trustedToolAdmission(item.prepared.tool)?.pathParam &&
-                batchCalls[previousIndex].environment?.fs.id !==
-                  item.prepared.request.environment?.fs.id
+                current.resources?.some((r) => r.kind === "file") &&
+                selectedFilesystems[previousIndex] !== undefined &&
+                selectedFilesystems[index] !== undefined &&
+                selectedFilesystems[previousIndex] !==
+                  selectedFilesystems[index]
               )
                 return [];
               // Empty access is explicitly independent. A scoped call must first
@@ -1854,8 +1922,6 @@ export function createToolScheduler(
               // an undeclared unknown (such as Bash) keeps its existing semantics.
               const pendingScopePlan =
                 known === undefined &&
-                previousTool !== undefined &&
-                trustedToolAdmission(previousTool)?.plan !== undefined &&
                 current.resources?.some(
                   (resource) => resource.kind === "scope",
                 );
@@ -1941,7 +2007,7 @@ export function createToolScheduler(
         seen.add(definition.name);
         const override = scopedByName.get(definition.name);
         const tool = override ?? registry.get(definition.name);
-        const nextDefinition: ToolDefinition = override
+        let nextDefinition: ToolDefinition = override
           ? {
               name: override.name,
               description: override.description,
@@ -1950,8 +2016,14 @@ export function createToolScheduler(
               source: override.source,
             }
           : definition;
-        const bashBackground =
-          tool && trustedToolAdmission(tool)?.bashBackground;
+        const admission = tool && trustedToolAdmission(tool);
+        if (!input.hasExecutionTargets && admission?.localParameters) {
+          nextDefinition = {
+            ...nextDefinition,
+            parameters: admission.localParameters,
+          };
+        }
+        const bashBackground = admission?.bashBackground;
         merged.push(
           bashBackground
             ? {

@@ -271,6 +271,8 @@ export interface PermissionPort {
   readonly state?: PermissionStateStore;
   ask(input: {
     readonly admission?: import("../../permission/evaluator.js").PolicyAdmission;
+    readonly fsId?: string;
+    readonly assertTarget?: () => void;
     readonly revalidate?: () => Promise<boolean>;
     readonly grantKey?: string;
     readonly explicitApproval?: boolean;
@@ -346,6 +348,7 @@ export interface ToolScheduler {
   get(toolName: string): Tool | undefined;
   getCategory(toolName: string): ToolCategory | undefined;
   getAvailableTools(input?: {
+    readonly hasExecutionTargets?: boolean;
     readonly agentName?: string;
     readonly isSubagent?: boolean;
     readonly runId?: string;

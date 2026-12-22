@@ -25,6 +25,9 @@ export const schema = {
     createdAt: "created_at",
   }),
   shellJob: table("shell_job", {
+    remoteFsId: "remote_fs_id",
+    remoteWorkspace: "remote_workspace",
+    remoteDelivery: "remote_delivery",
     jobId: "job_id",
     sessionId: "session_id",
     contextScopeId: "context_scope_id",
@@ -65,6 +68,7 @@ export const schema = {
     outputTail: "output_tail",
     outputCheckpointAt: "output_checkpoint_at",
     outputComplete: "output_complete",
+    terminatedChildren: "terminated_children",
     cleanup: "cleanup",
     trackingReleasedAt: "tracking_released_at",
     noticeState: "notice_state",

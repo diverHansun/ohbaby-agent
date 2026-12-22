@@ -262,6 +262,48 @@ describe("Edit Send with a file preview (rewind files W1–W6)", () => {
     },
   );
 
+  it("resends a remote-only edit without offering file restoration and reports the final write status", async () => {
+    const f = fixture(
+      [preview({ remoteWrites: { retained: 1, pending: 0 } })],
+      [
+        {
+          sessionId: "session",
+          restoredText: "question a",
+          remoteWrites: { retained: 1, pending: 1 },
+        },
+      ],
+    );
+    openEditor();
+    await pressEnter();
+    expect(dialog()).toBeNull();
+    expect(f.rewindSession).toHaveBeenCalledWith({
+      sessionId: "session",
+      promptId: "prompt-a",
+      text: "question blue",
+    });
+    expect(
+      document.querySelector(".ohb-notice-stack [role=status]")?.textContent,
+    ).toContain("Remote changes are kept. One remote write is unconfirmed.");
+    f.render({ sessionId: "another" });
+    expect(document.querySelector(".ohb-notice-stack")).toBeNull();
+  });
+
+  it("labels mixed changes as local in the optional restore choice", async () => {
+    fixture([
+      preview({
+        changedFileCount: 1,
+        remoteWrites: { retained: 1, pending: 2 },
+      }),
+    ]);
+    openEditor();
+    await pressEnter();
+    expect(dialog()?.textContent).toContain("1 local file changed");
+    expect(dialog()?.textContent).toContain("Rewind local files");
+    expect(dialog()?.textContent).toContain("2 remote writes are unconfirmed.");
+    expect(checkbox().checked).toBe(false);
+    await clickDialog("Confirm");
+  });
+
   it("stays in the editor with the draft when the preview fails (W1)", async () => {
     const f = fixture([new Error("offline")]);
     openEditor();

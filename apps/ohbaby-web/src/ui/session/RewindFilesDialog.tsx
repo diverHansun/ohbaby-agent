@@ -2,6 +2,18 @@ import type { UiPreviewRewindResult } from "ohbaby-sdk";
 import { type ReactElement, useState } from "react";
 import { ConfirmDialog } from "../shared/ConfirmDialog.js";
 
+export function remoteRewindNotice(
+  writes: NonNullable<UiPreviewRewindResult["remoteWrites"]>,
+): string {
+  const kept = writes.retained
+    ? "Remote changes are kept."
+    : "Remote files stay as they are.";
+  if (!writes.pending) return kept;
+  return writes.pending === 1
+    ? `${kept} One remote write is unconfirmed.`
+    : `${kept} ${String(writes.pending)} remote writes are unconfirmed.`;
+}
+
 type FileIssue =
   | UiPreviewRewindResult["conflicts"][number]
   | UiPreviewRewindResult["unavailable"][number];
@@ -38,6 +50,7 @@ export function RewindFilesDialog(props: {
 }): ReactElement {
   const [rewindFiles, setRewindFiles] = useState(false);
   const count = props.preview.changedFileCount;
+  const remote = props.preview.remoteWrites;
   const issues: readonly FileIssue[] = [
     ...props.preview.conflicts,
     ...props.preview.unavailable,
@@ -49,9 +62,7 @@ export function RewindFilesDialog(props: {
   return (
     <ConfirmDialog
       title="Rewind conversation"
-      description={
-        count === 1 ? "1 file changed" : `${String(count)} files changed`
-      }
+      description={`${String(count)} ${remote ? "local " : ""}${count === 1 ? "file" : "files"} changed`}
       busy={props.busy}
       error={props.notice}
       danger={overwrite}
@@ -74,6 +85,7 @@ export function RewindFilesDialog(props: {
       }}
       onCancel={props.onCancel}
     >
+      {remote ? <p>{remoteRewindNotice(remote)}</p> : null}
       <label className="ohb-confirm-check">
         <input
           type="checkbox"
@@ -83,7 +95,7 @@ export function RewindFilesDialog(props: {
             setRewindFiles(event.target.checked);
           }}
         />
-        Rewind files
+        {remote ? "Rewind local files" : "Rewind files"}
       </label>
       {overwrite ? (
         <>

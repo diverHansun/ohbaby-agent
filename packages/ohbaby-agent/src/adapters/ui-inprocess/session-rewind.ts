@@ -1,5 +1,6 @@
 import { rewindWriterReleaseFailed } from "../../observability/events.js";
 import type { Logger } from "../../observability/logger.js";
+import { remoteWriteSummary } from "../../services/remote-writes.js";
 import { buildRewindNotice } from "./rewind-notice.js";
 import { expireUndo, saveUndo } from "../../services/session/rewind-undo.js";
 import { isOwnerProcessAlive } from "../../utils/process-owner.js";
@@ -239,6 +240,7 @@ export function readRewindCut(
 }
 
 export interface RewindChange {
+  remoteWrites?: ReturnType<typeof remoteWriteSummary>;
   messageIds: string[];
   removedPrompts: PromptSubmissionRecord[];
   revision: number;
@@ -314,7 +316,9 @@ export function commitRewind(
       [...runIds],
       rewoundAt,
     );
+    const remoteWrites = remoteWriteSummary(tx, sessionId, runIds);
     const notice = buildRewindNotice(tx, sessionId, {
+      remoteRunIds: remoteWrites ? [...runIds] : [],
       revision,
       previous: state.notice,
       messageIds,
@@ -350,7 +354,7 @@ export function commitRewind(
     tx.prepare(
       "UPDATE session SET rewind_revision=?, rewind_notice=? WHERE id=?",
     ).run(revision, notice, sessionId);
-    return { messageIds, removedPrompts, revision };
+    return { messageIds, removedPrompts, revision, remoteWrites };
   });
 }
 
