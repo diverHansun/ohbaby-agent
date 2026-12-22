@@ -1,8 +1,4 @@
-import {
-  spawn,
-  type ChildProcess,
-  type ChildProcessWithoutNullStreams,
-} from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { killTree, manageWithWindowsJob } from "../../shell/process.js";
 import {
   SshLoginError,
@@ -41,7 +37,6 @@ interface Attempt {
   readonly signal?: AbortSignal;
   readonly expected?: SshIdentity;
   priorKey?: string;
-  child?: ChildProcess;
   windows?: boolean;
 }
 
@@ -60,7 +55,8 @@ function takeChannel(child: ChildProcessWithoutNullStreams): VerifiedChannel {
   );
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> =>
-    (closing ??= (async () => {
+    (closing ??= (async (): Promise<void> => {
+      if (!child.stdout.readableEnded) readable.destroy();
       child.stdin.destroy();
       child.stdout.destroy();
       child.stderr.destroy();
@@ -99,12 +95,18 @@ async function runSsh(
   grant?: (identity: SshIdentity) => void,
 ): Promise<Result> {
   checkDeadline(attempt, "login");
+  // Guard physical processes as well as pool slots. A failed kill cannot
+  // admit a replacement until the operating system confirms the old exit.
+  if (active >= maxLogins) throw new SshLoginError("admission", "BUSY");
   const child = spawn("ssh", args, {
     detached: process.platform !== "win32",
     windowsHide: true,
     stdio: "pipe",
   });
-  attempt.child = child;
+  active++;
+  child.once("close", () => {
+    active--;
+  });
   manageWithWindowsJob(child);
 
   let stage: "login" | "identity" = "login";
@@ -282,16 +284,15 @@ async function connect(
 export async function testLogin(
   target: SshTarget,
   signal?: AbortSignal,
+  started = performance.now(),
 ): Promise<SshIdentity> {
   const args = targetArgs(target);
   const attempt: Attempt = {
     signal,
     expected: target.expectedIdentity,
-    deadline: performance.now() + loginMs,
+    deadline: started + loginMs,
   };
   checkDeadline(attempt, "login");
-  if (active >= maxLogins) throw new SshLoginError("admission", "BUSY");
-  active++;
   try {
     const { identity } = await connect(args, unixProbe, attempt);
     if (!identity) throw new SshLoginError("identity", "UNVERIFIED");
@@ -300,14 +301,6 @@ export async function testLogin(
   } catch (error) {
     if (error instanceof SshLoginError) throw error;
     throw new SshLoginError("login", "FAILED");
-  } finally {
-    const child = attempt.child;
-    // A failed termination must not let an extra SSH process take this slot.
-    if (child?.pid && child.exitCode === null && child.signalCode === null) {
-      child.once("exit", () => {
-        active--;
-      });
-    } else active--;
   }
 }
 

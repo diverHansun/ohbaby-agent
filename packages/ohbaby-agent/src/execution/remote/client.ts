@@ -1,3 +1,4 @@
+import { uptime } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import {
   encodeFrame,
@@ -61,6 +62,17 @@ const MAX_CHUNK = 48 * 1024 - 256; // Leave room for the JSON envelope after Bas
 const lost = (): ExecError =>
   new ExecError("DISCONNECTED", "Execution channel closed");
 
+// Unlike some monotonic clocks this includes host sleep, and unlike Date.now()
+// it ignores clock changes. Some systems only report whole seconds.
+const UPTIME_ERROR_MS = 1000;
+function hostUptime(): number {
+  try {
+    return uptime() * 1000;
+  } catch {
+    return performance.now();
+  }
+}
+
 export class ExecClient {
   private readonly decoder = new FrameDecoder();
   private readonly pending = new Map<number, Pending>();
@@ -73,9 +85,13 @@ export class ExecClient {
   private deadline?: NodeJS.Timeout;
   private heartbeat?: NodeJS.Timeout;
   private lastReceived = 0;
+  private lastUptime = 0;
   private lastSent = 0;
   private pingDue = false;
   private hello?: ExecInfo;
+  private readonly binding = new AbortController();
+  /** Pause, loss or close: no new work here. Dispatched requests still settle. */
+  readonly revoked = this.binding.signal;
   private resolveClosed!: () => void;
   readonly closed = new Promise<void>((resolve) => {
     this.resolveClosed = resolve;
@@ -92,6 +108,7 @@ export class ExecClient {
   ): Promise<ExecClient> {
     const client = new ExecClient(channel, options);
     const timeout = options.handshakeTimeoutMs ?? 10_000;
+    const deadline = performance.now() + timeout;
     const timer = setTimeout(() => {
       client.finish(new ExecError("TIMEOUT", "Executor handshake timed out"));
     }, timeout);
@@ -121,6 +138,9 @@ export class ExecClient {
         throw new ExecError("TIMEOUT", "Executor handshake timed out");
       await client.enqueue("hello", { protocol: 1 }, {});
       if (client.loss) throw client.loss;
+      // After a pause, the reply can run before the overdue timer.
+      if (performance.now() >= deadline)
+        throw new ExecError("TIMEOUT", "Executor handshake timed out");
       return client;
     } catch (error) {
       client.finish(lost());
@@ -135,12 +155,19 @@ export class ExecClient {
     return this.hello;
   }
 
+  /** Throw unless new work may start. Timers can lag behind an approval, so measure now. */
+  check(): void {
+    this.inspect();
+    this.revoked.throwIfAborted();
+    if (!this.canWrite()) throw lost();
+  }
+
   async request(
     op: string,
     params: Fields,
     options: ExecRequestOptions = {},
   ): Promise<Fields> {
-    if (this.draining || !this.canWrite()) throw lost();
+    this.check();
     if (op === "hello" || !this.info.capabilities.includes(op)) {
       throw new ExecError(
         "UNSUPPORTED",
@@ -253,6 +280,10 @@ export class ExecClient {
     if (this.writing || !this.canWrite()) return;
     this.writing = true;
     try {
+      if (!this.inspect()) {
+        this.writing = false;
+        return;
+      }
       const cancel = this.cancels.values().next().value;
       if (cancel !== undefined) {
         this.cancels.delete(cancel);
@@ -338,6 +369,8 @@ export class ExecClient {
 
   private readonly onData = (chunk: Uint8Array): void => {
     try {
+      // A buffered frame must not hide a pause that happened before we read it.
+      this.inspect();
       this.decoder.push(chunk, (reply) => {
         this.receive(reply);
       });
@@ -411,6 +444,7 @@ export class ExecClient {
     } else if (p.id === 1) {
       this.hello = validateHello(msg.value, this.options);
       this.lastSent = this.lastReceived;
+      this.lastUptime = hostUptime();
       this.tick();
     } else {
       p.response.result(msg.value);
@@ -429,15 +463,40 @@ export class ExecClient {
     this.pump();
   }
 
+  /** Withdraw unsent work after a long pause, then apply the original heartbeat deadline. */
+  private inspect(): boolean {
+    if (this.loss || this.stopped) return false;
+    if (!this.hello) return true;
+    const limit = 3 * this.hello.heartbeatMs;
+    const up = hostUptime();
+    const slept = up - this.lastUptime - UPTIME_ERROR_MS;
+    this.lastUptime = up;
+    if (performance.now() - this.lastReceived >= limit) {
+      this.beginDrain(new ExecError("TIMEOUT", "Executor heartbeat expired"));
+      return false;
+    }
+    if (slept >= limit)
+      this.revoke(
+        new ExecError(
+          "CANCELLED",
+          "The host was suspended before this operation was sent. Start it again.",
+        ),
+      );
+    return true;
+  }
+
+  private revoke(reason: ExecError): void {
+    for (const p of [...this.pending.values()]) {
+      if (p.frame || p.upload) this.cancel(p, reason);
+    }
+    this.binding.abort(reason);
+  }
+
   private readonly tick = (): void => {
-    if (this.loss || this.stopped) return;
+    if (!this.inspect()) return;
     const now = performance.now();
     const t = this.info.heartbeatMs;
     const remaining = 3 * t - (now - this.lastReceived);
-    if (remaining <= 0) {
-      this.beginDrain(new ExecError("TIMEOUT", "Executor heartbeat expired"));
-      return;
-    }
     if (now - this.lastSent >= t) {
       this.pingDue = true;
       this.pump();
@@ -455,7 +514,7 @@ export class ExecClient {
     throw err;
   }
 
-  /** Wait for outstanding receipts before closing stdin, under a single deadline. */
+  /** Withdraw unsent work, then wait for receipts before closing stdin, under a single deadline. */
   close(): Promise<void> {
     this.beginDrain();
     return this.closed;
@@ -478,9 +537,7 @@ export class ExecClient {
     this.draining = true;
     this.loss ??= failure;
     this.limitClose();
-    for (const p of this.pending.values()) {
-      if (p.frame) this.cancel(p, this.loss ?? lost());
-    }
+    this.revoke(this.loss ?? lost());
     if (this.loss || !this.pending.size) this.endInput();
   }
 
@@ -506,6 +563,7 @@ export class ExecClient {
           (p.size !== undefined && p.sentBytes === p.size));
       p.reject(new ExecError(failure.code, failure.message, sent, unknown));
     }
+    this.binding.abort(failure);
 
     const { readable, writable } = this.channel;
     readable

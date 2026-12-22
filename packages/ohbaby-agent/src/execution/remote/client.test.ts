@@ -4,6 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExecClient, type ExecChannel, type ExecInfo } from "./client.js";
 import { encodeFrame, type Fields, SEND_BYTES } from "./protocol.js";
 
+const host = vi.hoisted(() => ({ uptime: 1000 }));
+vi.mock("node:os", async (original) => ({
+  ...(await original<typeof import("node:os")>()),
+  uptime: (): number => host.uptime,
+}));
+
 const target = {
   executorVersion: "0.1.0",
   platform: "linux",
@@ -101,8 +107,15 @@ function fakePeer(): {
   };
 }
 
+// Resume with timers still pending, as when I/O runs first after a pause.
+function skipClock(ms: number): void {
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + ms);
+}
+
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("ExecClient handshake and channel lifetime", () => {
@@ -517,5 +530,119 @@ describe("ExecClient cancellation and writes", () => {
       outcomeUnknown: false,
     });
     await client.closed;
+  });
+});
+
+describe("ExecClient after a host pause", () => {
+  it("withdraws unsent work after host sleep and lets dispatched work finish", async () => {
+    const peer = fakePeer();
+    const client = await peer.start({ writeWindowBytes: 32_000 });
+    const command = client.request(
+      "exec",
+      { root: "/app" },
+      { revoked: client.revoked },
+    );
+    const partial = client.request(
+      "fs.writeAtomic",
+      { ...path, sizeBytes: 51_000 },
+      { upload: Buffer.alloc(51_000) },
+    );
+    await setImmediate();
+    peer.block();
+    const whole = client.request(
+      "fs.writeAtomic",
+      { ...path, sizeBytes: 4 },
+      { upload: Buffer.alloc(4) },
+    );
+    const queued = client.request("fs.mkdir", path);
+    const sent = peer.frames.length;
+
+    // The monotonic clock stood still. The write side becomes ready first.
+    host.uptime += 17;
+    peer.unblock();
+    await expect(queued).rejects.toMatchObject({
+      code: "CANCELLED",
+      sent: false,
+    });
+    expect(client.revoked.aborted).toBe(true);
+    expect(() => {
+      client.check();
+    }).toThrow("suspended");
+    await expect(client.request("fs.path", path)).rejects.toMatchObject({
+      sent: false,
+    });
+    await setImmediate();
+    expect(peer.frames.slice(sent)).toEqual([{ type: "cancel", id: 3 }]);
+
+    peer.send({ type: "error", id: 3, code: "CANCELLED", message: "stopped" });
+    peer.result(4, { sizeBytes: 4, version });
+    peer.event(2, "exit", exit);
+    peer.event(2, "outputClosed", { outputComplete: true });
+    peer.result(2, outcome);
+    await expect(partial).rejects.toMatchObject({
+      code: "CANCELLED",
+      outcomeUnknown: false,
+    });
+    await expect(whole).resolves.toMatchObject({ sizeBytes: 4 });
+    await expect(command).resolves.toEqual(outcome);
+    peer.end();
+    await client.closed;
+  });
+
+  it("does not revoke below the pause limit, allowing for coarse uptime", async () => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    host.uptime += 15;
+    client.check();
+    expect(client.revoked.aborted).toBe(false);
+    peer.end();
+    await client.closed;
+  });
+
+  it("keeps the original heartbeat deadline when a receipt is read before the timer", async () => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    const read = client.request("fs.path", path);
+    await setImmediate();
+    peer.block();
+    const command = client.request("exec", { root: "/app" });
+    const queued = client.request("fs.mkdir", path);
+    const failed = Promise.all([
+      expect(queued).rejects.toMatchObject({ code: "TIMEOUT", sent: false }),
+      expect(command).rejects.toMatchObject({
+        code: "TIMEOUT",
+        sent: true,
+        outcomeUnknown: true,
+      }),
+    ]);
+    const sent = peer.frames.length;
+    skipClock(15_000);
+    peer.result(2, { path: path.path });
+    await expect(read).resolves.toEqual({ path: path.path });
+    expect(client.revoked.aborted).toBe(true);
+    peer.unblock();
+    await failed;
+    await client.closed;
+    expect(peer.frames).toHaveLength(sent);
+  });
+
+  it("measures the pause in check, before any timer or I/O runs", async () => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    skipClock(15_000);
+    expect(client.revoked.aborted).toBe(false);
+    expect(() => {
+      client.check();
+    }).toThrow("heartbeat");
+    expect(client.revoked.aborted).toBe(true);
+    await client.closed;
+  });
+
+  it("rejects a handshake reply read after its deadline", async () => {
+    const peer = fakePeer();
+    const opened = ExecClient.connect(peer.channel, target);
+    skipClock(10_000);
+    peer.result(1, { ...hello });
+    await expect(opened).rejects.toMatchObject({ code: "TIMEOUT" });
   });
 });
