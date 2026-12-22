@@ -26,7 +26,7 @@ fn shell() -> Option<PathBuf> {
         })
 }
 
-pub fn hello() -> Value {
+pub fn platform_arch() -> (&'static str, &'static str) {
     let platform = match env::consts::OS {
         "macos" => "darwin",
         "windows" => "win32",
@@ -37,6 +37,11 @@ pub fn hello() -> Value {
         "x86_64" => "x64",
         other => other,
     };
+    (platform, arch)
+}
+
+pub fn hello() -> Value {
+    let (platform, arch) = platform_arch();
     let home = env::home_dir().filter(|p| p.is_absolute());
     let shell = shell();
     let mut caps = vec![

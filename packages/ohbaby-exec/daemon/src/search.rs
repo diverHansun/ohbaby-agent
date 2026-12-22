@@ -562,6 +562,9 @@ mod tests {
         let (result, rows) = search("search.grep", request.clone()).unwrap();
         assert_eq!(result["restricted"], true);
         assert_eq!(rows.len(), 3);
+        // The wire uses the ordinary Windows path, not the verbatim prefix
+        // added by canonicalize().
+        let file = paths::normalized(&file);
         assert_eq!(
             rows[1],
             json!({"line":2,"path":file,"matchStart":4,"matchCount":2,"text":"猫 Hit hit\n"})

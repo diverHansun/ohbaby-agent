@@ -61,3 +61,7 @@ pnpm exec vitest run --maxWorkers=2 --minWorkers=1 \
 ```
 
 管道 54 项通过，执行与权限回归 751 项通过，真实 SSH 登录 1 项未启用。
+
+## 解包候选复测
+
+`9022fe50` 同步临时分支 `388ccc8f` 后，将 `OHBABY_EXEC_PACKAGE_ROOT` 指向已解包的候选包根目录，重跑上节两条命令和 `pnpm typecheck`。管道 54 项通过，定向回归 751 项通过、真实 SSH 登录 1 项未启用，类型检查通过。管道校验清单并运行 `bin/darwin-arm64/ohbaby-exec`，SHA-256 为 `39ce5864458ce20d700c5740d6ab46b946756963d67f6c0d09fc8517bf215206`。本次只覆盖这份 macOS arm64 程序。
