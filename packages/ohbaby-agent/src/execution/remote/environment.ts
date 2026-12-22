@@ -7,6 +7,7 @@ import { remoteSearch } from "./search.js";
 export interface RemoteBinding {
   readonly fsId: string;
   readonly workspace?: string;
+  readonly workspaceGrant?: string;
   readonly root: string;
   readonly revoked?: AbortSignal;
   readonly disconnected?: AbortSignal;
@@ -22,13 +23,22 @@ export function remoteExecution(
     root,
     fsId,
     workspace,
+    workspaceGrant,
     revoked,
     disconnected,
     check,
     retain,
   }: RemoteBinding,
 ): ExecutionCapabilities {
-  const binding = { root, fsId, workspace, revoked, disconnected, check };
+  const binding = {
+    root,
+    fsId,
+    workspace,
+    workspaceGrant,
+    revoked,
+    disconnected,
+    check,
+  };
   return {
     fs: remoteFiles(client, binding),
     process: remoteProcess(client, binding),

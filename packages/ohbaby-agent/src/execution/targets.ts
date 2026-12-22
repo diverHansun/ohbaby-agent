@@ -1,11 +1,24 @@
 import { pathFor, resolveToolPath } from "../utils/path-canonicalize.js";
-import { TrustedRootRegistry } from "../sandbox/trusted-roots.js";
+import { randomUUID } from "node:crypto";
+import {
+  containsTrustedPath,
+  type TrustedRoot,
+} from "../sandbox/trusted-roots.js";
 import { remoteExecution } from "./remote/environment.js";
 import type {
   ExecutionLease,
   ExecutionTarget,
   ToolExecutionEnvironment,
 } from "./types.js";
+
+// A directory grant spans many calls and transport leases. Re-adding the
+// same workspace creates a different signal and invalidates old approvals.
+const grantIds = new WeakMap<AbortSignal, string>();
+function grantId(signal: AbortSignal): string {
+  const id = grantIds.get(signal) ?? randomUUID();
+  grantIds.set(signal, id);
+  return id;
+}
 
 export function selectTarget(
   host: ToolExecutionEnvironment | undefined,
@@ -108,10 +121,12 @@ export class TargetBinding {
       lease?.check();
     };
     check();
+    const workspaceGrant = lease ? grantId(revoked) : undefined;
     const capabilities = lease
       ? remoteExecution(lease.client, {
           fsId,
           workspace: id,
+          workspaceGrant,
           disconnected: target.disconnected,
           root,
           check,
@@ -132,10 +147,28 @@ export class TargetBinding {
     )
       throw new Error("Expected a canonical workspace directory");
     check();
-    const roots = TrustedRootRegistry.create(root, fs);
+    const workspaces = (): { fsId: string; path: string }[] =>
+      local
+        ? (host.targets
+            ?.list()
+            .filter(
+              (t) =>
+                t.fsId === "local" &&
+                !t.revoked.aborted &&
+                !t.disconnected?.aborted,
+            )
+            .map((t) => ({ fsId: t.fsId, path: t.root })) ?? [])
+        : [{ fsId, path: root }];
+    const trustedRoots = (): TrustedRoot[] => [
+      ...(local
+        ? (host.trustedRoots?.().filter((r) => r.kind !== "workspace") ?? [])
+        : []),
+      ...workspaces().map(({ path }) => ({ kind: "workspace" as const, path })),
+    ];
+    const contains = (path: string): boolean =>
+      containsTrustedPath(trustedRoots(), path, fs.paths);
     const checked = (path: string): string => {
-      if (!roots.contains(path))
-        throw new Error("Path escapes workspace " + id);
+      if (!contains(path)) throw new Error("Path escapes workspace " + id);
       return path;
     };
     const resolvePath = (path: string): string =>
@@ -145,14 +178,9 @@ export class TargetBinding {
       process: capabilities.process,
       search: capabilities.search,
       retain: capabilities.retain?.bind(capabilities),
-      workspaces: local
-        ? (): { fsId: string; path: string }[] =>
-            host.targets
-              ?.list()
-              .filter((t) => t.fsId === "local" && !t.revoked.aborted)
-              .map((t) => ({ fsId: t.fsId, path: t.root })) ?? []
-        : capabilities.workspaces?.bind(capabilities),
+      workspaces,
       workspace: id,
+      workspaceGrant,
       outputRoot: host
         .trustedRoots?.()
         .find((r) => r.kind === "session-storage")?.path,
@@ -162,13 +190,8 @@ export class TargetBinding {
       scopeKey: host.scopeKey,
       workdir: root,
       assertCurrent: check,
-      containsTrustedPath: (path) => roots.contains(path),
-      trustedRoots: () => [
-        ...roots.snapshot(),
-        ...(local
-          ? (host.trustedRoots?.().filter((r) => r.kind !== "workspace") ?? [])
-          : []),
-      ],
+      containsTrustedPath: contains,
+      trustedRoots,
       resolvePath,
       resolvePathForExisting: async (path) =>
         checked(await fs.realpath(resolvePath(path))),

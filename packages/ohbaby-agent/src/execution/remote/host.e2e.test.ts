@@ -529,6 +529,14 @@ it("C1 keeps cursors tied to the original workspace grant", async () => {
     (await execute("continue", "read", { ...note, workspace: "pi", cursor }))
       .output,
   ).toBe("2: y");
+  grant.abort();
+  selected[1] = { ...selected[1], revoked: new AbortController().signal };
+  const stale = await execute("stale", "read", {
+    ...note,
+    workspace: "pi",
+    cursor,
+  });
+  expect(stale.status).toBe("error");
 });
 it("C1/C2 commits the approved version with its BOM, never preparing local history", async () => {
   const db = initDatabase({ dbPath: join(host, "host.db") });
@@ -958,6 +966,31 @@ it("A3 keeps host-only protected roots, without inheriting the previous workspac
     expect(local).not.toHaveProperty("preflight");
     expect(local).not.toHaveProperty("trustPath");
     expect(local.outputRoot).toBe(join(host, "session-storage"));
+    expect(() => local.resolvePath("session-storage/state.db")).toThrow();
+    expect(() => local.resolvePath(join(root, "note.txt"))).toThrow();
+    const extraDir = join(pipes.root, "second-local");
+    await mkdir(extraDir);
+    const extra = new AbortController();
+    selected.push({
+      ...selected[0],
+      root: extraDir,
+      revoked: extra.signal,
+      id: "local-2",
+    });
+    const path = join(extraDir, "tool.txt");
+    await writeFile(path, "second-local");
+    expect(local.resolvePath(path)).toBe(path);
+    expect(await local.resolvePathForExisting(path)).toBe(path);
+    expect(await local.resolvePathForWrite(path)).toBe(path);
+    expect(local.containsTrustedPath?.(path)).toBe(true);
+    const { execute } = createToolHost(host, {
+      defaultId: "host",
+      list: () => selected,
+    });
+    const read = await execute("extra-local", "read", { file_path: path });
+    expect(read.output, read.error?.message).toBe("1: second-local");
+    extra.abort();
+    expect(() => local.resolvePath(path)).toThrow();
   } finally {
     await binding.release();
   }
@@ -1104,5 +1137,21 @@ it.each([true, false])(
     expect((await waiting).status).not.toBe("success");
     expect(calls.includes("exec")).toBe(!changed);
     expect(remembered).toHaveBeenCalledTimes(changed ? 0 : 1);
+    if (changed) return;
+
+    // Fresh invocation and lease, same directory grant.
+    const input = { workspace: "pi", command };
+    const second = await execute("reused", "bash", input);
+    expect(second.status).toBe("error");
+    expect(calls.filter((op) => op === "exec")).toHaveLength(2);
+
+    // A directory added again never inherits approval from the previous grant.
+    grant.abort();
+    selected[1] = { ...selected[1], revoked: new AbortController().signal };
+    const next = execute("readded", "bash", input);
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    manager.respond("host", manager.listPending()[0].id, { type: "reject" });
+    expect((await next).status).toBe("rejected");
+    expect(calls.filter((op) => op === "exec")).toHaveLength(2);
   },
 );

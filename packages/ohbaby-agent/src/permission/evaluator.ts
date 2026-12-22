@@ -506,7 +506,13 @@ export function decideTool(
           .update(JSON.stringify(Object.entries(env.commandEnv ?? {})))
           .digest("hex"),
       ];
-      key = JSON.stringify([env.workspace, env.workdir, key, commandScope]);
+      key = JSON.stringify([
+        env.workspace,
+        env.workspaceGrant,
+        env.workdir,
+        key,
+        commandScope,
+      ]);
     }
     if (key && store.hasGrant(rootSessionId, key)) {
       matched = true;

@@ -200,7 +200,15 @@ function page(
 
 export function remoteFiles(
   client: Client,
-  { fsId, root, workspace, revoked, disconnected, check }: RemoteBinding,
+  {
+    fsId,
+    root,
+    workspace,
+    workspaceGrant,
+    revoked,
+    disconnected,
+    check,
+  }: RemoteBinding,
 ): WorkspaceFiles {
   const { platform, home, caseSensitive } = client.info;
   const paths: TargetPaths = {
@@ -393,7 +401,13 @@ export function remoteFiles(
       signal.throwIfAborted();
       const target = createHash("sha256")
         .update(
-          JSON.stringify([fsId, root, workspace, pathKey(filePath, paths)]),
+          JSON.stringify([
+            fsId,
+            root,
+            workspace,
+            workspaceGrant,
+            pathKey(filePath, paths),
+          ]),
         )
         .digest("hex");
       const prior =

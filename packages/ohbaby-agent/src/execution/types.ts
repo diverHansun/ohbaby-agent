@@ -69,6 +69,7 @@ export type {
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly targets?: ExecutionTargets;
   readonly workspace?: string;
+  readonly workspaceGrant?: string;
   readonly approvedWrite?: {
     readonly version?: FileVersion;
     readonly missingParents: readonly string[];

@@ -48,3 +48,16 @@ pnpm exec vitest run --maxWorkers=2 --minWorkers=1 permission approval
 同一客户端同时有 A 等待写 `.env` 的审批、B 运行命令、C 分块上传。仅撤 A 时，`.env` 保留 private，B 输出 done，C 写入全部字节。首批进度后同时撤 A 并断管时，B 报结果未知，C 未交出末块，目标仍为 pi，待核实 0 条。新管道重用调用编号 B 后旧会话断开和旧批准均未阻止新任务输出 fresh。
 
 本轮验证了调度器的三种权限路径，以及 TUI、Web、serve 的权限回归和撤回契约。未在 TUI 和 serve 分别用真实设备手动操作完整审批流程。两个远端目录与宿主共用内核，未覆盖异构系统、真实网络断线或机器休眠。原子提交锁只协调遵守协议的进程，外部编辑器和 Bash 不受该锁约束。
+
+## 复审补测
+
+在 `5093c280` 后补测同名工作区的撤销与重新添加。曾复现旧的始终允许和续读游标被新授权复用，以及本机环境直接解析路径时漏掉附加目录和系统目录限制。修正后，同一份目录授权下换调用和租约仍可复用批准，重新添加相同设备、路径和工作区标识后需要再批，旧游标失效。本机附加目录的绝对路径可读，移除后即失去受信范围，会话存储目录仍受保护。
+
+```sh
+pnpm --filter ohbaby-exec test:pipe
+pnpm exec vitest run --maxWorkers=2 --minWorkers=1 \
+  packages/ohbaby-agent/src/{execution,permission,sandbox,core/tool-scheduler} \
+  tests/integration/core/{tool-scheduler-permission,bash-tool-scheduler}.integration.test.ts
+```
+
+管道 54 项通过，执行与权限回归 751 项通过，真实 SSH 登录 1 项未启用。
