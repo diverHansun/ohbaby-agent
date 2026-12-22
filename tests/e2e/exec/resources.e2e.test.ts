@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -48,7 +48,9 @@ it("reports native executor RSS, open handles and repeated channel cleanup", asy
   if (!process.env.OHBABY_EXEC_PACKAGE_ROOT)
     throw new Error("Expected unpacked Exec");
   const pipes = await PipeFixture.create();
-  const root = pipes.root;
+  // PowerShell may create AppData in the fixture profile. Check the workspace separately.
+  const root = join(pipes.root, "work");
+  mkdirSync(root);
   const file = join(root, "transfer.txt");
   const data = "sample text line\n".repeat(131072);
   writeFileSync(file, data);
