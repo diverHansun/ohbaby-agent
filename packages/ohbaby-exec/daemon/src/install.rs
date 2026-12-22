@@ -143,7 +143,11 @@ impl Replica<'_> {
     }
 
     fn register_fallback(&self, usage: &File) -> Result<()> {
-        let mut tx = self.transaction(usage)?.ok_or(io::ErrorKind::WouldBlock)?;
+        let Some(mut tx) = self.transaction(usage)? else {
+            // The host can retry this private copy only before this process
+            // has attempted registration or begun the execution protocol.
+            std::process::exit(46);
+        };
         tx.record.pending_cleanup.push(self.id.into());
         // Validation rejects duplicate ids, including current and previous.
         tx.commit()
