@@ -96,12 +96,20 @@ export class ExecClient {
       client.finish(new ExecError("TIMEOUT", "Executor handshake timed out"));
     }, timeout);
     try {
+      // Each pipe can still emit its own error after the other pipe fails.
+      // Keep both listeners until their respective close events.
       channel.readable
         .on("error", client.onEnd)
+        .once("close", () => {
+          channel.readable.off("error", client.onEnd);
+        })
         .on("end", client.onEnd)
         .on("close", client.onEnd)
         .on("data", client.onData);
-      channel.writable.on("error", client.onExit).on("close", client.onExit);
+      channel.writable.on("error", client.onExit).once("close", () => {
+        channel.writable.off("error", client.onExit);
+        client.onExit();
+      });
       void channel.exited?.then(client.onExit, client.onExit);
       if (
         channel.readable.destroyed ||
@@ -414,7 +422,8 @@ export class ExecClient {
       }
     }
     this.remove(p);
-    if (p.callbackError) p.reject(p.callbackError);
+    // A progress observer cannot turn a confirmed commit into a failed write.
+    if (p.callbackError && p.op !== "fs.writeAtomic") p.reject(p.callbackError);
     else if (msg.type === "result") p.resolve(msg.value);
     else if (error) p.reject(error);
     this.pump();
@@ -502,9 +511,7 @@ export class ExecClient {
     readable
       .off("data", this.onData)
       .off("end", this.onEnd)
-      .off("close", this.onEnd)
-      .off("error", this.onEnd);
-    writable.off("error", this.onExit).off("close", this.onExit);
+      .off("close", this.onEnd);
     readable.destroy();
     writable.destroy();
     this.limitClose();

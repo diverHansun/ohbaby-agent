@@ -91,7 +91,16 @@ export function validateHello(
 export function encodeFrame(value: Fields): Buffer {
   let body: string;
   try {
-    body = JSON.stringify(value);
+    // JSON.stringify escapes lone UTF-16 surrogates, which Rust cannot decode.
+    // Reject only this request before it can damage a shared stream.
+    body = JSON.stringify(value, (key, item: unknown) => {
+      if (
+        /\p{Surrogate}/u.test(key) ||
+        (typeof item === "string" && /\p{Surrogate}/u.test(item))
+      )
+        throw new Error("Invalid Unicode");
+      return item;
+    });
   } catch {
     throw new ExecError("EINVAL", "Cannot encode execution request");
   }

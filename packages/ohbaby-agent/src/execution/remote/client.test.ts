@@ -106,6 +106,18 @@ afterEach(() => {
 });
 
 describe("ExecClient handshake and channel lifetime", () => {
+  it("absorbs a simultaneous pipe failure on both streams during handshake", async () => {
+    const readable = new PassThrough();
+    const writable = new PassThrough();
+    const opened = ExecClient.connect({ readable, writable }, target);
+    readable.destroy(new Error("ECONNRESET"));
+    writable.destroy(new Error("EPIPE"));
+    await expect(opened).rejects.toMatchObject({ code: "DISCONNECTED" });
+    await setImmediate();
+    expect(readable.listenerCount("error")).toBe(0);
+    expect(writable.listenerCount("error")).toBe(0);
+  });
+
   it.each([
     { platform: "darwin" },
     { arch: "x64" },
@@ -334,6 +346,41 @@ describe("ExecClient cancellation and writes", () => {
       path: path.path,
       syscall: "open",
     });
+    peer.end();
+    await client.closed;
+  });
+
+  it("rejects lone surrogates before dispatch and keeps valid Unicode intact", async () => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    await expect(
+      client.request("fs.path", { path: "/\ud800" }),
+    ).rejects.toMatchObject({ code: "EINVAL", sent: false });
+    const valid = client.request("fs.path", { path: "/🍃" });
+    expect(peer.frames[1]).toMatchObject({ id: 3, params: { path: "/🍃" } });
+    peer.result(3, { path: "/🍃" });
+    await expect(valid).resolves.toEqual({ path: "/🍃" });
+    peer.end();
+    await client.closed;
+  });
+
+  it("preserves the write receipt when the progress observer throws", async () => {
+    const peer = fakePeer();
+    const client = await peer.start({ writeWindowBytes: 64000 });
+    const written = client.request(
+      "fs.writeAtomic",
+      { ...path, sizeBytes: 60000 },
+      {
+        upload: Buffer.alloc(60000),
+        onEvent(): void {
+          throw new Error("observer failed");
+        },
+      },
+    );
+    await setImmediate();
+    peer.event(2, "writeProgress", { writtenBytes: 40000 });
+    peer.result(2, { sizeBytes: 60000, version });
+    await expect(written).resolves.toEqual({ sizeBytes: 60000, version });
     peer.end();
     await client.closed;
   });
