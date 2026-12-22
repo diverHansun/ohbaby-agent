@@ -58,6 +58,22 @@ function takeChannel(child: ChildProcessWithoutNullStreams): VerifiedChannel {
     (closing ??= (async (): Promise<void> => {
       if (!child.stdout.readableEnded) readable.destroy();
       child.stdin.destroy();
+      // EOF can arrive before the SSH exit status. Preserve a confirmed
+      // preflight refusal without waiting indefinitely for a broken channel.
+      if (
+        child.stdout.readableEnded &&
+        child.exitCode === null &&
+        child.signalCode === null
+      ) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          exited,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 200);
+          }),
+        ]);
+        clearTimeout(timer);
+      }
       child.stdout.destroy();
       child.stderr.destroy();
       await killTree(child);

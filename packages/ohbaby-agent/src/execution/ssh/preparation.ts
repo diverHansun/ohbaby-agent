@@ -226,11 +226,16 @@ export class Preparation {
       this.check();
       return { client, closed: ch.closed };
     } catch (e) {
+      await ch.close();
+      this.channel = undefined;
       this.check();
       if (e instanceof ExecError && e.code !== "DISCONNECTED")
         throw new PreparationError("handshake", e.code);
       this.stage = "start";
-      throw this.exitError(await this.wait(ch.exited));
+      const status = await this.wait(ch.exited);
+      if (fallback && status === 46)
+        throw new PreparationError("deploy", "LOCK_BUSY");
+      throw this.exitError(status);
     }
   }
   error(error: unknown): Error {

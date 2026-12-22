@@ -26,6 +26,8 @@ m=unknown
 if [[ -r /proc/meminfo ]]; then
   m=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo) || m=unknown
   c=/sys/fs/cgroup
+  group=$(awk -F: '$1=="0"{print $3}' /proc/self/cgroup 2>/dev/null) || group=
+  if [[ "$group" == /* && "$group" != *..* && -r "$c$group/memory.max" ]]; then c="$c$group"; fi
   if [[ -r $c/memory.max && -r $c/memory.current ]]; then
     limit=$(cat "$c/memory.max") && used=$(cat "$c/memory.current") || limit=max
     if [[ $limit =~ ^[0-9]+$ && $used =~ ^[0-9]+$ ]]; then
@@ -107,9 +109,9 @@ try{
   $s=[IO.File]::Open("$d\part",'CreateNew','Write')
   try{[Console]::Write('1');$stdin.CopyTo($s)}finally{$s.Dispose()}
   if((Get-FileHash -LiteralPath "$d\part").Hash -ne '${sha256}'){exit 43}
-  [IO.File]::Open($l,'CreateNew','Write').Dispose()
+  [IO.File]::Open($l,'CreateNew','Write').Dispose(); $createdLock=$true
   [IO.File]::Move("$d\part",$f)
-}finally{if(!(Test-Path -LiteralPath $f)){[IO.File]::Delete("$d\part");[IO.Directory]::Delete($d)}}
+}finally{if(!(Test-Path -LiteralPath $f)){if($createdLock){[IO.File]::Delete($l)};[IO.File]::Delete("$d\part");[IO.Directory]::Delete($d)}}
 `
       );
     if (action === "discard")

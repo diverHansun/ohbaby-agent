@@ -16,7 +16,11 @@ import { SshConnections } from "./connections.js";
 
 // Only OpenSSH is substituted. Use the actual observer, login gate, shell,
 // stdin, process exit and installation files, in a private directory.
-const fixture = vi.hoisted(() => ({ home: "", calls: [] as string[] }));
+const fixture = vi.hoisted(() => ({
+  home: "",
+  locked: false,
+  calls: [] as string[],
+}));
 vi.mock("node:child_process", async (importOriginal) => {
   const native = await importOriginal<typeof import("node:child_process")>();
   return {
@@ -36,10 +40,21 @@ vi.mock("node:child_process", async (importOriginal) => {
       native.execFileSync(node, [file, "HOSTNAME", "SHA256:" + "x".repeat(43)]);
       const script = args.at(-1) ?? "";
       fixture.calls.push(script);
-      return native.spawn("/bin/sh", ["-c", script], {
-        ...options,
-        env: { ...process.env, OHBABY_HOME: fixture.home },
-      });
+      const busy = fixture.locked && script.includes("--fallback");
+      if (busy) fixture.locked = false;
+      return native.spawn(
+        "/bin/sh",
+        [
+          "-c",
+          busy
+            ? "/bin/bash -c 'printf \"ohbaby-ssh \"; id -un; read -n 1; exit 46'"
+            : script,
+        ],
+        {
+          ...options,
+          env: { ...process.env, OHBABY_HOME: fixture.home },
+        },
+      );
     },
   };
 });
@@ -201,4 +216,47 @@ it.runIf(unix && !!release)(
     }
   },
   60000,
+);
+
+it.runIf(unix && !!release)(
+  "retries a busy fallback with the same bytes and never downgrades a newer record",
+  async () => {
+    const pkg = readRelease(release);
+    const native = pkg.targets.find((t) => t.path === path);
+    if (!native) throw new Error("No native executable");
+    await manifest(
+      await readFile(join(pkg.root, path)),
+      pkg.version,
+      native.sha256,
+    );
+    const dir = join(fixture.home, "execute");
+    const newer = makeCopy(native, "999.0.0");
+    const record = {
+      format: 1,
+      current: newer,
+      previous: null,
+      pendingCleanup: [],
+    };
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, "install.json");
+    await writeFile(file, JSON.stringify(record));
+    fixture.locked = true;
+    const manager = pool();
+    try {
+      const lease = await manager.acquire(endpoint, signal, noop);
+      const after = readInstallation(await readFile(file, "utf8"), native);
+      expect(after.current).toEqual(newer);
+      expect(after.pendingCleanup).toHaveLength(1);
+      expect(
+        fixture.calls.filter((call) => call.includes("--fallback")),
+      ).toHaveLength(2);
+      expect(
+        fixture.calls.filter((call) => call.includes("cat >&3")),
+      ).toHaveLength(1);
+      lease.release();
+    } finally {
+      await manager.close();
+    }
+  },
+  30_000,
 );

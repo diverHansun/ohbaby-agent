@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -226,7 +227,25 @@ class Deployment {
     if (same && (await this.healthy(previous)))
       return this.prep.start(previous);
     try {
-      return await this.prep.start(await this.upload(), true);
+      const candidate = await this.upload();
+      // Exit 46 means no registration happened. Retry this exact copy,
+      // under the original preparation deadline, without another upload.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await this.prep.start(candidate, true);
+        } catch (error) {
+          const busy =
+            error instanceof PreparationError && error.code === "LOCK_BUSY";
+          if (busy && attempt < 3) {
+            await delay(100);
+            this.prep.check();
+            continue;
+          }
+          if (busy || damaged(error))
+            await this.prep.run(copyScript(candidate, "discard"));
+          throw error;
+        }
+      }
     } catch (error) {
       if (
         !protocol &&
@@ -247,7 +266,15 @@ class Deployment {
     const candidate = await this.upload();
     // Never issue a business request on a trial connection.
     await this.inspect();
-    const trial = await this.prep.start(candidate);
+    let trial: Connection;
+    try {
+      trial = await this.prep.start(candidate);
+    } catch (error) {
+      // These refusals happen before the executable takes ownership. A
+      // transport error or missing handshake cannot establish that fact.
+      if (damaged(error)) await this.prep.run(copyScript(candidate, "discard"));
+      throw error;
+    }
     await trial.client.close();
     await this.prep.wait(trial.closed);
     const request = {
@@ -282,7 +309,10 @@ class Deployment {
       if (current && cmp >= 0 && this.trusted(current)) {
         try {
           // Do bounded cleanup on fresh connections, never wait on a busy copy.
-          for (const id of record.pendingCleanup.slice(0, 2)) {
+          const pending = record.pendingCleanup;
+          const start = pending.length > 2 ? randomInt(pending.length) : 0;
+          for (let i = 0; i < Math.min(2, pending.length); i++) {
+            const id = pending[(start + i) % pending.length];
             try {
               await this.maintain(current, { op: "collect", id });
             } catch (error) {

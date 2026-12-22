@@ -33,7 +33,10 @@ if (host === "ambiguous") observe("HOSTNAME","SHA256:"+"B".repeat(43));
 if (host === "noisy") console.log("unexpected banner");
 if (host === "huge") console.log("x".repeat(6000));
 if (["windows","changed"].includes(host) && !windows) process.exit(1);
-if (host === "binary") {
+if (host === "late-status") {
+  console.log("ohbaby-ssh alice");
+  process.stdin.once("data",()=>{process.stdout.end();setTimeout(()=>process.exit(43),60)});
+} else if (host === "binary") {
   process.stdout.write("ohbaby-ssh ");
   setImmediate(()=>console.log("alice"));
   process.stdin.once("data",buf=>{
@@ -295,4 +298,18 @@ it("never grants a different account and stops at the last authorization check",
   expect(grant).not.toHaveBeenCalled();
   await expect(open("alice")).rejects.toThrow("revoked");
   expect(grant).toHaveBeenCalledOnce();
+});
+
+it("preserves the SSH refusal status that follows EOF", async () => {
+  const ch = await openVerified(
+    { host: "late-status", expectedIdentity: identity },
+    false,
+    "exit 43",
+    new AbortController().signal,
+    () => undefined,
+  );
+  ch.readable.resume();
+  await new Promise<void>((resolve) => ch.readable.once("end", resolve));
+  await ch.close();
+  expect(await ch.exited).toBe(43);
 });
