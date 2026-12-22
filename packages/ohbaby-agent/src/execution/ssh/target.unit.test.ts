@@ -51,6 +51,12 @@ it("passes explicit login, port and host as separate arguments", () => {
   expect(
     targetArgs({ host: "fe80::1%en0", user: "LAB\\alice", port: 2222 }),
   ).toEqual(["-l", "LAB\\alice", "-p", "2222", "--", "fe80::1%en0"]);
+  expect(targetArgs({ host: "work", user: "LAB\\Alice Smith" })).toEqual([
+    "-l",
+    "LAB\\Alice Smith",
+    "--",
+    "work",
+  ]);
   expect(targetArgs({ host: "192.0.2.1", port: 65535 })).toEqual([
     "-p",
     "65535",
@@ -80,7 +86,16 @@ it("rejects malformed targets without echoing input in the error", () => {
       new TypeError("Invalid SSH host"),
     );
   }
-  for (const user of ["", "-i", "name\0", "name\n", "bad;user", "DOMAIN\\"]) {
+  for (const user of [
+    "",
+    " ",
+    " user",
+    "-i",
+    "name\0",
+    "name\n",
+    "bad;user",
+    "DOMAIN\\",
+  ]) {
     expect(() => targetArgs({ host: "lab", user })).toThrow(
       new TypeError("Invalid SSH user"),
     );

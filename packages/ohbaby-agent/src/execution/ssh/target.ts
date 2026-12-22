@@ -54,7 +54,8 @@ export function targetArgs({ host, user, port }: SshTarget): string[] {
   if (user !== undefined) {
     if (
       typeof user !== "string" ||
-      !/^(?!-)(?:[\p{L}\p{N}_.-]+\\)?[\p{L}\p{N}\p{M}_.+@-]+$/u.test(user)
+      user.trim() !== user ||
+      !/^(?!-)(?:[\p{L}\p{N}_.-]+\\)?[\p{L}\p{N}\p{M}_.+@ -]+$/u.test(user)
     ) {
       throw new TypeError("Invalid SSH user");
     }
