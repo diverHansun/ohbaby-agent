@@ -1,4 +1,4 @@
-import { resolveToolPath } from "../utils/path-canonicalize.js";
+import { pathFor, resolveToolPath } from "../utils/path-canonicalize.js";
 import { TrustedRootRegistry } from "../sandbox/trusted-roots.js";
 import { remoteExecution } from "./remote/environment.js";
 import type {
@@ -25,7 +25,13 @@ export function selectTarget(
     !selected[0].root
   )
     throw new Error("Unavailable workspace " + id);
-  return selected[0];
+  // Snapshot identity even when a mutable workspace store updates its row in place.
+  const grant = selected[0];
+  return {
+    ...grant,
+    env: grant.env && { ...grant.env },
+    acquire: grant.acquire?.bind(grant),
+  };
 }
 
 export class TargetRevoked extends Error {}
@@ -38,7 +44,11 @@ export class TargetBinding {
     if (this.preparing)
       this.controller.abort(
         new TargetRevoked(
-          "Workspace " + this.target.id + " unavailable, not sent",
+          "Workspace " +
+            this.target.id +
+            (this.target.fsId === "local"
+              ? " unavailable"
+              : " unavailable, not sent"),
         ),
       );
   };
@@ -60,6 +70,7 @@ export class TargetBinding {
       revoked.aborted ||
       this.target.disconnected?.aborted ||
       current?.revoked !== revoked ||
+      current.disconnected !== this.target.disconnected ||
       current.fsId !== fsId ||
       current.root !== root
     )
@@ -90,6 +101,7 @@ export class TargetBinding {
     }
     const lease = this.lease;
     const check = (): void => {
+      if (this.preparing) signal.throwIfAborted();
       this.checkAccess();
       if (lease?.revoked.aborted)
         throw new TargetRevoked("Disconnected workspace " + id);
@@ -99,6 +111,8 @@ export class TargetBinding {
     const capabilities = lease
       ? remoteExecution(lease.client, {
           fsId,
+          workspace: id,
+          disconnected: target.disconnected,
           root,
           check,
           revoked: AbortSignal.any([
@@ -110,6 +124,14 @@ export class TargetBinding {
         })
       : host;
     const { fs } = capabilities;
+    if (
+      !pathFor(fs.paths).isAbsolute(root) ||
+      pathFor(fs.paths).normalize(root) !== root ||
+      (await fs.realpath(root)) !== root ||
+      !(await fs.stat(root)).isDirectory()
+    )
+      throw new Error("Expected a canonical workspace directory");
+    check();
     const roots = TrustedRootRegistry.create(root, fs);
     const checked = (path: string): string => {
       if (!roots.contains(path))
@@ -119,8 +141,17 @@ export class TargetBinding {
     const resolvePath = (path: string): string =>
       checked(resolveToolPath(root, path, fs.paths));
     return {
-      ...capabilities,
-      targets: undefined,
+      fs,
+      process: capabilities.process,
+      search: capabilities.search,
+      retain: capabilities.retain?.bind(capabilities),
+      workspaces: local
+        ? (): { fsId: string; path: string }[] =>
+            host.targets
+              ?.list()
+              .filter((t) => t.fsId === "local" && !t.revoked.aborted)
+              .map((t) => ({ fsId: t.fsId, path: t.root })) ?? []
+        : capabilities.workspaces?.bind(capabilities),
       workspace: id,
       outputRoot: host
         .trustedRoots?.()
@@ -132,7 +163,12 @@ export class TargetBinding {
       workdir: root,
       assertCurrent: check,
       containsTrustedPath: (path) => roots.contains(path),
-      trustedRoots: () => roots.snapshot(),
+      trustedRoots: () => [
+        ...roots.snapshot(),
+        ...(local
+          ? (host.trustedRoots?.().filter((r) => r.kind !== "workspace") ?? [])
+          : []),
+      ],
       resolvePath,
       resolvePathForExisting: async (path) =>
         checked(await fs.realpath(resolvePath(path))),

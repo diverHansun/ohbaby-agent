@@ -1,3 +1,4 @@
+import { verifyRemoteWrite } from "../services/remote-writes.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
   Tool,
@@ -30,6 +31,11 @@ export function createReadTool(
         additionalProperties: false,
         properties: {
           file_path: FILE_PATH_SCHEMA,
+          verify_write: {
+            type: "string",
+            description:
+              "Check an uncertain remote write by its attempt ID. Compares the whole file without returning its contents.",
+          },
           limit: {
             minimum: 1,
             maximum: MAX_READ_LIMIT,
@@ -79,6 +85,15 @@ export function createReadTool(
         const environment = requireEnvironment(context);
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
+        if (params.verify_write !== undefined) {
+          const output = await verifyRemoteWrite(
+            context,
+            environment,
+            resolvedPath,
+            getStringParam(params, "verify_write"),
+          );
+          return { output, metadata: { path: resolvedPath } };
+        }
         const page = await environment.fs.readPage({
           filePath: resolvedPath,
           expectedDeviceInode: environment.expectedReadIdentity?.(resolvedPath),

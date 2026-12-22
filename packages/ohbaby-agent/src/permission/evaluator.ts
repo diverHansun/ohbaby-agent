@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { coveringRoots, type BoundaryFacts } from "../sandbox/facts.js";
 import { redactGit } from "../sandbox/git.js";
 import { deniesDirectoryRead, exactGrantKey, fileGrantKey } from "./matcher.js";
@@ -412,7 +413,14 @@ export function decideTool(
       if (input.directory && env) {
         const hit = rules.find((r) =>
           [op.lexical, op.realpath].some((path) =>
-            deniesDirectoryRead(r, toolName, path, env.workdir),
+            deniesDirectoryRead(
+              r,
+              toolName,
+              path,
+              env.workdir,
+              env.fs.id,
+              env.fs.paths,
+            ),
           ),
         );
         if (hit)
@@ -490,6 +498,16 @@ export function decideTool(
       key = command
         ? JSON.stringify([identity, missing, commandApproval])
         : identity;
+    if (key && env?.workspace && env.fs.id !== "local") {
+      const commandScope = command && [
+        env.platform,
+        env.process.shellPath,
+        createHash("sha256")
+          .update(JSON.stringify(Object.entries(env.commandEnv ?? {})))
+          .digest("hex"),
+      ];
+      key = JSON.stringify([env.workspace, env.workdir, key, commandScope]);
+    }
     if (key && store.hasGrant(rootSessionId, key)) {
       matched = true;
       for (const index of missing) basis[index] = "rule";

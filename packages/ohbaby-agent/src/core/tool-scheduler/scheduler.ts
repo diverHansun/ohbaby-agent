@@ -194,6 +194,12 @@ function hostResultMetadata(
   const metadata: Record<string, unknown> = {
     ...returned,
     uiToolSource: tool.source,
+    ...(request.environment?.workspace
+      ? {
+          workspace: request.environment.workspace,
+          fsId: request.environment.fs.id,
+        }
+      : {}),
   };
   Reflect.deleteProperty(metadata, HOST_FILE_OP_KEY);
   const role = trustedToolAdmission(tool)?.fileOpKind;
@@ -216,6 +222,10 @@ function hostResultMetadata(
       metadata[HOST_FILE_OP_KEY] = {
         version: 1,
         kind: role === "modified" ? "modified" : "read",
+        ...(request.environment?.workspace &&
+        request.environment.fs.id !== "local"
+          ? { fsId: request.environment.fs.id }
+          : {}),
         path: workdir
           ? resolveToolPath(workdir, rawPath, request.environment.fs.paths)
           : path.normalize(rawPath),
@@ -738,7 +748,8 @@ export function createToolScheduler(
           resourceLease,
           owner,
           permissionLevel: prepared.admission?.level,
-          fileHistory: options.fileHistory,
+          fileHistory:
+            environment?.fs.id === "local" ? options.fileHistory : undefined,
           canManageBackgroundShellJobs: prepared.canManageBackgroundShellJobs,
           detachCleanupOwnership:
             toolOwnsCleanup && admission.bashBackground
@@ -1015,8 +1026,9 @@ export function createToolScheduler(
               : context.params,
             shellAnalysis: context.shellAnalysis,
             explicitApproval: context.requireExplicitApproval,
+            fsId: context.environment?.fs.id,
             assertTarget: prepared.target
-              ? () => context.environment?.assertCurrent?.()
+              ? (): void => context.environment?.assertCurrent?.()
               : undefined,
             revalidate: async () =>
               (await reviewPreparedAccess(prepared, policy)) &&

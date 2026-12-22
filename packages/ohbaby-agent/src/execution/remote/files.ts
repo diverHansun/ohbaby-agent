@@ -1,3 +1,4 @@
+import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import type { RemoteBinding } from "./environment.js";
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -199,7 +200,7 @@ function page(
 
 export function remoteFiles(
   client: Client,
-  { fsId, root, revoked, check }: RemoteBinding,
+  { fsId, root, workspace, revoked, disconnected, check }: RemoteBinding,
 ): WorkspaceFiles {
   const { platform, home, caseSensitive } = client.info;
   const paths: TargetPaths = {
@@ -222,10 +223,20 @@ export function remoteFiles(
   ): Promise<Fields> {
     if (!p.isAbsolute(path))
       throw new ExecError("EINVAL", "Expected an absolute target path");
+    if (!containsOrEqualPath(root, path, paths))
+      throw new ExecError("EACCES", "Path outside selected workspace");
     return client.request(
       op,
       { ...params, root, path },
-      { ...options, check, revoked },
+      {
+        ...options,
+        check,
+        revoked,
+        signal:
+          disconnected && options?.signal
+            ? AbortSignal.any([options.signal, disconnected])
+            : (disconnected ?? options?.signal),
+      },
     );
   }
 
@@ -355,11 +366,35 @@ export function remoteFiles(
       );
       return entries;
     },
+    async digest(path, expected, signal): Promise<string> {
+      const hash = createHash("sha256");
+      let offset = 0;
+      for (;;) {
+        const { bytes, eof } = await read(
+          path,
+          {
+            mode: "bytes",
+            offset,
+            limit: 1024 * 1024,
+            expected,
+            noFollow: true,
+          },
+          1024 * 1024,
+          signal,
+        );
+        hash.update(bytes);
+        offset += bytes.length;
+        if (eof) return hash.digest("hex");
+        if (!bytes.length) client.protocolError("Incomplete verification read");
+      }
+    },
     async readPage(input): Promise<FilePage> {
       const { filePath, offset, limit, signal, expectedDeviceInode } = input;
       signal.throwIfAborted();
       const target = createHash("sha256")
-        .update(JSON.stringify([fsId, pathKey(filePath, paths)]))
+        .update(
+          JSON.stringify([fsId, root, workspace, pathKey(filePath, paths)]),
+        )
         .digest("hex");
       const prior =
         input.cursor === undefined ? undefined : decode(input.cursor, target);

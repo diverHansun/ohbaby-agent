@@ -160,6 +160,7 @@ export interface PermissionInfo extends PermissionIdentity {
 }
 
 export interface PermissionAskInput {
+  readonly fsId?: string;
   readonly admission?: import("./evaluator.js").PolicyAdmission;
   readonly displayCommand?: string;
   readonly assertTarget?: () => void;

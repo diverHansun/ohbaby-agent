@@ -271,6 +271,7 @@ export interface PermissionPort {
   readonly state?: PermissionStateStore;
   ask(input: {
     readonly admission?: import("../../permission/evaluator.js").PolicyAdmission;
+    readonly fsId?: string;
     readonly assertTarget?: () => void;
     readonly revalidate?: () => Promise<boolean>;
     readonly grantKey?: string;

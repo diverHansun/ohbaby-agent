@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { NoticeStack, type NoticeItem } from "../shared/Notice.js";
 import { composeSkillText } from "../composer/skill-compose.js";
 import type {
   EditedPrompt,
@@ -21,6 +22,7 @@ import type {
 import {
   type RewindFilesChoice,
   RewindFilesDialog,
+  remoteRewindNotice,
 } from "./RewindFilesDialog.js";
 
 interface DialogState {
@@ -64,6 +66,10 @@ export function useRewindEdit(options: {
   readonly dialog: ReactNode;
 } {
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [remote, setRemote] = useState<NoticeItem | null>(null);
+  const dismiss = useCallback(() => {
+    setRemote(null);
+  }, []);
   const latest = useRef(options);
   useLayoutEffect(() => {
     latest.current = options;
@@ -76,6 +82,7 @@ export function useRewindEdit(options: {
   useEffect(
     () => (): void => {
       answer.current?.(null);
+      setRemote(null);
     },
     [options.sessionId],
   );
@@ -89,6 +96,7 @@ export function useRewindEdit(options: {
       const { client, sessionId } = latest.current;
       if (sessionId === undefined) return { status: "cancelled" };
       const ticket = ++tickets.current;
+      setRemote(null);
       // A newer edit or another chat supersedes this one.
       const superseded = (): boolean =>
         tickets.current !== ticket || latest.current.sessionId !== sessionId;
@@ -142,12 +150,19 @@ export function useRewindEdit(options: {
             });
             // The rewound session often arrives first and closes the editor;
             // the result still owes the user a resend error and the draft.
-            if (!superseded())
+            if (!superseded()) {
+              if (result.remoteWrites)
+                setRemote({
+                  id: String(ticket),
+                  kind: "info",
+                  message: remoteRewindNotice(result.remoteWrites),
+                });
               latest.current.onRewound(
                 result,
                 input,
                 choice.files !== undefined,
               );
+            }
             return { status: "sent" };
           } catch (error) {
             if (
@@ -189,6 +204,8 @@ export function useRewindEdit(options: {
           answer.current?.(null);
         }}
       />
+    ) : remote ? (
+      <NoticeStack notices={[remote]} onDismiss={dismiss} />
     ) : null,
   };
 }

@@ -73,6 +73,7 @@ import {
   type RewindAccess,
   type RewindFile,
 } from "../services/file-history/index.js";
+import { remoteWriteSummary } from "../services/remote-writes.js";
 import { assertRewindShellOwners } from "../services/session/rewind-shell.js";
 import { forkSession } from "./ui-inprocess/session-fork.js";
 import { KeyLockManager } from "../services/storage/lock-manager.js";
@@ -5099,6 +5100,7 @@ export function createInProcessUiBackendClient(
       });
       assertNoPeerWork();
       const cut = readRewindCut(db, input, promptScopeKey, true);
+      let remoteWrites: RewindChange["remoteWrites"];
       assertRewindShellOwners(
         db,
         sessionId,
@@ -5181,6 +5183,7 @@ export function createInProcessUiBackendClient(
               options.logger,
             )
           : await commit();
+        remoteWrites = changed.remoteWrites;
         if (input.files) undoRewindRevision = changed.revision;
         await refreshAfterRewind(db, sessionId, changed, runtime);
       } finally {
@@ -5189,6 +5192,7 @@ export function createInProcessUiBackendClient(
       const result = {
         sessionId,
         restoredText: promptInputText(cut.target),
+        ...(remoteWrites ? { remoteWrites } : {}),
         ...(undoRewindRevision ? { undoRewindRevision } : {}),
         ...(restoredImages ? { restoredImages } : {}),
         ...(skipped.length ? { files: { skipped } } : {}),
@@ -7430,14 +7434,14 @@ export function createInProcessUiBackendClient(
       const db = rewindDatabase();
       const cut = readRewindCut(db, input, promptScopeKey);
       const runtime = await runtimeController.getRuntime();
-      return (
-        await planRewindFiles(
-          db,
-          rewindScope(cut),
-          await rewindAccess(runtime, input.sessionId),
-          false,
-        )
-      ).preview;
+      const { preview } = await planRewindFiles(
+        db,
+        rewindScope(cut),
+        await rewindAccess(runtime, input.sessionId),
+        false,
+      );
+      const remoteWrites = remoteWriteSummary(db, input.sessionId, cut.runIds);
+      return remoteWrites ? { ...preview, remoteWrites } : preview;
     },
     async checkUndoRewind(raw): ReturnType<UiRewindClient["checkUndoRewind"]> {
       const input = parseUndoRewindInput(raw);

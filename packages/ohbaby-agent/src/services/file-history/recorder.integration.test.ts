@@ -119,9 +119,14 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
-it.each(["preview", "reread"] as const)(
-  "T5 stores the target's %s on the host and never opens its same-named host file",
-  async (source) => {
+it.each([
+  ["preview", true],
+  ["reread", true],
+  ["preview", false],
+  ["reread", false],
+] as const)(
+  "T5 backs up %s only for a local filesystem (local=%s), never via a same-named host file",
+  async (source, local) => {
     const original =
       source === "preview" ? "\ufefftarget B\r\n" : "b".repeat(300 * 1024);
     const backing = path.join(home, "target");
@@ -130,7 +135,8 @@ it.each(["preview", "reread"] as const)(
     const target = path.join(backing, "note.txt");
     await fs.writeFile(target, original);
     const { version } = await localFiles.stat(target);
-    const files = redirectedFiles(workdir, backing);
+    const adapter = redirectedFiles(workdir, backing);
+    const files = local ? { ...adapter, id: localFiles.id } : adapter;
     const read = vi.spyOn(files, "readBounded");
     const publish = vi.spyOn(files, "writeAtomic");
     const check = watchHost(workdir);
@@ -143,7 +149,7 @@ it.each(["preview", "reread"] as const)(
     expect(publish).toHaveBeenCalledWith(
       expect.objectContaining({ filePath: file, previous: version }),
     );
-    if (source === "preview") expect(read).not.toHaveBeenCalled();
+    if (!local || source === "preview") expect(read).not.toHaveBeenCalled();
     else {
       expect(read).toHaveBeenCalledTimes(1);
       expect(read).toHaveBeenCalledWith({
@@ -155,10 +161,17 @@ it.each(["preview", "reread"] as const)(
         signal: context.signal,
       });
     }
-    expect(rows()).toMatchObject([
-      { path: file, backupState: "stored", beforeHash: digest(original) },
-    ]);
-    expect(await fs.readFile(blob(original), "utf8")).toBe(original);
+    if (local) {
+      expect(rows()).toMatchObject([
+        { path: file, backupState: "stored", beforeHash: digest(original) },
+      ]);
+      expect(await fs.readFile(blob(original), "utf8")).toBe(original);
+    } else {
+      expect(rows()).toEqual([]);
+      await expect(fs.stat(blob(original))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
     expect(await fs.readFile(file, "utf8")).toBe("host A");
     expect(await fs.readFile(target, "utf8")).toBe(
       source === "preview" ? "\ufeffafter" : "after",

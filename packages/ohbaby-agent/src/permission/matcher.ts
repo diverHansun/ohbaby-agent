@@ -1,5 +1,8 @@
-import { pathKey, type TargetPaths } from "../utils/path-canonicalize.js";
-import path from "node:path";
+import {
+  pathKey,
+  pathFor,
+  type TargetPaths,
+} from "../utils/path-canonicalize.js";
 import type { ShellAnalysisResult } from "../shell/analysis/types.js";
 import { matchesPattern } from "../utils/index.js";
 import { parsePermissionPattern } from "./rule.js";
@@ -114,7 +117,11 @@ export function deniesDirectoryRead(
   tool: string,
   directory: string,
   workdir: string,
+  fsId = "local",
+  paths?: TargetPaths,
 ): boolean {
+  const path = pathFor(paths);
+  if (rule.fsId && rule.fsId !== fsId) return false;
   if (
     rule.decision !== "deny" ||
     ![tool, "external_directory_read", "external_directory"].includes(

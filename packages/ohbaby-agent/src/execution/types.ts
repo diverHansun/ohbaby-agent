@@ -69,6 +69,11 @@ export type {
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly targets?: ExecutionTargets;
   readonly workspace?: string;
+  readonly approvedWrite?: {
+    readonly version?: FileVersion;
+    readonly missingParents: readonly string[];
+    check(): Promise<void>;
+  };
   readonly disconnected?: AbortSignal;
   readonly outputRoot?: string;
   readonly commandEnv?: Readonly<Record<string, string | undefined>>;
@@ -151,6 +156,11 @@ export interface WorkspaceFiles {
   stat(path: string, options?: { noFollow?: boolean }): Promise<FileInfo>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
   readdir(path: string): Promise<DirectoryEntry[]>;
+  digest?(
+    path: string,
+    expected: FileVersion,
+    signal: AbortSignal,
+  ): Promise<string>;
   readPage(input: PageRequest): Promise<FilePage>;
   readBounded(input: BoundedRead): Promise<Uint8Array>;
   readWriteTarget(input: TargetRead): Promise<WriteTarget>;

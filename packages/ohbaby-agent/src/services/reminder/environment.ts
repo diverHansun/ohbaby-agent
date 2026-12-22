@@ -1,3 +1,4 @@
+import { pendingRemoteWrites } from "../remote-writes.js";
 import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -123,6 +124,18 @@ export function createEnvironmentReminderProvider(
                   ),
                 ),
               "Remote files stay on the target and cannot be restored by rewind.",
+              ...pendingRemoteWrites(
+                context.sessionOwnerId ?? context.sessionId,
+              ).map((row) =>
+                sanitizeReminderLine(
+                  "Remote write outcome unknown. Verify via read workspace=" +
+                    row.workspace +
+                    " file_path=" +
+                    row.path +
+                    " verify_write=" +
+                    row.id,
+                ),
+              ),
             ]
           : workspaceLines(
               info.cwd,
@@ -134,7 +147,7 @@ export function createEnvironmentReminderProvider(
           : []),
         `Date: ${sanitizeReminderLine(info.date)}`,
         `Git repository: ${String(info.isGitRepo)}`,
-        ...(!info.isGitRepo && !same
+        ...(!context.targets && !info.isGitRepo && !same
           ? [
               "File changes here can't be recovered with git; rewind can only restore changes made with the edit and write tools.",
             ]

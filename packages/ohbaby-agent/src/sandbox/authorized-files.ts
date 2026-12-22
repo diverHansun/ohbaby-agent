@@ -73,6 +73,17 @@ export async function reviewFileAccess(
 ): Promise<BoundaryReview> {
   const review = await recheckBoundary(env, access.facts);
   assertSupportedTargets(review.current);
+  if (
+    env.workspace &&
+    env.fs.id !== "local" &&
+    access.facts.operations[0].operation === "write" &&
+    (!review.valid ||
+      JSON.stringify(access.facts.operations[0].version) !==
+        JSON.stringify(review.current.operations[0].version))
+  )
+    throw new Error(
+      "Remote write target or approved version changed. Read it again before modifying it.",
+    );
   const root = access.toolResultsRootDir;
   if (
     root &&
@@ -107,6 +118,17 @@ export function authorizedFiles(
     resolveToolPath(env.workdir, p, fs.paths);
   return {
     ...env,
+    ...(op.operation === "write" && env.workspace && fs.id !== "local"
+      ? {
+          approvedWrite: {
+            version: op.version,
+            missingParents: op.missingParents,
+            check: async (): Promise<void> => {
+              await reviewFileAccess(env, access);
+            },
+          },
+        }
+      : {}),
     ...(op.operation === "search"
       ? {
           searchScope: {

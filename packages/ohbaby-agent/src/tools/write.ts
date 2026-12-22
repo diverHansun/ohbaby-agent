@@ -60,128 +60,160 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         assertWellFormedUnicode(content, "Write content");
         const environment = requireEnvironment(context);
         const dryRun = getDryRunParam(params);
-        if (!dryRun) await ensureWritableParent(environment, inputPath);
-        const resolvedPath = dryRun
-          ? await resolveWritablePreview(environment, inputPath)
-          : await resolveWritableFile(environment, inputPath);
-        return await withFileLock(
-          resolvedPath,
-          async () => {
-            // Check the target again after acquiring its write lease.
-            const lockedExistingPath = await resolveExistingFileIfPresent(
-              environment,
-              inputPath,
-            );
-            const existed = lockedExistingPath !== undefined;
-            if (!existed && versions.observed(context, resolvedPath)) {
-              versions.remember(context, resolvedPath, undefined);
-              throw new Error(
-                `File has been removed since it was observed: ${inputPath}. Retry only if you intend to recreate it.`,
-              );
-            }
-            const existing = existed
-              ? await environment.fs.readWriteTarget({
-                  filePath: lockedExistingPath,
-                  previewBudget:
-                    DIFF_INPUT_MAX_BYTES - Buffer.byteLength(content),
-                  signal: context.signal,
-                })
-              : undefined;
-            if (
-              !dryRun &&
-              lockedExistingPath !== undefined &&
-              lockedExistingPath !== resolvedPath
-            )
-              throw new Error(
-                "Write target changed. Check the path and retry.",
-              );
-            if (existing)
-              assertFileVersion(
+        const missing = environment.approvedWrite?.missingParents;
+        let directoriesCreated = false;
+        if (!dryRun && (!missing || missing.length)) {
+          await ensureWritableParent(environment, inputPath);
+          directoriesCreated = !!missing?.length;
+        }
+        try {
+          if (directoriesCreated) await environment.approvedWrite?.check();
+          const resolvedPath = dryRun
+            ? await resolveWritablePreview(environment, inputPath)
+            : await resolveWritableFile(environment, inputPath);
+          return await withFileLock(
+            resolvedPath,
+            async () => {
+              // Check the target again after acquiring its write lease.
+              const lockedExistingPath = await resolveExistingFileIfPresent(
+                environment,
                 inputPath,
-                existing.version,
-                versions.observed(context, lockedExistingPath ?? resolvedPath),
               );
-            assertMutationBudget(
-              "Write content",
-              Buffer.byteLength(content) +
-                (existing?.bom && !content.startsWith("\uFEFF") ? 3 : 0),
-              WRITE_MAX_BYTES,
-            );
-            const contentToWrite = withUtf8Bom(content, existing?.bom ?? false);
-            assertMutationBudget(
-              "Write content",
-              Buffer.byteLength(contentToWrite),
-              WRITE_MAX_BYTES,
-            );
-            context.signal.throwIfAborted();
-            const preview =
-              existing && existing.previewText === undefined
-                ? omittedDiff(
-                    `combined input exceeds ${String(DIFF_INPUT_MAX_BYTES)} bytes`,
-                  )
-                : boundedDiff(
-                    (existing?.previewText ?? "").replace(/^\uFEFF/u, ""),
-                    contentToWrite.replace(/^\uFEFF/u, ""),
-                  );
-            context.signal.throwIfAborted();
-            if (dryRun) {
-              const diff = diffPreviewMessage(preview);
+              const existed = lockedExistingPath !== undefined;
+              if (!existed && versions.observed(context, resolvedPath)) {
+                versions.remember(context, resolvedPath, undefined);
+                throw new Error(
+                  `File has been removed since it was observed: ${inputPath}. Retry only if you intend to recreate it.`,
+                );
+              }
+              const existing = existed
+                ? await environment.fs.readWriteTarget({
+                    filePath: lockedExistingPath,
+                    previewBudget:
+                      DIFF_INPUT_MAX_BYTES - Buffer.byteLength(content),
+                    signal: context.signal,
+                  })
+                : undefined;
+              if (
+                !dryRun &&
+                lockedExistingPath !== undefined &&
+                lockedExistingPath !== resolvedPath
+              )
+                throw new Error(
+                  "Write target changed. Check the path and retry.",
+                );
+              if (existing)
+                assertFileVersion(
+                  inputPath,
+                  existing.version,
+                  versions.observed(
+                    context,
+                    lockedExistingPath ?? resolvedPath,
+                  ),
+                );
+              assertMutationBudget(
+                "Write content",
+                Buffer.byteLength(content) +
+                  (existing?.bom && !content.startsWith("\uFEFF") ? 3 : 0),
+                WRITE_MAX_BYTES,
+              );
+              const contentToWrite = withUtf8Bom(
+                content,
+                existing?.bom ?? false,
+              );
+              assertMutationBudget(
+                "Write content",
+                Buffer.byteLength(contentToWrite),
+                WRITE_MAX_BYTES,
+              );
+              context.signal.throwIfAborted();
+              const preview =
+                existing && existing.previewText === undefined
+                  ? omittedDiff(
+                      `combined input exceeds ${String(DIFF_INPUT_MAX_BYTES)} bytes`,
+                    )
+                  : boundedDiff(
+                      (existing?.previewText ?? "").replace(/^\uFEFF/u, ""),
+                      contentToWrite.replace(/^\uFEFF/u, ""),
+                    );
+              context.signal.throwIfAborted();
+              if (dryRun) {
+                const diff = diffPreviewMessage(preview);
+                const bytes = Buffer.byteLength(contentToWrite, "utf8");
+
+                return {
+                  output: ["Dry run: no changes written.", diff].join("\n"),
+                  metadata: {
+                    bytes,
+                    created: !existed,
+                    ...preview,
+                    dryRun: true,
+                    encoding: "utf8",
+                    lineEnding: detectLineEnding(content),
+                    mtimeMs: existing?.mtimeMs,
+                    path: resolvedPath,
+                    sizeBytes: bytes,
+                    wouldCreate: !existed,
+                  },
+                };
+              }
+              const written = await writeWithFileHistory(
+                context,
+                resolvedPath,
+                contentToWrite,
+                existing?.version,
+                existing?.previewText,
+              );
+              versions.remember(context, resolvedPath, written.version);
               const bytes = Buffer.byteLength(contentToWrite, "utf8");
 
               return {
-                output: ["Dry run: no changes written.", diff].join("\n"),
+                output: [
+                  `Wrote ${String(bytes)} bytes to ${fileDisplayPath(params, inputPath)}.`,
+                  ...(directoriesCreated
+                    ? ["Parent directories created."]
+                    : []),
+                  written.metadataWarning,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
                 metadata: {
                   bytes,
                   created: !existed,
+                  ...(directoriesCreated ? { directoriesCreated } : {}),
                   ...preview,
-                  dryRun: true,
                   encoding: "utf8",
                   lineEnding: detectLineEnding(content),
-                  mtimeMs: existing?.mtimeMs,
+                  mtimeMs: written.mtimeMs,
+                  ...(written.metadataWarning
+                    ? { metadataWarning: written.metadataWarning }
+                    : {}),
                   path: resolvedPath,
-                  sizeBytes: bytes,
-                  wouldCreate: !existed,
+                  sizeBytes: written.sizeBytes,
                 },
               };
-            }
-            const written = await writeWithFileHistory(
-              context,
-              resolvedPath,
-              contentToWrite,
-              existing?.version,
-              existing?.previewText,
-            );
-            versions.remember(context, resolvedPath, written.version);
-            const bytes = Buffer.byteLength(contentToWrite, "utf8");
-
-            return {
-              output: [
-                `Wrote ${String(bytes)} bytes to ${fileDisplayPath(params, inputPath)}.`,
-                written.metadataWarning,
-              ]
-                .filter(Boolean)
-                .join("\n"),
-              metadata: {
-                bytes,
-                created: !existed,
-                ...preview,
-                encoding: "utf8",
-                lineEnding: detectLineEnding(content),
-                mtimeMs: written.mtimeMs,
-                ...(written.metadataWarning
-                  ? { metadataWarning: written.metadataWarning }
-                  : {}),
-                path: resolvedPath,
-                sizeBytes: written.sizeBytes,
-              },
-            };
-          },
-          {
-            signal: context.signal,
-            lease: context.resourceLease,
-            resourcePath: resourcePathFor(environment),
-          },
-        );
+            },
+            {
+              signal: context.signal,
+              lease: context.resourceLease,
+              resourcePath: resourcePathFor(environment),
+            },
+          );
+        } catch (error) {
+          if (!directoriesCreated) throw error;
+          const detail = error instanceof Error ? error.message : String(error);
+          const metadata =
+            error &&
+            typeof error === "object" &&
+            "metadata" in error &&
+            typeof error.metadata === "object"
+              ? error.metadata
+              : {};
+          throw Object.assign(
+            new Error("Parent directories created. File write: " + detail),
+            { metadata: { ...metadata, directoriesCreated } },
+          );
+        }
       },
     },
     "write",
