@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { encodeFrame } from "../remote/protocol.js";
 import { copyScript } from "./bootstrap.js";
 import { prepareExecutor, preflight } from "./deploy.js";
 import { gatedCommand } from "./probe.js";
@@ -259,4 +260,61 @@ it.runIf(unix && !!release)(
     }
   },
   30_000,
+);
+
+it.runIf(unix)(
+  "does not treat an installed backup as a bundled digest when a newer protocol rejects hello",
+  async () => {
+    const dir = join(fixture.home, "execute");
+    const reply = encodeFrame({
+      id: 1,
+      type: "error",
+      code: "PROTOCOL_MISMATCH",
+      protocol: 2,
+      message: "v2",
+    });
+    const program = Buffer.from(
+      "#!/usr/bin/env node\nprocess.stdin.once('data',()=>{process.stdout.write(Buffer.from('" +
+        reply.toString("base64") +
+        "','base64'));process.stdin.resume()})",
+    );
+    const sha256 = createHash("sha256").update(program).digest("hex");
+    const current = makeCopy({ ...item, sha256 }, "1.0.0");
+    const previous = makeCopy({ ...item, sha256 }, "0.1.0");
+    await mkdir(join(dir, "locks"), { recursive: true });
+    for (const entry of [current, previous]) {
+      await mkdir(join(dir, "copies", entry.id), { recursive: true });
+      await writeFile(join(dir, entry.path), program, { mode: 0o700 });
+      await writeFile(join(dir, "locks", entry.id + ".lock"), "");
+    }
+    const file = join(dir, "install.json");
+    const text = JSON.stringify({
+      format: 1,
+      current,
+      previous,
+      pendingCleanup: [],
+    });
+    await writeFile(file, text);
+    await writeFile(
+      join(root, "bin/manifest.json"),
+      JSON.stringify({
+        version: "0.1.0",
+        targets: [
+          {
+            ...item,
+            platform: "win32",
+            arch: "x64",
+            path: "bin/win32-x64/ohbaby-exec.exe",
+          },
+        ],
+      }),
+    );
+    await expect(
+      prepareExecutor(endpoint, signal, noop, root),
+    ).rejects.toMatchObject({ code: "MISSING_PACKAGE" });
+    expect(
+      fixture.calls.filter((script) => script.includes("--managed")),
+    ).toHaveLength(1);
+    expect(await readFile(file, "utf8")).toBe(text);
+  },
 );

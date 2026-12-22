@@ -223,7 +223,7 @@ class Deployment {
     protocol = false,
   ): Promise<Connection> {
     this.warnings.add("Using a compatible executor for this connection only.");
-    const same = previous?.version === this.release.version;
+    const same = this.local && previous?.version === this.release.version;
     if (same && (await this.healthy(previous)))
       return this.prep.start(previous);
     try {
@@ -335,8 +335,23 @@ class Deployment {
             cmp > 0
           )
             return this.fallback(previous, true);
-          if (!damaged(error)) throw error;
-          if (error instanceof PreparationError && error.code === "ABSENT") {
+          if (!(error instanceof PreparationError)) throw error;
+          // A concurrent collector can win after the shell digest check but
+          // before exec or before the managed process takes its usage lock.
+          let absent = error.code === "ABSENT";
+          if (
+            error.stage === "start" &&
+            ["UNAVAILABLE", "FAILED"].includes(error.code)
+          ) {
+            try {
+              await this.prep.run(copyScript(current, "verify"));
+            } catch (verify) {
+              if (!damaged(verify)) throw verify;
+              absent =
+                verify instanceof PreparationError && verify.code === "ABSENT";
+            }
+          }
+          if (absent) {
             const latest = await this.inspect();
             if (
               latest.current?.id !== current.id &&
@@ -348,6 +363,7 @@ class Deployment {
               continue;
             }
           }
+          if (!damaged(error)) throw error;
           if (cmp > 0) return this.fallback(previous);
         }
       }
