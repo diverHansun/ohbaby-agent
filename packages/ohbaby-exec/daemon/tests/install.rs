@@ -1,5 +1,5 @@
 //! Independent processes, real executable copies and OS file locks.
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs::{self, File, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -225,4 +225,213 @@ fn either_linux_process_keeps_the_usage_lock_alone() {
         }
         wait_until(|| !in_use(&lock(root, A)));
     }
+}
+
+const C: &str = "cccccccccccccccccccccccccccccccc";
+const D: &str = "dddddddddddddddddddddddddddddddd";
+
+fn entry(id: &str) -> Value {
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        cpu => cpu,
+    };
+    json!({
+        "id":id, "version":env!("CARGO_PKG_VERSION"), "platform":platform, "arch":arch,
+        "path": format!("copies/{}/ohbaby-exec{}", id, std::env::consts::EXE_SUFFIX),
+        "sha256":"b".repeat(64),
+    })
+}
+
+fn publish(
+    candidate: &str,
+    current: Option<&str>,
+    previous: Option<&str>,
+    keep: Option<&str>,
+) -> Value {
+    json!({"op":"publish", "candidate":entry(candidate), "current":current, "previous":previous, "keep":keep})
+}
+
+fn record(root: &Path) -> Value {
+    serde_json::from_slice(&fs::read(root.join("install.json")).unwrap()).unwrap()
+}
+
+fn send(mut child: Child, action: &Value) -> Child {
+    serde_json::to_writer(child.stdin.take().unwrap(), action).unwrap();
+    child
+}
+
+fn status(child: Child) -> String {
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply.as_object().unwrap().len(), 1);
+    reply["status"].as_str().unwrap().to_owned()
+}
+
+fn maintain(root: &Path, id: &str, action: &Value) -> String {
+    status(send(
+        command(root, id, "--maintain").spawn().unwrap(),
+        action,
+    ))
+}
+
+#[test]
+fn concurrent_repair_keeps_the_healthy_backup_and_never_adopts_the_loser() {
+    let dir = setup(&[A, B, C, D]);
+    let root = dir.path();
+    assert_eq!(maintain(root, A, &publish(A, None, None, None)), "ok");
+    let reader = File::open(root.join("install.json")).unwrap();
+    assert_eq!(maintain(root, B, &publish(B, Some(A), None, Some(A))), "ok");
+    drop(reader);
+    let c = command(root, C, "--maintain").spawn().unwrap();
+    let d = command(root, D, "--maintain").spawn().unwrap();
+    wait_until(|| in_use(&lock(root, C)) && in_use(&lock(root, D)));
+    assert!(
+        !in_use(&root.join("install.lock")),
+        "no installation lock while reading stdin"
+    );
+    let repair = |id| publish(id, Some(B), Some(A), Some(A));
+    let c = send(c, &repair(C));
+    let d = send(d, &repair(D));
+    let mut statuses = [status(c), status(d)];
+    statuses.sort();
+    assert!(matches!(statuses[0].as_str(), "busy" | "changed"));
+    assert_eq!(statuses[1], "ok");
+    let after = record(root);
+    let (winner, loser) = if after["current"]["id"] == C {
+        (C, D)
+    } else {
+        (D, C)
+    };
+    assert_eq!(
+        after,
+        json!({"format":1, "current":entry(winner), "previous":entry(A), "pendingCleanup":[B]})
+    );
+    assert_eq!(maintain(root, loser, &repair(loser)), "changed");
+    assert_eq!(
+        maintain(root, loser, &publish(loser, Some(winner), None, None)),
+        "changed"
+    );
+    assert_eq!(record(root), after);
+    assert!(binary(root, loser).exists() && lock(root, loser).exists());
+}
+
+#[test]
+fn fallback_is_protected_and_registered_before_handshake_without_switching_versions() {
+    let dir = setup(&[A, B, C]);
+    let root = dir.path();
+    assert_eq!(maintain(root, A, &publish(A, None, None, None)), "ok");
+    let mut child = command(root, B, "--managed")
+        .arg("--fallback")
+        .spawn()
+        .unwrap();
+    wait_until(|| record(root)["pendingCleanup"] == json!([B]));
+    assert!(in_use(&lock(root, B)));
+    hello(&mut child);
+    assert_eq!(maintain(root, C, &publish(C, Some(A), None, Some(A))), "ok");
+    assert_eq!(
+        record(root),
+        json!({"format":1, "current":entry(C), "previous":entry(A), "pendingCleanup":[B]})
+    );
+    assert!(child.wait().unwrap().success());
+    assert!(!in_use(&lock(root, B)));
+}
+
+#[test]
+fn interrupted_input_and_busy_installation_do_not_switch_or_register() {
+    let dir = setup(&[A, B]);
+    let root = dir.path();
+    let mut child = command(root, A, "--maintain").spawn().unwrap();
+    serde_json::to_writer(child.stdin.as_mut().unwrap(), &publish(A, None, None, None)).unwrap();
+    wait_until(|| in_use(&lock(root, A)));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!in_use(&lock(root, A)));
+    let guard = File::create_new(root.join("install.lock")).unwrap();
+    guard.lock().unwrap();
+    assert_eq!(maintain(root, A, &publish(A, None, None, None)), "busy");
+    let mut fallback = command(root, B, "--managed")
+        .arg("--fallback")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = fallback.stdin.take().unwrap().write_all(&greeting());
+    let out = fallback.wait_with_output().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(!root.join("install.json").exists());
+    drop(guard);
+    assert_eq!(maintain(root, A, &publish(A, None, None, None)), "ok");
+}
+
+fn reject(root: &Path, id: &str, bytes: &[u8]) {
+    let mut child = command(root, id, "--maintain")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = child.stdin.take().unwrap().write_all(bytes);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+}
+
+#[test]
+fn refuse_unknown_records_and_invalid_publication_without_mutation() {
+    let dir = setup(&[A]);
+    let root = dir.path();
+    let path = root.join("install.json");
+    let request = publish(A, None, None, None);
+    for invalid in [
+        json!({"format":2, "current":null,"previous":null,"pendingCleanup":[]}),
+        json!({"format":1, "current":null,"pendingCleanup":[]}),
+        json!({"format":1, "current":null,"previous":null,"pendingCleanup":[], "other":42}),
+        json!({"format":1, "current":null,"previous":null,"pendingCleanup":[B,B]}),
+        json!({"format":1, "current":null,"previous":null,"pendingCleanup":["../file"]}),
+        json!({"format":1, "current":entry(B),"previous":null,"pendingCleanup":[B]}),
+        Value::Null,
+    ] {
+        let bytes = if invalid.is_null() {
+            b"{".to_vec()
+        } else {
+            serde_json::to_vec(&invalid).unwrap()
+        };
+        fs::write(&path, &bytes).unwrap();
+        reject(root, A, &serde_json::to_vec(&request).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    fs::remove_file(&path).unwrap();
+    let mut invalid = request.clone();
+    invalid.as_object_mut().unwrap().remove("current");
+    reject(root, A, &serde_json::to_vec(&invalid).unwrap());
+    for (field, value) in [
+        ("path", "../other"),
+        ("id", B),
+        ("sha256", "42"),
+        ("version", "99.99.99"),
+        ("arch", "other"),
+    ] {
+        let mut invalid = request.clone();
+        invalid["candidate"][field] = json!(value);
+        reject(root, A, &serde_json::to_vec(&invalid).unwrap());
+    }
+    reject(root, A, format!("{request} {request}").as_bytes());
+    reject(
+        root,
+        A,
+        format!("{request}{}", " ".repeat(64 * 1024)).as_bytes(),
+    );
+    reject(
+        root,
+        A,
+        &serde_json::to_vec(&publish(A, None, None, Some(B))).unwrap(),
+    );
+    assert!(!path.exists());
 }

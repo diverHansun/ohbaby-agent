@@ -1,9 +1,13 @@
 //! Local installation operations run before supervision and Tokio.
 mod identity;
+mod record;
+
+use record::{Entry, Transaction};
+use serde::{Deserialize, Serialize};
 
 use std::env;
-use std::fs::{self, File};
-use std::io::{self, Result};
+use std::fs::{self, File, TryLockError};
+use std::io::{self, Read, Result};
 use std::path::{Path, PathBuf};
 
 const PROGRAM: &str = if cfg!(windows) {
@@ -44,6 +48,50 @@ fn present(path: &Path, directory: bool) -> Result<bool> {
     }
 }
 
+fn decode<T: serde::de::DeserializeOwned>(input: impl Read, limit: u64) -> Result<T> {
+    let mut bytes = Vec::new();
+    input.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn exclusive(file: File, path: &Path) -> Result<Option<File>> {
+    match file.try_lock() {
+        Ok(()) => {
+            identity::lock(&file, path)?;
+            Ok(Some(file))
+        }
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+enum Action {
+    Publish {
+        // Every nullable field must be explicitly supplied. Omission must
+        // never be interpreted as "observed no current/previous copy".
+        #[serde(deserialize_with = "Option::deserialize")]
+        current: Option<String>,
+        #[serde(deserialize_with = "Option::deserialize")]
+        previous: Option<String>,
+        candidate: Entry,
+        #[serde(deserialize_with = "Option::deserialize")]
+        keep: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Status {
+    Ok,
+    Changed,
+    Busy,
+}
+
 struct Replica<'a> {
     root: &'a Path,
     id: &'a str,
@@ -71,6 +119,63 @@ impl Replica<'_> {
         }
         identity::executable(&File::open(path)?)
     }
+
+    fn transaction(&self, usage: &File) -> Result<Option<Transaction>> {
+        let Some(tx) = Transaction::begin(self.root)? else {
+            return Ok(None);
+        };
+        self.verify(usage)?;
+        Ok(Some(tx))
+    }
+
+    fn register_fallback(&self, usage: &File) -> Result<()> {
+        let mut tx = self.transaction(usage)?.ok_or(io::ErrorKind::WouldBlock)?;
+        tx.record.pending_cleanup.push(self.id.into());
+        // Validation rejects duplicate ids, including current and previous.
+        tx.commit()
+    }
+
+    fn maintain(&self, usage: &File, action: Action) -> Result<Status> {
+        match action {
+            Action::Publish {
+                current,
+                previous,
+                candidate,
+                keep,
+            } => {
+                if candidate.id != self.id || candidate.version != env!("CARGO_PKG_VERSION") {
+                    return Err(invalid());
+                }
+                let Some(mut tx) = self.transaction(usage)? else {
+                    return Ok(Status::Busy);
+                };
+                let record = &mut tx.record;
+                if record.current.as_ref().map(|c| &c.id) != current.as_ref()
+                    || record.previous.as_ref().map(|c| &c.id) != previous.as_ref()
+                {
+                    return Ok(Status::Changed);
+                }
+                if keep.is_some() && keep != current && keep != previous
+                    || current.as_deref() == Some(self.id)
+                    || previous.as_deref() == Some(self.id)
+                {
+                    return Err(invalid());
+                }
+                for old in [record.current.replace(candidate), record.previous.take()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if Some(&old.id) == keep.as_ref() {
+                        record.previous = Some(old);
+                    } else {
+                        record.pending_cleanup.push(old.id);
+                    }
+                }
+                tx.commit()?;
+                Ok(Status::Ok)
+            }
+        }
+    }
 }
 
 pub fn run(execute: fn() -> Result<()>) -> Result<()> {
@@ -78,12 +183,16 @@ pub fn run(execute: fn() -> Result<()>) -> Result<()> {
     if args.is_empty() {
         return execute();
     }
-    let [mode, root, id] = args.as_slice() else {
-        return Err(invalid());
+    let (mode, root, id, fallback) = match args.as_slice() {
+        [mode, root, id] if mode == "--managed" || mode == "--maintain" => (mode, root, id, false),
+        [mode, root, id, flag] if mode == "--managed" && flag == "--fallback" => {
+            (mode, root, id, true)
+        }
+        _ => return Err(invalid()),
     };
     let root = Path::new(root);
     let id = id.to_str().filter(|id| hex(id, 32)).ok_or_else(invalid)?;
-    if mode != "--managed" || !root.is_absolute() || !present(&root.join("locks"), true)? {
+    if !root.is_absolute() || !present(&root.join("locks"), true)? {
         return Err(invalid());
     }
     let copy = Replica { root, id };
@@ -97,5 +206,14 @@ pub fn run(execute: fn() -> Result<()>) -> Result<()> {
     let usage = File::open(&path)?;
     usage.lock_shared()?;
     copy.verify(&usage)?;
+    if mode == "--maintain" {
+        let action = decode(io::stdin().lock(), 64 * 1024)?;
+        let status = copy.maintain(&usage, action)?;
+        println!("{}", serde_json::json!({ "status": status }));
+        return Ok(());
+    }
+    if fallback {
+        copy.register_fallback(&usage)?;
+    }
     execute()
 }
