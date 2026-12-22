@@ -127,7 +127,7 @@ impl Replica<'_> {
         if !present(&self.root.join("copies"), true)?
             || !present(&dir, true)?
             || !present(&path, false)?
-            || env::current_exe()?.canonicalize()? != path.canonicalize()?
+            || (!cfg!(windows) && env::current_exe()?.canonicalize()? != path.canonicalize()?)
         {
             return Err(invalid());
         }
