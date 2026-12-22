@@ -23,10 +23,13 @@ fn id(file: &File) -> Result<(u32, u64)> {
     };
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // The file handle and output buffer stay valid for the synchronous call.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
-        || info.nNumberOfLinks != 1
-    {
-        return Err(invalid());
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if info.nNumberOfLinks != 1 {
+        return Err(std::io::Error::other(
+            "Expected a single installation file link",
+        ));
     }
     Ok((
         info.dwVolumeSerialNumber,
@@ -78,32 +81,37 @@ pub(super) fn executable(file: &File) -> Result<()> {
 
 #[cfg(windows)]
 pub(super) fn executable(file: &File) -> Result<()> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::{
-        Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_NT},
-        System::{ProcessStatus::K32GetMappedFileNameW, Threading::GetCurrentProcess},
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::{
+        ProcessStatus::K32GetMappedFileNameW, Threading::GetCurrentProcess,
     };
-    id(file)?;
-    // Compare the kernel device path of the mapped image with that of the
-    // fixed file. Both APIs take buffer capacities in UTF-16 code units.
+
+    // The mapped image name can use short names or different casing. Open
+    // that kernel device path and compare file identities, not path spelling.
     let mut mapped = vec![0u16; 32768];
-    let mut fixed = vec![0u16; 32768];
-    unsafe {
-        let n = K32GetMappedFileNameW(
+    // The address belongs to this image and the capacity is in UTF-16 units.
+    let n = unsafe {
+        K32GetMappedFileNameW(
             GetCurrentProcess(),
             executable as *const std::ffi::c_void,
             mapped.as_mut_ptr(),
             mapped.len() as u32,
-        ) as usize;
-        let m = GetFinalPathNameByHandleW(
-            file.as_raw_handle(),
-            fixed.as_mut_ptr(),
-            fixed.len() as u32,
-            VOLUME_NAME_NT,
-        ) as usize;
-        if n == 0 || n >= mapped.len() || n != m || mapped[..n] != fixed[..m] {
-            return Err(invalid());
-        }
+        )
+    } as usize;
+    if n == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if n >= mapped.len() || mapped[0] != u16::from(b'\\') {
+        return Err(std::io::Error::other("Invalid mapped executor name"));
+    }
+    let mut path = OsString::from(r"\\?\GLOBALROOT");
+    path.push(OsString::from_wide(&mapped[..n]));
+    let image = File::open(path).map_err(|e| {
+        std::io::Error::new(e.kind(), format!("Cannot open mapped executor image: {e}"))
+    })?;
+    if id(file)? != id(&image)? {
+        return Err(std::io::Error::other("Mapped executor identity changed"));
     }
     Ok(())
 }
