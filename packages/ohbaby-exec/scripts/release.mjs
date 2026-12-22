@@ -185,7 +185,12 @@ export function verify(root, scope, expectedVersion = version()) {
 }
 
 export function unpack(tarball, dest, scope) {
-  const files = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
+  // Git Bash may shadow system tar with a build that misreads drive letters.
+  const tar =
+    process.platform === "win32"
+      ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+      : "tar";
+  const files = execFileSync(tar, ["-tzf", tarball], { encoding: "utf8" })
     .trim()
     .split(/\r?\n/);
   assert.deepEqual(
@@ -195,7 +200,7 @@ export function unpack(tarball, dest, scope) {
   mkdirSync(dest, { recursive: true });
   const root = join(dest, "package");
   mkdirSync(root); // Do not overlay a previous unpack, or follow an existing link.
-  execFileSync("tar", ["-xzf", tarball, "-C", dest]);
+  execFileSync(tar, ["-xzf", tarball, "-C", dest]);
   verify(root, scope);
   return root;
 }
