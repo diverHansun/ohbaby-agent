@@ -164,6 +164,7 @@ pub fn run(ctx: &Request, params: Value) -> Result<Value> {
         opts.limit.unwrap()
     };
     let mut skip = opts.start_line.unwrap_or(1) - 1;
+    let mut skipped_ending = None;
     let mut remain = opts.line_limit.unwrap_or(u64::MAX);
     let mut pos = offset;
     let mut start = offset;
@@ -216,6 +217,16 @@ pub fn run(ctx: &Request, params: Value) -> Result<Value> {
                 if byte == b'\n' {
                     count += 1;
                     if skip > 0 {
+                        // text_prefix keeps CRLF together at a block boundary.
+                        let ending = if i > 0 && bytes[i - 1] == b'\r' {
+                            "CRLF"
+                        } else {
+                            "LF"
+                        };
+                        skipped_ending = Some(match skipped_ending {
+                            Some(prev) if prev != ending => "mixed",
+                            _ => ending,
+                        });
                         skip -= 1;
                         from = i + 1;
                         start = pos + from as u64;
@@ -268,7 +279,10 @@ pub fn run(ctx: &Request, params: Value) -> Result<Value> {
         result["bom"] = json!(bom)
     }
     if lines {
-        result["lineCount"] = json!(count + u64::from(!(last_lf || bom && size == 3)))
+        result["lineCount"] = json!(count + u64::from(!(last_lf || bom && size == 3)));
+        if let Some(ending) = skipped_ending {
+            result["skippedLineEnding"] = json!(ending);
+        }
     }
     Ok(result)
 }

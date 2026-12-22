@@ -10,6 +10,7 @@ import {
   decodeUtf8,
   detectLineEnding,
   isProbablyBinaryTextFile,
+  type LineEnding,
   TEXT_FILE_SAMPLE_BYTES,
 } from "../../tools/utils/text-files.js";
 import {
@@ -118,6 +119,7 @@ interface ReadResult {
   eof: boolean;
   bom: boolean;
   lineCount?: number;
+  skippedLineEnding?: LineEnding;
 }
 
 // The executor finds the first line. The host accounts for line numbers and
@@ -163,6 +165,11 @@ function page(
   const lineCount = rows.length
     ? line - (partial ? 0 : 1)
     : (result.lineCount ?? 0);
+  // Count the skipped prefix, but not bytes left for the next formatted page.
+  const skipped = result.skippedLineEnding;
+  let lineEnding = detectLineEnding(bytes.toString("utf8", 0, used));
+  if (skipped && skipped !== lineEnding)
+    lineEnding = lineEnding === "none" ? skipped : "mixed";
   return {
     output:
       rows.join("\n") +
@@ -177,7 +184,7 @@ function page(
       encoding: "utf8",
       hasMore,
       ...(!hasMore ? { lineCount } : {}),
-      lineEnding: detectLineEnding(bytes.toString("utf8", 0, used)),
+      lineEnding,
       lineEndingScope: "scanned",
       mtimeMs: Number(version[3]) / 1e6,
       nextCursor,
@@ -300,6 +307,7 @@ export function remoteFiles(
       version,
       eof,
       lineCount: result.lineCount as number | undefined,
+      skippedLineEnding: result.skippedLineEnding as LineEnding | undefined,
       bom: result.bom === true,
     };
   }
@@ -407,10 +415,12 @@ export function remoteFiles(
       previewBudget,
       signal,
     }): Promise<WriteTarget> {
+      // The new content alone may already exceed the combined diff budget.
+      const budget = Math.max(0, previewBudget);
       const { version, bytes, bom, eof } = await read(
         filePath,
-        { mode: "writeTarget", previewBudget },
-        previewBudget,
+        { mode: "writeTarget", previewBudget: budget },
+        budget,
         signal,
       );
       if (!eof) client.protocolError("Incomplete write target scan");

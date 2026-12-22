@@ -11,8 +11,11 @@ import {
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { createWriteTool } from "../../tools/write.js";
+import { DIFF_INPUT_MAX_BYTES } from "../../tools/utils/mutation-budgets.js";
 import { readFilePage } from "../../tools/utils/read-file-page.js";
 import { BinaryTextFileError } from "../../tools/utils/text-files.js";
+import { createTestEnvironment } from "../testing.js";
 import type { WorkspaceFiles } from "../types.js";
 import type { ExecClient } from "./client.js";
 import { remoteFiles } from "./files.js";
@@ -107,12 +110,18 @@ it("skips complete lines before charging the byte budget, including a final line
     limit: 1,
     signal: new AbortController().signal,
   };
-  for (const text of ["head\r\nlast", "head\r\nlast\n", "\uFEFF"]) {
+  for (const text of [
+    "head\nlast\n",
+    "head\r\nlast",
+    "head\r\nlast\n",
+    "\uFEFF",
+  ]) {
     await writeFile(filePath, text);
     const remote = await files.readPage(input);
     const local = await readFilePage(input);
     expect(remote.output).toBe(local.output);
     expect(remote.metadata.lineCount).toBe(local.metadata.lineCount);
+    expect(remote.metadata.lineEnding).toBe(local.metadata.lineEnding);
     expect(remote.metadata.hasMore).toBe(false);
     expect(remote.version).toBeUndefined();
   }
@@ -127,6 +136,29 @@ it("skips complete lines before charging the byte budget, including a final line
       lineLimit: 1,
     }),
   ).resolves.toMatchObject({ startByte: 13, sizeBytes: 2, eof: false });
+});
+
+it("counts skipped line endings only in the scan that skipped them", async () => {
+  // Split the skipped CRLF across the executor's 32 KiB input blocks.
+  await writeFile(filePath, "x".repeat(32767) + "\r\nsecond\nthird\n");
+  const input = {
+    filePath,
+    offset: 2,
+    limit: 1,
+    signal: new AbortController().signal,
+  };
+  const page = await files.readPage(input);
+  expect(page.metadata.lineEnding).toBe("mixed");
+  expect(page.output.split("cursor: ")[0]).toBe(
+    (await readFilePage(input)).output.split("cursor: ")[0],
+  );
+  expect(page.metadata.hasMore).toBe(true);
+  const next = await files.readPage({
+    ...input,
+    cursor: page.metadata.nextCursor as string,
+  });
+  expect(next.output).toBe("3: third");
+  expect(next.metadata.lineEnding).toBe("LF");
 });
 
 it("validates UTF-8 and CRLF byte boundaries on the executor before resuming", async () => {
@@ -163,6 +195,28 @@ it("validates UTF-8 and CRLF byte boundaries on the executor before resuming", a
   ).toBe("2: 字");
 });
 
+it.each([DIFF_INPUT_MAX_BYTES, DIFF_INPUT_MAX_BYTES + 1])(
+  "previews and overwrites an existing file with %i bytes",
+  async (size) => {
+    await writeFile(filePath, "old");
+    await trackLock();
+    const tool = createWriteTool();
+    const context = {
+      callId: "write",
+      messageId: "message",
+      sessionId: "test",
+      signal: new AbortController().signal,
+      environment: createTestEnvironment({ workdir: root, fs: files }),
+    };
+    const params = { file_path: filePath, content: "x".repeat(size) };
+    const preview = await tool.execute({ ...params, dry_run: true }, context);
+    expect(preview.metadata).toMatchObject({ diffOmitted: true, dryRun: true });
+    expect(await readFile(filePath, "utf8")).toBe("old");
+    await tool.execute(params, context);
+    expect(await readFile(filePath, "utf8")).toBe(params.content);
+  },
+);
+
 it("scans the entire old text even when no preview is requested", async () => {
   const text = "\uFEFF" + "v".repeat(96 * 1024);
   await writeFile(filePath, text);
@@ -179,7 +233,7 @@ it("scans the entire old text even when no preview is requested", async () => {
   ).toBe(text);
   await writeFile(filePath, text + "\0");
   await expect(
-    files.readWriteTarget({ filePath, previewBudget: 0 }),
+    files.readWriteTarget({ filePath, previewBudget: -1 }),
   ).rejects.toBeInstanceOf(BinaryTextFileError);
   await writeFile(
     filePath,

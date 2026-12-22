@@ -166,6 +166,7 @@ const read = z.object({
   sizeBytes: size,
   version,
   eof: z.boolean(),
+  skippedLineEnding: z.enum(["LF", "CRLF", "mixed"]).optional(),
 });
 const written = z.object({
   version,
