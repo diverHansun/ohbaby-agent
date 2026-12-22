@@ -1,52 +1,20 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { ExecClient } from "./client.js";
+import type { ExecClient } from "./client.js";
+import { PipeFixture, target } from "./pipe.test-utils.js";
 import { remoteProcess } from "./process.js";
 import type { ProcessCloseInfo, ProcessHandle } from "../types.js";
 
-const binary = join(
-  import.meta.dirname,
-  "../../../../ohbaby-exec/daemon/target/debug",
-  process.platform === "win32" ? "ohbaby-exec.exe" : "ohbaby-exec",
-);
-const target = {
-  executorVersion: "0.1.0",
-  platform: process.platform as "darwin" | "linux" | "win32",
-  arch: process.arch as "x64" | "arm64",
-};
 let root: string;
 let client: ExecClient;
-let close: Promise<unknown>;
+let pipes: PipeFixture;
 beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "ohbaby-pipe-")));
-  const child = spawn(binary, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      REMOVED_BY_EXEC: "present",
-      HOME: root,
-      USERPROFILE: root,
-    },
-  });
-  child.stderr.resume();
-  close = once(child, "close");
-  client = await ExecClient.connect(
-    {
-      readable: child.stdout,
-      writable: child.stdin,
-      exited: once(child, "exit"),
-    },
-    target,
-  );
+  pipes = await PipeFixture.create();
+  root = pipes.root;
+  client = await pipes.connect();
 });
 afterEach(async () => {
-  await client.close();
-  await close;
-  await rm(root, { recursive: true, force: true });
+  await pipes.close();
 });
 
 it("checks the actual target, rejects oversize requests and keeps the channel usable", async () => {

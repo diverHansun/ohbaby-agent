@@ -1,3 +1,4 @@
+import type { RemoteBinding } from "./environment.js";
 import type {
   PreparedCommand,
   ProcessCleanup,
@@ -16,11 +17,7 @@ type Client = Pick<ExecClient, "request"> & {
   readonly info: Pick<ExecClient["info"], "shellPath">;
 };
 
-interface Binding {
-  readonly root: string;
-  readonly revoked?: AbortSignal;
-  readonly check?: () => void;
-}
+type Binding = Pick<RemoteBinding, "root" | "revoked" | "check">;
 
 export function remoteProcess(
   client: Client,

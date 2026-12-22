@@ -1,8 +1,13 @@
 mod dispatch;
 mod environment;
+mod fs;
 mod paths;
 mod process;
 mod protocol;
+mod read_file;
+mod search;
+mod upload;
+mod write;
 use dispatch::Request;
 
 use protocol::{Error, Incoming, Result, encode, read, write};

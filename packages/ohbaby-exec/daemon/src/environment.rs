@@ -39,7 +39,16 @@ pub fn hello() -> Value {
     };
     let home = env::home_dir().filter(|p| p.is_absolute());
     let shell = shell();
-    let mut caps = vec![];
+    let mut caps = vec![
+        "fs.path",
+        "fs.stat",
+        "fs.mkdir",
+        "fs.readdir",
+        "fs.read",
+        "fs.writeAtomic",
+        "search.grep",
+        "search.glob",
+    ];
     if shell.is_some() {
         caps.push("exec");
     }
@@ -47,6 +56,6 @@ pub fn hello() -> Value {
         "protocol":1, "executorVersion":env!("CARGO_PKG_VERSION"),
         "platform":platform, "arch":arch, "home":home, "caseSensitive":cfg!(target_os="linux"),
         "shellPath":shell, "cleanupMode":crate::process::cleanup_mode(),"capabilities":caps,
-        "heartbeatMs":crate::HEARTBEAT.as_millis()
+        "writeWindowBytes":crate::upload::WINDOW,"heartbeatMs":crate::HEARTBEAT.as_millis()
     })
 }

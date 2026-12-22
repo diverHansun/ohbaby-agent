@@ -7,7 +7,7 @@ pub const MAX_ID: u64 = (1 << 53) - 1;
 const MAX_BODY: usize = 1024 * 1024;
 pub const SEND_LIMIT: usize = 64 * 1024;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Error {
     pub code: String,
     pub message: String,
