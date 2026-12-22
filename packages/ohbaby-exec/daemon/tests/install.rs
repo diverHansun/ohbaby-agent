@@ -389,7 +389,11 @@ fn refuse_unknown_records_and_invalid_publication_without_mutation() {
     let root = dir.path();
     let path = root.join("install.json");
     let request = publish(A, None, None, None);
+    let mut bad_version = entry(B);
+    bad_version["version"] = json!("01.0.0");
     for invalid in [
+        json!([1, null, null, []]),
+        json!({"format":1, "current":bad_version,"previous":null,"pendingCleanup":[]}),
         json!({"format":2, "current":null,"previous":null,"pendingCleanup":[]}),
         json!({"format":1, "current":null,"pendingCleanup":[]}),
         json!({"format":1, "current":null,"previous":null,"pendingCleanup":[], "other":42}),
@@ -434,4 +438,142 @@ fn refuse_unknown_records_and_invalid_publication_without_mutation() {
         &serde_json::to_vec(&publish(A, None, None, Some(B))).unwrap(),
     );
     assert!(!path.exists());
+}
+
+fn collect(id: &str) -> Value {
+    json!({"op":"collect", "id":id})
+}
+
+#[test]
+fn old_copy_survives_two_upgrades_until_its_last_user_exits() {
+    let dir = setup(&[A, B, C, D]);
+    let root = dir.path();
+    assert_eq!(maintain(root, A, &publish(A, None, None, None)), "ok");
+    let mut first = command(root, A, "--managed").spawn().unwrap();
+    let mut last = command(root, A, "--managed").spawn().unwrap();
+    hello(&mut first);
+    hello(&mut last);
+
+    assert_eq!(maintain(root, B, &publish(B, Some(A), None, Some(A))), "ok");
+    assert_eq!(
+        maintain(root, C, &publish(C, Some(B), Some(A), Some(B))),
+        "ok"
+    );
+    assert_eq!(maintain(root, C, &collect(A)), "busy");
+    assert!(first.wait().unwrap().success());
+    assert_eq!(maintain(root, C, &collect(A)), "busy");
+    assert_eq!(record(root)["pendingCleanup"], json!([A]));
+    assert!(binary(root, A).exists() && lock(root, A).exists());
+
+    assert!(last.wait().unwrap().success());
+    assert_eq!(maintain(root, C, &collect(A)), "ok");
+    assert!(!binary(root, A).parent().unwrap().exists() && !lock(root, A).exists());
+    assert_eq!(maintain(root, C, &collect(A)), "changed");
+    assert_eq!(maintain(root, C, &collect(B)), "changed");
+    assert_eq!(maintain(root, B, &collect(C)), "changed");
+    assert_eq!(maintain(root, B, &collect(D)), "changed");
+    assert_eq!(
+        record(root),
+        json!({"format":1,"current":entry(C),"previous":entry(B),"pendingCleanup":[]})
+    );
+    for id in [B, C, D] {
+        assert!(binary(root, id).exists() && lock(root, id).exists());
+    }
+    assert!(root.join("install.lock").is_file());
+}
+
+#[test]
+fn failed_delete_keeps_registration_and_unknown_files_then_resumes_by_id() {
+    let dir = setup(&[A, B]);
+    let root = dir.path();
+    let mut fallback = command(root, A, "--managed")
+        .arg("--fallback")
+        .spawn()
+        .unwrap();
+    hello(&mut fallback);
+    assert_eq!(maintain(root, B, &collect(A)), "busy");
+    assert!(fallback.wait().unwrap().success());
+    let original = binary(root, A).parent().unwrap().to_path_buf();
+    let retired = root.join(format!("copies/.deleting-{A}"));
+    fs::write(original.join("unknown"), b"keep").unwrap();
+    reject(root, B, &serde_json::to_vec(&collect(A)).unwrap());
+    assert_eq!(fs::read(retired.join("unknown")).unwrap(), b"keep");
+    assert!(!original.exists() && lock(root, A).exists());
+    assert_eq!(record(root)["pendingCleanup"], json!([A]));
+    fs::remove_file(retired.join("unknown")).unwrap();
+    assert_eq!(maintain(root, B, &collect(A)), "ok");
+    assert!(!retired.exists() && !lock(root, A).exists());
+    assert_eq!(record(root)["pendingCleanup"], json!([]));
+}
+
+#[test]
+fn only_an_empty_retirement_can_finish_without_the_lock() {
+    let dir = setup(&[A, B]);
+    let root = dir.path();
+    let mut fallback = command(root, A, "--managed")
+        .arg("--fallback")
+        .spawn()
+        .unwrap();
+    hello(&mut fallback);
+    assert!(fallback.wait().unwrap().success());
+    fs::remove_file(lock(root, A)).unwrap();
+    reject(root, B, &serde_json::to_vec(&collect(A)).unwrap());
+    reject(root, B, &serde_json::to_vec(&collect(B)).unwrap());
+    reject(root, B, &serde_json::to_vec(&collect("../copies")).unwrap());
+    assert!(binary(root, A).exists() && !lock(root, A).exists());
+    assert_eq!(record(root)["pendingCleanup"], json!([A]));
+    fs::remove_file(binary(root, A)).unwrap();
+    fs::remove_dir(binary(root, A).parent().unwrap()).unwrap();
+    assert_eq!(maintain(root, B, &collect(A)), "ok");
+    assert_eq!(record(root)["pendingCleanup"], json!([]));
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_never_follows_a_redirected_copy() {
+    let dir = setup(&[A, B]);
+    let root = dir.path();
+    let mut fallback = command(root, A, "--managed")
+        .arg("--fallback")
+        .spawn()
+        .unwrap();
+    hello(&mut fallback);
+    assert!(fallback.wait().unwrap().success());
+    let original = binary(root, A).parent().unwrap().to_owned();
+    let moved = root.join("other");
+    fs::rename(&original, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &original).unwrap();
+    reject(root, B, &serde_json::to_vec(&collect(A)).unwrap());
+    assert!(moved.join("ohbaby-exec").exists() && lock(root, A).exists());
+    assert_eq!(record(root)["pendingCleanup"], json!([A]));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn business_child_does_not_inherit_usage_lock() {
+    let dir = setup(&[A]);
+    let root = dir.path().canonicalize().unwrap();
+    let mut child = command(&root, A, "--managed").spawn().unwrap();
+    hello(&mut child);
+    let body = serde_json::to_vec(&json!({
+        "type":"request","id":2,"op":"exec",
+        "params":{"root":root, "cwd":root, "file":"/bin/sh",
+            "args":["-c","echo $$ > child.pid; exec sleep 5"]},
+    }))
+    .unwrap();
+    let input = child.stdin.as_mut().unwrap();
+    input.write_all(&(body.len() as u32).to_be_bytes()).unwrap();
+    input.write_all(&body).unwrap();
+    let pid = || {
+        fs::read_to_string(root.join("child.pid"))
+            .ok()?
+            .trim()
+            .parse::<u32>()
+            .ok()
+    };
+    wait_until(|| pid().is_some());
+    assert!(!has_open(pid().unwrap(), &lock(&root, A)));
+    assert!(in_use(&lock(&root, A)));
+    assert!(child.wait().unwrap().success());
+    assert!(!in_use(&lock(&root, A)));
 }

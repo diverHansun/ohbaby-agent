@@ -32,6 +32,24 @@ pub(super) struct Record {
     pub pending_cleanup: Vec<String>,
 }
 
+// Match the host's three decimal release components. Do not accept an
+// unknown version syntax and then rewrite or collect parts of its record.
+fn release(version: &str) -> bool {
+    let mut parts = version.split('.');
+    for _ in 0..3 {
+        let Some(part) = parts.next() else {
+            return false;
+        };
+        if !(1..=9).contains(&part.len())
+            || (part.len() > 1 && part.starts_with('0'))
+            || !part.bytes().all(|c| c.is_ascii_digit())
+        {
+            return false;
+        }
+    }
+    parts.next().is_none()
+}
+
 impl Record {
     fn validate(&self) -> Result<()> {
         if self.format != 1 || self.current.is_none() && self.previous.is_some() {
@@ -43,7 +61,7 @@ impl Record {
                 || !ids.insert(&entry.id)
                 || entry.path != format!("copies/{}/{PROGRAM}", entry.id)
                 || !hex(&entry.sha256, 64)
-                || entry.version.trim().is_empty()
+                || !release(&entry.version)
                 || (entry.platform.as_str(), entry.arch.as_str())
                     != crate::environment::platform_arch()
             {

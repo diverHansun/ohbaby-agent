@@ -54,6 +54,17 @@ fn decode<T: serde::de::DeserializeOwned>(input: impl Read, limit: u64) -> Resul
     if bytes.len() as u64 > limit {
         return Err(invalid());
     }
+    // Serde can decode a positional array as a struct. Require named objects,
+    // then deserialize the original bytes so duplicate fields still fail.
+    let shape: serde_json::Value = serde_json::from_slice(&bytes)?;
+    if !shape.is_object()
+        || ["current", "previous", "candidate"]
+            .iter()
+            .any(|key| shape[key].is_array())
+    {
+        return Err(invalid());
+    }
+    drop(shape);
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -81,6 +92,9 @@ enum Action {
         candidate: Entry,
         #[serde(deserialize_with = "Option::deserialize")]
         keep: Option<String>,
+    },
+    Collect {
+        id: String,
     },
 }
 
@@ -135,15 +149,88 @@ impl Replica<'_> {
         tx.commit()
     }
 
+    fn collect(&self, usage: &File, id: &str) -> Result<Status> {
+        if !hex(id, 32) || id == self.id {
+            return Err(invalid());
+        }
+        let Some(mut tx) = self.transaction(usage)? else {
+            return Ok(Status::Busy);
+        };
+        // A valid record never lists the current or previous id as pending.
+        if !tx.record.pending_cleanup.iter().any(|item| item == id) {
+            return Ok(Status::Changed);
+        }
+
+        let target = Replica {
+            root: self.root,
+            id,
+        };
+        let original = target.directory();
+        let retired = self.root.join("copies").join(format!(".deleting-{id}"));
+        let path = target.lock_path();
+        if present(&path, false)? {
+            // Shared users may themselves be trying to register a fallback.
+            // Never wait for them under the installation lock.
+            let Some(guard) = exclusive(File::open(&path)?, &path)? else {
+                return Ok(Status::Busy);
+            };
+            if present(&original, true)? {
+                if present(&retired, true)? {
+                    return Err(invalid());
+                }
+                fs::rename(&original, &retired)?;
+            }
+            drop(tx);
+
+            // A failed delete or interrupted collector leaves the registration
+            // and the lock in place. Never recursively delete unknown files.
+            if present(&retired, true)? {
+                let file = retired.join(PROGRAM);
+                if present(&file, false)? {
+                    fs::remove_file(file)?;
+                }
+                fs::remove_dir(&retired)?;
+            }
+
+            let Some(latest) = self.transaction(usage)? else {
+                return Ok(Status::Busy);
+            };
+            tx = latest;
+            if !tx.record.pending_cleanup.iter().any(|item| item == id) {
+                return Ok(Status::Changed);
+            }
+            if present(&original, true)? || present(&retired, true)? {
+                return Err(invalid());
+            }
+            identity::lock(&guard, &path)?;
+            drop(guard);
+            fs::remove_file(&path)?;
+        } else if present(&original, true)? || present(&retired, true)? {
+            // Without an existing lock we cannot establish non-use.
+            return Err(invalid());
+        }
+        // Also handles an interruption after unlinking the lock.
+        tx.record.pending_cleanup.retain(|item| item != id);
+        tx.commit()?;
+        Ok(Status::Ok)
+    }
+
     fn maintain(&self, usage: &File, action: Action) -> Result<Status> {
         match action {
+            Action::Collect { id } => self.collect(usage, &id),
             Action::Publish {
                 current,
                 previous,
                 candidate,
                 keep,
             } => {
-                if candidate.id != self.id || candidate.version != env!("CARGO_PKG_VERSION") {
+                if candidate.id != self.id
+                    || candidate.version != env!("CARGO_PKG_VERSION")
+                    || [&current, &previous, &keep]
+                        .into_iter()
+                        .flatten()
+                        .any(|id| !hex(id, 32))
+                {
                     return Err(invalid());
                 }
                 let Some(mut tx) = self.transaction(usage)? else {
