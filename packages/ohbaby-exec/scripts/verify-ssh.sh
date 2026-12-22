@@ -44,4 +44,6 @@ chmod 700 "$dir/ssh"
 sudo mkdir -p /run/sshd
 sudo /usr/sbin/sshd -f "$dir/sshd_config"
 export PATH="$dir:$PATH" OHBABY_SSH_EXEC_TEST_HOST=exec-loopback OHBABY_SSH_WRITE_FIXTURE=1
-pnpm exec vitest run packages/ohbaby-agent/src/execution/ssh/{delivery,install.live}.integration.test.ts
+pnpm exec vitest run \
+  packages/ohbaby-agent/src/execution/ssh/{delivery.integration,install.live.integration,deploy.integration,connections.unit}.test.ts \
+  packages/ohbaby-agent/src/execution/remote/client.test.ts
