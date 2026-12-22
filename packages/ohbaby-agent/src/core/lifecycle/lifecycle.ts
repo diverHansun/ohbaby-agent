@@ -749,6 +749,7 @@ export class Lifecycle {
           ?.trustedRoots?.()
           .find((root) => root.kind === "session-scratch");
         stepInput = {
+          targets: params.environment?.targets,
           projectRoot: params.projectRoot,
           configScope: params.configScope,
           promptCacheSessionId: params.promptCacheSessionId,

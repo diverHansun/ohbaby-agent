@@ -281,6 +281,11 @@ export function matchesPermissionRule(
   call: PermissionCall,
   rule: PermissionRule,
 ): boolean {
+  if (
+    (rule.decision === "allow" || rule.fsId) &&
+    (rule.fsId ?? "local") !== (call.fsId ?? "local")
+  )
+    return false;
   const toolName = effectiveToolName(call);
   const ruleTool = canonicalToolName(rule.tool);
   if (

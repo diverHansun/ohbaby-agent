@@ -511,7 +511,7 @@ export class RunManager {
         },
         execution,
       );
-      const environment = this.deps.bindWorkspaces
+      const host = this.deps.bindWorkspaces
         ? {
             ...prepared,
             workspaces: await this.deps.bindWorkspaces(
@@ -522,6 +522,16 @@ export class RunManager {
             ),
           }
         : prepared;
+      const targets = await this.deps.bindTargets?.(record.sessionId);
+      const environment = targets
+        ? {
+            ...host,
+            targets: {
+              defaultId: targets.defaultId,
+              list: () => targets.list(),
+            },
+          }
+        : host;
       if (environment.fs !== target.fs || environment.fsId !== target.fs.id)
         throw new Error("Selected filesystem changed");
       record.releaseEnvironment = environment.retain?.();

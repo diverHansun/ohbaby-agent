@@ -24,6 +24,7 @@ export type PermissionRuleDecision = "allow" | "deny";
 export type PermissionRuleScope = "session";
 
 export interface PermissionRule {
+  readonly fsId?: string;
   readonly tool: string;
   readonly pattern?: string;
   readonly decision: PermissionRuleDecision;
@@ -96,6 +97,7 @@ export interface PermissionStateStore {
 }
 
 export interface PermissionCall {
+  readonly fsId?: string;
   readonly explicitApproval?: boolean;
   readonly readsRegisteredSkill?: boolean;
   readonly resolvedPath?: string;
@@ -160,6 +162,7 @@ export interface PermissionInfo extends PermissionIdentity {
 export interface PermissionAskInput {
   readonly admission?: import("./evaluator.js").PolicyAdmission;
   readonly displayCommand?: string;
+  readonly assertTarget?: () => void;
   readonly revalidate?: () => Promise<boolean>;
   readonly grantKey?: string;
   readonly explicitApproval?: boolean;

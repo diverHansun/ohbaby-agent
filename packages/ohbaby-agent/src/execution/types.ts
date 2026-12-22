@@ -67,6 +67,8 @@ export type {
 } from "../tools/utils/ripgrep-search.js";
 
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
+  readonly targets?: ExecutionTargets;
+  readonly workspace?: string;
   retain?(): () => void | Promise<void>;
   workspaces?(): readonly { fsId: string; path: string }[];
   readonly searchScope?: import("../sandbox/search.js").SearchScope;
@@ -211,4 +213,31 @@ export interface WorkspaceProcess {
   readonly shellPath?: string | null;
   readonly readGit?: import("../sandbox/git.js").GitReader;
   spawn(input: PreparedCommand): ProcessHandle;
+}
+
+/** Issued by the host for a verified device and account. One lease per call. */
+export interface ExecutionLease {
+  readonly client: import("./remote/client.js").ExecClient;
+  readonly revoked: AbortSignal;
+  check(): void;
+  retain(): () => void | Promise<void>;
+  release(): void | Promise<void>;
+}
+
+export interface ExecutionTarget {
+  readonly id: string;
+  readonly fsId: string;
+  readonly root: string;
+  /** Unique to this grant, even if the same directory is added again. */
+  readonly revoked: AbortSignal;
+  acquire?(
+    signal: AbortSignal,
+    checkAccess: () => void,
+  ): Promise<ExecutionLease>;
+}
+
+export interface ExecutionTargets {
+  /** Pinned at turn start. Omission keeps the existing host environment. */
+  readonly defaultId?: string;
+  list(): readonly ExecutionTarget[];
 }

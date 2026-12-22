@@ -109,10 +109,25 @@ export function createEnvironmentReminderProvider(
           : sanitizeReminderLine(scratch);
       }
       const text = [
-        ...workspaceLines(
-          info.cwd,
-          same && !selected?.length ? undefined : selected,
-        ),
+        ...(context.targets
+          ? [
+              "Host directory: " + sanitizeReminderLine(info.cwd),
+              "Use workspace IDs for file tools and Bash. Turn default: " +
+                sanitizeReminderLine(context.targets.defaultId ?? "host"),
+              ...context.targets
+                .list()
+                .filter((t) => !t.revoked.aborted)
+                .map((t) =>
+                  sanitizeReminderLine(
+                    "- " + t.id + " (" + t.fsId + ") " + t.root,
+                  ),
+                ),
+              "Remote files stay on the target and cannot be restored by rewind.",
+            ]
+          : workspaceLines(
+              info.cwd,
+              same && !selected?.length ? undefined : selected,
+            )),
         `Platform: ${sanitizeReminderLine(info.platform)}`,
         ...(!context.isSubagent && info.osVersion
           ? [`OS version: ${sanitizeReminderLine(info.osVersion)}`]

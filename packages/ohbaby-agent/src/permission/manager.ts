@@ -288,6 +288,18 @@ export function createPermissionManager(
     revoked = false,
   ): PermissionRespondResult {
     if (!revoked && isRevoking(request.input)) return "revoked";
+    if (
+      response.type === "always" ||
+      response.type === "once" ||
+      response.type === "auto_approved"
+    ) {
+      try {
+        request.input.assertTarget?.();
+      } catch {
+        revoke(request.info.id, "target_changed");
+        return "revoked";
+      }
+    }
     if (!claim(request)) return existingResult(request.info.id);
     const key = response.type === "always" ? request.input.grantKey : undefined;
     let terminal = terminalFor(
@@ -302,6 +314,15 @@ export function createPermissionManager(
         response,
       });
       if (key) {
+        if (request.input.assertTarget) {
+          try {
+            request.input.assertTarget();
+          } catch {
+            remember(terminalFor(request, "revoked", "target_changed"));
+            request.resolve("cancel");
+            return "revoked";
+          }
+        }
         state.rememberGrant(request.info.rootSessionId, key);
       }
       remember(terminal);
@@ -654,6 +675,7 @@ export async function requestApproval(input: {
   params: Record<string, unknown>;
   shellAnalysis?: PermissionAskInput["shellAnalysis"];
   explicitApproval: boolean;
+  assertTarget?: () => void;
   revalidate: () => Promise<boolean>;
 }): Promise<SchedulerPermissionResponse> {
   const {
@@ -690,6 +712,7 @@ export async function requestApproval(input: {
     rememberable: policy.decision.rememberable,
     displayCommand: policy.displayCommand,
     metadata: { summary: policy.summary },
+    assertTarget: input.assertTarget,
     shellAnalysis,
     revalidate,
   });

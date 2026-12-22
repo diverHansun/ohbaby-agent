@@ -1,0 +1,146 @@
+import { resolveToolPath } from "../utils/path-canonicalize.js";
+import { TrustedRootRegistry } from "../sandbox/trusted-roots.js";
+import { remoteExecution } from "./remote/environment.js";
+import type {
+  ExecutionLease,
+  ExecutionTarget,
+  ToolExecutionEnvironment,
+} from "./types.js";
+
+export function selectTarget(
+  host: ToolExecutionEnvironment | undefined,
+  params: Record<string, unknown>,
+): ExecutionTarget | undefined {
+  const targets = host?.targets;
+  const explicit = Object.hasOwn(params, "workspace");
+  const id = explicit ? params.workspace : targets?.defaultId;
+  if (!explicit && id === undefined) return;
+  if (typeof id !== "string" || !id.trim())
+    throw new Error("Expected a workspace ID");
+  const selected = targets?.list().filter((t) => t.id === id);
+  if (
+    selected?.length !== 1 ||
+    selected[0].revoked.aborted ||
+    !selected[0].fsId ||
+    !selected[0].root
+  )
+    throw new Error("Unavailable workspace " + id);
+  return selected[0];
+}
+
+export class TargetRevoked extends Error {}
+
+/** Own the preparation reference separately from the tool and any background job. */
+export class TargetBinding {
+  private lease?: ExecutionLease;
+  private preparing = true;
+  private readonly revoke = (): void => {
+    if (this.preparing)
+      this.controller.abort(
+        new TargetRevoked("Workspace unavailable: " + this.target.id),
+      );
+  };
+
+  constructor(
+    private readonly host: ToolExecutionEnvironment,
+    private readonly target: ExecutionTarget,
+    private readonly controller: AbortController,
+  ) {
+    target.revoked.addEventListener("abort", this.revoke, { once: true });
+  }
+
+  private readonly checkAccess = (): void => {
+    this.host.assertCurrent?.();
+    const { id, fsId, root, revoked } = this.target;
+    const current = this.host.targets?.list().find((t) => t.id === id);
+    if (
+      revoked.aborted ||
+      current?.revoked !== revoked ||
+      current.fsId !== fsId ||
+      current.root !== root
+    )
+      throw new TargetRevoked("Workspace changed: " + id);
+  };
+
+  async acquire(): Promise<ToolExecutionEnvironment> {
+    const {
+      host,
+      target,
+      controller: { signal },
+    } = this;
+    const { id, fsId, root, revoked } = target;
+    this.checkAccess();
+    signal.throwIfAborted();
+    const local = fsId === "local";
+    if (local && host.fs.id !== fsId)
+      throw new Error("Missing host filesystem");
+    if (!local) {
+      if (!target.acquire) throw new Error("Remote workspace offline: " + id);
+      const lease = await target.acquire(signal, this.checkAccess);
+      if (!this.preparing || signal.aborted) {
+        await lease.release();
+        throw new TargetRevoked("Workspace request cancelled");
+      }
+      this.lease = lease;
+      lease.revoked.addEventListener("abort", this.revoke, { once: true });
+    }
+    const lease = this.lease;
+    const check = (): void => {
+      this.checkAccess();
+      if (lease?.revoked.aborted)
+        throw new TargetRevoked("Disconnected workspace " + id);
+      lease?.check();
+    };
+    check();
+    const capabilities = lease
+      ? remoteExecution(lease.client, {
+          fsId,
+          root,
+          check,
+          revoked: AbortSignal.any([revoked, lease.revoked]),
+          retain: () => lease.retain(),
+        })
+      : host;
+    const { fs } = capabilities;
+    const roots = TrustedRootRegistry.create(root, fs);
+    const checked = (path: string): string => {
+      if (!roots.contains(path))
+        throw new Error("Path escapes workspace " + id);
+      return path;
+    };
+    const resolvePath = (path: string): string =>
+      checked(resolveToolPath(root, path, fs.paths));
+    return {
+      ...capabilities,
+      targets: undefined,
+      workspace: id,
+      scopeKey: host.scopeKey,
+      workdir: root,
+      assertCurrent: check,
+      containsTrustedPath: (path) => roots.contains(path),
+      trustedRoots: () => roots.snapshot(),
+      resolvePath,
+      resolvePathForExisting: async (path) =>
+        checked(await fs.realpath(resolvePath(path))),
+      resolvePathForWrite: async (path) =>
+        checked(await fs.targetPath(resolvePath(path))),
+      resolveCommandContext: (options) =>
+        local
+          ? { ...host.resolveCommandContext(options), cwd: root }
+          : { cwd: root, kind: fsId },
+    };
+  }
+
+  handoff(): void {
+    this.preparing = false;
+    this.target.revoked.removeEventListener("abort", this.revoke);
+    this.lease?.revoked.removeEventListener("abort", this.revoke);
+  }
+
+  async release(): Promise<void> {
+    this.handoff();
+    const lease = this.lease;
+    this.lease = undefined;
+    await lease?.release();
+  }
+}

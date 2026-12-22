@@ -333,6 +333,7 @@ export function decideTool(
 ): PolicyResult {
   const { rootSessionId, level, automatic } = admission;
   const { facts, environment: env, sessionId, toolName, shellAnalysis } = input;
+  input = { ...input, fsId: env?.fs.id };
   const state = permissionForCall(store, sessionId, level);
   const rules = state.sessionRules.get(sessionId) ?? [];
   const targets = facts?.operations ?? [];
@@ -515,7 +516,17 @@ export function decideTool(
   return {
     decision,
     basis,
-    summary,
+    summary: env?.workspace
+      ? [
+          "Workspace " +
+            env.workspace +
+            " (" +
+            env.fs.id +
+            ") " +
+            redactGit(env.workdir),
+          summary,
+        ].join("\n")
+      : summary,
     grantKey: key,
     useGrant: (): void => {
       matched = !!key && store.hasGrant(rootSessionId, key);
