@@ -1,17 +1,55 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { ExecClient } from "./client.js";
 
-const binary = join(
-  import.meta.dirname,
-  "../../../../ohbaby-exec/daemon/target/debug",
-  process.platform === "win32" ? "ohbaby-exec.exe" : "ohbaby-exec",
-);
+const daemon = join(import.meta.dirname, "../../../../ohbaby-exec/daemon");
+const executable =
+  process.platform === "win32" ? "ohbaby-exec.exe" : "ohbaby-exec";
+const cargoVersion = /^version = "([^"]+)"/m.exec(
+  readFileSync(join(daemon, "Cargo.toml"), "utf8"),
+)?.[1];
+if (!cargoVersion) throw new Error("Missing Cargo version");
+
+function selectBinary(): string {
+  const root = process.env.OHBABY_EXEC_PACKAGE_ROOT;
+  if (root === undefined && process.env.OHBABY_EXEC_SCOPE === undefined)
+    return join(daemon, "target/debug", executable);
+  if (!root || !isAbsolute(root))
+    throw new Error("Missing unpacked Exec package");
+  const manifest = JSON.parse(
+    readFileSync(join(root, "bin/manifest.json"), "utf8"),
+  ) as {
+    version: string;
+    targets: { platform: string; arch: string; path: string; sha256: string }[];
+  };
+  const path =
+    "bin/" + process.platform + "-" + process.arch + "/" + executable;
+  const matches = manifest.targets.filter(
+    (t) => t.platform === process.platform && t.arch === process.arch,
+  );
+  if (
+    manifest.version !== cargoVersion ||
+    matches.length !== 1 ||
+    matches[0].path !== path
+  )
+    throw new Error("Incorrect packaged Exec target or version");
+  const file = join(root, path);
+  if (
+    createHash("sha256").update(readFileSync(file)).digest("hex") !==
+    matches[0].sha256
+  )
+    throw new Error("Incorrect packaged Exec digest");
+  return file;
+}
+
+export const binary = selectBinary();
 export const target = {
-  executorVersion: "0.1.0",
+  executorVersion: cargoVersion,
   platform: process.platform as "darwin" | "linux" | "win32",
   arch: process.arch as "x64" | "arm64",
 };
@@ -31,7 +69,19 @@ export class PipeFixture {
   }
 
   async connect(): Promise<ExecClient> {
-    const child = spawn(binary, [], {
+    return (await this.open()).client;
+  }
+
+  async open(
+    file = binary,
+    args: string[] = [],
+    expected = target,
+  ): Promise<{
+    child: ChildProcessWithoutNullStreams;
+    client: ExecClient;
+    closed: Promise<unknown>;
+  }> {
+    const child = spawn(file, args, {
       cwd: this.root,
       env: {
         ...process.env,
@@ -49,10 +99,10 @@ export class PipeFixture {
           writable: child.stdin,
           exited: once(child, "exit"),
         },
-        target,
+        expected,
       );
       this.sessions.push({ client, closed });
-      return client;
+      return { child, client, closed };
     } catch (error) {
       child.kill();
       await closed;
