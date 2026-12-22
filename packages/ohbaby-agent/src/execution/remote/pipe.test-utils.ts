@@ -47,6 +47,14 @@ function selectBinary(): string {
   return file;
 }
 
+export function linuxWorker(pid: number): number {
+  const file = "/proc/" + String(pid) + "/task/" + String(pid) + "/children";
+  const worker = Number(readFileSync(file, "utf8").trim());
+  if (!Number.isSafeInteger(worker) || worker < 2)
+    throw new Error("Expected a single supervised Linux worker");
+  return worker;
+}
+
 export const binary = selectBinary();
 export const target = {
   executorVersion: cargoVersion,
@@ -78,6 +86,7 @@ export class PipeFixture {
     expected = target,
   ): Promise<{
     child: ChildProcessWithoutNullStreams;
+    pid: number;
     client: ExecClient;
     closed: Promise<unknown>;
   }> {
@@ -101,8 +110,9 @@ export class PipeFixture {
         },
         expected,
       );
+      if (!child.pid) throw new Error("Missing executor PID");
       this.sessions.push({ client, closed });
-      return { child, client, closed };
+      return { child, pid: child.pid, client, closed };
     } catch (error) {
       child.kill();
       await closed;

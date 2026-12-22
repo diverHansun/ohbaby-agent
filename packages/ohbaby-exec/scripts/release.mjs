@@ -10,12 +10,13 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { machine, release, tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const source = resolve(import.meta.dirname, "..");
 const native = process.platform + "-" + process.arch;
@@ -69,7 +70,22 @@ export function version(root = source) {
 function build(expectedName = native) {
   const [host] = targets("native");
   assert.equal(host.name, expectedName, "Wrong build runner");
-  console.log(host, version());
+  assert.equal(
+    /^(aarch64|arm64)$/i.test(machine())
+      ? "arm64"
+      : /^(x86_64|amd64)$/i.test(machine())
+        ? "x64"
+        : machine(),
+    host.arch,
+    "Wrong build machine",
+  );
+  console.log(
+    host,
+    version(),
+    release(),
+    machine(),
+    process.env.GITHUB_SHA ?? "local",
+  );
   const cwd = join(source, "daemon");
   execFileSync("rustc", ["-Vv"], { cwd, stdio: "inherit" });
   const env = { ...process.env };
@@ -150,9 +166,7 @@ export function verify(root, scope, expectedVersion = version()) {
     withFileTypes: true,
   });
   const paths = files.map((f) =>
-    join(f.parentPath, f.name)
-      .slice(root.length + 1)
-      .replaceAll("\\", "/"),
+    relative(root, join(f.parentPath, f.name)).replaceAll("\\", "/"),
   );
   assert.deepEqual(
     paths.sort(),
@@ -179,13 +193,25 @@ export function unpack(tarball, dest, scope) {
     expectedFiles(scope).map((file) => "package/" + file),
   );
   mkdirSync(dest, { recursive: true });
-  execFileSync("tar", ["-xzf", tarball, "-C", dest]);
   const root = join(dest, "package");
+  mkdirSync(root); // Do not overlay a previous unpack, or follow an existing link.
+  execFileSync("tar", ["-xzf", tarball, "-C", dest]);
   verify(root, scope);
   return root;
 }
 
+function checkPackHost(scope) {
+  if (
+    process.platform === "win32" &&
+    targets(scope).some((t) => t.platform !== "win32")
+  )
+    throw new Error(
+      "Pack Unix binaries on a Unix host to preserve executable modes",
+    );
+}
+
 export function pack(scope, output = join(source, "dist")) {
+  checkPackHost(scope);
   const meta = manifest(source, scope);
   // Artifact transfer drops execute bits. Restore them before npm packs the files.
   for (const t of meta.targets) {
@@ -246,7 +272,7 @@ export function pack(scope, output = join(source, "dist")) {
 
 if (
   process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const [, , action, scope, arg] = process.argv;
   switch (action) {
@@ -260,6 +286,7 @@ if (
       pack(scope, arg);
       break;
     case "check":
+      checkPackHost(scope);
       verify(source, scope);
       break;
     case "unpack":
