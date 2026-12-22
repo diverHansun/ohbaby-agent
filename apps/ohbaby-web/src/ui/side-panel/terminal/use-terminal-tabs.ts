@@ -52,7 +52,10 @@ export function useTerminalTabs(input: {
   readonly onCreated?: (terminal: TerminalInfo) => void;
   readonly onError: (error: unknown) => void;
 }): {
-  readonly createTerminal: () => void;
+  /** `replaceId` is the New tab it was picked in, if any (D39). */
+  readonly createTerminal: (replaceId?: string) => void;
+  /** A create is waiting for the server; the launcher tile spins meanwhile. */
+  readonly creating: boolean;
   /** `remove` takes the tab away once closed; the panel passes its focus-keeping close. */
   readonly closeTerminal: (
     tab: TerminalTab,
@@ -126,37 +129,44 @@ export function useTerminalTabs(input: {
     };
   }, [sync]);
 
-  // No spinner (D1), so a second click while one create is pending is ignored.
-  const creating = useRef(false);
-  const createTerminal = useCallback((): void => {
-    if (creating.current) return;
-    creating.current = true;
-    void api
-      .create({
-        directory: directory.current(),
-        sessionId: sessionId.current?.(),
-        ...INITIAL_SIZE,
-      })
-      .then(
-        (terminal) => {
-          writes.current += 1;
-          onCreated.current?.(terminal);
-          // A focus sync may have added this terminal already; select that tab.
-          addTabs(
-            "terminal",
-            [{ terminal }],
-            (left, right) => left.terminal.id === right.terminal.id,
-            true,
-          );
-        },
-        (error: unknown) => {
-          onError(createFailure(error));
-        },
-      )
-      .finally(() => {
-        creating.current = false;
-      });
-  }, [api, addTabs, onError]);
+  // The ref ignores a second click before the state has rendered.
+  const [creating, setCreating] = useState(false);
+  const pendingCreate = useRef(false);
+  const createTerminal = useCallback(
+    (replaceId?: string): void => {
+      if (pendingCreate.current) return;
+      pendingCreate.current = true;
+      setCreating(true);
+      void api
+        .create({
+          directory: directory.current(),
+          sessionId: sessionId.current?.(),
+          ...INITIAL_SIZE,
+        })
+        .then(
+          (terminal) => {
+            writes.current += 1;
+            onCreated.current?.(terminal);
+            // A focus sync may have added this terminal already; select that tab.
+            addTabs(
+              "terminal",
+              [{ terminal }],
+              (left, right) => left.terminal.id === right.terminal.id,
+              true,
+              replaceId,
+            );
+          },
+          (error: unknown) => {
+            onError(createFailure(error));
+          },
+        )
+        .finally(() => {
+          pendingCreate.current = false;
+          setCreating(false);
+        });
+    },
+    [api, addTabs, onError],
+  );
 
   const closeTerminal = useCallback(
     (
@@ -223,6 +233,7 @@ export function useTerminalTabs(input: {
 
   return {
     createTerminal,
+    creating,
     closeTerminal,
     confirmation,
     dismissConfirmation: (): void => {

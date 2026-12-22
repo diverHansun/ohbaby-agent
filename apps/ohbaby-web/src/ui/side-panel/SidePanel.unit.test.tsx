@@ -103,70 +103,102 @@ function button(scope: ParentNode, name: string): HTMLButtonElement | null {
   );
 }
 
-it("starts closed with an entry page, opens Subagents tabs and offers only working pages", () => {
+function tiles(element: HTMLElement): string[] {
+  return [...element.querySelectorAll(".ohb-side-panel-launcher button")].map(
+    (tile) => tile.textContent,
+  );
+}
+
+function tabTitles(element: HTMLElement): string[] {
+  return [...element.querySelectorAll('[role="tab"]')].map(
+    (tab) => tab.textContent,
+  );
+}
+
+function tile(element: HTMLElement, name: string): HTMLButtonElement | null {
+  const launcher = element.querySelector(".ohb-side-panel-launcher");
+  return launcher ? button(launcher, name) : null;
+}
+
+/** Lets the panel's requestAnimationFrame focus moves run. */
+async function frame(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve);
+    });
+  });
+}
+
+it("shows the launcher without a tab, listing only working pages", () => {
   const { element } = mount();
   expect(element.querySelector('[data-testid="collapsed"]')).not.toBeNull();
   act(() => {
     controls?.setOpen(true);
   });
-  expect(element.textContent).toContain("Read and stop this chat's subagents");
-  expect(element.querySelector('[role="tab"]')).toBeNull();
-
-  click(button(element, "Subagents"));
-  expect(element.querySelectorAll('[role="tab"]')).toHaveLength(1);
-  expect(element.querySelector('[data-testid="page"]')?.textContent).toBe(
-    "subagents:list",
-  );
-
-  click(button(element, "Add page"));
-  const items = [...document.querySelectorAll('[role="menuitem"]')];
-  expect(items.map((item) => item.textContent)).toEqual([
+  expect(tiles(element)).toEqual([
     "Subagents",
     "Files",
     "Terminal",
     "Side chat",
   ]);
-  click(items[0] ?? null);
-  // A page kind is not a unique key (D36): the menu adds a second tab and selects it.
-  const tabs = [...element.querySelectorAll('[role="tab"]')];
-  expect(tabs).toHaveLength(2);
-  expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual([
-    "false",
-    "true",
-  ]);
+  expect(tile(element, "Subagents")?.title).toBe(
+    "Read and stop this chat's subagents",
+  );
+  expect(element.querySelector('[role="tab"]')).toBeNull();
+
+  click(tile(element, "Subagents"));
+  expect(tabTitles(element)).toEqual(["Subagents"]);
+  expect(element.querySelector('[data-testid="page"]')?.textContent).toBe(
+    "subagents:list",
+  );
 });
 
-it("keeps the Add page menu open while the chat scrolls and closes it when its anchor scrolls", () => {
+it("opens a New tab at once and replaces it in place with the picked page", async () => {
   const { element } = mount();
-  act(() => controls?.setOpen(true));
-  const chat = document.createElement("div");
-  chat.className = "ohb-stream";
-  element.append(chat);
-
-  click(button(element, "Add page"));
   act(() => {
-    chat.dispatchEvent(new Event("scroll"));
+    controls?.openPage("subagents");
   });
-  expect(button(element, "Add page")?.getAttribute("aria-expanded")).toBe(
-    "true",
-  );
-  const menu = document.querySelector('[role="menu"][aria-label="Add page"]');
-  if (!menu) throw new Error("missing Add page menu");
-  click(button(menu, "Subagents"));
-  expect(
-    element.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
-  ).toBe("Subagents");
+  click(button(element, "New tab"));
+  // Nothing to choose first: no menu, and the launcher has the focus.
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(tabTitles(element)).toEqual(["Subagents", "New tab"]);
+  expect(element.querySelector('[data-testid="page"]')).toBeNull();
+  await frame();
+  expect(document.activeElement).toBe(tile(element, "Subagents"));
 
-  click(button(element, "Add page"));
+  const [, newTabId] = tabOrder();
   act(() => {
-    element.dispatchEvent(new Event("scroll"));
+    controls?.openPage("subagents");
+    controls?.selectTab(newTabId);
   });
-  expect(button(element, "Add page")?.getAttribute("aria-expanded")).toBe(
-    "false",
-  );
+  click(tile(element, "Files"));
+  expect(tabTitles(element)).toEqual(["Subagents", "Files", "Subagents"]);
+  expect(controls?.state.tabs[1]?.id).not.toBe(newTabId);
+  expect(controls?.state.activeTabId).toBe(controls?.state.tabs[1]?.id);
+  // The tile is gone, so its tab takes the focus.
+  await frame();
+  expect(document.activeElement?.textContent).toBe("Files");
+  expect(document.activeElement?.getAttribute("role")).toBe("tab");
 });
 
-it("keeps tabs and the open detail while collapsed, and returns to the entry page when the tab closes", () => {
+it("keeps several New tabs apart and appends a page whose New tab was closed", () => {
+  const { element } = mount();
+  act(() => {
+    controls?.openPage("newTab");
+    controls?.openPage("newTab");
+  });
+  const [first, second] = tabOrder();
+  click(tile(element, "Files"));
+  expect(tabTitles(element)).toEqual(["New tab", "Files"]);
+  expect(tabOrder()[0]).toBe(first);
+  // As when a terminal arrives after the user closed the New tab.
+  act(() => {
+    controls?.openPage("subagents", undefined, second);
+  });
+  expect(tabTitles(element)).toEqual(["New tab", "Files", "Subagents"]);
+});
+
+it("keeps tabs and the open detail while collapsed, and returns to the launcher when the tab closes", () => {
   const { element } = mount();
   act(() => {
     controls?.openPage("subagents");
@@ -186,7 +218,7 @@ it("keeps tabs and the open detail while collapsed, and returns to the entry pag
 
   click(element.querySelector(".ohb-side-panel-tab-close"));
   expect(element.querySelector('[role="tab"]')).toBeNull();
-  expect(element.textContent).toContain("Read and stop this chat's subagents");
+  expect(tile(element, "Subagents")).not.toBeNull();
 });
 
 it("moves between tabs with the arrow keys and closes the selected tab with Delete", () => {
@@ -214,6 +246,23 @@ it("moves between tabs with the arrow keys and closes the selected tab with Dele
   });
   expect(element.querySelectorAll('[role="tab"]')).toHaveLength(1);
   expect(controls?.state.tabs).toHaveLength(1);
+});
+
+it("scrolls the selected tab into view, so a new one past the strip's end shows", () => {
+  const scrolled: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element): void {
+    scrolled.push(this.textContent);
+  };
+  try {
+    const { element } = mount();
+    act(() => {
+      controls?.openPage("subagents");
+    });
+    click(button(element, "New tab"));
+    expect(scrolled).toEqual(["Subagents", "New tab"]);
+  } finally {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
 });
 
 /** Lays the tabs out 100px wide in DOM order inside a 300px strip. */
@@ -338,7 +387,7 @@ it("moves focus into a panel the user opens so Escape reaches it on a narrow win
     act(() => {
       controls?.setOpen(true);
     });
-    const entry = element.querySelector(".ohb-side-panel-entry button");
+    const entry = element.querySelector(".ohb-side-panel-launcher button");
     expect(document.activeElement).toBe(entry);
     act(() => {
       entry?.dispatchEvent(
@@ -498,8 +547,8 @@ it("offers Background tasks only while the chat has some, hiding its tab without
   expect(element.querySelector('[data-testid="page"]')?.textContent).toBe(
     "backgroundTasks:list",
   );
-  click(button(element, "Add page"));
-  click(button(document.body, "Files"));
+  click(button(element, "New tab"));
+  click(tile(element, "Files"));
   click(element.querySelector('[role="tab"]'));
   // A chat without tasks hides the tab; the other tab takes the selection.
   render("root", ["backgroundTasks"]);
@@ -508,13 +557,9 @@ it("offers Background tasks only while the chat has some, hiding its tab without
   expect(element.querySelector('[data-testid="page"]')?.textContent).toBe(
     "files:list",
   );
-  click(button(element, "Add page"));
-  expect(
-    [...document.querySelectorAll('[role="menuitem"]')].map(
-      (item) => item.textContent,
-    ),
-  ).not.toContain("Background tasks");
-  click(button(element, "Add page"));
+  click(button(element, "New tab"));
+  expect(tiles(element)).not.toContain("Background tasks");
+  click(element.querySelector(".is-active .ohb-side-panel-tab-close"));
   // Back in a chat with tasks, the same tab returns.
   render("root", []);
   expect(element.querySelectorAll('[role="tab"]')).toHaveLength(2);

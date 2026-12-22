@@ -26,7 +26,7 @@ export interface SidePanelControls {
    * kinds are left out.
    */
   readonly state: SidePanelState;
-  /** Page kinds the open chat cannot show now; the add menu skips them. */
+  /** Page kinds the open chat cannot show now; the launcher skips them. */
   readonly hiddenKinds: readonly SidePageKind[];
   readonly setOpen: (open: boolean) => void;
   readonly setWidth: (width: number) => void;
@@ -34,10 +34,12 @@ export interface SidePanelControls {
   /**
    * Opens the page in a new tab; a kind may have several tabs (D36). `state`
    * lets an entry point open straight into a page, e.g. one subagent's detail.
+   * `replaceId` names the New tab the page was picked in; the page takes its place.
    */
   readonly openPage: <K extends SidePageKind>(
     kind: K,
     state?: SidePageStates[K],
+    replaceId?: string,
   ) => void;
   /**
    * Shows a page in the panel for an entry point elsewhere: reuses the
@@ -65,13 +67,16 @@ export interface SidePanelControls {
    * Appends tabs found elsewhere (terminals after a reload) without opening the
    * panel or changing the selected tab; selects the first only when none is.
    * With `reveal`, opens the panel on the (existing or new) tab of the first
-   * state instead, so a page that already arrived is never doubled.
+   * state instead, so a page that already arrived is never doubled. That tab
+   * then takes the place of New tab `replaceId`, or just closes it when the page
+   * already had a tab.
    */
   readonly addTabs: <K extends SidePageKind>(
     kind: K,
     states: readonly SidePageStates[K][],
     same: (left: SidePageStates[K], right: SidePageStates[K]) => boolean,
     reveal?: boolean,
+    replaceId?: string,
   ) => void;
   /** Rewrites every tab of one kind, e.g. after a terminal list read. */
   readonly updateTabs: <K extends SidePageKind>(
@@ -88,8 +93,27 @@ function createTab<K extends SidePageKind>(
 }
 
 /**
+ * Opens the panel on `tab`. A page picked in New tab `replaceId` takes its
+ * place; when the page already has a tab, the New tab only closes. A New tab
+ * closed meanwhile changes nothing: the page is appended.
+ */
+function showTab(
+  current: SidePanelState,
+  tab: SidePanelTab,
+  replaceId?: string,
+): SidePanelState {
+  const replacing = current.tabs.some(({ id }) => id === replaceId);
+  const tabs = current.tabs.some(({ id }) => id === tab.id)
+    ? current.tabs.filter(({ id }) => id !== replaceId)
+    : replacing
+      ? current.tabs.map((other) => (other.id === replaceId ? tab : other))
+      : [...current.tabs, tab];
+  return { ...current, open: true, tabs, activeTabId: tab.id };
+}
+
+/**
  * Right panel state lives only in the front end (D46). Tabs stay in memory, so
- * collapsing keeps them while a reload shows the entry page again (D50). A new
+ * collapsing keeps them while a reload shows the launcher again (D50). A new
  * primary session resets session-scoped pages; tabs themselves stay open.
  */
 export function useSidePanel(
@@ -135,16 +159,15 @@ export function useSidePanel(
     setState((current) => ({ ...current, width: clampSidePanelWidth(width) }));
   }, []);
   const openPage = useCallback(
-    <K extends SidePageKind>(kind: K, pageState?: SidePageStates[K]): void => {
+    <K extends SidePageKind>(
+      kind: K,
+      pageState?: SidePageStates[K],
+      replaceId?: string,
+    ): void => {
       const initial = pageState ?? SIDE_PAGES[kind].initialState;
       if (initial === undefined) return;
       const tab = createTab(kind, initial);
-      setState((current) => ({
-        ...current,
-        open: true,
-        tabs: [...current.tabs, tab],
-        activeTabId: tab.id,
-      }));
+      setState((current) => showTab(current, tab, replaceId));
     },
     [],
   );
@@ -158,15 +181,7 @@ export function useSidePanel(
           active?.kind === kind
             ? active
             : current.tabs.find((tab) => tab.kind === kind);
-        if (!target) {
-          const tab = createTab(kind, pageState);
-          return {
-            ...current,
-            open: true,
-            tabs: [...current.tabs, tab],
-            activeTabId: tab.id,
-          };
-        }
+        if (!target) return showTab(current, createTab(kind, pageState));
         return {
           ...current,
           open: true,
@@ -230,6 +245,7 @@ export function useSidePanel(
       states: readonly SidePageStates[K][],
       same: (left: SidePageStates[K], right: SidePageStates[K]) => boolean,
       reveal = false,
+      replaceId?: string,
     ): void => {
       setState((current) => {
         const find = (state: SidePageStates[K]): SidePanelTab | undefined =>
@@ -240,15 +256,16 @@ export function useSidePanel(
         const added = states
           .filter((state) => !find(state))
           .map((state) => createTab(kind, state));
-        const tabs = [...current.tabs, ...added];
         if (reveal && states.length > 0) {
           const target = find(states[0]) ?? added[0];
-          return { ...current, open: true, tabs, activeTabId: target.id };
+          const others = added.filter((tab) => tab !== target);
+          const tabs = [...current.tabs, ...others];
+          return showTab({ ...current, tabs }, target, replaceId);
         }
         if (added.length === 0) return current;
         return {
           ...current,
-          tabs,
+          tabs: [...current.tabs, ...added],
           activeTabId: current.activeTabId ?? added[0]?.id,
         };
       });

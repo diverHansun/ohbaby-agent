@@ -60,7 +60,7 @@ ohbaby-sdk · contract/terminal.ts：终端信息、WebSocket 消息、错误码
 
 | 状态 | 触发 | 页面显示 |
 | --- | --- | --- |
-| 新建或首次连接 | 请求尚未完成 | 新建时保持原页面；成功后打开终端，首次连接显示终端容器。不加“正在创建”、转圈或占位 tab |
+| 新建或首次连接 | 请求尚未完成 | 新建时保持原页面，不建占位 tab，只在启动器的 Terminal 格子上转圈（D1）；成功后打开终端，首次连接显示终端容器 |
 | 已连接 | 快照写入完成 | 直接显示终端内容，不加“已连接”标签 |
 | 重连中 | 连接意外断开、收到 4408 或浏览器本地输出积压超限 | 保留当前画面，顶部提示“正在重新连接” |
 | 已退出 | 收到 `exit` | 保留画面，末尾显示“进程已退出（代码 N）” |
@@ -76,7 +76,7 @@ ohbaby-sdk · contract/terminal.ts：终端信息、WebSocket 消息、错误码
 
 - 新建入口先调用终端客户端，成功后再把真实 `terminalId` 交给面板，打开并选中标签。失败复用现有的简短错误反馈，不创建错误页或占位标签。
 - 面板只补充“打开并选中”和“补齐标签但不切换”两种操作。自动同步按终端 id 去重，不改变面板开关；无选中项时选中第一个标签，不抢输入焦点。
-- 菜单名称仍是 `Terminal`；每个终端标签显示终端图标和终端信息里的 `title`（目录名，主目录为 `~`），悬停提示完整路径与 shell 名。不要把每个标签的标题写进全局页面定义。
+- 启动器里的名称仍是 `Terminal`；每个终端标签显示终端图标和终端信息里的 `title`（目录名，主目录为 `~`），悬停提示完整路径与 shell 名。不要把每个标签的标题写进全局页面定义。
 - 提示全部复用现有组件，不新写：新建失败（上限、不可用）用 `NoticeStack`，显示在右上角，不建 tab；关闭时有程序在运行用 `ConfirmDialog`（危险色确认，焦点默认在“取消”）；正在重新连接、关闭失败用终端页顶部的 `Banner`；进程退出在终端末尾写一行灰字“进程已退出（代码 N）”。
 - 终端页必须使用创建或查询返回的真实 id，不通过 `initialState` 填空 id 来套用现有的同步新建流程。Subagents 沿用现有方式。
 - 关闭中的记录刷新后也能恢复标签，不接回终端、不显示额外状态文案。只在本页面正在等待关闭请求时禁用重复操作；否则仍可用原来的关闭入口等待已有任务或重试。
@@ -190,7 +190,7 @@ xterm 系列锁定精确版本，保证 headless、serialize 和浏览器端版�
 | `packages/ohbaby-server/package.json` | 加上表中的服务端依赖 | 发布包体积变大 |
 | `packages/ohbaby-sdk/src/index.ts` | 导出终端契约 | 无 |
 | `apps/ohbaby-web/package.json` | 加上表中的浏览器端依赖 | 首屏体积：Terminal 页按需加载 xterm |
-| `apps/ohbaby-web/src/ui/side-panel/side-pages.ts` | 登记 `terminal`：状态 `{ terminalId: string }`；新建入口先取得真实 id，不伪造默认 id；菜单名与每个标签的标题分开，标签标题取自终端信息的 `title`，`sessionScoped: false` | 无 |
+| `apps/ohbaby-web/src/ui/side-panel/side-pages.ts` | 登记 `terminal`：状态 `{ terminalId: string }`；新建入口先取得真实 id，不伪造默认 id；启动器里的名称与每个标签的标题分开，标签标题取自终端信息的 `title`，`sessionScoped: false` | 无 |
 | `apps/ohbaby-web/src/ui/side-panel/SidePanelPage.tsx` | 加 `terminal` 分支；`SidePageContext` 增加终端客户端；删除第 27 行附近“只有一种页面”的 eslint 例外注释 | 无 |
 | `apps/ohbaby-web/src/ui/side-panel/SidePanel.tsx`、`use-side-panel.ts` | 新建终端先请求成功再打开标签；补充按 id 去重且不展开、不切换的标签同步；显示每个终端自己的标题；终端的按钮及键盘关闭均等清理成功后移除 tab；删除 `use-side-panel.ts` 第 126、173 行附近“只有一种页面”的 eslint 例外注释 | 不能影响 Subagents tab 的直接关闭 |
 | `apps/ohbaby-web/src/ui/shell/AppController.tsx` | 构造 `SidePageContext` 时传入终端客户端（约第 201 行） | 无 |

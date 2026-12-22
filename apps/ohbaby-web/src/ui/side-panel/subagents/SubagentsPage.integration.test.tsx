@@ -345,10 +345,10 @@ describe("Subagents page", () => {
       await click(find(element, "Subagents"));
       const listTab = element.querySelector<HTMLButtonElement>('[role="tab"]');
       if (!listTab) throw new Error("Missing list tab");
-      await click(find(element, "Add page"));
-      const menu = document.querySelector('[role="menu"]');
-      if (!menu) throw new Error("Missing add-page menu");
-      await click(find(menu, "Subagents"));
+      await click(find(element, "New tab"));
+      const launcher = element.querySelector(".ohb-side-panel-launcher");
+      if (!launcher) throw new Error("Missing launcher");
+      await click(find(launcher, "Subagents"));
       await click(find(element, "reviewer"));
       expect(element.textContent).toContain("Answer from reviewer");
       const closeDetail = element.querySelector<HTMLButtonElement>(

@@ -131,14 +131,14 @@ async function openTasksPage(element: HTMLElement): Promise<void> {
   await until(() => button(element, "Open side panel") !== undefined);
   await click(button(element, "Open side panel"));
   await until(() =>
-    [...element.querySelectorAll(".ohb-side-panel-entry button")].some((item) =>
-      item.textContent.includes("Background tasks"),
+    [...element.querySelectorAll(".ohb-side-panel-launcher button")].some(
+      (item) => item.textContent.includes("Background tasks"),
     ),
   );
   await click(
     [
       ...element.querySelectorAll<HTMLButtonElement>(
-        ".ohb-side-panel-entry button",
+        ".ohb-side-panel-launcher button",
       ),
     ].find((item) => item.textContent.includes("Background tasks")),
   );
@@ -355,13 +355,15 @@ describe("Background tasks page", () => {
     const { element } = await mount("bg-none");
     await until(() => button(element, "Open side panel") !== undefined);
     await click(button(element, "Open side panel"));
-    await until(() => element.querySelector(".ohb-side-panel-entry") !== null);
+    await until(
+      () => element.querySelector(".ohb-side-panel-launcher") !== null,
+    );
     // Let the probe answer before asserting the absence.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(
-      element.querySelector(".ohb-side-panel-entry")?.textContent,
+      element.querySelector(".ohb-side-panel-launcher")?.textContent,
     ).not.toContain("Background tasks");
     expect(
       element.querySelectorAll('[aria-label="Open background task"]'),

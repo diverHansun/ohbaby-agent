@@ -6,7 +6,7 @@ import type {
 import type { TerminalApi } from "../../api/daemon/terminals.js";
 import type { ReactElement } from "react";
 import type { SubagentReadingCache } from "../session/SubagentConversationBody.js";
-import type { SidePanelTab } from "./side-pages.js";
+import type { SidePageTab, SidePanelTab } from "./side-pages.js";
 import type { ViewerAction } from "./files/FileViewer.js";
 import type { FilesStore } from "./files/files-store.js";
 import { FilesView } from "./files/FilesView.js";
@@ -61,7 +61,7 @@ export interface SidePageContext {
 
 /** Renders one tab's page. A new page kind adds its case here. */
 export function SidePanelPage(props: {
-  readonly tab: SidePanelTab;
+  readonly tab: SidePageTab;
   readonly context: SidePageContext;
 }): ReactElement {
   const { tab, context } = props;

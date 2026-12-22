@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Bot,
   FolderOpen,
   MessageCircleQuestion,
@@ -14,9 +15,11 @@ import type { FilesTabState } from "./files/files-tab.js";
 /**
  * Each page kind's own tab state. A new page (file preview, terminal, built-in
  * browser, side chat) adds one entry here, one entry in `SIDE_PAGES` and one
- * case in `SidePanelPage`; the panel, tabs and menu pick it up from there.
+ * case in `SidePanelPage`; the panel, tabs and launcher pick it up from there.
  */
 export interface SidePageStates {
+  /** The launcher in a tab; the page picked there takes this tab's place (D39). */
+  readonly newTab: Readonly<Record<string, never>>;
   readonly subagents: {
     /** The instance whose detail is open; absent shows the list. */
     readonly subagentId?: string;
@@ -56,6 +59,12 @@ export interface SubagentAnchor {
 
 export type SidePageKind = keyof SidePageStates;
 
+/** Kinds the launcher offers: every page but the launcher itself. */
+export type LaunchableKind = Exclude<SidePageKind, "newTab">;
+
+/** Pages whose tab opens only once the server made what it shows. */
+export type ServerPageKind = Extract<SidePageKind, "terminal" | "sideChat">;
+
 /** One open tab; `state` is typed by its page kind. */
 export type SidePanelTab = {
   readonly [K in SidePageKind]: {
@@ -64,6 +73,9 @@ export type SidePanelTab = {
     readonly state: SidePageStates[K];
   };
 }[SidePageKind];
+
+/** A tab with a page of its own; the panel draws New tabs itself. */
+export type SidePageTab = Exclude<SidePanelTab, { kind: "newTab" }>;
 
 export interface SideTabLabel {
   readonly title: string;
@@ -75,7 +87,7 @@ export interface SideTabLabel {
 
 export interface SidePageDefinition<K extends SidePageKind> {
   readonly title: string;
-  /** One line for the entry page. */
+  /** One line for the launcher tile's tooltip. */
   readonly description: string;
   readonly icon: LucideIcon;
   /**
@@ -97,6 +109,13 @@ export interface SidePageDefinition<K extends SidePageKind> {
 export const SIDE_PAGES: {
   readonly [K in SidePageKind]: SidePageDefinition<K>;
 } = {
+  newTab: {
+    title: "New tab",
+    description: "Choose a page to open",
+    icon: AppWindow,
+    initialState: {},
+    sessionScoped: false,
+  },
   subagents: {
     title: "Subagents",
     description: "Read and stop this chat's subagents",
@@ -168,4 +187,7 @@ export function sideTabLabel(
   }
 }
 
-export const SIDE_PAGE_KINDS = Object.keys(SIDE_PAGES) as SidePageKind[];
+/** What the launcher lists, in this order. */
+export const LAUNCHABLE_KINDS = (
+  Object.keys(SIDE_PAGES) as SidePageKind[]
+).filter((kind): kind is LaunchableKind => kind !== "newTab");

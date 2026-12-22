@@ -4,10 +4,15 @@ import type {
   SideChatConnection,
   SideChatEntry,
 } from "../../runtime/side-chat.js";
-import type { SidePanelTab } from "../side-panel/side-pages.js";
+import type { SidePageStates, SidePanelTab } from "../side-panel/side-pages.js";
 import type { SidePanelControls } from "../side-panel/use-side-panel.js";
 
 type SideChatTab = Extract<SidePanelTab, { kind: "sideChat" }>;
+type SideChatState = SidePageStates["sideChat"];
+
+function sameSideChat(left: SideChatState, right: SideChatState): boolean {
+  return left.entry.sideChatId === right.entry.sideChatId;
+}
 
 export const SIDE_CHAT_NOT_STARTED = "Send a message first";
 
@@ -32,13 +37,18 @@ export function useSideChats(input: {
   /** Why no side chat can be opened now. */
   readonly unavailable: string | undefined;
   readonly connection: (sideChatId: string) => SideChatConnection | undefined;
-  readonly open: () => void;
+  /** `replaceId` is the New tab it was picked in, if any (D39). */
+  readonly open: (replaceId?: string) => void;
+  /** A side chat is being made; the launcher tile spins meanwhile. */
+  readonly opening: boolean;
   readonly close: (tab: SideChatTab, remove: (id: string) => void) => void;
   /** Quotes into the side chat on screen, else into a new one; never sends. */
   readonly quote: (selection: string) => void;
 } {
   const { runtime, mainSessionId, onError } = input;
-  const { addTabs, openPage, updateTabs } = input.panel;
+  const { addTabs, updateTabs } = input.panel;
+  const shownMain = useRef(mainSessionId);
+  shownMain.current = mainSessionId;
   const connections = useRef(new Map<string, SideChatConnection>());
   const watchers = useRef(new Map<string, () => void>());
   // The pages read connections from a ref; this re-renders them when one arrives.
@@ -95,7 +105,7 @@ export function useSideChats(input: {
         addTabs(
           "sideChat",
           entries.map((entry) => ({ mainSessionId, entry })),
-          (left, right) => left.entry.sideChatId === right.entry.sideChatId,
+          sameSideChat,
         );
       },
       // A failed read proves nothing; the tabs already open stay as they are.
@@ -106,31 +116,48 @@ export function useSideChats(input: {
     };
   }, [runtime, mainSessionId, attach, addTabs]);
 
-  const opening = useRef<Promise<SideChatConnection | undefined> | null>(null);
-  const openOne = useCallback((): Promise<SideChatConnection | undefined> => {
-    if (opening.current) return opening.current;
-    if (mainSessionId === undefined || !input.started)
-      return Promise.resolve(undefined);
-    const pending = runtime
-      .openSideChat(mainSessionId)
-      .then(
-        (entry) => {
-          const connection = attach(entry);
-          connection.draft.requestFocus();
-          openPage("sideChat", { mainSessionId, entry });
-          return connection;
-        },
-        (error: unknown) => {
-          onError(error);
-          return undefined;
-        },
-      )
-      .finally(() => {
-        opening.current = null;
-      });
-    opening.current = pending;
-    return pending;
-  }, [runtime, mainSessionId, input.started, attach, openPage, onError]);
+  const [opening, setOpening] = useState(false);
+  const pendingOpen = useRef<Promise<SideChatConnection | undefined> | null>(
+    null,
+  );
+  const openOne = useCallback(
+    (replaceId?: string): Promise<SideChatConnection | undefined> => {
+      if (pendingOpen.current) return pendingOpen.current;
+      if (mainSessionId === undefined || !input.started)
+        return Promise.resolve(undefined);
+      setOpening(true);
+      const pending = runtime
+        .openSideChat(mainSessionId)
+        .then(
+          (entry) => {
+            const connection = attach(entry);
+            // After a switch to another chat, the tab waits beside its own chat
+            // and leaves the selection and any New tab here alone.
+            const shown = shownMain.current === mainSessionId;
+            if (shown) connection.draft.requestFocus();
+            addTabs(
+              "sideChat",
+              [{ mainSessionId, entry }],
+              sameSideChat,
+              shown,
+              replaceId,
+            );
+            return connection;
+          },
+          (error: unknown) => {
+            onError(error);
+            return undefined;
+          },
+        )
+        .finally(() => {
+          pendingOpen.current = null;
+          setOpening(false);
+        });
+      pendingOpen.current = pending;
+      return pending;
+    },
+    [runtime, mainSessionId, input.started, attach, addTabs, onError],
+  );
 
   const close = useCallback(
     (tab: SideChatTab, remove: (id: string) => void): void => {
@@ -171,9 +198,10 @@ export function useSideChats(input: {
         ? undefined
         : SIDE_CHAT_NOT_STARTED,
     connection: (sideChatId) => connections.current.get(sideChatId),
-    open: (): void => {
-      void openOne();
+    open: (replaceId): void => {
+      void openOne(replaceId);
     },
+    opening,
     close,
     quote,
   };

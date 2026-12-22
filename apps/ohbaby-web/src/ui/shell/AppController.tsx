@@ -328,27 +328,6 @@ export function AppController(props: {
     },
     onError: pushError,
   });
-  const openSideChat = sideChats.open;
-  const sideChatAvailable = sideChats.unavailable === undefined;
-  useEffect(() => {
-    const shortcut = (event: KeyboardEvent): void => {
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        event.key !== ";" ||
-        event.altKey ||
-        event.shiftKey ||
-        event.repeat
-      )
-        return;
-      if (document.querySelector('[aria-modal="true"]')) return;
-      event.preventDefault();
-      if (sideChatAvailable) openSideChat();
-    };
-    document.addEventListener("keydown", shortcut);
-    return (): void => {
-      document.removeEventListener("keydown", shortcut);
-    };
-  }, [openSideChat, sideChatAvailable]);
   const sidePageContext: SidePageContext = {
     client,
     rootSessionId: activeId,
@@ -634,7 +613,14 @@ export function AppController(props: {
                   onCloseTerminal={(tab, remove) => {
                     terminalTabs.closeTerminal(tab, false, remove);
                   }}
-                  onNewSideChat={openSideChat}
+                  onNewSideChat={sideChats.open}
+                  creating={
+                    terminalTabs.creating
+                      ? "terminal"
+                      : sideChats.opening
+                        ? "sideChat"
+                        : undefined
+                  }
                   sideChatUnavailable={sideChats.unavailable}
                   onCloseSideChat={sideChats.close}
                   onClosed={() => {

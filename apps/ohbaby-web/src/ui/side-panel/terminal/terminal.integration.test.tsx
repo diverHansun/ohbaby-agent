@@ -232,6 +232,7 @@ function Panel(props: {
         <SidePanel
           controls={panel}
           onNewTerminal={terminals.createTerminal}
+          creating={terminals.creating ? "terminal" : undefined}
           onCloseTerminal={(tab, remove) => {
             terminals.closeTerminal(tab, false, remove);
           }}
@@ -339,7 +340,11 @@ describe("terminal tabs", () => {
     );
     await settle();
     click(only(element, '[data-testid="open"]'));
-    const entry = byText(element, ".ohb-side-panel-entry button", "Terminal");
+    const entry = byText(
+      element,
+      ".ohb-side-panel-launcher button",
+      "Terminal",
+    );
     entry.focus();
     click(entry);
     await settle();
@@ -359,9 +364,18 @@ describe("terminal tabs", () => {
       />,
     );
     click(only(element, '[data-testid="open"]'));
-    click(byText(element, ".ohb-side-panel-entry button", "Terminal"));
-    // Nothing appears while the request is in flight.
+    click(byText(element, ".ohb-side-panel-launcher button", "Terminal"));
+    // No tab while the request is in flight; only the tile spins, without text.
     expect(element.querySelector('[role="tab"]')).toBeNull();
+    const tile = byText(element, ".ohb-side-panel-launcher button", "Terminal");
+    expect(tile.getAttribute("aria-busy")).toBe("true");
+    expect(tile.querySelector(".ohb-spinner")).not.toBeNull();
+    expect(tile.textContent).toBe("Terminal");
+    expect(
+      byText(element, ".ohb-side-panel-launcher button", "Files").hasAttribute(
+        "disabled",
+      ),
+    ).toBe(true);
     await settle();
     expect(api.create).toHaveBeenCalledWith({
       directory: "/work",
@@ -376,11 +390,56 @@ describe("terminal tabs", () => {
     api.create.mockImplementationOnce(() =>
       Promise.reject(requestError(409, TERMINAL_ERROR_CODES.LIMIT_REACHED)),
     );
-    click(only(element, '[aria-label="Add page"]'));
-    click(byText(document.body, '[role="menuitem"]', "Terminal"));
+    click(only(element, '[aria-label="New tab"]'));
+    click(byText(element, ".ohb-side-panel-launcher button", "Terminal"));
     await settle();
-    expect(element.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    // The New tab is still there, ready for another try.
     expect(String(errors[0])).toContain("16 terminals");
+    expect(
+      element.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+    ).toBe("New tab");
+    expect(element.querySelector(".ohb-spinner")).toBeNull();
+
+    api.create.mockImplementationOnce(() => Promise.resolve(info("t10")));
+    click(byText(element, ".ohb-side-panel-launcher button", "Terminal"));
+    await settle();
+    expect(
+      [...element.querySelectorAll('[role="tab"]')].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(["t9", "t10"]);
+  });
+
+  it("closes the New tab when a sync added its terminal before the create returned", async () => {
+    const terminals = [info("t1")];
+    const api = fakeApi(terminals);
+    let finish: (terminal: TerminalInfo) => void = () => undefined;
+    api.create.mockImplementation(
+      () =>
+        new Promise<TerminalInfo>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { element } = mount(<Panel api={api} />);
+    await settle();
+    click(only(element, '[data-testid="open"]'));
+    click(only(element, '[aria-label="New tab"]'));
+    click(byText(element, ".ohb-side-panel-launcher button", "Terminal"));
+    terminals.push(info("t9"));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await settle();
+    // A sync never moves the selection off the New tab.
+    expect(
+      element.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+    ).toBe("New tab");
+    finish(info("t9"));
+    await settle();
+    expect(tabs(element)).toBe("t1,t9");
+    expect(
+      element.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+    ).toBe("t9");
   });
 
   it("restores server terminals without opening the panel or moving the selection (S1c)", async () => {
@@ -461,8 +520,8 @@ describe("terminal tabs", () => {
     const { element } = mount(<Panel api={api} />);
     await settle();
     click(only(element, '[data-testid="open"]'));
-    click(byText(element, ".ohb-side-panel-entry button", "Terminal"));
-    click(byText(element, ".ohb-side-panel-entry button", "Terminal"));
+    click(byText(element, ".ohb-side-panel-launcher button", "Terminal"));
+    click(byText(element, ".ohb-side-panel-launcher button", "Terminal"));
     expect(api.create).toHaveBeenCalledTimes(1);
     // The new terminal shows up in a focus sync before the create returns.
     terminals.push(info("t9"));

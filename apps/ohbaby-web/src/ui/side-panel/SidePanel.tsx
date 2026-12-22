@@ -5,36 +5,39 @@ import {
   type ReactNode,
   useLayoutEffect,
   useRef,
-  useState,
 } from "react";
 import { IconButton } from "../shared/IconButton.js";
-import { anchorBelow, Menu, type MenuAnchor } from "../shared/Menu.js";
 import { isNarrowViewport } from "../shared/viewport.js";
 import {
   SIDE_PANEL_MAX_WIDTH,
   SIDE_PANEL_MIN_WIDTH,
 } from "./side-panel-preference.js";
 import {
-  SIDE_PAGE_KINDS,
+  LAUNCHABLE_KINDS,
   SIDE_PAGES,
   sideTabLabel,
-  type SidePageKind,
+  type LaunchableKind,
+  type ServerPageKind,
+  type SidePageTab,
   type SidePanelTab,
 } from "./side-pages.js";
+import { SidePanelLauncher } from "./SidePanelLauncher.js";
 import type { SidePanelControls } from "./use-side-panel.js";
 import { useTabDrag } from "./use-tab-drag.js";
 
 const KEYBOARD_STEP = 24;
+const SELECTED_TAB = '[role="tab"][aria-selected="true"]';
+const FIRST_TILE = ".ohb-side-panel-launcher button:not(:disabled)";
 
 /**
- * The right panel (03 §4.9): tabs, an add-page menu, a resize handle, an
- * expand toggle and the entry page. It is rendered only while open, so
+ * The right panel (03 §4.9): tabs, a New tab button, a resize handle, an
+ * expand toggle and the launcher. It is rendered only while open, so
  * collapsing it unmounts the pages and releases their reads; tab state stays
  * with the caller.
  */
 export function SidePanel(props: {
   readonly controls: SidePanelControls;
-  readonly renderPage: (tab: SidePanelTab) => ReactNode;
+  readonly renderPage: (tab: SidePageTab) => ReactNode;
   /** Called after the panel closes itself, so the caller can move focus back. */
   readonly onClosed?: () => void;
   /**
@@ -42,16 +45,21 @@ export function SidePanel(props: {
    * 1024px would reach nothing. A panel restored on reload leaves focus alone.
    */
   readonly focusOnOpen?: boolean;
-  /** Terminals open only once the server created one (D1). */
-  readonly onNewTerminal?: () => void;
+  /**
+   * Terminals open only once the server created one (D1); `replaceId` is the
+   * New tab it was picked in.
+   */
+  readonly onNewTerminal?: (replaceId?: string) => void;
   /** Terminal tabs close through the server and may ask first (D7). */
   readonly onCloseTerminal?: (
     tab: Extract<SidePanelTab, { kind: "terminal" }>,
     remove: (id: string) => void,
   ) => void;
   /** Side chats open only once the server made one. */
-  readonly onNewSideChat?: () => void;
-  /** Why a side chat cannot be opened now; its entries are dimmed. */
+  readonly onNewSideChat?: (replaceId?: string) => void;
+  /** The page the server is making now. */
+  readonly creating?: ServerPageKind;
+  /** Why a side chat cannot be opened now; its tile is dimmed. */
   readonly sideChatUnavailable?: string;
   /** Closing a side chat deletes it; the tab leaves at once. */
   readonly onCloseSideChat?: (
@@ -69,21 +77,19 @@ export function SidePanel(props: {
     moveTab,
     closeTab,
   } = props.controls;
-  const [addMenu, setAddMenu] = useState<MenuAnchor | null>(null);
   const tabList = useRef<HTMLDivElement>(null);
   const tabDrag = useTabDrag({
     list: tabList,
     select: selectTab,
     move: moveTab,
   });
-  const addButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<{
     startX: number;
     startWidth: number;
     maxWidth: number;
   } | null>(null);
   const active = state.tabs.find((tab) => tab.id === state.activeTabId);
-  const kinds = SIDE_PAGE_KINDS.filter(
+  const kinds = LAUNCHABLE_KINDS.filter(
     (kind) => !props.controls.hiddenKinds.includes(kind),
   );
   const panel = useRef<HTMLElement>(null);
@@ -115,12 +121,10 @@ export function SidePanel(props: {
   };
   const closeTabAndFocus = (id: string): void => {
     closeTab(id);
-    // Focus follows the tab that takes its place, or the entry page.
+    // Focus follows the tab that takes its place, or the launcher.
     requestAnimationFrame(() => {
       panel.current
-        ?.querySelector<HTMLElement>(
-          '[role="tab"][aria-selected="true"], .ohb-side-panel-entry button',
-        )
+        ?.querySelector<HTMLElement>(`${SELECTED_TAB}, ${FIRST_TILE}`)
         ?.focus();
     });
   };
@@ -131,13 +135,27 @@ export function SidePanel(props: {
       props.onCloseSideChat(tab, closeTabAndFocus);
     else closeTabAndFocus(tab.id);
   };
-  const open = (kind: SidePageKind): void => {
-    if (kind === "terminal") props.onNewTerminal?.();
-    else if (kind === "sideChat") props.onNewSideChat?.();
-    else openPage(kind);
+  const openNewTab = (): void => {
+    openPage("newTab");
+    requestAnimationFrame(() => {
+      panel.current?.querySelector<HTMLElement>(FIRST_TILE)?.focus();
+    });
   };
-  const unavailable = (kind: SidePageKind): string | undefined =>
-    kind === "sideChat" ? props.sideChatUnavailable : undefined;
+  const open = (kind: LaunchableKind): void => {
+    // A page picked in a New tab takes its place (D39).
+    const replaceId = active?.kind === "newTab" ? active.id : undefined;
+    // Terminals and side chats take focus themselves once they are there.
+    if (kind === "terminal") props.onNewTerminal?.(replaceId);
+    else if (kind === "sideChat") props.onNewSideChat?.(replaceId);
+    else {
+      openPage(kind, undefined, replaceId);
+      // The tile is gone; focus the new tab unless its page took focus.
+      requestAnimationFrame(() => {
+        if (panel.current?.contains(document.activeElement)) return;
+        panel.current?.querySelector<HTMLElement>(SELECTED_TAB)?.focus();
+      });
+    }
+  };
   const closePanel = (): void => {
     setOpen(false);
     props.onClosed?.();
@@ -149,11 +167,26 @@ export function SidePanel(props: {
     if (!focusOnOpen || !element || element.contains(document.activeElement))
       return;
     element
-      .querySelector<HTMLElement>(
-        '[role="tab"][aria-selected="true"], .ohb-side-panel-entry button',
-      )
+      .querySelector<HTMLElement>(`${SELECTED_TAB}, ${FIRST_TILE}`)
       ?.focus({ preventScroll: true });
   }, [focusOnOpen]);
+  useLayoutEffect(() => {
+    // A new tab can land past the end of a full strip.
+    const selected = tabList.current?.querySelector(".is-active");
+    // jsdom has no scrollIntoView.
+    if (typeof selected?.scrollIntoView === "function")
+      selected.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [state.activeTabId]);
+  const launcher = (
+    <SidePanelLauncher
+      kinds={kinds}
+      creating={props.creating}
+      unavailable={(kind) =>
+        kind === "sideChat" ? props.sideChatUnavailable : undefined
+      }
+      onOpen={open}
+    />
+  );
 
   return (
     <aside
@@ -314,15 +347,7 @@ export function SidePanel(props: {
             );
           })}
         </div>
-        <IconButton
-          ref={addButton}
-          label="Add page"
-          aria-haspopup="menu"
-          aria-expanded={addMenu !== null}
-          onClick={(event) => {
-            setAddMenu(anchorBelow(event.currentTarget));
-          }}
-        >
+        <IconButton label="New tab" onClick={openNewTab}>
           <Plus aria-hidden="true" size={15} />
         </IconButton>
         <span className="ohb-side-panel-actions">
@@ -360,68 +385,11 @@ export function SidePanel(props: {
           id={`ohb-side-page-${active.id}`}
           aria-labelledby={`ohb-side-tab-${active.id}`}
         >
-          {props.renderPage(active)}
+          {active.kind === "newTab" ? launcher : props.renderPage(active)}
         </div>
       ) : (
-        <div className="ohb-side-panel-entry">
-          <h2>Open a page</h2>
-          {kinds.map((kind) => {
-            const { title, description, icon: Icon } = SIDE_PAGES[kind];
-            return (
-              <button
-                key={kind}
-                type="button"
-                disabled={unavailable(kind) !== undefined}
-                title={unavailable(kind)}
-                onClick={() => {
-                  open(kind);
-                }}
-              >
-                <span className="ohb-side-panel-entry-icon" aria-hidden="true">
-                  <Icon size={16} />
-                </span>
-                <span className="ohb-side-panel-entry-copy">
-                  <span className="ohb-side-panel-entry-title">{title}</span>
-                  <span className="ohb-side-panel-entry-text">
-                    {description}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        launcher
       )}
-      {addMenu ? (
-        <Menu
-          anchor={addMenu}
-          label="Add page"
-          scrollAnchorRef={addButton}
-          onClose={(restoreFocus) => {
-            setAddMenu(null);
-            if (restoreFocus) addButton.current?.focus();
-          }}
-        >
-          {kinds.map((kind) => {
-            const { title, icon: Icon } = SIDE_PAGES[kind];
-            return (
-              <button
-                key={kind}
-                role="menuitem"
-                type="button"
-                disabled={unavailable(kind) !== undefined}
-                title={unavailable(kind)}
-                onClick={() => {
-                  setAddMenu(null);
-                  open(kind);
-                }}
-              >
-                <Icon aria-hidden="true" size={14} />
-                <span>{title}</span>
-              </button>
-            );
-          })}
-        </Menu>
-      ) : null}
     </aside>
   );
 }
