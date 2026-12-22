@@ -44,6 +44,7 @@ export function shellJobFixture(
     outputTail: "checkpoint",
     outputCheckpointAt: 3,
     outputComplete: null,
+    terminatedChildren: false,
     cleanup: "in-progress",
     trackingReleasedAt: null,
     noticeState: null,

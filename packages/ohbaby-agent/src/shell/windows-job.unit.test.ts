@@ -136,6 +136,22 @@ describe("Windows Job cleanup evidence", () => {
     expect(terminate).not.toHaveBeenCalled();
   });
 
+  it("does not signal a Job with unknown membership after exit", async () => {
+    const terminate = vi.fn(() => true);
+    const { attachment } = jobWith(() => undefined, terminate);
+    expect(
+      await killTreeWithPlatform(
+        { pid: 7 },
+        {
+          platform: "win32",
+          windowsJob: attachment,
+          exited: () => true,
+        },
+      ),
+    ).toEqual({ status: "unconfirmed", reason: "probe-failed" });
+    expect(terminate).not.toHaveBeenCalled();
+  });
+
   it("terminates a Job whose leader exited but a member remains", async () => {
     let active = 1;
     const terminate = vi.fn(() => {

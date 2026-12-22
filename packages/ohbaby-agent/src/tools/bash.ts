@@ -262,6 +262,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
   const routingDescription = [
     "Use bash for builds, tests, git, package managers, scripts, output pipelines (| grep, | tail, wc -l, sort | uniq -c, du), binary/non-UTF-8 files, or when dedicated tools cannot do the job or the user asks for shell.",
     "For file operations, read offers line numbers and pagination; shell reads can also provide editing context. Other dedicated tools: list (ls), glob (find, ls -R), grep (grep, rg), write/edit (echo >, cat <<EOF, sed -i).",
+    "When the main process exits, the tool stops remaining managed child processes. Verify that a service responds before reporting it as available.",
     "Run independent lookups as parallel dedicated-tool calls; use && only for dependent commands.",
   ].join("\n");
 
@@ -272,7 +273,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     const foregroundTimeout = `For pure foreground execution, timeout defaults to ${String(DEFAULT_FOREGROUND_TIMEOUT_MS)}ms and has a maximum of ${String(MAX_FOREGROUND_TIMEOUT_MS)}ms.`;
     if (!canManageBackground)
       return `${commandDescription} This role can only run foreground commands. Background task management is unavailable. Omit run_in_background, auto_background and wait_ms. ${foregroundTimeout}`;
-    const backgroundDescription = `Set run_in_background=true to start a background job immediately. Completion is reported automatically. Do not poll or sleep for completion. Use task with action=list to find your jobs, action=output to read or wait for a result, and action=stop to stop one. Background jobs end when their managing service stops.`;
+    const backgroundDescription = `Set run_in_background=true to start a background job immediately. Keep the service in the foreground (e.g. npm run dev) instead of using nohup or &. Completion is reported automatically. Do not poll or sleep for completion. Use task with action=list to find your jobs, action=output to read or wait for a result, and action=stop to stop one. Background jobs end when their managing service stops.`;
     const automaticDescription = autoBackgroundEnabled
       ? `By default, a foreground command still running after ${String(defaultWaitMs)}ms moves to the background and returns its job_id. Use wait_ms to set this wait for one call, or set auto_background=false for pure foreground execution. Omit both options when starting an explicit background job.`
       : "Automatic backgrounding is disabled. Omit wait_ms and leave auto_background unset or false.";

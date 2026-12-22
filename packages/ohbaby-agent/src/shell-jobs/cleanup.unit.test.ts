@@ -34,13 +34,17 @@ describe("shell job cleanup ownership", () => {
     async (mode) => {
       const store = new InMemoryShellJobStore();
       let alive = true;
+      const killTree = vi.fn(() => {
+        alive = false;
+        return {
+          status: "confirmed" as const,
+          terminatedChildren: true as const,
+        };
+      });
       const registry = new ShellJobRegistry({
         store,
-        probeTree: () => (alive ? "running" : "stopped"),
-        killTree: () => {
-          alive = false;
-          return { status: "confirmed" };
-        },
+        probeTree: (): "running" | "stopped" => (alive ? "running" : "stopped"),
+        killTree,
       });
       const owner = {
         sessionId: "cleanup-test",
@@ -58,30 +62,139 @@ describe("shell job cleanup ownership", () => {
         });
         child.emit("exit", 0, null);
         child.emit("close", 0, null);
-        await vi.waitFor(() => {
-          expect(store.get(job.jobId)).toMatchObject({
-            status: "completed",
-            cleanup: null,
-          });
-        });
         expect(getSourceCleanupState(owner)).toBeUndefined();
         if (mode === "foreground")
           registry.stopForeground(owner.rootRunId, "owner-ended");
         else if (mode === "background")
           await registry.stopForUser(job.jobId, owner.sessionId, undefined);
-        else {
-          alive = false;
-          await registry.refreshRoot(owner.rootSessionId);
-        }
+        else alive = false;
         await vi.waitFor(() => {
-          expect(store.get(job.jobId)?.cleanup).toBe("confirmed");
+          expect(store.get(job.jobId)).toMatchObject({
+            status: "completed",
+            stopReason: null,
+            cleanup: "confirmed",
+            terminatedChildren: mode !== "natural",
+          });
         });
+        expect(killTree).toHaveBeenCalledTimes(mode === "natural" ? 0 : 1);
         expect(getSourceCleanupState(owner)).toBeUndefined();
       } finally {
         await registry.dispose();
       }
     },
   );
+
+  it("retains an unknown tree after exit and releases once on late evidence", async () => {
+    vi.useFakeTimers();
+    const killTree = vi.fn(() => ({
+      status: "unconfirmed" as const,
+      reason: "probe-failed" as const,
+    }));
+    const release = vi.fn();
+    let stopped = false;
+    const registry = new ShellJobRegistry({
+      killTree,
+      outputDrainMs: 25,
+      probeTree: (): "stopped" | "unknown" => (stopped ? "stopped" : "unknown"),
+    });
+    const child = new Child();
+    const job = await start(registry, child, { release, timeoutMs: 10 });
+    child.emit("exit", 0, null);
+    child.emit("close", 0, null);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(registry.get(job.jobId, "cleanup-test")).toMatchObject({
+      status: "completed",
+      metadata: { cleanup: "unconfirmed", outputComplete: true },
+    });
+    expect(release).not.toHaveBeenCalled();
+    stopped = true;
+    await registry.refreshLocalOwner("cleanup-test", null);
+    await registry.dispose();
+    expect(release).toHaveBeenCalledOnce();
+    expect(killTree).toHaveBeenCalledOnce();
+  });
+
+  it.each(["running", "unknown"] as const)(
+    "lets a slow filter finish after an initial %s probe",
+    async (initial) => {
+      vi.useFakeTimers();
+      const child = new Child();
+      const killTree = vi.fn();
+      let stopped = false;
+      const registry = new ShellJobRegistry({
+        killTree,
+        outputDrainMs: 300,
+        probeTree: (): "running" | "unknown" | "stopped" =>
+          stopped ? "stopped" : initial,
+      });
+      const job = await start(registry, child);
+      child.emit("exit", 0, null);
+      if (initial === "unknown") child.emit("close", 0, null);
+      await vi.advanceTimersByTimeAsync(120);
+      stopped = true;
+      if (initial === "running") {
+        child.stdout.emit("data", Buffer.from("last line"));
+        child.emit("close", 0, null);
+      }
+      await vi.advanceTimersByTimeAsync(300);
+      const result = await registry.waitForTerminal(job.jobId, "cleanup-test");
+      expect(result.metadata).toMatchObject({
+        cleanup: "confirmed",
+        outputComplete: true,
+      });
+      if (initial === "running") expect(result.output).toContain("last line");
+      expect(killTree).not.toHaveBeenCalled();
+      await registry.dispose();
+    },
+  );
+
+  it("keeps a completed background notice when shutdown cuts output drain short", async () => {
+    const store = new InMemoryShellJobStore();
+    const child = new Child();
+    const registry = new ShellJobRegistry({
+      store,
+      killTree: vi.fn(),
+      probeTree: (): "stopped" => "stopped",
+    });
+    const job = await start(registry, child, { background: true });
+    child.emit("exit", 0, null);
+    const closing = registry.dispose();
+    await vi.waitFor(() => {
+      expect(store.get(job.jobId)).toMatchObject({
+        status: "completed",
+        noticeState: "pending",
+        exitCode: 0,
+        outputComplete: false,
+      });
+    });
+    child.emit("close", 0, null);
+    await closing;
+  });
+
+  it("cuts the grace period short at the output limit without cancelling the exited leader", async () => {
+    vi.useFakeTimers();
+    const killTree = vi.fn(() => ({ status: "confirmed" as const }));
+    const registry = new ShellJobRegistry({
+      maxOutputBytes: 4,
+      killTree,
+      probeTree: (): "running" => "running",
+    });
+    const child = new Child();
+    const job = await start(registry, child);
+    child.emit("exit", 0, null);
+    child.stdout.emit("data", Buffer.from("tail"));
+    expect(killTree).toHaveBeenCalledOnce();
+    child.emit("close", 0, null);
+    await vi.advanceTimersByTimeAsync(2000);
+    const result = await registry.waitForTerminal(job.jobId, "cleanup-test");
+    expect(result.metadata).toMatchObject({
+      exitCode: 0,
+      status: "completed",
+      outputComplete: false,
+    });
+    expect(killTree).toHaveBeenCalledOnce();
+    await registry.dispose();
+  });
 
   it("records the trusted launch workspace independently of command cwd", async () => {
     const store = new InMemoryShellJobStore();

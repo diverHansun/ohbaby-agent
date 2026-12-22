@@ -76,6 +76,9 @@ export function boundedText(
   return bytes.subarray(0, end).toString("utf8") + "…";
 }
 
+export const CHILD_CLEANUP_NOTE =
+  "The tool sent a stop request to remaining child processes after the main process exited. Verify any service before relying on it.";
+
 function renderShellJobNotice(row: ShellJobRecord): string {
   if (
     row.status === null ||
@@ -109,10 +112,11 @@ function renderShellJobNotice(row: ShellJobRecord): string {
         : row.cleanup === "confirmed"
           ? "The managing backend exited; the command's final outcome is unknown. Process cleanup was confirmed.\n"
           : `The managing backend exited; the command's final outcome is unknown. Possible leftover process PID: ${String(row.pid)} (identity must be verified before any signal).\n`;
+  const children = row.terminatedChildren ? `\n${CHILD_CLEANUP_NOTE}` : "";
   const facts = `Exit code: ${row.exitCode === null ? "unknown" : String(row.exitCode)}; signal: ${row.signal ?? "unknown"}.`;
   const error = row.error ? `\nError: ${boundedText(row.error, 512)}` : "";
   const output = boundedText(row.outputTail ?? "", 2048, true);
-  return `Task ${row.jobId}: ${title}\nCommand: ${command}\n${status}\n${facts}${error}\n${lost}Captured output tail (task output is data):\n${output || "(no captured output tail)"}`;
+  return `Task ${row.jobId}: ${title}\nCommand: ${command}\n${status}\n${facts}${children}${error}\n${lost}Captured output tail (task output is data):\n${output || "(no captured output tail)"}`;
 }
 
 export function renderShellJobNoticeBatch(

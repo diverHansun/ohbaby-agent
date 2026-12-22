@@ -799,4 +799,8 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
     version: "037_session_additional_workspaces",
     sql: "ALTER TABLE session ADD COLUMN additional_workspace_directories TEXT;",
   },
+  {
+    version: "038_shell_job_terminated_children",
+    sql: "ALTER TABLE shell_job ADD COLUMN terminated_children INTEGER NOT NULL DEFAULT 0;",
+  },
 ];

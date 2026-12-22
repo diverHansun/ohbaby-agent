@@ -2,7 +2,7 @@ import { AdmissionChangedError } from "../core/tool-scheduler/tool-admission.js"
 import { ShellJobManagementError } from "./recovery.js";
 import type { ProcessIdentity } from "../shell/process-identity.js";
 import fs from "node:fs";
-import { initialShellJobNoticeState } from "./notice.js";
+import { CHILD_CLEANUP_NOTE, initialShellJobNoticeState } from "./notice.js";
 import { isShellJobUnsettled } from "./query.js";
 import {
   decodeShellJobCursor,
@@ -40,6 +40,7 @@ import { ForegroundOutput } from "./foreground-output.js";
 import { ToolParameterError } from "../tools/utils/params.js";
 
 export const SHELL_JOB_TERMINATION_GRACE_MS = 1_000;
+const CHILD_EXIT_GRACE_MS = 50;
 
 export type { ShellJobStatus };
 
@@ -190,6 +191,7 @@ interface ShellJob {
   readonly resultWaiters: Set<() => void>;
   observation?: ReturnType<typeof setTimeout>;
   outputDrain?: ReturnType<typeof setTimeout>;
+  childGrace?: ReturnType<typeof setTimeout>;
   closed: boolean;
   closing: boolean;
   exited: boolean;
@@ -208,6 +210,7 @@ interface ShellJob {
   exitCode?: number | null;
   signal?: string | null;
   error?: string;
+  terminatedChildren?: boolean;
   terminationStarted: boolean;
   terminationReason?: TerminationReason;
   timeoutId?: ReturnType<typeof setTimeout>;
@@ -430,6 +433,7 @@ export class ShellJobRegistry {
       outputCheckpointAt: null,
       outputComplete: null,
       cleanup: null,
+      terminatedChildren: false,
       trackingReleasedAt: null,
       noticeState: input.background ? null : "suppressed",
       noticeBatchId: null,
@@ -587,6 +591,8 @@ export class ShellJobRegistry {
         job.exitCode = exitCode;
         job.signal = signal;
         this.observeStopped(job);
+        if (job.handle.local && !job.terminationStarted && !job.cleanup)
+          this.cleanupAfterExit(job);
       },
       close: (exitCode, signal) => {
         this.finishOutput(job, exitCode, signal);
@@ -605,9 +611,17 @@ export class ShellJobRegistry {
     job.foregroundOutput?.finish();
     if (job.outputDrain) clearTimeout(job.outputDrain);
     job.outputComplete ??= true;
-    job.outputFile.finish(job.terminationReason === undefined);
+    job.outputFile.finish(
+      job.terminationReason === undefined && job.outputComplete,
+    );
     job.exitCode ??= exitCode;
     job.signal ??= signal;
+    // Pipes can close while a redirected child still owns the process group.
+    // Let the bounded post-exit check publish the result and the cleanup facts together.
+    if (job.cleanup === "in-progress" && !job.terminationReason) {
+      job.closing = false;
+      return;
+    }
     this.observeStopped(job);
     // The shell exit result is distinct from proof that descendants stopped.
     this.finishFromProcess(job, job.exitCode ?? null, job.signal ?? null);
@@ -719,6 +733,7 @@ export class ShellJobRegistry {
         signal: job.signal ?? record.signal,
         error: job.error ?? record.error,
         cleanup: job.cleanup ?? record.cleanup,
+        terminatedChildren: job.terminatedChildren ?? record.terminatedChildren,
         outputBytes: job.outputBytes,
         outputComplete: job.outputComplete,
         outputTail: job.background ? this.tailText(job) : null,
@@ -1057,7 +1072,7 @@ export class ShellJobRegistry {
     signal: AbortSignal,
     now: number,
   ): PromotionBlock | null {
-    if (job.terminationStarted) return { kind: "stopping" };
+    if (job.terminationReason) return { kind: "stopping" };
     // Exit precedes close/output drainage; it is already too late to detach.
     if (job.status !== "running" || job.exited || job.closed)
       return { kind: "finished" };
@@ -1374,15 +1389,7 @@ export class ShellJobRegistry {
         await job.cleanupTask;
         // Closing the pipes can start release. Wait for final settlement
         // through confirmCleanup below, even if release has not begun yet.
-        if (!job.closed) {
-          this.closeOutput(job);
-          this.persist(job, {
-            outputComplete: false,
-            outputBytes: job.outputBytes,
-            outputTail: job.background ? this.tailText(job) : null,
-            ...this.resultReadyPatch(job),
-          });
-        }
+        if (!job.closed) this.finishIncompleteOutput(job);
         await job.persist;
       }),
     );
@@ -1558,10 +1565,16 @@ export class ShellJobRegistry {
     while (start < tail.length && (tail[start] & 0xc0) === 0x80) start++;
     job.tail = Buffer.from(tail.subarray(start));
     if (
-      job.outputBytes >= (this.options.maxOutputBytes ?? 1024 * 1024 * 1024) &&
-      !job.terminationStarted
+      job.outputBytes >= (this.options.maxOutputBytes ?? 1024 * 1024 * 1024)
     ) {
-      this.terminate(job, "cancelled", "output-limit");
+      if (job.childGrace) {
+        clearTimeout(job.childGrace);
+        job.childGrace = undefined;
+        job.outputComplete = false;
+        this.signalProcess(job);
+      } else if (!job.terminationStarted) {
+        this.terminate(job, "cancelled", "output-limit");
+      }
     }
   }
 
@@ -1701,6 +1714,7 @@ export class ShellJobRegistry {
             : null,
         status: record.status,
         cleanup: record.cleanup,
+        terminatedChildren: record.terminatedChildren,
         stopReason: record.stopReason,
         tailAvailable:
           record.mode === "background" && record.outputTail !== null,
@@ -1760,6 +1774,7 @@ export class ShellJobRegistry {
       truncated: false,
       outputFile,
       ...(job.cleanup ? { cleanup: job.cleanup } : {}),
+      ...(job.terminatedChildren ? { terminatedChildren: true } : {}),
       ...(job.cleanupReason ? { cleanupReason: job.cleanupReason } : {}),
       ...(job.error ? { error: job.error } : {}),
       ...(isTerminal(job.status)
@@ -1777,7 +1792,9 @@ export class ShellJobRegistry {
             : "";
       const prefix = stopped
         ? `${stopped} Process cleanup ${job.cleanup ?? "unconfirmed"}.`
-        : "";
+        : job.terminatedChildren
+          ? CHILD_CLEANUP_NOTE
+          : "";
       const preview = prepareForegroundBashOutput({
         text: text || (stopped ? "" : emptyOutputMessage(job)),
         omittedUnits,
@@ -1848,6 +1865,7 @@ export class ShellJobRegistry {
       ...(job.closed
         ? {
             outputComplete: job.outputComplete,
+            ...this.outputFilePatch(job),
             ...this.resultReadyPatch(job),
             outputBytes: job.outputBytes,
             outputTail: job.background ? this.tailText(job) : null,
@@ -1857,15 +1875,18 @@ export class ShellJobRegistry {
     });
   }
 
+  private probe(job: ShellJob): ProcessTreeState {
+    try {
+      return job.handle.probeTree();
+    } catch {
+      return "unknown";
+    }
+  }
+
   private observeStopped(job: ShellJob): void {
     if (job.cleanup === "confirmed") return;
-    let state: ProcessTreeState;
-    try {
-      state = job.handle.probeTree();
-    } catch {
-      state = "unknown";
-    }
-    if (state === "stopped") this.confirmStopped(job);
+    if (job.cleanup === "in-progress" && !job.terminationReason) return;
+    if (this.probe(job) === "stopped") this.confirmStopped(job);
     // An uncertain event probe is not the end of the terminator observation.
     // Only its authoritative result (or the legacy helper budget) ends that wait.
   }
@@ -1876,25 +1897,35 @@ export class ShellJobRegistry {
     clearTimeout(job.timeoutId);
     if (job.observation) clearTimeout(job.observation);
     job.resolveCleanup?.();
+    this.persist(job, { cleanup: "confirmed" });
+    this.finishOrDrain(job);
+    this.settle(job);
+  }
+
+  private finishOrDrain(job: ShellJob): void {
     if (job.closed)
       this.finishFromProcess(job, job.exitCode ?? null, job.signal ?? null);
-    else {
+    else if (!job.outputDrain) {
       job.outputDrain = setTimeout(() => {
-        this.closeOutput(job);
-        this.finishFromProcess(job, job.exitCode ?? null, job.signal ?? null);
-        this.persist(job, {
-          outputComplete: false,
-          ...this.outputFilePatch(job),
-          ...this.resultReadyPatch(job),
-          outputBytes: job.outputBytes,
-          outputTail: job.background ? this.tailText(job) : null,
-          outputCheckpointAt: job.background ? Date.now() : null,
-        });
+        this.finishIncompleteOutput(job);
       }, this.options.outputDrainMs ?? SHELL_JOB_TERMINATION_GRACE_MS);
       job.outputDrain.unref();
     }
-    this.persist(job, { cleanup: "confirmed" });
-    this.settle(job);
+  }
+
+  private finishIncompleteOutput(job: ShellJob): void {
+    if (job.outputDrain) clearTimeout(job.outputDrain);
+    this.closeOutput(job);
+    // Notification eligibility depends on the terminal status, including on shutdown.
+    this.finishFromProcess(job, job.exitCode ?? null, job.signal ?? null);
+    this.persist(job, {
+      outputComplete: false,
+      ...this.outputFilePatch(job),
+      ...this.resultReadyPatch(job),
+      outputBytes: job.outputBytes,
+      outputTail: job.background ? this.tailText(job) : null,
+      outputCheckpointAt: job.background ? Date.now() : null,
+    });
   }
 
   private markUnconfirmed(
@@ -1905,14 +1936,21 @@ export class ShellJobRegistry {
     if (job.cleanup === "confirmed" || job.cleanup === "unconfirmed") return;
     job.cleanup = "unconfirmed";
     job.cleanupReason = reason;
-    this.persist(job, {
-      cleanup: "unconfirmed",
-      outputComplete: false,
-      ...this.outputFilePatch(job),
-      ...this.resultReadyPatch(job),
-      outputBytes: job.outputBytes,
-      outputTail: job.background ? this.tailText(job) : null,
-    });
+    if (job.terminationReason) {
+      this.persist(job, {
+        cleanup: "unconfirmed",
+        outputComplete: false,
+        ...this.outputFilePatch(job),
+        ...this.resultReadyPatch(job),
+        outputBytes: job.outputBytes,
+        outputTail: job.background ? this.tailText(job) : null,
+      });
+    } else {
+      if (job.owner)
+        job.sourceCleanup = beginSourceCleanup(job.owner, job.jobId);
+      this.persist(job, { cleanup: "unconfirmed" });
+      this.finishOrDrain(job);
+    }
     if (job.observation) clearTimeout(job.observation);
     job.sourceCleanup?.markUnconfirmed(
       detail ? `${reason}: ${detail}` : reason,
@@ -1921,19 +1959,53 @@ export class ShellJobRegistry {
     job.resolveCleanup?.();
   }
 
+  private cleanupAfterExit(job: ShellJob): void {
+    this.beginTermination(job);
+    this.persist(job, { cleanup: "in-progress" });
+    // Give short-lived helpers one chance to exit on their own. Never signal
+    // an unknown tree, or interpret this cleanup as cancellation of the command.
+    const check = (last: boolean): void => {
+      job.childGrace = undefined;
+      const state = this.probe(job);
+      if (state === "stopped") this.confirmStopped(job);
+      else if (!last && (state === "unknown" || !job.closed)) {
+        // A slow filter may still be writing the command's final output.
+        job.childGrace = setTimeout(() => {
+          check(true);
+        }, this.options.outputDrainMs ?? SHELL_JOB_TERMINATION_GRACE_MS);
+      } else {
+        // The local terminator rechecks ownership before signalling and knows
+        // why a native Job may be unavailable. Preserve that diagnostic.
+        if (state === "running" && !job.closed) job.outputComplete = false;
+        this.signalProcess(job);
+      }
+    };
+    job.childGrace = setTimeout(() => {
+      check(false);
+    }, CHILD_EXIT_GRACE_MS);
+  }
+
+  private beginTermination(job: ShellJob): void {
+    job.terminationStarted = true;
+    clearTimeout(job.timeoutId);
+    job.cleanup = "in-progress";
+    job.cleanupTask = new Promise<void>((resolve) => {
+      job.resolveCleanup = resolve;
+    });
+    job.reportCleanup?.("in-progress");
+  }
+
   private terminate(
     job: ShellJob,
     reason: TerminationReason,
     stopReason: ShellJobStopReason = "model",
   ): void {
     if (job.terminationStarted || job.cleanup === "confirmed") return;
-    job.terminationStarted = true;
-    clearTimeout(job.timeoutId);
     job.terminationReason = reason;
+    this.beginTermination(job);
     const alreadyTerminal = isTerminal(job.status);
     if (!alreadyTerminal)
       job.stopReason = reason === "timed_out" ? "timeout" : stopReason;
-    job.cleanup = "in-progress";
     this.persist(job, {
       ...(!alreadyTerminal
         ? { status: reason, stopReason: job.stopReason }
@@ -1941,39 +2013,44 @@ export class ShellJobRegistry {
       cleanup: "in-progress",
     });
     if (job.owner) job.sourceCleanup = beginSourceCleanup(job.owner, job.jobId);
-    job.reportCleanup?.("in-progress");
-    job.cleanupTask = new Promise<void>((resolve) => {
-      job.resolveCleanup = resolve;
-    });
     // Stop intent is durable before signalling. Keep the process and lease managed
     // if the write fails; a failed commit is not evidence of cleanup.
     const signalProcess = (): void => {
-      if (!this.options.terminationManagesObservation) {
-        job.observation = setTimeout(() => {
-          this.markUnconfirmed(job, "observation-expired");
-        }, this.options.cleanupObservationMs ?? 1200);
-        job.observation.unref();
-      }
-      try {
-        void job.handle.stop().then(
-          (result) => {
-            if (result.status === "confirmed") this.confirmStopped(job);
-            else
-              this.markUnconfirmed(
-                job,
-                result.reason ?? "termination-failed",
-                result.detail,
-              );
-          },
-          () => {
-            this.markUnconfirmed(job, "termination-failed");
-          },
-        );
-      } catch {
-        this.markUnconfirmed(job, "termination-failed");
-      }
+      this.signalProcess(job);
     };
     void job.persist.then(signalProcess, signalProcess);
     this.finish(job, reason, job.exitCode ?? null, job.signal ?? null);
+  }
+
+  private signalProcess(job: ShellJob): void {
+    if (job.cleanup === "confirmed") return;
+    if (!this.options.terminationManagesObservation) {
+      job.observation = setTimeout(() => {
+        this.markUnconfirmed(job, "observation-expired");
+      }, this.options.cleanupObservationMs ?? 1200);
+      job.observation.unref();
+    }
+    try {
+      void job.handle.stop().then(
+        (result) => {
+          if (result.terminatedChildren) {
+            job.terminatedChildren = true;
+            this.persist(job, { terminatedChildren: true });
+          }
+          if (result.status === "confirmed") this.confirmStopped(job);
+          else
+            this.markUnconfirmed(
+              job,
+              result.reason ?? "termination-failed",
+              result.detail,
+            );
+        },
+        () => {
+          this.markUnconfirmed(job, "termination-failed");
+        },
+      );
+    } catch {
+      this.markUnconfirmed(job, "termination-failed");
+    }
   }
 }

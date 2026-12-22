@@ -271,6 +271,8 @@ describe("bash builtin tool", () => {
       spawn: vi.fn(),
     });
 
+    expect(bash.description).toContain("managed child processes");
+    expect(bash.description).toContain("run_in_background=true");
     expect(bash.timeoutOwner).toBe("tool");
     expect(bash.parametersJsonSchema.properties).toMatchObject({
       run_in_background: { type: "boolean" },
