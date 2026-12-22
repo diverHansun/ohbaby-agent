@@ -110,6 +110,21 @@ afterEach(async () => {
   expect(leases).toBe(0);
 });
 const note = { file_path: "note.txt" };
+it("A1 shows target parameters only in turns with execution targets", async () => {
+  const { scheduler } = createToolHost(host, { list: () => selected });
+  for (const hasExecutionTargets of [false, true, false]) {
+    const tools = await scheduler.getAvailableTools({ hasExecutionTargets });
+    for (const name of ["read", "bash"]) {
+      const parameters = tools.find((t) => t.name === name)?.parameters;
+      expect(parameters).toBeDefined();
+      const props = parameters?.properties as Record<string, unknown>;
+      expect(Object.hasOwn(props, "workspace")).toBe(hasExecutionTargets);
+      expect(Object.hasOwn(props, "verify_write")).toBe(
+        hasExecutionTargets && name === "read",
+      );
+    }
+  }
+});
 it("A1 binds real reads per invocation without switching the host or inspecting bad targets", async () => {
   const { execute, scheduler } = createToolHost(host, { list: () => selected });
   expect((await execute("1", "read", note)).output).toBe("1: host");

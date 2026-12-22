@@ -707,6 +707,9 @@ export class Lifecycle {
         );
         const resolvedStepTools =
           (await this.deps.resolveTools?.({
+            ...(params.environment?.targets
+              ? { hasExecutionTargets: true }
+              : {}),
             runId: params.runId,
             configScope: params.configScope,
             agentName: params.agent,
