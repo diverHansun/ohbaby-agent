@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import * as tree from "../../shell/process.js";
 import { testLogin } from "./openssh.js";
 
 // Exercise real pipes, process exit and the exact KnownHostsCommand helper without a server.
@@ -201,6 +202,35 @@ it("limits simultaneous logins and returns slots after cancellation", async () =
     await completed;
   }
   await expect(testLogin({ host: "lab" })).resolves.toEqual(identity);
+});
+
+it("reserves the slot until the original SSH process actually exits", async () => {
+  const controller = new AbortController();
+  const kill = vi.spyOn(tree, "killTree").mockResolvedValueOnce({
+    status: "unconfirmed",
+    reason: "observation-expired",
+  });
+  const others = new AbortController();
+  let running: Promise<unknown> | undefined;
+  try {
+    // Interrupt the first configuration query before the OS reports an exit.
+    const first = testLogin({ host: "lab" }, controller.signal);
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ code: "CANCELLED" });
+    const pending = Array.from({ length: 7 }, () =>
+      testLogin({ host: "slow" }, others.signal),
+    );
+    running = Promise.allSettled(pending);
+    await expect(testLogin({ host: "extra" })).rejects.toMatchObject({
+      code: "BUSY",
+    });
+  } finally {
+    const held = kill.mock.calls.at(0)?.[0];
+    kill.mockRestore();
+    if (held) await tree.killTree(held);
+    others.abort();
+    await running;
+  }
 });
 
 it("cancels before spawning", async () => {
