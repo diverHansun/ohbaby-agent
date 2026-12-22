@@ -348,6 +348,7 @@ export interface ToolScheduler {
   get(toolName: string): Tool | undefined;
   getCategory(toolName: string): ToolCategory | undefined;
   getAvailableTools(input?: {
+    readonly hasExecutionTargets?: boolean;
     readonly agentName?: string;
     readonly isSubagent?: boolean;
     readonly runId?: string;

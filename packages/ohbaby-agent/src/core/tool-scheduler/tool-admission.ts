@@ -21,6 +21,7 @@ export interface ResolvedToolAccess {
   readonly params?: Record<string, unknown>;
 }
 export interface ToolAdmission {
+  readonly localParameters?: Tool["parametersJsonSchema"];
   readonly fileOpKind?: "read" | "modified" | "bash-read";
   readonly toolResultsReadOnly?: boolean;
   readonly fileAccess?: FileAccessKind;
@@ -69,6 +70,10 @@ export function withToolAdmission(tool: Tool, admission: ToolAdmission): Tool {
     ((admission.fileAccess && admission.pathParam) || admission.prepareShell)
   ) {
     const schema = tool.parametersJsonSchema;
+    // Keep the full schema for validation. A local turn has no workspace IDs or write receipts.
+    const properties = { ...(schema.properties as Record<string, unknown>) };
+    delete properties.verify_write;
+    admission = { ...admission, localParameters: { ...schema, properties } };
     schema.properties = {
       ...(schema.properties as Record<string, unknown>),
       workspace: {

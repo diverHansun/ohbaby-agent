@@ -51,6 +51,7 @@ export interface ResolvedStepTools {
 }
 
 export interface LifecycleToolResolutionInput {
+  readonly hasExecutionTargets?: boolean;
   readonly runId?: string;
   readonly configScope?: SessionConfigScope;
   readonly sessionId: string;

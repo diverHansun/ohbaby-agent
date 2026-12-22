@@ -2007,7 +2007,7 @@ export function createToolScheduler(
         seen.add(definition.name);
         const override = scopedByName.get(definition.name);
         const tool = override ?? registry.get(definition.name);
-        const nextDefinition: ToolDefinition = override
+        let nextDefinition: ToolDefinition = override
           ? {
               name: override.name,
               description: override.description,
@@ -2016,8 +2016,14 @@ export function createToolScheduler(
               source: override.source,
             }
           : definition;
-        const bashBackground =
-          tool && trustedToolAdmission(tool)?.bashBackground;
+        const admission = tool && trustedToolAdmission(tool);
+        if (!input.hasExecutionTargets && admission?.localParameters) {
+          nextDefinition = {
+            ...nextDefinition,
+            parameters: admission.localParameters,
+          };
+        }
+        const bashBackground = admission?.bashBackground;
         merged.push(
           bashBackground
             ? {
