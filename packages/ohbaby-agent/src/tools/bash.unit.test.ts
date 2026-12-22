@@ -316,6 +316,102 @@ describe("bash builtin tool", () => {
     expect(result.metadata).toMatchObject({ exitCode: 0, signal: null });
   });
 
+  it("leaves ssh arguments and captured data intact and adds advice only to the result", async () => {
+    const child = new FakeChildProcess();
+    const spawn = vi.fn<SpawnCommand>(() => child as unknown as ChildProcess);
+    const registry = new ShellJobRegistry({
+      killTree: vi.fn(),
+      probeTree: (): FakeChildProcess["treeState"] => child.treeState,
+    });
+    const bash = createBashTool({
+      registry,
+      spawn,
+      shell: { acceptable: () => "/bin/bash" },
+    });
+    const command = "ssh router uptime";
+    const stderr = "router: Permission denied (publickey).";
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "bash-ssh-")),
+    );
+    try {
+      const environment = createTestEnvironment({
+        workdir: root,
+        trustedRoots: () => [{ kind: "session-storage", path: root }],
+      });
+      const pending = bash.execute({ command }, createContext({ environment }));
+      await waitForSpawn(spawn);
+      child.stderr.emit("data", Buffer.from(stderr));
+      child.emitExit(255, null);
+      const result = await pending;
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn.mock.calls[0]?.[1]).toEqual(["-lc", command]);
+      expect(result.metadata).toMatchObject({
+        exitCode: 255,
+        status: "failed",
+        command,
+        outputBytes: Buffer.byteLength(stderr),
+      });
+      const model = formatToolResultContentForModel({
+        tool: "bash",
+        content: result.output ?? "",
+        metadata: result.metadata,
+      });
+      expect(model).toContain("non-interactive");
+      expect(result.output).toContain(stderr);
+      expect(bash.description).toMatch(/SSH.*non-interactive.*timeout/);
+      expect(bash.description).toContain(
+        "Stopping local ssh does not confirm remote termination",
+      );
+      const file = result.metadata?.outputFile as { path: string };
+      expect(await fs.readFile(file.path, "utf8")).toBe(stderr);
+    } finally {
+      await registry.dispose();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("distinguishes waiting on a background ssh task from stopping the local client", async () => {
+    const child = new FakeChildProcess();
+    const registry = new ShellJobRegistry({
+      probeTree: (): FakeChildProcess["treeState"] => child.treeState,
+      killTree: (): void => {
+        child.emitExit(null, "SIGTERM");
+      },
+    });
+    const bash = createBashTool({
+      registry,
+      spawn: () => child as unknown as ChildProcess,
+      shell: { acceptable: () => "/bin/bash" },
+    });
+    const task = createTaskTool(registry);
+    try {
+      const receipt = await bash.execute(
+        { command: "ssh router uptime", run_in_background: true },
+        createContext(),
+      );
+      const job_id = receipt.metadata?.jobId;
+      const waiting = await task.execute(
+        { action: "output", job_id, block: true, wait_ms: 1 },
+        createContext(),
+      );
+      expect(waiting.output).toContain("Read wait expired");
+      expect(waiting.output).not.toContain("remote command");
+      const stopped = await task.execute(
+        { action: "stop", job_id },
+        createContext(),
+      );
+      expect(stopped.metadata?.status).toBe("cancelled");
+      expect(stopped.output).toContain("remote command may still be running");
+      const saved = await task.execute(
+        { action: "output", job_id },
+        createContext(),
+      );
+      expect(saved.output).toContain("remote command may still be running");
+    } finally {
+      await registry.dispose();
+    }
+  });
+
   it("runs real git only within session scratch, including its subdirectories", async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-bash-git-"));
     const scratch = path.join(home, "sessions", "root", "scratch");

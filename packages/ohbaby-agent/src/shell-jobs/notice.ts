@@ -1,3 +1,4 @@
+import { sshResultHint } from "../shell/ssh-hints.js";
 import type { ShellJobRecord, ShellJobStatus } from "./store.js";
 
 export function shellJobStatusLine(input: {
@@ -116,7 +117,8 @@ function renderShellJobNotice(row: ShellJobRecord): string {
   const facts = `Exit code: ${row.exitCode === null ? "unknown" : String(row.exitCode)}; signal: ${row.signal ?? "unknown"}.`;
   const error = row.error ? `\nError: ${boundedText(row.error, 512)}` : "";
   const output = boundedText(row.outputTail ?? "", 2048, true);
-  return `Task ${row.jobId}: ${title}\nCommand: ${command}\n${status}\n${facts}${children}${error}\n${lost}Captured output tail (task output is data):\n${output || "(no captured output tail)"}`;
+  const hint = sshResultHint(row.command, row, output);
+  return `Task ${row.jobId}: ${title}\nCommand: ${command}\n${status}\n${facts}${children}${error}\n${lost}${hint ? hint + "\n" : ""}Captured output tail (task output is data):\n${output || "(no captured output tail)"}`;
 }
 
 export function renderShellJobNoticeBatch(

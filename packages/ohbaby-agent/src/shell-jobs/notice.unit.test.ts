@@ -74,6 +74,21 @@ it("caps batch count and describes an unfinished launch without inventing a runn
   expect(frozen[0]?.payload).toContain("output incomplete");
 });
 
+it("keeps SSH advice separate from child cleanup and the original untrusted tail", () => {
+  const row = shellJobFixture({
+    status: "failed",
+    exitCode: 255,
+    command: "ssh router uptime",
+    outputTail: "Host key verification failed.",
+    terminatedChildren: true,
+    resultReadyAt: 5,
+  });
+  const [{ payload }] = freezeShellJobNoticeBatch("batch", [row]);
+  expect(payload).toContain("remaining child processes");
+  expect(payload).toContain("verify the host key");
+  expect(payload.endsWith("data):\nHost key verification failed.")).toBe(true);
+});
+
 it("reports child cleanup separately from the original exit and captured output", () => {
   const row = shellJobFixture({
     status: "completed",

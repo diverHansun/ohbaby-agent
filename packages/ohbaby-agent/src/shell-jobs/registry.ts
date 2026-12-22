@@ -1,3 +1,4 @@
+import { sshResultHint } from "../shell/ssh-hints.js";
 import { AdmissionChangedError } from "../core/tool-scheduler/tool-admission.js";
 import { ShellJobManagementError } from "./recovery.js";
 import type { ProcessIdentity } from "../shell/process-identity.js";
@@ -1790,7 +1791,7 @@ export class ShellJobRegistry {
           : job.stopReason === "internal-error"
             ? `Cancellation requested because the move to the background could not be saved.${job.error ? " " + sliceHeadSafe(sanitizeToolText(job.error), 1024) : ""}`
             : "";
-      const prefix = stopped
+      const cleanup = stopped
         ? `${stopped} Process cleanup ${job.cleanup ?? "unconfirmed"}.`
         : job.terminatedChildren
           ? CHILD_CLEANUP_NOTE
@@ -1798,7 +1799,9 @@ export class ShellJobRegistry {
       const preview = prepareForegroundBashOutput({
         text: text || (stopped ? "" : emptyOutputMessage(job)),
         omittedUnits,
-        prefix,
+        prefix: [cleanup, sshResultHint(job.metadata.command, job, text)]
+          .filter(Boolean)
+          .join("\n"),
         file: outputFile,
         metadata,
       });
