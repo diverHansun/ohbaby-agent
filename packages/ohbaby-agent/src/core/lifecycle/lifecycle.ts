@@ -347,7 +347,7 @@ function toParsedToolCall(toolCall: ResolvedToolCall): ParsedToolCall {
   };
 }
 
-function resultToToolState(
+export function resultToToolState(
   result: ToolCallResult,
   input: Record<string, unknown>,
 ): ToolState {

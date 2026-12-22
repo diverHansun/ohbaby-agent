@@ -14,6 +14,8 @@ import {
 type ToolMetadata = Record<string, unknown>;
 
 const SHELL_JOB_FACT_FIELDS = [
+  "remoteWorkspace",
+  "remoteDelivery",
   "jobId",
   "mode",
   "promotedAt",
@@ -41,6 +43,8 @@ const SHELL_JOB_FACT_FIELDS = [
  * and output counters stay in stored metadata instead of repeating on every page.
  */
 const TASK_LIST_JOB_FIELDS = [
+  "remoteWorkspace",
+  "remoteDelivery",
   "jobId",
   "mode",
   "status",

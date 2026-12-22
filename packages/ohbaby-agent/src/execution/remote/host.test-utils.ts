@@ -6,6 +6,9 @@ import type {
   ToolSchedulerOptions,
 } from "../../core/tool-scheduler/types.js";
 import { createPermissionManager } from "../../permission/index.js";
+import { ShellJobRegistry } from "../../shell-jobs/registry.js";
+import { InMemoryShellJobStore } from "../../shell-jobs/store.js";
+import { createTaskTool } from "../../tools/task.js";
 import { createBashTool } from "../../tools/bash.js";
 import { createEditTool } from "../../tools/edit.js";
 import { createGlobTool } from "../../tools/glob.js";
@@ -42,6 +45,11 @@ export function createToolHost(
     },
     ...options,
   });
+  const store = new InMemoryShellJobStore();
+  const registry = new ShellJobRegistry({
+    store,
+    terminationManagesObservation: true,
+  });
   const versions = new FileVersions();
   for (const tool of [
     createReadTool(versions),
@@ -51,7 +59,8 @@ export function createToolHost(
     createGlobTool(),
     createGrepTool(),
     createViewImageTool(),
-    createBashTool({ fileVersions: versions }),
+    createBashTool({ fileVersions: versions, registry }),
+    createTaskTool(registry),
   ])
     scheduler.register(tool);
   const environment = { ...createHostLocalEnvironment(hostDirectory), targets };
@@ -73,6 +82,8 @@ export function createToolHost(
   }
   return {
     scheduler,
+    store,
+    registry,
     manager,
     request,
     execute: (...args: Parameters<typeof request>) =>

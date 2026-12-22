@@ -524,6 +524,26 @@ export function decideTool(
             env.fs.id +
             ") " +
             redactGit(env.workdir),
+          ...(command && env.platform
+            ? [
+                "Shell: " +
+                  (env.process.shellPath ?? "unavailable") +
+                  " (" +
+                  env.platform +
+                  ")",
+                "cwd: " + redactGit(shellAnalysis?.workdir ?? env.workdir),
+                ...Object.entries(env.commandEnv ?? {}).map(
+                  ([key, value]) =>
+                    "env " +
+                    key +
+                    (value === undefined
+                      ? " (unset)"
+                      : value === ""
+                        ? " (empty)"
+                        : " (set)"),
+                ),
+              ]
+            : []),
           summary,
         ].join("\n")
       : summary,

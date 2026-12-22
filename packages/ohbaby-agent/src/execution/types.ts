@@ -69,6 +69,10 @@ export type {
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly targets?: ExecutionTargets;
   readonly workspace?: string;
+  readonly disconnected?: AbortSignal;
+  readonly outputRoot?: string;
+  readonly commandEnv?: Readonly<Record<string, string | undefined>>;
+  readonly platform?: string;
   retain?(): () => void | Promise<void>;
   workspaces?(): readonly { fsId: string; path: string }[];
   readonly searchScope?: import("../sandbox/search.js").SearchScope;
@@ -179,6 +183,9 @@ export interface LocalProcessIdentity {
   readIdentity(): Promise<ProcessIdentity>;
 }
 export interface ProcessCleanup {
+  readonly delivery?: "not-sent" | "rejected" | "disconnected";
+  /** The original request is still draining after the close deadline. */
+  readonly pending?: true;
   readonly cleanup: StopResult["status"];
   readonly terminatedChildren?: boolean;
 }
@@ -225,6 +232,9 @@ export interface ExecutionLease {
 }
 
 export interface ExecutionTarget {
+  /** Root-session disconnect is stronger than removing just this directory. */
+  readonly disconnected?: AbortSignal;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly id: string;
   readonly fsId: string;
   readonly root: string;

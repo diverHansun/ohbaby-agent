@@ -1,3 +1,4 @@
+import { canWakeShellJob } from "../shell-jobs/store.js";
 import { approveRestorePlan } from "./ui-inprocess/restore-plan.js";
 import { parsePromptImages, isUiPermissionLevel } from "ohbaby-sdk";
 import {
@@ -1966,7 +1967,7 @@ export function createInProcessUiBackendClient(
                 (row) =>
                   row.noticeState === "pending" &&
                   row.noticeWakeRunId === null &&
-                  row.status !== "lost" &&
+                  canWakeShellJob(row) &&
                   row.status !== "running" &&
                   row.status !== null &&
                   row.resultReadyAt !== null,
@@ -6680,7 +6681,7 @@ export function createInProcessUiBackendClient(
           row.resultReadyAt !== null &&
           row.status !== null &&
           row.status !== "running" &&
-          row.status !== "lost"
+          canWakeShellJob(row)
         )
           scheduleBackgroundWake(row.sessionId);
       });

@@ -107,7 +107,8 @@ export function syncUnconfirmedSourceCleanup(
   rootSessionId: string,
 ): void {
   for (const row of store.listUnsettled(rootSessionId))
-    if (row.cleanup === "unconfirmed") registerSourceGuard(store, row);
+    if (!row.remoteFsId && row.cleanup === "unconfirmed")
+      registerSourceGuard(store, row);
 }
 function registerSourceGuard(
   store: Pick<ShellJobStore, "get" | "cleanupNamespace">,
@@ -316,6 +317,7 @@ export class ShellJobRecovery {
     const row = this.require(jobId);
     if (
       this.options.trackSourceCleanup &&
+      !row.remoteFsId &&
       row.trackingReleasedAt === null &&
       row.cleanup === "unconfirmed"
     )
@@ -331,7 +333,11 @@ export class ShellJobRecovery {
       !(await this.ownerDead(row))
     )
       return row;
-    if (this.options.trackSourceCleanup && row.cleanup !== "confirmed")
+    if (
+      !row.remoteFsId &&
+      this.options.trackSourceCleanup &&
+      row.cleanup !== "confirmed"
+    )
       registerSourceGuard(this.options.store, row);
     if (!(await this.claimAvailable(row.recoveryClaim)))
       return this.require(jobId);
@@ -347,6 +353,31 @@ export class ShellJobRecovery {
       outputComplete: row.outputComplete,
       ...(row.noticeState === null ? { noticeState: null } : {}),
     };
+    // The old channel vanished with its owner. Never probe or signal a host PID for it.
+    if (row.remoteFsId) {
+      const status =
+        row.status && row.status !== "running"
+          ? row.status
+          : row.exitCode === 0
+            ? "completed"
+            : row.exitCode !== null || row.signal
+              ? "failed"
+              : "lost";
+      const now = Date.now();
+      await this.options.store.compareAndUpdate(jobId, expected, {
+        status,
+        remoteDelivery:
+          row.remoteDelivery ??
+          (status === "lost" ? "unknown" : "disconnected"),
+        cleanup: row.cleanup === "confirmed" ? "confirmed" : "unconfirmed",
+        trackingReleasedAt: now,
+        settledAt: now,
+        resultReadyAt: row.resultReadyAt ?? now,
+        outputComplete: row.outputComplete ?? false,
+        noticeState: row.noticeState ?? "suppressed",
+      });
+      return this.require(jobId);
+    }
     if (!signal) {
       // A read-only probe does not acquire signal authority or block a startup
       // recovery. Its CAS cannot overwrite an active recovery or fresher facts.

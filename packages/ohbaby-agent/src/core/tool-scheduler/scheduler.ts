@@ -172,6 +172,12 @@ export function timeoutForTool(
   return config.byTool?.[toolName] ?? config.defaultTimeout;
 }
 
+function envError(prepared: PreparedCall, error: unknown): string {
+  const id = prepared.request.environment?.workspace;
+  return id
+    ? "Workspace " + id + ", not sent: " + errorMessage(error)
+    : errorMessage(error);
+}
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -647,7 +653,9 @@ export function createToolScheduler(
       }
       throw error;
     }
-    prepared.target?.handoff();
+    // Remote adapters own cancellation after dispatch. A selected host directory
+    // has no transport, so keep its grant listener through local execution.
+    if (environment?.fs.id !== "local") prepared.target?.handoff();
     takeOwnership();
     const cleanup = runCleanup.begin(owner.runId);
     let timedOut = false;
@@ -1467,6 +1475,7 @@ export function createToolScheduler(
     const controller = new AbortController();
     controllers.set(identity(call), controller);
     const unbind = bindRequestSignal(call, request.signal);
+    let selectedId: string | undefined;
     let target: TargetBinding | undefined;
     const cleanup = async (): Promise<void> => {
       unbind();
@@ -1544,6 +1553,7 @@ export function createToolScheduler(
         const workspace = selectTarget(host, request.params);
         if (host && workspace) {
           if (admission.pathParam) selected?.(workspace.fsId);
+          selectedId = workspace.id;
           const binding = new TargetBinding(host, workspace, controller);
           target = binding;
           environment = await waitForAbortable(
@@ -1594,7 +1604,12 @@ export function createToolScheduler(
       transition(call, "error");
       return {
         result: makeResult(call, "error", {
-          error: createError("ExecutionError", errorMessage(error)),
+          error: createError(
+            "ExecutionError",
+            selectedId
+              ? "Workspace " + selectedId + ", not sent: " + errorMessage(error)
+              : errorMessage(error),
+          ),
         }),
       };
     } finally {
@@ -1694,7 +1709,11 @@ export function createToolScheduler(
         } catch (error) {
           if (error instanceof ToolDeliveryError) throw error;
           if (!(error instanceof AdmissionChangedError)) throw error;
-          if (prepared.target || prepared.call.startedAt !== undefined)
+          // Registered Bash raises AdmissionChangedError only before spawn.
+          if (
+            (prepared.target && env?.fs.id !== "local") ||
+            (prepared.call.startedAt !== undefined && !prepareShell)
+          )
             throw new Error("Execution target or permission changed");
         }
         // Policy/target changed during admission. Locks and capacity have been
@@ -1718,7 +1737,7 @@ export function createToolScheduler(
       }
       transition(prepared.call, "error");
       return makeResult(prepared.call, "error", {
-        error: createError("ExecutionError", errorMessage(error)),
+        error: createError("ExecutionError", envError(prepared, error)),
       });
     } finally {
       if (prepared.call.result) {

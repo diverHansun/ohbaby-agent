@@ -208,6 +208,7 @@ it.each([false, true])(
     expect(f.events.close).toHaveBeenCalledOnce();
     expect(f.events.close).toHaveBeenCalledWith(exited ? 7 : null, null, {
       outputComplete: false,
+      delivery: "disconnected",
       outcomeUnknown: !exited,
       cleanup: "unconfirmed",
     });
@@ -245,6 +246,7 @@ it("delivers a late cleanup only after updating the probe and never repeats clos
   await vi.advanceTimersByTimeAsync(6000);
   expect(f.events.close).toHaveBeenCalledOnce();
   expect(f.events.close).toHaveBeenCalledWith(7, null, {
+    pending: true,
     cleanup: "unconfirmed",
     outputComplete: true,
     outcomeUnknown: false,
@@ -258,4 +260,45 @@ it("delivers a late cleanup only after updating the probe and never repeats clos
   expect(f.events.cleanup).toHaveReturnedWith("stopped");
   expect(f.events.close).toHaveBeenCalledOnce();
   expect(f.events.exit).toHaveBeenCalledOnce();
+});
+
+import { ShellJobRegistry } from "../../shell-jobs/registry.js";
+import { InMemoryShellJobStore } from "../../shell-jobs/store.js";
+it("B3 retains a timed-out request until the late receipt updates only its cleanup", async () => {
+  vi.useFakeTimers();
+  const f = new Fixture();
+  const store = new InMemoryShellJobStore();
+  const release = vi.fn();
+  const registry = new ShellJobRegistry({ store });
+  const { jobId } = await registry.start({
+    sessionId: "s",
+    metadata: { remoteWorkspace: "pi", remoteFsId: "device" },
+    timeoutMs: null,
+    spawn: () => f.handle,
+    release,
+  });
+  f.emit("exit", exit);
+  f.emit("outputClosed", { outputComplete: true });
+  await vi.advanceTimersByTimeAsync(5100);
+  const receipt = await registry.waitForForeground(jobId, "s", {
+    signal: new AbortController().signal,
+    onBackground: vi.fn(),
+  });
+  expect(receipt.snapshot.metadata).toMatchObject({
+    exitCode: 7,
+    cleanup: "unconfirmed",
+    outputComplete: true,
+  });
+  const original = store.get(jobId);
+  expect(release).not.toHaveBeenCalled();
+  await f.finish({ ...completed, terminatedChildren: true });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(release).toHaveBeenCalledOnce();
+  expect(store.get(jobId)).toMatchObject({
+    exitCode: 7,
+    cleanup: "confirmed",
+    outputComplete: true,
+    terminatedChildren: true,
+    resultReadyAt: original?.resultReadyAt,
+  });
 });

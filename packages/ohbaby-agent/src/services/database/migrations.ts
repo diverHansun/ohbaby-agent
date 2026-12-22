@@ -803,4 +803,10 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
     version: "038_shell_job_terminated_children",
     sql: "ALTER TABLE shell_job ADD COLUMN terminated_children INTEGER NOT NULL DEFAULT 0;",
   },
+  {
+    version: "039_remote_shell_job",
+    sql: `ALTER TABLE shell_job ADD COLUMN remote_fs_id TEXT;
+         ALTER TABLE shell_job ADD COLUMN remote_workspace TEXT;
+         ALTER TABLE shell_job ADD COLUMN remote_delivery TEXT;`,
+  },
 ];

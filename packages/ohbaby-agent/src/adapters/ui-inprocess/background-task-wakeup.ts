@@ -1,3 +1,4 @@
+import { canWakeShellJob } from "../../shell-jobs/store.js";
 import { RuntimeSwitchPendingError } from "./runtime-controller.js";
 import type { ReasoningConfig } from "ohbaby-llm";
 import type {
@@ -151,7 +152,7 @@ export function createBackgroundTaskWakeup(
                 row.noticeState === "pending" &&
                 row.noticeInputId === null &&
                 row.noticeWakeRunId === null &&
-                row.status !== "lost" &&
+                canWakeShellJob(row) &&
                 row.goalId === goalId,
             )
           )

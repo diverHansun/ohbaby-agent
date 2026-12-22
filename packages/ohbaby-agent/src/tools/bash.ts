@@ -149,7 +149,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         ? base
         : commandContextFor(context, await verifyWorkdir(requestedCwd, files)),
     );
-    const shellPath = shell.acceptable();
+    const selectedShell = context.environment?.process.shellPath;
+    if (selectedShell === null)
+      throw new Error("No shell available on this workspace");
+    const shellPath = selectedShell ?? shell.acceptable();
     const shellAnalysis = await analyzeShellCommand(
       command,
       detectShellKind(shellPath),
@@ -161,7 +164,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       const roots = environment ? currentRoots(environment) : undefined;
       return preflightSandboxShellAnalysis({
         readGit: (environment ?? localExecution).process.readGit,
-        env: commandContext.env,
+        env: environment?.commandEnv
+          ? Object.fromEntries(
+              Object.entries(environment.commandEnv).filter(
+                (x): x is [string, string] => x[1] !== undefined,
+              ),
+            )
+          : commandContext.env,
         files: environment?.fs,
         shellAnalysis,
         workdir: commandContext.cwd,
@@ -430,17 +439,20 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         const releaseOwnership = { registry: false };
         try {
           throwIfCancelled(context.signal);
-          const env = stateEnvironment({
-            local: !environment || environment.fs.id === "local",
-            callId: context.callId,
-            cwd: binding.cwd,
-            env: commandContext.env,
-            messageId: context.messageId,
-            sessionId: context.sessionId,
-            shellPath,
-          });
+          const env =
+            environment?.commandEnv ??
+            stateEnvironment({
+              local: !environment || environment.fs.id === "local",
+              callId: context.callId,
+              cwd: binding.cwd,
+              env: commandContext.env,
+              messageId: context.messageId,
+              sessionId: context.sessionId,
+              shellPath,
+            });
           snapshot = await registry.start({
             outputDirectory,
+            disconnected: environment?.disconnected,
             background: runInBackground,
             signal: context.signal,
             beforeSpawn: async () => {
@@ -478,6 +490,12 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             contextScopeId: context.contextScopeId,
             metadata: {
               ...binding.metadata,
+              ...(environment?.workspace && environment.fs.id !== "local"
+                ? {
+                    remoteWorkspace: environment.workspace,
+                    remoteFsId: environment.fs.id,
+                  }
+                : {}),
               command,
               description:
                 typeof params.description === "string"
@@ -528,6 +546,17 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             metadata: result.metadata,
             output: `${receipt}${outputSuffix}`,
           };
+        }
+        if (
+          result.status === "lost" ||
+          result.metadata.remoteDelivery === "not-sent" ||
+          result.metadata.remoteDelivery === "rejected" ||
+          (result.metadata.remoteDelivery === "disconnected" &&
+            result.metadata.stopReason === "user")
+        ) {
+          throw Object.assign(new Error(result.output), {
+            metadata: result.metadata,
+          });
         }
         let observedReadPath: string | undefined;
         if (

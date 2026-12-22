@@ -37,7 +37,9 @@ export class TargetBinding {
   private readonly revoke = (): void => {
     if (this.preparing)
       this.controller.abort(
-        new TargetRevoked("Workspace unavailable: " + this.target.id),
+        new TargetRevoked(
+          "Workspace " + this.target.id + " unavailable, not sent",
+        ),
       );
   };
 
@@ -46,6 +48,7 @@ export class TargetBinding {
     private readonly target: ExecutionTarget,
     private readonly controller: AbortController,
   ) {
+    target.disconnected?.addEventListener("abort", this.revoke, { once: true });
     target.revoked.addEventListener("abort", this.revoke, { once: true });
   }
 
@@ -55,6 +58,7 @@ export class TargetBinding {
     const current = this.host.targets?.list().find((t) => t.id === id);
     if (
       revoked.aborted ||
+      this.target.disconnected?.aborted ||
       current?.revoked !== revoked ||
       current.fsId !== fsId ||
       current.root !== root
@@ -97,7 +101,11 @@ export class TargetBinding {
           fsId,
           root,
           check,
-          revoked: AbortSignal.any([revoked, lease.revoked]),
+          revoked: AbortSignal.any([
+            revoked,
+            lease.revoked,
+            ...(target.disconnected ? [target.disconnected] : []),
+          ]),
           retain: () => lease.retain(),
         })
       : host;
@@ -114,6 +122,12 @@ export class TargetBinding {
       ...capabilities,
       targets: undefined,
       workspace: id,
+      outputRoot: host
+        .trustedRoots?.()
+        .find((r) => r.kind === "session-storage")?.path,
+      disconnected: target.disconnected,
+      commandEnv: local ? undefined : Object.freeze({ ...target.env }),
+      platform: lease?.client.info.platform,
       scopeKey: host.scopeKey,
       workdir: root,
       assertCurrent: check,
@@ -133,6 +147,7 @@ export class TargetBinding {
 
   handoff(): void {
     this.preparing = false;
+    this.target.disconnected?.removeEventListener("abort", this.revoke);
     this.target.revoked.removeEventListener("abort", this.revoke);
     this.lease?.revoked.removeEventListener("abort", this.revoke);
   }
