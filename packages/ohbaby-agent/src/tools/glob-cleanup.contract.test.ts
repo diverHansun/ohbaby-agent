@@ -129,6 +129,7 @@ describe("Glob uncertain cleanup through existing resource ownership", () => {
     try {
       await vi.waitFor(() => {
         expect(scheduler.getStatus("glob")).toBe("executing");
+        expect(boundary.child.stdout.listenerCount("data")).toBe(1);
       });
       boundary.child.stdout.emit("data", Buffer.from("a\0b\0"));
       await vi.waitFor(() => {
