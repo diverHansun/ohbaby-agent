@@ -28,6 +28,7 @@ export interface CliDaemonState {
 
 export interface CliStartDaemonServerOptions {
   readonly authToken?: string;
+  readonly desktopKey?: string;
   readonly host?: string;
   readonly port?: number;
   readonly dbPath?: string;

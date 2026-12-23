@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+profile=$(mktemp -d)
+export OHBABY_HOME="$profile/home"
+export OHBABY_DB_PATH="$profile/ohbaby.db"
+export OHBABY_LOG_DIR="$profile/logs"
+export OHBABY_STORAGE_ROOT="$profile/storage"
+state="$OHBABY_HOME/server/daemon-state.json"
+
+openbox &
+ohbaby-desktop --user-data-dir="$profile/user" --ozone-platform=x11 &
+desktop=$!
+for _ in {1..60}; do
+  kill -0 "$desktop"
+  if test -f "$state" && wmctrl -l | grep -iq ohbaby; then
+    port=$(node -p 'require(process.argv[1]).port' "$state")
+    test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")" = 403
+    wmctrl -c ohbaby
+    wait "$desktop"
+    test "$(node -p 'require(process.argv[1]).status' "$state")" = stopped
+    test ! -f "$OHBABY_HOME/server/daemon.pid"
+    exit 0
+  fi
+  sleep 1
+done
+echo "Desktop did not open" >&2
+exit 1

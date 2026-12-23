@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, mvp]
+    branches: [main, mvp, "codex/desktop-v*"]
   pull_request:
 
 # Cancel in-progress runs for the same ref to save CI minutes.

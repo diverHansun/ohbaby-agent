@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useBrowserTabs } from "./browser/use-browser-tabs.js";
 import {
   clampSidePanelWidth,
   initialSidePanel,
@@ -124,7 +125,11 @@ export function useSidePanel(
    */
   hiddenKinds: readonly SidePageKind[] = [],
 ): SidePanelControls {
-  const hiddenKey = hiddenKinds.join(",");
+  const browser =
+    typeof window === "undefined" ? undefined : window.ohbabyDesktop?.browser;
+  const hiddenKey = (browser ? hiddenKinds : [...hiddenKinds, "browser"]).join(
+    ",",
+  );
   const [state, setState] = useState<SidePanelState>(() => ({
     ...initialSidePanel(),
     expanded: false,
@@ -293,6 +298,8 @@ export function useSidePanel(
     },
     [],
   );
+  useBrowserTabs(browser, state.tabs, setTabState);
+
   // A side chat tab shows only beside its main chat. The others stay open
   // (their clients too) and come back when that chat is opened again. Hidden
   // kinds work the same way.

@@ -31,6 +31,7 @@ describe("shell launch configuration", () => {
       LANG: "zh_TW.UTF-8",
       LC_CTYPE: "C",
       TERM: "dumb",
+      ELECTRON_RUN_AS_NODE: "1",
     };
     const launches = shellLaunchCandidates("/tmp", env, "linux");
     expect(launches.map(({ file }) => file)).toEqual([
@@ -39,6 +40,8 @@ describe("shell launch configuration", () => {
       "/bin/sh",
     ]);
     expect(launches[0]?.env.LC_CTYPE).toBe("C.UTF-8");
+    expect(launches[0]?.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    expect(env.ELECTRON_RUN_AS_NODE).toBe("1");
     expect(env.TERM).toBe("dumb");
   });
   it("uses Windows shell candidates without login arguments", () => {

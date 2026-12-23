@@ -1,6 +1,7 @@
 name: Validate ohbaby-exec
 
 on:
+  workflow_call:
   push:
     branches: ["ci/exec-validation-*"]
   workflow_dispatch:
@@ -135,5 +136,6 @@ jobs:
         if: matrix.name == 'linux-x64'
         run: |
           pnpm build
-          export OHBABY_EXEC_TARBALL=$(realpath candidate/ohbaby-exec-*.tgz)
+          OHBABY_EXEC_TARBALL=$(realpath candidate/ohbaby-exec-*.tgz)
+          export OHBABY_EXEC_TARBALL
           OHBABY_TEST_SKIP_PACKAGE_BUILD=1 pnpm exec vitest run tests/integration/cli/packaging-smoke.integration.test.ts

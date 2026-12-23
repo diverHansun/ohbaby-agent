@@ -93,6 +93,8 @@ function createWorkspaceRegistryIfAvailable():
 }
 
 export interface StartDaemonServerOptions {
+  /** Private launch credential for desktop assets. Never written to daemon state. */
+  readonly desktopKey?: string;
   readonly beforeBackendStart?: () => Promise<void>;
   readonly backendCleanup?: () => Promise<void>;
   readonly host?: string;
@@ -161,6 +163,7 @@ function delay(ms: number): Promise<void> {
 
 function createServerRuntime(input: {
   readonly authToken: string;
+  readonly desktop: boolean;
   readonly backend: PersistentUiBackendClient;
   readonly backendCleanup?: () => Promise<void>;
   readonly packageVersion: string;
@@ -172,6 +175,7 @@ function createServerRuntime(input: {
     get connection(): NonNullable<DaemonRuntimeHandle["connection"]> {
       return {
         authToken: input.authToken,
+        ...(input.desktop ? { desktop: true } : {}),
         host: input.server.host,
         packageVersion: input.packageVersion,
         port: input.server.port,
@@ -411,6 +415,7 @@ async function assertNoLiveLegacyDaemon(input: {
 }
 
 async function tryReuseRunningDaemon(input: {
+  readonly desktop: boolean;
   readonly explicitHost: boolean;
   readonly explicitPort: boolean;
   readonly healthCheck: DaemonHealthCheck;
@@ -435,6 +440,21 @@ async function tryReuseRunningDaemon(input: {
   const url = urlFromState(state);
   if (!url || !state.host || !state.port) {
     return undefined;
+  }
+
+  // The PID lock also serializes simultaneous desktop and Web startups.
+  // Reject ownership conflicts before any probe or workspace mutation.
+  if (state.desktop) {
+    throw new Error(
+      input.desktop
+        ? "An ohbaby desktop service is already running."
+        : "Close the ohbaby desktop app before starting Web.",
+    );
+  }
+  if (input.desktop) {
+    throw new Error(
+      "Stop ohbaby Web with ohbaby serve stop before starting the desktop app.",
+    );
   }
 
   assertPackageVersionMatches({
@@ -622,10 +642,12 @@ async function startFreshDaemon(input: {
         port: input.port,
         scopeRoot: input.scopeRoot,
         webAssetsDir: input.options.webAssetsDir,
+        desktopKey: input.options.desktopKey,
       });
       server = daemon;
       return createServerRuntime({
         authToken: input.authToken,
+        desktop: input.options.desktopKey !== undefined,
         backend,
         backendCleanup: cleanupBackend,
         packageVersion: input.packageVersion,
@@ -705,6 +727,7 @@ export async function startDaemonServer(
     scopeRoot: scope.scopeRoot,
   });
   const reusable = await tryReuseRunningDaemon({
+    desktop: options.desktopKey !== undefined,
     explicitHost,
     explicitPort,
     healthCheck,
@@ -726,6 +749,7 @@ export async function startDaemonServer(
   }
   if (pidRecord !== undefined && isProcessAlive(pidRecord.pid)) {
     const running = await waitForRunningDaemon({
+      desktop: options.desktopKey !== undefined,
       explicitHost,
       explicitPort,
       healthCheck,

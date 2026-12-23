@@ -70,7 +70,7 @@ function stateEnvironment(input: {
   readonly sessionId: string;
   readonly shellPath: string;
 }): NodeJS.ProcessEnv {
-  return {
+  const env: NodeJS.ProcessEnv = {
     ...(input.local
       ? mergeChildProxyEnvironment(
           {
@@ -88,6 +88,10 @@ function stateEnvironment(input: {
     OHBABY_SESSION_ID: input.sessionId,
     OHBABY_WORKDIR: input.cwd,
   };
+  // The desktop daemon runs as Node. Its mode must not leak to other GUI apps.
+  if (input.local && input.env?.ELECTRON_RUN_AS_NODE === undefined)
+    delete env.ELECTRON_RUN_AS_NODE;
+  return env;
 }
 
 function throwIfCancelled(signal: AbortSignal): void {

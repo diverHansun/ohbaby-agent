@@ -806,7 +806,13 @@ describe("bash builtin tool", () => {
     );
   });
 
-  it("injects stable execution state into the shell environment", async () => {
+  it("injects stable execution state into the shell environment", async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("ELECTRON_RUN_AS_NODE", "1");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     const child = new FakeChildProcess();
     const spawn = vi.fn<SpawnCommand>(() => child as unknown as ChildProcess);
     const bash = getBashTool({
@@ -825,6 +831,8 @@ describe("bash builtin tool", () => {
     child.emit("exit", 0, null);
     await resultPromise;
 
+    expect(spawn.mock.calls[0]?.[2].env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    expect(process.env.ELECTRON_RUN_AS_NODE).toBe("1");
     expect(spawn.mock.calls[0]?.[2].env).toMatchObject({
       GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT ?? "0",
       NO_COLOR: "1",

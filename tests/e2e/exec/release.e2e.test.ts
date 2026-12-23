@@ -254,6 +254,7 @@ it.runIf(process.env.OHBABY_EXEC_REHEARSE === "1")(
       "daemon/Cargo.toml",
       "daemon/Cargo.lock",
       "scripts/release.mjs",
+      "scripts/build.mjs",
       "package.json",
       "LICENSE",
       "README.md",

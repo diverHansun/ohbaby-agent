@@ -1,0 +1,73 @@
+const { cpSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const { join, dirname } = require("node:path");
+
+function runtime(context) {
+  const resources =
+    context.electronPlatformName === "darwin"
+      ? "ohbaby.app/Contents/Resources"
+      : "resources";
+  return join(context.appOutDir, resources, "runtime/node_modules");
+}
+
+module.exports = {
+  appId: "ai.ohbaby.desktop",
+  directories: { output: "dist/installers" },
+  files: ["src/**/*", "package.json"],
+  extraResources: [
+    { from: "../../assets/images/lychee-logo.png", to: "lychee-logo.png" },
+  ],
+  artifactName: "ohbaby-${version}-${os}-${arch}.${ext}",
+  icon: "dist/stage/icon.png",
+  npmRebuild: false,
+  publish: null,
+  mac: {
+    category: "public.app-category.developer-tools",
+    target: ["dmg", "zip"],
+    identity: "-",
+    hardenedRuntime: false,
+    notarize: false,
+    signIgnore: ["/ohbaby-exec/bin/"],
+  },
+  win: { target: ["nsis"] },
+  linux: {
+    target: ["deb"],
+    category: "Development",
+    syncDesktopName: true,
+    executableName: "ohbaby-desktop",
+    maintainer: "ohbaby contributors <diverHansun@users.noreply.github.com>",
+  },
+  async afterPack(context) {
+    cpSync(join(__dirname, "dist/stage/node_modules"), runtime(context), {
+      recursive: true,
+    });
+    if (context.electronPlatformName === "linux") {
+      // Electron's system GLib conflicts with sharp/libvips on Linux.
+      // Use the official standalone Node distribution provided by setup-node.
+      if (
+        process.platform !== "linux" ||
+        /libnode\.so/.test(
+          execFileSync("ldd", [process.execPath], { encoding: "utf8" }),
+        )
+      ) {
+        throw new Error(
+          "Build Linux packages using the official standalone Linux Node distribution",
+        );
+      }
+      const dir = dirname(runtime(context));
+      cpSync(process.execPath, join(dir, "node"));
+      cpSync(
+        join(dirname(process.execPath), "../LICENSE"),
+        join(dir, "NODE-LICENSE"),
+      );
+    }
+    await checkExec(context);
+  },
+  afterSign: checkExec,
+};
+
+async function checkExec(context) {
+  const { verify } =
+    await import("../../packages/ohbaby-exec/scripts/release.mjs");
+  verify(join(runtime(context), "ohbaby-exec"), "full");
+}

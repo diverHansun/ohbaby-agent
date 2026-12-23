@@ -20,6 +20,7 @@ import {
   type BackgroundTaskProbe,
 } from "../shared/background-tasks.js";
 import { BackgroundTasksPage } from "./background-tasks/BackgroundTasksPage.js";
+import { BrowserPage } from "./browser/BrowserPage.js";
 import type { SidePanelControls } from "./use-side-panel.js";
 
 /** What the Files pages share; the shell keeps it (dual-workspace-files 06 §2.2). */
@@ -68,6 +69,14 @@ export function SidePanelPage(props: {
 }): ReactElement {
   const { tab, context } = props;
   switch (tab.kind) {
+    case "browser": {
+      const browser = window.ohbabyDesktop?.browser;
+      return browser ? (
+        <BrowserPage browser={browser} id={tab.id} page={tab.state.page} />
+      ) : (
+        <p className="ohb-side-notice">Browser requires the desktop app.</p>
+      );
+    }
     case "subagents":
       return context.client && context.rootSessionId ? (
         <SubagentsPage

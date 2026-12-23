@@ -14,35 +14,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { machine, release, tmpdir } from "node:os";
+import { build, targets } from "./build.mjs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const source = resolve(import.meta.dirname, "..");
-const native = process.platform + "-" + process.arch;
-const platforms = [
-  ["linux-x64", "x86_64-unknown-linux-musl", "ubuntu-latest"],
-  ["linux-arm64", "aarch64-unknown-linux-musl", "ubuntu-24.04-arm"],
-  ["darwin-arm64", "aarch64-apple-darwin", "macos-latest"],
-  ["win32-x64", "x86_64-pc-windows-msvc", "windows-latest"],
-].map(([name, target, runner]) => {
-  const [platform, arch] = name.split("-");
-  const path =
-    "bin/" + name + "/ohbaby-exec" + (platform === "win32" ? ".exe" : "");
-  return { name, target, runner, platform, arch, path };
-});
-
-function targets(scope) {
-  if (scope === "full") return platforms;
-  if (scope === "linux") return platforms.filter((t) => t.platform === "linux");
-  if (scope === "native") {
-    const host = platforms.find((t) => t.name === native);
-    assert(host, "Unsupported build host: " + native);
-    return [host];
-  }
-  throw new Error("Expected full, linux or native scope");
-}
-
 function readJson(file) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
@@ -65,42 +42,6 @@ export function version(root = source) {
     "npm version",
   );
   return cargo;
-}
-
-function build(expectedName = native) {
-  const [host] = targets("native");
-  assert.equal(host.name, expectedName, "Wrong build runner");
-  assert.equal(
-    /^(aarch64|arm64)$/i.test(machine())
-      ? "arm64"
-      : /^(x86_64|amd64)$/i.test(machine())
-        ? "x64"
-        : machine(),
-    host.arch,
-    "Wrong build machine",
-  );
-  console.log(
-    host,
-    version(),
-    release(),
-    machine(),
-    process.env.GITHUB_SHA ?? "local",
-  );
-  const cwd = join(source, "daemon");
-  execFileSync("rustc", ["-Vv"], { cwd, stdio: "inherit" });
-  const env = { ...process.env };
-  if (host.platform === "win32")
-    env.RUSTFLAGS = "-C target-feature=+crt-static";
-  execFileSync(
-    "cargo",
-    ["build", "--release", "--locked", "--target", host.target],
-    { cwd, env, stdio: "inherit" },
-  );
-  mkdirSync(join(source, "bin", host.name), { recursive: true });
-  copyFileSync(
-    join(cwd, "target", host.target, "release", host.path.split("/").at(-1)),
-    join(source, host.path),
-  );
 }
 
 // Check the file format and machine type before trusting filenames or digests.
@@ -285,7 +226,7 @@ if (
       console.log(JSON.stringify(targets(scope)));
       break;
     case "build":
-      build(scope);
+      build(source, version(), scope);
       break;
     case "pack":
       pack(scope, arg);

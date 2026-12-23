@@ -649,6 +649,12 @@ export async function runOhbabyCli(
   io: RunOhbabyCliIo = {},
   dependencies: RunOhbabyCliDependencies = {},
 ): Promise<number> {
+  // The desktop launcher hands off its key once. Consume it before loading
+  // project configuration or creating any workers, tools or child processes.
+  const desktop = process.env.OHBABY_DESKTOP === "1";
+  const desktopKey = process.env.OHBABY_DESKTOP_KEY;
+  delete process.env.OHBABY_DESKTOP;
+  delete process.env.OHBABY_DESKTOP_KEY;
   const stderr = io.stderr ?? process.stderr;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
@@ -787,8 +793,15 @@ export async function runOhbabyCli(
           },
         }),
     async startDaemonServer(options) {
+      if (
+        desktop !== (desktopKey !== undefined) ||
+        (desktop && !desktopKey?.trim())
+      ) {
+        throw new CliUsageError("Invalid ohbaby desktop launch credentials.");
+      }
       const server = await startDaemonServer({
         ...options,
+        ...(desktop ? { desktopKey } : {}),
         beforeBackendStart: async () => {
           await initializeProxy();
         },

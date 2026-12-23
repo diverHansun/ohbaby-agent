@@ -18,6 +18,7 @@ export function shellLaunchCandidates(
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
   };
+  delete env.ELECTRON_RUN_AS_NODE;
   const utf8 = platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8";
   const effectiveLocale = [env.LC_ALL, env.LC_CTYPE, env.LANG].find(Boolean);
   if (!effectiveLocale || !/utf-?8/i.test(effectiveLocale)) {

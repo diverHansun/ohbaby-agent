@@ -145,6 +145,7 @@ export interface DaemonHttpServerOptions {
   readonly permissionRouter?: PermissionRouter;
   readonly scopeRoot?: string;
   readonly webAssetsDir?: string;
+  readonly desktopKey?: string;
 }
 
 export type WorkspaceBackend = UiBackendClient &
@@ -307,6 +308,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
               issueSshToken: localManagement
                 ? (): string | undefined => this.ssh.issue()
                 : undefined,
+              desktopKey: this.options.desktopKey,
               directory: this.options.webAssetsDir,
               ...(scopeKey === undefined
                 ? {}
@@ -1584,5 +1586,6 @@ export function createDaemonHttpServer(
     port: options.port ?? DEFAULT_PORT,
     scopeRoot: options.scopeRoot,
     webAssetsDir: options.webAssetsDir,
+    desktopKey: options.desktopKey,
   });
 }

@@ -1,0 +1,101 @@
+"use strict";
+const { app, BrowserWindow, shell } = require("electron");
+const { join } = require("node:path");
+const { createBrowserHost } = require("./browser.cjs");
+const { allowedUrl } = require("./browser-policy.cjs");
+
+function createWindow(runtime, profile) {
+  const root = new URL(runtime.url);
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 780,
+    minHeight: 520,
+    title: "ohbaby",
+    icon: app.isPackaged
+      ? join(process.resourcesPath, "lychee-logo.png")
+      : join(__dirname, "../../../assets/images/lychee-logo.png"),
+    backgroundColor: "#fafafa",
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      additionalArguments: ["--ohbaby-origin=" + root.origin],
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      navigateOnDragDrop: false,
+    },
+  });
+  const wc = win.webContents;
+  // Only the trusted shell can bootstrap a desktop daemon. The browser
+  // views use a different session and never receive this per-launch key.
+  const requests = wc.session.webRequest;
+  requests.onBeforeSendHeaders({ urls: ["http://*/*"] }, (details, reply) => {
+    const { requestHeaders, webContentsId, url, method } = details;
+    const target = new URL(url);
+    if (
+      webContentsId === wc.id &&
+      method === "GET" &&
+      target.origin === root.origin &&
+      (target.pathname === "/" ||
+        target.pathname.startsWith("/assets/") ||
+        target.pathname === "/favicon.svg")
+    ) {
+      requestHeaders["x-ohbaby-desktop-key"] = runtime.desktopKey;
+    }
+    reply({ requestHeaders });
+  });
+  win.once("closed", () => {
+    requests.onBeforeRequest(null);
+    requests.onBeforeSendHeaders(null);
+  });
+  const host = createBrowserHost(win, profile, root);
+  const isHome = (url) => {
+    const target = URL.parse(url);
+    return target?.origin === root.origin && target.pathname === "/";
+  };
+  const openExternal = (value) => {
+    const url = allowedUrl(value, root);
+    if (url)
+      void shell
+        .openExternal(url)
+        .catch(() => console.warn("Unable to open external link."));
+  };
+  wc.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: "deny" };
+  });
+  wc.on("will-navigate", (event) => {
+    if (isHome(event.url)) return;
+    event.preventDefault();
+    openExternal(event.url);
+  });
+  wc.on("will-redirect", (event) => {
+    if (event.isMainFrame && !isHome(event.url)) event.preventDefault();
+  });
+  requests.onBeforeRequest(
+    { urls: ["<all_urls>"], types: ["mainFrame"] },
+    ({ url }, reply) => {
+      if (!isHome(url)) return reply({ cancel: true });
+      runtime.assertTrusted().then(
+        () => reply({}),
+        () => reply({ cancel: true }),
+      );
+    },
+  );
+  wc.ipc.on("browser:request", (event, ...args) => {
+    if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return;
+    host.handle(...args);
+  });
+  wc.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) host.dispose();
+  });
+  wc.on("render-process-gone", () => host.dispose());
+  win.on("closed", () => host.dispose());
+  win.once("ready-to-show", () => win.show());
+  return win;
+}
+
+module.exports = { createWindow };

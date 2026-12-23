@@ -1,0 +1,24 @@
+{
+  "name": "ohbaby-desktop",
+  "version": "0.1.25",
+  "desktopName": "ohbaby-desktop.desktop",
+  "productName": "ohbaby",
+  "author": "ohbaby-agent contributors",
+  "homepage": "https://github.com/diverHansun/ohbaby-agent",
+  "license": "MIT",
+  "private": true,
+  "description": "Desktop host for the local ohbaby Web UI",
+  "main": "src/main.cjs",
+  "scripts": {
+    "stage": "node scripts/stage.mjs",
+    "dist": "pnpm stage && electron-builder --config electron-builder.config.cjs --publish never",
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "smoke": "electron test/smoke.cjs",
+    "test:shared": "electron test/shared.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.15.3"
+  }
+}

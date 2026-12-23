@@ -1,5 +1,9 @@
 # App 打包
 
+2026-12-23 更新。v0.1.25 计划同时提供 macOS ARM64、Windows x64 和 Ubuntu 安装包。Linux 构建包含 x64 和 ARM64。首版先提供手动下载，macOS 使用本地临时签名，暂不公证，Windows 暂无发布者签名。运行时与验收步骤见[桌面打包说明](../../../apps/ohbaby-desktop/README.md#构建安装包)。下方旧文档中的 SEA、签名和更新安排保留作历史记录。
+
+2026-12-21 更新：调试顺序调整为先 Windows、后 macOS。第一阶段在桌面版右栏加入手动浏览器，保留未来按标签授权给 Agent 的接口。见[运行说明](../../../apps/ohbaby-desktop/README.md)和[浏览器调研](improve-1/01-browser-research.md)。原讨论中关于 macOS 先行、第一版桌面桥仅选目录的内容保留作历史记录。
+
 本议题于 2026-11-21 开启，讨论 App 端的桌面框架、后端运行方式、签名公证、自动更新，以及桌面应用特有的问题（如 macOS 环境变量）。
 
 多客户端共存和版本策略放在姊妹议题 [App 端前置：多客户端与版本](../2026-11-21-app-multi-client/README.md)，本议题以它的结论为前提。
@@ -20,5 +24,5 @@
 
 | 议题 | 关系 |
 |---|---|
-| [App 端前置：多客户端与版本](../2026-11-21-app-multi-client/README.md) | 前提：Web 和 App 共用 daemon；CLI 和 App 各带运行时，但同版本发布、共用数据 |
+| [App 端前置：多客户端与版本](../2026-11-21-app-multi-client/README.md) | Web 和 App 轮流使用唯一的 daemon，共用配置与数据。TUI 可与任一端并用。 |
 | [脚本安装](../2026-11-17-script-install/README.md) | 那边把单文件可执行文件（Node SEA）留给 App 适配，本议题负责做出来 |

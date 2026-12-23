@@ -1,6 +1,6 @@
 {
   "name": "ohbaby-agent-workspace",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "description": "Workspace for the ohbaby CLI, web UI, runtime, LLM clients, server, and SDK",
   "private": true,
   "type": "module",
@@ -9,7 +9,13 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "release:patch": "node scripts/release-patch.mjs",
     "dev": "pnpm -r --filter \"ohbaby-cli^...\" --sort build && pnpm --filter ohbaby-cli dev",
+    "desktop:dist": "pnpm --filter ohbaby-cli build && pnpm --filter ohbaby-desktop dist",
+    "desktop:dev": "pnpm --filter ohbaby-cli build && pnpm desktop:start",
+    "desktop:start": "pnpm --filter ohbaby-desktop start",
+    "desktop:test": "pnpm --filter ohbaby-desktop test",
+    "desktop:e2e": "pnpm --filter ohbaby-desktop smoke && pnpm --filter ohbaby-desktop test:shared",
     "dev:inspect": "pnpm --filter ohbaby-agent dev:inspect",
     "start": "pnpm --filter ohbaby-cli start",
     "build": "pnpm -r --workspace-concurrency=1 --filter \"./packages/**\" --filter \"./apps/**\" --filter \"!ohbaby-cli\" --sort build && pnpm --filter ohbaby-cli build:package",

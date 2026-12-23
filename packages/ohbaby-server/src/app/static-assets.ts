@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 
+import { matchesSecret } from "../auth/token.js";
 import { DEFAULT_WEB_STARTUP_INTENT } from "../protocols/web/request-helpers.js";
 
 export interface WebAssetsOptions {
   readonly issueSshToken?: () => string | undefined;
   readonly allowTokenInjection?: boolean;
+  readonly desktopKey?: string;
   readonly baseUrl?: string;
   readonly directory: string;
   readonly workspaceDirectory?: string;
@@ -52,6 +54,18 @@ export async function serveWebAsset(
   if (webAssets.allowTokenInjection === false) {
     return new Response("Web assets require a loopback host", {
       status: 403,
+    });
+  }
+  if (
+    webAssets.desktopKey !== undefined &&
+    !matchesSecret(
+      context.req.header("x-ohbaby-desktop-key"),
+      webAssets.desktopKey,
+    )
+  ) {
+    return new Response("Close the ohbaby desktop app before starting Web.", {
+      status: 403,
+      headers: { "cache-control": "no-store" },
     });
   }
 
@@ -122,9 +136,11 @@ export async function serveWebAsset(
 
   return new Response(body, {
     headers: {
-      "cache-control": contentType.startsWith("text/html")
-        ? "no-store"
-        : "public, max-age=31536000, immutable",
+      "cache-control":
+        webAssets.desktopKey !== undefined ||
+        contentType.startsWith("text/html")
+          ? "no-store"
+          : "public, max-age=31536000, immutable",
       "content-type": contentType,
     },
     status: 200,

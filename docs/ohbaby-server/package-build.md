@@ -237,7 +237,7 @@ ohbaby --remote-port 4096
 
 ## 7. npm 发布顺序
 
-用户只安装 `ohbaby-cli`。发布者需要准备五个同步升版的 JS 包和一个独立版本的 Rust 执行器包。
+用户只安装 `ohbaby-cli`。发布者需要准备五个同步升版的 JS 包。桌面版与它们同号。Rust 执行器按需采用当期产品版本，未升版时沿用上次发布的原包。
 
 1. 确认 `ohbaby-exec` 的指定版本在目标 registry 可用。首次发布或更换执行器时，先完成[四平台发布与校验](../plans/2026-12-22-ohbaby-exec-release.md#从四平台候选包发布到-npm)。可复用已经发布并核验过的相同产物。
 2. 发布 `ohbaby-sdk` 和 `ohbaby-llm`，两者可以并行。
