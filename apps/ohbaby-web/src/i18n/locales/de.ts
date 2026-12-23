@@ -810,7 +810,7 @@ export const de = {
   "session.dropOne": "{count} Nachricht in der Warteschlange wird entfernt",
   "session.editInvalid": "Diese Nachricht kann nicht mehr bearbeitet werden",
   "session.expired":
-    "Dieses Zurückspulen kann nicht mehr rückgängig gemacht werden.",
+    "Dieses Zurücksetzen kann nicht mehr rückgängig gemacht werden.",
   "session.failed": "Wiederherstellung fehlgeschlagen",
   "session.forget": "Ausstehende Übermittlung verwerfen",
   "session.forgetHint":

@@ -7,6 +7,7 @@ import {
   dictionaries,
   initializeLanguage,
   LanguageProvider,
+  plural,
   t,
   useI18n,
   type MessageKey,
@@ -40,15 +41,31 @@ it("keeps complete catalogs, matching placeholders and technical terms", () => {
       const original = dictionaries.en[key];
       if (!value.trim() || names(value).join() !== names(original).join())
         issues.push(language + " " + key + " missing text or parameter");
-      for (const term of original.match(
-        /\b(?:Agent|Subagent|Skill|Token|Provider|Prompt|Hook|MCP|SSH|API|SDK|CLI|TUI|URL|ohbaby)\b/g,
-      ) ?? []) {
+      for (const [, term] of original.matchAll(
+        /\b(Agent|Subagent|Skill|Token|Provider|Prompt|Hook|MCP|SSH|API|SDK|CLI|TUI|URL|ohbaby)s?\b/g,
+      )) {
         if (!value.includes(term))
           issues.push(language + " " + key + " dropped " + term);
       }
     }
   }
   expect(issues).toEqual([]);
+});
+
+it("uses the selected language for plurals and preserves inserted raw text", () => {
+  for (const [language, zero, one] of [
+    ["pt-BR", "one", "one"],
+    ["de", "other", "one"],
+    ["zh-Hans", "other", "other"],
+  ] as const) {
+    localStorage.setItem("ohbaby.language", language);
+    initializeLanguage();
+    expect(plural(0)).toBe(zero);
+    expect(plural(1)).toBe(one);
+    expect(plural(2)).toBe("other");
+    const detail = "401 Unauthorized\n$& {detail} <b>Input</b>";
+    expect(t("session.detail", { detail })).toContain(detail);
+  }
 });
 
 function Probe(): React.ReactElement {
