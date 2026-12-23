@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { ArrowLeft, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useEffect, useId, useLayoutEffect, useRef } from "react";
@@ -7,6 +8,7 @@ import { focusableIn, trapTab } from "../shared/focus-trap.js";
 import { IconButton } from "../shared/IconButton.js";
 import { isPhoneViewport } from "../shared/viewport.js";
 import type { SshApi } from "../../runtime/index.js";
+import { GeneralSection } from "./GeneralSection.js";
 import { AboutSection } from "./AboutSection.js";
 import {
   ArchivedSection,
@@ -18,7 +20,7 @@ import { MemorySection } from "./MemorySection.js";
 import { ModelsSection } from "./ModelsSection.js";
 import { SearchSection } from "./SearchSection.js";
 import { SkillsSection } from "./SkillsSection.js";
-import { SETTINGS_SECTIONS, type SettingsSection } from "./sections.js";
+import { sectionLabel, type SettingsSection } from "./sections.js";
 import { SettingsNav } from "./SettingsNav.js";
 import type { SettingsDialogState } from "./useSettingsDialog.js";
 
@@ -38,6 +40,7 @@ export function SettingsDialog(props: {
   readonly onSelectSection: (section: SettingsSection) => void;
   readonly onShowNav: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { state } = props;
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
@@ -102,9 +105,7 @@ export function SettingsDialog(props: {
       previous.focus({ preventScroll: true });
   }, [state.open]);
 
-  const label =
-    SETTINGS_SECTIONS.find((section) => section.id === state.section)?.label ??
-    "Settings";
+  const label = sectionLabel(state.section, t);
 
   return createPortal(
     <div className="ohb-settings-layer" hidden={!state.open}>
@@ -130,18 +131,20 @@ export function SettingsDialog(props: {
       >
         <header className="ohb-settings-header">
           <IconButton
-            label="All settings"
+            label={t("settings.all")}
             className="ohb-settings-back"
             onClick={props.onShowNav}
           >
             <ArrowLeft aria-hidden="true" size={16} />
           </IconButton>
           <h1 id={titleId}>
-            <span className="ohb-settings-title-root">Settings</span>
+            <span className="ohb-settings-title-root">
+              {t("settings.title")}
+            </span>
             <span className="ohb-settings-title-section">{label}</span>
           </h1>
           <IconButton
-            label="Close settings"
+            label={t("settings.close")}
             className="ohb-settings-close"
             onClick={props.onClose}
           >
@@ -179,6 +182,8 @@ function Section(props: {
 }): ReactElement {
   const { settings, visible } = props;
   switch (props.section) {
+    case "general":
+      return <GeneralSection />;
     case "models":
       return <ModelsSection settings={settings} visible={visible} />;
     case "memory":

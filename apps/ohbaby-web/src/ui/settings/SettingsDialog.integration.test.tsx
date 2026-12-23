@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { initializeLanguage, languageNames } from "../../i18n/index.js";
 import { createMockRuntime } from "../../dev/mock-runtime.js";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import { selectSettings, settingsKey } from "../../store/settings-cache.js";
@@ -22,6 +23,7 @@ afterEach(() => {
   document.body.replaceChildren();
   localStorage.clear();
   sessionStorage.clear();
+  initializeLanguage();
 });
 
 function mount(runtime: OhbabyWebRuntime): HTMLElement {
@@ -170,6 +172,44 @@ async function openSettings(
 }
 
 describe("settings dialog", () => {
+  it("switches languages in place and keeps the preference local", async () => {
+    const runtime = createMockRuntime("settings");
+    const container = mount(runtime);
+    await openSettings(container);
+    await click(button(dialog(), "General"));
+    const selector = present(
+      dialog().querySelector<HTMLSelectElement>("select"),
+    );
+    expect(selector.value).toBe("system");
+    expect(optionTexts(selector)).toEqual([
+      "System default",
+      ...Object.values(languageNames),
+    ]);
+    selector.focus();
+    for (const locale of Object.keys(languageNames)) {
+      await change(selector, locale);
+      expect(document.activeElement).toBe(selector);
+      expect(document.documentElement.lang).toBe(locale);
+      expect(localStorage.getItem("ohbaby.language")).toBe(locale);
+      if (locale === "zh-Hans") {
+        expect(dialog().querySelector(".ohb-field-label")?.textContent).toBe(
+          "语言",
+        );
+        expect(
+          dialog().querySelector(".ohb-settings-nav")?.textContent,
+        ).toContain("模型");
+        expect(
+          dialog()
+            .querySelector(".ohb-settings-close")
+            ?.getAttribute("aria-label"),
+        ).toBe("关闭设置");
+      }
+    }
+    await change(selector, "system");
+    expect(selector.value).toBe("system");
+    expect(document.documentElement.lang).toBe("en");
+  });
+
   it("opens from the gear, keeps the URL, closes on Escape and returns focus", async () => {
     const runtime = createMockRuntime("settings");
     const container = mount(runtime);
@@ -180,6 +220,7 @@ describe("settings dialog", () => {
       ...dialog().querySelectorAll<HTMLButtonElement>(".ohb-settings-nav-item"),
     ].map((item) => item.textContent.trim());
     expect(nav).toEqual([
+      "General",
       "Models",
       "Memory",
       "MCP",

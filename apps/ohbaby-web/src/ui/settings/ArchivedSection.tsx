@@ -1,3 +1,4 @@
+import { t as translate, useI18n } from "../../i18n/index.js";
 import { Archive, Trash2 } from "lucide-react";
 import {
   SESSION_NOT_ARCHIVED_ERROR_CODE,
@@ -5,6 +6,7 @@ import {
 } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import {
+  useMemo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -40,11 +42,6 @@ const LOADING_DELAY_MS = 300;
 /** How long a restored or deleted row takes to leave the list. */
 const LEAVE_MS = 320;
 
-const ABSOLUTE_TIME = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
 interface ListState {
   readonly status: "loading" | "ready" | "error";
   readonly rows: readonly UiGlobalSession[];
@@ -69,7 +66,7 @@ const INITIAL: ListState = {
 };
 
 function titleOf(session: UiGlobalSession): string {
-  return session.title.trim() || "Untitled session";
+  return session.title.trim() || translate("settings.untitled");
 }
 
 function rowElement(
@@ -98,6 +95,15 @@ export function ArchivedSection(props: {
   readonly archive: ArchivedSessionsApi;
   readonly visible: boolean;
 }): ReactElement {
+  const { t, locale } = useI18n();
+  const absoluteTime = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    [locale],
+  );
   const { archive, visible } = props;
   const [list, setList] = useState<ListState>(INITIAL);
   const [rowStates, setRowStates] = useState<
@@ -253,13 +259,15 @@ export function ArchivedSection(props: {
     setRow(session.id, { busy: true });
     try {
       await archive.unarchiveSession(session.id);
-      setAnnouncement(`Restored “${titleOf(session)}”.`);
+      setAnnouncement(t("settings.restored", { title: titleOf(session) }));
       removeRow(session.id);
     } catch (error) {
       if (alreadyGone(error)) removeRow(session.id);
       else
         setRow(session.id, {
-          error: `Couldn't restore. ${readableError(errorText(error))}`,
+          error: t("settings.restoreError", {
+            error: readableError(errorText(error)),
+          }),
         });
     }
   };
@@ -267,7 +275,7 @@ export function ArchivedSection(props: {
   const deleteConfirmed = async (session: UiGlobalSession): Promise<void> => {
     try {
       await archive.deleteSession(session.id);
-      setAnnouncement(`Deleted “${titleOf(session)}”.`);
+      setAnnouncement(t("settings.deleted", { title: titleOf(session) }));
     } catch (error) {
       if (!alreadyGone(error)) throw error;
     }
@@ -284,18 +292,15 @@ export function ArchivedSection(props: {
     <section
       ref={sectionRef}
       className="ohb-settings-section ohb-archived"
-      aria-label="Archived"
+      aria-label={t("settings.archived")}
       tabIndex={-1}
     >
-      <SectionHeader title="Archived" />
-      <p className="ohb-settings-lede">
-        Archived chats are hidden from the sidebar. Restore one to pick it up
-        where you left off, or delete it for good.
-      </p>
+      <SectionHeader title={t("settings.archived")} />
+      <p className="ohb-settings-lede">{t("settings.archivedHint")}</p>
       {list.status === "error" ? (
         <p className="ohb-settings-status is-error" role="alert">
           <span>
-            Couldn&apos;t load archived chats.{" "}
+            {t("settings.archiveFailed")}{" "}
             <span className="ohb-settings-status-detail">{list.error}</span>
           </span>
           <button
@@ -305,19 +310,21 @@ export function ArchivedSection(props: {
               void load();
             }}
           >
-            Retry
+            {t("common.retry")}
           </button>
         </p>
       ) : loading ? (
-        <p className="ohb-settings-status">Loading…</p>
+        <p className="ohb-settings-status">{t("common.loading")}</p>
       ) : list.status === "ready" && list.rows.length === 0 ? (
         <div className="ohb-archived-empty">
           <span className="ohb-archived-empty-icon" aria-hidden="true">
             <Archive size={18} />
           </span>
-          <p className="ohb-archived-empty-title">No archived chats</p>
+          <p className="ohb-archived-empty-title">
+            {t("settings.emptyArchive")}
+          </p>
           <p className="ohb-archived-empty-hint">
-            Chats you archive from the sidebar show up here.
+            {t("settings.emptyArchiveHint")}
           </p>
         </div>
       ) : null}
@@ -350,7 +357,9 @@ export function ArchivedSection(props: {
                             : (directory ?? undefined)
                         }
                       >
-                        {directory ? workspaceLabel(directory) : "No workspace"}
+                        {directory
+                          ? workspaceLabel(directory)
+                          : t("settings.noWorkspace")}
                         {remote ? (
                           <span className="ohb-device-name">
                             {remote.label}
@@ -363,17 +372,19 @@ export function ArchivedSection(props: {
                         title={
                           Number.isNaN(archivedAt)
                             ? undefined
-                            : ABSOLUTE_TIME.format(archivedAt)
+                            : absoluteTime.format(archivedAt)
                         }
                       >
-                        Archived {age === "now" ? "just now" : `${age} ago`}
+                        {age === t("sidebar.now")
+                          ? t("settings.archivedNow")
+                          : t("settings.archivedAgo", { age })}
                       </time>
                     </>
                   }
                   control={
                     <>
                       <IconButton
-                        label={`Delete “${title}”`}
+                        label={t("settings.deleteChat", { title })}
                         className="ohb-archived-delete"
                         disabled={row?.busy}
                         onClick={() => {
@@ -385,7 +396,7 @@ export function ArchivedSection(props: {
                       <button
                         type="button"
                         className="ohb-archived-restore"
-                        aria-label={`Restore “${title}”`}
+                        aria-label={t("settings.restoreChat", { title })}
                         aria-busy={row?.busy}
                         disabled={row?.busy}
                         onClick={() => {
@@ -393,9 +404,9 @@ export function ArchivedSection(props: {
                         }}
                       >
                         {row?.busy ? (
-                          <Spinner size={11} label="Restoring" />
+                          <Spinner size={11} label={t("settings.restoring")} />
                         ) : null}
-                        Restore
+                        {t("settings.restore")}
                       </button>
                     </>
                   }
@@ -421,12 +432,14 @@ export function ArchivedSection(props: {
               void loadMore();
             }}
           >
-            {list.loadingMore ? <Spinner size={11} label="Loading" /> : null}
-            Show more
+            {list.loadingMore ? (
+              <Spinner size={11} label={t("settings.loading")} />
+            ) : null}
+            {t("settings.showMore")}
           </button>
           {list.moreError ? (
             <p className="ohb-settings-row-error" role="alert">
-              Couldn&apos;t load more. {list.moreError}
+              {t("settings.moreError")} {list.moreError}
             </p>
           ) : null}
         </div>

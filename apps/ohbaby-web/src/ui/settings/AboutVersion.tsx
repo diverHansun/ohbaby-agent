@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { type ReactElement, useEffect, useState } from "react";
 import { CopyButton } from "../shared/CopyButton.js";
 import { SettingsRow } from "../shared/SettingsRow.js";
@@ -17,6 +18,7 @@ export function AboutVersion(props: {
   readonly version: string | undefined;
   readonly visible: boolean;
 }): ReactElement | null {
+  const { t } = useI18n();
   const state = useDesktopUpdate();
   const [check, setCheck] = useState<"none" | "asked" | "failed">("none");
   const cliVersion = useCliVersion(props.visible);
@@ -30,9 +32,9 @@ export function AboutVersion(props: {
     !state || checking || check === "none"
       ? undefined
       : check === "failed" || state.status === "error"
-        ? (state.message ?? "Couldn't check for updates. Try again later.")
+        ? (state.message ?? t("settings.checkFailed"))
         : state.status === "idle"
-          ? (state.message ?? "You're up to date.")
+          ? (state.message ?? t("settings.upToDate"))
           : undefined;
   const runCheck = (): void => {
     setCheck("none");
@@ -51,7 +53,7 @@ export function AboutVersion(props: {
   return (
     <>
       <SettingsRow
-        label="Version"
+        label={t("settings.version")}
         description={
           note === undefined ? undefined : <span role="status">{note}</span>
         }
@@ -65,12 +67,16 @@ export function AboutVersion(props: {
                 disabled={checking}
                 onClick={offer ? openUpdateWindow : runCheck}
               >
-                {checking ? "Checking…" : (offer ?? "Check for updates")}
+                {checking
+                  ? t("settings.checking")
+                  : (offer ?? t("settings.checkUpdate"))}
               </button>
             ) : null}
             <CopyButton
-              label="Copy Version"
-              copiedLabel="Version copied"
+              label={t("settings.copy", { label: t("settings.version") })}
+              copiedLabel={t("settings.copied", {
+                label: t("settings.version"),
+              })}
               text={version}
             />
           </>
@@ -109,17 +115,25 @@ function CliNote(props: {
   readonly appVersion: string;
   readonly cliVersion: string;
 }): ReactElement | null {
+  const { t } = useI18n();
   const order = compareVersions(props.cliVersion, props.appVersion);
   if (order === null || order === 0) return null;
+  const [start, end] = t("settings.quitUpdate", { command: "{command}" }).split(
+    "{command}",
+  );
   return (
     <p className="ohb-about-cli" role="note">
-      <strong>Your terminal uses ohbaby {props.cliVersion}</strong>
+      <strong>
+        {t("settings.terminalVersion", { version: props.cliVersion })}
+      </strong>
       {order < 0 ? (
         <>
-          Quit the app, then run <code>ohbaby update</code>.
+          {start}
+          <code>ohbaby update</code>
+          {end}
         </>
       ) : (
-        "It's newer than the app. Check for updates to bring the app up to date."
+        t("settings.cliNewer")
       )}
     </p>
   );

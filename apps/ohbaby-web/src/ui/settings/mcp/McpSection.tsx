@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import { ChevronRight } from "lucide-react";
 import type { ReactElement } from "react";
 import { useState } from "react";
@@ -19,6 +20,7 @@ export function McpSection(props: {
   readonly settings: SettingsLayer;
   readonly visible: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const servers = useSettingsResource(
     props.settings,
     "mcpServers",
@@ -60,25 +62,25 @@ export function McpSection(props: {
             onClick={refresh}
           >
             {refreshing ? <Spinner size={12} /> : null}
-            Refresh
+            {t("settings.mcp.refresh")}
           </button>
         }
       />
       <SectionStatus
         resource={servers}
-        failure="Couldn't read the MCP config."
+        failure={t("settings.mcp.configFailed")}
         empty={
           rows.length === 0 &&
           ((!statusPending && status.status !== "error") ||
             props.settings.directory === null)
-            ? "No MCP servers."
+            ? t("settings.mcp.none")
             : undefined
         }
       />
       {servers.data && status.status === "error" ? (
         <SectionStatus
           resource={status}
-          failure="Couldn't read the connection status."
+          failure={t("settings.mcp.statusFailed")}
         />
       ) : null}
       {rows.map((row) => {
@@ -101,7 +103,7 @@ export function McpSection(props: {
                 // The status column stays empty while the first read runs.
                 row.status === "unknown" && statusPending ? (
                   statusLoading ? (
-                    <Spinner size={12} label="Reading status" />
+                    <Spinner size={12} label={t("settings.mcp.reading")} />
                   ) : undefined
                 ) : (
                   <span

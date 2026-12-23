@@ -1,3 +1,4 @@
+import { t, plural, getLocale } from "../../../i18n/index.js";
 import type {
   UiSettingsGlobalMcpServer,
   UiSettingsMcpServer,
@@ -56,14 +57,19 @@ export function mcpStatusText(row: McpServerRow): string {
   switch (row.status) {
     case "connected": {
       const count = row.live?.toolCount ?? 0;
-      return `${String(count)} ${count === 1 ? "tool" : "tools"}`;
+      return t(
+        plural(count) === "one"
+          ? "settings.mcp.toolOne"
+          : "settings.mcp.toolMany",
+        { count },
+      );
     }
     case "failed":
-      return "Failed";
+      return t("settings.mcp.failed");
     case "off":
-      return "Off";
+      return t("settings.off");
     case "not-connected":
-      return "Not connected";
+      return t("settings.mcp.disconnected");
     case "unknown":
       return "—";
   }
@@ -109,12 +115,12 @@ function shellWord(word: string): string {
 
 /** Milliseconds as seconds: 60000 → `60 s`, 1500 → `1.5 s`. */
 export function timeoutLabel(ms: number): string {
-  return `${String(Number((ms / 1000).toFixed(2)))} s`;
+  return `${(ms / 1000).toLocaleString(getLocale(), { maximumFractionDigits: 2, useGrouping: false })} s`;
 }
 
 /** What `trust` means for tool calls (`requireExplicitApproval: !trust`). */
 export function approvalLabel(trust: boolean): string {
-  return trust ? "Follows permission mode" : "Ask every time";
+  return trust ? t("settings.mcp.follows") : t("settings.mcp.alwaysAsk");
 }
 
 /**

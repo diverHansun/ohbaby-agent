@@ -1,3 +1,4 @@
+import { useI18n, t as translate } from "../../i18n/index.js";
 import { ChevronRight } from "lucide-react";
 import type { UiSettingsSkill } from "ohbaby-sdk";
 import type { ReactElement } from "react";
@@ -7,23 +8,26 @@ import { SettingsRow } from "../shared/SettingsRow.js";
 import { SectionHeader, SectionStatus } from "./SectionFrame.js";
 import { useSettingsResource } from "./useSettingsResource.js";
 
-const SOURCES: Readonly<Record<UiSettingsSkill["source"], string>> = {
-  "user-native": "ohbaby",
-  "claude-compatible": "Claude",
-  "agents-compatible": "Agents",
-  "codex-home": "Codex",
-  plugin: "Plugins",
-  "project-native": "Project",
-};
+function sources(): Readonly<Record<UiSettingsSkill["source"], string>> {
+  return {
+    "user-native": "ohbaby",
+    "claude-compatible": "Claude",
+    "agents-compatible": "Agents",
+    "codex-home": "Codex",
+    plugin: translate("settings.plugins"),
+    "project-native": translate("settings.project"),
+  };
+}
 
 /** Global (user-scope) skills only, grouped by source (D13). */
 export function globalSkillGroups(
   skills: readonly UiSettingsSkill[],
 ): { readonly source: string; readonly skills: UiSettingsSkill[] }[] {
+  const labels = sources();
   const groups = new Map<string, UiSettingsSkill[]>();
   for (const skill of skills) {
     if (skill.scope !== "user") continue;
-    const label = SOURCES[skill.source];
+    const label = labels[skill.source];
     const group = groups.get(label);
     if (group) group.push(skill);
     else groups.set(label, [skill]);
@@ -36,6 +40,7 @@ export function SkillsSection(props: {
   readonly settings: SettingsLayer;
   readonly visible: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const resource = useSettingsResource(props.settings, "skills", props.visible);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const groups = resource.data ? globalSkillGroups(resource.data) : [];
@@ -45,7 +50,9 @@ export function SkillsSection(props: {
       <SectionStatus
         resource={resource}
         empty={
-          resource.data && groups.length === 0 ? "No skills found." : undefined
+          resource.data && groups.length === 0
+            ? t("settings.noSkills")
+            : undefined
         }
       />
       {groups.map((group) => (

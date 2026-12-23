@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import { useEffect, useRef } from "react";
 import type { SecretChange } from "./secret.js";
@@ -17,6 +18,7 @@ export function SecretField(props: {
   readonly invalid?: boolean;
   readonly describedBy?: string;
 }): ReactElement {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
   const focusOnEdit = useRef(false);
   const editing = typeof props.value === "object";
@@ -41,7 +43,11 @@ export function SecretField(props: {
           type="password"
           autoComplete="off"
           spellCheck={false}
-          placeholder={props.configured ? "New key" : "Paste a key"}
+          placeholder={
+            props.configured
+              ? t("settings.secret.new")
+              : t("settings.secret.paste")
+          }
           aria-invalid={props.invalid ? true : undefined}
           aria-describedby={props.describedBy}
           value={text}
@@ -57,7 +63,7 @@ export function SecretField(props: {
               props.onChange("keep");
             }}
           >
-            Cancel
+            {t("common.cancel")}
           </button>
         )}
       </span>
@@ -70,7 +76,9 @@ export function SecretField(props: {
         id={props.id}
         className={`ohb-secret-state${shownConfigured ? "" : " is-empty"}`}
       >
-        {shownConfigured ? "Configured" : "Not set"}
+        {shownConfigured
+          ? t("settings.secret.configured")
+          : t("settings.secret.notSet")}
       </span>
       {props.value === "clear" ? (
         <button
@@ -80,12 +88,12 @@ export function SecretField(props: {
             props.onChange("keep");
           }}
         >
-          Undo
+          {t("settings.secret.undo")}
         </button>
       ) : props.configured ? (
         <>
           <button type="button" className="ohb-text-button" onClick={replace}>
-            Replace
+            {t("settings.secret.replace")}
           </button>
           <button
             type="button"
@@ -94,12 +102,12 @@ export function SecretField(props: {
               props.onChange("clear");
             }}
           >
-            Clear
+            {t("common.clear")}
           </button>
         </>
       ) : (
         <button type="button" className="ohb-text-button" onClick={replace}>
-          Add key
+          {t("settings.secret.add")}
         </button>
       )}
     </span>

@@ -1,7 +1,8 @@
+import { t as translate, useI18n, getLocale } from "../../i18n/index.js";
 import { ArrowLeft } from "lucide-react";
 import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
-  automaticTokenLimitText,
+  defaultMaxOutputTokens,
   type UiReasoningConfig,
   type UiSettingsModel,
   type UiSettingsModels,
@@ -52,7 +53,18 @@ function isUnclearable(field: ModelField): field is UnclearableField {
 }
 
 function tokens(value: number): string {
-  return `${value.toLocaleString("en-US")} tokens`;
+  return translate("settings.model.tokens", {
+    value: value.toLocaleString(getLocale()),
+  });
+}
+
+function limitPlaceholder(value: number, detected: number | undefined): string {
+  return translate(
+    value === detected
+      ? "settings.model.detectedLimit"
+      : "settings.model.defaultLimit",
+    { amount: value.toLocaleString(getLocale()) },
+  );
 }
 
 function normalizedEndpoint(value: string): string {
@@ -71,41 +83,39 @@ function detectionFailure(reason: string | undefined): string | undefined {
   )
     return undefined;
   if (reason === "authentication" || reason === "missing-credential")
-    return "Check API key.";
-  if (reason === "rate-limit") return "Rate limited. Try again.";
-  return "Detection failed. Try again.";
+    return translate("settings.model.keyError");
+  if (reason === "rate-limit") return translate("settings.model.rateLimit");
+  return translate("settings.model.detectFailed");
 }
 
 /** Repairable problems with this entry; Settings stays usable. */
 function ModelWarnings(props: {
   readonly entry: UiSettingsModel;
 }): ReactElement {
+  const { t } = useI18n();
   const { reasoningNotice, tokenBudgetIssue: issue } = props.entry;
   return (
     <>
       {reasoningNotice ? (
         <p className="ohb-settings-warning" role="status">
-          {REASONING_NOTICE[reasoningNotice]}
+          {t(REASONING_NOTICE[reasoningNotice])}
         </p>
       ) : null}
       {issue ? (
         <p className="ohb-settings-warning" role="status">
-          Max output ({tokens(issue.maxOutputTokens)}) doesn&apos;t fit the
-          context window ({tokens(issue.contextWindowTokens)}). Lower Max output
-          or correct Context window.
+          {t("settings.model.budget", {
+            output: tokens(issue.maxOutputTokens),
+            context: tokens(issue.contextWindowTokens),
+          })}
         </p>
       ) : null}
     </>
   );
 }
 
-const REASONING_NOTICE: Record<
-  NonNullable<UiSettingsModel["reasoningNotice"]>,
-  string
-> = {
-  "unsupported-anthropic-effort-cleared":
-    "Unsupported minimal effort was cleared. Using model default.",
-};
+const REASONING_NOTICE = {
+  "unsupported-anthropic-effort-cleared": "settings.model.unsupportedEffort",
+} as const;
 
 /**
  * The add and edit sub-page of Models (03 §4.7). Common fields are listed;
@@ -126,6 +136,7 @@ export function ModelEditor(props: {
   /** The entry was deleted elsewhere (`MODEL_NOT_FOUND`). */
   readonly onMissing: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { entry, settings } = props;
   const baseId = useId();
   // Keep the edit's baseline: a reread must not turn untouched old values
@@ -209,7 +220,7 @@ export function ModelEditor(props: {
           set(field, baseline[field]);
         }}
       >
-        Restore
+        {t("settings.restore")}
       </button>
     ) : undefined;
   const set = <F extends keyof ModelForm>(
@@ -255,7 +266,7 @@ export function ModelEditor(props: {
       }
       setServerErrors(
         isDaemonRequestError(error) && error.code === "VALIDATION_FAILED"
-          ? fieldErrorsFrom(error.fields, "Check the highlighted fields.")
+          ? fieldErrorsFrom(error.fields, t("settings.fieldsInvalid"))
           : { form: errorText(error) },
       );
     }
@@ -327,13 +338,13 @@ export function ModelEditor(props: {
     }
   };
   const id = (field: ModelField): string => `${baseId}-${field}`;
-  const title = entry ? entry.model : "Add model";
+  const title = entry ? entry.model : t("settings.models.add");
 
   return (
     <div className="ohb-settings-editor">
       <div className="ohb-settings-editor-header">
         <IconButton
-          label="Back to Models"
+          label={t("settings.models.back")}
           onClick={props.onBack}
           disabled={busy}
         >
@@ -346,7 +357,7 @@ export function ModelEditor(props: {
             onClick={props.onBack}
             disabled={busy}
           >
-            Models
+            {t("settings.models")}
           </button>
           <span aria-hidden="true">/</span>
           <span className="ohb-settings-crumb-current">{title}</span>
@@ -373,19 +384,23 @@ export function ModelEditor(props: {
               ))}
             </datalist>
           </FieldRow>
-          <FieldRow id={id("model")} label="Model" error={errorFor("model")}>
+          <FieldRow
+            id={id("model")}
+            label={t("settings.model.name")}
+            error={errorFor("model")}
+          >
             {input("model")}
           </FieldRow>
           <FieldRow
             id={id("baseUrl")}
-            label="Base URL"
+            label={t("settings.baseUrl")}
             error={errorFor("baseUrl")}
           >
             {input("baseUrl", { type: "url" })}
           </FieldRow>
           <FieldRow
             id={id("interfaceProvider")}
-            label="Protocol"
+            label={t("settings.model.protocol")}
             error={errorFor("interfaceProvider")}
           >
             <select
@@ -401,7 +416,7 @@ export function ModelEditor(props: {
             >
               {form.interfaceProvider === "" ? (
                 <option value="" disabled>
-                  Choose a protocol
+                  {t("settings.model.chooseProtocol")}
                 </option>
               ) : null}
               {PROTOCOLS.map((protocol) => (
@@ -413,7 +428,7 @@ export function ModelEditor(props: {
           </FieldRow>
           <FieldRow
             id={id("apiKey")}
-            label="API key"
+            label={t("settings.apiKey")}
             error={errorFor("apiKey")}
           >
             <SecretField
@@ -430,8 +445,12 @@ export function ModelEditor(props: {
               }}
             />
           </FieldRow>
-          <FieldRow id={id("label")} label="Label" error={errorFor("label")}>
-            {input("label", { placeholder: "Optional" })}
+          <FieldRow
+            id={id("label")}
+            label={t("settings.model.label")}
+            error={errorFor("label")}
+          >
+            {input("label", { placeholder: t("settings.model.optional") })}
           </FieldRow>
           {entry?.configurationComplete && control ? (
             <ReasoningRows
@@ -470,7 +489,7 @@ export function ModelEditor(props: {
           >
             <FieldRow
               id={id("apiKeyEnv")}
-              label="Key variable"
+              label={t("settings.keyVariable")}
               error={errorFor("apiKeyEnv")}
               errorAction={restore("apiKeyEnv")}
             >
@@ -478,17 +497,22 @@ export function ModelEditor(props: {
             </FieldRow>
             <FieldRow
               id={id("contextWindowTokens")}
-              label="Context window"
-              hint="tokens"
+              label={t("settings.model.context")}
+              hint={t("settings.model.unit")}
               error={errorFor("contextWindowTokens")}
             >
               {input("contextWindowTokens", {
                 type: "number",
                 // Empty means automatic; the placeholder is the value it uses.
-                placeholder: automaticTokenLimitText(
-                  "contextWindowTokens",
-                  contextEvidence,
-                ),
+                placeholder:
+                  contextEvidence?.detectedContextWindowTokens === undefined &&
+                  contextEvidence?.contextDiscovery.status === "detecting"
+                    ? t("settings.model.detecting")
+                    : limitPlaceholder(
+                        contextEvidence?.detectedContextWindowTokens ??
+                          DEFAULT_CONTEXT_WINDOW_TOKENS,
+                        contextEvidence?.detectedContextWindowTokens,
+                      ),
               })}
               {form.contextWindowTokens.trim() === "" &&
               contextEvidence &&
@@ -497,28 +521,30 @@ export function ModelEditor(props: {
               detectionFailure(contextEvidence.contextDiscovery.reason) ===
                 undefined ? (
                 <p className="ohb-field-note">
-                  No context reported. Enter your server’s context window.
+                  {t("settings.model.noContext")}
                 </p>
               ) : null}
             </FieldRow>
             <FieldRow
               id={id("maxOutputTokens")}
-              label="Max output"
-              hint="tokens per request"
+              label={t("settings.model.maxOutput")}
+              hint={t("settings.model.outputHint")}
               error={errorFor("maxOutputTokens")}
             >
               {input("maxOutputTokens", {
                 type: "number",
-                placeholder: automaticTokenLimitText("maxOutputTokens", {
-                  effectiveContextWindowTokens,
-                  detectedMaxOutputTokens:
+                placeholder: limitPlaceholder(
+                  defaultMaxOutputTokens(
+                    effectiveContextWindowTokens,
                     contextEvidence?.detectedMaxOutputTokens,
-                }),
+                  ),
+                  contextEvidence?.detectedMaxOutputTokens,
+                ),
               })}
             </FieldRow>
             <FieldRow
               id={id("promptCache")}
-              label="Prompt cache"
+              label={t("settings.model.cache")}
               error={errorFor("promptCache")}
               errorAction={restore("promptCache")}
             >
@@ -534,10 +560,10 @@ export function ModelEditor(props: {
                   touch("promptCache");
                 }}
               >
-                <option value="">Default</option>
-                <option value="auto">Auto</option>
-                <option value="enabled">Enabled</option>
-                <option value="disabled">Disabled</option>
+                <option value="">{t("settings.models.default")}</option>
+                <option value="auto">{t("status.auto")}</option>
+                <option value="enabled">{t("settings.model.enabled")}</option>
+                <option value="disabled">{t("settings.model.disabled")}</option>
               </select>
             </FieldRow>
           </MoreOptions>
@@ -551,7 +577,7 @@ export function ModelEditor(props: {
                   setConfirmDelete(true);
                 }}
               >
-                Delete
+                {t("common.delete")}
               </button>
             ) : null}
             <span className="ohb-settings-form-status" role="alert">
@@ -563,21 +589,21 @@ export function ModelEditor(props: {
               aria-busy={saving}
               disabled={!savable}
             >
-              {saving ? "Saving…" : "Save"}
+              {saving ? t("settings.saving") : t("common.save")}
             </button>
           </div>
         </fieldset>
       </form>
       {confirmDelete && entry ? (
         <ConfirmDialog
-          title={`Delete ${entry.model}?`}
+          title={t("settings.models.deleteTitle", { name: entry.model })}
           description={modelDeleteDescription(
             entry,
             props.models.models,
             props.models.active?.id,
             props.models.subagent?.id,
           )}
-          confirmLabel="Delete"
+          confirmLabel={t("common.delete")}
           danger
           busy={deleting}
           error={deleteError}
@@ -614,18 +640,19 @@ function ReasoningRows(props: {
   readonly probeError: string | null;
   readonly onProbe: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { control, entry } = props;
   const view = entry.reasoning;
   const detecting = props.probing || view.status === "detecting";
   const switchId = `${props.id}-thinking`;
   const select = control.showEffort || props.unavailable;
   const status = detecting
-    ? "Detecting…"
+    ? t("settings.model.detecting")
     : view.status === "identified"
       ? view.mode === "none"
-        ? "Not supported"
-        : "Always on"
-      : (detectionFailure(view.reason) ?? "Not detected");
+        ? t("settings.model.unsupported")
+        : t("settings.model.alwaysOn")
+      : (detectionFailure(view.reason) ?? t("settings.model.notDetected"));
   // Without known levels a saved effort is kept but not sent (D3).
   const saved = entry.reasoningDefault?.effort;
   const offered =
@@ -634,32 +661,32 @@ function ReasoningRows(props: {
     view.status !== "unknown";
   const note =
     !offered && saved !== undefined
-      ? `Saved ${saved} is inactive.`
+      ? t("settings.model.inactive", { effort: saved })
       : offered && view.reason && !detecting
-        ? "Couldn’t refresh. Using previous levels."
+        ? t("settings.model.refreshFailed")
         : null;
   const contextFailure = detecting
     ? undefined
     : detectionFailure(entry.contextDiscovery.reason);
   const contextNote =
     contextFailure && contextFailure !== status
-      ? `Context window: ${contextFailure}`
+      ? t("settings.model.contextFailure", { error: contextFailure })
       : undefined;
   const notes = [note, contextNote].filter(Boolean).join(" ");
   const detect = (
     <>
       {detecting ? (
-        <Spinner size={12} label="Detecting Reasoning Effort" />
+        <Spinner size={12} label={t("settings.model.detectEffort")} />
       ) : null}
       <button type="button" className="ohb-text-button" onClick={props.onProbe}>
-        Detect again
+        {t("settings.model.again")}
       </button>
     </>
   );
   const notesLine = notes ? <p className="ohb-field-note">{notes}</p> : null;
   const first = control.showSwitch ? "switch" : "effort";
   const effortError = props.unavailable
-    ? "Choose an available effort."
+    ? t("settings.model.chooseEffort")
     : first === "effort"
       ? props.probeError
       : null;
@@ -668,7 +695,7 @@ function ReasoningRows(props: {
       {control.showSwitch ? (
         <FieldRow
           id={switchId}
-          label="Thinking"
+          label={t("settings.model.thinking")}
           error={props.probeError ?? undefined}
         >
           <div className="ohb-thinking-row">
@@ -695,7 +722,7 @@ function ReasoningRows(props: {
       {first === "effort" || select ? (
         <FieldRow
           id={props.id}
-          label="Reasoning Effort"
+          label={t("settings.model.effort")}
           error={effortError ?? undefined}
         >
           <div className="ohb-thinking-row">
@@ -713,12 +740,14 @@ function ReasoningRows(props: {
               >
                 <option value="">
                   {view.default?.effort
-                    ? `Model default (${view.default.effort})`
-                    : "Model default"}
+                    ? t("settings.model.defaultLevel", {
+                        level: view.default.effort,
+                      })
+                    : t("settings.model.default")}
                 </option>
                 {props.unavailable ? (
                   <option value={props.effort} disabled>
-                    {props.effort} (unavailable)
+                    {props.effort} {t("settings.model.unavailable")}
                   </option>
                 ) : null}
                 {control.efforts.map((level) => (

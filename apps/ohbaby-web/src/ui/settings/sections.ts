@@ -1,35 +1,32 @@
-export type SettingsSection =
-  | "models"
-  | "memory"
-  | "mcp"
-  | "skills"
-  | "search"
-  | "connections"
-  | "archived"
-  | "about";
+import type { t } from "../../i18n/index.js";
 
-/**
- * The eight sections in navigation order (D12, archived-sessions D9, history
- * recall display F10).
- */
-export const SETTINGS_SECTIONS: readonly {
-  readonly id: SettingsSection;
-  readonly label: string;
-}[] = [
-  { id: "models", label: "Models" },
-  { id: "memory", label: "Memory" },
-  { id: "mcp", label: "MCP" },
-  { id: "skills", label: "Skills" },
-  { id: "search", label: "Web search" },
-  { id: "connections", label: "Connections" },
-  { id: "archived", label: "Archived" },
-  { id: "about", label: "About" },
-];
+export const SETTINGS_SECTIONS = [
+  "general",
+  "models",
+  "memory",
+  "mcp",
+  "skills",
+  "search",
+  "connections",
+  "archived",
+  "about",
+] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+export function sectionLabel(
+  section: SettingsSection,
+  translate: typeof t,
+): string {
+  if (section === "mcp") return "MCP";
+  if (section === "skills") return "Skills";
+  if (section === "search") return translate("settings.webSearch");
+  return translate(`settings.${section}`);
+}
 
 const STORAGE_KEY = "ohbaby.settings.section";
 
 function isSection(value: unknown): value is SettingsSection {
-  return SETTINGS_SECTIONS.some((section) => section.id === value);
+  return SETTINGS_SECTIONS.some((section) => section === value);
 }
 
 /** The section shown on the first open of a page load: last time's, else Models. */

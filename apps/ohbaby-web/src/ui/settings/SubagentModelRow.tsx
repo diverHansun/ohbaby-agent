@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiReasoningConfig, UiSettingsModels } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { useId, useState } from "react";
@@ -30,6 +31,7 @@ export function SubagentModelRow(props: {
   readonly onSetup: (id: string) => void;
   readonly onMissing: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { models } = props;
   const baseId = useId();
   const subagent = models.subagent;
@@ -65,7 +67,9 @@ export function SubagentModelRow(props: {
           return;
         }
       }
-      setError(`Couldn't change the subagent model. ${errorText(failure)}`);
+      setError(
+        t("settings.subagent.saveFailed", { error: errorText(failure) }),
+      );
     } finally {
       setPending(null);
     }
@@ -107,19 +111,19 @@ export function SubagentModelRow(props: {
           {control.showSwitch ? (
             <>
               <label className="ohb-subagent-thinking" htmlFor={switchId}>
-                Thinking
+                {t("settings.model.thinking")}
               </label>
               <button
                 id={switchId}
                 type="button"
                 role="switch"
                 className="ohb-switch"
-                aria-label="Subagent Thinking"
+                aria-label={t("settings.subagent.thinking")}
                 aria-checked={control.thinkingOn}
                 aria-disabled={busy ? true : undefined}
                 disabled={lockedOn}
                 title={
-                  lockedOn ? "This model can't turn thinking off" : undefined
+                  lockedOn ? t("settings.subagent.cannotDisable") : undefined
                 }
                 onClick={() => {
                   if (busy) return;
@@ -146,14 +150,14 @@ export function SubagentModelRow(props: {
                 void save({ id: shown.id, reasoning: null });
               }}
             >
-              Use model default
+              {t("settings.subagent.useDefault")}
             </button>
           ) : null}
           {control.showEffort ? (
             <select
               id={`${baseId}-level`}
               className="ohb-settings-select ohb-ghost-select"
-              aria-label="Subagent Reasoning Effort"
+              aria-label={t("settings.subagent.effort")}
               disabled={busy}
               value={selected}
               onChange={(event) => {
@@ -167,14 +171,16 @@ export function SubagentModelRow(props: {
             >
               <option value="">
                 {follow.enabled === false
-                  ? "Model default (Off)"
+                  ? t("settings.model.defaultLevel", {
+                      level: t("settings.off"),
+                    })
                   : follow.effort
-                    ? `Model default (${follow.effort})`
-                    : "Model default"}
+                    ? t("settings.model.defaultLevel", { level: follow.effort })
+                    : t("settings.model.default")}
               </option>
               {unavailable ? (
                 <option value={unavailable} disabled>
-                  {unavailable} (unavailable)
+                  {unavailable} {t("settings.model.unavailable")}
                 </option>
               ) : null}
               {control.efforts.map((level) => (
@@ -195,24 +201,22 @@ export function SubagentModelRow(props: {
       <h3 id={titleId} className="ohb-settings-subsection-title">
         Subagent
       </h3>
-      <p className="ohb-settings-intro">
-        Subagents use this model. Follow chat uses the parent chat&apos;s model.
-      </p>
+      <p className="ohb-settings-intro">{t("settings.subagent.hint")}</p>
       <div className="ohb-subagent-controls">
         <select
           id={`${baseId}-model`}
           className="ohb-settings-select ohb-ghost-select"
-          aria-label="Subagent model"
+          aria-label={t("settings.subagent.label")}
           disabled={busy}
           value={shown.id}
           onChange={(event) => {
             void save({ id: event.target.value, reasoning: null });
           }}
         >
-          <option value="">Follow chat</option>
+          <option value="">{t("settings.subagent.follow")}</option>
           {needsSetup ? (
             <option value={subagent.id} disabled>
-              {modelTitle(subagent)} (needs setup)
+              {modelTitle(subagent)} {t("settings.subagent.setup")}
             </option>
           ) : null}
           {models.models
@@ -231,11 +235,13 @@ export function SubagentModelRow(props: {
               props.onSetup(subagent.id);
             }}
           >
-            Needs setup
+            {t("settings.models.needsSetup")}
           </button>
         ) : null}
         {reasoning}
-        {busy ? <Spinner size={12} label="Saving subagent model" /> : null}
+        {busy ? (
+          <Spinner size={12} label={t("settings.subagent.saving")} />
+        ) : null}
       </div>
       {error ? (
         <p className="ohb-settings-row-error" role="alert">

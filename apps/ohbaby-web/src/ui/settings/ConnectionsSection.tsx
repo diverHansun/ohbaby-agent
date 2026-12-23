@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { MoreHorizontal } from "lucide-react";
 import type { UiSshConnection } from "ohbaby-sdk";
 import {
@@ -31,6 +32,7 @@ export function ConnectionsSection(props: {
   readonly ssh: SshApi;
   readonly visible: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const { ssh, visible } = props;
   const [list, setList] = useState<{
     readonly connections: readonly UiSshConnection[];
@@ -113,9 +115,12 @@ export function ConnectionsSection(props: {
   );
 
   return (
-    <section className="ohb-settings-section" aria-label="Connections">
+    <section
+      className="ohb-settings-section"
+      aria-label={t("settings.connections")}
+    >
       <SectionHeader
-        title="Connections"
+        title={t("settings.connections")}
         action={
           ssh.available ? (
             <button
@@ -125,15 +130,13 @@ export function ConnectionsSection(props: {
                 setDialog({ action: "add" });
               }}
             >
-              Add
+              {t("common.add")}
             </button>
           ) : undefined
         }
       />
       <p className="ohb-settings-intro">
-        {ssh.available
-          ? "Devices you can run chats on over SSH. Hosts in ~/.ssh/config appear here on their own."
-          : "SSH connections can only be managed in a page opened on the computer that runs ohbaby."}
+        {ssh.available ? t("settings.sshHint") : t("settings.sshLocal")}
       </p>
       {error ? (
         <p className="ohb-settings-status is-error" role="alert">
@@ -143,23 +146,23 @@ export function ConnectionsSection(props: {
             className="ohb-text-button"
             onClick={() => void load()}
           >
-            Retry
+            {t("common.retry")}
           </button>
         </p>
       ) : null}
       {list?.connections.length === 0 ? (
-        <p className="ohb-settings-status">No SSH connections yet.</p>
+        <p className="ohb-settings-status">{t("settings.noSsh")}</p>
       ) : null}
       {(list?.connections ?? []).map((connection) => (
         <SettingsRow
           key={connection.id}
           label={address(connection)}
           description={
-            connection.source === "config" ? "From ~/.ssh/config" : undefined
+            connection.source === "config" ? t("settings.sshFrom") : undefined
           }
           control={
             <IconButton
-              label={`Actions for ${address(connection)}`}
+              label={t("settings.sshActions", { address: address(connection) })}
               aria-haspopup="menu"
               aria-expanded={menu?.connection.id === connection.id}
               onClick={(event) => {
@@ -178,7 +181,9 @@ export function ConnectionsSection(props: {
       {menu ? (
         <Menu
           anchor={menu.anchor}
-          label={`Actions for ${address(menu.connection)}`}
+          label={t("settings.sshActions", {
+            address: address(menu.connection),
+          })}
           title={address(menu.connection)}
           className="is-compact"
           onClose={(restoreFocus) => {
@@ -186,11 +191,11 @@ export function ConnectionsSection(props: {
             setMenu(undefined);
           }}
         >
-          {menuItem("Test connection", "test")}
+          {menuItem(t("settings.testConnection"), "test")}
           {menu.connection.source === "manual" ? (
             <>
-              {menuItem("Edit", "edit")}
-              {menuItem("Delete", "delete", true)}
+              {menuItem(t("common.edit"), "edit")}
+              {menuItem(t("common.delete"), "delete", true)}
             </>
           ) : null}
         </Menu>
@@ -211,7 +216,9 @@ export function ConnectionsSection(props: {
       {dialog?.action === "test" ? (
         <SshLoginDialog
           ssh={ssh}
-          title={`Test ${address(dialog.connection)}`}
+          title={t("settings.testAddress", {
+            address: address(dialog.connection),
+          })}
           request={{
             action: "test",
             host: dialog.connection.host,
@@ -225,7 +232,7 @@ export function ConnectionsSection(props: {
           onResult={(result) =>
             Promise.resolve(
               result.kind === "login"
-                ? `Logged in as ${result.account}.`
+                ? t("settings.loggedIn", { account: result.account })
                 : undefined,
             )
           }
@@ -234,10 +241,10 @@ export function ConnectionsSection(props: {
       ) : null}
       {dialog?.action === "delete" ? (
         <ConfirmDialog
-          title="Delete this connection?"
+          title={t("settings.deleteConnection")}
           subject={address(dialog.connection)}
-          description="It leaves the list. Chats already on this device keep working."
-          confirmLabel="Delete"
+          description={t("settings.deleteConnectionHint")}
+          confirmLabel={t("common.delete")}
           danger
           busy={deleting}
           error={deleteError}

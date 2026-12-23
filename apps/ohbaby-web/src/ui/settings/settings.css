@@ -389,11 +389,13 @@
 
 .ohb-field-label {
   color: var(--text);
+  overflow-wrap: anywhere;
   font-size: 13.5px;
   line-height: 32px;
 }
 
 .ohb-field-hint {
+  display: inline-block;
   color: var(--text-dim);
   font-size: 12px;
   margin-left: 6px;
@@ -500,6 +502,7 @@
 .ohb-secret-field {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   max-width: 400px;
   min-height: 32px;
@@ -507,6 +510,7 @@
 
 .ohb-secret-field .ohb-settings-input {
   flex: 1;
+  min-width: 0;
 }
 
 .ohb-secret-state {
@@ -574,6 +578,19 @@
 
   .ohb-settings-content {
     padding: 20px 24px 32px;
+  }
+}
+
+/* A narrow window can still have a sidebar, leaving too little space
+   for the translated field labels and their controls on the same line. */
+@media (max-width: 759px) {
+  .ohb-field-row {
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ohb-field-label {
+    line-height: 1.4;
   }
 }
 
@@ -657,20 +674,11 @@
     min-height: 0;
   }
 
-  .ohb-field-row {
-    gap: 6px;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .ohb-field-label {
-    line-height: 1.4;
-  }
-
   .ohb-settings-input,
   .ohb-settings-select,
   .ohb-secret-field {
     font-size: 16px;
-    height: 44px;
+    min-height: 44px;
     max-width: none;
   }
 
@@ -907,8 +915,26 @@ button.ohb-mcp-tool:hover {
     width: 100%;
   }
 
+  [data-model-id] .ohb-settings-row-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 879px) {
+  .ohb-settings-about .ohb-settings-row-main {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .ohb-settings-about .ohb-settings-row-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .ohb-about-value {
-    max-width: 160px;
+    max-width: 100%;
   }
 }
 
@@ -1070,7 +1096,7 @@ button.ohb-mcp-tool:hover {
 }
 
 .ohb-thinking-row .ohb-settings-select {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
 }
 

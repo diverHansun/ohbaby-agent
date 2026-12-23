@@ -44,6 +44,9 @@ export type MessageKey = keyof typeof en;
 type Params<S extends string> = S extends `${string}{${infer P}}${infer Rest}`
   ? P | Params<Rest>
   : never;
+export type StaticKey = {
+  [K in MessageKey]: Params<(typeof en)[K]> extends never ? K : never;
+}[MessageKey];
 type Args<K extends MessageKey> = [Params<(typeof en)[K]>] extends [never]
   ? []
   : [values: Record<Params<(typeof en)[K]>, string | number>];

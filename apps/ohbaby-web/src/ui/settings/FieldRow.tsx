@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { ChevronRight } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
@@ -47,6 +48,7 @@ export function MoreOptions(props: {
   readonly onToggle: () => void;
   readonly children: ReactNode;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <div className="ohb-more-options">
       <button
@@ -60,7 +62,7 @@ export function MoreOptions(props: {
           size={13}
           className={`ohb-more-options-chevron${props.open ? " is-open" : ""}`}
         />
-        More options
+        {t("settings.moreOptions")}
       </button>
       {props.open ? (
         <div className="ohb-more-options-body">{props.children}</div>

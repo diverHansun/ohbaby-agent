@@ -41,7 +41,7 @@ it("keeps complete catalogs, matching placeholders and technical terms", () => {
       if (!value.trim() || names(value).join() !== names(original).join())
         issues.push(language + " " + key + " missing text or parameter");
       for (const term of original.match(
-        /\b(?:Agent|Subagent|Skill|Token|Provider|Prompt|Hook|MCP|SSH|API|SDK|CLI|TUI|ohbaby)\b/g,
+        /\b(?:Agent|Subagent|Skill|Token|Provider|Prompt|Hook|MCP|SSH|API|SDK|CLI|TUI|URL|ohbaby)\b/g,
       ) ?? []) {
         if (!value.includes(term))
           issues.push(language + " " + key + " dropped " + term);

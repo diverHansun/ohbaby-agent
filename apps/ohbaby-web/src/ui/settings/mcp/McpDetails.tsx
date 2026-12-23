@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import type { UiSettingsMcpTool } from "ohbaby-sdk";
 import type { ReactElement, ReactNode } from "react";
 import { Fragment, useState } from "react";
@@ -23,23 +24,24 @@ export const MCP_TOOLS_PREVIEW = 10;
 export function McpDetails(props: {
   readonly row: McpServerRow;
 }): ReactElement {
+  const { t } = useI18n();
   const { config, live } = props.row;
   const lines: [string, ReactNode][] = [];
   if (props.row.status === "failed" && live?.error)
     lines.push([
-      "Reason",
+      t("settings.mcp.reason"),
       <span key="reason" className="ohb-mcp-error">
         {failureReason(props.row.name, live.error)}
       </span>,
     ]);
   lines.push([
-    "Transport",
-    config ? transportLabel(config.transport) : "Legacy SSE",
+    t("settings.mcp.transport"),
+    config ? transportLabel(config.transport) : t("settings.mcp.legacy"),
   ]);
   if (config) {
     if (config.command !== undefined)
       lines.push([
-        "Command",
+        t("settings.mcp.command"),
         <code key="command" className="ohb-mcp-code ohb-mcp-command">
           {commandWords(config.command, config.args).map((word, index) => (
             <Fragment key={index}>
@@ -58,21 +60,21 @@ export function McpDetails(props: {
       ]);
     if (config.cwd !== undefined)
       lines.push([
-        "Start in",
+        t("settings.mcp.cwd"),
         <code key="cwd" className="ohb-mcp-code">
           {config.cwd}
         </code>,
       ]);
     if (config.envKeys.length > 0)
-      lines.push(["Environment", names(config.envKeys)]);
+      lines.push([t("settings.mcp.environment"), names(config.envKeys)]);
     if (config.headerKeys.length > 0)
-      lines.push(["Headers", names(config.headerKeys)]);
+      lines.push([t("settings.mcp.headers"), names(config.headerKeys)]);
     if (config.includeTools && config.includeTools.length > 0)
-      lines.push(["Include tools", names(config.includeTools)]);
+      lines.push([t("settings.mcp.include"), names(config.includeTools)]);
     if (config.excludeTools && config.excludeTools.length > 0)
-      lines.push(["Exclude tools", names(config.excludeTools)]);
-    lines.push(["Timeout", timeoutLabel(config.timeout)]);
-    lines.push(["Approval", approvalLabel(config.trust)]);
+      lines.push([t("settings.mcp.exclude"), names(config.excludeTools)]);
+    lines.push([t("settings.timeout"), timeoutLabel(config.timeout)]);
+    lines.push([t("settings.mcp.approval"), approvalLabel(config.trust)]);
   }
 
   return (
@@ -98,13 +100,14 @@ export function McpDetails(props: {
 function McpTools(props: {
   readonly tools: readonly UiSettingsMcpTool[];
 }): ReactElement {
+  const { t } = useI18n();
   const [showAll, setShowAll] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const hidden = props.tools.length > MCP_TOOLS_PREVIEW && !showAll;
   const tools = hidden ? props.tools.slice(0, MCP_TOOLS_PREVIEW) : props.tools;
   return (
     <div className="ohb-mcp-tools">
-      <h4>Tools</h4>
+      <h4>{t("settings.mcp.tools")}</h4>
       <ul>
         {tools.map((tool) => {
           const name = (
@@ -151,7 +154,7 @@ function McpTools(props: {
             setShowAll(true);
           }}
         >
-          Show all
+          {t("settings.mcp.showAll")}
         </button>
       ) : null}
     </div>

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { useEffect, useState } from "react";
 import type {
   DesktopUpdate,
@@ -53,16 +54,18 @@ export function updateLabel(state: DesktopUpdateState): string | null {
   switch (state.status) {
     case "downloading":
       return state.percent === undefined
-        ? "Downloading update"
-        : `Downloading ${String(updatePercent(state))}%`;
+        ? t("update.downloading")
+        : t("update.percent", { percent: updatePercent(state) });
     case "ready":
-      return "Restart to update";
+      return t("update.restart");
     case "installing":
-      return "Installing update";
+      return t("update.installing");
     case "available":
     case "checking":
     case "error":
-      return state.version ? `Update to ${state.version}` : null;
+      return state.version
+        ? t("update.version", { version: state.version })
+        : null;
     case "idle":
       return null;
   }

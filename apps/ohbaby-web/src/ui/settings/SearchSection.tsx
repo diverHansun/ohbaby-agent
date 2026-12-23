@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { ArrowUpRight } from "lucide-react";
 import type { UiSettingsSearch } from "ohbaby-sdk";
 import type { ReactElement } from "react";
@@ -31,19 +32,23 @@ export function SearchSection(props: {
   readonly settings: SettingsLayer;
   readonly visible: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const resource = useSettingsResource(props.settings, "search", props.visible);
   return (
-    <section className="ohb-settings-section" aria-label="Web search">
-      <SectionHeader title="Web search" />
+    <section
+      className="ohb-settings-section"
+      aria-label={t("settings.webSearch")}
+    >
+      <SectionHeader title={t("settings.webSearch")} />
       <p className="ohb-settings-intro">
-        Built-in search by Tavily ·{" "}
+        {t("settings.search.tavily")}{" "}
         <a
           className="ohb-settings-link"
           href={TAVILY_KEY_URL}
           target="_blank"
           rel="noopener noreferrer"
         >
-          Get an API key
+          {t("settings.search.getKey")}
           <ArrowUpRight aria-hidden="true" size={13} />
         </a>
       </p>
@@ -59,6 +64,7 @@ function SearchFormView(props: {
   readonly settings: SettingsLayer;
   readonly saved: UiSettingsSearch;
 }): ReactElement {
+  const { t } = useI18n();
   const baseId = useId();
   const saved = searchFormFrom(props.saved);
   // Untouched forms follow rereads. Once editing starts, keep the original
@@ -102,7 +108,7 @@ function SearchFormView(props: {
     } catch (error) {
       setServerErrors(
         isDaemonRequestError(error) && error.code === "VALIDATION_FAILED"
-          ? searchErrorsFrom(error.fields, "Check the highlighted fields.")
+          ? searchErrorsFrom(error.fields, t("settings.fieldsInvalid"))
           : { form: errorText(error) },
       );
     } finally {
@@ -143,7 +149,11 @@ function SearchFormView(props: {
       }}
     >
       <fieldset className="ohb-settings-form-fields" disabled={saving}>
-        <FieldRow id={id("apiKey")} label="API key" error={errorFor("apiKey")}>
+        <FieldRow
+          id={id("apiKey")}
+          label={t("settings.apiKey")}
+          error={errorFor("apiKey")}
+        >
           <SecretField
             id={id("apiKey")}
             configured={props.saved.apiKeyConfigured}
@@ -155,7 +165,7 @@ function SearchFormView(props: {
         </FieldRow>
         <FieldRow
           id={id("searchDepth")}
-          label="Search depth"
+          label={t("settings.search.depth")}
           error={errorFor("searchDepth")}
         >
           <select
@@ -169,19 +179,23 @@ function SearchFormView(props: {
               );
             }}
           >
-            <option value="basic">Basic</option>
-            <option value="advanced">Advanced</option>
+            <option value="basic">{t("settings.search.basic")}</option>
+            <option value="advanced">{t("settings.search.advanced")}</option>
           </select>
         </FieldRow>
         <FieldRow
           id={id("maxResults")}
-          label="Max results"
+          label={t("settings.search.maxResults")}
           hint="1–20"
           error={errorFor("maxResults")}
         >
           {text("maxResults", "number")}
         </FieldRow>
-        <FieldRow id={id("topic")} label="Topic" error={errorFor("topic")}>
+        <FieldRow
+          id={id("topic")}
+          label={t("settings.search.topic")}
+          error={errorFor("topic")}
+        >
           <select
             id={id("topic")}
             className="ohb-settings-select"
@@ -190,9 +204,9 @@ function SearchFormView(props: {
               set("topic", event.target.value as SearchForm["topic"]);
             }}
           >
-            <option value="general">General</option>
-            <option value="news">News</option>
-            <option value="finance">Finance</option>
+            <option value="general">{t("settings.general")}</option>
+            <option value="news">{t("settings.search.news")}</option>
+            <option value="finance">{t("settings.search.finance")}</option>
           </select>
         </FieldRow>
         <MoreOptions
@@ -208,22 +222,22 @@ function SearchFormView(props: {
         >
           <FieldRow
             id={id("timeout")}
-            label="Timeout"
-            hint="seconds"
+            label={t("settings.timeout")}
+            hint={t("settings.seconds")}
             error={errorFor("timeout")}
           >
             {text("timeout", "number")}
           </FieldRow>
           <FieldRow
             id={id("baseUrl")}
-            label="Base URL"
+            label={t("settings.baseUrl")}
             error={errorFor("baseUrl")}
           >
             {text("baseUrl", "url")}
           </FieldRow>
           <FieldRow
             id={id("apiKeyEnv")}
-            label="Key variable"
+            label={t("settings.keyVariable")}
             error={errorFor("apiKeyEnv")}
           >
             {text("apiKeyEnv")}
@@ -239,7 +253,7 @@ function SearchFormView(props: {
             aria-busy={saving}
             disabled={!savable}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? t("settings.saving") : t("common.save")}
           </button>
         </div>
       </fieldset>

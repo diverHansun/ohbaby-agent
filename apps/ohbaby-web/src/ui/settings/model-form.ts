@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type {
   UiReasoningConfig,
   UiSettingsFieldError,
@@ -87,12 +88,11 @@ const POSITIVE_INTEGER = /^[1-9]\d*$/u;
 function tokenError(value: string): string | undefined {
   const trimmed = value.trim();
   if (trimmed === "") return undefined;
-  if (!POSITIVE_INTEGER.test(trimmed))
-    return "Must be a whole number greater than 0";
+  if (!POSITIVE_INTEGER.test(trimmed)) return t("settings.validation.positive");
   // Digits beyond this lose precision or become Infinity as a number.
   return Number.isSafeInteger(Number(trimmed))
     ? undefined
-    : "Number is too large";
+    : t("settings.validation.large");
 }
 
 /**
@@ -104,18 +104,21 @@ export function validateModelForm(
   saved: ModelForm | null,
 ): FieldErrors {
   const errors: FieldErrors = {};
-  if (form.provider.trim() === "") errors.provider = "Required";
-  if (form.model.trim() === "") errors.model = "Required";
-  if (form.baseUrl.trim() === "") errors.baseUrl = "Required";
+  if (form.provider.trim() === "")
+    errors.provider = t("settings.validation.required");
+  if (form.model.trim() === "")
+    errors.model = t("settings.validation.required");
+  if (form.baseUrl.trim() === "")
+    errors.baseUrl = t("settings.validation.required");
   else if (!/^https?:\/\//iu.test(form.baseUrl.trim()))
-    errors.baseUrl = "Must be an http or https URL";
+    errors.baseUrl = t("settings.validation.url");
   else if (
     form.baseUrl.trim() !== saved?.baseUrl &&
     /\[REDACTED\]|%5BREDACTED%5D/iu.test(form.baseUrl)
   )
-    errors.baseUrl =
-      "Replace the entire URL; hidden credentials cannot be reused.";
-  if (form.interfaceProvider === "") errors.interfaceProvider = "Required";
+    errors.baseUrl = t("settings.validation.credentials");
+  if (form.interfaceProvider === "")
+    errors.interfaceProvider = t("settings.validation.required");
   for (const field of TOKEN_FIELDS) {
     const error = tokenError(form[field]);
     if (error) errors[field] = error;
@@ -124,13 +127,11 @@ export function validateModelForm(
     form.apiKeyEnv.trim() !== "" &&
     !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(form.apiKeyEnv.trim())
   )
-    errors.apiKeyEnv =
-      "Letters, digits and underscores; not starting with a digit";
+    errors.apiKeyEnv = t("settings.validation.variable");
   if (saved)
     for (const field of UNCLEARABLE)
       if (saved[field] !== "" && form[field].trim() === "")
-        errors[field] =
-          "This can't be cleared. Restore the saved value to save.";
+        errors[field] = t("settings.validation.restore");
   return errors;
 }
 
@@ -268,22 +269,19 @@ export function modelDeleteDescription(
   defaultId: string | undefined,
   subagentId?: string,
 ): string {
-  const chats = "Chats using this model will switch to the default model.";
+  const chats = t("settings.models.switchOne");
   const description =
     entry.id !== defaultId
       ? chats
       : models.some(
             (model) => model.id !== entry.id && model.configurationComplete,
           )
-        ? `The next available model becomes the default. ${chats}`
-        : "No model will be the default, so chats can't send until you add one.";
+        ? t("settings.models.nextDefault", { chats })
+        : t("settings.models.noDefault");
   return entry.id === subagentId
-    ? `${description} ${SUBAGENT_DELETE_NOTE}`
+    ? `${description} ${t("settings.models.subagentNote")}`
     : description;
 }
-
-/** Deleting the subagent model returns subagents to the chat's model (D10). */
-export const SUBAGENT_DELETE_NOTE = "Subagents will follow the chat's model.";
 
 export interface SettingsModelGroup {
   readonly provider: string;

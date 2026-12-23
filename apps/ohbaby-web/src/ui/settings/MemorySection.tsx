@@ -1,12 +1,10 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import { useId, useState } from "react";
 import type { SettingsLayer } from "../../runtime/settings-layer.js";
 import { fieldErrorId } from "./FieldRow.js";
 import { SectionHeader, SectionStatus } from "./SectionFrame.js";
 import { errorText, useSettingsResource } from "./useSettingsResource.js";
-
-const RECALL_DESCRIPTION =
-  "After a session has been compacted twice, the agent can look back at its earlier work. Takes effect the next time the agent starts working.";
 
 /**
  * Memory: one switch for session recall (history recall display F10-F11).
@@ -17,14 +15,15 @@ export function MemorySection(props: {
   readonly settings: SettingsLayer;
   readonly visible: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const resource = useSettingsResource(
     props.settings,
     "history",
     props.visible,
   );
   return (
-    <section className="ohb-settings-section" aria-label="Memory">
-      <SectionHeader title="Memory" />
+    <section className="ohb-settings-section" aria-label={t("settings.memory")}>
+      <SectionHeader title={t("settings.memory")} />
       <SectionStatus resource={resource} />
       {resource.data ? (
         <SessionRecallRow
@@ -40,6 +39,7 @@ function SessionRecallRow(props: {
   readonly settings: SettingsLayer;
   readonly saved: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const id = useId();
   const labelId = `${id}-label`;
   const descriptionId = `${id}-description`;
@@ -67,10 +67,10 @@ function SessionRecallRow(props: {
     <div className="ohb-memory-row">
       <div className="ohb-memory-text">
         <span id={labelId} className="ohb-memory-label">
-          Session recall
+          {t("settings.recall")}
         </span>
         <p id={descriptionId} className="ohb-memory-description">
-          {RECALL_DESCRIPTION}
+          {t("settings.recallDescription")}
         </p>
         {error ? (
           <p id={errorId} className="ohb-field-error" role="alert">

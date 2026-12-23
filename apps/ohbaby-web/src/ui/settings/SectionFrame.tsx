@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement, ReactNode } from "react";
 import type { SettingsResource } from "../../store/settings-cache.js";
 import { useDelayed } from "../shared/use-delayed.js";
@@ -32,6 +33,7 @@ export function SectionStatus(props: {
   /** What failed, when the section reads more than one thing. */
   readonly failure?: string;
 }): ReactElement | null {
+  const { t } = useI18n();
   const { resource } = props;
   const loading = useDelayed(
     resource.status === "loading" && resource.data === undefined,
@@ -41,7 +43,7 @@ export function SectionStatus(props: {
     return (
       <p className="ohb-settings-status is-error" role="alert">
         <span>
-          {props.failure ?? "Couldn't load these settings."}{" "}
+          {props.failure ?? t("settings.loadFailed")}{" "}
           <span className="ohb-settings-status-detail">{resource.error}</span>
         </span>
         <button
@@ -51,11 +53,12 @@ export function SectionStatus(props: {
             void resource.reload();
           }}
         >
-          Retry
+          {t("common.retry")}
         </button>
       </p>
     );
-  if (loading) return <p className="ohb-settings-status">Loading…</p>;
+  if (loading)
+    return <p className="ohb-settings-status">{t("common.loading")}</p>;
   if (props.empty && resource.data !== undefined)
     return <p className="ohb-settings-status">{props.empty}</p>;
   return null;

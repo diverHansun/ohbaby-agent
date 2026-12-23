@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type {
   UiSettingsFieldError,
   UiSettingsSearch,
@@ -44,26 +45,24 @@ export function validateSearchForm(
 ): SearchErrors {
   const errors: SearchErrors = {};
   if (!inRange(form.maxResults, 1, 20))
-    errors.maxResults = "Must be a whole number from 1 to 20";
+    errors.maxResults = t("settings.validation.maxResults");
   if (!inRange(form.timeout, 1, 600))
-    errors.timeout = "Must be a whole number from 1 to 600";
+    errors.timeout = t("settings.validation.timeout");
   if (form.baseUrl.trim() !== "" && !/^https?:\/\//iu.test(form.baseUrl.trim()))
-    errors.baseUrl = "Must be an http or https URL";
+    errors.baseUrl = t("settings.validation.url");
   else if (
     form.baseUrl.trim() !== saved.baseUrl &&
     /\[REDACTED\]|%5BREDACTED%5D/iu.test(form.baseUrl)
   )
-    errors.baseUrl =
-      "Replace the entire URL; hidden credentials cannot be reused.";
+    errors.baseUrl = t("settings.validation.credentials");
   if (
     form.apiKeyEnv.trim() !== "" &&
     !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(form.apiKeyEnv.trim())
   )
-    errors.apiKeyEnv =
-      "Letters, digits and underscores; not starting with a digit";
+    errors.apiKeyEnv = t("settings.validation.variable");
   // Clearing the variable name would detach the key; Clear does that instead.
   if (saved.apiKeyEnv !== "" && form.apiKeyEnv.trim() === "")
-    errors.apiKeyEnv = "Use Clear on the API key to remove it.";
+    errors.apiKeyEnv = t("settings.validation.clear");
   return errors;
 }
 

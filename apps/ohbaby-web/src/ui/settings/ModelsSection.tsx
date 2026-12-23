@@ -1,3 +1,4 @@
+import { t as translate, useI18n, plural } from "../../i18n/index.js";
 import { MoreHorizontal } from "lucide-react";
 import type { UiSettingsModel, UiSettingsModels } from "ohbaby-sdk";
 import type { ReactElement } from "react";
@@ -14,7 +15,6 @@ import {
   groupModels,
   modelDeleteDescription,
   modelDetecting,
-  SUBAGENT_DELETE_NOTE,
 } from "./model-form.js";
 import { SectionHeader, SectionStatus } from "./SectionFrame.js";
 import { SubagentModelRow } from "./SubagentModelRow.js";
@@ -56,6 +56,7 @@ export function ModelsSection(props: {
   readonly settings: SettingsLayer;
   readonly visible: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const { settings } = props;
   const resource = useSettingsResource(settings, "models", props.visible);
   const models = resource.data;
@@ -123,7 +124,7 @@ export function ModelsSection(props: {
         return;
       }
       setRow(model.id, {
-        error: `Couldn't set as default. ${errorText(error)}`,
+        error: t("settings.models.defaultError", { error: errorText(error) }),
       });
     }
   };
@@ -169,10 +170,10 @@ export function ModelsSection(props: {
     <section
       ref={sectionRef}
       className="ohb-settings-section"
-      aria-label="Models"
+      aria-label={t("settings.models")}
     >
       <SectionHeader
-        title="Models"
+        title={t("settings.models")}
         action={
           <button
             type="button"
@@ -182,13 +183,15 @@ export function ModelsSection(props: {
               setView({ kind: "new" });
             }}
           >
-            Add model
+            {t("settings.models.add")}
           </button>
         }
       />
       <SectionStatus
         resource={resource}
-        empty={models?.models.length === 0 ? "No models yet." : undefined}
+        empty={
+          models?.models.length === 0 ? t("settings.models.empty") : undefined
+        }
       />
       {models && models.models.length > 0 ? (
         <SubagentModelRow
@@ -206,8 +209,7 @@ export function ModelsSection(props: {
         <div className="ohb-settings-subsection">
           <h3 className="ohb-settings-subsection-title">Providers</h3>
           <p className="ohb-settings-intro">
-            Default is used by new chats and chats that haven&apos;t picked a
-            model.
+            {t("settings.models.defaultHint")}
           </p>
         </div>
       ) : null}
@@ -216,7 +218,7 @@ export function ModelsSection(props: {
           <div className="ohb-settings-group-title">
             <span>{group.provider}</span>
             <IconButton
-              label={`${group.provider} actions`}
+              label={t("settings.models.actions", { name: group.provider })}
               className="ohb-settings-hover-action"
               onClick={(event) => {
                 setMenu({
@@ -240,7 +242,11 @@ export function ModelsSection(props: {
               >
                 <SettingsRow
                   muted={!model.configurationComplete}
-                  ariaLabel={`Edit ${model.model}${model.label ? ` ${model.label}` : ""}`}
+                  ariaLabel={t("settings.models.edit", {
+                    name: model.label
+                      ? model.model + " " + model.label
+                      : model.model,
+                  })}
                   label={
                     <>
                       {model.model}
@@ -253,9 +259,12 @@ export function ModelsSection(props: {
                   }
                   value={
                     row?.busy ? (
-                      <Spinner size={12} label="Setting as default" />
+                      <Spinner
+                        size={12}
+                        label={t("settings.models.settingDefault")}
+                      />
                     ) : !model.configurationComplete ? (
-                      "Needs setup"
+                      t("settings.models.needsSetup")
                     ) : (
                       modelRowStatus(model, isDefault)
                     )
@@ -265,7 +274,9 @@ export function ModelsSection(props: {
                   }}
                   control={
                     <IconButton
-                      label={`${model.model} actions`}
+                      label={t("settings.models.actions", {
+                        name: model.model,
+                      })}
                       className="ohb-settings-hover-action"
                       disabled={row?.busy !== undefined}
                       onClick={(event) => {
@@ -295,8 +306,8 @@ export function ModelsSection(props: {
           anchor={menu.anchor}
           label={
             menu.kind === "model"
-              ? `${menu.model.model} actions`
-              : `${menu.provider} actions`
+              ? t("settings.models.actions", { name: menu.model.model })
+              : t("settings.models.actions", { name: menu.provider })
           }
           onClose={() => {
             setMenu(null);
@@ -315,7 +326,7 @@ export function ModelsSection(props: {
                     void select(model);
                   }}
                 >
-                  Set as default
+                  {t("settings.models.setDefault")}
                 </button>
               ) : null}
               <button
@@ -329,7 +340,7 @@ export function ModelsSection(props: {
                   setConfirm({ kind: "model", model });
                 }}
               >
-                Delete
+                {t("common.delete")}
               </button>
             </>
           ) : (
@@ -344,7 +355,7 @@ export function ModelsSection(props: {
                 setConfirm({ kind: "provider", provider });
               }}
             >
-              Delete provider
+              {t("settings.models.deleteProvider")}
             </button>
           )}
         </Menu>
@@ -352,7 +363,7 @@ export function ModelsSection(props: {
       {confirm && models ? (
         <ConfirmDialog
           {...confirmText(confirm, models)}
-          confirmLabel="Delete"
+          confirmLabel={t("common.delete")}
           danger
           busy={confirmBusy}
           error={confirmError}
@@ -379,11 +390,19 @@ function modelRowStatus(
   if (!detecting && !warning && !isDefault) return undefined;
   return (
     <>
-      {detecting ? <Spinner size={12} label="Detecting" /> : null}
-      {warning ? (
-        <span className="ohb-settings-row-warning">Check settings</span>
+      {detecting ? (
+        <Spinner size={12} label={translate("settings.models.detecting")} />
       ) : null}
-      {isDefault ? <span className="ohb-settings-badge">Default</span> : null}
+      {warning ? (
+        <span className="ohb-settings-row-warning">
+          {translate("settings.models.check")}
+        </span>
+      ) : null}
+      {isDefault ? (
+        <span className="ohb-settings-badge">
+          {translate("settings.models.default")}
+        </span>
+      ) : null}
     </>
   );
 }
@@ -395,7 +414,9 @@ function confirmText(
 ): { title: string; description: string } {
   if (confirm.kind === "model")
     return {
-      title: `Delete ${confirm.model.model}?`,
+      title: translate("settings.models.deleteTitle", {
+        name: confirm.model.model,
+      }),
       description: modelDeleteDescription(
         confirm.model,
         models.models,
@@ -410,14 +431,19 @@ function confirmText(
   const changesDefault = entries.some(
     (model) => model.id === models.active?.id,
   );
-  const chats = "Chats using these models will switch to the default model.";
+  const chats = translate("settings.models.switchMany");
   const description = changesDefault
-    ? `The default model will change. ${chats}`
+    ? translate("settings.models.defaultChanges", { chats })
     : chats;
   return {
-    title: `Delete ${confirm.provider} and its ${String(count)} ${count === 1 ? "model" : "models"}?`,
+    title: translate(
+      plural(count) === "one"
+        ? "settings.models.deleteOne"
+        : "settings.models.deleteMany",
+      { provider: confirm.provider, count },
+    ),
     description: entries.some((model) => model.id === models.subagent?.id)
-      ? `${description} ${SUBAGENT_DELETE_NOTE}`
+      ? `${description} ${translate("settings.models.subagentNote")}`
       : description,
   };
 }
