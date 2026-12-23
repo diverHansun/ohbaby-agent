@@ -504,6 +504,65 @@ describe("DaemonClientViewCoordinator", () => {
     ).toBe("session_generated");
   });
 
+  describe("SSH first sends", () => {
+    const local = {
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+    };
+    const ssh = { ...local, ssh: { draftId: "draft", selections: ["pi"] } };
+
+    it("rejects targeting an existing session without switching the draft", () => {
+      const views = new DaemonClientViewCoordinator();
+      views.initializeClient("client", snapshotWithSessions(), {
+        startupSessionMode: { type: "fresh" },
+      });
+      const before = views.binding("client", "epoch");
+      expect(before.rootSessionId).toBeNull();
+      expect(() =>
+        views.preparePromptSubmit(
+          "client",
+          { sessionId: "session_2", initialWorkspaces: ssh },
+          () => "unused",
+        ),
+      ).toThrow("SSH directory selections require a new session");
+      expect(views.binding("client", "epoch")).toEqual(before);
+    });
+
+    it.each([
+      { from: local, to: ssh },
+      { from: ssh, to: local },
+      {
+        from: ssh,
+        to: { ...local, ssh: { draftId: "draft", selections: ["desktop"] } },
+      },
+    ])(
+      "rejects changing device during provisional admission (#%#)",
+      ({ from, to }) => {
+        const views = new DaemonClientViewCoordinator();
+        views.initializeClient("client", emptySnapshot(), {
+          startupSessionMode: { type: "fresh" },
+        });
+        const first = views.preparePromptSubmit(
+          "client",
+          { initialWorkspaces: from },
+          () => "provisional",
+        );
+        expect(() =>
+          views.preparePromptSubmit(
+            "client",
+            { initialWorkspaces: to },
+            () => "unused",
+          ),
+        ).toThrow("The device changed during first send");
+        expect(views.binding("client", "epoch").rootSessionId).toBe(
+          "provisional",
+        );
+        first.finishAdmission(false);
+        expect(views.binding("client", "epoch").rootSessionId).toBeNull();
+      },
+    );
+  });
+
   it("keeps an explicitly submitted prompt visible before its session appears", () => {
     const coordinator = new DaemonClientViewCoordinator();
     coordinator.initializeClient("client_a", emptySnapshot(), {

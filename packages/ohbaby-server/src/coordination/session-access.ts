@@ -163,6 +163,11 @@ export async function sessionFilesForClient<T>(
         "PERMISSION_SCOPE_CHANGED",
         "Files require a root session",
       );
+    if (session.remoteWorkspace)
+      throw permissionError(
+        "PERMISSION_SCOPE_CHANGED",
+        "Files are unavailable for SSH workspaces",
+      );
     return session;
   };
   const issueGeneration = async (): Promise<string> => {

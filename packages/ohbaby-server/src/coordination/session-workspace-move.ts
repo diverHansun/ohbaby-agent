@@ -14,6 +14,7 @@ import {
 
 /** Shared-database reads and writes behind the daemon's global session routes. */
 export interface GlobalSessionCatalog {
+  remoteGroups?(): readonly import("ohbaby-sdk").UiSshGroup[];
   list(input: {
     readonly limit?: number;
     readonly cursor?: string;

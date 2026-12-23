@@ -16,6 +16,7 @@ import type { PermissionRouter } from "../../../coordination/permission-router.j
 /** Per-workspace dependencies shared by the ordered REST and RPC handlers. */
 export interface DaemonRouteContext {
   readonly options: {
+    readonly ssh?: import("../../../coordination/ssh-management.js").SshManagement;
     readonly backend: UiBackendClient &
       UiPromptQueueExecutionPort &
       Partial<InstanceSettingsReader & InstanceSettingsControl>;

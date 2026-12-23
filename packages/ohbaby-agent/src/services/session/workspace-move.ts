@@ -59,6 +59,12 @@ function prepareMove(
     );
   }
   assertMovable(session);
+  if (session.remoteWorkspace) {
+    throw new SessionWorkspaceMoveError(
+      "WORKSPACE_MOVE_STALE",
+      "This SSH session requires a remote workspace update. Refresh your client.",
+    );
+  }
   const selection = resolveWorkspaceSelection(session, change);
   const primary = selection.workspaceDirectory;
   const samePrimary =

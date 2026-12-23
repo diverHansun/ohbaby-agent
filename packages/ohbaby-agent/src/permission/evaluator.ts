@@ -545,7 +545,7 @@ export function decideTool(
           "Workspace " +
             env.workspace +
             " (" +
-            env.fs.id +
+            (env.deviceLabel ?? env.fs.id) +
             ") " +
             redactGit(env.workdir),
           ...(command && env.platform

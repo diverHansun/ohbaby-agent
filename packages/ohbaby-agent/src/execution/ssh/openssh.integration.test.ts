@@ -9,14 +9,14 @@ const fixture = vi.hoisted(() => ({
 const args = process.argv.slice(1);
 const host = args[args.indexOf("--") + 1];
 if (args.includes("-G")) {
-  console.log("hostname server");
+  console.log("hostname server\nuser alice\nport 22");
   if (host === "custom") console.log("knownhostscommand existing");
   process.exit(0);
 }
 const option = args.find(item => item.startsWith("KnownHostsCommand="));
-const [,node,file] = /^KnownHostsCommand="([^"]+)" "([^"]+)" %I %f$/.exec(option);
+const [,node,file] = /^KnownHostsCommand="([^"]+)" "([^"]+)" %I %f %t %K %H %h %p %r$/.exec(option);
 function observe(reason, key) {
-  const result = require("node:child_process").spawnSync(node,[file,reason,key]);
+  const result = require("node:child_process").spawnSync(node,[file,reason,key,"ssh-ed25519","AAAA","server","server","22","alice"]);
   if (result.status !== 0 || result.stdout.length) process.exit(89);
 }
 if (host === "denied") {

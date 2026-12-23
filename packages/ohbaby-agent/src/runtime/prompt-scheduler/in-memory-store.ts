@@ -1,5 +1,5 @@
 import { samePromptImages } from "../../services/prompt-images.js";
-import { editedNamingSource } from "./types.js";
+import { editedNamingSource, initialWorkspaceKey } from "./types.js";
 import { sameReasoning } from "./types.js";
 /* eslint-disable @typescript-eslint/require-await -- The in-memory store intentionally implements the same async contract as SQLite. */
 import { randomUUID } from "node:crypto";
@@ -112,6 +112,9 @@ export class InMemoryPromptSubmissionStore implements PromptSubmissionStore {
   async accept(
     input: AcceptPromptSubmissionInput,
   ): Promise<AcceptPromptSubmissionResult> {
+    if (input.initialRemoteWorkspace || input.initialWorkspaces?.ssh)
+      throw new Error("SSH workspaces require persistent prompt admission");
+    const selection = initialWorkspaceKey(input);
     if (
       input.clientRequestId.trim() === "" ||
       input.clientRequestId.startsWith("legacy:")
@@ -125,6 +128,7 @@ export class InMemoryPromptSubmissionStore implements PromptSubmissionStore {
     );
     if (existing) {
       if (
+        existing.initialWorkspaceKey !== selection ||
         existing.sessionId !== input.sessionId ||
         existing.text !== input.text ||
         !samePromptImages(
@@ -159,6 +163,7 @@ export class InMemoryPromptSubmissionStore implements PromptSubmissionStore {
     const at = Math.max(admission.acceptedAt, this.lastCreatedAt + 1);
     this.lastCreatedAt = at;
     const record: PromptSubmissionRecord = {
+      ...(selection && { initialWorkspaceKey: selection }),
       promptId: input.promptId,
       clientRequestId: input.clientRequestId,
       scopeKey: input.scopeKey,

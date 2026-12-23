@@ -101,6 +101,7 @@ export interface UiUnconsumedSteer {
 }
 
 export interface UiSession {
+  readonly remoteWorkspace?: import("./ssh.js").UiRemoteWorkspace;
   readonly rewindRevision?: number;
   readonly undoRewindRevision?: number;
   readonly undoRewindRunId?: string;

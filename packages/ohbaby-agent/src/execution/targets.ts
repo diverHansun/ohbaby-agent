@@ -27,7 +27,10 @@ export function selectTarget(
   const targets = host?.targets;
   const explicit = Object.hasOwn(params, "workspace");
   const id = explicit ? params.workspace : targets?.defaultId;
-  if (!explicit && id === undefined) return;
+  if (!explicit && id === undefined) {
+    if (targets?.ssh) throw new Error("No SSH workspace selected");
+    return;
+  }
   if (typeof id !== "string" || !id.trim())
     throw new Error("Expected a workspace ID");
   const selected = targets?.list().filter((t) => t.id === id);
@@ -180,6 +183,7 @@ export class TargetBinding {
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
       workspace: id,
+      deviceLabel: target.deviceLabel,
       workspaceGrant,
       outputRoot: host
         .trustedRoots?.()

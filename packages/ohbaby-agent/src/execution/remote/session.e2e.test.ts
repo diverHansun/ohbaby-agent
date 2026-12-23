@@ -1,0 +1,379 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
+import type {
+  InterfaceProviderRequest,
+  InterfaceProviderStreamEvent,
+} from "ohbaby-llm";
+import { createPersistentUiBackendClient } from "../../adapters/ui-persistent.js";
+import {
+  createSessionWorkspaces,
+  invalidateSessionTargets,
+} from "../../adapters/ui-runtime/session-workspaces.js";
+import { ensureDefaultDirectory } from "../../paths/default-directory.js";
+import { closeDatabase, initDatabase } from "../../services/database/index.js";
+import { createBus } from "../../bus/index.js";
+import { createSessionManager } from "../../services/session/manager.js";
+import { createDatabaseSessionStore } from "../../services/session/database-store.js";
+import { createToolHost } from "./host.test-utils.js";
+import { SshWorkspacePage } from "../../host/ssh-workspaces.js";
+import {
+  commitRemoteWorkspace,
+  createRemoteWorkspace,
+  readRemoteWorkspace,
+} from "../../services/session/remote-workspace.js";
+import { getGlobalSession } from "../../services/session/global-query.js";
+import { connections } from "../ssh/index.js";
+import { PipeFixture } from "./pipe.test-utils.js";
+
+const identity = { account: "pi", fingerprint: "test-fingerprint" };
+const target = { host: "lab", expectedIdentity: identity };
+const release = vi.fn<() => void>();
+let pipes: PipeFixture, page: SshWorkspacePage;
+let host: string;
+let acquire: MockInstance<typeof connections.acquire>;
+beforeEach(async () => {
+  pipes = await PipeFixture.create();
+  vi.stubEnv("OHBABY_HOME", join(pipes.root, "home"));
+  host = await ensureDefaultDirectory();
+  const client = await pipes.connect();
+  release.mockClear();
+  acquire = vi
+    .spyOn(connections, "acquire")
+    .mockImplementation(async (request, _signal, check) => {
+      expect(request.host).toBe("lab");
+      if (request.expectedIdentity) expect(request).toEqual(target);
+      check(identity);
+      return Promise.resolve({
+        client,
+        identity,
+        warnings: [],
+        revoked: new AbortController().signal,
+        check: () => {
+          check(identity);
+        },
+        retain: () => vi.fn<() => void>(),
+        release,
+      });
+    });
+  page = new SshWorkspacePage();
+});
+afterEach(async () => {
+  page.close();
+  closeDatabase();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await pipes.close();
+});
+
+it("routes persistent-session reads through the executor, pinning only this turn's default workspace", async () => {
+  const dirs = [join(pipes.root, "one"), join(pipes.root, "two")];
+  for (const [i, path] of dirs.entries()) {
+    await mkdir(path);
+    await writeFile(join(path, "value.txt"), "remote-" + String(i));
+  }
+  const requests: InterfaceProviderRequest[] = [];
+  const sessionId = "remote_test_session";
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const backend = createPersistentUiBackendClient({
+    dbPath: join(pipes.root, "agent.db"),
+    workdir: host,
+    llmClient: {
+      config: {
+        provider: "test",
+        model: "fixture",
+        baseUrl: "http://localhost",
+        interfaceProvider: "openai-compatible",
+        maxTokens: 128,
+        modelProfiles: [
+          {
+            model: "fixture",
+            contextWindowTokens: 128000,
+            reasoningCapabilities: {
+              mode: "none",
+              wire: "none",
+              supportsDisabled: true,
+            },
+          },
+        ],
+      },
+      provider: {
+        id: "test",
+        client: {},
+        kind: "openai-compatible",
+        isAbortError: () => false,
+        streamResponse(request) {
+          return Promise.resolve(
+            (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
+              if (request.purpose === "agent-step") {
+                requests.push(request);
+                if (requests.length === 1) await gate;
+                if (requests.length === 1 || requests.length === 3) {
+                  yield {
+                    finishReason: "tool_calls",
+                    toolCallDeltas: [
+                      {
+                        index: 0,
+                        id: crypto.randomUUID(),
+                        name: "read",
+                        argumentsDelta: JSON.stringify({
+                          file_path: "value.txt",
+                        }),
+                      },
+                    ],
+                  };
+                  return;
+                }
+              }
+              yield { finishReason: "stop", textDelta: "done" };
+            })(),
+          );
+        },
+      },
+    },
+  });
+  const updates: (string | undefined)[] = [];
+  const projected: (string | undefined)[] = [];
+  let disconnected: boolean | undefined;
+  const unsubscribe = backend.subscribeEvents((event) => {
+    if (event.type === "session.updated" && event.session.id === sessionId)
+      updates.push(event.session.remoteWorkspace?.directories[0]?.id);
+    if (event.type === "session.changed" && event.session?.id === sessionId) {
+      projected.push(event.session.remoteWorkspace?.directories[0]?.id);
+      disconnected = event.session.remoteWorkspace?.disconnected;
+    }
+  });
+  try {
+    const draftId = "draft";
+    const clientRequestId = "ssh-first";
+    const listing = await page.request({
+      action: "browse",
+      draftId,
+      host: "lab",
+      directory: pipes.root,
+    });
+    if (listing.kind !== "directory")
+      throw new Error("Expected an SSH directory");
+    const selections: string[] = [];
+    for (const directory of dirs) {
+      const selected = await page.request({
+        action: "confirm",
+        operationId: listing.operationId,
+        directory,
+      });
+      if (selected.kind !== "selection")
+        throw new Error("Expected an SSH directory selection");
+      selections.push(selected.selectionId);
+    }
+    const initialWorkspaces = await page.authorizeInitial(
+      {
+        workspaceDirectory: null,
+        additionalWorkspaceDirectories: [],
+        ssh: { draftId, selections },
+      },
+      clientRequestId,
+      new AbortController().signal,
+    );
+    expect(release.mock.calls.length).toBe(acquire.mock.calls.length);
+    acquire.mockClear();
+    release.mockClear();
+    const running = await backend.submitPromptAccepted("Read value.", {
+      sessionId,
+      initialWorkspaces,
+      clientRequestId,
+    });
+    await vi.waitFor(
+      () => {
+        expect(requests).toHaveLength(1);
+      },
+      { timeout: 5000 },
+    );
+    expect(acquire).not.toHaveBeenCalled();
+    const binding = readRemoteWorkspace(sessionId);
+    if (!binding) throw new Error("Missing first-send SSH binding");
+    const snapshot = await backend.getSnapshot();
+    expect(
+      snapshot.sessions.find((s) => s.id === sessionId)?.remoteWorkspace
+        ?.directories[0]?.id,
+    ).toBe("w1");
+    expect(updates[0]).toBe("w1");
+    expect(projected[0]).toBe("w1");
+    const queued = await backend.submitPromptAccepted("Read again.", {
+      sessionId,
+    });
+    const moved = await commitRemoteWorkspace(sessionId, binding, {
+      directories: ["w2", "w1"],
+    });
+    backend.notifyRemoteWorkspaceChanged(moved);
+    expect(updates.at(-1)).toBe("w2");
+    const firstW2 = updates.length - 1;
+    resume();
+    for (const [index, receipt] of [running, queued].entries()) {
+      const response = await backend.waitForPrompt(receipt.promptId);
+      expect(response.prompt.status, JSON.stringify(response.prompt)).toBe(
+        "succeeded",
+      );
+      const lastTool = requests[index * 2 + 1]?.messages
+        .filter((message) => message.role === "tool")
+        .at(-1);
+      expect(JSON.stringify(lastTool)).toContain("remote-" + String(index));
+    }
+    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(2);
+    const first = JSON.stringify(requests[0]?.messages);
+    expect(first).toContain("Turn default workspace: w1");
+    expect(first).toContain("Platform: unknown");
+    expect(JSON.stringify(requests[1]?.messages)).toContain(
+      "Platform: " + process.platform,
+    );
+    expect(first).not.toContain(join(pipes.root, "home", "sessions"));
+    expect(
+      JSON.stringify(requests[0]?.tools?.find((t) => t.name === "read")),
+    ).toContain("verify_write");
+    expect(
+      JSON.stringify(requests[0]?.tools?.find((t) => t.name === "bash")),
+    ).toContain("its own shell");
+    const index = await backend.getSessionIndex();
+    expect(
+      index.find((row) => row.id === sessionId)?.remoteWorkspace?.directories[0]
+        ?.id,
+    ).toBe("w2");
+    expect(JSON.stringify(index)).not.toContain("test-fingerprint");
+    if (!backend.getSessionView) throw new Error("Missing session view");
+    const view = await backend.getSessionView({ sessionId });
+    expect(view.session.remoteWorkspace?.directories[0]?.id).toBe("w2");
+    const write = await page.prepareChange(
+      { action: "disconnect", sessionId, accessVersion: 0 },
+      new AbortController().signal,
+    );
+    const saved = await write();
+    invalidateSessionTargets(sessionId, saved.remoteWorkspace);
+    expect(updates.slice(firstW2).every((id) => id === "w2")).toBe(true);
+    expect(disconnected).toBe(false);
+    backend.notifyRemoteWorkspaceChanged(saved);
+    await expect.poll(() => disconnected).toBe(true);
+    expect(projected.at(-1)).toBe("w2");
+    expect(
+      (await backend.getSessionView({ sessionId })).session.remoteWorkspace
+        ?.disconnected,
+    ).toBe(true);
+  } finally {
+    unsubscribe();
+    resume();
+    invalidateSessionTargets(sessionId);
+    await backend.dispose();
+  }
+});
+
+it("revokes only A's pending approvals on disconnect, requires explicit resume, and never falls back to the host", async () => {
+  initDatabase({ dbPath: join(pipes.root, "agent.db") });
+  const manager = createSessionManager({
+    bus: createBus(),
+    store: createDatabaseSessionStore(),
+    messageCleaner: { removeMessages: () => Promise.resolve() },
+    projectResolver: {
+      fromDirectory: (directory) => ({ id: "global", rootPath: directory }),
+    },
+  });
+  const path = join(pipes.root, "project");
+  await mkdir(path);
+  await writeFile(join(path, ".env"), "remote-secret");
+  await writeFile(join(path, "test.txt"), "remote-file");
+  await writeFile(join(host, "test.txt"), "local-file");
+  const remoteWorkspace = createRemoteWorkspace(target, [{ path, key: path }]);
+  const { id: a } = await manager.create(host, { remoteWorkspace });
+  const { id: b } = await manager.create(host, { remoteWorkspace });
+  const binder = createSessionWorkspaces(getGlobalSession);
+  const bind = async (
+    id: string,
+  ): Promise<ReturnType<typeof createToolHost>> => {
+    const targets = await binder.bindTargets(id);
+    if (!targets) throw new Error("Missing remote root");
+    return createToolHost(host, targets);
+  };
+  const change = async (
+    input: Parameters<SshWorkspacePage["prepareChange"]>[0],
+  ): Promise<void> => {
+    const commit = await page.prepareChange(
+      input,
+      new AbortController().signal,
+    );
+    const saved = await commit();
+    invalidateSessionTargets(saved.id, saved.remoteWorkspace);
+  };
+  try {
+    const A = await bind(a);
+    const B = await bind(b);
+    const sensitive = { file_path: ".env" };
+    const text = { file_path: "test.txt" };
+    const waiting = A.execute("secret-a", "read", sensitive, a);
+    const other = B.execute("secret-b", "read", sensitive, b);
+    await expect.poll(() => A.manager.listPending().length).toBe(1);
+    await expect.poll(() => B.manager.listPending().length).toBe(1);
+    const [stale] = A.manager.listPending();
+    const [active] = B.manager.listPending();
+    expect(active.metadata.summary).toContain("Workspace w1 (lab)");
+    expect(active.metadata.summary).not.toContain("ssh:");
+    await change({ action: "disconnect", sessionId: a, accessVersion: 0 });
+    expect((await waiting).status).toBe("error");
+    const dials = acquire.mock.calls.length;
+    expect((await A.execute("blocked", "read", text, a)).status).toBe("error");
+    expect(acquire).toHaveBeenCalledTimes(dials);
+    expect(B.manager.listPending()[0]?.id).toBe(active.id);
+    B.manager.respond(b, active.id, { type: "once" });
+    expect((await other).output).toContain("remote-secret");
+    await expect(
+      change({ action: "resume", sessionId: a, accessVersion: 0 }),
+    ).rejects.toMatchObject({ code: "WORKSPACE_MOVE_STALE" });
+    await change({ action: "resume", sessionId: a, accessVersion: 1 });
+    expect(A.manager.respond(a, stale.id, { type: "once" })).toBe("revoked");
+    expect((await A.execute("resumed", "read", text, a)).output).toContain(
+      "remote-file",
+    );
+    const remove = A.execute("removed", "read", sensitive, a);
+    await expect.poll(() => A.manager.listPending().length).toBe(1);
+    const [removed] = A.manager.listPending();
+    await change({
+      action: "update",
+      sessionId: a,
+      accessVersion: 2,
+      expectedIds: ["w1"],
+      directories: [],
+    });
+    expect((await remove).status).toBe("error");
+    expect(A.manager.respond(a, removed.id, { type: "once" })).toBe("revoked");
+    const empty = await bind(a);
+    const before = acquire.mock.calls.length;
+    expect((await empty.execute("empty", "read", text, a)).status).toBe(
+      "error",
+    );
+    expect(
+      (
+        await empty.execute(
+          "empty-bash",
+          "bash",
+          { command: "echo wrong-host" },
+          a,
+        )
+      ).status,
+    ).toBe("error");
+    expect(acquire).toHaveBeenCalledTimes(before);
+    expect((await B.execute("still-live", "read", text, b)).output).toContain(
+      "remote-file",
+    );
+    expect(release).toHaveBeenCalledTimes(acquire.mock.calls.length);
+  } finally {
+    invalidateSessionTargets(a);
+    invalidateSessionTargets(b);
+  }
+});

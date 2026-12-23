@@ -84,6 +84,26 @@ fn wrong_version_gets_one_refusal_and_duplicate_id_ends_the_channel() {
     assert!(!peer.0.wait().unwrap().success());
 }
 
+// macOS filesystems reject malformed names before read_dir can see them.
+#[cfg(target_os = "linux")]
+#[test]
+fn readdir_omits_only_unrepresentable_names() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join(std::ffi::OsStr::from_bytes(b"bad\xff"))).unwrap();
+    std::fs::create_dir(root.join("ok")).unwrap();
+    let mut peer = Peer::open();
+    assert_eq!(peer.hello(1)["type"], "result");
+    peer.send(
+        json!({"type":"request","op":"fs.readdir","id":2,"params":{"root":root,"path":root}}),
+    );
+    let entries = peer.receive();
+    assert_eq!(entries["data"]["entries"][0]["name"], "ok");
+    assert_eq!(peer.receive()["value"], json!({"count":1,"skipped":1}));
+}
+
 #[test]
 fn invalid_and_over_window_chunks_abort_only_the_upload() {
     let dir = tempfile::tempdir().unwrap();

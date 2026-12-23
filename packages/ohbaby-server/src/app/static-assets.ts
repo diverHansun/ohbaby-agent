@@ -6,6 +6,7 @@ import { extname, isAbsolute, relative, resolve } from "node:path";
 import { DEFAULT_WEB_STARTUP_INTENT } from "../protocols/web/request-helpers.js";
 
 export interface WebAssetsOptions {
+  readonly issueSshToken?: () => string | undefined;
   readonly allowTokenInjection?: boolean;
   readonly baseUrl?: string;
   readonly directory: string;
@@ -99,6 +100,9 @@ export async function serveWebAsset(
     const bootstrap = {
       baseUrl: webAssets.baseUrl ?? "",
       clientId: randomUUID(),
+      ...(webAssets.issueSshToken
+        ? { sshManagementToken: webAssets.issueSshToken() }
+        : {}),
       ...(webAssets.workspaceDirectory === undefined
         ? {}
         : { directory: webAssets.workspaceDirectory }),

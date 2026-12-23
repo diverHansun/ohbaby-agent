@@ -19,7 +19,10 @@ import {
   reviewTokenBudget,
 } from "../../permission/auto-review.js";
 import path from "node:path";
-import { createSessionWorkspaces } from "./session-workspaces.js";
+import {
+  createSessionWorkspaces,
+  invalidateSessionTargets,
+} from "./session-workspaces.js";
 import { readSessionRow } from "../../services/session/database-store.js";
 import { resolveSessionOwnerId } from "../../paths/execution-directory.js";
 import {
@@ -1151,6 +1154,9 @@ export async function createUiRuntimeComposition(
         ? session.agentName
         : manager.getDefault();
     const definitions = await resolvePromptTools({
+      hasExecutionTargets: session
+        ? Boolean(await workspaces?.bindTargets(input.sessionId))
+        : false,
       agentName,
       configScope: viewScope,
       isSubagent: false,
@@ -1321,6 +1327,7 @@ export async function createUiRuntimeComposition(
 
   const runManager: RunManager = new RunManager({
     bindWorkspaces: workspaces?.bind,
+    bindTargets: workspaces?.bindTargets,
     async restoreSkillTrust(environment, configScope) {
       const history = await options.messageManager.listBySession(
         environment.sessionId,
@@ -1689,6 +1696,7 @@ export async function createUiRuntimeComposition(
   const unsubscribeSessionRemoved = options.bus.subscribe(
     SessionEvent.Removed,
     (payload) => {
+      invalidateSessionTargets(payload.sessionId);
       trackLifecycleCleanup(resultArtifacts.deleteSession(payload.sessionId));
       resetRewoundSessionState(payload.sessionId);
       trackLifecycleCleanup(

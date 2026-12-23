@@ -16,6 +16,7 @@ import {
   getGlobalSession,
   isDefaultDirectory,
   listGlobalSessions,
+  listRemoteGroups,
   listKnownSessionWorkingDirectories,
   McpManager,
   planSessionWorkspaceMove,
@@ -600,6 +601,7 @@ async function startFreshDaemon(input: {
             deleteActiveSession(id, roots).then(cleanupDeleted),
           delete: (id) => deleteArchivedSession(id).then(cleanupDeleted),
           list: (query) => listGlobalSessions(query),
+          remoteGroups: () => listRemoteGroups(),
           search: (query) => searchGlobalSessions(query),
           get: (sessionId) => getGlobalSession(sessionId),
           planMove: (sessionId, change, leaveTo) =>

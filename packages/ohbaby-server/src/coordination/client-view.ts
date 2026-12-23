@@ -779,7 +779,26 @@ export class DaemonClientViewCoordinator {
         pending?.sessionId === submitOptions.sessionId
           ? pending.initialWorkspaces
           : undefined;
-      if (initialWorkspaces || submitOptions.initialWorkspaces) {
+      if (
+        pending &&
+        (initialWorkspaces?.ssh || submitOptions.initialWorkspaces?.ssh) &&
+        JSON.stringify(initialWorkspaces?.ssh) !==
+          JSON.stringify(submitOptions.initialWorkspaces?.ssh)
+      ) {
+        throw new DaemonForbiddenError("The device changed during first send");
+      }
+      if (
+        submitOptions.initialWorkspaces?.ssh &&
+        view.activeSessionId !== submitOptions.sessionId
+      )
+        throw new DaemonForbiddenError(
+          "SSH directory selections require a new session",
+        );
+      if (
+        pending &&
+        !submitOptions.initialWorkspaces?.ssh &&
+        (initialWorkspaces || submitOptions.initialWorkspaces)
+      ) {
         const { initialWorkspaces: _previous, ...rest } = submitOptions;
         submitOptions = initialWorkspaces
           ? { ...rest, initialWorkspaces }

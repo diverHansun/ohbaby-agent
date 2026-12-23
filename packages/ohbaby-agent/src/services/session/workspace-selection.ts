@@ -105,6 +105,7 @@ export function samePrimary(
 /** Never reuse a moved or detached session just because its last CWD matches. */
 export function matchesInitialWorkspaces(
   session: {
+    readonly remoteWorkspace?: unknown;
     readonly workingDirectory?: string;
     readonly pendingWorkingDirectory?: string;
     readonly workspaceDirectory?: string | null;
@@ -114,6 +115,7 @@ export function matchesInitialWorkspaces(
   additional: readonly string[] = [],
 ): boolean {
   if (
+    session.remoteWorkspace !== undefined ||
     !session.workingDirectory ||
     workspaceKey(session.workingDirectory) !== workspaceKey(directory) ||
     (session.pendingWorkingDirectory !== undefined &&

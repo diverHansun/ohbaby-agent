@@ -24,6 +24,37 @@ const session: CoreSession = {
 };
 
 describe("global session wire format", () => {
+  it("exposes the same opaque SSH group in lists and search, without login evidence", () => {
+    const remoteWorkspace = {
+      target: {
+        host: "lab",
+        expectedIdentity: {
+          account: "private-account",
+          fingerprint: "private-key-id",
+        },
+      },
+      directories: [{ id: "w9", path: "/repo/b", key: "/repo/b" }],
+      accessVersion: 2,
+      nextId: 10,
+      disconnected: false,
+    };
+    const item = toUiGlobalSession({
+      ...session,
+      workspaceDirectory: undefined,
+      pendingWorkingDirectory: undefined,
+      remoteWorkspace,
+    });
+    expect(item.remoteWorkspace).toMatchObject({
+      label: "lab",
+      accessVersion: 2,
+      disconnected: false,
+      directories: [{ id: "w9", path: "/repo/b" }],
+    });
+    expect(item.remoteWorkspace?.directories[0].groupId).toMatch(/^ssh:/u);
+    expect(JSON.stringify(item)).not.toContain("private-");
+    expect(item.workspaceDirectory).toBeNull();
+  });
+
   it("separates the project from the working directories", () => {
     expect(toUiGlobalSession(session)).not.toHaveProperty("projectDirectory");
     expect(toUiGlobalSession(session)).toEqual({

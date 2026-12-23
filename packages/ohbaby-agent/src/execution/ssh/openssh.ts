@@ -5,15 +5,24 @@ import {
   verifyAccount,
   withHostKey,
   type HostKeyObserver,
+  type SshLoginOptions,
 } from "./identity.js";
+import { askpass, supportsSshPassword, type Password } from "./password.js";
+import {
+  destination,
+  checkKey,
+  promptKey,
+  trustFor,
+  type Destination,
+} from "./trust.js";
 import { PassThrough } from "node:stream";
 import type { ExecChannel } from "../remote/client.js";
 import { gatedCommand, unixProbe, windowsProbe } from "./probe.js";
 import { targetArgs, type SshIdentity, type SshTarget } from "./target.js";
 
 const options = [
-  "BatchMode=yes",
   "StrictHostKeyChecking=yes",
+  "NoHostAuthenticationForLocalhost=no",
   "UpdateHostKeys=no",
   "VerifyHostKeyDNS=no",
   "FingerprintHash=sha256",
@@ -36,8 +45,62 @@ interface Attempt {
   readonly deadline: number;
   readonly signal?: AbortSignal;
   readonly expected?: SshIdentity;
+  readonly auth?: SshLoginOptions;
   priorKey?: string;
   windows?: boolean;
+}
+
+interface Login {
+  readonly observer: HostKeyObserver;
+  readonly dest: Destination;
+  readonly password?: Password;
+  readonly fingerprint?: string;
+}
+
+function loginFailure(text: string, login: Login): SshLoginError {
+  const { observer, dest, password, fingerprint } = login;
+  if (/^Host key verification failed\.?\s*$/m.test(text)) {
+    if (
+      /REMOTE HOST IDENTIFICATION HAS CHANGED|REVOKED HOST KEY|^Offending /m.test(
+        text,
+      )
+    )
+      return new SshLoginError("identity", "MISMATCH");
+    // OpenSSH must have classified this host as new, not just unverifiable.
+    if (
+      /^No \S+ host key is known for .+ and you have requested strict checking\.\s*$/m.test(
+        text,
+      )
+    ) {
+      const key = checkKey(observer.observation(), dest, fingerprint);
+      return new SshLoginError(
+        "identity",
+        "UNKNOWN_HOST",
+        undefined,
+        promptKey(dest, key, true),
+      );
+    }
+    return new SshLoginError("identity", "UNVERIFIED");
+  }
+  const denied = /^(.+): Permission denied \(([^)]+)\)\.\s*$/m.exec(text);
+  if (
+    supportsSshPassword() &&
+    dest.direct &&
+    denied?.[1] === `${dest.user}@${dest.host}` &&
+    denied[2].split(",").includes("password")
+  ) {
+    const key = checkKey(observer.observation(), dest, fingerprint);
+    if (password && !password.used())
+      return new SshLoginError("login", "FAILED");
+    return new SshLoginError(
+      "login",
+      password ? "PASSWORD_REJECTED" : "PASSWORD_REQUIRED",
+      undefined,
+      promptKey(dest, key, false),
+      dest.user,
+    );
+  }
+  return new SshLoginError("login", "FAILED");
 }
 
 export interface VerifiedChannel extends ExecChannel {
@@ -103,18 +166,20 @@ function checkDeadline(attempt: Attempt, stage: "login" | "identity"): void {
 }
 
 // Both configuration lookup and the short login own their child until close.
-// No shell, SSH password prompts, or inherited multiplexed sessions.
+// No terminal or inherited multiplexed sessions.
 async function runSsh(
   args: string[],
   attempt: Attempt,
-  observer?: HostKeyObserver,
+  login?: Login,
   grant?: (identity: SshIdentity) => void,
 ): Promise<Result> {
+  const observer = login?.observer;
   checkDeadline(attempt, "login");
   // Guard physical processes as well as pool slots. A failed kill cannot
   // admit a replacement until the operating system confirms the old exit.
   if (active >= maxLogins) throw new SshLoginError("admission", "BUSY");
   const child = spawn("ssh", args, {
+    env: login?.password?.env,
     detached: process.platform !== "win32",
     windowsHide: true,
     stdio: "pipe",
@@ -168,13 +233,14 @@ async function runSsh(
         try {
           if (end + 1 !== output.length)
             throw new SshLoginError("identity", "UNVERIFIED");
-          identity = verifyAccount(
-            output.toString(),
-            observer,
-            attempt.expected,
+          const key = checkKey(
+            observer.observation(),
+            login.dest,
+            login.fingerprint,
           );
-          if (attempt.priorKey && identity.fingerprint !== attempt.priorKey)
-            throw new SshLoginError("identity", "MISMATCH");
+          if (login.password && !login.password.used())
+            throw new SshLoginError("login", "FAILED");
+          identity = verifyAccount(output.toString(), key, attempt.expected);
           checkDeadline(attempt, stage);
           if (grant) {
             grant(identity);
@@ -203,21 +269,16 @@ async function runSsh(
     });
     if (channel) return { code, text: "", identity, channel };
     checkDeadline(attempt, stage);
-    if (observer && code === 255) {
-      if (/^Host key verification failed\.?\s*$/m.test(diagnostic.toString()))
-        throw new SshLoginError(
-          "identity",
-          "UNVERIFIED",
-          "Verify the fingerprint and establish SSH trust on the agent host first.",
-        );
-      throw new SshLoginError("login", "FAILED");
-    }
+    if (login && code === 255)
+      throw identity
+        ? new SshLoginError("login", "FAILED")
+        : loginFailure(diagnostic.toString(), login);
     return { code, text: output.toString(), identity };
   } catch (error) {
     // The server key can already be known when authentication or a later step fails.
-    const expected = attempt.expected?.fingerprint ?? attempt.priorKey;
+    const expected = login?.fingerprint;
     if (expected && observer && !attempt.signal?.aborted) {
-      const key = observer.fingerprint();
+      const key = observer.observation()?.fingerprint;
       if (key && key !== expected)
         throw new SshLoginError("identity", "MISMATCH");
     }
@@ -242,7 +303,7 @@ async function connect(
   grant?: (identity: SshIdentity) => void,
 ): Promise<Result> {
   const route = ["-T", "-a", "-x", ...options, ...args, command];
-  const config = await runSsh(["-G", ...route], attempt);
+  const config = await runSsh(["-G", "-o", "BatchMode=yes", ...route], attempt);
   if (config.code !== 0)
     throw new SshLoginError(
       "login",
@@ -259,13 +320,56 @@ async function connect(
       "Cannot verify SSH identity without overriding KnownHostsCommand.",
     );
 
+  const dest = destination(config.text, args);
+  const expected = attempt.expected?.fingerprint ?? attempt.priorKey;
+  if (
+    expected &&
+    attempt.auth?.trust &&
+    attempt.auth.trust.fingerprint !== expected
+  )
+    throw new SshLoginError("identity", "MISMATCH");
+  const trust = await trustFor(dest, attempt.auth?.trust, attempt.signal);
+  if (expected && trust.fingerprint && expected !== trust.fingerprint)
+    throw new SshLoginError("identity", "MISMATCH");
+  const fingerprint = expected ?? trust.fingerprint;
   return withHostKey(async (observer) => {
-    const result = await runSsh(
-      ["-o", observer.option, ...route],
-      attempt,
+    const password = await askpass(
+      dest,
+      JSON.stringify(args),
       observer,
-      grant,
+      fingerprint,
+      attempt.expected,
+      attempt.auth?.password,
     );
+    let result: Result;
+    try {
+      result = await runSsh(
+        [
+          ...(password?.args ?? ["-o", "BatchMode=yes"]),
+          ...trust.args,
+          "-o",
+          observer.option,
+          ...route,
+        ],
+        attempt,
+        {
+          observer,
+          dest,
+          password,
+          fingerprint: password?.fingerprint ?? fingerprint,
+        },
+        grant,
+      );
+    } catch (error) {
+      if (
+        error instanceof SshLoginError &&
+        (error.code === "PASSWORD_REJECTED" || error.code === "MISMATCH")
+      )
+        password?.discard();
+      throw error;
+    } finally {
+      password?.close();
+    }
     if (result.code === 31 && result.identity)
       throw new SshLoginError("identity", "TIMEOUT");
     if (grant) {
@@ -279,11 +383,12 @@ async function connect(
       !result.text &&
       (result.code === 1 || result.code === 127)
     ) {
-      const key = observer.fingerprint();
-      if (!key) throw new SshLoginError("identity", "UNVERIFIED");
-      if (attempt.expected && key !== attempt.expected.fingerprint)
-        throw new SshLoginError("identity", "MISMATCH");
-      attempt.priorKey = key;
+      const key = checkKey(
+        observer.observation(),
+        dest,
+        password?.fingerprint ?? fingerprint,
+      );
+      attempt.priorKey = key.fingerprint;
       attempt.windows = true;
       return connect(args, windowsProbe, attempt);
     }
@@ -293,6 +398,7 @@ async function connect(
       result.code !== 0
     )
       throw new SshLoginError("identity", "UNVERIFIED");
+    password?.remember(result.identity);
     return result;
   });
 }
@@ -301,9 +407,11 @@ export async function testLogin(
   target: SshTarget,
   signal?: AbortSignal,
   started = performance.now(),
+  auth?: SshLoginOptions,
 ): Promise<SshIdentity> {
   const args = targetArgs(target);
   const attempt: Attempt = {
+    auth,
     signal,
     expected: target.expectedIdentity,
     deadline: started + loginMs,

@@ -103,15 +103,43 @@ fn kind(ty: fs::FileType) -> &'static str {
     }
 }
 
+fn entry_name<'a>(name: &'a std::ffi::OsStr, skipped: &mut u64) -> Option<&'a str> {
+    let name = name.to_str();
+    if name.is_none() {
+        *skipped += 1;
+    }
+    name
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn invalid_name_does_not_replace_or_hide_its_neighbors() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let mut skipped = 0;
+    let names = [OsStr::from_bytes(b"bad\xff"), OsStr::new("ok")];
+    let shown: Vec<_> = names
+        .into_iter()
+        .filter_map(|n| entry_name(n, &mut skipped))
+        .collect();
+    assert_eq!(shown, ["ok"]);
+    assert_eq!(skipped, 1);
+}
+
 fn list(ctx: &Request, dir: &Path) -> Result<Value> {
     let mut count = 0u64;
+    let mut skipped = 0u64;
     let mut batch = Vec::new();
     let mut bytes = 0;
     for entry in fs::read_dir(dir)? {
         ctx.check()?;
         let entry = entry?;
         let name = entry.file_name();
-        let record = json!({"name":name.to_str().ok_or_else(Error::invalid)?,"kind":kind(entry.file_type()?)});
+        // Never invent a lossy path that could select a different file.
+        let Some(name) = entry_name(&name, &mut skipped) else {
+            continue;
+        };
+        let record = json!({"name":name,"kind":kind(entry.file_type()?)});
         let len = record.to_string().len() + 1;
         if bytes + len > crate::protocol::SEND_LIMIT - 128 && !batch.is_empty() {
             ctx.blocking_event("entries", json!({"entries":batch}))?;
@@ -125,7 +153,7 @@ fn list(ctx: &Request, dir: &Path) -> Result<Value> {
     if !batch.is_empty() {
         ctx.blocking_event("entries", json!({"entries":batch}))?;
     }
-    Ok(json!({"count":count}))
+    Ok(json!({"count":count,"skipped":skipped}))
 }
 
 pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {

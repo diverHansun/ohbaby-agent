@@ -2034,6 +2034,7 @@ export function createToolScheduler(
                     tools,
                     input.isSubagent,
                   ),
+                  input.hasExecutionTargets,
                 ),
               }
             : nextDefinition,

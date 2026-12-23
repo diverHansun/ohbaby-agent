@@ -75,6 +75,7 @@ import { DaemonSseHub } from "./sse-hub.js";
 import { serveWebAsset, type WebAssetsOptions } from "./static-assets.js";
 
 export interface DaemonServerAppOptions {
+  readonly ssh?: import("../coordination/ssh-management.js").SshManagement;
   readonly fileGenerations?: FileGenerationRegistry;
   readonly workspaceOf?: FileRouteDeps["workspaceOf"];
   readonly externalOpen?: ExternalOpenService;

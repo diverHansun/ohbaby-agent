@@ -1,4 +1,6 @@
 import { emitDiagnosticSafely } from "../../observability/emit.js";
+import { SshManagement } from "../../coordination/ssh-management.js";
+import { remoteWorkspaceSummary } from "ohbaby-agent";
 import { ExternalOpenService } from "../../files/external-open.js";
 import {
   externalOpenGate,
@@ -152,6 +154,7 @@ export type WorkspaceBackend = UiBackendClient &
     /** Persistent workspaces take over a moved session's queued prompts. */
     adoptSessionWorkspaceMove?(plan: SessionWorkspaceMovePlan): Promise<void>;
     reserveSessionDeletion?: PersistentUiBackendClient["reserveSessionDeletion"];
+    notifyRemoteWorkspaceChanged?: PersistentUiBackendClient["notifyRemoteWorkspaceChanged"];
     preflightSideChatShell?(sessionId: string): Promise<void>;
     releaseSideChatShell?(sessionId: string): void;
     getActivityReasons?(): Promise<readonly string[]> | readonly string[];
@@ -217,6 +220,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   private readonly app = new Hono();
   private readonly terminalManager = new TerminalManager();
   private readonly externalOpen = new ExternalOpenService();
+  private readonly ssh = new SshManagement();
   private readonly fileGenerations = new FileGenerationRegistry();
   // Hold through PTY spawn/termination so permanent deletion cannot race a pending owner.
   private readonly sessionLifecycle = new KeyLockManager();
@@ -254,7 +258,13 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     backend: WorkspaceBackend,
     scopeKey: string | undefined,
   ): DaemonServerAppHandle {
+    const localManagement =
+      this.options.sessionCatalog && isLoopbackHost(this.options.host);
     return createDaemonServerApp({
+      ssh:
+        localManagement && scopeKey && isDefaultDirectory(scopeKey)
+          ? this.ssh
+          : undefined,
       fileGenerations: this.fileGenerations,
       externalOpen: this.externalOpen,
       ...(this.options.sessionCatalog
@@ -294,6 +304,9 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         : {
             webAssets: {
               allowTokenInjection: isLoopbackHost(this.options.host),
+              issueSshToken: localManagement
+                ? (): string | undefined => this.ssh.issue()
+                : undefined,
               directory: this.options.webAssetsDir,
               ...(scopeKey === undefined
                 ? {}
@@ -516,6 +529,26 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     this.app.post("/v1/directory-picker/list", (context) =>
       this.listDirectoryPickerDirectory(context),
     );
+    this.app.post("/v1/ssh", (context) => {
+      const denied = this.directoryBrowserForbidden(context);
+      if (denied) return denied;
+      if (!this.options.sessionCatalog) return context.notFound();
+      return this.ssh.handle(
+        context,
+        this.fileGenerations,
+        (id, write) => this.sessionLifecycle.exclusive(id, write),
+        async (saved) => {
+          // Only notify an existing default instance. Updating a binding must
+          // never launch an instance, connect to SSH or restart the last run.
+          const backend =
+            saved.workingDirectory === this.options.scopeRoot
+              ? this.options.backend
+              : (await this.instanceStore?.get(saved.workingDirectory))
+                  ?.backend;
+          backend?.notifyRemoteWorkspaceChanged?.(saved);
+        },
+      );
+    });
     this.app.get("/v1/connections", (context) => this.listConnections(context));
     this.app.get("/v1/sessions/search", (context) =>
       this.searchGlobalSessions(context),
@@ -668,6 +701,15 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         }
       }
     }
+    // Display metadata stays separate from local paths and SSH administration.
+    const remoteGroups = this.options.sessionCatalog
+      ?.remoteGroups?.()
+      .map(({ groupId, label, path, updatedAt }) => ({
+        groupId,
+        label,
+        path,
+        updatedAt,
+      }));
     const registry = this.options.workspaceRegistry;
     if (!registry) {
       const scopes = [...available]
@@ -677,7 +719,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
             Number(right.loaded) - Number(left.loaded) ||
             left.directory.localeCompare(right.directory),
         );
-      return context.json({ defaultDirectory, ok: true, scopes });
+      return context.json({ defaultDirectory, ok: true, scopes, remoteGroups });
     }
 
     for (const entry of registry.list()) {
@@ -713,7 +755,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         loaded: loaded.has(entry.scopeKey),
         position: entry.position,
       }));
-    return context.json({ defaultDirectory, ok: true, scopes });
+    return context.json({ defaultDirectory, ok: true, scopes, remoteGroups });
   }
 
   private async readDirectoryBody(
@@ -1019,6 +1061,12 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     return this.sessionLifecycle.exclusive(ownerId, async () => {
       active(sessionId);
       const owner = active(ownerId);
+      if (owner.remoteWorkspace)
+        throw new TerminalError(
+          "SSH_TERMINAL_UNAVAILABLE",
+          "Interactive terminals are unavailable for SSH workspaces",
+          409,
+        );
       const directory = await prepareExecutionDirectory(
         sessionExecutionTarget(
           ownerId,
@@ -1095,6 +1143,13 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
           pendingWorkingDirectory: session.pendingWorkingDirectory,
           nextDirectory: sessionTargetWorkingDirectory(session),
           ...selection,
+          ...(session.remoteWorkspace
+            ? {
+                remoteWorkspace: remoteWorkspaceSummary(
+                  session.remoteWorkspace,
+                ),
+              }
+            : {}),
           unavailableWorkspaceDirectories: directories.filter(
             (_, index) => !available[index],
           ),
@@ -1253,6 +1308,17 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     }
     try {
       const id = context.req.param("sessionId") ?? "";
+      if (catalog.get(id)?.remoteWorkspace)
+        return context.json(
+          {
+            ok: false,
+            error: {
+              code: "SSH_WORKSPACE_REQUIRED",
+              message: "Update SSH directories by workspace ID.",
+            },
+          },
+          409,
+        );
       const destination = parseSessionWorkspaceUpdate(body);
       const { result: session, fileGeneration } =
         await this.fileGenerations.commit(id, () =>
@@ -1461,6 +1527,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   closeAdmission(): void {
     if (this.closing) return;
     this.closing = true;
+    this.ssh.close();
     if (this.modelMetadataRefreshController) {
       this.modelMetadataRefreshController.abort();
       disposeSilentModelMetadataRefreshes();

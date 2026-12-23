@@ -7,7 +7,18 @@ import {
   sessionExecutionTarget,
 } from "../../paths/execution-directory.js";
 import type { Session } from "../../services/session/types.js";
-import type { ToolExecutionEnvironment } from "../../execution/types.js";
+import type {
+  ExecutionTargets,
+  ExecutionLease,
+  ExecutionTarget,
+  ToolExecutionEnvironment,
+} from "../../execution/types.js";
+import { connections } from "../../execution/ssh/index.js";
+import {
+  remoteFsId,
+  remoteTargetLabel,
+  type RemoteSessionWorkspace,
+} from "../../services/session/remote-binding.js";
 
 type WorkspaceSession = Pick<
   Session,
@@ -18,10 +29,14 @@ type WorkspaceSession = Pick<
   | "workingDirectory"
   | "pendingWorkingDirectory"
   | "workspaceDirectory"
+  | "remoteWorkspace"
   | "additionalWorkspaceDirectories"
 >;
 
 interface SessionWorkspaces {
+  readonly bindTargets: (
+    sessionId: string,
+  ) => Promise<ExecutionTargets | undefined>;
   readonly forRewind: (sessionId: string) => Promise<readonly string[]>;
   readonly forReminder: (
     sessionId: string,
@@ -31,6 +46,40 @@ interface SessionWorkspaces {
     sessionId: string,
     scratch?: string,
   ) => Promise<NonNullable<ToolExecutionEnvironment["workspaces"]>>;
+}
+
+// Share cancellation only within the same root, even when another root uses
+// the same pooled SSH connection. These signals also scope remembered approvals.
+interface Grants {
+  readonly version: number;
+  readonly disconnect: AbortController;
+  readonly directories: Map<string, AbortController>;
+}
+const grants = new Map<string, Grants>();
+
+/** Called after a binding commit and when a fresh read sees another process's commit. */
+export function invalidateSessionTargets(
+  ownerId: string,
+  current?: RemoteSessionWorkspace,
+): void {
+  const active = grants.get(ownerId);
+  if (!active) return;
+  if (
+    !current ||
+    current.disconnected ||
+    current.accessVersion !== active.version
+  ) {
+    grants.delete(ownerId);
+    active.disconnect.abort();
+    for (const controller of active.directories.values()) controller.abort();
+    return;
+  }
+  for (const [id, controller] of active.directories) {
+    if (!current.directories.some((directory) => id === directory.id)) {
+      active.directories.delete(id);
+      controller.abort();
+    }
+  }
 }
 
 /** Resolve ancestry once per run; never freeze directory grants in a run snapshot. */
@@ -61,9 +110,69 @@ export function createSessionWorkspaces(
   }
 
   return {
+    async bindTargets(sessionId): Promise<ExecutionTargets | undefined> {
+      const ownerId = await ownerOf(sessionId);
+      const initial = readOwner(ownerId).remoteWorkspace;
+      if (!initial) return;
+      const fsId = remoteFsId(initial.target.expectedIdentity);
+      // The default ID is pinned for this turn. Acquisition and each dispatch
+      // still check the current directory grants, including cross-process changes.
+      function current(): RemoteSessionWorkspace {
+        const workspace = readOwner(ownerId).remoteWorkspace;
+        invalidateSessionTargets(ownerId, workspace);
+        if (
+          !workspace ||
+          remoteFsId(workspace.target.expectedIdentity) !== fsId
+        )
+          throw new Error("SSH workspace identity changed");
+        return workspace;
+      }
+      let observed: { platform: string; shellPath: string | null } | undefined;
+      return {
+        defaultId: initial.directories[0]?.id,
+        ssh: () => ({ ...observed, disconnected: current().disconnected }),
+        list(): readonly ExecutionTarget[] {
+          const workspace = current();
+          if (workspace.disconnected || !workspace.directories.length)
+            return [];
+          let active = grants.get(ownerId);
+          if (!active) {
+            active = {
+              version: workspace.accessVersion,
+              disconnect: new AbortController(),
+              directories: new Map(),
+            };
+            grants.set(ownerId, active);
+          }
+          return workspace.directories.map(({ id, path }) => {
+            const grant = active.directories.get(id) ?? new AbortController();
+            active.directories.set(id, grant);
+            return {
+              id,
+              fsId,
+              deviceLabel: remoteTargetLabel(workspace.target),
+              root: path,
+              revoked: grant.signal,
+              disconnected: active.disconnect.signal,
+              async acquire(signal, check): Promise<ExecutionLease> {
+                const lease = await connections.acquire(
+                  workspace.target,
+                  signal,
+                  check,
+                );
+                const { platform, shellPath } = lease.client.info;
+                observed = { platform, shellPath };
+                return lease;
+              },
+            };
+          });
+        },
+      };
+    },
     // A retained execution directory after Move(null) does not grant write access.
     forRewind: async (sessionId: string): Promise<readonly string[]> => {
       const owner = readOwner(sessionId);
+      if (owner.remoteWorkspace) return [];
       const target = sessionExecutionTarget(
         owner.id,
         sessionTargetWorkingDirectory(owner),
@@ -90,7 +199,9 @@ export function createSessionWorkspaces(
     ): Promise<NonNullable<ToolExecutionEnvironment["workspaces"]>> => {
       const ownerId = await ownerOf(sessionId);
       return () => {
-        const paths = selected(readOwner(ownerId));
+        const owner = readOwner(ownerId);
+        if (owner.remoteWorkspace) return [];
+        const paths = selected(owner);
         return (scratch ? [...paths, scratch] : paths).map((path) => ({
           fsId: "local",
           path,

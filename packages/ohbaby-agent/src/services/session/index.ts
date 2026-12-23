@@ -101,3 +101,16 @@ export {
   type DeletedSessionData,
 } from "./archive.js";
 export { cleanupDeletedSessionFiles } from "./archive-files.js";
+export {
+  commitRemoteWorkspace,
+  createRemoteWorkspace,
+  listRemoteGroups,
+  readRemoteWorkspace,
+  remoteFsId,
+  remoteWorkspaceGroup,
+  remoteWorkspaceSummary,
+  type RemoteDirectory,
+  type RemoteSessionWorkspace,
+  type RemoteWorkspaceChange,
+  type VerifiedSshTarget,
+} from "./remote-workspace.js";

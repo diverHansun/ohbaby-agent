@@ -19,6 +19,7 @@ import type {
   GlobalSessionPage,
   SessionSearchPage,
 } from "ohbaby-agent";
+import { remoteWorkspaceSummary } from "ohbaby-agent";
 
 /** Wire format of the daemon's global session routes. */
 
@@ -29,6 +30,9 @@ export function toUiGlobalSession(
 ): UiGlobalSession {
   return {
     id: session.id,
+    ...(session.remoteWorkspace && {
+      remoteWorkspace: remoteWorkspaceSummary(session.remoteWorkspace),
+    }),
     ...(fileGeneration === undefined ? {} : { fileGeneration }),
     ...(session.sideChat ? { isSideChat: true } : {}),
     title: session.title,

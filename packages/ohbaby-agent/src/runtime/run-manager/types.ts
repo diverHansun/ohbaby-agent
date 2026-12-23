@@ -170,7 +170,7 @@ export interface RunManagerDeps {
   readonly execution?: ExecutionCapabilities;
   readonly bindTargets?: (
     sessionId: string,
-  ) => Promise<import("../../execution/types.js").ExecutionTargets>;
+  ) => Promise<import("../../execution/types.js").ExecutionTargets | undefined>;
   readonly bindWorkspaces?: (
     sessionId: string,
     scratchDirectory?: string,

@@ -1,3 +1,5 @@
+import { remoteWorkspaceSummary } from "../services/session/remote-binding.js";
+import { verifiedSshSelection } from "../host/ssh-workspaces.js";
 import { canWakeShellJob } from "../shell-jobs/store.js";
 import { approveRestorePlan } from "./ui-inprocess/restore-plan.js";
 import { parsePromptImages, isUiPermissionLevel } from "ohbaby-sdk";
@@ -613,6 +615,8 @@ export interface InProcessUiBackendClient
   initializeSession(sessionId: string): Promise<void>;
   /** Re-reads the durable prompt queue after another workspace handed prompts over. */
   wakePromptQueue(): void;
+  /** Local host notification after a durable SSH workspace edit. */
+  notifyRemoteWorkspaceChanged(session: CoreSession): void;
   assertSessionRoutable(sessionId: string): Promise<void>;
   /** Read inside the session owner boundary; does not steer or reserve execution. */
   getActiveGoalRunForSteer(
@@ -816,7 +820,12 @@ export function createInProcessUiBackendClient(
     routeDirectory: string,
     session?: CoreSession | null,
   ): string {
-    return JSON.stringify([routeDirectory, session?.workspaceDirectory]);
+    return JSON.stringify([
+      routeDirectory,
+      session?.workspaceDirectory,
+      session?.remoteWorkspace?.accessVersion,
+      session?.remoteWorkspace?.directories.map((directory) => directory.id),
+    ]);
   }
   const uiGoalsBySession = new Map<string, UiGoal>();
   const goalSnapshotsBySession = new Map<string, GoalSnapshot>();
@@ -1728,6 +1737,13 @@ export function createInProcessUiBackendClient(
         error instanceof SessionRunBusyError ||
         error instanceof RuntimeSwitchPendingError,
       onSubmitted(prompt): void {
+        if (prompt.initialWorkspaceKey && options.sideChatStorage) {
+          const session = readSessionRow(
+            options.sideChatStorage.db,
+            prompt.sessionId,
+          );
+          if (session?.remoteWorkspace) notifyRemoteWorkspaceChanged(session);
+        }
         syncRewindMetadata(prompt.sessionId);
         sessionExecution.notify(prompt.sessionId);
         if (prompt.resendOfPromptId) refreshSteerRecovery(prompt.sessionId);
@@ -2272,6 +2288,19 @@ export function createInProcessUiBackendClient(
     root: string,
   ): Promise<readonly string[] | undefined> {
     if (!request?.initialWorkspaces) return undefined;
+    if (request.initialWorkspaces.ssh) {
+      const selection = verifiedSshSelection(request.initialWorkspaces);
+      if (!selection)
+        throw new PromptSubmissionRejectedError(
+          new Error("SSH directory selection required"),
+        );
+      selection.check();
+      if (!options.sessionManager || !isDefaultDirectory(root))
+        throw new PromptSubmissionRejectedError(
+          new Error("SSH drafts require the default host instance"),
+        );
+      return [];
+    }
     if (
       request.sessionId &&
       (options.sessionManager
@@ -2330,10 +2359,14 @@ export function createInProcessUiBackendClient(
       submitOptions,
       baseProjectRoot,
     );
+    const initialRemote = verifiedSshSelection(
+      submitOptions?.initialWorkspaces,
+    );
     const resolved = await resolveSessionForNewPrompt({
       additionalWorkspaceDirectories,
       createSession: async (id) => {
         if (options.sessionManager) {
+          initialRemote?.check();
           const created = await options.sessionManager.create(baseProjectRoot, {
             additionalWorkspaceDirectories,
             ...sessionSettingsPatch(submitOptions?.initialPermission),
@@ -2356,9 +2389,8 @@ export function createInProcessUiBackendClient(
           updatedAt: createdAt,
         };
       },
-      reuseInactiveEmptySessions: submitOptions?.initialPermission
-        ? false
-        : undefined,
+      reuseInactiveEmptySessions:
+        initialRemote || submitOptions?.initialPermission ? false : undefined,
       isAuthoritativelyEmpty: (id) =>
         isSessionIdAuthoritativelyEmpty(
           id,
@@ -2371,6 +2403,11 @@ export function createInProcessUiBackendClient(
       sessionManager: options.sessionManager,
       snapshot,
     });
+    if (initialRemote && !resolved.isNewSession) {
+      throw new PromptSubmissionRejectedError(
+        new Error("An existing chat cannot change its working device"),
+      );
+    }
     const submittedReasoning = normalizeSessionReasoning(
       submitOptions?.reasoning,
     );
@@ -2419,10 +2456,12 @@ export function createInProcessUiBackendClient(
         acceptedNewSessionIds.add(session.id);
       }
       await upsertSession(session);
-      publish({
-        type: "session.updated",
-        session: cloneSession(session),
-      });
+      // The empty SSH draft has no device until prompt admission commits.
+      if (!initialRemote)
+        publish({
+          type: "session.updated",
+          session: cloneSession(session),
+        });
     }
     if (!resolved.coreSession?.sideChat)
       await stateStore.setActiveSessionId(resolved.session.id);
@@ -2498,8 +2537,13 @@ export function createInProcessUiBackendClient(
       (submissionSession ??= requireOwnedSession(sessionId));
     const images = parsePromptImages(submitOptions?.images);
     const reused = admission.imageRefs;
+    const remote = verifiedSshSelection(submitOptions?.initialWorkspaces);
     const { record: accepted, steer } = await promptScheduler.accept(
       {
+        initialWorkspaces: submitOptions?.initialWorkspaces,
+        initialRemoteWorkspace: remote?.workspace,
+        checkInitialWorkspace: remote?.check,
+        commitInitialWorkspace: remote?.commit,
         imageDigests:
           reused?.map((ref) => ref.sourceDigest) ??
           images?.map(promptImageDigest),
@@ -2563,7 +2607,7 @@ export function createInProcessUiBackendClient(
         clientRequestId: submitOptions?.clientRequestId,
         expectedSessionId: submitOptions?.sessionId,
         sessionId:
-          submitOptions?.sessionId !== undefined
+          submitOptions?.sessionId !== undefined || remote
             ? async (): Promise<string> =>
                 resolveSubmissionSession(text, submitOptions)
             : (implicitAdmissionSessionId ??
@@ -2626,6 +2670,17 @@ export function createInProcessUiBackendClient(
     );
   }
 
+  function notifyRemoteWorkspaceChanged(session: CoreSession): void {
+    if (disposed || !session.remoteWorkspace) return;
+    const metadata = sessionMetadataToUiSession(session);
+    const existing = sessionMetadataById.get(session.id);
+    publish({
+      type: "session.updated",
+      session: { ...metadata, messages: existing?.messages ?? [] },
+    });
+    void publishSessionIndexInvalidation().catch(() => undefined);
+  }
+
   function syncRewindMetadata(sessionId: string): void {
     const state = rewindMetadata(options.sideChatStorage?.db, sessionId);
     if (!state.rewindRevision) return;
@@ -2645,10 +2700,19 @@ export function createInProcessUiBackendClient(
   function publish(event: UiEvent): void {
     if (event.type === "session.updated") {
       const { mode, level } = readSessionSettings(event.session.id);
+      // A running turn may publish metadata captured before a directory edit.
+      const remote =
+        options.sideChatStorage &&
+        (event.session.remoteWorkspace ||
+          sessionMetadataById.get(event.session.id)?.remoteWorkspace)
+          ? readSessionRow(options.sideChatStorage.db, event.session.id)
+              ?.remoteWorkspace
+          : undefined;
       event = {
         ...event,
         session: {
           ...event.session,
+          ...(remote && { remoteWorkspace: remoteWorkspaceSummary(remote) }),
           ...rewindMetadata(options.sideChatStorage?.db, event.session.id),
           executionMode: mode,
           permissionLevel: level,
@@ -6490,7 +6554,9 @@ export function createInProcessUiBackendClient(
       });
     }),
   );
-  async function validateSessionRead(input: UiSessionScope): Promise<void> {
+  async function validateSessionRead(
+    input: UiSessionScope,
+  ): Promise<UiSessionIndexEntry> {
     await ready;
     input.signal?.throwIfAborted();
     if (
@@ -6498,9 +6564,10 @@ export function createInProcessUiBackendClient(
       input.runtimeEpoch !== permissionProjection.permissionEpoch
     )
       throw permissionError("SESSION_SCOPE_CHANGED", "Backend runtime changed");
-    await validatePermissionRoot(input.sessionId);
+    const session = await validatePermissionRoot(input.sessionId);
     await refreshRewoundSessionIfNeeded(input.sessionId);
     input.signal?.throwIfAborted();
+    return session;
   }
   async function getLocalActiveRunId(
     sessionId: string,
@@ -6597,8 +6664,9 @@ export function createInProcessUiBackendClient(
     runtimeEpoch: permissionProjection.permissionEpoch,
     instances: subagentInstanceStore,
     executions: subagentExecutionStore,
-    validateRoot: (input): Promise<void> =>
-      validateSessionRead({ ...input, sessionId: input.rootSessionId }),
+    validateRoot: async (input): Promise<void> => {
+      await validateSessionRead({ ...input, sessionId: input.rootSessionId });
+    },
     runtime: async (rootSessionId): Promise<SubagentStatusResult | undefined> =>
       (await runtimeController.getRuntimeIfStarted())?.listSubagentState(
         rootSessionId,
@@ -6892,13 +6960,15 @@ export function createInProcessUiBackendClient(
       return (await subagentViews()).view(input);
     },
     async getSessionView(input): Promise<UiSessionView> {
-      await validateSessionRead(input);
+      const { remoteWorkspace } = await validateSessionRead(input);
       const read = (): UiSessionView => {
         const view = sourceProjection.owner.read(input.sessionId);
         return {
           ...view,
           session: {
             ...view.session,
+            // SSH edits can commit while this projection is idle.
+            ...(remoteWorkspace && { remoteWorkspace }),
             ...rewindMetadata(options.sideChatStorage?.db, input.sessionId),
             messages: view.session.messages.map((message) =>
               overlayShellJobFacts(message, input.sessionId, shellJobStore),
@@ -7011,6 +7081,7 @@ export function createInProcessUiBackendClient(
       };
     },
     getActiveGoalRunForSteer,
+    notifyRemoteWorkspaceChanged,
     wakePromptQueue(): void {
       promptScheduler.wake();
     },

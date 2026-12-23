@@ -162,7 +162,8 @@ function submitPromptOptions(value: unknown): SubmitPromptOptions | undefined {
     });
   if (
     value.initialWorkspaces !== undefined &&
-    !isUiWorkspaceSelection(value.initialWorkspaces)
+    (!isUiWorkspaceSelection(value.initialWorkspaces) ||
+      value.initialWorkspaces.ssh !== undefined)
   )
     throw new Error("Invalid initial workspaces");
   if (
@@ -837,6 +838,8 @@ export async function callDaemonBackend(input: {
     }
     case "executeCommand": {
       const command = request.params[0] as ExecuteCommandInvocation;
+      if (command.initialWorkspaces?.ssh !== undefined)
+        throw new Error("SSH selection requires local management");
       if (
         command.commandId === "permission" ||
         command.commandId === "mode.toggle"

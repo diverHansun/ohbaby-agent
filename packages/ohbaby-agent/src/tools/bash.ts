@@ -272,13 +272,19 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     "Use bash for builds, tests, git, package managers, scripts, pipelines (| grep, | tail, wc -l), binary/non-UTF-8 files, explicit shell requests or gaps in dedicated tools.",
     "For files prefer read (line numbers, pagination), list, glob, grep and write/edit. Shell reads also provide editing context. Parallelize independent lookups with dedicated tools. Use && for dependencies.",
     "When the main process exits, the tool tries to stop managed child processes. Verify service availability.",
-    "For SSH, use non-interactive login, include a remote command and set a timeout. Stopping local ssh does not confirm remote termination. Check remote state before retrying.",
   ].join("\n");
+  const localSshNote =
+    "For SSH, use non-interactive login, include a remote command and set a timeout. Stopping local ssh does not confirm remote termination. Check remote state before retrying.";
 
-  function describe(canManageBackground: boolean): string {
+  function describe(
+    canManageBackground: boolean,
+    hasExecutionTargets = false,
+  ): string {
     const interpreterIntro = `Run a command with ${interpreterDescription} in the execution workspace.`;
     const executionNote = `${dialectNote ? `${dialectNote} ` : ""}Commands run unchanged without interpreter fallback. Windows Git Bash needs a full native SHELL path. WSL launchers are unsupported.`;
-    const commandDescription = `${interpreterIntro}\n${routingDescription}\n${executionNote}`;
+    const commandDescription = hasExecutionTargets
+      ? `Run commands directly in the chosen workspace using its own shell. Check the environment reminder for target details.\n${routingDescription}`
+      : `${interpreterIntro}\n${routingDescription}\n${localSshNote}\n${executionNote}`;
     const foregroundTimeout = `Foreground-only timeout defaults to ${String(DEFAULT_FOREGROUND_TIMEOUT_MS)}ms, max ${String(MAX_FOREGROUND_TIMEOUT_MS)}ms.`;
     if (!canManageBackground)
       return `${commandDescription} This role can only run foreground commands. Omit run_in_background, auto_background and wait_ms. ${foregroundTimeout}`;

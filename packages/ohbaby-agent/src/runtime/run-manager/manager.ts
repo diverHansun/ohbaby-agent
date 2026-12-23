@@ -528,6 +528,7 @@ export class RunManager {
             ...host,
             targets: {
               defaultId: targets.defaultId,
+              ssh: targets.ssh,
               list: () => targets.list(),
             },
           }

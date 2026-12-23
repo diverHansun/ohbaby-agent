@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,16 +13,36 @@ const messages = {
     "SSH login failed. Verify the host fingerprint and trust record, SSH configuration and credentials on the agent host.",
   UNVERIFIED: "Could not verify the SSH host and account.",
   MISMATCH: "The SSH host or account differs from the expected identity.",
+  UNKNOWN_HOST: "Check this SSH host key before connecting.",
+  PASSWORD_REQUIRED: "Enter the remote SSH account password.",
+  PASSWORD_REJECTED: "The SSH account password was rejected.",
 };
 
+export interface SshHostKey {
+  readonly host: string;
+  readonly port: number;
+  readonly keyType: string;
+  readonly fingerprint: string;
+}
+
+export interface SshLoginOptions {
+  readonly password?: string;
+  /** Original in-process observation, never a key supplied by a client. */
+  readonly trust?: SshHostKey;
+}
+
 export class SshLoginError extends Error {
+  readonly login?: { host: string; account: string };
   constructor(
     readonly stage: "login" | "identity" | "admission",
     readonly code: keyof typeof messages,
     message: string = messages[code],
+    readonly hostKey?: SshHostKey,
+    account?: string,
   ) {
     super(message);
     this.name = "SshLoginError";
+    if (hostKey && account) this.login = { host: hostKey.host, account };
   }
 }
 
@@ -31,13 +52,30 @@ const observer = `
 if (process.argv[2] === "HOSTNAME") {
   const fs = require("node:fs");
   const path = require("node:path");
-  fs.appendFileSync(path.join(__dirname, "key"), process.argv[3] + "\\n");
+  fs.appendFileSync(path.join(__dirname, "key"), JSON.stringify(process.argv.slice(3)) + "\\n");
 }
 `;
 
+export interface ObservedKey extends SshHostKey {
+  readonly publicKey: string;
+  readonly name: string;
+  readonly user: string;
+}
+
+export function keyFingerprint(publicKey: string): string {
+  return (
+    "SHA256:" +
+    createHash("sha256")
+      .update(Buffer.from(publicKey, "base64"))
+      .digest("base64")
+      .replace(/=+$/, "")
+  );
+}
+
 export interface HostKeyObserver {
   readonly option: string;
-  fingerprint(): string | undefined;
+  readonly dir: string;
+  observation(): ObservedKey | undefined;
 }
 
 export async function withHostKey<T>(
@@ -50,20 +88,30 @@ export async function withHostKey<T>(
     const quote = (value: string): string =>
       JSON.stringify(value.replaceAll("%", "%%"));
     return await run({
-      option: `KnownHostsCommand=${quote(process.execPath)} ${quote(file)} %I %f`,
-      fingerprint(): string | undefined {
+      option: `KnownHostsCommand=${quote(process.execPath)} ${quote(file)} %I %f %t %K %H %h %p %r`,
+      dir,
+      observation(): ObservedKey | undefined {
         // The callback has exited before OpenSSH can start our remote command.
-        let text: string;
         try {
-          text = readFileSync(join(dir, "key"), "utf8");
+          const text = readFileSync(join(dir, "key"), "utf8");
+          const keys = new Set(text.trimEnd().split("\n"));
+          const [key] = keys;
+          if (keys.size !== 1) return undefined;
+          const [fingerprint, keyType, publicKey, name, host, port, user] =
+            JSON.parse(key) as string[];
+          if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) return undefined;
+          return {
+            fingerprint,
+            keyType,
+            publicKey,
+            name,
+            host,
+            port: Number(port),
+            user,
+          };
         } catch {
           return undefined;
         }
-        const keys = new Set(text.trimEnd().split("\n"));
-        const [key] = keys;
-        if (keys.size !== 1 || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(key))
-          return undefined;
-        return key;
       },
     });
   } finally {
@@ -76,13 +124,11 @@ export async function withHostKey<T>(
 
 export function verifyAccount(
   line: string,
-  key: HostKeyObserver,
+  { fingerprint }: ObservedKey,
   expected?: SshIdentity,
 ): SshIdentity {
   const account = /^ohbaby-ssh ([^\p{Cc}\uFFFD]+)\r?\n$/u.exec(line)?.[1];
   if (!account?.trim()) throw new SshLoginError("identity", "UNVERIFIED");
-  const fingerprint = key.fingerprint();
-  if (!fingerprint) throw new SshLoginError("identity", "UNVERIFIED");
   if (
     expected &&
     (expected.fingerprint !== fingerprint || expected.account !== account)

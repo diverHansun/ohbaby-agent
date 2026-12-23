@@ -1,3 +1,4 @@
+export * from "./contract/ssh.js";
 export { isUiWorkspaceSelection } from "./contract/global-sessions.js";
 export {
   isUiInitialPermission,

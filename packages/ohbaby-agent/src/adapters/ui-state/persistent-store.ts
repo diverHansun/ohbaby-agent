@@ -1,5 +1,6 @@
 import { uiPromptImageParts } from "../../services/prompt-images.js";
 import { normalizeSessionReasoning } from "../../services/session/session-reasoning.js";
+import { remoteWorkspaceSummary } from "../../services/session/remote-binding.js";
 import { isLocalPrimarySession } from "../../services/session/types.js";
 import { projectToolResultDetails } from "./tool-result-details.js";
 import {
@@ -380,6 +381,9 @@ function sessionToUiSession(input: {
       ),
     workingDirectory: input.session.workingDirectory,
     workspaceDirectory: input.session.workspaceDirectory ?? null,
+    ...(input.session.remoteWorkspace && {
+      remoteWorkspace: remoteWorkspaceSummary(input.session.remoteWorkspace),
+    }),
     additionalWorkspaceDirectories:
       input.session.additionalWorkspaceDirectories,
     executionMode: input.session.executionMode ?? "auto",
@@ -654,6 +658,9 @@ export function createPersistentUiStateStore(
         executionMode: session.executionMode ?? "auto",
         permissionLevel: session.permissionLevel ?? "default",
         workspaceDirectory: session.workspaceDirectory ?? null,
+        ...(session.remoteWorkspace && {
+          remoteWorkspace: remoteWorkspaceSummary(session.remoteWorkspace),
+        }),
         additionalWorkspaceDirectories: session.additionalWorkspaceDirectories,
         id: session.id,
         title: session.title,

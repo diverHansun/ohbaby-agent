@@ -83,6 +83,7 @@ export const schema = {
     workingDirectory: "working_directory",
     workspaceDirectory: "workspace_directory",
     additionalWorkspaceDirectories: "additional_workspace_directories",
+    remoteWorkspace: "remote_workspace",
     pendingWorkingDirectory: "pending_working_directory",
     agent: "agent",
     parentId: "parent_id",
@@ -235,6 +236,7 @@ export const schema = {
     lastOpenedAt: "last_opened_at",
   }),
   promptSubmission: table("prompt_submission", {
+    initialWorkspaceKey: "initial_workspace_key",
     rewoundAt: "rewound_at",
     resendOfPromptId: "resend_of_prompt_id",
     acceptedAt: "accepted_at",

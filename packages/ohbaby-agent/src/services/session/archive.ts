@@ -62,9 +62,10 @@ export function restoreArchivedSession(
     const workspace = input.workspaceAvailable
       ? session.workspaceDirectory
       : undefined;
-    const pending = input.nextDirectoryExists
-      ? session.pendingWorkingDirectory
-      : (workspace ?? input.defaultDirectory);
+    const pending =
+      input.nextDirectoryExists || session.remoteWorkspace
+        ? session.pendingWorkingDirectory
+        : (workspace ?? input.defaultDirectory);
     db.prepare(
       `UPDATE session SET workspace_directory = ?,
        additional_workspace_directories = CASE WHEN ? IS NULL THEN NULL ELSE additional_workspace_directories END,

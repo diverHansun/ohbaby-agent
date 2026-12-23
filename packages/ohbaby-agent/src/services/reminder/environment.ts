@@ -71,6 +71,26 @@ function workspaceLines(
   return lines;
 }
 
+function remoteWriteLines(
+  sessionId: string,
+  roots?: readonly { id: string }[],
+): string[] {
+  return [
+    "Remote files stay on the target and cannot be restored by rewind.",
+    ...pendingRemoteWrites(sessionId)
+      .filter((row) => !roots || roots.some(({ id }) => id === row.workspace))
+      .map(
+        (row) =>
+          "Remote write outcome unknown. Verify via read workspace=" +
+          row.workspace +
+          " file_path=" +
+          row.path +
+          " verify_write=" +
+          row.id,
+      ),
+  ];
+}
+
 export function createEnvironmentReminderProvider(
   readWorkspaces?: (
     sessionId: string,
@@ -84,6 +104,39 @@ export function createEnvironmentReminderProvider(
     async collect(context): Promise<ReminderBody | undefined> {
       if (context.environment === undefined) return undefined;
       const info = context.environment;
+      if (context.targets?.ssh) {
+        const { targets } = context;
+        const { disconnected, platform, shellPath } = context.targets.ssh();
+        const roots = targets.list();
+        const primary = roots.find(({ id }) => id === targets.defaultId);
+        const lines = [
+          "SSH session. File tools and Bash run directly on the selected device.",
+          disconnected
+            ? "The user disconnected this session. Project tools are unavailable until resumed."
+            : primary
+              ? "Turn default workspace: " + primary.id
+              : "No default workspace is available for this turn.",
+          ...roots.map(({ id, root }) => "- " + id + " " + root),
+          "Use the workspace ID for another directory. Stay within the chosen root.",
+          "Platform: " + (platform ?? "unknown"),
+          "Shell: " +
+            (shellPath === null ? "unavailable" : (shellPath ?? "unknown")),
+          "Path syntax: " +
+            (!platform
+              ? "unknown"
+              : platform === "win32"
+                ? "Windows"
+                : "POSIX"),
+          "Date: " + info.date,
+          "Session scratch directory: unavailable",
+          ...remoteWriteLines(
+            context.sessionOwnerId ?? context.sessionId,
+            roots,
+          ),
+        ];
+        const text = lines.map(sanitizeReminderLine).join("\n");
+        return { key: text, text };
+      }
       const selected = await readWorkspaces?.(
         context.sessionId,
         context.sessionOwnerId,
@@ -123,19 +176,9 @@ export function createEnvironmentReminderProvider(
                     "- " + t.id + " (" + t.fsId + ") " + t.root,
                   ),
                 ),
-              "Remote files stay on the target and cannot be restored by rewind.",
-              ...pendingRemoteWrites(
+              ...remoteWriteLines(
                 context.sessionOwnerId ?? context.sessionId,
-              ).map((row) =>
-                sanitizeReminderLine(
-                  "Remote write outcome unknown. Verify via read workspace=" +
-                    row.workspace +
-                    " file_path=" +
-                    row.path +
-                    " verify_write=" +
-                    row.id,
-                ),
-              ),
+              ).map(sanitizeReminderLine),
             ]
           : workspaceLines(
               info.cwd,

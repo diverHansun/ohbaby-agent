@@ -29,6 +29,7 @@ export function createScratchManifestReminderProvider(
     kind: "snapshot",
     audience: "both",
     async collect(context, previousKey): Promise<ReminderBody | undefined> {
+      if (context.targets?.ssh) return;
       const scratch = context.sessionScratchDirectory;
       if (!scratch || !context.sessionOwnerId) return;
       const key = pendingSample(

@@ -7,7 +7,7 @@ import type {
   WorkspaceRegistryEntry,
   WorkspaceRegistryStore,
 } from "ohbaby-agent";
-import { ensureDefaultDirectory } from "ohbaby-agent";
+import { ensureDefaultDirectory, Ssh } from "ohbaby-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { daemonAuthHeader } from "../../auth/token.js";
 import type { GlobalSessionCatalog } from "../../coordination/session-workspace-move.js";
@@ -718,6 +718,176 @@ describe("global daemon session routes", () => {
       repoB: await realpath(join(home, "repo-b")),
     };
   }
+
+  it.each(["prompts", "commands"])(
+    "binds SSH picker references to the local page and verifies them again for %s",
+    async (route) => {
+      const { home } = await createRepos();
+      const directory = await ensureDefaultDirectory();
+      await writeFile(join(home, "index.html"), "<head></head>");
+      const backend = createBackend();
+      const receipt = {
+        promptId: "prompt",
+        clientRequestId: "send",
+        sessionId: "sess",
+        status: "queued",
+      };
+      const submit = vi.fn(() => Promise.resolve(receipt));
+      const execute = vi.fn(() => Promise.resolve({ promptReceipt: receipt }));
+      Object.assign(backend, {
+        submitPromptAccepted: submit,
+        waitForPrompt: () => Promise.resolve({}),
+        executeCommand: execute,
+        listCommands: () =>
+          Promise.resolve({
+            version: "commands-v1",
+            commands: [
+              {
+                acceptsArguments: true,
+                argumentMode: "raw",
+                category: "skill",
+                description: "test",
+                id: "skill.demo",
+                path: ["demo"],
+                source: "skill",
+                surfaces: ["tui"],
+              },
+            ],
+          }),
+      });
+      const identity = { account: "pi", fingerprint: "fixture" };
+      const release = vi.fn();
+      const acquire = vi
+        .spyOn(Ssh.connections, "acquire")
+        .mockImplementation((_target, _signal, check) => {
+          check(identity);
+          return Promise.resolve({
+            identity,
+            check: () => {
+              check(identity);
+            },
+            release,
+            revoked: new AbortController().signal,
+            client: {
+              info: { platform: "linux", caseSensitive: true, home: "/remote" },
+              request: (op: string, params: { path: string }) => {
+                if (op === "fs.path")
+                  return Promise.resolve({ path: params.path });
+                if (op === "fs.stat")
+                  return Promise.resolve({ kind: "directory" });
+                if (op === "fs.readdir") return Promise.resolve({ count: 0 });
+                throw new Error("unexpected operation");
+              },
+            },
+          } as unknown as Ssh.SshLease);
+        });
+      const server = createDaemonHttpServer({
+        authToken: "token",
+        scopeRoot: directory,
+        createSessionId: () => "sess",
+        webAssetsDir: home,
+        backend,
+        createWorkspaceBackend: () => backend,
+        sessionCatalog: { get: () => null } as unknown as GlobalSessionCatalog,
+        port: 0,
+      });
+      await server.start();
+      try {
+        const bootstrap = async (): Promise<{ sshManagementToken: string }> => {
+          const html = await (await fetch(server.url)).text();
+          return JSON.parse(
+            /window.__OHBABY__=(.*?);<\/script>/.exec(html)?.[1] ?? "{}",
+          ) as { sshManagementToken: string };
+        };
+        const key = (await bootstrap()).sshManagementToken;
+        expect(key).toBeTruthy();
+        const post = (
+          path: string,
+          body: unknown,
+          token: string = key,
+        ): Promise<Response> =>
+          fetch(server.url + "/v1/" + path, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: daemonAuthHeader("token"),
+              "x-ohbaby-ssh-management": token,
+              "x-ohbaby-client-id": "client-b",
+              "x-ohbaby-directory": directory,
+            },
+            body: JSON.stringify(body),
+          });
+        const draftId = "draft";
+        const browse = { action: "browse", host: "lab", draftId };
+        expect((await post("ssh", browse, "")).status).toBe(403);
+        expect(acquire).not.toHaveBeenCalled();
+        const listing = (await (await post("ssh", browse)).json()) as {
+          kind: string;
+          operationId: string;
+        };
+        expect(listing).toMatchObject({
+          kind: "directory",
+          children: [],
+          directory: "/remote",
+        });
+        const confirm = {
+          action: "confirm",
+          operationId: listing.operationId,
+          directory: "/remote/repo",
+        };
+        expect(
+          (await post("ssh", confirm, (await bootstrap()).sshManagementToken))
+            .ok,
+        ).toBe(false);
+        if (route === "prompts") {
+          // Reloading other tabs must not cancel this active directory picker.
+          for (let i = 0; i < 65; i++) await bootstrap();
+        }
+        const choice = (await (await post("ssh", confirm)).json()) as {
+          selectionId: string;
+        };
+        expect(choice.selectionId).toBeTruthy();
+        const registered = await post("clients", {
+          clientId: "client-b",
+          startupIntent: { kind: "new" },
+        });
+        expect(registered.ok).toBe(true);
+        const initialWorkspaces = {
+          workspaceDirectory: null,
+          additionalWorkspaceDirectories: [],
+          ssh: { selections: [choice.selectionId], draftId },
+        };
+        const message = {
+          text: "hello",
+          clientRequestId: "send",
+          initialWorkspaces,
+          ...(route === "commands"
+            ? {
+                argv: [],
+                clientInvocationId: "invoke",
+                commandId: "skill.demo",
+                path: ["demo"],
+                raw: "/demo",
+                rawArgs: "",
+                surface: "tui",
+              }
+            : {}),
+        };
+        const denied = await post(route, message, "");
+        expect(denied.status, await denied.text()).toBe(403);
+        expect(submit).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+        const response = await post(route, message);
+        expect(response.ok, await response.text()).toBe(true);
+        expect(route === "prompts" ? submit : execute).toHaveBeenCalledOnce();
+        expect(acquire).toHaveBeenCalledTimes(3);
+        expect(release).toHaveBeenCalledTimes(3);
+      } finally {
+        acquire.mockRestore();
+        await server.stop();
+      }
+    },
+  );
 
   it("returns the default workspace without listing or opening it as a project", async () => {
     const { home, repoA } = await createRepos();

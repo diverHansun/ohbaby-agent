@@ -180,6 +180,9 @@ export { SessionRunBusyError } from "./runtime/run-ledger/index.js";
 export * from "./sandbox/index.js";
 export * from "./shell/index.js";
 export * as Ssh from "./execution/ssh/index.js";
+export { SshWorkspacePage } from "./host/ssh-workspaces.js";
+export { SshRequestError, parseSshRequest } from "./host/ssh-requests.js";
+export { invalidateSessionTargets } from "./adapters/ui-runtime/session-workspaces.js";
 export * from "./snapshot/index.js";
 export { getAgentPackageVersion } from "./package-version.js";
 export {
@@ -295,3 +298,16 @@ export {
   WorkspaceScopeError,
   type WorkspaceScopeErrorCode,
 } from "./services/session/workspace-directory.js";
+export {
+  commitRemoteWorkspace,
+  createRemoteWorkspace,
+  listRemoteGroups,
+  readRemoteWorkspace,
+  remoteFsId,
+  remoteWorkspaceGroup,
+  remoteWorkspaceSummary,
+  type RemoteDirectory,
+  type RemoteSessionWorkspace,
+  type RemoteWorkspaceChange,
+  type VerifiedSshTarget,
+} from "./services/session/remote-workspace.js";

@@ -162,6 +162,7 @@ export interface UiDefaultDirectory {
 }
 
 export interface UiGlobalSession {
+  readonly remoteWorkspace?: import("./ssh.js").UiRemoteWorkspace;
   /** Daemon-issued Files token for root sessions. */
   readonly fileGeneration?: string;
   readonly isSideChat?: boolean;
@@ -202,6 +203,7 @@ export interface UiSessionSearchPage {
 }
 
 export interface UiWorkspaceSelection {
+  readonly ssh?: import("./ssh.js").UiSshSelection;
   readonly workspaceDirectory: string | null;
   readonly additionalWorkspaceDirectories: readonly string[];
 }
@@ -211,6 +213,29 @@ export function isUiWorkspaceSelection(
 ): value is UiWorkspaceSelection {
   if (!value || typeof value !== "object") return false;
   const input = value as Partial<UiWorkspaceSelection>;
+  if (input.ssh !== undefined) {
+    const ssh = input.ssh as Partial<import("./ssh.js").UiSshSelection> | null;
+    return (
+      ssh !== null &&
+      Object.keys(ssh).every((k) => k === "draftId" || k === "selections") &&
+      Object.keys(input).every(
+        (k) =>
+          k === "workspaceDirectory" ||
+          k === "additionalWorkspaceDirectories" ||
+          k === "ssh",
+      ) &&
+      typeof ssh.draftId === "string" &&
+      !!ssh.draftId.trim() &&
+      Array.isArray(ssh.selections) &&
+      ssh.selections.length > 0 &&
+      ssh.selections.every(
+        (s: unknown) => typeof s === "string" && s.length > 0,
+      ) &&
+      input.workspaceDirectory === null &&
+      Array.isArray(input.additionalWorkspaceDirectories) &&
+      input.additionalWorkspaceDirectories.length === 0
+    );
+  }
   return (
     (input.workspaceDirectory === null ||
       typeof input.workspaceDirectory === "string") &&

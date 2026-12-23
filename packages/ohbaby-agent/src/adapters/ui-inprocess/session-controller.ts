@@ -1,3 +1,4 @@
+import { remoteWorkspaceSummary } from "../../services/session/remote-binding.js";
 import { isUserFacingSession } from "../../services/session/types.js";
 import type { UiSession, UiSnapshot } from "ohbaby-sdk";
 import type {
@@ -58,6 +59,9 @@ export function sessionMetadataToUiSession(session: CoreSession): UiSession {
     modelEntryId: session.modelEntryId,
     workingDirectory: session.workingDirectory,
     workspaceDirectory: session.workspaceDirectory ?? null,
+    ...(session.remoteWorkspace && {
+      remoteWorkspace: remoteWorkspaceSummary(session.remoteWorkspace),
+    }),
     additionalWorkspaceDirectories: session.additionalWorkspaceDirectories,
     title: session.title,
     updatedAt: new Date(session.updatedAt).toISOString(),

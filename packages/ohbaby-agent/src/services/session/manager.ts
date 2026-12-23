@@ -3,6 +3,7 @@ import { createBus, type BusInstance } from "../../bus/index.js";
 import { isDefaultDirectory } from "../../paths/index.js";
 import { createSessionIdGenerator } from "./id-generator.js";
 import { matchesInitialWorkspaces } from "./workspace-selection.js";
+import { invalidBinding, validateBinding } from "./remote-binding.js";
 import { SessionEvent } from "./events.js";
 import { createInMemorySessionStore } from "./store.js";
 import {
@@ -85,8 +86,18 @@ function createSessionRecord(input: {
     : isDefaultDirectory(input.directory)
       ? undefined
       : input.directory;
+  const remote = input.options.remoteWorkspace;
+  if (
+    remote &&
+    (input.parent ||
+      workspaceDirectory ||
+      input.options.additionalWorkspaceDirectories?.length ||
+      !remote.directories.length)
+  )
+    invalidBinding();
   return {
     id: input.id,
+    ...(remote ? { remoteWorkspace: validateBinding(remote) } : {}),
     projectId: input.projectId,
     executionMode: input.options.executionMode,
     permissionLevel: input.options.permissionLevel,
@@ -200,6 +211,7 @@ export function createSessionManager(
 
       return create(input.workingDirectory, {
         agentName: input.agentName,
+        remoteWorkspace: input.remoteWorkspace,
         additionalWorkspaceDirectories: input.additionalWorkspaceDirectories,
         id: input.id,
         title: input.title,

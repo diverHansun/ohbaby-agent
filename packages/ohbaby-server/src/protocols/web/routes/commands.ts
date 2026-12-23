@@ -1,3 +1,4 @@
+import { sshFailure } from "../../../coordination/ssh-management.js";
 import { Hono } from "hono";
 import {
   filterWebCommandCatalog,
@@ -70,7 +71,7 @@ export function registerCommandRoutes(
       );
     }
     const body = isRecord(parsed.value) ? parsed.value : {};
-    const invocation = slashCommandInvocationFromBody(body);
+    let invocation = slashCommandInvocationFromBody(body);
     if (invocation === undefined) {
       return context.json(webErrorBody("command invocation is invalid"), 400);
     }
@@ -90,6 +91,28 @@ export function registerCommandRoutes(
       );
     }
 
+    if (invocation.initialWorkspaces?.ssh) {
+      if (
+        !ctx.options.ssh ||
+        !supportsWebSkillCommandInvocation(catalog, invocation)
+      )
+        return context.json(
+          webErrorBody(
+            "SSH drafts require a skill on the local default instance",
+          ),
+          403,
+        );
+      try {
+        const selection = await ctx.options.ssh.initial(
+          context,
+          invocation.initialWorkspaces,
+          invocation.clientRequestId ?? invocation.clientInvocationId,
+        );
+        invocation = { ...invocation, initialWorkspaces: selection };
+      } catch (error) {
+        return sshFailure(context, error);
+      }
+    }
     ctx.clientViews.assertBinding(clientId, binding, ctx.permissionEpoch);
     try {
       const completion = await executeCommandForClient({

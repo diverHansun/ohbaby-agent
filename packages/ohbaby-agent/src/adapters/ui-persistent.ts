@@ -148,6 +148,7 @@ export interface PersistentUiBackendClient
    * the binding and the queue move in one write, then the queue is re-read.
    */
   adoptSessionWorkspaceMove(plan: SessionWorkspaceMovePlan): Promise<void>;
+  notifyRemoteWorkspaceChanged: InProcessUiBackendClient["notifyRemoteWorkspaceChanged"];
   getLocalActiveRunId(sessionId: string): Promise<string | undefined>;
   getActivityReasons(): Promise<readonly string[]>;
   getSharedActivityReasons(): Promise<readonly string[]>;
@@ -300,6 +301,9 @@ function withStartupRecovery(
   }
 
   return {
+    notifyRemoteWorkspaceChanged(session): void {
+      client.notifyRemoteWorkspaceChanged(session);
+    },
     reserveSessionDeletion: (roots) => client.reserveSessionDeletion(roots),
     getLocalActiveRunId: (id) => client.getLocalActiveRunId(id),
     async preflightSideChatShell(sessionId): Promise<void> {

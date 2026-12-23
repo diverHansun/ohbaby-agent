@@ -1,4 +1,5 @@
 import { effectiveSessionSettings, isUserFacingSession } from "./types.js";
+import { checkSessionPatch } from "./remote-binding.js";
 import {
   DuplicateSessionError,
   InvalidSessionLimitError,
@@ -161,6 +162,7 @@ export function createInMemorySessionStore(): SessionStore {
           ? [...patch.childrenIds]
           : existing.childrenIds,
       };
+      checkSessionPatch(existing, patch);
       sessions.set(sessionId, cloneSession(updated));
 
       return Promise.resolve(cloneSession(updated));

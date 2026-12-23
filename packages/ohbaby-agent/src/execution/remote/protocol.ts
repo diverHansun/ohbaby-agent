@@ -263,6 +263,7 @@ export class ResponseState {
         break;
       }
       case "fs.readdir":
+        size.optional().parse(value.skipped);
         check(value.count === this.count);
         break;
       case "fs.writeAtomic": {

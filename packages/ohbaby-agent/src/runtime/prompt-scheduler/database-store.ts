@@ -2,7 +2,8 @@ import { expireUndo } from "../../services/session/rewind-undo.js";
 import { cleanupFileHistory } from "../../services/file-history/index.js";
 import type { Logger } from "../../observability/logger.js";
 import { samePromptImages } from "../../services/prompt-images.js";
-import { editedNamingSource } from "./types.js";
+import { editedNamingSource, initialWorkspaceKey } from "./types.js";
+import { bindInitialRemoteWorkspace } from "../../services/session/remote-workspace.js";
 import { assertActiveSessionForWork } from "../../services/session/work-admission.js";
 import { sameReasoning } from "./types.js";
 /* eslint-disable @typescript-eslint/require-await -- SQLite operations are synchronous behind the shared async store contract. */
@@ -42,6 +43,7 @@ import type {
 } from "./types.js";
 
 export interface PromptSubmissionRow {
+  readonly initial_workspace_key: string | null;
   readonly rewound_at: string | null;
   readonly resend_of_prompt_id: string | null;
   readonly steer_receipt: string | null;
@@ -127,6 +129,9 @@ export function promptSubmissionRowToRecord(
   row: PromptSubmissionRow,
 ): PromptSubmissionRecord {
   return {
+    ...(row.initial_workspace_key
+      ? { initialWorkspaceKey: row.initial_workspace_key }
+      : {}),
     ...(row.rewound_at ? { rewoundAt: row.rewound_at } : {}),
     promptId: row.prompt_id,
     resendOfPromptId: row.resend_of_prompt_id ?? undefined,
@@ -263,88 +268,117 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
     ) {
       throw new InvalidPromptClientRequestIdError(input.clientRequestId);
     }
-    const { expired, ...accepted } = await this.transaction((db) => {
-      const existing = this.rowByClientRequestFrom(
-        db,
-        input.scopeKey,
-        input.clientRequestId,
-      );
-      if (existing) {
-        if (
-          existing.sessionId !== input.sessionId ||
-          existing.text !== input.text ||
-          !samePromptImages(
-            existing.images,
-            input.images?.map((image) => image.sourceDigest),
-          ) ||
-          existing.resendOfPromptId !== input.resendOfPromptId ||
-          (input.modelEntryIdExplicit !== false &&
-            existing.modelEntryId !== input.modelEntryId) ||
-          (input.reasoningExplicit !== false &&
-            !sameReasoning(existing.reasoning, input.reasoning))
-        ) {
+    const selection = initialWorkspaceKey(input);
+    const { expired, ...accepted } = await this.transaction(
+      (db) => {
+        const existing = this.rowByClientRequestFrom(
+          db,
+          input.scopeKey,
+          input.clientRequestId,
+        );
+        if (existing) {
+          if (
+            existing.initialWorkspaceKey !== selection ||
+            existing.sessionId !== input.sessionId ||
+            existing.text !== input.text ||
+            !samePromptImages(
+              existing.images,
+              input.images?.map((image) => image.sourceDigest),
+            ) ||
+            existing.resendOfPromptId !== input.resendOfPromptId ||
+            (input.modelEntryIdExplicit !== false &&
+              existing.modelEntryId !== input.modelEntryId) ||
+            (input.reasoningExplicit !== false &&
+              !sameReasoning(existing.reasoning, input.reasoning))
+          ) {
+            throw new PromptIdempotencyConflictError(input.clientRequestId);
+          }
+          return { record: existing, inserted: false, expired: false };
+        }
+        const session = db
+          .prepare<{
+            readonly remote: number;
+          }>(
+            "SELECT remote_workspace IS NOT NULL AS remote FROM session WHERE id = ?",
+          )
+          .get(input.sessionId);
+        if (!session) {
+          throw new Error(
+            `Prompt session was not persisted before admission: ${input.sessionId}`,
+          );
+        }
+        assertActiveSessionForWork(db, input.sessionId);
+        input.checkInitialWorkspace?.();
+        if (input.initialRemoteWorkspace) {
+          bindInitialRemoteWorkspace(
+            db,
+            input.sessionId,
+            input.initialRemoteWorkspace,
+          );
+        } else if (session.remote && input.initialWorkspaces) {
           throw new PromptIdempotencyConflictError(input.clientRequestId);
         }
-        return { record: existing, inserted: false, expired: false };
-      }
-      const session = db
-        .prepare<{ readonly id: string }>("SELECT id FROM session WHERE id = ?")
-        .get(input.sessionId);
-      if (!session) {
-        throw new Error(
-          `Prompt session was not persisted before admission: ${input.sessionId}`,
-        );
-      }
-      assertActiveSessionForWork(db, input.sessionId);
-      const count = db
-        .prepare<{ readonly count: number }>(
-          `SELECT COUNT(*) AS count FROM ${this.tableName}
+        const count = db
+          .prepare<{ readonly count: number }>(
+            `SELECT COUNT(*) AS count FROM ${this.tableName}
            WHERE scope_key = ? AND status = 'queued'`,
-        )
-        .get(input.scopeKey)?.count;
-      if ((count ?? 0) >= input.maxQueuedPrompts) {
-        throw new PromptQueueFullError(input.scopeKey, input.maxQueuedPrompts);
-      }
-      const latestCreatedAt = db
-        .prepare<{ readonly created_at: number | null }>(
-          `SELECT MAX(created_at) AS created_at FROM ${this.tableName}
+          )
+          .get(input.scopeKey)?.count;
+        if ((count ?? 0) >= input.maxQueuedPrompts) {
+          throw new PromptQueueFullError(
+            input.scopeKey,
+            input.maxQueuedPrompts,
+          );
+        }
+        const latestCreatedAt = db
+          .prepare<{ readonly created_at: number | null }>(
+            `SELECT MAX(created_at) AS created_at FROM ${this.tableName}
            WHERE scope_key = ?`,
-        )
-        .get(input.scopeKey)?.created_at;
-      const admission = this.nextAdmission(db, input.scopeKey, input.sessionId);
-      const at = Math.max(admission.acceptedAt, (latestCreatedAt ?? 0) + 1);
-      db.prepare(
-        `INSERT INTO ${this.tableName}
+          )
+          .get(input.scopeKey)?.created_at;
+        const admission = this.nextAdmission(
+          db,
+          input.scopeKey,
+          input.sessionId,
+        );
+        const at = Math.max(admission.acceptedAt, (latestCreatedAt ?? 0) + 1);
+        db.prepare(
+          `INSERT INTO ${this.tableName}
           (prompt_id, client_request_id, scope_key, session_id,
            user_message_id, text, images, reasoning_data, model_entry_id, naming_source, title_expected, resend_of_prompt_id, status,
-           created_at, updated_at, owner_id, owner_pid, accepted_at, admission_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        input.promptId,
-        input.clientRequestId,
-        input.scopeKey,
-        input.sessionId,
-        input.userMessageId,
-        input.text,
-        input.images?.length ? JSON.stringify(input.images) : null,
-        input.reasoning ? JSON.stringify(input.reasoning) : null,
-        input.modelEntryId ?? null,
-        input.namingSource ? JSON.stringify(input.namingSource) : null,
-        input.titleExpected ?? null,
-        input.resendOfPromptId ?? null,
-        at,
-        at,
-        this.ownerId,
-        this.ownerPid,
-        at,
-        admission.order,
-      );
-      return {
-        expired: expireUndo(db, input.sessionId, input.clientRequestId),
-        record: this.requireFrom(db, input.promptId),
-        inserted: true,
-      };
-    });
+           created_at, updated_at, owner_id, owner_pid, accepted_at, admission_order, initial_workspace_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          input.promptId,
+          input.clientRequestId,
+          input.scopeKey,
+          input.sessionId,
+          input.userMessageId,
+          input.text,
+          input.images?.length ? JSON.stringify(input.images) : null,
+          input.reasoning ? JSON.stringify(input.reasoning) : null,
+          input.modelEntryId ?? null,
+          input.namingSource ? JSON.stringify(input.namingSource) : null,
+          input.titleExpected ?? null,
+          input.resendOfPromptId ?? null,
+          at,
+          at,
+          this.ownerId,
+          this.ownerPid,
+          at,
+          admission.order,
+          selection ?? null,
+        );
+        return {
+          expired: expireUndo(db, input.sessionId, input.clientRequestId),
+          record: this.requireFrom(db, input.promptId),
+          inserted: true,
+        };
+      },
+      ({ inserted }) => {
+        if (inserted) input.commitInitialWorkspace?.();
+      },
+    );
     if (expired) void cleanupFileHistory(this.db, input.sessionId, this.logger);
     return accepted;
   }
@@ -1188,7 +1222,10 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
     return Math.max(this.now(), record.updatedAt + 1);
   }
 
-  private transaction<T>(operation: (db: DatabaseConnection) => T): Promise<T> {
-    return runWriteTransaction(this.db, operation);
+  private transaction<T>(
+    operation: (db: DatabaseConnection) => T,
+    afterCommit?: (result: T) => void,
+  ): Promise<T> {
+    return runWriteTransaction(this.db, operation, afterCommit);
   }
 }

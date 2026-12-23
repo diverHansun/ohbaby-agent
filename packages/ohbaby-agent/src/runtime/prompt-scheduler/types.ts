@@ -1,5 +1,7 @@
 import type { ReasoningConfig } from "ohbaby-llm";
 import type { UiPromptError } from "ohbaby-sdk";
+import { createHash } from "node:crypto";
+import type { RemoteSessionWorkspace } from "../../services/session/remote-binding.js";
 
 export type PromptSubmissionStatus =
   | "steered"
@@ -13,6 +15,8 @@ export type PromptSubmissionStatus =
   | "interrupted";
 
 export interface PromptSubmissionRecord {
+  /** Original selection, independent of subsequent moves. Never grants access. */
+  readonly initialWorkspaceKey?: string;
   readonly images?: readonly import("../../services/prompt-images.js").PromptImageRef[];
   readonly rewoundAt?: string;
   readonly resendOfPromptId?: string;
@@ -46,7 +50,57 @@ export interface PromptSubmissionRecord {
   readonly endedAt?: number;
 }
 
-export interface AcceptPromptSubmissionInput {
+export interface InitialPromptWorkspaces {
+  readonly checkInitialWorkspace?: () => void;
+  readonly commitInitialWorkspace?: () => void;
+  readonly initialRemoteWorkspace?: RemoteSessionWorkspace;
+  readonly initialWorkspaces?: import("ohbaby-sdk").UiWorkspaceSelection;
+}
+
+/** Compare resolved target + ordered roots on retry, not short-lived selection IDs. */
+export function initialWorkspaceKey(
+  input: InitialPromptWorkspaces,
+): string | undefined {
+  const remote = input.initialRemoteWorkspace;
+  const local = input.initialWorkspaces;
+  if (remote) {
+    if (
+      local &&
+      (local.workspaceDirectory !== null ||
+        local.additionalWorkspaceDirectories.length)
+    ) {
+      throw new Error("Cannot mix local and remote workspaces");
+    }
+    const { host, user, port, expectedIdentity } = remote.target;
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          "ssh",
+          host,
+          user,
+          port,
+          expectedIdentity.account,
+          expectedIdentity.fingerprint,
+          remote.directories.map((d) => d.key),
+        ]),
+      )
+      .digest("hex");
+  }
+  if (local?.ssh)
+    throw new Error("SSH workspace selection has not been verified");
+  if (!local?.workspaceDirectory) return;
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "local",
+        local.workspaceDirectory,
+        local.additionalWorkspaceDirectories,
+      ]),
+    )
+    .digest("hex");
+}
+
+export interface AcceptPromptSubmissionInput extends InitialPromptWorkspaces {
   readonly images?: readonly import("../../services/prompt-images.js").PromptImageRef[];
   readonly resendOfPromptId?: string;
   readonly namingSource?: import("ohbaby-sdk").UiPromptNamingSource;

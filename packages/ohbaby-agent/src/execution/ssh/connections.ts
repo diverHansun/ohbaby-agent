@@ -1,5 +1,5 @@
 import type { ExecClient } from "../remote/client.js";
-import { SshLoginError } from "./identity.js";
+import { SshLoginError, type SshLoginOptions } from "./identity.js";
 import { testLogin } from "./openssh.js";
 import { compareVersions } from "./release.js";
 import type { SshIdentity, SshTarget } from "./target.js";
@@ -105,6 +105,7 @@ export class SshConnections {
   async testLogin(
     target: SshTarget,
     signal?: AbortSignal,
+    options?: SshLoginOptions,
   ): Promise<SshIdentity> {
     const started = performance.now();
     const combined = signal
@@ -112,7 +113,7 @@ export class SshConnections {
       : this.shutdown.signal;
     await this.reserve(combined);
     try {
-      return await testLogin(target, combined, started);
+      return await testLogin(target, combined, started, options);
     } finally {
       this.freeSlot();
     }

@@ -1,3 +1,4 @@
+import { sshFailure } from "../../../coordination/ssh-management.js";
 import { Hono } from "hono";
 import {
   parsePromptImages,
@@ -151,11 +152,29 @@ export function registerPromptMutationRoutes(
         400,
       );
     }
+    const binding = ctx.clientViews.binding(clientId, ctx.permissionEpoch);
+    let initialWorkspaces = body.initialWorkspaces;
+    if (initialWorkspaces?.ssh) {
+      if (!ctx.options.ssh)
+        return context.json(
+          promptRejectionBody(
+            "SSH drafts require local management in the default instance",
+          ),
+          403,
+        );
+      try {
+        initialWorkspaces = await ctx.options.ssh.initial(
+          context,
+          initialWorkspaces,
+          clientRequestId,
+        );
+      } catch (error) {
+        return sshFailure(context, error);
+      }
+    }
     const commandBackend = ctx.commandBackend("server-rest", { clientId });
-    const priorGeneration = ctx.clientViews.binding(
-      clientId,
-      ctx.permissionEpoch,
-    ).bindingGeneration;
+    const priorGeneration = binding.bindingGeneration;
+    ctx.clientViews.assertBinding(clientId, binding, ctx.permissionEpoch);
     try {
       const accepted = await acceptDaemonPrompt({
         backend: commandBackend,
@@ -164,8 +183,8 @@ export function registerPromptMutationRoutes(
         createSessionId: ctx.createSessionId,
         options: {
           clientRequestId,
-          ...(body.initialWorkspaces && {
-            initialWorkspaces: body.initialWorkspaces,
+          ...(initialWorkspaces && {
+            initialWorkspaces,
           }),
           ...(body.initialPermission && {
             initialPermission: body.initialPermission,

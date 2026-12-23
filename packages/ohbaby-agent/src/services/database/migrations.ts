@@ -819,4 +819,12 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
     );
     CREATE INDEX idx_remote_write_session ON remote_write(session_id,run_id);`,
   },
+  {
+    version: "041_remote_workspace",
+    sql: `ALTER TABLE session ADD COLUMN remote_workspace TEXT
+            CHECK(remote_workspace IS NULL OR
+              (parent_id IS NULL AND workspace_directory IS NULL AND
+               additional_workspace_directories IS NULL AND pending_working_directory IS NULL));
+          ALTER TABLE prompt_submission ADD COLUMN initial_workspace_key TEXT;`,
+  },
 ];

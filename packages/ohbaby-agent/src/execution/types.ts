@@ -69,6 +69,8 @@ export type {
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly targets?: ExecutionTargets;
   readonly workspace?: string;
+  /** Human-readable approval text only. Grants remain bound to the filesystem ID. */
+  readonly deviceLabel?: string;
   readonly workspaceGrant?: string;
   readonly approvedWrite?: {
     readonly version?: FileVersion;
@@ -243,6 +245,7 @@ export interface ExecutionLease {
 }
 
 export interface ExecutionTarget {
+  readonly deviceLabel?: string;
   /** Root-session disconnect is stronger than removing just this directory. */
   readonly disconnected?: AbortSignal;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -258,6 +261,12 @@ export interface ExecutionTarget {
 }
 
 export interface ExecutionTargets {
+  /** SSH-only turns cannot fall back to the host, even with an empty directory list. */
+  readonly ssh?: () => {
+    readonly disconnected: boolean;
+    readonly platform?: string;
+    readonly shellPath?: string | null;
+  };
   /** Pinned at turn start. Omission keeps the existing host environment. */
   readonly defaultId?: string;
   list(): readonly ExecutionTarget[];

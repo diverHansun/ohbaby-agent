@@ -36,7 +36,10 @@ export interface ToolAdmission {
   /** Bash and task must share the same job registry. */
   readonly bashBackground?: {
     readonly registry: object;
-    readonly describe: (canManageBackground: boolean) => string;
+    readonly describe: (
+      canManageBackground: boolean,
+      hasExecutionTargets?: boolean,
+    ) => string;
   };
   readonly shellJobController?: object;
   /** Retired task names only preserve explicit denies; never grant old allows. */

@@ -140,6 +140,7 @@ export interface UiSessionFileScope {
 
 /** Where a reopened page should resume a root session's control. */
 export interface UiSessionActiveOwner {
+  readonly remoteWorkspace?: import("./ssh.js").UiRemoteWorkspace;
   readonly sessionId: string;
   /** The active turn (including one waiting for approval) and its instance. */
   readonly activeRun: {

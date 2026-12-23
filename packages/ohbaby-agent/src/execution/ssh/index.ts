@@ -1,8 +1,19 @@
 import { SshConnections } from "./connections.js";
 import { bundled, prepareExecutor } from "./deploy.js";
 import type { SshIdentity, SshTarget } from "./target.js";
-export { listTargets, type SshIdentity, type SshTarget } from "./target.js";
-export { SshLoginError } from "./identity.js";
+import type { SshLoginOptions } from "./identity.js";
+export {
+  listTargets,
+  targetArgs,
+  type SshIdentity,
+  type SshTarget,
+} from "./target.js";
+export {
+  SshLoginError,
+  type SshHostKey,
+  type SshLoginOptions,
+} from "./identity.js";
+export { supportsSshPassword } from "./password.js";
 export { PreparationError } from "./preparation.js";
 export type { SshLease, CheckAccess } from "./connections.js";
 
@@ -31,6 +42,7 @@ export const connections = new SshConnections({
 export function testLogin(
   target: SshTarget,
   signal?: AbortSignal,
+  options?: SshLoginOptions,
 ): Promise<SshIdentity> {
-  return connections.testLogin(target, signal);
+  return connections.testLogin(target, signal, options);
 }

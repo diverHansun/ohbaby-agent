@@ -33,12 +33,28 @@ vi.mock("node:child_process", async (importOriginal) => {
     ): ReturnType<typeof native.spawn> {
       if (command !== "ssh") throw new Error("unexpected child");
       if (args.includes("-G"))
-        return native.spawn("/bin/echo", ["hostname loopback"], options);
+        return native.spawn(
+          "/bin/echo",
+          ["hostname loopback\nuser alice\nport 22"],
+          options,
+        );
       const observer =
         args.find((arg) => arg.startsWith("KnownHostsCommand=")) ?? "";
       const [, node, file] =
-        /^KnownHostsCommand="([^"]+)" "([^"]+)" %I %f$/.exec(observer) ?? [];
-      native.execFileSync(node, [file, "HOSTNAME", "SHA256:" + "x".repeat(43)]);
+        /^KnownHostsCommand="([^"]+)" "([^"]+)" %I %f %t %K %H %h %p %r$/.exec(
+          observer,
+        ) ?? [];
+      native.execFileSync(node, [
+        file,
+        "HOSTNAME",
+        "SHA256:" + "x".repeat(43),
+        "ssh-ed25519",
+        "AAAA",
+        "loopback",
+        "loopback",
+        "22",
+        "alice",
+      ]);
       const script = args.at(-1) ?? "";
       fixture.calls.push(script);
       const busy = fixture.locked && script.includes("--fallback");

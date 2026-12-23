@@ -1,5 +1,10 @@
 import { effectiveSessionSettings, isUserFacingSession } from "./types.js";
 import {
+  checkSessionPatch,
+  invalidBinding,
+  validateBinding,
+} from "./remote-binding.js";
+import {
   getDatabase,
   runWriteTransaction,
   schema,
@@ -30,6 +35,7 @@ export interface SessionRow {
   readonly project_id: string;
   readonly working_directory: string;
   readonly workspace_directory: string | null;
+  readonly remote_workspace: string | null;
   readonly additional_workspace_directories: string | null;
   readonly pending_working_directory: string | null;
   readonly agent: string | null;
@@ -92,6 +98,12 @@ function encodeAdditionalWorkspaces(
     : null;
 }
 
+function encodeRemoteWorkspace(session: Session): string | null {
+  return session.remoteWorkspace
+    ? JSON.stringify(validateBinding(session.remoteWorkspace))
+    : null;
+}
+
 export interface SessionWorkspaceBinding {
   /** Sidebar workspace; undefined removes the session from every workspace. */
   readonly workspaceDirectory?: string;
@@ -110,6 +122,7 @@ export function writeSessionWorkspaceBinding(
   binding: SessionWorkspaceBinding,
   updatedAt: number,
 ): Session {
+  if (readSessionRow(db, sessionId)?.remoteWorkspace) invalidBinding();
   // When the execution workspace changes, its next backend recovers the goal on entry.
   db.prepare(
     `DELETE FROM app_state WHERE scope='goal-driver' AND key=? AND EXISTS (
@@ -234,6 +247,9 @@ export function rowToSession(row: SessionRow): Session {
   const data = decodeData(row);
   return {
     id: row.id,
+    ...(row.remote_workspace === null
+      ? {}
+      : { remoteWorkspace: validateBinding(JSON.parse(row.remote_workspace)) }),
     projectId: row.project_id,
     workingDirectory: row.working_directory,
     ...(row.workspace_directory === null
@@ -302,12 +318,13 @@ export function createDatabaseSessionStore(
     try {
       db.prepare(
         `INSERT INTO ${schema.session.tableName}
-          (id, project_id, working_directory, workspace_directory, additional_workspace_directories, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, project_id, working_directory, remote_workspace, workspace_directory, additional_workspace_directories, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         session.id,
         session.projectId,
         session.workingDirectory,
+        encodeRemoteWorkspace(session),
         session.workspaceDirectory ?? null,
         encodeAdditionalWorkspaces(session),
         session.pendingWorkingDirectory ?? null,
@@ -358,8 +375,8 @@ export function createDatabaseSessionStore(
   function upsertRow(session: Session): void {
     db.prepare(
       `INSERT INTO ${schema.session.tableName}
-        (id, project_id, working_directory, workspace_directory, additional_workspace_directories, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, project_id, working_directory, remote_workspace, workspace_directory, additional_workspace_directories, pending_working_directory, agent, parent_id, title, status, created_at, updated_at, message_count, last_message_at, data)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
         project_id = excluded.project_id,
         working_directory = excluded.working_directory,
@@ -379,6 +396,7 @@ export function createDatabaseSessionStore(
       session.id,
       session.projectId,
       session.workingDirectory,
+      encodeRemoteWorkspace(session),
       session.workspaceDirectory ?? null,
       encodeAdditionalWorkspaces(session),
       session.pendingWorkingDirectory ?? null,
@@ -700,6 +718,7 @@ export function createDatabaseSessionStore(
           ) {
             return cloneSession(existing);
           }
+          checkSessionPatch(existing, patch);
           const updated: Session = {
             ...existing,
             ...patch,

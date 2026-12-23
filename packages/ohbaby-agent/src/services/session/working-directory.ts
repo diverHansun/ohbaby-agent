@@ -28,6 +28,7 @@ export function normalizeSessionDirectory(
 }
 
 interface SessionRootFields {
+  readonly remoteWorkspace?: unknown;
   readonly workingDirectory: string;
   readonly pendingWorkingDirectory?: string;
 }
@@ -78,6 +79,11 @@ export function withSessionWorkingDirectory<T extends SessionRootFields>(
   session: T,
   input: { readonly projectId: string; readonly workingDirectory: string },
 ): T & { readonly projectId: string } {
+  if (
+    session.remoteWorkspace &&
+    !sameSessionDirectory(session.workingDirectory, input.workingDirectory)
+  )
+    throw new Error("SSH sessions cannot switch host working directories");
   const pendingApplied = sameSessionDirectory(
     session.pendingWorkingDirectory,
     input.workingDirectory,

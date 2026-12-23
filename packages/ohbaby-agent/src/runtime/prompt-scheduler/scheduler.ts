@@ -1,4 +1,5 @@
 import { slashSkillUsage } from "../../skill/usage.js";
+import { initialWorkspaceKey, type InitialPromptWorkspaces } from "./types.js";
 import {
   createDatabaseWriteBudget,
   withDatabaseWriteBudget,
@@ -122,7 +123,7 @@ export interface AcceptedWorkspacePrompt {
   readonly steer: AcceptedSteerOutcome;
 }
 
-export interface AcceptWorkspacePromptInput {
+export interface AcceptWorkspacePromptInput extends InitialPromptWorkspaces {
   readonly imageRefs?: readonly PromptImageRef[];
   readonly imageDigests?: readonly string[];
   readonly prepareImages?: (
@@ -293,6 +294,7 @@ export class WorkspacePromptScheduler {
           input.expectedSessionId ??
           (typeof input.sessionId === "string" ? input.sessionId : undefined);
         if (
+          existing.initialWorkspaceKey !== initialWorkspaceKey(input) ||
           existing.text !== input.text ||
           !samePromptImages(existing.images, input.imageDigests) ||
           existing.resendOfPromptId !== input.resendOfPromptId ||
@@ -353,6 +355,10 @@ export class WorkspacePromptScheduler {
           knownUnaccepted = false;
           const accepted = await this.options.store
             .accept({
+              initialRemoteWorkspace: input.initialRemoteWorkspace,
+              checkInitialWorkspace: input.checkInitialWorkspace,
+              commitInitialWorkspace: input.commitInitialWorkspace,
+              initialWorkspaces: input.initialWorkspaces,
               images: preparedImages?.refs ?? input.imageRefs,
               clientRequestId,
               maxQueuedPrompts: this.maxQueuedPrompts,

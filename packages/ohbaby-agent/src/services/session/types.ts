@@ -2,6 +2,7 @@ import type { Level, Mode } from "../../permission/types.js";
 import { processOwnerId } from "../../utils/process-owner.js";
 import type { ReasoningConfig } from "ohbaby-llm";
 import type { BusInstance } from "../../bus/index.js";
+import type { RemoteSessionWorkspace } from "./remote-binding.js";
 
 export type SessionStatus = "active" | "archived";
 
@@ -61,6 +62,8 @@ export interface Session extends SessionSettings {
   readonly projectId: string;
   /** Execution directory used by the current or most recent turn. */
   readonly workingDirectory: string;
+  /** Only SSH roots have this binding. Host routing stays in workingDirectory. */
+  readonly remoteWorkspace?: RemoteSessionWorkspace;
   /** Sidebar workspace; absent means the session has no workspace. */
   readonly workspaceDirectory?: string;
   readonly additionalWorkspaceDirectories?: readonly string[];
@@ -91,6 +94,7 @@ export interface MessageCleaner {
 }
 
 export interface CreateSessionOptions extends SessionSettings {
+  readonly remoteWorkspace?: RemoteSessionWorkspace;
   readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id?: string;
   readonly title?: string;
@@ -128,6 +132,7 @@ export interface RemoveSessionOptions {
 }
 
 export interface EnsureRootSessionInput extends SessionSettings {
+  readonly remoteWorkspace?: RemoteSessionWorkspace;
   readonly additionalWorkspaceDirectories?: readonly string[];
   readonly id: string;
   readonly agentName: string;
