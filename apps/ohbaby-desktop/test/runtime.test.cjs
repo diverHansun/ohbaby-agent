@@ -20,7 +20,8 @@ async function fixture(t) {
   delete process.env.OHBABY_STORAGE_ROOT;
   t.after(async () => {
     process.env = previous;
-    await rm(root, { recursive: true, force: true });
+    // Windows can hold the fixture cwd briefly after rejecting a child daemon.
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
   await mkdir(join(cliDir, "dist", "web"), { recursive: true });
   await writeFile(join(cliDir, "package.json"), '{"version":"1.0.0"}');
