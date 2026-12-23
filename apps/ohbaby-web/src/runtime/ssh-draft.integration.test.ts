@@ -1,6 +1,11 @@
 import type { UiSshRequest, UiSshResult } from "ohbaby-sdk";
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT, fakeDaemon, session } from "./fake-daemon.test-support.js";
+import {
+  DEFAULT,
+  fakeDaemon,
+  session,
+  SKILLS,
+} from "./fake-daemon.test-support.js";
 import { createOhbabyWebRuntime, type OhbabyWebRuntime } from "./index.js";
 
 const runtimes: OhbabyWebRuntime[] = [];
@@ -17,6 +22,7 @@ const failure = (code: string, stage?: string): Response =>
 
 async function start(
   answers: {
+    readonly wait?: (action: string) => Promise<void> | undefined;
     /** Answers `browse`; the default logs in at once. */
     readonly browse?: () => UiSshResult;
     /** Answers `confirm` instead of confirming. */
@@ -55,6 +61,7 @@ async function start(
         if (pathname === "/v1/ssh") {
           const request = body as UiSshRequest;
           ssh.push(request);
+          await answers.wait?.(request.action);
           if (request.action !== "cancel") next += 1;
           if (request.action === "browse")
             return Response.json({
@@ -84,8 +91,16 @@ async function start(
             });
           return Response.json({ ok: true, kind: "cancelled" });
         }
-        if (pathname === "/v1/prompts" && init.method === "POST") {
+        if (pathname === "/v1/commands" && init.method !== "POST") {
+          await answers.wait?.("catalog");
+          return Response.json({ ok: true, catalog: SKILLS });
+        }
+        if (
+          ["/v1/prompts", "/v1/commands"].includes(pathname) &&
+          init.method === "POST"
+        ) {
           prompts.push({ headers, body: body as Record<string, unknown> });
+          await answers.wait?.("submit");
           const refused = answers.refusePrompt?.();
           if (refused) return refused;
         }
@@ -248,3 +263,75 @@ it("goes back to the local folders the draft had", async () => {
   expect(runtime.draft.getSnapshot().remote).toBeUndefined();
   expect(ssh).toEqual([{ action: "cancel", operationId: "op" }]);
 });
+
+it.each([
+  ["prompt", "browse"],
+  ["skill", "browse"],
+  ["skill", "catalog"],
+  ["prompt", "confirm"],
+  ["prompt", "submit"],
+  ["prompt", "expiry"],
+])(
+  "keeps a new SSH draft while the old %s waits for %s",
+  async (kind, step) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pauseAt = step === "expiry" ? "submit" : step;
+    const wait = vi.fn((action: string) =>
+      action === pauseAt ? held : undefined,
+    );
+    const { runtime, prompts, ssh } = await start({
+      wait,
+      refusePrompt:
+        step === "expiry"
+          ? (): Response => failure("SSH_SELECTION_EXPIRED")
+          : undefined,
+      confirm:
+        step === "confirm"
+          ? (): UiSshResult => ({
+              kind: "password",
+              operationId: "op-1",
+              host: TARGET.host,
+              account: "pi",
+            })
+          : undefined,
+    });
+    await runtime.saveRemoteDraft(draft(pauseAt === "submit"));
+    // The composer locks the active draft. The sidebar can still open a new one.
+    if (kind === "prompt" && step === "browse") runtime.draft.hold();
+    const sending =
+      kind === "skill"
+        ? runtime.executeSlashCommand({ text: "/review now" })
+        : runtime.submitPrompt("first");
+    await vi.waitFor(() => {
+      expect(wait).toHaveBeenCalledWith(pauseAt);
+    });
+    const next = {
+      ...draft(),
+      draftId: "other",
+      deviceId: "other-device",
+      label: "other",
+      target: { host: "other" },
+      folders: [
+        {
+          directory: "/other",
+          confirmed: {
+            operationId: "other-op",
+            selectionId: "other-selection",
+          },
+        },
+      ],
+    };
+    await runtime.saveRemoteDraft(next);
+    release();
+    if (step === "submit") await sending;
+    else await expect(sending).rejects.toThrow(/changed/i);
+    expect(prompts).toHaveLength(pauseAt === "submit" ? 1 : 0);
+    if (step === "browse" || step === "confirm")
+      expect(ssh).toContainEqual({ action: "cancel", operationId: "op-1" });
+    expect(runtime.draft.getSnapshot().locked).toBe(false);
+    expect(runtime.draft.getSnapshot().remote).toEqual(next);
+  },
+);

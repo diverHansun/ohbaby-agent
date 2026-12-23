@@ -5,7 +5,7 @@ import {
 } from "../database/index.js";
 import {
   readSessionRow,
-  rowToSession,
+  listSessionRows,
   type SessionRow,
 } from "./database-store.js";
 import {
@@ -140,9 +140,9 @@ const LAST_TURN_ENDED_AT = `(SELECT MAX(r.${runLedger.endedAt}) FROM ${schema.ru
     AND r.${runLedger.status} IN ('succeeded', 'failed'))`;
 
 function rowToGlobalSession(
+  session: Session,
   row: SessionRow & { readonly last_turn_ended_at: number | null },
 ): GlobalSession {
-  const session = rowToSession(row);
   return typeof row.last_turn_ended_at === "number"
     ? { ...session, lastTurnEndedAt: row.last_turn_ended_at }
     : session;
@@ -156,10 +156,11 @@ export function listGlobalSessions(
   const limit = normalizeGlobalSessionLimit(input.limit);
   const cursor = decodeCursor(input.cursor);
   const status = input.status ?? "active";
-  const rows = db
-    .prepare<SessionRow & { readonly last_turn_ended_at: number | null }>(
-      // The page is cut first so the turn end time is read for its rows only.
-      `SELECT page.*, ${LAST_TURN_ENDED_AT} AS last_turn_ended_at
+  const query = db.prepare<
+    SessionRow & { readonly last_turn_ended_at: number | null }
+  >(
+    // The page is cut first so the turn end time is read for its rows only.
+    `SELECT page.*, ${LAST_TURN_ENDED_AT} AS last_turn_ended_at
        FROM (
          SELECT * FROM ${schema.session.tableName}
          WHERE parent_id IS NULL AND json_extract(data, '$.sideChat') IS NULL AND status = ?
@@ -169,16 +170,21 @@ export function listGlobalSessions(
          LIMIT ?
        ) AS page
        ORDER BY page.updated_at DESC, page.id DESC`,
-    )
-    .all(
-      status,
-      cursor?.updatedAt ?? null,
-      cursor?.updatedAt ?? null,
-      cursor?.updatedAt ?? null,
-      cursor?.id ?? null,
-      limit + 1,
-    );
-  const page = rows.slice(0, limit).map(rowToGlobalSession);
+  );
+  const rows = listSessionRows(
+    limit + 1,
+    (size) =>
+      query.all(
+        status,
+        cursor?.updatedAt ?? null,
+        cursor?.updatedAt ?? null,
+        cursor?.updatedAt ?? null,
+        cursor?.id ?? null,
+        size,
+      ),
+    rowToGlobalSession,
+  );
+  const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
     sessions: page,
@@ -312,9 +318,8 @@ export function searchGlobalSessions(
   if (keywords.length === 0) return { hits: [] };
   const limit = normalizeGlobalSessionLimit(input.limit);
   const patterns = keywords.map(likePattern);
-  const rows = db
-    .prepare<SearchRow>(
-      `WITH text_hits AS (
+  const query = db.prepare<SearchRow>(
+    `WITH text_hits AS (
        SELECT p.message_id
        FROM ${schema.part.tableName} p
        WHERE ${SEARCH_PART}
@@ -338,18 +343,23 @@ export function searchGlobalSessions(
        AND (? IS NULL OR (s.updated_at, s.id) ${order === "asc" ? ">" : "<"} (?, ?))
      ORDER BY s.updated_at ${order}, s.id ${order}
      LIMIT ?`,
-    )
-    .all(
-      ...patterns,
-      ...patterns,
-      cursor?.id ?? null,
-      cursor?.updatedAt ?? null,
-      cursor?.id ?? null,
-      limit + 1,
-    );
+  );
+  const rows = listSessionRows(
+    limit + 1,
+    (size) =>
+      query.all(
+        ...patterns,
+        ...patterns,
+        cursor?.id ?? null,
+        cursor?.updatedAt ?? null,
+        cursor?.id ?? null,
+        size,
+      ),
+    (session, row) => ({ session, row }),
+  );
   const hits = rows.slice(0, limit).map(
-    (row): SessionSearchHit => ({
-      session: rowToSession(row),
+    ({ session, row }): SessionSearchHit => ({
+      session,
       ...(row.hit_message_id === null
         ? {}
         : {
@@ -358,14 +368,14 @@ export function searchGlobalSessions(
           }),
     }),
   );
-  const last = rows.length > limit ? rows[limit - 1] : undefined;
+  const last = rows.length > limit ? hits.at(-1)?.session : undefined;
   return {
     hits,
     ...(last
       ? {
           nextCursor: encodeCursor({
             order,
-            updatedAt: last.updated_at,
+            updatedAt: last.updatedAt,
             id: last.id,
           }),
         }

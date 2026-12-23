@@ -2,6 +2,7 @@ import { effectiveSessionSettings, isUserFacingSession } from "./types.js";
 import {
   checkSessionPatch,
   invalidBinding,
+  listedBinding,
   validateBinding,
 } from "./remote-binding.js";
 import {
@@ -244,12 +245,49 @@ function decodeData(row: Pick<SessionRow, "data">): SessionData {
 }
 
 export function rowToSession(row: SessionRow): Session {
+  return decodeSession(
+    row,
+    row.remote_workspace === null
+      ? undefined
+      : validateBinding(JSON.parse(row.remote_workspace)),
+  );
+}
+
+function listedSession(row: SessionRow): Session | undefined {
+  if (row.remote_workspace === null) return decodeSession(row);
+  const binding = listedBinding(row.remote_workspace);
+  return binding && decodeSession(row, binding);
+}
+
+/** Expand a limited query only when damaged rows would hide later results. */
+export function listSessionRows<Row extends SessionRow, Item>(
+  limit: number | undefined,
+  load: (size: number) => Row[],
+  project: (session: Session, row: Row) => Item,
+): Item[] {
+  if (limit === 0) return [];
+  let size = limit ?? -1;
+  for (;;) {
+    const rows = load(size);
+    const result: Item[] = [];
+    for (const row of rows) {
+      const session = listedSession(row);
+      if (session) result.push(project(session, row));
+      if (result.length === limit) return result;
+    }
+    if (rows.length !== size) return result;
+    size *= 2;
+  }
+}
+
+function decodeSession(
+  row: SessionRow,
+  remoteWorkspace?: Session["remoteWorkspace"],
+): Session {
   const data = decodeData(row);
   return {
     id: row.id,
-    ...(row.remote_workspace === null
-      ? {}
-      : { remoteWorkspace: validateBinding(JSON.parse(row.remote_workspace)) }),
+    ...(remoteWorkspace && { remoteWorkspace }),
     projectId: row.project_id,
     workingDirectory: row.working_directory,
     ...(row.workspace_directory === null
@@ -299,10 +337,6 @@ function sortByUpdatedAtDesc(left: Session, right: Session): number {
 
 function isUniqueConstraintError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("UNIQUE");
-}
-
-function bindLimit(sql: string, limit: number | undefined): string {
-  return limit === undefined ? sql : `${sql} LIMIT ${String(limit)}`;
 }
 
 export function createDatabaseSessionStore(
@@ -463,7 +497,8 @@ export function createDatabaseSessionStore(
       .all();
     const sessions = new Map<string, Session>();
     for (const row of rows) {
-      sessions.set(row.id, rowToSession(row));
+      const session = listedSession(row);
+      if (session) sessions.set(row.id, session);
     }
     for (const sessionId of transaction.removals) {
       sessions.delete(sessionId);
@@ -571,17 +606,16 @@ export function createDatabaseSessionStore(
             clauses.push("status = ?");
             params.push(options.status);
           }
-          const rows = db
-            .prepare<SessionRow>(
-              bindLimit(
-                `SELECT * FROM ${schema.session.tableName}
-               WHERE ${clauses.join(" AND ")}
-               ORDER BY updated_at DESC, created_at DESC`,
-                limit,
-              ),
-            )
-            .all(...params);
-          return rows.map(rowToSession).map(cloneSession);
+          const query = db.prepare<SessionRow>(
+            `SELECT * FROM ${schema.session.tableName}
+             WHERE ${clauses.join(" AND ")}
+             ORDER BY updated_at DESC, created_at DESC LIMIT ?`,
+          );
+          return listSessionRows(
+            limit,
+            (size) => query.all(...params, size),
+            cloneSession,
+          );
         });
       },
 
@@ -622,7 +656,8 @@ export function createDatabaseSessionStore(
             )
             .all(...params);
           return rows
-            .map(rowToSession)
+            .map(listedSession)
+            .filter((session) => session !== undefined)
             .filter((session) =>
               isSessionInWorkingDirectory(session, workingDirectory),
             )
@@ -656,17 +691,16 @@ export function createDatabaseSessionStore(
             clauses.push("status = ?");
             params.push(options.status);
           }
-          const rows = db
-            .prepare<SessionRow>(
-              bindLimit(
-                `SELECT * FROM ${schema.session.tableName}
-               WHERE ${clauses.join(" AND ")}
-               ORDER BY updated_at DESC, created_at DESC`,
-                limit,
-              ),
-            )
-            .all(...params);
-          return rows.map(rowToSession).map(cloneSession);
+          const query = db.prepare<SessionRow>(
+            `SELECT * FROM ${schema.session.tableName}
+             WHERE ${clauses.join(" AND ")}
+             ORDER BY updated_at DESC, created_at DESC LIMIT ?`,
+          );
+          return listSessionRows(
+            limit,
+            (size) => query.all(...params, size),
+            cloneSession,
+          );
         });
       },
 
@@ -681,15 +715,17 @@ export function createDatabaseSessionStore(
               .slice(0, normalizedLimit)
               .map(cloneSession);
           }
-          const rows = db
-            .prepare<SessionRow>(
-              `SELECT * FROM ${schema.session.tableName}
+          const query = db.prepare<SessionRow>(
+            `SELECT * FROM ${schema.session.tableName}
              WHERE parent_id IS NULL AND json_extract(data, '$.sideChat') IS NULL
              ORDER BY updated_at DESC, created_at DESC
              LIMIT ?`,
-            )
-            .all(normalizedLimit);
-          return rows.map(rowToSession).map(cloneSession);
+          );
+          return listSessionRows(
+            normalizedLimit,
+            (size) => query.all(size),
+            cloneSession,
+          );
         });
       },
 

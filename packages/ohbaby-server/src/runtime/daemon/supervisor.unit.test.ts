@@ -1,6 +1,6 @@
 import process from "node:process";
 import { describe, expect, it, vi } from "vitest";
-import { serverStopped, type Logger } from "ohbaby-agent";
+import { serverStopped, Ssh, type Logger } from "ohbaby-agent";
 import { Supervisor } from "./supervisor.js";
 import type {
   DaemonPidFile,
@@ -437,6 +437,44 @@ describe("Supervisor", () => {
     expect(disposeDiagnostics).toHaveBeenCalledTimes(2);
   });
 
+  it("drains the shared SSH pool only on process exit, before reporting stopped", async () => {
+    const calls: string[] = [];
+    const exit = vi.fn();
+    const supervisor = new Supervisor({
+      bootstrap: (): DaemonRuntimeHandle => new RecordingRuntime(calls),
+      exit,
+      pidFile: new RecordingPidFile(calls),
+      signalTarget: null,
+      stateFile: new RecordingStateFile(calls),
+    });
+    let drained!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      drained = resolve;
+    });
+    const close = vi.spyOn(Ssh.connections, "close").mockReturnValue(closing);
+    try {
+      await supervisor.start();
+      await supervisor.stop();
+      expect(close).not.toHaveBeenCalled();
+
+      calls.length = 0;
+      await supervisor.start();
+      const stopping = supervisor.stopAndExit();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(close).toHaveBeenCalledOnce();
+      expect(calls).toContain("runtime.stop");
+      expect(calls).not.toContain("state.stopped");
+      expect(exit).not.toHaveBeenCalled();
+      drained();
+      await stopping;
+      expect(calls).toContain("state.stopped");
+      expect(exit).toHaveBeenCalledWith(0);
+    } finally {
+      drained();
+      close.mockRestore();
+    }
+  });
+
   it("keeps successful stop and signal exit authoritative when diagnostics disposal fails", async () => {
     const calls: string[] = [];
     const disposeDiagnostics = vi.fn(() =>
@@ -457,10 +495,16 @@ describe("Supervisor", () => {
     });
 
     await supervisor.start();
-    signalTarget.emit("SIGTERM");
-    await vi.waitFor(() => {
-      expect(exit).toHaveBeenCalledWith(0);
-    });
+    const close = vi.spyOn(Ssh.connections, "close").mockResolvedValue();
+    try {
+      signalTarget.emit("SIGTERM");
+      await vi.waitFor(() => {
+        expect(exit).toHaveBeenCalledWith(0);
+      });
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      close.mockRestore();
+    }
 
     expect(disposeDiagnostics).toHaveBeenCalledOnce();
     expect(emit).toHaveBeenCalledWith(serverStopped, { reason: "signal" });

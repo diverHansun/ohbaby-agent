@@ -9,6 +9,7 @@ import { readActiveMainSession, readSessionRow } from "./database-store.js";
 import {
   createRemoteWorkspace,
   invalidBinding,
+  listedBinding,
   replaceDirectories,
   remoteWorkspaceSummary,
   validateBinding,
@@ -121,9 +122,9 @@ export function listRemoteGroups(db = getDatabase()): readonly RemoteGroup[] {
     .all();
   const groups = new Map<string, RemoteGroup>();
   for (const row of rows) {
-    const { label, directories } = remoteWorkspaceSummary(
-      validateBinding(JSON.parse(row.remote_workspace)),
-    );
+    const binding = listedBinding(row.remote_workspace);
+    if (!binding) continue;
+    const { label, directories } = remoteWorkspaceSummary(binding);
     const primary = directories.at(0);
     if (primary && !groups.has(primary.groupId))
       groups.set(primary.groupId, {

@@ -119,7 +119,9 @@ export function selectSidebarGroups(input: {
     if (item.remote) {
       const { groupId } = item.remote;
       remotes.set(groupId, remotes.get(groupId) ?? item.remote);
-      byRemote.set(groupId, [...(byRemote.get(groupId) ?? []), item]);
+      const rows = byRemote.get(groupId) ?? [];
+      rows.push(item);
+      byRemote.set(groupId, rows);
     } else if (item.workspaceDirectory !== null) {
       const rows = byWorkspace.get(item.workspaceDirectory) ?? [];
       rows.push(item);

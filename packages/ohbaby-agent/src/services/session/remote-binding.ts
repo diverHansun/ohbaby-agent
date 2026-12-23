@@ -99,6 +99,17 @@ export function validateBinding(input: unknown): RemoteSessionWorkspace {
   return workspace;
 }
 
+/** Only list projections may skip an unreadable binding. Never route it as local. */
+export function listedBinding(
+  encoded: string,
+): RemoteSessionWorkspace | undefined {
+  try {
+    return validateBinding(JSON.parse(encoded));
+  } catch {
+    return undefined;
+  }
+}
+
 export function createRemoteWorkspace(
   target: VerifiedSshTarget,
   directories: readonly RemoteDirectory[],

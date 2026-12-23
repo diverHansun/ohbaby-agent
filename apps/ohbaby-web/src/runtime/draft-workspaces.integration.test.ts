@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT, fakeDaemon, session } from "./fake-daemon.test-support.js";
+import {
+  DEFAULT,
+  fakeDaemon,
+  session,
+  SKILLS,
+} from "./fake-daemon.test-support.js";
 import { createOhbabyWebRuntime, type OhbabyWebRuntime } from "./index.js";
 
 const runtimes: OhbabyWebRuntime[] = [];
@@ -7,24 +12,6 @@ const runtimes: OhbabyWebRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.dispose()));
 });
-
-const SKILLS = {
-  version: "1",
-  commands: [
-    {
-      id: "skill.review",
-      action: "executeCommand",
-      argumentMode: "raw",
-      acceptsArguments: true,
-      category: "skill",
-      description: "Review",
-      executionKind: "command",
-      path: ["review"],
-      source: "skill",
-      surfaces: ["tui"],
-    },
-  ],
-};
 
 async function live(runtime: OhbabyWebRuntime): Promise<void> {
   await vi.waitFor(() => {

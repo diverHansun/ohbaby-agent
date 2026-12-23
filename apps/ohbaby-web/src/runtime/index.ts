@@ -467,8 +467,11 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   async saveRemoteDraft(remote: RemoteDraft): Promise<void> {
     // An SSH draft connects at the default directory, which routes its chat.
+    // A new chat chosen in the sidebar while a first send is pending must
+    // have its own client and selection, even at that same directory.
     if (
       this.instance.client &&
+      !this.draft.getSnapshot().locked &&
       this.boundSessionId() === null &&
       this.instance.directory === this.catalog.getSnapshot().defaultDirectory
     ) {
@@ -494,7 +497,29 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   async confirmRemoteDraft(operationId: string): Promise<void> {
     const remote = this.draft.getSnapshot().remote;
-    if (!remote) return;
+    if (!remote) {
+      this.ssh.release(operationId);
+      return;
+    }
+    await this.confirmFolders(operationId, remote, this.instance.selection);
+  }
+
+  // A different device or an edit to its folders replaces this immutable
+  // draft. Selecting an existing chat changes generation but keeps the draft.
+  private checkDraft(remote: RemoteDraft, generation: number): void {
+    if (
+      this.instance.selection !== generation ||
+      this.draft.getSnapshot().remote !== remote ||
+      this.boundSessionId() !== null
+    )
+      throw new Error("The chat or device changed. Send the message again.");
+  }
+
+  private async confirmFolders(
+    operationId: string,
+    remote: RemoteDraft,
+    generation: number,
+  ): Promise<RemoteDraft> {
     const folders: RemoteDraft["folders"][number][] = [];
     for (const folder of remote.folders) {
       if (folder.confirmed) {
@@ -506,15 +531,16 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         operationId,
         directory: folder.directory,
       });
+      this.checkDraft(remote, generation);
       if (result.kind !== "selection") this.askForLogin(remote);
       folders.push({
         directory: result.directory,
         confirmed: { operationId, selectionId: result.selectionId },
       });
     }
-    if (this.draft.getSnapshot().remote?.draftId !== remote.draftId)
-      throw new Error("The device changed. Send the message again.");
-    this.draft.setRemote({ ...remote, folders, loginNeeded: undefined });
+    const confirmed = { ...remote, folders, loginNeeded: undefined };
+    this.draft.setRemote(confirmed);
+    return confirmed;
   }
 
   /**
@@ -523,8 +549,11 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
    * wants a login, the draft says so and nothing is sent.
    */
   private async withRemoteDraft<T>(send: () => Promise<T>): Promise<T> {
-    if (!this.draft.getSnapshot().remote) return send();
-    await this.renewRemoteDraft();
+    const remote = this.draft.getSnapshot().remote;
+    if (!remote) return send();
+    const generation = this.instance.selection;
+    let current = await this.renewRemoteDraft(remote, generation);
+    this.checkDraft(current, generation);
     let result: T;
     try {
       result = await send();
@@ -535,27 +564,34 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       )
         throw error;
       // The host refused before accepting anything, so sending again is safe.
-      this.dropConfirmations();
-      await this.renewRemoteDraft();
+      this.checkDraft(current, generation);
+      current = await this.renewRemoteDraft(
+        this.dropConfirmations(current),
+        generation,
+      );
+      this.checkDraft(current, generation);
       result = await send();
     }
     // The chat holds the device now; the draft's own operations can go.
-    this.dropConfirmations();
+    if (this.draft.getSnapshot().remote === current)
+      this.dropConfirmations(current);
     return result;
   }
 
-  private dropConfirmations(): void {
-    const remote = this.draft.getSnapshot().remote;
-    if (remote?.folders.some((folder) => folder.confirmed))
-      this.draft.setRemote({
-        ...remote,
-        folders: remote.folders.map(({ directory }) => ({ directory })),
-      });
+  private dropConfirmations(remote: RemoteDraft): RemoteDraft {
+    const unconfirmed = {
+      ...remote,
+      folders: remote.folders.map(({ directory }) => ({ directory })),
+    };
+    this.draft.setRemote(unconfirmed);
+    return unconfirmed;
   }
 
-  private async renewRemoteDraft(): Promise<void> {
-    const remote = this.draft.getSnapshot().remote;
-    if (!remote || remote.folders.every((folder) => folder.confirmed)) return;
+  private async renewRemoteDraft(
+    remote: RemoteDraft,
+    generation: number,
+  ): Promise<RemoteDraft> {
+    if (remote.folders.every((folder) => folder.confirmed)) return remote;
     const { draftId, deviceId, target, folders } = remote;
     const result = await this.global.ssh({
       action: "browse",
@@ -566,14 +602,19 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     });
     if (result.kind === "directory") {
       try {
-        await this.confirmRemoteDraft(result.operationId);
+        this.checkDraft(remote, generation);
+        return await this.confirmFolders(
+          result.operationId,
+          remote,
+          generation,
+        );
       } catch (error) {
         this.ssh.release(result.operationId);
         throw error;
       }
-      return;
     }
     if ("operationId" in result) this.ssh.release(result.operationId);
+    this.checkDraft(remote, generation);
     this.askForLogin(remote);
   }
 
@@ -956,14 +997,19 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     const sessionId = input.sessionId ?? binding?.rootSessionId ?? undefined;
     const draftWorkspaces =
       sessionId === undefined ? this.initialWorkspaces() : undefined;
+    const originalRemote = this.draft.getSnapshot().remote;
     const catalog = await client.listWebCommandsForRuntime();
-    if (
+    const changed = (): boolean =>
       this.instance.client !== client ||
       this.instance.selection !== selection ||
       this.store.getSnapshot().permissionSync.binding?.bindingGeneration !==
         binding?.bindingGeneration ||
       this.store.getSnapshot().permissionSync.binding?.permissionEpoch !==
-        binding?.permissionEpoch
+        binding?.permissionEpoch;
+    if (
+      changed() ||
+      (sessionId === undefined &&
+        this.draft.getSnapshot().remote !== originalRemote)
     )
       throw new Error("Selected session changed before command submission");
     const resolved = resolveSlashCommand(
@@ -994,6 +1040,8 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         : undefined;
     const skill = resolved.command.id.startsWith("skill.");
     const send = (): Promise<UiCommandCompletion> => {
+      if (skill && draftWorkspaces?.ssh && changed())
+        throw new Error("Selected session changed before command submission");
       // An SSH draft's confirmations may have been renewed just before this.
       const initialWorkspaces = !skill
         ? undefined

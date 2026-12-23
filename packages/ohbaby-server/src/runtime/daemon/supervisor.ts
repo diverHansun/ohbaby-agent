@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import {
   DatabaseNewerThanProgramError,
   NOOP_LOGGER,
+  Ssh,
   collectCleanup,
   createShutdownOptions,
   withinShutdown,
@@ -74,6 +75,7 @@ export class Supervisor {
   private runtime: DaemonRuntimeHandle | undefined;
   private startedAt: number | undefined;
   private stopPromise: Promise<void> | undefined;
+  private exiting = false;
   private stopReason: DaemonStopReason = "requested";
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private signalsRegistered = false;
@@ -118,6 +120,7 @@ export class Supervisor {
     }
 
     this.stopPromise = undefined;
+    this.exiting = false;
     this.pidLock = await this.pidFile.acquire();
     try {
       await this.recordPreviousRun();
@@ -189,6 +192,7 @@ export class Supervisor {
   }
 
   async stopAndExit(reason: DaemonStopReason = "requested"): Promise<void> {
+    this.exiting = true;
     try {
       await this.stop(reason);
       this.exit(0);
@@ -234,6 +238,8 @@ export class Supervisor {
     );
     const runtime = collectCleanup(cleanupOptions, {
       runtime: () => this.runtime?.stop(cleanupOptions),
+      // The SSH pool belongs to the process. Embedded servers can stop and restart.
+      ssh: () => (this.exiting ? Ssh.connections.close() : undefined),
     });
     try {
       await stopping;

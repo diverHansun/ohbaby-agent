@@ -10,6 +10,24 @@ import {
 
 export const DEFAULT = "/default";
 
+export const SKILLS = {
+  version: "1",
+  commands: [
+    {
+      id: "skill.review",
+      action: "executeCommand",
+      argumentMode: "raw",
+      acceptsArguments: true,
+      category: "skill",
+      description: "Review",
+      executionKind: "command",
+      path: ["review"],
+      source: "skill",
+      surfaces: ["tui"],
+    },
+  ],
+};
+
 type SettingsHandler = (
   method: string,
   path: string,

@@ -306,3 +306,60 @@ it("rejects malformed or mixed roots and deduplicates remote Windows paths on a 
     .run("{}", id);
   expect(() => readRemoteWorkspace(id)).toThrow("stale");
 });
+
+it("omits damaged SSH bindings from lists without treating them as local or hiding later pages", async () => {
+  const db = getDatabase();
+  const make = async (time: number, binding?: string): Promise<string> => {
+    const { id } = await manager.create(host, { title: "needle" });
+    db.prepare(
+      "UPDATE session SET updated_at = ?, remote_workspace = ? WHERE id = ?",
+    ).run(time, binding ?? null, id);
+    return id;
+  };
+  const broken = await make(5, "{}");
+  const truncated = await make(4, "{");
+  const remote = await make(3, JSON.stringify(initial));
+  const badTarget = await make(
+    2,
+    JSON.stringify({
+      ...initial,
+      target: { ...target, host: "-invalid" },
+    }),
+  );
+  const local = await make(1);
+  for (const id of [broken, truncated, badTarget]) {
+    expect(() => readRemoteWorkspace(id)).toThrow();
+    await expect(manager.get(id)).rejects.toThrow();
+  }
+  expect(listRemoteGroups().map((group) => group.sessionId)).toEqual([remote]);
+  expect(await manager.getRecent(1)).toMatchObject([{ id: remote }]);
+  await createDatabaseSessionStore().withTransaction(async (store) => {
+    expect(await store.getRecent(1)).toMatchObject([{ id: remote }]);
+    await expect(store.get(broken)).rejects.toThrow();
+  });
+  expect(await manager.listByProject("global", { limit: 1 })).toMatchObject([
+    { id: remote },
+  ]);
+  expect(await manager.listByWorkingDirectory(host)).toMatchObject([
+    { id: remote, remoteWorkspace: initial },
+    { id: local },
+  ]);
+  const first = listGlobalSessions({ limit: 1 });
+  expect(first.sessions).toMatchObject([
+    { id: remote, remoteWorkspace: initial },
+  ]);
+  expect(first.nextCursor).toBeTruthy();
+  const second = listGlobalSessions({ cursor: first.nextCursor, limit: 1 });
+  expect(second.sessions).toMatchObject([{ id: local }]);
+  expect(second.nextCursor).toBeUndefined();
+  for (const order of ["asc", "desc"] as const) {
+    const expected = order === "asc" ? [local, remote] : [remote, local];
+    const query = { query: "needle", order, limit: 1 };
+    const page = searchGlobalSessions(query);
+    expect(page.hits.map((hit) => hit.session.id)).toEqual([expected[0]]);
+    expect(page.nextCursor).toBeTruthy();
+    const rest = searchGlobalSessions({ ...query, cursor: page.nextCursor });
+    expect(rest.hits.map((hit) => hit.session.id)).toEqual([expected[1]]);
+    expect(rest.nextCursor).toBeUndefined();
+  }
+});
