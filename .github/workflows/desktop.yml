@@ -94,6 +94,12 @@ jobs:
       - run: node --test scripts/release-patch.test.mjs
       - name: Package without publishing
         run: |
+          # osx-sign probes the entire runtime tree concurrently (over 26k files).
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if (( $(sysctl -n kern.maxfiles) < 131072 )); then sudo sysctl -w kern.maxfiles=131072; fi
+            if (( $(sysctl -n kern.maxfilesperproc) < 65536 )); then sudo sysctl -w kern.maxfilesperproc=65536; fi
+            ulimit -Sn 65536
+          fi
           OHBABY_EXEC_TARBALL="$(node -p "require('node:path').resolve('candidate/ohbaby-exec-$EXEC_VERSION.tgz')")"
           export OHBABY_EXEC_TARBALL
           pnpm desktop:dist
