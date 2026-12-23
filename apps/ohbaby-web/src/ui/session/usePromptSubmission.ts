@@ -53,7 +53,7 @@ export function usePromptSubmission(input: {
     modelEntryId?: string,
     /** Images the browser read; their bytes go only to the daemon. */
     images?: readonly UiPromptImage[],
-  ) => Promise<boolean>;
+  ) => Promise<boolean | "unconfirmed">;
 } {
   const {
     runtime,
@@ -326,19 +326,35 @@ export function usePromptSubmission(input: {
         modelEntryId?: string,
         images?: readonly UiPromptImage[],
       ]
-    ): Promise<boolean> => {
+    ): Promise<boolean | "unconfirmed"> => {
       if (view.composer.activeSessionId !== undefined)
         return submitInput(text, () => undefined, ...rest);
       const release = runtime.draft.hold();
+      const selection = runtime.getSelectionGeneration();
       let binding: Promise<void> | undefined;
       try {
-        return await submitInput(
+        const sent = await submitInput(
           text,
           (opening) => {
             binding = opening;
           },
           ...rest,
         );
+        // Empty drafts share one composer key. Only restore a rejected send
+        // to the same draft, never one that may have started a chat.
+        const [requestId] = rest;
+        if (!sent && requestId) {
+          const snapshot = runtime.store.getSnapshot();
+          if (
+            runtime.getSelectionGeneration() !== selection ||
+            snapshot.recoveredDraft?.clientRequestId === requestId ||
+            snapshot.unknownPromptRequests.some(
+              (entry) => entry.clientRequestId === requestId,
+            )
+          )
+            return "unconfirmed";
+        }
+        return sent;
       } finally {
         if (binding) void binding.then(release, release);
         else release();

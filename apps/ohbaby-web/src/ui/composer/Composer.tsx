@@ -126,7 +126,7 @@ export function Composer(props: {
     reasoning?: UiReasoningConfig,
     /** Images read in this browser; the daemon never sees a client path. */
     images?: readonly UiPromptImage[],
-  ) => Promise<boolean>;
+  ) => Promise<boolean | "unconfirmed">;
   /** A recovered steer was resent and accepted: it is a send like onSubmit. */
   readonly onResendAccepted?: () => void;
   readonly prefill?: import("./useComposerDraft.js").ComposerPrefill | null;
@@ -265,7 +265,7 @@ export function Composer(props: {
     commandCatalogVersion: props.commandCatalogVersion,
     onListCommands: props.onListCommands,
     onStructuredCommand: props.onStructuredCommand,
-    onSubmit: (text) => props.onSubmit(text),
+    onSubmit: async (text) => (await props.onSubmit(text)) === true,
     onSkillSelected: () => {
       placeCaretAtStart(textareaRef.current);
     },
@@ -352,7 +352,8 @@ export function Composer(props: {
           promptImagePayload(sentImages),
         )
       : props.onSubmit(text, clientRequestId, selectedReasoning.current);
-    void submission.then((sent) => {
+    void submission.then((outcome) => {
+      const rejected = outcome === false;
       // A failed caption and its images return together, only to the original draft.
       const newerImages =
         draftImages(scope).length > 0 || isReadingDraftImages(scope);
@@ -367,7 +368,7 @@ export function Composer(props: {
         const pending = stored?.clientRequestId === clientRequestId;
         const storedEmpty =
           pending && !stored.text && stored.skill === undefined && !newerImages;
-        finishImages(!sent && storedEmpty);
+        finishImages(rejected && storedEmpty);
         if (pending) {
           if (
             sentImages.length &&
@@ -376,13 +377,13 @@ export function Composer(props: {
           ) {
             setPendingRequestId(null);
             setPendingText(null);
-            if (!sent) {
+            if (rejected) {
               draftRef.current = request;
               setDraft(request);
               setSkillName(skill);
             }
           }
-          if (sent && storedEmpty) removeSessionValue(key);
+          if (!rejected && storedEmpty) removeSessionValue(key);
           else
             writeSessionValue(
               key,
@@ -403,9 +404,9 @@ export function Composer(props: {
       const empty =
         draftRef.current.length === 0 && skillNameRef.current === null;
       const restore =
-        !sent && editRevision.current === revision && empty && !newerImages;
+        rejected && editRevision.current === revision && empty && !newerImages;
       finishImages(restore);
-      if (sent) {
+      if (!rejected) {
         if (empty) {
           removeSessionValue(composerDraftKey(props.draftScopeKey));
         } else {

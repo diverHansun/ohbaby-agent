@@ -645,6 +645,50 @@ describe("browser session recovery", () => {
       f.calls.filter((url) => url.pathname === "/v1/prompts"),
     ).toHaveLength(2);
   });
+  it.each(["submit", "lookup"])(
+    "keeps a mismatched first receipt pending on %s",
+    async (phase) => {
+      const receipt = {
+        clientRequestId: "unrelated",
+        sessionId: "other-chat",
+        promptId: "prompt",
+        userMessageId: "user",
+        createdAt: "2026",
+        status: "queued",
+      };
+      const f = fixture({
+        initialBinding: { rootSessionId: null },
+        submit:
+          phase === "submit"
+            ? (): Promise<Response> =>
+                Promise.resolve(Response.json({ ok: true, ...receipt }))
+            : undefined,
+        receipt: () =>
+          Promise.resolve(
+            Response.json({
+              ok: true,
+              result: {
+                runtimeEpoch: "epoch",
+                bindingGeneration: 1,
+                clientRequestId: "first",
+                receipt,
+              },
+            }),
+          ),
+      });
+      await f.runtime.ready;
+      await expect(
+        requireClient(f.runtime).submitPromptAccepted("private", {
+          clientRequestId: "first",
+        }),
+      ).rejects.toThrow(phase === "submit" ? /receipt/i : /response lost/);
+      await f.runtime.retryUnknownPrompts();
+      expect(f.runtime.store.getSnapshot().unknownPromptRequests).toMatchObject(
+        [{ clientRequestId: "first" }],
+      );
+      expect(f.runtime.store.getSnapshot().recoveredDraft).toBeUndefined();
+    },
+  );
   it("recovers a new-session unknown receipt after refresh without persisting text or changing selection", async () => {
     const values = new Map<string, string>();
     vi.stubGlobal("localStorage", {
@@ -696,6 +740,9 @@ describe("browser session recovery", () => {
     });
     const lookup = next.calls.find(
       (url) => url.pathname === "/v1/prompts/receipt",
+    );
+    expect(next.runtime.store.getSnapshot().recoveredDraft?.sessionId).toBe(
+      "original-new-root",
     );
     expect(lookup?.searchParams.has("sessionId")).toBe(false);
     expect(next.calls.some((url) => url.pathname === "/v1/prompts")).toBe(

@@ -249,7 +249,48 @@ it("treats a refused folder check as not sent, and keeps the draft", async () =>
   await expect(runtime.submitPrompt("first")).rejects.toThrow("refused");
   expect(runtime.store.getSnapshot().unknownPromptRequests).toEqual([]);
   expect(runtime.draft.getSnapshot().remote?.label).toBe("hansun-pi");
+  await runtime.useLocalDraft();
+  expect(runtime.draft.getSnapshot().remote).toBeUndefined();
 });
+
+it.each(["prompt", "skill"])(
+  "keeps the SSH target fixed until an unknown first %s is checked",
+  async (kind) => {
+    const { runtime, prompts } = await start({
+      refusePrompt: () => {
+        throw new TypeError("response lost");
+      },
+    });
+    await runtime.openDraft("/a");
+    await runtime.saveRemoteDraft(draft());
+    const sending =
+      kind === "skill"
+        ? runtime.executeSlashCommand({
+            text: "/review now",
+            clientRequestId: "lost",
+          })
+        : runtime.submitPrompt("first", { clientRequestId: "lost" });
+    await expect(sending).rejects.toThrow("response lost");
+    await expect(runtime.useLocalDraft()).rejects.toThrow(/submission/i);
+    await expect(
+      runtime.saveDraftWorkspaces({
+        workspaceDirectory: "/a",
+        additionalWorkspaceDirectories: [],
+      }),
+    ).rejects.toThrow(/submission/i);
+    await expect(
+      runtime.saveRemoteDraft({ ...draft(), draftId: "other" }),
+    ).rejects.toThrow(/submission/i);
+    expect(runtime.draft.getSnapshot().remote).toEqual(draft());
+    expect(prompts).toHaveLength(1);
+    const beforeNew = runtime.getSelectionGeneration();
+    await runtime.saveRemoteDraft({ ...draft(), draftId: "other" }, "new");
+    expect(runtime.getSelectionGeneration()).toBeGreaterThan(beforeNew);
+    expect(runtime.draft.getSnapshot().remote?.draftId).toBe("other");
+    await runtime.openDraft("/a");
+    expect(runtime.draft.getSnapshot().workspaceDirectory).toBe("/a");
+  },
+);
 
 it("goes back to the local folders the draft had", async () => {
   const { runtime, ssh } = await start();

@@ -25,6 +25,7 @@ import { createDraftStore } from "../store/draft.js";
 import { createGlobalCatalogStore } from "../store/global-catalog.js";
 import { createOhbabyWebStore } from "../store/store.js";
 import { OhbabyWebApp } from "./App.js";
+import { draftImages, setDraftImages } from "./composer/prompt-images.js";
 
 const timestamp = "2026-06-12T00:00:00.000Z";
 
@@ -198,6 +199,78 @@ it("offers explicit forgetting without resubmitting or cancelling an unknown pro
   expect(forget).toHaveBeenCalledWith("pending-one");
   expect(submit).not.toHaveBeenCalled();
   expect(fake.abortSession).not.toHaveBeenCalled();
+});
+
+it("keeps a first send with no receipt out of the next draft and offers the recovered chat", async () => {
+  const fake = createFakeRuntime({
+    snapshot: {
+      ...snapshotWithStatus({ kind: "idle" }),
+      activeSessionId: null,
+      sessions: [],
+    },
+  });
+  const runtime = {
+    ...fake.runtime,
+    ssh: { ...fake.runtime.ssh, available: true },
+  };
+  fake.submitPromptAccepted.mockImplementation((_text, options) => {
+    fake.store.setUnknownPromptRequests([
+      {
+        directory: "/repo-a",
+        runtimeEpoch: "epoch",
+        clientRequestId: options?.clientRequestId ?? "",
+        status: "unknown",
+      },
+    ]);
+    return Promise.reject(new Error("response lost"));
+  });
+  const app = mountApp(runtime);
+  act(() => {
+    setDraftImages("new", [
+      {
+        id: "image",
+        name: "test.png",
+        size: 1,
+        url: "data:image/png;base64,AA==",
+        mimeType: "image/png",
+        data: "AA==",
+      },
+    ]);
+  });
+  await setTextareaValue(app.container, "first message");
+  await pressTextareaKey(app.container, "Enter");
+  expect(fake.submitPromptAccepted).toHaveBeenCalledTimes(1);
+  expect(textareaValue(app.container)).toBe("");
+  expect(draftImages("new")).toEqual([]);
+  const pickers = Array.from(
+    app.container.querySelectorAll<HTMLButtonElement>(
+      "button.ohb-workspace-picker",
+    ),
+  );
+  expect(pickers.map((picker) => picker.disabled)).toEqual([true, true]);
+  await setTextareaValue(app.container, "new notes");
+  act(() => {
+    fake.store.setRecoveredDraft({
+      sessionId: "created",
+      directory: "/repo-a",
+      clientRequestId:
+        fake.store.getSnapshot().unknownPromptRequests[0].clientRequestId,
+    });
+    fake.store.setUnknownPromptRequests([]);
+  });
+  expect(textareaValue(app.container)).toBe("new notes");
+  expect(pickers.map((picker) => picker.disabled)).toEqual([false, false]);
+  expect(fake.selectSession).not.toHaveBeenCalled();
+  const open = Array.from(app.container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Open chat",
+  );
+  expect(open).toBeDefined();
+  await act(async () => {
+    open?.click();
+    await Promise.resolve();
+  });
+  expect(fake.selectSession).toHaveBeenCalledWith("created");
+  expect(fake.submitPromptAccepted).toHaveBeenCalledTimes(1);
 });
 
 it.each(["session", "empty project"] as const)(

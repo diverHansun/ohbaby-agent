@@ -149,6 +149,12 @@ export interface StoreSnapshot {
   /** Changes when detached pages from the previous history can no longer be displayed. */
   readonly historyGeneration: number;
   readonly unknownPromptRequests: readonly UnknownPromptRequest[];
+  /** A first send confirmed by receipt lookup. Opening that chat is opt-in. */
+  readonly recoveredDraft?: {
+    readonly clientRequestId: string;
+    readonly sessionId: string;
+    readonly directory: string;
+  };
   readonly permissionSync: PermissionSyncState;
   /** Explicit choices for the current unsent draft. */
   readonly draftPermission?: UiInitialPermission;

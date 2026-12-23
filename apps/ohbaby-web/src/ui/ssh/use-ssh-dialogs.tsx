@@ -109,24 +109,27 @@ export function useSshDialogs(
         title={`Choose a folder on ${open.label}`}
         request={open.request}
         onChoose={async (choice) => {
-          await runtime.saveRemoteDraft({
-            draftId:
-              "draftId" in open.request
-                ? open.request.draftId
-                : globalThis.crypto.randomUUID(),
-            label: choice.label,
-            deviceId: choice.deviceId,
-            target: choice.target,
-            folders: [
-              {
-                directory: choice.directory,
-                confirmed: {
-                  operationId: choice.operationId,
-                  selectionId: choice.selectionId,
+          await runtime.saveRemoteDraft(
+            {
+              draftId:
+                "draftId" in open.request
+                  ? open.request.draftId
+                  : globalThis.crypto.randomUUID(),
+              label: choice.label,
+              deviceId: choice.deviceId,
+              target: choice.target,
+              folders: [
+                {
+                  directory: choice.directory,
+                  confirmed: {
+                    operationId: choice.operationId,
+                    selectionId: choice.selectionId,
+                  },
                 },
-              },
-            ],
-          });
+              ],
+            },
+            "groupId" in open.request ? "new" : undefined,
+          );
           close();
         }}
         onClose={close}

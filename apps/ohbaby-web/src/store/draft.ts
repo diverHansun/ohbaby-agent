@@ -1,4 +1,15 @@
 import type { UiSshTarget, UiWorkspaceSelection } from "ohbaby-sdk";
+import type { StoreSnapshot } from "../api/daemon/wire.js";
+
+/** Changing a draft's target would move it away from its pending receipt. */
+export function hasUnknownDraft(snapshot: StoreSnapshot): boolean {
+  return snapshot.unknownPromptRequests.some(
+    (request) =>
+      request.sessionId === undefined &&
+      request.status === "unknown" &&
+      !request.submitting,
+  );
+}
 
 const WORKSPACE_KEY = "ohbaby:draft-workspace:new";
 const ADDITIONAL_KEY = "ohbaby:draft-additional-workspaces:new";

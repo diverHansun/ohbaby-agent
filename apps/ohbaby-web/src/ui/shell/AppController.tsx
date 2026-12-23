@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import type { WorkspaceSaveResult } from "../../runtime/session-workspaces.js";
+import { hasUnknownDraft } from "../../store/draft.js";
 import { recentWorkspaces } from "../composer/recent-workspaces.js";
 import { WorkspacePicker } from "../composer/WorkspacePicker.js";
 import { DraftFallback } from "../session/DraftFallback.js";
@@ -457,7 +458,10 @@ export function AppController(props: {
     [runtime, sessionWorkspaces],
   );
   const draftBusy =
-    workspaceSessionId === null && (workspaceActionCount > 0 || draft.locked);
+    workspaceSessionId === null &&
+    (workspaceActionCount > 0 ||
+      draft.locked ||
+      hasUnknownDraft(storeSnapshot));
   const changeAccess = (action: "disconnect" | "resume" | "login"): void => {
     if (remoteOwner?.kind !== "session") return;
     const { sessionId, remote } = remoteOwner;

@@ -53,6 +53,7 @@ export interface OhbabyWebStore {
   invalidateSessionHistory(event: UiSessionChangedEvent): void;
   setHistoryState(state: "loading" | "ready" | "error", error?: string): void;
   setUnknownPromptRequests(records: readonly UnknownPromptRequest[]): void;
+  setRecoveredDraft(recovered: StoreSnapshot["recoveredDraft"]): void;
   setPermissionSync(state: PermissionSyncState): void;
   setSessionSettingsSupported(
     supported: boolean,
@@ -512,6 +513,9 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     },
     setUnknownPromptRequests(unknownPromptRequests): void {
       publish({ ...snapshot, unknownPromptRequests });
+    },
+    setRecoveredDraft(recoveredDraft): void {
+      publish({ ...snapshot, recoveredDraft });
     },
     setHistoryState(historyState, historyError): void {
       publish({ ...snapshot, historyState, historyError });

@@ -1,6 +1,6 @@
 # Improve 07 · ohbaby-exec 的四平台构建与发行
 
-2026-12-22 · [分批实施指南 4.5](./2026-12-21-ohbaby-exec-implementation.md#执行器的五批交付) · [实施与验收](#2026-12-22-实施与验收)
+2026-12-22 · [分批实施指南 4.5](./2026-12-21-ohbaby-exec-implementation.md#执行器的五批交付) · [实施与验收](#2026-12-22-实施与验收) · [发布步骤](#从四平台候选包发布到-npm)
 
 用户在 Mac 上安装 CLI，就能从安装包中取得供树莓派使用的 Linux ARM64 程序。每个远端目标对应一个 Rust 可执行文件，搜索能力编入其中。远端无需下载 npm 包、安装 Node.js 或另装 `rg`。07 交付程序与校验清单。[08-B](./2026-12-22-improve-08-ssh-deployment/improve-1/02-optimization-plan-and-change-scope.md) 在同一程序内提供受管执行和一次性安装维护两种入口。SSH 决定版本、上传、校验和回收时机。
 
@@ -37,7 +37,7 @@
 
 集成基线 `f0db99f2` 中 Exec 包仍标记为 `private`，`.gitignore` 忽略生成的 `bin/`。07 需明确可发布配置和 `files` 收录范围，保留必要元数据和许可，排除源码、测试、缓存与中间产物。让宿主的运行时依赖指向明确的 Exec 发行版。开发仓库不提交二进制，普通本机工具运行时不启动 Exec。
 
-`tests/integration/cli/packaging-smoke.integration.test.ts` 目前只打包五个工作区包和 CLI 升级样本。临时 npm 仓库遇到未登记的 `ohbaby-*` 包直接返回 404。三种检查都要向它登记本次使用的 Exec 包，从安装后的 CLI 解析依赖，不能借用开发目录或在线旧版。
+`tests/integration/cli/packaging-smoke.integration.test.ts` 打包五个 JS 工作区包和 CLI 升级样本，另行登记 Exec 包。临时 npm 仓库遇到未登记的 `ohbaby-*` 包直接返回 404。三种检查都要向它登记本次使用的 Exec 包，从安装后的 CLI 解析依赖，不能借用开发目录或在线旧版。
 
 | 哪次检查 | 用什么包 | 能证明什么 |
 | --- | --- | --- |
@@ -72,6 +72,41 @@
 首发前必须用同一份四平台候选包复验全部目标，记录实际通过、失败和跳过项。任一目标缺失或关键行为未验，不发布该候选包，宿主继续使用已验证的版本。实际上传、版本切换和旧副本清理仍按 [SSH 部署规则](../ohbaby-exec/architecture.md#自动升级与版本共用)执行。
 
 **交接产物。** [08-D](./2026-12-22-improve-08-ssh-deployment/README.md) 和 [09 的联合验收](./2026-12-22-improve-09-remote-workspaces/improve-1/04-test-and-acceptance.md)记录实际使用的程序摘要。Linux 内测包可供先期联调。更换为首发候选时，核对四平台成品。若字节改变，对应目标用新产物重跑受影响的部署与会话场景。
+
+## 从四平台候选包发布到 npm
+
+**先核对候选的来源。** 下文 12 月 22 日的四平台包来自 Rust 提交 `cc0f5aa7`。后续 `b962bb50` 改了目录读取，遇到非 UTF-8 文件名时可以跳过并报告数量。两个版本都叫 `0.1.0`。旧清单和摘要能证明旧包自洽，无法证明它包含这次修复。正式发布前从目标提交重跑完整构建，保留运行链接、提交号和压缩包 SHA-256。复测见 [09 验收记录](./2026-12-22-improve-09-remote-workspaces/improve-1/05-implementation-acceptance.md)。
+
+1. 核对 Exec 的 Cargo、锁文件和 npm 版本一致。查目标 registry 中该版本是否已发布。已发布的版本不能覆盖。五个 JS 包按[发布顺序](../ohbaby-server/package-build.md#7-npm-发布顺序)同步升版，Exec 独立编号。
+2. 对最终提交运行 [Validate ohbaby-exec](../../.github/workflows/ohbaby-exec.yml)，手动选择 `full`。等四个原生构建和四个解包验证都通过。下载该次运行的 `ohbaby-exec-full` 到空目录 `candidate/`。它应包含一个 tgz 和一份清单。工作流只上传候选文件，不发布 npm。单机、双 Linux 和日常 CI 的空壳包均不可发布。
+3. 在干净检出中，从仓库根目录复测这一个压缩包。解包命令会新建 `dist/package`。已有同名目录时请另用空目录检出，避免混入旧文件。这里的环境变量供测试选取产物。生产宿主从安装依赖中定位它。
+
+```sh
+set -eu
+version=$(node -p "require('./packages/ohbaby-exec/package.json').version")
+archive="$PWD/candidate/ohbaby-exec-$version.tgz"
+shasum -a 256 "$archive"
+node packages/ohbaby-exec/scripts/release.mjs unpack full "$archive"
+cmp candidate/manifest.json dist/package/bin/manifest.json
+OHBABY_EXEC_TARBALL="$archive" OHBABY_EXEC_SCOPE=full \
+  pnpm exec vitest run tests/integration/cli/packaging-smoke.integration.test.ts
+npm publish "$archive" --access public --dry-run
+```
+
+4. 在已授权的测试设备上验证同一包。将示例中的两个别名换成宿主上的测试设备别名。树莓派与 Windows 都用现有登录凭据和临时目录。Windows 用例验证一次上传、二次复用、PowerShell 执行与取消，以及带中文和空格的文件路径。
+
+```sh
+OHBABY_EXEC_PACKAGE_ROOT="$PWD/dist/package" \
+OHBABY_SSH_TEST_HOST=lab-pi OHBABY_SSH_EXEC_TEST_HOST=lab-pi \
+OHBABY_SSH_WINDOWS_TEST_HOST=lab-windows \
+  pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
+  packages/ohbaby-agent/src/execution/ssh/login.live.integration.test.ts \
+  packages/ohbaby-agent/src/execution/ssh/install.live.integration.test.ts \
+  packages/ohbaby-agent/src/execution/ssh/delivery.integration.test.ts \
+  packages/ohbaby-agent/src/execution/ssh/windows.live.integration.test.ts
+```
+
+5. **以下为正式发布操作。** 确认目标 registry、发布权限、四平台结果及最终摘要后，用 [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) 直接发布验过的文件 `npm publish "$archive" --access public`。用 `npm view "ohbaby-exec@$version" dist.integrity` 核对远端记录，去掉 `sha512-` 后应与本地 `openssl dgst -sha512 -binary "$archive" | openssl base64 -A` 一致。核对成功后再发布引用该版本的 Agent 及其下游包。最后在空环境只安装新版 CLI，检查已安装 Agent 能解析到四个目标。
 
 ## 2026-12-22 实施与验收
 

@@ -225,7 +225,7 @@ ohbaby serve --port 4096
 ohbaby --remote-port 4096
 ```
 
-`packaging-smoke.integration.test.ts` 必须模拟真实发布拓扑：先 pack `ohbaby-sdk` / `ohbaby-llm` / `ohbaby-agent` / `ohbaby-server` / `ohbaby-cli`，再通过临时本地 registry 只执行 `npm install -g ohbaby-cli@<version>`。测试需要读取每个 `.tgz` 内部的 `package/package.json`，确认没有 `workspace:` 依赖残留，并确认 agent 对 `ohbaby-llm` 的依赖已改为具体版本，避免用测试代码手动改写 manifest 造成假阳性。独立安装目录清空 `NODE_PATH`，不得借用 workspace 解析路径。
+`packaging-smoke.integration.test.ts` 通过临时本地 registry 模拟用户只安装 `ohbaby-cli` 的过程。打包五个 JS 包，并登记独立的 `ohbaby-exec`。测试读取每个压缩包内的 `package/package.json`，检查 Agent 对 LLM 和 Exec 的依赖都已改为具体版本。安装目录清空 `NODE_PATH`，避免借用工作树依赖。日常 CI 默认只用 Exec 元数据，发布验收必须传入[真实四平台包](../plans/2026-12-22-ohbaby-exec-release.md#从四平台候选包发布到-npm)。
 
 实际命令可根据仓库当前 pack 脚本调整，但验证含义不变：
 
@@ -237,17 +237,13 @@ ohbaby --remote-port 4096
 
 ## 7. npm 发布顺序
 
-用户只安装 `ohbaby-cli`，但 npm registry 上依赖包必须先存在。五个公开包保持同一版本，按以下顺序发布：
+用户只安装 `ohbaby-cli`。发布者需要准备五个同步升版的 JS 包和一个独立版本的 Rust 执行器包。
 
-1. `ohbaby-sdk`
-2. `ohbaby-llm`
-3. `ohbaby-agent`
-4. `ohbaby-server`
-5. `ohbaby-cli`
+1. 确认 `ohbaby-exec` 的指定版本在目标 registry 可用。首次发布或更换执行器时，先完成[四平台发布与校验](../plans/2026-12-22-ohbaby-exec-release.md#从四平台候选包发布到-npm)。可复用已经发布并核验过的相同产物。
+2. 发布 `ohbaby-sdk` 和 `ohbaby-llm`，两者可以并行。
+3. 依次发布 `ohbaby-agent`、`ohbaby-server`、`ohbaby-cli`。每一步先确认上游版本可下载。
 
-`ohbaby-llm` 与 `ohbaby-sdk` 相互独立，统一将 llm 放第二。agent 依赖这两个包；server 必须先于 CLI 发布。源码中的 `workspace:*` 由 `pnpm pack` / publish 改写为发布版本，不能将原始 workspace manifest 直接交给 npm 消费。
-
-当前源码版本仍为 `0.1.16`，本轮提取不改版本、不实际发布。下一次发布前确认五包版本一致及 `ohbaby-llm` 包名可用，并完成 tarball/独立 CLI 安装验证。根 build 已用 `./packages/**` 与 `--sort` 自动覆盖新包，按依赖顺序构建。
+JS 包用 [pnpm pack](https://pnpm.io/workspaces#publishing-workspace-packages) 生成压缩包，检查其中的 `workspace:*` 已替换为确切版本。根目录的 `pnpm build` 负责 JS 包和 Web 资源。独立的 Rust 构建工作流负责生成四个平台的文件和清单。
 
 ---
 

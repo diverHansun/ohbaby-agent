@@ -149,7 +149,17 @@ export class ClientPrompts {
           result.clientRequestId !== request.clientRequestId
         )
           continue;
-        if (result.receipt) {
+        if (
+          result.receipt?.clientRequestId === request.clientRequestId &&
+          this.isUnknown(request.clientRequestId)
+        ) {
+          if (request.sessionId === undefined) {
+            this.sync.store.setRecoveredDraft({
+              clientRequestId: request.clientRequestId,
+              sessionId: result.receipt.sessionId,
+              directory: request.directory,
+            });
+          }
           this.resolve(request.clientRequestId);
           if (this.sync.currentScope()?.sessionId === result.receipt.sessionId)
             this.sync.sessionSync.resync();
@@ -227,6 +237,8 @@ export class ClientPrompts {
             : { images: options.images }),
         },
       );
+      if (receipt.clientRequestId !== clientRequestId)
+        throw new Error("Prompt receipt did not match this submission");
       this.resolve(clientRequestId);
       if (
         !this.sync.closed &&

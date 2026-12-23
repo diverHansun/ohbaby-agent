@@ -193,6 +193,7 @@ export function SessionScreen({
     !(selectedEntryId === modelEntry?.id && modelEntry?.configurationComplete);
 
   const activeSessionId = view.composer.activeSessionId;
+  const recovered = storeSnapshot.recoveredDraft;
   const modelSave = useRef<{
     client: UiBackendClient;
     sessionId: string;
@@ -501,6 +502,32 @@ export function SessionScreen({
           }
           onDismiss={reading.dismiss}
         />
+        {recovered && recovered.sessionId !== activeSessionId ? (
+          <Banner
+            tone="info"
+            message="Your earlier message was accepted."
+            actions={[
+              {
+                label: "Open chat",
+                onClick: (): void => {
+                  void runAction(async () => {
+                    await runtime.openSession(
+                      recovered.sessionId,
+                      recovered.directory,
+                    );
+                    if (
+                      runtime.store.getSnapshot().recoveredDraft === recovered
+                    )
+                      runtime.store.setRecoveredDraft(undefined);
+                  });
+                },
+              },
+            ]}
+            onDismiss={() => {
+              runtime.store.setRecoveredDraft(undefined);
+            }}
+          />
+        ) : null}
         <SessionBanners
           runtime={runtime}
           promptRecoveryReminders={promptRecoveryReminders}

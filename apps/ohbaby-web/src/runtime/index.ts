@@ -27,6 +27,7 @@ import type {
 import {
   createDraftStore,
   type DraftStore,
+  hasUnknownDraft,
   normalizeSelection,
   type RemoteDraft,
 } from "../store/draft.js";
@@ -123,7 +124,7 @@ export interface OhbabyWebRuntime {
   saveDraftWorkspaces(selection: UiWorkspaceSelection): Promise<void>;
   readonly ssh: SshApi;
   /** Moves the new-chat draft to folders the user confirmed on an SSH device. */
-  saveRemoteDraft(remote: RemoteDraft): Promise<void>;
+  saveRemoteDraft(remote: RemoteDraft, intent?: "new"): Promise<void>;
   /** Back to this computer, with the local folders the draft had before. */
   useLocalDraft(): Promise<void>;
   /**
@@ -452,7 +453,18 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     });
   }
 
+  private checkDraftTargetChange(): void {
+    if (
+      this.boundSessionId() === null &&
+      hasUnknownDraft(this.store.getSnapshot())
+    )
+      throw new Error(
+        "Check the pending submission before changing workspaces.",
+      );
+  }
+
   async saveDraftWorkspaces(selection: UiWorkspaceSelection): Promise<void> {
+    this.checkDraftTargetChange();
     const primary = selection.workspaceDirectory;
     if (primary === this.draft.getSnapshot().workspaceDirectory) {
       this.draft.setSelection(selection);
@@ -465,11 +477,13 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     });
   }
 
-  async saveRemoteDraft(remote: RemoteDraft): Promise<void> {
+  async saveRemoteDraft(remote: RemoteDraft, intent?: "new"): Promise<void> {
+    if (intent !== "new") this.checkDraftTargetChange();
     // An SSH draft connects at the default directory, which routes its chat.
     // A new chat chosen in the sidebar while a first send is pending must
     // have its own client and selection, even at that same directory.
     if (
+      intent !== "new" &&
       this.instance.client &&
       !this.draft.getSnapshot().locked &&
       this.boundSessionId() === null &&
@@ -485,6 +499,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   async useLocalDraft(): Promise<void> {
     if (!this.draft.getSnapshot().remote) return;
+    this.checkDraftTargetChange();
     const local = this.draft.localSelection();
     const primary = local.workspaceDirectory;
     await this.openDraftWith(
