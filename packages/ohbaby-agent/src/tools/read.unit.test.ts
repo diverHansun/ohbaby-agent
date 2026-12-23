@@ -368,8 +368,12 @@ describe("read file tool", () => {
     ).rejects.toThrow("Permission denied");
   });
 
-  it("rejects replacement during a read and releases the actual handle", async () => {
-    await writeFile(tempRoot, "race.txt", "a\nb");
+  it("rejects a version change during a read and releases the actual handle", async () => {
+    const file = path.join(tempRoot, "race.txt");
+    await fs.writeFile(file, "a\nb");
+    // An equal-length overwrite can share the creation timestamp on Windows.
+    // Give the initial version a distinct mtime without sleeping.
+    await fs.utimes(file, 1, 1);
     const originalOpen = fs.open.bind(fs);
     let opened: Awaited<ReturnType<typeof fs.open>> | undefined;
     vi.spyOn(fs, "open").mockImplementation(async (...args) => {
@@ -381,7 +385,7 @@ describe("read file tool", () => {
           const result = await originalRead(...readArgs);
           // Writing through the existing path works on both POSIX and Windows.
           // Windows cannot rename over a file while the read handle is open.
-          await fs.writeFile(path.join(tempRoot, "race.txt"), "c\nd");
+          await fs.writeFile(file, "c\nd");
           return result;
         },
       );
