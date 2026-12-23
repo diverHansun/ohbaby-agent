@@ -115,8 +115,7 @@ export class FetchDaemonEventStream implements DaemonEventStream {
   private abortController: AbortController | undefined;
   private lastEventId: string | undefined;
   private loopPromise: Promise<void> | undefined;
-  /** Cuts the current wait between attempts short. */
-  private wakeLoop: (() => void) | undefined;
+  private wakeLoop: ((refreshLive?: boolean) => void) | undefined;
 
   constructor(options: DaemonEventStreamOptions) {
     this.baseUrl = options.baseUrl;
@@ -176,6 +175,11 @@ export class FetchDaemonEventStream implements DaemonEventStream {
     this.wakeLoop?.();
   }
 
+  /** Ask for a new hello even if the stream still looks live. */
+  refreshBinding(): void {
+    this.wakeLoop?.(true);
+  }
+
   async close(): Promise<void> {
     const pending = this.loopPromise;
     this.abortController?.abort();
@@ -208,12 +212,14 @@ export class FetchDaemonEventStream implements DaemonEventStream {
       const deadline = setTimeout(() => {
         attempt.abort(new Error("Daemon SSE did not respond in time"));
       }, EVENT_STREAM_ATTEMPT_TIMEOUT_MS);
+      let live = false;
       const onHello = (): void => {
         clearTimeout(deadline);
-        this.wakeLoop = undefined;
+        live = true;
       };
-      // Until hello, waking drops this attempt and opens a fresh one at once.
-      this.wakeLoop = (): void => {
+      this.wakeLoop = (refreshLive): void => {
+        if (live && !refreshLive) return;
+        if (live) firstAttempt = false;
         outcome.woken = true;
         attempt.abort();
       };

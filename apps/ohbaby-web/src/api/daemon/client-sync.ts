@@ -394,6 +394,10 @@ export class ClientSync {
     this.events.wake();
   }
 
+  refreshBinding(): void {
+    this.events.refreshBinding();
+  }
+
   /**
    * The page says the connection is lost only after it has stayed down for a
    * while: brief drops keep the header's Reconnecting. The outage starts at

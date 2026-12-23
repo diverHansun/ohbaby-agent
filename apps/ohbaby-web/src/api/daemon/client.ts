@@ -251,7 +251,7 @@ export class BrowserDaemonClient implements UiBackendClient {
   }
 
   retryUnknownPrompts(): Promise<void> {
-    return this.prompts.retryUnknownPrompts();
+    return this.prompts.retryUnknownPrompts({ manual: true });
   }
 
   async listSubagentExecutions(

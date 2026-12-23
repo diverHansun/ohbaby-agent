@@ -71,6 +71,7 @@ function fixture(
     };
     receipt?: (url: URL) => Promise<Response>;
     submit?: () => Promise<Response>;
+    silentlyBindOnSubmit?: string;
     command?: (body: string) => Response;
   } = {},
 ): {
@@ -223,10 +224,17 @@ function fixture(
               },
             })
           );
-        if (url.pathname === "/v1/prompts")
+        if (url.pathname === "/v1/prompts") {
+          if (options.silentlyBindOnSubmit)
+            selected = {
+              ...selected,
+              rootSessionId: options.silentlyBindOnSubmit,
+              bindingGeneration: selected.bindingGeneration + 2,
+            };
           return (
             options.submit?.() ?? Promise.reject(new Error("response lost"))
           );
+        }
         if (url.pathname.endsWith("/abort")) return Response.json({ ok: true });
         if (url.pathname.endsWith("/conversation/watch")) {
           if (init.method === "DELETE") return Response.json({ ok: true });
@@ -687,6 +695,66 @@ describe("browser session recovery", () => {
         [{ clientRequestId: "first" }],
       );
       expect(f.runtime.store.getSnapshot().recoveredDraft).toBeUndefined();
+    },
+  );
+  it.each([true, false])(
+    "refreshes a missed first binding only once on manual check (receipt available: %s)",
+    async (available) => {
+      const generations: string[] = [];
+      const f = fixture({
+        initialBinding: { rootSessionId: null },
+        silentlyBindOnSubmit: "created",
+        receipt: (url) => {
+          const generation = url.searchParams.get("bindingGeneration");
+          generations.push(String(generation));
+          if (generation !== "3" || !available)
+            return Promise.resolve(
+              Response.json(
+                { error: { code: "SESSION_SCOPE_CHANGED", message: "stale" } },
+                { status: 409 },
+              ),
+            );
+          return Promise.resolve(
+            Response.json({
+              ok: true,
+              result: {
+                runtimeEpoch: "epoch",
+                bindingGeneration: 3,
+                clientRequestId: "first",
+                receipt: {
+                  clientRequestId: "first",
+                  sessionId: "created",
+                  promptId: "prompt",
+                  userMessageId: "user",
+                  createdAt: "2026",
+                  status: "queued",
+                },
+              },
+            }),
+          );
+        },
+      });
+      await f.runtime.ready;
+      await expect(
+        requireClient(f.runtime).submitPromptAccepted("private", {
+          clientRequestId: "first",
+        }),
+      ).rejects.toThrow("response lost");
+      await f.runtime.retryUnknownPrompts();
+      await vi.waitFor(() => {
+        expect(generations).toEqual(["1", "3"]);
+      });
+      const state = f.runtime.store.getSnapshot();
+      expect(state.unknownPromptRequests).toHaveLength(available ? 0 : 1);
+      expect(state.recoveredDraft?.sessionId).toBe(
+        available ? "created" : undefined,
+      );
+      expect(
+        f.calls.filter((url) => url.pathname === "/v1/prompts"),
+      ).toHaveLength(1);
+      expect(
+        f.calls.filter((url) => url.pathname === "/v1/events"),
+      ).toHaveLength(2);
     },
   );
   it("recovers a new-session unknown receipt after refresh without persisting text or changing selection", async () => {

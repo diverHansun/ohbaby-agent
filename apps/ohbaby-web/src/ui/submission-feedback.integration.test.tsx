@@ -254,6 +254,10 @@ describe("submission feedback through the real daemon client", () => {
           expect(container.textContent).not.toContain(
             "Submission result is unknown",
           );
+          if (sessionKind === "new")
+            expect(container.textContent).not.toContain(
+              "Can't reach your services",
+            );
         }
         expect(submissions).toBe(1);
       } finally {

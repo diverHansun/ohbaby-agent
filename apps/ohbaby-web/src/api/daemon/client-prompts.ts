@@ -5,7 +5,7 @@ import type {
   UiPromptReceipt,
 } from "ohbaby-sdk";
 import type { ClientSync } from "./client-sync.js";
-import { isSshRejection } from "./http.js";
+import { isDaemonRequestError, isSshRejection } from "./http.js";
 import type { UnknownPromptRequest } from "./wire.js";
 
 /** Rejections that prove the server never admitted the prompt. */
@@ -112,7 +112,7 @@ export class ClientPrompts {
     this.resolve(clientRequestId);
   }
 
-  async retryUnknownPrompts(): Promise<void> {
+  async retryUnknownPrompts(options?: { manual: boolean }): Promise<void> {
     const binding = this.sync.binding;
     if (!binding || !this.sync.recoverySupported || this.sync.closed) return;
     const ticket = ++this.receiptTicket;
@@ -164,8 +164,20 @@ export class ClientPrompts {
           if (this.sync.currentScope()?.sessionId === result.receipt.sessionId)
             this.sync.sessionSync.resync();
         }
-      } catch {
-        /* An unknown result stays unknown. Never resend or navigate. */
+      } catch (error) {
+        // The first POST and its binding event can both be lost. A new
+        // hello retries the lookup via onScopeReady, never the submission.
+        if (
+          options?.manual &&
+          isDaemonRequestError(error) &&
+          error.code === "SESSION_SCOPE_CHANGED" &&
+          ticket === this.receiptTicket &&
+          this.isUnknown(request.clientRequestId) &&
+          !this.sync.signal.aborted
+        ) {
+          this.sync.refreshBinding();
+          return;
+        }
       }
     }
   }

@@ -19,6 +19,19 @@ interface ScopedPromptAttempt extends LocalPromptAttempt {
   readonly selectionGeneration: number;
 }
 
+function hasReceiptReminder(
+  runtime: OhbabyWebRuntime,
+  requestId: string,
+): boolean {
+  const state = runtime.store.getSnapshot();
+  return (
+    state.recoveredDraft?.clientRequestId === requestId ||
+    state.unknownPromptRequests.some(
+      (entry) => entry.clientRequestId === requestId,
+    )
+  );
+}
+
 /**
  * Submits prompts and slash commands for the active conversation, and keeps the
  * local attempts shown until the server-side prompt record replaces them.
@@ -297,7 +310,13 @@ export function usePromptSubmission(input: {
         setLocalPromptAttempts((attempts) =>
           attempts.filter((attempt) => attempt.clientRequestId !== requestId),
         );
-        if (isCurrentSubmission()) setActionError(actionErrorText(error));
+        // A second error would outlive the receipt banner after acceptance.
+        if (
+          isCurrentSubmission() &&
+          (submittedSessionId !== undefined ||
+            !hasReceiptReminder(runtime, requestId))
+        )
+          setActionError(actionErrorText(error));
         return false;
       }
     },
@@ -344,13 +363,9 @@ export function usePromptSubmission(input: {
         // to the same draft, never one that may have started a chat.
         const [requestId] = rest;
         if (!sent && requestId) {
-          const snapshot = runtime.store.getSnapshot();
           if (
             runtime.getSelectionGeneration() !== selection ||
-            snapshot.recoveredDraft?.clientRequestId === requestId ||
-            snapshot.unknownPromptRequests.some(
-              (entry) => entry.clientRequestId === requestId,
-            )
+            hasReceiptReminder(runtime, requestId)
           )
             return "unconfirmed";
         }
