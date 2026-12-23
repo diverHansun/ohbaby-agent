@@ -56,6 +56,8 @@ const MAX_MOVED_RESENDS = 2;
  * so the list is re-read while the page is visible (unread dot 02 B2).
  */
 export const CATALOG_POLL_INTERVAL_MS = 15_000;
+/** Used instead while another chat runs, so its running mark ends promptly. */
+export const CATALOG_RUNNING_POLL_INTERVAL_MS = 3_000;
 
 /** SSH management on the host; every call names one operation of the contract. */
 export interface SshApi {
@@ -1500,13 +1502,22 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   /**
    * Keeps the global list current: a newly created session, titles from the
-   * live index, SSE reconnects, the window regaining focus, and a slow poll
-   * while visible that brings other chats' turn end times.
+   * live index, the open chat starting, ending or leaving a run, SSE
+   * reconnects, the window regaining focus, and a poll while visible that
+   * brings other chats' running state and turn end times.
    */
   private watchCatalogTriggers(): void {
     let index = this.store.getSnapshot().sessionIndex;
     let connection = this.store.getSnapshot().connectionState;
     let wasLive = false;
+    const openRunSession = (): string | null => {
+      const live = this.store.getSnapshot().view.snapshot;
+      return live?.status.kind === "running" ||
+        live?.status.kind === "waiting-for-permission"
+        ? live.activeSessionId
+        : null;
+    };
+    let runSession = openRunSession();
     this.cleanups.push(
       this.store.subscribe(() => {
         const snapshot = this.store.getSnapshot();
@@ -1520,6 +1531,12 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         if (snapshot.sessionIndex !== index) {
           index = snapshot.sessionIndex;
           this.syncFromInstanceIndex();
+        }
+        // The list then already marks this chat when the user switches away.
+        const nextRunSession = openRunSession();
+        if (nextRunSession !== runSession) {
+          runSession = nextRunSession;
+          void this.global.refresh();
         }
       }),
     );
@@ -1535,9 +1552,17 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     };
     window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
+    let sincePoll = 0;
     const poll = setInterval(() => {
+      sincePoll += CATALOG_RUNNING_POLL_INTERVAL_MS;
+      const open = this.boundSessionId();
+      const othersRunning = this.catalog
+        .getSnapshot()
+        .sessions.some((row) => row.running && row.id !== open);
+      if (!othersRunning && sincePoll < CATALOG_POLL_INTERVAL_MS) return;
+      sincePoll = 0;
       if (document.visibilityState === "visible") void this.global.refresh();
-    }, CATALOG_POLL_INTERVAL_MS);
+    }, CATALOG_RUNNING_POLL_INTERVAL_MS);
     this.cleanups.push(() => {
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);

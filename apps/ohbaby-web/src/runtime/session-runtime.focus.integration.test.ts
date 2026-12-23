@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { fakeDaemon, session } from "./fake-daemon.test-support.js";
-import { CATALOG_POLL_INTERVAL_MS, createOhbabyWebRuntime } from "./index.js";
+import {
+  CATALOG_POLL_INTERVAL_MS,
+  CATALOG_RUNNING_POLL_INTERVAL_MS,
+  createOhbabyWebRuntime,
+} from "./index.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -75,5 +79,38 @@ it("re-reads the global list on a slow timer only while the page is visible", as
     await runtime.dispose();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  }
+});
+
+it("re-reads the global list faster while another chat runs", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const daemon = fakeDaemon([session("s1", null, "/default")]);
+  daemon.running.add("s1");
+  const runtime = createOhbabyWebRuntime(
+    { baseUrl: "http://127.0.0.1:4096", clientId: "web", token: "token" },
+    { fetch: daemon.fetch },
+  );
+  const running = (): boolean =>
+    runtime.catalog.getSnapshot().sessions.some((row) => row.running);
+  try {
+    await runtime.ready;
+    await vi.waitFor(() => {
+      expect(running()).toBe(true);
+    });
+    daemon.running.delete("s1");
+    vi.advanceTimersByTime(CATALOG_RUNNING_POLL_INTERVAL_MS);
+    await vi.waitFor(() => {
+      expect(running()).toBe(false);
+    });
+    const lists = (): number =>
+      daemon.requests.filter((request) => request.path === "/v1/sessions")
+        .length;
+    const before = lists();
+    vi.advanceTimersByTime(CATALOG_RUNNING_POLL_INTERVAL_MS);
+    await Promise.resolve();
+    expect(lists()).toBe(before);
+  } finally {
+    await runtime.dispose();
+    vi.useRealTimers();
   }
 });

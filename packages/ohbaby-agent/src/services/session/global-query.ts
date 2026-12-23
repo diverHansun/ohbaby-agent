@@ -9,6 +9,10 @@ import {
   type SessionRow,
 } from "./database-store.js";
 import {
+  isOwnerProcessAlive,
+  isValidOwnerPid,
+} from "../../utils/process-owner.js";
+import {
   NOT_RETRIED,
   SEARCH_MESSAGE,
   SEARCH_PART,
@@ -36,10 +40,12 @@ export interface GlobalSessionPageInput {
   readonly status?: "active" | "archived";
 }
 
-/** A listed root session, with when its latest turn that produced a result ended. */
+/** A listed root session, with the state of its main turns. */
 export interface GlobalSession extends Session {
   /** Epoch ms of the latest main turn that succeeded or failed; a stop does not count. */
   readonly lastTurnEndedAt?: number;
+  /** Set while a main turn runs in a live process, this one or another. */
+  readonly running?: true;
 }
 
 export interface GlobalSessionPage {
@@ -139,13 +145,44 @@ const LAST_TURN_ENDED_AT = `(SELECT MAX(r.${runLedger.endedAt}) FROM ${schema.ru
     AND r.${runLedger.contextScopeId} IS NULL
     AND r.${runLedger.status} IN ('succeeded', 'failed'))`;
 
+type ListedRow = SessionRow & { readonly last_turn_ended_at: number | null };
+
+/**
+ * Sessions with a main turn in progress. A crashed process leaves its runs
+ * active until the session is next opened, so runs whose owner is dead or
+ * unknown do not count.
+ */
+function runningSessionIds(db: DatabaseConnection): ReadonlySet<string> {
+  const rows = db
+    .prepare<{ session_id: string; owner_pid: number | null }>(
+      `SELECT ${runLedger.sessionId} AS session_id, ${runLedger.ownerPid} AS owner_pid
+         FROM ${schema.runLedger.tableName}
+         WHERE ${runLedger.status} IN ('pending', 'running')
+           AND ${runLedger.contextScopeId} IS NULL`,
+    )
+    .all();
+  return new Set(
+    rows
+      .filter(
+        ({ owner_pid }) =>
+          isValidOwnerPid(owner_pid) && isOwnerProcessAlive(owner_pid),
+      )
+      .map((row) => row.session_id),
+  );
+}
+
 function rowToGlobalSession(
   session: Session,
-  row: SessionRow & { readonly last_turn_ended_at: number | null },
+  row: ListedRow,
+  running: ReadonlySet<string>,
 ): GlobalSession {
-  return typeof row.last_turn_ended_at === "number"
-    ? { ...session, lastTurnEndedAt: row.last_turn_ended_at }
-    : session;
+  return {
+    ...session,
+    ...(typeof row.last_turn_ended_at === "number"
+      ? { lastTurnEndedAt: row.last_turn_ended_at }
+      : {}),
+    ...(running.has(session.id) ? { running: true } : {}),
+  };
 }
 
 /** Root sessions of the requested status, newest first. */
@@ -156,9 +193,8 @@ export function listGlobalSessions(
   const limit = normalizeGlobalSessionLimit(input.limit);
   const cursor = decodeCursor(input.cursor);
   const status = input.status ?? "active";
-  const query = db.prepare<
-    SessionRow & { readonly last_turn_ended_at: number | null }
-  >(
+  const running = runningSessionIds(db);
+  const query = db.prepare<ListedRow>(
     // The page is cut first so the turn end time is read for its rows only.
     `SELECT page.*, ${LAST_TURN_ENDED_AT} AS last_turn_ended_at
        FROM (
@@ -182,7 +218,7 @@ export function listGlobalSessions(
         cursor?.id ?? null,
         size,
       ),
-    rowToGlobalSession,
+    (session, row) => rowToGlobalSession(session, row, running),
   );
   const page = rows.slice(0, limit);
   const last = page.at(-1);

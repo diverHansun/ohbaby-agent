@@ -237,7 +237,8 @@ export function AppController(props: {
     [runWorkspaceAction, runtime],
   );
 
-  // Only the connected instance reports runs and approvals (06 §3.4).
+  // The open chat only; the sidebar reads other chats' running state from the
+  // global list (06 §3.4).
   const activeId = view.activeSession?.id;
   const awaiting = view.pendingPermissions.length > 0;
   const running = view.composer.activeRunId !== undefined;

@@ -184,6 +184,8 @@ export interface UiGlobalSession {
    * ended. A user stop does not count. Absent in search results.
    */
   readonly lastTurnEndedAt?: string;
+  /** Set while a main turn is in progress. Absent in search results. */
+  readonly running?: true;
 }
 
 export interface UiGlobalSessionPage {

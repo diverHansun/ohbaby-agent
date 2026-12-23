@@ -24,7 +24,7 @@ import { remoteWorkspaceSummary } from "ohbaby-agent";
 
 /** Wire format of the daemon's global session routes. */
 
-/** Search hits are plain sessions, so they carry no turn end time. */
+/** Search hits are plain sessions, so they carry no turn end time or running state. */
 export function toUiGlobalSession(
   session: GlobalSession,
   fileGeneration?: string,
@@ -51,6 +51,7 @@ export function toUiGlobalSession(
     ...(session.lastTurnEndedAt === undefined
       ? {}
       : { lastTurnEndedAt: new Date(session.lastTurnEndedAt).toISOString() }),
+    ...(session.running ? { running: true } : {}),
   };
 }
 

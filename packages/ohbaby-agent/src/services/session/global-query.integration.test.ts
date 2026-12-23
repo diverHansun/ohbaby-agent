@@ -245,6 +245,37 @@ describe("listGlobalSessions", () => {
     ]);
   });
 
+  it("marks sessions whose main turn runs in a live process", () => {
+    // Larger than any real pid, so the liveness probe reports it dead.
+    const deadPid = 2_147_483_647;
+    const run = (
+      id: string,
+      status: string,
+      ownerPid: number | null,
+      contextScopeId: string | null = null,
+    ): void => {
+      addSession({ id, updatedAt: 1 });
+      getDatabase()
+        .prepare(
+          `INSERT INTO run_ledger
+            (run_id, session_id, trigger, status, created_at, owner_pid, context_scope_id)
+           VALUES (?, ?, 'user', ?, 1, ?, ?)`,
+        )
+        .run(`run-${id}`, id, status, ownerPid, contextScopeId);
+    };
+    run("running", "running", process.pid);
+    run("pending", "pending", process.pid);
+    run("done", "succeeded", process.pid);
+    run("crashed", "running", deadPid);
+    run("unknown-owner", "running", null);
+    run("subagent-only", "running", process.pid, "scope-1");
+
+    const running = listGlobalSessions()
+      .sessions.filter((session) => session.running)
+      .map((session) => session.id);
+    expect(running.sort()).toEqual(["pending", "running"]);
+  });
+
   it("rejects malformed cursors", () => {
     expect(() => listGlobalSessions({ cursor: "not-a-cursor" })).toThrow(
       InvalidGlobalSessionCursorError,

@@ -116,6 +116,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
     ...(session.pendingWorkingDirectory === undefined
       ? {}
       : { pendingWorkingDirectory: session.pendingWorkingDirectory }),
+    ...(daemon.running.has(session.id) ? { running: true } : {}),
   });
   const snapshot = (sessionId: string | null): UiSnapshot => ({
     activeSessionId: sessionId,

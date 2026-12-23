@@ -172,15 +172,17 @@ export function Sidebar(props: SidebarProps): ReactElement {
     );
     if (at > 0) seenStore.markSeen(activeSessionId, at);
   }, [seenStore, activeSessionId, visible, listedTurnEnd, activeTurnEndedAt]);
-  // Running and awaiting (open chat only) win over an unseen reply.
+  // The open chat's live state wins. Other chats' running state comes from the
+  // list, and wins over an unseen reply.
   const activity = useMemo((): ReadonlyMap<string, SessionActivity> => {
     const merged = new Map(props.activity);
-    for (const session of catalog.sessions)
-      if (
-        !merged.has(session.id) &&
-        isUnread(session, seen, props.activeSessionId)
-      )
+    for (const session of catalog.sessions) {
+      if (merged.has(session.id) || session.id === props.activeSessionId)
+        continue;
+      if (session.running) merged.set(session.id, "running");
+      else if (isUnread(session, seen, props.activeSessionId))
         merged.set(session.id, "unread");
+    }
     return merged;
   }, [props.activity, catalog.sessions, seen, props.activeSessionId]);
   const [collapsed, setCollapsed] = useState(readCollapsedGroups);

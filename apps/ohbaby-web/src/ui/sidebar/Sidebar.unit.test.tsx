@@ -612,6 +612,35 @@ it("marks running and awaiting rows left of the title and shows no time", () => 
   }
 });
 
+it("keeps the running mark on a chat after switching to another one", () => {
+  serverUrl = "http://running.test";
+  window.localStorage.setItem(
+    globalSessionSeenKey(serverUrl),
+    JSON.stringify({ since: 0, seen: {} }),
+  );
+  const labels = (id: string): (string | null)[] =>
+    Array.from(
+      container.querySelectorAll(`[data-session-id="${id}"] .ohb-session-lead`),
+      (lead) => lead.getAttribute("aria-label"),
+    );
+  const sessions = entries.map((entry) =>
+    entry.id === "A"
+      ? {
+          ...entry,
+          running: true as const,
+          lastTurnEndedAt: "2026-09-05T00:00:00.000Z",
+        }
+      : entry,
+  );
+  // Running wins over an earlier unseen reply, in the workspace and in Recents.
+  render({ catalog: catalog(sessions), activeSessionId: "B" });
+  expect(labels("A")).toEqual(["Running", "Running"]);
+  expect(labels("B")).toEqual([]);
+  // The open chat follows its live state, not a list read before its run ended.
+  render({ catalog: catalog(sessions), activeSessionId: "A" });
+  expect(labels("A")).toEqual([]);
+});
+
 it("shows a blue dot for a reply not yet seen, never on the open chat", () => {
   serverUrl = "http://unread.test";
   window.localStorage.setItem(

@@ -55,6 +55,11 @@ describe("global session wire format", () => {
     expect(item.workspaceDirectory).toBeNull();
   });
 
+  it("sends running only while a turn is in progress", () => {
+    expect(toUiGlobalSession(session)).not.toHaveProperty("running");
+    expect(toUiGlobalSession({ ...session, running: true }).running).toBe(true);
+  });
+
   it("separates the project from the working directories", () => {
     expect(toUiGlobalSession(session)).not.toHaveProperty("projectDirectory");
     expect(toUiGlobalSession(session)).toEqual({
