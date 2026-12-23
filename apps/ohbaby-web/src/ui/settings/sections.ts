@@ -4,11 +4,12 @@ export type SettingsSection =
   | "mcp"
   | "skills"
   | "search"
+  | "connections"
   | "archived"
   | "about";
 
 /**
- * The seven sections in navigation order (D12, archived-sessions D9, history
+ * The eight sections in navigation order (D12, archived-sessions D9, history
  * recall display F10).
  */
 export const SETTINGS_SECTIONS: readonly {
@@ -20,6 +21,7 @@ export const SETTINGS_SECTIONS: readonly {
   { id: "mcp", label: "MCP" },
   { id: "skills", label: "Skills" },
   { id: "search", label: "Web search" },
+  { id: "connections", label: "Connections" },
   { id: "archived", label: "Archived" },
   { id: "about", label: "About" },
 ];

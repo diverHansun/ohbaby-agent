@@ -1,4 +1,4 @@
-import { MoreHorizontal, Pin } from "lucide-react";
+import { MoreHorizontal, Pin, Server } from "lucide-react";
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from "ohbaby-sdk";
 import {
   useEffect,
@@ -33,6 +33,8 @@ export function SessionRow(props: {
   readonly moving: boolean;
   readonly reordering: boolean;
   readonly editing: boolean;
+  /** Marks an SSH chat where no workspace heading above names its device. */
+  readonly showDevice?: boolean;
   readonly onSelect: () => void;
   /** Double-click on the title; the menu's Rename goes through the list. */
   readonly onRenameStart: () => void;
@@ -233,6 +235,16 @@ export function SessionRow(props: {
           >
             {lead}
             <span className="ohb-session-copy">
+              {props.showDevice && props.session.remote ? (
+                <span
+                  className="ohb-session-device"
+                  role="img"
+                  aria-label={`On ${props.session.remote.label}`}
+                  title={`${props.session.remote.label}\n${props.session.remote.path}`}
+                >
+                  <Server aria-hidden="true" size={12} />
+                </span>
+              ) : null}
               <strong ref={titleRef} className="ohb-session-title">
                 <span ref={textRef}>{title}</span>
               </strong>

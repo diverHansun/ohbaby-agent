@@ -5,6 +5,7 @@ import type {
   UiPromptReceipt,
 } from "ohbaby-sdk";
 import type { ClientSync } from "./client-sync.js";
+import { isSshRejection } from "./http.js";
 import type { UnknownPromptRequest } from "./wire.js";
 
 /** Rejections that prove the server never admitted the prompt. */
@@ -239,11 +240,13 @@ export class ClientPrompts {
         );
       return receipt;
     } catch (error) {
+      // An SSH draft's folders are checked before the prompt is admitted.
       if (
         typeof error === "object" &&
         error !== null &&
-        "code" in error &&
-        KNOWN_REJECTION_CODES.includes(String(error.code))
+        (("code" in error &&
+          KNOWN_REJECTION_CODES.includes(String(error.code))) ||
+          isSshRejection(error))
       ) {
         this.resolve(clientRequestId);
       }

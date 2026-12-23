@@ -20,6 +20,7 @@ import { SettingsRow } from "../shared/SettingsRow.js";
 import { Spinner } from "../shared/Spinner.js";
 import { useDelayed } from "../shared/use-delayed.js";
 import { relativeTime } from "../sidebar/relative-time.js";
+import { sessionRemote } from "../../store/sidebar-groups.js";
 import { workspaceLabel } from "../workspace/workspace-labels.js";
 import { SectionHeader } from "./SectionFrame.js";
 import { errorText } from "./useSettingsResource.js";
@@ -325,6 +326,8 @@ export function ArchivedSection(props: {
           {list.rows.map((session) => {
             const row = rowStates[session.id];
             const title = titleOf(session);
+            const remote = sessionRemote(session);
+            const directory = remote?.path ?? session.workspaceDirectory;
             const age = relativeTime(session.updatedAt, now);
             const archivedAt = Date.parse(session.updatedAt);
             return (
@@ -341,11 +344,18 @@ export function ArchivedSection(props: {
                     <>
                       <span
                         className="ohb-archived-workspace"
-                        title={session.workspaceDirectory ?? undefined}
+                        title={
+                          remote
+                            ? `${remote.label}\n${remote.path}`
+                            : (directory ?? undefined)
+                        }
                       >
-                        {session.workspaceDirectory
-                          ? workspaceLabel(session.workspaceDirectory)
-                          : "No workspace"}
+                        {directory ? workspaceLabel(directory) : "No workspace"}
+                        {remote ? (
+                          <span className="ohb-device-name">
+                            {remote.label}
+                          </span>
+                        ) : null}
                       </span>
                       <span aria-hidden="true"> · </span>
                       <time

@@ -32,7 +32,8 @@ export function SessionMenu(props: {
   readonly busy: boolean;
   readonly workspaceDirectory: string | null;
   readonly workspaces: readonly SidebarWorkspace[];
-  readonly onMove: (directory: string | null) => void;
+  /** Absent for a chat on an SSH device: it stays there. */
+  readonly onMove?: (directory: string | null) => void;
   readonly onClose: (restoreFocus: boolean) => void;
   readonly onPin: () => void;
   /** Turns the row title into an input. */
@@ -84,7 +85,7 @@ export function SessionMenu(props: {
               workspace.directory === props.workspaceDirectory
             }
             onClick={() => {
-              props.onMove(workspace.directory);
+              props.onMove?.(workspace.directory);
             }}
           >
             {workspace.directory === props.workspaceDirectory ? (
@@ -106,7 +107,7 @@ export function SessionMenu(props: {
               type="button"
               data-menu-filter="false"
               onClick={() => {
-                props.onMove(null);
+                props.onMove?.(null);
               }}
             >
               <FolderMinus aria-hidden="true" size={13} />
@@ -191,26 +192,32 @@ export function SessionMenu(props: {
         <Pencil aria-hidden="true" size={13} strokeWidth={1.75} />
         <span>Rename</span>
       </button>
-      <button
-        role="menuitem"
-        type="button"
-        aria-haspopup="menu"
-        data-menu-item="workspace"
-        data-menu-shortcut="m"
-        onClick={() => {
-          setLevel("workspace");
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowRight") {
-            event.preventDefault();
+      {props.onMove ? (
+        <button
+          role="menuitem"
+          type="button"
+          aria-haspopup="menu"
+          data-menu-item="workspace"
+          data-menu-shortcut="m"
+          onClick={() => {
             setLevel("workspace");
-          }
-        }}
-      >
-        <FolderInput aria-hidden="true" size={13} />
-        <span>Move to workspace…</span>
-        <ChevronRight aria-hidden="true" className="ohb-menu-arrow" size={13} />
-      </button>
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowRight") {
+              event.preventDefault();
+              setLevel("workspace");
+            }
+          }}
+        >
+          <FolderInput aria-hidden="true" size={13} />
+          <span>Move to workspace…</span>
+          <ChevronRight
+            aria-hidden="true"
+            className="ohb-menu-arrow"
+            size={13}
+          />
+        </button>
+      ) : null}
       <button
         role="menuitem"
         type="button"

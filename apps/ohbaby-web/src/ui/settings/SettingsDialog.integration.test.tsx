@@ -185,6 +185,7 @@ describe("settings dialog", () => {
       "MCP",
       "Skills",
       "Web search",
+      "Connections",
       "Archived",
       "About",
     ]);

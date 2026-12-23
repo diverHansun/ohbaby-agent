@@ -1,6 +1,7 @@
 import {
   globalSessionRequestDirectory,
   type UiGlobalSession,
+  type UiSshGroup,
 } from "ohbaby-sdk";
 import type { WorkspaceScopeSummary } from "../api/daemon/wire.js";
 
@@ -14,8 +15,13 @@ export const SHOW_MORE_STEP = 20;
 /** Lead column state, highest first: running, awaiting, then an unseen reply. */
 export type SessionActivity = "idle" | "running" | "awaiting" | "unread";
 
+/** A folder on an SSH device, as the sidebar names it. */
+export type SidebarRemote = Pick<UiSshGroup, "label" | "path" | "groupId">;
+
 export interface SidebarWorkspace {
   readonly directory: string;
+  /** Set for a folder on an SSH device; `directory` is then a path there. */
+  readonly remote?: SidebarRemote;
   /** False when the server lists the workspace but its folder is missing. */
   readonly available: boolean;
 }
@@ -24,6 +30,8 @@ export interface SidebarSessionItem {
   readonly id: string;
   readonly title: string;
   readonly workspaceDirectory: string | null;
+  /** The device folder of an SSH chat, whose `workspaceDirectory` is null. */
+  readonly remote?: SidebarRemote;
   /** Directory of the current turn: header, live stream and approvals use it. */
   readonly workingDirectory: string;
   /** Where reopening and the next turn go; a pending move wins. */
@@ -57,6 +65,17 @@ export interface SidebarGroups {
   readonly recents: SidebarGroup | null;
 }
 
+/** The device and primary folder of an SSH chat. */
+export function sessionRemote(
+  session: Pick<UiGlobalSession, "remoteWorkspace">,
+): SidebarRemote | undefined {
+  const remote = session.remoteWorkspace;
+  const primary = remote?.directories.at(0);
+  return remote && primary
+    ? { label: remote.label, path: primary.path, groupId: primary.groupId }
+    : undefined;
+}
+
 export function workspaceGroupKey(directory: string): SidebarGroupKey {
   return `workspace:${directory}`;
 }
@@ -69,11 +88,13 @@ export function baseCount(key: SidebarGroupKey): number {
  * Groups the loaded global list for the sidebar: Pinned, then workspaces in
  * server order, then Recents. Grouping follows `workspaceDirectory` only;
  * a workspace the scope list does not know gets a temporary group so no row
- * is lost. A pinned row lives only in Pinned; every other row shows in its
+ * is lost. Folders on SSH devices follow the local ones, keyed by the host's
+ * group id, so equal paths on two devices stay apart. A pinned row lives only in Pinned; every other row shows in its
  * workspace (if any) and in Recents, which keeps server order.
  */
 export function selectSidebarGroups(input: {
   readonly workspaces: readonly WorkspaceScopeSummary[];
+  readonly remoteGroups?: readonly SidebarRemote[];
   readonly sessions: readonly UiGlobalSession[];
   readonly pins: Readonly<Record<string, number>>;
   readonly activity: ReadonlyMap<string, SessionActivity>;
@@ -84,6 +105,10 @@ export function selectSidebarGroups(input: {
   const pinned: SidebarSessionItem[] = [];
   const byWorkspace = new Map<string, SidebarSessionItem[]>();
   const recents: SidebarSessionItem[] = [];
+  const remotes = new Map(
+    (input.remoteGroups ?? []).map((remote) => [remote.groupId, remote]),
+  );
+  const byRemote = new Map<string, SidebarSessionItem[]>();
   for (const session of input.sessions) {
     const item = toItem(session, input);
     if (item.pinned) {
@@ -91,7 +116,11 @@ export function selectSidebarGroups(input: {
       continue;
     }
     recents.push(item);
-    if (item.workspaceDirectory !== null) {
+    if (item.remote) {
+      const { groupId } = item.remote;
+      remotes.set(groupId, remotes.get(groupId) ?? item.remote);
+      byRemote.set(groupId, [...(byRemote.get(groupId) ?? []), item]);
+    } else if (item.workspaceDirectory !== null) {
       const rows = byWorkspace.get(item.workspaceDirectory) ?? [];
       rows.push(item);
       byWorkspace.set(item.workspaceDirectory, rows);
@@ -135,6 +164,11 @@ export function selectSidebarGroups(input: {
       workspace: { directory, available: true },
     });
   }
+  for (const [groupId, remote] of remotes)
+    workspaces.push({
+      ...group(workspaceGroupKey(groupId), byRemote.get(groupId) ?? []),
+      workspace: { directory: remote.path, remote, available: true },
+    });
   const anyPins = Object.keys(input.pins).length > 0;
   return {
     pinned:
@@ -154,7 +188,9 @@ function toItem(
     readonly activity: ReadonlyMap<string, SessionActivity>;
   },
 ): SidebarSessionItem {
+  const remote = sessionRemote(session);
   return {
+    ...(remote ? { remote } : {}),
     id: session.id,
     title: session.title,
     workspaceDirectory: session.workspaceDirectory,
@@ -164,6 +200,12 @@ function toItem(
     pinned: Object.hasOwn(input.pins, session.id),
     activity: input.activity.get(session.id) ?? "idle",
   };
+}
+
+function workspaceKeyOf(session: UiGlobalSession): SidebarGroupKey {
+  const directory =
+    sessionRemote(session)?.groupId ?? session.workspaceDirectory;
+  return directory === null ? "recents" : workspaceGroupKey(directory);
 }
 
 /** How many loaded sessions fall into `key`; Show more pages until this is enough. */
@@ -179,11 +221,7 @@ export function countGroupRows(
       if (!pinned) count += 1;
       continue;
     }
-    const rowKey: SidebarGroupKey = pinned
-      ? "pinned"
-      : session.workspaceDirectory === null
-        ? "recents"
-        : workspaceGroupKey(session.workspaceDirectory);
+    const rowKey: SidebarGroupKey = pinned ? "pinned" : workspaceKeyOf(session);
     if (rowKey === key) count += 1;
   }
   return count;

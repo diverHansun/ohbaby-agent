@@ -1,4 +1,10 @@
-import { Folder, FolderOpen, MoreHorizontal, SquarePen } from "lucide-react";
+import {
+  Folder,
+  FolderOpen,
+  MoreHorizontal,
+  Server,
+  SquarePen,
+} from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { IconButton } from "../shared/IconButton.js";
 import { anchorBelow, type MenuAnchor } from "../shared/Menu.js";
@@ -9,19 +15,24 @@ import { workspaceLabel } from "../workspace/workspace-labels.js";
 /**
  * A workspace heading and its sessions. The heading folds the group; hover
  * reveals New chat in the workspace and the workspace menu (Hide workspace).
+ * A folder on an SSH device shows a server and the device's name instead.
  */
 export function WorkspaceGroup(props: {
   readonly directory: string;
+  /** The SSH device the folder is on. */
+  readonly device?: string;
   /** The open session belongs to this workspace. */
   readonly current: boolean;
   readonly available: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly onNewChat?: () => void;
-  readonly onHide: () => void;
+  /** Absent for folders on SSH devices: they show while they have chats. */
+  readonly onHide?: () => void;
   readonly children?: ReactNode;
 }): ReactElement {
   const label = workspaceLabel(props.directory);
+  const name = props.device ? `${label} on ${props.device}` : label;
   const [menu, setMenu] = useState<{
     readonly anchor: MenuAnchor;
     readonly trigger: HTMLButtonElement;
@@ -35,11 +46,23 @@ export function WorkspaceGroup(props: {
           type="button"
           className="ohb-workspace-toggle"
           aria-expanded={props.expanded}
-          title={props.available ? props.directory : `${label} is unavailable`}
+          title={
+            !props.available
+              ? `${label} is unavailable`
+              : props.device
+                ? `${props.device}\n${props.directory}`
+                : props.directory
+          }
           onClick={props.onToggle}
         >
           {/* The folder shows the fold state, like Codex and Cursor. */}
-          {props.expanded ? (
+          {props.device ? (
+            <Server
+              aria-hidden="true"
+              size={15}
+              className="ohb-workspace-folder"
+            />
+          ) : props.expanded ? (
             <FolderOpen
               aria-hidden="true"
               size={15}
@@ -53,33 +76,35 @@ export function WorkspaceGroup(props: {
             />
           )}
           <span className="ohb-workspace-name">{label}</span>
+          {props.device ? (
+            <span className="ohb-device-name">{props.device}</span>
+          ) : null}
         </button>
         <span className="ohb-workspace-actions">
           {props.onNewChat ? (
-            <IconButton
-              label={`New chat in ${label}`}
-              onClick={props.onNewChat}
-            >
+            <IconButton label={`New chat in ${name}`} onClick={props.onNewChat}>
               <SquarePen aria-hidden="true" size={13} />
             </IconButton>
           ) : null}
-          <IconButton
-            label={`Workspace actions for ${label}`}
-            onClick={(event) => {
-              setMenu({
-                anchor: anchorBelow(event.currentTarget),
-                trigger: event.currentTarget,
-              });
-            }}
-          >
-            <MoreHorizontal aria-hidden="true" size={13} />
-          </IconButton>
+          {props.onHide ? (
+            <IconButton
+              label={`Workspace actions for ${label}`}
+              onClick={(event) => {
+                setMenu({
+                  anchor: anchorBelow(event.currentTarget),
+                  trigger: event.currentTarget,
+                });
+              }}
+            >
+              <MoreHorizontal aria-hidden="true" size={13} />
+            </IconButton>
+          ) : null}
         </span>
       </div>
       <SidebarCollapse open={props.expanded} variant="group">
         {props.children}
       </SidebarCollapse>
-      {menu ? (
+      {menu && props.onHide ? (
         <WorkspaceMenu
           anchor={menu.anchor}
           title={label}

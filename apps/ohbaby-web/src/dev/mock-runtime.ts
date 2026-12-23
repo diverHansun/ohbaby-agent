@@ -1,3 +1,4 @@
+import { createMockSsh } from "./mock-ssh.js";
 import type {
   UiBackendClient,
   UiCurrentModelConfig,
@@ -200,7 +201,11 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
   let workspace = scenario.workspace;
   const hidden = new Set<string>();
   const catalog = createGlobalCatalogStore();
-  catalog.setWorkspaces(scenario.workspace.scopes, DEFAULT_WORKSPACE);
+  catalog.setWorkspaces(
+    scenario.workspace.scopes,
+    DEFAULT_WORKSPACE,
+    scenario.remoteGroups,
+  );
   const page = (offset: number): void => {
     const visible = sessions.filter(
       (row) =>
@@ -450,6 +455,15 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
       sessions: [{ ...row, messages: existing?.messages ?? [] }],
     });
   };
+  const openMockDraft = (): void => {
+    openId = null;
+    installSnapshot(store, {
+      ...scenario.snapshot,
+      activeSessionId: null,
+      status: { kind: "idle" },
+    });
+  };
+  const ssh = createMockSsh(() => sessions);
   return {
     client,
     ready: Promise.resolve(),
@@ -680,7 +694,61 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
     listDirectoryPicker: (directory) =>
       Promise.resolve({ ok: true, directory, parent: null, children: [] }),
     listWebCommands: () => Promise.resolve(MOCK_COMMANDS),
-    openDraft: resolved,
+    openDraft: (directory): Promise<void> => {
+      draft.resetWorkspace(directory ?? null);
+      openMockDraft();
+      return Promise.resolve();
+    },
+    ssh,
+    saveRemoteDraft: (remote): Promise<void> => {
+      draft.setRemote(remote);
+      openMockDraft();
+      return Promise.resolve();
+    },
+    useLocalDraft: (): Promise<void> => {
+      draft.setSelection(draft.localSelection());
+      return Promise.resolve();
+    },
+    confirmRemoteDraft: (): Promise<void> => {
+      const { remote } = draft.getSnapshot();
+      if (remote) draft.setRemote({ ...remote, loginNeeded: undefined });
+      return Promise.resolve();
+    },
+    changeRemoteSession: async (input): Promise<UiGlobalSession> => {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const row = sessions.find((entry) => entry.id === input.sessionId);
+      if (!row?.remoteWorkspace) throw new Error("Chat no longer exists");
+      const remote = row.remoteWorkspace;
+      const saved: UiGlobalSession = {
+        ...row,
+        remoteWorkspace: {
+          ...remote,
+          accessVersion: remote.accessVersion + 1,
+          disconnected:
+            input.action === "update"
+              ? remote.disconnected
+              : input.action === "disconnect",
+          ...(input.action === "update"
+            ? {
+                directories: input.directories.flatMap((item) =>
+                  "id" in item
+                    ? remote.directories.filter(({ id }) => id === item.id)
+                    : [
+                        {
+                          id: item.selectionId,
+                          path: `/home/pi/${item.selectionId}`,
+                          groupId: remote.directories[0].groupId,
+                        },
+                      ],
+                ),
+              }
+            : {}),
+        },
+      };
+      sessions = sessions.map((entry) => (entry.id === row.id ? saved : entry));
+      catalog.upsertSession(saved);
+      return saved;
+    },
     openFolder: (folder) => Promise.resolve(folder),
     openSession: (id): Promise<void> => {
       openSession(id);

@@ -1,0 +1,250 @@
+import { MoreHorizontal } from "lucide-react";
+import type { UiSshConnection } from "ohbaby-sdk";
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { SshApi } from "../../runtime/index.js";
+import { ConfirmDialog } from "../shared/ConfirmDialog.js";
+import { IconButton } from "../shared/IconButton.js";
+import { anchorBelow, Menu, type MenuAnchor } from "../shared/Menu.js";
+import { SettingsRow } from "../shared/SettingsRow.js";
+import { sshAddress, sshErrorText } from "../ssh/ssh-text.js";
+import { SshConnectionDialog } from "../ssh/SshConnectionDialog.js";
+import { SshLoginDialog } from "../ssh/SshLoginDialog.js";
+import { SectionHeader } from "./SectionFrame.js";
+
+type Action = "test" | "edit" | "delete";
+
+function address({ label, port }: UiSshConnection): string {
+  return sshAddress({ host: label, port });
+}
+
+/**
+ * SSH devices chats can run on. Entries from `~/.ssh/config` are read-only;
+ * reading the list never contacts a device, so it shows no online state.
+ */
+export function ConnectionsSection(props: {
+  readonly ssh: SshApi;
+  readonly visible: boolean;
+}): ReactElement {
+  const { ssh, visible } = props;
+  const [list, setList] = useState<{
+    readonly connections: readonly UiSshConnection[];
+    readonly passwordSupported: boolean;
+  }>();
+  const [error, setError] = useState<string>();
+  const [menu, setMenu] = useState<{
+    readonly anchor: MenuAnchor;
+    readonly trigger: HTMLElement;
+    readonly connection: UiSshConnection;
+  }>();
+  const [dialog, setDialog] = useState<
+    | { readonly action: "add" }
+    | { readonly action: Action; readonly connection: UiSshConnection }
+  >();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string>();
+  const ticket = useRef(0);
+  const load = useCallback(async (): Promise<void> => {
+    const current = ++ticket.current;
+    try {
+      const result = await ssh.request({ action: "list" });
+      if (current !== ticket.current || result.kind !== "connections") return;
+      setList(result);
+      setError(undefined);
+    } catch (cause) {
+      if (current === ticket.current) setError(sshErrorText(cause));
+    }
+  }, [ssh]);
+  useEffect(() => {
+    if (!visible || !ssh.available) return;
+    void load();
+    return (): void => {
+      ticket.current += 1;
+    };
+  }, [visible, ssh, load]);
+  const closeDialog = (): void => {
+    setDialog(undefined);
+    setDeleteError(undefined);
+  };
+  const saved = (connections: readonly UiSshConnection[]): void => {
+    // A read still on its way is older than this.
+    ticket.current += 1;
+    setList((current) => ({
+      passwordSupported: current?.passwordSupported ?? true,
+      connections,
+    }));
+    closeDialog();
+  };
+  const remove = async (connection: UiSshConnection): Promise<void> => {
+    setDeleting(true);
+    setDeleteError(undefined);
+    try {
+      const result = await ssh.request({ action: "delete", id: connection.id });
+      if (result.kind === "connections") saved(result.connections);
+    } catch (cause) {
+      setDeleteError(sshErrorText(cause));
+    } finally {
+      setDeleting(false);
+    }
+  };
+  const menuItem = (
+    label: string,
+    action: Action,
+    danger = false,
+  ): ReactElement => (
+    <button
+      type="button"
+      role="menuitem"
+      className={danger ? "is-danger" : undefined}
+      onClick={() => {
+        if (!menu) return;
+        menu.trigger.focus({ preventScroll: true });
+        setMenu(undefined);
+        setDialog({ action, connection: menu.connection });
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <section className="ohb-settings-section" aria-label="Connections">
+      <SectionHeader
+        title="Connections"
+        action={
+          ssh.available ? (
+            <button
+              type="button"
+              className="ohb-text-button"
+              onClick={() => {
+                setDialog({ action: "add" });
+              }}
+            >
+              Add
+            </button>
+          ) : undefined
+        }
+      />
+      <p className="ohb-settings-intro">
+        {ssh.available
+          ? "Devices you can run chats on over SSH. Hosts in ~/.ssh/config appear here on their own."
+          : "SSH connections can only be managed in a page opened on the computer that runs ohbaby."}
+      </p>
+      {error ? (
+        <p className="ohb-settings-status is-error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="ohb-text-button"
+            onClick={() => void load()}
+          >
+            Retry
+          </button>
+        </p>
+      ) : null}
+      {list?.connections.length === 0 ? (
+        <p className="ohb-settings-status">No SSH connections yet.</p>
+      ) : null}
+      {(list?.connections ?? []).map((connection) => (
+        <SettingsRow
+          key={connection.id}
+          label={address(connection)}
+          description={
+            connection.source === "config" ? "From ~/.ssh/config" : undefined
+          }
+          control={
+            <IconButton
+              label={`Actions for ${address(connection)}`}
+              aria-haspopup="menu"
+              aria-expanded={menu?.connection.id === connection.id}
+              onClick={(event) => {
+                setMenu({
+                  anchor: anchorBelow(event.currentTarget),
+                  trigger: event.currentTarget,
+                  connection,
+                });
+              }}
+            >
+              <MoreHorizontal aria-hidden="true" size={15} />
+            </IconButton>
+          }
+        />
+      ))}
+      {menu ? (
+        <Menu
+          anchor={menu.anchor}
+          label={`Actions for ${address(menu.connection)}`}
+          title={address(menu.connection)}
+          className="is-compact"
+          onClose={(restoreFocus) => {
+            if (restoreFocus) menu.trigger.focus({ preventScroll: true });
+            setMenu(undefined);
+          }}
+        >
+          {menuItem("Test connection", "test")}
+          {menu.connection.source === "manual" ? (
+            <>
+              {menuItem("Edit", "edit")}
+              {menuItem("Delete", "delete", true)}
+            </>
+          ) : null}
+        </Menu>
+      ) : null}
+      {dialog?.action === "add" || dialog?.action === "edit" ? (
+        <SshConnectionDialog
+          ssh={ssh}
+          {...(dialog.action === "edit"
+            ? { connection: dialog.connection }
+            : {})}
+          passwordSupported={list?.passwordSupported ?? true}
+          onSaved={({ connections }) => {
+            saved(connections);
+          }}
+          onClose={closeDialog}
+        />
+      ) : null}
+      {dialog?.action === "test" ? (
+        <SshLoginDialog
+          ssh={ssh}
+          title={`Test ${address(dialog.connection)}`}
+          request={{
+            action: "test",
+            host: dialog.connection.host,
+            ...(dialog.connection.user === undefined
+              ? {}
+              : { user: dialog.connection.user }),
+            ...(dialog.connection.port === undefined
+              ? {}
+              : { port: dialog.connection.port }),
+          }}
+          onResult={(result) =>
+            Promise.resolve(
+              result.kind === "login"
+                ? `Logged in as ${result.account}.`
+                : undefined,
+            )
+          }
+          onClose={closeDialog}
+        />
+      ) : null}
+      {dialog?.action === "delete" ? (
+        <ConfirmDialog
+          title="Delete this connection?"
+          subject={address(dialog.connection)}
+          description="It leaves the list. Chats already on this device keep working."
+          confirmLabel="Delete"
+          danger
+          busy={deleting}
+          error={deleteError}
+          onConfirm={() => void remove(dialog.connection)}
+          onCancel={closeDialog}
+        />
+      ) : null}
+    </section>
+  );
+}

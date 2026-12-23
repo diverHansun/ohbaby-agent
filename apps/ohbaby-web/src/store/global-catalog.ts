@@ -1,4 +1,4 @@
-import type { UiGlobalSession } from "ohbaby-sdk";
+import type { UiGlobalSession, UiSshGroup } from "ohbaby-sdk";
 import type { WorkspaceScopeSummary } from "../api/daemon/wire.js";
 
 export type CatalogStatus = "loading" | "ready" | "error";
@@ -9,6 +9,8 @@ export type CatalogStatus = "loading" | "ready" | "error";
  */
 export interface GlobalCatalogSnapshot {
   readonly workspaces: readonly WorkspaceScopeSummary[];
+  /** Folders on SSH devices, most recent first; never local directories. */
+  readonly remoteGroups: readonly UiSshGroup[];
   /** Working directory for sessions without a workspace; null until known. */
   readonly defaultDirectory: string | null;
   readonly workspacesStatus: CatalogStatus;
@@ -27,6 +29,7 @@ export interface GlobalCatalogStore {
   setWorkspaces(
     workspaces: readonly WorkspaceScopeSummary[],
     defaultDirectory: string | null,
+    remoteGroups?: readonly UiSshGroup[],
   ): void;
   failWorkspaces(): void;
   /** Removes a confirmed hidden workspace and its cached group rows together. */
@@ -50,6 +53,7 @@ export interface GlobalCatalogStore {
 
 const INITIAL: GlobalCatalogSnapshot = {
   workspaces: [],
+  remoteGroups: [],
   defaultDirectory: null,
   workspacesStatus: "loading",
   sessions: [],
@@ -74,8 +78,13 @@ export function createGlobalCatalogStore(): GlobalCatalogStore {
         listeners.delete(listener);
       };
     },
-    setWorkspaces: (workspaces, defaultDirectory): void => {
-      publish({ workspaces, defaultDirectory, workspacesStatus: "ready" });
+    setWorkspaces: (workspaces, defaultDirectory, remoteGroups = []): void => {
+      publish({
+        workspaces,
+        defaultDirectory,
+        remoteGroups,
+        workspacesStatus: "ready",
+      });
     },
     removeWorkspace: (directory): void => {
       publish({

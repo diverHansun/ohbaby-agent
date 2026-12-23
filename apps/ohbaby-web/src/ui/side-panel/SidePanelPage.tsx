@@ -24,6 +24,8 @@ import type { SidePanelControls } from "./use-side-panel.js";
 
 /** What the Files pages share; the shell keeps it (dual-workspace-files 06 §2.2). */
 export interface FilesPageContext {
+  /** Why this chat shows no files. */
+  readonly unavailable?: string;
   /** The open chat's cache; absent until it is created for that chat. */
   readonly store?: FilesStore;
   readonly targets?: ExternalOpenCapabilities;
@@ -105,6 +107,8 @@ export function SidePanelPage(props: {
         </p>
       );
     case "files": {
+      if (context.files.unavailable)
+        return <p className="ohb-side-notice">{context.files.unavailable}</p>;
       if (!context.client || !context.rootSessionId)
         return <p className="ohb-side-notice">Open a chat to view files.</p>;
       const { store } = context.files;

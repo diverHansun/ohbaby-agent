@@ -21,6 +21,7 @@ import { ApprovalPanel } from "../permissions/ApprovalPanel.js";
 import { PermissionPolicyControl } from "../permissions/PermissionPolicyControl.js";
 import { Banner } from "../shared/Banner.js";
 import { readableError } from "../shared/error-text.js";
+import { actionErrorText } from "../ssh/ssh-text.js";
 import {
   composerDraftKey,
   readSessionValue,
@@ -149,7 +150,7 @@ export function SessionScreen({
         await action();
         return true;
       } catch (error) {
-        setActionError(error instanceof Error ? error.message : String(error));
+        setActionError(actionErrorText(error));
         return false;
       }
     },

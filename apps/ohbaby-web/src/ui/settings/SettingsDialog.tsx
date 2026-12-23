@@ -6,11 +6,13 @@ import type { SettingsLayer } from "../../runtime/settings-layer.js";
 import { focusableIn, trapTab } from "../shared/focus-trap.js";
 import { IconButton } from "../shared/IconButton.js";
 import { isPhoneViewport } from "../shared/viewport.js";
+import type { SshApi } from "../../runtime/index.js";
 import { AboutSection } from "./AboutSection.js";
 import {
   ArchivedSection,
   type ArchivedSessionsApi,
 } from "./ArchivedSection.js";
+import { ConnectionsSection } from "./ConnectionsSection.js";
 import { McpSection } from "./mcp/McpSection.js";
 import { MemorySection } from "./MemorySection.js";
 import { ModelsSection } from "./ModelsSection.js";
@@ -30,6 +32,7 @@ import type { SettingsDialogState } from "./useSettingsDialog.js";
 export function SettingsDialog(props: {
   readonly settings: SettingsLayer;
   readonly archive: ArchivedSessionsApi;
+  readonly ssh: SshApi;
   readonly state: SettingsDialogState;
   readonly onClose: () => void;
   readonly onSelectSection: (section: SettingsSection) => void;
@@ -155,6 +158,7 @@ export function SettingsDialog(props: {
               section={state.section}
               settings={props.settings}
               archive={props.archive}
+              ssh={props.ssh}
               visible={state.open}
             />
           </div>
@@ -170,6 +174,7 @@ function Section(props: {
   readonly section: SettingsSection;
   readonly settings: SettingsLayer;
   readonly archive: ArchivedSessionsApi;
+  readonly ssh: SshApi;
   readonly visible: boolean;
 }): ReactElement {
   const { settings, visible } = props;
@@ -184,6 +189,8 @@ function Section(props: {
       return <SkillsSection settings={settings} visible={visible} />;
     case "search":
       return <SearchSection settings={settings} visible={visible} />;
+    case "connections":
+      return <ConnectionsSection ssh={props.ssh} visible={visible} />;
     case "archived":
       return <ArchivedSection archive={props.archive} visible={visible} />;
     case "about":

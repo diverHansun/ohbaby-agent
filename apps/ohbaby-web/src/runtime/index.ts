@@ -13,6 +13,8 @@ import {
   type UiSessionActiveOwner,
   type UiSessionSearchPage,
   type UiSlashCommandInvocation,
+  type UiSshRequest,
+  type UiSshResult,
   type UiWebCommandCatalog,
   type UiWorkspaceSelection,
 } from "ohbaby-sdk";
@@ -26,6 +28,7 @@ import {
   createDraftStore,
   type DraftStore,
   normalizeSelection,
+  type RemoteDraft,
 } from "../store/draft.js";
 import type { GlobalCatalogStore } from "../store/global-catalog.js";
 import { createOhbabyWebStore, type OhbabyWebStore } from "../store/store.js";
@@ -51,6 +54,15 @@ const MAX_MOVED_RESENDS = 2;
  * so the list is re-read while the page is visible (unread dot 02 B2).
  */
 export const CATALOG_POLL_INTERVAL_MS = 15_000;
+
+/** SSH management on the host; every call names one operation of the contract. */
+export interface SshApi {
+  /** False when the host did not let this page manage SSH. */
+  readonly available: boolean;
+  request(input: UiSshRequest, signal?: AbortSignal): Promise<UiSshResult>;
+  /** Tells the host an operation is no longer needed; failures don't matter. */
+  release(operationId: string): void;
+}
 
 export interface OhbabyWebRuntime {
   readonly serverUrl?: string;
@@ -109,6 +121,23 @@ export interface OhbabyWebRuntime {
    * connected first; if that fails, the previous selection returns.
    */
   saveDraftWorkspaces(selection: UiWorkspaceSelection): Promise<void>;
+  readonly ssh: SshApi;
+  /** Moves the new-chat draft to folders the user confirmed on an SSH device. */
+  saveRemoteDraft(remote: RemoteDraft): Promise<void>;
+  /** Back to this computer, with the local folders the draft had before. */
+  useLocalDraft(): Promise<void>;
+  /**
+   * Confirms the SSH draft's folders again within a logged-in operation, after
+   * a reload or a long idle dropped the earlier confirmations.
+   */
+  confirmRemoteDraft(operationId: string): Promise<void>;
+  /** Changes an SSH chat's folders, or pauses and resumes its access. */
+  changeRemoteSession(
+    input: Extract<
+      UiSshRequest,
+      { action: "update" | "disconnect" | "resume" }
+    >,
+  ): Promise<UiGlobalSession>;
   /** Settings › Archived: one page, most recently archived first. */
   listArchivedSessions(cursor?: string): Promise<UiGlobalSessionPage>;
   /** Puts an archived chat back in the sidebar, in its workspace or Recents. */
@@ -223,6 +252,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   readonly ready: Promise<void>;
   readonly settings: SettingsLayer;
   readonly terminals: TerminalApi;
+  readonly ssh: SshApi;
   readonly sessionFiles: SessionFilesApi = {
     scope: (rootSessionId, signal) =>
       this.instance.requireClient().getFileScope(rootSessionId, signal),
@@ -269,6 +299,16 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   ) {
     this.global = new GlobalLayer(config, fetchImpl);
     this.terminals = new TerminalClient(config, fetchImpl);
+    this.ssh = {
+      available: config.sshManagementToken !== undefined,
+      request: (input, signal): Promise<UiSshResult> =>
+        this.global.ssh(input, signal),
+      release: (operationId): void => {
+        void this.global
+          .ssh({ action: "cancel", operationId })
+          .catch(() => undefined);
+      },
+    };
     const hasUnsentSideChatDraft = (): boolean => {
       for (const connection of this.sideChatConnections) {
         if (connection.draft.getSnapshot().text.trim().length > 0) return true;
@@ -297,6 +337,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     this.watchCatalogTriggers();
     this.watchCommittedMoves();
     this.watchSettingsEvents();
+    this.releaseUnusedOperations();
     this.ready = this.initialize();
   }
 
@@ -336,6 +377,20 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     options?: SubmitPromptOptions,
   ): Promise<UiPromptReceipt> {
     const generation = this.instance.selection;
+    if (options?.sessionId === undefined && this.boundSessionId() === null)
+      return this.withRemoteDraft(() =>
+        this.sendPrompt(text, generation, options),
+      );
+    return this.sendPrompt(text, generation, options);
+  }
+
+  private async sendPrompt(
+    text: string,
+    generation: number,
+    options?: SubmitPromptOptions,
+  ): Promise<UiPromptReceipt> {
+    if (this.instance.selection !== generation)
+      throw new Error("Selected session changed before submission");
     const initialWorkspaces =
       options?.sessionId === undefined
         ? (options?.initialWorkspaces ?? this.initialWorkspaces())
@@ -410,13 +465,158 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     });
   }
 
-  private async openDraftWith(selection: UiWorkspaceSelection): Promise<void> {
+  async saveRemoteDraft(remote: RemoteDraft): Promise<void> {
+    // An SSH draft connects at the default directory, which routes its chat.
+    if (
+      this.instance.client &&
+      this.boundSessionId() === null &&
+      this.instance.directory === this.catalog.getSnapshot().defaultDirectory
+    ) {
+      this.draft.setRemote(remote);
+      return;
+    }
+    await this.openDraftAs(() => {
+      this.draft.setRemote(remote);
+    });
+  }
+
+  async useLocalDraft(): Promise<void> {
+    if (!this.draft.getSnapshot().remote) return;
+    const local = this.draft.localSelection();
+    const primary = local.workspaceDirectory;
+    await this.openDraftWith(
+      primary === null ||
+        (this.workspaceOf(primary) !== null && !this.unavailable(primary))
+        ? local
+        : { workspaceDirectory: null, additionalWorkspaceDirectories: [] },
+    );
+  }
+
+  async confirmRemoteDraft(operationId: string): Promise<void> {
+    const remote = this.draft.getSnapshot().remote;
+    if (!remote) return;
+    const folders: RemoteDraft["folders"][number][] = [];
+    for (const folder of remote.folders) {
+      if (folder.confirmed) {
+        folders.push(folder);
+        continue;
+      }
+      const result = await this.global.ssh({
+        action: "confirm",
+        operationId,
+        directory: folder.directory,
+      });
+      if (result.kind !== "selection") this.askForLogin(remote);
+      folders.push({
+        directory: result.directory,
+        confirmed: { operationId, selectionId: result.selectionId },
+      });
+    }
+    if (this.draft.getSnapshot().remote?.draftId !== remote.draftId)
+      throw new Error("The device changed. Send the message again.");
+    this.draft.setRemote({ ...remote, folders, loginNeeded: undefined });
+  }
+
+  /**
+   * Runs a first send. The host may have dropped the folders' confirmations
+   * (a reload, 30 idle minutes), so they are renewed first; when the device
+   * wants a login, the draft says so and nothing is sent.
+   */
+  private async withRemoteDraft<T>(send: () => Promise<T>): Promise<T> {
+    if (!this.draft.getSnapshot().remote) return send();
+    await this.renewRemoteDraft();
+    let result: T;
+    try {
+      result = await send();
+    } catch (error) {
+      if (
+        !isDaemonRequestError(error) ||
+        error.code !== "SSH_SELECTION_EXPIRED"
+      )
+        throw error;
+      // The host refused before accepting anything, so sending again is safe.
+      this.dropConfirmations();
+      await this.renewRemoteDraft();
+      result = await send();
+    }
+    // The chat holds the device now; the draft's own operations can go.
+    this.dropConfirmations();
+    return result;
+  }
+
+  private dropConfirmations(): void {
+    const remote = this.draft.getSnapshot().remote;
+    if (remote?.folders.some((folder) => folder.confirmed))
+      this.draft.setRemote({
+        ...remote,
+        folders: remote.folders.map(({ directory }) => ({ directory })),
+      });
+  }
+
+  private async renewRemoteDraft(): Promise<void> {
+    const remote = this.draft.getSnapshot().remote;
+    if (!remote || remote.folders.every((folder) => folder.confirmed)) return;
+    const { draftId, deviceId, target, folders } = remote;
+    const result = await this.global.ssh({
+      action: "browse",
+      draftId,
+      deviceId,
+      ...target,
+      directory: folders[0].directory,
+    });
+    if (result.kind === "directory") {
+      try {
+        await this.confirmRemoteDraft(result.operationId);
+      } catch (error) {
+        this.ssh.release(result.operationId);
+        throw error;
+      }
+      return;
+    }
+    if ("operationId" in result) this.ssh.release(result.operationId);
+    this.askForLogin(remote);
+  }
+
+  private askForLogin(remote: RemoteDraft): never {
+    this.draft.setRemote({ ...remote, loginNeeded: true });
+    throw new Error(`Log in to ${remote.label}, then send the message again.`);
+  }
+
+  /** Cancels host operations the draft let go of, whatever the reason. */
+  private releaseUnusedOperations(): void {
+    let held: ReadonlySet<string> = new Set();
+    this.cleanups.push(
+      this.draft.subscribe(() => {
+        const next = new Set(
+          (this.draft.getSnapshot().remote?.folders ?? []).flatMap((folder) =>
+            folder.confirmed ? [folder.confirmed.operationId] : [],
+          ),
+        );
+        for (const id of held) if (!next.has(id)) this.ssh.release(id);
+        held = next;
+      }),
+    );
+  }
+
+  changeRemoteSession(
+    input: Parameters<OhbabyWebRuntime["changeRemoteSession"]>[0],
+  ): Promise<UiGlobalSession> {
+    return this.global.changeRemoteSession(input);
+  }
+
+  private openDraftWith(selection: UiWorkspaceSelection): Promise<void> {
+    return this.openDraftAs(() => {
+      this.draft.setSelection(selection);
+    });
+  }
+
+  private async openDraftAs(select: () => void): Promise<void> {
     const previous = this.draft.getSnapshot();
     this.draft.releaseHolds();
-    this.draft.setSelection(selection);
+    select();
     const directory = this.draftDirectory();
     if (directory === null) {
-      this.draft.setSelection(previous);
+      this.draft.restore(previous);
       throw new Error("The default directory is not available yet");
     }
     const opening = this.instance.openDraft(directory);
@@ -428,7 +628,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       if (this.instance.selection === generation) {
         const restored = this.workspaceOf(this.instance.directory);
         if (restored === previous.workspaceDirectory)
-          this.draft.setSelection(previous);
+          this.draft.restore(previous);
         else this.draft.resetWorkspace(restored);
       }
       throw error;
@@ -616,6 +816,18 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
    */
   private initialWorkspaces(): UiWorkspaceSelection | undefined {
     if (this.boundSessionId() !== null) return undefined;
+    const { remote } = this.draft.getSnapshot();
+    if (remote)
+      return {
+        workspaceDirectory: null,
+        additionalWorkspaceDirectories: [],
+        ssh: {
+          draftId: remote.draftId,
+          selections: remote.folders.flatMap((folder) =>
+            folder.confirmed ? [folder.confirmed.selectionId] : [],
+          ),
+        },
+      };
     const selection = normalizeSelection(this.draft.getSnapshot());
     const connected =
       this.global.controlPlaneAvailable &&
@@ -780,28 +992,35 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         resolved.command.id === "status")
         ? this.store.getSnapshot().draftPermission
         : undefined;
-    const initialWorkspaces = resolved.command.id.startsWith("skill.")
-      ? draftWorkspaces
-      : undefined;
-    const invocation = {
-      ...(initialPermission ? { initialPermission } : {}),
-      ...(initialWorkspaces ? { initialWorkspaces } : {}),
-      argumentMode: resolved.command.argumentMode,
-      argv: resolved.argv,
-      body: resolved.body,
-      clientInvocationId: createClientInvocationId(),
-      ...(input.clientRequestId === undefined
-        ? {}
-        : { clientRequestId: input.clientRequestId }),
-      commandId: resolved.command.id,
-      path: resolved.path,
-      raw: resolved.raw,
-      rawArgs: resolved.rawArgs,
-      ...(sessionId === undefined ? {} : { sessionId }),
-      surface: "tui",
-    } satisfies UiSlashCommandInvocation;
-    this.store.beginCommand(invocation, input.allowOverlay === true);
-    return client.executeCommand(invocation);
+    const skill = resolved.command.id.startsWith("skill.");
+    const send = (): Promise<UiCommandCompletion> => {
+      // An SSH draft's confirmations may have been renewed just before this.
+      const initialWorkspaces = !skill
+        ? undefined
+        : draftWorkspaces?.ssh
+          ? this.initialWorkspaces()
+          : draftWorkspaces;
+      const invocation = {
+        ...(initialPermission ? { initialPermission } : {}),
+        ...(initialWorkspaces ? { initialWorkspaces } : {}),
+        argumentMode: resolved.command.argumentMode,
+        argv: resolved.argv,
+        body: resolved.body,
+        clientInvocationId: createClientInvocationId(),
+        ...(input.clientRequestId === undefined
+          ? {}
+          : { clientRequestId: input.clientRequestId }),
+        commandId: resolved.command.id,
+        path: resolved.path,
+        raw: resolved.raw,
+        rawArgs: resolved.rawArgs,
+        ...(sessionId === undefined ? {} : { sessionId }),
+        surface: "tui",
+      } satisfies UiSlashCommandInvocation;
+      this.store.beginCommand(invocation, input.allowOverlay === true);
+      return client.executeCommand(invocation);
+    };
+    return skill && draftWorkspaces?.ssh ? this.withRemoteDraft(send) : send();
   }
 
   terminalDirectory(): string | null {
@@ -1339,9 +1558,22 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     for (const entry of index) {
       const row = rows.get(entry.id);
       const title = this.pendingRenames.get(entry.id)?.title ?? entry.title;
-      if (row && (row.title !== title || row.updatedAt !== entry.updatedAt)) {
+      // Another page may have changed an SSH chat's folders or access.
+      const remote =
+        row?.remoteWorkspace &&
+        entry.remoteWorkspace &&
+        entry.remoteWorkspace.accessVersion > row.remoteWorkspace.accessVersion
+          ? entry.remoteWorkspace
+          : row?.remoteWorkspace;
+      if (
+        row &&
+        (row.title !== title ||
+          row.updatedAt !== entry.updatedAt ||
+          remote !== row.remoteWorkspace)
+      ) {
         this.catalog.upsertSession({
           ...row,
+          ...(remote ? { remoteWorkspace: remote } : {}),
           title,
           updatedAt: entry.updatedAt,
         });

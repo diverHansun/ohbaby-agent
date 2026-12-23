@@ -11,9 +11,9 @@ Improve 06、07、08 分别对应 4.4、4.5 和 5B。三者可并行准备，07 
 | [06 · 现有工具接入](../problem-lists/2026-12-22-exec-host-integration/README.md) | [06-A 先绑定目标，B 接命令，C 接文件](../problem-lists/2026-12-22-exec-host-integration/improve-1/02-optimization-plan-and-change-scope.md) | [三批工具联合验收](../problem-lists/2026-12-22-exec-host-integration/improve-1/04-test-and-acceptance.md)通过 |
 | [07 · 四平台构建与发行](./2026-12-22-ohbaby-exec-release.md) | 07-A 编译、B 打包、C 验证实际发行程序 | 两个 Linux 目标先验证含 08-B 的程序。正式发行前用同一份四平台包复验 |
 | [08 · 自动部署与连接生命周期](./2026-12-22-improve-08-ssh-deployment/README.md) | [A 传输、B 部署、C 连接管理、D 联调](./2026-12-22-improve-08-ssh-deployment/improve-1/02-optimization-plan-and-change-scope.md) | [08-D 联验](./2026-12-22-improve-08-ssh-deployment/improve-1/04-test-and-acceptance.md)后交给跨设备工作区 |
-| [09 · 跨设备会话与工作区](./2026-12-22-improve-09-remote-workspaces/README.md) | [A 绑定，B 授权与 C 队列并行，D 两端接入](./2026-12-22-improve-09-remote-workspaces/improve-1/02-optimization-plan-and-change-scope.md) | [同一套混合会话验收](./2026-12-22-improve-09-remote-workspaces/improve-1/04-test-and-acceptance.md)分别通过 Web 与普通 TUI |
+| [09 · 本机会话与 SSH 会话](./2026-12-22-improve-09-remote-workspaces/README.md) | [A 绑定，B 授权与 C 队列并行，D 接入客户端](./2026-12-22-improve-09-remote-workspaces/improve-1/02-optimization-plan-and-change-scope.md) | [本机与 SSH 分别验收](./2026-12-22-improve-09-remote-workspaces/improve-1/04-test-and-acceptance.md)，先验证宿主与 SDK |
 
-**同一个场景分三次验证。** 06 用本机管道和受控会话绑定验证工具。08-D 换成 SSH 和 07 的实际程序，仍用受控绑定，验证跨机行为。09 再用真实会话、授权和用户入口。设备断开由 09 记住用户选择，06 拒绝失效的调用，08 撤销相应的等待和占用，不能关闭其他会话的通道。
+**底层能力和会话接入分开验收。** 06 用本机管道和受控会话绑定验证工具。08-D 换成 SSH 和 07 的实际程序，仍用受控绑定，验证跨机行为。09 再用真实会话、授权和用户入口。设备断开由 09 记住用户选择，06 拒绝失效的调用，08 撤销相应的等待和占用，不能关闭其他会话的通道。
 
 ## 开工前先统一约定
 
@@ -107,5 +107,5 @@ flowchart TD
 
 1. **先并行准备，再进入 08-D。** [08-A 至 C](./2026-12-22-improve-08-ssh-deployment/improve-1/02-optimization-plan-and-change-scope.md) 可分头验证。08-B 的 Rust 部分先交给 07 打包。A 至 C、4.4 真实工具联验、4.5 两个 Linux 目标验证和 5A 同连接身份核实通过后再进行 08-D 实机联调，无需等待 macOS 和 Windows 目标测完。
 2. **08-D 先跑正常路径，再制造故障。** 从 Mac 连树莓派和 Linux x64 主机，先验空机部署、读写、命令取消、多会话复用和空闲退出，再验并发修复、弱网、暂停和强制关停。按[联合验收](../ssh/test.md#4-验证策略verification-strategy)记录两端平台和实际结果。Windows 作为远端的测试不能代替 Windows 作为宿主的睡眠恢复测试。核对活跃任务短断、宿主唤醒、用户停止和远端重启等场景，确保[恢复连接](../ssh/architecture.md#断线后按需重建)不会重新执行命令。按 J7 复测重连前后两个进程的并发写入。
-3. **本机多工作区与 08-D 通过后进入 09。** 验证混合会话、同名路径、审批归属、离线设备和文件恢复。后端与 SDK 接口稳定后，Web 与 TUI 并行接入。复用[普通工具状态](../ohbaby-exec/client/dfd-interface.md#恢复连接时沿用普通工具状态)，检查[当前轮的模型输入和后台唤醒次数](../ohbaby-exec/client/host-integration.md#agent-如何继续任务)。Agent 另选工具时正常检查权限，连接层不得自动换路。首版只恢复本机文件。
+3. **本机多工作区与 08-D 通过后进入 09。** 分别验证本机会话和 SSH 会话，检查同名路径、审批归属、离线设备和文件恢复。Web 按[09-D 交互](./2026-12-22-improve-09-remote-workspaces/improve-1/frontend-interaction.md)接入。复用[普通工具状态](../ohbaby-exec/client/dfd-interface.md#恢复连接时沿用普通工具状态)，检查[当前轮的模型输入和后台唤醒次数](../ohbaby-exec/client/host-integration.md#agent-如何继续任务)。Agent 另选工具时正常检查权限，连接层不得自动换路。首版只恢复本机文件。
 4. **首批发行前核对四个平台。** 汇总 Linux x64、Linux ARM64、macOS ARM64、Windows x64 的实测结果和能力差异。Android ARM64 留待后续评估。阶段 8 另行评估交互终端和断线后任务接管。

@@ -1,0 +1,264 @@
+/* SSH devices: the composer's device button, its menu and the login, folder
+   and connection cards. Fields are a light fill without an outline. */
+.ohb-device-picker {
+  max-width: 200px;
+}
+
+/* A long name gives way; the state stays readable. */
+.ohb-device-status {
+  flex: none;
+}
+
+.ohb-workspace-picker.is-static:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+/* The device after a folder's name, in the sidebar, search and Archived. */
+.ohb-device-name {
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+  margin-left: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The folder's name matters more: the device shrinks first, to a few letters. */
+.ohb-workspace-toggle .ohb-device-name {
+  flex: 0 1000 auto;
+  margin-left: -2px;
+  min-width: 4ch;
+}
+
+.ohb-session-device {
+  align-self: center;
+  color: var(--text-dim);
+  display: inline-flex;
+  flex: none;
+  margin-right: -2px;
+}
+
+/* On a phone the shared menu is a full-width sheet with its own limits. */
+@media (min-width: 640px) {
+  .ohb-device-menu {
+    max-height: min(420px, calc(100dvh - 24px));
+    max-width: 320px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* The light cards drop the outline; the shadow already sets them apart. */
+.ohb-confirm-dialog:has(
+  .ohb-ssh-field,
+  .ohb-ssh-connecting,
+  .ohb-remote-folder,
+  .ohb-ssh-facts
+) {
+  border-color: transparent;
+}
+
+.ohb-ssh-row {
+  display: flex;
+  gap: 10px;
+}
+
+.ohb-ssh-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ohb-ssh-field.is-port {
+  flex: 0 0 92px;
+}
+
+.ohb-ssh-row + .ohb-ssh-field {
+  margin-top: 14px;
+}
+
+.ohb-ssh-field label {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.ohb-ssh-field label span {
+  color: var(--text-dim);
+  margin-left: 4px;
+}
+
+.ohb-ssh-field input {
+  background: var(--bg-panel);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: 13.5px;
+  height: 34px;
+  min-width: 0;
+  padding: 0 11px;
+  width: 100%;
+}
+
+.ohb-ssh-field input::placeholder {
+  color: var(--text-dim);
+}
+
+.ohb-ssh-field input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.ohb-ssh-field small {
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ohb-ssh-connecting {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 13.5px;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.ohb-ssh-field + .ohb-ssh-connecting {
+  margin-top: 14px;
+}
+
+.ohb-ssh-facts {
+  display: grid;
+  font-size: 13px;
+  gap: 14px 16px;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 18px 0 0;
+}
+
+.ohb-ssh-facts dt {
+  color: var(--text-dim);
+}
+
+.ohb-ssh-facts dd {
+  color: var(--text);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ohb-ssh-facts code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+/* The card keeps its height while folders of different sizes come and go. */
+.ohb-remote-folder {
+  display: flex;
+  flex-direction: column;
+}
+
+.ohb-remote-folder.is-listing {
+  min-height: min(320px, 44vh);
+}
+
+.ohb-remote-crumbs {
+  color: var(--text-dim);
+  display: flex;
+  flex: none;
+  font-size: 13px;
+  gap: 2px;
+  margin: 0 0 10px -5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.ohb-remote-crumbs span {
+  align-items: center;
+  display: inline-flex;
+  gap: 2px;
+}
+
+.ohb-remote-crumbs button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 2px 5px;
+}
+
+.ohb-remote-crumbs button[aria-current] {
+  color: var(--text);
+}
+
+.ohb-remote-crumbs button:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.ohb-remote-folder .ohb-ssh-field {
+  flex: none;
+}
+
+.ohb-remote-list {
+  flex: 1;
+  list-style: none;
+  margin: 8px -8px 0;
+  max-height: 38vh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  scrollbar-width: thin;
+}
+
+.ohb-remote-list[aria-busy="true"] {
+  opacity: 0.55;
+}
+
+.ohb-remote-list button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  display: flex;
+  font-size: 13.5px;
+  gap: 9px;
+  min-height: 34px;
+  padding: 0 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.ohb-remote-list button:not(:disabled):hover {
+  background: var(--bg-hover);
+}
+
+.ohb-remote-list button svg {
+  color: var(--text-dim);
+  flex: none;
+}
+
+.ohb-remote-list button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  .ohb-ssh-field input {
+    /* Smaller text makes iOS zoom the page in. */
+    font-size: 16px;
+    height: 44px;
+  }
+
+  .ohb-remote-list button {
+    min-height: 44px;
+  }
+}

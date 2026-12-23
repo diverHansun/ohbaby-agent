@@ -88,7 +88,7 @@
 | `fs.path` | `path` 和 `mode` | `realpath` 要求目标存在。`targetPath` 按[最近存在的父目录](../../packages/ohbaby-agent/src/utils/path-canonicalize.ts#L61)解析真实路径，再拼回全部缺失段。`resourcePath` 只用于比较资源身份。返回 `path`，资源键不能用来打开文件 |
 | `fs.stat` | `path, noFollow` | `kind, version`，宿主据此恢复文件类型、大小、时间和身份 |
 | `fs.mkdir` | `path, recursive` | 成功返回空对象 |
-| `fs.readdir` | `path` | 分批发 `entries` 事件，每项含名称和类型。结束时返回条目数 |
+| `fs.readdir` | `path` | 分批发 `entries` 事件，每项含名称和类型。结束时返回已发条目数 `count`，另用可选 `skipped` 统计跳过的非 UTF-8 名称。旧执行器省略此字段时按零处理，不能用替换字符生成路径 |
 | `fs.read` | `path, mode` 和对应读取预算，可附预期版本、文件身份、`noFollow` | `fileChunk` 事件给出 `offset, base64`。最终返回 `startByte, sizeBytes, version, eof`，分别表示起点、实际返回字节数、版本和是否读到末尾 |
 | `fs.writeAtomic` | `path, sizeBytes`、可选 `previous, mode, base64` | 可发 `writeProgress`，提交成功返回 `version, sizeBytes`，可附 `metadataWarning` |
 | `search.grep` | 搜索目标、模式、包含条件、大小写、上下文和结果预算 | 通过 `matches` 或 `fileCounts` 分批返回匹配位置、内容或文件计数 |

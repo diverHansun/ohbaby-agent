@@ -1,3 +1,5 @@
+import { mockRemoteWorkspace, mockSshGroups } from "./mock-ssh.js";
+import type { UiSshGroup } from "ohbaby-sdk";
 import type {
   UiGlobalSession,
   UiCurrentModelConfig,
@@ -19,6 +21,8 @@ export interface MockScenario {
   readonly snapshot: UiSnapshot;
   readonly workspace: WorkspaceSnapshot;
   readonly model: UiCurrentModelConfig | null;
+  /** Folders on SSH devices that have chats. */
+  readonly remoteGroups?: readonly UiSshGroup[];
   /** The global list, newest first; the mock pages it 100 rows at a time. */
   readonly sessions: readonly UiGlobalSession[];
   /** Seeded into the global pin set when this browser has none yet. */
@@ -866,6 +870,30 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
     model,
     sessions: typicalSessions(),
     pins: typicalPins,
+  }),
+  // SSH devices: chats on two of them, one disconnected (09 remote workspaces).
+  ssh: () => ({
+    snapshot: { ...base, activeSessionId: null, sessions: history },
+    workspace,
+    model,
+    sessions: byRecency([
+      ...typicalSessions().slice(0, 14),
+      globalRow("ssh_1", "Fix the nginx redirect loop", 12, null, {
+        remoteWorkspace: mockRemoteWorkspace(mockSshGroups[0]),
+      }),
+      globalRow("ssh_2", "Move the site to Astro", 900, null, {
+        remoteWorkspace: mockRemoteWorkspace(mockSshGroups[0], true),
+      }),
+      globalRow("ssh_3", "Nightly build keeps failing", 60, null, {
+        remoteWorkspace: mockRemoteWorkspace(mockSshGroups[1]),
+      }),
+      globalRow("ssh_4", "Old deploy notes", 9000, null, {
+        remoteWorkspace: mockRemoteWorkspace(mockSshGroups[1]),
+        status: "archived",
+      }),
+    ]),
+    remoteGroups: mockSshGroups,
+    pins: { ssh_3: 1 },
   }),
   many: () => ({
     snapshot: { ...base, activeSessionId: null, sessions: [] },

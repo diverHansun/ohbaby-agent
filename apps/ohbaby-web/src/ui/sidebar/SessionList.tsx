@@ -29,6 +29,8 @@ export interface SessionListProps {
   readonly pins: ReturnType<typeof getSessionPinsStore>;
   readonly activeSessionId: string | null;
   readonly disabled: boolean;
+  /** Marks SSH chats with their device; workspace groups already name it. */
+  readonly showDevice?: boolean;
   readonly onArchiveSession: (session: SidebarSessionItem) => Promise<boolean>;
   /** Opens the delete confirmation; `nextId` is the row below, if any. */
   readonly onDeleteSession: (
@@ -188,6 +190,7 @@ export function SessionList(props: SessionListProps): ReactElement {
             active={session.id === props.activeSessionId}
             disabled={props.disabled}
             pinned={session.pinned}
+            showDevice={props.showDevice}
             moving={props.moving.has(session.id)}
             menuOpen={menuSession?.id === session.id}
             reordering={reordering}
@@ -223,10 +226,14 @@ export function SessionList(props: SessionListProps): ReactElement {
           }
           workspaces={props.workspaces}
           workspaceDirectory={menuSession.workspaceDirectory}
-          onMove={(directory) => {
-            closeMenu(true);
-            props.onMoveSession(menuSession, directory);
-          }}
+          {...(menuSession.remote
+            ? {}
+            : {
+                onMove: (directory: string | null): void => {
+                  closeMenu(true);
+                  props.onMoveSession(menuSession, directory);
+                },
+              })}
           onClose={closeMenu}
           onPin={() => {
             setPin(menuSession, !menuSession.pinned, menu.trigger);

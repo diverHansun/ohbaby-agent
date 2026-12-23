@@ -84,3 +84,57 @@ describe("draft workspace", () => {
     expect(createDraftStore().getSnapshot().workspaceDirectory).toBeNull();
   });
 });
+
+describe("draft on an SSH device", () => {
+  const remote = {
+    draftId: "draft",
+    label: "hansun-pi",
+    deviceId: "device",
+    target: { host: "hansun-pi" },
+    folders: [
+      {
+        directory: "/srv/app",
+        confirmed: { operationId: "secret-op", selectionId: "secret-sel" },
+      },
+    ],
+  };
+
+  it("keeps the local folders for switching back and never mixes them in", () => {
+    const store = createDraftStore();
+    const local = {
+      workspaceDirectory: "/a",
+      additionalWorkspaceDirectories: ["/b"],
+    };
+    store.setSelection(local);
+    store.setRemote(remote);
+    expect(store.getSnapshot()).toMatchObject({
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+      remote,
+    });
+    expect(store.localSelection()).toEqual(local);
+    const onDevice = store.getSnapshot();
+    store.setSelection(store.localSelection());
+    expect(store.getSnapshot()).toEqual({ ...local, locked: false });
+    store.restore(onDevice);
+    expect(store.getSnapshot().remote).toBe(remote);
+    expect(store.localSelection()).toEqual(local);
+  });
+
+  it("comes back after a reload without the host's confirmations", () => {
+    createDraftStore().setRemote(remote);
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain(
+      "secret",
+    );
+    const restored = createDraftStore().getSnapshot().remote;
+    expect(restored).toMatchObject({
+      label: "hansun-pi",
+      deviceId: "device",
+      target: { host: "hansun-pi" },
+      folders: [{ directory: "/srv/app" }],
+    });
+    expect(restored?.draftId).not.toBe("draft");
+    createDraftStore().setWorkspace("/a");
+    expect(createDraftStore().getSnapshot().remote).toBeUndefined();
+  });
+});

@@ -125,7 +125,7 @@ async function settle(): Promise<void> {
 
 async function openPicker(container: HTMLElement): Promise<void> {
   const trigger = container.querySelector<HTMLButtonElement>(
-    ".ohb-workspace-picker",
+    ".ohb-workspace-picker:not(.ohb-device-picker)",
   );
   if (!trigger) throw new Error("workspace picker not found");
   act(() => {
@@ -673,4 +673,30 @@ it("keeps a notice open until both the pointer and keyboard focus leave it", asy
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("says why an SSH device refused a message, and keeps the text", async () => {
+  const runtime: OhbabyWebRuntime = {
+    ...createMockRuntime("ssh"),
+    submitPrompt: () =>
+      Promise.reject(
+        Object.assign(new Error("identity differs"), {
+          status: 400,
+          code: "MISMATCH",
+          stage: "identity",
+        }),
+      ),
+  };
+  const container = mount(runtime);
+  await settle();
+  typeText(container, "hello");
+  await act(async () => {
+    button(container, "Send message").click();
+    await Promise.resolve();
+  });
+  await settle();
+  expect(container.querySelector("[role=alert]")?.textContent).toContain(
+    "isn't the device you connected to before",
+  );
+  expect(textarea(container).value).toBe("hello");
 });

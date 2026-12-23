@@ -74,11 +74,14 @@ import {
   parseRewindSessionInput,
   parseUndoRewindInput,
   requestDirectoryHeaders,
+  SSH_MANAGEMENT_HEADER,
 } from "ohbaby-sdk";
 import type {
   UiInteractionResponse,
   UiSettingsFieldError,
   UiSlashCommandSurface,
+  UiSshRequest,
+  UiSshResult,
 } from "ohbaby-sdk";
 import type { FileRequest } from "./session-files.js";
 
@@ -101,6 +104,7 @@ export interface DaemonHttpClientOptions {
   readonly clientId: string;
   readonly directory?: string;
   readonly fetch?: typeof fetch;
+  readonly sshManagementToken?: string;
   readonly token: string;
 }
 
@@ -108,6 +112,7 @@ interface ErrorResponseBody {
   readonly error?: {
     readonly message?: string;
     readonly code?: string;
+    readonly stage?: unknown;
     readonly targetDirectory?: string;
     readonly fields?: unknown;
     readonly process?: unknown;
@@ -119,6 +124,8 @@ interface ErrorResponseBody {
 export interface DaemonRequestError extends Error {
   readonly code?: string;
   readonly status: number;
+  /** Present on SSH failures: the step that failed. The host changed nothing. */
+  readonly stage?: string;
   /** Present on `SESSION_MOVED`: the directory the next request must use. */
   readonly targetDirectory?: string;
   /** Present on settings `VALIDATION_FAILED`: which request fields are invalid. */
@@ -139,6 +146,17 @@ export function isDaemonRequestError(
   );
 }
 
+/**
+ * The host refused an SSH draft's folders. It checks them before it creates
+ * the chat, so nothing was admitted and sending again is safe.
+ */
+export function isSshRejection(error: unknown): boolean {
+  return (
+    isDaemonRequestError(error) &&
+    (error.stage !== undefined || error.code === "SSH_SELECTION_EXPIRED")
+  );
+}
+
 function requestUrl(baseUrl: string, path: string): string {
   if (baseUrl.length === 0) {
     return path;
@@ -155,6 +173,7 @@ export class DaemonHttpClient {
   private readonly clientId: string;
   private readonly directory: string | undefined;
   private readonly fetchImpl: typeof fetch;
+  private readonly sshManagementToken: string | undefined;
   private readonly token: string;
 
   constructor(options: DaemonHttpClientOptions) {
@@ -162,7 +181,23 @@ export class DaemonHttpClient {
     this.clientId = options.clientId;
     this.directory = options.directory;
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.sshManagementToken = options.sshManagementToken;
     this.token = options.token;
+  }
+
+  /** SSH connections, logins and remote folders; needs the management token. */
+  async ssh(input: UiSshRequest, signal?: AbortSignal): Promise<UiSshResult> {
+    const { ok: _ok, ...result } = await this.request<UiSshResult & OkResponse>(
+      "/v1/ssh",
+      {
+        body: input,
+        includeDirectory: false,
+        manageSsh: true,
+        method: "POST",
+        signal,
+      },
+    );
+    return result;
   }
 
   registerClient(
@@ -563,6 +598,7 @@ export class DaemonHttpClient {
     return this.request("/v1/commands", {
       signal,
       body: input,
+      manageSsh: input.initialWorkspaces?.ssh !== undefined,
       method: "POST",
     });
   }
@@ -708,6 +744,7 @@ export class DaemonHttpClient {
     const path = input.images?.length ? "/v1/prompts/images" : "/v1/prompts";
     return this.request(path, {
       body: input,
+      manageSsh: input.initialWorkspaces?.ssh !== undefined,
       method: "POST",
     });
   }
@@ -917,6 +954,7 @@ export class DaemonHttpClient {
     options: {
       readonly body?: unknown;
       readonly includeDirectory?: boolean;
+      readonly manageSsh?: boolean;
       readonly method?: "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
       readonly signal?: AbortSignal;
     } = {},
@@ -935,6 +973,8 @@ export class DaemonHttpClient {
       readonly accept?: string;
       readonly body?: unknown;
       readonly includeDirectory?: boolean;
+      /** Adds the SSH management token; only requests that need it carry it. */
+      readonly manageSsh?: boolean;
       readonly method?: "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
       readonly signal?: AbortSignal;
     } = {},
@@ -946,6 +986,9 @@ export class DaemonHttpClient {
         ? {}
         : requestDirectoryHeaders(this.directory)),
       "x-ohbaby-client-id": this.clientId,
+      ...(options.manageSsh && this.sshManagementToken !== undefined
+        ? { [SSH_MANAGEMENT_HEADER]: this.sshManagementToken }
+        : {}),
     };
     if (options.body !== undefined) {
       headers["content-type"] = "application/json";
@@ -974,6 +1017,7 @@ export class DaemonHttpClient {
       throw Object.assign(new Error(message), {
         code: body?.code,
         status: response.status,
+        ...(typeof body?.stage === "string" ? { stage: body.stage } : {}),
         ...(typeof body?.targetDirectory === "string"
           ? { targetDirectory: body.targetDirectory }
           : {}),
@@ -998,6 +1042,9 @@ export function createDaemonHttpClient(
     clientId: config.clientId,
     directory: config.directory,
     ...(fetchImpl === undefined ? {} : { fetch: fetchImpl }),
+    ...(config.sshManagementToken === undefined
+      ? {}
+      : { sshManagementToken: config.sshManagementToken }),
     token: config.token,
   });
 }

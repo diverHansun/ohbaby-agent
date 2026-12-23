@@ -660,6 +660,20 @@
     right: 6px;
     top: 7px;
   }
+
+  /* Drawn at 36px so the solid fill stays light; a tap still gets 44px. */
+  .ohb-primary-button,
+  .ohb-confirm-actions .ohb-text-button {
+    height: 36px;
+    position: relative;
+  }
+
+  .ohb-primary-button::after,
+  .ohb-confirm-actions .ohb-text-button::after {
+    content: "";
+    inset: -4px 0;
+    position: absolute;
+  }
 }
 
 .ohb-primary-button[aria-busy="true"] {

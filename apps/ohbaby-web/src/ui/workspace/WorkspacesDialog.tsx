@@ -2,6 +2,7 @@ import { Folder, FolderPlus, Plus, Search, X } from "lucide-react";
 import type { UiWorkspaceSelection } from "ohbaby-sdk";
 import {
   type ReactElement,
+  type ReactNode,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -65,6 +66,15 @@ export function WorkspacesDialog(props: {
   readonly recentFolders: readonly string[];
   readonly unavailable: readonly string[];
   readonly directoryPicker: DirectoryPickerApi;
+  /**
+   * Folders on an SSH device: every added one is confirmed there first, and
+   * the chat keeps at least one. Replaces the local folder picker.
+   */
+  readonly remotePicker?: (picker: {
+    readonly startDirectory?: string;
+    readonly onClose: () => void;
+    readonly onSelect: (directory: string) => Promise<void>;
+  }) => ReactNode;
   readonly onSave: (
     selection: UiWorkspaceSelection,
   ) => Promise<WorkspaceSaveResult>;
@@ -74,7 +84,9 @@ export function WorkspacesDialog(props: {
   const [edit, setEdit] = useState(() => toEdit(selection));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<
+    { readonly startDirectory?: string } | undefined
+  >();
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
@@ -106,7 +118,7 @@ export function WorkspacesDialog(props: {
     addRef.current?.focus({ preventScroll: true });
   };
   const closePicker = useCallback((): void => {
-    setPicking(false);
+    setPicking(undefined);
     addRef.current?.focus({ preventScroll: true });
   }, []);
   const addFolder = useCallback(
@@ -205,7 +217,11 @@ export function WorkspacesDialog(props: {
             className="ohb-workspaces-add"
             disabled={saving}
             onClick={() => {
-              setPicking(true);
+              setPicking(
+                edit.primary === null
+                  ? {}
+                  : { startDirectory: parentDirectory(edit.primary) },
+              );
             }}
           >
             <FolderPlus aria-hidden="true" size={15} />
@@ -239,7 +255,8 @@ export function WorkspacesDialog(props: {
                       Make primary
                     </button>
                   )}
-                  {primary && edit.folders.length > 1 ? null : (
+                  {primary &&
+                  (edit.folders.length > 1 || props.remotePicker) ? null : (
                     <IconButton
                       label={`Remove ${label}`}
                       title="Remove"
@@ -267,7 +284,11 @@ export function WorkspacesDialog(props: {
                   title={folder}
                   aria-label={`Add ${labels.get(folder) ?? folder}`}
                   disabled={saving}
-                  onClick={() => void addFolder(folder)}
+                  onClick={() => {
+                    if (props.remotePicker)
+                      setPicking({ startDirectory: folder });
+                    else void addFolder(folder);
+                  }}
                 >
                   <Folder aria-hidden="true" size={15} />
                   <span className="ohb-workspaces-name">
@@ -282,16 +303,19 @@ export function WorkspacesDialog(props: {
           <p role="status">No matching workspaces</p>
         ) : null}
       </ConfirmDialog>
-      {picking
+      {picking && props.remotePicker
+        ? props.remotePicker({
+            ...picking,
+            onClose: closePicker,
+            onSelect: addFolder,
+          })
+        : null}
+      {picking && !props.remotePicker
         ? createPortal(
             <DirectoryPickerDialog
               stacked
               directoryPicker={props.directoryPicker}
-              startDirectory={
-                edit.primary === null
-                  ? undefined
-                  : parentDirectory(edit.primary)
-              }
+              startDirectory={picking.startDirectory}
               onClose={closePicker}
               onSelect={addFolder}
             />,

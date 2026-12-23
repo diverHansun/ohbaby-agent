@@ -24,6 +24,8 @@ export function ConfirmDialog(props: {
   readonly confirmDisabled?: boolean;
   /** An editing dialog rather than a question: adds a close button. */
   readonly form?: boolean;
+  /** The work is over and there is nothing to cancel: one closing button. */
+  readonly finished?: boolean;
   readonly error?: string | null;
   /** Controls or details between the description and the buttons. */
   readonly children?: ReactNode;
@@ -39,6 +41,7 @@ export function ConfirmDialog(props: {
   const descriptionId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const previous =
       document.activeElement instanceof HTMLElement
@@ -62,6 +65,15 @@ export function ConfirmDialog(props: {
     else if (active === dialog || active === document.body)
       cancelRef.current?.focus();
   }, [busy]);
+  // So does a step that takes the focused control away.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body)
+      dialogRef.current?.focus({ preventScroll: true });
+  });
+  const finished = props.finished === true;
+  useLayoutEffect(() => {
+    if (finished) confirmRef.current?.focus();
+  }, [finished]);
   return createPortal(
     <div className="ohb-confirm-layer" role="presentation">
       <section
@@ -111,15 +123,17 @@ export function ConfirmDialog(props: {
           </p>
         ) : null}
         <div className="ohb-confirm-actions">
-          <button
-            ref={cancelRef}
-            type="button"
-            className="ohb-text-button"
-            disabled={props.busy}
-            onClick={props.onCancel}
-          >
-            Cancel
-          </button>
+          {finished ? null : (
+            <button
+              ref={cancelRef}
+              type="button"
+              className="ohb-text-button"
+              disabled={props.busy}
+              onClick={props.onCancel}
+            >
+              Cancel
+            </button>
+          )}
           {props.secondary ? (
             <button
               type="button"
@@ -131,6 +145,7 @@ export function ConfirmDialog(props: {
             </button>
           ) : null}
           <button
+            ref={confirmRef}
             type="button"
             className={
               props.danger ? "ohb-text-button is-danger" : "ohb-primary-button"

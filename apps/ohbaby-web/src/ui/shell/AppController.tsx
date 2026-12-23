@@ -50,6 +50,14 @@ import type {
 import type { SessionExportFormat } from "../sidebar/SessionMenu.js";
 import { SettingsDialog } from "../settings/SettingsDialog.js";
 import { useSettingsDialog } from "../settings/useSettingsDialog.js";
+import { DevicePicker } from "../ssh/DevicePicker.js";
+import {
+  remoteSelection,
+  RemoteWorkspacesDialog,
+  type RemoteWorkspacesOwner,
+} from "../ssh/RemoteWorkspacesDialog.js";
+import { actionErrorText, sshAddress } from "../ssh/ssh-text.js";
+import { useSshDialogs } from "../ssh/use-ssh-dialogs.js";
 import { DirectoryPickerDialog } from "../workspace/directory-picker/DirectoryPickerDialog.js";
 import { useSessionWorkspaces } from "../workspace/use-session-workspaces.js";
 import { WorkspacesDialog } from "../workspace/WorkspacesDialog.js";
@@ -59,10 +67,6 @@ import { MainHeader } from "./MainHeader.js";
 const NO_HIDDEN_PAGES: readonly SidePageKind[] = [];
 const HIDE_BACKGROUND_TASKS: readonly SidePageKind[] = ["backgroundTasks"];
 const MAX_NOTICES = 3;
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * Connects the runtime to the shell: sidebar, header, main area and the folder
@@ -123,7 +127,7 @@ export function AppController(props: {
   );
 
   const pushError = useCallback((error: unknown): void => {
-    const text = readableError(message(error));
+    const text = readableError(actionErrorText(error));
     const notice: NoticeItem = {
       id: globalThis.crypto.randomUUID(),
       kind: "error",
@@ -284,6 +288,31 @@ export function AppController(props: {
     [activeId],
   );
   const subagentInstances = useSubagentInstances(client, activeId);
+  // Which device the open chat, or the new one, runs on. The list and the open
+  // chat can each be behind; every change raises the access version.
+  const openRowId = activeId ?? (client ? runtime.openSessionId() : null);
+  const sessionRemote = [
+    catalog.sessions.find((row) => row.id === openRowId)?.remoteWorkspace,
+    view.activeSession?.remoteWorkspace,
+  ].reduce(
+    (latest, item) =>
+      item && item.accessVersion > (latest?.accessVersion ?? -1)
+        ? item
+        : latest,
+    undefined,
+  );
+  const remoteOwner: RemoteWorkspacesOwner | undefined =
+    openRowId !== null
+      ? sessionRemote && {
+          kind: "session",
+          sessionId: openRowId,
+          remote: sessionRemote,
+        }
+      : draft.remote && { kind: "draft", remote: draft.remote };
+  const localUnavailable = remoteOwner
+    ? `Not available for chats on ${remoteOwner.remote.label}`
+    : undefined;
+  const sshDialogs = useSshDialogs(runtime, draft.remote);
   const terminalDirectory = useCallback(
     () => runtime.terminalDirectory(),
     [runtime],
@@ -312,7 +341,8 @@ export function AppController(props: {
   const filesPanel = useFilesPanel({
     api: runtime.sessionFiles,
     client,
-    rootSessionId: activeId,
+    // Files of an SSH chat are on its device, which this page cannot read.
+    rootSessionId: remoteOwner ? undefined : activeId,
     panel: sidePanel,
     onError: pushText,
   });
@@ -336,6 +366,7 @@ export function AppController(props: {
     backgroundTaskProbe,
     setTabState: sidePanel.setTabState,
     files: {
+      ...(localUnavailable ? { unavailable: `${localUnavailable}.` } : {}),
       store: filesPanel.store,
       targets: filesPanel.targets,
       onMenuOpen: filesPanel.loadTargets,
@@ -375,8 +406,7 @@ export function AppController(props: {
   // The chat this page is in stays the same while its client is replaced to
   // follow a move, so neither the button nor an open dialog falls back to
   // the draft meanwhile.
-  const workspaceSessionId =
-    activeId ?? (client ? runtime.openSessionId() : null);
+  const workspaceSessionId = openRowId;
   const { workspaces: sessionWorkspaces, state: sessionWorkspacesState } =
     useSessionWorkspaces({
       runtime,
@@ -409,9 +439,11 @@ export function AppController(props: {
   const closeWorkspacesDialog = useCallback((): void => {
     setEditingWorkspacesOf(undefined);
   }, []);
-  const workspaceSelection = sessionWorkspaces
-    ? sessionWorkspacesState?.selection
-    : draft;
+  const workspaceSelection = remoteOwner
+    ? remoteSelection(remoteOwner)
+    : sessionWorkspaces
+      ? sessionWorkspacesState?.selection
+      : draft;
   const saveWorkspaces = useCallback(
     async (selection: UiWorkspaceSelection): Promise<WorkspaceSaveResult> => {
       if (sessionWorkspaces) return sessionWorkspaces.save(selection);
@@ -424,17 +456,59 @@ export function AppController(props: {
     },
     [runtime, sessionWorkspaces],
   );
+  const draftBusy =
+    workspaceSessionId === null && (workspaceActionCount > 0 || draft.locked);
+  const changeAccess = (action: "disconnect" | "resume" | "login"): void => {
+    if (remoteOwner?.kind !== "session") return;
+    const { sessionId, remote } = remoteOwner;
+    if (action === "login") sshDialogs.loginToSession(remote.label, sessionId);
+    else
+      void runAction(async () => {
+        await runtime.changeRemoteSession({
+          action,
+          sessionId,
+          accessVersion: remote.accessVersion,
+        });
+      });
+  };
   const workspaceControl = (
-    <WorkspacePicker
-      selection={workspaceSelection}
-      disabled={
-        sessionWorkspaces === undefined &&
-        (workspaceActionCount > 0 || draft.locked)
-      }
-      onEdit={() => {
-        setEditingWorkspacesOf(workspaceSessionId);
-      }}
-    />
+    <>
+      <DevicePicker
+        ssh={runtime.ssh}
+        device={
+          workspaceSessionId === null
+            ? { kind: "draft", ...(draft.remote && { remote: draft.remote }) }
+            : {
+                kind: "session",
+                ...(sessionRemote && { remote: sessionRemote }),
+              }
+        }
+        disabled={draftBusy}
+        onLocal={() => {
+          void runWorkspaceAction(() => runtime.useLocalDraft());
+        }}
+        onConnect={({ label, host, user, port }) => {
+          sshDialogs.connect(sshAddress({ host: label, port }), {
+            host,
+            ...(user === undefined ? {} : { user }),
+            ...(port === undefined ? {} : { port }),
+          });
+        }}
+        onAdd={sshDialogs.add}
+        onAccess={changeAccess}
+      />
+      <WorkspacePicker
+        selection={workspaceSelection}
+        disabled={
+          remoteOwner
+            ? !runtime.ssh.available || draftBusy
+            : sessionWorkspaces === undefined && draftBusy
+        }
+        onEdit={() => {
+          setEditingWorkspacesOf(workspaceSessionId);
+        }}
+      />
+    </>
   );
 
   const chatFiles = useMemo(
@@ -452,7 +526,9 @@ export function AppController(props: {
     <BackgroundTaskOpener.Provider
       value={client ? openBackgroundTask : undefined}
     >
-      <FileOpener.Provider value={activeId ? filesPanel.openFile : undefined}>
+      <FileOpener.Provider
+        value={activeId && !remoteOwner ? filesPanel.openFile : undefined}
+      >
         <ChatFilesContext.Provider value={chatFiles}>
           <AppShell
             onSearch={openSearch}
@@ -474,6 +550,14 @@ export function AppController(props: {
                     runtime.openDraft(workspaceDirectory),
                   );
                 }}
+                {...(runtime.ssh.available
+                  ? {
+                      onNewRemoteChat: ({ label, groupId }): void => {
+                        dismissDrawer();
+                        sshDialogs.connect(label, { groupId });
+                      },
+                    }
+                  : {})}
                 onSelectSession={(session, search) => {
                   dismissDrawer();
                   const ticket = ++searchTicket.current;
@@ -622,6 +706,7 @@ export function AppController(props: {
                         : undefined
                   }
                   sideChatUnavailable={sideChats.unavailable}
+                  localUnavailable={localUnavailable}
                   onCloseSideChat={sideChats.close}
                   onClosed={() => {
                     setPanelOpenedByUser(false);
@@ -676,14 +761,26 @@ export function AppController(props: {
                   <SettingsDialog
                     settings={runtime.settings}
                     archive={runtime}
+                    ssh={runtime.ssh}
                     state={settingsDialog.state}
                     onClose={settingsDialog.close}
                     onSelectSection={settingsDialog.selectSection}
                     onShowNav={settingsDialog.showNav}
                   />
                 ) : null}
-                {editingWorkspacesOf === workspaceSessionId &&
-                workspaceSelection ? (
+                {sshDialogs.dialogs}
+                {editingWorkspacesOf === workspaceSessionId && remoteOwner ? (
+                  <RemoteWorkspacesDialog
+                    key={workspaceSessionId ?? "draft"}
+                    runtime={runtime}
+                    owner={remoteOwner}
+                    recentFolders={catalog.remoteGroups
+                      .filter(({ label }) => label === remoteOwner.remote.label)
+                      .map(({ path }) => path)}
+                    onClose={closeWorkspacesDialog}
+                  />
+                ) : editingWorkspacesOf === workspaceSessionId &&
+                  workspaceSelection ? (
                   <WorkspacesDialog
                     key={workspaceSessionId ?? "draft"}
                     selection={workspaceSelection}

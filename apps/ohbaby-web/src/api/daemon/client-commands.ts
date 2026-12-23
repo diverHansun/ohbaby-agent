@@ -6,6 +6,7 @@ import {
 } from "ohbaby-sdk";
 import type { ClientPrompts } from "./client-prompts.js";
 import type { ClientSync } from "./client-sync.js";
+import { isSshRejection } from "./http.js";
 
 /**
  * Slash commands and session-level operations that are not prompts: model,
@@ -150,6 +151,13 @@ export class ClientCommands {
         // The HTTP response can be lost after commit; keep authoritative events.
         if (!this.sync.closed && scopeTicket === this.sync.scopeTicket)
           store.stopCommandWait(invocation.clientInvocationId);
+        throw error;
+      }
+      // An SSH draft's folders are checked before the skill is admitted; the
+      // caller renews them or shows why.
+      if (isSshRejection(error)) {
+        if (clientRequestId) this.prompts.resolve(clientRequestId);
+        store.stopCommandWait(invocation.clientInvocationId);
         throw error;
       }
       const message = error instanceof Error ? error.message : String(error);

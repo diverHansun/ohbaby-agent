@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import type { PromptProjectionModel } from "../conversation/ConversationStream.js";
+import { actionErrorText } from "../ssh/ssh-text.js";
 import {
   hasActiveTurnForSession,
   localAttemptSessionMatches,
@@ -296,10 +297,7 @@ export function usePromptSubmission(input: {
         setLocalPromptAttempts((attempts) =>
           attempts.filter((attempt) => attempt.clientRequestId !== requestId),
         );
-        if (isCurrentSubmission())
-          setActionError(
-            error instanceof Error ? error.message : String(error),
-          );
+        if (isCurrentSubmission()) setActionError(actionErrorText(error));
         return false;
       }
     },

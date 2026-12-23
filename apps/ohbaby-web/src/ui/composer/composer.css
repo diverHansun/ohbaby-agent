@@ -492,13 +492,24 @@
   @container composer (max-width: 445px) {
     .ohb-composer-bar:has(> .ohb-workspace-picker):has(> .ohb-model-button) {
       display: grid;
-      grid-template-columns: auto auto minmax(0, 1fr) auto;
+      grid-template-columns: auto auto auto minmax(0, 1fr) auto;
     }
 
     .ohb-composer-bar:has(> .ohb-model-button) > .ohb-workspace-picker {
-      grid-column: 3 / -1;
+      grid-column: 4 / -1;
       justify-self: start;
       max-width: 100%;
+    }
+
+    .ohb-composer-bar:has(> .ohb-model-button) > .ohb-device-picker {
+      flex: none;
+      grid-column: 3;
+      padding: 0 7px;
+    }
+
+    /* The folder needs the room; the icon still tells the kinds apart. */
+    .ohb-device-picker > span {
+      display: none;
     }
 
     .ohb-composer-bar:has(> .ohb-workspace-picker):has(> .ohb-model-button)

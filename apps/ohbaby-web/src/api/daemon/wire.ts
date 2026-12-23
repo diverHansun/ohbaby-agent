@@ -26,6 +26,7 @@ import type {
   UiSlashCommandOutput,
   UiSnapshot,
   UiDefaultDirectory,
+  UiSshGroup,
 } from "ohbaby-sdk";
 
 export type WebStartupIntent = DaemonStartupIntent;
@@ -34,6 +35,8 @@ export interface OhbabyBootstrapConfig {
   readonly baseUrl: string;
   readonly clientId: string;
   readonly directory?: string;
+  /** Lets this page manage SSH; absent on pages the host does not trust with it. */
+  readonly sshManagementToken?: string;
   readonly startupIntent?: WebStartupIntent;
   readonly token: string;
 }
@@ -55,6 +58,8 @@ export interface WorkspaceScopesResponse {
   readonly ok: true;
   /** Absent only when the daemon has no workspace registry. */
   readonly defaultDirectory?: UiDefaultDirectory;
+  /** Folders on SSH devices that have chats, most recent first. */
+  readonly remoteGroups?: readonly UiSshGroup[];
   readonly scopes: readonly WorkspaceScopeSummary[];
 }
 

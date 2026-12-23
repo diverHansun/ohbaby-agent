@@ -11,6 +11,7 @@ import { MessageCircle, Search } from "lucide-react";
 import type { UiGlobalSession } from "ohbaby-sdk";
 import { trapTab } from "../shared/focus-trap.js";
 import { Spinner } from "../shared/Spinner.js";
+import { sessionRemote } from "../../store/sidebar-groups.js";
 import { workspaceLabel } from "../workspace/workspace-labels.js";
 import { highlightKeywords, relativeAge } from "./search-text.js";
 import { useSessionSearch, type SessionSearch } from "./useSessionSearch.js";
@@ -203,9 +204,9 @@ export function SearchDialog(props: {
           ) : null}
           <ul id={listId} role="listbox" aria-label="Chats">
             {rows.map((row, index) => {
-              const workspace = row.session.workspaceDirectory
-                ? workspaceLabel(row.session.workspaceDirectory)
-                : null;
+              const remote = sessionRemote(row.session);
+              const directory = remote?.path ?? row.session.workspaceDirectory;
+              const workspace = directory ? workspaceLabel(directory) : null;
               return (
                 <li
                   key={row.session.id}
@@ -241,6 +242,11 @@ export function SearchDialog(props: {
                     {workspace ? (
                       <span className="ohb-search-row-workspace">
                         {workspace}
+                        {remote ? (
+                          <span className="ohb-device-name">
+                            {remote.label}
+                          </span>
+                        ) : null}
                       </span>
                     ) : null}
                     <span className="ohb-search-row-age">

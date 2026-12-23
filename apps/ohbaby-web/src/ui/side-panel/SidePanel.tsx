@@ -61,6 +61,8 @@ export function SidePanel(props: {
   readonly creating?: ServerPageKind;
   /** Why a side chat cannot be opened now; its tile is dimmed. */
   readonly sideChatUnavailable?: string;
+  /** Why pages of this computer cannot be opened: the chat is elsewhere. */
+  readonly localUnavailable?: string;
   /** Closing a side chat deletes it; the tab leaves at once. */
   readonly onCloseSideChat?: (
     tab: Extract<SidePanelTab, { kind: "sideChat" }>,
@@ -182,7 +184,11 @@ export function SidePanel(props: {
       kinds={kinds}
       creating={props.creating}
       unavailable={(kind) =>
-        kind === "sideChat" ? props.sideChatUnavailable : undefined
+        kind === "sideChat"
+          ? props.sideChatUnavailable
+          : kind === "terminal" || kind === "files"
+            ? props.localUnavailable
+            : undefined
       }
       onOpen={open}
     />

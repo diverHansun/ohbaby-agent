@@ -204,3 +204,54 @@ describe("group row count", () => {
     expect(countGroupRows("recents", sessions, pins)).toBe(3);
   });
 });
+
+describe("folders on SSH devices", () => {
+  const remote = (
+    label: string,
+    groupId: string,
+  ): Pick<UiGlobalSession, "remoteWorkspace"> => ({
+    remoteWorkspace: {
+      label,
+      disconnected: false,
+      accessVersion: 1,
+      directories: [{ id: "d", path: "/srv/app", groupId }],
+    },
+  });
+
+  it("follow the local ones and keep equal paths on two devices apart", () => {
+    const sessions = [
+      session("1", null, remote("pi", "ssh:1")),
+      session("2", null, remote("nas", "ssh:2")),
+      session("3", "/srv/app"),
+      session("4", null, remote("pi", "ssh:1")),
+      session("5", null, remote("new", "ssh:3")),
+    ];
+    const groups = selectSidebarGroups({
+      workspaces: [scope("/srv/app")],
+      remoteGroups: [
+        { groupId: "ssh:2", label: "nas", path: "/srv/app" },
+        { groupId: "ssh:1", label: "pi", path: "/srv/app" },
+      ],
+      sessions,
+      pins: { "4": 1 },
+      activity: none,
+      extra: {},
+      hasMore: false,
+    });
+    expect(
+      groups.workspaces.map(({ workspace, sessions: rows }) => [
+        workspace.remote?.label,
+        rows.map(({ id }) => id),
+      ]),
+    ).toEqual([
+      [undefined, ["3"]],
+      ["nas", ["2"]],
+      ["pi", ["1"]],
+      // Listed by its chat before the host's groups were read again.
+      ["new", ["5"]],
+    ]);
+    expect(groups.pinned?.sessions[0].remote?.label).toBe("pi");
+    expect(countGroupRows(workspaceGroupKey("ssh:1"), sessions, {})).toBe(2);
+    expect(countGroupRows(workspaceGroupKey("/srv/app"), sessions, {})).toBe(1);
+  });
+});

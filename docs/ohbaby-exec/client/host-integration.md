@@ -25,7 +25,7 @@
 
 [RunManager](../../../packages/ohbaby-agent/src/runtime/run-manager/manager.ts#L496) 目前为一轮准备一个环境，[Worker](../../../packages/ohbaby-agent/src/runtime/run-manager/worker.ts#L94)要求它具备完整的执行能力，[Lifecycle](../../../packages/ohbaby-agent/src/core/lifecycle/lifecycle.ts#L2048) 把它传给整批工具。只在 `tool.execute()` 里换环境会太晚，调度器可能已经按 Mac 上的文件排队并完成审批。
 
-**开轮固定默认目标，调用时取得执行能力。** 保留现有宿主运行上下文，把本轮默认设备和目录与它分开。主工作区在远端时，不能用本机 Sandbox 校验远端路径，也不能要求开轮前一定连上远端。远端离线时，默认指向它的调用明确失败，指定本机工作区的独立调用仍可执行。取到实际环境后再检查方法和文件系统身份。
+**开轮固定默认目标，调用时取得执行能力。** 保留现有宿主运行上下文，把本轮默认设备和目录与它分开。主工作区在远端时，不能用本机 Sandbox 校验远端路径，也不能要求开轮前一定连上远端。远端离线时，默认指向它的调用明确失败，独立的本机会话仍可执行本机调用。取到实际环境后再检查方法和文件系统身份。
 
 1. **登记后选目标。** 单次和批量调用共用一个准备步骤。先登记调用和取消信号，校验工具、角色与参数。按[工具实现的登记信息](../../../packages/ohbaby-agent/src/core/tool-scheduler/tool-admission.ts#L60)限定可选目标的工具。首版只支持声明了 `fileAccess` 和 `pathParam` 的内置工具，以及提供 `prepareShell` 的 Bash。先查本次授权，再按需取得目标能力。
 2. **每个调用只绑定一次。** 在[批量准备和资源计划分开之前](../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1784)，让两条路径共用同一次目标解析结果。可按调用等待，避免整批先等最慢的连接。目标未定时不能用默认环境代算，也不能把未知依赖判成无冲突。取消或连接失败按该调用收尾。
@@ -58,7 +58,7 @@ Exec 为 Read、Write、Edit、Bash 等工具提供执行能力。**先看原工
 | 用户停止 Agent、[主动断开设备](../../ssh/dfd-interface.md#会话断开与恢复)或取消单个远端后台任务 | 都不因该事件唤醒 Agent。停止 Agent 结束当前轮。断开只影响本根会话对该目标的使用，用户明确恢复前不再借用连接。单项取消只影响原任务。向等待中的工具说明原因和已知进度，当前轮可处理其他工作 |
 | 后台任务正常完成 | 沿用现有通知与唤醒规则。其他任务同时失联或被取消，不影响这项正常通知 |
 
-**Agent 可以换方法，执行器不自动换路。** 例如，用户要查树莓派的磁盘用量，远端执行器启动失败，查询确定没发出。若目标身份明确、用户意图和现有权限允许，Agent 可以明确选本机工作区，通过[普通 Bash 调用系统 SSH](../../plans/2026-12-14-session-workspaces-and-remote-execution.md#bash-调用系统-ssh)查询。每次都按新调用走调度、Permission 和 Sandbox，不能继承原审批。
+**工具选择遵守当前会话的设备范围。** 例如，SSH 会话查询树莓派的磁盘用量，执行器启动失败。若查询确定没有发出，Agent 可以说明原因，不能把同一调用改到本机运行。用户可以在独立的本机会话中通过[普通 Bash 调用系统 SSH](../../plans/2026-12-14-session-workspaces-and-remote-execution.md#bash-调用系统-ssh)查询。新调用重新经过调度、Permission 和 Sandbox，不继承原审批。
 
 本机 Bash 的权限检查只覆盖这次命令，普通 SSH 不会自动获得 Exec 的远端文件边界、版本复查和提交锁。不能借它绕过拒绝、身份校验失败、撤权或用户主动断开，也不能把结果未知的写入改成 Shell 命令重发。
 
@@ -133,7 +133,7 @@ Edit 仍需读回原文做文本替换，Write 也可能为预览读回旧文本
 | --- | --- |
 | 只有远端文件 | [Web](../../../apps/ohbaby-web/src/ui/session/use-rewind-edit.tsx#L119) 可编辑并重发，[TUI](../../../packages/ohbaby-cli/src/tui/components/rewind/RewindPanel.tsx#L136) 可撤回并回填原消息。提示远端改动保留，不弹出文件恢复选项 |
 | 只有本机文件 | 保留现有消息撤回、本机文件恢复和 Undo 行为 |
-| 两边都有改动 | 默认只撤回对话。用户仍可明确选择同时恢复本机文件，界面写明只影响本机。远端文件始终保留 |
+| 受控测试绑定下两边都有改动 | 默认只撤回对话。用户仍可明确选择同时恢复本机文件，界面写明只影响本机。远端文件始终保留 |
 
 - **恢复只查本机文件历史。** [预览](../../../packages/ohbaby-agent/src/adapters/ui-inprocess.ts#L7426)、[执行](../../../packages/ohbaby-agent/src/adapters/ui-inprocess.ts#L5149)和 [Undo](../../../packages/ohbaby-agent/src/adapters/ui-inprocess/session-undo.ts#L70) 只读取本机文件历史，包括编辑重发后新增的本机记录。远端项不进入文件计数、冲突或不可恢复清单，不触发强制覆盖提示。即使调用方传入 `force`，也不能读写远端文件或误用本机同名路径。
 - **撤回消息无需连接设备查文件。** 远端离线时，宿主仍可处理消息。关联任务仍在运行时，沿用[现有停止和清理检查](../../../packages/ohbaby-agent/src/adapters/ui-inprocess.ts#L5114)，停止仍在进行时按忙碌处理。已失联且只剩“清理未确认”记录时，允许仅撤回对话，保留任务记录和待核实的写入记录。本机文件恢复沿用原检查。撤回本身不部署执行器、不重放命令。

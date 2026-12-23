@@ -3,6 +3,8 @@ import type {
   UiGlobalSessionPage,
   UiSessionActiveOwner,
   UiSessionSearchPage,
+  UiSshRequest,
+  UiSshResult,
   UiWorkspaceSelection,
 } from "ohbaby-sdk";
 import { GlobalSessionsClient } from "../api/daemon/global-sessions.js";
@@ -66,6 +68,7 @@ export class GlobalLayer {
       this.catalog.setWorkspaces(
         response.scopes,
         response.defaultDirectory?.directory ?? null,
+        response.remoteGroups,
       );
     } catch (error) {
       this.catalog.failWorkspaces();
@@ -198,6 +201,29 @@ export class GlobalLayer {
     const settle = this.beginWrite();
     try {
       return await this.sessions.updateSessionWorkspaces(sessionId, selection);
+    } finally {
+      settle();
+      void this.refresh();
+    }
+  }
+
+  ssh(input: UiSshRequest, signal?: AbortSignal): Promise<UiSshResult> {
+    return this.http.ssh(input, signal);
+  }
+
+  /** Changes an SSH chat's folders or access; the list shows the saved row. */
+  async changeRemoteSession(
+    input: Extract<
+      UiSshRequest,
+      { action: "update" | "disconnect" | "resume" }
+    >,
+  ): Promise<UiGlobalSession> {
+    const settle = this.beginWrite();
+    try {
+      const result = await this.http.ssh(input);
+      if (result.kind !== "session") throw new Error("Unexpected SSH reply");
+      this.catalog.upsertSession(result.session);
+      return result.session;
     } finally {
       settle();
       void this.refresh();

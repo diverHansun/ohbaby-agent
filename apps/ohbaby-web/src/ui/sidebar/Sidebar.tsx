@@ -27,11 +27,13 @@ import type { GlobalCatalogSnapshot } from "../../store/global-catalog.js";
 import {
   baseCount,
   countGroupRows,
+  sessionRemote,
   selectSidebarGroups,
   SHOW_MORE_STEP,
   type SessionActivity,
   type SidebarGroup,
   type SidebarGroupKey,
+  type SidebarRemote,
   type SidebarSessionItem,
 } from "../../store/sidebar-groups.js";
 import { SearchDialog } from "../search/SearchDialog.js";
@@ -70,6 +72,8 @@ export interface SidebarProps {
   readonly onCollapse: () => void;
   /** `null` starts a draft in No workspace. */
   readonly onNewChat: (workspaceDirectory: string | null) => void;
+  /** New chat on an SSH device; absent when this page cannot manage SSH. */
+  readonly onNewRemoteChat?: (remote: SidebarRemote) => void;
   readonly onSelectSession: (
     session: SidebarSessionItem,
     search?: { messageId?: string },
@@ -215,6 +219,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
     () =>
       selectSidebarGroups({
         workspaces: catalog.workspaces,
+        remoteGroups: catalog.remoteGroups,
         sessions: catalog.sessions,
         pins: pins.pins,
         activity,
@@ -223,6 +228,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
       }),
     [
       catalog.workspaces,
+      catalog.remoteGroups,
       catalog.sessions,
       catalog.nextCursor,
       pins.pins,
@@ -234,9 +240,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
     catalog.sessions.length === 0 && catalog.sessionsStatus === "loading",
     LOADING_DELAY_MS,
   );
-  const activeWorkspace =
-    catalog.sessions.find((session) => session.id === props.activeSessionId)
-      ?.workspaceDirectory ?? null;
+  const activeRow = catalog.sessions.find(
+    (session) => session.id === props.activeSessionId,
+  );
+  const activeWorkspace = activeRow?.workspaceDirectory ?? null;
+  const activeRemote = activeRow && sessionRemote(activeRow)?.groupId;
 
   const toggle = useCallback((key: string): void => {
     setCollapsed((current) => {
@@ -277,6 +285,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         sessions={group.visible}
         pins={pinsStore}
         workspaces={catalog.workspaces}
+        showDevice={group.key === "pinned" || group.key === "recents"}
         moving={moving}
         onMoveSession={(session, directory) => {
           setMoving((current) => new Set(current).add(session.id));
@@ -399,30 +408,47 @@ export function Sidebar(props: SidebarProps): ReactElement {
             </>
           }
         >
-          {groups.workspaces.map((group) => (
-            <WorkspaceGroup
-              key={group.key}
-              directory={group.workspace.directory}
-              current={group.workspace.directory === activeWorkspace}
-              available={group.workspace.available}
-              expanded={!collapsed.has(group.key)}
-              onToggle={() => {
-                toggle(group.key);
-              }}
-              {...(group.workspace.available
-                ? {
-                    onNewChat: (): void => {
-                      props.onNewChat(group.workspace.directory);
-                    },
+          {groups.workspaces.map((group) => {
+            const { directory, available, remote } = group.workspace;
+            const { onNewRemoteChat } = props;
+            const newChat = remote
+              ? onNewRemoteChat &&
+                ((): void => {
+                  onNewRemoteChat(remote);
+                })
+              : available
+                ? (): void => {
+                    props.onNewChat(directory);
                   }
-                : {})}
-              onHide={() => {
-                props.onHideWorkspace(group.workspace.directory);
-              }}
-            >
-              {list(group)}
-            </WorkspaceGroup>
-          ))}
+                : undefined;
+            return (
+              <WorkspaceGroup
+                key={group.key}
+                directory={directory}
+                {...(remote ? { device: remote.label } : {})}
+                current={
+                  remote
+                    ? remote.groupId === activeRemote
+                    : directory === activeWorkspace
+                }
+                available={available}
+                expanded={!collapsed.has(group.key)}
+                onToggle={() => {
+                  toggle(group.key);
+                }}
+                {...(newChat ? { onNewChat: newChat } : {})}
+                {...(remote
+                  ? {}
+                  : {
+                      onHide: (): void => {
+                        props.onHideWorkspace(directory);
+                      },
+                    })}
+              >
+                {list(group)}
+              </WorkspaceGroup>
+            );
+          })}
         </SidebarSection>
         {groups.recents ? (
           <SidebarSection
