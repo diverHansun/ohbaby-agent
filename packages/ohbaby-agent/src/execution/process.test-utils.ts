@@ -3,9 +3,9 @@ import { trustedToolAdmission } from "../core/tool-scheduler/tool-admission.js";
 import { createPermissionState } from "../permission/state.js";
 import { admit, decideTool } from "../permission/evaluator.js";
 import { authorizeShell } from "../permission/shell.js";
-import type {
+import {
   ChildProcess,
-  SpawnOptionsWithoutStdio,
+  type SpawnOptionsWithoutStdio,
 } from "node:child_process";
 import type {
   Tool,
@@ -41,15 +41,28 @@ export interface TestRegistryOptions extends ShellJobRegistryOptions {
   probeTree?: (child: ChildProcess) => ProcessTreeState;
 }
 
-// EventEmitter fixtures exercise the real local event adapter, with test-owned
-// stop and probe functions so fake pids never receive signals.
+// A synthetic child has no OS process group. Tests with descendants provide
+// their own probe. Register before the adapter forwards synchronous events.
+function syntheticProbe(child: ChildProcess): () => ProcessTreeState {
+  let state: ProcessTreeState = "running";
+  const stopped = (): void => {
+    state = "stopped";
+  };
+  child.once("exit", stopped);
+  child.once("close", stopped);
+  return () => state;
+}
+
 function fixtureHandle(
   child: ChildProcess,
   options: Partial<TestRegistryOptions>,
 ): ProcessHandle {
+  const probe =
+    options.probeTree ??
+    (child instanceof ChildProcess ? undefined : syntheticProbe(child));
   const handle = localProcessHandle(child);
   const probeTree = (): ProcessTreeState =>
-    options.probeTree?.(child) ?? handle.probeTree();
+    probe?.(child) ?? handle.probeTree();
   const identity = options.readProcessIdentity;
   const local = handle.local;
   return {
