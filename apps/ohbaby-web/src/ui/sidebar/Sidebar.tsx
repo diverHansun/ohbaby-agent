@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import {
   globalSessionRequestDirectory,
   type UiGlobalSession,
@@ -124,6 +125,7 @@ function focusRowPart(id: string | undefined, selector: string): void {
  * adds 20, paging the global list when the loaded rows are not enough.
  */
 export function Sidebar(props: SidebarProps): ReactElement {
+  const { t } = useI18n();
   const newRef = useRef<HTMLButtonElement>(null);
   const movedFocus = useRef<string | null>(null);
   // The dialog hands focus back to where it was opened from on close.
@@ -280,7 +282,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
     <>
       {group.sessions.length === 0 && !group.canShowMore ? (
         // Like Codex: an empty workspace still says so instead of collapsing to a bare heading.
-        <p className="ohb-sidebar-empty">No chats</p>
+        <p className="ohb-sidebar-empty">{t("sidebar.empty")}</p>
       ) : null}
       <SessionList
         sessions={group.visible}
@@ -332,10 +334,10 @@ export function Sidebar(props: SidebarProps): ReactElement {
   );
 
   return (
-    <aside className="ohb-sidebar" aria-label="Chats">
+    <aside className="ohb-sidebar" aria-label={t("sidebar.chats")}>
       <div className="ohb-sidebar-top">
         <Wordmark size="sm" />
-        <IconButton label="Collapse sidebar" onClick={props.onCollapse}>
+        <IconButton label={t("sidebar.collapse")} onClick={props.onCollapse}>
           <PanelLeft aria-hidden="true" size={15} />
         </IconButton>
       </div>
@@ -349,31 +351,31 @@ export function Sidebar(props: SidebarProps): ReactElement {
           }}
         >
           <SquarePen aria-hidden="true" size={15} />
-          <span>New chat</span>
+          <span>{t("sidebar.newChat")}</span>
         </button>
         <button
           type="button"
           className="ohb-sidebar-nav-item"
           aria-haspopup="dialog"
-          aria-label="Search chats"
+          aria-label={t("sidebar.search")}
           aria-keyshortcuts="Meta+K Control+K"
           onClick={() => {
             props.onSearchOpenChange(true);
           }}
         >
           <Search aria-hidden="true" size={15} />
-          <span>Search</span>
+          <span>{t("common.search")}</span>
         </button>
       </nav>
       <div className="ohb-sidebar-scroll">
         {pins.error ? (
           <p className="ohb-session-pin-error" role="status">
-            Pins could not be saved. Changes last until refresh.
+            {t("sidebar.pinsError")}
           </p>
         ) : null}
         {groups.pinned ? (
           <SidebarSection
-            title="Pinned"
+            title={t("sidebar.pinned")}
             className="ohb-sidebar-pinned"
             expanded={!collapsed.has("pinned")}
             onToggle={() => {
@@ -384,7 +386,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
           </SidebarSection>
         ) : null}
         <SidebarSection
-          title="Workspaces"
+          title={t("sidebar.workspaces")}
           expanded={!collapsed.has(WORKSPACES_KEY)}
           onToggle={() => {
             toggle(WORKSPACES_KEY);
@@ -393,14 +395,14 @@ export function Sidebar(props: SidebarProps): ReactElement {
             <>
               {catalog.workspacesStatus === "error" ? (
                 <IconButton
-                  label="Workspaces could not be loaded. Retry"
+                  label={t("sidebar.workspaceError")}
                   onClick={props.onRetry}
                 >
                   <AlertCircle aria-hidden="true" size={13} />
                 </IconButton>
               ) : null}
               <IconButton
-                label="Open folder…"
+                label={t("sidebar.folder")}
                 className="ohb-sidebar-open-folder"
                 onClick={props.onOpenFolder}
               >
@@ -453,7 +455,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         </SidebarSection>
         {groups.recents ? (
           <SidebarSection
-            title="Recents"
+            title={t("sidebar.recents")}
             className="ohb-sidebar-recents"
             expanded={!collapsed.has("recents")}
             onToggle={() => {
@@ -463,12 +465,14 @@ export function Sidebar(props: SidebarProps): ReactElement {
             {list(groups.recents)}
           </SidebarSection>
         ) : null}
-        {showLoading ? <p className="ohb-sidebar-status">Loading…</p> : null}
+        {showLoading ? (
+          <p className="ohb-sidebar-status">{t("common.loading")}</p>
+        ) : null}
         {catalog.sessionsStatus === "error" && catalog.sessions.length === 0 ? (
           <p className="ohb-sidebar-status" role="alert">
-            <span>Chats could not be loaded.</span>
+            <span>{t("sidebar.chatsError")}</span>
             <button type="button" onClick={props.onRetry}>
-              Retry
+              {t("common.retry")}
             </button>
           </p>
         ) : null}
@@ -496,7 +500,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
       {deleting ? (
         <DeleteSessionDialog
           sessionId={deleting.session.id}
-          title={deleting.session.title.trim() || "Untitled session"}
+          title={deleting.session.title.trim() || t("sidebar.untitled")}
           impact={props.deletion}
           onDelete={async () => {
             const { id } = deleting.session;
@@ -520,7 +524,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
           }}
         >
           <Settings aria-hidden="true" size={15} />
-          <span>Settings</span>
+          <span>{t("sidebar.settings")}</span>
         </button>
       </div>
     </aside>

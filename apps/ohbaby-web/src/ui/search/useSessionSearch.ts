@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiSessionSearchPage, UiSessionSearchResult } from "ohbaby-sdk";
 
@@ -85,7 +86,7 @@ export function useSessionSearch(search: SessionSearch): SearchState {
         setReady(true);
       } catch (cause) {
         if (current !== generation.current || controller.signal.aborted) return;
-        setError(cause instanceof Error ? cause.message : "Search failed");
+        setError(cause instanceof Error ? cause.message : t("search.failure"));
       } finally {
         if (current === generation.current) setLoading(false);
       }

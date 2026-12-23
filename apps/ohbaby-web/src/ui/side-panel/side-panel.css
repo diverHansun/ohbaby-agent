@@ -71,7 +71,7 @@
   display: flex;
   flex: none;
   height: 28px;
-  max-width: 180px;
+  max-width: min(180px, 100%);
   transition:
     background var(--duration-fast) var(--ease),
     color var(--duration-fast) var(--ease);
@@ -239,7 +239,11 @@
   display: flex;
   flex-direction: column;
   font-size: 13px;
-  height: 92px;
+  min-height: 92px;
+  min-width: 0;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   justify-content: space-between;
   padding: 14px 16px;
   text-align: left;

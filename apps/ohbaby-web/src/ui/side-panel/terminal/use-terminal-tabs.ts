@@ -1,3 +1,4 @@
+import { t } from "../../../i18n/index.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TERMINAL_ERROR_CODES, type TerminalInfo } from "ohbaby-sdk";
 import { isDaemonRequestError } from "../../../api/daemon/http.js";
@@ -28,11 +29,9 @@ function sameInfo(left: TerminalInfo, right: TerminalInfo): boolean {
 function createFailure(error: unknown): Error {
   if (isDaemonRequestError(error)) {
     if (error.code === TERMINAL_ERROR_CODES.LIMIT_REACHED)
-      return new Error(
-        "You already have 16 terminals open. Close one you no longer need and try again.",
-      );
+      return new Error(t("panel.term.limit"));
     if (error.code === TERMINAL_ERROR_CODES.UNAVAILABLE)
-      return new Error(`Terminal unavailable: ${error.message}`);
+      return new Error(t("panel.term.error", { error: error.message }));
   }
   return error instanceof Error ? error : new Error(String(error));
 }
@@ -198,7 +197,7 @@ export function useTerminalTabs(input: {
               patch(id, (state) => ({ ...state, closing: false }));
               setConfirmation({
                 tab,
-                process: error.process ?? "A program",
+                process: error.process ?? t("panel.term.program"),
                 remove,
               });
               return;

@@ -1,3 +1,4 @@
+import { t } from "../../../i18n/index.js";
 import type { UiBackendClient, UiShellJobOutput } from "ohbaby-sdk";
 import { useCallback, useEffect, useState } from "react";
 import { TASK_REFRESH_INTERVAL_MS } from "../../shared/background-tasks.js";
@@ -51,7 +52,7 @@ export function useTaskOutput(
         setState({
           notFound: false,
           loading: false,
-          error: "Background tasks are unavailable",
+          error: t("panel.tasks.unavailable"),
         });
         return;
       }

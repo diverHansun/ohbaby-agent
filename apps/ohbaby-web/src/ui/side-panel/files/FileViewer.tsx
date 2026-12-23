@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import {
   ChevronLeft,
   Code,
@@ -67,6 +68,7 @@ function CodeView(props: {
   /** Increments on each jump so clicking the same line again replays scroll & flash. */
   readonly jumpToken?: number;
 }): ReactElement {
+  const { t } = useI18n();
   const lang = props.language ?? codeLanguage(props.path);
   const codeRef = useRef<HTMLPreElement>(null);
   const [colored, setColored] = useState<{
@@ -127,7 +129,7 @@ function CodeView(props: {
   }, [activeJump]);
 
   if (props.text.length === 0)
-    return <p className="ohb-file-note">This file is empty.</p>;
+    return <p className="ohb-file-note">{t("panel.emptyFile")}</p>;
   const tokens = colored?.text === props.text ? colored.lines : undefined;
   return (
     <pre ref={codeRef} className="ohb-file-text">
@@ -179,6 +181,7 @@ function Explanation(props: {
     readonly onClick: () => void;
   }[];
 }): ReactElement {
+  const { t } = useI18n();
   const Icon = fileIcon(props.name);
   return (
     <div className="ohb-file-explain">
@@ -198,7 +201,11 @@ function Explanation(props: {
             </button>
           ))}
           {props.copyPath ? (
-            <CopyButton label="Copy path" text={props.copyPath} showLabel />
+            <CopyButton
+              label={t("panel.copyPath")}
+              text={props.copyPath}
+              showLabel
+            />
           ) : null}
         </div>
       ) : null}
@@ -283,6 +290,7 @@ export function FileViewer(props: {
   readonly menuTrigger?: RefObject<HTMLButtonElement | null>;
   readonly menuOpen?: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const { store, preview, rootPath } = props;
   const host = preview.root === "host";
   const name = host ? folderName(preview.path) : baseName(preview.path);
@@ -346,8 +354,10 @@ export function FileViewer(props: {
     size !== undefined && size > FILE_DOWNLOAD_MAX_BYTES;
   const downloadAction = tooLargeToDownload
     ? []
-    : [{ label: "Download", onClick: download }];
-  const largeText = `This file is larger than 200 MB.${props.fileManager ? ` Open it in ${props.fileManager} instead.` : ""}`;
+    : [{ label: t("panel.download"), onClick: download }];
+  const largeText = props.fileManager
+    ? t("panel.tooLargeOpen", { manager: props.fileManager })
+    : t("panel.tooLarge");
 
   let body: ReactElement | null = null;
   if (props.entry && isDeadLink(props.entry))
@@ -356,8 +366,8 @@ export function FileViewer(props: {
         name={name}
         title={
           props.entry.symlinkTargetKind === "broken"
-            ? "This link is broken."
-            : "This link points outside the folder, so it can't be previewed."
+            ? t("panel.brokenLink")
+            : t("panel.externalLink")
         }
       />
     );
@@ -365,32 +375,25 @@ export function FileViewer(props: {
     body = (
       <Explanation
         name={name}
-        title={
-          host
-            ? "This file doesn't exist or isn't a file."
-            : "This file was moved or deleted."
-        }
+        title={host ? t("panel.missing") : t("panel.moved")}
         copyPath={host ? preview.path : undefined}
         actions={
-          host ? undefined : [{ label: "Close", onClick: props.onClose }]
+          host
+            ? undefined
+            : [{ label: t("common.close"), onClick: props.onClose }]
         }
       />
     );
   else if (state?.error === "denied")
-    body = (
-      <Explanation
-        name={name}
-        title="You don't have permission to open this file."
-      />
-    );
+    body = <Explanation name={name} title={t("panel.denied")} />;
   else if (state?.error === "failed")
     body = (
       <Explanation
         name={name}
-        title="Couldn't load this file."
+        title={t("panel.fileError")}
         actions={[
           {
-            label: "Retry",
+            label: t("common.retry"),
             onClick: () => {
               store.loadPreview(preview.root, preview.path, {
                 workspace: preview.workspace,
@@ -433,8 +436,8 @@ export function FileViewer(props: {
         name={name}
         title={
           content.kind === "too-large"
-            ? "This file is too large to preview."
-            : "This file can't be previewed."
+            ? t("panel.largePreview")
+            : t("panel.noPreview")
         }
         detail={tooLargeToDownload ? largeText : sizeText}
         actions={downloadAction}
@@ -443,7 +446,7 @@ export function FileViewer(props: {
   else if (loading)
     body = (
       <p className="ohb-file-loading" role="status">
-        Loading…
+        {t("common.loading")}
       </p>
     );
 
@@ -453,7 +456,7 @@ export function FileViewer(props: {
     <section className="ohb-file-viewer" aria-label={name}>
       <header className="ohb-file-viewer-header">
         {narrow ? (
-          <IconButton label="Back to files" onClick={props.onBack}>
+          <IconButton label={t("panel.backToFiles")} onClick={props.onBack}>
             <ChevronLeft aria-hidden="true" size={16} />
           </IconButton>
         ) : null}
@@ -479,7 +482,7 @@ export function FileViewer(props: {
         <div className="ohb-file-viewer-actions">
           {markdown && content?.kind === "text" && content.text.length > 0 ? (
             <IconButton
-              label={source ? "Show rendered" : "Show source"}
+              label={source ? t("panel.rendered") : t("panel.source")}
               onClick={() => {
                 setSource((value) => !value);
               }}
@@ -492,17 +495,17 @@ export function FileViewer(props: {
             </IconButton>
           ) : null}
           {content?.kind === "text" ? (
-            <CopyButton label="Copy contents" text={content.text} />
+            <CopyButton label={t("panel.contents")} text={content.text} />
           ) : null}
           {canDownload ? (
-            <IconButton label="Download" onClick={download}>
+            <IconButton label={t("panel.download")} onClick={download}>
               <Download aria-hidden="true" size={14} />
             </IconButton>
           ) : null}
           {props.onMenu ? (
             <IconButton
               ref={props.menuTrigger}
-              label="File actions"
+              label={t("panel.fileActions")}
               aria-haspopup="menu"
               aria-expanded={props.menuOpen ?? false}
               onClick={(event) => props.onMenu?.(event.currentTarget)}
@@ -512,7 +515,7 @@ export function FileViewer(props: {
           ) : null}
           {props.treeOpen !== undefined ? (
             <IconButton
-              label={props.treeOpen ? "Hide file tree" : "Show file tree"}
+              label={props.treeOpen ? t("panel.hideTree") : t("panel.showTree")}
               onClick={props.onToggleTree}
             >
               {props.treeOpen ? (
@@ -542,6 +545,7 @@ export function OutsideViewer(props: {
   readonly onToggleTree: () => void;
   readonly onBack: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { outside, narrow } = props;
   const name = folderName(outside.path);
   const Icon = fileIcon(name);
@@ -554,7 +558,7 @@ export function OutsideViewer(props: {
     <section className="ohb-file-viewer" aria-label={name}>
       <header className="ohb-file-viewer-header">
         {narrow ? (
-          <IconButton label="Back to files" onClick={props.onBack}>
+          <IconButton label={t("panel.backToFiles")} onClick={props.onBack}>
             <ChevronLeft aria-hidden="true" size={16} />
           </IconButton>
         ) : null}
@@ -569,7 +573,7 @@ export function OutsideViewer(props: {
         <div className="ohb-file-viewer-actions">
           {props.treeOpen !== undefined ? (
             <IconButton
-              label={props.treeOpen ? "Hide file tree" : "Show file tree"}
+              label={props.treeOpen ? t("panel.hideTree") : t("panel.showTree")}
               onClick={props.onToggleTree}
             >
               {props.treeOpen ? (
@@ -588,15 +592,13 @@ export function OutsideViewer(props: {
             aria-hidden="true"
             size={22}
           />
-          <p className="ohb-file-explain-title">
-            This file is outside this chat&apos;s Workspace and Session files.
-          </p>
+          <p className="ohb-file-explain-title">{t("panel.outOfScope")}</p>
           <code className="ohb-file-outside-path">{outside.path}</code>
           <div className="ohb-file-explain-actions">
             <CopyButton
               key={outside.path}
               text={outside.path}
-              label="Copy path"
+              label={t("panel.copyPath")}
               showLabel
             />
           </div>
@@ -608,6 +610,7 @@ export function OutsideViewer(props: {
 
 /** Nothing picked yet (04 §2.2). */
 export function ViewerEmpty(): ReactElement {
+  const { t } = useI18n();
   return (
     <div className="ohb-file-explain is-empty">
       <FileText
@@ -615,8 +618,8 @@ export function ViewerEmpty(): ReactElement {
         aria-hidden="true"
         size={22}
       />
-      <p className="ohb-file-explain-title">Open files appear here</p>
-      <p>Pick a file in the tree.</p>
+      <p className="ohb-file-explain-title">{t("panel.openFiles")}</p>
+      <p>{t("panel.pickFile")}</p>
     </div>
   );
 }

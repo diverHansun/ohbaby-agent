@@ -1,3 +1,4 @@
+import { t } from "../../../i18n/index.js";
 import {
   type ExternalOpenAppId,
   type ExternalOpenCapabilities,
@@ -50,7 +51,9 @@ const OPEN_TARGETS_TTL_MS = 60_000;
 const FILE_MANAGERS = {
   darwin: "Finder",
   win32: "Explorer",
-  linux: "File Manager",
+  get linux() {
+    return t("panel.fileManager");
+  },
 } as const;
 
 /**
@@ -118,18 +121,18 @@ export function downloadErrorText(
   fileManager: string | undefined,
 ): string | undefined {
   if (isQuiet(error)) return undefined;
-  if (!isDaemonRequestError(error)) return "Couldn't download this file.";
+  if (!isDaemonRequestError(error)) return t("panel.downloadError");
   switch (error.code) {
     case FILE_ERROR_CODES.DOWNLOAD_TOO_LARGE:
       return fileManager
-        ? `This file is larger than 200 MB. Open it in ${fileManager} instead.`
-        : "This file is larger than 200 MB.";
+        ? t("panel.tooLargeOpen", { manager: fileManager })
+        : t("panel.tooLarge");
     case FILE_ERROR_CODES.FILE_NOT_FOUND:
-      return "This file was moved or deleted.";
+      return t("panel.moved");
     case FILE_ERROR_CODES.FILE_ACCESS_DENIED:
-      return "You don't have permission to read this file.";
+      return t("panel.readDenied");
     default:
-      return "Couldn't download this file.";
+      return t("panel.downloadError");
   }
 }
 
@@ -481,7 +484,7 @@ export function useFilesPanel(input: {
             error.code === FILE_ERROR_CODES.OPEN_TARGET_UNAVAILABLE
           )
             loadTargets(true);
-          onError(`Couldn't open in ${label}.`);
+          onError(t("panel.openError", { name: label }));
         });
     },
     [api, store, rootSessionId, loadTargets, onError],
@@ -490,7 +493,7 @@ export function useFilesPanel(input: {
   const copy = useCallback(
     (text: string): void => {
       void writeClipboard(text).then((copied) => {
-        if (!copied) onError("Couldn't copy to the clipboard.");
+        if (!copied) onError(t("panel.clipboardError"));
       });
     },
     [onError],

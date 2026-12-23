@@ -1,3 +1,4 @@
+import { type StaticKey, t } from "../../i18n/index.js";
 import {
   AppWindow,
   Bot,
@@ -89,16 +90,16 @@ export interface SideTabLabel {
 }
 
 export interface SidePageDefinition<K extends SidePageKind> {
-  readonly title: string;
+  readonly titleKey: StaticKey;
   /** One line for the launcher tile's tooltip. */
-  readonly description: string;
+  readonly descriptionKey: StaticKey;
   readonly icon: LucideIcon;
   /**
    * The state a generic "open" starts from. Absent for terminals, whose tabs
    * open only with a real terminal from the server.
    */
   readonly initialState?: SidePageStates[K];
-  /** A per-tab label; without it the tab shows `title`. */
+  /** A per-tab label; without it the tab uses `titleKey`. */
   readonly tabLabel?: (state: SidePageStates[K]) => SideTabLabel;
   /**
    * Pages about the open chat (Subagents) return to `initialState` when the
@@ -113,36 +114,36 @@ export const SIDE_PAGES: {
   readonly [K in SidePageKind]: SidePageDefinition<K>;
 } = {
   newTab: {
-    title: "New tab",
-    description: "Choose a page to open",
+    titleKey: "panel.newTab",
+    descriptionKey: "panel.choose",
     icon: AppWindow,
     initialState: {},
     sessionScoped: false,
   },
   subagents: {
-    title: "Subagents",
-    description: "Read and stop this chat's subagents",
+    titleKey: "panel.subagents",
+    descriptionKey: "panel.manageSubagents",
     icon: Bot,
     initialState: {},
     sessionScoped: true,
   },
   backgroundTasks: {
-    title: "Background tasks",
-    description: "See and cancel this chat's background tasks",
+    titleKey: "panel.background",
+    descriptionKey: "panel.manageTasks",
     icon: Timer,
     initialState: {},
     sessionScoped: true,
   },
   files: {
-    title: "Files",
-    description: "Browse this chat's project and session files",
+    titleKey: "panel.files",
+    descriptionKey: "panel.browseFiles",
     icon: FolderOpen,
     initialState: {},
     sessionScoped: true,
   },
   terminal: {
-    title: "Terminal",
-    description: "Run commands in this workspace",
+    titleKey: "panel.terminal",
+    descriptionKey: "panel.run",
     icon: SquareTerminal,
     tabLabel: ({ terminal }) => ({
       title: terminal.title,
@@ -151,19 +152,19 @@ export const SIDE_PAGES: {
     sessionScoped: false,
   },
   browser: {
-    title: "Browser",
-    description: "Open a website or local preview",
+    titleKey: "panel.browser",
+    descriptionKey: "panel.openWebsite",
     icon: Globe,
     initialState: {},
     sessionScoped: false,
   },
   sideChat: {
-    title: "Side chat",
-    description: "Ask about this chat without changing it",
+    titleKey: "panel.sideChat",
+    descriptionKey: "panel.ask",
     icon: MessageCircleQuestion,
     tabLabel: ({ entry, awaitingApproval }) => ({
       title: entry.title,
-      ...(awaitingApproval ? { attention: "Waiting for approval" } : {}),
+      ...(awaitingApproval ? { attention: t("panel.approval") } : {}),
     }),
     // Tabs belong to their main chat; `useSidePanel` hides the others.
     sessionScoped: false,
@@ -181,7 +182,7 @@ export function sideTabLabel(
   switch (tab.kind) {
     case "browser": {
       const { page } = tab.state;
-      if (!page?.url) return { title: "Browser" };
+      if (!page?.url) return { title: t("panel.browser") };
       return {
         title: page.title.trim() || page.url,
         detail: page.url,
@@ -192,16 +193,22 @@ export function sideTabLabel(
       const several = tabs.filter((other) => other.kind === "files").length > 1;
       return several && preview
         ? { title: baseName(preview.path), detail: preview.path }
-        : { title: "Files" };
+        : { title: t("panel.files") };
     }
     case "terminal":
-      return SIDE_PAGES.terminal.tabLabel?.(tab.state) ?? { title: "Terminal" };
+      return (
+        SIDE_PAGES.terminal.tabLabel?.(tab.state) ?? {
+          title: t("panel.terminal"),
+        }
+      );
     case "sideChat":
       return (
-        SIDE_PAGES.sideChat.tabLabel?.(tab.state) ?? { title: "Side chat" }
+        SIDE_PAGES.sideChat.tabLabel?.(tab.state) ?? {
+          title: t("panel.sideChat"),
+        }
       );
     default:
-      return { title: SIDE_PAGES[tab.kind].title };
+      return { title: t(SIDE_PAGES[tab.kind].titleKey) };
   }
 }
 

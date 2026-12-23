@@ -1,3 +1,5 @@
+import { taskStatusLine, taskNotes } from "./task-text.js";
+import { useI18n } from "../../../i18n/index.js";
 import type { UiBackendClient, UiShellJobRow } from "ohbaby-sdk";
 import { ArrowDown, ChevronLeft } from "lucide-react";
 import {
@@ -14,14 +16,7 @@ import { ShellTokens } from "../../shared/ShellTokens.js";
 import { useDelayed } from "../../shared/use-delayed.js";
 import { TaskAbandonButton } from "./TaskAbandonButton.js";
 import { TaskCancelButton } from "./TaskCancelButton.js";
-import {
-  canAbandon,
-  canCancel,
-  taskNotes,
-  taskOutputView,
-  taskStatusLine,
-  taskTitle,
-} from "ohbaby-sdk";
+import { canAbandon, canCancel, taskOutputView, taskTitle } from "ohbaby-sdk";
 import { useTaskOutput } from "./use-task-output.js";
 
 /** Leaving the bottom by less than this keeps following (04 §1.4). */
@@ -52,6 +47,7 @@ export function BackgroundTaskDetail(props: {
   /** Reports the freshest row, so the page can settle `Cancelling…`. */
   readonly onRow?: (row: UiShellJobRow) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { jobId, onNotFound, stopRefusal } = props;
   const unavailable = stopRefusal === "not-found";
   const output = useTaskOutput(
@@ -112,18 +108,26 @@ export function BackgroundTaskDetail(props: {
     return (
       <section className="ohb-bgtask-detail">
         <header className="ohb-bgtask-detail-header">
-          <IconButton ref={back} label="Back to tasks" onClick={props.onBack}>
+          <IconButton
+            ref={back}
+            label={t("panel.tasks.back")}
+            onClick={props.onBack}
+          >
             <ChevronLeft aria-hidden="true" size={16} />
           </IconButton>
         </header>
-        <p className="ohb-side-notice">This task is no longer available.</p>
+        <p className="ohb-side-notice">{t("panel.tasks.missing")}</p>
       </section>
     );
   if (!job)
     return (
       <section className="ohb-bgtask-detail">
         <header className="ohb-bgtask-detail-header">
-          <IconButton ref={back} label="Back to tasks" onClick={props.onBack}>
+          <IconButton
+            ref={back}
+            label={t("panel.tasks.back")}
+            onClick={props.onBack}
+          >
             <ChevronLeft aria-hidden="true" size={16} />
           </IconButton>
         </header>
@@ -131,12 +135,12 @@ export function BackgroundTaskDetail(props: {
           <p className="ohb-side-notice" role="alert">
             {readableError(output.error)}{" "}
             <button type="button" onClick={output.retry}>
-              Retry
+              {t("common.retry")}
             </button>
           </p>
         ) : showLoading ? (
           <p className="ohb-side-notice" role="status">
-            Loading…
+            {t("common.loading")}
           </p>
         ) : null}
       </section>
@@ -149,7 +153,11 @@ export function BackgroundTaskDetail(props: {
   return (
     <section className="ohb-bgtask-detail" aria-label={title}>
       <header className="ohb-bgtask-detail-header">
-        <IconButton ref={back} label="Back to tasks" onClick={props.onBack}>
+        <IconButton
+          ref={back}
+          label={t("panel.tasks.back")}
+          onClick={props.onBack}
+        >
           <ChevronLeft aria-hidden="true" size={16} />
         </IconButton>
         <h2 title={title}>{title}</h2>
@@ -182,7 +190,9 @@ export function BackgroundTaskDetail(props: {
           {taskStatusLine(job, props.now)}
         </p>
         {job.ownerKind === "subagent" ? (
-          <p className="ohb-bgtask-detail-note">Started by {job.ownerName}</p>
+          <p className="ohb-bgtask-detail-note">
+            {t("panel.tasks.owner", { name: job.ownerName })}
+          </p>
         ) : null}
         {notes.map((note) => (
           <p key={note} className="ohb-bgtask-detail-note">
@@ -199,7 +209,7 @@ export function BackgroundTaskDetail(props: {
         <p className="ohb-side-notice" role="alert">
           {readableError(output.error)}{" "}
           <button type="button" onClick={output.retry}>
-            Retry
+            {t("common.retry")}
           </button>
         </p>
       ) : null}
@@ -215,8 +225,8 @@ export function BackgroundTaskDetail(props: {
           </pre>
           <CopyButton
             text={job.command}
-            label="Copy command"
-            copiedLabel="Command copied"
+            label={t("panel.tasks.copyCommand")}
+            copiedLabel={t("panel.tasks.copied")}
             className="ohb-bgtask-quiet-copy"
           />
         </div>
@@ -225,19 +235,16 @@ export function BackgroundTaskDetail(props: {
             {view.tailOnly || view.logIncomplete ? (
               <div className="ohb-bgtask-output-notes">
                 <div>
-                  {view.tailOnly ? <p>Showing the last 32 KB.</p> : null}
+                  {view.tailOnly ? <p>{t("panel.tasks.tail")}</p> : null}
                   {view.logIncomplete ? (
-                    <p>
-                      The saved log is incomplete because the output was too
-                      large.
-                    </p>
+                    <p>{t("panel.tasks.truncated")}</p>
                   ) : null}
                 </div>
                 {view.logPath ? (
                   <CopyButton
                     text={view.logPath}
-                    label="Copy log path"
-                    copiedLabel="Log path copied"
+                    label={t("panel.tasks.log")}
+                    copiedLabel={t("panel.tasks.logCopied")}
                     className="ohb-bgtask-quiet-copy"
                   />
                 ) : null}
@@ -245,18 +252,18 @@ export function BackgroundTaskDetail(props: {
             ) : null}
             {view.noSavedOutput && ended ? (
               <p className="ohb-bgtask-output-empty">
-                No output was saved for this task.
+                {t("panel.tasks.noneSaved")}
               </p>
             ) : view.text === "" ? (
               <p className="ohb-bgtask-output-empty">
-                {ended ? "No output." : "No output yet."}
+                {ended ? t("panel.tasks.empty") : t("panel.tasks.wait")}
               </p>
             ) : (
               <pre
                 ref={scroller}
                 className={`ohb-bgtask-output-text${scrolled ? " is-scrolled" : ""}`}
                 tabIndex={0}
-                aria-label="Output"
+                aria-label={t("panel.tasks.output")}
                 onScroll={(event) => {
                   const element = event.currentTarget;
                   const atBottom =
@@ -276,7 +283,7 @@ export function BackgroundTaskDetail(props: {
         ) : null}
         {!following ? (
           <IconButton
-            label="Scroll to latest output"
+            label={t("panel.tasks.scroll")}
             className="ohb-bgtask-output-latest"
             onClick={() => {
               setFollowing(true);

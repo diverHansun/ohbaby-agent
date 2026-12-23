@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSaveResult } from "../../runtime/session-workspaces.js";
 import type { DirectoryPickerApi } from "./directory-picker/DirectoryPickerDialog.js";
-import { WORKSPACES_CHANGED, WorkspacesDialog } from "./WorkspacesDialog.js";
+import { WorkspacesDialog } from "./WorkspacesDialog.js";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -282,7 +282,9 @@ describe("WorkspacesDialog", () => {
     expect(rows()).toEqual(["aMake primary", "bPrimary"]);
     draw(pick("/w/a"));
     expect(rows()).toEqual(["aPrimary"]);
-    expect(alertText()).toBe(WORKSPACES_CHANGED);
+    expect(alertText()).toBe(
+      "Workspaces changed elsewhere. Review and save again.",
+    );
     await press("Save");
     expect(onSave).not.toHaveBeenCalled();
   });
@@ -304,7 +306,9 @@ describe("WorkspacesDialog", () => {
     });
     await settle();
     expect(rows()).toEqual(["aPrimary"]);
-    expect(alertText()).toBe(WORKSPACES_CHANGED);
+    expect(alertText()).toBe(
+      "Workspaces changed elsewhere. Review and save again.",
+    );
     expect(find("Save")?.disabled).toBe(true);
   });
 });

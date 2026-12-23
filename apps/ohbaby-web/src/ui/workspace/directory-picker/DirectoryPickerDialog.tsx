@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import { ChevronLeft, ChevronRight, Folder, FolderOpen, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -58,6 +59,7 @@ export function DirectoryPickerDialog(props: {
   readonly onClose: () => void;
   readonly onSelect: (directory: string) => Promise<void>;
 }): ReactElement {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const requestVersion = useRef(0);
@@ -184,7 +186,7 @@ export function DirectoryPickerDialog(props: {
     >
       <section
         ref={dialogRef}
-        aria-label="Open workspace"
+        aria-label={t("workspace.open")}
         aria-modal="true"
         className="ohb-directory-picker-dialog"
         onClick={(event) => {
@@ -196,13 +198,13 @@ export function DirectoryPickerDialog(props: {
           <span>
             <FolderOpen size={16} />
           </span>
-          <h2>Open workspace</h2>
+          <h2>{t("workspace.open")}</h2>
           <button
-            aria-label="Close directory picker"
+            aria-label={t("workspace.closePicker")}
             disabled={selecting}
             onClick={requestClose}
             ref={closeButtonRef}
-            title="Close directory picker"
+            title={t("workspace.closePicker")}
             type="button"
           >
             <X size={16} />
@@ -213,14 +215,14 @@ export function DirectoryPickerDialog(props: {
             <div className="ohb-directory-picker-error" role="alert">
               <p>{error}</p>
               <button disabled={loading} onClick={retry} type="button">
-                Retry
+                {t("common.retry")}
               </button>
             </div>
           ) : null}
           {listing ? (
             <>
               <nav
-                aria-label="Directory breadcrumb"
+                aria-label={t("workspace.breadcrumb")}
                 className="ohb-directory-picker-breadcrumb"
               >
                 <button
@@ -228,7 +230,7 @@ export function DirectoryPickerDialog(props: {
                   onClick={() => void loadRoots()}
                   type="button"
                 >
-                  Locations
+                  {t("workspace.locations")}
                 </button>
                 {breadcrumbs.map((item) => (
                   <span key={item.directory}>
@@ -250,7 +252,7 @@ export function DirectoryPickerDialog(props: {
                   onClick={() => void loadDirectory(listing.parent ?? "")}
                   type="button"
                 >
-                  <ChevronLeft size={16} /> Back
+                  <ChevronLeft size={16} /> {t("common.back")}
                 </button>
               ) : null}
               <DirectoryEntries
@@ -267,12 +269,12 @@ export function DirectoryPickerDialog(props: {
             />
           )}
           {loading ? (
-            <p className="ohb-directory-picker-status">Loading…</p>
+            <p className="ohb-directory-picker-status">{t("common.loading")}</p>
           ) : null}
         </div>
         <footer className="ohb-directory-picker-actions">
           <button disabled={selecting} onClick={requestClose} type="button">
-            Cancel
+            {t("common.cancel")}
           </button>
           {listing ? (
             <button
@@ -280,7 +282,7 @@ export function DirectoryPickerDialog(props: {
               onClick={() => void selectCurrentDirectory()}
               type="button"
             >
-              {selecting ? "Opening…" : "Choose this folder"}
+              {selecting ? t("workspace.opening") : t("workspace.chooseFolder")}
             </button>
           ) : null}
         </footer>
@@ -294,10 +296,11 @@ function DirectoryRoots(props: {
   readonly onOpen: (directory: string) => void;
   readonly roots: DirectoryPickerRootsResponse["roots"];
 }): ReactElement {
+  const { t } = useI18n();
   if (props.roots.length === 0 && !props.disabled) {
     return (
       <p className="ohb-directory-picker-status">
-        No accessible locations found.
+        {t("workspace.noLocations")}
       </p>
     );
   }
@@ -326,8 +329,11 @@ function DirectoryEntries(props: {
   readonly entries: DirectoryPickerListResponse["children"];
   readonly onOpen: (directory: string) => void;
 }): ReactElement {
+  const { t } = useI18n();
   if (props.entries.length === 0) {
-    return <p className="ohb-directory-picker-status">This folder is empty.</p>;
+    return (
+      <p className="ohb-directory-picker-status">{t("workspace.empty")}</p>
+    );
   }
   return (
     <div className="ohb-directory-picker-list">

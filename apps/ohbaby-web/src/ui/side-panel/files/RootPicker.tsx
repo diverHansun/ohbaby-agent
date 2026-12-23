@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import { Check, ChevronDown, Files, Folder } from "lucide-react";
 import { type ReactElement, useRef, useState } from "react";
 import { Menu, type MenuAnchor } from "../../shared/Menu.js";
@@ -18,6 +19,7 @@ export function RootPicker(props: {
   readonly additionalWorkspaceDirectories?: readonly string[];
   readonly onSelect: (place: FilesPlace) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const [anchor, setAnchor] = useState<MenuAnchor>();
   const trigger = useRef<HTMLButtonElement>(null);
   const folders = selectedFolders(props);
@@ -25,7 +27,7 @@ export function RootPicker(props: {
     return (
       <div className="ohb-root-picker is-static">
         <Files aria-hidden="true" size={15} />
-        <span className="ohb-root-picker-name">Session files</span>
+        <span className="ohb-root-picker-name">{t("panel.sessionFiles")}</span>
       </div>
     );
   const close = (restoreFocus: boolean): void => {
@@ -44,10 +46,10 @@ export function RootPicker(props: {
       place: { root: "workspace" as const, workspace: folder },
       label: labels.get(folder) ?? folder,
       title: folder,
-      ...(index === 0 ? { detail: "Workspace" } : {}),
+      ...(index === 0 ? { detail: t("panel.workspace") } : {}),
       Icon: Folder,
     })),
-    { place: { root: "session" }, label: "Session files", Icon: Files },
+    { place: { root: "session" }, label: t("panel.sessionFiles"), Icon: Files },
   ];
   const shown =
     options.find((option) => samePlace(option.place, props.place)) ??
@@ -86,7 +88,7 @@ export function RootPicker(props: {
       {anchor ? (
         <Menu
           anchor={anchor}
-          label="Show files from"
+          label={t("panel.showFiles")}
           className="ohb-root-menu"
           focusSelector="[aria-current='true']"
           triggerRef={trigger}

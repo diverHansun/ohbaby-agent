@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import { ChevronLeft, Square } from "lucide-react";
 import type {
   createSubagentConversationReader,
@@ -60,6 +61,7 @@ export function SubagentInstanceDetail(props: {
   /** Called after a Stop answer, so the list snapshot is reloaded. */
   readonly onRefresh: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { client, rootSessionId, instance, reader, anchor } = props;
   const state = useSyncExternalStore(
     useCallback((listener: () => void) => reader.subscribe(listener), [reader]),
@@ -99,7 +101,7 @@ export function SubagentInstanceDetail(props: {
     void (async (): Promise<void> => {
       try {
         if (!client.getSubagentExecutionView)
-          throw new Error("Subagent conversations are unavailable");
+          throw new Error(t("panel.sub.unavailable"));
         const view = await client.getSubagentExecutionView({
           rootSessionId,
           executionId: targetExecutionId,
@@ -142,8 +144,7 @@ export function SubagentInstanceDetail(props: {
     setStoppingExecutionId(target);
     setStopError(undefined);
     try {
-      if (!client.stopSubagent)
-        throw new Error("Stopping a subagent is not supported by this server");
+      if (!client.stopSubagent) throw new Error(t("panel.sub.unsupported"));
       const result = await client.stopSubagent({
         rootSessionId,
         subagentId: instance.subagentId,
@@ -165,7 +166,7 @@ export function SubagentInstanceDetail(props: {
         const latest = latestInstance.current;
         if (!isTimeout(error)) setStopError(errorText(error));
         else if (!latest.settling && stoppableExecutionId(latest) === target)
-          setStopError("System didn't respond to Stop. Try again.");
+          setStopError(t("panel.sub.stopError"));
       }
     } finally {
       props.onRefresh();
@@ -182,7 +183,7 @@ export function SubagentInstanceDetail(props: {
   return (
     <section className="ohb-subagent-detail" aria-label={instance.displayName}>
       <header className="ohb-subagent-detail-header">
-        <IconButton label="Back to subagents" onClick={props.onBack}>
+        <IconButton label={t("panel.sub.back")} onClick={props.onBack}>
           <ChevronLeft aria-hidden="true" size={16} />
         </IconButton>
         <div className="ohb-subagent-detail-title">
@@ -195,7 +196,7 @@ export function SubagentInstanceDetail(props: {
         {stopping ? (
           <button type="button" className="ohb-subagent-stop" disabled>
             <Square aria-hidden="true" size={9} fill="currentColor" />
-            Stopping…
+            {t("panel.sub.stopping")}
           </button>
         ) : executionId ? (
           <button
@@ -206,7 +207,7 @@ export function SubagentInstanceDetail(props: {
             }}
           >
             <Square aria-hidden="true" size={9} fill="currentColor" />
-            Stop
+            {t("panel.sub.stop")}
           </button>
         ) : null}
       </header>
@@ -224,16 +225,16 @@ export function SubagentInstanceDetail(props: {
               setOpenAttempt((value) => value + 1);
             }}
           >
-            Retry
+            {t("common.retry")}
           </button>
         </p>
       ) : null}
       {targetExecutionId ? null : (
-        <p className="ohb-side-notice">Not started yet.</p>
+        <p className="ohb-side-notice">{t("panel.sub.notStarted")}</p>
       )}
       {showOpening ? (
         <p className="ohb-side-notice" role="status">
-          Loading…
+          {t("common.loading")}
         </p>
       ) : null}
       {opened ? (

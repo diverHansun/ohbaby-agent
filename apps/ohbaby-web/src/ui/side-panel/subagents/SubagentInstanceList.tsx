@@ -1,3 +1,4 @@
+import { t, plural, useI18n } from "../../../i18n/index.js";
 import type {
   UiSubagentInstance,
   UiSubagentInstanceReaderState,
@@ -12,9 +13,7 @@ import { groupInstances } from "./instance-status.js";
 import { InstanceStatus } from "./InstanceStatus.js";
 
 function unprocessedText(count: number): string {
-  return count === 1
-    ? "1 unprocessed message"
-    : `${String(count)} unprocessed messages`;
+  return t(`panel.sub.message.${plural(count)}`, { count });
 }
 
 function InstanceRow(props: {
@@ -22,6 +21,7 @@ function InstanceRow(props: {
   readonly now: number;
   readonly onSelect: (subagentId: string) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { instance } = props;
   return (
     <li>
@@ -58,11 +58,12 @@ function InstanceRow(props: {
         {(instance.pendingResultCount ?? 0) > 0 ? (
           <span
             className="ohb-subagent-instance-note"
-            title="A result is received when it is included in a successful main-agent request. This does not mean the overall task is complete."
+            title={t("panel.sub.receipt")}
           >
-            {instance.pendingResultCount === 1
-              ? "1 result awaiting main-agent receipt"
-              : `${String(instance.pendingResultCount)} results awaiting main-agent receipt`}
+            {t(
+              `panel.sub.pending.${plural(instance.pendingResultCount ?? 0)}`,
+              { count: instance.pendingResultCount ?? 0 },
+            )}
           </span>
         ) : null}
       </button>
@@ -129,6 +130,7 @@ export function SubagentInstanceList(props: {
   /** After returning from a detail: focus that row, or the list when it is gone. */
   readonly focusSubagentId?: string;
 }): ReactElement {
+  const { t } = useI18n();
   const { snapshot, error, loading } = props.state;
   const now = useMinuteClock();
   const list = useRef<HTMLDivElement>(null);
@@ -145,7 +147,7 @@ export function SubagentInstanceList(props: {
     <p className="ohb-side-notice" role="alert">
       {readableError(error)}{" "}
       <button type="button" onClick={props.onRetry}>
-        Retry
+        {t("common.retry")}
       </button>
     </p>
   ) : null;
@@ -155,7 +157,7 @@ export function SubagentInstanceList(props: {
         {errorLine}
         {showLoading && !error ? (
           <p className="ohb-side-notice" role="status">
-            Loading…
+            {t("common.loading")}
           </p>
         ) : null}
       </div>
@@ -165,17 +167,17 @@ export function SubagentInstanceList(props: {
     <div className="ohb-subagent-list" ref={list} tabIndex={-1}>
       {errorLine}
       {snapshot.instances.length === 0 ? (
-        <p className="ohb-side-notice">No subagents in this chat.</p>
+        <p className="ohb-side-notice">{t("panel.sub.empty")}</p>
       ) : (
         <>
           <InstanceGroup
-            title="Active"
+            title={t("panel.sub.active")}
             instances={groups.active}
             now={now}
             onSelect={props.onSelect}
           />
           <InstanceGroup
-            title="Done"
+            title={t("panel.tasks.done")}
             instances={groups.done}
             now={now}
             onSelect={props.onSelect}

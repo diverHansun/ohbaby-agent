@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import {
   Folder,
   FolderOpen,
@@ -31,8 +32,11 @@ export function WorkspaceGroup(props: {
   readonly onHide?: () => void;
   readonly children?: ReactNode;
 }): ReactElement {
+  const { t } = useI18n();
   const label = workspaceLabel(props.directory);
-  const name = props.device ? `${label} on ${props.device}` : label;
+  const name = props.device
+    ? t("sidebar.remote", { label, device: props.device })
+    : label;
   const [menu, setMenu] = useState<{
     readonly anchor: MenuAnchor;
     readonly trigger: HTMLButtonElement;
@@ -48,7 +52,7 @@ export function WorkspaceGroup(props: {
           aria-expanded={props.expanded}
           title={
             !props.available
-              ? `${label} is unavailable`
+              ? t("sidebar.inaccessible", { label })
               : props.device
                 ? `${props.device}\n${props.directory}`
                 : props.directory
@@ -82,13 +86,16 @@ export function WorkspaceGroup(props: {
         </button>
         <span className="ohb-workspace-actions">
           {props.onNewChat ? (
-            <IconButton label={`New chat in ${name}`} onClick={props.onNewChat}>
+            <IconButton
+              label={t("sidebar.createIn", { name })}
+              onClick={props.onNewChat}
+            >
               <SquarePen aria-hidden="true" size={13} />
             </IconButton>
           ) : null}
           {props.onHide ? (
             <IconButton
-              label={`Workspace actions for ${label}`}
+              label={t("sidebar.workspaceActions", { name: label })}
               onClick={(event) => {
                 setMenu({
                   anchor: anchorBelow(event.currentTarget),

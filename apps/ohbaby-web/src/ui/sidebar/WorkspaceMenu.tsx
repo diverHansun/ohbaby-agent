@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import { EyeOff } from "lucide-react";
 import { Menu, type MenuAnchor } from "../shared/Menu.js";
@@ -9,10 +10,11 @@ export function WorkspaceMenu(props: {
   readonly onClose: (restoreFocus: boolean) => void;
   readonly onHide: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <Menu
       anchor={props.anchor}
-      label={`Actions for ${props.title}`}
+      label={t("sidebar.actions", { name: props.title })}
       title={props.title}
       className="is-compact"
       onClose={props.onClose}
@@ -26,7 +28,7 @@ export function WorkspaceMenu(props: {
         }}
       >
         <EyeOff aria-hidden="true" size={13} />
-        <span>Hide workspace</span>
+        <span>{t("sidebar.hide")}</span>
       </button>
     </Menu>
   );

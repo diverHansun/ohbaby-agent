@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
 import {
   compareUiPromptQueueOrder,
@@ -66,6 +67,7 @@ export function SideChatPage(props: {
   readonly connection: SideChatConnection;
   readonly entry: SideChatEntry;
 }): ReactElement {
+  const { t } = useI18n();
   const { connection, entry } = props;
   const sideChatId = entry.sideChatId;
   const snapshot = useSyncExternalStore(
@@ -190,13 +192,13 @@ export function SideChatPage(props: {
     <div className="ohb-side-chat">
       {offline ? (
         <p className="ohb-side-notice" role="status">
-          Reconnecting…
+          {t("sideChat.reconnect")}
         </p>
       ) : null}
       {empty ? (
         <div className="ohb-side-chat-empty">
-          <p>No messages yet</p>
-          <small>Sees this chat up to now. The main chat won’t see it.</small>
+          <p>{t("sideChat.noMessages")}</p>
+          <small>{t("sideChat.context")}</small>
         </div>
       ) : (
         <DurationSampleContext.Provider value={snapshot.durationSample}>
@@ -318,6 +320,7 @@ function SideChatComposer(props: {
   readonly onStop: () => void;
   readonly onSubmit: (text: string) => Promise<boolean>;
 }): ReactElement {
+  const { t } = useI18n();
   const { draft } = props.connection;
   const { occupied } = props;
   const [nudge, setNudge] = useState(0);
@@ -422,10 +425,8 @@ function SideChatComposer(props: {
         planMode={false}
         compact={false}
         draft={text}
-        ariaLabel="Side chat message"
-        placeholder={
-          occupied ? "Draft your next message…" : "Ask a quick question"
-        }
+        ariaLabel={t("sideChat.message")}
+        placeholder={occupied ? t("sideChat.draft") : t("sideChat.ask")}
         disabled={sending && queuedEdit !== null}
         readOnly={queuedEdit?.retainedSendText !== undefined}
         onChange={state.updateDraft}
@@ -449,11 +450,11 @@ function SideChatComposer(props: {
           showStop ? (
             <button
               aria-busy={props.stopLabel !== undefined}
-              aria-label={props.stopLabel ?? "Stop run"}
+              aria-label={props.stopLabel ?? t("sideChat.stop")}
               className="ohb-stop-button"
               disabled={props.stopLabel !== undefined || !props.canStop}
               onClick={props.onStop}
-              title={props.stopLabel ?? "Stop run"}
+              title={props.stopLabel ?? t("sideChat.stop")}
               type="button"
             >
               {props.stopLabel ? (

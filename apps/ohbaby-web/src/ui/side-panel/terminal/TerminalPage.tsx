@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import { type ReactElement, useState } from "react";
 import type { TerminalApi } from "../../../api/daemon/terminals.js";
 import { Banner } from "../../shared/Banner.js";
@@ -15,6 +16,7 @@ export function TerminalPage(props: {
   readonly onMissing: () => void;
   readonly createSurface?: CreateTerminalSurface;
 }): ReactElement {
+  const { t } = useI18n();
   const { terminal, gone, exitCode } = props.state;
   // A tab reopened after its shell exited has no screen left to show.
   const [connectable] = useState(exitCode === undefined);
@@ -22,7 +24,7 @@ export function TerminalPage(props: {
   if (gone && exitCode === undefined) {
     return (
       <div className="ohb-terminal">
-        <Banner tone="info" message="This terminal has ended." />
+        <Banner tone="info" message={t("panel.term.ended")} />
       </div>
     );
   }
@@ -31,7 +33,11 @@ export function TerminalPage(props: {
       <div className="ohb-terminal">
         <Banner
           tone="error"
-          message={`This terminal could not be closed${terminal.error ? `: ${terminal.error}` : "."} Close it again to retry.`}
+          message={
+            terminal.error
+              ? t("panel.term.closeDetail", { error: terminal.error })
+              : t("panel.term.closeError")
+          }
         />
       </div>
     );
@@ -56,8 +62,8 @@ export function TerminalPage(props: {
         tone="info"
         message={
           exitCode === undefined
-            ? "This terminal has ended."
-            : `Process exited with code ${String(exitCode)}.`
+            ? t("panel.term.ended")
+            : t("panel.term.processExit", { code: exitCode })
         }
       />
     </div>

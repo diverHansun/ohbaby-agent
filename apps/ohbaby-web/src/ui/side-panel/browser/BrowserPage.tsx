@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import {
   ArrowLeft,
   ArrowRight,
@@ -61,6 +62,7 @@ export function BrowserPage(props: {
   readonly id: string;
   readonly page?: BrowserState;
 }): ReactElement {
+  const { t } = useI18n();
   const { browser, id, page } = props;
   const viewport = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<string>();
@@ -74,7 +76,7 @@ export function BrowserPage(props: {
     <div className="ohb-browser">
       <form
         className="ohb-browser-bar"
-        aria-label="Browser navigation"
+        aria-label={t("panel.navigation")}
         onSubmit={(event) => {
           event.preventDefault();
           if (!address.trim()) return;
@@ -83,7 +85,7 @@ export function BrowserPage(props: {
         }}
       >
         <IconButton
-          label="Back"
+          label={t("common.back")}
           disabled={!page?.canGoBack}
           onClick={() => {
             browser.action(id, "back");
@@ -92,7 +94,7 @@ export function BrowserPage(props: {
           <ArrowLeft aria-hidden="true" size={15} />
         </IconButton>
         <IconButton
-          label="Forward"
+          label={t("panel.forward")}
           disabled={!page?.canGoForward}
           onClick={() => {
             browser.action(id, "forward");
@@ -101,7 +103,7 @@ export function BrowserPage(props: {
           <ArrowRight aria-hidden="true" size={15} />
         </IconButton>
         <IconButton
-          label={page?.loading ? "Stop loading" : "Reload"}
+          label={page?.loading ? t("panel.stopLoading") : t("panel.reload")}
           disabled={!page?.url && !page?.loading}
           onClick={() => {
             browser.action(id, page?.loading ? "stop" : "reload");
@@ -120,15 +122,17 @@ export function BrowserPage(props: {
               setDraft(undefined);
           }}
         >
-          {page?.loading ? <Spinner label="Loading page" size={13} /> : null}
+          {page?.loading ? (
+            <Spinner label={t("panel.loadingPage")} size={13} />
+          ) : null}
           <input
             type="text"
-            aria-label="Address"
+            aria-label={t("panel.address")}
             autoComplete="off"
             autoCapitalize="off"
             autoFocus={!page?.url}
             inputMode="url"
-            placeholder="Enter a URL"
+            placeholder={t("panel.url")}
             spellCheck={false}
             value={address}
             onChange={(event) => {
@@ -144,13 +148,13 @@ export function BrowserPage(props: {
             }}
           />
           {draft?.trim() ? (
-            <IconButton label="Go" type="submit">
+            <IconButton label={t("panel.go")} type="submit">
               <ArrowRight aria-hidden="true" size={14} />
             </IconButton>
           ) : null}
         </div>
         <IconButton
-          label="Open in system browser"
+          label={t("panel.openExternal")}
           disabled={!page?.url}
           onClick={() => {
             browser.action(id, "external");
@@ -172,7 +176,7 @@ export function BrowserPage(props: {
         ) : !page?.url && !page?.loading ? (
           <div className="ohb-browser-empty">
             <Globe aria-hidden="true" size={28} strokeWidth={1.5} />
-            <p>Enter a website or localhost address above.</p>
+            <p>{t("panel.enterAddress")}</p>
           </div>
         ) : null}
       </div>

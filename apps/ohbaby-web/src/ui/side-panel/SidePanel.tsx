@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { Maximize2, Minimize2, PanelRight, Plus, X } from "lucide-react";
 import {
   type CSSProperties,
@@ -69,6 +70,7 @@ export function SidePanel(props: {
     remove: (id: string) => void,
   ) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const {
     state,
     setOpen,
@@ -198,7 +200,7 @@ export function SidePanel(props: {
     <aside
       ref={panel}
       className="ohb-side-panel"
-      aria-label="Side panel"
+      aria-label={t("panel.title")}
       onKeyDown={(event) => {
         // Where the panel covers the chat, Escape is the way back (03 §5).
         if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -220,7 +222,7 @@ export function SidePanel(props: {
       <div
         className="ohb-side-panel-resize"
         role="separator"
-        aria-label="Resize side panel"
+        aria-label={t("panel.resize")}
         aria-orientation="vertical"
         aria-valuemin={SIDE_PANEL_MIN_WIDTH}
         aria-valuemax={SIDE_PANEL_MAX_WIDTH}
@@ -261,14 +263,14 @@ export function SidePanel(props: {
           ref={tabList}
           className="ohb-side-panel-tabs"
           role="tablist"
-          aria-label="Side panel pages"
+          aria-label={t("panel.pages")}
           onKeyDown={(event) => {
             const index = state.tabs.findIndex(
               (tab) => tab.id === state.activeTabId,
             );
             const current = state.tabs.at(index);
             if (index < 0 || !current) return;
-            if (event.key === "Delete" || event.key === "Backspace") {
+            if (event.key === t("common.delete") || event.key === "Backspace") {
               event.preventDefault();
               requestClose(current);
               return;
@@ -315,7 +317,7 @@ export function SidePanel(props: {
                   }
                   id={`ohb-side-tab-${tab.id}`}
                   tabIndex={selected ? 0 : -1}
-                  title={label.detail}
+                  title={label.detail ?? label.title}
                   onClick={() => {
                     selectTab(tab.id);
                   }}
@@ -337,7 +339,7 @@ export function SidePanel(props: {
                   className="ohb-side-panel-tab-close"
                   aria-hidden="true"
                   tabIndex={-1}
-                  title={`Close ${label.title}`}
+                  title={t("panel.closeTab", { name: label.title })}
                   disabled={closing}
                   // A press on close never starts a drag of its tab.
                   onPointerDown={(event) => {
@@ -353,13 +355,13 @@ export function SidePanel(props: {
             );
           })}
         </div>
-        <IconButton label="New tab" onClick={openNewTab}>
+        <IconButton label={t("panel.newTab")} onClick={openNewTab}>
           <Plus aria-hidden="true" size={15} />
         </IconButton>
         <span className="ohb-side-panel-actions">
           <IconButton
             className="ohb-side-panel-expand"
-            label={state.expanded ? "Restore side panel" : "Expand side panel"}
+            label={state.expanded ? t("panel.restore") : t("panel.expand")}
             aria-pressed={state.expanded}
             onClick={() => {
               setExpanded(!state.expanded);
@@ -374,12 +376,14 @@ export function SidePanel(props: {
           <button
             type="button"
             className="ohb-side-panel-close"
-            aria-label="Close side panel"
-            title="Close side panel"
+            aria-label={t("panel.close")}
+            title={t("panel.close")}
             onClick={closePanel}
           >
             {/* Below 1024px the panel covers the chat, so the way back is spelled out (03 §5). */}
-            <span className="ohb-side-panel-close-text">Back to chat</span>
+            <span className="ohb-side-panel-close-text">
+              {t("panel.backToChat")}
+            </span>
             <PanelRight aria-hidden="true" size={15} />
           </button>
         </span>

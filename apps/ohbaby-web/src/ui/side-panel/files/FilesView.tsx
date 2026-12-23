@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import { ChevronsDownUp } from "lucide-react";
 import type {
   ExternalOpenAppId,
@@ -145,6 +146,7 @@ export function FilesView(props: {
   readonly onCopy?: (text: string) => void;
   readonly onDownload: (ref: ViewerAction) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { store, state, onChange } = props;
   const fileManager = fileManagerName(props.targets);
   const previewMenuTrigger = useRef<HTMLButtonElement>(null);
@@ -327,10 +329,10 @@ export function FilesView(props: {
     return (
       <div className="ohb-files-view" ref={pageRef}>
         <TreeMessage
-          title="Couldn't load files."
+          title={t("panel.filesError")}
           actions={[
             {
-              label: "Retry",
+              label: t("common.retry"),
               onClick: () => {
                 store.refreshScope();
               },
@@ -385,7 +387,7 @@ export function FilesView(props: {
           }}
         />
         <IconButton
-          label="Collapse folders"
+          label={t("panel.collapse")}
           disabled={expanded.length === 0}
           onClick={() => {
             onChange(withExpanded(state, place, []));
@@ -565,7 +567,7 @@ export function FilesView(props: {
         <div
           className="ohb-files-divider"
           role="separator"
-          aria-label="Resize file tree"
+          aria-label={t("panel.resizeTree")}
           aria-orientation="vertical"
           aria-valuemin={TREE_MIN_WIDTH}
           aria-valuemax={TREE_MAX_WIDTH}

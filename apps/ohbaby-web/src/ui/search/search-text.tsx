@@ -1,3 +1,4 @@
+import { t, getLocale } from "../../i18n/index.js";
 import type { ReactNode } from "react";
 
 /** Whitespace separates keywords, as the server splits them. */
@@ -61,9 +62,12 @@ export function relativeAge(iso: string, now: Date = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const days = Math.round((startOfDay(now) - startOfDay(date)) / DAY_MS);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  if (days <= 7) return "Past week";
-  if (days <= 30) return "Past month";
-  return date.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+  if (days <= 0) return t("search.today");
+  if (days === 1) return t("search.yesterday");
+  if (days <= 7) return t("search.week");
+  if (days <= 30) return t("search.month");
+  return date.toLocaleDateString(getLocale(), {
+    month: "short",
+    year: "numeric",
+  });
 }

@@ -1,3 +1,4 @@
+import { type StaticKey, t } from "../../../i18n/index.js";
 import type { UiSubagentInstance } from "ohbaby-sdk";
 import type { StatusTone } from "../../shared/StatusGlyph.js";
 
@@ -33,21 +34,22 @@ export function groupInstances(
   };
 }
 
-const STATUS_LABELS: Record<UiSubagentInstance["status"], string> = {
-  pending: "Starting",
-  running: "Running",
-  completed: "Completed",
-  failed: "Failed",
-  timed_out: "Timed out",
-  interrupted: "Interrupted",
-  cancelled: "Cancelled",
+const STATUS_LABELS: Record<UiSubagentInstance["status"], StaticKey> = {
+  pending: "panel.starting",
+  running: "panel.running",
+  completed: "panel.completed",
+  failed: "panel.failed",
+  timed_out: "panel.timedOut",
+  interrupted: "panel.interrupted",
+  cancelled: "panel.cancelled",
 };
 
 /** The row's status: waiting for approval and cleanup override the run status. */
 export function instanceStatusLabel(instance: UiSubagentInstance): string {
-  if (instance.approvalBlocked) return "Needs approval";
-  if (instance.settling && instance.status !== "running") return "Cleaning up";
-  return STATUS_LABELS[instance.status];
+  if (instance.approvalBlocked) return t("panel.needsApproval");
+  if (instance.settling && instance.status !== "running")
+    return t("panel.cleaning");
+  return t(STATUS_LABELS[instance.status]);
 }
 
 /** The glyph beside the label; the overrides match instanceStatusLabel. */

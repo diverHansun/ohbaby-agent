@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import type { ReactElement } from "react";
 
 /**
@@ -10,13 +11,16 @@ export function TaskCancelButton(props: {
   readonly cancelling: boolean;
   readonly onCancel: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <button
       type="button"
       className="ohb-bgtask-cancel"
       disabled={props.cancelling}
       aria-label={
-        props.cancelling ? `Cancelling ${props.title}` : `Cancel ${props.title}`
+        props.cancelling
+          ? t("panel.tasks.cancelling", { name: props.title })
+          : t("panel.tasks.cancel", { name: props.title })
       }
       onClick={(event) => {
         event.stopPropagation();
@@ -26,10 +30,10 @@ export function TaskCancelButton(props: {
       {/* Both labels share one grid cell, so the width never changes (04 §1.1). */}
       <span className="ohb-bgtask-cancel-labels" aria-hidden="true">
         <span className={props.cancelling ? "is-hidden" : undefined}>
-          Cancel
+          {t("common.cancel")}
         </span>
         <span className={props.cancelling ? undefined : "is-hidden"}>
-          Cancelling…
+          {t("panel.tasks.busy")}
         </span>
       </span>
     </button>

@@ -1,3 +1,5 @@
+import { taskRowStatus } from "./task-text.js";
+import { type StaticKey, useI18n } from "../../../i18n/index.js";
 import type { UiShellJobListReaderState, UiShellJobRow } from "ohbaby-sdk";
 import { Check, ChevronRight, ListFilter } from "lucide-react";
 import {
@@ -18,22 +20,21 @@ import {
   groupCounts,
   taskGroup,
   taskTitle,
-  taskTrailing,
   type TaskGroup,
 } from "ohbaby-sdk";
 
 export type TaskOwnerFilter = "main" | "subagents" | "all";
 
-const FILTER_LABELS: Record<TaskOwnerFilter, string> = {
-  main: "Main agent",
-  subagents: "Subagents",
-  all: "All",
+const FILTER_LABELS: Record<TaskOwnerFilter, StaticKey> = {
+  main: "panel.tasks.main",
+  subagents: "panel.subagents",
+  all: "panel.tasks.all",
 };
 
-const EMPTY_TEXT: Record<TaskOwnerFilter, string> = {
-  main: "No tasks from the main agent.",
-  subagents: "No tasks from subagents.",
-  all: "No background tasks in this chat.",
+const EMPTY_TEXT: Record<TaskOwnerFilter, StaticKey> = {
+  main: "panel.tasks.noMain",
+  subagents: "panel.tasks.noSubagents",
+  all: "panel.tasks.noTasks",
 };
 
 function TaskRow(props: {
@@ -46,7 +47,7 @@ function TaskRow(props: {
 }): ReactElement {
   const { row } = props;
   const title = taskTitle(row);
-  const trailing = taskTrailing(row, props.now);
+  const trailing = taskRowStatus(row, props.now);
   return (
     <li className="ohb-bgtask-row" data-job-id={row.jobId}>
       <button
@@ -93,11 +94,13 @@ function TaskGroupSection(props: {
   readonly rows: readonly UiShellJobRow[];
   readonly render: (row: UiShellJobRow) => ReactElement;
 }): ReactElement | null {
+  const { t } = useI18n();
   // Folding is a reading convenience only; a new chat starts unfolded (04 §1.3).
   const [open, setOpen] = useState(true);
   // An empty group says nothing useful, so it is left out (improve-2 B1).
   if (props.count === 0 && props.rows.length === 0) return null;
-  const title = props.group === "running" ? "Running" : "Done";
+  const title =
+    props.group === "running" ? t("panel.running") : t("panel.tasks.done");
   return (
     <section className="ohb-bgtask-group" aria-label={title}>
       <h3>
@@ -147,6 +150,7 @@ export function BackgroundTaskList(props: {
   /** After returning from a detail: focus that row, or the list when it is gone. */
   readonly focusJobId?: string;
 }): ReactElement {
+  const { t } = useI18n();
   const { rows, meta, loading, loadingMore, error, moreError } = props.state;
   const list = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -211,7 +215,9 @@ export function BackgroundTaskList(props: {
         <div className="ohb-bgtask-toolbar">
           <IconButton
             ref={filterButton}
-            label={`Filter: ${FILTER_LABELS[props.filter]}`}
+            label={t("panel.tasks.filter", {
+              name: t(FILTER_LABELS[props.filter]),
+            })}
             aria-haspopup="menu"
             aria-expanded={menu !== null}
             className={props.filter === "main" ? undefined : "is-active"}
@@ -227,7 +233,7 @@ export function BackgroundTaskList(props: {
         <p className="ohb-side-notice" role="alert">
           {readableError(error)}{" "}
           <button type="button" onClick={props.onRetry}>
-            Retry
+            {t("common.retry")}
           </button>
         </p>
       ) : null}
@@ -239,11 +245,11 @@ export function BackgroundTaskList(props: {
       {!rows ? (
         showLoading && !error ? (
           <p className="ohb-side-notice" role="status">
-            Loading…
+            {t("common.loading")}
           </p>
         ) : null
       ) : rows.length === 0 && !meta?.hasMore ? (
-        <p className="ohb-side-notice">{EMPTY_TEXT[props.filter]}</p>
+        <p className="ohb-side-notice">{t(EMPTY_TEXT[props.filter])}</p>
       ) : (
         <>
           <TaskGroupSection
@@ -264,19 +270,19 @@ export function BackgroundTaskList(props: {
         <p className="ohb-side-notice" role="alert">
           {readableError(moreError)}{" "}
           <button type="button" onClick={onLoadMore}>
-            Retry
+            {t("common.retry")}
           </button>
         </p>
       ) : showMoreLoading ? (
         <p className="ohb-side-notice" role="status">
-          Loading…
+          {t("common.loading")}
         </p>
       ) : null}
       <div ref={end} className="ohb-bgtask-list-end" aria-hidden="true" />
       {menu && !hidden ? (
         <Menu
           anchor={menu}
-          label="Show tasks from"
+          label={t("panel.tasks.show")}
           triggerRef={filterButton}
           onClose={(restoreFocus) => {
             setMenu(null);
@@ -296,7 +302,7 @@ export function BackgroundTaskList(props: {
                 props.onFilter(filter);
               }}
             >
-              <span>{FILTER_LABELS[filter]}</span>
+              <span>{t(FILTER_LABELS[filter])}</span>
               {filter === props.filter ? (
                 <Check aria-hidden="true" size={14} />
               ) : null}

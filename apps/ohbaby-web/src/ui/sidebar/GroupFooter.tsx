@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import type { SidebarGroup } from "../../store/sidebar-groups.js";
 import { Spinner } from "../shared/Spinner.js";
@@ -13,24 +14,25 @@ export function GroupFooter(props: {
   readonly onMore: () => void;
   readonly onLess: () => void;
 }): ReactElement | null {
+  const { t } = useI18n();
   const { group } = props;
   if (!group.canShowMore && !group.canShowLess) return null;
   return (
     <div className="ohb-group-footer">
       {props.loading ? (
         <span className="ohb-group-more is-loading">
-          <Spinner size={11} label="Loading more chats" />
+          <Spinner size={11} label={t("sidebar.moreLoading")} />
         </span>
       ) : group.canShowMore ? (
         <button type="button" className="ohb-group-more" onClick={props.onMore}>
           {group.hiddenLoaded > 0
-            ? `Show more · ${String(group.hiddenLoaded)}`
-            : "Show more"}
+            ? t("sidebar.moreCount", { count: group.hiddenLoaded })
+            : t("sidebar.more")}
         </button>
       ) : null}
       {group.canShowLess ? (
         <button type="button" className="ohb-group-more" onClick={props.onLess}>
-          Show less
+          {t("sidebar.less")}
         </button>
       ) : null}
     </div>

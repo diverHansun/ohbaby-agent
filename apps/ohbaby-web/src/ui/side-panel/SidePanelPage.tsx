@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type {
   ExternalOpenAppId,
   ExternalOpenCapabilities,
@@ -67,6 +68,7 @@ export function SidePanelPage(props: {
   readonly tab: SidePageTab;
   readonly context: SidePageContext;
 }): ReactElement {
+  const { t } = useI18n();
   const { tab, context } = props;
   switch (tab.kind) {
     case "browser": {
@@ -74,7 +76,7 @@ export function SidePanelPage(props: {
       return browser ? (
         <BrowserPage browser={browser} id={tab.id} page={tab.state.page} />
       ) : (
-        <p className="ohb-side-notice">Browser requires the desktop app.</p>
+        <p className="ohb-side-notice">{t("panel.desktopOnly")}</p>
       );
     }
     case "subagents":
@@ -92,7 +94,7 @@ export function SidePanelPage(props: {
           readingCache={context.subagentReadingCache}
         />
       ) : (
-        <p className="ohb-side-notice">Open a chat to see its subagents.</p>
+        <p className="ohb-side-notice">{t("panel.openForSubagents")}</p>
       );
     case "backgroundTasks":
       return context.client && context.rootSessionId ? (
@@ -111,15 +113,13 @@ export function SidePanelPage(props: {
           }}
         />
       ) : (
-        <p className="ohb-side-notice">
-          Open a chat to see its background tasks.
-        </p>
+        <p className="ohb-side-notice">{t("panel.openForTasks")}</p>
       );
     case "files": {
       if (context.files.unavailable)
         return <p className="ohb-side-notice">{context.files.unavailable}</p>;
       if (!context.client || !context.rootSessionId)
-        return <p className="ohb-side-notice">Open a chat to view files.</p>;
+        return <p className="ohb-side-notice">{t("panel.openForFiles")}</p>;
       const { store } = context.files;
       // The store follows the chat one render later; show nothing meanwhile.
       if (store?.rootSessionId !== context.rootSessionId)
@@ -159,7 +159,7 @@ export function SidePanelPage(props: {
         </BackgroundTaskOpener.Provider>
       ) : (
         <p className="ohb-side-notice" role="status">
-          Connecting…
+          {t("panel.connecting")}
         </p>
       );
     }

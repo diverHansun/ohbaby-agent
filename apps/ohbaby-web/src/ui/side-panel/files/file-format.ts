@@ -1,3 +1,4 @@
+import { getLocale } from "../../../i18n/index.js";
 import {
   File,
   FileCode,
@@ -19,7 +20,7 @@ export function formatFileSize(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${value < 10 ? value.toFixed(1) : String(Math.round(value))} ${units[unit] ?? "GB"}`;
+  return `${value.toLocaleString(getLocale(), { minimumFractionDigits: value < 10 ? 1 : 0, maximumFractionDigits: value < 10 ? 1 : 0, useGrouping: false })} ${units[unit] ?? "GB"}`;
 }
 
 // The server previews these as images; SVG comes back as its source text.

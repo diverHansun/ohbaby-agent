@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { Folder, FolderPlus, Plus, Search, X } from "lucide-react";
 import type { UiWorkspaceSelection } from "ohbaby-sdk";
 import {
@@ -24,9 +25,6 @@ import {
   distinctWorkspaceLabels,
   parentDirectory,
 } from "./workspace-labels.js";
-
-export const WORKSPACES_CHANGED =
-  "Workspaces changed elsewhere. Review and save again.";
 
 /** Rows keep their places while the primary moves between them. */
 interface Edit {
@@ -80,6 +78,7 @@ export function WorkspacesDialog(props: {
   ) => Promise<WorkspaceSaveResult>;
   readonly onClose: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { selection, onSave, onClose } = props;
   const [edit, setEdit] = useState(() => toEdit(selection));
   const [saving, setSaving] = useState(false);
@@ -107,7 +106,7 @@ export function WorkspacesDialog(props: {
     base.current = selection;
     setEdit(toEdit(selection));
     setQuery("");
-    setError(WORKSPACES_CHANGED);
+    setError(t("workspace.changed"));
   }, [selection, saving]);
 
   const change = (next: Edit): void => {
@@ -154,7 +153,7 @@ export function WorkspacesDialog(props: {
       base.current = result.selection;
       setEdit(toEdit(result.selection));
       setQuery("");
-      setError(WORKSPACES_CHANGED);
+      setError(t("workspace.changed"));
     } else
       setError(
         readableError(
@@ -180,8 +179,8 @@ export function WorkspacesDialog(props: {
       <ConfirmDialog
         form
         wide
-        title="Workspaces for this chat"
-        confirmLabel="Save"
+        title={t("workspace.dialog")}
+        confirmLabel={t("common.save")}
         confirmDisabled={!dirty}
         busy={saving}
         error={error}
@@ -194,8 +193,8 @@ export function WorkspacesDialog(props: {
             <input
               ref={searchRef}
               type="search"
-              aria-label="Search workspaces"
-              placeholder="Search workspaces…"
+              aria-label={t("workspace.search")}
+              placeholder={`${t("workspace.search")}…`}
               disabled={saving}
               value={query}
               onChange={(event) => {
@@ -225,11 +224,14 @@ export function WorkspacesDialog(props: {
             }}
           >
             <FolderPlus aria-hidden="true" size={15} />
-            <span>Open folder…</span>
+            <span>{t("sidebar.folder")}</span>
           </button>
         </div>
         {selected.length + results.length > 0 ? (
-          <ul className="ohb-workspaces-list" aria-label="Workspaces">
+          <ul
+            className="ohb-workspaces-list"
+            aria-label={t("sidebar.workspaces")}
+          >
             {selected.map((folder) => {
               const label = labels.get(folder) ?? folder;
               const primary = folder === edit.primary;
@@ -238,28 +240,34 @@ export function WorkspacesDialog(props: {
                 <li key={folder} className="ohb-workspaces-row" title={folder}>
                   <Folder aria-hidden="true" size={15} />
                   <span className="ohb-workspaces-name">{label}</span>
-                  {unavailable ? <small>Unavailable</small> : null}
+                  {unavailable ? (
+                    <small>{t("sidebar.unavailable")}</small>
+                  ) : null}
                   <span className="ohb-workspaces-spacer" />
                   {primary ? (
-                    <span className="ohb-workspaces-primary">Primary</span>
+                    <span className="ohb-workspaces-primary">
+                      {t("workspace.primary")}
+                    </span>
                   ) : unavailable ? null : (
                     <button
                       type="button"
                       className="ohb-workspaces-make-primary"
-                      aria-label={`Make primary: ${label}`}
+                      aria-label={t("workspace.makePrimaryLabel", {
+                        name: label,
+                      })}
                       disabled={saving}
                       onClick={() => {
                         change({ ...edit, primary: folder });
                       }}
                     >
-                      Make primary
+                      {t("workspace.makePrimary")}
                     </button>
                   )}
                   {primary &&
                   (edit.folders.length > 1 || props.remotePicker) ? null : (
                     <IconButton
-                      label={`Remove ${label}`}
-                      title="Remove"
+                      label={t("workspace.remove", { name: label })}
+                      title={t("common.remove")}
                       disabled={saving}
                       onClick={() => {
                         change({
@@ -282,7 +290,9 @@ export function WorkspacesDialog(props: {
                   type="button"
                   className="ohb-workspaces-row ohb-workspaces-result"
                   title={folder}
-                  aria-label={`Add ${labels.get(folder) ?? folder}`}
+                  aria-label={t("workspace.add", {
+                    name: labels.get(folder) ?? folder,
+                  })}
                   disabled={saving}
                   onClick={() => {
                     if (props.remotePicker)
@@ -300,7 +310,7 @@ export function WorkspacesDialog(props: {
             ))}
           </ul>
         ) : searching ? (
-          <p role="status">No matching workspaces</p>
+          <p role="status">{t("workspace.noMatches")}</p>
         ) : null}
       </ConfirmDialog>
       {picking && props.remotePicker

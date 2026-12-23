@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import {
   useEffect,
   useId,
@@ -43,6 +44,7 @@ export function SearchDialog(props: {
   readonly onSelect: (selection: SearchSelection) => void;
   readonly onClose: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const state = useSessionSearch(props.search);
   const listId = useId();
   const dialogRef = useRef<HTMLElement>(null);
@@ -128,7 +130,7 @@ export function SearchDialog(props: {
         className="ohb-search-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Search chats"
+        aria-label={t("sidebar.search")}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Escape" && !event.nativeEvent.isComposing) {
@@ -145,12 +147,12 @@ export function SearchDialog(props: {
             ref={inputRef}
             type="text"
             role="combobox"
-            aria-label="Search chats"
+            aria-label={t("sidebar.search")}
             aria-expanded={rows.length > 0}
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={activeOption}
-            placeholder="Search chats"
+            placeholder={t("sidebar.search")}
             autoComplete="off"
             spellCheck={false}
             value={state.query}
@@ -184,25 +186,25 @@ export function SearchDialog(props: {
               className="ohb-search-order"
               aria-label={
                 state.order === "desc"
-                  ? "Newest first. Show oldest first"
-                  : "Oldest first. Show newest first"
+                  ? t("search.newestFirst")
+                  : t("search.oldestFirst")
               }
               onClick={() => {
                 state.toggleOrder();
                 inputRef.current?.focus();
               }}
             >
-              {state.order === "desc" ? "Newest" : "Oldest"}
+              {state.order === "desc" ? t("search.newest") : t("search.oldest")}
             </button>
           ) : null}
         </div>
         <div ref={scrollRef} className="ohb-search-body">
           {rows.length > 0 ? (
             <p className="ohb-search-label" aria-hidden="true">
-              {searching ? "Chats" : "Recent"}
+              {searching ? t("sidebar.chats") : t("search.recent")}
             </p>
           ) : null}
-          <ul id={listId} role="listbox" aria-label="Chats">
+          <ul id={listId} role="listbox" aria-label={t("sidebar.chats")}>
             {rows.map((row, index) => {
               const remote = sessionRemote(row.session);
               const directory = remote?.path ?? row.session.workspaceDirectory;
@@ -264,7 +266,7 @@ export function SearchDialog(props: {
           </ul>
           {searching && state.loading ? (
             <div className="ohb-search-status">
-              <Spinner size={12} label="Searching chats" />
+              <Spinner size={12} label={t("search.searching")} />
             </div>
           ) : null}
           {state.error ? (
@@ -278,7 +280,7 @@ export function SearchDialog(props: {
                   inputRef.current?.focus();
                 }}
               >
-                Retry
+                {t("common.retry")}
               </button>
             </div>
           ) : null}
@@ -288,24 +290,24 @@ export function SearchDialog(props: {
           !state.error &&
           rows.length === 0 ? (
             <p className="ohb-search-status">
-              No chats match “{state.query.trim()}”
+              {t("search.noMatch", { query: state.query.trim() })}
             </p>
           ) : null}
           {!searching && rows.length === 0 ? (
-            <p className="ohb-search-status">No chats yet</p>
+            <p className="ohb-search-status">{t("search.empty")}</p>
           ) : null}
           <div ref={sentinelRef} className="ohb-search-sentinel" />
         </div>
         <footer className="ohb-search-foot" aria-hidden="true">
           <span>
             <kbd>↑</kbd>
-            <kbd>↓</kbd> Select
+            <kbd>↓</kbd> {t("search.select")}
           </span>
           <span>
-            <kbd className="ohb-search-enter">↵</kbd> Open
+            <kbd className="ohb-search-enter">↵</kbd> {t("common.open")}
           </span>
           <span>
-            <kbd>Esc</kbd> Close
+            <kbd>Esc</kbd> {t("common.close")}
           </span>
         </footer>
       </section>

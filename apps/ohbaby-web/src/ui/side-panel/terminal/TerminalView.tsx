@@ -1,3 +1,4 @@
+import { t as translate, useI18n } from "../../../i18n/index.js";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import {
   TERMINAL_CLOSE_CODES,
@@ -116,6 +117,7 @@ export function TerminalView(props: {
   readonly onMissing: () => void;
   readonly createSurface?: CreateTerminalSurface;
 }): ReactElement {
+  const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<Status>("connecting");
   const callbacks = useRef(props);
@@ -263,7 +265,7 @@ export function TerminalView(props: {
           queue.push({ type: "output", data: message.data, bytes });
         } else {
           exited = true;
-          const text = `\r\n\x1b[2mProcess exited with code ${String(message.exitCode)}\x1b[0m\r\n`;
+          const text = `\r\n\x1b[2m${translate("panel.term.exit", { code: message.exitCode })}\x1b[0m\r\n`;
           queue.push({ type: "output", data: text, bytes: 0 });
           callbacks.current.onExit(message.exitCode);
         }
@@ -344,14 +346,11 @@ export function TerminalView(props: {
   return (
     <div className="ohb-terminal">
       {status === "reconnecting" ? (
-        <Banner tone="attention" message="Reconnecting…" />
+        <Banner tone="attention" message={t("sideChat.reconnect")} />
       ) : status === "failed" ? (
-        <Banner
-          tone="error"
-          message="The terminal could not connect. Reload the page to try again."
-        />
+        <Banner tone="error" message={t("panel.term.connectError")} />
       ) : status === "missing" ? (
-        <Banner tone="info" message="This terminal has ended." />
+        <Banner tone="info" message={t("panel.term.ended")} />
       ) : null}
       <div ref={host} className="ohb-terminal-screen" />
     </div>

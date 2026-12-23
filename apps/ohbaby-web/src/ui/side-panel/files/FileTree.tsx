@@ -1,3 +1,4 @@
+import { t, getLocale, useI18n } from "../../../i18n/index.js";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -120,12 +121,13 @@ const INDENT = 12;
 const BASE_INDENT = 8;
 
 function noteText(note: Note, fileManager: string | undefined): string {
-  if (note === "denied")
-    return "You don't have permission to open this folder.";
-  if (note === "failed") return "Couldn't load this folder.";
-  const first = `Showing the first ${FILE_LIST_MAX_ENTRIES.toLocaleString("en-US")} items.`;
+  if (note === "denied") return t("panel.folderDenied");
+  if (note === "failed") return t("panel.folderError");
+  const first = t("panel.first", {
+    count: FILE_LIST_MAX_ENTRIES.toLocaleString(getLocale()),
+  });
   return fileManager
-    ? `${first} Open in ${fileManager} to see everything.`
+    ? t("panel.seeAll", { first, manager: fileManager })
     : first;
 }
 
@@ -138,6 +140,7 @@ function EntryRow(props: {
   readonly onFocus: () => void;
   readonly onMenu?: (anchor: MenuAnchor) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { entry, folder, open, depth } = props.row;
   const waiting = useDelayed(
     open && props.row.state?.loading === true && !props.row.state.listing,
@@ -147,9 +150,9 @@ function EntryRow(props: {
   const Icon = folder ? (open ? FolderOpen : Folder) : fileIcon(entry.name);
   const hint =
     entry.symlinkTargetKind === "outside"
-      ? "Links outside the folder"
+      ? t("panel.outside")
       : entry.symlinkTargetKind === "broken"
-        ? "Broken link"
+        ? t("panel.broken")
         : undefined;
   return (
     <div
@@ -268,6 +271,7 @@ export function FileTree(props: {
   /** Shown with the missing-project message. */
   readonly onShowSession: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { store, root, workspace } = props;
   const open = new Set(props.expanded);
   const rows: Row[] = [];
@@ -307,30 +311,28 @@ export function FileTree(props: {
   if (rootState?.error === "missing-root")
     return (
       <TreeMessage
-        title="This project folder can't be found."
+        title={t("panel.projectMissing")}
         actions={[
           {
-            label: "Retry",
+            label: t("common.retry"),
             onClick: () => {
               store.retryRoot(root, workspace);
             },
           },
-          { label: "Show session files", onClick: props.onShowSession },
+          { label: t("panel.showSession"), onClick: props.onShowSession },
         ]}
       />
     );
   if (!rootState?.listing) {
     if (rootState?.error === "denied")
-      return (
-        <TreeMessage title="You don't have permission to open this folder." />
-      );
+      return <TreeMessage title={t("panel.folderDenied")} />;
     if (rootState?.error === "failed")
       return (
         <TreeMessage
-          title="Couldn't load this folder."
+          title={t("panel.folderError")}
           actions={[
             {
-              label: "Retry",
+              label: t("common.retry"),
               onClick: () => {
                 store.loadDirectory(root, "", { workspace });
               },
@@ -342,12 +344,9 @@ export function FileTree(props: {
   }
   if (rows.length === 0)
     return root === "session" ? (
-      <TreeMessage
-        title="No files yet"
-        detail="Files the agent makes in this chat show up here."
-      />
+      <TreeMessage title={t("panel.noFiles")} detail={t("panel.agentFiles")} />
     ) : (
-      <TreeMessage title="This folder is empty." />
+      <TreeMessage title={t("workspace.empty")} />
     );
 
   const activate = (row: Extract<Row, { type: "entry" }>): void => {
@@ -405,7 +404,7 @@ export function FileTree(props: {
     <div
       className="ohb-tree"
       role="tree"
-      aria-label="Files"
+      aria-label={t("panel.files")}
       onKeyDown={onKeyDown}
     >
       {rows.map((row) =>
@@ -425,7 +424,7 @@ export function FileTree(props: {
                   store.loadDirectory(root, row.dir, { workspace });
                 }}
               >
-                Retry
+                {t("common.retry")}
               </button>
             ) : null}
           </div>

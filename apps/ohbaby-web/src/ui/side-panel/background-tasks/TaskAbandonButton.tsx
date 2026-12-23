@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import { type ReactElement, useEffect, useState } from "react";
 
 /** Same window as the terminal's `y` confirmation. */
@@ -12,6 +13,7 @@ export function TaskAbandonButton(props: {
   readonly busy: boolean;
   readonly onAbandon: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
     if (!confirming) return;
@@ -23,10 +25,10 @@ export function TaskAbandonButton(props: {
     };
   }, [confirming]);
   const label = props.busy
-    ? "Releasing…"
+    ? t("panel.tasks.releasing")
     : confirming
-      ? "Confirm: stop tracking"
-      : "Stop tracking";
+      ? t("panel.tasks.confirmRelease")
+      : t("panel.tasks.release");
   return (
     <button
       type="button"

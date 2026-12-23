@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import {
   Archive,
   ChevronLeft,
@@ -18,10 +19,6 @@ import { Menu, type MenuAnchor } from "../shared/Menu.js";
 
 export type SessionExportFormat = "html" | "jsonl";
 export type SessionMenuAnchor = MenuAnchor;
-
-/** Why Archive is unavailable while a chat runs or waits for approval (D3). */
-export const ARCHIVE_BUSY_HINT = "Stop the chat before archiving";
-export const DELETE_BUSY_HINT = "Stop the chat before deleting";
 
 /** Session row actions. Export switches the menu to a format list in place. */
 export function SessionMenu(props: {
@@ -45,6 +42,7 @@ export function SessionMenu(props: {
   readonly onFork: () => void;
   readonly onExport: (format: SessionExportFormat) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const [level, setLevel] = useState<"main" | "export" | "workspace">("main");
   // Returning from the format list puts focus back on Export… (one level per Escape).
   const [returned, setReturned] = useState<"export" | "workspace" | null>(null);
@@ -56,8 +54,8 @@ export function SessionMenu(props: {
     return (
       <Menu
         anchor={props.anchor}
-        label="Move to workspace"
-        title="Move to workspace"
+        label={t("sidebar.move")}
+        title={t("sidebar.move")}
         level="workspace"
         className="ohb-session-menu is-compact is-nested"
         filterable={props.workspaces.length > 8}
@@ -72,7 +70,7 @@ export function SessionMenu(props: {
           onClick={back}
         >
           <ChevronLeft aria-hidden="true" size={13} />
-          <span>Move to workspace</span>
+          <span>{t("sidebar.move")}</span>
         </button>
         {props.workspaces.map((workspace) => (
           <button
@@ -93,9 +91,9 @@ export function SessionMenu(props: {
             ) : null}
             <span>{workspaceLabel(workspace.directory)}</span>
             {workspace.directory === props.workspaceDirectory ? (
-              <small>(current)</small>
+              <small>{t("sidebar.current")}</small>
             ) : !workspace.available ? (
-              <small>Unavailable</small>
+              <small>{t("sidebar.unavailable")}</small>
             ) : null}
           </button>
         ))}
@@ -111,7 +109,7 @@ export function SessionMenu(props: {
               }}
             >
               <FolderMinus aria-hidden="true" size={13} />
-              <span>Remove from workspace</span>
+              <span>{t("sidebar.removeWorkspace")}</span>
             </button>
           </>
         ) : null}
@@ -122,8 +120,8 @@ export function SessionMenu(props: {
     return (
       <Menu
         anchor={props.anchor}
-        label="Export format"
-        title={`Export ${props.title}`}
+        label={t("sidebar.format")}
+        title={t("sidebar.exportFile", { name: props.title })}
         level="export"
         className="ohb-session-menu is-compact is-nested"
         onClose={props.onClose}
@@ -136,7 +134,7 @@ export function SessionMenu(props: {
           onClick={back}
         >
           <ChevronLeft aria-hidden="true" size={13} />
-          <span>Export</span>
+          <span>{t("sidebar.export")}</span>
         </button>
         <button
           role="menuitem"
@@ -162,7 +160,7 @@ export function SessionMenu(props: {
   return (
     <Menu
       anchor={props.anchor}
-      label={`Actions for ${props.title}`}
+      label={t("sidebar.actions", { name: props.title })}
       title={props.title}
       level="main"
       className="ohb-session-menu is-compact"
@@ -181,7 +179,7 @@ export function SessionMenu(props: {
           size={13}
           strokeWidth={1.75}
         />
-        <span>{props.pinned ? "Unpin" : "Pin"}</span>
+        <span>{props.pinned ? t("sidebar.unpin") : t("sidebar.pin")}</span>
       </button>
       <button
         role="menuitem"
@@ -190,7 +188,7 @@ export function SessionMenu(props: {
         onClick={props.onRename}
       >
         <Pencil aria-hidden="true" size={13} strokeWidth={1.75} />
-        <span>Rename</span>
+        <span>{t("common.rename")}</span>
       </button>
       {props.onMove ? (
         <button
@@ -210,7 +208,7 @@ export function SessionMenu(props: {
           }}
         >
           <FolderInput aria-hidden="true" size={13} />
-          <span>Move to workspace…</span>
+          <span>{t("sidebar.move")}…</span>
           <ChevronRight
             aria-hidden="true"
             className="ohb-menu-arrow"
@@ -235,7 +233,7 @@ export function SessionMenu(props: {
         }}
       >
         <Download aria-hidden="true" size={13} />
-        <span>Export…</span>
+        <span>{t("sidebar.export")}…</span>
         <ChevronRight aria-hidden="true" className="ohb-menu-arrow" size={13} />
       </button>
       <button
@@ -245,7 +243,7 @@ export function SessionMenu(props: {
         onClick={props.onFork}
       >
         <Split aria-hidden="true" className="ohb-fork-icon" size={13} />
-        <span>Fork</span>
+        <span>{t("sidebar.fork")}</span>
       </button>
       <div className="ohb-menu-separator" role="separator" />
       <button
@@ -253,12 +251,12 @@ export function SessionMenu(props: {
         type="button"
         data-menu-shortcut="a"
         disabled={props.busy}
-        title={props.busy ? ARCHIVE_BUSY_HINT : undefined}
+        title={props.busy ? t("sidebar.beforeArchive") : undefined}
         onClick={props.onArchive}
       >
         <Archive aria-hidden="true" size={13} />
-        <span>Archive</span>
-        {props.busy ? <small>Running</small> : null}
+        <span>{t("sidebar.archive")}</span>
+        {props.busy ? <small>{t("panel.running")}</small> : null}
       </button>
       <button
         role="menuitem"
@@ -266,12 +264,12 @@ export function SessionMenu(props: {
         className="is-danger"
         aria-haspopup="dialog"
         disabled={props.busy}
-        title={props.busy ? DELETE_BUSY_HINT : undefined}
+        title={props.busy ? t("sidebar.beforeDelete") : undefined}
         onClick={props.onDelete}
       >
         <Trash2 aria-hidden="true" size={13} />
-        <span>Delete</span>
-        {props.busy ? <small>Running</small> : null}
+        <span>{t("common.delete")}</span>
+        {props.busy ? <small>{t("panel.running")}</small> : null}
       </button>
     </Menu>
   );

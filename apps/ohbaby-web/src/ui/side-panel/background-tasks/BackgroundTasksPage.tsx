@@ -1,3 +1,4 @@
+import { useI18n } from "../../../i18n/index.js";
 import {
   createShellJobListReader,
   type UiBackendClient,
@@ -70,6 +71,7 @@ export function BackgroundTasksPage(props: {
   readonly probe: BackgroundTaskProbe;
   readonly onSelect: (jobId: string | undefined) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { client, rootSessionId, probe, onSelect } = props;
   const [filter, setFilter] = useState<TaskOwnerFilter>(() =>
     defaultFilter(probe),
@@ -180,7 +182,7 @@ export function BackgroundTasksPage(props: {
     setCancelError(undefined);
     if (!client.stopShellJob) {
       release(row.jobId);
-      setCancelError("Background tasks are unavailable");
+      setCancelError(t("panel.tasks.unavailable"));
       return;
     }
     client
@@ -205,12 +207,12 @@ export function BackgroundTasksPage(props: {
             new Map(current).set(row.jobId, refusal),
           );
         } else if (code === "SHELL_JOB_CLEANUP_BUSY")
-          setCancelError("ohbaby is already cleaning up this task.");
+          setCancelError(t("panel.tasks.cleaning"));
         else if (isTimeout(error)) {
           // The list may have seen the task end meanwhile; then there is
           // nothing to try again.
           if (cancellingRef.current.has(row.jobId))
-            setCancelError("System didn't respond to Cancel. Try again.");
+            setCancelError(t("panel.tasks.cancelError"));
         } else if (code !== "SESSION_SCOPE_CHANGED")
           setCancelError(
             error instanceof Error ? error.message : String(error),
@@ -229,7 +231,7 @@ export function BackgroundTasksPage(props: {
     if (abandoning) return;
     setCancelError(undefined);
     if (!client.abandonShellJob) {
-      setCancelError("Background tasks are unavailable");
+      setCancelError(t("panel.tasks.unavailable"));
       return;
     }
     setAbandoning(row.jobId);
@@ -248,11 +250,8 @@ export function BackgroundTasksPage(props: {
       .catch((error: unknown) => {
         const code = errorCode(error);
         if (code === "SHELL_JOB_ABANDON_NOT_ALLOWED")
-          setCancelError(
-            "This task can't be released yet. Restart ohbaby, then try again.",
-          );
-        else if (isTimeout(error))
-          setCancelError("System didn't respond. Try again.");
+          setCancelError(t("panel.tasks.releaseError"));
+        else if (isTimeout(error)) setCancelError(t("panel.tasks.noResponse"));
         else if (code !== "SESSION_SCOPE_CHANGED")
           setCancelError(
             error instanceof Error ? error.message : String(error),

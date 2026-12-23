@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import { Spinner } from "../shared/Spinner.js";
 import {
@@ -18,19 +19,21 @@ export function SidePanelLauncher(props: {
   readonly unavailable: (kind: LaunchableKind) => string | undefined;
   readonly onOpen: (kind: LaunchableKind) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { creating } = props;
   return (
     <div className="ohb-side-panel-launcher">
       <div className="ohb-side-panel-launcher-grid">
         {props.kinds.map((kind) => {
-          const { title, description, icon: Icon } = SIDE_PAGES[kind];
+          const { titleKey, descriptionKey, icon: Icon } = SIDE_PAGES[kind];
+          const title = t(titleKey);
           const reason = props.unavailable(kind);
           const busy = kind === creating;
           return (
             <button
               key={kind}
               type="button"
-              title={reason ?? description}
+              title={reason ?? t(descriptionKey)}
               // The busy tile stays enabled, so it keeps the focus.
               aria-busy={busy || undefined}
               disabled={
@@ -42,7 +45,9 @@ export function SidePanelLauncher(props: {
             >
               <span className="ohb-side-panel-launcher-top">
                 <Icon aria-hidden="true" size={18} strokeWidth={1.75} />
-                {busy ? <Spinner label={`Opening ${title}`} /> : null}
+                {busy ? (
+                  <Spinner label={t("panel.opening", { name: title })} />
+                ) : null}
               </span>
               <span>{title}</span>
             </button>

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { MoreHorizontal, Pin, Server } from "lucide-react";
 import { normalizeSessionTitle, SESSION_TITLE_MAX_LENGTH } from "ohbaby-sdk";
 import {
@@ -46,7 +47,8 @@ export function SessionRow(props: {
     trigger: HTMLButtonElement,
   ) => void;
 }): ReactElement {
-  const title = props.session.title.trim() || "Untitled session";
+  const { t } = useI18n();
+  const title = props.session.title.trim() || t("sidebar.untitled");
   const mainRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLElement>(null);
@@ -146,22 +148,30 @@ export function SessionRow(props: {
   };
   const lead = props.moving ? (
     <span className="ohb-session-lead">
-      <Spinner size={11} label="Moving chat" />
+      <Spinner size={11} label={t("sidebar.moving")} />
     </span>
   ) : props.session.activity === "running" ? (
-    <span className="ohb-session-lead" role="status" aria-label="Running">
+    <span
+      className="ohb-session-lead"
+      role="status"
+      aria-label={t("panel.running")}
+    >
       <ActivityMark motion="running" />
     </span>
   ) : props.session.activity === "awaiting" ? (
     <span
       className="ohb-session-lead"
       role="status"
-      aria-label="Waiting for approval"
+      aria-label={t("panel.approval")}
     >
       <span className="ohb-session-awaiting" aria-hidden="true" />
     </span>
   ) : props.session.activity === "unread" ? (
-    <span className="ohb-session-lead" role="status" aria-label="New reply">
+    <span
+      className="ohb-session-lead"
+      role="status"
+      aria-label={t("sidebar.newReply")}
+    >
       <span className="ohb-session-unread" aria-hidden="true" />
     </span>
   ) : null;
@@ -226,7 +236,7 @@ export function SessionRow(props: {
             className="ohb-session-main"
             disabled={props.disabled || props.moving}
             aria-current={props.active ? "page" : undefined}
-            aria-label={`Select ${title}`}
+            aria-label={t("sidebar.select", { name: title })}
             onClick={props.onSelect}
             onDoubleClick={() => {
               if (!props.disabled && !props.moving) props.onRenameStart();
@@ -239,7 +249,9 @@ export function SessionRow(props: {
                 <span
                   className="ohb-session-device"
                   role="img"
-                  aria-label={`On ${props.session.remote.label}`}
+                  aria-label={t("sidebar.device", {
+                    name: props.session.remote.label,
+                  })}
                   title={`${props.session.remote.label}\n${props.session.remote.path}`}
                 >
                   <Server aria-hidden="true" size={12} />
@@ -256,8 +268,8 @@ export function SessionRow(props: {
               <button
                 className="ohb-session-pin"
                 type="button"
-                aria-label={`Unpin ${title}`}
-                title="Unpin"
+                aria-label={t("sidebar.unpinChat", { name: title })}
+                title={t("sidebar.unpin")}
                 disabled={props.disabled || props.moving}
                 onClick={() => {
                   props.onUnpin(mainRef.current);
@@ -274,7 +286,7 @@ export function SessionRow(props: {
             <button
               ref={actionsRef}
               className="ohb-session-actions"
-              aria-label={`Actions for ${title}`}
+              aria-label={t("sidebar.actions", { name: title })}
               aria-haspopup="menu"
               aria-expanded={props.menuOpen}
               disabled={props.disabled || props.moving}
@@ -300,6 +312,7 @@ function SessionRenameInput(props: {
   readonly initial: string;
   readonly onDone: (title: string | null, viaKey: boolean) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const ref = useRef<HTMLInputElement>(null);
   // What the input started with; the row's title may change while editing.
   const [initial] = useState(props.initial);
@@ -333,7 +346,7 @@ function SessionRenameInput(props: {
     <input
       ref={ref}
       className="ohb-session-rename"
-      aria-label="Rename chat"
+      aria-label={t("sidebar.rename")}
       autoComplete="off"
       spellCheck={false}
       maxLength={SESSION_TITLE_MAX_LENGTH}

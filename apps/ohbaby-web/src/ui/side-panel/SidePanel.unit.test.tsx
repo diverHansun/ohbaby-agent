@@ -2,6 +2,11 @@
 import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import {
+  initializeLanguage,
+  LanguageProvider,
+  useI18n,
+} from "../../i18n/index.js";
 import { SidePanel } from "./SidePanel.js";
 import type { SidePageKind } from "./side-pages.js";
 import { type SidePanelControls, useSidePanel } from "./use-side-panel.js";
@@ -151,6 +156,51 @@ it("shows the launcher without a tab, listing only working pages", () => {
   expect(element.querySelector('[data-testid="page"]')?.textContent).toBe(
     "subagents:list",
   );
+});
+
+it("translates the open tabs and launcher without replacing the active tab", () => {
+  function SwitchLanguage(): ReactElement {
+    const { setPreference } = useI18n();
+    return (
+      <button
+        onClick={() => {
+          setPreference("zh-Hans");
+        }}
+      >
+        简体中文
+      </button>
+    );
+  }
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  try {
+    act(() => {
+      root.render(
+        <LanguageProvider>
+          <SwitchLanguage />
+          <Harness rootSessionId="root" />
+        </LanguageProvider>,
+      );
+    });
+    act(() => {
+      controls?.openPage("files");
+      controls?.openPage("newTab");
+    });
+    const selected = controls?.state.activeTabId;
+    expect(tabTitles(element)).toEqual(["Files", "New tab"]);
+    click(button(element, "简体中文"));
+    expect(tabTitles(element)).toEqual(["文件", "新建标签页"]);
+    expect(tile(element, "终端")?.title).toBe("在此工作区运行命令");
+    expect(controls?.state.activeTabId).toBe(selected);
+  } finally {
+    act(() => {
+      root.unmount();
+    });
+    element.remove();
+    localStorage.clear();
+    initializeLanguage();
+  }
 });
 
 it("opens a New tab at once and replaces it in place with the picked page", async () => {

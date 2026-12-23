@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import type {
@@ -13,8 +14,6 @@ type SideChatState = SidePageStates["sideChat"];
 function sameSideChat(left: SideChatState, right: SideChatState): boolean {
   return left.entry.sideChatId === right.entry.sideChatId;
 }
-
-export const SIDE_CHAT_NOT_STARTED = "Send a message first";
 
 /**
  * Side chat tabs and their clients (side chat 02 Stage 2). A tab opens only
@@ -45,6 +44,7 @@ export function useSideChats(input: {
   /** Quotes into the side chat on screen, else into a new one; never sends. */
   readonly quote: (selection: string) => void;
 } {
+  const { t } = useI18n();
   const { runtime, mainSessionId, onError } = input;
   const { addTabs, updateTabs } = input.panel;
   const shownMain = useRef(mainSessionId);
@@ -196,7 +196,7 @@ export function useSideChats(input: {
     unavailable:
       mainSessionId !== undefined && input.started
         ? undefined
-        : SIDE_CHAT_NOT_STARTED,
+        : t("sideChat.start"),
     connection: (sideChatId) => connections.current.get(sideChatId),
     open: (replaceId): void => {
       void openOne(replaceId);
