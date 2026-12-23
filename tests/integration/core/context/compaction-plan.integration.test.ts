@@ -1,3 +1,4 @@
+import { createContextManager as createUnboundManager } from "../../../../packages/ohbaby-agent/src/core/context/context-manager.js";
 import { estimatePreparedRequestHeuristic } from "../../../../packages/ohbaby-agent/src/core/context/token-estimation.js";
 import {
   createTestContextManager as createContextManager,
@@ -809,7 +810,7 @@ describe("compaction candidate plan", () => {
   );
 
   it.each(scopedEntries)(
-    "trims only older groups for summary capacity and persists exact omitted part IDs [$entry, scope=$scope]",
+    "detaches retained groups before trimming older groups for summary capacity and persists exact omitted part IDs [$entry, scope=$scope]",
     async ({ entry, scope }) => {
       const f = await fixture(43000, Array<number>(8).fill(6000), 0, scope);
       await f.append("inherited constraint", true);
@@ -820,13 +821,14 @@ describe("compaction candidate plan", () => {
       const sent = JSON.stringify(f.requests[0]);
       expect(sent).toContain("inherited constraint");
       // The fixed prompt and reservation leave room for five complete 6K
-      // groups. The oldest three cannot fit with the inherited checkpoint.
+      // groups. The last group is kept verbatim, so only two are omitted.
+      const read = [...before.slice(2, 7), ...before.slice(8)];
       const omitted = before
-        .slice(0, 3)
+        .slice(0, 2)
         .flatMap((message) => message.parts.map((part) => part.id));
-      for (const message of before.slice(0, 3))
+      for (const message of [...before.slice(0, 2), before[7]])
         expect(sent).not.toContain((message.parts[0] as { text: string }).text);
-      for (const message of before.slice(3))
+      for (const message of read)
         expect(sent).toContain((message.parts[0] as { text: string }).text);
       const history = await f.history();
       const summary = history
@@ -841,7 +843,7 @@ describe("compaction candidate plan", () => {
           omissionReason: "summary-capacity",
           keptIds: before.slice(7, 8).map((message) => message.info.id),
           readIds: expect.arrayContaining(
-            before.slice(3).map((message) => message.info.id),
+            read.map((message) => message.info.id),
           ) as unknown,
         },
       });
@@ -1003,18 +1005,259 @@ describe("compaction candidate plan", () => {
     );
   });
 
-  it("removes enough whole groups for the provider's reported overflow in the remaining attempt", async () => {
+  it.each([13000, 25000])(
+    "uses the provider deficit of %i to detach retained groups before omitting any history",
+    async (gap) => {
+      const f = await fixture();
+      f.generate.mockRejectedValueOnce(
+        new Error(
+          `This model's maximum context length is ${String(57000 - gap)} tokens. However, you requested 57000 tokens.`,
+        ),
+      );
+      const result = await f.manager.compact("s", input);
+      expect(result.status).toBe("compacted");
+      expect(f.generate).toHaveBeenCalledTimes(2);
+      const sent = JSON.stringify(f.generate.mock.calls[1][0].request.messages);
+      expect(sent).toContain("Recent messages will follow");
+      expect(sent).not.toContain("5:" + "x".repeat(6000));
+      expect(sent).toContain("2:" + "x".repeat(6000));
+      expect(sent.includes("0:" + "x".repeat(6000))).toBe(gap === 13000);
+      expect(result.omittedParts ?? 0).toBe(gap === 13000 ? 0 : 2);
+    },
+  );
+
+  it.each([
+    "your messages resulted in 52500 tokens",
+    "you requested 52500 tokens in the messages",
+  ])("does not subtract output twice when %s", async (detail) => {
     const f = await fixture();
     f.generate.mockRejectedValueOnce(
       new Error(
-        "This model's maximum context length is 128000 tokens. However, you requested 141000 tokens.",
+        `This model's maximum context length is 35500 tokens. However, ${detail}.`,
       ),
     );
-    expect((await f.manager.compact("s", input)).status).toBe("compacted");
+    const result = await f.manager.compact("s", input);
+    expect(result.status).toBe("compacted");
     expect(f.generate).toHaveBeenCalledTimes(2);
-    const sent = JSON.stringify(f.generate.mock.calls[1][0].request.messages);
-    expect(sent).not.toContain("2:" + "x".repeat(6000));
-    expect(sent).toContain("3:" + "x".repeat(6000));
+    expect(result.omittedParts).toBe(0);
+  });
+
+  it("releases a raw compaction floor when history grows under a lower calibration", async () => {
+    const f = await fixture(128000, [6000, 23000]);
+    const ordinary = { ...input, force: false };
+    const initial = await f.manager.prepareStep(ordinary);
+    f.manager.updateCalibrationFactor("s", 20, initial.sentHeuristic);
+    f.setWindow(32000);
+    const first = await f.manager.compact("s", input);
+    expect(first.status).toBe("compacted");
+    const after = await f.manager.prepareStep(ordinary);
+    expect(after.compaction).toBeUndefined();
+    f.manager.updateCalibrationFactor("s", 11000, after.sentHeuristic);
+    for (let i = 0; i < 2; i++) await f.append("y".repeat(5500));
+    const next = await f.manager.prepareStep(ordinary);
+    expect(next.compaction?.status).toBe("compacted");
+    expect(next.compaction?.usageBefore.currentTokens).toBeLessThan(
+      first.usageAfter.currentTokens,
+    );
+  });
+
+  it("shrinks in a batch when the provider gives no deficit and the retained group is tiny", async () => {
+    const f = await fixture(128000, [6000, 6000, 6000, 6000, 21000, 20]);
+    f.generate.mockRejectedValueOnce(new Error("context length exceeded"));
+    const result = await f.manager.compact("s", input);
+    expect(result.status).toBe("compacted");
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(result.omittedParts).toBe(2);
+    expect(JSON.stringify(f.requests[0])).toContain("4:" + "x".repeat(21000));
+  });
+
+  it("retries a smaller request even when the last source group prevents a full batch reduction", async () => {
+    const f = await fixture(128000, [100, 45000, 1000]);
+    f.generate.mockRejectedValueOnce(new Error("context length exceeded"));
+    const result = await f.manager.compact("s", input);
+    expect(result.status).toBe("compacted");
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(f.requests[0])).toContain("1:" + "x".repeat(45000));
+  });
+
+  it("converts a provider token deficit into local units before omitting history", async () => {
+    const f = await fixture();
+    f.generate.mockRejectedValueOnce(
+      new Error("prompt is too long: 124000 tokens > 100000"),
+    );
+    const result = await f.manager.compact("s", input);
+    expect(result.status).toBe("compacted");
+    expect(result.omittedParts ?? 0).toBe(0);
+    expect(JSON.stringify(f.requests[0])).toContain("0:" + "x".repeat(6000));
+  });
+
+  it("rechecks a manual cut before rewriting a checkpoint with older user quotes", async () => {
+    const f = await fixture(128000, []);
+    await addUser(f, "Keep this requirement");
+    for (let i = 0; i < 8; i++) await f.append("a".repeat(6000));
+    expect((await f.manager.compact("s", input)).status).toBe("compacted");
+    const first = (await f.history())
+      .flatMap((m) => m.parts)
+      .find(isContextSummaryPart);
+    expect(first?.metadata?.userTrail).toBeDefined();
+    for (let i = 0; i < 4; i++) await f.append("b".repeat(6000));
+    const step = await f.manager.prepareStep({ ...input, force: false });
+    f.manager.updateCalibrationFactor("s", 20, step.sentHeuristic);
+    const result = await f.manager.compact("s", {
+      ...input,
+      instructions: "Keep the requirement",
+    });
+    expect(result.status).toBe("compacted");
+    expect(result.usageBefore.currentTokens).toBe(step.sentHeuristic);
+    expect(f.generate).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves history intact when the only source group cannot fit", async () => {
+    const f = await fixture(43000, [49000, 2000]);
+    const before = await f.history();
+    expect((await f.manager.compact("s", input)).status).toBe("failed");
+    expect(f.generate).not.toHaveBeenCalled();
+    expect(await f.history()).toEqual(before);
+  });
+
+  it.each([true, false])(
+    "rechecks a manual too-short decision with raw usage (long=$0)",
+    async (long) => {
+      const f = await fixture(
+        128000,
+        long ? Array<number>(8).fill(6000) : [100, 100],
+      );
+      const step = await f.manager.prepareStep({ ...input, force: false });
+      f.manager.updateCalibrationFactor("s", 20, step.sentHeuristic);
+      const result = await f.manager.compact("s", input);
+      expect(result.status).toBe(long ? "compacted" : "not-needed");
+      if (long) {
+        expect(result.usageBefore.currentTokens).toBe(step.sentHeuristic);
+        expect(result.usageAfter.currentTokens).toBeLessThan(
+          step.sentHeuristic,
+        );
+        expect((await f.manager.compact("s", input)).status).toBe("not-needed");
+      }
+      expect(f.generate).toHaveBeenCalledTimes(long ? 1 : 0);
+    },
+  );
+
+  it.each([
+    { window: 56000, autoSkipped: true, guard: true, runId: "r" },
+    { window: 128000, autoSkipped: true, guard: false, runId: "r" },
+    { window: 56000, autoSkipped: false, guard: false, runId: "r" },
+    { window: 56000, autoSkipped: true, guard: false, runId: undefined },
+    { window: 56000, autoSkipped: undefined, guard: false, runId: "r" },
+  ])(
+    "guards only a confirmed missed trigger within the same run ($window, $autoSkipped, $runId)",
+    async ({ window, autoSkipped, guard, runId }) => {
+      const f = await fixture();
+      const ordinary = { ...input, runId, force: false };
+      const original = await f.manager.prepareStep(ordinary);
+      f.manager.updateCalibrationFactor("s", 20, original.sentHeuristic);
+      f.setWindow(window);
+      const missed = await f.manager.prepareStep(ordinary);
+      expect(missed.compaction).toBeUndefined();
+      const recovered = await f.manager.prepareStep({
+        ...input,
+        runId,
+        overflowRecovery:
+          autoSkipped === undefined ? undefined : { autoSkipped },
+      });
+      expect(recovered.compaction?.status).toBe("compacted");
+      expect(recovered.compaction?.usageBefore.currentTokens).toBe(
+        original.sentHeuristic,
+      );
+      f.manager.updateCalibrationFactor("s", 20, recovered.sentHeuristic);
+      const next = await f.manager.prepareStep(ordinary);
+      expect(next.usage.currentTokens).toBe(guard ? next.sentHeuristic : 20);
+      expect(
+        (await f.manager.prepareStep({ ...ordinary, runId: "next" })).usage
+          .currentTokens,
+      ).toBe(20);
+    },
+  );
+
+  it("keeps the corrected failure usage but rolls back the rejected summary and run guard", async () => {
+    const f = await fixture();
+    const ordinary = { ...input, force: false, runId: "r" };
+    const original = await f.manager.prepareStep(ordinary);
+    f.manager.updateCalibrationFactor("s", 20, original.sentHeuristic);
+    f.setWindow(43000);
+    const before = await f.history();
+    f.generate.mockRejectedValue(new Error("context length exceeded"));
+    const failed = await f.manager.prepareStep({
+      ...input,
+      runId: "r",
+      overflowRecovery: { autoSkipped: true },
+    });
+    expect(failed.compaction?.status).toBe("failed");
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(failed.usage.currentTokens).toBe(original.sentHeuristic);
+    expect(await f.history()).toEqual(before);
+    expect((await f.manager.prepareStep(ordinary)).usage.currentTokens).toBe(
+      20,
+    );
+  });
+
+  it("isolates a missed trigger by scope and drops the guard on model switch", async () => {
+    const f = await fixture(128000, []);
+    const manager = createUnboundManager({
+      bus: f.bus,
+      messageManager: f.messages,
+      systemPromptProvider: { build: () => Promise.resolve("SYSTEM") },
+    });
+    const model = {
+      entryId: "a",
+      tokenCounter: {
+        ...createHeuristicTokenCounter({ defaultLimit: 56000 }),
+        estimateTokens: (text: string): number => text.length,
+      },
+      summaryClient: { generateSummary: f.generate },
+    };
+    const main = { ...input, runId: "r", force: false, runModel: model };
+    await manager.prepareStep(main);
+    for (let i = 0; i < 8; i++) await f.append("x".repeat(6000));
+    manager.updateCalibrationFactor("s", 20, 50000, undefined, model);
+    const recovered = await manager.prepareStep({
+      ...main,
+      force: true,
+      overflowRecovery: { autoSkipped: true },
+    });
+    expect(recovered.compaction?.status).toBe("compacted");
+    manager.updateCalibrationFactor(
+      "s",
+      20,
+      recovered.sentHeuristic,
+      undefined,
+      model,
+    );
+    const child = { ...main, contextScopeId: "child", isSubagent: true };
+    const first = await manager.prepareStep(child);
+    manager.updateCalibrationFactor(
+      "s",
+      1,
+      first.sentHeuristic,
+      "child",
+      model,
+    );
+    expect((await manager.prepareStep(child)).usage.currentTokens).toBe(1);
+    expect((await manager.prepareStep(main)).usage.currentTokens).toBe(
+      recovered.sentHeuristic,
+    );
+    await manager.prepareStep({
+      ...main,
+      runModel: { ...model, entryId: "b" },
+    });
+    const back = await manager.prepareStep(main);
+    manager.updateCalibrationFactor(
+      "s",
+      20,
+      back.sentHeuristic,
+      undefined,
+      model,
+    );
+    expect((await manager.prepareStep(main)).usage.currentTokens).toBe(20);
   });
 
   it.each(
@@ -1156,7 +1399,7 @@ describe("compaction candidate plan", () => {
   );
 
   it("protects unfinished non-native tools before newer messages", async () => {
-    const f = await fixture(128000, [30000, 500, 30000]);
+    const f = await fixture(56000, [30000, 500, 30000]);
     const pending = (await f.messages.listBySession("s"))[1];
     await f.messages.appendPart(pending.info.id, {
       type: "tool",

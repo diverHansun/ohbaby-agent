@@ -373,7 +373,7 @@ it("fits a full-target summary across repeated 32K compactions", async () => {
   }
 });
 
-it("records exact omissions after a 20K tool result crosses the 128K trigger", async () => {
+it("keeps a 20K tool result verbatim without omitting older history at the 128K trigger", async () => {
   const f = await conversation(128000);
   for (let turn = 1; turn <= 33; turn++)
     expect(await f.send()).toMatchObject({ status: "succeeded" });
@@ -397,19 +397,11 @@ it("records exact omissions after a 20K tool result crosses the 128K trigger", a
   expect(await f.send()).toMatchObject({ status: "succeeded" });
   const history = await f.messages.listBySession(f.sessionId);
   const summary = history.flatMap((m) => m.parts).find(isContextSummaryPart);
-  const omitted = summary?.metadata?.omittedPartIds;
-  expect(Array.isArray(omitted)).toBe(true);
-  if (!Array.isArray(omitted)) throw new Error("Missing omission metadata");
-  expect(omitted.length).toBeGreaterThan(0);
-  expect(f.checkpoints).toMatchObject([{ turn: 34, omitted: omitted.length }]);
-  for (const id of omitted) {
-    const source = original.flatMap((m) => m.parts).find((p) => p.id === id);
-    if (!source) throw new Error("Omitted part is missing from source history");
-    const stored = history.flatMap((m) => m.parts).find((p) => p.id === id);
-    expect(stored?.time?.compacted).toEqual(expect.any(Number));
-    expect({ ...stored, time: source.time }).toEqual({
-      ...source,
-      time: source.time,
-    });
-  }
+  expect(summary?.metadata?.omittedPartIds).toEqual([]);
+  expect(summary?.metadata?.readIds).not.toContain(owner.id);
+  expect(summary?.metadata?.keptIds).toContain(owner.id);
+  expect(f.checkpoints).toMatchObject([{ turn: 34, omitted: 0 }]);
+  expect(history.find((m) => m.info.id === owner.id)).toEqual(
+    original.find((m) => m.info.id === owner.id),
+  );
 });

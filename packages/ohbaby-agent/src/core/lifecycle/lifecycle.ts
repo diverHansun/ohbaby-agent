@@ -929,7 +929,14 @@ export class Lifecycle {
             const retryPrepared = yield* this.prepareStepWithProgress({
               ...stepInput,
               reminderAnchorId: retryMessageId,
-              ...(recoverOverflow ? { force: true } : {}),
+              ...(recoverOverflow
+                ? {
+                    force: true,
+                    overflowRecovery: {
+                      autoSkipped: prepared.compaction === undefined,
+                    },
+                  }
+                : {}),
             });
             // Do not resend the rejected media if a custom context still includes it.
             if (

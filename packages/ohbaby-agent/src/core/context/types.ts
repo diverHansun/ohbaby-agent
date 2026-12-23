@@ -242,6 +242,8 @@ export interface PrepareStepInput {
   readonly tools: readonly ModelToolDefinition[] | undefined;
   readonly isSubagent?: boolean;
   readonly force?: boolean;
+  /** The provider rejected the preceding ordinary request before producing a reply. */
+  readonly overflowRecovery?: { readonly autoSkipped: boolean };
 }
 
 export interface PreparedStep {

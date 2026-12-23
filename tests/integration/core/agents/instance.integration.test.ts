@@ -69,19 +69,22 @@ function providerStream(
   })();
 }
 
-function toolCallStep(index: number): InterfaceProviderStreamEvent {
+function toolCallStep(
+  index: number,
+  inputTokens: number,
+): InterfaceProviderStreamEvent {
   return {
     finishReason: "tool_calls",
     tokenUsage: {
       inputBreakdown: {
-        cacheRead: Math.max(0, index - 1),
+        cacheRead: inputTokens - 2,
         cacheWrite: 0,
         observed: { cacheRead: true, cacheWrite: false },
         uncached: 2,
       },
-      inputTokens: Math.max(0, index - 1) + 2,
+      inputTokens,
       outputTokens: 1,
-      totalTokens: Math.max(0, index - 1) + 3,
+      totalTokens: inputTokens + 1,
     },
     toolCallDeltas: [
       {
@@ -97,6 +100,8 @@ function toolCallStep(index: number): InterfaceProviderStreamEvent {
 function createLongTaskLLMClient(input: {
   readonly requests: InterfaceProviderRequest[];
   readonly toolSteps: number;
+  readonly underreport?: boolean;
+  readonly onOverflow?: () => void;
 }): LLMClientInstance<FakeSdkClient> {
   let nextStep = 0;
   return {
@@ -107,10 +112,21 @@ function createLongTaskLLMClient(input: {
       streamResponse(
         request: InterfaceProviderRequest,
       ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> {
+        const size = JSON.stringify(request.messages).length;
+        if (size > 64000) {
+          input.onOverflow?.();
+          throw Object.assign(new Error("context length exceeded"), {
+            code: "context_length_exceeded",
+            status: 400,
+          });
+        }
+        const inputTokens = input.underreport ? nextStep + 2 : size;
         input.requests.push(request);
         nextStep += 1;
         if (nextStep <= input.toolSteps) {
-          return Promise.resolve(providerStream([toolCallStep(nextStep)]));
+          return Promise.resolve(
+            providerStream([toolCallStep(nextStep, inputTokens)]),
+          );
         }
         return Promise.resolve(
           providerStream([
@@ -119,14 +135,14 @@ function createLongTaskLLMClient(input: {
               textDelta: "long subagent complete",
               tokenUsage: {
                 inputBreakdown: {
-                  cacheRead: input.toolSteps,
+                  cacheRead: inputTokens - 2,
                   cacheWrite: 0,
                   observed: { cacheRead: true, cacheWrite: false },
                   uncached: 2,
                 },
-                inputTokens: input.toolSteps + 2,
+                inputTokens,
                 outputTokens: 2,
-                totalTokens: input.toolSteps + 4,
+                totalTokens: inputTokens + 2,
               },
             },
           ]),
@@ -368,10 +384,10 @@ function sandboxManager(): SandboxManager {
 function instrumentContextManager(manager: ContextManager): {
   readonly manager: ContextManager;
   readonly prepareCalls: number[];
-  readonly successfulReductionStatuses: string[];
+  readonly compactionStatuses: string[];
 } {
   const prepareCalls: number[] = [];
-  const successfulReductionStatuses: string[] = [];
+  const compactionStatuses: string[] = [];
   const originalPrepare = manager.prepareStep.bind(manager);
   return {
     manager: {
@@ -379,14 +395,14 @@ function instrumentContextManager(manager: ContextManager): {
       async prepareStep(input): Promise<PreparedStep> {
         prepareCalls.push(prepareCalls.length + 1);
         const prepared = await originalPrepare(input);
-        if (prepared.compaction?.status === "compacted") {
-          successfulReductionStatuses.push(prepared.compaction.status);
+        if (prepared.compaction) {
+          compactionStatuses.push(prepared.compaction.status);
         }
         return prepared;
       },
     },
     prepareCalls,
-    successfulReductionStatuses,
+    compactionStatuses,
   };
 }
 
@@ -505,18 +521,40 @@ describe("AgentInstance long task integration", () => {
     });
   });
 
-  it("runs 50+ subagent tool steps through repeated prepareStep and compaction", async () => {
+  it("runs 50+ subagent tool steps through repeated prepareStep and compaction", () =>
+    runLongTask("sub", false));
+  it("runs 50+ primary tool steps through repeated prepareStep and compaction", () =>
+    runLongTask("primary", false));
+  it.each(["primary", "sub"] as const)(
+    "recovers once and keeps compacting a %s run despite low usage",
+    (type) => runLongTask(type, true),
+  );
+
+  async function runLongTask(
+    type: "primary" | "sub",
+    underreport: boolean,
+  ): Promise<void> {
+    const toolSteps = underreport ? 110 : 51;
+    const contextScopeId = type === "sub" ? "subagent_ac6" : undefined;
+    let overflows = 0;
     const bus = createBus();
     const messageManager = createMessageManager({
       bus,
       store: createInMemoryMessageStore(),
     });
     const requests: InterfaceProviderRequest[] = [];
-    const llmClient = createLongTaskLLMClient({ requests, toolSteps: 51 });
+    const llmClient = createLongTaskLLMClient({
+      requests,
+      toolSteps,
+      underreport,
+      onOverflow: () => {
+        overflows++;
+      },
+    });
     const baseContextManager = createContextManager({
       bus,
       compactionThresholds: {
-        summary: 0.45,
+        summary: underreport ? 0.9 : 0.45,
       },
       llmClient: {
         generateSummary: (input) =>
@@ -574,15 +612,15 @@ describe("AgentInstance long task integration", () => {
         toolScheduler: toolScheduler.scheduler,
       },
     }).create({
-      agentName: "explore",
-      contextScopeId: "subagent_ac6",
+      agentName: type === "sub" ? "explore" : "build",
+      contextScopeId,
       instanceId: "subagent_ac6",
-      maxSteps: 60,
+      maxSteps: toolSteps + 9,
       modelId: "fake-model",
-      parentSessionId: "parent_ac6",
+      parentSessionId: type === "sub" ? "parent_ac6" : undefined,
       projectRoot: "/repo",
       sessionId: "child_ac6",
-      type: "sub",
+      type,
     });
 
     const result = await instance.turn({
@@ -596,13 +634,17 @@ describe("AgentInstance long task integration", () => {
       finalOutput: "long subagent complete",
       success: true,
     });
-    expect(context.prepareCalls.length).toBeGreaterThanOrEqual(52);
-    expect(context.successfulReductionStatuses.length).toBeGreaterThanOrEqual(
-      1,
+    expect(overflows).toBe(underreport ? 1 : 0);
+    expect(context.prepareCalls.length).toBeGreaterThanOrEqual(
+      toolSteps + 1 + overflows,
     );
-    expect(context.successfulReductionStatuses).not.toContain("failed");
-    expect(context.successfulReductionStatuses).not.toContain("inflated");
-    expect(requests).toHaveLength(52);
+    expect(
+      context.compactionStatuses.filter((status) => status === "compacted")
+        .length,
+    ).toBeGreaterThanOrEqual(underreport ? 2 : 1);
+    expect(context.compactionStatuses).not.toContain("failed");
+    expect(context.compactionStatuses).not.toContain("inflated");
+    expect(requests).toHaveLength(toolSteps + 1);
     expect(
       new Set(requests.map((request) => request.promptCache.key)).size,
     ).toBe(1);
@@ -610,7 +652,7 @@ describe("AgentInstance long task integration", () => {
       true,
     );
     expect(
-      requests.every((request) => request.contextScopeId === "subagent_ac6"),
+      requests.every((request) => request.contextScopeId === contextScopeId),
     ).toBe(true);
     const runtimeMarker = "Current working directory:";
     expect(JSON.stringify(requests[0])).toContain(runtimeMarker);
@@ -619,9 +661,9 @@ describe("AgentInstance long task integration", () => {
         (request) => JSON.stringify(request).split(runtimeMarker).length <= 2,
       ),
     ).toBe(true);
-    expect(toolScheduler.executedCallIds).toHaveLength(51);
+    expect(toolScheduler.executedCallIds).toHaveLength(toolSteps);
     const scopedMessages = await messageManager.listBySession("child_ac6", {
-      contextScopeId: "subagent_ac6",
+      contextScopeId,
     });
     const toolOutputs = scopedMessages
       .flatMap((message) => message.parts)
@@ -630,9 +672,9 @@ describe("AgentInstance long task integration", () => {
           ? [part.state.output]
           : [],
       );
-    expect(toolOutputs).toHaveLength(51);
+    expect(toolOutputs).toHaveLength(toolSteps);
     expect(toolOutputs[0]).toContain("step=1");
-    expect(toolOutputs.at(-1)).toContain("step=51");
+    expect(toolOutputs.at(-1)).toContain(`step=${String(toolSteps)}`);
     expect(JSON.stringify(scopedMessages)).toContain('"tokenUsage"');
     expect(
       scopedMessages
@@ -643,5 +685,5 @@ describe("AgentInstance long task integration", () => {
             part.metadata?.kind === "model-context:runtime:v1",
         ),
     ).toHaveLength(0);
-  });
+  }
 });

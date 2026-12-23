@@ -42,6 +42,7 @@ import {
   historyGroups,
   compactionBudget,
   type CompactionBudget,
+  type ContextCutPoint,
   getContextUsage,
 } from "./compaction-policy.js";
 import {
@@ -99,6 +100,7 @@ interface MeasurementState {
   estimate?: InputEstimate | null;
   pending?: string;
   compactionFloor?: CompactionFloor;
+  guardedRunId?: string;
 }
 
 function currentInputTokens(
@@ -166,6 +168,7 @@ interface RequestTail {
 }
 
 interface CompactionRequest {
+  readonly guardOnTrigger?: string;
   readonly sentHeuristic: number;
   readonly protectedMessageCount?: number;
   readonly manual?: boolean;
@@ -193,6 +196,7 @@ type AcceptedCompactionRequest = CompactionRequest & {
 };
 
 interface CompactionFloor {
+  readonly sentHeuristic: number;
   readonly tokens: number;
   readonly capacity: string;
 }
@@ -587,6 +591,19 @@ function bindModel(
     };
   }
 
+  function rawUsage(
+    tokens: number,
+    modelId: string,
+    request: PreparedModelRequest,
+  ): ContextUsage {
+    return getContextUsage(
+      tokens,
+      modelId,
+      runModel.tokenCounter,
+      request.settings?.maxTokens,
+    );
+  }
+
   function measureContext(input: {
     readonly messageRanges?: Map<string, { before: number; after: number }>;
     readonly scale?: number;
@@ -767,6 +784,7 @@ function bindModel(
     maxTokens: number,
     bodyTokens: number,
     instructions?: string,
+    detachedRecent = false,
   ): PreparedModelRequest {
     return deepFreeze({
       ...request,
@@ -777,7 +795,11 @@ function bindModel(
         ...request.messages,
         {
           role: "user" as const,
-          content: buildCompressionPrompt(instructions, bodyTokens),
+          content:
+            buildCompressionPrompt(instructions, bodyTokens) +
+            (detachedRecent
+              ? "\nRecent messages will follow this checkpoint verbatim. Summarize the history shown here and defer to later user corrections."
+              : ""),
         },
       ],
     });
@@ -855,6 +877,7 @@ function bindModel(
     history: readonly MessageWithParts[],
     summaryOutput: number,
     bodyTokens: number,
+    detachedRecent: boolean,
   ): PreparedModelRequest {
     const context = { ...req.assembled, history };
     return summaryRequest(
@@ -870,25 +893,32 @@ function bindModel(
       summaryOutput,
       bodyTokens,
       req.instructions,
+      detachedRecent,
     );
+  }
+
+  function summaryCut(
+    req: AcceptedCompactionRequest,
+    keepRecentTokens: number,
+  ): ContextCutPoint {
+    return findCutPoint({
+      history: partitionSummary(req.assembled.history).nonSummary,
+      media: req.assembled.media,
+      keepRecentTokens,
+      modelOrigin: req.assembled.modelOrigin,
+      activeReasoningByMessageId: req.activeReasoningByMessageId,
+      tokenCounter: runModel.tokenCounter,
+    });
   }
 
   async function generateSummaryCandidate(
     req: AcceptedCompactionRequest,
     budget: CompactionBudget,
-    calibration: number,
+    cut: ContextCutPoint,
     keepPreviousTrail: boolean,
   ): Promise<SummaryCandidate> {
     const sourceHistory = structuredClone(req.assembled.history);
     const { summaries, nonSummary } = partitionSummary(sourceHistory);
-    const cut = findCutPoint({
-      history: nonSummary,
-      media: req.assembled.media,
-      keepRecentTokens: budget.keepRecent / calibration,
-      modelOrigin: req.assembled.modelOrigin,
-      activeReasoningByMessageId: req.activeReasoningByMessageId,
-      tokenCounter: runModel.tokenCounter,
-    });
     const hasOldTrail = summaries.some(
       (message) => !!summaryUserTrailText(message),
     );
@@ -956,6 +986,7 @@ function bindModel(
       };
     };
     let readHistory = sourceHistory;
+    let detachedRecent = false;
     let releasedOldTrail = false;
     let preparedRequest = req.request;
     const omittedPartIds: string[] = [];
@@ -978,6 +1009,7 @@ function bindModel(
               readHistory,
               budget.summaryOutput,
               bodyTokens,
+              detachedRecent,
             );
       return true;
     };
@@ -1005,7 +1037,42 @@ function bindModel(
         : anthropicGap
           ? Number(anthropicGap[1]) - Number(anthropicGap[2])
           : 0;
-      gap = Math.max(1, gap, reportedGap);
+      if (reportedGap > 0) {
+        const total = Number(openaiGap?.[2] ?? anthropicGap?.[1]);
+        // Some providers report message tokens alone, others include reserved output.
+        const messages = /(\d+) (?:tokens )?in (?:the )?messages/iu.exec(
+          message,
+        );
+        const inputTokens = messages
+          ? Number(messages[1])
+          : openaiGap &&
+              /requested/iu.test(openaiGap[0]) &&
+              total > budget.summaryOutput
+            ? total - budget.summaryOutput
+            : total;
+        gap = Math.max(
+          gap,
+          Math.ceil(
+            (reportedGap * usage.currentTokens) / Math.max(1, inputTokens),
+          ),
+        );
+      } else if (providerOverflow !== undefined) {
+        // Only one retry remains. Without a reported deficit, shrink in a batch.
+        gap = Math.max(1, gap, Math.ceil(usage.currentTokens / 5));
+      }
+      const target = usage.currentTokens - gap;
+      const remainingGap = (): number =>
+        measureUsage(preparedRequest, req, budget.summaryOutput).usage
+          .currentTokens - target;
+      // findCutPoint already keeps whole groups and unfinished dependencies
+      // together. Detach the entire suffix only from the summary request.
+      if (!detachedRecent && kept.size && historyToCompress.length) {
+        detachedRecent = true;
+        readHistory = historyToCompress;
+        if (!prepare()) return false;
+        gap = remainingGap();
+        if (gap <= 0) return true;
+      }
       // Release archived quotes on the request copy before dropping any source group.
       if (hasOldTrail && !releasedOldTrail) {
         releasedOldTrail = true;
@@ -1025,12 +1092,7 @@ function bindModel(
             : message,
         );
         if (!prepare()) return false;
-        const reduced = measureUsage(
-          preparedRequest,
-          req,
-          budget.summaryOutput,
-        ).usage;
-        gap -= usage.currentTokens - reduced.currentTokens;
+        gap = remainingGap();
         if (gap <= 0) return true;
       }
       const read = new Set(readHistory.map((message) => message.info.id));
@@ -1041,6 +1103,8 @@ function bindModel(
       );
       const removed = new Set<string>();
       let removedTokens = 0;
+      // Never replace all history with a summary of only the instructions.
+      if (!summaries.length) removable.pop();
       for (const group of removable) {
         for (const message of group) {
           removed.add(message.info.id);
@@ -1053,20 +1117,28 @@ function bindModel(
             req.assembled.modelOrigin,
             req.activeReasoningByMessageId,
             req.assembled.media,
-          ) * calibration;
-        if (removedTokens >= gap) break;
+          ) * req.scale;
+        if (removedTokens < gap && group !== removable.at(-1)) continue;
+        hostText = summaryHostText(imageSnapshots, omittedPartIds.length);
+        readHistory = readHistory.filter(
+          (message) => !removed.has(message.info.id),
+        );
+        if (!prepare()) return false;
+        // Group estimates may differ slightly from the serialized request.
+        gap = remainingGap();
+        if (gap <= 0) return true;
+        removedTokens = 0;
       }
-      if (removed.size === 0) return false;
-      hostText = summaryHostText(imageSnapshots, omittedPartIds.length);
-      readHistory = readHistory.filter(
-        (message) => !removed.has(message.info.id),
-      );
+      const reduced = measureUsage(
+        preparedRequest,
+        req,
+        budget.summaryOutput,
+      ).usage;
+      // A guessed deficit is a target, not a reason to discard the last safe retry.
       return (
-        prepare() &&
-        fitsRequest(
-          measureUsage(preparedRequest, req, budget.summaryOutput).usage,
-          budget.summaryOutput,
-        )
+        fitsRequest(reduced, budget.summaryOutput) &&
+        reduced.currentTokens < usage.currentTokens &&
+        (reportedGap <= 0 || reduced.currentTokens <= target)
       );
     };
     if (!prepare() || !trimForCapacity())
@@ -1423,6 +1495,7 @@ function bindModel(
     return {
       context,
       usage: measureContext({
+        scale: req.scale,
         requestSettings: req.request.settings,
         inputIds: req.request.inputIds,
         tailDirectives: req.tailDirectives,
@@ -1436,15 +1509,15 @@ function bindModel(
   }
 
   async function runCompactionCore(
-    req: AcceptedCompactionRequest,
+    initial: AcceptedCompactionRequest,
   ): Promise<CompactionOutcome> {
+    let req = initial;
     const { contextLimit: window, safetyMarginTokens: margin = 0 } =
       req.usageBefore;
     const ordinaryOutput =
       req.request.settings?.maxTokens ??
       req.usageBefore.reservedOutputTokens ??
       defaultMaxOutputTokens(window);
-    const calibration = req.scale;
     const fixedTokens = (tailDirectives?: RequestTail): number => {
       const request = assembleModelRequest({
         requestSettings: req.request.settings,
@@ -1453,23 +1526,49 @@ function bindModel(
         isSubagent: req.isSubagent,
         tools: req.tools,
       });
-      return measureUsage(request, req).usage.currentTokens;
+      return estimatePreparedRequestHeuristic(request, runModel.tokenCounter);
     };
-    const fixedWithInput = fixedTokens(req.tailDirectives);
-    const budget = compactionBudget({
-      window,
-      output: ordinaryOutput,
-      margin,
-      fixedWithInput,
-      reasoning: req.request.settings?.reasoning,
-    });
+    const fixedRaw = fixedTokens(req.tailDirectives);
+    const budgetFor = (fixedWithInput: number): CompactionBudget =>
+      compactionBudget({
+        window,
+        output: ordinaryOutput,
+        margin,
+        fixedWithInput,
+        reasoning: req.request.settings?.reasoning,
+      });
+    let fixedWithInput = currentInputTokens(fixedRaw, req);
+    let budget = budgetFor(fixedWithInput);
+    let cut: ContextCutPoint | undefined;
+    // Check the split before deciding whether to rewrite an old checkpoint.
+    // Only override a manual no-op if a complete older group can be retired.
+    if (req.manual && req.force && req.scale < 1) {
+      cut = summaryCut(req, budget.keepRecent / req.scale);
+      if (cut.firstKeptIndex === 0) {
+        const rawBudget = budgetFor(fixedRaw);
+        const rawCut = summaryCut(req, rawBudget.keepRecent);
+        if (rawCut.firstKeptIndex > 0) {
+          req = {
+            ...req,
+            scale: 1,
+            usageBefore: rawUsage(req.sentHeuristic, req.modelId, req.request),
+          };
+          fixedWithInput = fixedRaw;
+          budget = rawBudget;
+          cut = rawCut;
+        }
+      }
+    }
     if (fixedWithInput > budget.ordinaryInputBudget) {
       const protectedCount = req.protectedMessageCount ?? 0;
       const fixed =
         protectedCount && req.tailDirectives
-          ? fixedTokens({
-              messages: req.tailDirectives.messages.slice(protectedCount),
-            })
+          ? currentInputTokens(
+              fixedTokens({
+                messages: req.tailDirectives.messages.slice(protectedCount),
+              }),
+              req,
+            )
           : fixedWithInput;
       if (fixed > budget.ordinaryInputBudget) {
         const tokens = (n: number): string => n.toLocaleString("en-US");
@@ -1517,19 +1616,20 @@ function bindModel(
     ]);
     const state = measurement(key);
     const floor = state.compactionFloor;
+    // A lower provider reading can mask real growth after a raw recovery.
     const floorApplies =
-      !req.force &&
       floor?.capacity === capacity &&
+      req.sentHeuristic <= floor.sentHeuristic &&
       req.usageBefore.currentTokens <= floor.tokens;
-    const rung = floorApplies
+    const automatic = floorApplies
       ? "none"
       : decideCompactionRung({
-          force: req.force,
+          force: false,
           capacityPressure,
           thresholds: compactionThresholds,
           usage: req.usageBefore,
         });
-    if (rung === "none") {
+    if (!req.force && automatic === "none") {
       options.bus.publish(ContextEvent.CompactSkipped, {
         ...scopedEventIdentity(req.sessionId, req.contextScopeId),
         attemptId: req.attemptId,
@@ -1551,8 +1651,7 @@ function bindModel(
       req.manual === true &&
       !req.instructions &&
       !capacityPressure &&
-      floor?.capacity === capacity &&
-      req.usageBefore.currentTokens <= floor.tokens;
+      floorApplies;
     if (budget.error)
       return {
         status: "failed",
@@ -1571,7 +1670,7 @@ function bindModel(
     let candidate = await generateSummaryCandidate(
       req,
       budget,
-      calibration,
+      cut ?? summaryCut(req, budget.keepRecent / req.scale),
       keepPreviousTrail,
     );
     if (req.signal?.aborted) {
@@ -1612,7 +1711,7 @@ function bindModel(
     }
     const measureCandidate = (
       value: CommittableSummaryCandidate,
-    ): ContextUsage => {
+    ): ReturnType<typeof measureContext> => {
       const context = projectSummaryCandidate({
         assembled: req.assembled,
         candidate: value,
@@ -1628,20 +1727,20 @@ function bindModel(
         isSubagent: req.isSubagent,
         modelId: req.modelId,
         tools: req.tools,
-      }).usage;
+      });
     };
     const fitsOrdinary = (usage: ContextUsage): boolean =>
       fitsRequest(usage, ordinaryOutput) &&
       usage.currentTokens < req.usageBefore.currentTokens;
-    let projectedUsage = measureCandidate(candidate);
+    let projected = measureCandidate(candidate);
     if (
       candidate.snapshotWithoutFiles !== undefined &&
-      !fitsOrdinary(projectedUsage)
+      !fitsOrdinary(projected.usage)
     ) {
       candidate = withoutFileList(candidate);
-      projectedUsage = measureCandidate(candidate);
+      projected = measureCandidate(candidate);
     }
-    if (!fitsRequest(projectedUsage, ordinaryOutput)) {
+    if (!fitsRequest(projected.usage, ordinaryOutput)) {
       logUnusedSummaryRequests(candidate.requests, "failed");
       const error =
         "Compacted request exceeds the model input budget with the latest complete group preserved";
@@ -1671,26 +1770,27 @@ function bindModel(
         summaryOverhead -
         budget.lookahead,
     );
-    const remaining = trigger - projectedUsage.currentTokens - budget.lookahead;
+    const remaining =
+      trigger - projected.usage.currentTokens - budget.lookahead;
     const userTrail = selectUserTrail({
       fullHistory: req.assembled.fullHistory ?? req.assembled.history,
       compactedPartSnapshot: candidate.compactedPartSnapshot,
       initiatingUserMessageId: req.assembled.initiatingUserMessageId,
       isSubagent: req.isSubagent,
       estimateTokens: (text) => tokenCount(runModel.tokenCounter, text),
-      budget: Math.floor(Math.min(budget.trailLimit, remaining) / calibration),
+      budget: Math.floor(Math.min(budget.trailLimit, remaining) / req.scale),
     });
     if (userTrail) {
       const withTrail = { ...candidate, userTrail };
-      const usage = measureCandidate(withTrail);
+      const measured = measureCandidate(withTrail);
       // Reuse the already measured plain candidate if the rendered quotes
       // exceed capacity or erase the net savings of this compaction.
-      if (fitsOrdinary(usage)) {
+      if (fitsOrdinary(measured.usage)) {
         candidate = withTrail;
-        projectedUsage = usage;
+        projected = measured;
       }
     }
-    if (projectedUsage.currentTokens >= req.usageBefore.currentTokens) {
+    if (projected.usage.currentTokens >= req.usageBefore.currentTokens) {
       logUnusedSummaryRequests(candidate.requests, "inflated");
       const compression = compressionFromRejectedCandidate(candidate);
       publishCompactSkippedForCompression({
@@ -1718,7 +1818,7 @@ function bindModel(
         },
         candidate,
         req.usageBefore,
-        projectedUsage,
+        projected.usage,
         req.signal,
       );
     } catch (error) {
@@ -1756,7 +1856,13 @@ function bindModel(
     // Only a committed replacement retires the old request and its pending reply.
     delete state.pending;
     state.estimate = { scale: req.scale };
-    state.compactionFloor = { tokens: projectedUsage.currentTokens, capacity };
+    if (req.guardOnTrigger && automatic === "summary")
+      state.guardedRunId = req.guardOnTrigger;
+    state.compactionFloor = {
+      tokens: projected.usage.currentTokens,
+      sentHeuristic: projected.sentHeuristic,
+      capacity,
+    };
     const current = await reloadCompactionState(req);
     return {
       status: "compacted",
@@ -2008,6 +2114,11 @@ function bindModel(
       await collectReminders(input, assembled, date),
     );
     let tailDirectives = requestTail(candidate);
+    const state = measurement(scopedSessionKey(input));
+    if (state.guardedRunId && state.guardedRunId !== input.runId) {
+      delete state.guardedRunId;
+      delete state.compactionFloor;
+    }
     const preparedBefore = measureContext({
       requestSettings: input.requestSettings,
       inputIds: input.inputIds,
@@ -2018,8 +2129,21 @@ function bindModel(
       modelId: input.modelId,
       tools: input.tools,
     });
-    const usageBefore = preparedBefore.usage;
+    const correctUsage =
+      (input.force === true || state.guardedRunId !== undefined) &&
+      preparedBefore.sentHeuristic > preparedBefore.usage.currentTokens;
+    const usageBefore = correctUsage
+      ? rawUsage(
+          preparedBefore.sentHeuristic,
+          input.modelId,
+          preparedBefore.request,
+        )
+      : preparedBefore.usage;
     const outcome = await runCompaction({
+      guardOnTrigger:
+        correctUsage && input.overflowRecovery?.autoSkipped
+          ? input.runId
+          : undefined,
       request: preparedBefore.request,
       sentHeuristic: preparedBefore.sentHeuristic,
       reasoning: input.reasoning,
@@ -2053,6 +2177,7 @@ function bindModel(
         : mapOutcomeToCompactResult(outcome);
     const messageRanges = new Map<string, { before: number; after: number }>();
     const finalMeasurement = measureContext({
+      scale: correctUsage ? 1 : undefined,
       messageRanges,
       requestSettings: input.requestSettings,
       inputIds: input.inputIds,
