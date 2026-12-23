@@ -1,6 +1,6 @@
 # ohbaby v0.1.26 Web 与桌面 App 多语言设计
 
-本次在临时分支实施。合并前按第 6 节验收，保留自动化结果和两项专项审查记录。
+这份设计用于 v0.1.26 发布前的开发和验收。第 6 节列出合并所需的检查。
 
 **翻译 ohbaby 自己的界面文案，运行过程中产生的原始内容保持不变。** 工具卡片有一个明确的例外，`Input`、`Output`、`Execution` 三个标题在所有语言下都保留英文。
 
@@ -58,14 +58,14 @@ Web 和桌面 App 共用主界面。桌面 App 的启动提示、独立更新窗
 
 | 词条键 | 英文 | 简体中文示例 |
 | --- | --- | --- |
-| `workspace.choose` | Choose workspaces | 选择工作区 |
+| `composer.chooseWorkspace` | Choose workspaces | 选择工作区 |
 | `settings.model.thinking` | Thinking | 思考模式 |
 | `conversation.thinking` | Thinking | 思考中 |
-| `settings.addProvider` | Add Provider | 添加 Provider |
+| `settings.models.add` | Add model | 添加模型 |
 
-建议把 Web 多语言模块放在 `apps/ohbaby-web/src/i18n/`，词典放在其下的 `locales/`。桌面端复用这套词典。独立窗口需要的文案随 App 打包，即使 Web 服务未能启动也能显示。
+Web 多语言模块位于 [i18n](../../apps/ohbaby-web/src/i18n/)，八份词典放在 [locales](../../apps/ohbaby-web/src/i18n/locales/)。桌面端复用这套词典。独立窗口需要的文案随 App 打包，即使 Web 服务未能启动也能显示。
 
-公共术语表只维护一份，记录禁止翻译的词、适用场景和容易混淆的推荐译法。实施时可将第 2 节整理为 `docs/i18n/glossary.md`。普通按钮和完整句子只写在词典里。
+[公共术语表](glossary.md)记录禁止翻译的词、适用场景和容易混淆的推荐译法。普通按钮和完整句子只写在词典里。
 
 ### 运行时如何显示
 
@@ -96,12 +96,11 @@ v0.1.26 后端继续使用英文。Web 和 App 只利用已有的状态、错误
 
 权限按钮按已有的 `choice.id` 取词，提交时仍发送原 ID。`allow_always` 只对本次会话中匹配的请求生效，包含 Subagent。翻译时应明确这个范围，不能让用户误以为永久授权。
 
-### 实施时需留意的现有代码
+### 代码入口
 
-- [设置导航](../../apps/ohbaby-web/src/ui/settings/sections.ts)直接保存英文标签。[工作区选择器](../../apps/ohbaby-web/src/ui/composer/WorkspacePicker.tsx)在无障碍标签中拼接英文单复数。两处都要随语言切换更新。
-- [工具卡片](../../apps/ohbaby-web/src/ui/conversation/tool-card.tsx)中的三个英文标题是有意保留的例外。扫描器和漏译检查应按位置识别，其他界面的 `Input` 等普通用词仍按语境处理。
-- [审批面板](../../apps/ohbaby-web/src/ui/permissions/ApprovalPanel.tsx)可以使用 [SDK 已有的选项 ID](../../packages/ohbaby-sdk/src/contract/snapshot.ts)。[SSH 提示](../../apps/ohbaby-web/src/ui/ssh/ssh-text.ts)可以沿用现有的错误码和阶段判断。
-- [更新窗口](../../apps/ohbaby-desktop/src/update-window.js)目前用英文句号拆分标题和正文，还比较 `Installing…` 来决定是否显示重启说明。应在 Electron 内部按更新阶段和原因选择标题、正文与按钮，避免用翻译后的文字判断状态。[主进程](../../apps/ohbaby-desktop/src/main.cjs)在服务启动失败时也要能读取语言偏好并显示提示。
+- [设置导航](../../apps/ohbaby-web/src/ui/settings/sections.ts)保存词条键。[工作区选择器](../../apps/ohbaby-web/src/ui/composer/WorkspacePicker.tsx)按语言选择单复数形式，无障碍标签也随语言切换。
+- [工具卡片](../../apps/ohbaby-web/src/ui/conversation/tool-card.tsx)保留三个英文标题。[审批面板](../../apps/ohbaby-web/src/ui/permissions/ApprovalPanel.tsx)按 SDK 的选项 ID 取词。[SSH 提示](../../apps/ohbaby-web/src/ui/ssh/ssh-text.ts)沿用现有的错误码和阶段判断。
+- [更新窗口](../../apps/ohbaby-desktop/src/update-window.js)按更新阶段和原因选择标题、正文与按钮。[桌面语言模块](../../apps/ohbaby-desktop/src/language.cjs)在 Web 服务启动前读取语言偏好。
 
 ## 6. 发布验收标准
 
@@ -109,3 +108,17 @@ v0.1.26 后端继续使用英文。Web 和 App 只利用已有的状态、错误
 - 在浏览器中逐一切换八种语言，验证设置、主界面、权限和工作区入口。刷新后保留语言，切换时保留草稿。检查窄屏、长文本、对话框和菜单，操作按钮与风险说明必须可读可用。检查 App 的独立更新窗口和重启后的语言。
 - 回归 Web、桌面 App 和共享接口。检查工具卡片的英文标题、原始输入输出、授权范围及后端错误文本。运行类型检查、格式检查、静态检查、测试和构建。
 - 由 Opus 5.6 检查实际界面截图和交互，Gemini 4 Neon 审校八份词典。修正漏译、误译、变量丢失、布局遮挡及交互问题后复测。记录未覆盖的平台或场景，专项检查未完成时不合并。
+
+### 本次合并前的验收记录
+
+八份词典各有 1,105 个词条。[词典测试](../../apps/ohbaby-web/src/i18n/i18n.unit.test.tsx)检查键名、占位符、非空译文、保留术语、复数、偏好隔离与原始文本插值。
+
+| 检查 | 结果 |
+| --- | --- |
+| Chrome | 用模拟审批请求检查八种语言。每种语言都在 320、360、640、1180 像素宽度下分别点击允许一次、本会话允许和拒绝，确认提交后不能重复点击。切换语言保留草稿，刷新保留偏好，关闭设置和全权限确认框后焦点回到原处。 |
+| 编译版 Web | [验收脚本](../../scripts/run-compiled-web-e2e.mjs)使用独立目录和本地模拟模型。中文界面连续三次通过文件读取、工具结果、续聊、刷新去重、服务退出和诊断检查。脚本按共享服务的进程锁和端口验证身份，退出时先释放前台连接。 |
+| macOS Electron | 28 项单元测试通过。主窗口语言选择和重载、八种语言的独立更新窗口、启动恢复、Web 与 App 共享会话等端到端流程通过。安装器和更新版本使用测试数据。 |
+| 全仓回归 | `pnpm exec vitest run --maxWorkers=7 --minWorkers=2` 通过 11,814 项，跳过 34 项。类型检查、格式检查和构建通过。ESLint 报告 306 条警告，零错误。 |
+| 专项审查 | Opus 5.6 根据截图和操作日志复核布局、焦点与审批操作。浏览器操作由本地自动化执行。Gemini 4 Neon 审校八种语言并复核增量，已修正首轮 46 处问题和复核提出的德语术语问题。 |
+
+本次检查覆盖本地开发构建。尚未在 Windows 和 Linux 上实测桌面窗口，也未执行真实安装升级或发布。
