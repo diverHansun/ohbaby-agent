@@ -68,6 +68,13 @@ export interface DesktopUpdate {
 declare global {
   interface Window {
     readonly ohbabyDesktop?: {
+      readonly language?: {
+        readonly system: import("./i18n/locale.js").Locale;
+        readonly preference: import("./i18n/locale.js").LanguagePreference;
+        readonly save: (
+          preference: import("./i18n/locale.js").LanguagePreference,
+        ) => void;
+      };
       readonly browser?: DesktopBrowser;
       readonly update?: DesktopUpdate;
     };

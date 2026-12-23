@@ -1,3 +1,4 @@
+import { initializeLanguage } from "./i18n/index.js";
 import {
   createOhbabyWebRuntime,
   type OhbabyWebRuntime,
@@ -57,6 +58,7 @@ async function createRuntime(): Promise<OhbabyWebRuntime> {
   });
 }
 
+initializeLanguage();
 createRuntime()
   .then(async (runtime) => {
     window.__OHBABY_WEB__ = runtime;

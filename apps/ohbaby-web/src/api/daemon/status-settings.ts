@@ -1,4 +1,4 @@
-import { uiPermissionLevelLabel } from "ohbaby-sdk";
+import { t } from "../../i18n/index.js";
 /** Render only the settings reported for this Status invocation. */
 export function statusSettingsRows(data: Record<string, unknown> | null): {
   label: string;
@@ -8,17 +8,26 @@ export function statusSettingsRows(data: Record<string, unknown> | null): {
   const level = data?.permissionLevel;
   return [
     {
-      label: "mode",
+      label: t("status.mode"),
       value:
-        mode === "auto" ? "Auto" : mode === "plan" ? "Plan" : "Unavailable",
+        mode === "auto"
+          ? t("status.auto")
+          : mode === "plan"
+            ? t("status.plan")
+            : t("status.unavailable"),
     },
     {
-      label: "permission",
+      label: t("status.permission"),
       value: permissionLevelLabel(level),
     },
   ];
 }
 
 export function permissionLevelLabel(level: unknown): string {
-  return uiPermissionLevelLabel(level);
+  if (level === "default") return t("permission.default");
+  if (level === "auto-review") return t("permission.autoReview");
+  if (level === "full-access") return t("permission.fullAccess");
+  return typeof level === "string" && level.trim()
+    ? t("permission.unknown", { level })
+    : t("status.unavailable");
 }

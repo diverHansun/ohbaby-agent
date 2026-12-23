@@ -1,3 +1,4 @@
+import { LanguageProvider } from "../i18n/index.js";
 import type { ReactElement } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
@@ -47,7 +48,11 @@ export function mountBootstrapError(error: unknown): void {
 }
 
 export function OhbabyWebApp({ runtime }: AppProps): ReactElement {
-  return <AppController runtime={runtime} />;
+  return (
+    <LanguageProvider>
+      <AppController runtime={runtime} />
+    </LanguageProvider>
+  );
 }
 
 function BootstrapError(props: { readonly error: unknown }): ReactElement {
