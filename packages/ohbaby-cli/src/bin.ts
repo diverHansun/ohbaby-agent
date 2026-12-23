@@ -5,10 +5,15 @@ import { join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { CoreAPI, DaemonStartupIntent } from "ohbaby-sdk";
+import type { RemoteDaemonClientOptions } from "ohbaby-server";
 import { createRPC } from "ohbaby-sdk";
 import yargs from "yargs/yargs";
 import { hideBin } from "yargs/helpers";
 import { createRunCommand } from "./cli/commands/run.js";
+import {
+  startServeForeground,
+  type InspectServeTarget,
+} from "./cli/foreground.js";
 import { createServeCommand } from "./cli/commands/serve.js";
 import { createTerminalCommand } from "./cli/commands/terminal.js";
 import { createUninstallCommand } from "./cli/commands/uninstall.js";
@@ -201,14 +206,6 @@ export interface RunOhbabyCliDependencies {
   readonly stopDaemonFromState?: CliCommandRuntime["stopDaemonFromState"];
 }
 
-interface RemoteDaemonClientOptions {
-  readonly authToken?: string;
-  readonly directory?: string;
-  readonly host?: string;
-  readonly port: number;
-  readonly startupIntent?: DaemonStartupIntent;
-}
-
 interface AgentRuntimeModule {
   readonly OHBABY_DATABASE_FILE_NAME?: unknown;
   readonly resolveOhbabyDataRoot?: unknown;
@@ -231,6 +228,7 @@ type AgentCoreFactoryOptions = CliGlobalOptions & {
 type DefaultStartDaemonServerOptions = Parameters<
   NonNullable<CliCommandRuntime["startDaemonServer"]>
 >[0] & {
+  readonly sharedHost?: boolean;
   readonly beforeBackendStart?: () => Promise<void>;
   readonly backendCleanup?: () => Promise<void>;
   readonly diagnosticsFactory?: (context: {
@@ -261,6 +259,7 @@ interface ServerRuntimeModule {
   readonly listDaemonConnections?: unknown;
   readonly readDaemonStatus?: unknown;
   readonly startDaemonServer?: unknown;
+  readonly inspectServeTarget?: unknown;
   readonly stopDaemonFromState?: unknown;
 }
 
@@ -268,6 +267,7 @@ function createRpcCoreHost(host: CliCoreHost): CliCoreHost {
   const rpc = createRPC<CoreAPI>();
   rpc.connectImpl(host.core);
   return {
+    remoteDisconnected: host.remoteDisconnected,
     reportDurationClockAnomaly: host.reportDurationClockAnomaly,
     callbacks: host.callbacks,
     core: rpc.createProxy(host.callbacks),
@@ -388,6 +388,51 @@ function remoteHostOptionsFromCliOptions(
   };
 }
 
+class RemoteTuiError extends Error {}
+
+/** Check before creating a client: initializeClient can open or resume a session. */
+async function verifyRemoteTuiVersion({
+  host,
+  port,
+  authToken,
+}: RemoteDaemonClientOptions): Promise<void> {
+  const url = `http://${host ?? "127.0.0.1"}:${String(port)}/api/health`;
+  let version: string | undefined;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        ...(authToken ? { authorization: `Bearer ${authToken}` } : {}),
+        "x-ohbaby-client-kind": "tui",
+        "x-ohbaby-version": VERSION,
+      },
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+    });
+    if (response.status === 401 || response.status === 403)
+      throw new RemoteTuiError(
+        "Remote TUI access denied. Check --remote-auth-token and run ohbaby serve on the remote host.",
+      );
+    if (response.ok) {
+      const health = (await response.json()) as {
+        ok?: boolean;
+        packageVersion?: unknown;
+      };
+      if (
+        health.ok &&
+        typeof health.packageVersion === "string" &&
+        health.packageVersion.trim()
+      )
+        version = health.packageVersion;
+    }
+  } catch (error) {
+    if (error instanceof RemoteTuiError) throw error;
+  }
+  if (version !== VERSION)
+    throw new RemoteTuiError(
+      `Remote TUI ${VERSION} requires a matching daemon (found ${version ?? "unknown"}). Check ohbaby serve on the remote host and use the same ohbaby version on both machines.`,
+    );
+}
+
 async function loadDefaultDependencies(
   onServeDiagnosticsUnavailable: () => void,
 ): Promise<RunOhbabyCliDependencies> {
@@ -504,7 +549,18 @@ async function loadDefaultDependencies(
         )) as (
           remoteOptions: RemoteDaemonClientOptions,
         ) => CliCoreHost | Promise<CliCoreHost>;
-        return createRemoteCoreApiHost(remoteOptions);
+        await verifyRemoteTuiVersion(remoteOptions);
+        const disconnect = new AbortController();
+        const host = await createRemoteCoreApiHost({
+          ...remoteOptions,
+          tui: {
+            version: VERSION,
+            onDisconnect: () => {
+              disconnect.abort();
+            },
+          },
+        });
+        return { ...host, remoteDisconnected: disconnect.signal };
       }
       if (diagnosticsRole !== "tui") {
         return buildCoreAPIImpl(agentOptions);
@@ -609,11 +665,20 @@ async function loadDefaultDependencies(
     async startDaemonServer(
       options,
     ): ReturnType<CliCommandRuntime["startDaemonServer"]> {
+      if (process.env.OHBABY_SHARED_DAEMON !== "1" && !options.desktopKey) {
+        const inspect = (await requireServerFunction(
+          "inspectServeTarget",
+        )) as InspectServeTarget;
+        return startServeForeground(options, VERSION, inspect);
+      }
+      const sharedHost = process.env.OHBABY_SHARED_DAEMON === "1";
+      delete process.env.OHBABY_SHARED_DAEMON;
       const startDaemonServer = (await requireServerFunction(
         "startDaemonServer",
       )) as DefaultStartDaemonServer;
-      return startDaemonServer({
+      const started = await startDaemonServer({
         ...options,
+        sharedHost,
         diagnosticsFactory: async (context: {
           readonly ohbabyHome: string;
           readonly workspaceRoot: string;
@@ -632,14 +697,15 @@ async function loadDefaultDependencies(
           return handle;
         },
       });
+      return sharedHost ? { ...started, foreground: "host" } : started;
     },
-    async stopDaemonFromState(): ReturnType<
-      CliCommandRuntime["stopDaemonFromState"]
-    > {
+    async stopDaemonFromState(
+      options,
+    ): ReturnType<CliCommandRuntime["stopDaemonFromState"]> {
       const stopDaemonFromState = (await requireServerFunction(
         "stopDaemonFromState",
       )) as CliCommandRuntime["stopDaemonFromState"];
-      return stopDaemonFromState();
+      return stopDaemonFromState(options);
     },
   };
 }
@@ -832,7 +898,7 @@ export async function runOhbabyCli(
       })
       .command(createTerminalCommand(runtime))
       .command(createRunCommand(runtime))
-      .command(createServeCommand(runtime))
+      .command(createServeCommand(runtime, stdin))
       .command(createUpdateCommand(runtime, stdin))
       .command(createUninstallCommand(runtime, stdin))
       .demandCommand(0, 1)
@@ -842,12 +908,20 @@ export async function runOhbabyCli(
       .exitProcess(false)
       .fail((message, error) => {
         // Handler failures reach here too; keep structured errors intact.
-        if (findDatabaseNewerThanProgram(error)) throw error;
+        if (
+          error instanceof RemoteTuiError ||
+          findDatabaseNewerThanProgram(error)
+        )
+          throw error;
         throw new CliUsageError(message);
       })
       .parseAsync();
     return exitCode;
   } catch (error) {
+    if (error instanceof RemoteTuiError) {
+      stderr.write(`${error.message}\n`);
+      return EXIT_CODES.failure;
+    }
     if (error instanceof CliUsageError) {
       stderr.write(`${error.message}\n`);
       return EXIT_CODES.usage;
@@ -855,7 +929,7 @@ export async function runOhbabyCli(
     const newerDatabase = findDatabaseNewerThanProgram(error);
     if (newerDatabase) {
       stderr.write(`${newerDatabase.message}\n`);
-      return EXIT_CODES.failure;
+      return EXIT_CODES.databaseNewer;
     }
     throw error;
   } finally {

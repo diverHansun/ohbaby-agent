@@ -28,8 +28,48 @@ export interface DesktopBrowser {
   readonly onState: (listener: (state: BrowserState) => void) => () => void;
 }
 
+export type DesktopUpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "installing"
+  | "error";
+
+/** Owned by the desktop main process; pages only display it. */
+export interface DesktopUpdateState {
+  readonly status: DesktopUpdateStatus;
+  readonly currentVersion: string;
+  /** The version being offered, downloaded or installed. */
+  readonly version?: string;
+  /** 0-100 while downloading. */
+  readonly percent?: number;
+  readonly message?: string;
+  readonly confirmStop?: boolean;
+  readonly cliVersion?: string;
+  readonly recovery?: boolean;
+  readonly reason?: string;
+  readonly reopen?: boolean;
+}
+
+export interface DesktopUpdate {
+  readonly getState: () => Promise<DesktopUpdateState>;
+  readonly subscribe: (
+    listener: (state: DesktopUpdateState) => void,
+  ) => () => void;
+  /** Shows the update window, the only place an install can start. */
+  readonly open: () => Promise<void>;
+  readonly check: () => Promise<void>;
+  /** The `ohbaby` found on the user's PATH; null when absent or unreadable. */
+  readonly getCliVersion: () => Promise<string | null>;
+}
+
 declare global {
   interface Window {
-    readonly ohbabyDesktop?: { readonly browser?: DesktopBrowser };
+    readonly ohbabyDesktop?: {
+      readonly browser?: DesktopBrowser;
+      readonly update?: DesktopUpdate;
+    };
   }
 }

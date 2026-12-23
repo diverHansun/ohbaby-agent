@@ -11,8 +11,10 @@ import {
 } from "ohbaby-sdk";
 import {
   acceptDaemonPrompt,
+  assertPromptAvailable,
   cancelQueuedPromptForClient,
   editQueuedPromptForClient,
+  operatePromptForClient,
   resendSteerInputForClient,
   resubmitRetainedPromptForClient,
   steerQueuedPromptForClient,
@@ -250,29 +252,24 @@ export function registerPromptMutationRoutes(
       );
     }
     try {
-      if (
-        !ctx.clientViews.canAccessPrompt(
-          authorization.clientId,
-          await ctx.options.backend.getSnapshot(),
-          context.req.param("id"),
-        )
-      ) {
-        return context.json(
-          webErrorBody("Prompt belongs to another session"),
-          403,
-        );
-      }
-      const prompt = await editQueuedPromptForClient(
-        ctx.commandBackend("server-rest", {
-          clientId: authorization.clientId,
-        }),
-        {
-          editLeaseId,
-          promptId: context.req.param("id"),
-          text,
-        } satisfies UiEditQueuedPromptInput,
-        authorization.clientId,
-      );
+      const prompt = await operatePromptForClient({
+        backend: ctx.options.backend,
+        clientId: authorization.clientId,
+        clientViews: ctx.clientViews,
+        promptId: context.req.param("id"),
+        run: () =>
+          editQueuedPromptForClient(
+            ctx.commandBackend("server-rest", {
+              clientId: authorization.clientId,
+            }),
+            {
+              editLeaseId,
+              promptId: context.req.param("id"),
+              text,
+            } satisfies UiEditQueuedPromptInput,
+            authorization.clientId,
+          ),
+      });
       return context.json({ ok: true, prompt });
     } catch (error) {
       return context.json(promptErrorBody(error), promptMutationStatus(error));
@@ -328,26 +325,26 @@ export function registerPromptMutationRoutes(
         400,
       );
     try {
-      if (
-        !ctx.clientViews.canAccessPrompt(
-          authorization.clientId,
-          await ctx.options.backend.getSnapshot(),
-          context.req.param("id"),
-        )
-      ) {
-        return context.json(
-          webErrorBody("Prompt belongs to another session"),
-          403,
-        );
-      }
-      const receipt = await resubmitRetainedPromptForClient(
-        ctx.commandBackend("server-rest", {
-          clientId: authorization.clientId,
-        }),
-        { promptId: context.req.param("id"), text, editLeaseId, operationId },
-        authorization.clientId,
-        ctx.clientViews,
-      );
+      const receipt = await operatePromptForClient({
+        backend: ctx.options.backend,
+        clientId: authorization.clientId,
+        clientViews: ctx.clientViews,
+        promptId: context.req.param("id"),
+        run: () =>
+          resubmitRetainedPromptForClient(
+            ctx.commandBackend("server-rest", {
+              clientId: authorization.clientId,
+            }),
+            {
+              promptId: context.req.param("id"),
+              text,
+              editLeaseId,
+              operationId,
+            },
+            authorization.clientId,
+            ctx.clientViews,
+          ),
+      });
       return context.json({ ok: true, receipt });
     } catch (error) {
       return context.json(promptErrorBody(error), promptMutationStatus(error));
@@ -404,29 +401,25 @@ export function registerPromptMutationRoutes(
         400,
       );
     try {
-      if (
-        !ctx.clientViews.canAccessPrompt(
-          authorization.clientId,
-          await ctx.options.backend.getSnapshot(),
-          context.req.param("id"),
-        )
-      ) {
-        return context.json(
-          webErrorBody("Prompt belongs to another session"),
-          403,
-        );
-      }
-      const result = await steerQueuedPromptForClient(
-        ctx.commandBackend("server-rest", {
-          clientId: authorization.clientId,
-        }),
-        {
-          expectedRunId,
-          clientRequestId,
-          promptId: context.req.param("id"),
-        },
-        authorization.clientId,
-      );
+      const result = await operatePromptForClient({
+        backend: ctx.options.backend,
+        clientId: authorization.clientId,
+        clientViews: ctx.clientViews,
+        promptId: context.req.param("id"),
+        run: () =>
+          steerQueuedPromptForClient(
+            ctx.commandBackend("server-rest", {
+              clientId: authorization.clientId,
+            }),
+            {
+              expectedRunId,
+              clientRequestId,
+              promptId: context.req.param("id"),
+            },
+            authorization.clientId,
+          ),
+        accepted: (outcome) => outcome.status === "steered",
+      });
       return context.json({ ok: true, result });
     } catch (error) {
       return context.json(promptErrorBody(error), promptMutationStatus(error));
@@ -448,28 +441,23 @@ export function registerPromptMutationRoutes(
     const body = isRecord(parsed.value) ? parsed.value : {};
     const editLeaseId = asNonEmptyString(body.editLeaseId);
     try {
-      if (
-        !ctx.clientViews.canAccessPrompt(
-          authorization.clientId,
-          await ctx.options.backend.getSnapshot(),
-          context.req.param("id"),
-        )
-      ) {
-        return context.json(
-          webErrorBody("Prompt belongs to another session"),
-          403,
-        );
-      }
-      const prompt = await cancelQueuedPromptForClient(
-        ctx.commandBackend("server-rest", {
-          clientId: authorization.clientId,
-        }),
-        {
-          ...(editLeaseId === undefined ? {} : { editLeaseId }),
-          promptId: context.req.param("id"),
-        } satisfies UiCancelQueuedPromptInput,
-        authorization.clientId,
-      );
+      const prompt = await operatePromptForClient({
+        backend: ctx.options.backend,
+        clientId: authorization.clientId,
+        clientViews: ctx.clientViews,
+        promptId: context.req.param("id"),
+        run: () =>
+          cancelQueuedPromptForClient(
+            ctx.commandBackend("server-rest", {
+              clientId: authorization.clientId,
+            }),
+            {
+              ...(editLeaseId === undefined ? {} : { editLeaseId }),
+              promptId: context.req.param("id"),
+            } satisfies UiCancelQueuedPromptInput,
+            authorization.clientId,
+          ),
+      });
       return context.json({ ok: true, prompt });
     } catch (error) {
       return context.json(promptErrorBody(error), promptMutationStatus(error));
@@ -485,25 +473,20 @@ export function registerPromptLeaseRoutes(
     const authorization = ctx.authorizePromptMutation(context);
     if ("response" in authorization) return authorization.response;
     try {
-      if (
-        !ctx.clientViews.canAccessPrompt(
-          authorization.clientId,
-          await ctx.options.backend.getSnapshot(),
-          context.req.param("id"),
-        )
-      ) {
-        return context.json(
-          webErrorBody("Prompt belongs to another session"),
-          403,
-        );
-      }
-      const lease = await acquirePromptEditLeaseForClient(
-        ctx.commandBackend("server-rest", {
-          clientId: authorization.clientId,
-        }),
-        { promptId: context.req.param("id") },
-        authorization.clientId,
-      );
+      const lease = await operatePromptForClient({
+        backend: ctx.options.backend,
+        clientId: authorization.clientId,
+        clientViews: ctx.clientViews,
+        promptId: context.req.param("id"),
+        run: () =>
+          acquirePromptEditLeaseForClient(
+            ctx.commandBackend("server-rest", {
+              clientId: authorization.clientId,
+            }),
+            { promptId: context.req.param("id") },
+            authorization.clientId,
+          ),
+      });
       return context.json({ lease, ok: true });
     } catch (error) {
       return context.json(promptErrorBody(error), promptMutationStatus(error));
@@ -526,6 +509,12 @@ export function registerPromptLeaseRoutes(
       return context.json(webErrorBody("editLeaseId is required"), 400);
     }
     try {
+      await assertPromptAvailable(
+        ctx.options.backend,
+        ctx.clientViews,
+        authorization.clientId,
+        context.req.param("id"),
+      );
       const lease = await renewPromptEditLeaseForClient(
         ctx.commandBackend("server-rest", {
           clientId: authorization.clientId,

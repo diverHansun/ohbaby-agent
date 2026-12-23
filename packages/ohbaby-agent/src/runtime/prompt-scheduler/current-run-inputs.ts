@@ -24,6 +24,7 @@ import type { RunLedger, RunLedgerRecord } from "../run-ledger/types.js";
 import type { PromptSubmissionRecord } from "./types.js";
 import { InMemoryPromptSubmissionStore } from "./in-memory-store.js";
 import {
+  assertSessionWriter,
   promptSubmissionRowToRecord,
   type PromptSubmissionRow,
 } from "./database-store.js";
@@ -1158,6 +1159,7 @@ export class DatabaseCurrentRunInputStore extends CurrentInputs {
     return r ? promptSubmissionRowToRecord(r) : undefined;
   }
   protected putPrompt(p: PromptSubmissionRecord): void {
+    assertSessionWriter(this.db, p.sessionId);
     const changes = this.db
       .prepare(
         "UPDATE prompt_submission SET status='steered',steer_receipt=?,updated_at=?,ended_at=?,edit_lease_id=NULL,edit_lease_owner_id=NULL,edit_lease_expires_at=NULL WHERE prompt_id=? AND status='queued'",

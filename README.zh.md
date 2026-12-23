@@ -41,9 +41,11 @@
 | Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-win-x64.exe) |
 | Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-arm64.deb) |
 
-桌面版自带运行环境，后续请从 [GitHub Releases](https://github.com/diverHansun/ohbaby-agent/releases) 手动下载更新。macOS 版仅使用临时签名，没有 Apple Developer ID 签名，也未经 Apple 公证。Windows 安装包没有发布者签名。系统可能会弹出警告或阻止启动，打开前请核对发布页提供的文件校验值。
+桌面版自带运行环境，可以单独使用。安装 App 不会安装终端命令或修改 PATH。上表的 v0.1.25 需要手动更新。macOS 安装包未经 Apple 公证，Windows 安装包没有发布者签名。系统可能会提示风险或阻止启动，打开前请核对发布页的校验值。
 
-桌面版会自行启动本地服务。如果正在使用 Web 界面，请先运行 `ohbaby serve stop`，再打开桌面版。切回 Web 时，先退出桌面版（macOS 上按 ⌘Q），再运行 `ohbaby serve`。使用任一界面时，都可以同时打开终端版。
+从 v0.1.26 起，桌面版和 Web 可以同时打开，共用本机后台。需要 Web 时请单独安装 CLI，再运行 `ohbaby serve`。默认 TUI 独立运行。多个窗口可以查看同一会话，发起任务的窗口负责操作，其他窗口可以先写草稿。
+
+在 **Settings → About** 检查更新，或点击侧栏的新版提示。升级会尝试同步已经安装的旧版 CLI。下载期间关闭更新窗口会继续下载，稍后点击 **Restart to update** 即可安装。请先等任务结束并关闭内置终端。共享后台时会先请你确认断开连接。升级只重启 App，需要 Web 时请重新运行 `ohbaby serve`。
 
 ### 终端和 Web 界面
 
@@ -120,7 +122,7 @@ ohbaby
 ohbaby serve
 ```
 
-启动本地 daemon 后，浏览器会自动打开 Web 界面（默认地址是 `http://127.0.0.1:4096`）。
+从 v0.1.26 起，第一个命令启动或复用后台，保持前台运行，默认打开一次浏览器。用 `--no-open` 可以跳过这一步。重复执行只显示服务地址。关闭浏览器不会停止服务。按 Ctrl+C 会关闭 Web 和远程 TUI 的接入，已打开的 App 和正在运行的任务继续工作。要停止整个后台，请用 `ohbaby serve stop`。
 
 ```bash
 ohbaby serve status  # 查看 daemon 状态和地址

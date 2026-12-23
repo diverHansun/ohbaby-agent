@@ -30,6 +30,7 @@ export const DAEMON_RPC_METHODS = [
   "createSession",
   "selectSession",
   "initializeClient",
+  "disconnectClient",
   "getContextWindowUsage",
   "listCommands",
   "submitPromptAccepted",
@@ -118,6 +119,8 @@ export type DaemonSseEvent =
       readonly permissionEpoch: string;
       readonly rootSessionId: string | null;
       readonly bindingGeneration: number;
+      /** Another client is operating the selected session. */
+      readonly sessionOccupied?: boolean;
     }
   | {
       readonly type: "ui.event";
@@ -297,6 +300,7 @@ export function parseDaemonSseEvent(value: unknown): DaemonSseEvent {
           ? { runtimeEpoch: value.runtimeEpoch }
           : {}),
         ...(value.autoReview === true ? { autoReview: true } : {}),
+        ...(value.sessionOccupied === true ? { sessionOccupied: true } : {}),
         ...(value.sessionSettings === true ? { sessionSettings: true } : {}),
         ...(typeof value.sessionRecoveryVersion === "number"
           ? { sessionRecoveryVersion: value.sessionRecoveryVersion }
@@ -325,6 +329,7 @@ export function parseDaemonSseEvent(value: unknown): DaemonSseEvent {
         throw new TypeError("Daemon SSE ui.event payload is required");
       }
       return {
+        // SAFETY: the same-version daemon wrote it; `type` was checked above.
         event: event as unknown as UiEvent,
         type,
       };

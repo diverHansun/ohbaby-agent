@@ -1,4 +1,5 @@
 import type { FilesSseEvent } from "./files.js";
+import type { UiSessionOccupancyUpdatedEvent } from "./session-occupancy.js";
 import type { UiShellJobsInvalidatedEvent } from "./shell-job.js";
 import type { UiPermissionEvent } from "./permission.js";
 import type { UiSubagentConversationEvent } from "./subagent.js";
@@ -249,6 +250,7 @@ export type UiEvent =
   | UiSettingsChangedEvent
   | UiSubagentConversationEvent
   | UiSessionResyncRequiredEvent
+  | UiSessionOccupancyUpdatedEvent
   | UiSessionRecoveryEvent
   | UiSessionIndexInvalidatedEvent
   | UiModelInvalidatedEvent

@@ -8411,3 +8411,123 @@ it("says Reconnecting… as soon as the remote connection drops", async () => {
     app.unmount();
   }
 });
+
+describe("a session that runs in another window", () => {
+  const notice = "This session is running in another window.";
+  const occupancy = (occupied: boolean): UiEvent => ({
+    type: "session.occupancy.updated",
+    sessionId: "session_1",
+    occupied,
+  });
+  const refusal = (): Error =>
+    Object.assign(new Error(notice), { code: "SESSION_OCCUPIED" });
+  async function open(): Promise<{
+    app: ReturnType<typeof render>;
+    client: ReturnType<typeof createFakeClient>;
+  }> {
+    const client = createFakeClient(snapshot());
+    const app = render(
+      <OhbabyTerminalApp
+        client={client}
+        remote
+        subscribeEvents={client.subscribeEvents}
+      />,
+    );
+    await flush();
+    await flush();
+    return { app, client };
+  }
+
+  it("shows the notice, keeps the draft unsent and sends it once free", async () => {
+    const { app, client } = await open();
+    client.emit(occupancy(true));
+    await waitForFrame(app, (frame) => frame.includes(notice));
+    app.stdin.write("my draft");
+    await waitForFrame(app, (frame) => frame.includes("my draft"));
+    app.stdin.write("\r");
+    await flush();
+    expect(client.submitPromptAccepted).not.toHaveBeenCalled();
+    expect(app.lastFrame()).toContain("my draft");
+
+    client.emit(occupancy(false));
+    await waitForFrame(app, (frame) => !frame.includes(notice));
+    expect(app.lastFrame()).toContain("my draft");
+    // Nothing is sent by itself.
+    expect(client.submitPromptAccepted).not.toHaveBeenCalled();
+    app.stdin.write("\r");
+    await vi.waitFor(() => {
+      expect(client.submitPromptAccepted).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("returns a message that lost the race to the input", async () => {
+    const { app, client } = await open();
+    client.submitPromptAccepted.mockRejectedValueOnce(refusal());
+    app.stdin.write("raced message");
+    await flush();
+    app.stdin.write("\r");
+    const frame = await waitForFrame(app, (value) => value.includes(notice));
+    expect(frame).toContain("raced message");
+    expect(frame).not.toContain("SESSION_OCCUPIED");
+    expect(frame).not.toContain("Not sent");
+    expect(client.submitPromptAccepted).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a pending approval only after the session is released", async () => {
+    const { app, client } = await open();
+    client.emit(occupancy(true));
+    client.emit({
+      type: "permission.requested",
+      permissionEpoch: "epoch",
+      rootSessionId: "session_1",
+      permissionRevision: 1,
+      request: {
+        id: "permission_1",
+        sessionId: "session_1",
+        rootSessionId: "session_1",
+        callId: "call",
+        messageId: "message",
+        createdAt: 1,
+        choices: [
+          { id: "allow", intent: "allow", label: "Allow" },
+          { id: "deny", intent: "deny", label: "Deny" },
+        ],
+        description: "Run bash",
+        runId: "run_1",
+        title: "Approve bash",
+      },
+    });
+    await flush();
+    expect(app.lastFrame()).not.toContain("Approve bash");
+    app.stdin.write("still typing");
+    await waitForFrame(app, (frame) => frame.includes("still typing"));
+    app.stdin.write("\r");
+    await flush();
+    expect(client.respondPermission).not.toHaveBeenCalled();
+
+    client.emit(occupancy(false));
+    await waitForFrame(app, (frame) => frame.includes("Approve bash"));
+    expect(client.respondPermission).not.toHaveBeenCalled();
+  });
+
+  it("does not stop another window's run with Esc or Ctrl+C", async () => {
+    const { app, client } = await open();
+    client.getSessionControl.mockResolvedValue({
+      runtimeEpoch: "epoch",
+      sessionId: "session_1",
+      rootSessionId: "session_1",
+      runId: "run_1",
+      driver: "user",
+    });
+    client.emit(occupancy(true));
+    await waitForFrame(app, (frame) => frame.includes(notice));
+    app.stdin.write("\u001B");
+    await flush();
+    app.stdin.write("\u001B");
+    await flush();
+    expect(app.lastFrame()).not.toContain("Press Esc again");
+    app.stdin.write("\u0003");
+    await flush();
+    expect(client.abortRun).not.toHaveBeenCalled();
+  });
+});

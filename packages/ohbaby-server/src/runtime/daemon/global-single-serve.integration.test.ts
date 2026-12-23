@@ -703,7 +703,8 @@ describe("global single serve across real processes", () => {
       expect(
         (await permissions(recovered)).requests.map(({ id }) => id),
       ).toEqual([waiting.id]);
-      const control =
+      const activeRun = owner.activeRun;
+      const takeOver = async (): Promise<Response> =>
         action === "approve"
           ? await fetch(`${origin}/v1/permissions/${waiting.id}`, {
               method: "POST",
@@ -717,11 +718,22 @@ describe("global single serve across real processes", () => {
               method: "POST",
               headers: recovered.headers,
               body: JSON.stringify({
-                runId: owner.activeRun.runId,
+                runId: activeRun.runId,
                 runtimeEpoch: recovered.binding.permissionEpoch,
                 bindingGeneration: recovered.binding.bindingGeneration,
               }),
             });
+      const busy = await takeOver();
+      expect(busy.status).toBe(409);
+      expect(await busy.json()).toMatchObject({
+        error: { code: "SESSION_OCCUPIED" },
+      });
+      const release = await fetch(`${origin}/v1/clients/current`, {
+        method: "DELETE",
+        headers: original.headers,
+      });
+      expect(release.status, await release.clone().text()).toBe(200);
+      const control = await takeOver();
       expect(control.status, await control.clone().text()).toBe(200);
       if (action === "approve") {
         await waitForPromptStatus(

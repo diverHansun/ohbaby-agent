@@ -53,6 +53,7 @@ import { getGlobalSessionPinsStore } from "./session-pins.js";
 import { getSessionSeenStore, isUnread } from "./session-seen.js";
 import type { SessionExportFormat } from "./SessionMenu.js";
 import { SessionList } from "./SessionList.js";
+import { SidebarUpdate } from "./SidebarUpdate.js";
 
 /** Lists that answer within this time show no loading line (04 §3). */
 const LOADING_DELAY_MS = 300;
@@ -509,6 +510,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         />
       ) : null}
       <div className="ohb-sidebar-footer">
+        <SidebarUpdate />
         <button
           type="button"
           className="ohb-sidebar-nav-item ohb-sidebar-settings"

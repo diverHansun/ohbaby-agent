@@ -15,6 +15,21 @@ if (
   const send = (op, ...args) =>
     ipcRenderer.send("browser:request", op, ...args);
   contextBridge.exposeInMainWorld("ohbabyDesktop", {
+    update: process.argv.includes("--ohbaby-updates")
+      ? {
+          getState: () => ipcRenderer.invoke("update:request", "state"),
+          getCliVersion: () => ipcRenderer.invoke("update:request", "cli"),
+          check: () => ipcRenderer.invoke("update:request", "check"),
+          open: () => ipcRenderer.invoke("update:request", "open"),
+          subscribe(listener) {
+            const receive = (_event, state) => listener(state);
+            ipcRenderer.on("update:state", receive);
+            return () => {
+              ipcRenderer.removeListener("update:state", receive);
+            };
+          },
+        }
+      : undefined,
     browser: {
       syncTabs: (ids) => send("syncTabs", ids),
       show: (id, rect) => send("show", id, rect),

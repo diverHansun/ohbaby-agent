@@ -196,6 +196,74 @@
   cursor: default;
 }
 
+/* Another window runs this chat: a quiet strip tucked behind the input card,
+   the same shape as the goal strip it may sit under. */
+.ohb-occupied-strip {
+  animation: ohb-slide-up var(--duration) var(--ease);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 18px;
+  margin: 0 auto -6px;
+  max-width: 784px;
+  padding: 6px 13px 12px;
+  position: relative;
+  width: calc(100% - 16px);
+  z-index: 1;
+}
+
+:is(.ohb-prompt-queue, .ohb-goal-strip) + .ohb-occupied-strip {
+  border-radius: 0;
+}
+
+.ohb-prompt-queue:has(+ .ohb-occupied-strip) {
+  max-width: 784px;
+  width: calc(100% - 16px);
+}
+
+/* Only the last strip goes under the card; two see-through ones overlapping
+   would show a darker band. */
+:is(.ohb-prompt-queue, .ohb-goal-strip):has(+ .ohb-occupied-strip) {
+  margin-bottom: 0;
+  padding-bottom: 5px;
+}
+
+.ohb-occupied-strip-body {
+  align-items: baseline;
+  display: flex;
+  gap: 9px;
+}
+
+.ohb-occupied-strip-body.is-nudged {
+  animation: ohb-occupied-nudge 0.32s var(--ease);
+  color: var(--text);
+}
+
+/* Work is going on, elsewhere: the todo spinner's blue, breathing. */
+.ohb-occupied-strip-dot {
+  animation: ohb-pulse 1.4s ease-in-out infinite alternate;
+  background: var(--progress);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--progress-track);
+  flex: none;
+  height: 6px;
+  margin-left: 2px;
+  transform: translateY(-1px);
+  width: 6px;
+}
+
+@keyframes ohb-occupied-nudge {
+  25% {
+    transform: translateX(-4px);
+  }
+  60% {
+    transform: translateX(3px);
+  }
+}
+
 .ohb-composer-input {
   container: composer / inline-size;
   align-items: stretch;
@@ -724,7 +792,9 @@ details.ohb-unsent-steer[open] > summary .ohb-unsent-steer-chevron {
   }
 
   .ohb-prompt-queue:has(+ .ohb-goal-strip),
+  .ohb-prompt-queue:has(+ .ohb-occupied-strip),
   .ohb-unsent-steer,
+  .ohb-occupied-strip,
   .ohb-goal-strip {
     max-width: none;
     width: calc(100% - 8px);

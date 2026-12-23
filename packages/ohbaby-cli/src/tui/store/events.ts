@@ -1437,6 +1437,8 @@ function toTuiInteraction(
     options: interaction.options,
     subject: interaction.subject,
     title: interaction.prompt,
+    ...(interaction.sessionId !== undefined &&
+      interaction.clientInvocationId === undefined && { fromSession: true }),
   };
 }
 

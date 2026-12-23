@@ -916,7 +916,7 @@ describe("createRemoteUiBackendClient", () => {
       async (client) => {
         const eventPromise = new Promise<UiEvent>((resolve) => {
           client.subscribeEvents((event) => {
-            if (event.type !== "session.resync-required") resolve(event);
+            if (event.type === "notice.emitted") resolve(event);
           });
         });
 
@@ -947,7 +947,7 @@ describe("createRemoteUiBackendClient", () => {
         });
         const eventPromise = new Promise<UiEvent>((resolve) => {
           client.subscribeEvents((event) => {
-            if (event.type !== "session.resync-required") resolve(event);
+            if (event.type === "session.updated") resolve(event);
           });
         });
         await eventuallyEmit(backend, sessionUpdated(), eventPromise);
@@ -1124,7 +1124,7 @@ describe("createRemoteUiBackendClient", () => {
     await withRemoteClient(backend, async (client) => {
       const eventPromise = new Promise<UiEvent>((resolve) => {
         client.subscribeEvents((event) => {
-          if (event.type !== "session.resync-required") resolve(event);
+          if (event.type === "notice.emitted") resolve(event);
         });
       });
 

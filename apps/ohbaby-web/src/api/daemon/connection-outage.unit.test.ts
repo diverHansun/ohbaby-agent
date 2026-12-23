@@ -44,6 +44,7 @@ function connection(options?: {
         bindingGeneration: 1,
         rootSessionId: null,
       }),
+    releaseClient: () => Promise.resolve(),
   } as unknown as DaemonHttpClient;
   const sync = new ClientSync({
     config: { baseUrl: "", clientId: "client", token: "token" },
@@ -96,6 +97,18 @@ describe("connection outage notice", () => {
     transport().onConnectionState?.("live");
     expect(store.getSnapshot().connectionNotice).toBe("lost");
     store.setSessionSync({ status: "idle", scope: null, attempts: 0 });
+    expect(store.getSnapshot().connectionNotice).toBeNull();
+    await sync.close();
+  });
+
+  it("does not show a retry notice after the service closes Web access", async () => {
+    const { store, sync, transport } = connection();
+    await sync.connect();
+    transport().onConnectionState?.("live");
+    transport().onConnectionState?.("reconnecting");
+    transport().onConnectionState?.("disconnected");
+    vi.advanceTimersByTime(CONNECTION_LOST_AFTER_MS);
+    expect(store.getSnapshot().connectionState).toBe("disconnected");
     expect(store.getSnapshot().connectionNotice).toBeNull();
     await sync.close();
   });
@@ -244,4 +257,61 @@ describe("connection outage notice", () => {
     expect(map.has(AUTO_RELOAD_STORAGE_KEY)).toBe(false);
     await guarded.sync.close();
   });
+});
+
+it("takes every hello as the whole truth about occupied chats", async () => {
+  const { store, sync, transport } = connection();
+  await sync.connect();
+  const hello = (sessionOccupied?: boolean): void => {
+    void transport().onEvent?.({
+      payload: {
+        type: "hello",
+        clientId: "client",
+        permissionEpoch: "epoch",
+        rootSessionId: "mine",
+        bindingGeneration: 1,
+        ...(sessionOccupied === undefined ? {} : { sessionOccupied }),
+      },
+    });
+  };
+  hello(true);
+  expect(store.getSnapshot().occupiedSessionIds).toEqual(["mine"]);
+  void transport().onEvent?.({
+    payload: {
+      type: "ui.event",
+      event: {
+        type: "session.occupancy.updated",
+        sessionId: "other",
+        occupied: true,
+      },
+    },
+  });
+  expect(store.getSnapshot().occupiedSessionIds).toEqual(["mine", "other"]);
+  expect(store.getSnapshot().error).toBeNull();
+  // An older daemon leaves the field out: nobody else holds the chat.
+  hello();
+  expect(store.getSnapshot().occupiedSessionIds).toEqual([]);
+  await sync.close();
+});
+
+it("delivers a pending session question accompanying a new binding without a replay id", async () => {
+  const { store, sync, transport } = connection();
+  await sync.connect();
+  const receive = vi.fn();
+  sync.subscribeEvents(receive);
+  const event = {
+    type: "interaction.requested",
+    timestamp: 1,
+    request: {
+      interactionId: "ask",
+      commandRunId: "cmd",
+      sessionId: "mine",
+      kind: "confirm",
+      subject: "question",
+    },
+  } as const;
+  void transport().onEvent?.({ payload: { type: "ui.event", event } });
+  expect(receive).toHaveBeenCalledWith(event);
+  expect(store.getSnapshot().error).toBeNull();
+  await sync.close();
 });

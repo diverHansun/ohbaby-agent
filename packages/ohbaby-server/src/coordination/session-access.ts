@@ -98,6 +98,7 @@ export function parseSessionQuery(
       new Error("Invalid session recovery query or missing binding"),
       { code: "INVALID_SESSION_QUERY" },
     );
+  // SAFETY: every field of ParsedSessionQuery was checked above.
   return input as unknown as ParsedSessionQuery;
 }
 interface Access {
@@ -285,6 +286,16 @@ export async function receiptForClient(
   return { ...result, bindingGeneration: binding.bindingGeneration };
 }
 export async function abortForClient(
+  input: Access & { readonly query: UiSessionScope; readonly runId: string },
+): Promise<void> {
+  capture(input, input.query);
+  return input.views.ownership.operate(
+    input.clientId,
+    input.query.sessionId,
+    () => abortOwnedRun(input),
+  );
+}
+async function abortOwnedRun(
   input: Access & { readonly query: UiSessionScope; readonly runId: string },
 ): Promise<void> {
   const binding = capture(input, input.query);
@@ -621,7 +632,15 @@ export async function stopSubagentForClient(
     throw Object.assign(new Error("Subagent controls are unavailable"), {
       code: "SESSION_RECOVERY_UNSUPPORTED",
     });
-  const result = await input.backend.stopSubagent(query);
+  const stop = input.backend.stopSubagent.bind(input.backend);
+  const result = await input.views.ownership.operate(
+    input.clientId,
+    query.rootSessionId,
+    () => {
+      recheck(input, binding);
+      return stop(query);
+    },
+  );
   recheck(input, binding);
   if (
     result.rootSessionId !== query.rootSessionId ||
@@ -774,6 +793,7 @@ export async function shellJobForClient(
 ): Promise<unknown> {
   const { query, method } = input;
   parseSessionQuery({ ...query, sessionId: query.rootSessionId });
+  // SAFETY: only widens the query to read its unvalidated wire fields.
   const values = query as unknown as Record<string, unknown>;
   const integer = (value: unknown, min: number, max: number): boolean =>
     value === undefined ||
@@ -814,10 +834,15 @@ export async function shellJobForClient(
     throw Object.assign(new Error("Shell tasks are unavailable"), {
       code: "SESSION_RECOVERY_UNSUPPORTED",
     });
-  const result = await operation.call(input.backend, query, () => {
-    recheck(input, binding);
-    query.signal?.throwIfAborted();
-  });
+  const run = (): ReturnType<typeof operation> =>
+    operation.call(input.backend, query, () => {
+      recheck(input, binding);
+      query.signal?.throwIfAborted();
+    });
+  const result = await (method === "stopShellJob" ||
+  method === "abandonShellJob"
+    ? input.views.ownership.operate(input.clientId, query.rootSessionId, run)
+    : run());
   recheck(input, binding);
   await validateRoot(input.backend, query.rootSessionId);
   recheck(input, binding);

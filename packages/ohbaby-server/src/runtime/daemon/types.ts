@@ -8,6 +8,7 @@ export type DaemonStatus = "running" | "stopping" | "stopped" | "crashed";
 export interface DaemonState {
   readonly status: DaemonStatus;
   readonly desktop?: boolean;
+  readonly shared?: boolean;
   readonly pid?: number;
   readonly pidToken?: string;
   readonly startedAt?: number;
@@ -55,6 +56,7 @@ export interface DaemonRuntimeHandle {
   readonly connection?: {
     readonly host: string;
     readonly desktop?: boolean;
+    readonly shared?: boolean;
     readonly port: number;
     readonly authToken?: string;
     readonly packageVersion?: string;

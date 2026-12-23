@@ -1,4 +1,5 @@
 import {
+  isSessionOccupiedError,
   isUiCommandCompletion,
   type UiBackendClient,
   type UiPermissionBinding,
@@ -153,9 +154,9 @@ export class ClientCommands {
           store.stopCommandWait(invocation.clientInvocationId);
         throw error;
       }
-      // An SSH draft's folders are checked before the skill is admitted; the
-      // caller renews them or shows why.
-      if (isSshRejection(error)) {
+      // Refused before it ran: another window holds the chat, or an SSH draft's
+      // folders did not pass. The caller renews those or shows why.
+      if (isSessionOccupiedError(error) || isSshRejection(error)) {
         if (clientRequestId) this.prompts.resolve(clientRequestId);
         store.stopCommandWait(invocation.clientInvocationId);
         throw error;

@@ -41,9 +41,11 @@
 | Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-win-x64.exe) |
 | Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-arm64.deb) |
 
-The app includes its own runtime. Download updates manually from [GitHub Releases](https://github.com/diverHansun/ohbaby-agent/releases). The macOS app uses an ad hoc signature. It has no Apple Developer ID signature or notarization. The Windows installer is unsigned. Your OS may warn you or block the launch. Check the file against the release checksums before opening it.
+The desktop app includes its own runtime. It leaves your PATH alone and does not install the CLI. The v0.1.25 downloads above require a manual update. The macOS app is not notarized and the Windows installer is unsigned. Your OS may warn you or block launch. Check the file against the release checksums before opening it.
 
-The app starts its own local service. If you already use the web UI, run `ohbaby serve stop` before opening the app. To switch back, quit the app (⌘Q on macOS) and run `ohbaby serve`. You can use the terminal UI alongside either one.
+Starting with v0.1.26, the app and web UI can share one local service. Install the CLI separately and run `ohbaby serve` to open the web UI. The default TUI runs independently. While one window is running a task, other windows can read the conversation and draft the next message.
+
+Check **Settings → About** or use the sidebar update notice. The app also tries to update an existing older CLI. Closing the update window during download lets you choose **Restart to update** later. Finish active tasks and close built-in terminals first. If the service is shared, the app asks before disconnecting other clients. Only the app restarts. Run `ohbaby serve` again to reopen web access.
 
 ### Terminal and web UI
 
@@ -120,7 +122,7 @@ From your project directory, run:
 ohbaby serve
 ```
 
-This starts a local daemon and opens the web UI in your browser (default: `http://127.0.0.1:4096`).
+From v0.1.26, the first command starts or reuses the daemon, stays in the foreground and opens the browser once. Use `--no-open` to skip the browser. Repeating the command prints the address and exits. Closing the browser leaves the service running. Ctrl+C closes access for web and remote TUI clients while keeping the desktop app and active tasks running. Use `ohbaby serve stop` to stop the entire service.
 
 ```bash
 ohbaby serve status  # check daemon status and URL

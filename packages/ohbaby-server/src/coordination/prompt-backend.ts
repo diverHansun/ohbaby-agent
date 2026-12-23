@@ -27,6 +27,43 @@ export interface DaemonPromptItem {
   readonly options?: SubmitPromptOptions;
 }
 
+/** Checks access to one prompt, then operates the session it belongs to. */
+export async function operatePromptForClient<T>(input: {
+  readonly backend: Pick<UiBackendClient, "getSnapshot">;
+  readonly clientId: string;
+  readonly clientViews: DaemonClientViewCoordinator;
+  readonly promptId: string;
+  readonly run: () => Promise<T>;
+  readonly accepted?: (result: T) => boolean;
+}): Promise<T> {
+  const prompt = input.clientViews.accessiblePrompt(
+    input.clientId,
+    await input.backend.getSnapshot(),
+    input.promptId,
+  );
+  if (!prompt)
+    throw new DaemonForbiddenError("Prompt belongs to another session");
+  return input.clientViews.ownership.operate(
+    input.clientId,
+    prompt.sessionId,
+    input.run,
+    { accepted: input.accepted },
+  );
+}
+
+/** Renewing keeps a queued prompt from running, so a former holder may not. */
+export async function assertPromptAvailable(
+  backend: Pick<UiBackendClient, "getSnapshot">,
+  clientViews: DaemonClientViewCoordinator,
+  clientId: string,
+  promptId: string,
+): Promise<void> {
+  const prompt = (await backend.getSnapshot()).prompts?.find(
+    (item) => item.promptId === promptId,
+  );
+  if (prompt) clientViews.ownership.assertAvailable(clientId, prompt.sessionId);
+}
+
 export function acquirePromptEditLeaseForClient(
   backend: UiBackendClient & UiPromptQueueExecutionPort,
   input: UiAcquirePromptEditLeaseInput,
@@ -171,7 +208,8 @@ export async function acceptDaemonPrompt(input: {
     input.clientId,
     target,
   );
-  try {
+  const { ownership } = input.clientViews;
+  const accept = async (): Promise<AcceptedDaemonPrompt> => {
     if (input.options?.sessionId !== undefined) {
       const previous = input.clientViews.binding(input.clientId, "prompt");
       const sessions = await input.backend.getSessionIndex();
@@ -187,10 +225,13 @@ export async function acceptDaemonPrompt(input: {
     }
     const started = beginPromptOwnership(input);
     try {
-      const receipt = await input.backend.submitPromptAccepted(
-        input.text,
-        started.options,
-      );
+      const submit = (): Promise<UiPromptReceipt> =>
+        input.backend.submitPromptAccepted(input.text, started.options);
+      // A draft only gets its session here.
+      const created = target === undefined && started.options?.sessionId;
+      const receipt = await (created
+        ? ownership.operate(input.clientId, created, submit)
+        : submit());
       started.finishAdmission(true);
       const completion = input.backend
         .waitForPrompt(receipt.promptId)
@@ -206,9 +247,35 @@ export async function acceptDaemonPrompt(input: {
       started.release();
       throw error;
     }
+  };
+  try {
+    if (target === undefined || (await hasReceipt(input, target)))
+      return await accept();
+    return await ownership.operate(input.clientId, target, accept);
   } finally {
     finishOperation();
   }
+}
+
+/** Repeating an accepted request only reads its receipt, whoever operates now. */
+async function hasReceipt(
+  input: Pick<
+    Parameters<typeof acceptDaemonPrompt>[0],
+    "backend" | "clientId" | "clientViews" | "options"
+  >,
+  sessionId: string,
+): Promise<boolean> {
+  const clientRequestId = input.options?.clientRequestId;
+  if (
+    clientRequestId === undefined ||
+    !input.clientViews.ownership.isOccupiedFor(input.clientId, sessionId)
+  )
+    return false;
+  const result = await input.backend.getPromptReceipt?.({
+    clientRequestId,
+    sessionId,
+  });
+  return Boolean(result?.receipt);
 }
 
 export async function resendSteerInputForClient(
@@ -236,10 +303,10 @@ export async function resendSteerInputForClient(
   try {
     // Durable input identity is checked by the adapter, including idempotent retries
     // whose original input is no longer present in the recovery projection.
-    const receipt = await backend.resendSteerInputForOwner(
-      input,
+    const receipt = await clientViews.ownership.operate(
       trustedClientId,
       sessionId,
+      () => backend.resendSteerInputForOwner(input, trustedClientId, sessionId),
     );
     void backend
       .waitForPrompt(receipt.promptId)
@@ -264,6 +331,32 @@ export function steerQueuedPromptForClient(
   return backend.steerQueuedPromptForOwner(input, trustedClientId);
 }
 
+type CommandInvocation = Parameters<UiBackendClient["executeCommand"]>[0];
+
+/** Commands that change the session itself. Everything else only reads or navigates. */
+function commandOperation(
+  invocation: CommandInvocation,
+): "check" | "operate" | "long" | undefined {
+  switch (invocation.commandId) {
+    case "compact":
+      return "long";
+    case "mode.toggle":
+      return "operate";
+    case "permission":
+      // Opening the picker holds nothing; its answer is what operates.
+      return "check";
+    case "goal": {
+      const head = invocation.argv.at(0);
+      return head === "status" ||
+        (head === undefined && !invocation.body?.trim())
+        ? undefined
+        : "operate";
+    }
+    default:
+      return undefined;
+  }
+}
+
 /** Skills use the same pre-admission owner reservation as ordinary prompts. */
 export async function executeCommandForClient(input: {
   readonly backend: UiBackendClient;
@@ -271,23 +364,43 @@ export async function executeCommandForClient(input: {
   readonly clientViews: DaemonClientViewCoordinator;
   readonly createSessionId: () => string;
   readonly permissionRouter: PermissionRouter;
-  readonly invocation: Parameters<UiBackendClient["executeCommand"]>[0];
+  readonly invocation: CommandInvocation;
   readonly signal?: AbortSignal;
 }): ReturnType<UiBackendClient["executeCommand"]> {
   const { invocation } = input;
-  if (!invocation.commandId.startsWith("skill."))
-    return input.signal === undefined
-      ? input.backend.executeCommand(invocation)
-      : input.backend.executeCommand(invocation, { signal: input.signal });
+  const { ownership } = input.clientViews;
+  const isSkill = invocation.commandId.startsWith("skill.");
+  const operation = commandOperation(invocation);
   const target =
-    invocation.sessionId ??
-    input.clientViews.binding(input.clientId, "prompt").rootSessionId ??
-    undefined;
+    isSkill || operation
+      ? (invocation.sessionId ??
+        (input.clientViews.isRegistered(input.clientId)
+          ? input.clientViews.binding(input.clientId, "prompt").rootSessionId
+          : undefined) ??
+        undefined)
+      : undefined;
+  if (!isSkill) {
+    const execute = (): ReturnType<UiBackendClient["executeCommand"]> =>
+      input.signal === undefined
+        ? input.backend.executeCommand(invocation)
+        : input.backend.executeCommand(invocation, { signal: input.signal });
+    if (!operation || target === undefined) return execute();
+    if (operation === "check") {
+      ownership.assertAvailable(input.clientId, target);
+      return execute();
+    }
+    return ownership.operate(input.clientId, target, execute, {
+      long: operation === "long",
+      accepted: (completion) => completion.status !== "failed",
+    });
+  }
   const finishOperation = input.clientViews.beginSessionOperation(
     input.clientId,
     target,
   );
-  try {
+  const accept = async (): Promise<
+    Awaited<ReturnType<UiBackendClient["executeCommand"]>>
+  > => {
     if (invocation.sessionId !== undefined) {
       const previous = input.clientViews.binding(input.clientId, "prompt");
       const sessions = await input.backend.getSessionIndex();
@@ -311,12 +424,19 @@ export async function executeCommandForClient(input: {
       text: invocation.raw,
     });
     try {
-      const completion = await input.backend.executeCommand({
-        ...invocation,
-        sessionId: started.options?.sessionId,
-        initialWorkspaces: started.options?.initialWorkspaces,
-        initialPermission: started.options?.initialPermission,
-      });
+      const execute = (): ReturnType<UiBackendClient["executeCommand"]> =>
+        input.backend.executeCommand({
+          ...invocation,
+          sessionId: started.options?.sessionId,
+          initialWorkspaces: started.options?.initialWorkspaces,
+          initialPermission: started.options?.initialPermission,
+        });
+      const created = target === undefined && started.options?.sessionId;
+      const completion = await (created
+        ? ownership.operate(input.clientId, created, execute, {
+            accepted: (result) => result.promptReceipt !== undefined,
+          })
+        : execute());
       const receipt = completion.promptReceipt;
       started.finishAdmission(receipt !== undefined);
       if (receipt) {
@@ -331,6 +451,13 @@ export async function executeCommandForClient(input: {
       started.release();
       throw error;
     }
+  };
+  try {
+    return await (target === undefined
+      ? accept()
+      : ownership.operate(input.clientId, target, accept, {
+          accepted: (result) => result.promptReceipt !== undefined,
+        }));
   } finally {
     finishOperation();
   }

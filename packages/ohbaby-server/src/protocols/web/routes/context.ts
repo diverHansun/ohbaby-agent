@@ -48,8 +48,10 @@ export interface DaemonRouteContext {
     };
   }): string | undefined;
   isRegisteredWebClient(clientId: string): boolean;
-  touchClientActivity(clientId: string): void;
+  touchClientActivity(clientId: string, registration?: AbortSignal): void;
   notifyBinding(clientId: string): void;
+  /** Ends a client now, without the reconnect grace period. */
+  expireClient(clientId: string): void;
   waitForPrompt(
     backend: UiBackendClient,
     promptId: string,
@@ -61,5 +63,5 @@ export interface DaemonRouteContext {
     lastEventId: string | undefined,
   ): Response;
   broadcast(envelope: EventEnvelope): void;
-  createOpenApiDocument(): unknown;
+  createOpenApiDocument(): Record<string, unknown>;
 }

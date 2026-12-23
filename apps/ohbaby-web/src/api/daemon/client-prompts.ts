@@ -1,8 +1,9 @@
-import type {
-  SubmitPromptOptions,
-  UiBackendClient,
-  UiPermissionBinding,
-  UiPromptReceipt,
+import {
+  SESSION_OCCUPIED_ERROR_CODE,
+  type SubmitPromptOptions,
+  type UiBackendClient,
+  type UiPermissionBinding,
+  type UiPromptReceipt,
 } from "ohbaby-sdk";
 import type { ClientSync } from "./client-sync.js";
 import { isDaemonRequestError, isSshRejection } from "./http.js";
@@ -17,6 +18,7 @@ const KNOWN_REJECTION_CODES = [
   "PROMPT_SUBMISSION_REJECTED",
   // The session's next turn belongs to another directory; the runtime resends there.
   "SESSION_MOVED",
+  SESSION_OCCUPIED_ERROR_CODE,
 ];
 
 /**

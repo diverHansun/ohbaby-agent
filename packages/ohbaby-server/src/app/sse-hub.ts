@@ -33,6 +33,7 @@ interface RoutedEvent {
 
 interface SseClient {
   readonly clientId: string;
+  readonly signal: AbortSignal;
   close(): void;
   write(event: DaemonSseEvent, id?: number): void;
 }
@@ -92,8 +93,14 @@ interface DaemonSseHubOptions {
   readonly backend: UiBackendClient;
   readonly logger?: Logger;
   readonly onClientConnected?: (clientId: string) => void;
+  readonly onStreamConnected?: (
+    clientId: string,
+    signal: AbortSignal,
+    announceShutdown: () => void,
+  ) => void;
   readonly onClientExpired?: (clientId: string) => void;
   readonly onClientDisconnected?: (clientId: string) => void;
+  readonly onStreamDisconnected?: (signal: AbortSignal) => void;
 }
 
 export class DaemonSseHub {
@@ -107,6 +114,8 @@ export class DaemonSseHub {
     number,
     Map<string, RoutedEvent>
   >();
+  /** The occupancy each stream was last told, so repeats stay quiet. */
+  private readonly toldOccupancy = new WeakMap<SseClient, string>();
   private readonly clientDisconnectRetentionMs: number;
 
   constructor(
@@ -177,6 +186,7 @@ export class DaemonSseHub {
         };
         client = {
           clientId,
+          signal,
           close: (): void => {
             if (closed) {
               return;
@@ -203,6 +213,10 @@ export class DaemonSseHub {
         this.cancelClientRoutingCleanup(clientId);
         this.context.knownClientIds.add(clientId);
         this.options.onClientConnected?.(clientId);
+        this.options.onStreamConnected?.(clientId, signal, () => {
+          if (!closed)
+            controller.enqueue(encoder.encode(": ohbaby-disconnect\n\n"));
+        });
         client.write({
           clientId,
           type: "hello",
@@ -217,8 +231,10 @@ export class DaemonSseHub {
             this.options.backend,
             this.context.permissionEpoch,
           ),
+          sessionOccupied: this.selectedOccupancy(client),
         });
         this.replayMissedEvents(client, lastEventId);
+        this.writePendingQuestions(client);
       },
     });
 
@@ -246,6 +262,7 @@ export class DaemonSseHub {
       this.scheduleClientRoutingCleanup(client.clientId);
     }
     this.options.onClientDisconnected?.(client.clientId);
+    this.options.onStreamDisconnected?.(client.signal);
   }
 
   private hasConnectedClient(clientId: string): boolean {
@@ -284,14 +301,22 @@ export class DaemonSseHub {
         this.scheduleClientRoutingCleanup(clientId);
         return;
       }
-      const interactionIds =
-        this.context.clientViews.disconnectClient(clientId);
-      this.context.knownClientIds.delete(clientId);
-      this.expiredClientIds.add(clientId);
-      this.options.onClientExpired?.(clientId);
-      this.cancelRemovedClientInteractions(interactionIds);
+      this.expireClient(clientId);
     }, this.clientDisconnectRetentionMs);
     this.disconnectCleanupTimers.set(clientId, timer);
+  }
+
+  expireClient(clientId: string): void {
+    for (const client of this.clients) {
+      if (client.clientId === clientId) this.disconnectClient(client);
+    }
+    this.cancelClientRoutingCleanup(clientId);
+    const interactionIds = this.context.clientViews.disconnectClient(clientId);
+    this.context.knownClientIds.delete(clientId);
+    this.context.registeredWebClientIds.delete(clientId);
+    this.expiredClientIds.add(clientId);
+    this.options.onClientExpired?.(clientId);
+    this.cancelRemovedClientInteractions(interactionIds);
   }
 
   private cancelRemovedClientInteractions(
@@ -387,6 +412,51 @@ export class DaemonSseHub {
             this.options.backend,
             this.context.permissionEpoch,
           ),
+          sessionOccupied: this.selectedOccupancy(client),
+        });
+        this.writePendingQuestions(client);
+      } catch {
+        this.disconnectClient(client);
+      }
+    }
+  }
+
+  private selectedOccupancy(client: SseClient): boolean {
+    const { clientViews, permissionEpoch } = this.context;
+    const occupied = clientViews.isSelectedSessionOccupied(client.clientId);
+    const { rootSessionId } = clientViews.binding(
+      client.clientId,
+      permissionEpoch,
+    );
+    this.toldOccupancy.set(
+      client,
+      `${String(occupied)}:${rootSessionId ?? ""}`,
+    );
+    return occupied;
+  }
+
+  /** A client that joins later can still answer what the session is waiting for. */
+  private writePendingQuestions(client: SseClient): void {
+    for (const event of this.context.clientViews.pendingSessionInteractions(
+      client.clientId,
+    ))
+      client.write({ type: "ui.event", event });
+  }
+
+  notifyOccupancy(sessionId: string): void {
+    for (const client of [...this.clients]) {
+      try {
+        const { rootSessionId } = this.context.clientViews.binding(
+          client.clientId,
+          this.context.permissionEpoch,
+        );
+        if (rootSessionId !== sessionId) continue;
+        const previous = this.toldOccupancy.get(client);
+        const occupied = this.selectedOccupancy(client);
+        if (previous === this.toldOccupancy.get(client)) continue;
+        client.write({
+          type: "ui.event",
+          event: { type: "session.occupancy.updated", sessionId, occupied },
         });
       } catch {
         this.disconnectClient(client);

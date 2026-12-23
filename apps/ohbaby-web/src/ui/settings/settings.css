@@ -865,6 +865,28 @@ button.ohb-mcp-tool:hover {
   white-space: nowrap;
 }
 
+/* The terminal's ohbaby differs from the app: one quiet note under Version. */
+.ohb-about-cli {
+  background: var(--bg-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 10px 0;
+  padding: 10px 12px;
+}
+
+.ohb-about-cli strong {
+  color: var(--text);
+  display: block;
+  font-weight: 500;
+}
+
+.ohb-about-cli code {
+  color: var(--text);
+  font-size: 12px;
+}
+
 @media (max-width: 639px) {
   .ohb-mcp-config-row {
     gap: 2px;

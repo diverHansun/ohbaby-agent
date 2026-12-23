@@ -61,7 +61,7 @@ async function test() {
       await runtime.assertTrusted();
       assert.equal((await fetch(runtime.origin)).status, 403);
     } finally {
-      assert.equal(await runtime.stop(), true);
+      assert.equal((await runtime.stopForUpdate()).status, "stopped");
     }
     console.log(
       "PASS packaged runtime",

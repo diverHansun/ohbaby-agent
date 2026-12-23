@@ -48,6 +48,13 @@ export class DaemonEventsRejectedError extends Error {
   }
 }
 
+/** The foreground command closed Web access. Retrying or reloading cannot reopen it. */
+class WebAccessClosedError extends Error {
+  constructor() {
+    super("Web access closed. Run ohbaby serve to reconnect.");
+  }
+}
+
 function requestUrl(baseUrl: string, path: string): string {
   if (baseUrl.length === 0) {
     return path;
@@ -231,6 +238,11 @@ export class FetchDaemonEventStream implements DaemonEventStream {
         reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
       } catch (error) {
         if (signal.aborted) return;
+        if (error instanceof WebAccessClosedError) {
+          callbacks.onConnectionState?.("disconnected");
+          ready.reject(error);
+          return;
+        }
         if (outcome.woken) continue;
         const cause: unknown = attempt.signal.aborted
           ? attempt.signal.reason
@@ -287,6 +299,7 @@ export class FetchDaemonEventStream implements DaemonEventStream {
         signal,
       },
     );
+    if (response.status === 403) throw new WebAccessClosedError();
     if (response.status === 401 || response.status === 409) {
       throw new DaemonEventsRejectedError(response.status);
     }
@@ -383,6 +396,7 @@ export class FetchDaemonEventStream implements DaemonEventStream {
     ready: { resolve(): void },
     onFrame: (event?: WebSseEvent) => void,
   ): Promise<void> {
+    if (rawFrame === ": ohbaby-disconnect") throw new WebAccessClosedError();
     if (rawFrame === ": heartbeat") {
       onFrame();
       return;

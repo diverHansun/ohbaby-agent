@@ -5835,6 +5835,8 @@ describe("createInProcessUiBackendClient", () => {
       );
       const run = client.submitPromptAndWait("Abort this write");
       const permissionEvent = await permission;
+      const approval = `Pending approval ${permissionEvent.request.id}`;
+      expect(client.getActivityReasons()).toContain(approval);
       const queuedRun = client.submitPromptAndWait("Continue after abort", {
         sessionId: "session_1",
       });
@@ -5852,6 +5854,7 @@ describe("createInProcessUiBackendClient", () => {
 
       let snapshot = await client.getSnapshot();
       expect(snapshot.permissions).toEqual([]);
+      expect(client.getActivityReasons()).not.toContain(approval);
       expect(snapshot.status).toEqual({ kind: "idle" });
       expect(
         events.some(

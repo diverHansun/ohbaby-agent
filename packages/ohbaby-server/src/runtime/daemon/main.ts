@@ -93,6 +93,7 @@ function createWorkspaceRegistryIfAvailable():
 }
 
 export interface StartDaemonServerOptions {
+  readonly sharedHost?: boolean;
   /** Private launch credential for desktop assets. Never written to daemon state. */
   readonly desktopKey?: string;
   readonly beforeBackendStart?: () => Promise<void>;
@@ -164,6 +165,7 @@ function delay(ms: number): Promise<void> {
 function createServerRuntime(input: {
   readonly authToken: string;
   readonly desktop: boolean;
+  readonly shared?: boolean;
   readonly backend: PersistentUiBackendClient;
   readonly backendCleanup?: () => Promise<void>;
   readonly packageVersion: string;
@@ -176,6 +178,7 @@ function createServerRuntime(input: {
       return {
         authToken: input.authToken,
         ...(input.desktop ? { desktop: true } : {}),
+        ...(input.shared ? { shared: true } : {}),
         host: input.server.host,
         packageVersion: input.packageVersion,
         port: input.server.port,
@@ -643,11 +646,13 @@ async function startFreshDaemon(input: {
         scopeRoot: input.scopeRoot,
         webAssetsDir: input.options.webAssetsDir,
         desktopKey: input.options.desktopKey,
+        shared: input.options.sharedHost,
       });
       server = daemon;
       return createServerRuntime({
         authToken: input.authToken,
         desktop: input.options.desktopKey !== undefined,
+        shared: input.options.sharedHost,
         backend,
         backendCleanup: cleanupBackend,
         packageVersion: input.packageVersion,
@@ -709,6 +714,72 @@ async function startFreshDaemon(input: {
   };
 }
 
+/** Inspect without creating a backend or touching the database. Another launcher
+ * may own the startup lock before publishing its ready record. */
+export async function inspectServeTarget(
+  options: StartDaemonServerOptions = {},
+): Promise<DaemonState | undefined> {
+  const scope = await resolveStartScope(options);
+  await assertNoLiveLegacyDaemon({
+    legacyStateFilePath: scope.legacyStateFilePath,
+    scopeRoot: scope.scopeRoot,
+  });
+  const pidFile = new FilePidFile(scope.pidFilePath);
+  const file = new JsonDaemonStateFile(scope.stateFilePath);
+  const deadline = Date.now() + 45_000;
+  for (;;) {
+    const state = await file.read();
+    const lock = await pidFile.readForStartup();
+    if (
+      (state?.status === "running" || state?.status === "stopping") &&
+      state.pid !== lock?.pid &&
+      isProcessAlive(state.pid)
+    )
+      throw new Error(
+        "Cannot verify the live ohbaby service's process lock. Check ohbaby serve status.",
+      );
+    if (!lock || !isProcessAlive(lock.pid)) return undefined;
+    if (
+      state?.status === "running" &&
+      state.pid === lock.pid &&
+      state.pidToken === lock.token
+    ) {
+      const url = urlFromState(state);
+      if (!url || !state.authToken)
+        throw new Error("Global ohbaby server state is incomplete");
+      assertRequestedEndpointMatchesState({
+        explicitHost: options.host !== undefined,
+        explicitPort: !!options.port,
+        requestedHost: options.host ?? DEFAULT_HOST,
+        requestedPort: options.port ?? DEFAULT_PORT,
+        state,
+        url,
+      });
+      if (
+        options.authToken !== undefined &&
+        state.authToken !== options.authToken
+      )
+        throw new Error(
+          "The running daemon uses a different authentication token.",
+        );
+      return state;
+    }
+    if (
+      state?.status === "running" &&
+      state.pid === lock.pid &&
+      state.pidToken !== lock.token
+    )
+      throw new Error(
+        "The running daemon identity does not match its process lock.",
+      );
+    if (Date.now() >= deadline)
+      throw new Error(
+        "The ohbaby daemon did not become ready. Check ohbaby serve status.",
+      );
+    await delay(50);
+  }
+}
+
 export async function startDaemonServer(
   options: StartDaemonServerOptions = {},
 ): Promise<RunningDaemonServer> {
@@ -726,6 +797,8 @@ export async function startDaemonServer(
     legacyStateFilePath: scope.legacyStateFilePath,
     scopeRoot: scope.scopeRoot,
   });
+  if (options.sharedHost && pidRecord && isProcessAlive(pidRecord.pid))
+    throw new Error("A daemon already holds the process lock.");
   const reusable = await tryReuseRunningDaemon({
     desktop: options.desktopKey !== undefined,
     explicitHost,

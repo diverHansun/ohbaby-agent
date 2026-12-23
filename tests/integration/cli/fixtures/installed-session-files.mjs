@@ -91,6 +91,7 @@ async function until(read, description) {
   throw Error("Timed out: " + description + "\n" + output);
 }
 async function startDaemon(env) {
+  output = "";
   daemon = spawn(process.execPath, [bin, "serve", "--no-open", "--port", "0"], {
     cwd: root,
     env,
@@ -100,13 +101,19 @@ async function startDaemon(env) {
     stream.on("data", (v) => {
       output += v;
     });
-  const { port, authToken } = await until(async () => {
+  const { port, authToken, pidToken } = await until(async () => {
     try {
       const state = JSON.parse(
         await readFile(join(home, "server/daemon-state.json"), "utf8"),
       );
+      // The foreground command and shared daemon are separate processes.
+      const lock = JSON.parse(
+        await readFile(join(home, "server/daemon.pid"), "utf8"),
+      );
       return state.status === "running" &&
-        state.pid === daemon.pid &&
+        state.pid === lock.pid &&
+        state.pidToken === lock.token &&
+        output.includes("ohbaby web ready: http://127.0.0.1:" + state.port) &&
         state.port &&
         state.authToken
         ? state
@@ -127,16 +134,40 @@ async function startDaemon(env) {
     assert.ok(response.ok, url + " " + response.status + " " + text);
     return JSON.parse(text);
   };
-  return { origin, auth, authToken, request };
+  return { origin, auth, authToken, pidToken, request };
 }
 
-async function stopDaemon(request) {
+async function stopDaemon(service) {
   if (!daemon || daemon.exitCode !== null || daemon.signalCode !== null) return;
   const exited = once(daemon, "exit");
-  if (request) {
-    await request("/api/shutdown", undefined, {});
+  if (service) {
+    // This isolated fixture owns both open PTYs. Confirm their shutdown and
+    // wait for the same daemon's cleanup, not just the foreground CLI exit.
+    const { request, pidToken } = service;
+    const { confirmation } = await request("/api/service/status", undefined, {
+      pidToken,
+    });
+    await request("/api/service/stop", undefined, {
+      mode: "manual",
+      pidToken,
+      confirmation,
+    });
     const [code] = await exited;
-    assert.equal(code, 0, "daemon did not exit cleanly: " + output);
+    assert.equal(code, 0, "foreground command did not exit cleanly: " + output);
+    daemon = undefined;
+    await until(async () => {
+      const report = await readFile(
+        join(home, "server/daemon-shutdown.json"),
+        "utf8",
+      ).catch(() => undefined);
+      if (!report) return false;
+      const { pidToken: stopped, cleanup } = JSON.parse(report);
+      if (stopped !== pidToken) return false;
+      assert.equal(cleanup.status, "confirmed");
+      return !(await readFile(join(home, "server/daemon.pid"), "utf8").catch(
+        () => undefined,
+      ));
+    }, "daemon cleanup");
   } else {
     daemon.kill("SIGTERM");
     await exited;
@@ -175,7 +206,8 @@ try {
     APPDATA: root,
     OHBABY_NO_UPDATE_CHECK: "1",
   };
-  const { origin, auth, authToken, request } = await startDaemon(env);
+  const initial = await startDaemon(env);
+  const { origin, auth, authToken, request } = initial;
   await until(() => metadataReads > 0, "startup model metadata GET");
   const { defaultDirectory } = await request("/v1/scopes");
   const sessions = [];
@@ -298,7 +330,7 @@ try {
   const first = sessions[0];
   const sessionPath = "/v1/sessions/" + first.session.id;
   const previous = await request(sessionPath + "/active-owner");
-  await stopDaemon(request);
+  await stopDaemon(initial);
   const restarted = await startDaemon(env);
   const clientId = "files-restarted";
   const headers = {
@@ -331,7 +363,7 @@ try {
   const restored = await restarted.request(contentPath + query, headers);
   assert.equal(restored.fileGeneration, current.fileGeneration);
   assert.equal(restored.text, "fixture-row-" + first.letter + "\n");
-  await stopDaemon(restarted.request);
+  await stopDaemon(restarted);
   console.log(
     "Restart rejected the previous Files generation and served the original result.csv",
   );

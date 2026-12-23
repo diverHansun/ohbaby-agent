@@ -61,12 +61,17 @@ export async function runUpgradePreflight(
   };
 
   if (initial.kind === "blocked") return unsafeDaemon(initial.reason);
+  if (initial.kind === "running" && initial.desktop)
+    return blocked(
+      "The ohbaby desktop app is running. Quit it and try again. To update, you can also use Settings > About in the app.",
+    );
 
   if (platform === "win32" && installMethod.kind === "npm") {
     try {
       const pids = await findWindowsInstallBlockers(
         env,
         initial.kind === "running" ? initial.target.pid : undefined,
+        installMethod.prefix,
       );
       if (pids.length)
         return blocked(

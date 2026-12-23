@@ -11,6 +11,10 @@ import type {
 } from "ohbaby-sdk";
 import type { createStdoutRenderer } from "../stdout-renderer.js";
 import type { ShutdownOptions } from "ohbaby-agent";
+import type {
+  StopDaemonFromStateOptions,
+  StopDaemonResult,
+} from "ohbaby-server";
 
 export type CliDaemonStatus = "running" | "stopping" | "stopped" | "crashed";
 
@@ -36,6 +40,8 @@ export interface CliStartDaemonServerOptions {
 }
 
 export interface CliRunningDaemonServer {
+  readonly foreground?: "acquired" | "duplicate" | "host";
+  readonly waitUntilClosed?: () => Promise<void>;
   readonly diagnosticsFilePath?: string;
   readonly url: string;
   readonly host: string;
@@ -64,6 +70,7 @@ export interface CliGlobalOptions {
 }
 
 export interface CliCoreHost {
+  readonly remoteDisconnected?: AbortSignal;
   readonly reportDurationClockAnomaly?: (identity: string) => void;
   readonly core: CoreAPI;
   readonly callbacks: SDKAPI;
@@ -148,9 +155,7 @@ export interface CliCommandRuntime {
   ) => Promise<CliRunningDaemonServer>;
   readonly stderr: CliWritable;
   readonly stdout: CliWritable;
-  readonly stopDaemonFromState: () => Promise<{
-    readonly processExit: "confirmed" | "not-running" | "unconfirmed";
-    readonly cleanup: "confirmed" | "unconfirmed" | "unknown";
-    readonly reason?: string;
-  }>;
+  readonly stopDaemonFromState: (
+    options: Pick<StopDaemonFromStateOptions, "confirm" | "onStopping">,
+  ) => Promise<StopDaemonResult>;
 }

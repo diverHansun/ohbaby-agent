@@ -1,4 +1,5 @@
 import {
+  SESSION_OCCUPIED_MESSAGE,
   compareUiPromptQueueOrder,
   getUnconsumedSteers,
   sessionActionErrorText,
@@ -519,10 +520,16 @@ export function OhbabyTerminalApp({
   }, [subagents, activeSessionId]);
   const activeTodoList = useTuiStoreSelector(store, selectActiveRawTodoList);
   const catalog = useTuiStoreSelector(store, (state) => state.catalog);
-  const interactions = useTuiStoreSelector(
+  const occupied = recoveryState.occupied === true;
+  const pendingInteractions = useTuiStoreSelector(
     store,
     (state) => state.interactions,
   );
+  // The window that runs the session answers it; a dialog here would only
+  // cover the draft.
+  const interactions = occupied
+    ? pendingInteractions.filter((item) => item.fromSession !== true)
+    : pendingInteractions;
   const savedPermission = useTuiStoreSelector(
     store,
     (state) => state.permission,
@@ -544,9 +551,11 @@ export function OhbabyTerminalApp({
     (state) => state.permissions,
   );
   const permissionSync = usePermissionSync(client, store, activeSessionId);
-  const permissions = pendingPermissions.filter(
-    (request) => request.rootSessionId === activeSessionId,
-  );
+  const permissions = occupied
+    ? []
+    : pendingPermissions.filter(
+        (request) => request.rootSessionId === activeSessionId,
+      );
   const prompts = useTuiStoreSelector(store, (state) => state.prompts);
   const runs = useTuiStoreSelector(store, (state) => state.runs);
   const latestPrompt = prompts
@@ -1145,6 +1154,7 @@ export function OhbabyTerminalApp({
           }));
           return;
         }
+        if (occupied) return;
         const command = nextExecutionModeCommand(
           permission,
           activeSessionId,
@@ -1181,7 +1191,7 @@ export function OhbabyTerminalApp({
           return;
         }
         const stopRunId = recoveryState.control?.runId;
-        if (permissions.length > 0 || !stopRunId) {
+        if (occupied || permissions.length > 0 || !stopRunId) {
           disarmEscInterrupt();
           return;
         }
@@ -1204,6 +1214,12 @@ export function OhbabyTerminalApp({
       }
 
       if (value !== "\u0003" && !(key.ctrl && value === "c")) {
+        return;
+      }
+
+      // The run belongs to another window; leaving does not touch it.
+      if (occupied) {
+        exit();
         return;
       }
 
@@ -1734,6 +1750,7 @@ export function OhbabyTerminalApp({
               sideChat !== null
             }
             executeCommand={executePromptCommand}
+            occupied={occupied}
             canSubmit={
               executionRecovery?.status !== "recovering" &&
               recoveryState.initialized &&
@@ -1790,7 +1807,9 @@ export function OhbabyTerminalApp({
                               )
                               ? "Submission unconfirmed · Ctrl+X forget all (may still run)"
                               : "Confirming submission… · Ctrl+X forget all (may still run)"
-                            : runtimeStatusLabel))
+                            : occupied
+                              ? SESSION_OCCUPIED_MESSAGE
+                              : runtimeStatusLabel))
             }
           />
         </Box>

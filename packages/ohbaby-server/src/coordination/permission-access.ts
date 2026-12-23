@@ -116,7 +116,12 @@ async function registerPermissionClient(
   if (previous) views.assertBinding(clientId, previous, epoch);
   views.initializeClient(clientId, { sessions }, parsedIntent);
   let binding = views.binding(clientId, epoch);
-  if (binding.rootSessionId && parsedIntent.initialPermission) {
+  // Opening a session that runs elsewhere is only viewing it: its settings stay.
+  if (
+    binding.rootSessionId &&
+    parsedIntent.initialPermission &&
+    !views.ownership.isOccupiedFor(clientId, binding.rootSessionId)
+  ) {
     await backend.setPermission({
       sessionId: binding.rootSessionId,
       ...parsedIntent.initialPermission,
@@ -194,15 +199,18 @@ export async function setPermissionForClient(
       "PERMISSION_SCOPE_CHANGED",
       "Permission update requires the bound session",
     );
+  const { sessionId } = update;
   views.assertBinding(clientId, binding, epoch);
-  const current = await validateRoot(backend, update.sessionId);
-  views.assertLevelSupported(clientId, current?.permissionLevel);
-  views.assertLevelSupported(clientId, update.level);
-  views.assertBinding(clientId, binding, epoch);
-  const setting = { mode: update.mode, level: update.level };
-  if (!isUiInitialPermission(setting))
-    throw new Error("Select an execution mode or permission level");
-  return backend.setPermission({ ...setting, sessionId: update.sessionId });
+  return views.ownership.operate(clientId, sessionId, async () => {
+    const current = await validateRoot(backend, sessionId);
+    views.assertLevelSupported(clientId, current?.permissionLevel);
+    views.assertLevelSupported(clientId, update.level);
+    views.assertBinding(clientId, binding, epoch);
+    const setting = { mode: update.mode, level: update.level };
+    if (!isUiInitialPermission(setting))
+      throw new Error("Select an execution mode or permission level");
+    return backend.setPermission({ ...setting, sessionId });
+  });
 }
 
 export async function permissionSnapshotForClient(
@@ -238,7 +246,12 @@ export async function respondPermissionForClient(
   epoch: string,
 ): Promise<void> {
   views.assertBinding(clientId, expected, epoch);
-  await validateRoot(backend, expected.rootSessionId);
-  views.assertBinding(clientId, expected, epoch);
-  await backend.respondPermission(id, response, expected);
+  const respond = async (): Promise<void> => {
+    await validateRoot(backend, expected.rootSessionId);
+    views.assertBinding(clientId, expected, epoch);
+    await backend.respondPermission(id, response, expected);
+  };
+  return expected.rootSessionId === null
+    ? respond()
+    : views.ownership.operate(clientId, expected.rootSessionId, respond);
 }

@@ -40,6 +40,47 @@ describe("DatabasePromptSubmissionStore", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it("keeps a queued prompt exclusive between turns until its process exits", async () => {
+    const owner = new DatabasePromptSubmissionStore({ ownerPid: 1234 });
+    let alive = true;
+    const next = new DatabasePromptSubmissionStore({
+      ownerPid: 5678,
+      isOwnerAlive: (): boolean => alive,
+    });
+    const input = {
+      promptId: "queued",
+      clientRequestId: "request-a",
+      scopeKey: "/workspace",
+      sessionId: "session_1",
+      userMessageId: "message-a",
+      text: "first",
+      maxQueuedPrompts: 100,
+    };
+    await owner.accept(input);
+    const followUp = {
+      ...input,
+      promptId: "second",
+      clientRequestId: "request-b",
+      userMessageId: "message-b",
+    };
+    const occupied = {
+      code: "SESSION_OCCUPIED",
+      message: "This session is running in another window.",
+    };
+    await expect(next.accept(followUp)).rejects.toMatchObject(occupied);
+    await expect(next.cancelQueued(input.promptId)).rejects.toMatchObject(
+      occupied,
+    );
+    await expect(
+      next.acquireEditLease(input.promptId, "other", 100),
+    ).rejects.toMatchObject(occupied);
+    expect(await next.get("second")).toBeUndefined();
+    alive = false;
+    expect(await next.recoverAllInterrupted()).toBe(1);
+    expect((await next.get(input.promptId))?.status).toBe("retained");
+    expect((await next.accept(followUp)).inserted).toBe(true);
+  });
+
   it.each([
     "queued",
     "starting",

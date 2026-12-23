@@ -1,5 +1,11 @@
 import { describe, expect, it, vi, type Mock } from "vitest";
-import { createRPC, type CoreAPI, type UiSessionView } from "ohbaby-sdk";
+import {
+  createRPC,
+  SESSION_OCCUPIED_ERROR_CODE,
+  SESSION_OCCUPIED_MESSAGE,
+  type CoreAPI,
+  type UiSessionView,
+} from "ohbaby-sdk";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1219,5 +1225,49 @@ it("tails an in-flight index read after invalidation instead of clearing the new
   await tick();
   expect(client.getSessionIndex).toHaveBeenCalledTimes(3);
   expect(store.getState().sessions[0]?.title).toBe("fresh");
+  recovery.dispose();
+});
+
+it("tracks occupancy per session across selections", async () => {
+  const { recovery } = setup();
+  await recovery.start();
+  await tick();
+  const occupancy = (sessionId: string, occupied: boolean): void => {
+    recovery.receive({
+      type: "session.occupancy.updated",
+      sessionId,
+      occupied,
+    });
+  };
+  occupancy("b", true);
+  expect(recovery.getState().occupied).toBe(false);
+  recovery.select("b");
+  expect(recovery.getState().occupied).toBe(true);
+  recovery.select(null);
+  expect(recovery.getState().occupied).toBe(false);
+  recovery.select("b");
+  occupancy("b", false);
+  expect(recovery.getState().occupied).toBe(false);
+  recovery.dispose();
+});
+
+it("treats an occupied session as a definite rejection and never resends", async () => {
+  const refusal = Object.assign(new Error(SESSION_OCCUPIED_MESSAGE), {
+    code: SESSION_OCCUPIED_ERROR_CODE,
+  });
+  const { client, recovery } = setup({
+    submitPromptAccepted: vi.fn(() => Promise.reject(refusal)),
+  });
+  await recovery.start();
+  await tick();
+  await expect(recovery.submit("draft")).rejects.toBe(refusal);
+  expect(recovery.getState().pending).toEqual([]);
+  recovery.receive({
+    type: "session.occupancy.updated",
+    sessionId: "a",
+    occupied: false,
+  });
+  await tick();
+  expect(client.submitPromptAccepted).toHaveBeenCalledTimes(1);
   recovery.dispose();
 });

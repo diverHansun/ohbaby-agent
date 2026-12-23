@@ -18,9 +18,16 @@ for _ in {1..60}; do
     test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")" = 403
     wmctrl -c ohbaby
     wait "$desktop"
-    test "$(node -p 'require(process.argv[1]).status' "$state")" = stopped
-    test ! -f "$OHBABY_HOME/server/daemon.pid"
-    exit 0
+    # The shared daemon retires after its last client releases the lease.
+    for _ in {1..60}; do
+      if test ! -f "$OHBABY_HOME/server/daemon.pid" &&
+        test "$(node -p 'require(process.argv[1]).status' "$state")" = stopped; then
+        exit 0
+      fi
+      sleep 0.25
+    done
+    echo "Desktop service did not retire" >&2
+    exit 1
   fi
   sleep 1
 done

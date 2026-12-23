@@ -173,6 +173,7 @@ describe("daemon protocol", () => {
       "createSession",
       "selectSession",
       "initializeClient",
+      "disconnectClient",
       "getContextWindowUsage",
       "listCommands",
       "submitPromptAccepted",

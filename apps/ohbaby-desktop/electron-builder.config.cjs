@@ -2,6 +2,29 @@ const { cpSync } = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const { join, dirname } = require("node:path");
 
+// Embed the feed at build time. A running app never consults this variable.
+const testFeed = process.env.OHBABY_DESKTOP_TEST_FEED;
+function publishConfig() {
+  if (!testFeed)
+    return { provider: "github", owner: "diverHansun", repo: "ohbaby-agent" };
+  const url = new URL(testFeed);
+  if (
+    url.protocol !== "http:" ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("OHBABY_DESKTOP_TEST_FEED requires a loopback HTTP URL");
+  return { provider: "generic", url: url.href };
+}
+
+const signing = Boolean(process.env.CSC_LINK);
+const fingerprint = process.env.OHBABY_MAC_CERT_SHA1?.toUpperCase();
+if (signing && !/^[0-9A-F]{40}$/.test(fingerprint ?? ""))
+  throw new Error("CSC_LINK requires a 40-digit OHBABY_MAC_CERT_SHA1");
+
 function runtime(context) {
   const resources =
     context.electronPlatformName === "darwin"
@@ -12,7 +35,9 @@ function runtime(context) {
 
 module.exports = {
   appId: "ai.ohbaby.desktop",
-  directories: { output: "dist/installers" },
+  directories: {
+    output: testFeed ? "dist/test-installers" : "dist/installers",
+  },
   files: ["src/**/*", "package.json"],
   extraResources: [
     { from: "../../assets/images/lychee-logo.png", to: "lychee-logo.png" },
@@ -20,11 +45,12 @@ module.exports = {
   artifactName: "ohbaby-${version}-${os}-${arch}.${ext}",
   icon: "dist/stage/icon.png",
   npmRebuild: false,
-  publish: null,
+  publish: publishConfig(),
   mac: {
     category: "public.app-category.developer-tools",
     target: ["dmg", "zip"],
-    identity: "-",
+    identity: signing ? fingerprint : "-",
+    forceCodeSigning: signing,
     hardenedRuntime: false,
     notarize: false,
     signIgnore: ["/ohbaby-exec/bin/"],

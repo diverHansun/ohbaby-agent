@@ -5,6 +5,7 @@ import {
   isUiReasoningConfig,
   PROMPT_IMAGES_TOTAL_MAX_BYTES,
   SESSION_MOVED_ERROR_CODE,
+  SESSION_OCCUPIED_ERROR_CODE,
   SIDE_CHAT_UNSUPPORTED_ERROR_CODE,
   type UiBackendClient,
   type UiPermissionResponse,
@@ -15,8 +16,11 @@ import { isDaemonForbiddenError } from "../../coordination/client-view.js";
 import { PermissionRouter } from "../../coordination/permission-router.js";
 import {
   createDaemonRpcFailure,
+  type DaemonRpcResponse,
   type DaemonStartupIntent,
 } from "../jsonrpc/protocol.js";
+
+type DaemonRpcFailure = Extract<DaemonRpcResponse, { readonly ok: false }>;
 
 export const CLIENT_ID_HEADER = "x-ohbaby-client-id";
 
@@ -29,22 +33,27 @@ export const DEFAULT_WEB_STARTUP_INTENT: DaemonStartupIntent = {
   startupSessionMode: { type: "fresh" },
 };
 
-export function unauthorizedBody(id = "unknown"): unknown {
+export function unauthorizedBody(id = "unknown"): DaemonRpcResponse {
   return createDaemonRpcFailure(id, new Error("Unauthorized"));
 }
 
-export function requestTooLargeBody(): unknown {
+export function requestTooLargeBody(): DaemonRpcResponse {
   return createDaemonRpcFailure(
     "unknown",
     new Error("Request body is too large"),
   );
 }
 
-export function webErrorBody(message: string): unknown {
+interface WebErrorBody {
+  readonly error: DaemonRpcFailure["error"];
+  readonly ok: false;
+}
+
+export function webErrorBody(message: string): WebErrorBody {
   return { error: { message }, ok: false };
 }
 
-export function promptRejectionBody(message: string): unknown {
+export function promptRejectionBody(message: string): WebErrorBody {
   return { error: { code: "PROMPT_SUBMISSION_REJECTED", message }, ok: false };
 }
 
@@ -53,6 +62,7 @@ export function promptAdmissionStatus(error: unknown): 400 | 409 | 429 | 500 {
   const code = isRecord(error) ? error.code : undefined;
   if (code === "QUEUE_FULL") return 429;
   if (
+    code === SESSION_OCCUPIED_ERROR_CODE ||
     code === "IDEMPOTENCY_CONFLICT" ||
     code === SIDE_CHAT_UNSUPPORTED_ERROR_CODE ||
     code === SESSION_MOVED_ERROR_CODE
@@ -67,7 +77,7 @@ export function promptAdmissionStatus(error: unknown): 400 | 409 | 429 | 500 {
   return 500;
 }
 
-export function promptErrorBody(error: unknown): unknown {
+export function promptErrorBody(error: unknown): WebErrorBody {
   const serialized = createDaemonRpcFailure("http", error);
   if (serialized.ok) {
     throw new Error("Expected serialized prompt failure");
@@ -96,6 +106,7 @@ export function promptMutationStatus(
     return 404;
   }
   if (
+    code === SESSION_OCCUPIED_ERROR_CODE ||
     code === "CURRENT_RUN_INPUT_CONFLICT" ||
     code === "STEER_INPUT_NOT_RECOVERABLE" ||
     code === "SESSION_SCOPE_CHANGED" ||

@@ -5,6 +5,7 @@ import { networkInterfaces } from "node:os";
 import { createShutdownOptions, withinShutdown } from "ohbaby-agent";
 import { readFile, lstat } from "node:fs/promises";
 import { FilePidFile } from "./pid-file.js";
+import type { SharedServiceStatus } from "./shared-service.js";
 import {
   JsonDaemonStateFile,
   legacyShutdownReportPath,
@@ -30,11 +31,17 @@ export interface StopDaemonResult {
   readonly rejection?: readonly string[];
   readonly requestAccepted?: boolean;
   readonly reason?: string;
+  readonly cancelled?: boolean;
 }
 
 export interface StopDaemonFromStateOptions extends ResolveDaemonScopeOptions {
   /** Uses authenticated idle-only shutdown, bound to the caller's inspection. */
   readonly idleTarget?: DaemonIdentity;
+  /** Only interactive manual stops may consent to interrupt work. */
+  readonly confirm?: (
+    impact: Omit<SharedServiceStatus, "confirmation" | "packageVersion">,
+  ) => Promise<boolean>;
+  readonly onStopping?: () => void;
   readonly timeoutMs?: number;
   readonly pollMs?: number;
   readonly kill?: (pid: number, signal: NodeJS.Signals) => unknown;
@@ -127,7 +134,7 @@ function exitedWithoutLock(
   return !lock && (state.status === "stopped" || state.status === "crashed");
 }
 
-class IdleShutdownRefusedError extends Error {
+class ShutdownRefusedError extends Error {
   constructor(readonly reasons: readonly string[]) {
     super(reasons.join(" "));
   }
@@ -158,20 +165,21 @@ async function localDaemonAddress(host: string): Promise<string> {
   return address;
 }
 
-function postLocalIdleShutdown({
+function postLocalRequest({
   authToken,
   hostname,
   port,
-  pidToken,
+  path,
+  body,
   signal,
 }: {
   readonly authToken: string;
   readonly hostname: string;
   readonly port: number;
-  readonly pidToken: string;
+  readonly path: string;
+  readonly body: string;
   readonly signal: AbortSignal;
 }): Promise<{ readonly status: number; readonly body?: string }> {
-  const body = JSON.stringify({ pidToken });
   return new Promise((resolve, reject) => {
     let conflictReceived = false;
     const request = httpRequest(
@@ -179,7 +187,7 @@ function postLocalIdleShutdown({
         agent: localShutdownAgent,
         hostname,
         port,
-        path: "/api/shutdown/idle",
+        path,
         method: "POST",
         headers: {
           authorization: daemonAuthHeader(authToken),
@@ -194,12 +202,12 @@ function postLocalIdleShutdown({
           resolve({ status });
         };
         response.once("error", finish);
-        if (status !== 409) {
+        if (status !== 409 && path !== "/api/service/status") {
           response.resume();
           finish();
           return;
         }
-        conflictReceived = true;
+        conflictReceived = status === 409;
         const limit = 64 * 1024;
         let result = "";
         response.setEncoding("utf8");
@@ -220,31 +228,34 @@ function postLocalIdleShutdown({
   });
 }
 
-async function requestIdleShutdown(
+async function requestService(
   state: DaemonState,
   target: DaemonIdentity,
   signal: AbortSignal,
-): Promise<void> {
+  path: "/api/shutdown/idle" | "/api/service/stop" | "/api/service/status",
+  extra?: { mode: "manual" | "maintenance"; confirmation?: string },
+): Promise<string | undefined> {
   if (!state.host || !state.port || !state.authToken)
     throw new Error("Daemon authentication identity is unavailable");
   let hostname: string;
   try {
     hostname = await localDaemonAddress(state.host);
   } catch {
-    throw new IdleShutdownRefusedError([
+    throw new ShutdownRefusedError([
       "Could not verify that the daemon is listening on a local address.",
     ]);
   }
   signal.throwIfAborted();
-  const response = await postLocalIdleShutdown({
+  const response = await postLocalRequest({
     hostname,
     authToken: state.authToken,
     port: state.port,
-    pidToken: target.token,
+    path,
+    body: JSON.stringify({ pidToken: target.token, ...extra }),
     signal,
   });
-  if (response.status === 404)
-    throw new IdleShutdownRefusedError([
+  if (response.status === 404 && path === "/api/shutdown/idle")
+    throw new ShutdownRefusedError([
       "The running daemon does not support idle shutdown. Confirm its tasks are finished, run ohbaby serve stop, then try again.",
     ]);
   if (response.status === 409) {
@@ -263,15 +274,48 @@ async function requestIdleShutdown(
             (reason): reason is string => typeof reason === "string",
           )
         : [];
-    throw new IdleShutdownRefusedError([
-      "The daemon declined to stop. Wait for active work to finish and try again.",
+    throw new ShutdownRefusedError([
+      "The daemon declined to stop. Check the service and try again.",
       ...reasons,
     ]);
   }
   if (response.status < 200 || response.status >= 300)
     throw new Error(
-      `Daemon idle shutdown request failed: HTTP ${String(response.status)}`,
+      `Daemon service request failed: HTTP ${String(response.status)}`,
     );
+  return response.body;
+}
+
+async function readServiceStatus(
+  state: DaemonState,
+  target: DaemonIdentity,
+  timeoutMs = 5000,
+): Promise<SharedServiceStatus> {
+  const body = await requestService(
+    state,
+    target,
+    AbortSignal.timeout(timeoutMs),
+    "/api/service/status",
+  );
+  const status = JSON.parse(body ?? "null") as SharedServiceStatus | null;
+  if (
+    !status ||
+    typeof status.desktop !== "boolean" ||
+    typeof status.foreground !== "boolean" ||
+    !Number.isSafeInteger(status.web) ||
+    status.web < 0 ||
+    !Number.isSafeInteger(status.tui) ||
+    status.tui < 0 ||
+    typeof status.confirmation !== "string" ||
+    !status.confirmation ||
+    !Array.isArray(status.reasons) ||
+    !status.reasons.every((reason) => typeof reason === "string")
+  ) {
+    throw new Error(
+      "Could not verify daemon activity. Leave the service running and retry.",
+    );
+  }
+  return status;
 }
 
 async function requestShutdown(
@@ -333,7 +377,12 @@ async function readMatchingCleanup(
 
 export type DaemonMaintenanceStatus =
   | { readonly kind: "empty" }
-  | { readonly kind: "running" | "stopped"; readonly target: DaemonIdentity }
+  | {
+      readonly kind: "running";
+      readonly target: DaemonIdentity;
+      readonly desktop: boolean;
+    }
+  | { readonly kind: "stopped"; readonly target: DaemonIdentity }
   | { readonly kind: "blocked"; readonly reason: string };
 
 /** Reads identity and cleanup records without opening the workspace database. */
@@ -370,7 +419,10 @@ export async function inspectDaemonForMaintenance(
         return blocked(
           "The daemon is starting, stopping, or has an unverifiable process lock. Try again after it settles.",
         );
-      return { kind: "running", target };
+      const desktop = state.shared
+        ? (await readServiceStatus(state, target)).desktop
+        : state.desktop === true;
+      return { kind: "running", target, desktop };
     }
     const cleanup = await readMatchingCleanup(statePath, target);
     if (cleanup?.status !== "confirmed") {
@@ -391,6 +443,8 @@ export async function inspectDaemonForMaintenance(
 async function observeDaemonStop(
   options: StopDaemonFromStateOptions,
   deadlineAt: number,
+  files: DaemonIdentityFiles,
+  confirmation?: string,
 ): Promise<StopDaemonResult> {
   const observe = options.observeProcess ?? observeProcess;
   const failure = (
@@ -403,8 +457,7 @@ async function observeDaemonStop(
     ...(target ? { target } : {}),
   });
   try {
-    const { state, lock, statePath, pidFile } =
-      await readDaemonIdentity(options);
+    const { state, lock, statePath, pidFile } = files;
     if (
       options.idleTarget &&
       (state?.pid !== options.idleTarget.pid ||
@@ -467,12 +520,28 @@ async function observeDaemonStop(
     let requestError: string | undefined;
     try {
       const signal = AbortSignal.timeout(Math.max(1, deadlineAt - Date.now()));
-      if (options.idleTarget)
-        await requestIdleShutdown(state, options.idleTarget, signal);
+      if (state.shared)
+        await requestService(
+          state,
+          target,
+          signal,
+          "/api/service/stop",
+          options.idleTarget
+            ? { mode: "maintenance" }
+            : { mode: "manual", confirmation },
+        );
+      else if (options.idleTarget)
+        await requestService(
+          state,
+          options.idleTarget,
+          signal,
+          "/api/shutdown/idle",
+        );
       else if (options.kill) options.kill(target.pid, "SIGTERM");
       else await (options.requestShutdown ?? requestShutdown)(state, signal);
+      options.onStopping?.();
     } catch (error) {
-      if (error instanceof IdleShutdownRefusedError) {
+      if (error instanceof ShutdownRefusedError) {
         return {
           ...failure(error.message, target),
           rejection: error.reasons,
@@ -515,10 +584,43 @@ async function observeDaemonStop(
 export async function stopDaemonFromState(
   options: StopDaemonFromStateOptions = {},
 ): Promise<StopDaemonResult> {
-  const shutdown = createShutdownOptions(options.timeoutMs ?? 12_000);
   try {
+    const files = await readDaemonIdentity(options);
+    const { state, lock } = files;
+    let confirmation: string | undefined;
+    if (
+      !options.idleTarget &&
+      state?.shared &&
+      state.pid &&
+      state.pidToken &&
+      state.status === "running" &&
+      matchesIdentity(lock, { pid: state.pid, token: state.pidToken }) &&
+      (options.observeProcess ?? observeProcess)(state.pid) === "alive"
+    ) {
+      const status = await readServiceStatus(
+        state,
+        { pid: state.pid, token: state.pidToken },
+        options.timeoutMs,
+      );
+      const { desktop, foreground, web, tui, reasons } = status;
+      if (desktop || tui > 0 || reasons.length > 0) {
+        if (
+          !(await options.confirm?.({ desktop, foreground, web, tui, reasons }))
+        ) {
+          return {
+            processExit: "unconfirmed",
+            cleanup: "unknown",
+            cancelled: true,
+            reason: "Stop cancelled. The service is still running.",
+          };
+        }
+        confirmation = status.confirmation;
+      }
+    }
+    // Time spent waiting for a human must not consume the shutdown deadline.
+    const shutdown = createShutdownOptions(options.timeoutMs ?? 12_000);
     return await withinShutdown(shutdown, "daemon observation", () =>
-      observeDaemonStop(options, shutdown.deadlineAt),
+      observeDaemonStop(options, shutdown.deadlineAt, files, confirmation),
     );
   } catch (error) {
     return {

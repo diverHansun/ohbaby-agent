@@ -36,6 +36,7 @@ async function writeDaemonState(
   pid: number,
   token = pidToken,
   endpoint = { host: "127.0.0.1", port: 40409 },
+  service: { desktop?: boolean; shared?: boolean } = {},
 ): Promise<void> {
   await writeFile(
     join(daemon, "daemon-state.json"),
@@ -45,6 +46,7 @@ async function writeDaemonState(
       status: "running",
       updatedAt: 1,
       ...endpoint,
+      ...service,
       authToken: "service-auth",
     }),
   );
@@ -86,6 +88,24 @@ afterEach(async () => {
 });
 
 describe("upgrade preflight", () => {
+  it("protects a legacy desktop service before Windows checks or shutdown", async () => {
+    const list = vi
+      .spyOn(windowsProcesses, "findWindowsInstallBlockers")
+      .mockResolvedValue([]);
+    await writeDaemonState(currentPid, pidToken, undefined, { desktop: true });
+    await writeLock(currentPid);
+    expect(
+      await preflight({
+        platform: "win32",
+        installMethod: { kind: "npm", prefix: home },
+      }),
+    ).toMatchObject({
+      ok: false,
+      reasons: [expect.stringContaining("Settings > About")],
+    });
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it("allows an installation without a daemon identity", async () => {
     expect(await preflight()).toEqual({ ok: true, stoppedDaemon: false });
   });
@@ -129,6 +149,7 @@ describe("upgrade preflight", () => {
     expect(list).toHaveBeenCalledWith(
       expect.objectContaining({ OHBABY_HOME: home }),
       currentPid,
+      home,
     );
     list.mockClear();
 

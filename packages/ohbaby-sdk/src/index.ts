@@ -169,6 +169,12 @@ export type {
   UiSnapshotReplacedEvent,
   UiSessionResyncRequiredEvent,
 } from "./contract/events.js";
+export {
+  isSessionOccupiedError,
+  SESSION_OCCUPIED_ERROR_CODE,
+  SESSION_OCCUPIED_MESSAGE,
+} from "./contract/session-occupancy.js";
+export type { UiSessionOccupancyUpdatedEvent } from "./contract/session-occupancy.js";
 export type {
   UiCommandCompletion,
   UiCommandAction,

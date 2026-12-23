@@ -230,8 +230,8 @@ describe("startup update wiring", () => {
 });
 
 describe("DATABASE_NEWER_THAN_PROGRAM", () => {
-  it.each(["run hello", ""])(
-    "prints only the message and exits 1 (%s)",
+  it.each(["run hello", "", "serve --no-open"])(
+    "prints only the message and exits 78 (%s)",
     async (command) => {
       vi.resetModules();
       const { runOhbabyCli } = await import("./bin.js");
@@ -253,11 +253,14 @@ describe("DATABASE_NEWER_THAN_PROGRAM", () => {
           createCoreHost: () => {
             throw new Error("core host failed", { cause: error });
           },
+          startDaemonServer: () => {
+            throw new Error("server startup failed", { cause: error });
+          },
           loadRuntimeEnvIntoProcessEnv: () => undefined,
         },
       );
 
-      expect(code).toBe(1);
+      expect(code).toBe(78);
       expect(stderr.join("")).toBe(`${error.message}\n`);
     },
   );

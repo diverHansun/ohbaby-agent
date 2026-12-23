@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { win32 } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -7,6 +8,7 @@ interface WindowsProcess {
   readonly ProcessId: number;
   readonly ParentProcessId: number;
   readonly Name: string;
+  readonly ExecutablePath?: string | null;
   readonly CommandLine?: string | null;
 }
 
@@ -20,6 +22,9 @@ function isProcessRow(value: unknown): value is WindowsProcess {
     Number.isSafeInteger(value.ParentProcessId) &&
     "Name" in value &&
     typeof value.Name === "string" &&
+    (!("ExecutablePath" in value) ||
+      value.ExecutablePath === null ||
+      typeof value.ExecutablePath === "string") &&
     (!("CommandLine" in value) ||
       value.CommandLine === null ||
       typeof value.CommandLine === "string")
@@ -35,7 +40,16 @@ function isOhbabyShim(process: WindowsProcess): boolean {
   );
 }
 
-function isOhbabyProcess(process: WindowsProcess): boolean {
+function isOhbabyProcess(process: WindowsProcess, prefix: string): boolean {
+  // Desktop and its Electron helpers also use the name ohbaby.exe.
+  if (
+    /^ohbaby\.exe$/i.test(process.Name) &&
+    process.ExecutablePath &&
+    win32.isAbsolute(process.ExecutablePath)
+  ) {
+    const relative = win32.relative(prefix, process.ExecutablePath);
+    return !win32.isAbsolute(relative) && !relative.startsWith("..\\");
+  }
   return (
     /^ohbaby(?:-cli)?(?:\.(?:exe|cmd|ps1))?$/i.test(process.Name) ||
     (/^node(?:\.exe)?$/i.test(process.Name) &&
@@ -63,6 +77,7 @@ export function findOtherWindowsOhbabyProcesses(
   rows: readonly WindowsProcess[],
   currentPid: number,
   verifiedDaemonPid: number | undefined,
+  prefix: string,
 ): readonly number[] {
   const byPid = new Map(rows.map((row) => [row.ProcessId, row]));
   const callerChain = processChain(byPid, currentPid);
@@ -73,7 +88,7 @@ export function findOtherWindowsOhbabyProcesses(
         !callerChain.has(row.ProcessId) &&
         row.ProcessId !== verifiedDaemonPid &&
         !(daemonChain.has(row.ProcessId) && isOhbabyShim(row)) &&
-        isOhbabyProcess(row),
+        isOhbabyProcess(row, prefix),
     )
     .map((row) => row.ProcessId);
 }
@@ -81,6 +96,7 @@ export function findOtherWindowsOhbabyProcesses(
 export async function findWindowsInstallBlockers(
   env: Readonly<NodeJS.ProcessEnv>,
   verifiedDaemonPid: number | undefined,
+  prefix: string,
 ): Promise<readonly number[]> {
   const { stdout } = await run(
     "powershell.exe",
@@ -88,7 +104,7 @@ export async function findWindowsInstallBlockers(
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress",
+      "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine | ConvertTo-Json -Compress",
     ],
     {
       encoding: "utf8",
@@ -105,5 +121,10 @@ export async function findWindowsInstallBlockers(
     !rows.some((row) => row.ProcessId === process.pid)
   )
     throw new Error("Could not verify the Windows process list.");
-  return findOtherWindowsOhbabyProcesses(rows, process.pid, verifiedDaemonPid);
+  return findOtherWindowsOhbabyProcesses(
+    rows,
+    process.pid,
+    verifiedDaemonPid,
+    prefix,
+  );
 }

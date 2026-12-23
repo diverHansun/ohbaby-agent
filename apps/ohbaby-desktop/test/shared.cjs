@@ -36,6 +36,7 @@ Object.assign(process.env, {
   OHBABY_E2E_API_KEY: "local-fixture-only",
 });
 let prompts = 0;
+const secondTurn = Promise.withResolvers();
 const provider = createServer(async (req, res) => {
   if (
     req.url !== "/v1/chat/completions" ||
@@ -75,6 +76,7 @@ const provider = createServer(async (req, res) => {
         "\n\n",
     );
   send(text.slice(0, 7));
+  if (n === 2) await secondTurn.promise;
   await delay(title ? 5 : 850);
   send(text.slice(7));
   send("", "stop");
@@ -238,8 +240,16 @@ async function checkPrivatePages(desktop, origin) {
 async function checkDesktopOwnership(desktop, service) {
   // Use the actual CLI entry point, without the launcher's preflight.
   const cli = join(__dirname, "../../../packages/ohbaby-cli/dist/bin.js");
-  await assert.rejects(
-    promisify(execFile)(
+  const web = await startRuntime({
+    app,
+    workspace,
+    frontend: "web",
+    cliDir: process.env.OHBABY_TEST_WEB_CLI,
+  });
+  try {
+    assert.equal(web.origin, service.origin);
+    await web.assertTrusted();
+    const duplicate = await promisify(execFile)(
       process.env.npm_node_execpath || "node",
       [cli, "serve", "--no-open"],
       {
@@ -248,10 +258,13 @@ async function checkDesktopOwnership(desktop, service) {
         timeout: 15000,
         windowsHide: true,
       },
-    ),
-    (error) =>
-      /Close the ohbaby desktop app before starting Web/.test(error.stderr),
-  );
+    );
+    assert.match(duplicate.stdout, /ohbaby serve is already running at/);
+    assert.equal((await service.stopForUpdate()).status, "confirm");
+  } finally {
+    assert.ok(await web.stop());
+  }
+  await checkPrivatePages(desktop, service.origin);
   const id = await call(
     desktop,
     async (r, directory) => {
@@ -266,9 +279,14 @@ async function checkDesktopOwnership(desktop, service) {
   );
   try {
     assert.equal(
+      (await service.stopForUpdate()).status,
+      "busy",
+      "an open terminal must block shutdown",
+    );
+    assert.equal(
       await service.stop(),
       false,
-      "an open terminal must block shutdown",
+      "last App must keep its terminal accessible",
     );
     await service.assertTrusted();
     assert.ok(
@@ -282,7 +300,7 @@ async function checkDesktopOwnership(desktop, service) {
     await call(desktop, (r, id) => r.terminals.close(id, true), id);
   }
   console.log(
-    "PASS: Web CLI refused, desktop still usable after busy shutdown.",
+    "PASS: Web and desktop share one service. Desktop still usable after busy shutdown.",
   );
 }
 
@@ -324,10 +342,10 @@ async function runPhase(frontend, exercise) {
         await win.webContents.executeJavaScript("typeof window.ohbabyDesktop"),
         "undefined",
       );
-      await assert.rejects(
-        startRuntime({ app, workspace }),
-        /Web is already running/,
-      );
+      const desktop = await startRuntime({ app, workspace });
+      assert.equal(desktop.origin, service.origin);
+      assert.ok(await desktop.stop());
+      await service.assertTrusted();
     }
     return await exercise(win, service);
   } finally {
@@ -366,7 +384,30 @@ async function test() {
   );
 
   const webState = await runPhase("web", async (web) => {
-    await testWebChat(web, sessionId);
+    const runtime = await startRuntime({ app, workspace });
+    const observer = createWindow(
+      runtime,
+      browserSession(new URL(runtime.origin)),
+    );
+    try {
+      await load(observer, runtime.url);
+      await testWebChat(web, sessionId, observer, async () => {
+        assert.equal((await runtime.stopForUpdate()).status, "busy");
+        if (process.env.OHBABY_CAPTURE_DIR) {
+          await delay(450);
+          const image = await observer.webContents.capturePage();
+          writeFileSync(
+            join(process.env.OHBABY_CAPTURE_DIR, "occupied.png"),
+            image.toPNG(),
+          );
+        }
+        secondTurn.resolve();
+      });
+    } finally {
+      secondTurn.resolve();
+      observer.destroy();
+      await runtime.stop();
+    }
     assert.equal(prompts, 2);
     const state = await inspect(web, sessionId);
     assert.equal(String(state.history), panels.recall);
@@ -388,7 +429,7 @@ async function test() {
     await checkArchivedPanel(desktop, panels.sessionId);
   });
   console.log(
-    "PASS: mutually exclusive clients, search, HTML/JSONL export, settings, side chat, archive and restore.",
+    "PASS: simultaneous clients and draft protection, search, HTML/JSONL export, settings, side chat, archive and restore.",
   );
   assert.equal(prompts, 2);
   const db = new DatabaseSync(database, { readOnly: true });

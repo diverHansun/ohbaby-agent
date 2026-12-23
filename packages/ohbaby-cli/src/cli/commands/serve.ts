@@ -1,4 +1,7 @@
 import { dirname, resolve, sep } from "node:path";
+import type { Readable } from "node:stream";
+import { stripVTControlCharacters } from "node:util";
+import { readConfirmation } from "../../install/confirm.js";
 import { fileURLToPath } from "node:url";
 import { isLoopbackHost } from "ohbaby-sdk";
 import type { ArgumentsCamelCase, Argv, CommandModule } from "yargs";
@@ -91,6 +94,7 @@ function formatConnections(
 
 export function createServeCommand(
   runtime: CliCommandRuntime,
+  stdin: Readable = process.stdin,
 ): CommandModule<CliGlobalOptions, ServeArgs> {
   return {
     builder(yargs: Argv<CliGlobalOptions>): Argv<ServeArgs> {
@@ -147,9 +151,39 @@ export function createServeCommand(
         return;
       }
       if (action === "stop") {
-        runtime.stdout.write("daemon stopping\n");
-        const result = await runtime.stopDaemonFromState();
-        if (result.processExit === "not-running") {
+        const result = await runtime.stopDaemonFromState({
+          onStopping: () => runtime.stdout.write("daemon stopping\n"),
+          async confirm({ desktop, foreground, web, tui, reasons }) {
+            const warn = (line: string): void => {
+              runtime.stderr.write(`${stripVTControlCharacters(line)}\n`);
+            };
+            warn("Stopping the shared ohbaby service will affect:");
+            if (foreground)
+              warn("  The foreground ohbaby serve command will exit.");
+            if (desktop) warn("  The desktop app will quit.");
+            if (web) warn(`  Web connections to disconnect: ${String(web)}`);
+            if (tui) warn(`  Remote TUI connections to close: ${String(tui)}`);
+            if (reasons.length) {
+              warn("  Work and terminals to interrupt:");
+              for (const reason of reasons) warn(`    ${reason}`);
+            }
+            if (!runtime.isStdinTTY()) {
+              warn(
+                "Run ohbaby serve stop in an interactive terminal to confirm.",
+              );
+              return false;
+            }
+            runtime.stderr.write("Continue? [y/N] ");
+            const answer = await readConfirmation(stdin);
+            return answer === "y" || answer === "yes";
+          },
+        });
+        if (result.cancelled) {
+          runtime.stderr.write(
+            "Stop cancelled. The service is still running.\n",
+          );
+          runtime.setExitCode(1);
+        } else if (result.processExit === "not-running") {
           runtime.stdout.write("daemon not-running\n");
           runtime.setExitCode(0);
         } else if (result.processExit === "confirmed") {
@@ -179,9 +213,6 @@ export function createServeCommand(
       const webAssetsDir =
         args.webAssetsDir ?? defaultWebAssetsDirForHost(host);
       const updateNotice = runtime.startupUpdate?.readNotice();
-      if (updateNotice !== undefined) {
-        runtime.stderr.write(`${updateNotice}\n`);
-      }
       const server = await runtime.startDaemonServer({
         ...(args.authToken === undefined ? {} : { authToken: args.authToken }),
         ...(args.dbPath === undefined ? {} : { dbPath: args.dbPath }),
@@ -189,24 +220,36 @@ export function createServeCommand(
         host,
         ...(port === undefined ? {} : { port }),
       });
-      if (!server.reused) {
-        // Only a newly started server owns the proxy installed before its backend.
-        runtime.startupUpdate?.refreshInBackground();
+      if (server.foreground === "duplicate") {
+        runtime.stdout.write(
+          `ohbaby serve is already running at ${server.url}\n`,
+        );
+        return;
       }
+      if (server.foreground === "host") {
+        if (process.connected)
+          process.send?.({
+            ready: true,
+            diagnosticsFilePath: server.diagnosticsFilePath,
+          });
+        return;
+      }
+      if (updateNotice !== undefined) runtime.stderr.write(`${updateNotice}\n`);
+      if (!server.reused) runtime.startupUpdate?.refreshInBackground();
       runtime.stdout.write(`ohbaby web ready: ${server.url}\n`);
       if (!server.reused && server.diagnosticsFilePath) {
         runtime.stdout.write(`diagnostics: ${server.diagnosticsFilePath}\n`);
       }
-      if (args.open === false) {
-        return;
+      if (args.open !== false) {
+        try {
+          await runtime.openUrl(server.url);
+        } catch {
+          runtime.stderr.write(
+            `Could not open browser automatically. Open ${server.url} manually.\n`,
+          );
+        }
       }
-      try {
-        await runtime.openUrl(server.url);
-      } catch {
-        runtime.stderr.write(
-          `Could not open browser automatically. Open ${server.url} manually.\n`,
-        );
-      }
+      await server.waitUntilClosed?.();
     },
   };
 }

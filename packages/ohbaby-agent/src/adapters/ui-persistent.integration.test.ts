@@ -5414,6 +5414,9 @@ describe("persistent conversation rewind", () => {
               clientRequestId: "steer-review",
             }),
           ).toMatchObject({ status: "steered" });
+          expect(await client.getActivityReasons()).toContain(
+            `Pending Steer ${promptReceipt.promptId}`,
+          );
         } finally {
           release.resolve(undefined);
         }
@@ -5422,6 +5425,9 @@ describe("persistent conversation rewind", () => {
         active?.promptId ?? promptReceipt.promptId,
       );
       expect(first.prompt.status).toBe("succeeded");
+      expect(await client.getActivityReasons()).not.toContain(
+        `Pending Steer ${promptReceipt.promptId}`,
+      );
       await client.dispose();
       closeDatabase();
       client = open();

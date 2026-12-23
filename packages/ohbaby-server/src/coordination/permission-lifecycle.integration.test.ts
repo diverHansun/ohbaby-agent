@@ -418,16 +418,22 @@ it.each([false, true])(
               enqueue.call(this, chunk);
             })
         : undefined;
-      const rpc = await request("/api/rpc", {
-        method: "POST",
-        body: JSON.stringify({
-          id: "answer",
-          clientId: "client-b",
-          method: "respondPermission",
-          params: [permission.id, { choiceId: "allow_once" }, binding],
-        }),
+      const answer = (clientId: string): Promise<Response> =>
+        request("/api/rpc", {
+          method: "POST",
+          body: JSON.stringify({
+            id: "answer",
+            clientId,
+            method: "respondPermission",
+            params: [permission.id, { choiceId: "allow_once" }, binding],
+          }),
+        });
+      const denied = await answer("client-b");
+      expect(denied.status).toBe(409);
+      expect(await denied.json()).toMatchObject({
+        error: { code: "SESSION_OCCUPIED" },
       });
-      expect(rpc.status).toBe(200);
+      expect((await answer("client-a")).status).toBe(200);
       writeFailure?.mockRestore();
       if (failFinalDelivery) {
         expect(failed).toBe(true);

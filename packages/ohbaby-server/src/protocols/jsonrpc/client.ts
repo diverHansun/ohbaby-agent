@@ -49,6 +49,10 @@ const DEFAULT_STARTUP_INTENT: DaemonStartupIntent = {
 const SSE_RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
 export interface RemoteDaemonClientOptions {
+  readonly tui?: {
+    readonly version: string;
+    readonly onDisconnect: () => void;
+  };
   readonly authToken?: string;
   readonly host?: string;
   readonly port: number;
@@ -181,6 +185,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     if (this.closing) throw new Error("Remote client is closing");
   }
   private readonly baseUrl: string;
+  private readonly tui: RemoteDaemonClientOptions["tui"];
   private readonly authToken: string | undefined;
   private readonly clientId: string;
   private readonly fetchImpl: typeof fetch;
@@ -206,6 +211,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
   private sseLoop: Promise<void> | undefined;
 
   constructor(options: RemoteDaemonClientOptions) {
+    this.tui = options.tui;
     this.authToken = options.authToken;
     this.clientId = options.clientId ?? randomUUID();
     this.directory = options.directory;
@@ -777,6 +783,25 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     await pendingLoop?.catch((error: unknown) => {
       ignoreAbort(error);
     });
+    await this.leave();
+  }
+
+  /** Lets another window continue at once instead of after the reconnect wait. */
+  private async leave(): Promise<void> {
+    if (!this.tui || !this.permissionBinding) return;
+    await this.fetchImpl(`${this.baseUrl}/api/rpc`, {
+      body: JSON.stringify(
+        createDaemonRpcRequest({
+          clientId: this.clientId,
+          id: randomUUID(),
+          method: "disconnectClient",
+          params: [],
+        }),
+      ),
+      headers: this.requestHeaders({ "content-type": "application/json" }),
+      method: "POST",
+      signal: AbortSignal.timeout(1_000),
+    }).catch(() => undefined);
   }
 
   private async rpc<T>(
@@ -827,6 +852,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
         throw error;
       throw daemonConnectionError(method, error);
     }
+    if (response.status === 403) this.tui?.onDisconnect();
     let responseJson: unknown;
     try {
       responseJson = await response.json();
@@ -1006,6 +1032,7 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
       signal,
     });
     if (!response.ok) {
+      if (response.status === 403) this.tui?.onDisconnect();
       throw new Error(
         `Daemon SSE connection failed: ${String(response.status)}`,
       );
@@ -1058,6 +1085,11 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
   }
 
   private handleSseFrame(frame: string): void {
+    if (frame === ": ohbaby-disconnect" && this.tui) {
+      this.tui.onDisconnect();
+      this.abortSseLoop();
+      return;
+    }
     const lines = frame.split("\n");
     const id = lines
       .find((line) => line.startsWith("id: "))
@@ -1090,6 +1122,12 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
           ? (event.sessionRecoveryVersion ?? 0)
           : 0;
       this.emitSessionResync();
+      if (event.rootSessionId !== null)
+        this.emitEvent({
+          type: "session.occupancy.updated",
+          sessionId: event.rootSessionId,
+          occupied: event.sessionOccupied === true,
+        });
       this.emitPermissionEvent({
         type: "permission.resync-required",
         ...this.permissionBinding,
@@ -1179,6 +1217,10 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
   ): Record<string, string> {
     return {
       ...headers,
+      ...(this.tui && {
+        "x-ohbaby-client-kind": "tui",
+        "x-ohbaby-version": this.tui.version,
+      }),
       ...(this.authToken === undefined
         ? {}
         : { authorization: daemonAuthHeader(this.authToken) }),

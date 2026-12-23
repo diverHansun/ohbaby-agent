@@ -158,6 +158,7 @@ export class ClientSync {
   private connectPromise: Promise<void> | undefined;
   private connected = false;
   private closedValue = false;
+  private registered = false;
   private markRegistered: () => void = () => undefined;
   private readonly registration: Promise<void>;
 
@@ -325,7 +326,10 @@ export class ClientSync {
         );
       }
       if (this.isClosed()) return;
+      this.registered = true;
       this.markRegistered();
+      if (typeof window !== "undefined")
+        window.addEventListener("pagehide", this.onPageHide);
       this.store.setSessionSettingsSupported(
         registration.sessionSettings === true,
         registration.autoReview === true,
@@ -408,6 +412,10 @@ export class ClientSync {
   private trackOutage(): void {
     if (this.closedValue) return;
     const snapshot = this.store.getSnapshot();
+    if (snapshot.connectionState === "disconnected") {
+      this.endOutage();
+      return;
+    }
     if (snapshot.connectionNotice === "restarted") return;
     // The transport flag flips before the store hears about a drop.
     if (this.transportLive && snapshot.connectionState === "live") {
@@ -435,7 +443,20 @@ export class ClientSync {
       this.store.setConnectionNotice(null);
   }
 
+  /**
+   * Leaving the page is an explicit exit. A page kept for back/forward may
+   * return, so that one counts as a dropped connection instead.
+   */
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (!event.persisted) void this.close();
+  };
+
   async close(): Promise<void> {
+    if (typeof window !== "undefined")
+      window.removeEventListener("pagehide", this.onPageHide);
+    if (this.registered && !this.closedValue)
+      // Without an answer the daemon lets go by itself after a few seconds.
+      void this.http.releaseClient().catch(() => undefined);
     this.closedValue = true;
     this.connected = false;
     clearTimeout(this.outageTimer);
@@ -810,6 +831,10 @@ export class ClientSync {
     }
     switch (event.type) {
       case "hello":
+        this.store.resetSessionOccupancy(
+          event.rootSessionId,
+          event.sessionOccupied === true,
+        );
         this.acceptBinding(event, true);
         return;
       case "error":
@@ -871,6 +896,23 @@ export class ClientSync {
             seqNum >= 0
           )
             this.events.setLastEventId(seqNum);
+          return;
+        }
+        // Told to this client alone and never replayed, so it has no id.
+        if (event.event.type === "session.occupancy.updated") {
+          this.store.setSessionOccupied(
+            event.event.sessionId,
+            event.event.occupied,
+          );
+          return;
+        }
+        // Pending questions accompany the binding of a newly joined window.
+        // They have no replay cursor. Live questions keep their sequence id.
+        if (
+          event.event.type === "interaction.requested" &&
+          seqNum === undefined
+        ) {
+          this.notifyUiEvent(event.event);
           return;
         }
         if (event.event.type === "session.index.invalidated") {

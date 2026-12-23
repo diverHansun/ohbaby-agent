@@ -14,7 +14,7 @@ const CONNECTION_LABELS: Partial<
   connecting: "Connecting…",
   reconnecting: "Reconnecting…",
   resyncing: "Syncing…",
-  disconnected: "Offline",
+  disconnected: "Disconnected",
 };
 
 /**

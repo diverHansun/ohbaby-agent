@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Box, Text, useInput, usePaste } from "ink";
-import { formatDurationSeconds } from "ohbaby-sdk";
+import {
+  formatDurationSeconds,
+  isSessionOccupiedError,
+  SESSION_OCCUPIED_MESSAGE,
+} from "ohbaby-sdk";
 import { formatError } from "../../format-error.js";
 import type {
   CoreAPI,
@@ -65,6 +69,8 @@ type SubmitPrompt = (
 ) => Promise<import("ohbaby-sdk").UiPromptReceipt>;
 export interface PromptProps {
   readonly canSubmit?: boolean;
+  /** Another window operates this session: drafts stay editable, unsent. */
+  readonly occupied?: boolean;
   readonly footerOnly?: boolean;
   readonly submissionContextGeneration?: number;
   readonly unconsumedSteers?: readonly UiUnconsumedSteer[];
@@ -118,6 +124,7 @@ export function Prompt({
   footerOnly = false,
   submissionContextGeneration,
   canSubmit = true,
+  occupied = false,
   unconsumedSteers = [],
   onQueueModeChange,
   submitPrompt,
@@ -175,6 +182,12 @@ export function Prompt({
   const layout = useTuiLayout();
   const [editor, setEditor] = useState<EditorState>(() => createEditorState());
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!occupied)
+      setError((current) =>
+        current === SESSION_OCCUPIED_MESSAGE ? null : current,
+      );
+  }, [occupied]);
   const [queuedEdit, setQueuedEdit] = useState<{
     readonly editLeaseId: string;
     readonly status: "queued" | "retained";
@@ -821,6 +834,10 @@ export function Prompt({
           return;
         }
 
+        if (occupied && !currentInput.trim().startsWith("/")) {
+          setError(SESSION_OCCUPIED_MESSAGE);
+          return;
+        }
         if (!canSubmit && !currentInput.trim().startsWith("/")) {
           setError("Session is syncing automatically; draft kept.");
           return;
@@ -887,8 +904,15 @@ export function Prompt({
               }
             })
             .catch((caught: unknown) => {
+              const refused = isSessionOccupiedError(caught);
+              // Nothing was sent, so the text may change before the next try.
+              if (refused && ownsLease())
+                replaceQueuedEdit({
+                  ...currentQueuedEdit,
+                  retainedSendText: undefined,
+                });
               const message =
-                currentQueuedEdit.status === "retained"
+                currentQueuedEdit.status === "retained" && !refused
                   ? `Send outcome unknown. Retry the original send. ${formatError(caught)}. Esc restores your draft.`
                   : formatError(caught);
               if (ownsLease()) setError(message);
@@ -977,6 +1001,13 @@ export function Prompt({
             }
           }
         };
+        /** Puts a refused input back, unless a new draft took its place. */
+        const restoreDraft = (): boolean => {
+          if (!ownsContext() || editorText(editorRef.current) !== "")
+            return false;
+          replaceInput(submission);
+          return true;
+        };
         const prepareCount = (delta: number): void => {
           const count =
             (preparingByGeneration.current.get(sourceGeneration) ?? 0) + delta;
@@ -1043,6 +1074,7 @@ export function Prompt({
             submittedImages,
             restoreImages,
             upload,
+            restoreDraft,
           );
           prepareCount(-1);
         };
@@ -1434,6 +1466,7 @@ async function submitInput(
   images: readonly UiPromptImage[] = [],
   restoreImages: () => void = () => undefined,
   onUpload?: (rawArgs: string) => void,
+  restoreDraft: () => boolean = () => false,
 ): Promise<void> {
   const text = input.trim();
 
@@ -1496,7 +1529,11 @@ async function submitInput(
     } catch (caught) {
       const message = formatError(caught);
       // An unknown outcome may have been accepted; resending would duplicate it.
-      if (!message.startsWith("Submission outcome unknown") && text !== "")
+      if (
+        !message.startsWith("Submission outcome unknown") &&
+        text !== "" &&
+        !(isSessionOccupiedError(caught) && restoreDraft())
+      )
         preserveUnsent(`Not sent: ${message}. ↑ recover text.`);
       // Only a request that may have reached the backend keeps its images out.
       if (!message.includes("Do not resend")) restoreImages();
@@ -1524,6 +1561,10 @@ async function submitInput(
     }
   }
   if (onUpload) commandCatalog = withUploadCommand(commandCatalog);
+  const onRefused = (): void => {
+    if (!restoreDraft())
+      preserveUnsent(`Not sent: ${SESSION_OCCUPIED_MESSAGE} ↑ recover text.`);
+  };
 
   if (!ownsContext()) {
     preserveUnsent("Not sent: source context changed. ↑ recover text.");
@@ -1569,6 +1610,7 @@ async function submitInput(
         setError,
         onCommandPanelOpen,
         executeCommand,
+        onRefused,
       );
       return;
     }
@@ -1594,6 +1636,7 @@ async function submitInput(
     setError,
     onCommandPanelOpen,
     executeCommand,
+    onRefused,
   );
 }
 
@@ -1608,6 +1651,7 @@ function executeCommandInvocation(
       }) => void)
     | undefined,
   executeCommand?: CoreAPI["executeCommand"],
+  onRefused?: () => void,
 ): void {
   const interactiveKind = interactivePanelKindForCommandId(
     invocation.commandId,
@@ -1633,6 +1677,7 @@ function executeCommandInvocation(
       caught.name === "AbortError"
     )
       return;
+    if (isSessionOccupiedError(caught)) onRefused?.();
     setError(formatError(caught));
   });
 }

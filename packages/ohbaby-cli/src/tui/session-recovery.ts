@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   createSessionSync,
+  isSessionOccupiedError,
   isPromptPending,
   sameSessionGeneration,
   type CoreAPI,
@@ -40,6 +41,7 @@ export function pendingPromptBlocks(
 }
 
 function isDefiniteSubmissionRejection(error: unknown): boolean {
+  if (isSessionOccupiedError(error)) return true;
   if (!(error instanceof Error) || !("code" in error)) return false;
   // These are admission failures, not transport, cancellation or post-acceptance errors.
   return [
@@ -59,6 +61,8 @@ export interface TuiRecoveryState {
   readonly control: UiSessionControl | null;
   readonly initialized: boolean;
   readonly connected?: boolean;
+  /** Another window operates the open session; this one only watches it. */
+  readonly occupied?: boolean;
   /**
    * The connection has stayed down for about ten seconds: the status turns
    * static. It ends once connected and the open session has re-synced.
@@ -121,6 +125,7 @@ export function createTuiSessionRecovery(options: {
     historyBusy = false;
   let invalidatedAt = -1;
   let historyStale = false;
+  const occupiedSessions = new Set<string>();
   let resetTranscript = false;
   let state: TuiRecoveryState = {
     sync: { status: "idle", scope: null, attempts: 0 },
@@ -373,6 +378,7 @@ export function createTuiSessionRecovery(options: {
     publish({
       control: null,
       error: undefined,
+      occupied: sessionId !== null && occupiedSessions.has(sessionId),
       historyReasoningMissing: preserveHistory && state.historyReasoningMissing,
     });
     if (connected) sync.begin(scope, connection);
@@ -511,6 +517,13 @@ export function createTuiSessionRecovery(options: {
     },
     receive(event: UiEvent): boolean {
       if (event.type === "snapshot.replaced") return true;
+      if (event.type === "session.occupancy.updated") {
+        if (event.occupied) occupiedSessions.add(event.sessionId);
+        else occupiedSessions.delete(event.sessionId);
+        if (event.sessionId === scope?.sessionId)
+          publish({ occupied: event.occupied });
+        return true;
+      }
       if (event.type === "session.resync-required") {
         if (event.disconnected) {
           cancelReads();

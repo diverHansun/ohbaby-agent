@@ -44,6 +44,7 @@ function parseDaemonState(raw: string): DaemonState | undefined {
   }
 
   return {
+    ...(parsed.shared === true ? { shared: true } : {}),
     ...(parsed.desktop === true ? { desktop: true } : {}),
     ...(typeof parsed.authToken === "string"
       ? { authToken: parsed.authToken }

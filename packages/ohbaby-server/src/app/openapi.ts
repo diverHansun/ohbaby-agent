@@ -2,7 +2,7 @@ import { SESSION_TITLE_MAX_LENGTH, UI_REASONING_STATUSES } from "ohbaby-sdk";
 
 export function createOpenApiDocument(
   packageVersion: string | undefined,
-): unknown {
+): Record<string, unknown> {
   const recoveryParameters = [
     {
       name: "x-ohbaby-client-id",
@@ -1349,12 +1349,23 @@ export function createOpenApiDocument(
           summary: "Register a browser client view",
         },
       },
+      "/v1/clients/current": {
+        delete: {
+          responses: {
+            "200": {
+              description:
+                "Closes this client's streams and releases the sessions it operates. Running work continues.",
+            },
+          },
+          summary: "Leave as a browser client",
+        },
+      },
       "/v1/events": {
         get: {
           responses: {
             "200": {
               description:
-                "SSE hello includes RecoveryBinding; session.changed carries the unchanged SessionVersion. Every revision for the selected root is delivered, including history-only invalidations. Transport sequence numbers are replay positions only.",
+                "SSE hello includes RecoveryBinding and sessionOccupied; session.occupancy.updated reports whether another client holds the selected session. session.changed carries the unchanged SessionVersion. Every revision for the selected root is delivered, including history-only invalidations. Transport sequence numbers are replay positions only.",
             },
           },
           summary: "Subscribe to replayable event stream",

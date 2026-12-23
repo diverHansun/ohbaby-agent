@@ -2,6 +2,11 @@ name: Build desktop candidates
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        type: boolean
+        default: false
+        description: Sign the macOS app and verify all release assets
   push:
     branches: ["codex/desktop-v*"]
     paths-ignore: ["**/*.md"]
@@ -91,8 +96,19 @@ jobs:
           npm pack "ohbaby-exec@$EXEC_VERSION" --ignore-scripts --pack-destination candidate
       - run: pnpm install --frozen-lockfile
       - run: pnpm desktop:test
-      - run: node --test scripts/release-patch.test.mjs
+      - run: node --test scripts/release-patch.test.mjs scripts/check-desktop-release.test.mjs
+      - name: Stage the desktop runtime
+        run: |
+          OHBABY_EXEC_TARBALL="$(node -p "require('node:path').resolve('candidate/ohbaby-exec-$EXEC_VERSION.tgz')")"
+          export OHBABY_EXEC_TARBALL
+          pnpm --filter ohbaby-cli build
+          pnpm --filter ohbaby-desktop stage
       - name: Package without publishing
+        env:
+          SIGN_MAC: ${{ runner.os == 'macOS' && inputs.release }}
+          MAC_P12: ${{ runner.os == 'macOS' && inputs.release && secrets.CSC_LINK || '' }}
+          MAC_PASSWORD: ${{ runner.os == 'macOS' && inputs.release && secrets.CSC_KEY_PASSWORD || '' }}
+          OHBABY_MAC_CERT_SHA1: ${{ runner.os == 'macOS' && inputs.release && vars.OHBABY_MAC_CERT_SHA1 || '' }}
         run: |
           # osx-sign probes the entire runtime tree concurrently (over 26k files).
           if [[ "$RUNNER_OS" == macOS ]]; then
@@ -100,9 +116,32 @@ jobs:
             if (( $(sysctl -n kern.maxfilesperproc) < 65536 )); then sudo sysctl -w kern.maxfilesperproc=65536; fi
             ulimit -Sn 65536
           fi
-          OHBABY_EXEC_TARBALL="$(node -p "require('node:path').resolve('candidate/ohbaby-exec-$EXEC_VERSION.tgz')")"
-          export OHBABY_EXEC_TARBALL
-          pnpm desktop:dist
+          if [[ "$SIGN_MAC" == true ]]; then
+            : "${MAC_P12:?Missing CSC_LINK}" "${MAC_PASSWORD:?Missing CSC_KEY_PASSWORD}" "${OHBABY_MAC_CERT_SHA1:?Missing certificate fingerprint}"
+            # On the disposable hosted runner only, trust the pinned public
+            # certificate. electron-builder imports the P12 into a temporary keychain.
+            cert="$RUNNER_TEMP/ohbaby-signing.pem"
+            MAC_P12="$(printf %s "$MAC_P12" | tr -d '[:space:]')"
+            printf %s "$MAC_P12" | openssl base64 -d -A |
+              openssl pkcs12 -clcerts -nokeys -passin env:MAC_PASSWORD |
+              openssl x509 -out "$cert"
+            actual="$(openssl x509 -in "$cert" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)"
+            test "$actual" = "$(printf %s "$OHBABY_MAC_CERT_SHA1" | tr '[:lower:]' '[:upper:]')"
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert"
+            export CSC_LINK="$MAC_P12" CSC_KEY_PASSWORD="$MAC_PASSWORD"
+          fi
+          unset MAC_P12 MAC_PASSWORD
+          pnpm --filter ohbaby-desktop exec electron-builder --config electron-builder.config.cjs --publish never
+      - name: Check packaged updater and feed
+        env:
+          OHBABY_MAC_CERT_SHA1: ${{ runner.os == 'macOS' && inputs.release && vars.OHBABY_MAC_CERT_SHA1 || '' }}
+        run: |
+          backend="${{ matrix.backend }}"
+          case "$RUNNER_OS" in
+            macOS) resources=ohbaby.app/Contents/Resources ;;
+            *) resources=resources ;;
+          esac
+          node scripts/check-desktop-package.mjs "apps/ohbaby-desktop/dist/installers/${backend%%/*}/$resources"
       - name: Test bundled backend without a system Node dependency
         working-directory: apps/ohbaby-desktop
         run: |
@@ -126,3 +165,36 @@ jobs:
             apps/ohbaby-desktop/dist/installers/*.zip
             apps/ohbaby-desktop/dist/installers/*.deb
             apps/ohbaby-desktop/dist/installers/*.exe
+            apps/ohbaby-desktop/dist/installers/latest*.yml
+            apps/ohbaby-desktop/dist/installers/*.blockmap
+
+  verify-release:
+    needs: desktop
+    if: inputs.release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter ohbaby-desktop
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ohbaby-desktop-*
+          merge-multiple: true
+          path: release
+      - name: Verify complete release before creating a draft
+        env:
+          OHBABY_MAC_CERT_SHA1: ${{ vars.OHBABY_MAC_CERT_SHA1 }}
+        run: |
+          (cd release && shasum -a 256 *.dmg *.zip *.exe *.deb latest*.yml *.blockmap > SHA256SUMS)
+          node scripts/check-desktop-release.mjs release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ohbaby-desktop-checksums
+          if-no-files-found: error
+          path: release/SHA256SUMS

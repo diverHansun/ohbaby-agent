@@ -219,6 +219,18 @@ export class DaemonHttpClient {
     });
   }
 
+  /**
+   * An explicit exit: the daemon lets go of this client's chats at once instead
+   * of holding them for a reconnect. `keepalive` lets it outlive the page. The
+   * directory goes along: the client is registered with that instance only.
+   */
+  async releaseClient(): Promise<void> {
+    await this.send("/v1/clients/current", {
+      keepalive: true,
+      method: "DELETE",
+    });
+  }
+
   getSessionIndex(
     options: { readonly signal?: AbortSignal } = {},
   ): Promise<SessionIndexResponse> {
@@ -973,6 +985,8 @@ export class DaemonHttpClient {
       readonly accept?: string;
       readonly body?: unknown;
       readonly includeDirectory?: boolean;
+      /** Lets the request finish after the page is gone. */
+      readonly keepalive?: boolean;
       /** Adds the SSH management token; only requests that need it carry it. */
       readonly manageSsh?: boolean;
       readonly method?: "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
@@ -998,6 +1012,7 @@ export class DaemonHttpClient {
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
       headers,
+      ...(options.keepalive ? { keepalive: true } : {}),
       method: options.method ?? "GET",
       signal: options.signal,
     });

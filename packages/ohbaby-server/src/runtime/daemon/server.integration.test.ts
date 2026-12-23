@@ -1,3 +1,4 @@
+import type { SharedServiceStatus } from "./shared-service.js";
 import type { DaemonRpcMethod } from "../../protocols/jsonrpc/protocol.js";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -2147,7 +2148,7 @@ describe("createDaemonHttpServer", () => {
     });
   });
 
-  it("routes permission requests to all pages bound to the same root", async () => {
+  it("marks observers read-only before forwarding the same root's progress", async () => {
     const backend = new FakeBackend();
     await withServer(backend, async (url) => {
       const owner = await fetchEvents(url, "client_a");
@@ -2168,6 +2169,14 @@ describe("createDaemonHttpServer", () => {
       expect(await readOwner()).toMatchObject({
         event: runUpdated("run_1"),
         type: "ui.event",
+      });
+      expect(await readObserver()).toMatchObject({
+        type: "ui.event",
+        event: {
+          type: "session.occupancy.updated",
+          sessionId: "session_1",
+          occupied: true,
+        },
       });
       expect(await readObserver()).toEqual({
         event: runUpdated("run_1"),
@@ -2249,7 +2258,7 @@ describe("createDaemonHttpServer", () => {
     });
   });
 
-  it("routes concurrent accepted prompts without a second queue owner", async () => {
+  it("rejects a second client's prompt before it can enter the owner's queue", async () => {
     const backend = new FakeBackend();
     backend.holdSubmits = true;
     await withServer(backend, async (url) => {
@@ -2260,7 +2269,7 @@ describe("createDaemonHttpServer", () => {
         params: ["first", { sessionId: "session_1" }],
       });
       // Establish admission order, not HTTP/client-registration arrival order.
-      // The first response is still held when the second reaches the backend.
+      // The first prompt is still running when the second client tries to submit.
       await vi.waitUntil(() => backend.submitted.length === 1);
       const second = postRpc(url, {
         clientId: "client_b",
@@ -2269,17 +2278,17 @@ describe("createDaemonHttpServer", () => {
         params: ["second", { sessionId: "session_1" }],
       });
 
-      await vi.waitUntil(() => backend.submitted.length === 2);
+      const rejected = await second;
+      expect(rejected.status).toBe(409);
+      await expect(rejected.json()).resolves.toMatchObject({
+        error: { code: "SESSION_OCCUPIED" },
+      });
       expect(backend.submitted).toEqual([
         { options: { sessionId: "session_1" }, text: "first" },
-        { options: { sessionId: "session_1" }, text: "second" },
       ]);
 
       backend.resolveHeldSubmits();
-      await expect(Promise.all([first, second])).resolves.toEqual([
-        expect.objectContaining({ status: 200 }),
-        expect.objectContaining({ status: 200 }),
-      ]);
+      expect((await first).status).toBe(200);
     });
   });
 
@@ -3342,4 +3351,352 @@ it("transports session and subagent model choices and scoped queries over RPC", 
   } finally {
     await server.stop();
   }
+});
+
+describe("shared daemon access", () => {
+  const packageVersion = "0.1.27";
+  const pidToken = "shared-test-host";
+  const desktopKey = "a".repeat(64);
+  const webKey = "b".repeat(64);
+  const desktopHeaders = { "x-ohbaby-desktop-key": desktopKey };
+  function control(
+    url: string,
+    action: string,
+    body: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
+  ): Promise<Response> {
+    return fetch(`${url}/api/service/${action}`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "content-type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify({ pidToken, ...body }),
+    });
+  }
+  function attach(
+    url: string,
+    role: "desktop" | "foreground",
+    key = role === "desktop" ? desktopKey : webKey,
+  ): Promise<Response> {
+    return control(url, "attach", { protocol: 1, role, key, packageVersion });
+  }
+  async function status(url: string): Promise<SharedServiceStatus> {
+    return (
+      await control(url, "status")
+    ).json() as Promise<SharedServiceStatus>;
+  }
+  const tuiHeaders = {
+    "x-ohbaby-client-kind": "tui",
+    "x-ohbaby-version": packageVersion,
+  };
+
+  it("grants a single foreground lease and disconnects external clients without dropping desktop work", async () => {
+    const onShutdown = vi.fn();
+    await withServer(
+      new FakeBackend(),
+      async (url) => {
+        const app = await attach(url, "desktop");
+        expect(app.status).toBe(200);
+        expect((await fetchHealth(url)).status).toBe(200);
+        expect((await fetchHealth(url, tuiHeaders)).status).toBe(403);
+        expect((await fetch(url)).status).toBe(403);
+        expect((await fetch(url, { headers: desktopHeaders })).status).toBe(
+          404,
+        );
+        const contenders = await Promise.all([
+          attach(url, "foreground"),
+          attach(url, "foreground", "c".repeat(64)),
+        ]);
+        expect(contenders.map((res) => res.status).sort()).toEqual([200, 409]);
+        expect(
+          (
+            await fetchHealth(url, {
+              ...tuiHeaders,
+              "x-ohbaby-version": "0.1.26",
+            })
+          ).status,
+        ).toBe(200);
+        expect((await fetch(url)).status).toBe(404);
+        expect(
+          (
+            await fetch(url + "/api/events?clientId=tui", {
+              headers: {
+                ...authHeaders(),
+                ...tuiHeaders,
+                "x-ohbaby-version": "0.1.26",
+              },
+            })
+          ).status,
+        ).toBe(409);
+        const tui = await fetchEvents(url, "shared-remote", tuiHeaders);
+        expect(tui.status).toBe(200);
+        const before = await status(url);
+        expect(before).toMatchObject({
+          desktop: true,
+          foreground: true,
+          tui: 1,
+          web: 0,
+        });
+        expect(
+          (await control(url, "stop", { mode: "maintenance" })).status,
+        ).toBe(409);
+        expect((await control(url, "stop", { mode: "manual" })).status).toBe(
+          409,
+        );
+        expect((await postShutdown(url)).status).toBe(409);
+        await contenders.find((res) => res.ok)?.body?.cancel();
+        expect(await tui.text()).toContain(": ohbaby-disconnect");
+        expect((await fetchHealth(url, tuiHeaders)).status).toBe(403);
+        expect(await status(url)).toMatchObject({
+          desktop: true,
+          foreground: false,
+          tui: 0,
+        });
+        expect((await fetch(url)).status).toBe(403);
+        expect((await fetch(url, { headers: desktopHeaders })).status).toBe(
+          404,
+        );
+        expect(onShutdown).not.toHaveBeenCalled();
+        expect((await attach(url, "foreground")).ok).toBe(true);
+        expect(
+          (
+            await control(url, "stop", {
+              mode: "manual",
+              confirmation: before.confirmation,
+            })
+          ).status,
+        ).toBe(409);
+        const current = await status(url);
+        expect(
+          (
+            await control(url, "stop", {
+              mode: "manual",
+              confirmation: current.confirmation,
+            })
+          ).ok,
+        ).toBe(true);
+        expect(await app.text()).toContain('"stopped":true');
+        await vi.waitFor(() => {
+          expect(onShutdown).toHaveBeenCalledOnce();
+        });
+      },
+      { onShutdown, packageVersion, pidToken, shared: true },
+    );
+  });
+
+  it("rechecks work and clients before accepting an update and refuses old instance credentials", async () => {
+    const onShutdown = vi.fn();
+    const reasons: string[] = [];
+    await withServer(
+      Object.assign(new FakeBackend(), { getActivityReasons: () => reasons }),
+      async (url) => {
+        expect(
+          (
+            await control(url, "attach", {
+              role: "desktop",
+              key: desktopKey,
+              protocol: 1,
+              packageVersion,
+              pidToken: "other",
+            })
+          ).status,
+        ).toBe(409);
+        const app = await attach(url, "desktop");
+        expect((await attach(url, "foreground")).ok).toBe(true);
+        const update = (confirmation?: string): Promise<Response> =>
+          control(
+            url,
+            "stop",
+            { mode: "update", confirmation },
+            desktopHeaders,
+          );
+        expect((await update()).status).toBe(409);
+        const before = await status(url);
+        const stream = await fetchEvents(url, "added-tui", tuiHeaders);
+        expect((await update(before.confirmation)).status).toBe(409);
+        const current = await status(url);
+        reasons.push("Active prompt 1", "Queued prompt 2", "Open terminal 3");
+        expect((await update(current.confirmation)).status).toBe(409);
+        expect((await update((await status(url)).confirmation)).status).toBe(
+          409,
+        );
+        expect(onShutdown).not.toHaveBeenCalled();
+        reasons.length = 0;
+        expect((await update((await status(url)).confirmation)).ok).toBe(true);
+        expect(await app.text()).toContain('"stopped":true');
+        expect(await stream.text()).toContain(": ohbaby-disconnect");
+      },
+      { onShutdown, packageVersion, pidToken, shared: true },
+    );
+  });
+
+  it.each([true, false])(
+    "checks for busy work when desktop quits without another frontend (foreground %s)",
+    async (foreground) => {
+      const onShutdown = vi.fn();
+      const reasons = ["Active prompt", "Open terminal"];
+      await withServer(
+        Object.assign(new FakeBackend(), { getActivityReasons: () => reasons }),
+        async (url) => {
+          const app = await attach(url, "desktop");
+          if (foreground)
+            expect((await attach(url, "foreground")).ok).toBe(true);
+          const release = (): Promise<Response> =>
+            control(url, "release", { role: "desktop", key: desktopKey });
+          if (!foreground) {
+            const denied = await release();
+            expect(denied.status).toBe(409);
+            expect(await denied.json()).toMatchObject({ busy: true, reasons });
+            expect((await status(url)).desktop).toBe(true);
+            expect(onShutdown).not.toHaveBeenCalled();
+            reasons.length = 0;
+          }
+          const released = await release();
+          expect(released.ok).toBe(true);
+          expect(
+            ((await released.json()) as { stopping?: boolean }).stopping ===
+              true,
+          ).toBe(!foreground);
+          await app.text();
+          if (foreground) {
+            expect(await status(url)).toMatchObject({
+              desktop: false,
+              foreground: true,
+              reasons,
+            });
+            expect(onShutdown).not.toHaveBeenCalled();
+          } else {
+            await vi.waitFor(() => {
+              expect(onShutdown).toHaveBeenCalledOnce();
+            });
+          }
+        },
+        { onShutdown, packageVersion, pidToken, shared: true },
+      );
+    },
+  );
+
+  it.each(["web-before-stream", "rpc-only", "tui-reconnecting"])(
+    "releases a %s owner's session immediately on Ctrl+C",
+    async (owner) => {
+      const backend = new FakeBackend();
+      backend.holdSubmits = true;
+      await withServer(
+        backend,
+        async (url) => {
+          expect((await attach(url, "desktop")).ok).toBe(true);
+          const foreground = await attach(url, "foreground");
+          const web = (
+            clientId: string,
+            path: string,
+            body: Record<string, unknown>,
+          ): Promise<Response> =>
+            fetch(url + path, {
+              method: "POST",
+              headers: {
+                ...authHeaders(),
+                ...(clientId === "app" ? desktopHeaders : {}),
+                "x-ohbaby-client-id": clientId,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
+            });
+          const startupIntent = { resumeSessionId: "session_1" };
+          const prompt = (clientId: string): Promise<Response> =>
+            web(clientId, "/v1/prompts", {
+              sessionId: "session_1",
+              clientRequestId: clientId + "-1",
+              text: clientId,
+            });
+          expect((await web("app", "/v1/clients", { startupIntent })).ok).toBe(
+            true,
+          );
+          const remote =
+            owner === "tui-reconnecting"
+              ? await fetchEvents(url, owner, tuiHeaders)
+              : undefined;
+          if (owner === "web-before-stream") {
+            expect(
+              (await web(owner, "/v1/clients", { startupIntent })).ok,
+            ).toBe(true);
+            expect((await prompt(owner)).ok).toBe(true);
+          } else {
+            const accepted = await postRpc(
+              url,
+              {
+                id: "start",
+                method: "submitPromptAccepted",
+                clientId: owner,
+                params: [owner, { sessionId: "session_1" }],
+              },
+              tuiHeaders,
+            );
+            expect(await accepted.json()).toHaveProperty("result");
+          }
+          if (remote) {
+            expect(remote.ok).toBe(true);
+            await remote.body?.cancel();
+            await vi.waitFor(async () => {
+              expect((await status(url)).tui).toBe(0);
+            });
+          }
+          const blocked = await prompt("app");
+          expect(blocked.status).toBe(409);
+          expect(await blocked.json()).toMatchObject({
+            error: { code: "SESSION_OCCUPIED" },
+          });
+          await foreground.body?.cancel();
+          await vi.waitFor(async () => {
+            expect((await status(url)).foreground).toBe(false);
+          });
+          expect((await prompt("app")).ok).toBe(true);
+          expect(backend.submitted.map(({ text }) => text)).toEqual([
+            owner,
+            "app",
+          ]);
+          backend.resolveHeldSubmits();
+        },
+        {
+          onShutdown: vi.fn(),
+          packageVersion,
+          pidToken,
+          shared: true,
+          clientDisconnectRetentionMs: 5000,
+        },
+      );
+    },
+  );
+
+  it("keeps a headless busy daemon available for reattachment, exiting only after the final release and idle check", async () => {
+    const onShutdown = vi.fn();
+    const reasons = ["Active prompt"];
+    await withServer(
+      Object.assign(new FakeBackend(), { getActivityReasons: () => reasons }),
+      async (url) => {
+        const app = await attach(url, "desktop");
+        const foreground = await attach(url, "foreground");
+        await app.body?.cancel();
+        await vi.waitFor(async () => {
+          expect((await status(url)).desktop).toBe(false);
+        });
+        expect((await fetch(url)).status).toBe(404);
+        await foreground.body?.cancel();
+        await delay(550);
+        expect(onShutdown).not.toHaveBeenCalled();
+        const next = await attach(url, "foreground");
+        expect(next.ok).toBe(true);
+        reasons.length = 0;
+        await next.body?.cancel();
+        await vi.waitFor(
+          () => {
+            expect(onShutdown).toHaveBeenCalledOnce();
+          },
+          { timeout: 2500 },
+        );
+      },
+      { onShutdown, packageVersion, pidToken, shared: true },
+    );
+  });
 });

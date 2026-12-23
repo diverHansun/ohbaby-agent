@@ -141,12 +141,19 @@ export function createTerminalCommand(
               }),
         });
         unmount = instance.unmount;
+        if (host.remoteDisconnected?.aborted) unmount?.();
+        else if (unmount)
+          host.remoteDisconnected?.addEventListener("abort", unmount, {
+            once: true,
+          });
         const exited = instance.waitUntilExit?.();
         await Promise.race([exited, shutdown.interrupted]);
         // A signal starts unmount, but Ink still needs to restore the terminal
         // and drain the final transcript before bin.ts may exit the process.
         await exited;
       } finally {
+        if (unmount)
+          host.remoteDisconnected?.removeEventListener("abort", unmount);
         try {
           await shutdown.dispose();
         } finally {

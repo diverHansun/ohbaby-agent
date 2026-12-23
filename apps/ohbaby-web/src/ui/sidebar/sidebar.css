@@ -81,6 +81,35 @@
   color: var(--text);
 }
 
+/* A desktop update waiting above Settings: blue marks it, nothing blinks. */
+.ohb-sidebar-footer .ohb-sidebar-update {
+  animation: ohb-pop var(--duration) var(--ease);
+  font-variant-numeric: tabular-nums;
+  min-height: 30px;
+}
+
+.ohb-sidebar-footer .ohb-sidebar-update svg {
+  color: var(--progress);
+  flex: none;
+}
+
+/* The download, drawn in the icon's place. */
+.ohb-update-ring {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  transform: rotate(-90deg);
+}
+
+.ohb-update-ring-track {
+  stroke: var(--progress-track);
+}
+
+.ohb-update-ring-value {
+  stroke-linecap: round;
+  transition: stroke-dashoffset 300ms linear;
+}
+
 /* Pinned, Workspaces and Recents: one heading, so they line up.
    Type steps down a level at a time: section 15px, workspace 14px, chat 13px. */
 .ohb-sidebar-section-title {

@@ -55,6 +55,9 @@ export interface OhbabyWebStore {
   setUnknownPromptRequests(records: readonly UnknownPromptRequest[]): void;
   setRecoveredDraft(recovered: StoreSnapshot["recoveredDraft"]): void;
   setPermissionSync(state: PermissionSyncState): void;
+  /** The hello's answer for the bound chat; it replaces everything known. */
+  resetSessionOccupancy(sessionId: string | null, occupied: boolean): void;
+  setSessionOccupied(sessionId: string, occupied: boolean): void;
   setSessionSettingsSupported(
     supported: boolean,
     autoReviewSupported?: boolean,
@@ -90,6 +93,7 @@ export function createOhbabyWebStore(): OhbabyWebStore {
       permissionRevision: 0,
       attempts: 0,
     },
+    occupiedSessionIds: [],
     sessionIndex: [],
     connectionState: "connecting",
     connectionNotice: null,
@@ -313,6 +317,7 @@ export function createOhbabyWebStore(): OhbabyWebStore {
         releaseCommand(id);
         publish(snapshot);
       }, 60_000);
+      // SAFETY: Node timers have unref; browser timers are numbers without it.
       (timer as unknown as { unref?: () => void }).unref?.();
       commands.set(id, {
         invocation,
@@ -367,6 +372,7 @@ export function createOhbabyWebStore(): OhbabyWebStore {
       command.timer = setTimeout(() => {
         releaseCommand(id);
       }, 60_000);
+      // SAFETY: Node timers have unref; browser timers are numbers without it.
       (command.timer as unknown as { unref?: () => void }).unref?.();
       publish({
         ...snapshot,
@@ -621,6 +627,20 @@ export function createOhbabyWebStore(): OhbabyWebStore {
     },
     setPermissionSync(permissionSync): void {
       publish({ ...snapshot, permissionSync });
+    },
+    resetSessionOccupancy(sessionId, occupied): void {
+      const next = occupied && sessionId !== null ? [sessionId] : [];
+      if (next.length > 0 || snapshot.occupiedSessionIds.length > 0)
+        publish({ ...snapshot, occupiedSessionIds: next });
+    },
+    setSessionOccupied(sessionId, occupied): void {
+      if (snapshot.occupiedSessionIds.includes(sessionId) === occupied) return;
+      publish({
+        ...snapshot,
+        occupiedSessionIds: occupied
+          ? [...snapshot.occupiedSessionIds, sessionId]
+          : snapshot.occupiedSessionIds.filter((id) => id !== sessionId),
+      });
     },
     setSessionSettingsSupported(
       sessionSettingsSupported,

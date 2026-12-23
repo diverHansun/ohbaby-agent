@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ohbaby update</title>
+    <link rel="stylesheet" href="update-window.css" />
+    <script src="update-window.js" defer></script>
+  </head>
+  <body>
+    <main id="view" aria-labelledby="title">
+      <div class="mark">
+        <svg id="ring" class="ring" viewBox="0 0 112 112" aria-hidden="true">
+          <circle class="ring-track" cx="56" cy="56" r="53" />
+          <circle class="ring-value" cx="56" cy="56" r="53" pathLength="100" />
+        </svg>
+        <!-- The Lychee mark, as in the web app (LycheeMark.tsx). -->
+        <svg class="lychee" viewBox="0 0 48 48" aria-hidden="true">
+          <path d="M24 12c0-3 1-5 2.5-6.5" stroke-width="2" />
+          <path
+            class="leaf"
+            d="M26 7c4-4 10-3.5 12-1-4 3.5-9 3.5-12 1Z"
+            stroke-width="1.4"
+          />
+          <path
+            d="M39 27A4.2 4.2 0 0 1 36.99 34.5A4.2 4.2 0 0 1 31.5 39.99A4.2 4.2 0 0 1 24 42A4.2 4.2 0 0 1 16.5 39.99A4.2 4.2 0 0 1 11.01 34.5A4.2 4.2 0 0 1 9 27A4.2 4.2 0 0 1 11.01 19.5A4.2 4.2 0 0 1 16.5 14.01A4.2 4.2 0 0 1 24 12A4.2 4.2 0 0 1 31.5 14.01A4.2 4.2 0 0 1 36.99 19.5A4.2 4.2 0 0 1 39 27Z"
+            stroke-width="2.2"
+          />
+          <path
+            d="M19 24l1.5 1.5M27 22l1.5 1.5M23 30l1.5 1.5M30 30l1.5 1.5M17 32l1.5 1.5"
+            stroke-width="1.6"
+          />
+        </svg>
+      </div>
+      <div class="copy">
+        <div role="status">
+          <h1 id="title"></h1>
+        </div>
+        <p id="meta" class="meta"></p>
+        <div id="body" class="body" aria-live="polite"></div>
+        <button id="notes" class="link" type="button" hidden>
+          Release notes
+        </button>
+      </div>
+      <p id="failure" class="failure" role="alert"></p>
+      <div id="actions" class="actions"></div>
+    </main>
+  </body>
+</html>

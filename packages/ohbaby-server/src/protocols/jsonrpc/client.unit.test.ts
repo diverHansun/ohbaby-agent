@@ -69,6 +69,85 @@ function requireStringBody(init: RequestInit | undefined): string {
 }
 
 describe("createRemoteUiBackendClient", () => {
+  it("releases the remote TUI explicitly on exit after session initialization", async () => {
+    const methods: string[] = [];
+    const client = createRemoteUiBackendClient({
+      port: 4096,
+      clientId: "test-tui",
+      tui: { version: "0.1.26", onDisconnect: vi.fn() },
+      fetch: (_url, init) => {
+        const request = JSON.parse(requireStringBody(init)) as {
+          id: string;
+          method: string;
+          clientId: string;
+        };
+        methods.push(request.method);
+        expect(request.clientId).toBe("test-tui");
+        expect(new Headers(init?.headers).get("x-ohbaby-version")).toBe(
+          "0.1.26",
+        );
+        const result =
+          request.method === "initializeClient"
+            ? {
+                rootSessionId: "session_1",
+                permissionEpoch: "epoch",
+                bindingGeneration: 1,
+              }
+            : [];
+        return Promise.resolve(
+          Response.json({ id: request.id, ok: true, result }),
+        );
+      },
+    });
+    await client.getSessionIndex();
+    await client.dispose();
+    expect(methods).toEqual([
+      "initializeClient",
+      "getSessionIndex",
+      "disconnectClient",
+    ]);
+  });
+
+  it.each(["closed", "forbidden"])(
+    "identifies a remote TUI on RPC and events and exits when access is %s",
+    async (state) => {
+      const urls: string[] = [];
+      const headers: Headers[] = [];
+      const onDisconnect = vi.fn();
+      const client = createRemoteUiBackendClient({
+        port: 4096,
+        tui: { version: "0.1.26", onDisconnect },
+        fetch: (url, init) => {
+          const pathname = new URL(url instanceof Request ? url.url : url)
+            .pathname;
+          urls.push(pathname);
+          headers.push(new Headers(init?.headers));
+          if (pathname === "/api/events")
+            return Promise.resolve(
+              state === "closed"
+                ? sseResponse([": ohbaby-disconnect\n\n"])
+                : new Response(null, { status: 403 }),
+            );
+          const request = JSON.parse(requireStringBody(init)) as { id: string };
+          return Promise.resolve(Response.json({ id: request.id, ok: true }));
+        },
+      });
+      client.subscribeEvents(() => undefined);
+      try {
+        await vi.waitFor(() => {
+          expect(onDisconnect).toHaveBeenCalledOnce();
+        });
+        expect(urls).toEqual(["/api/rpc", "/api/events"]);
+        for (const sent of headers) {
+          expect(sent.get("x-ohbaby-client-kind")).toBe("tui");
+          expect(sent.get("x-ohbaby-version")).toBe("0.1.26");
+        }
+      } finally {
+        await client.dispose();
+      }
+    },
+  );
+
   it.each(["headers", "body"])(
     "cancels compact command transport during %s without serializing the signal",
     async (phase) => {

@@ -1,7 +1,9 @@
-import type {
-  UiGlobalSession,
-  UiInitialPermission,
-  UiSnapshot,
+import {
+  SESSION_OCCUPIED_ERROR_CODE,
+  SESSION_OCCUPIED_MESSAGE,
+  type UiGlobalSession,
+  type UiInitialPermission,
+  type UiSnapshot,
 } from "ohbaby-sdk";
 import {
   recoveryBinding,
@@ -74,6 +76,8 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
   readonly failing: Set<string>;
   /** Directories whose instance cannot start (deleted or unreadable). */
   readonly unavailable: Set<string>;
+  /** Sessions another window runs: hello says so and prompts are refused. */
+  readonly occupied: Set<string>;
   /** Sessions with a run in progress. */
   readonly running: Set<string>;
   /** Sessions whose run ends right after the next owner lookup answers. */
@@ -145,6 +149,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
       | null,
     failing: new Set<string>(),
     unavailable: new Set<string>(),
+    occupied: new Set<string>(),
     running: new Set<string>(),
     endRunOnLookup: new Set<string>(),
     holdNextList: null as Promise<void> | null,
@@ -312,6 +317,8 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
         clients.set(clientId, { directory, selected: null, generation: 1 });
         return Response.json({ ok: true, clientId, ...binding() });
       }
+      if (path === "/v1/clients/current" && request.method === "DELETE")
+        return Response.json({ ok: true });
       if (path === "/v1/events" && client) {
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -319,7 +326,7 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
               streams.set(controller, client.directory);
               controller.enqueue(
                 encoder.encode(
-                  `data: ${JSON.stringify({ type: "hello", clientId, ...binding() })}\n\n`,
+                  `data: ${JSON.stringify({ type: "hello", clientId, ...binding(), sessionOccupied: client.selected !== null && daemon.occupied.has(client.selected) })}\n\n`,
                 ),
               );
               request.signal.addEventListener(
@@ -409,6 +416,17 @@ export function fakeDaemon(initial: readonly WorldSession[] = []): {
           text: string;
         };
         let sessionId = prompt.sessionId;
+        if (sessionId !== undefined && daemon.occupied.has(sessionId))
+          return Response.json(
+            {
+              ok: false,
+              error: {
+                code: SESSION_OCCUPIED_ERROR_CODE,
+                message: SESSION_OCCUPIED_MESSAGE,
+              },
+            },
+            { status: 409 },
+          );
         if (sessionId !== undefined) {
           const session = sessions.get(sessionId);
           const target =

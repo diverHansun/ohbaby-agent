@@ -1,4 +1,8 @@
-import type { UiBackendClient, UiPromptSubmission } from "ohbaby-sdk";
+import {
+  isSessionOccupiedError,
+  type UiBackendClient,
+  type UiPromptSubmission,
+} from "ohbaby-sdk";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import {
@@ -384,6 +388,21 @@ export function useSteerQueue(input: {
         )
           return;
         const message = error instanceof Error ? error.message : String(error);
+        if (
+          isSessionOccupiedError(error) &&
+          queuedEdit.retainedSendText === undefined
+        ) {
+          // Refused outright, so nothing is pending: the text is editable again.
+          queuedEditRef.current = queuedEdit;
+          setQueuedEdit(queuedEdit);
+          writeSessionValue(composerLeaseKey(draftScopeKey), {
+            ...queuedEdit,
+            editText: draft,
+            lastActivityAt: Date.now(),
+          } satisfies StoredQueuedEdit);
+          setQueueError(message);
+          return;
+        }
         setQueueError(
           queuedEdit.status === "retained"
             ? `Send outcome unknown. Retry the same send to recover its receipt. ${message}. Esc restores your draft.`

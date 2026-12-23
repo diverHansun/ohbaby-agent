@@ -119,12 +119,17 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
   // After a failed sync these requests cannot be answered. Give the screen back
   // to the composer so the run can still be stopped.
   const { status: permissionStatus, requests } = snapshot.permissionSync;
-  const pendingPermissions =
+  const requested =
     permissionStatus === "error" || permissionStatus === "unavailable"
       ? []
       : requests;
-  const attentionStatus: UiRunStatus = pendingPermissions.length
-    ? { kind: "waiting-for-permission", requestId: pendingPermissions[0].id }
+  // Another window runs this chat: its approvals are answered there, and this
+  // one only reads along and drafts.
+  const occupied =
+    activeSessionId !== undefined &&
+    snapshot.occupiedSessionIds.includes(activeSessionId);
+  const attentionStatus: UiRunStatus = requested.length
+    ? { kind: "waiting-for-permission", requestId: requested[0].id }
     : runStatus;
   const activeRun = selectActiveRun(daemonSnapshot, activeSessionId, runStatus);
   const isRunning =
@@ -157,16 +162,19 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
       ...(activeSessionId === undefined ? {} : { activeSessionId }),
       canSend:
         snapshot.connectionState === "live" &&
+        !occupied &&
         coreReady &&
         executionRecovery?.status !== "recovering" &&
         (!activeSessionId || controlMatches) &&
         !pendingUnknown,
       canStop:
         snapshot.connectionState === "live" &&
+        !occupied &&
         controlMatches &&
         activeRunId !== undefined,
       disabled: false,
       isRunning,
+      occupied,
       mode,
       permissionLevel,
       ...(permissionLevel
@@ -203,7 +211,7 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
       ),
     },
     isEmpty: (activeSession?.messages.length ?? 0) === 0,
-    pendingPermissions,
+    pendingPermissions: occupied ? [] : requested,
     queuedPrompts: selectQueuedPrompts(daemonSnapshot, activeSessionId),
     reasoningByMessageId: snapshot.view.reasoningByMessageId,
     snapshot: daemonSnapshot,

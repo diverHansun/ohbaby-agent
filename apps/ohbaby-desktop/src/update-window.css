@@ -1,0 +1,260 @@
+/* The update window: Lychee inside a progress ring, a few words, one main
+   button. It opens without the daemon, so the colours it shares with the web
+   app (styles/tokens.css) are repeated here. */
+:root {
+  --bg: #ffffff;
+  --bg-hover: rgba(0, 0, 0, 0.045);
+  --border: rgba(0, 0, 0, 0.08);
+  --text: #18181b;
+  --text-muted: #52525b;
+  --text-dim: #71717a;
+  --accent: #18181b;
+  --accent-hover: #000000;
+  --danger-ink: #b42318;
+  --progress: #2a78d6;
+  --focus-ring: rgba(24, 24, 27, 0.5);
+  --lychee: #c0444f;
+  --leaf: #639922;
+  --leaf-edge: #3b6d11;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  cursor: default;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The mark and title hold still from state to state; a long message scrolls
+   and the buttons stay at the bottom. */
+main {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 44px 32px 24px;
+  text-align: center;
+}
+
+.mark {
+  flex: none;
+  height: 104px;
+  margin-bottom: 20px;
+  position: relative;
+  width: 104px;
+}
+
+.lychee {
+  fill: none;
+  height: 72px;
+  inset: 0;
+  margin: auto;
+  position: absolute;
+  stroke: var(--lychee);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  /* The stem makes the mark top-heavy; this sits the fruit in the middle. */
+  transform: translateY(-2px);
+  width: 72px;
+}
+
+.leaf {
+  fill: var(--leaf);
+  stroke: var(--leaf-edge);
+}
+
+.ring {
+  fill: none;
+  inset: 0;
+  opacity: 0;
+  position: absolute;
+  stroke-width: 3;
+  transform: rotate(-90deg);
+  transition: opacity 0.3s var(--ease);
+}
+
+.ring[data-mode] {
+  opacity: 1;
+}
+
+.ring-track {
+  stroke: var(--border);
+}
+
+.ring-value {
+  stroke: var(--progress);
+  stroke-dasharray: 100;
+  stroke-dashoffset: calc(100 - var(--percent, 0));
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.4s linear;
+}
+
+/* A round cap would still draw a dot at zero. */
+.ring[data-mode="progress"][data-empty] .ring-value {
+  opacity: 0;
+}
+
+.ring[data-mode="busy"] {
+  animation: turn 1.1s linear infinite;
+}
+
+.ring[data-mode="busy"] .ring-value {
+  stroke-dashoffset: 76;
+  transition: none;
+}
+
+@keyframes turn {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+.copy {
+  max-width: 340px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.meta {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0 0;
+}
+
+.meta:empty,
+.failure:empty,
+.body:empty {
+  display: none;
+}
+
+.body {
+  color: var(--text-muted);
+  margin-top: 12px;
+  text-wrap: pretty;
+  user-select: text;
+}
+
+.body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.body p + p {
+  margin-top: 8px;
+}
+
+.failure {
+  color: var(--danger-ink);
+  flex: none;
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  justify-content: center;
+  /* Keeps its height without buttons, so nothing above jumps. */
+  margin: auto 0 0;
+  min-height: 60px;
+  padding-top: 24px;
+}
+
+button {
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  transition:
+    background 0.12s var(--ease),
+    color 0.12s var(--ease);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.48;
+}
+
+.actions button {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+  font-weight: 500;
+  height: 36px;
+  padding: 0 18px;
+}
+
+.actions button:not(:disabled):hover {
+  background: var(--bg-hover);
+}
+
+.actions button.primary {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--bg);
+}
+
+.actions button.primary:not(:disabled):hover {
+  background: var(--accent-hover);
+}
+
+.link {
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  margin-top: 8px;
+  padding: 2px 6px;
+}
+
+.link:not(:disabled):hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The busy ring keeps turning: it is the only sign of work. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.001ms !important;
+  }
+}

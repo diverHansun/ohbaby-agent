@@ -1,6 +1,7 @@
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
 import {
   compareUiPromptQueueOrder,
+  SESSION_OCCUPIED_MESSAGE,
   type UiPromptSubmission,
   type UiUnconsumedSteer,
 } from "ohbaby-sdk";
@@ -23,6 +24,7 @@ import { ComposerInput } from "../composer/ComposerInput.js";
 import { fitComposerTextarea } from "../composer/composerTextarea.js";
 import { isImeComposing } from "../composer/ime.js";
 import { ComposerQueue } from "../composer/ComposerQueue.js";
+import { OccupiedStrip } from "../composer/OccupiedStrip.js";
 import { useComposerDraft } from "../composer/useComposerDraft.js";
 import { useSteerQueue } from "../composer/useSteerQueue.js";
 import { queuedSendLabel } from "../composer/draft-storage.js";
@@ -177,6 +179,11 @@ export function SideChatPage(props: {
   const empty =
     view.isEmpty && rows.length === 0 && !view.composer.isRunning && !approving;
   const offline = isConnectionAbnormal(view.header.connectionKind);
+  const occupied = view.composer.occupied === true;
+  useLayoutEffect(() => {
+    // The strip by the input already says it.
+    if (occupied && error === SESSION_OCCUPIED_MESSAGE) setError(null);
+  }, [occupied, error]);
   const queueDisabled = offline || !view.composer.canSend;
   const shownError = error ?? (offline ? null : view.error);
   return (
@@ -264,6 +271,7 @@ export function SideChatPage(props: {
           canSend={view.composer.canSend}
           isRunning={view.composer.isRunning}
           canStop={view.composer.canStop}
+          occupied={occupied}
           stopLabel={stopRequest.label}
           onStop={stopRequest.stop}
           onSubmit={submit}
@@ -304,11 +312,18 @@ function SideChatComposer(props: {
   readonly canSend: boolean;
   readonly isRunning: boolean;
   readonly canStop: boolean;
+  /** Another window runs this side chat; only the draft is ours to edit. */
+  readonly occupied: boolean;
   readonly stopLabel?: string;
   readonly onStop: () => void;
   readonly onSubmit: (text: string) => Promise<boolean>;
 }): ReactElement {
   const { draft } = props.connection;
+  const { occupied } = props;
+  const [nudge, setNudge] = useState(0);
+  useEffect(() => {
+    setNudge(0);
+  }, [occupied]);
   const focusToken = useSyncExternalStore(
     draft.subscribe,
     () => draft.getSnapshot().focusToken,
@@ -365,7 +380,7 @@ function SideChatComposer(props: {
     (!queuedEdit?.leaseLost || queuedEdit.retainedSendText !== undefined);
   const showStop =
     props.stopLabel !== undefined ||
-    (!queuedEdit && props.isRunning && text.trim() === "");
+    (!queuedEdit && !occupied && props.isRunning && text.trim() === "");
   const send = (): void => {
     const sent = text.trim();
     if (!canSend) return;
@@ -400,6 +415,7 @@ function SideChatComposer(props: {
         onResendAccepted={props.onResendAccepted}
       />
       {props.children}
+      <OccupiedStrip occupied={occupied} nudge={nudge} />
       <ComposerInput
         inputRef={inputRef}
         textareaRef={textareaRef}
@@ -407,7 +423,9 @@ function SideChatComposer(props: {
         compact={false}
         draft={text}
         ariaLabel="Side chat message"
-        placeholder="Ask a quick question"
+        placeholder={
+          occupied ? "Draft your next message…" : "Ask a quick question"
+        }
         disabled={sending && queuedEdit !== null}
         readOnly={queuedEdit?.retainedSendText !== undefined}
         onChange={state.updateDraft}
@@ -420,7 +438,8 @@ function SideChatComposer(props: {
           }
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
-            send();
+            if (occupied) setNudge((count) => count + 1);
+            else send();
           }
         }}
         slash={NO_SLASH}

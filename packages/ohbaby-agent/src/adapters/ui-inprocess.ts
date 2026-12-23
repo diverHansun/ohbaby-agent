@@ -1151,6 +1151,28 @@ export function createInProcessUiBackendClient(
   const readRewindRevision = options.sideChatStorage?.db.prepare<{
     rewind_revision: number;
   }>("SELECT rewind_revision FROM session WHERE id = ?");
+  const lastRootWriter = options.sideChatStorage?.db.prepare<{
+    owner_pid: number | null;
+    run_id: string;
+  }>(
+    "SELECT owner_pid, run_id FROM run_ledger WHERE session_id = ? AND context_scope_id IS NULL ORDER BY rowid DESC LIMIT 1",
+  );
+
+  // A standalone TUI and a daemon can have warm views of the same session.
+  // Rebuild once on re-entry or before execution, without polling for changes.
+  function needsHistoryRefresh(
+    sessionId: string,
+    runs: readonly UiRun[],
+  ): boolean {
+    const latest = lastRootWriter?.get(sessionId);
+    return (
+      latest?.owner_pid !== undefined &&
+      latest.owner_pid !== null &&
+      latest.owner_pid !== process.pid &&
+      !runs.some((run) => run.id === latest.run_id && run.outcome !== undefined)
+    );
+  }
+
   const appliedRewinds = new Map<
     string,
     { revision: number; ready: Promise<void> }
@@ -1711,7 +1733,8 @@ export function createInProcessUiBackendClient(
             changed === true ||
             sessionSubviewFailures.get(sessionId)?.steerRecovery !== undefined;
           try {
-            sourceProjection.owner.read(sessionId);
+            const view = sourceProjection.owner.read(sessionId);
+            rebuild ||= needsHistoryRefresh(sessionId, view.runs);
           } catch {
             rebuild = true;
           }
@@ -5696,13 +5719,13 @@ export function createInProcessUiBackendClient(
       const resolvedProjectRoot = ownerSession
         ? sessionTargetWorkingDirectory(ownerSession)
         : (session.workingDirectory ?? baseProjectRoot);
-      if (
+      const moved =
         existingCoreSession &&
         !sameSessionDirectory(
           existingCoreSession.workingDirectory,
           resolvedProjectRoot,
-        )
-      ) {
+        );
+      if (moved) {
         // The session arrives from another directory. Its last turn there must
         // finish first; this view may have been seeded while it was running.
         const active = await sourceLedger.getActiveRuns(session.id);
@@ -5711,15 +5734,25 @@ export function createInProcessUiBackendClient(
             session.id,
             active.map((run) => run.runId),
           );
-        if (sourceProjection.owner.hasViewOrPendingSeed(session.id)) {
-          await sourceProjection.owner.rebuild(session.id);
-          publish({
-            type: "session.updated",
-            session: cloneSession(
-              sourceProjection.owner.read(session.id).session,
-            ),
-          });
-        }
+      }
+      // The durable prompt claim now excludes other writers. A standalone TUI
+      // may have completed a turn since this process seeded its bounded view.
+      if (
+        sourceProjection.owner.hasViewOrPendingSeed(session.id) &&
+        (moved ||
+          (lastRootWriter &&
+            needsHistoryRefresh(
+              session.id,
+              sourceProjection.owner.read(session.id).runs,
+            )))
+      ) {
+        await sourceProjection.owner.rebuild(session.id);
+        publish({
+          type: "session.updated",
+          session: cloneSession(
+            sourceProjection.owner.read(session.id).session,
+          ),
+        });
       }
       submittedSessionId = session.id;
       if (promptSessionId !== session.id) {
@@ -7092,6 +7125,7 @@ export function createInProcessUiBackendClient(
         ...runtimeController.getActivityReasons(),
         ...promptScheduler.getActivityReasons(),
         ...sharedGoalService.getActivityReasons(),
+        ...permission.listPending().map(({ id }) => `Pending approval ${id}`),
         ...(backgroundQueued.size || backgroundDeferring.size
           ? ["Background work being scheduled"]
           : []),

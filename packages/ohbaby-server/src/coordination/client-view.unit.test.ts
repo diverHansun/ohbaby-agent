@@ -1280,3 +1280,128 @@ it("does not accept a stale permission picker after another client enables Auto-
     expect.objectContaining({ kind: "cancelled" }),
   );
 });
+
+describe("questions while a session changes hands", () => {
+  const question = (
+    interactionId: string,
+    owner: { readonly clientInvocationId?: string } = {},
+  ): UiEvent => ({
+    type: "interaction.requested",
+    timestamp: 1,
+    request: {
+      interactionId,
+      commandRunId: "command",
+      sessionId: "root",
+      kind: "confirm",
+      subject: "question",
+      ...owner,
+    },
+  });
+  function twoWindows(): {
+    views: DaemonClientViewCoordinator;
+    respondInteraction: ReturnType<typeof vi.fn>;
+    answer: (clientId: string, interactionId?: string) => Promise<void>;
+  } {
+    const views = new DaemonClientViewCoordinator();
+    for (const clientId of ["a", "b"])
+      views.initializeClient(
+        clientId,
+        { sessions: [sessionWithMessages("root")] },
+        { resumeSessionId: "root" },
+      );
+    const respondInteraction = vi.fn(() => Promise.resolve());
+    return {
+      views,
+      respondInteraction,
+      answer: (clientId, interactionId = "question") =>
+        respondInteractionForClient({
+          backend: {
+            getSessionIndex: () => Promise.resolve([]),
+            respondInteraction,
+          } as unknown as UiBackendClient,
+          clientId,
+          clientViews: views,
+          interactionId,
+          response: { kind: "accepted", value: true },
+        }),
+    };
+  }
+
+  it("hands a session's question to the next operator and accepts one answer", async () => {
+    const { views, respondInteraction, answer } = twoWindows();
+    await views.ownership.operate("a", "root", () => Promise.resolve());
+    const event = question("question");
+    views.observeEvent(event);
+    expect(views.routeEventForClient(event, "b")).toBe(event);
+    await expect(answer("b")).rejects.toMatchObject({
+      code: "SESSION_OCCUPIED",
+    });
+    expect(respondInteraction).not.toHaveBeenCalled();
+
+    // Leaving neither cancels nor answers the question.
+    expect(views.disconnectClient("a")).toEqual([]);
+    expect(views.pendingSessionInteractions("b")).toEqual([event]);
+    const answers = await Promise.allSettled([answer("b"), answer("a")]);
+    expect(answers.map(({ status }) => status)).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    await expect(answer("b")).rejects.toThrow("already answered");
+    expect(respondInteraction).toHaveBeenCalledTimes(1);
+    expect(views.pendingSessionInteractions("b")).toEqual([]);
+    expect(views.ownership.isOccupiedFor("a", "root")).toBe(false);
+  });
+
+  it("keeps a command's own picker with the window that opened it", () => {
+    const { views } = twoWindows();
+    views.prepareCommandInvocation("a", {
+      argv: [],
+      clientInvocationId: "invocation",
+      commandId: "sessions",
+      path: ["sessions"],
+      raw: "/sessions",
+      rawArgs: "",
+      surface: "tui",
+    });
+    const event = question("picker", { clientInvocationId: "invocation" });
+    views.observeEvent(event);
+    expect(views.routeEventForClient(event, "b")).toBeUndefined();
+    // An open picker is not work: the other window may still operate.
+    expect(views.ownership.isOccupiedFor("b", "root")).toBe(false);
+    expect(views.disconnectClient("a")).toEqual(["picker"]);
+    expect(views.pendingSessionInteractions("b")).toEqual([]);
+  });
+
+  it("refuses a permission choice made after another window took the session", async () => {
+    const { views, respondInteraction, answer } = twoWindows();
+    views.prepareCommandInvocation("a", {
+      argv: [],
+      clientInvocationId: "invocation",
+      commandId: "permission",
+      path: ["permission"],
+      raw: "/permission",
+      rawArgs: "",
+      sessionId: "root",
+      surface: "tui",
+    });
+    views.observeEvent(question("level", { clientInvocationId: "invocation" }));
+    await views.ownership.operate("b", "root", () => Promise.resolve());
+    const at = { startedAt: timestamp, updatedAt: timestamp };
+    const run = { id: "run", sessionId: "root", ...at };
+    views.observeEvent({
+      type: "run.updated",
+      run: { ...run, status: { kind: "running", runId: "run" } },
+    });
+    await expect(answer("a", "level")).rejects.toMatchObject({
+      code: "SESSION_OCCUPIED",
+    });
+    expect(respondInteraction).not.toHaveBeenCalled();
+    // The picker stays usable once the session is free again.
+    views.observeEvent({
+      type: "run.updated",
+      run: { ...run, status: { kind: "idle" } },
+    });
+    await expect(answer("a", "level")).resolves.toBeUndefined();
+    expect(respondInteraction).toHaveBeenCalledTimes(1);
+  });
+});

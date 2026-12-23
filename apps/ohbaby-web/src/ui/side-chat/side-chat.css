@@ -139,6 +139,16 @@
   width: calc(100% - 24px);
 }
 
+.ohb-side-chat-composer .ohb-occupied-strip {
+  margin-bottom: -14px;
+  width: calc(100% - 24px);
+}
+
+/* Closes the column's gap without overlapping the strip. */
+.ohb-side-chat-composer .ohb-prompt-queue:has(+ .ohb-occupied-strip) {
+  margin-bottom: -8px;
+}
+
 .ohb-side-chat-composer .ohb-steer-recovery {
   background: none;
 }

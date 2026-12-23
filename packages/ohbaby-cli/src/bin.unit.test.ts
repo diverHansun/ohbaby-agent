@@ -1,9 +1,18 @@
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type MockInstance } from "vitest";
 import type { CoreAPI, UiPromptCompletion } from "ohbaby-sdk";
 import type { CliCommandRuntime } from "./cli/commands/types.js";
+import { getCliPackageVersion } from "./package-version.js";
+
+function mockRemoteHealth(): MockInstance<typeof fetch> {
+  return vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      Response.json({ ok: true, packageVersion: getCliPackageVersion() }),
+    );
+}
 
 describe("runOhbabyCli", () => {
   it("consumes desktop launch credentials before runtime setup and sends them only to serve", async () => {
@@ -639,7 +648,74 @@ describe("runOhbabyCli", () => {
     expect(installSystemProxy).not.toHaveBeenCalled();
   });
 
-  it("loads explicit remote hosts from ohbaby-server", async () => {
+  it.each([
+    { packageVersion: "0.0.1", status: 200 },
+    { packageVersion: "9999.0.0", status: 200 },
+    { packageVersion: undefined, status: 200 },
+    { packageVersion: getCliPackageVersion(), status: 403 },
+  ])(
+    "rejects remote TUI access before initializing any session (%o)",
+    async ({ packageVersion, status }) => {
+      vi.resetModules();
+      const connect = vi.fn();
+      vi.doMock("ohbaby-server", () => ({ createRemoteCoreApiHost: connect }));
+      vi.doMock("ohbaby-agent", () => ({
+        buildCoreAPIImpl: vi.fn(),
+        installSystemProxy: vi.fn(),
+        loadRuntimeEnvIntoProcessEnv: vi.fn(),
+      }));
+      const { runOhbabyCli } = await import("./bin.js");
+      const health = mockRemoteHealth().mockResolvedValue(
+        status === 403
+          ? new Response("Run ohbaby serve to enable access.", { status })
+          : Response.json({ ok: true, packageVersion }),
+      );
+      const stderr = { write: vi.fn() };
+      try {
+        expect(
+          await runOhbabyCli(
+            [
+              "node",
+              "ohbaby",
+              "--remote-port",
+              "4096",
+              "--remote-auth-token",
+              "token_1",
+            ],
+            { stderr },
+          ),
+        ).toBe(1);
+        expect(health).toHaveBeenCalledWith(
+          "http://127.0.0.1:4096/api/health",
+          expect.objectContaining({
+            headers: {
+              authorization: "Bearer token_1",
+              "x-ohbaby-client-kind": "tui",
+              "x-ohbaby-version": getCliPackageVersion(),
+            },
+          }),
+        );
+        expect(connect).not.toHaveBeenCalled();
+        expect(stderr.write).toHaveBeenCalledWith(
+          expect.stringContaining(
+            status === 403
+              ? "Remote TUI access denied. Check --remote-auth-token and run ohbaby serve"
+              : `Remote TUI ${getCliPackageVersion()} requires a matching daemon (found ${packageVersion ?? "unknown"})`,
+          ),
+        );
+      } finally {
+        health.mockRestore();
+      }
+    },
+  );
+
+  it("loads explicit remote hosts from ohbaby-server", async ({
+    onTestFinished,
+  }) => {
+    const health = mockRemoteHealth();
+    onTestFinished(() => {
+      health.mockRestore();
+    });
     vi.resetModules();
     const core = createCore();
     const dispose = vi.fn(() => Promise.resolve());
@@ -680,6 +756,10 @@ describe("runOhbabyCli", () => {
       runOhbabyCli(["node", "ohbaby", "--remote-port", "4096"]),
     ).resolves.toBe(0);
     expect(createRemoteCoreApiHost).toHaveBeenCalledWith({
+      tui: {
+        version: getCliPackageVersion(),
+        onDisconnect: expect.any(Function) as unknown,
+      },
       directory: process.cwd(),
       host: "127.0.0.1",
       port: 4096,
@@ -690,7 +770,13 @@ describe("runOhbabyCli", () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves receiver-dependent methods on explicit remote hosts", async () => {
+  it("preserves receiver-dependent methods on explicit remote hosts", async ({
+    onTestFinished,
+  }) => {
+    const health = mockRemoteHealth();
+    onTestFinished(() => {
+      health.mockRestore();
+    });
     vi.resetModules();
     const core = Object.assign(createCore(), {
       snapshotCalls: 0,
@@ -740,7 +826,13 @@ describe("runOhbabyCli", () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("maps remote auth and startup intent before loading ohbaby-server", async () => {
+  it("maps remote auth and startup intent before loading ohbaby-server", async ({
+    onTestFinished,
+  }) => {
+    const health = mockRemoteHealth();
+    onTestFinished(() => {
+      health.mockRestore();
+    });
     vi.resetModules();
     const core = createCore();
     const dispose = vi.fn(() => Promise.resolve());
@@ -794,6 +886,10 @@ describe("runOhbabyCli", () => {
       ]),
     ).resolves.toBe(0);
     expect(createRemoteCoreApiHost).toHaveBeenCalledWith({
+      tui: {
+        version: getCliPackageVersion(),
+        onDisconnect: expect.any(Function) as unknown,
+      },
       authToken: "token_1",
       directory: process.cwd(),
       host: "127.0.0.1",
@@ -1194,11 +1290,13 @@ describe("runOhbabyCli", () => {
     expect(stderr.join("")).toContain("Unknown argument");
   });
 
-  it("starts the serve subcommand through default runtime dependencies", async () => {
+  it("starts the serve subcommand through default runtime dependencies", async ({
+    onTestFinished,
+  }) => {
     vi.resetModules();
     const stdout: string[] = [];
     const openUrl = vi.fn(() => Promise.resolve());
-    const startDaemonServer = vi.fn<CliCommandRuntime["startDaemonServer"]>(
+    const startServeForeground = vi.fn<CliCommandRuntime["startDaemonServer"]>(
       () =>
         Promise.resolve({
           host: "127.0.0.1",
@@ -1218,9 +1316,14 @@ describe("runOhbabyCli", () => {
       buildCoreAPIImpl: vi.fn(),
       loadRuntimeEnvIntoProcessEnv: vi.fn(() => Promise.resolve()),
     }));
+    const inspectServeTarget = vi.fn();
+    vi.doMock("./cli/foreground.js", () => ({ startServeForeground }));
+    onTestFinished(() => {
+      vi.doUnmock("./cli/foreground.js");
+    });
     vi.doMock("ohbaby-server", () => ({
       readDaemonStatus: vi.fn(() => Promise.resolve(undefined)),
-      startDaemonServer,
+      inspectServeTarget,
       stopDaemonFromState: vi.fn(() => Promise.resolve("not-running")),
     }));
     vi.doMock("./tui/index.js", () => ({
@@ -1238,7 +1341,12 @@ describe("runOhbabyCli", () => {
         { openUrl },
       ),
     ).resolves.toBe(0);
-    const serveOptions = startDaemonServer.mock.calls.at(0)?.[0];
+    const serveOptions = startServeForeground.mock.calls.at(0)?.[0];
+    expect(startServeForeground).toHaveBeenCalledWith(
+      serveOptions,
+      getCliPackageVersion(),
+      inspectServeTarget,
+    );
     expect(serveOptions).toMatchObject({
       host: "127.0.0.1",
       port: 4096,

@@ -15,10 +15,18 @@
     "start": "electron .",
     "test": "node --test test/*.test.cjs",
     "smoke": "electron test/smoke.cjs",
-    "test:shared": "electron test/shared.cjs"
+    "test:shared": "electron test/shared.cjs",
+    "test:update": "electron test/update-smoke.cjs && electron test/recovery-smoke.cjs && electron test/recovery-smoke.cjs --startup-error"
+  },
+  "dependencies": {
+    "cross-spawn": "^7.0.6",
+    "electron-updater": "6.8.9",
+    "semver": "^7.7.3"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "electron": "45.8.2",
-    "electron-builder": "26.15.3"
+    "electron-builder": "26.15.3",
+    "js-yaml": "4.1.1"
   }
 }

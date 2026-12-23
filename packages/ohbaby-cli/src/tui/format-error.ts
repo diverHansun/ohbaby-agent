@@ -1,4 +1,4 @@
-import { isStableErrorCode } from "ohbaby-sdk";
+import { isStableErrorCode, SESSION_OCCUPIED_ERROR_CODE } from "ohbaby-sdk";
 
 interface ErrorMessage {
   readonly code?: unknown;
@@ -17,6 +17,8 @@ export function formatError(error: unknown): string {
         } catch {
           return message;
         }
+        // An everyday notice with nothing to look up.
+        if (code === SESSION_OCCUPIED_ERROR_CODE) return message;
         return isStableErrorCode(code) ? `[${code}] ${message}` : message;
       }
     }

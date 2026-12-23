@@ -1220,6 +1220,34 @@ describe("startDaemonServer", () => {
     }
   });
 
+  it("refuses to start a second service if a live daemon lost its lock", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-lost-lock-"));
+    try {
+      const { inspectServeTarget } = await import("./main.js");
+      const stateFilePath = join(directory, "daemon-state.json");
+      await writeFile(
+        stateFilePath,
+        JSON.stringify({
+          pid: process.pid,
+          pidToken: "missing",
+          authToken: "test",
+          status: "running",
+          host: "127.0.0.1",
+          port: 4096,
+          updatedAt: Date.now(),
+        }),
+      );
+      await expect(
+        inspectServeTarget({
+          stateFilePath,
+          pidFilePath: join(directory, "daemon.pid"),
+        }),
+      ).rejects.toThrow(/process lock/);
+    } finally {
+      await rm(directory, { force: true, recursive: true });
+    }
+  });
+
   it("reads the same global state regardless of the current repository", async () => {
     vi.resetModules();
     const tempDir = await mkdtemp(join(tmpdir(), "ohbaby-daemon-status-"));

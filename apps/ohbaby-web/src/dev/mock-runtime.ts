@@ -192,6 +192,8 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
   const scenario = (mockScenarios[name] ?? mockScenarios.typical)();
   const store = createOhbabyWebStore();
   installSnapshot(store, scenario.snapshot);
+  if (scenario.occupied)
+    store.resetSessionOccupancy(scenario.snapshot.activeSessionId, true);
   store.setCurrentModel(scenario.model);
   store.setSessionSettingsSupported(true, true);
   store.setConnectionState("live");

@@ -73,6 +73,7 @@ import {
   listenToNodeServer,
   type NodeListenHandle,
 } from "../../transport/node-listen.js";
+import { SharedService } from "./shared-service.js";
 import { registerIdleShutdownRoute } from "../../protocols/web/routes/system.js";
 import {
   MAINTENANCE_ADMISSION_MESSAGE,
@@ -146,6 +147,7 @@ export interface DaemonHttpServerOptions {
   readonly scopeRoot?: string;
   readonly webAssetsDir?: string;
   readonly desktopKey?: string;
+  readonly shared?: boolean;
 }
 
 export type WorkspaceBackend = UiBackendClient &
@@ -219,6 +221,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     if (this.closing) throw new Error("Daemon server is closing");
   }
   private readonly app = new Hono();
+  private readonly shared?: SharedService;
   private readonly terminalManager = new TerminalManager();
   private readonly externalOpen = new ExternalOpenService();
   private readonly ssh = new SshManagement();
@@ -243,6 +246,29 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     if (options.enableSilentModelMetadataRefresh)
       this.modelMetadataRefreshController =
         options.modelMetadataRefreshController ?? new AbortController();
+    if (options.shared) {
+      if (
+        !options.pidToken ||
+        !options.authToken ||
+        !options.packageVersion ||
+        !options.onShutdown
+      )
+        throw new Error("Shared daemon identity is incomplete.");
+      this.shared = new SharedService({
+        pidToken: options.pidToken,
+        authToken: options.authToken,
+        packageVersion: options.packageVersion,
+        admission: this.maintenanceAdmission,
+        reasons: (includeOtherProcesses): Promise<readonly string[]> =>
+          this.activityReasons(includeOtherProcesses),
+        closeAdmission: (): boolean => {
+          if (this.closing) return false;
+          this.closeAdmission();
+          return true;
+        },
+        shutdown: options.onShutdown,
+      });
+    }
     this.appHandle = this.createApp(options.backend, options.scopeRoot);
     this.instanceStore =
       options.scopeRoot === undefined ||
@@ -261,7 +287,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   ): DaemonServerAppHandle {
     const localManagement =
       this.options.sessionCatalog && isLoopbackHost(this.options.host);
-    return createDaemonServerApp({
+    const handle: DaemonServerAppHandle = createDaemonServerApp({
       ssh:
         localManagement && scopeKey && isDefaultDirectory(scopeKey)
           ? this.ssh
@@ -281,6 +307,27 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       createSessionId: this.options.createSessionId,
       eventBufferCapacity: this.options.eventBufferCapacity,
       logger: this.options.logger,
+      onClientRegistered: (clientId, signal): void => {
+        this.shared?.registered(
+          signal,
+          `${scopeKey ?? ""}\u0000${clientId}`,
+          () => {
+            handle.expireClient(clientId);
+          },
+        );
+      },
+      onClientExpired: (clientId): void => {
+        this.shared?.expired(`${scopeKey ?? ""}\u0000${clientId}`);
+      },
+      onStreamConnected: (clientId, signal, announceShutdown): void => {
+        this.shared?.connected(signal, clientId, () => {
+          announceShutdown();
+          handle.expireClient(clientId);
+        });
+      },
+      onStreamDisconnected: (signal): void => {
+        this.shared?.disconnected(signal);
+      },
       onClientConnected: (clientId): void => {
         this.clientConnected(scopeKey, clientId);
       },
@@ -316,6 +363,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
             },
           }),
     });
+    return handle;
   }
 
   async notifySettingsChanged(
@@ -401,6 +449,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       await next();
       return;
     });
+    this.shared?.mount(this.app);
     // Installed Web is same-origin. A developer can opt in one local dev server.
     const devOrigin = process.env.OHBABY_WEB_DEV_ORIGIN;
     if (
@@ -586,44 +635,57 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   private checkIdleShutdown(signal: AbortSignal): Promise<readonly string[]> {
     return this.maintenanceAdmission.check(
       signal,
-      async () => {
-        const store = this.instanceStore;
-        const instances = store
-          ? await Promise.all(
-              store.loadedScopeKeys().map(async (key) => store.get(key)),
-            )
-          : [];
-        const backends = new Map([
-          [this.options.backend, this.options.scopeRoot],
-        ]);
-        for (const instance of instances) {
-          if (!instance || backends.has(instance.backend)) continue;
-          backends.set(instance.backend, instance.scopeKey);
-        }
-        const shared =
-          (await this.options.backend.getSharedActivityReasons?.()) ?? [];
-        const workspaces = await Promise.all(
-          [...backends].map(async ([backend, scopeKey]) => {
-            const reasons = (await backend.getActivityReasons?.()) ?? [];
-            return reasons.map((reason) =>
-              scopeKey ? `${scopeKey}: ${reason}` : reason,
-            );
-          }),
-        );
-        const terminals = this.terminalManager
-          .list()
-          .map(
-            ({ id, title }) =>
-              `Close Web terminal "${title}" (${id}) before stopping the daemon.`,
-          );
-        return [...shared, ...workspaces.flat(), ...terminals];
-      },
+      () => this.activityReasons(true),
       () => {
         if (this.closing) return false;
         this.closeAdmission();
         return true;
       },
     );
+  }
+  private async activityReasons(
+    includeOtherProcesses: boolean,
+  ): Promise<readonly string[]> {
+    const store = this.instanceStore;
+    const instances = store
+      ? await Promise.all(
+          store.loadedScopeKeys().map(async (key) => store.get(key)),
+        )
+      : [];
+    const backends = new Map([[this.options.backend, this.options.scopeRoot]]);
+    for (const instance of instances) {
+      if (!instance || backends.has(instance.backend)) continue;
+      backends.set(instance.backend, instance.scopeKey);
+    }
+    const shared = includeOtherProcesses
+      ? ((await this.options.backend.getSharedActivityReasons?.()) ?? [])
+      : [];
+    const workspaces = await Promise.all(
+      [...backends].map(async ([backend, scopeKey]) => {
+        const reasons = (await backend.getActivityReasons?.()) ?? [];
+        return reasons.map((reason) =>
+          scopeKey ? `${scopeKey}: ${reason}` : reason,
+        );
+      }),
+    );
+    const terminals = this.terminalManager
+      .list()
+      .map(
+        ({ id, title }) =>
+          `Close Web terminal "${title}" (${id}) before stopping the daemon.`,
+      );
+    const interactions = [
+      this.appHandle,
+      ...instances.flatMap((instance) =>
+        instance ? [instance.appHandle] : [],
+      ),
+    ];
+    return [
+      ...shared,
+      ...workspaces.flat(),
+      ...terminals,
+      ...[...new Set(interactions)].flatMap((app) => app.interactionReasons()),
+    ];
   }
 
   private clientConnected(
@@ -1452,15 +1514,16 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       return;
     }
 
+    const transport = createTerminalWebSocketTransport({
+      manager: this.terminalManager,
+      host: this.options.host,
+      authToken: this.options.authToken,
+    });
     const nodeServer = await listenToNodeServer({
       app: this.app,
       host: this.options.host,
       port: this.options.port,
-      webSocket: createTerminalWebSocketTransport({
-        manager: this.terminalManager,
-        host: this.options.host,
-        authToken: this.options.authToken,
-      }),
+      webSocket: this.shared?.wrapWebSocket(transport) ?? transport,
     });
     try {
       this.assertOpen();
@@ -1475,6 +1538,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       throw error;
     }
     this.nodeServer = nodeServer;
+    this.shared?.start();
     if (this.modelMetadataRefreshController)
       void refreshStaleModelMetadata({
         selectedOnly: true,
@@ -1545,6 +1609,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     const nodeServer = this.nodeServer;
     this.nodeServer = undefined;
     this.connections.clear();
+    this.shared?.dispose();
     this.stopPromise = collectCleanup(options, {
       terminals: () => this.terminalManager.stop(),
       workspaces: () =>
@@ -1587,5 +1652,6 @@ export function createDaemonHttpServer(
     scopeRoot: options.scopeRoot,
     webAssetsDir: options.webAssetsDir,
     desktopKey: options.desktopKey,
+    shared: options.shared,
   });
 }

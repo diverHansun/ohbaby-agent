@@ -25,6 +25,8 @@ export interface MockScenario {
   readonly remoteGroups?: readonly UiSshGroup[];
   /** The global list, newest first; the mock pages it 100 rows at a time. */
   readonly sessions: readonly UiGlobalSession[];
+  /** Another window runs the open chat. */
+  readonly occupied?: boolean;
   /** Seeded into the global pin set when this browser has none yet. */
   readonly pins?: Readonly<Record<string, number>>;
 }
@@ -1033,6 +1035,15 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
       globalRow("session_1", runningSession.title, 1, agentWorkspace),
       ...typicalSessions(),
     ]),
+  }),
+  // Another window runs the chat and waits for an approval there.
+  occupied: () => ({
+    ...mockScenarios.approval(),
+    occupied: true,
+  }),
+  "occupied-goal": () => ({
+    ...mockScenarios["todos-goal"](),
+    occupied: true,
   }),
   "wake-up": () => ({
     snapshot: wakeUp(),

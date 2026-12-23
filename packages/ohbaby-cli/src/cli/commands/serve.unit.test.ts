@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import yargs from "yargs/yargs";
@@ -33,10 +34,11 @@ interface CreatedRuntime {
 async function runServe(
   argv: readonly string[],
   runtime: CliCommandRuntime,
+  stdin?: Readable,
 ): Promise<void> {
   await yargs([...argv])
     .scriptName("ohbaby")
-    .command(createServeCommand(runtime))
+    .command(createServeCommand(runtime, stdin))
     .demandCommand(1)
     .strict()
     .exitProcess(false)
@@ -293,6 +295,57 @@ describe("createServeCommand", () => {
     expect(stdout.join("")).toContain("stopped");
   });
 
+  it.each([
+    { input: "yes\n", interactive: true, accepted: true },
+    { input: "Y\n", interactive: true, accepted: true },
+    { input: "\n", interactive: true, accepted: false },
+    { input: "n\n", interactive: true, accepted: false },
+    { input: "", interactive: true, accepted: false },
+    { input: "yes\n", interactive: false, accepted: false },
+  ])(
+    "manual shared stop only accepts explicit interactive consent ($input, TTY $interactive)",
+    async ({ input, interactive, accepted }) => {
+      const { runtime, stdout, stderr, stopDaemonFromState } = createRuntime();
+      stopDaemonFromState.mockImplementation(
+        async ({ confirm, onStopping }) => {
+          const consent = await confirm?.({
+            desktop: true,
+            foreground: true,
+            web: 1,
+            tui: 2,
+            reasons: ["Active run session_1", "Web terminal test"],
+          });
+          expect(stdout.join("")).not.toContain("daemon stopping");
+          if (!consent)
+            return {
+              processExit: "unconfirmed",
+              cleanup: "unknown",
+              cancelled: true,
+            };
+          onStopping?.();
+          return { processExit: "confirmed", cleanup: "confirmed" };
+        },
+      );
+      await runServe(
+        ["serve", "stop"],
+        { ...runtime, isStdinTTY: () => interactive },
+        Readable.from([input]),
+      );
+      expect(runtime.setExitCode).toHaveBeenCalledWith(accepted ? 0 : 1);
+      const message = stderr.join("");
+      for (const part of [
+        "desktop app",
+        "Remote TUI",
+        "Web connections",
+        "Active run session_1",
+        "Web terminal test",
+      ])
+        expect(message).toContain(part);
+      expect(message.includes("Continue? [y/N]")).toBe(interactive);
+      expect(stdout.join("").includes("daemon stopping")).toBe(accepted);
+    },
+  );
+
   it("exits cleanly when no daemon is running during stop", async () => {
     const { runtime, stdout, stopDaemonFromState } = createRuntime();
     stopDaemonFromState.mockResolvedValueOnce({
@@ -375,5 +428,47 @@ it.each([
     expect(runtime.setExitCode).toHaveBeenCalledWith(code);
     if (processExit === "unconfirmed")
       expect(stdout.join("")).not.toContain("daemon stopped");
+  },
+);
+
+it.each([
+  ["acquired", false, 1],
+  ["acquired", true, 0],
+  ["duplicate", false, 0],
+] as const)(
+  "handles a shared %s foreground command with no-open=%s",
+  async (foreground, noOpen, opens) => {
+    const { runtime, startDaemonServer, openUrl, stdout, stderr } =
+      createRuntime();
+    const waitUntilClosed = vi.fn(() => Promise.resolve());
+    startDaemonServer.mockResolvedValueOnce({
+      foreground,
+      host: "127.0.0.1",
+      port: 4096,
+      reused: true,
+      scopeRoot: "/repo",
+      stop: () => Promise.resolve(),
+      url: "http://127.0.0.1:4096",
+      waitUntilClosed,
+    });
+    await runServe(["serve", ...(noOpen ? ["--no-open"] : [])], {
+      ...runtime,
+      startupUpdate: {
+        readNotice: () => "Update available",
+        runAutomaticUpdate: () => Promise.resolve("exit" as const),
+        refreshInBackground: vi.fn(),
+      },
+    });
+    expect(stderr.join("")).toBe(
+      foreground === "duplicate" ? "" : "Update available\n",
+    );
+    expect(openUrl).toHaveBeenCalledTimes(opens);
+    expect(waitUntilClosed).toHaveBeenCalledTimes(
+      foreground === "duplicate" ? 0 : 1,
+    );
+    if (foreground === "duplicate")
+      expect(stdout.join("")).toContain(
+        "ohbaby serve is already running at http://127.0.0.1:4096",
+      );
   },
 );

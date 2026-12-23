@@ -1,7 +1,9 @@
 import {
+  isSessionOccupiedError,
   REWIND_FILES_CONFLICT_ERROR_CODE,
   REWIND_FILES_FAILED_ERROR_CODE,
   REWIND_UNDO_EXPIRED_ERROR_CODE,
+  SESSION_OCCUPIED_MESSAGE,
   sessionActionErrorText,
   type UiBackendClient,
 } from "ohbaby-sdk";
@@ -14,15 +16,18 @@ import {
 } from "react";
 
 /** Undo can't go ahead as checked: the icon goes until a check passes again. */
-const GONE_CODES: readonly unknown[] = [
+const GONE_CODES: readonly (string | undefined)[] = [
   REWIND_UNDO_EXPIRED_ERROR_CODE,
   REWIND_FILES_CONFLICT_ERROR_CODE,
   REWIND_FILES_FAILED_ERROR_CODE,
 ];
 
-function errorCode(error: unknown): unknown {
-  return typeof error === "object" && error !== null
-    ? (error as { readonly code?: unknown }).code
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+    ? error.code
     : undefined;
 }
 
@@ -187,7 +192,9 @@ export function useUndoRevert(options: {
         latest.current.onNotice(
           filesChanged(error)
             ? "Files changed after the rewind, so it can't be undone right now."
-            : sessionActionErrorText("edit", error),
+            : isSessionOccupiedError(error)
+              ? SESSION_OCCUPIED_MESSAGE
+              : sessionActionErrorText("edit", error),
         );
       },
     );

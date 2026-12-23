@@ -13,7 +13,11 @@ import {
   webErrorBody,
 } from "../request-helpers.js";
 import type { DaemonRouteContext } from "./context.js";
-import { isUiPermissionLevel, type UiBackendClient } from "ohbaby-sdk";
+import {
+  isSessionOccupiedError,
+  isUiPermissionLevel,
+  type UiBackendClient,
+} from "ohbaby-sdk";
 import { respondInteractionForClient } from "../../../coordination/client-view.js";
 import { isDaemonForbiddenError } from "../../jsonrpc/rpc-route.js";
 import { errorMessage, mutationErrorStatus } from "../request-helpers.js";
@@ -168,6 +172,7 @@ export function registerInteractionRoutes(
       });
       return context.json({ ok: true });
     } catch (error) {
+      if (isSessionOccupiedError(error)) throw error;
       return context.json(
         webErrorBody(errorMessage(error)),
         isDaemonForbiddenError(error) ? 403 : mutationErrorStatus(error),

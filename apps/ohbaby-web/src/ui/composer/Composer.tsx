@@ -68,6 +68,7 @@ import {
   shouldRemoveSkillToken,
 } from "../shared/SkillTokenField.js";
 import { ComposerQueue } from "./ComposerQueue.js";
+import { OccupiedStrip } from "./OccupiedStrip.js";
 import { useComposerDraft } from "./useComposerDraft.js";
 import type { ReasoningState } from "./useReasoning.js";
 import { useSlashPalette } from "./useSlashPalette.js";
@@ -83,6 +84,8 @@ export interface ComposerModel {
   readonly canStop: boolean;
   readonly disabled: boolean;
   readonly isRunning: boolean;
+  /** Another window runs this chat; only the draft is ours to edit. */
+  readonly occupied?: boolean;
   readonly mode: UiPermissionMode | undefined;
   readonly permissionLevel: UiPermissionLevel | undefined;
   readonly permissionUnavailable?: string;
@@ -155,6 +158,11 @@ export function Composer(props: {
   const composerRef = useRef<HTMLElement | null>(null);
   const composerInputRef = useRef<HTMLDivElement | null>(null);
   const lastEscapeAt = useRef(0);
+  const occupied = props.model.occupied === true;
+  const [nudge, setNudge] = useState(0);
+  useEffect(() => {
+    setNudge(0);
+  }, [occupied, props.draftScopeKey]);
   const resetSlashRef = useRef<() => void>(() => undefined);
 
   const state = useComposerDraft({
@@ -250,6 +258,7 @@ export function Composer(props: {
     props.stopLabel !== undefined ||
     (tokenBudgetIssue !== undefined && props.model.canStop) ||
     (!queuedEdit &&
+      !occupied &&
       ((props.model.isRunning && !hasContent) ||
         (props.model.canStop && (!props.model.canSend || !hasContent))));
   const canUseSlash =
@@ -464,7 +473,8 @@ export function Composer(props: {
       }
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        send();
+        if (occupied) setNudge((count) => count + 1);
+        else send();
         return;
       }
       if (event.key === "Escape" && queuedEdit) {
@@ -474,6 +484,7 @@ export function Composer(props: {
       }
       if (event.key === "Tab" && event.shiftKey && props.model.mode) {
         event.preventDefault();
+        if (occupied) return;
         props.onChangeMode(props.model.mode === "auto" ? "plan" : "auto");
         return;
       }
@@ -487,7 +498,17 @@ export function Composer(props: {
         }
       }
     },
-    [draft, props, queue, queuedEdit, send, skillName, slash, updateDraft],
+    [
+      draft,
+      occupied,
+      props,
+      queue,
+      queuedEdit,
+      send,
+      skillName,
+      slash,
+      updateDraft,
+    ],
   );
 
   return (
@@ -534,6 +555,7 @@ export function Composer(props: {
             { label: "Check settings", onClick: props.onOpenModelSettings },
           ]}
         />
+        <OccupiedStrip occupied={occupied} nudge={nudge} />
         <ComposerInput
           inputRef={composerInputRef}
           textareaRef={textareaRef}
@@ -550,6 +572,7 @@ export function Composer(props: {
             props.connectionKind,
             props.model.isRunning,
             props.activeSession !== null,
+            occupied,
           )}
           disabled={props.model.disabled || isSubmitting}
           readOnly={queuedEdit?.retainedSendText !== undefined}
@@ -651,6 +674,7 @@ function composerPlaceholder(
   connectionKind: string,
   isRunning: boolean,
   inSession: boolean,
+  occupied: boolean,
 ): string {
   if (
     ["connecting", "reconnecting", "resyncing", "disconnected"].includes(
@@ -659,6 +683,7 @@ function composerPlaceholder(
   ) {
     return "Draft while reconnecting…";
   }
+  if (occupied) return "Draft your next message…";
   if (isRunning) return "Steer now or queue a follow-up...";
   return inSession
     ? "Follow up, or type / for commands"

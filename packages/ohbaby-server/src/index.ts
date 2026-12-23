@@ -17,6 +17,7 @@ export {
 } from "./protocols/jsonrpc/client.js";
 export type { RemoteDaemonClientOptions } from "./protocols/jsonrpc/client.js";
 export {
+  inspectServeTarget,
   listDaemonConnections,
   readDaemonStatus,
   startDaemonServer,

@@ -1047,27 +1047,57 @@ export function createPersistentUiBackendClient(
   return Object.assign(client, {
     async getActivityReasons(): Promise<readonly string[]> {
       await startupReady;
+      const prompts = promptSubmissionStore.listOwnedUnfinished(promptScopeKey);
+      // Steer leaves the durable queue before the current run consumes it.
+      // Include its identity so a manual stop cannot reuse an earlier consent.
+      const pending = await Promise.all(
+        prompts.flatMap(({ runId }) =>
+          runId ? [currentRunInputStore.listPending(runId)] : [],
+        ),
+      );
       return [
         ...inProcessClient.getActivityReasons(),
-        ...promptSubmissionStore
-          .listOwnedUnfinished(promptScopeKey)
-          .map(
-            ({ promptId, sessionId, status }) =>
-              `${status} prompt ${promptId} (session ${sessionId})`,
-          ),
+        ...prompts.map(
+          ({ promptId, sessionId, status }) =>
+            `${status} prompt ${promptId} (session ${sessionId})`,
+        ),
+        ...pending.flatMap((inputs) =>
+          inputs
+            .filter(({ source }) => source === "user-steer")
+            .map(({ sourceId }) => `Pending Steer ${sourceId}`),
+        ),
       ];
     },
     async getSharedActivityReasons(): Promise<readonly string[]> {
       const runs = await runLedger.getActiveRuns();
-      return runs
-        .filter(
-          ({ ownerPid }) =>
-            isValidOwnerPid(ownerPid) && isOwnerProcessAlive(ownerPid),
+      // A standalone TUI can be between runs when a desktop update checks
+      // the database. Only maintenance cares about work outside this daemon.
+      const pending = db
+        .prepare<{
+          prompt_id: string;
+          owner_pid: number;
+        }>(
+          "SELECT prompt_id, owner_pid FROM prompt_submission WHERE owner_pid <> ? AND status IN ('queued', 'starting', 'running')",
         )
-        .map(
-          ({ runId, sessionId }) =>
-            `Active run ${runId} (session ${sessionId})`,
-        );
+        .all(process.pid);
+      return [
+        ...runs
+          .filter(
+            ({ ownerPid }) =>
+              isValidOwnerPid(ownerPid) && isOwnerProcessAlive(ownerPid),
+          )
+          .map(
+            ({ runId, sessionId }) =>
+              `Active run ${runId} (session ${sessionId})`,
+          ),
+        ...pending
+          .filter(
+            (row) =>
+              isValidOwnerPid(row.owner_pid) &&
+              isOwnerProcessAlive(row.owner_pid),
+          )
+          .map((row) => `Pending prompt ${row.prompt_id}`),
+      ];
     },
     async adoptSessionWorkspaceMove(
       plan: SessionWorkspaceMovePlan,

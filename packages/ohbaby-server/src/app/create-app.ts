@@ -14,6 +14,7 @@ import {
   type UiPromptQueueExecutionPort,
 } from "ohbaby-agent";
 import {
+  SESSION_OCCUPIED_ERROR_CODE,
   type UiBackendClient,
   type UiEvent,
   type UiUnsubscribe,
@@ -90,7 +91,15 @@ export interface DaemonServerAppOptions {
   readonly eventBufferCapacity?: number;
   readonly logger?: Logger;
   readonly onClientConnected?: (clientId: string) => void;
+  readonly onClientRegistered?: (clientId: string, signal: AbortSignal) => void;
+  readonly onClientExpired?: (clientId: string) => void;
+  readonly onStreamConnected?: (
+    clientId: string,
+    signal: AbortSignal,
+    announceShutdown: () => void,
+  ) => void;
   readonly onClientDisconnected?: (clientId: string) => void;
+  readonly onStreamDisconnected?: (signal: AbortSignal) => void;
   readonly onShutdown?: () => Promise<void> | void;
   readonly tryEnterMaintenanceAdmission?: () => (() => void) | undefined;
   readonly packageVersion?: string;
@@ -105,6 +114,8 @@ const NOOP_COMMAND_RECORDER: UiCommandRecorder = {
 };
 
 export interface DaemonServerAppHandle {
+  expireClient(clientId: string): void;
+  interactionReasons(): readonly string[];
   readonly app: Hono;
   dispose(): Promise<void>;
   start(): Promise<void>;
@@ -119,13 +130,19 @@ function requireAuthToken(token: string | undefined): string {
 
 class DaemonServerAppRuntime implements DaemonRouteContext {
   private readonly sseHub: DaemonSseHub;
+  readonly interactionIds = new Set<string>();
   private readonly fileGenerations: FileGenerationRegistry;
   private readonly fileWatches: FileWatchManager;
   readonly app = new Hono();
   private readonly commandRecorder: UiCommandRecorder;
-  readonly clientViews = new DaemonClientViewCoordinator((clientId) => {
-    this.fileWatches.releaseClient(clientId);
-  });
+  readonly clientViews = new DaemonClientViewCoordinator(
+    (clientId) => {
+      this.fileWatches.releaseClient(clientId);
+    },
+    (sessionId) => {
+      this.sseHub.notifyOccupancy(sessionId);
+    },
+  );
   readonly createSessionId: () => string;
   readonly eventBus: EventBus;
   readonly knownClientIds = new Set<string>();
@@ -174,6 +191,7 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
         ...options,
         onClientExpired: (clientId) => {
           this.fileWatches.releaseClient(clientId);
+          options.onClientExpired?.(clientId);
         },
       },
       options.clientDisconnectRetentionMs,
@@ -207,6 +225,10 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     });
     this.unsubscribe = this.options.backend.subscribeEvents((event) => {
       if (isPermissionEvent(event)) return;
+      if (event.type === "interaction.requested")
+        this.interactionIds.add(event.request.interactionId);
+      if (event.type === "interaction.resolved")
+        this.interactionIds.delete(event.interactionId);
       const envelope = this.eventBus.publish(event);
       this.broadcast(envelope);
     });
@@ -265,6 +287,8 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     this.unsubscribeFileMoves?.();
     this.unsubscribeFileMoves = undefined;
     this.fileWatches.dispose();
+    for (const clientId of this.knownClientIds)
+      this.options.onClientExpired?.(clientId);
     this.sseHub.dispose();
     this.started = false;
   }
@@ -344,6 +368,7 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
                       code === "SESSION_CONTROL_UNAVAILABLE"
                     ? 503
                     : code === "SESSION_SCOPE_CHANGED" ||
+                        code === SESSION_OCCUPIED_ERROR_CODE ||
                         code === "SESSION_CREATION_CONFLICT"
                       ? 409
                       : code === "INVALID_PERMISSION_CHOICE"
@@ -431,8 +456,11 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
     );
   }
 
-  createOpenApiDocument(): unknown {
+  createOpenApiDocument(): Record<string, unknown> {
     return createOpenApiDocument(this.options.packageVersion);
+  }
+  expireClient(clientId: string): void {
+    this.sseHub.expireClient(clientId);
   }
   createSseResponse(
     clientId: string,
@@ -441,8 +469,9 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
   ): Response {
     return this.sseHub.createSseResponse(clientId, signal, lastEventId);
   }
-  touchClientActivity(clientId: string): void {
+  touchClientActivity(clientId: string, registration?: AbortSignal): void {
     this.sseHub.touchClientActivity(clientId);
+    if (registration) this.options.onClientRegistered?.(clientId, registration);
   }
   notifyBinding(clientId: string): void {
     this.sseHub.notifyBinding(clientId);
@@ -461,6 +490,11 @@ export function createDaemonServerApp(
   const runtime = new DaemonServerAppRuntime(options);
   return {
     app: runtime.app,
+    expireClient: (clientId): void => {
+      runtime.expireClient(clientId);
+    },
+    interactionReasons: (): readonly string[] =>
+      [...runtime.interactionIds].map((id) => "Pending interaction " + id),
     dispose(): Promise<void> {
       return runtime.dispose();
     },

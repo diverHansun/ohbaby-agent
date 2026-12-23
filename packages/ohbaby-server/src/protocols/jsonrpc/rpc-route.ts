@@ -1,4 +1,5 @@
 import {
+  SESSION_OCCUPIED_ERROR_CODE,
   isUiWorkspaceSelection,
   isUiInitialPermission,
   parsePromptImages,
@@ -55,10 +56,12 @@ import {
 } from "../../coordination/permission-router.js";
 import {
   acceptDaemonPrompt,
+  assertPromptAvailable,
   acquirePromptEditLeaseForClient,
   cancelQueuedPromptForClient,
   editQueuedPromptForClient,
   executeCommandForClient,
+  operatePromptForClient,
   releasePromptEditLeaseForClient,
   renewPromptEditLeaseForClient,
   resendSteerInputForClient,
@@ -268,9 +271,27 @@ export async function callDaemonBackend(input: {
   readonly request: DaemonRpcRequest;
   readonly signal?: AbortSignal;
   readonly emitCommandEvent: (event: UiEvent) => void;
+  readonly expireClient: (clientId: string) => void;
 }): Promise<unknown> {
   const { backend, clientViews, createSessionId, permissionRouter, request } =
     input;
+  /** Without an explicit session the backend uses the selected one. */
+  const operate = <T>(
+    sessionId: unknown,
+    run: () => Promise<T>,
+    options?: { readonly long?: boolean },
+  ): Promise<T> => {
+    const target =
+      typeof sessionId === "string"
+        ? sessionId
+        : clientViews.isRegistered(request.clientId)
+          ? clientViews.binding(request.clientId, input.permissionEpoch)
+              .rootSessionId
+          : null;
+    return target === null
+      ? run()
+      : clientViews.ownership.operate(request.clientId, target, run, options);
+  };
 
   switch (request.method) {
     case "listShellJobs":
@@ -289,6 +310,7 @@ export async function callDaemonBackend(input: {
         clientId: request.clientId,
         epoch: input.permissionEpoch,
         method: request.method,
+        // SAFETY: the called function validates every field it reads.
         query: {
           ...raw,
           signal: input.signal,
@@ -307,6 +329,7 @@ export async function callDaemonBackend(input: {
         views: clientViews,
         clientId: request.clientId,
         epoch: input.permissionEpoch,
+        // SAFETY: the called function validates every field it reads.
         query: {
           ...raw,
           signal: input.signal,
@@ -361,15 +384,18 @@ export async function callDaemonBackend(input: {
             if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
             return backend.checkUndoRewind(input);
           }
-          if (!backend.undoRewind) throw new Error("Undo unavailable");
-          return backend.undoRewind(input);
+          const undo = backend.undoRewind?.bind(backend);
+          if (!undo) throw new Error("Undo unavailable");
+          return operate(input.sessionId, () => undo(input), { long: true });
         }
-        return request.method === "rewindSession"
-          ? backend.rewindSessionForOwner(
-              parseRewindSessionInput(request.params[0]),
-              request.clientId,
-            )
-          : backend.forkSession(parseForkSessionInput(request.params[0]));
+        if (request.method === "forkSession")
+          return backend.forkSession(parseForkSessionInput(request.params[0]));
+        const input = parseRewindSessionInput(request.params[0]);
+        return operate(
+          input.sessionId,
+          () => backend.rewindSessionForOwner(input, request.clientId),
+          { long: true },
+        );
       }
       const raw = request.params[0];
       const key =
@@ -480,6 +506,9 @@ export async function callDaemonBackend(input: {
           : null,
       );
     }
+    case "disconnectClient":
+      input.expireClient(request.clientId);
+      return undefined;
     case "initializeClient": {
       const binding = await initializePermissionClient(
         backend,
@@ -579,16 +608,13 @@ export async function callDaemonBackend(input: {
         throw Object.assign(new Error("text is required"), {
           code: "INVALID_ARGUMENT",
         });
-      if (
-        !clientViews.canAccessPrompt(
-          request.clientId,
-          await backend.getSnapshot(),
-          input.promptId,
-        )
-      ) {
-        throw new DaemonForbiddenError("Prompt belongs to another session");
-      }
-      return editQueuedPromptForClient(backend, input, request.clientId);
+      return operatePromptForClient({
+        backend,
+        clientId: request.clientId,
+        clientViews,
+        promptId: input.promptId,
+        run: () => editQueuedPromptForClient(backend, input, request.clientId),
+      });
     }
     case "resubmitRetainedPrompt": {
       const input = request.params[0] as UiResubmitRetainedPromptInput;
@@ -604,26 +630,24 @@ export async function callDaemonBackend(input: {
           { code: "INVALID_ARGUMENT" },
         );
       }
-      if (
-        !clientViews.canAccessPrompt(
-          request.clientId,
-          await backend.getSnapshot(),
-          input.promptId,
-        )
-      ) {
-        throw new DaemonForbiddenError("Prompt belongs to another session");
-      }
-      return resubmitRetainedPromptForClient(
+      return operatePromptForClient({
         backend,
-        {
-          promptId: input.promptId,
-          editLeaseId: input.editLeaseId,
-          operationId: input.operationId,
-          text: input.text,
-        },
-        request.clientId,
+        clientId: request.clientId,
         clientViews,
-      );
+        promptId: input.promptId,
+        run: () =>
+          resubmitRetainedPromptForClient(
+            backend,
+            {
+              promptId: input.promptId,
+              editLeaseId: input.editLeaseId,
+              operationId: input.operationId,
+              text: input.text,
+            },
+            request.clientId,
+            clientViews,
+          ),
+      });
     }
     case "resendSteerInput": {
       const input = request.params[0];
@@ -660,45 +684,45 @@ export async function callDaemonBackend(input: {
           { code: "INVALID_ARGUMENT" },
         );
       }
-      if (
-        !clientViews.canAccessPrompt(
-          request.clientId,
-          await backend.getSnapshot(),
-          input.promptId,
-        )
-      ) {
-        throw new DaemonForbiddenError("Prompt belongs to another session");
-      }
-      return steerQueuedPromptForClient(backend, input, request.clientId);
+      return operatePromptForClient({
+        backend,
+        clientId: request.clientId,
+        clientViews,
+        promptId: input.promptId,
+        run: () => steerQueuedPromptForClient(backend, input, request.clientId),
+        accepted: (outcome) => outcome.status === "steered",
+      });
     }
     case "cancelQueuedPrompt": {
       const input = request.params[0] as UiCancelQueuedPromptInput;
-      if (
-        !clientViews.canAccessPrompt(
-          request.clientId,
-          await backend.getSnapshot(),
-          input.promptId,
-        )
-      ) {
-        throw new DaemonForbiddenError("Prompt belongs to another session");
-      }
-      return cancelQueuedPromptForClient(backend, input, request.clientId);
+      return operatePromptForClient({
+        backend,
+        clientId: request.clientId,
+        clientViews,
+        promptId: input.promptId,
+        run: () =>
+          cancelQueuedPromptForClient(backend, input, request.clientId),
+      });
     }
     case "acquirePromptEditLease": {
       const input = request.params[0] as UiAcquirePromptEditLeaseInput;
-      if (
-        !clientViews.canAccessPrompt(
-          request.clientId,
-          await backend.getSnapshot(),
-          input.promptId,
-        )
-      ) {
-        throw new DaemonForbiddenError("Prompt belongs to another session");
-      }
-      return acquirePromptEditLeaseForClient(backend, input, request.clientId);
+      return operatePromptForClient({
+        backend,
+        clientId: request.clientId,
+        clientViews,
+        promptId: input.promptId,
+        run: () =>
+          acquirePromptEditLeaseForClient(backend, input, request.clientId),
+      });
     }
     case "renewPromptEditLease": {
       const input = request.params[0] as UiRenewPromptEditLeaseInput;
+      await assertPromptAvailable(
+        backend,
+        clientViews,
+        request.clientId,
+        input.promptId,
+      );
       return renewPromptEditLeaseForClient(backend, input, request.clientId);
     }
     case "releasePromptEditLease": {
@@ -723,11 +747,16 @@ export async function callDaemonBackend(input: {
     case "compactSession": {
       const value = request.params[0];
       const { instructions, ...options } = isRecord(value) ? value : {};
-      return backend.compactSession({
-        ...options,
-        ...(typeof instructions === "string" ? { instructions } : {}),
-        signal: input.signal,
-      });
+      return operate(
+        options.sessionId,
+        () =>
+          backend.compactSession({
+            ...options,
+            ...(typeof instructions === "string" ? { instructions } : {}),
+            signal: input.signal,
+          }),
+        { long: true },
+      );
     }
     case "updateSessionModel": {
       const value = request.params[0];
@@ -742,10 +771,10 @@ export async function callDaemonBackend(input: {
         throw Object.assign(new Error("Invalid session model selection"), {
           code: "VALIDATION_FAILED",
         });
-      return backend.updateSessionModel({
-        sessionId: value.sessionId,
-        modelEntryId: value.modelEntryId,
-      });
+      const { sessionId, modelEntryId } = value;
+      return operate(sessionId, () =>
+        backend.updateSessionModel({ sessionId, modelEntryId }),
+      );
     }
     case "selectDefaultModel": {
       const entryId = request.params[0];
@@ -772,12 +801,14 @@ export async function callDaemonBackend(input: {
         ...(reasoning === undefined ? {} : { reasoning }),
       });
     }
-    case "updateSessionReasoning":
-      return backend.updateSessionReasoning(
-        request.params[0] as Parameters<
-          UiBackendClient["updateSessionReasoning"]
-        >[0],
+    case "updateSessionReasoning": {
+      const update = request.params[0] as Parameters<
+        UiBackendClient["updateSessionReasoning"]
+      >[0];
+      return operate(update.sessionId, () =>
+        backend.updateSessionReasoning(update),
       );
+    }
     case "renameSession":
       return backend.renameSession(
         request.params[0] as Parameters<UiBackendClient["renameSession"]>[0],
@@ -1082,6 +1113,7 @@ export function createDaemonRpcSuccessResponse(
 
 // Reads and controls for existing work stay available during an idle check.
 const methodsWithoutAdmission = new Set([
+  "disconnectClient",
   "getSnapshot",
   "listSubagentExecutions",
   "listShellJobs",
@@ -1172,13 +1204,19 @@ export function registerRpcRoute(app: Hono, ctx: DaemonRouteContext): void {
           emitCommandEvent: (event) => {
             ctx.broadcast(ctx.eventBus.publish(event));
           },
+          expireClient: (clientId) => {
+            ctx.expireClient(clientId);
+          },
           request: parsed.request,
           signal: controller.signal,
         });
         if (parsed.request.method === "initializeClient") {
           ctx.knownClientIds.add(parsed.request.clientId);
           ctx.registeredWebClientIds.add(parsed.request.clientId);
-          ctx.touchClientActivity(parsed.request.clientId);
+          ctx.touchClientActivity(
+            parsed.request.clientId,
+            context.req.raw.signal,
+          );
         }
         return context.json(
           createDaemonRpcSuccessResponse(parsed.request, result),
@@ -1222,6 +1260,7 @@ export function registerRpcRoute(app: Hono, ctx: DaemonRouteContext): void {
                   error.code === "SHELL_JOB_NOT_READY" ||
                   error.code === "SIDE_CHAT_UNSUPPORTED" ||
                   error.code === "CLIENT_NOT_REGISTERED" ||
+                  error.code === SESSION_OCCUPIED_ERROR_CODE ||
                   error.code === "SESSION_SCOPE_CHANGED")
               ? 409
               : isRecord(error) && error.code === "SESSION_RECOVERY_UNSUPPORTED"

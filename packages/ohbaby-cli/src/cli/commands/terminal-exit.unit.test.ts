@@ -8,6 +8,33 @@ const exitSignals =
     ? (["SIGINT", "SIGTERM"] as const)
     : (["SIGINT", "SIGTERM", "SIGHUP"] as const);
 
+it("unmounts and disposes the remote TUI after an explicit daemon disconnect", async () => {
+  const connection = new AbortController();
+  let exit!: () => void;
+  const exited = new Promise<void>((resolve) => {
+    exit = resolve;
+  });
+  const unmount = vi.fn(() => {
+    exit();
+  });
+  const dispose = vi.fn(() => Promise.resolve());
+  const runtime = {
+    createCoreHost: () => ({ remoteDisconnected: connection.signal, dispose }),
+    renderTerminalUi: () => ({
+      unmount,
+      waitUntilExit: (): Promise<void> => exited,
+    }),
+  } as unknown as CliCommandRuntime;
+  const running = createTerminalCommand(runtime).handler({
+    remotePort: 4096,
+  } as never);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  connection.abort();
+  await running;
+  expect(unmount).toHaveBeenCalledOnce();
+  expect(dispose).toHaveBeenCalledOnce();
+});
+
 it.each(exitSignals)(
   "waits for terminal restoration and transcript drain before host teardown on %s",
   async (signal) => {

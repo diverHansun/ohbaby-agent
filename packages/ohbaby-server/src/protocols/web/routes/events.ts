@@ -95,6 +95,13 @@ export function registerEventRoutes(app: Hono, ctx: DaemonRouteContext): void {
 }
 
 export function registerClientRoutes(app: Hono, ctx: DaemonRouteContext): void {
+  // An explicit exit; a dropped connection keeps its reconnect grace period.
+  app.delete("/v1/clients/current", (context) => {
+    const authorization = ctx.authorizePromptMutation(context);
+    if ("response" in authorization) return authorization.response;
+    ctx.expireClient(authorization.clientId);
+    return context.json({ ok: true });
+  });
   app.post("/v1/clients", async (context) => {
     if (!ctx.isAuthorized(context.req.header("authorization"))) {
       return context.json(webErrorBody("Unauthorized"), 401);
@@ -124,7 +131,7 @@ export function registerClientRoutes(app: Hono, ctx: DaemonRouteContext): void {
     );
     ctx.knownClientIds.add(clientId);
     ctx.registeredWebClientIds.add(clientId);
-    ctx.touchClientActivity(clientId);
+    ctx.touchClientActivity(clientId, context.req.raw.signal);
 
     return context.json({
       clientId,

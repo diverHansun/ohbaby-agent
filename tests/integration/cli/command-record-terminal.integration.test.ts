@@ -270,6 +270,12 @@ try {
     try {
       const readyUrl = await ready;
       const rpcUrl = new URL("/api/rpc", readyUrl);
+      const { version } = JSON.parse(
+        await readFile(
+          join(repoRoot, "packages/ohbaby-cli/package.json"),
+          "utf8",
+        ),
+      ) as { version: string };
       const response = await fetch(rpcUrl, {
         body: JSON.stringify({
           clientId: "client_process_test",
@@ -291,6 +297,7 @@ try {
           authorization: `Bearer ${authToken}`,
           "content-type": "application/json",
           "x-ohbaby-directory": workspace,
+          "x-ohbaby-version": version,
         },
         method: "POST",
       });
@@ -298,11 +305,20 @@ try {
       expect(response.status, responseBody).toBe(200);
       expect(responseBody).toContain('"ok":true');
 
-      const shutdown = await fetch(new URL("/api/shutdown", readyUrl), {
-        headers: { authorization: `Bearer ${authToken}` },
-        method: "POST",
-      });
-      expect(shutdown.status, await shutdown.text()).toBe(200);
+      // The public stop command verifies the daemon identity and waits for
+      // cleanup. Legacy /api/shutdown cannot stop a shared daemon.
+      const shutdown = spawnSync(
+        process.execPath,
+        [cliEntry, "serve", "stop"],
+        {
+          cwd: workspace,
+          env: environment,
+          encoding: "utf8",
+          timeout: 25000,
+          windowsHide: true,
+        },
+      );
+      expect(shutdown.status, shutdown.stderr).toBe(0);
 
       const result = await closed;
       expect(

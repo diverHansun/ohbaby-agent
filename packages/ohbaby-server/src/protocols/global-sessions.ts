@@ -6,6 +6,7 @@ import {
   REWIND_TARGET_INVALID_ERROR_CODE,
   REWIND_SKILL_UNAVAILABLE_ERROR_CODE,
   REWIND_BEFORE_COMPACTION_ERROR_CODE,
+  SESSION_OCCUPIED_ERROR_CODE,
 } from "ohbaby-sdk";
 import type {
   UiGlobalSession,
@@ -189,6 +190,7 @@ export function globalSessionErrorStatus(
     case "SHELL_JOB_CLEANUP_BUSY":
     case "SHELL_JOB_CLEANUP_UNCONFIRMED":
     case "SESSION_RUNNING":
+    case SESSION_OCCUPIED_ERROR_CODE:
       return 409;
     default:
       return 500;

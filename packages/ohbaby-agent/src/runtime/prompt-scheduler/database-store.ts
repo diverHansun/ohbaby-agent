@@ -8,8 +8,15 @@ import { assertActiveSessionForWork } from "../../services/session/work-admissio
 import { sameReasoning } from "./types.js";
 /* eslint-disable @typescript-eslint/require-await -- SQLite operations are synchronous behind the shared async store contract. */
 import { randomUUID } from "node:crypto";
-import type { UiPromptError } from "ohbaby-sdk";
-import { isValidOwnerPid } from "../../utils/process-owner.js";
+import {
+  SESSION_OCCUPIED_ERROR_CODE,
+  SESSION_OCCUPIED_MESSAGE,
+  type UiPromptError,
+} from "ohbaby-sdk";
+import {
+  isValidOwnerPid,
+  isOwnerProcessAlive,
+} from "../../utils/process-owner.js";
 import {
   getDatabase,
   runWriteTransaction,
@@ -84,20 +91,32 @@ export interface DatabasePromptSubmissionStoreOptions {
   readonly ownerPid?: number;
 }
 
-function defaultIsOwnerAlive(pid: number): boolean {
-  if (!isValidOwnerPid(pid)) {
-    return true;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? error.code
-        : undefined;
-    return code !== "ESRCH";
-  }
+// Must run inside the same SQLite write transaction as acceptance or mutation.
+// The queue covers the gaps before and between runs. The ledger also covers
+// work without a queued prompt (e.g. a goal waiting for input).
+export function assertSessionWriter(
+  db: DatabaseConnection,
+  sessionId: string,
+  pid = process.pid,
+  alive = isOwnerProcessAlive,
+): void {
+  const owners = db
+    .prepare<{ owner_pid: number | null }>(
+      `SELECT owner_pid FROM prompt_submission
+      WHERE session_id = ? AND status IN ('queued','starting','running')
+     UNION SELECT owner_pid FROM run_ledger
+      WHERE session_id = ? AND context_scope_id IS NULL AND status IN ('pending','running')`,
+    )
+    .all(sessionId, sessionId);
+  if (
+    owners.some(
+      ({ owner_pid }) =>
+        isValidOwnerPid(owner_pid) && owner_pid !== pid && alive(owner_pid),
+    )
+  )
+    throw Object.assign(new Error(SESSION_OCCUPIED_MESSAGE), {
+      code: SESSION_OCCUPIED_ERROR_CODE,
+    });
 }
 
 function parseError(value: string | null): UiPromptError | undefined {
@@ -239,7 +258,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
     this.db = options.db ?? getDatabase();
     this.logger = options.logger;
     this.now = options.now ?? Date.now;
-    this.isOwnerAlive = options.isOwnerAlive ?? defaultIsOwnerAlive;
+    this.isOwnerAlive = options.isOwnerAlive ?? isOwnerProcessAlive;
     this.ownerId = options.ownerId ?? `owner_${randomUUID()}`;
     this.ownerPid = options.ownerPid ?? process.pid;
   }
@@ -308,6 +327,12 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
           );
         }
         assertActiveSessionForWork(db, input.sessionId);
+        assertSessionWriter(
+          db,
+          input.sessionId,
+          this.ownerPid,
+          this.isOwnerAlive,
+        );
         input.checkInitialWorkspace?.();
         if (input.initialRemoteWorkspace) {
           bindInitialRemoteWorkspace(
@@ -1183,6 +1208,12 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
   }
 
   private assertQueued(record: PromptSubmissionRecord): void {
+    assertSessionWriter(
+      this.db,
+      record.sessionId,
+      this.ownerPid,
+      this.isOwnerAlive,
+    );
     if (record.status !== "queued" && record.status !== "retained") {
       throw new PromptNotQueuedError(record.promptId);
     }

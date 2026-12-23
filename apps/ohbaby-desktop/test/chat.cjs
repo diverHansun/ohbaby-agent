@@ -2,8 +2,7 @@
 
 const { setTimeout: delay } = require("node:timers/promises");
 
-// Each phase starts with a new window and a fresh daemon. Only the runner's
-// temporary profile, database and the selected session ID survive a switch.
+// The two clients use separate browser profiles and the same session.
 const first = "Synthetic desktop message one";
 const second = "Synthetic web follow-up two";
 const renamed = "Renamed shared test chat";
@@ -136,12 +135,49 @@ async function testDesktopChat(desktop) {
   return sessionId;
 }
 
-async function testWebChat(web, sessionId) {
+async function testWebChat(web, sessionId, observer, finishReply) {
   const site = web.webContents;
+  const other = observer.webContents;
+  await session(other, sessionId);
+  await history(other, 1);
   await session(site, sessionId);
   await history(site, 1);
   await send(site, second);
+  await wait(other, "read-only progress in the desktop app", () =>
+    document.body.innerText.includes(
+      "This session is running in another window.",
+    ),
+  );
+  await other.executeJavaScript(
+    `document.querySelector('.ohb-composer textarea').focus()`,
+  );
+  await other.insertText("Unsent desktop draft");
+  other.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+  other.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
+  await wait(
+    other,
+    "draft kept while occupied",
+    () =>
+      document.querySelector(".ohb-composer textarea")?.value ===
+        "Unsent desktop draft" &&
+      !document.querySelector(
+        '.ohb-composer button[aria-label="Send message"]:enabled',
+      ),
+  );
+  await finishReply(observer);
   await history(site, 2);
+  await history(other, 2);
+  await wait(
+    other,
+    "the draft is editable after the turn",
+    () =>
+      !document.querySelector(".ohb-occupied-strip") &&
+      document.querySelector(".ohb-composer textarea")?.value ===
+        "Unsent desktop draft" &&
+      !!document.querySelector(
+        '.ohb-composer button[aria-label="Send message"]:enabled',
+      ),
+  );
 
   await wait(
     site,

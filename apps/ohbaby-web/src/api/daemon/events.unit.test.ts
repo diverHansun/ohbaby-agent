@@ -156,6 +156,47 @@ describe("daemon event stream retries", () => {
       });
     });
 
+  it.each(["announcement", "closed gate"])(
+    "stays disconnected when the foreground command exits (%s)",
+    async (mode) => {
+      vi.useFakeTimers();
+      try {
+        const announced = mode === "announcement";
+        const fetch = vi
+          .fn<typeof globalThis.fetch>()
+          .mockResolvedValueOnce(
+            announced
+              ? new Response(
+                  'data: {"type":"hello"}\n\n: ohbaby-disconnect\n\n',
+                )
+              : hello(),
+          )
+          .mockResolvedValue(new Response(null, { status: 403 }));
+        const states: string[] = [];
+        const onError = vi.fn();
+        const stream = new FetchDaemonEventStream({
+          baseUrl: "http://fixture",
+          clientId: "client",
+          token: "token",
+          fetch,
+        });
+        await stream.start({
+          onConnectionState: (state) => states.push(state),
+          onError,
+        });
+        await vi.advanceTimersByTimeAsync(60_000);
+        stream.wake();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(states.at(-1)).toBe("disconnected");
+        expect(fetch).toHaveBeenCalledTimes(announced ? 1 : 2);
+        expect(onError).not.toHaveBeenCalled();
+        await stream.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("stops for good when the daemon no longer knows the page", async () => {
     vi.useFakeTimers();
     try {

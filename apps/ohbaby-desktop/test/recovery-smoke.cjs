@@ -1,0 +1,90 @@
+"use strict";
+// Boot the production main process against a disposable profile. No remote
+// feed, download or OS installer should ever be reached by this test.
+const { app, BrowserWindow, dialog } = require("electron");
+const assert = require("node:assert/strict");
+const { mkdtempSync, writeFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const temp = mkdtempSync(join(tmpdir(), "ohbaby-recovery-"));
+app.setPath("userData", temp);
+Object.assign(process.env, {
+  OHBABY_HOME: join(temp, "home"),
+  OHBABY_DB_PATH: join(temp, "newer.db"),
+  OHBABY_STORAGE_ROOT: join(temp, "storage"),
+  OHBABY_LOG_DIR: join(temp, "logs"),
+  OHBABY_NO_UPDATE_CHECK: "1",
+});
+const database = !process.argv.includes("--startup-error");
+
+async function run() {
+  if (database) {
+    const db = new (process.getBuiltinModule("node:sqlite").DatabaseSync)(
+      process.env.OHBABY_DB_PATH,
+    );
+    db.exec(
+      "CREATE TABLE migration (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL); INSERT INTO migration VALUES ('999_future', 0)",
+    );
+    db.close();
+    writeFileSync(
+      join(temp, "update-pending.json"),
+      JSON.stringify({ target: "99.0.0", cli: "updated" }),
+    );
+  } else {
+    writeFileSync(process.env.OHBABY_HOME, "not a directory");
+  }
+  let seen;
+  dialog.showMessageBox = async (options) => {
+    seen = options.buttons;
+    return { response: 0 };
+  };
+  dialog.showErrorBox = (_, message) => {
+    throw new Error(message);
+  };
+  await app.whenReady();
+  app.getVersion = () => "0.1.26";
+  const { autoUpdater } = require("electron-updater");
+  autoUpdater.checkForUpdates = async () => ({ isUpdateAvailable: false });
+  require("../src/main.cjs");
+  for (let i = 0; i < 200; i++) {
+    await delay(100);
+    const windows = BrowserWindow.getAllWindows();
+    if (!windows[0]?.isVisible()) continue;
+    assert.equal(windows.length, 1);
+    const wc = windows[0].webContents;
+    assert.match(wc.getURL(), /\/update-window\.html$/);
+    const text = await wc.executeJavaScript("document.body.innerText");
+    if (!text.includes("No newer version")) continue;
+    assert.match(text, /Try again/);
+    assert.match(text, /Quit/);
+    if (database) {
+      assert.equal(seen, undefined);
+      assert.match(text, /The update didn't finish/);
+      assert.match(text, /updated your data/);
+    } else assert.deepEqual(seen, ["Check for updates", "Quit"]);
+    if (process.env.OHBABY_CAPTURE_DIR) {
+      const image = await wc.capturePage();
+      writeFileSync(
+        join(
+          process.env.OHBABY_CAPTURE_DIR,
+          database ? "recover-db.png" : "recover-error.png",
+        ),
+        image.toPNG(),
+      );
+    }
+    console.log(
+      "PASS desktop startup recovery",
+      database ? "newer database" : "startup failed",
+    );
+    return;
+  }
+  throw new Error("No update recovery window appeared");
+}
+run().then(
+  () => app.exit(0),
+  (error) => {
+    console.error(error);
+    app.exit(1);
+  },
+);

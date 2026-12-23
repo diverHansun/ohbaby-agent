@@ -183,7 +183,7 @@ function createBlockingFifoLlmClient(input: {
 }
 
 describe("daemon global FIFO", () => {
-  it("orders same-session prompts across remote clients and drains after abort", async () => {
+  it("rejects another client's prompt and drains the owner's queue after abort", async () => {
     const home = await tempDirectory("ohbaby-daemon-fifo-");
     const firstStarted = deferred<AbortSignal | undefined>();
     const secondStarted = deferred<void>();
@@ -229,7 +229,12 @@ describe("daemon global FIFO", () => {
         sessionId,
       });
       await firstStarted.promise;
-      const second = clientB.submitPromptAndWait("second queued", {
+      await expect(
+        clientB.submitPromptAndWait("second queued", {
+          sessionId,
+        }),
+      ).rejects.toThrow("This session is running in another window.");
+      const second = clientA.submitPromptAndWait("second queued", {
         sessionId,
       });
       const beforeAbort = await Promise.race([

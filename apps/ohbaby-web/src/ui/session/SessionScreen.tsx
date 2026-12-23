@@ -1,10 +1,17 @@
 import {
   getUnconsumedSteers,
+  SESSION_OCCUPIED_MESSAGE,
   type UiBackendClient,
   type UiSubagentInstanceReaderState,
 } from "ohbaby-sdk";
 import type { ReactElement, ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import { CommandNoticeList } from "../commands/CommandResultModal.js";
 import { StructuredCommandOverlay } from "../commands/StructuredCommandOverlay.js";
@@ -15,7 +22,10 @@ import {
 } from "../composer/model-choice.js";
 import { ModelMenu } from "../composer/ModelMenu.js";
 import { composeSkillText } from "../composer/skill-compose.js";
-import type { EditedPrompt } from "../conversation/UserMessageEditor.js";
+import type {
+  EditedPrompt,
+  EditSendResult,
+} from "../conversation/UserMessageEditor.js";
 import { TodoDock } from "../conversation/TodoDock.js";
 import { ApprovalPanel } from "../permissions/ApprovalPanel.js";
 import { PermissionPolicyControl } from "../permissions/PermissionPolicyControl.js";
@@ -44,6 +54,11 @@ import { useSessionLoad } from "./useSessionLoad.js";
 import { useStopRequest } from "./use-stop-request.js";
 import { useRewindEdit } from "./use-rewind-edit.js";
 import { useUndoRevert } from "./use-undo-revert.js";
+
+/** An editor opened before another window took the chat keeps its text. */
+function refuseEdit(): Promise<EditSendResult> {
+  return Promise.resolve({ status: "failed", error: SESSION_OCCUPIED_MESSAGE });
+}
 
 /**
  * The conversation view of one instance: messages, approvals, the composer,
@@ -143,6 +158,16 @@ export function SessionScreen({
   const clearActionError = useCallback(() => {
     setActionError(null);
   }, []);
+  // The strip by the input says it for as long as it is true. A refused request
+  // says the same, so it only stays when the strip is not there.
+  const occupied = view.composer.occupied === true;
+  const { commandInputError, setCommandInputError } = overlays;
+  useLayoutEffect(() => {
+    if (!occupied) return;
+    if (actionError === SESSION_OCCUPIED_MESSAGE) setActionError(null);
+    if (commandInputError?.message === SESSION_OCCUPIED_MESSAGE)
+      setCommandInputError(null);
+  }, [occupied, actionError, commandInputError, setCommandInputError]);
   const runAction = useCallback(
     async (action: () => Promise<void>): Promise<boolean> => {
       try {
@@ -566,13 +591,19 @@ export function SessionScreen({
           onOpenSubagent={onOpenSubagent}
           onAskInSideChat={onAskInSideChat}
           onFork={onFork}
-          undoRevert={undoRevert}
+          undoRevert={
+            undoRevert && occupied
+              ? { ...undoRevert, disabled: true }
+              : undoRevert
+          }
           edit={{
-            unavailable: compactRequest.isCompacting(view.activeSession?.id)
-              ? "Compacting…"
-              : undefined,
+            unavailable: occupied
+              ? SESSION_OCCUPIED_MESSAGE
+              : compactRequest.isCompacting(view.activeSession?.id)
+                ? "Compacting…"
+                : undefined,
             stateHints: editStateHints,
-            send: rewindEdit.send,
+            send: occupied ? refuseEdit : rewindEdit.send,
             listCommands,
             commandCatalogVersion: view.commandCatalogVersion,
           }}
@@ -616,7 +647,7 @@ export function SessionScreen({
               onSelect={selectModel}
               fallbackLabel={view.header.modelLabel}
               missing={modelMissing}
-              disabled={approvalDialogVisible}
+              disabled={approvalDialogVisible || occupied}
               onManage={() => {
                 onOpenModelSettings(false);
               }}
@@ -670,7 +701,7 @@ export function SessionScreen({
                 autoReviewSupported={view.autoReviewSupported}
                 unavailable={view.composer.permissionUnavailable}
                 level={view.composer.permissionLevel}
-                disabled={view.composer.disabled}
+                disabled={view.composer.disabled || occupied}
                 onSelectLevel={(level) => {
                   updateSessionSettings({ level });
                 }}

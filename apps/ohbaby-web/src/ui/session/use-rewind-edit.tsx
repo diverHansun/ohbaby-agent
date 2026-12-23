@@ -1,5 +1,7 @@
 import {
+  isSessionOccupiedError,
   REWIND_FILES_CONFLICT_ERROR_CODE,
+  SESSION_OCCUPIED_MESSAGE,
   sessionActionErrorText,
   type UiBackendClient,
   type UiPreviewRewindResult,
@@ -33,9 +35,12 @@ interface DialogState {
   readonly round: number;
 }
 
-function errorCode(error: unknown): unknown {
-  return typeof error === "object" && error !== null
-    ? (error as { readonly code?: unknown }).code
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+    ? error.code
     : undefined;
 }
 
@@ -180,7 +185,12 @@ export function useRewindEdit(options: {
       } catch (error) {
         return stale()
           ? { status: "cancelled" }
-          : { status: "failed", error: sessionActionErrorText("edit", error) };
+          : {
+              status: "failed",
+              error: isSessionOccupiedError(error)
+                ? SESSION_OCCUPIED_MESSAGE
+                : sessionActionErrorText("edit", error),
+            };
       } finally {
         if (tickets.current === ticket) setDialog(null);
       }

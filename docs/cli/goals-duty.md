@@ -38,3 +38,7 @@
 ## CLI 维护入口
 
 `ohbaby update` 负责当前 npm 或脚本安装的版本更新。`ohbaby uninstall` 卸载程序并保留用户数据。TUI 和 `serve start` 可提示新版本，Web 页面检测到本地 daemon 重启后可刷新页面。
+
+从 v0.1.26 起，App 和前台 `serve` 共享同一后台。App 在线时，CLI 升级和卸载都要先提示退出 App，不能直接停服。手动 `serve stop` 如需中断任务、关闭内置终端、退出 App 或远程 TUI，必须经用户确认。默认 TUI 不受影响。
+
+数据库版本比程序新时，`run`、TUI 和 `serve` 返回退出码 78。桌面端据此打开独立更新窗口，其他启动异常仍按原错误处理。

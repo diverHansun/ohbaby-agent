@@ -2,15 +2,16 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type {
-  UiBackendClient,
-  UiMessage,
-  UiPromptReceipt,
-  UiPromptSubmission,
-  UiRun,
-  UiSessionView,
-  UiSteerQueuedPromptResult,
-  UiUnconsumedSteer,
+import {
+  SESSION_OCCUPIED_MESSAGE,
+  type UiBackendClient,
+  type UiMessage,
+  type UiPromptReceipt,
+  type UiPromptSubmission,
+  type UiRun,
+  type UiSessionView,
+  type UiSteerQueuedPromptResult,
+  type UiUnconsumedSteer,
 } from "ohbaby-sdk";
 import {
   createSideChatDraft,
@@ -888,6 +889,36 @@ it("offers Resend for this side chat's unprocessed Steers only, never the copied
   expect(resendSteerInput).toHaveBeenCalledWith(
     expect.objectContaining({ inputId: "input_own" }),
   );
+  act(() => {
+    root.unmount();
+  });
+});
+
+it("keeps the side chat's draft while another window runs it", async () => {
+  const submitPromptAccepted = vi.fn<UiBackendClient["submitPromptAccepted"]>();
+  const { container, root, store } = renderRunning({
+    client: { submitPromptAccepted },
+    prompts: [queued("q1")],
+  });
+  act(() => {
+    store.setSessionOccupied("side", true);
+  });
+  expect(container.querySelector(".ohb-occupied-strip")?.textContent).toBe(
+    SESSION_OCCUPIED_MESSAGE,
+  );
+  // Nothing typed in a running chat would offer Stop; it is not ours to stop.
+  expect(button(container, "Stop")).toBeNull();
+  expect(button(container, "Steer queued prompt")?.disabled).toBe(true);
+  typeDraft(container, "later");
+  await pressKey(container, "Enter");
+  expect(composerInput(container).value).toBe("later");
+  expect(submitPromptAccepted).not.toHaveBeenCalled();
+  act(() => {
+    store.setSessionOccupied("side", false);
+  });
+  expect(container.querySelector(".ohb-occupied-strip")).toBeNull();
+  expect(composerInput(container).value).toBe("later");
+  expect(button(container, "Send message")?.disabled).toBe(false);
   act(() => {
     root.unmount();
   });

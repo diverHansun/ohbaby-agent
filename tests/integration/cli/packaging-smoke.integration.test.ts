@@ -1142,6 +1142,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
       futureDatabase.close();
     }
     for (const args of [
+      [],
       ["run", "test"],
       ["serve", "--port", "0", "--no-open"],
     ]) {
@@ -1150,7 +1151,7 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
         args,
         timeoutMs: 30_000,
       });
-      expect(incompatible.code).toBe(1);
+      expect(incompatible.code).toBe(78);
       expect(incompatible.stderr).toContain("unknown migrations: 999_future");
       expect(incompatible.stderr).toContain("Run ohbaby update");
       expect(incompatible.stderr).not.toContain(

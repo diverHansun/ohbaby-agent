@@ -487,7 +487,7 @@ export function AppController(props: {
                 ...(sessionRemote && { remote: sessionRemote }),
               }
         }
-        disabled={draftBusy}
+        disabled={draftBusy || view.composer.occupied === true}
         onLocal={() => {
           void runWorkspaceAction(() => runtime.useLocalDraft());
         }}
@@ -504,9 +504,10 @@ export function AppController(props: {
       <WorkspacePicker
         selection={workspaceSelection}
         disabled={
-          remoteOwner
+          view.composer.occupied === true ||
+          (remoteOwner
             ? !runtime.ssh.available || draftBusy
-            : sessionWorkspaces === undefined && draftBusy
+            : sessionWorkspaces === undefined && draftBusy)
         }
         onEdit={() => {
           setEditingWorkspacesOf(workspaceSessionId);

@@ -4,7 +4,7 @@ const { join } = require("node:path");
 const { createBrowserHost } = require("./browser.cjs");
 const { allowedUrl } = require("./browser-policy.cjs");
 
-function createWindow(runtime, profile) {
+function createWindow(runtime, profile, updates) {
   const root = new URL(runtime.url);
   const win = new BrowserWindow({
     width: 1440,
@@ -20,7 +20,10 @@ function createWindow(runtime, profile) {
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
-      additionalArguments: ["--ohbaby-origin=" + root.origin],
+      additionalArguments: [
+        "--ohbaby-origin=" + root.origin,
+        ...(updates ? ["--ohbaby-updates"] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -28,25 +31,26 @@ function createWindow(runtime, profile) {
       navigateOnDragDrop: false,
     },
   });
+  updates?.attachMain(win, root.origin);
   const wc = win.webContents;
   // Only the trusted shell can bootstrap a desktop daemon. The browser
   // views use a different session and never receive this per-launch key.
   const requests = wc.session.webRequest;
-  requests.onBeforeSendHeaders({ urls: ["http://*/*"] }, (details, reply) => {
-    const { requestHeaders, webContentsId, url, method } = details;
-    const target = new URL(url);
-    if (
-      webContentsId === wc.id &&
-      method === "GET" &&
-      target.origin === root.origin &&
-      (target.pathname === "/" ||
-        target.pathname.startsWith("/assets/") ||
-        target.pathname === "/favicon.svg")
-    ) {
-      requestHeaders["x-ohbaby-desktop-key"] = runtime.desktopKey;
-    }
-    reply({ requestHeaders });
-  });
+  requests.onBeforeSendHeaders(
+    { urls: ["http://*/*", "ws://*/*"] },
+    (details, reply) => {
+      const { requestHeaders, webContentsId, url } = details;
+      const target = new URL(url);
+      if (
+        webContentsId === wc.id &&
+        (target.origin === root.origin ||
+          (target.protocol === "ws:" && target.host === root.host))
+      ) {
+        requestHeaders["x-ohbaby-desktop-key"] = runtime.desktopKey;
+      }
+      reply({ requestHeaders });
+    },
+  );
   win.once("closed", () => {
     requests.onBeforeRequest(null);
     requests.onBeforeSendHeaders(null);

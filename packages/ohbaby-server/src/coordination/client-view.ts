@@ -7,13 +7,23 @@ import type {
   UiSnapshot,
   UiSessionIndexEntry,
   UiPermissionBinding,
+  UiPromptSubmission,
   UiSubagentConversationSelection,
 } from "ohbaby-sdk";
 import type { DaemonStartupIntent } from "../protocols/jsonrpc/protocol.js";
 import type { DaemonPromptItem } from "./prompt-backend.js";
+import { SessionOccupiedError, SessionOwnership } from "./session-ownership.js";
 
 export const AUTO_REVIEW_UPGRADE =
   "Update the client to use this Auto-review session";
+
+type InteractionRequestedEvent = Extract<
+  UiEvent,
+  { type: "interaction.requested" }
+>;
+type SessionQuestion = InteractionRequestedEvent & {
+  readonly sessionId: string;
+};
 
 interface ClientView {
   readonly autoReview: boolean;
@@ -367,7 +377,14 @@ export function sessionIdForEvent(event: UiEvent): string | null | undefined {
 }
 
 export class DaemonClientViewCoordinator {
-  constructor(private readonly onBindingChanged?: (clientId: string) => void) {}
+  readonly ownership: SessionOwnership;
+
+  constructor(
+    private readonly onBindingChanged?: (clientId: string) => void,
+    onHolderChanged?: (sessionId: string) => void,
+  ) {
+    this.ownership = new SessionOwnership(onHolderChanged);
+  }
 
   private advanceBinding(clientId: string, view: ClientView): void {
     view.bindingGeneration += 1;
@@ -388,6 +405,8 @@ export class DaemonClientViewCoordinator {
     string,
     InteractionResponseState
   >();
+  /** Questions asked by a session, not by one client's command, follow the session. */
+  private readonly sessionInteractions = new Map<string, SessionQuestion>();
   private readonly runOwnersByRunId = new Map<string, string>();
   private readonly runSessionIdsByRunId = new Map<string, string>();
   private readonly activePrompts = new Set<DaemonPromptItem>();
@@ -753,12 +772,46 @@ export class DaemonClientViewCoordinator {
     snapshot: UiSnapshot,
     promptId: string,
   ): boolean {
+    return this.accessiblePrompt(clientId, snapshot, promptId) !== undefined;
+  }
+
+  accessiblePrompt(
+    clientId: string,
+    snapshot: UiSnapshot,
+    promptId: string,
+  ): UiPromptSubmission | undefined {
+    return projectSnapshotForClient(
+      snapshot,
+      this.clientViews.get(clientId),
+    ).prompts?.find((prompt) => prompt.promptId === promptId);
+  }
+
+  isSelectedSessionOccupied(clientId: string): boolean {
+    const sessionId = this.clientViews.get(clientId)?.activeSessionId;
     return (
-      projectSnapshotForClient(
-        snapshot,
-        this.clientViews.get(clientId),
-      ).prompts?.some((prompt) => prompt.promptId === promptId) === true
+      typeof sessionId === "string" &&
+      this.ownership.isOccupiedFor(clientId, sessionId)
     );
+  }
+
+  sessionInteraction(interactionId: string): SessionQuestion | undefined {
+    return this.sessionInteractions.get(interactionId);
+  }
+
+  settleSessionInteraction(interactionId: string): void {
+    const entry = this.sessionInteractions.get(interactionId);
+    if (!entry) return;
+    this.sessionInteractions.delete(interactionId);
+    this.ownership.setInteraction(entry.sessionId, interactionId, false);
+  }
+
+  pendingSessionInteractions(
+    clientId: string,
+  ): readonly InteractionRequestedEvent[] {
+    const selected = this.clientViews.get(clientId)?.activeSessionId;
+    return [...this.sessionInteractions.values()]
+      .filter((entry) => entry.sessionId === selected)
+      .map(({ sessionId: _sessionId, ...event }) => event);
   }
 
   preparePromptSubmit(
@@ -940,6 +993,7 @@ export class DaemonClientViewCoordinator {
   }
 
   observeEvent(event: UiEvent): void {
+    this.ownership.observe(event);
     switch (event.type) {
       case "session.updated":
         for (const view of this.clientViews.values()) {
@@ -993,10 +1047,18 @@ export class DaemonClientViewCoordinator {
               : {}),
             ownerClientId,
           });
+        } else if (
+          event.request.sessionId !== undefined &&
+          event.request.clientInvocationId === undefined
+        ) {
+          const { sessionId, interactionId } = event.request;
+          this.sessionInteractions.set(interactionId, { ...event, sessionId });
+          this.ownership.setInteraction(sessionId, interactionId, true);
         }
         return;
       }
       case "interaction.resolved":
+        this.settleSessionInteraction(event.interactionId);
         this.interactionResponseStates.delete(event.interactionId);
         return;
       case "runtime.updated": {
@@ -1111,6 +1173,7 @@ export class DaemonClientViewCoordinator {
 
   disconnectClient(clientId: string): readonly string[] {
     this.disconnectedClientIds.add(clientId);
+    this.ownership.release(clientId);
     const view = this.clientViews.get(clientId);
     if (view) {
       view.subagentWatchAdmission += 1;
@@ -1157,6 +1220,8 @@ export class DaemonClientViewCoordinator {
     this.runOwnersByRunId.clear();
     this.runSessionIdsByRunId.clear();
     this.interactionResponseStates.clear();
+    this.sessionInteractions.clear();
+    this.ownership.clear();
   }
 
   claimInteractionResponse(
@@ -1258,7 +1323,13 @@ export class DaemonClientViewCoordinator {
     clientId: string,
   ): boolean {
     const owner = this.interactionOwnerForEvent(event);
-    return owner === undefined || owner === clientId;
+    if (owner !== undefined) return owner === clientId;
+    const view = this.clientViews.get(clientId);
+    const sessionId =
+      event.type === "interaction.requested"
+        ? this.sessionInteractions.get(event.request.interactionId)?.sessionId
+        : undefined;
+    return !view || !sessionId || view.activeSessionId === sessionId;
   }
 
   private interactionOwnerForEvent(
@@ -1316,6 +1387,25 @@ export async function respondInteractionForClient(input: {
   readonly interactionId: string;
   readonly response: Parameters<UiBackendClient["respondInteraction"]>[1];
 }): Promise<void> {
+  const { backend, clientId, clientViews, interactionId, response } = input;
+  const question = clientViews.sessionInteraction(interactionId);
+  if (question) {
+    if (
+      clientViews.isRegistered(clientId) &&
+      clientViews.binding(clientId, "").rootSessionId !== question.sessionId
+    )
+      throw new DaemonForbiddenError("Interaction belongs to another session");
+    return clientViews.ownership.operate(
+      clientId,
+      question.sessionId,
+      async () => {
+        if (clientViews.sessionInteraction(interactionId) !== question)
+          throw new DaemonForbiddenError("Interaction was already answered");
+        await backend.respondInteraction(interactionId, response);
+        clientViews.settleSessionInteraction(interactionId);
+      },
+    );
+  }
   const claim = input.clientViews.claimInteractionResponse(
     input.interactionId,
     input.clientId,
@@ -1345,13 +1435,25 @@ export async function respondInteractionForClient(input: {
         throw new DaemonForbiddenError(AUTO_REVIEW_UPGRADE);
       }
     }
-    await input.backend.respondInteraction(input.interactionId, input.response);
+    const respond = (): Promise<void> =>
+      backend.respondInteraction(interactionId, response);
+    // This answer changes the session; opening its picker did not claim it.
+    if (claim.permissionSessionId && response.kind === "accepted")
+      await clientViews.ownership.operate(
+        clientId,
+        claim.permissionSessionId,
+        respond,
+      );
+    else await respond();
     input.clientViews.consumeInteractionClaim(
       input.interactionId,
       claim.claimToken,
     );
   } catch (error) {
-    if (isRecord(error) && error.code === "INVALID_INTERACTION_RESPONSE") {
+    if (
+      error instanceof SessionOccupiedError ||
+      (isRecord(error) && error.code === "INVALID_INTERACTION_RESPONSE")
+    ) {
       input.clientViews.releaseInteractionClaim(
         input.interactionId,
         claim.claimToken,

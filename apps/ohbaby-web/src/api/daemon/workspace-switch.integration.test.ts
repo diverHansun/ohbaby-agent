@@ -734,8 +734,10 @@ describe("ohbaby web workspace switching", () => {
         .filter((request) => request.headers.has("x-ohbaby-directory"));
       expect(scopedRequests.length).toBeGreaterThan(0);
       for (const request of scopedRequests) {
+        // The client left behind says goodbye to its own directory.
+        const leaving = request.url.endsWith("/v1/clients/current");
         expect(request.headers.get("x-ohbaby-directory")).toBe(
-          encodeURIComponent(unicodeDirectory),
+          encodeURIComponent(leaving ? "/repo-a" : unicodeDirectory),
         );
         expect(request.headers.get("x-ohbaby-directory-encoding")).toBe(
           "percent-utf8",

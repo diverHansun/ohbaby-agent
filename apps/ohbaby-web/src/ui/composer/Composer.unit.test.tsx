@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import type {
-  UiBackendClient,
-  UiPromptReceipt,
-  UiPromptSubmission,
+import {
+  SESSION_OCCUPIED_ERROR_CODE,
+  SESSION_OCCUPIED_MESSAGE,
+  type UiBackendClient,
+  type UiPromptReceipt,
+  type UiPromptSubmission,
 } from "ohbaby-sdk";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -1420,4 +1422,84 @@ it("blocks recovered steer resends while the selected model budget is incompatib
   expect(button?.disabled).toBe(true);
   act(() => button?.click());
   expect(resend).not.toHaveBeenCalled();
+});
+
+it("keeps a refused retained send editable: it was never accepted", async () => {
+  const prompt = queuedPrompt("retained");
+  const send = vi
+    .fn<UiBackendClient["resubmitRetainedPrompt"]>()
+    .mockRejectedValue(
+      Object.assign(new Error(SESSION_OCCUPIED_MESSAGE), {
+        code: SESSION_OCCUPIED_ERROR_CODE,
+      }),
+    );
+  const f = fixture({
+    queuedPrompts: [prompt],
+    client: {
+      getCurrentModel: () => Promise.resolve(null),
+      subscribeEvents: () => (): void => undefined,
+      updateSessionReasoning: vi.fn(),
+      acquirePromptEditLease: vi.fn().mockResolvedValue({
+        editLeaseId: "lease",
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        ownerClientId: "web",
+        prompt,
+      }),
+      renewPromptEditLease: vi.fn(),
+      releasePromptEditLease: vi.fn(),
+      editQueuedPrompt: vi.fn(),
+      resubmitRetainedPrompt: send,
+      cancelQueuedPrompt: vi.fn(),
+      steerQueuedPrompt: vi.fn(),
+      resendSteerInput: vi.fn(),
+    },
+  });
+  await flushAction(() => {
+    clickLabel(`Edit prompt: ${prompt.text}`);
+  });
+  await flushAction(() => {
+    clickLabel("Send retained prompt");
+  });
+  expect(document.body.textContent).toContain(SESSION_OCCUPIED_MESSAGE);
+  expect(document.body.textContent).not.toContain("Send outcome unknown");
+  expect(f.input().readOnly).toBe(false);
+  f.type("changed my mind");
+  expect(f.input().value).toBe("changed my mind");
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("refuses Enter, mode switching and Stop in a chat another window runs", () => {
+  const onSubmit = vi.fn();
+  const onChangeMode = vi.fn();
+  const onStop = vi.fn();
+  const f = fixture({
+    onSubmit,
+    onChangeMode,
+    onStop,
+    model: {
+      canSend: false,
+      canStop: false,
+      disabled: false,
+      isRunning: true,
+      occupied: true,
+      mode: "auto",
+      permissionLevel: "default",
+    },
+  });
+  f.type("draft");
+  const press = (key: string, shiftKey = false): void => {
+    act(() => {
+      f.input().dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key, shiftKey }),
+      );
+    });
+  };
+  press("Enter");
+  press("Tab", true);
+  press("Escape");
+  press("Escape");
+  expect(onSubmit).not.toHaveBeenCalled();
+  expect(onChangeMode).not.toHaveBeenCalled();
+  expect(onStop).not.toHaveBeenCalled();
+  expect(f.input().value).toBe("draft");
 });

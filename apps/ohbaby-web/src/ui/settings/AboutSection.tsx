@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import type { SettingsLayer } from "../../runtime/settings-layer.js";
 import { CopyButton } from "../shared/CopyButton.js";
 import { SettingsRow } from "../shared/SettingsRow.js";
+import { AboutVersion } from "./AboutVersion.js";
 import { SectionHeader, SectionStatus } from "./SectionFrame.js";
 import { useSettingsResource } from "./useSettingsResource.js";
 
@@ -14,7 +15,6 @@ export function AboutSection(props: {
   const about = resource.data;
   const rows: [string, string | undefined][] = about
     ? [
-        ["Version", about.version],
         ["ohbaby home", about.ohbabyHome],
         ["Default directory", about.defaultDirectory],
         ["Diagnostics file", about.diagnosticsFile],
@@ -25,6 +25,7 @@ export function AboutSection(props: {
     <section className="ohb-settings-section" aria-label="About">
       <SectionHeader title="About" />
       <SectionStatus resource={resource} />
+      <AboutVersion version={about?.version} visible={props.visible} />
       {rows.map(([label, value]) =>
         value === undefined ? null : (
           <SettingsRow

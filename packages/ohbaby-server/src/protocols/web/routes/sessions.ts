@@ -221,15 +221,26 @@ export function registerSessionMutationRoutes(
             if (!backend.checkUndoRewind) throw new Error("Undo unavailable");
             return context.json(await backend.checkUndoRewind(input));
           }
-          if (!backend.undoRewind) throw new Error("Undo unavailable");
-          return context.json(await backend.undoRewind(input));
+          const undo = backend.undoRewind?.bind(backend);
+          if (!undo) throw new Error("Undo unavailable");
+          return context.json(
+            await ctx.clientViews.ownership.operate(
+              authorization.clientId,
+              input.sessionId,
+              () => undo(input),
+              { long: true },
+            ),
+          );
         }
         if (action === "rewind") {
           const input = parseRewindSessionInput(parsed.value, sessionId);
           return context.json(
-            await ctx.options.backend.rewindSessionForOwner(
-              input,
+            await ctx.clientViews.ownership.operate(
               authorization.clientId,
+              input.sessionId,
+              () =>
+                backend.rewindSessionForOwner(input, authorization.clientId),
+              { long: true },
             ),
           );
         }
@@ -289,12 +300,16 @@ export function registerSessionMutationRoutes(
     )
       return context.json(webErrorBody("Invalid model entry id"), 400);
     try {
-      const session = await ctx
-        .commandBackend("server-rest", { clientId })
-        .updateSessionModel({
-          sessionId: context.req.param("id"),
-          modelEntryId: body.modelEntryId,
-        });
+      const sessionId = context.req.param("id");
+      const { modelEntryId } = body;
+      const session = await ctx.clientViews.ownership.operate(
+        clientId,
+        sessionId,
+        () =>
+          ctx
+            .commandBackend("server-rest", { clientId })
+            .updateSessionModel({ sessionId, modelEntryId }),
+      );
       return context.json({ ok: true, session });
     } catch (error) {
       return sessionFailure(context, error, 400);
@@ -319,14 +334,16 @@ export function registerSessionMutationRoutes(
     if (body.reasoning !== null && !isUiReasoningConfig(body.reasoning))
       return context.json(webErrorBody("Invalid reasoning preference"), 400);
     try {
-      const session = await ctx
-        .commandBackend("server-rest", {
-          clientId,
-        })
-        .updateSessionReasoning({
-          sessionId: context.req.param("id"),
-          reasoning: body.reasoning,
-        });
+      const sessionId = context.req.param("id");
+      const { reasoning } = body;
+      const session = await ctx.clientViews.ownership.operate(
+        clientId,
+        sessionId,
+        () =>
+          ctx
+            .commandBackend("server-rest", { clientId })
+            .updateSessionReasoning({ sessionId, reasoning }),
+      );
       return context.json({ ok: true, session });
     } catch (error) {
       return sessionFailure(context, error, 400);
@@ -529,16 +546,19 @@ export function registerSessionMutationRoutes(
     const instructions =
       typeof body.instructions === "string" ? body.instructions : undefined;
     try {
-      const compact = await ctx
-        .commandBackend("server-rest", {
-          clientId,
-        })
-        .compactSession({
-          ...(force === undefined ? {} : { force }),
-          ...(instructions === undefined ? {} : { instructions }),
-          signal: context.req.raw.signal,
-          sessionId: context.req.param("id"),
-        });
+      const sessionId = context.req.param("id");
+      const compact = await ctx.clientViews.ownership.operate(
+        clientId,
+        sessionId,
+        () =>
+          ctx.commandBackend("server-rest", { clientId }).compactSession({
+            ...(force === undefined ? {} : { force }),
+            ...(instructions === undefined ? {} : { instructions }),
+            signal: context.req.raw.signal,
+            sessionId,
+          }),
+        { long: true },
+      );
       return context.json({ compact, ok: true });
     } catch (error) {
       return sessionFailure(context, error, 400);

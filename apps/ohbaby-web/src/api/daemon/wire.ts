@@ -156,6 +156,8 @@ export interface StoreSnapshot {
     readonly directory: string;
   };
   readonly permissionSync: PermissionSyncState;
+  /** Chats another window is running, as the daemon last told this client. */
+  readonly occupiedSessionIds: readonly string[];
   /** Explicit choices for the current unsent draft. */
   readonly draftPermission?: UiInitialPermission;
   readonly sessionSettingsSupported: boolean;
@@ -269,6 +271,8 @@ export type WebSseEvent =
       readonly rootSessionId: string | null;
       readonly bindingGeneration: number;
       readonly clientId: string;
+      /** Another window holds `rootSessionId`; absent means it does not. */
+      readonly sessionOccupied?: boolean;
     }
   | {
       readonly type: "ui.event";

@@ -66,6 +66,8 @@ export interface TuiInteractionRequest {
   readonly subject: TuiInteractionSubject;
   readonly title?: string;
   readonly message?: string;
+  /** Asked by the session rather than by a command run in this window. */
+  readonly fromSession?: boolean;
   readonly options?: readonly TuiInteractionOption[];
 }
 
