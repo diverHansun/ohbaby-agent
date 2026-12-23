@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiBackendClient } from "ohbaby-sdk";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
@@ -193,9 +194,7 @@ export function useComposerDraft(input: {
     setSkillName(null);
     setQueuedEdit({ ...storedLease, leaseLost: true });
     if (storedLease.retainedSendText !== undefined) {
-      setQueueError(
-        "Send outcome unknown. Retry the same send to recover its receipt. Esc restores your draft.",
-      );
+      setQueueError(t("composer.unknownSend"));
       return;
     }
     void client
@@ -236,9 +235,7 @@ export function useComposerDraft(input: {
         setQueuedEdit((current) =>
           current ? { ...current, leaseLost: true } : current,
         );
-        setQueueError(
-          "Edit lease expired. Your edited text is preserved. Esc restores your draft.",
-        );
+        setQueueError(t("composer.expired"));
       });
   }, [
     client,

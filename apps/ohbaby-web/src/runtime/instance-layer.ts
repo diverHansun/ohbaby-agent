@@ -1,3 +1,4 @@
+import { t } from "../i18n/index.js";
 import {
   createBrowserDaemonClient,
   type BrowserDaemonClient,
@@ -87,7 +88,7 @@ export class InstanceLayer {
 
   requireClient(): BrowserDaemonClient {
     if (!this.activeClient) {
-      throw new Error("No workspace is selected");
+      throw new Error(t("client.noWorkspace"));
     }
     return this.activeClient;
   }

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   PROMPT_IMAGE_MAX_BYTES,
   PROMPT_IMAGES_TOTAL_MAX_BYTES,
@@ -70,7 +71,7 @@ function readBytes(file: Blob): Promise<Uint8Array> {
       resolve(new Uint8Array(reader.result as ArrayBuffer));
     };
     reader.onerror = (): void => {
-      reject(reader.error ?? new Error("Couldn't read the file"));
+      reject(reader.error ?? new Error(t("composer.readFile")));
     };
     reader.readAsArrayBuffer(file);
   });
@@ -113,13 +114,19 @@ export async function readPromptImages(
     const name = file.name || "image";
     if (file.size > PROMPT_IMAGE_MAX_BYTES) {
       errors.push(
-        `${name} is larger than ${mebibytes(PROMPT_IMAGE_MAX_BYTES)}.`,
+        t("composer.fileLimit", {
+          name,
+          size: mebibytes(PROMPT_IMAGE_MAX_BYTES),
+        }),
       );
       continue;
     }
     if (total + file.size > PROMPT_IMAGES_TOTAL_MAX_BYTES) {
       errors.push(
-        `${name} would take this message's images past ${mebibytes(PROMPT_IMAGES_TOTAL_MAX_BYTES)}.`,
+        t("composer.totalLimit", {
+          name,
+          size: mebibytes(PROMPT_IMAGES_TOTAL_MAX_BYTES),
+        }),
       );
       continue;
     }
@@ -127,12 +134,12 @@ export async function readPromptImages(
     try {
       bytes = await readBytes(file);
     } catch {
-      errors.push(`Couldn't read ${name}.`);
+      errors.push(t("composer.readImage", { name }));
       continue;
     }
     const mimeType = sniffImageType(bytes);
     if (!mimeType) {
-      errors.push(`${name} isn't a PNG, JPEG, WebP or GIF image.`);
+      errors.push(t("composer.imageType", { name }));
       continue;
     }
     const data = bytesToBase64(bytes);

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement, ReactNode } from "react";
 
 export interface MessageAction {
@@ -15,12 +16,13 @@ export function MessageActions(props: {
   /** Keep it visible without hover, as Claude does for the latest answer. */
   readonly persistent?: boolean;
 }): ReactElement | null {
+  const { t } = useI18n();
   if (props.actions.length === 0) return null;
   return (
     <div
       className={`ohb-message-actions${props.persistent ? " is-persistent" : ""}`}
       role="group"
-      aria-label="Message actions"
+      aria-label={t("conversation.actions")}
     >
       {props.actions.map((action) => (
         <span key={action.key} className="ohb-message-action">

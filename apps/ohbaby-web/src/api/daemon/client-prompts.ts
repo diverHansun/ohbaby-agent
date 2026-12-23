@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   SESSION_OCCUPIED_ERROR_CODE,
   type SubmitPromptOptions,
@@ -196,21 +197,16 @@ export class ClientPrompts {
       (binding.rootSessionId !== null &&
         this.sync.sessionSync.getState().status !== "ready")
     )
-      throw new Error("Session is not synchronized");
+      throw new Error(t("client.unsynced"));
     const clientRequestId =
       options?.clientRequestId ?? globalThis.crypto.randomUUID();
-    if (this.isUnknown(clientRequestId))
-      throw new Error(
-        "Prompt result is unknown; query its receipt before submitting again",
-      );
+    if (this.isUnknown(clientRequestId)) throw new Error(t("client.unknown"));
     const scopeTicket = this.sync.scopeTicket;
     const sessionId = options?.sessionId ?? binding.rootSessionId ?? undefined;
     if (sessionId !== (binding.rootSessionId ?? undefined))
-      throw new Error("Selected session changed before submission");
+      throw new Error(t("client.changed"));
     if (this.hasUnknownForSession(sessionId))
-      throw new Error(
-        "A prompt result is unknown for this session; query its receipt before submitting again",
-      );
+      throw new Error(t("client.sessionUnknown"));
     const initialPermission =
       sessionId === undefined
         ? (options?.initialPermission ??
@@ -220,12 +216,12 @@ export class ClientPrompts {
       initialPermission?.level === "auto-review" &&
       !this.sync.store.getSnapshot().autoReviewSupported
     )
-      throw new Error("Update the daemon to use Auto-review");
+      throw new Error(t("client.reviewUpgrade"));
     if (
       initialPermission &&
       !this.sync.store.getSnapshot().sessionSettingsSupported
     )
-      throw new Error("Update the daemon to apply this draft's settings");
+      throw new Error(t("client.draftUpgrade"));
     this.track(binding, clientRequestId, sessionId);
     try {
       const { ok: _ok, ...receipt } = await this.sync.http.submitPromptAccepted(
@@ -252,7 +248,7 @@ export class ClientPrompts {
         },
       );
       if (receipt.clientRequestId !== clientRequestId)
-        throw new Error("Prompt receipt did not match this submission");
+        throw new Error(t("session.mismatch"));
       this.resolve(clientRequestId);
       if (
         !this.sync.closed &&

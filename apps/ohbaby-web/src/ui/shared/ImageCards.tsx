@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { ImageOff, LoaderCircle, RotateCw, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -39,10 +40,10 @@ export function ImageCards(props: {
         <li className="ohb-image-card" key={image.key}>
           {image.status === "failed" && props.onRetry ? (
             <button
-              aria-label={`Couldn't load ${image.name}. Retry`}
+              aria-label={t("shared.imageRetry", { name: image.name })}
               className="ohb-image-card-open is-failed"
               onClick={() => props.onRetry?.(image)}
-              title={`Couldn't load ${image.name}. Retry`}
+              title={t("shared.imageRetry", { name: image.name })}
               type="button"
             >
               <ImageOff aria-hidden="true" size={16} />
@@ -67,7 +68,7 @@ export function ImageCards(props: {
             </span>
           ) : (
             <button
-              aria-label={`Open ${image.name}`}
+              aria-label={t("shared.openImage", { name: image.name })}
               className="ohb-image-card-open"
               onClick={() => {
                 props.onOpen(image);
@@ -80,10 +81,10 @@ export function ImageCards(props: {
           )}
           {props.onRemove ? (
             <button
-              aria-label={`Remove ${image.name}`}
+              aria-label={t("shared.removeNamed", { name: image.name })}
               className="ohb-image-card-remove"
               onClick={() => props.onRemove?.(image)}
-              title="Remove image"
+              title={t("shared.removeImage")}
               type="button"
             >
               <X aria-hidden="true" size={11} strokeWidth={2.5} />
@@ -178,10 +179,10 @@ export function ImagePreviewDialog(props: {
           <span className="ohb-image-preview-name">{props.name}</span>
           <button
             ref={closeRef}
-            aria-label="Close image"
+            aria-label={t("shared.closeImage")}
             className="ohb-icon-button ohb-image-preview-close"
             onClick={props.onClose}
-            title="Close image"
+            title={t("shared.closeImage")}
             type="button"
           >
             <X aria-hidden="true" size={16} />

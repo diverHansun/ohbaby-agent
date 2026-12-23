@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiBackendClient, UiContextWindowUsage } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ export function CompactOverlayBody(props: {
   readonly onCompact: (sessionId: string, instructions?: string) => void;
   readonly sessionId: string | undefined;
 }): ReactElement {
+  const { t } = useI18n();
   const { sessionId } = props;
   const instructionsRef = useRef<HTMLInputElement>(null);
   const disabled = !sessionId || props.compacting;
@@ -63,9 +65,7 @@ export function CompactOverlayBody(props: {
       }}
     >
       <p>
-        {sessionId
-          ? "Summarize earlier turns into a short brief so the conversation has room to continue."
-          : "Open a session before compacting context."}
+        {sessionId ? t("commands.compactDescription") : t("commands.openFirst")}
       </p>
       {sessionId && status.kind !== "error" ? (
         <ContextUsageSummary usage={usage} />
@@ -74,27 +74,30 @@ export function CompactOverlayBody(props: {
       <div className="ohb-compact-compose">
         <div className="ohb-structured-field">
           <input
-            aria-label="What to keep (optional)"
+            aria-label={t("commands.keep")}
             autoComplete="off"
             autoFocus
             disabled={disabled}
             enterKeyHint="go"
-            placeholder="What to keep (optional)"
+            placeholder={t("commands.keep")}
             ref={instructionsRef}
             type="text"
           />
         </div>
         <div className="ohb-structured-actions">
           <span aria-hidden="true" className="ohb-compact-hint">
-            <kbd>Enter</kbd> to compact · <kbd>Esc</kbd> to close
+            <kbd>Enter</kbd> {t("commands.enterHint")} <kbd>Esc</kbd>{" "}
+            {t("commands.escHint")}
           </span>
           <button
             className="ohb-button-primary"
             disabled={disabled}
-            title="Compact session"
+            title={t("commands.compact")}
             type="submit"
           >
-            {props.compacting ? "Compacting…" : "Compact session"}
+            {props.compacting
+              ? t("commands.compacting")
+              : t("commands.compact")}
           </button>
         </div>
       </div>
@@ -107,22 +110,25 @@ export function CompactOverlayBody(props: {
 function ContextUsageSummary(props: {
   readonly usage: UiContextWindowUsage | null;
 }): ReactElement {
+  const { t } = useI18n();
   const { usage } = props;
   if (!usage) {
     return (
-      <section aria-label="Context usage" className="ohb-compact-usage">
+      <section aria-label={t("commands.usage")} className="ohb-compact-usage">
         <div className="ohb-compact-usage-head">
-          <span className="ohb-compact-model is-loading">Reading usage…</span>
+          <span className="ohb-compact-model is-loading">
+            {t("commands.reading")}
+          </span>
         </div>
         <b aria-hidden="true" />
-        <small>Token counts are local estimates.</small>
+        <small>{t("commands.localEstimate")}</small>
       </section>
     );
   }
   const ratio = Math.min(1, Math.max(0, usage.contextWindowRatio));
   const percent = Math.round(usage.contextWindowRatio * 100);
   return (
-    <section aria-label="Context usage" className="ohb-compact-usage">
+    <section aria-label={t("commands.usage")} className="ohb-compact-usage">
       <div className="ohb-compact-usage-head">
         <span className="ohb-compact-model" title={usage.modelId}>
           {usage.modelId}
@@ -138,11 +144,11 @@ function ContextUsageSummary(props: {
         </span>
       </div>
       <b
-        aria-label="Context used"
+        aria-label={t("commands.used")}
         aria-valuemax={100}
         aria-valuemin={0}
         aria-valuenow={Math.round(ratio * 100)}
-        aria-valuetext={`${String(percent)}% of context window`}
+        aria-valuetext={t("commands.percent", { percent })}
         role="meter"
       >
         <i
@@ -150,7 +156,7 @@ function ContextUsageSummary(props: {
           style={{ width: `${String(ratio * 100)}%` }}
         />
       </b>
-      <small>Token counts are local estimates.</small>
+      <small>{t("commands.localEstimate")}</small>
     </section>
   );
 }

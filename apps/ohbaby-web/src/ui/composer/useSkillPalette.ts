@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiWebCommandCatalog } from "ohbaby-sdk";
 import type { KeyboardEvent } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -51,12 +52,13 @@ export function useSkillPalette(input: {
       cancelled = true;
     };
   }, [wantsCatalog, listCommands, commandCatalogVersion]);
+  const { locale } = useI18n();
   const items = useMemo(
     () =>
       wantsCatalog && catalog
         ? createSlashPaletteItems(catalog, text, { skillsOnly: true })
         : [],
-    [catalog, text, wantsCatalog],
+    [catalog, text, wantsCatalog, locale],
   );
   const open = items.length > 0 && dismissed !== text;
   const selected = selectedSlashItem(items, index);

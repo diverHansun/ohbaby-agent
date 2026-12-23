@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import { Banner } from "../shared/Banner.js";
@@ -15,15 +16,14 @@ export function SessionSyncNotice(props: {
 }): ReactElement | null {
   if (!props.state || props.state === "loading") return null;
   return props.state === "recovering" ? (
-    <Banner
-      tone="info"
-      message="Recovering conversation… Your draft remains editable."
-    />
+    <Banner tone="info" message={t("session.recovering")} />
   ) : (
     <Banner
       tone="error"
-      message={`Conversation unavailable: ${readableError(props.error ?? "Recovery failed")}`}
-      actions={[{ label: "Retry conversation", onClick: props.onRetry }]}
+      message={t("session.unavailable", {
+        reason: readableError(props.error ?? t("session.failed")),
+      })}
+      actions={[{ label: t("session.retry"), onClick: props.onRetry }]}
     />
   );
 }
@@ -46,21 +46,20 @@ export function SessionBanners(props: {
             promptRecoveryReminders.some(
               (request) => request.status === "epoch-changed",
             )
-              ? "The backend restarted. A previous submission could not be confirmed; check its original conversation before sending again."
-              : "Submission result is unknown. Check its receipt before sending again."
+              ? t("session.restarted")
+              : t("session.unknown")
           }
           actions={[
             {
-              label: "Check submission",
+              label: t("session.check"),
               onClick: (): void => {
                 void runtime.retryUnknownPrompts();
               },
             },
             ...promptRecoveryReminders.map((request) => ({
-              label: "Forget pending submission",
+              label: t("session.forget"),
               disabled: request.submitting,
-              title:
-                "Remove this local reminder. The original submission may still have run; this does not cancel or resend it.",
+              title: t("session.forgetHint"),
               onClick: (): void => {
                 runtime.forgetUnknownPrompt(request.clientRequestId);
               },
@@ -70,11 +69,7 @@ export function SessionBanners(props: {
       ) : null}
       <Banner
         tone="info"
-        message={
-          props.reasoningMissing
-            ? "Some thinking could not be saved and is no longer available."
-            : null
-        }
+        message={props.reasoningMissing ? t("session.thinkingLost") : null}
       />
     </>
   );

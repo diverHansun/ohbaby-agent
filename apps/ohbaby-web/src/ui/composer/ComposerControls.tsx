@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
 import type { UiReasoningConfig, UiSession, UiSettingsModel } from "ohbaby-sdk";
 import type { ReactElement, ReactNode } from "react";
@@ -35,6 +36,7 @@ export function ComposerControls(props: {
   /** The attach-images button, first in the row. */
   readonly attachControl?: ReactNode;
 }): ReactElement {
+  const { t } = useI18n();
   const reasoning = useReasoning(
     props.client,
     props.session,
@@ -50,11 +52,11 @@ export function ComposerControls(props: {
       {props.showStop ? (
         <button
           aria-busy={props.stopLabel !== undefined}
-          aria-label={props.stopLabel ?? "Stop run"}
+          aria-label={props.stopLabel ?? t("composer.stop")}
           className="ohb-stop-button"
           disabled={props.stopLabel !== undefined || !props.canStop}
           onClick={props.onStop}
-          title={props.stopLabel ?? "Stop run"}
+          title={props.stopLabel ?? t("composer.stop")}
           type="button"
         >
           {props.stopLabel ? (

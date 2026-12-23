@@ -1,3 +1,4 @@
+import { plural, t, useI18n } from "../../i18n/index.js";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import type {
   UiMessage,
@@ -15,7 +16,7 @@ import { useExecutionDuration } from "./use-execution-duration.js";
 export const RECALL_HOLD_MS = 300;
 
 export function recallLabel(count: number): string {
-  return `Recalling ${String(count)} ${count === 1 ? "session memory" : "session memories"}`;
+  return t(`conversation.recall.${plural(count)}`, { count });
 }
 
 /**
@@ -100,6 +101,7 @@ export function ModelWaiting({
   /** History calls still out in the active run's latest step. */
   readonly recalling?: number;
 }): ReactElement | null {
+  const { t } = useI18n();
   const recallCount = useHeldRecallCount(run?.id, recalling);
   const activity = run?.modelActivity;
   const waiting =
@@ -130,7 +132,10 @@ export function ModelWaiting({
     );
   }
   if (!waiting) return null;
-  const label = retry === undefined ? "Thinking" : `Retrying #${String(retry)}`;
+  const label =
+    retry === undefined
+      ? t("conversation.thinking")
+      : t("conversation.retry") + String(retry);
   // Screen readers hear the label when it changes, never the ticking timer.
   return (
     <div className="ohb-thinking" role="status" aria-label={label}>
@@ -138,7 +143,7 @@ export function ModelWaiting({
       {retry === undefined ? (
         <>
           <span aria-hidden="true" className="ohb-activity-label">
-            Thinking
+            {t("conversation.thinking")}
           </span>
           {duration === undefined ? null : (
             <span aria-hidden="true">{duration}</span>
@@ -146,7 +151,8 @@ export function ModelWaiting({
         </>
       ) : (
         <span aria-hidden="true">
-          Retrying #<FlipNumber value={retry} />
+          {t("conversation.retry")}
+          <FlipNumber value={retry} />
         </span>
       )}
       <span className="ohb-visually-hidden">{label}</span>
@@ -221,10 +227,15 @@ function FlipNumber({ value }: { readonly value: number }): ReactElement {
 
 /** Dots spiral into a core while history compacts. */
 export function Compacting(): ReactElement {
+  const { t } = useI18n();
   return (
-    <div className="ohb-thinking" role="status" aria-label="Compacting">
+    <div
+      className="ohb-thinking"
+      role="status"
+      aria-label={t("conversation.compacting")}
+    >
       <ActivityMark motion="compacting" />
-      <span className="ohb-activity-label">Compacting</span>
+      <span className="ohb-activity-label">{t("conversation.compacting")}</span>
     </div>
   );
 }
@@ -248,6 +259,7 @@ export function PromptDuration({
     readonly onToggle: () => void;
   };
 }): ReactElement {
+  const { t } = useI18n();
   const duration = useExecutionDuration(
     timing.id,
     timing.startedAt === undefined ? undefined : Date.parse(timing.startedAt),
@@ -256,10 +268,10 @@ export function PromptDuration({
   const status =
     timing.status === undefined || timing.status === "succeeded"
       ? ""
-      : `${timing.status} · `;
+      : `${terminalStatus(timing.status)} · `;
   const result = timing.recovered
-    ? `${timing.status ?? "ended"} · End time unknown (recovered)`
-    : `${status}Total ${duration ?? "—"}`;
+    ? `${terminalStatus(timing.status ?? "ended")} · ${t("conversation.recovered")}`
+    : status + t("conversation.total", { duration: duration ?? "—" });
   const label = origin ? `${origin} · ${result}` : result;
   return disclosure ? (
     <div className="ohb-run-header">
@@ -300,6 +312,7 @@ export function TurnError({
     readonly onOpen?: () => void;
   }[];
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <div className="ohb-turn-error">
       <CircleAlert size={14} aria-hidden="true" />
@@ -307,7 +320,7 @@ export function TurnError({
         {error.message}
         {relatedSubagents?.length ? (
           <small>
-            Results that triggered this run:{" "}
+            {t("conversation.trigger")}{" "}
             {relatedSubagents.map((source, index) => (
               <span key={source.executionId}>
                 {index > 0 ? ", " : ""}
@@ -315,7 +328,9 @@ export function TurnError({
                   <button
                     type="button"
                     className="ohb-banner-action"
-                    aria-label={`Open subagent ${source.label}`}
+                    aria-label={t("conversation.openSubagent", {
+                      name: source.label,
+                    })}
                     onClick={source.onOpen}
                   >
                     {source.label}
@@ -333,4 +348,17 @@ export function TurnError({
       </p>
     </div>
   );
+}
+
+function terminalStatus(status: string): string {
+  switch (status) {
+    case "succeeded":
+    case "failed":
+    case "cancelled":
+    case "interrupted":
+    case "ended":
+      return t(`conversation.${status}`);
+    default:
+      return status;
+  }
 }

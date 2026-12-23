@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import type {
   UiBackendClient,
@@ -25,6 +26,7 @@ export function ComposerQueue(props: {
   readonly activeRunId?: string;
   readonly onResendAccepted?: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { state, queue } = props;
   return (
     <>
@@ -55,7 +57,9 @@ export function ComposerQueue(props: {
             props.onResendAccepted?.();
             if (receipt.steer?.status === "error") {
               state.setResendError(
-                `Accepted in queue · ${receipt.steer.error.message}`,
+                t("composer.acceptedError", {
+                  error: receipt.steer.error.message,
+                }),
               );
             }
             return receipt;

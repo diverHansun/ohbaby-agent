@@ -1,3 +1,4 @@
+import { getLocale, useI18n, t } from "../../i18n/index.js";
 import { permissionLevelLabel } from "../../api/daemon/status-settings.js";
 import type {
   UiBackendClient,
@@ -150,6 +151,7 @@ export function Composer(props: {
   readonly topContent: ReactNode;
   readonly permissionControl: ReactNode;
 }): ReactElement {
+  const { t } = useI18n();
   const selectedReasoning = useRef<UiReasoningConfig | undefined>(undefined);
   useEffect(() => {
     selectedReasoning.current = undefined;
@@ -548,11 +550,12 @@ export function Composer(props: {
         />
         <Banner
           tone="attention"
-          message={
-            tokenBudgetIssue ? "Model token limits are incompatible." : null
-          }
+          message={tokenBudgetIssue ? t("composer.limits") : null}
           actions={[
-            { label: "Check settings", onClick: props.onOpenModelSettings },
+            {
+              label: t("composer.checkSettings"),
+              onClick: props.onOpenModelSettings,
+            },
           ]}
         />
         <OccupiedStrip occupied={occupied} nudge={nudge} />
@@ -565,8 +568,16 @@ export function Composer(props: {
           skillName={skillName}
           ariaLabel={
             props.model.mode && props.model.permissionLevel
-              ? `Message, ${props.model.mode} mode, permission: ${permissionLevelLabel(props.model.permissionLevel)}`
-              : "Message"
+              ? t("composer.input", {
+                  mode:
+                    getLocale() === "en"
+                      ? props.model.mode
+                      : props.model.mode === "plan"
+                        ? t("status.plan")
+                        : t("status.auto"),
+                  permission: permissionLevelLabel(props.model.permissionLevel),
+                })
+              : t("composer.message")
           }
           placeholder={composerPlaceholder(
             props.connectionKind,
@@ -602,7 +613,7 @@ export function Composer(props: {
                   name: image.name,
                   url: image.url,
                 }))}
-                label="Images to send"
+                label={t("composer.images")}
                 onRemove={(image) => {
                   removeDraftImage(scopeKey, image.key);
                   setAttachError(null);
@@ -653,7 +664,7 @@ export function Composer(props: {
                       props.model.disabled ||
                       isSubmitting
                     }
-                    label="Attach images"
+                    label={t("composer.attach")}
                     onClick={() => {
                       fileInputRef.current?.click();
                     }}
@@ -681,11 +692,9 @@ function composerPlaceholder(
       connectionKind,
     )
   ) {
-    return "Draft while reconnecting…";
+    return t("composer.reconnecting");
   }
-  if (occupied) return "Draft your next message…";
-  if (isRunning) return "Steer now or queue a follow-up...";
-  return inSession
-    ? "Follow up, or type / for commands"
-    : "Describe a task, or type / for commands";
+  if (occupied) return t("composer.draft");
+  if (isRunning) return t("composer.steerOrQueue");
+  return inSession ? t("composer.followUp") : t("composer.task");
 }

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { Image as ImageIcon, Pencil, Trash2 } from "lucide-react";
 import type { UiBackendClient, UiPromptSubmission } from "ohbaby-sdk";
 import type { ReactElement } from "react";
@@ -18,25 +19,26 @@ export function PromptQueue(props: {
   readonly onEdit: (prompt: UiPromptSubmission) => void;
   readonly onCancel: (promptId: string) => void;
 }): ReactElement | null {
+  const { t } = useI18n();
   if (props.prompts.length === 0) return null;
   const visible = props.expanded
     ? props.prompts
     : props.prompts.slice(0, COLLAPSED_QUEUE_LENGTH);
   return (
-    <section className="ohb-prompt-queue" aria-label="Queued prompts">
+    <section className="ohb-prompt-queue" aria-label={t("composer.queue")}>
       <div className="ohb-prompt-queue-header">
-        <span>Queued {String(props.prompts.length)}</span>
+        <span>
+          {t("composer.queued")} {String(props.prompts.length)}
+        </span>
         {props.prompts.length > COLLAPSED_QUEUE_LENGTH ? (
           <button
             onClick={props.onToggleExpanded}
             title={
-              props.expanded
-                ? "Collapse queued prompts"
-                : "Show all queued prompts"
+              props.expanded ? t("composer.collapse") : t("composer.expand")
             }
             type="button"
           >
-            {props.expanded ? "Show less" : "Show all"}
+            {props.expanded ? t("composer.less") : t("composer.all")}
           </button>
         ) : null}
       </div>
@@ -59,9 +61,9 @@ export function PromptQueue(props: {
                   </small>
                 ) : null}
                 {prompt.status === "retained" ? (
-                  <small> · Retained</small>
+                  <small> {t("composer.retained")}</small>
                 ) : null}
-                {editing ? <small> · editing</small> : null}
+                {editing ? <small> {t("composer.editing")}</small> : null}
               </span>
               <SteerButton
                 prompt={prompt}
@@ -70,8 +72,8 @@ export function PromptQueue(props: {
                 steer={props.steer}
               />
               <button
-                aria-label={`Edit prompt: ${prompt.text}`}
-                title="Edit prompt"
+                aria-label={`${t("composer.edit")}: ${prompt.text}`}
+                title={t("composer.edit")}
                 className="ohb-prompt-queue-edit"
                 disabled={props.busy || props.disabled}
                 onClick={() => {
@@ -82,13 +84,13 @@ export function PromptQueue(props: {
                 <Pencil size={13} />
               </button>
               <button
-                aria-label={`Delete prompt: ${prompt.text}`}
+                aria-label={`${t("composer.delete")}: ${prompt.text}`}
                 className="ohb-prompt-queue-cancel"
                 disabled={props.busy || props.disabled}
                 onClick={() => {
                   props.onCancel(prompt.promptId);
                 }}
-                title="Delete prompt"
+                title={t("composer.delete")}
                 type="button"
               >
                 <Trash2 size={13} />

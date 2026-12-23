@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { compareUiPromptQueueOrder } from "ohbaby-sdk";
 import type {
   UiContextWindowUsage,
@@ -182,10 +183,10 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
         : {
             permissionUnavailable:
               (draft || viewMatches) && !snapshot.sessionSettingsSupported
-                ? "Update the daemon to configure permissions"
+                ? t("run.upgrade")
                 : confirmed || snapshot.sessionSync.status === "error"
-                  ? "Permissions unavailable"
-                  : "Loading permissions…",
+                  ? t("run.permissionsUnavailable")
+                  : t("run.permissionsLoading"),
           }),
     },
     error:
@@ -198,7 +199,7 @@ export function selectViewModel(snapshot: StoreSnapshot): ViewModel {
       statusLabel:
         snapshot.connectionState === "live" &&
         executionRecovery?.status === "recovering"
-          ? "Checking execution records…"
+          ? t("run.checking")
           : snapshot.connectionState === "live" && runStateUnknown
             ? snapshot.sessionSync.status === "syncing"
               ? "syncing"
@@ -330,7 +331,7 @@ function selectStatusLabel(
   status: UiRunStatus,
 ): string {
   if (connectionState === "live" && status.kind === "waiting-for-permission") {
-    return "waiting for permission";
+    return t("run.waiting");
   }
   if (
     connectionState === "live" &&
@@ -353,7 +354,7 @@ function selectContextModel(
       contextLabel: "0 / 0",
       contextRatio: 0,
       contextWindowUsage: null,
-      modelLabel: configuredModel ?? "model pending",
+      modelLabel: configuredModel ?? t("run.modelPending"),
     };
   }
   return {

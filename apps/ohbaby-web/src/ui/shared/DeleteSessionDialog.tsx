@@ -1,3 +1,4 @@
+import { t, plural } from "../../i18n/index.js";
 import { useEffect, useState, type ReactElement } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import { ConfirmDialog } from "./ConfirmDialog.js";
@@ -9,11 +10,14 @@ import { readableError } from "./error-text.js";
  * count leaves the plain warning.
  */
 export function deleteDescription(sessionFiles: number | undefined): string {
-  const files =
-    sessionFiles === undefined || sessionFiles === 0
-      ? ""
-      : `, including ${String(sessionFiles)} session ${sessionFiles === 1 ? "file" : "files"}`;
-  return `This will delete the chat and its history${files}. This can’t be undone.`;
+  return !sessionFiles
+    ? t("shared.delete")
+    : t(
+        plural(sessionFiles) === "one"
+          ? "shared.deleteOne"
+          : "shared.deleteMany",
+        { count: sessionFiles },
+      );
 }
 
 /**
@@ -64,10 +68,10 @@ export function DeleteSessionDialog(props: {
 
   return (
     <ConfirmDialog
-      title="Delete this chat permanently?"
+      title={t("shared.deleteTitle")}
       subject={props.title}
       description={deleteDescription(sessionFiles)}
-      confirmLabel="Delete"
+      confirmLabel={t("common.delete")}
       danger
       busy={busy}
       error={error}

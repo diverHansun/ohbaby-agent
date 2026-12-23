@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -47,6 +48,7 @@ export function ComposerInput(props: {
   readonly attachError?: string | null;
   readonly onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { slash, queuedEdit } = props;
   return (
     <div
@@ -101,11 +103,11 @@ export function ComposerInput(props: {
           {queuedEdit ? (
             <span className="ohb-composer-hint ohb-queued-edit-hint">
               {queuedEdit.retainedSendText !== undefined
-                ? "Retained send · Enter retry the same send"
+                ? t("composer.retainedHint")
                 : queuedEdit.status === "retained"
-                  ? "Editing retained prompt · Enter send"
-                  : "Editing queued prompt · Enter save"}{" "}
-              · Esc restore draft
+                  ? t("composer.editRetained")
+                  : t("composer.editQueued")}{" "}
+              {t("composer.restore")}
             </span>
           ) : null}
         </div>

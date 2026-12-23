@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiSshRequest, UiSshResult } from "ohbaby-sdk";
 import {
   type ReactElement,
@@ -156,7 +157,7 @@ export function useSshLoginStep(login: SshLogin): SshLoginStep | undefined {
       body: (
         <div className="ohb-ssh-connecting" role="status">
           <Spinner size={13} />
-          <span>Connecting…</span>
+          <span>{t("shell.connecting")}</span>
         </div>
       ),
       confirmDisabled: true,
@@ -167,26 +168,22 @@ export function useSshLoginStep(login: SshLogin): SshLoginStep | undefined {
     return {
       body: (
         <>
-          <p>
-            You haven&apos;t connected to this device before. Compare its
-            fingerprint with the one shown on the device itself or by whoever
-            runs it.
-          </p>
+          <p>{t("ssh.fingerprintHint")}</p>
           <dl className="ohb-ssh-facts">
-            <dt>Host</dt>
+            <dt>{t("ssh.host")}</dt>
             <dd>{prompt.host}</dd>
-            <dt>Port</dt>
+            <dt>{t("ssh.port")}</dt>
             <dd>{prompt.port}</dd>
-            <dt>Key type</dt>
+            <dt>{t("ssh.keyType")}</dt>
             <dd>{prompt.keyType}</dd>
-            <dt>Fingerprint</dt>
+            <dt>{t("ssh.fingerprint")}</dt>
             <dd>
               <code>{prompt.fingerprint}</code>
             </dd>
           </dl>
         </>
       ),
-      confirmLabel: "Trust and continue",
+      confirmLabel: t("ssh.trust"),
       confirmDisabled: false,
       onConfirm: (): void => {
         login.answer({ trust: true });
@@ -201,7 +198,7 @@ export function useSshLoginStep(login: SshLogin): SshLoginStep | undefined {
     body: (
       <div className="ohb-ssh-field">
         <label htmlFor={passwordId}>
-          Password for {prompt.account} on {prompt.host}
+          {t("ssh.passwordFor", { account: prompt.account, host: prompt.host })}
         </label>
         <input
           id={passwordId}
@@ -219,10 +216,10 @@ export function useSshLoginStep(login: SshLogin): SshLoginStep | undefined {
             }
           }}
         />
-        <small>Not saved.</small>
+        <small>{t("ssh.notSaved")}</small>
       </div>
     ),
-    confirmLabel: "Log in",
+    confirmLabel: t("ssh.login"),
     confirmDisabled: password === "",
     onConfirm: submit,
   };

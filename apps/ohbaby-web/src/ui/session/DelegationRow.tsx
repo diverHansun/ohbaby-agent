@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { Bot, ChevronRight } from "lucide-react";
 import type { ReactElement } from "react";
 import type {
@@ -24,13 +25,13 @@ export function isDelegationCall(
 
 function subagentStatusLabel(status: UiSubagentExecution["status"]): string {
   return {
-    queued: "Queued",
-    running: "Running",
-    completed: "Completed",
-    failed: "Failed",
-    cancelled: "Cancelled",
-    interrupted: "Interrupted",
-    timed_out: "Timed out",
+    queued: t("run.queued"),
+    running: t("run.running"),
+    completed: t("run.completed"),
+    failed: t("run.failed"),
+    cancelled: t("run.cancelled"),
+    interrupted: t("run.interrupted"),
+    timed_out: t("run.timedOut"),
   }[status];
 }
 
@@ -91,7 +92,7 @@ export function delegationTitle(call: UiToolCall): string {
   for (const key of ["description", "name", "prompt", "message"])
     if (typeof input[key] === "string" && input[key])
       return input[key].split("\n")[0];
-  return "Subagent task";
+  return t("run.delegation");
 }
 /**
  * Whether the tool result says no execution started: a full or failed spawn,
@@ -152,7 +153,7 @@ export function DelegationRow({
         <button
           type="button"
           className="ohb-delegation-row"
-          aria-label={`Open ${title} in Subagents`}
+          aria-label={t("run.open", { title })}
           onClick={() => {
             onOpen({
               subagentId: execution.subagentId,
@@ -170,7 +171,7 @@ export function DelegationRow({
                 }
               />
               {awaitingApproval
-                ? "Needs approval"
+                ? t("run.needsApproval")
                 : subagentStatusLabel(execution.status)}
               {duration ? (
                 <span className="ohb-delegation-duration">{duration}</span>

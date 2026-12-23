@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiBackendClient, UiCompactSessionResult } from "ohbaby-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -67,7 +68,7 @@ export function useCompactRequest(
           if (failure) reportError(sessionId, failure);
           // A compacted result already lands as a durable conversation notice.
           else if (result.status === "not-needed")
-            setNotice({ sessionId, text: "Nothing to compact" });
+            setNotice({ sessionId, text: t("session.nothing") });
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -103,7 +104,7 @@ export function compactFailureMessage(
   const error = result.error ?? result.compression?.error;
   const label =
     result.status === "failed"
-      ? "Compaction failed"
-      : "Compaction did not reduce context";
+      ? t("session.compactFailed")
+      : t("session.noReduction");
   return error ? `${label}: ${error}` : label;
 }

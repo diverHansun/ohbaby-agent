@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   listRetriedAttemptIds,
   sameSessionGeneration,
@@ -99,7 +100,7 @@ export function useSearchLocation(
     try {
       const view = runtime.store.getSnapshot().sessionSync.view;
       if (!view || !client?.getSessionHistory)
-        throw new Error("Message history is unavailable.");
+        throw new Error(t("session.historyUnavailable"));
       const page = await client.getSessionHistory({
         sessionId,
         runtimeEpoch: view.version.runtimeEpoch,

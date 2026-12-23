@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiPromptSubmission } from "ohbaby-sdk";
 import type { PromptProjectionModel } from "../conversation/ConversationStream.js";
 import { isExpectedInterruption } from "../conversation/run-process.js";
@@ -132,10 +133,11 @@ export function selectPromptProjection(input: {
             ? undefined
             : (prompt.error?.message ??
               (prompt.status === "failed"
-                ? "Prompt failed before the run started."
-                : "Prompt was interrupted before completion.")),
+                ? t("run.promptFailed")
+                : t("run.interruptedPrompt"))),
           id: prompt.userMessageId,
-          label: prompt.status === "failed" ? "Failed" : "Interrupted",
+          label:
+            prompt.status === "failed" ? t("run.failed") : t("run.interrupted"),
           ...imageNames(prompt.imageNames),
           text: prompt.text,
         },

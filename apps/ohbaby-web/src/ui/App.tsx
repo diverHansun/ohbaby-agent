@@ -1,4 +1,4 @@
-import { LanguageProvider } from "../i18n/index.js";
+import { LanguageProvider, t } from "../i18n/index.js";
 import type { ReactElement } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
@@ -61,6 +61,7 @@ function BootstrapError(props: { readonly error: unknown }): ReactElement {
   return (
     <main className="ohb-bootstrap-error" role="alert">
       <Wordmark size="md" />
+      <h1>{t("shell.startup")}</h1>
       <p>{message}</p>
     </main>
   );

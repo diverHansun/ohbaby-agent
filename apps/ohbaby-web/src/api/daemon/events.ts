@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { ConnectionState, WebSseEvent } from "./wire.js";
 import { parseFilesSseEvent, requestDirectoryHeaders } from "ohbaby-sdk";
 
@@ -51,7 +52,7 @@ export class DaemonEventsRejectedError extends Error {
 /** The foreground command closed Web access. Retrying or reloading cannot reopen it. */
 class WebAccessClosedError extends Error {
   constructor() {
-    super("Web access closed. Run ohbaby serve to reconnect.");
+    super(t("client.webClosed"));
   }
 }
 

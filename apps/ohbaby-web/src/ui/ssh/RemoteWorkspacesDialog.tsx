@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiRemoteWorkspace, UiWorkspaceSelection } from "ohbaby-sdk";
 import { type ReactElement, useEffect, useMemo, useRef } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
@@ -64,7 +65,7 @@ export function RemoteWorkspacesDialog(props: {
       ...next.additionalWorkspaceDirectories,
     ];
     const known = <T,>(value: T | undefined): T => {
-      if (value === undefined) throw new Error("Choose the folder again.");
+      if (value === undefined) throw new Error(t("ssh.chooseAgain"));
       return value;
     };
     try {
@@ -140,11 +141,12 @@ export function RemoteWorkspacesDialog(props: {
       remotePicker={({ startDirectory, onClose, onSelect }) => (
         <RemoteFolderDialog
           ssh={runtime.ssh}
-          title={`Open folder on ${
-            owner.kind === "draft"
-              ? sshAddress(owner.remote.target)
-              : owner.remote.label
-          }`}
+          title={t("ssh.open", {
+            device:
+              owner.kind === "draft"
+                ? sshAddress(owner.remote.target)
+                : owner.remote.label,
+          })}
           request={{
             action: "browse",
             ...(startDirectory === undefined

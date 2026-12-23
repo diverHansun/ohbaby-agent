@@ -1,3 +1,4 @@
+import { t, plural } from "../../i18n/index.js";
 import {
   getUnconsumedSteers,
   SESSION_OCCUPIED_MESSAGE,
@@ -326,9 +327,8 @@ export function SessionScreen({
       );
       // Images are not refilled; Undo brings back the original message.
       setActionError(
-        `The message was not sent: ${result.sendError.message}${
-          joint ? " Undo revert restores the original message and images." : ""
-        }`,
+        t("session.notSent", { reason: result.sendError.message }) +
+          (joint ? " " + t("session.undo") : ""),
       );
     },
     [draftScopeKey, prefillComposer, follow],
@@ -365,14 +365,19 @@ export function SessionScreen({
   });
   const queuedCount = view.queuedPrompts.length;
   const editStateHints = [
-    ...(view.activeGoal ? ["Goal turns already used won't be refunded"] : []),
-    ...(view.composer.isRunning ? ["The current task will stop first"] : []),
+    ...(view.activeGoal ? [t("session.noRefund")] : []),
+    ...(view.composer.isRunning ? [t("session.stopFirst")] : []),
     ...(queuedCount > 0
       ? [
-          `${String(queuedCount)} queued ${queuedCount === 1 ? "message" : "messages"} will be removed`,
+          t(
+            plural(queuedCount) === "one"
+              ? "session.dropOne"
+              : "session.dropMany",
+            { count: queuedCount },
+          ),
         ]
       : []),
-    ...(view.activeGoal?.status === "active" ? ["The goal will pause"] : []),
+    ...(view.activeGoal?.status === "active" ? [t("session.pauseGoal")] : []),
   ];
 
   // Stable identity: the slash palette refetches its catalog when this changes.
@@ -505,7 +510,12 @@ export function SessionScreen({
           tone="info"
           message={
             stoppedWithChildren
-              ? `Main agent stopped. ${String(remainingChildren)} ${remainingChildren === 1 ? "subagent is" : "subagents are"} still running; their results can resume the main agent.`
+              ? t(
+                  plural(remainingChildren) === "one"
+                    ? "session.runningOne"
+                    : "session.runningMany",
+                  { count: remainingChildren },
+                )
               : null
           }
         />
@@ -513,16 +523,16 @@ export function SessionScreen({
           tone={reading.current?.status === "error" ? "error" : "info"}
           message={
             reading.current?.status === "missing"
-              ? "This message is no longer available."
+              ? t("session.missing")
               : reading.current?.status === "error"
-                ? (reading.current.error ?? "Could not load message history.")
+                ? (reading.current.error ?? t("session.historyFailed"))
                 : reading.current?.status === "loading" && !reading.current.page
-                  ? "Loading message…"
+                  ? t("session.locating")
                   : null
           }
           actions={
             reading.current?.status === "error"
-              ? [{ label: "Retry", onClick: reading.retry }]
+              ? [{ label: t("common.retry"), onClick: reading.retry }]
               : undefined
           }
           onDismiss={reading.dismiss}
@@ -530,10 +540,10 @@ export function SessionScreen({
         {recovered && recovered.sessionId !== activeSessionId ? (
           <Banner
             tone="info"
-            message="Your earlier message was accepted."
+            message={t("session.accepted")}
             actions={[
               {
-                label: "Open chat",
+                label: t("session.open"),
                 onClick: (): void => {
                   void runAction(async () => {
                     await runtime.openSession(
@@ -598,9 +608,9 @@ export function SessionScreen({
           }
           edit={{
             unavailable: occupied
-              ? SESSION_OCCUPIED_MESSAGE
+              ? t("session.occupied")
               : compactRequest.isCompacting(view.activeSession?.id)
-                ? "Compacting…"
+                ? t("session.compacting")
                 : undefined,
             stateHints: editStateHints,
             send: occupied ? refuseEdit : rewindEdit.send,

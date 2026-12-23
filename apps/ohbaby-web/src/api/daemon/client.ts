@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   type SubmitPromptOptions,
   FILE_GENERATION_HEADER,
@@ -284,7 +285,7 @@ export class BrowserDaemonClient implements UiBackendClient {
     input: UiSubagentConversationQuery,
   ): Promise<UiSubagentConversationView> {
     if (!this.sync.subagentConversationSupported)
-      throw new Error("Server does not support subagent conversations");
+      throw new Error(t("client.subagents"));
     const binding = this.sync.permissionSync.getState().binding;
     const result = await this.http.getSubagentConversationView({
       ...input,
@@ -300,7 +301,7 @@ export class BrowserDaemonClient implements UiBackendClient {
   ): Promise<UiSubagentConversationSelection> {
     const watchSequence = ++this.subagentWatchSequence;
     if (!this.sync.subagentConversationSupported)
-      throw new Error("Server does not support subagent conversations");
+      throw new Error(t("client.subagents"));
     const binding = this.sync.permissionSync.getState().binding;
     const result = await this.http.watchSubagentConversation({
       ...input,
@@ -861,7 +862,7 @@ export class BrowserDaemonClient implements UiBackendClient {
       !binding ||
       !state.requests.some((request) => request.id === requestId)
     )
-      throw new Error("Approvals are not synchronized");
+      throw new Error(t("client.approvalSync"));
     if (
       context &&
       (context.permissionEpoch !== binding.permissionEpoch ||
@@ -869,7 +870,7 @@ export class BrowserDaemonClient implements UiBackendClient {
         (context.bindingGeneration !== undefined &&
           context.bindingGeneration !== binding.bindingGeneration))
     )
-      throw new Error("Permission scope changed");
+      throw new Error(t("client.permissionScope"));
     try {
       await this.http.respondPermission(requestId, {
         response,
@@ -893,7 +894,7 @@ export class BrowserDaemonClient implements UiBackendClient {
             type: "permission.unavailable",
             ...binding,
             reason:
-              error instanceof Error ? error.message : "Approvals unavailable",
+              error instanceof Error ? error.message : t("client.unavailable"),
           });
       }
       throw error;
@@ -917,9 +918,9 @@ export class BrowserDaemonClient implements UiBackendClient {
       input.level === "auto-review" &&
       !this.sync.store.getSnapshot().autoReviewSupported
     )
-      throw new Error("Update the daemon to use Auto-review");
+      throw new Error(t("client.reviewUpgrade"));
     if (!this.sync.store.getSnapshot().sessionSettingsSupported)
-      throw new Error("Update the daemon to change session settings");
+      throw new Error(t("client.settingsUpgrade"));
     if (
       !binding ||
       !input.sessionId ||
@@ -931,7 +932,7 @@ export class BrowserDaemonClient implements UiBackendClient {
       (input.mode !== undefined && !state.view.session.executionMode) ||
       (input.level !== undefined && !state.view.session.permissionLevel)
     )
-      throw new Error("Session permissions are unavailable for this selection");
+      throw new Error(t("client.permissions"));
     try {
       const { permission } = await this.http.setPermission({
         ...input,
@@ -953,8 +954,7 @@ export class BrowserDaemonClient implements UiBackendClient {
 
   async abortRun(runId: string): ReturnType<UiBackendClient["abortRun"]> {
     const target = this.sync.control;
-    if (target?.runId !== runId)
-      throw new Error("The exact running task has not been verified");
+    if (target?.runId !== runId) throw new Error(t("client.unverified"));
     await this.http.abortSession(target.sessionId, {
       runId,
       runtimeEpoch: target.runtimeEpoch,
@@ -972,7 +972,7 @@ export class BrowserDaemonClient implements UiBackendClient {
       !target.runId ||
       (runId !== undefined && target.runId !== runId)
     )
-      throw new Error("The exact running task has not been verified");
+      throw new Error(t("client.unverified"));
     await this.abortRun(target.runId);
   }
 }

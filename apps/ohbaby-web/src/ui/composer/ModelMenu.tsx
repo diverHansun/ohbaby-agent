@@ -1,3 +1,4 @@
+import { t, useI18n } from "../../i18n/index.js";
 import {
   Check,
   ChevronDown,
@@ -24,7 +25,7 @@ const FILTER_FROM = 9;
 
 /** Why a chosen level is not sent yet, for titles and screen readers. */
 function inactiveReasoningText(level: string): string {
-  return `${level} isn't active until Reasoning Effort is detected; the service default is used`;
+  return t("composer.inactiveHint", { level });
 }
 
 /**
@@ -56,6 +57,7 @@ export function ModelMenu(props: {
   /** The chat's Reasoning Effort, from `useReasoning` in the composer row. */
   readonly reasoning: ReasoningState;
 }): ReactElement {
+  const { t } = useI18n();
   const { settings, models, reasoning } = props;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -79,7 +81,7 @@ export function ModelMenu(props: {
   const label = shown
     ? shown.model
     : models || props.missing
-      ? "Choose model"
+      ? t("composer.chooseModel")
       : props.fallbackLabel;
   const effortOption =
     reasoning.kind === "choice"
@@ -109,7 +111,9 @@ export function ModelMenu(props: {
       setPending(null);
       props.onError(
         new Error(
-          `Couldn't switch the model. ${error instanceof Error ? error.message : String(error)}`,
+          t("composer.switchFailed", {
+            error: error instanceof Error ? error.message : String(error),
+          }),
           { cause: error },
         ),
       );
@@ -133,7 +137,9 @@ export function ModelMenu(props: {
         aria-expanded={anchor !== null}
         aria-busy={saving}
         disabled={props.disabled === true || saving}
-        title={`Model and reasoning effort for this chat: ${label}${effort ? `, ${effort}` : ""}`}
+        title={t("composer.modelForChat", {
+          value: effort ? `${label}, ${effort}` : label,
+        })}
         onClick={(event) => {
           if (anchor) {
             close(false);
@@ -164,7 +170,7 @@ export function ModelMenu(props: {
       {anchor && level === "effort" && reasoning.kind === "choice" ? (
         <Menu
           anchor={anchor}
-          label="Reasoning effort"
+          label={t("composer.reasoningEffort")}
           level="effort"
           className="ohb-model-menu"
           focusSelector="[aria-current='true']"
@@ -183,7 +189,7 @@ export function ModelMenu(props: {
             }}
           >
             <ChevronLeft aria-hidden="true" size={13} />
-            <span>Effort</span>
+            <span>{t("composer.effort")}</span>
           </button>
           {reasoning.options.map((option) => {
             const current = option.value === reasoning.value;
@@ -213,7 +219,7 @@ export function ModelMenu(props: {
       ) : anchor ? (
         <Menu
           anchor={anchor}
-          label="Model"
+          label={t("composer.model")}
           level="models"
           className="ohb-model-menu"
           filterable={complete.length >= FILTER_FROM}
@@ -301,7 +307,7 @@ export function ModelMenu(props: {
               props.onManage();
             }}
           >
-            Manage models…
+            {t("composer.manage")}
           </button>
         </Menu>
       ) : null}
@@ -319,6 +325,7 @@ function EffortRow(props: {
   readonly disabled: boolean;
   readonly onOpen: (row: HTMLElement) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const { state } = props;
   if (state.kind === "choice") {
     const option = state.options.find((item) => item.value === state.value);
@@ -328,14 +335,14 @@ function EffortRow(props: {
         type="button"
         role="menuitem"
         data-menu-filter="false"
-        aria-label={`Effort, ${value}`}
+        aria-label={t("composer.effortValue", { value })}
         disabled={props.disabled}
         aria-invalid={state.error ? true : undefined}
         onClick={(event) => {
           props.onOpen(event.currentTarget);
         }}
       >
-        <span className="ohb-menu-item-text">Effort</span>
+        <span className="ohb-menu-item-text">{t("composer.effort")}</span>
         <span className="ohb-model-effort-value">{value}</span>
         <ChevronRight aria-hidden="true" size={14} className="ohb-menu-arrow" />
       </button>
@@ -343,10 +350,10 @@ function EffortRow(props: {
   }
   const status =
     state.inactive !== undefined
-      ? `${state.inactive} · inactive`
+      ? t("composer.inactive", { value: state.inactive })
       : state.kind === "detecting"
-        ? "Detecting…"
-        : "Unknown";
+        ? t("composer.detecting")
+        : t("composer.unknown");
   const why =
     state.inactive !== undefined
       ? inactiveReasoningText(state.inactive)
@@ -357,12 +364,12 @@ function EffortRow(props: {
       role="menuitem"
       data-menu-filter="false"
       className={`ohb-model-effort-row is-${state.kind}`}
-      aria-label={`Effort, ${status}`}
+      aria-label={t("composer.effortValue", { value: status })}
       aria-busy={state.kind === "detecting" ? true : undefined}
       disabled
       title={why}
     >
-      <span className="ohb-menu-item-text">Effort</span>
+      <span className="ohb-menu-item-text">{t("composer.effort")}</span>
       <span className="ohb-model-effort-value">{status}</span>
     </button>
   );

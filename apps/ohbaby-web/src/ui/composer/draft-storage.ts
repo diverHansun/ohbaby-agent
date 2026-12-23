@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 export interface StoredComposerDraft {
   readonly clientRequestId?: string;
   readonly pendingText?: string;
@@ -121,9 +122,9 @@ export function migrateLegacyComposerKeys(): string | null {
 }
 
 export function queuedSendLabel(queuedEdit: QueuedEditState | null): string {
-  if (!queuedEdit) return "Send message";
-  if (queuedEdit.retainedSendText !== undefined) return "Retry retained send";
+  if (!queuedEdit) return t("composer.send");
+  if (queuedEdit.retainedSendText !== undefined) return t("composer.retrySend");
   return queuedEdit.status === "retained"
-    ? "Send retained prompt"
-    : "Save queued prompt";
+    ? t("composer.sendRetained")
+    : t("composer.saveQueued");
 }

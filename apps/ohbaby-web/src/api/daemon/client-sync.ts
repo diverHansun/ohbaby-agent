@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   createPermissionSync,
   createSessionSync,
@@ -226,7 +227,7 @@ export class ClientSync {
             (session) => session.id === binding.rootSessionId,
           );
           if (!selected || selected.parentId || selected.isSubagent) {
-            throw new Error("Return to a main session to approve requests.");
+            throw new Error(t("client.returnMain"));
           }
           validatedPermissionScope = scope;
         }
@@ -319,7 +320,7 @@ export class ClientSync {
       );
       if (probe) {
         if (registration.autoReview !== true)
-          throw new Error("Update the daemon to use Auto-review");
+          throw new Error(t("client.reviewUpgrade"));
         registration = await this.http.registerClient(
           { startupIntent: intent },
           options,
@@ -633,7 +634,7 @@ export class ClientSync {
         status: "error",
         scope: null,
         attempts: 0,
-        error: "Server does not support session recovery version 1",
+        error: t("client.recovery"),
       });
       return;
     }
@@ -702,7 +703,7 @@ export class ClientSync {
         control.rootSessionId !== scope.sessionId ||
         control.bindingGeneration !== scope.bindingGeneration
       )
-        throw new Error("Session control scope changed");
+        throw new Error(t("client.scope"));
       this.controlValue = control;
       this.store.setSessionControl(control);
     } catch {
@@ -766,7 +767,7 @@ export class ClientSync {
         history.bindingGeneration !== scope.bindingGeneration ||
         !sameSessionGeneration(history.version, current.version)
       )
-        throw new Error("History changed while loading; retry the page");
+        throw new Error(t("client.history"));
       const installed = this.store.installSessionHistory(history);
       this.store.setHistoryState("ready");
       return installed && (history.before !== before || !history.hasMore);

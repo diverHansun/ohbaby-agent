@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { ChevronRight, Folder } from "lucide-react";
 import type { UiSshRequest, UiSshResult, UiSshTarget } from "ohbaby-sdk";
 import { type ReactElement, useEffect, useRef, useState } from "react";
@@ -194,9 +195,8 @@ export function RemoteFolderDialog(props: {
       busy={choosing}
       confirmLabel={
         retry
-          ? "Try again"
-          : (step?.confirmLabel ??
-            (typed ? "Go to path" : "Choose this folder"))
+          ? t("ssh.retry")
+          : (step?.confirmLabel ?? (typed ? t("ssh.go") : t("ssh.choose")))
       }
       confirmDisabled={
         retry ? false : step ? step.confirmDisabled : !listing || loading
@@ -218,14 +218,11 @@ export function RemoteFolderDialog(props: {
       >
         {step?.body}
         {login.state.status === "connecting" && !listing ? (
-          <p>
-            The first connection can take a minute while ohbaby sets itself up
-            on the device.
-          </p>
+          <p>{t("ssh.setup")}</p>
         ) : null}
         {listing && !step ? (
           <>
-            <nav aria-label="Folder path" className="ohb-remote-crumbs">
+            <nav aria-label={t("ssh.path")} className="ohb-remote-crumbs">
               {remoteCrumbs(listing.directory, listing.home).map(
                 (crumb, index) => (
                   <span key={`${String(index)}:${crumb.directory}`}>
@@ -252,8 +249,8 @@ export function RemoteFolderDialog(props: {
             <div className="ohb-ssh-field">
               <input
                 type="text"
-                aria-label="Go to a path on this device"
-                placeholder="Go to a path, for example /srv/app"
+                aria-label={t("ssh.goDevice")}
+                placeholder={t("ssh.pathHint")}
                 autoCapitalize="none"
                 autoComplete="off"
                 autoCorrect="off"
@@ -275,7 +272,7 @@ export function RemoteFolderDialog(props: {
               <ul
                 ref={listRef}
                 className="ohb-remote-list"
-                aria-label="Folders"
+                aria-label={t("ssh.folders")}
                 aria-busy={loading}
               >
                 {folders.map((entry) => (
@@ -293,13 +290,13 @@ export function RemoteFolderDialog(props: {
                 ))}
               </ul>
             ) : (
-              <p role="status">No folders in here. You can still choose it.</p>
+              <p role="status">{t("ssh.empty")}</p>
             )}
             {listing.skipped > 0 ? (
               <p>
                 {listing.skipped === 1
-                  ? "1 item isn't shown because its name can't be read."
-                  : `${String(listing.skipped)} items aren't shown because their names can't be read.`}
+                  ? t("ssh.skippedOne")
+                  : t("ssh.skipped", { count: listing.skipped })}
               </p>
             ) : null}
           </>

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { type ReactElement, useLayoutEffect, useRef, useState } from "react";
 import { type SlashPaletteItem } from "./slashCommands.js";
 
@@ -25,6 +26,7 @@ export function SlashPalette(props: {
   readonly placement: "down" | "up";
   readonly selectedIndex: number;
 }): ReactElement {
+  const { t } = useI18n();
   // The hook keeps the index while the list narrows; clamp like selectedSlashItem.
   const selectedIndex = Math.min(props.selectedIndex, props.items.length - 1);
   const paletteRef = useRef<HTMLDivElement | null>(null);
@@ -83,7 +85,9 @@ export function SlashPalette(props: {
               type="button"
             >
               <span>{item.label}</span>
-              <em className="ohb-slash-description">{item.description}</em>
+              <em className="ohb-slash-description" title={item.description}>
+                {item.description}
+              </em>
               {item.argsHint.trim() === "" ? null : (
                 <small className="ohb-slash-args">{item.argsHint}</small>
               )}
@@ -93,8 +97,8 @@ export function SlashPalette(props: {
       </div>
       <footer className="ohb-slash-hint">
         {props.items[selectedIndex]?.executionKind === "skill"
-          ? "↑↓ select · ↵ insert · esc dismiss"
-          : "↑↓ select · ↵ run · ⇥ complete · esc dismiss"}
+          ? t("commands.skillsHint")
+          : t("commands.commandsHint")}
       </footer>
     </div>
   );

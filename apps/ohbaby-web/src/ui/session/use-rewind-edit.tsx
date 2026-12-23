@@ -1,8 +1,8 @@
+import { sessionActionErrorText } from "../shared/error-text.js";
+import { t } from "../../i18n/index.js";
 import {
   isSessionOccupiedError,
   REWIND_FILES_CONFLICT_ERROR_CODE,
-  SESSION_OCCUPIED_MESSAGE,
-  sessionActionErrorText,
   type UiBackendClient,
   type UiPreviewRewindResult,
   type UiRewindSessionResult,
@@ -178,7 +178,7 @@ export function useRewindEdit(options: {
             // The backend stopped the task before it found the change.
             notice = [
               sessionActionErrorText("edit", error),
-              ...(running ? ["The running task was stopped."] : []),
+              ...(running ? [t("session.stopped")] : []),
             ].join(" ");
           }
         }
@@ -188,7 +188,7 @@ export function useRewindEdit(options: {
           : {
               status: "failed",
               error: isSessionOccupiedError(error)
-                ? SESSION_OCCUPIED_MESSAGE
+                ? t("session.occupied")
                 : sessionActionErrorText("edit", error),
             };
       } finally {

@@ -1,10 +1,10 @@
+import { sessionActionErrorText } from "../shared/error-text.js";
+import { t } from "../../i18n/index.js";
 import {
   isSessionOccupiedError,
   REWIND_FILES_CONFLICT_ERROR_CODE,
   REWIND_FILES_FAILED_ERROR_CODE,
   REWIND_UNDO_EXPIRED_ERROR_CODE,
-  SESSION_OCCUPIED_MESSAGE,
-  sessionActionErrorText,
   type UiBackendClient,
 } from "ohbaby-sdk";
 import {
@@ -191,9 +191,9 @@ export function useUndoRevert(options: {
         if (gone) setChecked({ key: undoKey, available: false });
         latest.current.onNotice(
           filesChanged(error)
-            ? "Files changed after the rewind, so it can't be undone right now."
+            ? t("session.undoFailed")
             : isSessionOccupiedError(error)
-              ? SESSION_OCCUPIED_MESSAGE
+              ? t("session.occupied")
               : sessionActionErrorText("edit", error),
         );
       },

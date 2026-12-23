@@ -1,36 +1,32 @@
+import { t, type StaticKey } from "../../i18n/index.js";
 import { isDaemonRequestError, isSshRejection } from "../../api/daemon/http.js";
 import { readableError } from "../shared/error-text.js";
 
-const BY_CODE: Readonly<Record<string, string>> = {
-  SSH_MANAGEMENT_REQUIRED:
-    "This page can no longer manage SSH. Reload it and try again.",
-  SSH_SELECTION_EXPIRED: "This took too long. Connect again.",
-  SSH_DISCONNECTED: "This chat is disconnected. Resume it first.",
-  BUSY: "Too many SSH logins at once. Try again in a moment.",
-  TIMEOUT: "The device didn't answer in time.",
-  DISCONNECTED: "The connection to the device was lost.",
-  INVALID_SSH_REQUEST: "Check the host and port.",
-  MISMATCH:
-    "This isn't the device you connected to before: its host key or account changed. Nothing was sent to it.",
-  UNVERIFIED: "Couldn't verify this device or its account.",
-  PASSWORD_REQUIRED: "This device needs your account password.",
-  PASSWORD_REJECTED: "The device didn't accept this password.",
-  ENOENT: "This folder doesn't exist on the device.",
-  EACCES: "Your account can't open this folder.",
-  ENOTDIR: "This is a file, not a folder.",
-  EINVAL: "Enter a full path, for example /srv/app.",
+const BY_CODE: Readonly<Record<string, StaticKey>> = {
+  SSH_MANAGEMENT_REQUIRED: "ssh.expired",
+  SSH_SELECTION_EXPIRED: "ssh.selectionExpired",
+  SSH_DISCONNECTED: "ssh.disconnected",
+  BUSY: "ssh.busy",
+  TIMEOUT: "ssh.timeout",
+  DISCONNECTED: "ssh.lost",
+  INVALID_SSH_REQUEST: "ssh.invalid",
+  MISMATCH: "ssh.mismatch",
+  UNVERIFIED: "ssh.unverified",
+  PASSWORD_REQUIRED: "ssh.passwordRequired",
+  PASSWORD_REJECTED: "ssh.rejected",
+  ENOENT: "ssh.noFolder",
+  EACCES: "ssh.denied",
+  ENOTDIR: "ssh.notDirectory",
+  EINVAL: "ssh.absolute",
 };
 
-const PREPARE_HOST =
-  "Reinstall ohbaby there, or run pnpm exec:prepare in a source checkout, then try again.";
-
 /** The host lacks its own copy of ohbaby-exec; the device is not at fault. */
-const HOST_PACKAGE: Readonly<Record<string, string>> = {
-  EXEC_MANIFEST_INVALID: `The ohbaby-exec manifest is missing or invalid on the computer running ohbaby. ${PREPARE_HOST}`,
-  EXEC_TARGET_MISSING: `The ohbaby-exec package on the computer running ohbaby doesn't include this device's platform. ${PREPARE_HOST}`,
-  EXEC_BINARY_MISSING: `The ohbaby-exec program for this device's platform is missing on the computer running ohbaby. ${PREPARE_HOST}`,
+const HOST_PACKAGE: Readonly<Record<string, StaticKey>> = {
+  EXEC_MANIFEST_INVALID: "ssh.manifest",
+  EXEC_TARGET_MISSING: "ssh.platform",
+  EXEC_BINARY_MISSING: "ssh.binary",
   // Older hosts use one code for all three.
-  MISSING_PACKAGE: `ohbaby-exec is missing or incomplete on the computer running ohbaby. ${PREPARE_HOST}`,
+  MISSING_PACKAGE: "ssh.package",
 };
 
 /** How a device is written: the port only when the user set one. */
@@ -51,7 +47,8 @@ export function sshErrorText(error: unknown): string {
       error.stage === "deploy" && error.code !== undefined
         ? HOST_PACKAGE[error.code]
         : undefined;
-    if (hostPackage !== undefined) return hostPackage;
+    if (hostPackage !== undefined)
+      return t(hostPackage) + " " + t("ssh.prepare");
     // Past the login, the host sets up its helper on the device.
     if (
       error.stage !== undefined &&
@@ -59,11 +56,14 @@ export function sshErrorText(error: unknown): string {
       error.code !== "TIMEOUT" &&
       error.code !== "DISCONNECTED"
     )
-      return `Logged in, but this device couldn't be set up for ohbaby (${error.stage}: ${error.code ?? "FAILED"}).`;
+      return t("ssh.setupFailed", {
+        stage: error.stage,
+        code: error.code ?? "FAILED",
+      });
     if (error.stage === "login" && error.code === "FAILED")
-      return "Couldn't log in. Check the address and your SSH key or password. If you changed this device's host key, check its record in known_hosts too.";
+      return t("ssh.loginFailed");
     const known = error.code === undefined ? undefined : BY_CODE[error.code];
-    if (known !== undefined) return known;
+    if (known !== undefined) return t(known);
   }
   return readableError(error instanceof Error ? error.message : String(error));
 }
@@ -89,7 +89,7 @@ export interface PathCrumb {
  * it continues from the filesystem root.
  */
 export function remoteCrumbs(directory: string, home: string): PathCrumb[] {
-  const crumbs: PathCrumb[] = [{ label: "Home", directory: home }];
+  const crumbs: PathCrumb[] = [{ label: t("ssh.home"), directory: home }];
   if (directory === home) return crumbs;
   const separator = /^[a-z]:\\/iu.test(directory) ? "\\" : "/";
   const inside = directory.startsWith(

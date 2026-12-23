@@ -1,3 +1,4 @@
+import { t } from "../i18n/index.js";
 import type {
   UiGlobalSession,
   UiGlobalSessionPage,
@@ -221,7 +222,7 @@ export class GlobalLayer {
     const settle = this.beginWrite();
     try {
       const result = await this.http.ssh(input);
-      if (result.kind !== "session") throw new Error("Unexpected SSH reply");
+      if (result.kind !== "session") throw new Error(t("ssh.unexpected"));
       this.catalog.upsertSession(result.session);
       return result.session;
     } finally {

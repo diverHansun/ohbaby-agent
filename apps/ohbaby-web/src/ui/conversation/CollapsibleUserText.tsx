@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import {
   useEffect,
   useId,
@@ -24,6 +25,7 @@ export function CollapsibleUserText(props: {
   /** Markdown (From parent) cannot be cut by line; it folds by height. */
   readonly rich?: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const id = useId();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -68,7 +70,7 @@ export function CollapsibleUserText(props: {
             setExpanded((current) => !current);
           }}
         >
-          {expanded ? "Show less" : "Show more"}
+          {expanded ? t("composer.less") : t("conversation.more")}
           {expanded ? (
             <ChevronUp size={12} aria-hidden="true" />
           ) : (

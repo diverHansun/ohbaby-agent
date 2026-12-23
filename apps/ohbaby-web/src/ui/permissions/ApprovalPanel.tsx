@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiPermissionChoice, UiPermissionRequest } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -87,6 +88,7 @@ export function ApprovalPanel(props: {
     readonly onStop: () => void;
   };
 }): ReactElement | null {
+  const { t } = useI18n();
   const titleId = useId();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -110,7 +112,7 @@ export function ApprovalPanel(props: {
       <div className="ohb-permission-sync" role="status">
         {props.error}
         <button onClick={props.onRetry} type="button">
-          Retry approvals
+          {t("approval.retry")}
         </button>
       </div>
     ) : null;
@@ -139,7 +141,7 @@ export function ApprovalPanel(props: {
   };
   // Only whether a subagent asks; its name and role stay in the subagent view.
   const fromRoot = request.sessionId === request.rootSessionId;
-  const source = fromRoot ? "Main agent" : "Sub agent";
+  const source = fromRoot ? t("approval.main") : t("approval.sub");
   return (
     <div className="ohb-approval-layer">
       <section
@@ -172,12 +174,16 @@ export function ApprovalPanel(props: {
             <ShieldQuestion aria-hidden="true" size={14} />
           )}
           <span className="ohb-approval-source">
-            {command ? "Terminal" : "Permission"} · {source}
+            {command ? t("approval.terminal") : t("approval.permission")} ·{" "}
+            {source}
           </span>
           {multiple ? (
-            <nav className="ohb-approval-pager" aria-label="Pending approvals">
+            <nav
+              className="ohb-approval-pager"
+              aria-label={t("approval.pending")}
+            >
               <IconButton
-                label="Previous approval"
+                label={t("approval.prev")}
                 disabled={responding || selectedIndex === 0}
                 onClick={() => {
                   setSelectedId(props.permissions[selectedIndex - 1].id);
@@ -189,7 +195,7 @@ export function ApprovalPanel(props: {
                 {selectedIndex + 1} / {props.permissions.length}
               </span>
               <IconButton
-                label="Next approval"
+                label={t("approval.next")}
                 disabled={
                   responding || selectedIndex === props.permissions.length - 1
                 }
@@ -206,7 +212,7 @@ export function ApprovalPanel(props: {
               aria-busy={props.stop.label !== undefined}
               className="ohb-approval-stop"
               disabled={props.stop.label !== undefined || !props.stop.canStop}
-              label={props.stop.label ?? "Stop run"}
+              label={props.stop.label ?? t("composer.stop")}
               onClick={props.stop.onStop}
             >
               {props.stop.label ? (
@@ -221,7 +227,7 @@ export function ApprovalPanel(props: {
             </IconButton>
           ) : null}
           <IconButton
-            label={collapsed ? "Expand approval" : "Collapse approval"}
+            label={collapsed ? t("approval.expand") : t("approval.collapse")}
             aria-expanded={!collapsed}
             onClick={() => {
               setCollapsed((value) => !value);
@@ -236,7 +242,7 @@ export function ApprovalPanel(props: {
         </header>
         <h2 id={titleId} ref={heading} tabIndex={-1}>
           {command
-            ? (request.commandDescription ?? "Run this command?")
+            ? (request.commandDescription ?? t("approval.run"))
             : request.title}
         </h2>
         {collapsed ? null : (
@@ -257,10 +263,10 @@ export function ApprovalPanel(props: {
             ) : null}
             {props.syncing || props.error ? (
               <div className="ohb-approval-status" role="status">
-                {props.syncing ? "Synchronizing approvals…" : props.error}
+                {props.syncing ? t("approval.sync") : props.error}
                 {props.error ? (
                   <button onClick={props.onRetry} type="button">
-                    Retry approvals
+                    {t("approval.retry")}
                   </button>
                 ) : null}
               </div>
@@ -283,12 +289,18 @@ export function ApprovalPanel(props: {
                   }}
                   title={
                     choice.id === "allow_always"
-                      ? "Don't ask again for matching requests in this session (including subagents)"
+                      ? t("approval.scope")
                       : undefined
                   }
                   type="button"
                 >
-                  {choice.label}
+                  {choice.id === "allow_once" && choice.intent === "allow"
+                    ? t("approval.once")
+                    : choice.id === "allow_always" && choice.intent === "allow"
+                      ? t("approval.always")
+                      : choice.id === "reject" && choice.intent === "deny"
+                        ? t("approval.reject")
+                        : choice.label}
                   {choice === reject || choice === primary ? (
                     <kbd className="ohb-perm-kbd" aria-hidden="true">
                       {choice === reject ? "Esc" : `${MOD_KEY}↵`}

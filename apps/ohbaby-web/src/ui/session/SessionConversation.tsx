@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   getUnconsumedSteers,
   type UiBackendClient,
@@ -244,7 +245,7 @@ export function SessionConversation(props: {
                   className="ohb-banner-action"
                   onClick={props.onLatest}
                 >
-                  Back to latest
+                  {t("session.latest")}
                 </button>
               ) : (
                 <CommandNoticeList

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiPromptImage, UiReasoningConfig } from "ohbaby-sdk";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -261,10 +262,12 @@ export function usePromptSubmission(input: {
             : { sessionId: submittedSessionId }),
         });
         if (receipt.steer?.status === "error" && isCurrentSubmission()) {
-          setActionError(`Accepted in queue · ${receipt.steer.error.message}`);
+          setActionError(
+            t("session.acceptedQueue", { reason: receipt.steer.error.message }),
+          );
         }
         if (receipt.clientRequestId !== requestId) {
-          throw new Error("Prompt receipt did not match this submission");
+          throw new Error(t("session.mismatch"));
         }
         if (followOnReceipt && isCurrentSubmission()) onSend();
         let receiptSelection = submittingSelection;
@@ -287,9 +290,10 @@ export function usePromptSubmission(input: {
               runtime.getSelectionGeneration() === receiptSelection
             )
               setActionError(
-                `Prompt accepted, but the session could not be opened: ${
-                  error instanceof Error ? error.message : String(error)
-                }`,
+                t("session.acceptedError", {
+                  reason:
+                    error instanceof Error ? error.message : String(error),
+                }),
               );
           });
         }

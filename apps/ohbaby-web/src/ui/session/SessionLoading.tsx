@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import { LycheeMark } from "../shared/LycheeMark.js";
 
@@ -12,7 +13,7 @@ export function SessionLoading(): ReactElement {
       <span className="ohb-session-loading-mark" aria-hidden="true">
         <LycheeMark size={48} />
       </span>
-      <span className="ohb-visually-hidden">Loading conversation…</span>
+      <span className="ohb-visually-hidden">{t("session.loading")}</span>
     </div>
   );
 }

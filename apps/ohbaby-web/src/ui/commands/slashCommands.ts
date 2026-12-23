@@ -1,3 +1,4 @@
+import { getLocale, t } from "../../i18n/index.js";
 import { statusSettingsRows } from "../../api/daemon/status-settings.js";
 import type { UiContextWindowUsage, UiPromptCacheUsage } from "ohbaby-sdk";
 import {
@@ -27,14 +28,17 @@ export interface CommandResultModel {
   readonly variant: "help" | "mcps" | "skills" | "status";
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  setup: "Setup",
-  skill: "Tools",
-  skills: "Tools",
-  session: "Session",
-  system: "System",
-  tools: "Tools",
-};
+const CATEGORY_LABELS: ReadonlyMap<
+  string,
+  "commands.setup" | "commands.tools" | "commands.session" | "commands.system"
+> = new Map([
+  ["setup", "commands.setup"],
+  ["skill", "commands.tools"],
+  ["skills", "commands.tools"],
+  ["session", "commands.session"],
+  ["system", "commands.system"],
+  ["tools", "commands.tools"],
+] as const);
 
 const CATEGORY_ORDER: Record<string, number> = {
   setup: 10,
@@ -86,12 +90,31 @@ export function createSlashPaletteItems(
       argsHint: command.argsHint ?? "",
       categoryLabel,
       command,
-      description: command.description,
+      description:
+        command.executionKind === "skill"
+          ? command.description
+          : builtinDescription(command.id, command.description),
       executionKind: command.executionKind,
       label: slashCommandLabel(command),
       showCategory,
     };
   });
+}
+
+/** Only built-in help text has a local equivalent. Keep runtime descriptions intact. */
+export function builtinDescription(id: unknown, original: string): string {
+  if (getLocale() === "en") return original;
+  switch (id) {
+    case "status":
+    case "help":
+    case "skills":
+    case "mcps":
+    case "compact":
+    case "goal":
+      return t(`commands.desc.${id}`);
+    default:
+      return original;
+  }
 }
 
 /** Overlays, web-safe passthroughs and skills; never other TUI commands. */
@@ -141,13 +164,13 @@ export function createCommandResultModel(
     notice.output?.kind === "data" ? notice.output.subject : notice.commandId
   ) {
     case "help":
-      return commandResultModel(notice, "Help", "help");
+      return commandResultModel(notice, t("commands.help"), "help");
     case "mcps":
-      return commandResultModel(notice, "MCP servers", "mcps");
+      return commandResultModel(notice, t("commands.servers"), "mcps");
     case "skills":
       return commandResultModel(notice, "Skills", "skills");
     case "status":
-      return commandResultModel(notice, "Status", "status");
+      return commandResultModel(notice, t("commands.status"), "status");
     default:
       return null;
   }
@@ -185,10 +208,37 @@ export interface CommandStatusHeader {
   readonly connectionKind: string;
 }
 
+// State codes are stable. Keep unfamiliar codes from a newer daemon intact.
+function statusValue(value: string): string {
+  if (getLocale() === "en") return value;
+  switch (value) {
+    case "idle":
+      return t("commands.idle");
+    case "running":
+      return t("run.running");
+    case "waiting-for-permission":
+      return t("run.waiting");
+    case "connecting":
+      return t("shell.connecting");
+    case "reconnecting":
+      return t("shell.reconnecting");
+    case "resyncing":
+      return t("shell.syncing");
+    case "disconnected":
+      return t("shell.disconnected");
+    default:
+      return value;
+  }
+}
+
 export function statusRows(
   data: Record<string, unknown> | null,
   header: CommandStatusHeader,
-): readonly { readonly label: string; readonly value: string }[] {
+): readonly {
+  readonly label: string;
+  readonly value: string;
+  readonly isContext?: boolean;
+}[] {
   const contextWindow = isRecord(data?.contextWindow)
     ? data.contextWindow
     : undefined;
@@ -196,37 +246,46 @@ export function statusRows(
   const promptCacheUsage = statusPromptCacheUsage(data);
   const rows = [
     {
-      label: "session",
-      value: stringValue(data?.sessionId) ?? "Draft",
+      label: t("commands.label.session"),
+      value: stringValue(data?.sessionId) ?? t("commands.draft"),
     },
     {
-      label: "model",
+      label: t("commands.label.model"),
       value:
         stringValue(model?.model) ??
         stringValue(model?.modelId) ??
         header.modelLabel,
     },
     {
-      label: "context",
+      label: t("commands.label.context"),
+      isContext: true,
       value:
         formatContextWindow(contextWindow) ??
-        (header.contextLabel === "0 / 0" ? "pending" : header.contextLabel),
+        (header.contextLabel === "0 / 0"
+          ? t("commands.pending")
+          : header.contextLabel),
     },
     ...(promptCacheUsage === null
       ? []
       : [
           {
-            label: "cache",
+            label: t("commands.label.cache"),
             value: formatPromptCacheUsage(promptCacheUsage),
           },
         ]),
-    { label: "connection", value: header.connectionKind },
+    {
+      label: t("commands.label.connection"),
+      value: statusValue(header.connectionKind),
+    },
     ...statusSettingsRows(data),
     {
-      label: "working dir",
-      value: stringValue(data?.projectRoot) ?? "unknown",
+      label: t("commands.workingDir"),
+      value: stringValue(data?.projectRoot) ?? t("commands.unknown"),
     },
-    { label: "status", value: stringValue(data?.status) ?? "idle" },
+    {
+      label: t("commands.label.status"),
+      value: statusValue(stringValue(data?.status) ?? "idle"),
+    },
   ];
   return rows.filter((row) => row.value.length > 0);
 }
@@ -374,7 +433,7 @@ function compareSlashCommands(
 }
 
 function categoryLabelForCommand(command: UiWebCommandSpec): string {
-  return CATEGORY_LABELS[command.category] ?? "Command";
+  return t(CATEGORY_LABELS.get(command.category) ?? "commands.command");
 }
 
 function categoryOrderForCommand(command: UiWebCommandSpec): number {
@@ -392,16 +451,25 @@ function formatContextWindow(
 }
 
 function formatPromptCacheUsage(usage: StatusPromptCacheUsage): string {
-  return `last request ${formatShare(usage.latestCacheReadShare)} · session ${formatShare(
-    usage.cacheReadShare,
-  )}`;
+  return t("commands.cacheUsage", {
+    latest: formatShare(usage.latestCacheReadShare),
+    total: formatShare(usage.cacheReadShare),
+  });
 }
 
 function formatShare(share: number | null): string {
-  return share === null ? "—" : `${String(Math.round(share * 100))}%`;
+  return share === null
+    ? "—"
+    : share.toLocaleString(getLocale(), { style: "percent" });
 }
 
 function compactNumber(value: number): string {
+  if (getLocale() !== "en") {
+    return value.toLocaleString(getLocale(), {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    });
+  }
   if (value >= 1_000_000) {
     return `${String(Math.round(value / 100_000) / 10)}m`;
   }

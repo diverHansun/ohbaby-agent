@@ -1,3 +1,4 @@
+import { t } from "../i18n/index.js";
 import {
   type SubmitPromptOptions,
   globalSessionRequestDirectory,
@@ -229,7 +230,7 @@ function createClientInvocationId(): string {
 /** A pending move's owner could not be looked up: retry rather than guess. */
 class ChatOwnerUnknownError extends Error {
   constructor(cause: unknown) {
-    super("Couldn't find where this chat is running. Open it again to retry.", {
+    super(t("client.find"), {
       cause,
     });
   }
@@ -237,12 +238,9 @@ class ChatOwnerUnknownError extends Error {
 
 class RunningChatConnectionError extends Error {
   constructor(cause: unknown) {
-    super(
-      "Couldn't connect to the workspace running this chat. Open it again to retry.",
-      {
-        cause,
-      },
-    );
+    super(t("client.connect"), {
+      cause,
+    });
   }
 }
 
@@ -391,7 +389,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     options?: SubmitPromptOptions,
   ): Promise<UiPromptReceipt> {
     if (this.instance.selection !== generation)
-      throw new Error("Selected session changed before submission");
+      throw new Error(t("client.changed"));
     const initialWorkspaces =
       options?.sessionId === undefined
         ? (options?.initialWorkspaces ?? this.initialWorkspaces())
@@ -415,7 +413,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         // The running turn keeps its stream, approvals and Stop (02 §3.2).
         if (this.turnInProgress(sessionId))
           throw new Error(
-            `This chat moves to ${workspaceName(target)} after the current turn. Send again when it finishes.`,
+            t("client.move", { workspace: workspaceName(target) }),
             { cause: error },
           );
         await this.instance.followMove(sessionId, target, generation);
@@ -458,9 +456,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       this.boundSessionId() === null &&
       hasUnknownDraft(this.store.getSnapshot())
     )
-      throw new Error(
-        "Check the pending submission before changing workspaces.",
-      );
+      throw new Error(t("client.pending"));
   }
 
   async saveDraftWorkspaces(selection: UiWorkspaceSelection): Promise<void> {
@@ -527,7 +523,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       this.draft.getSnapshot().remote !== remote ||
       this.boundSessionId() !== null
     )
-      throw new Error("The chat or device changed. Send the message again.");
+      throw new Error(t("client.changedDevice"));
   }
 
   private async confirmFolders(
@@ -635,7 +631,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   private askForLogin(remote: RemoteDraft): never {
     this.draft.setRemote({ ...remote, loginNeeded: true });
-    throw new Error(`Log in to ${remote.label}, then send the message again.`);
+    throw new Error(t("client.login", { device: remote.label }));
   }
 
   /** Cancels host operations the draft let go of, whatever the reason. */
@@ -673,7 +669,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     const directory = this.draftDirectory();
     if (directory === null) {
       this.draft.restore(previous);
-      throw new Error("The default directory is not available yet");
+      throw new Error(t("client.unavailableDirectory"));
     }
     const opening = this.instance.openDraft(directory);
     const generation = this.instance.selection;
@@ -702,7 +698,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       directory ??
       this.requestDirectory(sessionId) ??
       this.instance.directory;
-    if (target === null) throw new Error("No workspace is selected");
+    if (target === null) throw new Error(t("client.noWorkspace"));
     try {
       await this.instance.openSession(sessionId, target, selection);
     } catch (error) {
@@ -717,7 +713,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   async selectSession(sessionId: string): Promise<void> {
     const directory = this.instance.directory;
-    if (directory === null) throw new Error("No workspace is selected");
+    if (directory === null) throw new Error(t("client.noWorkspace"));
     const selection = this.instance.beginUserSelection();
     await this.instance.openSession(sessionId, directory, selection);
   }
@@ -752,7 +748,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         isDaemonRequestError(error) &&
         error.code === SESSION_RUNNING_ERROR_CODE
       )
-        throw new Error("Stop the chat before archiving.", { cause: error });
+        throw new Error(t("client.archive"), { cause: error });
       throw error;
     }
     settle();
@@ -773,10 +769,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         isDaemonRequestError(error) &&
         error.code === SESSION_RUNNING_ERROR_CODE
       )
-        throw new Error(
-          "Stop the chat and its running tasks before deleting.",
-          { cause: error },
-        );
+        throw new Error(t("client.delete"), { cause: error });
       throw error;
     }
     // Only if the user has not opened something else meanwhile.
@@ -956,7 +949,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   async openSideChat(mainSessionId: string): Promise<SideChatEntry> {
     const client = this.instance.requireClient();
     const workingDirectory = this.instance.directory;
-    if (workingDirectory === null) throw new Error("No workspace is selected");
+    if (workingDirectory === null) throw new Error(t("client.noWorkspace"));
     const opened = await client.openSideChat({ mainSessionId });
     return { ...opened, workingDirectory };
   }
@@ -1026,7 +1019,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       (sessionId === undefined &&
         this.draft.getSnapshot().remote !== originalRemote)
     )
-      throw new Error("Selected session changed before command submission");
+      throw new Error(t("client.changedCommand"));
     const resolved = resolveSlashCommand(
       catalog,
       parseSlashCommandInput(input.text),
@@ -1042,7 +1035,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
       webCommand?.executionKind === "overlay" &&
       input.allowOverlay !== true
     ) {
-      throw new Error(`Command "${input.text}" must be opened from the UI`);
+      throw new Error(t("client.openUi", { command: input.text }));
     }
     if (resolved.command.id === "new" || resolved.command.id === "resume") {
       this.instance.beginUserSelection();
@@ -1056,7 +1049,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
     const skill = resolved.command.id.startsWith("skill.");
     const send = (): Promise<UiCommandCompletion> => {
       if (skill && draftWorkspaces?.ssh && changed())
-        throw new Error("Selected session changed before command submission");
+        throw new Error(t("client.changedCommand"));
       // An SSH draft's confirmations may have been renewed just before this.
       const initialWorkspaces = !skill
         ? undefined
@@ -1495,7 +1488,7 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   private sessionDirectory(sessionId: string): string {
     const directory =
       this.requestDirectory(sessionId) ?? this.instance.directory;
-    if (directory === null) throw new Error("No workspace is selected");
+    if (directory === null) throw new Error(t("client.noWorkspace"));
     return directory;
   }
 

@@ -1,3 +1,4 @@
+import { t } from "../i18n/index.js";
 import {
   compareUiMessages,
   isPromptPending,
@@ -306,14 +307,11 @@ export function createOhbabyWebStore(): OhbabyWebStore {
   return {
     beginCommand(invocation, overlay = false): void {
       if (commands.has(invocation.clientInvocationId))
-        throw new Error("Command is already pending");
-      if (commands.size >= 128) throw new Error("Too many pending commands");
+        throw new Error(t("client.already"));
+      if (commands.size >= 128) throw new Error(t("client.limit"));
       const id = invocation.clientInvocationId;
       const timer = setTimeout(() => {
-        commandError(
-          id,
-          "Command result is unconfirmed. Check its effects before running it again.",
-        );
+        commandError(id, t("client.unconfirmed"));
         releaseCommand(id);
         publish(snapshot);
       }, 60_000);

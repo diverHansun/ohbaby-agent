@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiSshConnection, UiSshTarget } from "ohbaby-sdk";
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
 import type { SshApi } from "../../runtime/index.js";
@@ -48,13 +49,13 @@ export function SshConnectionDialog(props: {
   const target = (): UiSshTarget | undefined => {
     const name = host.trim();
     if (name === "") {
-      setError("Enter a host.");
+      setError(t("ssh.enterHost"));
       return undefined;
     }
     if (port.trim() === "") return { host: name };
     const number = Number(port.trim());
     if (!Number.isInteger(number) || number < 1 || number > 65535) {
-      setError("Enter a port between 1 and 65535.");
+      setError(t("ssh.enterPort"));
       return undefined;
     }
     return { host: name, port: number };
@@ -91,8 +92,7 @@ export function SshConnectionDialog(props: {
         ...(connection ? { id: connection.id } : {}),
         ...value,
       });
-      if (result.kind !== "connections")
-        throw new Error("Unexpected SSH reply");
+      if (result.kind !== "connections") throw new Error(t("ssh.unexpected"));
       setPassword("");
       props.onSaved({
         connections: result.connections,
@@ -113,24 +113,24 @@ export function SshConnectionDialog(props: {
   return (
     <ConfirmDialog
       form
-      title={connection ? "Edit SSH connection" : "Add SSH connection"}
+      title={connection ? t("ssh.edit") : t("ssh.add")}
       busy={saving}
       error={
         error ?? (login.state.status === "failed" ? login.state.message : null)
       }
       confirmLabel={
         asking
-          ? (step?.confirmLabel ?? "Continue")
+          ? (step?.confirmLabel ?? t("ssh.continue"))
           : connection
-            ? "Save"
-            : "Add"
+            ? t("common.save")
+            : t("common.add")
       }
       confirmDisabled={
         asking ? step?.confirmDisabled : testing || host.trim() === ""
       }
       {...(asking || testing
         ? {}
-        : { secondary: { label: "Test connection", onClick: test } })}
+        : { secondary: { label: t("ssh.test"), onClick: test } })}
       onConfirm={() => {
         if (asking) step?.onConfirm();
         else void save();
@@ -147,7 +147,7 @@ export function SshConnectionDialog(props: {
         <>
           <div className="ohb-ssh-row">
             <div className="ohb-ssh-field">
-              <label htmlFor={`${id}-host`}>SSH host</label>
+              <label htmlFor={`${id}-host`}>{t("ssh.sshHost")}</label>
               <input
                 ref={hostRef}
                 id={`${id}-host`}
@@ -156,7 +156,7 @@ export function SshConnectionDialog(props: {
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="user@host or an alias"
+                placeholder={t("ssh.alias")}
                 disabled={saving}
                 value={host}
                 onChange={(event) => {
@@ -167,13 +167,13 @@ export function SshConnectionDialog(props: {
               />
             </div>
             <div className="ohb-ssh-field is-port">
-              <label htmlFor={`${id}-port`}>Port</label>
+              <label htmlFor={`${id}-port`}>{t("ssh.port")}</label>
               <input
                 id={`${id}-port`}
                 type="text"
                 inputMode="numeric"
                 autoComplete="off"
-                placeholder="Default"
+                placeholder={t("ssh.default")}
                 disabled={saving}
                 value={port}
                 onChange={(event) => {
@@ -187,7 +187,8 @@ export function SshConnectionDialog(props: {
           {props.passwordSupported ? (
             <div className="ohb-ssh-field">
               <label htmlFor={`${id}-password`}>
-                Password <span>Optional</span>
+                {t("ssh.password")}
+                <span>{t("ssh.optional")}</span>
               </label>
               <input
                 id={`${id}-password`}
@@ -202,15 +203,13 @@ export function SshConnectionDialog(props: {
                 }}
                 onKeyDown={submitOnEnter}
               />
-              <small id={`${id}-hint`}>
-                Not saved. Leave empty to use your SSH keys.
-              </small>
+              <small id={`${id}-hint`}>{t("ssh.keyHint")}</small>
             </div>
           ) : null}
           {testing ? (
             step?.body
           ) : account !== undefined ? (
-            <p role="status">Logged in as {account}.</p>
+            <p role="status">{t("ssh.account", { account })}</p>
           ) : null}
         </>
       )}

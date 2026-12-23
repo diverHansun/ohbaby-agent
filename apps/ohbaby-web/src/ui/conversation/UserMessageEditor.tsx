@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiWebCommandCatalog } from "ohbaby-sdk";
 import { LoaderCircle } from "lucide-react";
 import {
@@ -60,6 +61,7 @@ export function UserMessageEditor(props: {
   ) => Promise<EditSendResult>;
   readonly onCancel: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const [skill, setSkill] = useState(props.initialSkill);
   const [text, setText] = useState(props.initialText);
   const [sending, setSending] = useState(false);
@@ -115,7 +117,7 @@ export function UserMessageEditor(props: {
     <div className="ohb-message ohb-message-user">
       <form
         className="ohb-message-editor"
-        aria-label="Edit message"
+        aria-label={t("conversation.edit")}
         onSubmit={(event) => {
           event.preventDefault();
           send();
@@ -133,7 +135,7 @@ export function UserMessageEditor(props: {
         <SkillTokenField skillName={skill}>
           <textarea
             ref={textarea}
-            aria-label="Message"
+            aria-label={t("composer.message")}
             rows={1}
             value={text}
             readOnly={sending}
@@ -181,7 +183,7 @@ export function UserMessageEditor(props: {
             disabled={sending}
             onClick={props.onCancel}
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="submit"
@@ -196,7 +198,7 @@ export function UserMessageEditor(props: {
                 size={13}
               />
             ) : null}
-            Send
+            {t("conversation.send")}
           </button>
         </div>
       </form>

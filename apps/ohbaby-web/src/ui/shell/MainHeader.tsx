@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { PanelLeft, PanelRight } from "lucide-react";
 import type { ReactElement } from "react";
 import {
@@ -7,15 +8,6 @@ import {
 import { ContextUsageControl } from "../shared/ContextUsage.js";
 import { IconButton } from "../shared/IconButton.js";
 import { Spinner } from "../shared/Spinner.js";
-
-const CONNECTION_LABELS: Partial<
-  Record<HeaderModel["connectionKind"], string>
-> = {
-  connecting: "Connecting…",
-  reconnecting: "Reconnecting…",
-  resyncing: "Syncing…",
-  disconnected: "Disconnected",
-};
 
 /**
  * Top bar of the main area: sidebar toggle when the sidebar is closed,
@@ -36,12 +28,20 @@ export function MainHeader(props: {
   readonly sidePanelOpen?: boolean;
   readonly onOpenSidePanel?: () => void;
 }): ReactElement {
+  const CONNECTION_LABELS: Partial<
+    Record<HeaderModel["connectionKind"], string>
+  > = {
+    connecting: t("shell.connecting"),
+    reconnecting: t("shell.reconnecting"),
+    resyncing: t("shell.syncing"),
+    disconnected: t("shell.disconnected"),
+  };
   const abnormal =
     props.hasClient && isConnectionAbnormal(props.header.connectionKind);
   return (
     <header className="ohb-main-header">
       {props.sidebarOpen ? null : (
-        <IconButton label="Open sidebar" onClick={props.onOpenSidebar}>
+        <IconButton label={t("shell.sidebar")} onClick={props.onOpenSidebar}>
           <PanelLeft aria-hidden="true" size={15} />
         </IconButton>
       )}
@@ -73,7 +73,7 @@ export function MainHeader(props: {
         ) : null}
         {props.onOpenSidePanel && !props.sidePanelOpen ? (
           <IconButton
-            label="Open side panel"
+            label={t("shell.panel")}
             data-side-panel-toggle=""
             onClick={props.onOpenSidePanel}
           >

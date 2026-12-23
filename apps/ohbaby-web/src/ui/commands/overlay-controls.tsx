@@ -1,3 +1,4 @@
+import { getLocale } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 import { Spinner } from "../shared/Spinner.js";
 
@@ -55,5 +56,5 @@ export async function runOverlayAction(
 }
 
 export function formatTokenCount(value: number): string {
-  return new Intl.NumberFormat("en-US").format(value);
+  return new Intl.NumberFormat(getLocale()).format(value);
 }

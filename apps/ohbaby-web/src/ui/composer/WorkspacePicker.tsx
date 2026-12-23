@@ -1,3 +1,4 @@
+import { plural, useI18n } from "../../i18n/index.js";
 import { Folder } from "lucide-react";
 import type { UiWorkspaceSelection } from "ohbaby-sdk";
 import type { ReactElement } from "react";
@@ -9,23 +10,27 @@ export function WorkspacePicker(props: {
   readonly disabled?: boolean;
   readonly onEdit: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const value = props.selection?.workspaceDirectory ?? null;
   const more = props.selection?.additionalWorkspaceDirectories ?? [];
   const label = !props.selection
-    ? "Workspace"
+    ? t("composer.workspace")
     : value === null
-      ? "Choose workspaces"
+      ? t("composer.chooseWorkspace")
       : workspaceLabel(value);
   return (
     <button
       type="button"
       className="ohb-workspace-picker"
       aria-haspopup="dialog"
-      aria-label={`Workspace: ${label}${
+      aria-label={
         more.length === 0
-          ? ""
-          : `, ${String(more.length)} more ${more.length === 1 ? "folder" : "folders"}`
-      }`}
+          ? t("composer.workspaceName", { label })
+          : t(`composer.folder.${plural(more.length)}`, {
+              label,
+              count: more.length,
+            })
+      }
       title={value === null ? label : [value, ...more].join("\n")}
       disabled={props.disabled === true || props.selection === undefined}
       onClick={props.onEdit}

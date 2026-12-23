@@ -1,4 +1,4 @@
-import { SESSION_OCCUPIED_MESSAGE } from "ohbaby-sdk";
+import { useI18n } from "../../i18n/index.js";
 import type { ReactElement } from "react";
 
 /**
@@ -10,6 +10,7 @@ export function OccupiedStrip(props: {
   readonly occupied: boolean;
   readonly nudge: number;
 }): ReactElement | null {
+  const { t } = useI18n();
   if (!props.occupied) return null;
   return (
     <div className="ohb-occupied-strip" role="status">
@@ -18,7 +19,7 @@ export function OccupiedStrip(props: {
         key={props.nudge}
       >
         <span aria-hidden="true" className="ohb-occupied-strip-dot" />
-        <span>{SESSION_OCCUPIED_MESSAGE}</span>
+        <span>{t("session.occupied")}</span>
       </span>
     </div>
   );

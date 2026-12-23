@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { ChevronRight } from "lucide-react";
 import {
   type ReactElement,
@@ -66,11 +67,9 @@ export function ConnectionOverlay(props: {
         <span className="ohb-connection-overlay-mark" aria-hidden="true">
           <LycheeMark size={40} />
         </span>
-        <h1 id={titleId}>Disconnected</h1>
+        <h1 id={titleId}>{t("shell.disconnected")}</h1>
         <p id={bodyId}>
-          {restarted
-            ? "Your services restarted while this page was open. Refresh to continue."
-            : "Your services aren’t responding. Your work on this page is safe, and it will reconnect as soon as they’re back."}
+          {restarted ? t("shell.restarted") : t("shell.offline")}
         </p>
         <button
           type="button"
@@ -82,7 +81,7 @@ export function ConnectionOverlay(props: {
             else props.onReconnect();
           }}
         >
-          {restarted ? "Refresh" : "Reconnect now"}
+          {restarted ? t("shell.refresh") : t("shell.reconnect")}
           <ChevronRight size={15} aria-hidden="true" />
         </button>
       </div>

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { ArrowUp } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import {
@@ -34,8 +35,8 @@ export function DraftFallback(props: {
         <div className="ohb-composer-input">
           <div className="ohb-composer-text">
             <textarea
-              aria-label="Message"
-              placeholder="Describe a task"
+              aria-label={t("draft.message")}
+              placeholder={t("draft.task")}
               rows={2}
               value={text}
               onChange={(event) => {
@@ -52,8 +53,8 @@ export function DraftFallback(props: {
             <button
               type="button"
               className="ohb-send-button"
-              aria-label="Send message"
-              title="Send message"
+              aria-label={t("draft.send")}
+              title={t("draft.send")}
               disabled
             >
               <ArrowUp aria-hidden="true" size={15} />

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { initializeLanguage } from "../../i18n/index.js";
 import type { UiMessagePart, UiToolCall, UiToolResult } from "ohbaby-sdk";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -632,4 +633,43 @@ it("shows the short Auto-review denial only while collapsed", () => {
   expect(
     app.container.querySelector(".ohb-tool-output")?.textContent,
   ).toContain(reason);
+});
+
+it("localizes tool status but preserves detail headings and runtime data", () => {
+  localStorage.setItem("ohbaby.language", "zh-Hans");
+  initializeLanguage();
+  try {
+    const output = "Request rejected: Always allow";
+    const app = mountCard(toolCall({ status: "failed" }), {
+      callId: "call_bash",
+      output,
+      execution: {
+        phase: "ended",
+        createdAt: 1,
+        phaseStartedAt: 2,
+        outcome: "rejected",
+      },
+    });
+    const button = app.container.querySelector("button");
+    expect(button?.getAttribute("aria-label")).toContain("已拒绝");
+    act(() => button?.click());
+    expect(
+      Array.from(
+        app.container.querySelectorAll(".ohb-tool-details section > span"),
+        (node) => node.textContent,
+      ),
+    ).toEqual(["Execution", "Input", "Output"]);
+    expect(
+      app.container.querySelector(".ohb-tool-input pre")?.textContent,
+    ).toContain("sleep 10");
+    expect(
+      app.container.querySelector(".ohb-tool-output pre")?.textContent,
+    ).toBe(output);
+    expect(
+      app.container.querySelector(".ohb-tool-details pre")?.textContent,
+    ).toContain('"outcome": "rejected"');
+  } finally {
+    localStorage.removeItem("ohbaby.language");
+    initializeLanguage();
+  }
 });

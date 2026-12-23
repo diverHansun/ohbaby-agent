@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 /**
  * Post-render image enhancement for `MarkdownBlock` (A6, A7).
  *
@@ -172,7 +173,7 @@ export function enhanceImages(
         pending = Promise.resolve(loadImage(src, controller.signal));
       } catch (error: unknown) {
         pending = Promise.reject(
-          error instanceof Error ? error : new Error("Image load failed"),
+          error instanceof Error ? error : new Error(t("shared.imageFailed")),
         );
       }
       pending.then(

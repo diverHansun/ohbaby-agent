@@ -1,4 +1,6 @@
-import { sessionActionErrorText, type UiWorkspaceSelection } from "ohbaby-sdk";
+import { sessionActionErrorText } from "../shared/error-text.js";
+import { t, useI18n } from "../../i18n/index.js";
+import { type UiWorkspaceSelection } from "ohbaby-sdk";
 import {
   type ReactElement,
   useCallback,
@@ -77,6 +79,7 @@ const MAX_NOTICES = 3;
 export function AppController(props: {
   readonly runtime: OhbabyWebRuntime;
 }): ReactElement {
+  const { locale } = useI18n();
   const { runtime } = props;
   // Workspace changes can replace runtime.client; keep the shell subscribed.
   useSyncExternalStore(
@@ -89,7 +92,10 @@ export function AppController(props: {
     () => runtime.store.getSnapshot(),
     () => runtime.store.getSnapshot(),
   );
-  const view = useMemo(() => selectViewModel(storeSnapshot), [storeSnapshot]);
+  const view = useMemo(
+    () => selectViewModel(storeSnapshot),
+    [storeSnapshot, locale],
+  );
   const client = runtime.client;
   const [searchOpen, setSearchOpen] = useState(false);
   const [location, setLocation] = useState<SearchLocation>();
@@ -189,7 +195,7 @@ export function AppController(props: {
             error.status === 404 &&
             (!("code" in error) || error.code === undefined)
           ) {
-            throw new Error("Export is not supported by this backend.", {
+            throw new Error(t("shell.noExport"), {
               cause: error,
             });
           }
@@ -311,7 +317,7 @@ export function AppController(props: {
         }
       : draft.remote && { kind: "draft", remote: draft.remote };
   const localUnavailable = remoteOwner
-    ? `Not available for chats on ${remoteOwner.remote.label}`
+    ? t("shell.remote", { device: remoteOwner.remote.label })
     : undefined;
   const sshDialogs = useSshDialogs(runtime, draft.remote);
   const terminalDirectory = useCallback(
@@ -685,9 +691,8 @@ export function AppController(props: {
                   workspaceControl={workspaceControl}
                   reason={
                     workspaceActionCount > 0
-                      ? "Connecting…"
-                      : (storeSnapshot.error ??
-                        "The default directory is not available. Choose a workspace to start.")
+                      ? t("shell.connecting")
+                      : (storeSnapshot.error ?? t("shell.noDirectory"))
                   }
                 />
               )
@@ -746,9 +751,11 @@ export function AppController(props: {
                 <NoticeStack notices={notices} onDismiss={dismissNotice} />
                 {terminalTabs.confirmation ? (
                   <ConfirmDialog
-                    title="Close terminal?"
-                    description={`${terminalTabs.confirmation.process} is still running in this terminal. Closing it ends the program too.`}
-                    confirmLabel="Close"
+                    title={t("shell.closeTerminal")}
+                    description={t("shell.terminal", {
+                      process: terminalTabs.confirmation.process,
+                    })}
+                    confirmLabel={t("common.close")}
                     danger
                     onConfirm={() => {
                       const pending = terminalTabs.confirmation;

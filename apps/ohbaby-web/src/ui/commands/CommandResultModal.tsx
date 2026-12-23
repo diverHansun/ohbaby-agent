@@ -1,3 +1,4 @@
+import { getLocale, plural, useI18n, t } from "../../i18n/index.js";
 import { X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { ContextUsageDetails } from "../shared/ContextUsage.js";
 import { MarkdownBlock } from "../shared/MarkdownBlock.js";
 import { Spinner } from "../shared/Spinner.js";
 import {
+  builtinDescription,
   commandData,
   commandDataArray,
   createCommandResultModel,
@@ -22,6 +24,7 @@ export function CommandNoticeList(props: {
   readonly notices: readonly CommandNotice[];
   readonly onClose?: (id: string) => void;
 }): ReactElement | null {
+  const { t } = useI18n();
   const notices = props.notices.filter(
     (notice) => createCommandResultModel(notice) === null,
   );
@@ -41,8 +44,8 @@ export function CommandNoticeList(props: {
             {props.onClose ? (
               <button
                 type="button"
-                title="Dismiss command result"
-                aria-label="Dismiss command result"
+                title={t("commands.dismiss")}
+                aria-label={t("commands.dismiss")}
                 className="ohb-command-notice-close"
                 onClick={() => props.onClose?.(notice.id)}
               >
@@ -85,6 +88,7 @@ export function CommandResultModal(props: {
   /** Makes the skill the composer's token, with an empty request. */
   readonly onInsertSkill: (name: string) => void;
 }): ReactElement | null {
+  const { t } = useI18n();
   const model = createCommandResultModel(props.notice);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -122,10 +126,10 @@ export function CommandResultModal(props: {
         <header className="ohb-command-modal-header">
           <h2>{model.title}</h2>
           <button
-            aria-label="Close"
+            aria-label={t("common.close")}
             onClick={props.onClose}
             ref={closeButtonRef}
-            title="Close"
+            title={t("common.close")}
             type="button"
           >
             <X aria-hidden="true" size={16} />
@@ -133,7 +137,10 @@ export function CommandResultModal(props: {
         </header>
         {props.notice.kind === "running" ? (
           <div className="ohb-command-modal-loading">
-            <Spinner label={`Loading ${model.title}`} size={16} />
+            <Spinner
+              label={t("commands.loading", { title: model.title })}
+              size={16}
+            />
           </div>
         ) : props.notice.kind === "error" ? (
           <div className="ohb-command-modal-body" role="alert">
@@ -199,7 +206,7 @@ function StatusCommandResult(props: {
     <div className="ohb-command-modal-body">
       <div className="ohb-status-result">
         {statusRows(props.data, props.header).map((row) =>
-          row.label === "context" && usage ? (
+          row.isContext && usage ? (
             <div className="ohb-status-context-row" key={row.label}>
               <span>{row.label}</span>
               <ContextUsageDetails usage={usage} />
@@ -219,17 +226,18 @@ function StatusCommandResult(props: {
 function HelpCommandResult(props: {
   readonly data: Record<string, unknown> | null;
 }): ReactElement {
+  const { t } = useI18n();
   const commands = safeHelpCommands(props.data);
   return (
     <div className="ohb-command-modal-body ohb-help-result">
       <section>
-        <h3>Shortcuts</h3>
+        <h3>{t("commands.shortcuts")}</h3>
         {[
-          ["Double Esc", "Interrupt"],
-          ["Shift+Tab", "Cycle mode"],
-          ["Esc", "Close / Back"],
-          ["Tab", "Complete /cmd"],
-          ["↑ ↓", "Select command"],
+          [t("commands.double"), t("commands.interrupt")],
+          ["Shift+Tab", t("commands.cycle")],
+          ["Esc", t("commands.closeBack")],
+          ["Tab", t("commands.complete")],
+          ["↑ ↓", t("commands.select")],
         ].map(([key, label]) => (
           <div className="ohb-help-row" key={key}>
             <kbd>{key}</kbd>
@@ -238,20 +246,42 @@ function HelpCommandResult(props: {
         ))}
       </section>
       <section>
-        <h3>Commands</h3>
+        <h3>{t("commands.commands")}</h3>
         {commands.length > 0 ? (
           commands.map((command) => (
             <div className="ohb-help-command" key={String(command.id)}>
               <span>{formatCommandPath(command)}</span>
-              <span>{stringField(command, "description") ?? ""}</span>
+              <span>
+                {builtinDescription(
+                  command.id,
+                  stringField(command, "description") ?? "",
+                )}
+              </span>
             </div>
           ))
         ) : (
-          <pre>commands: none</pre>
+          <pre>{t("commands.none")}</pre>
         )}
       </section>
     </div>
   );
+}
+
+function mcpStatusLabel(status: string | undefined): string {
+  if (status === undefined) return t("commands.unknown");
+  if (getLocale() === "en") return status;
+  switch (status) {
+    case "connected":
+      return t("commands.connected");
+    case "disconnected":
+      return t("shell.disconnected");
+    case "disabled":
+      return t("commands.disabled");
+    case "failed":
+      return t("run.failed");
+    default:
+      return status;
+  }
 }
 
 function McpCommandResult(props: {
@@ -272,7 +302,7 @@ function McpCommandResult(props: {
               key={`${stringField(server, "name") ?? "server"}-${String(index)}`}
             >
               <strong>{stringField(server, "name") ?? "server"}</strong>
-              <small>{stringField(server, "status") ?? "unknown"}</small>
+              <small>{mcpStatusLabel(stringField(server, "status"))}</small>
               <em>{mcpServerMeta(server)}</em>
             </div>
           ) : null,
@@ -423,7 +453,7 @@ function mcpServerMeta(server: Record<string, unknown>): string {
   }
   const toolCount = server.toolCount;
   return typeof toolCount === "number"
-    ? `${String(toolCount)} ${toolCount === 1 ? "tool" : "tools"}`
+    ? t(`commands.tool.${plural(toolCount)}`, { count: toolCount })
     : "";
 }
 

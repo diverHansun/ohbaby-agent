@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type {
   CSSProperties,
@@ -361,8 +362,8 @@ export function Menu(props: {
             ref={filterRef}
             className="ohb-menu-filter"
             type="text"
-            aria-label="Filter"
-            placeholder="Filter…"
+            aria-label={t("shared.filter")}
+            placeholder={t("shared.filterHint")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -392,7 +393,7 @@ export function Menu(props: {
         </MenuLevelContext.Provider>
       )}
       {noMatches && props.filterable ? (
-        <p className="ohb-menu-empty">No matches</p>
+        <p className="ohb-menu-empty">{t("shared.noMatches")}</p>
       ) : null}
     </>
   );
@@ -436,7 +437,7 @@ export function Menu(props: {
               props.onClose(true);
             }}
           >
-            Cancel
+            {t("common.cancel")}
           </button>
         </>
       ) : (

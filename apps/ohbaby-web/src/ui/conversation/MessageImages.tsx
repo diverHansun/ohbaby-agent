@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiMessage, UiMessagePart } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +29,7 @@ export function MessageImages(props: {
   readonly messageId: string;
   readonly parts: readonly ImagePart[];
 }): ReactElement | null {
+  const { t } = useI18n();
   const load = useContext(ConversationPresentation).loadPromptImage;
   const [entries, setEntries] = useState<ReadonlyMap<string, Entry>>(
     () => new Map(),
@@ -110,7 +112,7 @@ export function MessageImages(props: {
     <PreviewableImageCards
       className="ohb-message-images"
       images={images}
-      label="Attached images"
+      label={t("conversation.images")}
       onRetry={(image) => {
         setEntries((current) => {
           const next = new Map(current);

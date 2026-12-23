@@ -1,3 +1,4 @@
+import { plural, t, useI18n } from "../../i18n/index.js";
 import { useRef, useState, type ReactElement } from "react";
 import type {
   UiBackendClient,
@@ -6,7 +7,9 @@ import type {
 } from "ohbaby-sdk";
 
 function steerStateLabel(state: UiUnconsumedSteer["state"]): string {
-  return state === "unconfirmed" ? "Processing unconfirmed" : "Not processed";
+  return state === "unconfirmed"
+    ? t("composer.unconfirmed")
+    : t("composer.unprocessed");
 }
 
 export function UnconsumedSteers(props: {
@@ -16,6 +19,7 @@ export function UnconsumedSteers(props: {
   /** Session scope: remounts only on session change, so pending retry ids survive collapse. */
   readonly scopeKey: string;
 }): ReactElement | null {
+  const { t } = useI18n();
   const count = props.inputs.length;
   if (count === 0) return null;
   const firstState = props.inputs[0].state;
@@ -30,12 +34,12 @@ export function UnconsumedSteers(props: {
     <details
       key={props.scopeKey}
       className="ohb-unsent-steer"
-      aria-label="Steer inputs needing recovery"
+      aria-label={t("composer.recover")}
     >
       <summary>
         <SteerChevronIcon />
         <span className="ohb-unsent-steer-count">
-          {String(count)} input{count === 1 ? "" : "s"} to review
+          {t(`composer.review.${plural(count)}`, { count })}
         </span>
         {summaryStateLabel ? (
           <span className="ohb-unsent-steer-state" role="status">
@@ -66,6 +70,7 @@ function RecoveryInput(props: {
   readonly resend: UiBackendClient["resendSteerInput"];
   readonly showState: boolean;
 }): ReactElement {
+  const { t } = useI18n();
   const attempt = useRef<UiResendSteerInput | undefined>(undefined);
   const [pending, setPending] = useState(false);
   const [resent, setResent] = useState(false);
@@ -75,7 +80,7 @@ function RecoveryInput(props: {
         <pre
           className="ohb-steer-recovery-text"
           tabIndex={0}
-          aria-label="Original steer text"
+          aria-label={t("composer.original")}
         >
           {props.input.text}
         </pre>
@@ -90,7 +95,10 @@ function RecoveryInput(props: {
         aria-busy={pending || undefined}
         className="ohb-steer-recovery-resend"
         disabled={props.disabled || pending}
-        aria-label={`Resend steer ${String(props.index + 1)}: ${props.input.text.slice(0, 80)}`}
+        aria-label={t("composer.resendLabel", {
+          index: props.index + 1,
+          text: props.input.text.slice(0, 80),
+        })}
         onClick={() => {
           const input = attempt.current ?? {
             inputId: props.input.inputId,
@@ -116,7 +124,11 @@ function RecoveryInput(props: {
       >
         <SteerResendIcon />
         <span>
-          {pending ? "Resending…" : resent ? "Resend again" : "Resend"}
+          {pending
+            ? t("composer.resending")
+            : resent
+              ? t("composer.resendAgain")
+              : t("composer.resend")}
         </span>
       </button>
     </div>

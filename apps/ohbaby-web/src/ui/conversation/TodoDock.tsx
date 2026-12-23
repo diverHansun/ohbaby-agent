@@ -1,3 +1,4 @@
+import { useI18n, t } from "../../i18n/index.js";
 import { Check, ChevronDown } from "lucide-react";
 import type { UiSessionTodoList, UiTodoStatus } from "ohbaby-sdk";
 import type { ReactElement } from "react";
@@ -9,6 +10,7 @@ type TodoItem = UiSessionTodoList["todos"][number];
 export function TodoDock(props: {
   readonly todoList: UiSessionTodoList | null;
 }): ReactElement | null {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
   const listRef = useRef<HTMLDivElement>(null);
   const firstActiveIndex =
@@ -48,7 +50,7 @@ export function TodoDock(props: {
 
   return (
     <section
-      aria-label="Todo list"
+      aria-label={t("conversation.todo")}
       className={`ohb-todo-dock ${expanded ? "ohb-todo-dock-expanded" : "ohb-todo-dock-collapsed"}`}
     >
       <header>
@@ -59,12 +61,19 @@ export function TodoDock(props: {
           onClick={() => {
             setExpanded((current) => !current);
           }}
-          title={expanded ? "Collapse todo list" : "Expand todo list"}
+          title={
+            expanded
+              ? t("conversation.collapseTodo")
+              : t("conversation.expandTodo")
+          }
           type="button"
         >
-          <span className="ohb-todo-title">Tasks</span>
+          <span className="ohb-todo-title">{t("conversation.tasks")}</span>
           <span className="ohb-todo-progress">
-            {String(completedCount)}/{String(todos.length)} completed
+            {t("conversation.progress", {
+              completed: completedCount,
+              total: todos.length,
+            })}
           </span>
           <ChevronDown
             aria-hidden="true"
@@ -75,7 +84,7 @@ export function TodoDock(props: {
       </header>
       {expanded ? (
         <div
-          aria-label="Todo items"
+          aria-label={t("conversation.items")}
           className="ohb-todo-items"
           id="ohb-todo-items"
           ref={listRef}
@@ -91,7 +100,7 @@ export function TodoDock(props: {
         </div>
       ) : (
         <div
-          aria-label="Current todo"
+          aria-label={t("conversation.current")}
           className="ohb-todo-preview"
           id="ohb-todo-items"
           role="list"
@@ -109,12 +118,13 @@ function TodoDockItem(props: {
   readonly todo: TodoItem;
   readonly moreInProgress?: number;
 }): ReactElement {
+  const { t } = useI18n();
   const more = props.moreInProgress ?? 0;
   const label = `${todoStatusLabel(props.todo.status)}: ${props.todo.content}`;
   return (
     <div
       aria-label={
-        more > 0 ? `${label}, ${String(more)} more in progress` : label
+        more > 0 ? t("conversation.additional", { label, count: more }) : label
       }
       className={`ohb-todo-item ohb-todo-${props.todo.status}`}
       role="listitem"
@@ -158,10 +168,10 @@ function selectTodoDockPreview(
 function todoStatusLabel(status: UiTodoStatus): string {
   switch (status) {
     case "pending":
-      return "Pending";
+      return t("conversation.pending");
     case "in_progress":
-      return "In progress";
+      return t("conversation.inProgress");
     case "completed":
-      return "Completed";
+      return t("conversation.completed");
   }
 }

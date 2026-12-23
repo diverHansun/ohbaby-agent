@@ -804,6 +804,11 @@ details.ohb-unsent-steer[open] > summary .ohb-unsent-steer-chevron {
     padding: 5px 7px 11px 10px;
   }
 
+  .ohb-slash-row .ohb-slash-description {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
   .ohb-slash-selected .ohb-slash-args,
   .ohb-slash-hint {
     display: none;

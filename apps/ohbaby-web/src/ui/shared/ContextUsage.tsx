@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { ChevronRight, X } from "lucide-react";
 import type {
   UiContextOccupancyComposition,
@@ -67,10 +68,12 @@ export function ContextUsageControl(props: {
     ? clamp01(usage.contextWindowRatio) * circumference
     : null;
   const ariaLabel = usage
-    ? `${String(percent)} context used, approximately ${formatTokens(
-        usage.currentTokens,
-      )} of ${formatTokens(usage.contextWindowTokens)} tokens`
-    : "Context usage unavailable";
+    ? t("context.aria", {
+        percent: String(percent),
+        used: formatTokens(usage.currentTokens),
+        total: formatTokens(usage.contextWindowTokens),
+      })
+    : t("context.unavailable");
 
   return (
     <div
@@ -107,28 +110,30 @@ export function ContextUsageControl(props: {
         <div className="ohb-context-tooltip" id={tooltipId} role="tooltip">
           {usage ? (
             <>
-              <strong>{percent} context used</strong>
+              <strong>
+                {t("context.percent", { percent: String(percent) })}
+              </strong>
               <span>
                 ~{formatTokens(usage.currentTokens)} /{" "}
-                {formatTokens(usage.contextWindowTokens)} tokens
+                {formatTokens(usage.contextWindowTokens)} {t("context.tokens")}
               </span>
             </>
           ) : (
-            <strong>Context usage unavailable</strong>
+            <strong>{t("context.unavailable")}</strong>
           )}
         </div>
       ) : null}
       {open ? (
         <div
-          aria-label="Context Usage"
+          aria-label={t("context.title")}
           className="ohb-context-popover"
           id={dialogId}
           role="dialog"
         >
           <div className="ohb-context-popover-header">
-            <h2>Context Usage</h2>
+            <h2>{t("context.title")}</h2>
             <button
-              aria-label="Close context usage"
+              aria-label={t("context.close")}
               onClick={() => {
                 setOpen(false);
               }}
@@ -140,9 +145,7 @@ export function ContextUsageControl(props: {
           {usage ? (
             <ContextUsageDetails usage={usage} />
           ) : (
-            <p className="ohb-context-unavailable-copy">
-              Usage data is not available yet.
-            </p>
+            <p className="ohb-context-unavailable-copy">{t("context.empty")}</p>
           )}
         </div>
       ) : null}
@@ -162,7 +165,7 @@ export function ContextUsageDetails(props: {
       : [
           {
             color: "var(--chart-5)",
-            label: "Used",
+            label: t("context.used"),
             tokens: usage.currentTokens,
           },
         ];
@@ -172,10 +175,14 @@ export function ContextUsageDetails(props: {
   return (
     <div className="ohb-context-details">
       <div className="ohb-context-summary">
-        <strong>{formatShare(usage.currentTokens, windowTokens)} used</strong>
+        <strong>
+          {t("context.share", {
+            percent: formatShare(usage.currentTokens, windowTokens),
+          })}
+        </strong>
         <span>
           ~{formatTokens(usage.currentTokens)} / {formatTokens(windowTokens)}{" "}
-          tokens
+          {t("context.tokens")}
         </span>
       </div>
       <div aria-hidden="true" className="ohb-context-stack">
@@ -297,47 +304,57 @@ function compositionRows(
   const rows: readonly CompositionRow[] = [
     {
       color: "var(--chart-1)",
-      label: "System prompt",
+      label: t("context.systemPrompt"),
       tokens: composition["system-prompt"],
     },
     {
       color: "var(--chart-2)",
-      label: "System tools",
+      label: t("context.systemTools"),
       tokens: composition["builtin-tools"],
     },
-    { color: "var(--chart-3)", label: "MCP tools", tokens: composition.mcp },
+    {
+      color: "var(--chart-3)",
+      label: t("context.mcp"),
+      tokens: composition.mcp,
+    },
     { color: "var(--chart-4)", label: "Skills", tokens: composition.skills },
     ...(breakdown
       ? [
           {
             color: "var(--chart-9)",
-            label: "System reminders",
+            label: t("context.reminders"),
             tokens: breakdown.systemReminders,
           },
-          parentRow("Messages", "var(--chart-5)", [
-            { label: "User", tokens: breakdown.messages.user },
-            { label: "Assistant", tokens: breakdown.messages.assistant },
+          parentRow(t("context.messages"), "var(--chart-5)", [
+            { label: t("context.user"), tokens: breakdown.messages.user },
             {
-              label: "Replayed reasoning",
+              label: t("context.assistant"),
+              tokens: breakdown.messages.assistant,
+            },
+            {
+              label: t("context.reasoning"),
               tokens: breakdown.messages.replayedReasoning,
             },
             {
-              label: "User attachments",
+              label: t("context.attachments"),
               tokens: breakdown.messages.userAttachments,
             },
           ]),
-          parentRow("Tool activity", "var(--chart-8)", [
-            { label: "Tool calls", tokens: breakdown.toolActivity.toolCalls },
+          parentRow(t("context.activity"), "var(--chart-8)", [
             {
-              label: "Tool results",
+              label: t("context.calls"),
+              tokens: breakdown.toolActivity.toolCalls,
+            },
+            {
+              label: t("context.results"),
               tokens: breakdown.toolActivity.toolResults,
             },
             {
-              label: "Tool attachments",
+              label: t("context.toolAttachments"),
               tokens: breakdown.toolActivity.toolAttachments,
             },
             {
-              label: "Background results",
+              label: t("context.background"),
               tokens: breakdown.toolActivity.backgroundResults,
             },
           ]),
@@ -345,18 +362,18 @@ function compositionRows(
       : [
           {
             color: "var(--chart-5)",
-            label: "Conversation",
+            label: t("context.conversation"),
             tokens: composition.conversation,
           },
         ]),
     {
       color: "var(--chart-7)",
-      label: "Subagent exchanges",
+      label: t("context.subagents"),
       tokens: composition["subagent-exchanges"],
     },
     {
       color: "var(--chart-6)",
-      label: "Summarized conversation",
+      label: t("context.summary"),
       tokens: composition["summarized-conversation"],
     },
   ];

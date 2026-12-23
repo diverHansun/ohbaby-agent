@@ -1,3 +1,4 @@
+import { t } from "../i18n/index.js";
 import { SESSION_MOVED_ERROR_CODE } from "ohbaby-sdk";
 import { isDaemonRequestError } from "../api/daemon/http.js";
 import type { OhbabyWebStore } from "../store/store.js";
@@ -35,14 +36,14 @@ export function waitForSessionReady(
       }
       if (bound !== undefined && bound !== null && bound !== sessionId) {
         finish();
-        reject(new Error("Another session was opened before the resend"));
+        reject(new Error(t("client.resend")));
         return true;
       }
       return false;
     };
     const timer = setTimeout(() => {
       finish();
-      reject(new Error("The moved session did not synchronize in time"));
+      reject(new Error(t("client.moved")));
     }, READY_TIMEOUT_MS);
     const unsubscribe = store.subscribe(() => {
       check();

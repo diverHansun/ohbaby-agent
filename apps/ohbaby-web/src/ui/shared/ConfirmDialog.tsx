@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { X } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { useId, useLayoutEffect, useRef } from "react";
@@ -100,7 +101,7 @@ export function ConfirmDialog(props: {
         <h2 id={titleId}>{props.title}</h2>
         {props.form ? (
           <IconButton
-            label="Close"
+            label={t("common.close")}
             className="ohb-confirm-close"
             disabled={props.busy}
             onClick={props.onCancel}
@@ -131,7 +132,7 @@ export function ConfirmDialog(props: {
               disabled={props.busy}
               onClick={props.onCancel}
             >
-              Cancel
+              {t("common.cancel")}
             </button>
           )}
           {props.secondary ? (

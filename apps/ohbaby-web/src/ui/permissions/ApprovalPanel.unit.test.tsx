@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import {
+  initializeLanguage,
+  LanguageProvider,
+  useI18n,
+} from "../../i18n/index.js";
+import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { UiPermissionRequest } from "ohbaby-sdk";
@@ -499,5 +504,65 @@ it("stops the whole turn from its header, apart from answering, even collapsed",
       root.unmount();
     });
     element.remove();
+  }
+});
+
+it("switches action labels without rewriting a pending request or its response", async () => {
+  const pending: UiPermissionRequest = {
+    ...request,
+    choices: [
+      { id: "allow_once", intent: "allow", label: "Allow once" },
+      { id: "custom", intent: "allow", label: "Provider action" },
+    ],
+  };
+  function SwitchLanguage(): ReactElement {
+    const { setPreference } = useI18n();
+    return (
+      <button
+        id="switch"
+        onClick={() => {
+          setPreference("zh-Hans");
+        }}
+      >
+        中文
+      </button>
+    );
+  }
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const onRespond = vi.fn().mockResolvedValue(true);
+  try {
+    act(() => {
+      root.render(
+        <LanguageProvider>
+          <SwitchLanguage />
+          <ApprovalPanel
+            disabled={false}
+            syncing={false}
+            permissions={[pending]}
+            onRetry={() => undefined}
+            onRespond={onRespond}
+          />
+        </LanguageProvider>,
+      );
+    });
+    const primary = element.querySelector<HTMLButtonElement>(".ohb-perm-allow");
+    expect(primary?.textContent).toContain("Allow once");
+    act(() => element.querySelector<HTMLButtonElement>("#switch")?.click());
+    expect(primary?.textContent).toContain("仅允许一次");
+    expect(element.textContent).toContain(pending.title);
+    expect(element.textContent).toContain("Provider action");
+    await act(async () => {
+      primary?.click();
+      await Promise.resolve();
+    });
+    expect(onRespond).toHaveBeenCalledWith(pending, pending.choices[0]);
+    expect(pending.choices[0].label).toBe("Allow once");
+  } finally {
+    act(() => {
+      root.unmount();
+    });
+    localStorage.removeItem("ohbaby.language");
+    initializeLanguage();
   }
 });

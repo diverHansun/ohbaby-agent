@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiSshRequest, UiSshTarget } from "ohbaby-sdk";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
@@ -79,7 +80,7 @@ export function useSshDialogs(
       <SshLoginDialog
         key={remote.draftId}
         ssh={ssh}
-        title={`Log in to ${sshAddress(remote.target)}`}
+        title={t("ssh.loginTo", { device: sshAddress(remote.target) })}
         request={{
           action: "browse",
           draftId: remote.draftId,
@@ -106,7 +107,7 @@ export function useSshDialogs(
       <RemoteFolderDialog
         key={"draftId" in open.request ? open.request.draftId : undefined}
         ssh={ssh}
-        title={`Choose a folder on ${open.label}`}
+        title={t("ssh.chooseOn", { device: open.label })}
         request={open.request}
         onChoose={async (choice) => {
           await runtime.saveRemoteDraft(
@@ -151,12 +152,12 @@ export function useSshDialogs(
       <SshLoginDialog
         key={open.sessionId}
         ssh={ssh}
-        title={`Log in to ${open.label}`}
+        title={t("ssh.loginTo", { device: open.label })}
         request={{ action: "login", sessionId: open.sessionId }}
         onResult={(result) =>
           Promise.resolve(
             result.kind === "login"
-              ? `Logged in as ${result.account}.`
+              ? t("ssh.account", { account: result.account })
               : undefined,
           )
         }

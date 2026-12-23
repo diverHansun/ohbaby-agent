@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import DOMPurify from "dompurify";
 import { Marked, Renderer, Tokenizer } from "marked";
 import type { MarkedExtension, Tokens } from "marked";
@@ -38,7 +39,8 @@ export const COPY_TOKEN = randomToken();
  * element and take over the attributes after it.
  */
 const REF_PREFIX = `${randomToken()}:`;
-const COPY_BUTTON = `<button type="button" class="ohb-code-copy" data-code-copy="${COPY_TOKEN}" aria-label="Copy code"></button>`;
+const copyButton = (): string =>
+  `<button type="button" class="ohb-code-copy" data-code-copy="${COPY_TOKEN}" aria-label="${escapeHtml(t("shared.copyCode"))}"></button>`;
 
 function escapeHtml(text: string): string {
   return text
@@ -50,7 +52,7 @@ function escapeHtml(text: string): string {
 
 function fallbackImageLabel(rawHref: string): string {
   const trimmed = rawHref.trim();
-  if (trimmed === "" || /^data:/iu.test(trimmed)) return "Image";
+  if (trimmed === "" || /^data:/iu.test(trimmed)) return t("shared.image");
   const withoutQuery = trimmed.split(/[?#]/u, 1)[0] ?? "";
   let decoded = withoutQuery;
   try {
@@ -60,7 +62,7 @@ function fallbackImageLabel(rawHref: string): string {
   }
   const unified = decoded.replaceAll("\\", "/").replace(/\/+$/u, "");
   const name = unified.slice(unified.lastIndexOf("/") + 1);
-  return name || "Image";
+  return name || t("shared.image");
 }
 
 /**
@@ -131,7 +133,7 @@ const defaults = new Renderer();
  * default output keeps escaping and the language class as they were.
  */
 const codeBlock = (token: Tokens.Code, attrs = ""): string =>
-  `<div class="ohb-code-block"${attrs}>${COPY_BUTTON}${defaults.code(token)}</div>`;
+  `<div class="ohb-code-block"${attrs}>${copyButton()}${defaults.code(token)}</div>`;
 
 const options: MarkedExtension = {
   tokenizer: { emStrong: cjkStrong },

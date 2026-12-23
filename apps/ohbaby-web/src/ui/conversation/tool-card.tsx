@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import {
   ChevronRight,
   FilePen,
@@ -79,6 +80,7 @@ export function ToolCard(props: {
   readonly call: UiToolCall;
   readonly result: UiToolResult | undefined;
 }): ReactElement {
+  const { t } = useI18n();
   const [localOpen, setOpen] = useState(false);
   const { tools } = useContext(ConversationPresentation);
   const toolKey = props.call.id;
@@ -112,7 +114,9 @@ export function ToolCard(props: {
       open={open}
       output={props.result === undefined ? undefined : resultBody(props.result)}
       summary={toolSummary(props.call.input)}
-      title={props.call.name.trim() ? props.call.name : "(Unnamed tool)"}
+      title={
+        props.call.name.trim() ? props.call.name : t("conversation.unnamed")
+      }
     />
   );
 }
@@ -120,6 +124,7 @@ export function ToolCard(props: {
 export function OrphanToolResultCard(props: {
   readonly result: UiToolResult;
 }): ReactElement {
+  const { t } = useI18n();
   const [localOpen, setOpen] = useState(false);
   const { tools } = useContext(ConversationPresentation);
   const toolKey = props.result.callId;
@@ -153,8 +158,8 @@ export function OrphanToolResultCard(props: {
       }}
       open={open}
       output={resultBody(props.result)}
-      summary="result"
-      title="tool result"
+      summary={t("conversation.result")}
+      title={t("conversation.toolResult")}
     />
   );
 }
@@ -162,7 +167,7 @@ export function OrphanToolResultCard(props: {
 function ToolPanel(props: {
   readonly execution?: UiToolExecution;
   readonly duration?: string;
-  readonly abnormal?: string;
+  readonly abnormal?: Exclude<UiToolExecution["outcome"], "success">;
   readonly accent: "blue" | "gold" | "green" | "red";
   readonly input?: string;
   readonly onToggle: () => void;
@@ -171,6 +176,7 @@ function ToolPanel(props: {
   readonly summary: string;
   readonly title: string;
 }): ReactElement {
+  const { t } = useI18n();
   const executing =
     props.execution?.phase === "executing" &&
     props.execution.endedAt === undefined;
@@ -179,7 +185,7 @@ function ToolPanel(props: {
     <div className={`ohb-tool-panel ohb-tool-${props.accent}`}>
       <button
         aria-expanded={props.open}
-        aria-label={`${props.title}${props.abnormal ? ` · ${props.abnormal}` : ""}`}
+        aria-label={`${props.title}${props.abnormal ? ` · ${t(`conversation.${props.abnormal}`)}` : ""}`}
         onClick={props.onToggle}
         type="button"
       >
@@ -210,7 +216,7 @@ function ToolPanel(props: {
       {/* Auto-review stays silent while reviewing; only a denial earns a line. */}
       {!props.open && props.execution?.review?.status === "denied" ? (
         <div className="ohb-tool-denied" title={props.execution.review.reason}>
-          {props.execution.review.reason ?? "Auto-review denied this action"}
+          {props.execution.review.reason ?? t("conversation.denied")}
         </div>
       ) : null}
       {props.open &&

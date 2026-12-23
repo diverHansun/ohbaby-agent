@@ -1,3 +1,4 @@
+import { plural, useI18n } from "../../i18n/index.js";
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
@@ -22,7 +23,7 @@ import type {
   UiUnconsumedSteer,
   UiWebCommandCatalog,
 } from "ohbaby-sdk";
-import { listRetriedAttemptIds, turnTriggerLabel } from "ohbaby-sdk";
+import { listRetriedAttemptIds } from "ohbaby-sdk";
 import type { ReactNode } from "react";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import {
@@ -249,6 +250,7 @@ export function ConversationStream(props: {
     readonly onUndo: () => void;
   };
 }): ReactElement {
+  const { t } = useI18n();
   const streamRef = useRef<HTMLDivElement | null>(null);
   const streamInnerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -412,11 +414,9 @@ export function ConversationStream(props: {
     key: "fork",
     node: (
       <IconButton
-        label="Fork from here"
+        label={t("conversation.fork")}
         // Two lines in the native tooltip: the name, then what it does.
-        title={
-          "Fork from here\nStarts a new session from this point. This one stays as it is."
-        }
+        title={t("conversation.forkHint")}
         // The fork arrow points right; it breathes rather than spins.
         className={forkingRunId === runId ? "is-pulsing" : undefined}
         aria-busy={forkingRunId === runId}
@@ -451,7 +451,7 @@ export function ConversationStream(props: {
     key: "undo-revert",
     node: (
       <IconButton
-        label="Undo revert"
+        label={t("conversation.undoRevert")}
         className={undoRevert?.busy ? "is-pulsing" : undefined}
         aria-busy={undoRevert?.busy}
         disabled={undoRevert?.disabled}
@@ -522,9 +522,7 @@ export function ConversationStream(props: {
     ).size;
     return [
       ...(later > 0
-        ? [
-            `${String(later)} later ${later === 1 ? "turn" : "turns"} will be removed`,
-          ]
+        ? [t(`conversation.later.${plural(later)}`, { count: later })]
         : []),
       ...(edit?.stateHints ?? []),
     ];
@@ -578,7 +576,9 @@ export function ConversationStream(props: {
                   node: (
                     <CopyButton
                       label={
-                        message.role === "user" ? "Copy message" : "Copy answer"
+                        message.role === "user"
+                          ? t("conversation.copyMessage")
+                          : t("conversation.copyAnswer")
                       }
                       text={() => messageBodyText(message)}
                     />
@@ -594,8 +594,8 @@ export function ConversationStream(props: {
                   key: "edit",
                   node: (
                     <IconButton
-                      label="Edit"
-                      title={edit?.unavailable ?? "Edit"}
+                      label={t("common.edit")}
+                      title={edit?.unavailable ?? t("common.edit")}
                       disabled={edit?.unavailable !== undefined}
                       onClick={() => {
                         setEditingId(message.id);
@@ -661,7 +661,13 @@ export function ConversationStream(props: {
       <PromptDuration
         key={process.runId}
         timing={process.timing}
-        label={turnTriggerLabel(process.trigger)}
+        label={
+          process.trigger === "subagent"
+            ? t("conversation.subagentUpdate")
+            : process.trigger === "background-task"
+              ? t("conversation.taskUpdate")
+              : undefined
+        }
         disclosure={
           process.foldable
             ? {
@@ -1117,7 +1123,7 @@ export function ConversationStream(props: {
           <div className="ohb-history-slot">
             <div className="ohb-visually-hidden" role="status">
               {props.historyState === "loading"
-                ? "Loading earlier messages"
+                ? t("conversation.loadingEarlier")
                 : ""}
             </div>
             {props.historyState === "loading" ? <Spinner /> : null}
@@ -1230,7 +1236,7 @@ export function ConversationStream(props: {
       {props.onAskInSideChat && props.variant !== "side-chat" ? (
         <SelectionAction
           container={streamRef}
-          label="Ask in side chat"
+          label={t("conversation.askSide")}
           icon={MessageCircleQuestion}
           onAction={props.onAskInSideChat}
         />
@@ -1242,6 +1248,7 @@ export function ConversationStream(props: {
 function PromptProjectionRow(props: {
   readonly row: PromptProjectionModel;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <div
       className={`ohb-message-pending ${
@@ -1258,7 +1265,7 @@ function PromptProjectionRow(props: {
             name,
             status: props.row.error === undefined ? "loading" : "unavailable",
           }))}
-          label="Attached images"
+          label={t("conversation.images")}
           onOpen={() => undefined}
         />
       ) : null}

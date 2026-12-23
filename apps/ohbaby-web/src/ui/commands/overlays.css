@@ -117,6 +117,7 @@
   flex: none;
   font-size: 13px;
   width: 120px;
+  overflow-wrap: anywhere;
 }
 
 .ohb-structured-result strong {
@@ -227,13 +228,14 @@
 
 .ohb-compact-compose .ohb-structured-actions {
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .ohb-compact-hint {
   color: var(--text-dim);
   font-size: 12px;
   margin-right: auto;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .ohb-compact-hint kbd {
@@ -449,6 +451,7 @@
   flex: none;
   font-size: 13px;
   width: 120px;
+  overflow-wrap: anywhere;
 }
 
 .ohb-status-result > div > span:first-child::first-letter {
@@ -499,6 +502,7 @@
   display: flex;
   gap: 12px;
   min-height: 28px;
+  overflow-wrap: anywhere;
 }
 
 .ohb-help-row kbd {
@@ -620,6 +624,18 @@ button.ohb-list-row:hover,
 
 .ohb-list-skill small {
   text-align: right;
+}
+
+@media (max-width: 639px) {
+  .ohb-help-result {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .ohb-help-result section + section {
+    border-left: 0;
+    padding-left: 0;
+  }
 }
 
 @media (max-width: 520px) {

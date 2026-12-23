@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { Check, CircleAlert, Copy } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { writeClipboard } from "./clipboard.js";
@@ -39,9 +40,9 @@ export function CopyButton(props: {
   }, [result]);
   const label =
     state === "copied"
-      ? (props.copiedLabel ?? "Copied")
+      ? (props.copiedLabel ?? t("shared.copied"))
       : state === "failed"
-        ? "Copy failed"
+        ? t("shared.copyFailed")
         : props.label;
   const copy = (): void => {
     const text = typeof props.text === "function" ? props.text() : props.text;

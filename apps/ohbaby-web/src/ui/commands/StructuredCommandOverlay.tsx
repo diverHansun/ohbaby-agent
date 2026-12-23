@@ -1,3 +1,4 @@
+import { useI18n, t } from "../../i18n/index.js";
 import { X } from "lucide-react";
 import type { UiBackendClient, UiGoal } from "ohbaby-sdk";
 import type { ReactElement } from "react";
@@ -34,6 +35,7 @@ export function StructuredCommandOverlay(props: {
   readonly sessionId: string | undefined;
   readonly activeGoal: UiGoal | null;
 }): ReactElement {
+  const { t } = useI18n();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -73,10 +75,10 @@ export function StructuredCommandOverlay(props: {
         <header className="ohb-command-modal-header">
           <h2>{structuredOverlayTitle(props.overlay.kind)}</h2>
           <button
-            aria-label="Close"
+            aria-label={t("common.close")}
             onClick={props.onClose}
             ref={closeButtonRef}
-            title="Close"
+            title={t("common.close")}
             type="button"
           >
             <X aria-hidden="true" size={16} />
@@ -121,8 +123,8 @@ export function structuredOverlayKindForAction(
 function structuredOverlayTitle(kind: StructuredOverlayKind): string {
   switch (kind) {
     case "compact":
-      return "Compact context";
+      return t("commands.contextCompact");
     case "goal":
-      return "Goal";
+      return t("commands.goal");
   }
 }

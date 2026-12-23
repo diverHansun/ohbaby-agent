@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   isSessionOccupiedError,
   type UiBackendClient,
@@ -164,9 +165,7 @@ export function useSteerQueue(input: {
               ? { ...current, leaseLost: true }
               : current,
           );
-          setQueueError(
-            "Edit lease expired. Your edited text is preserved. Esc restores your draft.",
-          );
+          setQueueError(t("composer.expired"));
         });
     }, delay);
     return (): void => {
@@ -206,9 +205,7 @@ export function useSteerQueue(input: {
           ? { ...current, leaseLost: true }
           : current,
       );
-      setQueueError(
-        "This edit is no longer available. Your text is preserved. Esc restores your draft.",
-      );
+      setQueueError(t("composer.editUnavailable"));
     };
     if (!prompt || (queuedEdit.status && prompt.status !== queuedEdit.status)) {
       invalidate();
@@ -233,7 +230,7 @@ export function useSteerQueue(input: {
   const beginQueuedEdit = useCallback(
     (prompt: UiPromptSubmission): void => {
       if (queuedEdit || queueAcquirePendingRef.current) {
-        setQueueError("Finish or cancel the current queued edit first.");
+        setQueueError(t("composer.editBusy"));
         return;
       }
       setQueueError(null);
@@ -405,7 +402,7 @@ export function useSteerQueue(input: {
         }
         setQueueError(
           queuedEdit.status === "retained"
-            ? `Send outcome unknown. Retry the same send to recover its receipt. ${message}. Esc restores your draft.`
+            ? t("composer.noReceipt", { error: message })
             : message,
         );
       })

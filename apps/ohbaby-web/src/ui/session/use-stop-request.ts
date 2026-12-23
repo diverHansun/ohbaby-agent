@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiSnapshot } from "ohbaby-sdk";
 import { useEffect, useRef, useState } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
@@ -98,10 +99,10 @@ export function useStopRequest(
   return {
     label: request
       ? disconnected
-        ? "Stopping run · connection unavailable, status unconfirmed"
+        ? t("session.stoppingOffline")
         : performance.now() - request.startedAt >= 10000
-          ? "Still stopping run"
-          : "Stopping run"
+          ? t("session.stillStopping")
+          : t("session.stopping")
       : undefined,
     stop: (): void => {
       if (!sessionId || !runId) return;

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ClipboardEvent, MouseEvent, ReactElement } from "react";
 import { writeClipboard } from "./clipboard.js";
@@ -27,14 +28,17 @@ function codeBlockText(button: HTMLButtonElement): string | undefined {
 
 function showResult(button: HTMLButtonElement, copied: boolean): void {
   button.innerHTML = copied ? CHECK_ICON : ALERT_ICON;
-  button.setAttribute("aria-label", copied ? "Copied" : "Copy failed");
+  button.setAttribute(
+    "aria-label",
+    copied ? t("shared.copied") : t("shared.copyFailed"),
+  );
   button.dataset.copyState = copied ? "copied" : "failed";
   const previous = Number(button.dataset.resetTimer);
   if (previous) window.clearTimeout(previous);
   button.dataset.resetTimer = String(
     window.setTimeout(() => {
       button.innerHTML = COPY_ICON;
-      button.setAttribute("aria-label", "Copy code");
+      button.setAttribute("aria-label", t("shared.copyCode"));
       delete button.dataset.copyState;
       delete button.dataset.resetTimer;
     }, RESET_MS),

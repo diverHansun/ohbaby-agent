@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { Check, Laptop, LogIn, Plug, Plus, Server, Unplug } from "lucide-react";
 import type { UiSshConnection, UiSshTarget } from "ohbaby-sdk";
 import {
@@ -69,7 +70,7 @@ export function DevicePicker(props: {
     ? sshAddress(chosen)
     : device.kind === "session" && device.remote
       ? device.remote.label
-      : "Local";
+      : t("ssh.local");
   const disconnected =
     device.kind === "session" && device.remote?.disconnected === true;
   const Icon = disconnected ? Unplug : remote ? Server : Laptop;
@@ -78,11 +79,11 @@ export function DevicePicker(props: {
       <Icon aria-hidden="true" size={14} />
       <span className="ohb-workspace-picker-name">{label}</span>
       {disconnected ? (
-        <span className="ohb-device-status">· Disconnected</span>
+        <span className="ohb-device-status">· {t("shell.disconnected")}</span>
       ) : null}
     </>
   );
-  const name = `Device: ${label}${disconnected ? ", disconnected" : ""}`;
+  const name = t(disconnected ? "ssh.lostLabel" : "ssh.label", { label });
   // Local chats stay on this computer; without management nothing can change.
   if (!ssh.available || (device.kind === "session" && !remote))
     return (
@@ -179,29 +180,33 @@ export function DevicePicker(props: {
           filterable={
             device.kind === "draft" && connections.length >= FILTER_FROM
           }
-          label={device.kind === "draft" ? "Device" : `Device ${label}`}
+          label={
+            device.kind === "draft"
+              ? t("ssh.device")
+              : t("ssh.named", { label })
+          }
           focusSelector="[aria-current='true']"
           triggerRef={buttonRef}
           onClose={close}
         >
           {device.kind === "session" ? (
             disconnected ? (
-              item("Resume", Plug, () => {
+              item(t("ssh.resume"), Plug, () => {
                 props.onAccess("resume");
               })
             ) : (
               <>
-                {item("Log in again…", LogIn, () => {
+                {item(t("ssh.relogin"), LogIn, () => {
                   props.onAccess("login");
                 })}
-                {item("Disconnect", Unplug, () => {
+                {item(t("ssh.disconnect"), Unplug, () => {
                   props.onAccess("disconnect");
                 })}
               </>
             )
           ) : (
             <>
-              {item("Local", Laptop, props.onLocal, {
+              {item(t("ssh.local"), Laptop, props.onLocal, {
                 checked: !remote,
                 pinned: true,
               })}
@@ -241,7 +246,7 @@ export function DevicePicker(props: {
                 ))}
               </div>
               {item(
-                "Add SSH connection…",
+                t("ssh.newConnection"),
                 Plus,
                 () => {
                   props.onAdd(list?.passwordSupported ?? true);

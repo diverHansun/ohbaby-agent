@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { type ReactElement, useContext } from "react";
 import type {
   UiSubagentConversationReaderState,
@@ -71,33 +72,28 @@ export function SubagentConversationBody({
         <p className="ohb-child-notice" role="alert">
           {state.error}{" "}
           <button type="button" onClick={() => void reader.refresh()}>
-            Retry
+            {t("common.retry")}
           </button>
         </p>
       ) : null}
       {state.locating ? (
         <p className="ohb-child-notice" role="status">
-          Locating delegation…
+          {t("session.locatingTask")}
         </p>
       ) : null}
       {state.reconnecting ? (
         <p className="ohb-child-notice" role="status">
-          Reconnecting…
+          {t("shell.reconnecting")}
         </p>
       ) : null}
       {conversation && !conversation.anchorFound ? (
-        <p className="ohb-child-notice">
-          This delegation’s original message is unavailable. Showing available
-          conversation history.
-        </p>
+        <p className="ohb-child-notice">{t("session.historyOnly")}</p>
       ) : null}
       {approvalRequired ? (
-        <p className="ohb-child-notice">Approval required</p>
+        <p className="ohb-child-notice">{t("session.approval")}</p>
       ) : null}
       {conversation?.view.reasoningMissing ? (
-        <p className="ohb-child-notice">
-          Some thinking could not be saved and is unavailable.
-        </p>
+        <p className="ohb-child-notice">{t("session.lost")}</p>
       ) : null}
       <ConversationPresentation.Provider
         value={{
@@ -143,7 +139,7 @@ export function SubagentConversationBody({
             conversation?.messages.length === 0 &&
             conversation.storedResult !== undefined ? (
               <section className="ohb-child-stored-result">
-                <h3>Stored result</h3>
+                <h3>{t("session.result")}</h3>
                 <div className="ohb-message-body ohb-message-assistant-bare">
                   <MarkdownBlock
                     text={conversation.storedResult}
@@ -157,13 +153,13 @@ export function SubagentConversationBody({
               </section>
             ) : conversation?.history.hasLater ? (
               <div className="ohb-child-gap" role="status">
-                More messages below{" "}
+                {t("session.below")}{" "}
                 <button
                   type="button"
                   disabled={state.loading}
                   onClick={() => void reader.loadLater()}
                 >
-                  Load later messages
+                  {t("session.later")}
                 </button>
               </div>
             ) : null

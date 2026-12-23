@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { permissionLevelLabel } from "../../api/daemon/status-settings.js";
 import {
   Check,
@@ -18,6 +19,7 @@ function FullAccessConfirmDialog(props: {
   readonly onConfirm: () => void;
   readonly onDismiss: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
 
@@ -77,32 +79,28 @@ function FullAccessConfirmDialog(props: {
           <span aria-hidden="true" className="ohb-full-access-icon">
             <ShieldAlert size={18} />
           </span>
-          <h2 id="ohb-full-access-title">Enable full access?</h2>
+          <h2 id="ohb-full-access-title">{t("approval.enable")}</h2>
         </div>
-        <p id="ohb-full-access-description">
-          When enabled, the agent skips confirmations for subsequent actions and
-          may run commands, access the network, or modify workspace files. You
-          can switch back to Ask for approval at any time.
-        </p>
+        <p id="ohb-full-access-description">{t("approval.warning")}</p>
         <div className="ohb-full-access-actions">
           <button
             className="ohb-full-access-cancel"
             onClick={props.onDismiss}
             ref={cancelRef}
-            title="Not now"
+            title={t("approval.later")}
             type="button"
           >
-            Not now
+            {t("approval.later")}
           </button>
           <button
             className="ohb-full-access-confirm"
             onClick={props.onConfirm}
             ref={confirmRef}
-            title="Use full access"
+            title={t("approval.useFull")}
             type="button"
           >
             <ShieldAlert aria-hidden="true" size={15} />
-            Use full access
+            {t("approval.useFull")}
           </button>
         </div>
       </section>
@@ -114,28 +112,24 @@ function FullAccessConfirmDialog(props: {
 const PERMISSION_LEVELS = [
   {
     level: "default",
-    label: permissionLevelLabel("default"),
-    description: "Ask before running commands or editing files",
+    description: "approval.askHint",
     Icon: Hand,
     tone: undefined,
   },
   {
     level: "auto-review",
-    label: permissionLevelLabel("auto-review"),
-    description: "Let AI review actions instead of asking you",
+    description: "approval.autoHint",
     Icon: ShieldCheck,
     tone: "is-jasmine",
   },
   {
     level: "full-access",
-    label: permissionLevelLabel("full-access"),
-    description: "Run commands and edit files without asking",
+    description: "approval.fullHint",
     Icon: ShieldAlert,
     tone: "is-danger",
   },
 ] as const satisfies readonly {
   readonly level: UiPermissionLevel;
-  readonly label: string;
   readonly description: string;
   readonly Icon: typeof Hand;
   readonly tone: "is-jasmine" | "is-danger" | undefined;
@@ -149,6 +143,7 @@ export function PermissionPolicyControl(props: {
   readonly disabled: boolean;
   readonly onSelectLevel: (level: UiPermissionLevel) => void;
 }): ReactElement {
+  const { t } = useI18n();
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const [fullAccessConfirmOpen, setFullAccessConfirmOpen] = useState(false);
   const permissionButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -157,12 +152,10 @@ export function PermissionPolicyControl(props: {
     (option) => option.level === props.level,
   );
   // A level this client doesn't know stays as itself, never as another level.
-  const current = known ?? {
-    level: undefined,
+  const current = {
     label: permissionLevelLabel(props.level),
-    description:
-      "This chat uses a permission level this app doesn't know. It stays unchanged until you choose one.",
-    Icon: ShieldQuestion,
+    description: known ? t(known.description) : t("approval.unknown"),
+    Icon: known?.Icon ?? ShieldQuestion,
   };
 
   const closeMenu = useCallback((restoreFocus: boolean): void => {
@@ -221,7 +214,9 @@ export function PermissionPolicyControl(props: {
       <button
         aria-expanded={anchor !== null}
         aria-haspopup="menu"
-        aria-label={props.unavailable ?? `Permissions: ${current.label}`}
+        aria-label={
+          props.unavailable ?? t("approval.current", { level: current.label })
+        }
         className={`ohb-permission-button ohb-permission-${
           props.level === undefined
             ? "unavailable"
@@ -236,12 +231,12 @@ export function PermissionPolicyControl(props: {
         <span>{props.unavailable ?? current.label}</span>
       </button>
       <IconButton
-        label="More controls"
+        label={t("approval.more")}
         className="ohb-composer-more"
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
         disabled={props.disabled || !!props.unavailable}
-        title={props.unavailable ?? "More controls"}
+        title={props.unavailable ?? t("approval.more")}
         onClick={openCard}
       >
         <Ellipsis aria-hidden="true" size={17} />
@@ -252,11 +247,11 @@ export function PermissionPolicyControl(props: {
           className="ohb-permission-menu"
           focusSelector="[aria-current='true']"
           triggerRef={permissionButtonRef}
-          label="Permissions"
+          label={t("approval.permissions")}
           onClose={closeMenu}
         >
           <div className="ohb-permission-menu-heading" aria-hidden="true">
-            Permissions · this chat
+            {t("approval.heading")}
           </div>
           {PERMISSION_LEVELS.map((option) => {
             const active = option.level === props.level;
@@ -282,12 +277,10 @@ export function PermissionPolicyControl(props: {
                 />
                 <span className="ohb-permission-menu-text">
                   <span className="ohb-permission-menu-label">
-                    {option.label}
+                    {permissionLevelLabel(option.level)}
                   </span>
                   <span className="ohb-permission-menu-description">
-                    {unsupported
-                      ? "Update the daemon to use Auto-review"
-                      : option.description}
+                    {unsupported ? t("approval.update") : t(option.description)}
                   </span>
                 </span>
                 {active ? (

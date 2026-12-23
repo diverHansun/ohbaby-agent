@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import DOMPurify from "dompurify";
 import type KatexModule from "katex";
 import { trackScrollRegion } from "./markdown-scroll-region.js";
@@ -115,7 +116,7 @@ export function enhanceMath(
       if (!element.dataset.mathState) mount(lib, element);
       if (!trackOverflow || element.dataset.mathState !== "ready") continue;
       const box = element.querySelector<HTMLElement>(".ohb-math-display");
-      if (box) disposers.push(trackScrollRegion(box, "Scrollable formula"));
+      if (box) disposers.push(trackScrollRegion(box, t("shared.formula")));
     }
   };
 

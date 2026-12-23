@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import { useRef, useState } from "react";
 import type { ReactElement } from "react";
 import type {
@@ -14,6 +15,7 @@ export function SteerButton(props: {
   ) => Promise<UiSteerQueuedPromptResult>;
   readonly onAccepted?: () => void;
 }): ReactElement {
+  const { t } = useI18n();
   const attempt = useRef<UiSteerQueuedPromptInput | undefined>(undefined);
   const [pending, setPending] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -33,8 +35,8 @@ export function SteerButton(props: {
       <button
         type="button"
         disabled={disabled}
-        title="Send this queued prompt to the active run at its next safe boundary"
-        aria-label={`Steer queued prompt: ${props.prompt.text}`}
+        title={t("composer.steerHint")}
+        aria-label={t("composer.steerQueue", { text: props.prompt.text })}
         onClick={() => {
           if (disabled || !props.runId) return;
           const input = attempt.current ?? {
@@ -55,8 +57,8 @@ export function SteerButton(props: {
                 } else {
                   setNotice(
                     result.reason === "prompt-not-queued"
-                      ? "Prompt is no longer queued"
-                      : `Kept in queue · ${result.reason}`,
+                      ? t("composer.unqueued")
+                      : t("composer.kept", { reason: result.reason }),
                   );
                 }
               },
@@ -71,11 +73,17 @@ export function SteerButton(props: {
             });
         }}
       >
-        {pending ? "Steering…" : accepted ? "Accepted" : "Steer"}
+        {pending
+          ? t("composer.steering")
+          : accepted
+            ? t("composer.accepted")
+            : t("composer.steer")}
       </button>
       {notice ? <small role="status">{notice}</small> : null}
       {error ? (
-        <small role="alert">{error} · Retry uses the original target</small>
+        <small role="alert">
+          {error} {t("composer.retryTarget")}
+        </small>
       ) : null}
     </span>
   );

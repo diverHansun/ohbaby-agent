@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import type { UiSshRequest } from "ohbaby-sdk";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import type { SshApi } from "../../runtime/index.js";
@@ -46,10 +47,10 @@ export function SshLoginDialog(props: {
       finished={done !== undefined && failed === null}
       confirmLabel={
         failed !== null
-          ? "Try again"
+          ? t("ssh.retry")
           : done === undefined
-            ? (step?.confirmLabel ?? "Done")
-            : "Done"
+            ? (step?.confirmLabel ?? t("common.done"))
+            : t("common.done")
       }
       confirmDisabled={
         failed === null && done === undefined && (step?.confirmDisabled ?? true)

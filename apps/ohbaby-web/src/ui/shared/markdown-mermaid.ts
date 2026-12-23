@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import DOMPurify from "dompurify";
 import { CODE_ICON, DIAGRAM_ICON } from "./markdown-icons.js";
 import { trackScrollRegion } from "./markdown-scroll-region.js";
@@ -59,7 +60,10 @@ function setView(
 ): void {
   diagram.hidden = showCode;
   pre.hidden = !showCode;
-  toggle.setAttribute("aria-label", showCode ? "Show diagram" : "Show code");
+  toggle.setAttribute(
+    "aria-label",
+    showCode ? t("shared.diagram") : t("shared.code"),
+  );
   toggle.innerHTML = showCode ? DIAGRAM_ICON : CODE_ICON;
 }
 
@@ -71,7 +75,7 @@ function mount(block: HTMLElement, pre: HTMLElement, svg: string): () => void {
   // Sanitizing drops the root's role; the label names it for screen readers.
   const root = diagram.querySelector(":scope > svg");
   root?.setAttribute("role", "img");
-  root?.setAttribute("aria-label", "Mermaid diagram");
+  root?.setAttribute("aria-label", t("shared.mermaid"));
 
   const toggle = document.createElement("button");
   toggle.type = "button";
@@ -85,7 +89,7 @@ function mount(block: HTMLElement, pre: HTMLElement, svg: string): () => void {
   block.querySelector(":scope > .ohb-code-copy")?.after(toggle);
   pre.before(diagram);
   block.dataset.mermaidState = "ready";
-  return trackScrollRegion(diagram, "Scrollable Mermaid diagram");
+  return trackScrollRegion(diagram, t("shared.scrollMermaid"));
 }
 
 /**

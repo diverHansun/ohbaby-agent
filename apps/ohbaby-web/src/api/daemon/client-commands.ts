@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import {
   isSessionOccupiedError,
   isUiCommandCompletion,
@@ -73,28 +74,24 @@ export class ClientCommands {
         invocation.initialPermission?.level === "auto-review" &&
         !store.getSnapshot().autoReviewSupported
       )
-        return rejectLocally("Update the daemon to use Auto-review");
+        return rejectLocally(t("client.reviewUpgrade"));
       if (
         invocation.initialPermission &&
         !invocation.sessionId &&
         !store.getSnapshot().sessionSettingsSupported
       )
-        return rejectLocally(
-          "Update the daemon to apply this draft's settings",
-        );
+        return rejectLocally(t("client.draftUpgrade"));
       if (
         store.getSnapshot().connectionState !== "live" ||
         !binding ||
         !this.sync.recoverySupported
       )
-        return rejectLocally("Session is not synchronized");
+        return rejectLocally(t("client.unsynced"));
       if (
         this.prompts.isUnknown(clientRequestId) ||
         this.prompts.hasUnknownForSession(invocation.sessionId)
       )
-        rejectLocally(
-          "Prompt result is unknown; query its receipt before submitting again",
-        );
+        rejectLocally(t("client.unknown"));
       this.prompts.track(binding, clientRequestId, invocation.sessionId);
     }
     try {
@@ -111,17 +108,13 @@ export class ClientCommands {
         completion.clientInvocationId !== invocation.clientInvocationId ||
         (!skill && completion.promptReceipt !== undefined)
       )
-        throw new Error(
-          "server did not return a valid completion. Check its effects before running it again.",
-        );
+        throw new Error(t("client.invalidCompletion"));
       if (
         skill &&
         completion.status === "completed" &&
         completion.promptReceipt?.clientRequestId !== clientRequestId
       )
-        throw new Error(
-          "Accepted skill receipt is missing or does not match this request",
-        );
+        throw new Error(t("client.receipt"));
       if (
         skill &&
         clientRequestId &&
@@ -162,7 +155,7 @@ export class ClientCommands {
         throw error;
       }
       const message = error instanceof Error ? error.message : String(error);
-      const unconfirmed = `Command result is unconfirmed: ${message}`;
+      const unconfirmed = t("client.unconfirmedReason", { reason: message });
       const detail = feedback?.error
         ? `${feedback.error.message} — ${unconfirmed}`
         : unconfirmed;
@@ -215,7 +208,7 @@ export class ClientCommands {
       options.sessionId ??
       this.sync.store.getSnapshot().view.snapshot?.activeSessionId;
     if (!sessionId) {
-      throw new Error("No session is selected");
+      throw new Error(t("client.noSession"));
     }
     const response = await this.sync.http.compactSession(
       sessionId,
@@ -287,5 +280,5 @@ export class ClientCommands {
 }
 
 function settingsOnly(): Error {
-  return new Error("Configure models and web search in Settings.");
+  return new Error(t("client.configure"));
 }

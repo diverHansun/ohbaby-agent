@@ -1,3 +1,4 @@
+import { t, plural } from "../../i18n/index.js";
 import type { UiPreviewRewindResult } from "ohbaby-sdk";
 import { type ReactElement, useState } from "react";
 import { ConfirmDialog } from "../shared/ConfirmDialog.js";
@@ -5,27 +6,16 @@ import { ConfirmDialog } from "../shared/ConfirmDialog.js";
 export function remoteRewindNotice(
   writes: NonNullable<UiPreviewRewindResult["remoteWrites"]>,
 ): string {
-  const kept = writes.retained
-    ? "Remote changes are kept."
-    : "Remote files stay as they are.";
+  const kept = writes.retained ? t("rewind.kept") : t("rewind.remote");
   if (!writes.pending) return kept;
   return writes.pending === 1
-    ? `${kept} One remote write is unconfirmed.`
-    : `${kept} ${String(writes.pending)} remote writes are unconfirmed.`;
+    ? t("rewind.pendingOne", { kept })
+    : t("rewind.pendingMany", { kept, count: writes.pending });
 }
 
 type FileIssue =
   | UiPreviewRewindResult["conflicts"][number]
   | UiPreviewRewindResult["unavailable"][number];
-
-const REASONS: Readonly<Record<FileIssue["reason"], string>> = {
-  modified: "modified",
-  "outside-workspace": "outside workspace",
-  "no-backup": "no backup",
-  "backup-lost": "backup lost",
-  "not-a-file": "not a file",
-  unreadable: "unreadable",
-};
 
 /** What Confirm sends with the edit: no `files` rewinds the conversation only. */
 export interface RewindFilesChoice {
@@ -48,6 +38,14 @@ export function RewindFilesDialog(props: {
   readonly onConfirm: (choice: RewindFilesChoice) => void;
   readonly onCancel: () => void;
 }): ReactElement {
+  const REASONS: Readonly<Record<FileIssue["reason"], string>> = {
+    modified: t("rewind.modified"),
+    "outside-workspace": t("rewind.outside"),
+    "no-backup": t("rewind.missing"),
+    "backup-lost": t("rewind.lost"),
+    "not-a-file": t("rewind.notFile"),
+    unreadable: t("rewind.unreadable"),
+  };
   const [rewindFiles, setRewindFiles] = useState(false);
   const count = props.preview.changedFileCount;
   const remote = props.preview.remoteWrites;
@@ -61,17 +59,26 @@ export function RewindFilesDialog(props: {
     root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
   return (
     <ConfirmDialog
-      title="Rewind conversation"
-      description={`${String(count)} ${remote ? "local " : ""}${count === 1 ? "file" : "files"} changed`}
+      title={t("rewind.title")}
+      description={t(
+        remote
+          ? plural(count) === "one"
+            ? "rewind.localOne"
+            : "rewind.localMany"
+          : plural(count) === "one"
+            ? "rewind.one"
+            : "rewind.many",
+        { count },
+      )}
       busy={props.busy}
       error={props.notice}
       danger={overwrite}
       wide={overwrite}
-      confirmLabel={overwrite ? "Overwrite anyway" : "Confirm"}
+      confirmLabel={overwrite ? t("rewind.overwrite") : t("common.confirm")}
       secondary={
         overwrite
           ? {
-              label: "Rewind conversation only",
+              label: t("rewind.only"),
               onClick: (): void => {
                 props.onConfirm({});
               },
@@ -95,15 +102,12 @@ export function RewindFilesDialog(props: {
             setRewindFiles(event.target.checked);
           }}
         />
-        {remote ? "Rewind local files" : "Rewind files"}
+        {remote ? t("rewind.local") : t("rewind.files")}
       </label>
       {overwrite ? (
         <>
-          <p>
-            Overwrite anyway replaces modified files and skips files that
-            can&apos;t be restored.
-          </p>
-          <ul className="ohb-confirm-files" aria-label="Affected files">
+          <p>{t("rewind.warning")}</p>
+          <ul className="ohb-confirm-files" aria-label={t("rewind.affected")}>
             {issues.map((issue) => (
               <li key={issue.path}>
                 <code title={issue.path}>{shown(issue.path)}</code>

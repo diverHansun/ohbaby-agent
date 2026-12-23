@@ -1,3 +1,4 @@
+import { useI18n, t } from "../../i18n/index.js";
 import { Pencil } from "lucide-react";
 import { formatDurationSeconds } from "ohbaby-sdk";
 import type { UiCommandCompletion, UiGoal } from "ohbaby-sdk";
@@ -32,11 +33,11 @@ export interface GoalPanelIntent {
 
 export const DEFAULT_GOAL_PANEL_INTENT: GoalPanelIntent = { action: "view" };
 
-const GOAL_STRIP_STATUS_LABEL: Record<UiGoal["status"], string> = {
-  active: "Active goal",
-  blocked: "Blocked goal",
-  paused: "Paused goal",
-};
+const GOAL_STRIP_STATUS_LABEL = {
+  active: "commands.goalActive",
+  blocked: "commands.goalBlocked",
+  paused: "commands.goalPaused",
+} as const;
 
 export function GoalComposerStrip(props: {
   readonly disabled?: boolean;
@@ -46,6 +47,7 @@ export function GoalComposerStrip(props: {
   readonly scopeKey: string;
   readonly sessionId: string | undefined;
 }): ReactElement | null {
+  const { t } = useI18n();
   const { goal, onExecuteSlashCommand, onOpenGoalPanel, scopeKey, sessionId } =
     props;
   const [busy, setBusy] = useState(false);
@@ -114,19 +116,24 @@ export function GoalComposerStrip(props: {
     (part): part is string => part !== null,
   );
   const fullSummaryTitle = [
-    `${GOAL_STRIP_STATUS_LABEL[goal.status]}: ${goal.objective}`,
-    `Turns ${turnsProgress ?? String(goal.turnsUsed)} · Active time ${durationLabel}`,
+    `${t(GOAL_STRIP_STATUS_LABEL[goal.status])}: ${goal.objective}`,
+    t("commands.goalSummary", {
+      turns: turnsProgress ?? String(goal.turnsUsed),
+      duration: durationLabel,
+    }),
     ...(goal.pauseReason ? [goal.pauseReason] : []),
   ].join(" — ");
 
   const isActive = goal.status === "active";
-  const toggleLabel = isActive ? "Pause goal" : "Resume goal";
+  const toggleLabel = isActive
+    ? t("commands.pauseGoal")
+    : t("commands.resumeGoal");
   const toggleAction = isActive ? "pause" : "resume";
 
   return (
     <div
       aria-busy={busy || undefined}
-      aria-label="Session goal"
+      aria-label={t("commands.sessionGoal")}
       className={`ohb-goal-strip ohb-goal-strip-${goal.status}`}
       data-goal-status={goal.status}
       role="region"
@@ -134,7 +141,7 @@ export function GoalComposerStrip(props: {
       <div className="ohb-goal-strip-summary" title={fullSummaryTitle}>
         <GoalTargetIcon />
         <span className="ohb-goal-strip-status">
-          {GOAL_STRIP_STATUS_LABEL[goal.status]}
+          {t(GOAL_STRIP_STATUS_LABEL[goal.status])}
         </span>
         <span className="ohb-goal-strip-objective">{goal.objective}</span>
         <span aria-hidden="true" className="ohb-goal-strip-meta">
@@ -164,14 +171,14 @@ export function GoalComposerStrip(props: {
           {isActive ? <GoalPauseIcon /> : <GoalResumeIcon />}
         </button>
         <button
-          aria-label="Edit goal"
+          aria-label={t("commands.editGoal")}
           className="ohb-goal-strip-button"
           data-goal-strip-action="edit"
           disabled={actionDisabled}
           onClick={() => {
             onOpenGoalPanel?.({ action: "save" });
           }}
-          title="Edit goal"
+          title={t("commands.editGoal")}
           type="button"
         >
           <Pencil aria-hidden="true" size={13} />
@@ -239,6 +246,7 @@ export function GoalOverlayBody(props: {
   readonly sessionId: string | undefined;
   readonly activeGoal: UiGoal | null;
 }): ReactElement {
+  const { t } = useI18n();
   const { sessionId, activeGoal } = props;
   const [objective, setObjective] = useState(
     props.intent.objectiveDraft ?? activeGoal?.objective ?? "",
@@ -256,7 +264,7 @@ export function GoalOverlayBody(props: {
           kind: "idle",
           message: sessionId
             ? unavailableIntentMessage(props.intent.action, activeGoal)
-            : "No active session for goal commands.",
+            : t("commands.noSession"),
         },
   );
 
@@ -284,7 +292,7 @@ export function GoalOverlayBody(props: {
       if (!sessionId) {
         setStatus({
           kind: "error",
-          message: "No active session for goal commands.",
+          message: t("commands.noSession"),
         });
         return;
       }
@@ -303,25 +311,29 @@ export function GoalOverlayBody(props: {
         busyMessage,
       );
     },
-    [props.onExecuteSlashCommand, sessionId],
+    [props.onExecuteSlashCommand, sessionId, t],
   );
 
   const saveGoal = useCallback(() => {
     const trimmed = objective.trim();
     if (!trimmed) {
-      setStatus({ kind: "error", message: "Goal objective is required." });
+      setStatus({ kind: "error", message: t("commands.required") });
       return;
     }
     runGoalCommand(
       activeGoal ? `/goal replace\n${trimmed}` : `/goal\n${trimmed}`,
-      activeGoal ? "Saving objective" : "Creating goal",
-      activeGoal ? "objective saved" : "goal created",
+      activeGoal ? t("commands.saving") : t("commands.creating"),
+      activeGoal ? t("commands.saved") : t("commands.created"),
     );
-  }, [activeGoal, objective, runGoalCommand]);
+  }, [activeGoal, objective, runGoalCommand, t]);
 
   const pauseGoal = useCallback(() => {
-    runGoalCommand("/goal pause", "Pausing goal", "goal paused");
-  }, [runGoalCommand]);
+    runGoalCommand(
+      "/goal pause",
+      t("commands.pausing"),
+      t("commands.pausedGoal"),
+    );
+  }, [runGoalCommand, t]);
 
   const resumeGoal = useCallback(() => {
     const limits = [
@@ -330,14 +342,18 @@ export function GoalOverlayBody(props: {
     ];
     runGoalCommand(
       ["/goal resume", ...limits].join(" "),
-      "Resuming goal",
-      "goal resumed",
+      t("commands.resuming"),
+      t("commands.resumed"),
     );
-  }, [durationLimit, runGoalCommand, turnLimit]);
+  }, [durationLimit, runGoalCommand, turnLimit, t]);
 
   const deleteGoal = useCallback(() => {
-    runGoalCommand("/goal cancel", "Deleting goal", "goal deleted");
-  }, [runGoalCommand]);
+    runGoalCommand(
+      "/goal cancel",
+      t("commands.deleting"),
+      t("commands.deleted"),
+    );
+  }, [runGoalCommand, t]);
 
   const busy = status.kind === "busy";
   const ready = Boolean(sessionId) && !busy;
@@ -355,18 +371,18 @@ export function GoalOverlayBody(props: {
         {activeGoal ? (
           <>
             <p className={`ohb-goal-status ohb-goal-${activeGoal.status}`}>
-              {GOAL_STATUS_LABEL[activeGoal.status]}
+              {t(GOAL_STATUS_LABEL[activeGoal.status])}
             </p>
             <OverlayResult
               rows={[
                 [
-                  "Turns",
+                  t("commands.turns"),
                   activeGoal.turnBudget === undefined
                     ? String(activeGoal.turnsUsed)
                     : `${String(activeGoal.turnsUsed)}/${String(activeGoal.turnBudget)}`,
                 ],
                 [
-                  "Active time",
+                  t("commands.activeTime"),
                   formatDurationSeconds(activeGoal.wallClockMs / 1000),
                 ],
               ]}
@@ -376,18 +392,18 @@ export function GoalOverlayBody(props: {
             ) : null}
           </>
         ) : (
-          <p className="ohb-goal-reason">No goal in this session.</p>
+          <p className="ohb-goal-reason">{t("commands.emptyGoal")}</p>
         )}
       </div>
       <div className="ohb-goal-section">
         <label className="ohb-structured-field ohb-goal-objective-field">
-          <span>Objective</span>
+          <span>{t("commands.objective")}</span>
           <textarea
             autoFocus={props.intent.action === "save"}
             onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
               setObjective(event.target.value);
             }}
-            placeholder="Describe the goal"
+            placeholder={t("commands.describe")}
             rows={3}
             value={objective}
           />
@@ -403,40 +419,40 @@ export function GoalOverlayBody(props: {
               data-goal-action="save"
               disabled={!canSaveGoal}
               onClick={saveGoal}
-              title="Save objective"
+              title={t("commands.saveObjective")}
               type="button"
             >
-              Save objective
+              {t("commands.saveObjective")}
             </button>
           </div>
         ) : null}
       </div>
       {resumable ? (
         <details className="ohb-goal-section ohb-goal-optional-limits">
-          <summary>Optional limits</summary>
-          <p>Totals for this goal. Leave blank to keep the current limit.</p>
+          <summary>{t("commands.limits")}</summary>
+          <p>{t("commands.limitHint")}</p>
           <div className="ohb-goal-limit-grid">
             <label className="ohb-structured-field">
-              <span>Turn limit</span>
+              <span>{t("commands.turnLimit")}</span>
               <input
-                aria-label="Turn limit"
+                aria-label={t("commands.turnLimit")}
                 inputMode="numeric"
                 onChange={(event: ChangeEvent<HTMLInputElement>) => {
                   setTurnLimit(event.target.value);
                 }}
-                placeholder="e.g. 100"
+                placeholder={t("commands.turnExample")}
                 type="text"
                 value={turnLimit}
               />
             </label>
             <label className="ohb-structured-field">
-              <span>Active duration limit</span>
+              <span>{t("commands.durationLimit")}</span>
               <input
-                aria-label="Active duration limit"
+                aria-label={t("commands.durationLimit")}
                 onChange={(event: ChangeEvent<HTMLInputElement>) => {
                   setDurationLimit(event.target.value);
                 }}
-                placeholder="e.g. 3h"
+                placeholder={t("commands.durationExample")}
                 type="text"
                 value={durationLimit}
               />
@@ -459,10 +475,10 @@ export function GoalOverlayBody(props: {
             data-goal-action="delete"
             disabled={!ready}
             onClick={deleteGoal}
-            title="Delete goal"
+            title={t("commands.deleteGoal")}
             type="button"
           >
-            Delete goal
+            {t("commands.deleteGoal")}
           </button>
         ) : null}
         {activeGoal?.status === "active" ? (
@@ -476,10 +492,10 @@ export function GoalOverlayBody(props: {
             data-goal-action="pause"
             disabled={!ready}
             onClick={pauseGoal}
-            title="Pause goal"
+            title={t("commands.pauseGoal")}
             type="button"
           >
-            Pause
+            {t("commands.pause")}
           </button>
         ) : null}
         {resumable ? (
@@ -493,10 +509,10 @@ export function GoalOverlayBody(props: {
             data-goal-action="resume"
             disabled={!ready}
             onClick={resumeGoal}
-            title="Resume goal"
+            title={t("commands.resumeGoal")}
             type="button"
           >
-            Resume
+            {t("commands.resume")}
           </button>
         ) : null}
         {activeGoal ? null : (
@@ -505,10 +521,10 @@ export function GoalOverlayBody(props: {
             data-goal-action="save"
             disabled={!canSaveGoal}
             onClick={saveGoal}
-            title="Create goal"
+            title={t("commands.createGoal")}
             type="button"
           >
-            Create goal
+            {t("commands.createGoal")}
           </button>
         )}
       </div>
@@ -516,25 +532,25 @@ export function GoalOverlayBody(props: {
   );
 }
 
-const GOAL_STATUS_LABEL: Record<UiGoal["status"], string> = {
-  active: "Active",
-  blocked: "Blocked",
-  paused: "Paused",
-};
+const GOAL_STATUS_LABEL = {
+  active: "commands.active",
+  blocked: "commands.blocked",
+  paused: "commands.paused",
+} as const;
 
 function unavailableIntentMessage(
   action: GoalPanelAction,
   goal: UiGoal | null,
 ): string {
   if (action === "pause" && goal?.status !== "active")
-    return goal ? `Only an active goal can be paused.` : "No goal to pause.";
+    return goal ? t("commands.onlyActive") : t("commands.noPause");
   if (
     action === "resume" &&
     goal?.status !== "paused" &&
     goal?.status !== "blocked"
   )
-    return goal ? "Goal is already active." : "No goal to resume.";
-  if (action === "delete" && !goal) return "No goal to delete.";
+    return goal ? t("commands.alreadyActive") : t("commands.noResume");
+  if (action === "delete" && !goal) return t("commands.noDelete");
   return "";
 }
 

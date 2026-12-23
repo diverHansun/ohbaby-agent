@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiMessage, UiMessagePart } from "ohbaby-sdk";
 import { Fragment, useContext, type ReactElement, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
@@ -14,10 +15,10 @@ import { SkillToken } from "../shared/SkillToken.js";
 import { skillMarkerName, splitSkillText } from "./skill-text.js";
 
 const outputLimitLabels = {
-  text: "response cut off",
-  tool_calls: "response cut off; tool calls not executed",
-  no_text: "response cut off; no visible text",
-} satisfies Record<NonNullable<UiMessage["outputLimit"]>, string>;
+  text: "conversation.cutoff",
+  tool_calls: "conversation.cutoffTools",
+  no_text: "conversation.cutoffText",
+} as const satisfies Record<NonNullable<UiMessage["outputLimit"]>, string>;
 
 export function MessageRow(props: {
   readonly steerState?: "unconsumed" | "unconfirmed";
@@ -36,6 +37,7 @@ export function MessageRow(props: {
   /** Loads local Markdown images for completed messages. */
   readonly loadImage?: MarkdownImageLoader;
 }): ReactElement | null {
+  const { t } = useI18n();
   const presentation = useContext(ConversationPresentation);
   const delegation = presentation.executions?.find(
     (item) => item.childUserMessageId === props.message.id,
@@ -83,7 +85,7 @@ export function MessageRow(props: {
     !visibleParts.some((part) => part.type === "text" && part.text !== "");
   return (
     <article
-      aria-label={`${messageRoleLabel(props.message.role)} message`}
+      aria-label={t(`conversation.${props.message.role}`)}
       className={`ohb-message ohb-message-${props.message.role}${isCompaction ? " ohb-message-compaction" : ""}`}
     >
       {imageParts.length === 0 ? null : (
@@ -98,20 +100,22 @@ export function MessageRow(props: {
           {props.steerState ? (
             <small role="status">
               {props.steerState === "unconfirmed"
-                ? "Processing unconfirmed"
-                : "Not processed"}
+                ? t("composer.unconfirmed")
+                : t("composer.unprocessed")}
             </small>
           ) : null}
           {isUser && presentation.fromParent ? (
             <div className="ohb-parent-source">
-              From parent
-              {delegation?.status === "queued" ? <span>Queued</span> : null}
+              {t("conversation.fromParent")}
+              {delegation?.status === "queued" ? (
+                <span>{t("composer.queued")}</span>
+              ) : null}
             </div>
           ) : null}
           {props.reasoning ? (
             <ReasoningDetails
               open={!props.reasoning.folded}
-              label="Thought"
+              label={t("conversation.thought")}
               hidden={props.reasoningHidden}
               id={
                 props.reasoningIdPrefix
@@ -207,7 +211,7 @@ export function MessageRow(props: {
           })}
           {props.message.outputLimit ? (
             <small className="ohb-message-output-limit">
-              {outputLimitLabels[props.message.outputLimit]}
+              {t(outputLimitLabels[props.message.outputLimit])}
             </small>
           ) : null}
         </div>
@@ -215,19 +219,6 @@ export function MessageRow(props: {
       {props.actions}
     </article>
   );
-}
-
-function messageRoleLabel(role: UiMessage["role"]): string {
-  switch (role) {
-    case "user":
-      return "User";
-    case "assistant":
-      return "Assistant";
-    case "system":
-      return "System";
-    case "tool":
-      return "Tool";
-  }
 }
 
 function messagePartKey(
@@ -333,6 +324,7 @@ function MessagePart(props: {
   readonly hidden?: boolean;
   readonly id?: string;
 }): ReactElement | null {
+  const { t } = useI18n();
   switch (props.part.type) {
     case "image":
       // Shown as cards above the message body (MessageImages).
@@ -359,16 +351,16 @@ function MessagePart(props: {
           text={props.part.text}
           label={
             <>
-              Thought
+              {t("conversation.thought")}
               {props.part.endReason === "interrupted"
-                ? " · interrupted"
+                ? ` · ${t("conversation.interrupted")}`
                 : props.part.endReason === "failed"
-                  ? " · failed"
+                  ? ` · ${t("conversation.failed")}`
                   : ""}
               {props.part.saveState === "pending"
-                ? " · saving"
+                ? ` · ${t("conversation.saving")}`
                 : props.part.saveState === "failed"
-                  ? " · not saved"
+                  ? ` · ${t("conversation.notSaved")}`
                   : ""}
             </>
           }
@@ -418,6 +410,7 @@ function ReasoningDetails(props: {
   readonly hidden?: boolean;
   readonly id?: string;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <details
       className="ohb-reasoning"
@@ -433,7 +426,7 @@ function ReasoningDetails(props: {
           aria-hidden="true"
         />
       </summary>
-      <pre tabIndex={0} aria-label="Reasoning content">
+      <pre tabIndex={0} aria-label={t("conversation.reasoning")}>
         {props.text}
       </pre>
     </details>

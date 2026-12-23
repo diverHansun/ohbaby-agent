@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { X } from "lucide-react";
 import type { ReactElement } from "react";
 
@@ -44,7 +45,7 @@ export function Banner(props: {
         <button
           type="button"
           className="ohb-banner-close"
-          aria-label="Dismiss"
+          aria-label={t("shared.dismiss")}
           onClick={props.onDismiss}
         >
           <X size={13} aria-hidden="true" />

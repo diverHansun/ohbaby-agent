@@ -1,3 +1,4 @@
+import { t } from "../../i18n/index.js";
 import { statusSettingsRows } from "./status-settings.js";
 import {
   isWebPassthroughCommandId,
@@ -219,7 +220,7 @@ function commandOutputToNoticeContent(
   >["output"],
 ): Pick<CommandNotice, "markdown" | "output" | "text"> {
   if (output === undefined) {
-    return { text: "Command completed" };
+    return { text: t("client.completed") };
   }
   switch (output.kind) {
     case "markdown":
@@ -285,7 +286,7 @@ function formatCommandList(commands: readonly unknown[]): string {
       return `${label}${description ? ` - ${description}` : ""}`;
     })
     .filter(Boolean);
-  return lines.length > 0 ? lines.join("\n") : "commands: none";
+  return lines.length > 0 ? lines.join("\n") : t("client.none");
 }
 
 function formatSessionCreatedOutput(data: Record<string, unknown>): string {
@@ -295,13 +296,18 @@ function formatSessionCreatedOutput(data: Record<string, unknown>): string {
       ? session.title
       : undefined) ??
     (session && typeof session.id === "string" ? session.id : undefined);
-  return label ? `new session: ${label}` : JSON.stringify(data, null, 2);
+  return label
+    ? t("client.new", { name: label })
+    : JSON.stringify(data, null, 2);
 }
 
 function formatStatusOutput(data: Record<string, unknown>): string {
   return [
     "status",
-    `session: ${typeof data.sessionId === "string" ? data.sessionId : "Draft"}`,
+    t("client.id", {
+      name:
+        typeof data.sessionId === "string" ? data.sessionId : t("client.draft"),
+    }),
     ...statusSettingsRows(data).map(({ label, value }) => `${label}: ${value}`),
   ].join("\n");
 }

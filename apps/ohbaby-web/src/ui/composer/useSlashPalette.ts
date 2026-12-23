@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n/index.js";
 import type { UiWebCommandCatalog } from "ohbaby-sdk";
 import type { KeyboardEvent } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -67,6 +68,7 @@ export function useSlashPalette(input: {
   );
   const [slashError, setSlashError] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const { locale } = useI18n();
   const slashItems = useMemo(
     () =>
       canUseSlash && slashCatalog && draft.startsWith("/")
@@ -74,7 +76,7 @@ export function useSlashPalette(input: {
             skillsOnly: skillName !== null,
           })
         : [],
-    [canUseSlash, draft, skillName, slashCatalog],
+    [canUseSlash, draft, skillName, slashCatalog, locale],
   );
   const selectedCommand = selectedSlashItem(slashItems, slashIndex);
   const slashOpen =
