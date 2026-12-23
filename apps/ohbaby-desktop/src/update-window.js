@@ -14,22 +14,20 @@
     "actions",
   ].map(element);
 
-  const CHECK = { action: "check", label: "Check for updates" };
-  const RETRY = { action: "check", label: "Try again", primary: true };
-  const QUIT = { action: "quit", label: "Quit" };
-
-  /** The first sentence is the headline, the rest explains it. */
-  function headline(message) {
-    const [, first, rest] = /^(.+?)\.(?:\s+(.+))?$/s.exec(message) ?? [];
-    return first
-      ? { title: first, body: [rest] }
-      : { title: message, body: [] };
+  let copy;
+  function t(key, args) {
+    return copy[key].replace(/\{(\w+)\}/g, (_, name) => args[name]);
   }
-
   /** What one state looks like: title, small line, paragraphs, buttons. */
   function describe(state) {
-    const { version, currentVersion, message, recovery } = state;
-    const current = currentVersion ? `Version ${currentVersion}` : "";
+    const CHECK = { action: "check", label: t("check") };
+    const RETRY = { action: "check", label: t("retry"), primary: true };
+    const QUIT = { action: "quit", label: t("quit") };
+    const { version, currentVersion, recovery, notice, hint } = state;
+    const message = notice ? t(notice) : state.message;
+    const current = currentVersion
+      ? t("version", { version: currentVersion })
+      : "";
     const change =
       version && currentVersion ? `${currentVersion} → ${version}` : current;
     // Without a main window behind it, this one also has to offer a way out.
@@ -37,17 +35,13 @@
 
     if (state.confirmStop)
       return {
-        title: "Stop the shared service?",
-        body: [
-          message ||
-            "ohbaby serve will end, and any web pages and remote TUIs using it will disconnect.",
-          "After the update, only the desktop app will restart. Run ohbaby serve again to use the web app or connect a remote TUI.",
-        ],
+        title: t("confirm"),
+        body: [message || t("disconnect"), t("onlyApp")],
         actions: [
-          { action: "cancel", label: "Cancel", focus: true },
+          { action: "cancel", label: t("cancel"), focus: true },
           {
             action: "confirm",
-            label: "Stop service and update",
+            label: t("stop"),
             primary: true,
           },
         ],
@@ -56,7 +50,7 @@
     switch (state.status) {
       case "checking":
         return {
-          title: "Checking for updates…",
+          title: t("checking"),
           meta: current,
           body: [message],
           ring: "busy",
@@ -64,18 +58,17 @@
         };
       case "available":
         return {
-          title: "Update available",
+          title: t("available"),
           meta: change,
           body: [
             message,
-            !recovery && "ohbaby will download the update, then restart.",
-            state.cliVersion &&
-              `The ohbaby command in your terminal (${state.cliVersion}) will be updated too.`,
+            !recovery && t("downloadRestart"),
+            state.cliVersion && t("cli", { version: state.cliVersion }),
           ],
           notes: true,
           actions: [
             ...quit,
-            { action: "install", label: "Update and restart", primary: true },
+            { action: "install", label: t("updateRestart"), primary: true },
           ],
         };
       case "downloading": {
@@ -84,13 +77,11 @@
           Math.min(100, Math.max(0, state.percent ?? 0)),
         );
         return {
-          title: version ? `Downloading ${version}` : "Downloading update",
-          meta: known ? `${percent}%` : "Starting…",
-          body: [
-            recovery
-              ? "ohbaby will restart when the update is ready."
-              : "Keep this window open to restart automatically. If you close it, the download continues and you can restart later.",
-          ],
+          title: version
+            ? t("downloadingVersion", { version })
+            : t("downloading"),
+          meta: known ? `${percent}%` : t("starting"),
+          body: [recovery ? t("restartWhenReady") : t("keepOpen")],
           notes: true,
           ring: known ? "progress" : "busy",
           percent,
@@ -99,47 +90,41 @@
       }
       case "ready":
         return {
-          title: "Ready to update",
+          title: t("ready"),
           meta: change,
-          body: [message || "Restart ohbaby to finish the update."],
+          body: [message || t("finish")],
           notes: true,
           ring: "progress",
           percent: 100,
           actions: [
             ...quit,
-            { action: "install", label: "Restart to update", primary: true },
+            { action: "install", label: t("restart"), primary: true },
           ],
         };
-      case "installing": {
-        // "Checking for active tasks…" names a step; anything else is a note.
-        const step = message?.endsWith("…") ? message : "Installing…";
+      case "installing":
         return {
-          title: step,
+          title: notice === "checkTasks" ? message : t("installing"),
           meta: change,
-          body: [
-            message !== step && message,
-            step === "Installing…" && "ohbaby will restart when it's done.",
-          ],
+          body:
+            notice === "checkTasks"
+              ? []
+              : [notice === "password" && message, t("restartAfter")],
           ring: "busy",
           actions: [],
         };
-      }
       case "error": {
-        const { title, body } = headline(
-          message || "The update didn't finish.",
-        );
         return {
-          title,
-          meta: change,
-          body: [...body, state.reason],
+          title: message || t("incomplete"),
+          body: [hint && t(hint), state.reason],
           actions: state.reopen
-            ? [{ action: "reopen", label: "Reopen ohbaby", primary: true }]
+            ? [{ action: "reopen", label: t("reopen"), primary: true }]
             : [...quit, RETRY],
         };
       }
       default:
         return {
-          ...headline(message || "ohbaby"),
+          title: message || "ohbaby",
+          body: [],
           meta: current,
           actions: [...quit, CHECK],
         };
@@ -154,7 +139,7 @@
       () => setBusy(false),
       () => {
         setBusy(false);
-        failure.textContent = "That didn't work. Try again.";
+        failure.textContent = t("failed");
       },
     );
   }
@@ -196,6 +181,10 @@
 
   let shownBody = "";
   function render(state) {
+    copy = state.copy;
+    document.documentElement.lang = state.locale;
+    document.title = t("window");
+    setText(notes, t("notes"));
     const view = describe(state);
     failure.textContent = "";
     setText(title, view.title);
@@ -238,7 +227,7 @@
       if (!received) receive(state);
     },
     () => {
-      if (!received) receive({ status: "error" });
+      if (!received) failure.textContent = "ohbaby";
     },
   );
 })();

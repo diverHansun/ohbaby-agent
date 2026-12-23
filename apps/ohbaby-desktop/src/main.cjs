@@ -1,4 +1,5 @@
 "use strict";
+const { t } = require("./language.cjs");
 const { app, dialog, Menu } = require("electron");
 const { createWindow } = require("./window.cjs");
 const { startRuntime, hasLiveDaemon } = require("./runtime.cjs");
@@ -39,10 +40,7 @@ async function run() {
       .then((stopped) => {
         if (!stopped) {
           quitting = false;
-          dialog.showErrorBox(
-            "ohbaby",
-            "The service is still busy. Wait for tasks to finish and close any open terminals before quitting.",
-          );
+          dialog.showErrorBox("ohbaby", t("busy"));
           return;
         }
         service = undefined;
@@ -55,6 +53,7 @@ async function run() {
       });
   });
   await app.whenReady();
+  require("./language.cjs").initialize(app);
   if (process.platform === "win32") app.setAppUserModelId("ai.ohbaby.desktop");
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
 
@@ -72,8 +71,7 @@ async function run() {
       if (await hasLiveDaemon())
         return {
           status: "busy",
-          message:
-            "Quit other ohbaby apps or run ohbaby serve stop, then retry.",
+          notice: "other",
         };
       return { status: "stopped" };
     },
@@ -133,19 +131,19 @@ async function run() {
       const result = await dialog.showMessageBox({
         type: "error",
         message: error.message,
-        buttons: ["Check for updates", "Quit"],
+        buttons: [t("check"), t("quit")],
         cancelId: 1,
       });
       if (result.response !== 0) return app.quit();
     }
     updates.open();
     const reason = database
-      ? "A newer version of ohbaby has already updated your data. Update the app to continue."
+      ? t("database")
       : error.updateAvailable
         ? error.message
-        : "ohbaby couldn't start. Check for an update or try opening the app again.";
+        : t("startup");
     await controller.recover(
-      last === "retry" ? "The update didn't finish. " + reason : reason,
+      last === "retry" ? t("incomplete") + " " + reason : reason,
     );
     return;
   }
@@ -158,13 +156,12 @@ async function run() {
   }
   if (last === "cli") {
     await dialog.showMessageBox({
-      message:
-        "The terminal version wasn't updated. Quit ohbaby, then run ohbaby update.",
+      message: t("cliFailed"),
     });
   } else if (last === "retry") {
     const result = await dialog.showMessageBox({
-      message: "The update didn't finish.",
-      buttons: ["Try again", "Later"],
+      message: t("incomplete"),
+      buttons: [t("retry"), t("later")],
       cancelId: 1,
     });
     if (result.response === 0) {

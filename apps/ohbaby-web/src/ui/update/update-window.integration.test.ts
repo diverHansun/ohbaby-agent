@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInThisContext } from "node:vm";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
+import { dictionaries, type Locale } from "../../i18n/index.js";
 import type { DesktopUpdateState } from "../../ohbaby-desktop.js";
 
 const page = (name: string): string =>
@@ -24,16 +25,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(first: Partial<DesktopUpdateState> = {}): Promise<{
+type PanelState = Partial<DesktopUpdateState> & {
+  locale?: Locale;
+  notice?: string;
+  hint?: string;
+};
+async function open(first: PanelState = {}): Promise<{
   readonly perform: Mock<(action: string) => Promise<void>>;
-  readonly push: (fields: Partial<DesktopUpdateState>) => void;
+  readonly push: (fields: PanelState) => void;
 }> {
   let listener: (state: DesktopUpdateState) => void = () => undefined;
-  const full = (fields: Partial<DesktopUpdateState>): DesktopUpdateState => ({
-    status: "idle",
-    currentVersion: "0.1.26",
-    ...fields,
-  });
+  const full = (fields: PanelState) => {
+    const locale = fields.locale ?? "en";
+    const dictionary = dictionaries[locale];
+    const copy = Object.fromEntries(
+      Object.entries(dictionary)
+        .filter(([key]) => key.startsWith("desktop."))
+        .map(([key, value]) => [key.slice(8), value]),
+    );
+    return {
+      copy: { ...copy, cancel: dictionary["common.cancel"] },
+      locale,
+      status: "idle",
+      currentVersion: "0.1.26",
+      ...fields,
+    } satisfies DesktopUpdateState & {
+      copy: Record<string, string>;
+      locale: Locale;
+    };
+  };
   const perform = vi.fn<(action: string) => Promise<void>>(() =>
     Promise.resolve(),
   );
@@ -51,7 +71,7 @@ async function open(first: Partial<DesktopUpdateState> = {}): Promise<{
   await flush();
   return {
     perform,
-    push: (fields: Partial<DesktopUpdateState>): void => {
+    push: (fields: PanelState): void => {
       listener(full(fields));
     },
   };
@@ -138,14 +158,14 @@ describe("update window", () => {
     const { push } = await open({
       status: "installing",
       version: "0.1.27",
-      message: "Checking for active tasks…",
+      notice: "checkTasks",
     });
     expect(text("title")).toBe("Checking for active tasks…");
     expect(text("body")).toBe("");
     push({
       status: "installing",
       version: "0.1.27",
-      message: "You may be asked for your password.",
+      notice: "password",
     });
     expect(text("title")).toBe("Installing…");
     expect(text("body")).toContain("You may be asked for your password.");
@@ -163,10 +183,10 @@ describe("update window", () => {
     push({
       status: "error",
       recovery: true,
-      message: "No newer version is available yet.",
+      notice: "noNewer",
       reason: "A newer version of ohbaby has already updated your data.",
     });
-    expect(text("title")).toBe("No newer version is available yet");
+    expect(text("title")).toBe("No newer version is available yet.");
     expect(text("body")).toContain("already updated your data");
     expect(labels()).toEqual(["Quit", "Try again"]);
     buttons()[0].click();
@@ -179,7 +199,8 @@ describe("update window", () => {
     const { perform } = await open({
       status: "error",
       reopen: true,
-      message: "Installation failed. Reopen ohbaby to try again.",
+      notice: "installFailed",
+      hint: "retryOpen",
     });
     expect(text("title")).toBe("Installation failed");
     expect(text("body")).toBe("Reopen ohbaby to try again.");
@@ -189,13 +210,38 @@ describe("update window", () => {
   });
 
   it("reports an action that failed and enables the buttons again", async () => {
-    const { perform } = await open({ message: "You’re up to date." });
-    expect(text("title")).toBe("You’re up to date");
+    const { perform } = await open({ notice: "current" });
+    expect(text("title")).toBe("You’re up to date.");
     perform.mockRejectedValue(new Error("gone"));
     buttons()[0].click();
     await flush();
     expect(text("failure")).toBe("That didn't work. Try again.");
     expect(buttons()[0].disabled).toBe(false);
+  });
+
+  it("switches titles, warnings and actions without parsing localized sentences", async () => {
+    const { push } = await open();
+    for (const locale of Object.keys(dictionaries) as Locale[]) {
+      const messages = dictionaries[locale];
+      push({ locale, status: "installing", notice: "installing" });
+      expect(text("title")).toBe(messages["desktop.installing"]);
+      expect(text("body")).toContain(messages["desktop.restartAfter"]);
+      push({
+        locale,
+        status: "error",
+        notice: "downloadFailed",
+        hint: "checkConnection",
+      });
+      expect(text("title")).toBe(messages["desktop.downloadFailed"]);
+      expect(text("body")).toBe(messages["desktop.checkConnection"]);
+      push({ locale, status: "ready", confirmStop: true });
+      expect(document.documentElement.lang).toBe(locale);
+      expect(labels()).toEqual([
+        messages["common.cancel"],
+        messages["desktop.stop"],
+      ]);
+      expect(document.activeElement).toBe(buttons()[0]);
+    }
   });
 
   it("shows messages as text, never as markup", async () => {

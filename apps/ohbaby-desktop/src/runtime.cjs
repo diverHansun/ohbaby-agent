@@ -1,4 +1,5 @@
 "use strict";
+const { t } = require("./language.cjs");
 
 const semver = require("semver");
 const { spawn } = require("node:child_process");
@@ -20,7 +21,7 @@ async function readRecord(path) {
     return JSON.parse(text);
   } catch {
     // A malformed state file may contain the bearer token.
-    throw new Error("Invalid ohbaby runtime metadata.");
+    throw new Error(t("metadata"));
   }
 }
 
@@ -37,7 +38,7 @@ function alive(pid) {
 
 function runtimeHome() {
   const home = process.env.OHBABY_HOME?.trim() || join(homedir(), ".ohbaby");
-  if (!isAbsolute(home)) throw new Error("OHBABY_HOME must be absolute.");
+  if (!isAbsolute(home)) throw new Error(t("home"));
   return home;
 }
 
@@ -48,7 +49,7 @@ async function hasLiveDaemon() {
     lock !== undefined &&
     (!Number.isSafeInteger(lock?.pid) || lock.pid <= 0 || !lock.token)
   )
-    throw new Error("Cannot verify the ohbaby service identity.");
+    throw new Error(t("identity"));
   if (alive(lock?.pid)) return true;
   const state = await readRecord(join(base, "daemon-state.json"));
   if (
@@ -58,7 +59,7 @@ async function hasLiveDaemon() {
   )
     return false;
   if (!Number.isSafeInteger(state?.pid) || state.pid <= 0)
-    throw new Error("Cannot verify the ohbaby service process.");
+    throw new Error(t("process"));
   return alive(state.pid);
 }
 
@@ -71,7 +72,7 @@ async function readIdentity(home, version, waitForStartup = false) {
     state.pid !== lock?.pid &&
     alive(state.pid)
   )
-    throw new Error("Cannot verify the live ohbaby service's process lock.");
+    throw new Error(t("lock"));
   if (!alive(lock?.pid)) return undefined;
   if (waitForStartup) {
     for (let i = 0; i < 450 && state?.pid !== lock.pid; i++) {
@@ -88,13 +89,14 @@ async function readIdentity(home, version, waitForStartup = false) {
     typeof state.authToken !== "string" ||
     !state.authToken
   ) {
-    throw new Error(
-      "The ohbaby service is starting or stopping. Retry shortly.",
-    );
+    throw new Error(t("startStop"));
   }
   if (state.packageVersion !== version) {
     const error = new Error(
-      `Running ohbaby ${state.packageVersion ?? "unknown"} is incompatible with desktop ${version}. Check for updates or stop the service after finishing active work.`,
+      t("incompatible", {
+        running: state.packageVersion ?? t("unknown"),
+        version,
+      }),
     );
     if (
       semver.valid(state.packageVersion) &&
@@ -110,7 +112,7 @@ async function readIdentity(home, version, waitForStartup = false) {
     state.port < 1 ||
     state.port > 65535
   ) {
-    throw new Error("Desktop requires an ohbaby service bound to 127.0.0.1.");
+    throw new Error(t("host"));
   }
   return state;
 }
@@ -167,7 +169,7 @@ function launch(cliDir, home, cwd, packaged) {
   });
   return new Promise((resolveReady, reject) => {
     const timer = setTimeout(
-      () => finish(new Error("Timed out starting the ohbaby service.")),
+      () => finish(new Error(t("startTimeout"))),
       45_000,
     );
     let settled = false;
@@ -185,7 +187,7 @@ function launch(cliDir, home, cwd, packaged) {
     child.once("close", (code) =>
       finish(
         Object.assign(
-          new Error(diagnostics.trim() || `ohbaby exited with code ${code}.`),
+          new Error(diagnostics.trim() || t("exitCode", { code })),
           { exitCode: code },
         ),
       ),
@@ -221,7 +223,7 @@ async function startRuntime({
       ? join(process.resourcesPath, "runtime", "node_modules", "ohbaby-cli")
       : resolve(__dirname, "../../../packages/ohbaby-cli"));
   const version = (await readRecord(join(cli, "package.json")))?.version;
-  if (!version) throw new Error("Missing bundled ohbaby CLI version.");
+  if (!version) throw new Error(t("missingVersion"));
   const index = await readFile(join(cli, "dist", "web", "index.html"), "utf8");
   let state = await readIdentity(home, version, true);
   let child;
@@ -234,13 +236,9 @@ async function startRuntime({
       failure = error;
     }
     state = await readIdentity(home, version, true);
-    if (!state)
-      throw failure ?? new Error("Could not verify the new ohbaby service.");
+    if (!state) throw failure ?? new Error(t("newService"));
   }
-  if (!state.shared)
-    throw new Error(
-      "The running service cannot be shared. Finish active work and stop it before opening the desktop app.",
-    );
+  if (!state.shared) throw new Error(t("inUse"));
   const origin = `http://${HOST}:${state.port}`;
   const desktop = frontend === "desktop";
   const key = randomBytes(32).toString("hex");
@@ -268,21 +266,17 @@ async function startRuntime({
       { ...credentials, protocol: 1, packageVersion: version },
       control.signal,
     );
-    if (!result.ok || !result.body)
-      throw new Error(
-        "Cannot attach to the running ohbaby service. Check for another open window.",
-      );
+    if (!result.ok || !result.body) throw new Error(t("attach"));
     stream = result.body.pipeThrough(new TextDecoderStream()).getReader();
     let line = "";
     while (!line.includes("\n")) {
       const chunk = await stream.read();
-      if (chunk.done || line.length > 4096)
-        throw new Error("Invalid ohbaby service handshake.");
+      if (chunk.done || line.length > 4096) throw new Error(t("handshake"));
       line += chunk.value;
     }
     const hello = JSON.parse(line.split("\n")[0]);
     if (!hello.ok || hello.packageVersion !== version || hello.protocol !== 1)
-      throw new Error("Could not verify ohbaby service compatibility.");
+      throw new Error(t("compatibility"));
     await assertTrusted();
   } catch (error) {
     control.abort();
@@ -301,7 +295,7 @@ async function startRuntime({
       !current.shared ||
       current.authToken !== state.authToken
     ) {
-      throw new Error("The ohbaby service identity changed.");
+      throw new Error(t("changed"));
     }
   }
 
@@ -329,7 +323,7 @@ async function startRuntime({
       !template ||
       template !== index
     ) {
-      throw new Error("Cannot verify the local ohbaby Web UI and service.");
+      throw new Error(t("web"));
     }
   }
 
@@ -338,9 +332,7 @@ async function startRuntime({
   let expectedExit = false;
   function reportExit() {
     if (ended && !stopping)
-      onExit?.(
-        expectedExit ? undefined : new Error("The ohbaby service exited."),
-      );
+      onExit?.(expectedExit ? undefined : new Error(t("exit")));
   }
   void (async () => {
     let tail = "";
@@ -363,14 +355,14 @@ async function startRuntime({
     try {
       await checkIdentity();
       const response = await post("status", { mode: "update" });
-      if (!response.ok) throw new Error("Could not check active work.");
+      if (!response.ok) throw new Error(t("active"));
       const usage = await response.json();
       if (
         usage.desktop !== true ||
         !Array.isArray(usage.reasons) ||
         !usage.confirmation
       )
-        throw new Error("Could not verify desktop access.");
+        throw new Error(t("access"));
       if (usage.reasons.length) return { status: "busy" };
       if (
         (usage.foreground || usage.web || usage.tui) &&
@@ -380,7 +372,7 @@ async function startRuntime({
       if (confirmation && confirmation !== usage.confirmation)
         return {
           status: "busy",
-          message: "Service connections changed. Try again.",
+          notice: "connections",
         };
       stopping = true;
       sent = true;
@@ -391,7 +383,7 @@ async function startRuntime({
         reportExit();
         return {
           status: "busy",
-          message: "Service activity changed. Try again.",
+          notice: "activity",
         };
       }
     } catch (error) {
@@ -422,7 +414,7 @@ async function startRuntime({
     return {
       status: "unclean",
       exited: false,
-      message: "The ohbaby service did not exit in time.",
+      message: t("timeout"),
     };
   }
 
@@ -440,8 +432,7 @@ async function startRuntime({
           reportExit();
           return false;
         }
-        if (!result.ok)
-          throw new Error("Unable to release the ohbaby service connection.");
+        if (!result.ok) throw new Error(t("release"));
         control.abort();
         // A successful last-client release starts shutdown after the HTTP
         // response. Do not let a quick relaunch attach to a retiring daemon.

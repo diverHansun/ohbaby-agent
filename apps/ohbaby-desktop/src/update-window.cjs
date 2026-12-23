@@ -2,6 +2,7 @@
 const { app, BrowserWindow, shell } = require("electron");
 const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
+const language = require("./language.cjs");
 const { createUpdates } = require("./update.cjs");
 const { detectCli } = require("./cli-sync.cjs");
 
@@ -17,6 +18,21 @@ function desktopUpdates({
 }) {
   const localPage = pathToFileURL(join(__dirname, "update-window.html")).href;
   let panel, main;
+  function present(win, state) {
+    const message = state.notice
+      ? [language.t(state.notice), state.hint && language.t(state.hint)]
+          .filter(Boolean)
+          .join(" ")
+      : state.message;
+    if (win === panel) return { ...state, ...language.forPanel() };
+    return { ...state, message };
+  }
+  function broadcast(state) {
+    for (const win of [main, panel]) {
+      if (win && !win.isDestroyed())
+        win.webContents.send("update:state", present(win, state));
+    }
+  }
   const updates = createUpdates({
     updater,
     stop,
@@ -27,12 +43,7 @@ function desktopUpdates({
     requiresMove,
     dir: app.getPath("userData"),
     canInstall: () => !!panel && !isQuitting(),
-    changed(state) {
-      for (const win of [main, panel]) {
-        if (win && !win.isDestroyed())
-          win.webContents.send("update:state", state);
-      }
-    },
+    changed: broadcast,
   });
 
   function attach(win, valid, operations) {
@@ -40,7 +51,7 @@ function desktopUpdates({
     wc.ipc.handle("update:request", (event, op) => {
       if (event.senderFrame !== wc.mainFrame || !valid(wc.getURL()))
         throw new Error("Unexpected update request.");
-      if (op === "state") return updates.getState();
+      if (op === "state") return present(win, updates.getState());
       if (typeof op !== "string" || !Object.hasOwn(operations, op))
         throw new Error("Unexpected update action.");
       return operations[op]();
@@ -126,6 +137,7 @@ function desktopUpdates({
   return {
     updates,
     open,
+    refreshLanguage: () => broadcast(updates.getState()),
     get panel() {
       return panel;
     },

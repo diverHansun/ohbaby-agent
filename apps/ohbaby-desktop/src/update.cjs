@@ -78,7 +78,8 @@ function createUpdates({
     clearTimeout(installTimer);
     installTimer = undefined;
     publish("error", {
-      message: "Installation failed. Reopen ohbaby to try again.",
+      notice: "installFailed",
+      hint: "retryOpen",
       reopen: true,
     });
   }
@@ -105,11 +106,7 @@ function createUpdates({
       if (!result) throw new Error("Unavailable");
       if (!result.isUpdateAvailable) {
         publish(recovery ? "error" : "idle", {
-          message: recovery
-            ? "No newer version is available yet."
-            : manual
-              ? "You’re up to date."
-              : undefined,
+          notice: recovery ? "noNewer" : manual ? "current" : undefined,
         });
         return;
       }
@@ -124,8 +121,7 @@ function createUpdates({
           cli && semver.lt(cli.version, version) ? cli.version : undefined,
       });
     } catch {
-      if (manual)
-        publish("error", { message: "Couldn’t check for updates. Try again." });
+      if (manual) publish("error", { notice: "checkFailed", hint: "tryAgain" });
       else publish(before.status, before);
     }
   }
@@ -135,7 +131,7 @@ function createUpdates({
     if (state.status === "available") {
       if (requiresMove()) {
         publish("error", {
-          message: "Move ohbaby to Applications before updating.",
+          notice: "move",
         });
         return;
       }
@@ -147,7 +143,8 @@ function createUpdates({
       } catch {
         publish("error", {
           version,
-          message: "Download failed. Check your connection and try again.",
+          notice: "downloadFailed",
+          hint: "checkConnection",
         });
         return;
       }
@@ -161,7 +158,7 @@ function createUpdates({
     committing = true;
     publish("installing", {
       version: downloaded,
-      message: "Checking for active tasks…",
+      notice: "checkTasks",
     });
     try {
       const result = await stop(approval);
@@ -173,7 +170,8 @@ function createUpdates({
       if (result.status === "unclean" && !result.exited) {
         publish("error", {
           reopen: true,
-          message: "The service did not exit. Reopen ohbaby to retry.",
+          notice: "notExited",
+          hint: "retryOpen",
         });
         return;
       }
@@ -182,15 +180,14 @@ function createUpdates({
         !(result.status === "unclean" && result.exited)
       ) {
         ready({
-          message:
-            result.message ||
-            "Wait for active tasks to finish and close open terminals, then try again.",
+          message: result.message,
+          notice: result.notice ?? (result.message ? undefined : "wait"),
         });
         return;
       }
     } catch {
       ready({
-        message: "Couldn’t verify that the service is idle. Try again.",
+        notice: "verify",
       });
       return;
     } finally {
@@ -201,10 +198,7 @@ function createUpdates({
       afterStop();
       publish("installing", {
         version: downloaded,
-        message:
-          process.platform === "linux"
-            ? "You may be asked for your password."
-            : "Installing…",
+        notice: process.platform === "linux" ? "password" : "installing",
       });
       const result = await sync(downloaded, join(dir, "cli-update.log")).catch(
         () => "failed",

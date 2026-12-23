@@ -9,6 +9,7 @@ const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const temp = mkdtempSync(join(tmpdir(), "ohbaby-recovery-"));
 app.setPath("userData", temp);
+writeFileSync(join(temp, "language.txt"), "en");
 Object.assign(process.env, {
   OHBABY_HOME: join(temp, "home"),
   OHBABY_DB_PATH: join(temp, "newer.db"),

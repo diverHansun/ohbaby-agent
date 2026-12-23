@@ -15,6 +15,10 @@ if (
   const send = (op, ...args) =>
     ipcRenderer.send("browser:request", op, ...args);
   contextBridge.exposeInMainWorld("ohbabyDesktop", {
+    language: {
+      ...ipcRenderer.sendSync("language:read"),
+      save: (value) => ipcRenderer.send("language:save", value),
+    },
     update: process.argv.includes("--ohbaby-updates")
       ? {
           getState: () => ipcRenderer.invoke("update:request", "state"),

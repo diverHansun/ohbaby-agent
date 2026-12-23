@@ -40,6 +40,11 @@ module.exports = {
   },
   files: ["src/**/*", "package.json"],
   extraResources: [
+    {
+      from: "../ohbaby-web/src/i18n",
+      to: "i18n",
+      filter: ["locale.ts", "locales/*.ts"],
+    },
     { from: "../../assets/images/lychee-logo.png", to: "lychee-logo.png" },
   ],
   artifactName: "ohbaby-${version}-${os}-${arch}.${ext}",

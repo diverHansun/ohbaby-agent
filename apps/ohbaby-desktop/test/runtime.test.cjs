@@ -281,7 +281,7 @@ test("a refused update keeps local paths and task IDs out of the dialog", async 
   const { confirmation } = await runtime.stopForUpdate();
   assert.deepEqual(await runtime.stopForUpdate(confirmation), {
     status: "busy",
-    message: "Service activity changed. Try again.",
+    notice: "activity",
   });
   await runtime.assertTrusted();
   assert.equal(await runtime.stop(), true);

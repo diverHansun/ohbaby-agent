@@ -1,6 +1,7 @@
 "use strict";
 const { app, BrowserWindow, shell } = require("electron");
 const { join } = require("node:path");
+const language = require("./language.cjs");
 const { createBrowserHost } = require("./browser.cjs");
 const { allowedUrl } = require("./browser-policy.cjs");
 
@@ -89,6 +90,17 @@ function createWindow(runtime, profile, updates) {
       );
     },
   );
+  wc.ipc.on("language:read", (event) => {
+    event.returnValue =
+      event.senderFrame === wc.mainFrame && isHome(event.senderFrame.url)
+        ? language.current()
+        : null;
+  });
+  wc.ipc.on("language:save", (event, value) => {
+    if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return;
+    language.save(value);
+    updates?.refreshLanguage();
+  });
   wc.ipc.on("browser:request", (event, ...args) => {
     if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return;
     host.handle(...args);

@@ -67,7 +67,7 @@ test("automatic errors stay quiet, manual failures are visible and recovery can 
   await updates.recover("The database is newer.");
   assert.equal(updates.getState().recovery, true);
   assert.equal(updates.getState().reason, "The database is newer.");
-  assert.match(updates.getState().message, /No newer/);
+  assert.equal(updates.getState().notice, "noNewer");
   updater.checkForUpdates = async () => ({
     isUpdateAvailable: true,
     updateInfo: { version: "1.0.0 & echo bad" },
@@ -113,7 +113,7 @@ test("confirm only the observed service, never override a task that started duri
       tokens.push(token);
       if (!token)
         return { status: "confirm", confirmation: "active-" + tokens.length };
-      if (token === "active-2") return { status: "busy" };
+      if (token === "active-2") return { status: "busy", notice: "activity" };
       return { status: "stopped" };
     },
   });
@@ -126,6 +126,7 @@ test("confirm only the observed service, never override a task that started duri
   await updates.install();
   assert.equal(tokens.length, 2);
   await updates.install(true);
+  assert.equal(updates.getState().notice, "activity");
   assert.equal(updates.getState().status, "ready");
   assert.deepEqual(calls, ["check", "download"]);
   await updates.install();

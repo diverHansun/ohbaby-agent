@@ -59,6 +59,9 @@ async function capture(wc, name) {
 async function run() {
   await app.whenReady();
   Menu.setApplicationMenu(null);
+  const language = require("../src/language.cjs");
+  writeFileSync(join(temp, "language.txt"), "en");
+  language.initialize(app);
   const service = await startRuntime({ app });
   const download = Promise.withResolvers();
   const actions = [];
@@ -102,7 +105,26 @@ async function run() {
       await wc.executeJavaScript("typeof window.ohbabyDesktop.update.perform"),
       "undefined",
     );
+    const chooseLanguage = async (code) => {
+      await wc.executeJavaScript(`(() => {
+        const select = document.querySelector(".ohb-settings-content select");
+        select.value = ${JSON.stringify(code)};
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await until(() => language.current().preference === code, "save " + code);
+    };
     await click(wc, "Settings");
+    await click(wc, "General");
+    await chooseLanguage("zh-Hans");
+    language.initialize(app);
+    await win.loadURL(service.url);
+    await click(wc, "设置");
+    await click(wc, "通用");
+    assert.equal(
+      await wc.executeJavaScript("document.documentElement.lang"),
+      "zh-Hans",
+    );
+    await chooseLanguage("en");
     await click(wc, "About");
     const hasText = (label) =>
       wc.executeJavaScript(
@@ -147,6 +169,43 @@ async function run() {
       "undefined",
     );
     await capture(panel, "available");
+    for (const code of [
+      "zh-Hans",
+      "zh-Hant",
+      "ja",
+      "ko",
+      "es",
+      "pt-BR",
+      "de",
+      "en",
+    ]) {
+      await wc.executeJavaScript(
+        `window.ohbabyDesktop.language.save(${JSON.stringify(code)})`,
+      );
+      await until(
+        () =>
+          panel.executeJavaScript(
+            `document.documentElement.lang === ${JSON.stringify(code)}`,
+          ),
+        "language " + code,
+      );
+      language.initialize(app);
+      assert.equal(language.current().preference, code);
+      assert.equal(
+        await panel.executeJavaScript(
+          'document.querySelector("#title").textContent',
+        ),
+        language.t("available"),
+      );
+      assert.equal(
+        await panel.executeJavaScript(
+          'Array.from(document.querySelectorAll("#actions button")).every(b=>b.getBoundingClientRect().right<=innerWidth && b.getBoundingClientRect().bottom<=innerHeight)',
+        ),
+        true,
+      );
+      if (code === "de" || code === "zh-Hans")
+        await capture(panel, "available-" + code);
+    }
     await click(panel, "Update and restart");
     updater.emit("download-progress", { percent: 43 });
     await capture(panel, "downloading");
