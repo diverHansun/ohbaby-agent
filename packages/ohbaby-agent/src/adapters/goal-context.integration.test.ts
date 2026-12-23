@@ -555,15 +555,18 @@ it("T8b/I16/U2/U13 rejects manual compaction during a Goal Run and resumes norma
     expect(compacted).toHaveLength(0);
 
     // The explicit idle command goes through adapter admission and real Context.
-    await addPressure("manual-pressure", 1500);
-    const summariesBeforeManual = requests.filter(
-      (request) => request.purpose === "context-summary",
-    ).length;
+    // Keep the same total pressure while each source turn fits a summary request.
+    for (let turn = 0; turn < 2; turn++)
+      await addPressure("manual-pressure", 750);
+    const summaries = (): InterfaceProviderRequest[] =>
+      requests.filter((request) => request.purpose === "context-summary");
+    const summariesBeforeManual = summaries().length;
     const manual = await client.compactSession({ sessionId });
     expect(manual.status, JSON.stringify(manual)).toBe("compacted");
-    expect(
-      requests.filter((request) => request.purpose === "context-summary"),
-    ).toHaveLength(summariesBeforeManual + 1);
+    expect(summaries()).toHaveLength(summariesBeforeManual + 1);
+    expect(JSON.stringify(summaries().at(-1)?.messages)).toContain(
+      "manual-pressure manual-pressure",
+    );
     expect((await client.getSnapshot()).goals?.[0]?.goal).toMatchObject({
       status: "blocked",
       turnsUsed: 2,

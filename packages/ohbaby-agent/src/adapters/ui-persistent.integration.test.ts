@@ -2328,17 +2328,21 @@ describe("createPersistentUiBackendClient", () => {
       });
       await paused;
       if (!sessionId) throw new Error("Goal session was not created");
-      const beforeRestart = await client.getSessionView?.({ sessionId });
-      if (!beforeRestart) throw new Error("Goal session view is unavailable");
+      // The pause notice can arrive before the queued session view update.
+      const beforeRestart = await vi.waitFor(async () => {
+        const view = await client.getSessionView?.({ sessionId });
+        if (!view) throw new Error("Goal session view is unavailable");
+        expect(view.goal).toMatchObject({
+          status: "ready",
+          value: { status: "paused", turnsUsed: 1 },
+        });
+        return view;
+      });
       expect(
         beforeRestart.session.messages
           .filter((message) => message.role === "user")
           .flatMap((message) => message.parts),
       ).toMatchObject([{ type: "text", text: "persist this goal" }]);
-      expect(beforeRestart.goal).toMatchObject({
-        status: "ready",
-        value: { status: "paused", turnsUsed: 1 },
-      });
       await client.dispose();
       closeDatabase();
 

@@ -180,7 +180,8 @@ it("T10 sends automatic and manual compression to the session entry rather than 
       });
     }
   }
-  await pressure(4500);
+  // Trigger automatic compaction with several turns that can each be summarized.
+  for (let turn = 0; turn < 3; turn++) await pressure(1500);
   const second = await client.submitPromptAndWait("Continue with the lantern", {
     sessionId: "summary-session",
   });
@@ -188,6 +189,9 @@ it("T10 sends automatic and manual compression to the session entry rather than 
   const summaries = (): Call[] =>
     calls.filter((call) => call.request.purpose === "context-summary");
   expect(summaries().length).toBeGreaterThan(0);
+  expect(JSON.stringify(summaries()[0].request.messages)).toContain(
+    "Historical lantern requirement",
+  );
   const count = summaries().length;
   await pressure(1500);
   expect(
