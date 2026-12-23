@@ -649,6 +649,21 @@ async function cleanupCompiledRuntime(input) {
       port = state.port;
     }
 
+    // Release the foreground attachment before asking the isolated service
+    // to stop. An attached foreground client requires interactive confirmation.
+    if (
+      input.serveChild.pid &&
+      input.serveChild.exitCode === null &&
+      input.serveChild.signalCode === null
+    ) {
+      try {
+        input.serveChild.kill("SIGTERM");
+        await waitForPidExit(input.serveChild.pid);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
     if (input.env) {
       try {
         const stop = await runCli(input.cliBin, ["serve", "stop"], {
@@ -741,7 +756,10 @@ async function cleanupCompiledRuntime(input) {
   }
 
   if (failures.length > 0) {
-    throw new AggregateError(failures, "compiled Web cleanup failed");
+    throw new AggregateError(
+      failures,
+      "compiled Web cleanup failed: " + failures.map((e) => e.message).join(", "),
+    );
   }
   return {
     finalStatus,
@@ -857,6 +875,10 @@ try {
   const { url } = readiness;
   readServeOutput = readiness.readOutput;
   const state = await readJsonWithRetry(statePath);
+  // The foreground command launches a shared daemon with its own PID.
+  // Check the lock in this run's fresh profile and the advertised endpoint.
+  const lock = await readJsonWithRetry(pidPath);
+  const endpoint = new URL(url);
   capturedPid = state.pid;
   capturedPort = state.port;
   capturedAuthToken = state.authToken;
@@ -866,7 +888,19 @@ try {
     typeof capturedAuthToken !== "string" ||
     capturedAuthToken.length === 0 ||
     capturedPort <= 0 ||
-    capturedPid !== serveChild.pid
+    capturedPid <= 0 ||
+    capturedPid === serveChild.pid ||
+    !processIsAlive(serveChild.pid) ||
+    !processIsAlive(capturedPid) ||
+    !state.shared ||
+    state.status !== "running" ||
+    lock.pid !== capturedPid ||
+    !lock.token ||
+    lock.token !== state.pidToken ||
+    endpoint.hostname !== state.host ||
+    Number(endpoint.port) !== capturedPort ||
+    new URLSearchParams(endpoint.hash.slice(1)).get("directory") !==
+      (await realpath(workspace))
   ) {
     throw new Error(
       "compiled daemon state did not match the isolated serve process",
