@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/diverHansun/ohbaby-agent/v0.1.24/assets/images/lychee-logo.png" alt="ohbaby-agent" width="120">
+  <img src="https://raw.githubusercontent.com/diverHansun/ohbaby-agent/v0.1.25/assets/images/lychee-logo.png" alt="ohbaby-agent" width="120">
 </p>
 
 # ohbaby-sdk
@@ -14,7 +14,7 @@ This package owns:
 - stable DTOs shared by `ohbaby-agent` and the current `ohbaby-cli` interface
 
 It has no runtime workspace dependency. It is part of the npm-facing package graph so
-`ohbaby-agent`, the CLI/TUI, and the web UI can share contracts cleanly.
+the agent, CLI, web UI, and desktop app can share the same contracts.
 
 Most users should install `ohbaby-cli`, which includes both the terminal and web interfaces:
 

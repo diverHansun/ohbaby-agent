@@ -4,7 +4,7 @@
 
 # ohbaby-agent
 
-<p>An open-source AI coding agent with a terminal UI and a local web UI.<br>Use your own model API, and plug in MCP servers or skills when you need more tools.</p>
+<p>An open-source AI coding agent for the desktop, terminal, and browser.<br>Use your own model API, and plug in MCP servers or skills when you need more tools.</p>
 
 <a href="https://github.com/diverHansun/ohbaby-agent/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/diverHansun/ohbaby-agent/ci.yml?style=flat-square&label=CI&logo=github"></a>
 <a href="https://www.npmjs.com/package/ohbaby-cli"><img alt="npm" src="https://img.shields.io/npm/v/ohbaby-cli?style=flat-square&color=cb3837&logo=npm"></a>
@@ -23,13 +23,31 @@
 ## Features
 
 - **Multi-protocol model support**: speaks `openai-compatible`, `openai-responses`, and `anthropic`, so it works with major API providers as well as local model servers.
-- **Terminal + local web UI**: run `ohbaby` for an [Ink](https://github.com/vadimdemedes/ink) terminal interface, or `ohbaby serve` to work in your browser. Both talk to the same runtime and share session history.
+- The **desktop app**, [Ink](https://github.com/vadimdemedes/ink) terminal UI, and local web UI share your sessions on the same computer. In the app or web UI, choose an SSH host to work on a remote project.
 - **Built-in tools**: file read/edit, code search, shell execution, web search, and a todo list.
 - **Permission control**: risky actions pause for confirmation by default, and `/permission` switches a session to Full access when you don't want prompts.
 - **MCP and skills**: connect [MCP](https://modelcontextprotocol.io) servers for external tools, and load skills as `/` slash commands.
 - **Subagents**: hand off multi-step searches or subtasks to separate subagents.
 
 ## Install
+
+**Upgrading from v0.1.24?** Back up your data before opening v0.1.25 in any interface. The older version cannot read the upgraded database. See the [upgrade notes](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
+
+### Desktop app
+
+| Platform | Desktop download |
+| --- | --- |
+| macOS (Apple silicon) | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-win-x64.exe) |
+| Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-arm64.deb) |
+
+The app includes its own runtime. Download updates manually from [GitHub Releases](https://github.com/diverHansun/ohbaby-agent/releases). The macOS app uses an ad hoc signature. It has no Apple Developer ID signature or notarization. The Windows installer is unsigned. Your OS may warn you or block the launch. Check the file against the release checksums before opening it.
+
+The app starts its own local service. If you already use the web UI, run `ohbaby serve stop` before opening the app. To switch back, quit the app (⌘Q on macOS) and run `ohbaby serve`. You can use the terminal UI alongside either one.
+
+### Terminal and web UI
+
+Choose one of the following methods. Each installs both interfaces.
 
 **macOS and Linux**
 
@@ -188,6 +206,8 @@ pnpm preflight   # format + lint + typecheck + test + build
 | --- | --- |
 | `packages/ohbaby-cli` | Terminal UI and CLI entry point (`ohbaby`), bundling the built web assets |
 | `apps/ohbaby-web` | Browser frontend served by `ohbaby serve` |
+| `apps/ohbaby-desktop` | Electron app with a local server and a browser panel |
+| `packages/ohbaby-exec` | Rust executable for file operations, search, and shell commands on SSH hosts |
 | `packages/ohbaby-agent` | Core runtime: agent loop, tools, sessions, permissions, MCP, skills, subagents |
 | `packages/ohbaby-llm` | Multi-protocol LLM clients and streaming |
 | `packages/ohbaby-server` | Local daemon server and client transport |

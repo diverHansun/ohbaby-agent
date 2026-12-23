@@ -4,7 +4,7 @@
 
 # ohbaby-agent
 
-<p>一个开源的 AI 编程 Agent，带终端 TUI 和本地 Web 界面。<br>接上自己的模型 API 就能用，支持接入 MCP 和 skills。</p>
+<p>一个开源的 AI 编程 Agent，支持桌面、终端和浏览器。<br>接上自己的模型 API 就能用，支持接入 MCP 和 skills。</p>
 
 <a href="https://github.com/diverHansun/ohbaby-agent/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/diverHansun/ohbaby-agent/ci.yml?style=flat-square&label=CI&logo=github"></a>
 <a href="https://www.npmjs.com/package/ohbaby-cli"><img alt="npm" src="https://img.shields.io/npm/v/ohbaby-cli?style=flat-square&color=cb3837&logo=npm"></a>
@@ -23,13 +23,31 @@
 ## 主要功能
 
 - **多协议接入**：支持 `openai-compatible`、`openai-responses` 和 `anthropic` 三种协议，主流厂商 API 或本地跑的模型都能接。
-- **终端 + 本地 Web**：终端界面基于 [Ink](https://github.com/vadimdemedes/ink)，习惯浏览器的也可以运行 `ohbaby serve` 打开本地 Web UI，两边共用同一套运行时和会话记录。
+- 桌面版、[Ink](https://github.com/vadimdemedes/ink) 终端界面和本地 Web 界面共用这台电脑上的会话记录。在桌面版或 Web 界面中，还可以通过 SSH 打开远端项目。
 - **内置工具**：包含文件读写、代码检索、Shell 命令执行、联网搜索和待办列表。
 - **权限控制**：有风险的操作默认会先询问确认，放心的任务可以用 `/permission` 切到 Full access。
 - **MCP 与 skills**：可以连接 [MCP](https://modelcontextprotocol.io) server 引入外部工具，本地配好的 skill 会注册成 `/` 斜杠命令。
 - **子 Agent**：遇到耗时的代码搜索或多步任务，可以拆给独立的子 Agent 去跑。
 
 ## 安装
+
+**从 v0.1.24 升级时，请先备份数据。** 首次启动 v0.1.25 时，ohbaby 会升级三种界面共用的数据库。升级后，v0.1.24 无法再打开它。详见[升级说明](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25)。
+
+### 桌面版
+
+| 平台 | 桌面版下载 |
+| --- | --- |
+| macOS（Apple 芯片） | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-win-x64.exe) |
+| Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-arm64.deb) |
+
+桌面版自带运行环境，后续请从 [GitHub Releases](https://github.com/diverHansun/ohbaby-agent/releases) 手动下载更新。macOS 版仅使用临时签名，没有 Apple Developer ID 签名，也未经 Apple 公证。Windows 安装包没有发布者签名。系统可能会弹出警告或阻止启动，打开前请核对发布页提供的文件校验值。
+
+桌面版会自行启动本地服务。如果正在使用 Web 界面，请先运行 `ohbaby serve stop`，再打开桌面版。切回 Web 时，先退出桌面版（macOS 上按 ⌘Q），再运行 `ohbaby serve`。使用任一界面时，都可以同时打开终端版。
+
+### 终端和 Web 界面
+
+以下三种安装方式任选一种，都会装好终端和 Web 界面。
 
 **macOS 和 Linux**
 
@@ -188,6 +206,8 @@ pnpm preflight   # format + lint + typecheck + test + build
 | --- | --- |
 | `packages/ohbaby-cli` | 终端 TUI 与 CLI 入口，提供 `ohbaby` 命令并内置打包后的 Web 静态资源 |
 | `apps/ohbaby-web` | `ohbaby serve` 托管的浏览器前端界面 |
+| `apps/ohbaby-desktop` | 基于 Electron 的桌面版，内置本地服务和侧栏浏览器 |
+| `packages/ohbaby-exec` | 用 Rust 编写的执行器，负责 SSH 远端的文件读写、搜索和命令执行 |
 | `packages/ohbaby-agent` | 核心运行时：Agent 循环、工具、会话、权限策略、MCP、skills、子 Agent |
 | `packages/ohbaby-llm` | 多协议 LLM 客户端与流式解析 |
 | `packages/ohbaby-server` | 本地 daemon 服务端与客户端通信层 |

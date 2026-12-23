@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/diverHansun/ohbaby-agent/v0.1.24/assets/images/lychee-logo.png" alt="ohbaby-agent" width="120">
+  <img src="https://raw.githubusercontent.com/diverHansun/ohbaby-agent/v0.1.25/assets/images/lychee-logo.png" alt="ohbaby-agent" width="120">
 </p>
 
 # ohbaby-agent
@@ -15,9 +15,10 @@ This package owns:
   wiring
 - the `buildCoreAPIImpl` host factory consumed by the current CLI/TUI interface
 
-It depends on `ohbaby-sdk` for runtime/interface contracts and `ohbaby-llm` for
-provider-neutral model clients. Both the CLI/TUI and bundled web UI in `ohbaby-cli`
-use this backend runtime.
+The terminal, web UI, and desktop app use this runtime. It depends on
+`ohbaby-sdk` for interface contracts, `ohbaby-llm` for model clients, and
+`ohbaby-exec` for file operations and shell commands on SSH hosts. The runtime
+selects the executable for the remote system and architecture.
 
 Most users should install `ohbaby-cli`, which includes both the terminal and web interfaces:
 
