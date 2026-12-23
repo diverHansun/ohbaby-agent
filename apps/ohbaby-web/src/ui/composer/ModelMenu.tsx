@@ -10,7 +10,12 @@ import type { ReactElement } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SettingsLayer } from "../../runtime/settings-layer.js";
 import { groupModels, modelTitle } from "../settings/model-form.js";
-import { anchorBelow, Menu, type MenuAnchor } from "../shared/Menu.js";
+import {
+  anchorBelow,
+  centerCurrentItem,
+  Menu,
+  type MenuAnchor,
+} from "../shared/Menu.js";
 import { MODEL_LIST_MAX_AGE_MS, resolveModelEntry } from "./model-choice.js";
 import type { ReasoningState } from "./useReasoning.js";
 
@@ -86,19 +91,9 @@ export function ModelMenu(props: {
       : undefined;
   const effortError = reasoning.kind === "choice" ? reasoning.error : undefined;
 
-  // Open with the checked row centred, even deep in a long list. The popup
-  // scrolls its list; the phone sheet scrolls as a whole. Never the page.
+  // Open with the checked row centred, even deep in a long list.
   useLayoutEffect(() => {
-    const list = listRef.current;
-    const row = list?.querySelector<HTMLElement>("[aria-current='true']");
-    if (!anchor || !list || !row) return;
-    const box =
-      list.scrollHeight > list.clientHeight
-        ? list
-        : (list.closest<HTMLElement>(".ohb-menu") ?? list);
-    const offset =
-      row.getBoundingClientRect().top - box.getBoundingClientRect().top;
-    box.scrollTop += offset - (box.clientHeight - row.offsetHeight) / 2;
+    if (anchor) centerCurrentItem(listRef.current);
   }, [anchor, level]);
 
   const select = async (id: string): Promise<void> => {

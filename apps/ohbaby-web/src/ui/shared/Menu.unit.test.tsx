@@ -6,6 +6,7 @@ import {
   Menu,
   MenuSubmenu,
   menuItemMatches,
+  menuRoom,
   placeMenu,
   type MenuAnchor,
 } from "./Menu.js";
@@ -97,6 +98,14 @@ function visibleItems(): string[] {
     .filter((item) => !item.hidden)
     .map((item) => item.textContent);
 }
+
+it("measures the larger side of the anchor, or the side it is kept on", () => {
+  const at = { x: 0, y: 330, aboveY: 290, alignRight: false };
+  expect(menuRoom(at, 400)).toBe(282);
+  expect(menuRoom(at, 900)).toBe(562);
+  expect(menuRoom({ ...at, above: true }, 900)).toBe(282);
+  expect(menuRoom({ ...at, y: 40, aboveY: 4 }, 40)).toBe(0);
+});
 
 describe("placeMenu", () => {
   it("opens below and to the right of the anchor when it fits", () => {

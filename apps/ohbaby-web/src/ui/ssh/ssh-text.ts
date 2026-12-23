@@ -21,6 +21,18 @@ const BY_CODE: Readonly<Record<string, string>> = {
   EINVAL: "Enter a full path, for example /srv/app.",
 };
 
+const PREPARE_HOST =
+  "Reinstall ohbaby there, or run pnpm exec:prepare in a source checkout, then try again.";
+
+/** The host lacks its own copy of ohbaby-exec; the device is not at fault. */
+const HOST_PACKAGE: Readonly<Record<string, string>> = {
+  EXEC_MANIFEST_INVALID: `The ohbaby-exec manifest is missing or invalid on the computer running ohbaby. ${PREPARE_HOST}`,
+  EXEC_TARGET_MISSING: `The ohbaby-exec package on the computer running ohbaby doesn't include this device's platform. ${PREPARE_HOST}`,
+  EXEC_BINARY_MISSING: `The ohbaby-exec program for this device's platform is missing on the computer running ohbaby. ${PREPARE_HOST}`,
+  // Older hosts use one code for all three.
+  MISSING_PACKAGE: `ohbaby-exec is missing or incomplete on the computer running ohbaby. ${PREPARE_HOST}`,
+};
+
 /** How a device is written: the port only when the user set one. */
 export function sshAddress(target: {
   readonly host: string;
@@ -34,6 +46,12 @@ export function sshAddress(target: {
 /** What to tell the user about a failed SSH request. */
 export function sshErrorText(error: unknown): string {
   if (isDaemonRequestError(error)) {
+    // The host can find this out before it even logs in.
+    const hostPackage =
+      error.stage === "deploy" && error.code !== undefined
+        ? HOST_PACKAGE[error.code]
+        : undefined;
+    if (hostPackage !== undefined) return hostPackage;
     // Past the login, the host sets up its helper on the device.
     if (
       error.stage !== undefined &&

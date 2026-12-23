@@ -821,6 +821,24 @@ describe("global daemon session routes", () => {
         const browse = { action: "browse", host: "lab", draftId };
         expect((await post("ssh", browse, "")).status).toBe(403);
         expect(acquire).not.toHaveBeenCalled();
+        acquire.mockRejectedValueOnce(
+          new Ssh.PreparationError(
+            "deploy",
+            "EXEC_BINARY_MISSING",
+            "private host path",
+          ),
+        );
+        const missing = await post("ssh", browse);
+        expect(missing.status).toBe(400);
+        expect(await missing.json()).toEqual({
+          ok: false,
+          error: {
+            stage: "deploy",
+            code: "EXEC_BINARY_MISSING",
+            message: "SSH deploy failed",
+          },
+        });
+        acquire.mockClear();
         const listing = (await (await post("ssh", browse)).json()) as {
           kind: string;
           operationId: string;

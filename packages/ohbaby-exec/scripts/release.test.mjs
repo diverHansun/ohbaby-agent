@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { manifest, verify, version } from "./release.mjs";
+import { manifest, prepareWorkspace, verify, version } from "./release.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "exec-manifest-"));
@@ -90,4 +100,73 @@ test("compares npm and lock metadata to the Cargo package", (t) => {
     JSON.stringify({ ...pkg, version: pkg.version + "-old" }),
   );
   assert.throws(() => version(root), /npm version/);
+});
+
+test("prepares the complete workspace package offline and keeps existing files on failure", (t) => {
+  const { root, pkg } = fixture(t);
+  const workspace = join(root, "workspace");
+  const source = join(root, "package");
+  const archive = join(root, "exec.tgz");
+  const meta = JSON.stringify({ name: pkg.name, version: pkg.version });
+  mkdirSync(workspace);
+  writeFileSync(join(workspace, "package.json"), meta);
+  renameSync(join(root, "bin"), join(workspace, "bin"));
+  mkdirSync(source);
+  cpSync(join(workspace, "bin"), join(source, "bin"), { recursive: true });
+  for (const file of ["LICENSE", "README.md"])
+    writeFileSync(join(source, file), "");
+  const mac = join(source, "bin/darwin-arm64");
+  const win = join(source, "bin/win32-x64");
+  mkdirSync(mac);
+  mkdirSync(win);
+  writeFileSync(
+    join(mac, "ohbaby-exec"),
+    Buffer.from("cffaedfe0c000001", "hex"),
+    { mode: 0o755 },
+  );
+  const pe = Buffer.alloc(96);
+  pe.write("MZ");
+  pe.writeUInt32LE(64, 60);
+  pe.write("PE", 64);
+  pe.writeUInt16LE(0x8664, 68);
+  writeFileSync(join(win, "ohbaby-exec.exe"), pe);
+  const pack = () =>
+    execFileSync("tar", [
+      "-czf",
+      archive,
+      "-C",
+      root,
+      "package/package.json",
+      "package/LICENSE",
+      "package/README.md",
+      "package/bin/manifest.json",
+      ...manifest(source, "full").targets.map((t) => "package/" + t.path),
+    ]);
+  writeFileSync(join(source, "package.json"), meta);
+  pack();
+  assert.throws(() => prepareWorkspace(workspace, archive), /Invalid manifest/);
+  const complete = manifest(source, "full");
+  writeFileSync(join(source, "bin/manifest.json"), JSON.stringify(complete));
+  writeFileSync(
+    join(source, "package.json"),
+    JSON.stringify({ name: pkg.name, version: "99.0.0" }),
+  );
+  pack();
+  assert.throws(() => prepareWorkspace(workspace, archive), /99.0.0/);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(workspace, "bin/manifest.json"))),
+    manifest(workspace, "linux"),
+  );
+  writeFileSync(join(source, "package.json"), meta);
+  pack();
+  prepareWorkspace(workspace, archive);
+  const [backup] = readdirSync(join(workspace, "dist"));
+  assert.match(backup, /-previous$/);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(workspace, "dist", backup, "manifest.json"))),
+    manifest(source, "linux"),
+  );
+  rmSync(archive);
+  prepareWorkspace(workspace);
+  assert.deepEqual(verify(workspace, "full"), complete);
 });

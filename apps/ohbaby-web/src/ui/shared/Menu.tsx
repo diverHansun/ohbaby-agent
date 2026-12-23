@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type {
+  CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
   ReactElement,
   ReactNode,
@@ -86,6 +87,29 @@ export function placeMenu(
   };
 }
 
+/** The tallest menu that still fits beside its anchor without covering it. */
+export function menuRoom(anchor: MenuAnchor, viewportHeight: number): number {
+  const above = anchor.aboveY - VIEWPORT_MARGIN;
+  const below = viewportHeight - VIEWPORT_MARGIN - anchor.y;
+  return Math.max(0, anchor.above === true ? above : Math.max(above, below));
+}
+
+/**
+ * Centres the checked row of a list inside a menu. The popup scrolls its list;
+ * the phone sheet scrolls as a whole. Never the page.
+ */
+export function centerCurrentItem(list: HTMLElement | null): void {
+  const row = list?.querySelector<HTMLElement>("[aria-current='true']");
+  if (!list || !row) return;
+  const box =
+    list.scrollHeight > list.clientHeight
+      ? list
+      : (list.closest<HTMLElement>(".ohb-menu") ?? list);
+  const offset =
+    row.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  box.scrollTop += offset - (box.clientHeight - row.offsetHeight) / 2;
+}
+
 /** Anchor below an element, aligned to its right edge. */
 export function anchorBelow(element: HTMLElement): MenuAnchor {
   const bounds = element.getBoundingClientRect();
@@ -114,6 +138,9 @@ export function menuItemMatches(label: string, query: string): boolean {
  *
  * With `filterable`, a text field above the items hides the ones whose text
  * does not contain the query; callers turn it on for lists longer than 8.
+ *
+ * A popup gets `--ohb-menu-room`, the height left beside its anchor, for menus
+ * that cap themselves with it.
  */
 export function Menu(props: {
   readonly anchor: MenuAnchor;
@@ -377,7 +404,14 @@ export function Menu(props: {
       role={sheet ? "dialog" : "menu"}
       aria-modal={sheet ? true : undefined}
       aria-label={props.label}
-      style={sheet ? undefined : position}
+      style={
+        sheet
+          ? undefined
+          : ({
+              ...position,
+              "--ohb-menu-room": `${String(menuRoom(props.anchor, window.innerHeight))}px`,
+            } as CSSProperties)
+      }
       onContextMenu={(event) => {
         event.preventDefault();
       }}

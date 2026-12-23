@@ -199,6 +199,7 @@ git clone https://github.com/diverHansun/ohbaby-agent.git
 cd ohbaby-agent
 pnpm install
 pnpm build
+pnpm exec:prepare  # 从源码运行并使用 SSH 工作区时执行
 pnpm start       # 运行构建后的 CLI
 pnpm test        # 运行测试
 pnpm preflight   # format + lint + typecheck + test + build

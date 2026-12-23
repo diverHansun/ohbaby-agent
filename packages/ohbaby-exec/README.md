@@ -6,6 +6,12 @@
 
 宿主负责命令审批和隔离策略。执行器检查文件路径与命令的初始工作目录，Shell 命令本身仍有执行账号的权限。写入按版本或仅新建条件提交，同账号执行器共享提交锁。外部程序不受此锁约束。旧文件有特殊 Unix 权限位时，执行器拒绝替换并返回 `UNSUPPORTED`。
 
+## 从源码运行 SSH 工作区
+
+在仓库根目录执行 `pnpm exec:prepare`。命令按本包版本从 npm 获取完整发行包，校验清单、平台、文件格式和 SHA-256 后，将程序放到 `packages/ohbaby-exec/bin/`。如果本地已有同版本的完整包，命令只做校验。需要替换时，原目录保存在 `packages/ohbaby-exec/dist/prepare-*-previous`，终端会打印具体路径。
+
+开发尚未发布的版本或离线运行时，可以用 `pnpm exec:prepare /path/to/ohbaby-exec-X.Y.Z.tgz` 指定同版本的可信完整候选包。普通 `pnpm build` 不会下载执行器。在 Mac 上只构建本机程序无法连接首次使用的 Linux 设备。
+
 ## 本地验证
 
 在仓库根目录安装工作区依赖，将 Rust 工具链加入 PATH。本地验证使用 Rust 1.91.1。

@@ -5,12 +5,14 @@ import {
   chmodSync,
   cpSync,
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -146,6 +148,55 @@ export function unpack(tarball, dest, scope) {
   return root;
 }
 
+// Source checkouts link directly to this package. Populate only its ignored bin/.
+export function prepareWorkspace(root = source, archive) {
+  const current = version();
+  const bin = join(root, "bin");
+  if (existsSync(bin)) {
+    try {
+      verify(root, "full", current);
+      return;
+    } catch {
+      console.log(
+        "Preparing a replacement for the incomplete or outdated bin/.",
+      );
+    }
+  }
+
+  const dist = join(root, "dist");
+  mkdirSync(dist, { recursive: true });
+  const stage = mkdtempSync(join(dist, "prepare-"));
+  try {
+    if (!archive) {
+      const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+      execFileSync(
+        npm,
+        ["pack", "ohbaby-exec@" + current, "--ignore-scripts"],
+        {
+          cwd: stage,
+          shell: process.platform === "win32",
+          stdio: "inherit",
+        },
+      );
+      archive = join(stage, "ohbaby-exec-" + current + ".tgz");
+    }
+    const verified = unpack(archive, stage, "full");
+    const backup = stage + "-previous";
+    if (existsSync(bin)) {
+      renameSync(bin, backup);
+      console.log("Previous bin/ saved at", backup);
+    }
+    try {
+      renameSync(join(verified, "bin"), bin);
+    } catch (error) {
+      if (existsSync(backup) && !existsSync(bin)) renameSync(backup, bin);
+      throw error;
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
 function checkPackHost(scope) {
   if (
     process.platform === "win32" &&
@@ -222,6 +273,9 @@ if (
 ) {
   const [, , action, scope, arg] = process.argv;
   switch (action) {
+    case "prepare":
+      prepareWorkspace(source, scope && resolve(scope));
+      break;
     case "matrix":
       console.log(JSON.stringify(targets(scope)));
       break;
@@ -239,6 +293,6 @@ if (
       unpack(arg, resolve("dist"), scope);
       break;
     default:
-      throw new Error("Expected matrix, build, pack, check or unpack");
+      throw new Error("Expected prepare, matrix, build, pack, check or unpack");
   }
 }

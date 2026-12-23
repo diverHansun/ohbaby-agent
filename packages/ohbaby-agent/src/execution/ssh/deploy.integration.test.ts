@@ -1,3 +1,4 @@
+import { throws } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { encodeFrame } from "../remote/protocol.js";
 import { copyScript } from "./bootstrap.js";
-import { prepareExecutor, preflight } from "./deploy.js";
+import { bundled, prepareExecutor, preflight } from "./deploy.js";
 import { gatedCommand } from "./probe.js";
 import {
   makeCopy,
@@ -147,6 +148,31 @@ function pool(): SshConnections {
   });
 }
 const unix = process.platform !== "win32";
+it("reports an unreadable or malformed package manifest before opening SSH", async () => {
+  const failure = { stage: "deploy", code: "EXEC_MANIFEST_INVALID" };
+  throws(() => bundled(root), failure);
+  await writeFile(join(root, "bin/manifest.json"), "{}");
+  throws(() => bundled(root), failure);
+  expect(fixture.calls).toEqual([]);
+});
+
+it.runIf(unix)(
+  "reports a missing executable for a listed platform",
+  async () => {
+    await manifest(Buffer.from("not uploaded"), "0.1.0");
+    await rm(join(root, path));
+    await expect(
+      prepareExecutor(endpoint, signal, noop, root),
+    ).rejects.toMatchObject({
+      stage: "deploy",
+      code: "EXEC_BINARY_MISSING",
+    });
+    expect(fixture.calls.some((script) => script.includes("cat >&3"))).toBe(
+      false,
+    );
+  },
+);
+
 it.runIf(unix)(
   "rejects an altered upload before execution, refuses access before preflight",
   async () => {
@@ -228,6 +254,26 @@ it.runIf(unix && !!release)(
       expect((await record()).current?.id).not.toBe(first.current.id);
       expect(next.client.info.executorVersion).toBe(pkg.version);
       next.release();
+      await repair.close();
+
+      // A missing local upgrade must still allow the verified installed copy.
+      const installed = await record();
+      await writeFile(
+        join(root, "bin/manifest.json"),
+        JSON.stringify({ version: "999.0.0", targets: [native] }),
+      );
+      await rm(join(root, path));
+      const fallback = await prepareExecutor(endpoint, signal, noop, root);
+      try {
+        expect(fallback.client.info.executorVersion).toBe(pkg.version);
+        expect(fallback.warnings).toContain(
+          "Upgrade failed. Using verified executor " + pkg.version + ".",
+        );
+        expect(await record()).toEqual(installed);
+      } finally {
+        await fallback.client.close();
+        await fallback.closed;
+      }
     } finally {
       await Promise.all([manager.close(), other.close(), repair.close()]);
     }
@@ -327,7 +373,7 @@ it.runIf(unix)(
     );
     await expect(
       prepareExecutor(endpoint, signal, noop, root),
-    ).rejects.toMatchObject({ code: "MISSING_PACKAGE" });
+    ).rejects.toMatchObject({ stage: "deploy", code: "EXEC_TARGET_MISSING" });
     expect(
       fixture.calls.filter((script) => script.includes("--managed")),
     ).toHaveLength(1);

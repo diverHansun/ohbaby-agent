@@ -79,13 +79,19 @@ function damaged(error: unknown): boolean {
   );
 }
 
+function missingArtifact(error: PreparationError): boolean {
+  return (
+    error.code === "EXEC_TARGET_MISSING" || error.code === "EXEC_BINARY_MISSING"
+  );
+}
+
 export function bundled(root?: string): Release {
   try {
     return readRelease(root);
   } catch {
     throw new PreparationError(
       "deploy",
-      "MISSING_PACKAGE",
+      "EXEC_MANIFEST_INVALID",
       "Missing or invalid ohbaby-exec manifest",
     );
   }
@@ -200,7 +206,7 @@ class Deployment {
     if (!this.local || !this.device)
       throw new PreparationError(
         "deploy",
-        "MISSING_PACKAGE",
+        "EXEC_TARGET_MISSING",
         "No bundled executor for " +
           (this.device?.platform ?? "unknown") +
           "-" +
@@ -211,7 +217,7 @@ class Deployment {
     if (!info?.isFile())
       throw new PreparationError(
         "deploy",
-        "MISSING_PACKAGE",
+        "EXEC_BINARY_MISSING",
         "Missing " + this.local.path,
       );
     const item = makeCopy(this.local, this.release.version);
@@ -250,7 +256,7 @@ class Deployment {
       if (
         !protocol &&
         error instanceof PreparationError &&
-        error.code === "MISSING_PACKAGE" &&
+        missingArtifact(error) &&
         previous &&
         (await this.healthy(previous))
       )
@@ -374,7 +380,7 @@ class Deployment {
       } catch (error) {
         if (
           !(error instanceof PreparationError) ||
-          (!damaged(error) && error.code !== "MISSING_PACKAGE")
+          (!damaged(error) && !missingArtifact(error))
         )
           throw error;
         if (!keep) throw error;

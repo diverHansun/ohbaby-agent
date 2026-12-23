@@ -9,6 +9,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "exec:prepare": "node packages/ohbaby-exec/scripts/release.mjs prepare",
     "release:patch": "node scripts/release-patch.mjs",
     "dev": "pnpm -r --filter \"ohbaby-cli^...\" --sort build && pnpm --filter ohbaby-cli dev",
     "desktop:dist": "pnpm --filter ohbaby-cli build && pnpm --filter ohbaby-desktop dist",

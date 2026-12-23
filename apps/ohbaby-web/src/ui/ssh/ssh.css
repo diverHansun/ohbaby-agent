@@ -41,14 +41,63 @@
   margin-right: -2px;
 }
 
-/* On a phone the shared menu is a full-width sheet with its own limits. */
-@media (min-width: 640px) {
-  .ohb-device-menu {
-    max-height: min(420px, calc(100dvh - 24px));
-    max-width: 320px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
+/* The popup never covers its button; the menu itself scrolls only when the
+   window can't even fit the fixed rows. */
+.ohb-menu.ohb-device-menu:not(.is-sheet) {
+  max-height: var(--ohb-menu-room);
+  max-width: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ohb-device-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* Eight rows, fewer in a short window: Local and Add stay in reach. */
+.ohb-device-menu-list {
+  max-height: 247px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.ohb-menu:not(.is-sheet) .ohb-device-menu-list {
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.ohb-menu.is-sheet .ohb-device-menu-list {
+  max-height: 391px;
+}
+
+/* On a phone Cancel stays too; what's above it scrolls only when the screen
+   can't fit the fixed rows. */
+.ohb-device-menu.is-sheet .ohb-menu-sheet-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ohb-device-menu.is-sheet .ohb-menu-sheet-cancel {
+  flex: none;
+}
+
+/* However short the window, one device stays visible. */
+.ohb-device-menu-list:has(> [role="menuitem"]:not([hidden])) {
+  min-height: 30px;
+}
+
+.ohb-menu.is-sheet
+  .ohb-device-menu-list:has(> [role="menuitem"]:not([hidden])) {
+  min-height: 48px;
+}
+
+.ohb-device-menu-list > [role="menuitem"] {
+  flex: none;
 }
 
 /* The light cards drop the outline; the shadow already sets them apart. */

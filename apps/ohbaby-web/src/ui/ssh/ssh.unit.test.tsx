@@ -557,6 +557,64 @@ describe("device button", () => {
     ).toEqual(["hansun-pi:2222"]);
   });
 
+  const devices = (count: number): SshApi =>
+    api(() => ({
+      kind: "connections",
+      passwordSupported: true,
+      connections: Array.from({ length: count }, (_, index) => ({
+        id: `c${String(index)}`,
+        host: `box-${String(index)}`,
+        label: `box-${String(index)}`,
+        source: "config" as const,
+      })),
+    }));
+  const visible = (): (string | null)[] =>
+    [...document.querySelectorAll<HTMLElement>("[role=menuitem]")]
+      .filter((item) => !item.hidden)
+      .map((item) => item.textContent);
+
+  it.each([6, 8, 12, 60])(
+    "scrolls only the devices of a list of %i",
+    async (count) => {
+      await show({ kind: "draft" }, devices(count));
+      await click("Device: Local");
+      const list = document.querySelector(".ohb-device-menu-list");
+      expect(list?.querySelectorAll("[role=menuitem]")).toHaveLength(count);
+      expect(list?.contains(button("Local"))).toBe(false);
+      expect(list?.contains(button("Add SSH connection…"))).toBe(false);
+      expect(document.querySelector(".ohb-menu-filter") !== null).toBe(
+        count > 8,
+      );
+    },
+  );
+
+  it("filters devices by keyboard, keeping Local and Add", async () => {
+    await show({ kind: "draft" }, devices(12));
+    await click("Device: Local");
+    const press = (key: string): void => {
+      act(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true }),
+        );
+      });
+    };
+    expect(document.activeElement).toBe(
+      document.querySelector(".ohb-menu-filter"),
+    );
+    type(".ohb-menu-filter", "BOX-11");
+    expect(visible()).toEqual(["Local", "box-11", "Add SSH connection…"]);
+    press("ArrowDown");
+    press("ArrowDown");
+    expect(document.activeElement).toBe(button("box-11"));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(button("Add SSH connection…"));
+    type(".ohb-menu-filter", "nowhere");
+    expect(visible()).toEqual(["Local", "Add SSH connection…"]);
+    expect(document.querySelector(".ohb-menu-empty")?.textContent).toBe(
+      "No matches",
+    );
+  });
+
   it("offers Resume alone while an SSH chat is disconnected", async () => {
     await show(
       { kind: "session", remote: { label: "hansun-pi", disconnected: true } },
@@ -589,5 +647,29 @@ it("names the steps to a folder from Home, or from the root outside it", () => {
 it("says a changed device is not the one trusted before", () => {
   expect(sshErrorText(refused("MISMATCH", "identity"))).toContain(
     "isn't the device you connected to before",
+  );
+});
+
+it.each([
+  ["EXEC_MANIFEST_INVALID", "manifest is missing or invalid"],
+  ["EXEC_TARGET_MISSING", "doesn't include this device's platform"],
+  ["EXEC_BINARY_MISSING", "program for this device's platform is missing"],
+  ["MISSING_PACKAGE", "ohbaby-exec is missing or incomplete"],
+])("blames the host, not the device, for %s", (code, missing) => {
+  const error = refused(code, "deploy");
+  error.message = "ENOENT /Users/someone/bin/manifest.json";
+  const text = sshErrorText(error);
+  expect(text).toContain("ohbaby-exec");
+  expect(text).toContain("on the computer running ohbaby");
+  expect(text).toContain(missing);
+  expect(text).toContain("pnpm exec:prepare");
+  expect(text).toContain("Reinstall ohbaby");
+  expect(text).not.toContain("Logged in");
+  expect(text).not.toContain("/Users/");
+});
+
+it("still says the device couldn't be set up when its copy is damaged", () => {
+  expect(sshErrorText(refused("DAMAGED", "deploy"))).toBe(
+    "Logged in, but this device couldn't be set up for ohbaby (deploy: DAMAGED).",
   );
 });
