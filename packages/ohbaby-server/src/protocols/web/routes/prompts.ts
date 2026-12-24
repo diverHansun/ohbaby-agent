@@ -179,6 +179,7 @@ export function registerPromptMutationRoutes(
     ctx.clientViews.assertBinding(clientId, binding, ctx.permissionEpoch);
     try {
       const accepted = await acceptDaemonPrompt({
+        checkSshAccess: (id) => ctx.options.checkSshAccess?.(context, id),
         backend: commandBackend,
         clientId,
         clientViews: ctx.clientViews,
@@ -253,6 +254,7 @@ export function registerPromptMutationRoutes(
     }
     try {
       const prompt = await operatePromptForClient({
+        checkSshAccess: (id) => ctx.options.checkSshAccess?.(context, id),
         backend: ctx.options.backend,
         clientId: authorization.clientId,
         clientViews: ctx.clientViews,
@@ -326,6 +328,7 @@ export function registerPromptMutationRoutes(
       );
     try {
       const receipt = await operatePromptForClient({
+        checkSshAccess: (id) => ctx.options.checkSshAccess?.(context, id),
         backend: ctx.options.backend,
         clientId: authorization.clientId,
         clientViews: ctx.clientViews,
@@ -373,6 +376,7 @@ export function registerPromptMutationRoutes(
         { inputId: context.req.param("id"), operationId },
         authorization.clientId,
         ctx.clientViews,
+        (id) => ctx.options.checkSshAccess?.(context, id),
       );
       return context.json({ ok: true, receipt });
     } catch (error) {
@@ -402,6 +406,7 @@ export function registerPromptMutationRoutes(
       );
     try {
       const result = await operatePromptForClient({
+        checkSshAccess: (id) => ctx.options.checkSshAccess?.(context, id),
         backend: ctx.options.backend,
         clientId: authorization.clientId,
         clientViews: ctx.clientViews,

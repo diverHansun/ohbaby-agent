@@ -1,4 +1,15 @@
-import type { UiToolResultDetails } from "ohbaby-sdk";
+import type { UiToolResult, UiToolResultDetails } from "ohbaby-sdk";
+
+export function projectSshCode(
+  metadata?: Record<string, unknown>,
+): UiToolResult["sshCode"] {
+  const code = metadata?.sshCode;
+  return code === "DISCONNECTED" ||
+    code === "PASSWORD_REQUIRED" ||
+    code === "PASSWORD_REJECTED"
+    ? code
+    : undefined;
+}
 
 // Execution source is supplied by the scheduler, never by a tool's metadata.
 // Legacy records lack this marker and intentionally retain their raw fallback.

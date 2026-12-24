@@ -110,9 +110,9 @@ export function createEnvironmentReminderProvider(
         const roots = targets.list();
         const primary = roots.find(({ id }) => id === targets.defaultId);
         const lines = [
-          "SSH session. File tools and Bash run directly on the selected device.",
+          "SSH session. File tools and Bash run directly on the selected device. Never request a password in chat. Use the device connection dialog for credentials.",
           disconnected
-            ? "The user disconnected this session. Project tools are unavailable until resumed."
+            ? "The user disconnected this session. Continue chatting. Only when the task needs the device, ask them to choose Resume in the device menu. Never run remote actions locally."
             : primary
               ? "Turn default workspace: " + primary.id
               : "No default workspace is available for this turn.",

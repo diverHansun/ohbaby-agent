@@ -2,7 +2,10 @@ import { uiPromptImageParts } from "../../services/prompt-images.js";
 import { normalizeSessionReasoning } from "../../services/session/session-reasoning.js";
 import { remoteWorkspaceSummary } from "../../services/session/remote-binding.js";
 import { isLocalPrimarySession } from "../../services/session/types.js";
-import { projectToolResultDetails } from "./tool-result-details.js";
+import {
+  projectToolResultDetails,
+  projectSshCode,
+} from "./tool-result-details.js";
 import {
   projectToolExecution,
   toolExecutionStatus,
@@ -113,6 +116,7 @@ function toolResultPart(part: ToolPart): UiMessagePart | undefined {
       ...(outcome.error === undefined ? {} : { error: outcome.error }),
       output,
       outputAvailable: part.state.output !== undefined,
+      sshCode: projectSshCode(part.state.metadata),
       details: projectToolResultDetails(
         part.tool,
         part.state.metadata,

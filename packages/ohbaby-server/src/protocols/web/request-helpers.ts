@@ -58,7 +58,10 @@ export function promptRejectionBody(message: string): WebErrorBody {
 }
 
 /** An unclassified admission error can occur after the durable receipt was saved. */
-export function promptAdmissionStatus(error: unknown): 400 | 409 | 429 | 500 {
+export function promptAdmissionStatus(
+  error: unknown,
+): 400 | 403 | 409 | 429 | 500 {
+  if (isDaemonForbiddenError(error)) return 403;
   const code = isRecord(error) ? error.code : undefined;
   if (code === "QUEUE_FULL") return 429;
   if (

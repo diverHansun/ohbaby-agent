@@ -80,6 +80,10 @@ export class SshManagement {
     for (const page of this.pages.values()) page.close();
     this.pages.clear();
   }
+  authorized(context: Context): boolean {
+    const token = context.req.header(SSH_MANAGEMENT_HEADER);
+    return !!token && this.pages.has(token);
+  }
   private page(context: Context): SshWorkspacePage {
     const token = context.req.header(SSH_MANAGEMENT_HEADER);
     const page = token && this.pages.get(token);

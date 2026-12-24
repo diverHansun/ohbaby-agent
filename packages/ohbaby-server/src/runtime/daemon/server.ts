@@ -1,4 +1,5 @@
 import { emitDiagnosticSafely } from "../../observability/emit.js";
+import { DaemonForbiddenError } from "../../coordination/client-view.js";
 import { SshManagement } from "../../coordination/ssh-management.js";
 import { remoteWorkspaceSummary } from "ohbaby-agent";
 import { ExternalOpenService } from "../../files/external-open.js";
@@ -288,6 +289,19 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     const localManagement =
       this.options.sessionCatalog && isLoopbackHost(this.options.host);
     const handle: DaemonServerAppHandle = createDaemonServerApp({
+      checkSshAccess: (context, id) => {
+        if (localManagement && this.ssh.authorized(context)) return;
+        const catalog = this.options.sessionCatalog;
+        const session = catalog?.get(id);
+        const owner = session?.sideChat?.mainSessionId ?? session?.parentId;
+        if (
+          session?.remoteWorkspace ||
+          (owner && catalog?.get(owner)?.remoteWorkspace)
+        )
+          throw new DaemonForbiddenError(
+            "Open this SSH session in the local ohbaby app",
+          );
+      },
       ssh:
         localManagement && scopeKey && isDefaultDirectory(scopeKey)
           ? this.ssh

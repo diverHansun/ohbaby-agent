@@ -794,7 +794,14 @@ describe("global daemon session routes", () => {
       await server.start();
       try {
         const bootstrap = async (): Promise<{ sshManagementToken: string }> => {
-          const html = await (await fetch(server.url)).text();
+          const html = await (
+            await fetch(server.url, {
+              headers: {
+                "sec-fetch-site": "none",
+                "sec-fetch-dest": "document",
+              },
+            })
+          ).text();
           return JSON.parse(
             /window.__OHBABY__=(.*?);<\/script>/.exec(html)?.[1] ?? "{}",
           ) as { sshManagementToken: string };

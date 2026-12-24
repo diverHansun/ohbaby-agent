@@ -8,7 +8,10 @@ interface Call {
 
 const BASE = ["http:", "", "daemon.test"].join("/");
 
-function client(respond: (url: URL) => Response): {
+function client(
+  respond: (url: URL) => Response,
+  sshManagementToken?: string,
+): {
   readonly http: DaemonHttpClient;
   readonly calls: Call[];
 } {
@@ -18,6 +21,7 @@ function client(respond: (url: URL) => Response): {
     clientId: "client-1",
     directory: "/work",
     token: "secret",
+    ...(sshManagementToken === undefined ? {} : { sshManagementToken }),
     fetch: (input, init = {}): Promise<Response> => {
       const url = new URL(
         typeof input === "string"
@@ -46,6 +50,41 @@ const accepted = (): Response =>
     },
     { status: 202 },
   );
+
+it.each(["manage", undefined])(
+  "sends the SSH token (%s) only with requests that can start or change work",
+  async (token) => {
+    const { http, calls } = client(accepted, token);
+    await http.submitPromptAccepted({
+      clientRequestId: "r1",
+      sessionId: "s1",
+      text: "hi",
+    });
+    await http.executeCommand({} as Parameters<typeof http.executeCommand>[0]);
+    await http.resubmitRetainedPrompt({
+      promptId: "p1",
+      editLeaseId: "lease",
+      operationId: "op",
+      text: "again",
+    });
+    await http.resendSteerInput({ inputId: "i1", operationId: "op" });
+    await http.steerQueuedPrompt("p1", "run", "r2");
+    await http.editQueuedPrompt("p1", "lease", "edited");
+    const working = calls.length;
+    await http.renewPromptEditLease("p1", "lease");
+    await http.cancelQueuedPrompt("p1");
+    await http.archiveSession("s1");
+    await http.listWorkspaceScopes();
+    expect(working).toBe(6);
+    expect(
+      calls.map(({ init }) =>
+        new Headers(init.headers).get("x-ohbaby-ssh-management"),
+      ),
+    ).toEqual(
+      calls.map((_, index) => (index < working ? (token ?? null) : null)),
+    );
+  },
+);
 
 describe("prompt image transport", () => {
   it("sends image prompts to /v1/prompts/images and text prompts to /v1/prompts", async () => {

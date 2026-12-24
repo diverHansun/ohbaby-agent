@@ -184,6 +184,27 @@ it("rejects stale edits, legacy moves and local reuse without recycling revoked 
   expect(readRemoteWorkspace(id)?.directories).toEqual([{ ...web, id: "w3" }]);
 });
 
+it("switches authorized directories while disconnected and rejects a new one", async () => {
+  const { id } = await manager.create(host, { remoteWorkspace: initial });
+  const off = (await commitRemoteWorkspace(id, initial, { disconnected: true }))
+    .remoteWorkspace;
+  if (!off) throw new Error("Missing binding");
+  const moved = (
+    await commitRemoteWorkspace(id, off, { directories: ["w2", "w1"] })
+  ).remoteWorkspace;
+  expect(moved).toEqual({
+    ...off,
+    directories: [...off.directories].reverse(),
+  });
+  if (!moved) throw new Error("Missing moved binding");
+  await expect(
+    commitRemoteWorkspace(id, moved, {
+      directories: ["w1", { path: "/new", key: "/new" }],
+    }),
+  ).rejects.toThrow("stale");
+  expect(readRemoteWorkspace(id)).toEqual(moved);
+});
+
 it("keeps disconnect version, device and numbering through restart, fork and archive", async () => {
   const { id } = await manager.create(host, { remoteWorkspace: initial });
   const off = (await commitRemoteWorkspace(id, initial, { disconnected: true }))

@@ -30,7 +30,7 @@ import {
   readRemoteWorkspace,
 } from "../../services/session/remote-workspace.js";
 import { getGlobalSession } from "../../services/session/global-query.js";
-import { connections } from "../ssh/index.js";
+import { SshLoginError, connections } from "../ssh/index.js";
 import { PipeFixture } from "./pipe.test-utils.js";
 
 const identity = { account: "pi", fingerprint: "test-fingerprint" };
@@ -327,7 +327,10 @@ it("revokes only A's pending approvals on disconnect, requires explicit resume, 
     await change({ action: "disconnect", sessionId: a, accessVersion: 0 });
     expect((await waiting).status).toBe("error");
     const dials = acquire.mock.calls.length;
-    expect((await A.execute("blocked", "read", text, a)).status).toBe("error");
+    expect(await A.execute("blocked", "read", text, a)).toMatchObject({
+      status: "error",
+      metadata: { sshCode: "DISCONNECTED" },
+    });
     expect(acquire).toHaveBeenCalledTimes(dials);
     expect(B.manager.listPending()[0]?.id).toBe(active.id);
     B.manager.respond(b, active.id, { type: "once" });
@@ -337,6 +340,14 @@ it("revokes only A's pending approvals on disconnect, requires explicit resume, 
     ).rejects.toMatchObject({ code: "WORKSPACE_MOVE_STALE" });
     await change({ action: "resume", sessionId: a, accessVersion: 1 });
     expect(A.manager.respond(a, stale.id, { type: "once" })).toBe("revoked");
+    const denied = ["PASSWORD_REQUIRED", "PASSWORD_REJECTED"] as const;
+    for (const code of denied) {
+      acquire.mockRejectedValueOnce(new SshLoginError("login", code));
+      expect(await A.execute(code, "read", text, a)).toMatchObject({
+        status: "error",
+        metadata: { sshCode: code },
+      });
+    }
     expect((await A.execute("resumed", "read", text, a)).output).toContain(
       "remote-file",
     );
@@ -371,7 +382,9 @@ it("revokes only A's pending approvals on disconnect, requires explicit resume, 
     expect((await B.execute("still-live", "read", text, b)).output).toContain(
       "remote-file",
     );
-    expect(release).toHaveBeenCalledTimes(acquire.mock.calls.length);
+    expect(release).toHaveBeenCalledTimes(
+      acquire.mock.calls.length - denied.length,
+    );
   } finally {
     invalidateSessionTargets(a);
     invalidateSessionTargets(b);

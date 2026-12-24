@@ -130,18 +130,28 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
   });
   try {
     await server.start();
-    const html = await (await fetch(server.url)).text();
+    const plain = await (await fetch(server.url)).text();
+    expect(plain).not.toContain("sshManagementToken");
+    const html = await (
+      await fetch(server.url, {
+        headers: { "sec-fetch-site": "none", "sec-fetch-dest": "document" },
+      })
+    ).text();
     const { sshManagementToken } = JSON.parse(
       /window.__OHBABY__=(.*?);<\/script>/.exec(html)?.[1] ?? "{}",
     ) as { sshManagementToken: string };
     expect(sshManagementToken).toBeTruthy();
-    const post = (path: string, body: unknown): Promise<Response> =>
+    const post = (
+      path: string,
+      body: unknown,
+      token = sshManagementToken,
+    ): Promise<Response> =>
       fetch(server.url + "/v1/" + path, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           authorization: daemonAuthHeader(authToken),
-          [SSH_MANAGEMENT_HEADER]: sshManagementToken,
+          [SSH_MANAGEMENT_HEADER]: token,
           "x-ohbaby-client-id": "http-test",
           "x-ohbaby-directory": workdir,
         },
@@ -213,6 +223,13 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
     expect((await backend.waitForPrompt(receipt.promptId)).prompt.status).toBe(
       "succeeded",
     );
+    const blocked = await post(
+      "prompts",
+      { text: "read", clientRequestId: "no-ssh", sessionId },
+      "invalid",
+    );
+    expect(blocked.status).toBe(403);
+    expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("w1 " + directory);
     const view = await backend.getSessionView?.({ sessionId });
     expect(view?.session.remoteWorkspace?.label).toBe(listing.label);

@@ -610,7 +610,7 @@ export class DaemonHttpClient {
     return this.request("/v1/commands", {
       signal,
       body: input,
-      manageSsh: input.initialWorkspaces?.ssh !== undefined,
+      manageSsh: true,
       method: "POST",
     });
   }
@@ -756,7 +756,7 @@ export class DaemonHttpClient {
     const path = input.images?.length ? "/v1/prompts/images" : "/v1/prompts";
     return this.request(path, {
       body: input,
-      manageSsh: input.initialWorkspaces?.ssh !== undefined,
+      manageSsh: true,
       method: "POST",
     });
   }
@@ -827,6 +827,7 @@ export class DaemonHttpClient {
   ): Promise<PromptMutationResponse> {
     return this.request(`/v1/prompts/${encodeURIComponent(promptId)}`, {
       body: { editLeaseId, text },
+      manageSsh: true,
       method: "PATCH",
     });
   }
@@ -845,6 +846,7 @@ export class DaemonHttpClient {
           operationId: input.operationId,
           text: input.text,
         },
+        manageSsh: true,
         method: "POST",
       },
     );
@@ -855,7 +857,11 @@ export class DaemonHttpClient {
   ): Promise<{ ok: true; receipt: import("ohbaby-sdk").UiPromptReceipt }> {
     return this.request(
       `/v1/steer-inputs/${encodeURIComponent(input.inputId)}/resend`,
-      { body: { operationId: input.operationId }, method: "POST" },
+      {
+        body: { operationId: input.operationId },
+        manageSsh: true,
+        method: "POST",
+      },
     );
   }
 
@@ -869,6 +875,7 @@ export class DaemonHttpClient {
   }> {
     return this.request(`/v1/prompts/${encodeURIComponent(promptId)}/steer`, {
       body: { expectedRunId, clientRequestId },
+      manageSsh: true,
       method: "POST",
     });
   }
@@ -987,7 +994,10 @@ export class DaemonHttpClient {
       readonly includeDirectory?: boolean;
       /** Lets the request finish after the page is gone. */
       readonly keepalive?: boolean;
-      /** Adds the SSH management token; only requests that need it carry it. */
+      /**
+       * Adds the SSH management token, if this page has one: for `/v1/ssh` and
+       * for what can start or change work in a chat bound to an SSH device.
+       */
       readonly manageSsh?: boolean;
       readonly method?: "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
       readonly signal?: AbortSignal;

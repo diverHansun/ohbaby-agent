@@ -231,6 +231,7 @@ export type UiToolResultDetails =
     };
 
 export interface UiToolResult {
+  readonly sshCode?: "DISCONNECTED" | "PASSWORD_REQUIRED" | "PASSWORD_REJECTED";
   readonly details?: UiToolResultDetails;
   /** Absent in legacy results; false means the source did not save output. */
   readonly outputAvailable?: boolean;

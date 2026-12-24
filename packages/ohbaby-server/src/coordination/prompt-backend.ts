@@ -33,6 +33,7 @@ export async function operatePromptForClient<T>(input: {
   readonly clientId: string;
   readonly clientViews: DaemonClientViewCoordinator;
   readonly promptId: string;
+  readonly checkSshAccess?: (id: string) => void;
   readonly run: () => Promise<T>;
   readonly accepted?: (result: T) => boolean;
 }): Promise<T> {
@@ -43,6 +44,7 @@ export async function operatePromptForClient<T>(input: {
   );
   if (!prompt)
     throw new DaemonForbiddenError("Prompt belongs to another session");
+  input.checkSshAccess?.(prompt.sessionId);
   return input.clientViews.ownership.operate(
     input.clientId,
     prompt.sessionId,
@@ -192,6 +194,7 @@ function beginPromptOwnership(input: {
  * receipt is returned to the caller.
  */
 export async function acceptDaemonPrompt(input: {
+  readonly checkSshAccess?: (id: string) => void;
   readonly backend: UiBackendClient;
   readonly clientId: string;
   readonly clientViews: DaemonClientViewCoordinator;
@@ -204,6 +207,7 @@ export async function acceptDaemonPrompt(input: {
     input.options?.sessionId ??
     input.clientViews.binding(input.clientId, "prompt").rootSessionId ??
     undefined;
+  if (target) input.checkSshAccess?.(target);
   const finishOperation = input.clientViews.beginSessionOperation(
     input.clientId,
     target,
@@ -283,6 +287,7 @@ export async function resendSteerInputForClient(
   input: Parameters<UiBackendClient["resendSteerInput"]>[0],
   trustedClientId: string,
   clientViews: DaemonClientViewCoordinator,
+  checkSshAccess?: (id: string) => void,
 ): ReturnType<UiBackendClient["resendSteerInput"]> {
   const sessionId = clientViews.binding(
     trustedClientId,
@@ -290,6 +295,7 @@ export async function resendSteerInputForClient(
   ).rootSessionId;
   if (!sessionId)
     throw new DaemonForbiddenError("Resend requires a selected session");
+  checkSshAccess?.(sessionId);
   const finishOperation = clientViews.beginSessionOperation(
     trustedClientId,
     sessionId,
@@ -359,6 +365,7 @@ function commandOperation(
 
 /** Skills use the same pre-admission owner reservation as ordinary prompts. */
 export async function executeCommandForClient(input: {
+  readonly checkSshAccess?: (id: string) => void;
   readonly backend: UiBackendClient;
   readonly clientId: string;
   readonly clientViews: DaemonClientViewCoordinator;
@@ -379,6 +386,7 @@ export async function executeCommandForClient(input: {
           : undefined) ??
         undefined)
       : undefined;
+  if (target) input.checkSshAccess?.(target);
   if (!isSkill) {
     const execute = (): ReturnType<UiBackendClient["executeCommand"]> =>
       input.signal === undefined

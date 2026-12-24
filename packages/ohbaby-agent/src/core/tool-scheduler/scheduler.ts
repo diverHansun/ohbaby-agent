@@ -1,5 +1,7 @@
+import { SshLoginError } from "../../execution/ssh/identity.js";
 import {
   selectTarget,
+  SshDisconnected,
   TargetBinding,
   TargetRevoked,
 } from "../../execution/targets.js";
@@ -201,6 +203,7 @@ function hostResultMetadata(
         }
       : {}),
   };
+  Reflect.deleteProperty(metadata, "sshCode");
   Reflect.deleteProperty(metadata, HOST_FILE_OP_KEY);
   const role = trustedToolAdmission(tool)?.fileOpKind;
   if (!role) {
@@ -1614,8 +1617,17 @@ export function createToolScheduler(
       if (isStopped(call, controller) || isSchedulerAbortError(error))
         return { result: makeCancelledResult(call) };
       transition(call, "error");
+      const sshCode =
+        error instanceof SshDisconnected
+          ? "DISCONNECTED"
+          : error instanceof SshLoginError &&
+              (error.code === "PASSWORD_REQUIRED" ||
+                error.code === "PASSWORD_REJECTED")
+            ? error.code
+            : undefined;
       return {
         result: makeResult(call, "error", {
+          metadata: sshCode && { sshCode },
           error: createError(
             "ExecutionError",
             selectedId

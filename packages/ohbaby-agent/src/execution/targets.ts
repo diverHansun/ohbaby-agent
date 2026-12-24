@@ -20,11 +20,20 @@ function grantId(signal: AbortSignal): string {
   return id;
 }
 
+export class SshDisconnected extends Error {
+  constructor() {
+    super(
+      "The user disconnected this SSH session. Ask them to resume it before using remote tools.",
+    );
+  }
+}
+
 export function selectTarget(
   host: ToolExecutionEnvironment | undefined,
   params: Record<string, unknown>,
 ): ExecutionTarget | undefined {
   const targets = host?.targets;
+  if (targets?.ssh?.().disconnected) throw new SshDisconnected();
   const explicit = Object.hasOwn(params, "workspace");
   const id = explicit ? params.workspace : targets?.defaultId;
   if (!explicit && id === undefined) {

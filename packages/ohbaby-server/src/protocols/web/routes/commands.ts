@@ -116,6 +116,7 @@ export function registerCommandRoutes(
     ctx.clientViews.assertBinding(clientId, binding, ctx.permissionEpoch);
     try {
       const completion = await executeCommandForClient({
+        checkSshAccess: (id) => ctx.options.checkSshAccess?.(context, id),
         backend: ctx.commandBackend("server-rest", { clientId }),
         clientId,
         clientViews: ctx.clientViews,

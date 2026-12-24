@@ -111,10 +111,18 @@ export async function serveWebAsset(
   let body = await readFile(filePath);
   const contentType = contentTypeForPath(filePath);
   if (contentType.startsWith("text/html")) {
+    // Issue SSH capabilities only to a top-level navigation, never an embed
+    // or a cross-site fetch. Fetch metadata is not proof of process identity.
+    const navigation =
+      context.req.header("sec-fetch-dest") === "document" &&
+      ["none", "same-origin"].includes(
+        context.req.header("sec-fetch-site") ?? "",
+      );
     const bootstrap = {
       baseUrl: webAssets.baseUrl ?? "",
       clientId: randomUUID(),
-      ...(webAssets.issueSshToken
+      ...(webAssets.issueSshToken &&
+      (webAssets.desktopKey !== undefined || navigation)
         ? { sshManagementToken: webAssets.issueSshToken() }
         : {}),
       ...(webAssets.workspaceDirectory === undefined

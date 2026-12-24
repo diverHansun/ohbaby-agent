@@ -263,6 +263,7 @@ function parseResumeSessionId(argv: readonly string[]): string | undefined {
 }
 
 export async function callDaemonBackend(input: {
+  readonly checkSshAccess?: (id: string) => void;
   readonly backend: UiBackendClient & UiPromptQueueExecutionPort;
   readonly clientViews: DaemonClientViewCoordinator;
   readonly createSessionId: () => string;
@@ -273,8 +274,14 @@ export async function callDaemonBackend(input: {
   readonly emitCommandEvent: (event: UiEvent) => void;
   readonly expireClient: (clientId: string) => void;
 }): Promise<unknown> {
-  const { backend, clientViews, createSessionId, permissionRouter, request } =
-    input;
+  const {
+    checkSshAccess,
+    backend,
+    clientViews,
+    createSessionId,
+    permissionRouter,
+    request,
+  } = input;
   /** Without an explicit session the backend uses the selected one. */
   const operate = <T>(
     sessionId: unknown,
@@ -588,6 +595,7 @@ export async function callDaemonBackend(input: {
     }
     case "submitPromptAccepted": {
       const accepted = await acceptDaemonPrompt({
+        checkSshAccess,
         backend,
         clientId: request.clientId,
         clientViews,
@@ -613,6 +621,7 @@ export async function callDaemonBackend(input: {
         clientId: request.clientId,
         clientViews,
         promptId: input.promptId,
+        checkSshAccess,
         run: () => editQueuedPromptForClient(backend, input, request.clientId),
       });
     }
@@ -635,6 +644,7 @@ export async function callDaemonBackend(input: {
         clientId: request.clientId,
         clientViews,
         promptId: input.promptId,
+        checkSshAccess,
         run: () =>
           resubmitRetainedPromptForClient(
             backend,
@@ -667,6 +677,7 @@ export async function callDaemonBackend(input: {
         { inputId: input.inputId, operationId: input.operationId },
         request.clientId,
         clientViews,
+        checkSshAccess,
       );
     }
     case "steerQueuedPrompt": {
@@ -689,6 +700,7 @@ export async function callDaemonBackend(input: {
         clientId: request.clientId,
         clientViews,
         promptId: input.promptId,
+        checkSshAccess,
         run: () => steerQueuedPromptForClient(backend, input, request.clientId),
         accepted: (outcome) => outcome.status === "steered",
       });
@@ -1043,6 +1055,7 @@ export async function callDaemonBackend(input: {
           }
         }
         const completion = await executeCommandForClient({
+          checkSshAccess,
           backend,
           clientId: request.clientId,
           clientViews,
@@ -1193,6 +1206,7 @@ export function registerRpcRoute(app: Hono, ctx: DaemonRouteContext): void {
         : undefined;
       try {
         const result = await callDaemonBackend({
+          checkSshAccess: (id) => ctx.options.checkSshAccess?.(context, id),
           backend: ctx.commandBackend("server-rpc", {
             clientId: parsed.request.clientId,
             transportRequestId: parsed.request.id,
