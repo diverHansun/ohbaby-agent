@@ -100,6 +100,11 @@ export interface SidebarProps {
     session: SidebarSessionItem,
     directory: string | null,
   ) => Promise<boolean>;
+  /** Moves an SSH chat to a folder still to be confirmed on its device. */
+  readonly onChooseRemoteFolder?: (
+    session: SidebarSessionItem,
+    startDirectory?: string,
+  ) => void;
   readonly onHideWorkspace: (directory: string) => void;
   readonly onOpenFolder: () => void;
   readonly onRetry: () => void;
@@ -290,6 +295,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
         sessions={group.visible}
         pins={pinsStore}
         workspaces={catalog.workspaces}
+        remoteGroups={catalog.remoteGroups}
+        onChooseRemoteFolder={props.onChooseRemoteFolder}
         showDevice={group.key === "pinned" || group.key === "recents"}
         moving={moving}
         onMoveSession={(session, directory) => {

@@ -10,6 +10,7 @@ import {
   type RemoteFolderChoice,
   RemoteFolderDialog,
 } from "./RemoteFolderDialog.js";
+import { SshResumeDialog } from "./SshResumeDialog.js";
 import { sshAddress, sshErrorText } from "./ssh-text.js";
 
 export type RemoteWorkspacesOwner =
@@ -43,6 +44,7 @@ export function RemoteWorkspacesDialog(props: {
   readonly owner: RemoteWorkspacesOwner;
   /** Other folders used on this device. */
   readonly recentFolders: readonly string[];
+  readonly onPasswordUnsaved: () => void;
   readonly onClose: () => void;
 }): ReactElement {
   const { runtime, owner } = props;
@@ -138,37 +140,47 @@ export function RemoteWorkspacesDialog(props: {
       recentFolders={props.recentFolders}
       unavailable={[]}
       directoryPicker={runtime}
-      remotePicker={({ startDirectory, onClose, onSelect }) => (
-        <RemoteFolderDialog
-          ssh={runtime.ssh}
-          title={t("ssh.open", {
-            device:
-              owner.kind === "draft"
-                ? sshAddress(owner.remote.target)
-                : owner.remote.label,
-          })}
-          request={{
-            action: "browse",
-            ...(startDirectory === undefined
-              ? {}
-              : { directory: startDirectory }),
-            ...(owner.kind === "session"
-              ? { sessionId: owner.sessionId }
-              : {
-                  draftId: owner.remote.draftId,
-                  deviceId: owner.remote.deviceId,
-                  ...owner.remote.target,
-                }),
-          }}
-          onChoose={(choice) => {
-            const previous = picked.current.get(choice.directory);
-            if (previous) runtime.ssh.release(previous.operationId);
-            picked.current.set(choice.directory, choice);
-            return onSelect(choice.directory);
-          }}
-          onClose={onClose}
-        />
-      )}
+      remotePicker={({ startDirectory, onClose, onSelect }) =>
+        owner.kind === "session" && owner.remote.disconnected ? (
+          <SshResumeDialog
+            runtime={runtime}
+            sessionId={owner.sessionId}
+            remote={owner.remote}
+            onClose={onClose}
+          />
+        ) : (
+          <RemoteFolderDialog
+            onPasswordUnsaved={props.onPasswordUnsaved}
+            ssh={runtime.ssh}
+            title={t("ssh.open", {
+              device:
+                owner.kind === "draft"
+                  ? sshAddress(owner.remote.target)
+                  : owner.remote.label,
+            })}
+            request={{
+              action: "browse",
+              ...(startDirectory === undefined
+                ? {}
+                : { directory: startDirectory }),
+              ...(owner.kind === "session"
+                ? { sessionId: owner.sessionId }
+                : {
+                    draftId: owner.remote.draftId,
+                    deviceId: owner.remote.deviceId,
+                    ...owner.remote.target,
+                  }),
+            }}
+            onChoose={(choice) => {
+              const previous = picked.current.get(choice.directory);
+              if (previous) runtime.ssh.release(previous.operationId);
+              picked.current.set(choice.directory, choice);
+              return onSelect(choice.directory);
+            }}
+            onClose={onClose}
+          />
+        )
+      }
       onSave={save}
       onClose={props.onClose}
     />

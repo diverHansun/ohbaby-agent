@@ -7,7 +7,11 @@ import {
   type ReactElement,
 } from "react";
 import { normalizeSessionTitle } from "ohbaby-sdk";
-import type { SidebarSessionItem } from "../../store/sidebar-groups.js";
+import {
+  remoteMoveTargets,
+  type SidebarRemote,
+  type SidebarSessionItem,
+} from "../../store/sidebar-groups.js";
 import type { getSessionPinsStore } from "./session-pins.js";
 import {
   SessionMenu,
@@ -25,6 +29,12 @@ export interface SessionListProps {
   readonly onMoveSession: (
     session: SidebarSessionItem,
     directory: string | null,
+  ) => void;
+  readonly remoteGroups: readonly SidebarRemote[];
+  /** Absent when this page cannot manage SSH; such chats then can't move. */
+  readonly onChooseRemoteFolder?: (
+    session: SidebarSessionItem,
+    startDirectory?: string,
   ) => void;
   readonly pins: ReturnType<typeof getSessionPinsStore>;
   readonly activeSessionId: string | null;
@@ -138,6 +148,7 @@ export function SessionList(props: SessionListProps): ReactElement {
   const menuSession = !props.disabled
     ? sessions.find((session) => session.id === menu?.sessionId)
     : undefined;
+  const { onChooseRemoteFolder } = props;
   const setPin = (
     session: SidebarSessionItem,
     pinned: boolean,
@@ -224,9 +235,23 @@ export function SessionList(props: SessionListProps): ReactElement {
             menuSession.activity === "running" ||
             menuSession.activity === "awaiting"
           }
-          workspaces={props.workspaces}
-          workspaceDirectory={menuSession.workspaceDirectory}
-          {...(menuSession.remote
+          workspaces={
+            menuSession.remote
+              ? remoteMoveTargets(menuSession, props.remoteGroups)
+              : props.workspaces
+          }
+          workspaceDirectory={
+            menuSession.remote?.path ?? menuSession.workspaceDirectory
+          }
+          {...(menuSession.remote && onChooseRemoteFolder
+            ? {
+                onChooseFolder: (startDirectory?: string): void => {
+                  closeMenu(true);
+                  onChooseRemoteFolder(menuSession, startDirectory);
+                },
+              }
+            : {})}
+          {...(menuSession.remote && !onChooseRemoteFolder
             ? {}
             : {
                 onMove: (directory: string | null): void => {

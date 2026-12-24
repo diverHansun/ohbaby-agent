@@ -1,11 +1,26 @@
 // @vitest-environment jsdom
-import type { UiSshRequest, UiSshResult } from "ohbaby-sdk";
+import type {
+  UiGlobalSession,
+  UiMessage,
+  UiRemoteWorkspace,
+  UiSshRequest,
+  UiSshResult,
+  UiToolResult,
+} from "ohbaby-sdk";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SshApi } from "../../runtime/index.js";
 import { DevicePicker, type DevicePickerState } from "./DevicePicker.js";
 import { RemoteFolderDialog } from "./RemoteFolderDialog.js";
+import { ConnectionsSection } from "../settings/ConnectionsSection.js";
+import { RemoteMoveDialog, remoteMove } from "./RemoteMoveDialog.js";
+import {
+  latestSshFailure,
+  SshAccess,
+  SshAccessPrompt,
+  useAnsweredCalls,
+} from "./SshAccessPrompt.js";
 import { SshConnectionDialog } from "./SshConnectionDialog.js";
 import { SshLoginDialog } from "./SshLoginDialog.js";
 import { remoteCrumbs, sshErrorText } from "./ssh-text.js";
@@ -134,6 +149,7 @@ describe("choosing a folder on a device", () => {
     const onChoose = vi.fn(() => Promise.resolve());
     const root = await mount(
       <RemoteFolderDialog
+        onPasswordUnsaved={vi.fn()}
         ssh={ssh}
         title="hansun-pi"
         request={BROWSE}
@@ -145,11 +161,12 @@ describe("choosing a folder on a device", () => {
       expect(document.body.textContent).toContain(fact);
     await click("Trust and continue");
     type("input[type=password]", "secret");
-    await click("Log in");
+    await click("Connect");
     expect(ssh.sent.at(-1)).toEqual({
       action: "continue",
       operationId: "op",
       password: "secret",
+      rememberPassword: true,
     });
     expect(document.querySelector("input[type=password]")).toBeNull();
     await click("Choose this folder");
@@ -178,6 +195,7 @@ describe("choosing a folder on a device", () => {
     const onChoose = vi.fn(() => Promise.resolve());
     const root = await mount(
       <RemoteFolderDialog
+        onPasswordUnsaved={vi.fn()}
         ssh={ssh}
         title="hansun-pi"
         request={BROWSE}
@@ -208,6 +226,7 @@ describe("choosing a folder on a device", () => {
     );
     await mount(
       <RemoteFolderDialog
+        onPasswordUnsaved={vi.fn()}
         ssh={ssh}
         title="hansun-pi"
         request={BROWSE}
@@ -236,6 +255,7 @@ describe("choosing a folder on a device", () => {
     });
     await mount(
       <RemoteFolderDialog
+        onPasswordUnsaved={vi.fn()}
         ssh={ssh}
         title="hansun-pi"
         request={BROWSE}
@@ -263,15 +283,19 @@ describe("choosing a folder on a device", () => {
     });
     await mount(
       <RemoteFolderDialog
+        onPasswordUnsaved={vi.fn()}
         ssh={ssh}
         title="hansun-pi"
-        request={{ ...BROWSE, password: "wrong" }}
+        request={{ ...BROWSE, password: "wrong", rememberPassword: true }}
         onChoose={vi.fn(() => Promise.resolve())}
         onClose={vi.fn()}
       />,
     );
     await click("Try again");
-    expect(ssh.sent).toEqual([{ ...BROWSE, password: "wrong" }, BROWSE]);
+    expect(ssh.sent).toEqual([
+      { ...BROWSE, password: "wrong", rememberPassword: true },
+      BROWSE,
+    ]);
   });
 });
 
@@ -287,14 +311,17 @@ describe("a login the device asks for while browsing", () => {
   ): Promise<{
     readonly ssh: ReturnType<typeof api>;
     readonly onChoose: ReturnType<typeof vi.fn>;
+    readonly onPasswordUnsaved: ReturnType<typeof vi.fn>;
     readonly root: Root;
   }> => {
     const ssh = api((request) =>
       request.action === "browse" ? listing("/home/pi") : answer(request),
     );
     const onChoose = vi.fn(() => Promise.resolve());
+    const onPasswordUnsaved = vi.fn();
     const root = await mount(
       <RemoteFolderDialog
+        onPasswordUnsaved={onPasswordUnsaved}
         ssh={ssh}
         title="hansun-pi"
         request={BROWSE}
@@ -302,33 +329,40 @@ describe("a login the device asks for while browsing", () => {
         onClose={vi.fn()}
       />,
     );
-    return { ssh, onChoose, root };
+    return { ssh, onChoose, onPasswordUnsaved, root };
   };
   const logIn = async (): Promise<void> => {
     expect(document.querySelector("[aria-label=Folders]")).toBeNull();
     type("input[type=password]", "secret");
-    await click("Log in");
+    await click("Connect");
   };
 
-  it("finishes the choice once logged in", async () => {
-    const { ssh, onChoose } = await show((request) =>
-      request.action === "confirm"
-        ? ASK
-        : {
-            kind: "selection",
-            operationId: "op",
-            selectionId: "sel",
-            directory: "/home/pi",
-          },
-    );
-    await click("Choose this folder");
-    await logIn();
-    expect(onChoose).toHaveBeenCalledOnce();
-    expect(onChoose).toHaveBeenCalledWith(
-      expect.objectContaining({ directory: "/home/pi", selectionId: "sel" }),
-    );
-    expect(ssh.released).toEqual([]);
-  });
+  it.each([true, false])(
+    "finishes the choice once logged in (password unsaved: %s)",
+    async (passwordSaveFailed) => {
+      const { ssh, onChoose, onPasswordUnsaved } = await show((request) =>
+        request.action === "confirm"
+          ? ASK
+          : {
+              kind: "selection",
+              passwordSaveFailed,
+              operationId: "op",
+              selectionId: "sel",
+              directory: "/home/pi",
+            },
+      );
+      await click("Choose this folder");
+      await logIn();
+      expect(onChoose).toHaveBeenCalledOnce();
+      expect(onChoose).toHaveBeenCalledWith(
+        expect.objectContaining({ directory: "/home/pi", selectionId: "sel" }),
+      );
+      expect(onPasswordUnsaved).toHaveBeenCalledTimes(
+        passwordSaveFailed ? 1 : 0,
+      );
+      expect(ssh.released).toEqual([]);
+    },
+  );
 
   it("opens the folder once logged in", async () => {
     await show((request) =>
@@ -398,7 +432,7 @@ describe("adding a connection", () => {
   it("tests without saving, and hands the password over only once", async () => {
     const ssh = api((request) =>
       request.action === "test"
-        ? { kind: "login", account: "pi" }
+        ? { kind: "login", account: "pi", testId: "test-1" }
         : connections,
     );
     const onSaved = await show(ssh);
@@ -407,14 +441,31 @@ describe("adding a connection", () => {
     type(PORT, "2222");
     type(PASSWORD, "secret");
     await click("Test connection");
-    expect(document.body.textContent).toContain("Logged in as pi.");
+    expect(document.body.textContent).toContain("Connected as pi.");
     expect(value(PASSWORD)).toBe("");
     expect(onSaved).not.toHaveBeenCalled();
     await click("Add");
     expect(ssh.sent).toEqual([
-      { action: "test", host: "pi@10.0.0.2", port: 2222, password: "secret" },
-      { action: "save", host: "pi@10.0.0.2", port: 2222 },
+      {
+        action: "test",
+        host: "pi@10.0.0.2",
+        port: 2222,
+        password: "secret",
+        rememberPassword: true,
+        deferSave: true,
+      },
+      {
+        action: "save",
+        host: "pi@10.0.0.2",
+        port: 2222,
+        testId: "test-1",
+      },
     ]);
+    act(() => {
+      for (const root of roots.splice(0)) root.unmount();
+    });
+    // The save took the test over.
+    expect(ssh.released).toEqual([]);
     expect(onSaved).toHaveBeenCalledWith({
       connections: [],
       target: { host: "pi@10.0.0.2", port: 2222 },
@@ -427,8 +478,147 @@ describe("adding a connection", () => {
     type(PASSWORD, "secret");
     await click("Add");
     expect(onSaved).toHaveBeenCalledWith(
-      expect.objectContaining({ password: "secret" }),
+      expect.objectContaining({
+        secret: { password: "secret", rememberPassword: true },
+      }),
     );
+  });
+
+  const settings = async (
+    ssh: SshApi,
+  ): Promise<{ readonly onSaved: ReturnType<typeof vi.fn> }> => {
+    const onSaved = vi.fn();
+    await mount(
+      <SshConnectionDialog
+        ssh={ssh}
+        passwordSupported
+        verifyPassword
+        onSaved={onSaved}
+        onClose={vi.fn()}
+      />,
+    );
+    return { onSaved };
+  };
+  const actions = (ssh: ReturnType<typeof api>): string[] =>
+    ssh.sent.map(({ action }) => action);
+
+  it("tries a typed password once before saving where nothing logs in after", async () => {
+    const ssh = api((request) =>
+      request.action === "test"
+        ? { kind: "login", account: "pi", testId: "test-1" }
+        : { ...connections, passwordSaveFailed: true },
+    );
+    const { onSaved } = await settings(ssh);
+    type(HOST, "10.0.0.2");
+    type(PASSWORD, "secret");
+    act(() => {
+      document.querySelector<HTMLInputElement>("input[type=checkbox]")?.click();
+    });
+    await click("Add");
+    expect(ssh.sent).toEqual([
+      {
+        action: "test",
+        host: "10.0.0.2",
+        password: "secret",
+        rememberPassword: false,
+        deferSave: true,
+      },
+      { action: "save", host: "10.0.0.2", testId: "test-1" },
+    ]);
+    expect(onSaved).toHaveBeenCalledWith({
+      connections: [],
+      target: { host: "10.0.0.2" },
+      passwordSaveFailed: true,
+    });
+  });
+
+  it("doesn't try a tested password again, or contact the device for an address", async () => {
+    const ssh = api((request) =>
+      request.action === "test"
+        ? { kind: "login", account: "pi" }
+        : connections,
+    );
+    await settings(ssh);
+    type(HOST, "10.0.0.2");
+    type(PASSWORD, "secret");
+    await click("Test connection");
+    // What was chosen for that password can't change after the fact.
+    const remember = document.querySelector<HTMLInputElement>(
+      "input[type=checkbox]",
+    );
+    expect(remember?.disabled).toBe(true);
+    await click("Add");
+    expect(actions(ssh)).toEqual(["test", "save"]);
+  });
+
+  it("saves nothing when the password is refused or the form changes", async () => {
+    let answer!: (result: UiSshResult) => void;
+    const ssh = api((request) => {
+      if (request.action !== "test") return connections;
+      if (request.password === "wrong")
+        throw refused("PASSWORD_REJECTED", "login");
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    const { onSaved } = await settings(ssh);
+    type(HOST, "10.0.0.2");
+    type(PASSWORD, "wrong");
+    await click("Add");
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "didn't accept this password",
+    );
+    expect(value(PASSWORD)).toBe("");
+    type(PASSWORD, "secret");
+    await click("Add");
+    type(HOST, "10.0.0.3");
+    await act(async () => {
+      answer({ kind: "login", account: "pi", testId: "late" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(actions(ssh)).toEqual(["test", "test"]);
+    expect(ssh.released).toEqual(["late"]);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("gives a test back unless it is being saved", async () => {
+    let tests = 0;
+    let fail!: (error: Error) => void;
+    const ssh = api((request) =>
+      request.action === "test"
+        ? {
+            kind: "login",
+            account: "pi",
+            testId: `test-${String((tests += 1))}`,
+          }
+        : new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+    );
+    await settings(ssh);
+    type(HOST, "10.0.0.2");
+    await click("Test connection");
+    await click("Test connection");
+    expect(ssh.released).toEqual(["test-1"]);
+    type(HOST, "10.0.0.3");
+    expect(ssh.released).toEqual(["test-1", "test-2"]);
+    await click("Test connection");
+    await click("Add");
+    expect(ssh.sent.at(-1)).toEqual({
+      action: "save",
+      host: "10.0.0.3",
+      testId: "test-3",
+    });
+    expect(ssh.released).toHaveLength(2);
+    await act(async () => {
+      fail(refused("BUSY", "workspace"));
+      for (let index = 0; index < 5; index += 1) await Promise.resolve();
+    });
+    act(() => {
+      for (const root of roots.splice(0)) root.unmount();
+    });
+    expect(ssh.released).toEqual(["test-1", "test-2", "test-3"]);
   });
 
   it("forgets the password when the host or port changes", async () => {
@@ -494,7 +684,7 @@ it("leaves one closing button, focused, once a login has worked", async () => {
       ssh={api(() => ({ kind: "login", account: "pi" }))}
       title="Test hansun-pi"
       request={{ action: "test", host: "hansun-pi" }}
-      onResult={() => Promise.resolve("Logged in as pi.")}
+      onResult={() => Promise.resolve("Connected as pi.")}
       onClose={onClose}
     />,
   );
@@ -502,12 +692,322 @@ it("leaves one closing button, focused, once a login has worked", async () => {
     for (let index = 0; index < 5; index += 1) await Promise.resolve();
   });
   expect(document.querySelector("[role=status]")?.textContent).toBe(
-    "Logged in as pi.",
+    "Connected as pi.",
   );
   expect(() => button("Cancel")).toThrow();
   expect(document.activeElement).toBe(button("Done"));
   await click("Done");
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("says in the folder list that the password couldn't be saved", async () => {
+  const ssh = api((request) =>
+    request.action === "browse"
+      ? {
+          kind: "password",
+          operationId: "op",
+          host: "hansun-pi",
+          account: "pi",
+        }
+      : request.action === "continue"
+        ? { ...listing("/home/pi"), passwordSaveFailed: true }
+        : listing("/home/pi/web"),
+  );
+  await mount(
+    <RemoteFolderDialog
+      onPasswordUnsaved={vi.fn()}
+      ssh={ssh}
+      title="hansun-pi"
+      request={BROWSE}
+      onChoose={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  type("input[type=password]", "secret");
+  await click("Connect");
+  await click("web");
+  expect(document.body.textContent).toContain("Couldn't save the password");
+});
+
+describe("moving a chat on its device", () => {
+  const remote = (
+    paths: readonly string[],
+    disconnected = false,
+  ): UiRemoteWorkspace => ({
+    label: "hansun-pi",
+    disconnected,
+    accessVersion: 3,
+    directories: paths.map((path) => ({
+      id: `id:${path}`,
+      path,
+      groupId: path,
+    })),
+  });
+
+  it("follows the rule of local moves", () => {
+    const move = (
+      paths: readonly string[],
+      directory: string,
+      selectionId?: string,
+    ): unknown =>
+      remoteMove("s", remote(paths), { directory, selectionId }).directories;
+    expect(move(["/a"], "/c", "sel")).toEqual([{ selectionId: "sel" }]);
+    expect(move(["/a", "/b"], "/c", "sel")).toEqual([
+      { selectionId: "sel" },
+      { id: "id:/b" },
+    ]);
+    expect(move(["/a", "/b", "/d"], "/d")).toEqual([
+      { id: "id:/d" },
+      { id: "id:/a" },
+      { id: "id:/b" },
+    ]);
+    expect(() => move(["/a"], "/c")).toThrow();
+  });
+
+  it("asks to resume before it contacts the device, then moves", async () => {
+    const ssh = api((request) =>
+      request.action === "confirm"
+        ? {
+            kind: "selection",
+            operationId: "op",
+            selectionId: "sel",
+            directory: request.directory,
+          }
+        : listing("/c"),
+    );
+    const changeRemoteSession = vi.fn(() =>
+      Promise.resolve({} as UiGlobalSession),
+    );
+    const onClose = vi.fn();
+    const dialog = (disconnected: boolean): ReactElement => (
+      <RemoteMoveDialog
+        onPasswordUnsaved={vi.fn()}
+        runtime={{ ssh, changeRemoteSession }}
+        sessionId="s"
+        remote={remote(["/a", "/b"], disconnected)}
+        startDirectory="/c"
+        onClose={onClose}
+      />
+    );
+    const root = await mount(dialog(true));
+    await click("Resume");
+    expect(changeRemoteSession).toHaveBeenLastCalledWith({
+      action: "resume",
+      sessionId: "s",
+      accessVersion: 3,
+    });
+    expect(ssh.sent).toEqual([]);
+    await act(async () => {
+      root.render(dialog(false));
+      for (let index = 0; index < 5; index += 1) await Promise.resolve();
+    });
+    expect(ssh.sent).toEqual([
+      { action: "browse", sessionId: "s", directory: "/c" },
+    ]);
+    await click("Choose this folder");
+    expect(changeRemoteSession).toHaveBeenLastCalledWith({
+      action: "update",
+      sessionId: "s",
+      accessVersion: 3,
+      expectedIds: ["id:/a", "id:/b"],
+      directories: [{ selectionId: "sel" }, { id: "id:/b" }],
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a call the device kept out", () => {
+  it("is remembered per chat, across a reload, and without storage", async () => {
+    const Probe = (): ReactElement => {
+      const [calls, answer] = useAnsweredCalls();
+      return (
+        <>
+          <output>{JSON.stringify(calls)}</output>
+          {["a", "b"].map((id) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                answer(id, `call-${id}`);
+              }}
+            >
+              {id}
+            </button>
+          ))}
+        </>
+      );
+    };
+    const shown = (): unknown =>
+      JSON.parse(document.querySelector("output")?.textContent ?? "");
+    const reload = async (): Promise<void> => {
+      act(() => {
+        for (const root of roots.splice(0)) root.unmount();
+      });
+      document.body.replaceChildren();
+      await mount(<Probe />);
+    };
+    const both = { a: "call-a", b: "call-b" };
+    sessionStorage.clear();
+    await reload();
+    await click("a");
+    await click("b");
+    expect(shown()).toEqual(both);
+    await reload();
+    expect(shown()).toEqual(both);
+    sessionStorage.clear();
+    await reload();
+    const blocked = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    try {
+      await click("a");
+      await click("b");
+      expect(shown()).toEqual(both);
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+
+  const message = (
+    role: UiMessage["role"],
+    ...sshCodes: UiToolResult["sshCode"][]
+  ): UiMessage => ({
+    id: role,
+    role,
+    createdAt: "2026-12-24T00:00:00Z",
+    parts: sshCodes.map((sshCode, index) => ({
+      type: "tool-result",
+      result: { callId: `call_${String(index)}`, output: "", sshCode },
+    })),
+  });
+
+  it("counts only in the current turn", () => {
+    const failed = message(
+      "assistant",
+      "PASSWORD_REQUIRED",
+      "PASSWORD_REJECTED",
+      undefined,
+    );
+    expect(latestSshFailure([message("user"), failed])?.callId).toBe("call_1");
+    expect(latestSshFailure([failed, message("user")])).toBeUndefined();
+  });
+
+  it.each([
+    ["DISCONNECTED", true, "Resume"],
+    ["DISCONNECTED", false, null],
+    ["PASSWORD_REQUIRED", false, "Connect"],
+    ["PASSWORD_REJECTED", false, "Connect"],
+    ["PASSWORD_REQUIRED", true, null],
+  ] as const)(
+    "%s in a chat with disconnected=%s offers %s",
+    async (sshCode, disconnected, action) => {
+      const resume = vi.fn();
+      const login = vi.fn();
+      const show = (answeredCall?: string): ReactElement => (
+        <SshAccess.Provider
+          value={{
+            label: "hansun-pi",
+            disconnected,
+            answeredCall,
+            resume,
+            login,
+          }}
+        >
+          <SshAccessPrompt result={{ callId: "call", output: "", sshCode }} />
+        </SshAccess.Provider>
+      );
+      const root = await mount(show());
+      if (action === null) {
+        expect(document.querySelector("button")).toBeNull();
+        return;
+      }
+      await click(action);
+      if (action === "Resume") {
+        expect(resume).toHaveBeenCalledOnce();
+        return;
+      }
+      expect(login).toHaveBeenCalledWith("call");
+      act(() => {
+        root.render(show("call"));
+      });
+      expect(document.querySelector("button")).toBeNull();
+    },
+  );
+});
+
+describe("saved passwords in Settings", () => {
+  const open = async (
+    forget: () => UiSshResult,
+  ): Promise<ReturnType<typeof api>> => {
+    const ssh = api((request) =>
+      request.action === "forgetPassword"
+        ? forget()
+        : {
+            kind: "connections",
+            passwordSupported: true,
+            connections: [
+              {
+                id: "c1",
+                host: "hansun-pi",
+                label: "hansun-pi",
+                source: "config",
+              },
+            ],
+          },
+    );
+    await mount(<ConnectionsSection ssh={ssh} visible />);
+    await click("Actions for hansun-pi");
+    await click("Forget password");
+    return ssh;
+  };
+
+  it("forgets one, and keeps the connection", async () => {
+    const ssh = await open(() => ({
+      kind: "connections",
+      connections: [],
+      passwordSupported: true,
+    }));
+    expect(ssh.sent.at(-1)).toEqual({ action: "forgetPassword", id: "c1" });
+    expect(document.querySelector("[role=status]")?.textContent).toBe(
+      "ohbaby no longer keeps a password for hansun-pi.",
+    );
+    expect(button("Actions for hansun-pi")).toBeTruthy();
+  });
+
+  it("never claims it is gone when that failed", async () => {
+    await open(() => {
+      throw refused("SSH_FORGET_FAILED", "workspace");
+    });
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "Couldn't clear the saved password",
+    );
+    expect(document.body.textContent).not.toContain("no longer keeps");
+  });
+
+  it("keeps a connection listed when its password couldn't be cleared", async () => {
+    const ssh = api((request) => {
+      if (request.action === "delete")
+        throw refused("SSH_FORGET_FAILED", "workspace");
+      return {
+        kind: "connections",
+        passwordSupported: true,
+        connections: [
+          { id: "m1", host: "nas", label: "nas", source: "manual" },
+        ],
+      };
+    });
+    await mount(<ConnectionsSection ssh={ssh} visible />);
+    await click("Actions for nas");
+    await click("Delete");
+    await click("Delete");
+    expect(ssh.sent.at(-1)).toEqual({ action: "delete", id: "m1" });
+    expect(
+      document.querySelector("[role=alertdialog] [role=alert]")?.textContent,
+    ).toContain("Couldn't clear the saved password");
+    expect(button("Actions for nas")).toBeTruthy();
+  });
 });
 
 describe("device button", () => {
@@ -615,18 +1115,24 @@ describe("device button", () => {
     );
   });
 
-  it("offers Resume alone while an SSH chat is disconnected", async () => {
-    await show(
-      { kind: "session", remote: { label: "hansun-pi", disconnected: true } },
-      nothing,
-    );
-    await click("Device: hansun-pi, disconnected");
-    expect(
-      [...document.querySelectorAll("[role=menuitem]")].map(
-        (item) => item.textContent,
-      ),
-    ).toEqual(["Resume"]);
-  });
+  it.each([
+    [true, "Device: hansun-pi, disconnected", "Resume"],
+    [false, "Device: hansun-pi", "Disconnect"],
+  ])(
+    "offers one action to an SSH chat (disconnected=%s)",
+    async (disconnected, name, action) => {
+      await show(
+        { kind: "session", remote: { label: "hansun-pi", disconnected } },
+        nothing,
+      );
+      await click(name);
+      expect(
+        [...document.querySelectorAll("[role=menuitem]")].map(
+          (item) => item.textContent,
+        ),
+      ).toEqual([action]);
+    },
+  );
 });
 
 it("names the steps to a folder from Home, or from the root outside it", () => {
@@ -664,12 +1170,12 @@ it.each([
   expect(text).toContain(missing);
   expect(text).toContain("pnpm exec:prepare");
   expect(text).toContain("Reinstall ohbaby");
-  expect(text).not.toContain("Logged in");
+  expect(text).not.toContain("Connected");
   expect(text).not.toContain("/Users/");
 });
 
 it("still says the device couldn't be set up when its copy is damaged", () => {
   expect(sshErrorText(refused("DAMAGED", "deploy"))).toBe(
-    "Logged in, but this device couldn't be set up for ohbaby (deploy: DAMAGED).",
+    "Connected, but this device couldn't be set up for ohbaby (deploy: DAMAGED).",
   );
 });

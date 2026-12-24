@@ -57,8 +57,7 @@ export const ja = {
   "client.invalidCompletion":
     "サーバーから有効な完了応答が返されませんでした。再実行する前に影響を確認してください。",
   "client.limit": "保留中のコマンドが多すぎます",
-  "client.login":
-    "{device} にログインしてから、メッセージを再度送信してください。",
+  "client.login": "{device} に接続してから、メッセージを再度送信してください。",
   "client.move":
     "現在のターン終了後、このチャットは {workspace} に移動します。完了してから再度送信してください。",
   "client.moved": "移動したセッションが時間内に同期されませんでした",
@@ -855,13 +854,14 @@ export const ja = {
   "settings.deleteChat": "「{title}」を削除",
   "settings.deleteConnection": "この接続を削除しますか？",
   "settings.deleteConnectionHint":
-    "一覧から接続を削除します。このデバイスの既存のチャットは引き続き利用できます。",
+    "一覧から接続を削除し、保存済みのパスワードも削除します。このデバイスの既存のチャットは残りますが、パスワードの再入力が必要になる場合があります。",
   "settings.deleted": "「{title}」を削除しました。",
   "settings.diagnostics": "診断ファイル",
   "settings.emptyArchive": "アーカイブしたチャットはありません",
   "settings.emptyArchiveHint":
     "サイドバーからアーカイブしたチャットがここに表示されます。",
   "settings.fieldsInvalid": "強調表示された項目を確認してください。",
+  "settings.forgetPassword": "パスワードを削除",
   "settings.general": "一般",
   "settings.home": "ohbaby ホーム",
   "settings.keyVariable": "キーの環境変数",
@@ -869,7 +869,6 @@ export const ja = {
   "settings.loadFailed": "設定を読み込めませんでした。",
   "settings.loading": "読み込み中",
   "settings.logDirectory": "ログディレクトリ",
-  "settings.loggedIn": "{account} としてログインしました。",
   "settings.mcp.alwaysAsk": "毎回確認",
   "settings.mcp.approval": "承認",
   "settings.mcp.command": "コマンド",
@@ -974,6 +973,8 @@ export const ja = {
   "settings.noSsh": "SSH 接続はまだありません。",
   "settings.noWorkspace": "ワークスペースなし",
   "settings.off": "オフ",
+  "settings.passwordForgotten":
+    "ohbaby は {address} のパスワードを保持していません。",
   "settings.plugins": "プラグイン",
   "settings.project": "プロジェクト",
   "settings.quitUpdate": "アプリを終了してから {command} を実行してください。",
@@ -1161,13 +1162,13 @@ export const ja = {
   "sidebar.workspaces": "ワークスペース",
 
   "ssh.absolute": "フルパスを入力してください（例: /srv/app）。",
-  "ssh.account": "{account} としてログイン済みです。",
+  "ssh.account": "{account} として接続しました。",
   "ssh.add": "SSH 接続を追加",
   "ssh.alias": "user@host またはエイリアス",
   "ssh.binary":
     "ohbaby を実行しているコンピューターに、このデバイスのプラットフォーム向け ohbaby-exec プログラムがありません。",
   "ssh.busy":
-    "SSH ログインが同時に多すぎます。しばらくしてからもう一度お試しください。",
+    "SSH 接続が同時に多すぎます。しばらくしてからもう一度お試しください。",
   "ssh.choose": "このフォルダーを選択",
   "ssh.chooseAgain": "フォルダーをもう一度選択してください。",
   "ssh.chooseOn": "{device} 上のフォルダーを選択",
@@ -1187,19 +1188,21 @@ export const ja = {
   "ssh.fingerprintHint":
     "このデバイスへの接続は初めてです。デバイス本体に表示されている指紋、または管理者から提示された指紋と比較してください。",
   "ssh.folders": "フォルダー",
+  "ssh.forgetFailed":
+    "保存済みのパスワードを削除できませんでした。このコンピューターの資格情報ストアのロックを解除して、もう一度お試しください。",
   "ssh.go": "パスへ移動",
   "ssh.goDevice": "このデバイス上のパスへ移動",
   "ssh.home": "ホーム",
   "ssh.host": "ホスト",
   "ssh.invalid": "ホストとポートを確認してください。",
-  "ssh.keyHint": "保存されません。SSH 鍵を使用する場合は空欄にしてください。",
+  "ssh.keyHint": "SSH 鍵を使用する場合は空欄にしてください。",
   "ssh.keyType": "鍵の種類",
   "ssh.label": "デバイス: {label}",
   "ssh.local": "ローカル",
-  "ssh.login": "ログイン",
+  "ssh.login": "接続",
   "ssh.loginFailed":
-    "ログインできませんでした。アドレスと SSH 鍵またはパスワードを確認してください。このデバイスのホスト鍵を変更した場合は、known_hosts の記録も確認してください。",
-  "ssh.loginTo": "{device} にログイン",
+    "接続できませんでした。アドレスと SSH 鍵またはパスワードを確認してください。このデバイスのホスト鍵を変更した場合は、known_hosts の記録も確認してください。",
+  "ssh.loginTo": "{device} に接続",
   "ssh.lost": "デバイスとの接続が切れました。",
   "ssh.lostLabel": "デバイス: {label}（切断済み）",
   "ssh.manifest":
@@ -1210,7 +1213,6 @@ export const ja = {
   "ssh.newConnection": "SSH 接続を追加…",
   "ssh.noFolder": "このフォルダーはデバイス上に存在しません。",
   "ssh.notDirectory": "これはフォルダーではなくファイルです。",
-  "ssh.notSaved": "未保存です。",
   "ssh.open": "{device} 上のフォルダーを開く",
   "ssh.optional": "任意",
   "ssh.package":
@@ -1218,6 +1220,8 @@ export const ja = {
   "ssh.password": "パスワード",
   "ssh.passwordFor": "{host} 上の {account} のパスワード",
   "ssh.passwordRequired": "このデバイスにはアカウントのパスワードが必要です。",
+  "ssh.passwordUnsaved":
+    "現在、パスワードを保存できません。ohbaby のバックグラウンド処理が再起動した後は、もう一度入力する必要があります。",
   "ssh.path": "フォルダーパス",
   "ssh.pathHint": "パスへ移動（例: /srv/app）",
   "ssh.platform":
@@ -1226,14 +1230,14 @@ export const ja = {
   "ssh.prepare":
     "そのデバイスで ohbaby を再インストールするか、ソースチェックアウトで pnpm exec:prepare を実行してから再試行してください。",
   "ssh.rejected": "デバイスがこのパスワードを受け入れませんでした。",
-  "ssh.relogin": "再ログイン…",
+  "ssh.remember": "パスワードを保存",
   "ssh.resume": "再開",
   "ssh.retry": "再試行",
   "ssh.selectionExpired": "時間がかかりすぎました。もう一度接続してください。",
   "ssh.setup":
     "初回接続時はデバイス上で ohbaby をセットアップするため、1 分ほどかかる場合があります。",
   "ssh.setupFailed":
-    "ログインしましたが、このデバイスを ohbaby 用にセットアップできませんでした（{stage}: {code}）。",
+    "接続しましたが、このデバイスを ohbaby 用にセットアップできませんでした（{stage}: {code}）。",
   "ssh.skipped":
     "名前を読み取れないため、{count} 件の項目が表示されていません。",
   "ssh.skippedOne": "名前を読み取れないため、1 件の項目が表示されていません。",

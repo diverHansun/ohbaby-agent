@@ -158,11 +158,12 @@ it("sends the confirmed folders once, from the default directory, and then lets 
   expect(new Set(managed)).toEqual(new Set(["/v1/prompts", "/v1/ssh"]));
 });
 
-it("does not add the token or SSH folders to a local first message", async () => {
+it("adds no SSH folders to a local first message", async () => {
   const { runtime, prompts, managed } = await start();
   await runtime.submitPrompt("local");
   expect(prompts[0].body.initialWorkspaces).not.toHaveProperty("ssh");
-  expect(managed).toEqual([]);
+  // The host decides which chats need the token; the page sends it with work.
+  expect(new Set(managed)).toEqual(new Set(["/v1/prompts"]));
 });
 
 it("confirms the folders again on the same device after a reload", async () => {
@@ -213,7 +214,7 @@ it("asks for a login instead of sending or falling back to this computer", async
   });
   await runtime.saveRemoteDraft(draft(false));
   await expect(runtime.submitPrompt("first")).rejects.toThrow(
-    "Log in to hansun-pi",
+    "Connect to hansun-pi",
   );
   expect(prompts).toEqual([]);
   expect(ssh.at(-1)).toEqual({ action: "cancel", operationId: "ask" });
@@ -234,7 +235,7 @@ it("also asks when the login runs out while confirming a folder", async () => {
   });
   await runtime.saveRemoteDraft(draft(false));
   await expect(runtime.submitPrompt("first")).rejects.toThrow(
-    "Log in to hansun-pi",
+    "Connect to hansun-pi",
   );
   expect(prompts).toEqual([]);
   expect(ssh.at(-1)).toEqual({ action: "cancel", operationId: "op-1" });

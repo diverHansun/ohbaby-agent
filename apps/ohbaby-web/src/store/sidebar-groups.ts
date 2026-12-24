@@ -24,6 +24,8 @@ export interface SidebarWorkspace {
   readonly remote?: SidebarRemote;
   /** False when the server lists the workspace but its folder is missing. */
   readonly available: boolean;
+  /** A device folder the chat can't use yet: it is confirmed there first. */
+  readonly unconfirmed?: true;
 }
 
 export interface SidebarSessionItem {
@@ -32,6 +34,8 @@ export interface SidebarSessionItem {
   readonly workspaceDirectory: string | null;
   /** The device folder of an SSH chat, whose `workspaceDirectory` is null. */
   readonly remote?: SidebarRemote;
+  /** The device folders an SSH chat may use, its primary first. */
+  readonly remoteDirectories?: readonly string[];
   /** Directory of the current turn: header, live stream and approvals use it. */
   readonly workingDirectory: string;
   /** Where reopening and the next turn go; a pending move wins. */
@@ -192,7 +196,14 @@ function toItem(
 ): SidebarSessionItem {
   const remote = sessionRemote(session);
   return {
-    ...(remote ? { remote } : {}),
+    ...(remote
+      ? {
+          remote,
+          remoteDirectories: session.remoteWorkspace?.directories.map(
+            ({ path }) => path,
+          ),
+        }
+      : {}),
     id: session.id,
     title: session.title,
     workspaceDirectory: session.workspaceDirectory,
@@ -202,6 +213,28 @@ function toItem(
     pinned: Object.hasOwn(input.pins, session.id),
     activity: input.activity.get(session.id) ?? "idle",
   };
+}
+
+/** Where an SSH chat can move: its own folders, then others on its device. */
+export function remoteMoveTargets(
+  session: SidebarSessionItem,
+  groups: readonly SidebarRemote[],
+): readonly SidebarWorkspace[] {
+  const own = session.remoteDirectories ?? [];
+  const others = new Set(
+    groups
+      .filter(({ label }) => label === session.remote?.label)
+      .map(({ path }) => path),
+  );
+  for (const directory of own) others.delete(directory);
+  return [
+    ...own.map((directory) => ({ directory, available: true })),
+    ...[...others].map((directory) => ({
+      directory,
+      available: true,
+      unconfirmed: true as const,
+    })),
+  ];
 }
 
 function workspaceKeyOf(session: UiGlobalSession): SidebarGroupKey {

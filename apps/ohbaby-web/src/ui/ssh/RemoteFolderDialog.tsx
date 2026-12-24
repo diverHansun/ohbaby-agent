@@ -37,6 +37,8 @@ export function RemoteFolderDialog(props: {
   readonly request: Extract<UiSshRequest, { action: "browse" }>;
   /** Takes over the operation; a rejection keeps the dialog open. */
   readonly onChoose: (choice: RemoteFolderChoice) => Promise<void>;
+  /** The login that finished the choice worked, but its password wasn't kept. */
+  readonly onPasswordUnsaved: () => void;
   readonly onClose: () => void;
 }): ReactElement {
   const { ssh } = props;
@@ -45,12 +47,15 @@ export function RemoteFolderDialog(props: {
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState<string>();
   const [path, setPath] = useState("");
+  // Said by the list that followed the login; later lists don't repeat it.
+  const [unsaved, setUnsaved] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
   const ticket = useRef(0);
   const operation = useRef<string>(undefined);
   const show = (next: Listing): void => {
     operation.current = next.operationId;
     setListing(next);
+    if (next.passwordSaveFailed) setUnsaved(true);
     setPath("");
     if (listRef.current) listRef.current.scrollTop = 0;
   };
@@ -133,6 +138,8 @@ export function RemoteFolderDialog(props: {
     const current = ++ticket.current;
     operation.current = undefined;
     setChoosing(true);
+    // Seen here only if the choice is refused; otherwise the caller says it.
+    if (result.passwordSaveFailed) setUnsaved(true);
     try {
       await props.onChoose({
         label: listing.label,
@@ -142,6 +149,7 @@ export function RemoteFolderDialog(props: {
         operationId,
         selectionId: result.selectionId,
       });
+      if (result.passwordSaveFailed) props.onPasswordUnsaved();
     } catch (cause) {
       if (current !== ticket.current) {
         ssh.release(operationId);
@@ -205,7 +213,11 @@ export function RemoteFolderDialog(props: {
         if (retry) {
           setError(undefined);
           // A password from the form may be what failed; the device asks again.
-          const { password: _password, ...again } = request.current;
+          const {
+            password: _password,
+            rememberPassword: _remember,
+            ...again
+          } = request.current;
           login.start(again);
         } else if (step) step.onConfirm();
         else if (typed) openTyped();
@@ -292,6 +304,7 @@ export function RemoteFolderDialog(props: {
             ) : (
               <p role="status">{t("ssh.empty")}</p>
             )}
+            {unsaved ? <p role="status">{t("ssh.passwordUnsaved")}</p> : null}
             {listing.skipped > 0 ? (
               <p>
                 {listing.skipped === 1

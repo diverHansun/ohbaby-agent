@@ -24,7 +24,9 @@ export function SshLoginDialog(props: {
 }): ReactElement {
   const [done, setDone] = useState<string>();
   const [error, setError] = useState<string>();
+  const [unsaved, setUnsaved] = useState(false);
   const login = useSshLogin(props.ssh, (result) => {
+    setUnsaved(result.kind === "login" && result.passwordSaveFailed === true);
     props.onResult(result).then(setDone, (cause: unknown) => {
       setError(sshErrorText(cause));
     });
@@ -64,7 +66,14 @@ export function SshLoginDialog(props: {
       }}
       onCancel={props.onClose}
     >
-      {done === undefined ? step?.body : <p role="status">{done}</p>}
+      {done === undefined ? (
+        step?.body
+      ) : (
+        <p role="status">
+          {done}
+          {unsaved ? ` ${t("ssh.passwordUnsaved")}` : null}
+        </p>
+      )}
     </ConfirmDialog>
   );
 }

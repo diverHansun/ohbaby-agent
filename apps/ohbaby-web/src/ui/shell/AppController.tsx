@@ -1,6 +1,6 @@
 import { sessionActionErrorText } from "../shared/error-text.js";
 import { t, useI18n } from "../../i18n/index.js";
-import { type UiWorkspaceSelection } from "ohbaby-sdk";
+import type { UiRemoteWorkspace, UiWorkspaceSelection } from "ohbaby-sdk";
 import {
   type ReactElement,
   useCallback,
@@ -15,6 +15,7 @@ import type { WorkspaceSaveResult } from "../../runtime/session-workspaces.js";
 import { hasUnknownDraft } from "../../store/draft.js";
 import { recentWorkspaces } from "../composer/recent-workspaces.js";
 import { WorkspacePicker } from "../composer/WorkspacePicker.js";
+import { visibleConversationMessages } from "../conversation/ConversationStream.js";
 import { DraftFallback } from "../session/DraftFallback.js";
 import { selectViewModel } from "../session/selectors.js";
 import type { SearchLocation } from "../session/use-search-location.js";
@@ -59,6 +60,12 @@ import {
   RemoteWorkspacesDialog,
   type RemoteWorkspacesOwner,
 } from "../ssh/RemoteWorkspacesDialog.js";
+import { RemoteMoveDialog, remoteMove } from "../ssh/RemoteMoveDialog.js";
+import {
+  latestSshFailure,
+  SshAccess,
+  useAnsweredCalls,
+} from "../ssh/SshAccessPrompt.js";
 import { actionErrorText, sshAddress } from "../ssh/ssh-text.js";
 import { useSshDialogs } from "../ssh/use-ssh-dialogs.js";
 import { DirectoryPickerDialog } from "../workspace/directory-picker/DirectoryPickerDialog.js";
@@ -320,7 +327,10 @@ export function AppController(props: {
   const localUnavailable = remoteOwner
     ? t("shell.remote", { device: remoteOwner.remote.label })
     : undefined;
-  const sshDialogs = useSshDialogs(runtime, draft.remote);
+  const passwordUnsaved = useCallback((): void => {
+    pushError(new Error(t("ssh.passwordUnsaved")));
+  }, [pushError]);
+  const sshDialogs = useSshDialogs(runtime, draft.remote, passwordUnsaved);
   const terminalDirectory = useCallback(
     () => runtime.terminalDirectory(),
     [runtime],
@@ -469,19 +479,71 @@ export function AppController(props: {
     (workspaceActionCount > 0 ||
       draft.locked ||
       hasUnknownDraft(storeSnapshot));
-  const changeAccess = (action: "disconnect" | "resume" | "login"): void => {
-    if (remoteOwner?.kind !== "session") return;
-    const { sessionId, remote } = remoteOwner;
-    if (action === "login") sshDialogs.loginToSession(remote.label, sessionId);
-    else
+  const [answeredCalls, answerCall] = useAnsweredCalls();
+  const answeredCall =
+    openRowId === null ? undefined : answeredCalls[openRowId];
+  const changeAccess = useCallback(
+    (action: "disconnect" | "resume"): void => {
+      if (openRowId === null || !sessionRemote) return;
+      // A call already refused here is settled by Resume. It is also older than
+      // a new Disconnect, however the chat was resumed in between.
+      const { activeSession } = selectViewModel(runtime.store.getSnapshot());
+      const refused =
+        activeSession?.id === openRowId
+          ? latestSshFailure(
+              visibleConversationMessages(activeSession.messages),
+            )
+          : undefined;
       void runAction(async () => {
         await runtime.changeRemoteSession({
           action,
-          sessionId,
-          accessVersion: remote.accessVersion,
+          sessionId: openRowId,
+          accessVersion: sessionRemote.accessVersion,
         });
+        if (refused?.sshCode === "DISCONNECTED")
+          answerCall(openRowId, refused.callId);
       });
-  };
+    },
+    [answerCall, openRowId, runAction, runtime, sessionRemote],
+  );
+  const { loginToSession } = sshDialogs;
+  const sshAccess = useMemo(
+    () =>
+      runtime.ssh.available && openRowId !== null && sessionRemote
+        ? {
+            label: sessionRemote.label,
+            disconnected: sessionRemote.disconnected,
+            answeredCall,
+            resume: (): void => {
+              changeAccess("resume");
+            },
+            login: (callId: string): void => {
+              loginToSession(sessionRemote.label, openRowId, () => {
+                answerCall(openRowId, callId);
+              });
+            },
+          }
+        : undefined,
+    [
+      runtime,
+      openRowId,
+      sessionRemote,
+      answeredCall,
+      answerCall,
+      changeAccess,
+      loginToSession,
+    ],
+  );
+  // Any listed SSH chat can move, open or not.
+  const remoteOf = (sessionId: string): UiRemoteWorkspace | undefined =>
+    sessionId === openRowId
+      ? sessionRemote
+      : catalog.sessions.find((row) => row.id === sessionId)?.remoteWorkspace;
+  const [movingRemote, setMovingRemote] = useState<{
+    readonly sessionId: string;
+    readonly startDirectory?: string;
+  }>();
+  const movingWorkspace = movingRemote && remoteOf(movingRemote.sessionId);
   const workspaceControl = (
     <>
       <DevicePicker
@@ -542,285 +604,326 @@ export function AppController(props: {
         value={activeId && !remoteOwner ? filesPanel.openFile : undefined}
       >
         <ChatFilesContext.Provider value={chatFiles}>
-          <AppShell
-            onSearch={openSearch}
-            renderSidebar={(close, dismissDrawer) => (
-              <Sidebar
-                serverUrl={runtime.serverUrl}
-                searchOpen={searchOpen}
-                onSearchOpenChange={setSearchOpen}
-                searchSessions={searchSessions}
-                catalog={catalog}
-                activeSessionId={view.activeSession?.id ?? null}
-                activity={activity}
-                activeTurnEndedAt={activeTurnEndedAt}
-                disabled={view.composer.disabled}
-                onCollapse={close}
-                onNewChat={(workspaceDirectory) => {
-                  dismissDrawer();
-                  void runWorkspaceAction(() =>
-                    runtime.openDraft(workspaceDirectory),
-                  );
-                }}
-                {...(runtime.ssh.available
-                  ? {
-                      onNewRemoteChat: ({ label, groupId }): void => {
-                        dismissDrawer();
-                        sshDialogs.connect(label, { groupId });
-                      },
-                    }
-                  : {})}
-                onSelectSession={(session, search) => {
-                  dismissDrawer();
-                  const ticket = ++searchTicket.current;
-                  const alreadyOpen =
-                    search &&
-                    openingSession.current === undefined &&
-                    session.id === activeId &&
-                    storeSnapshot.sessionSync.status === "ready";
-                  const opening = alreadyOpen
-                    ? undefined
-                    : runtime.openSession(session.id, session.requestDirectory);
-                  const generation = runtime.getSelectionGeneration();
-                  setLocation(
-                    search
-                      ? {
-                          sessionId: session.id,
-                          messageId: search.messageId,
-                          ticket,
-                          selection: generation,
-                        }
-                      : undefined,
-                  );
-                  if (!opening) return;
-                  openingSession.current = ticket;
-                  void opening
-                    .catch((error: unknown) => {
-                      if (
-                        ticket === searchTicket.current &&
-                        generation === runtime.getSelectionGeneration()
-                      ) {
-                        clearLocation();
-                        pushError(sessionOpenError(error));
+          <SshAccess.Provider value={sshAccess}>
+            <AppShell
+              onSearch={openSearch}
+              renderSidebar={(close, dismissDrawer) => (
+                <Sidebar
+                  serverUrl={runtime.serverUrl}
+                  searchOpen={searchOpen}
+                  onSearchOpenChange={setSearchOpen}
+                  searchSessions={searchSessions}
+                  catalog={catalog}
+                  activeSessionId={view.activeSession?.id ?? null}
+                  activity={activity}
+                  activeTurnEndedAt={activeTurnEndedAt}
+                  disabled={view.composer.disabled}
+                  onCollapse={close}
+                  onNewChat={(workspaceDirectory) => {
+                    dismissDrawer();
+                    void runWorkspaceAction(() =>
+                      runtime.openDraft(workspaceDirectory),
+                    );
+                  }}
+                  {...(runtime.ssh.available
+                    ? {
+                        onNewRemoteChat: ({ label, groupId }): void => {
+                          dismissDrawer();
+                          sshDialogs.connect(label, { groupId });
+                        },
                       }
-                    })
-                    .finally(() => {
-                      if (openingSession.current === ticket)
-                        openingSession.current = undefined;
-                    });
-                }}
-                onArchiveSession={(session) =>
-                  runAction(() =>
-                    runtime.archiveSession(
-                      session.id,
-                      session.requestDirectory,
-                    ),
-                  )
-                }
-                deletion={runtime}
-                onRenameSession={(session, title) => {
-                  void runAction(() =>
-                    runtime.renameSession(
-                      session.id,
-                      title,
-                      session.requestDirectory,
-                    ),
-                  );
-                }}
-                onExportSession={exportSession}
-                onForkSession={(session) => {
-                  void forkSession(session.id, {
-                    directory: session.requestDirectory,
-                  });
-                }}
-                onMoveSession={(session, directory) =>
-                  runAction(() => runtime.moveSession(session.id, directory))
-                }
-                onHideWorkspace={(directory) => {
-                  void runAction(() => runtime.hideWorkspace(directory));
-                }}
-                onOpenFolder={() => {
-                  setDirectoryPickerOpen(true);
-                }}
-                onRetry={() => {
-                  void runtime.refreshCatalog();
-                }}
-                onOpenSettings={(trigger) => {
-                  openSettings({ trigger });
-                }}
-                onLoadMore={(enough) => runtime.loadMoreSessions(enough)}
-              />
-            )}
-            renderHeader={(sidebarOpen, openSidebar) => (
-              <MainHeader
-                sidebarOpen={sidebarOpen}
-                onOpenSidebar={openSidebar}
-                title={view.activeSession?.title}
-                header={view.header}
-                hasClient={client !== null}
-                sessionId={view.activeSession?.id ?? null}
-                onRequestContextUsage={requestContextUsage}
-                sidePanelOpen={sidePanel.state.open}
-                onOpenSidePanel={() => {
-                  setPanelOpenedByUser(true);
-                  sidePanel.setOpen(true);
-                }}
-              />
-            )}
-            main={
-              client ? (
-                <SessionScreen
-                  location={location}
-                  clearLocation={clearLocation}
-                  client={client}
-                  runtime={runtime}
-                  workspaceControl={workspaceControl}
-                  onOpenModelSettings={openModelSettings}
-                  onError={pushError}
-                  subagentInstances={subagentInstances.state}
-                  onOpenSubagent={openSubagent}
-                  onAskInSideChat={sideChats.quote}
-                  onFork={
-                    activeId === undefined
+                    : {})}
+                  onSelectSession={(session, search) => {
+                    dismissDrawer();
+                    const ticket = ++searchTicket.current;
+                    const alreadyOpen =
+                      search &&
+                      openingSession.current === undefined &&
+                      session.id === activeId &&
+                      storeSnapshot.sessionSync.status === "ready";
+                    const opening = alreadyOpen
                       ? undefined
-                      : (runId): Promise<boolean> =>
-                          forkSession(activeId, { runId })
-                  }
-                />
-              ) : (
-                <DraftFallback
-                  workspaceControl={workspaceControl}
-                  reason={
-                    workspaceActionCount > 0
-                      ? t("shell.connecting")
-                      : (storeSnapshot.error ?? t("shell.noDirectory"))
-                  }
-                />
-              )
-            }
-            asideExpanded={sidePanel.state.expanded}
-            aside={
-              sidePanel.state.open ? (
-                <SidePanel
-                  controls={sidePanel}
-                  focusOnOpen={panelOpenedByUser}
-                  onNewTerminal={terminalTabs.createTerminal}
-                  onCloseTerminal={(tab, remove) => {
-                    terminalTabs.closeTerminal(tab, false, remove);
+                      : runtime.openSession(
+                          session.id,
+                          session.requestDirectory,
+                        );
+                    const generation = runtime.getSelectionGeneration();
+                    setLocation(
+                      search
+                        ? {
+                            sessionId: session.id,
+                            messageId: search.messageId,
+                            ticket,
+                            selection: generation,
+                          }
+                        : undefined,
+                    );
+                    if (!opening) return;
+                    openingSession.current = ticket;
+                    void opening
+                      .catch((error: unknown) => {
+                        if (
+                          ticket === searchTicket.current &&
+                          generation === runtime.getSelectionGeneration()
+                        ) {
+                          clearLocation();
+                          pushError(sessionOpenError(error));
+                        }
+                      })
+                      .finally(() => {
+                        if (openingSession.current === ticket)
+                          openingSession.current = undefined;
+                      });
                   }}
-                  onNewSideChat={sideChats.open}
-                  creating={
-                    terminalTabs.creating
-                      ? "terminal"
-                      : sideChats.opening
-                        ? "sideChat"
-                        : undefined
+                  onArchiveSession={(session) =>
+                    runAction(() =>
+                      runtime.archiveSession(
+                        session.id,
+                        session.requestDirectory,
+                      ),
+                    )
                   }
-                  sideChatUnavailable={sideChats.unavailable}
-                  localUnavailable={localUnavailable}
-                  onCloseSideChat={sideChats.close}
-                  onClosed={() => {
-                    setPanelOpenedByUser(false);
-                    requestAnimationFrame(() => {
-                      document
-                        .querySelector<HTMLElement>("[data-side-panel-toggle]")
-                        ?.focus();
+                  deletion={runtime}
+                  onRenameSession={(session, title) => {
+                    void runAction(() =>
+                      runtime.renameSession(
+                        session.id,
+                        title,
+                        session.requestDirectory,
+                      ),
+                    );
+                  }}
+                  onExportSession={exportSession}
+                  onForkSession={(session) => {
+                    void forkSession(session.id, {
+                      directory: session.requestDirectory,
                     });
                   }}
-                  renderPage={(tab) => (
-                    <SidePanelPage
-                      key={tab.id}
-                      tab={tab}
-                      context={sidePageContext}
-                    />
-                  )}
+                  onMoveSession={(session, directory) =>
+                    runAction(async () => {
+                      const remote = remoteOf(session.id);
+                      if (!remote || directory === null)
+                        await runtime.moveSession(session.id, directory);
+                      else
+                        await runtime.changeRemoteSession(
+                          remoteMove(session.id, remote, { directory }),
+                        );
+                    })
+                  }
+                  {...(runtime.ssh.available
+                    ? {
+                        onChooseRemoteFolder: (
+                          { id },
+                          startDirectory,
+                        ): void => {
+                          dismissDrawer();
+                          setMovingRemote({ sessionId: id, startDirectory });
+                        },
+                      }
+                    : {})}
+                  onHideWorkspace={(directory) => {
+                    void runAction(() => runtime.hideWorkspace(directory));
+                  }}
+                  onOpenFolder={() => {
+                    setDirectoryPickerOpen(true);
+                  }}
+                  onRetry={() => {
+                    void runtime.refreshCatalog();
+                  }}
+                  onOpenSettings={(trigger) => {
+                    openSettings({ trigger });
+                  }}
+                  onLoadMore={(enough) => runtime.loadMoreSessions(enough)}
                 />
-              ) : undefined
-            }
-            blocking={
-              client && storeSnapshot.connectionNotice ? (
-                <ConnectionOverlay
-                  notice={storeSnapshot.connectionNotice}
-                  onReconnect={() => {
-                    runtime.reconnectNow();
+              )}
+              renderHeader={(sidebarOpen, openSidebar) => (
+                <MainHeader
+                  sidebarOpen={sidebarOpen}
+                  onOpenSidebar={openSidebar}
+                  title={view.activeSession?.title}
+                  header={view.header}
+                  hasClient={client !== null}
+                  sessionId={view.activeSession?.id ?? null}
+                  onRequestContextUsage={requestContextUsage}
+                  sidePanelOpen={sidePanel.state.open}
+                  onOpenSidePanel={() => {
+                    setPanelOpenedByUser(true);
+                    sidePanel.setOpen(true);
                   }}
                 />
-              ) : null
-            }
-            overlays={
-              <>
-                <NoticeStack notices={notices} onDismiss={dismissNotice} />
-                {terminalTabs.confirmation ? (
-                  <ConfirmDialog
-                    title={t("shell.closeTerminal")}
-                    description={t("shell.terminal", {
-                      process: terminalTabs.confirmation.process,
-                    })}
-                    confirmLabel={t("common.close")}
-                    danger
-                    onConfirm={() => {
-                      const pending = terminalTabs.confirmation;
-                      if (pending)
-                        terminalTabs.closeTerminal(
-                          pending.tab,
-                          true,
-                          pending.remove,
-                        );
-                    }}
-                    onCancel={terminalTabs.dismissConfirmation}
-                  />
-                ) : null}
-                {settingsDialog.state.mounted ? (
-                  <SettingsDialog
-                    settings={runtime.settings}
-                    archive={runtime}
-                    ssh={runtime.ssh}
-                    state={settingsDialog.state}
-                    onClose={settingsDialog.close}
-                    onSelectSection={settingsDialog.selectSection}
-                    onShowNav={settingsDialog.showNav}
-                  />
-                ) : null}
-                {sshDialogs.dialogs}
-                {editingWorkspacesOf === workspaceSessionId && remoteOwner ? (
-                  <RemoteWorkspacesDialog
-                    key={workspaceSessionId ?? "draft"}
+              )}
+              main={
+                client ? (
+                  <SessionScreen
+                    location={location}
+                    clearLocation={clearLocation}
+                    client={client}
                     runtime={runtime}
-                    owner={remoteOwner}
-                    recentFolders={catalog.remoteGroups
-                      .filter(({ label }) => label === remoteOwner.remote.label)
-                      .map(({ path }) => path)}
-                    onClose={closeWorkspacesDialog}
+                    workspaceControl={workspaceControl}
+                    onOpenModelSettings={openModelSettings}
+                    onError={pushError}
+                    subagentInstances={subagentInstances.state}
+                    onOpenSubagent={openSubagent}
+                    onAskInSideChat={sideChats.quote}
+                    onFork={
+                      activeId === undefined
+                        ? undefined
+                        : (runId): Promise<boolean> =>
+                            forkSession(activeId, { runId })
+                    }
                   />
-                ) : editingWorkspacesOf === workspaceSessionId &&
-                  workspaceSelection ? (
-                  <WorkspacesDialog
-                    key={workspaceSessionId ?? "draft"}
-                    selection={workspaceSelection}
-                    recentFolders={recentWorkspaces(
-                      catalog.workspaces,
-                      catalog.sessions,
-                    )
-                      .filter((workspace) => workspace.available)
-                      .map((workspace) => workspace.directory)}
-                    unavailable={sessionWorkspacesState?.unavailable ?? []}
-                    directoryPicker={runtime}
-                    onSave={saveWorkspaces}
-                    onClose={closeWorkspacesDialog}
+                ) : (
+                  <DraftFallback
+                    workspaceControl={workspaceControl}
+                    reason={
+                      workspaceActionCount > 0
+                        ? t("shell.connecting")
+                        : (storeSnapshot.error ?? t("shell.noDirectory"))
+                    }
                   />
-                ) : null}
-                {directoryPickerOpen ? (
-                  <DirectoryPickerDialog
-                    directoryPicker={runtime}
-                    onClose={() => {
-                      setDirectoryPickerOpen(false);
+                )
+              }
+              asideExpanded={sidePanel.state.expanded}
+              aside={
+                sidePanel.state.open ? (
+                  <SidePanel
+                    controls={sidePanel}
+                    focusOnOpen={panelOpenedByUser}
+                    onNewTerminal={terminalTabs.createTerminal}
+                    onCloseTerminal={(tab, remove) => {
+                      terminalTabs.closeTerminal(tab, false, remove);
                     }}
-                    onSelect={selectDirectory}
+                    onNewSideChat={sideChats.open}
+                    creating={
+                      terminalTabs.creating
+                        ? "terminal"
+                        : sideChats.opening
+                          ? "sideChat"
+                          : undefined
+                    }
+                    sideChatUnavailable={sideChats.unavailable}
+                    localUnavailable={localUnavailable}
+                    onCloseSideChat={sideChats.close}
+                    onClosed={() => {
+                      setPanelOpenedByUser(false);
+                      requestAnimationFrame(() => {
+                        document
+                          .querySelector<HTMLElement>(
+                            "[data-side-panel-toggle]",
+                          )
+                          ?.focus();
+                      });
+                    }}
+                    renderPage={(tab) => (
+                      <SidePanelPage
+                        key={tab.id}
+                        tab={tab}
+                        context={sidePageContext}
+                      />
+                    )}
                   />
-                ) : null}
-              </>
-            }
-          />
+                ) : undefined
+              }
+              blocking={
+                client && storeSnapshot.connectionNotice ? (
+                  <ConnectionOverlay
+                    notice={storeSnapshot.connectionNotice}
+                    onReconnect={() => {
+                      runtime.reconnectNow();
+                    }}
+                  />
+                ) : null
+              }
+              overlays={
+                <>
+                  <NoticeStack notices={notices} onDismiss={dismissNotice} />
+                  {terminalTabs.confirmation ? (
+                    <ConfirmDialog
+                      title={t("shell.closeTerminal")}
+                      description={t("shell.terminal", {
+                        process: terminalTabs.confirmation.process,
+                      })}
+                      confirmLabel={t("common.close")}
+                      danger
+                      onConfirm={() => {
+                        const pending = terminalTabs.confirmation;
+                        if (pending)
+                          terminalTabs.closeTerminal(
+                            pending.tab,
+                            true,
+                            pending.remove,
+                          );
+                      }}
+                      onCancel={terminalTabs.dismissConfirmation}
+                    />
+                  ) : null}
+                  {settingsDialog.state.mounted ? (
+                    <SettingsDialog
+                      settings={runtime.settings}
+                      archive={runtime}
+                      ssh={runtime.ssh}
+                      state={settingsDialog.state}
+                      onClose={settingsDialog.close}
+                      onSelectSection={settingsDialog.selectSection}
+                      onShowNav={settingsDialog.showNav}
+                    />
+                  ) : null}
+                  {sshDialogs.dialogs}
+                  {movingRemote && movingWorkspace ? (
+                    <RemoteMoveDialog
+                      onPasswordUnsaved={passwordUnsaved}
+                      runtime={runtime}
+                      sessionId={movingRemote.sessionId}
+                      remote={movingWorkspace}
+                      startDirectory={movingRemote.startDirectory}
+                      onClose={() => {
+                        setMovingRemote(undefined);
+                      }}
+                    />
+                  ) : null}
+                  {editingWorkspacesOf === workspaceSessionId && remoteOwner ? (
+                    <RemoteWorkspacesDialog
+                      onPasswordUnsaved={passwordUnsaved}
+                      key={workspaceSessionId ?? "draft"}
+                      runtime={runtime}
+                      owner={remoteOwner}
+                      recentFolders={catalog.remoteGroups
+                        .filter(
+                          ({ label }) => label === remoteOwner.remote.label,
+                        )
+                        .map(({ path }) => path)}
+                      onClose={closeWorkspacesDialog}
+                    />
+                  ) : editingWorkspacesOf === workspaceSessionId &&
+                    workspaceSelection ? (
+                    <WorkspacesDialog
+                      key={workspaceSessionId ?? "draft"}
+                      selection={workspaceSelection}
+                      recentFolders={recentWorkspaces(
+                        catalog.workspaces,
+                        catalog.sessions,
+                      )
+                        .filter((workspace) => workspace.available)
+                        .map((workspace) => workspace.directory)}
+                      unavailable={sessionWorkspacesState?.unavailable ?? []}
+                      directoryPicker={runtime}
+                      onSave={saveWorkspaces}
+                      onClose={closeWorkspacesDialog}
+                    />
+                  ) : null}
+                  {directoryPickerOpen ? (
+                    <DirectoryPickerDialog
+                      directoryPicker={runtime}
+                      onClose={() => {
+                        setDirectoryPickerOpen(false);
+                      }}
+                      onSelect={selectDirectory}
+                    />
+                  ) : null}
+                </>
+              }
+            />
+          </SshAccess.Provider>
         </ChatFilesContext.Provider>
       </FileOpener.Provider>
     </BackgroundTaskOpener.Provider>

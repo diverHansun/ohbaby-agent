@@ -58,7 +58,7 @@ export const ptBR = {
   "client.invalidCompletion":
     "O servidor não retornou uma conclusão válida. Verifique seus efeitos antes de executar novamente.",
   "client.limit": "Muitos comandos pendentes",
-  "client.login": "Faça login em {device} e envie a mensagem novamente.",
+  "client.login": "Conecte-se a {device} e envie a mensagem novamente.",
   "client.move":
     "Este chat será movido para {workspace} após o turno atual. Envie novamente quando terminar.",
   "client.moved": "A sessão movida não sincronizou a tempo",
@@ -865,13 +865,14 @@ export const ptBR = {
   "settings.deleteChat": "Excluir “{title}”",
   "settings.deleteConnection": "Excluir esta conexão?",
   "settings.deleteConnectionHint":
-    "A conexão sai da lista. Os chats existentes neste dispositivo continuam funcionando.",
+    "A conexão sai da lista e a senha salva é removida. Os chats existentes neste dispositivo continuam, mas podem pedir a senha novamente.",
   "settings.deleted": "“{title}” foi excluído.",
   "settings.diagnostics": "Arquivo de diagnóstico",
   "settings.emptyArchive": "Nenhum chat arquivado",
   "settings.emptyArchiveHint":
     "Os chats arquivados pela barra lateral aparecem aqui.",
   "settings.fieldsInvalid": "Confira os campos destacados.",
+  "settings.forgetPassword": "Esquecer senha",
   "settings.general": "Geral",
   "settings.home": "Diretório do ohbaby",
   "settings.keyVariable": "Variável da chave",
@@ -879,7 +880,6 @@ export const ptBR = {
   "settings.loadFailed": "Não foi possível carregar estas configurações.",
   "settings.loading": "Carregando",
   "settings.logDirectory": "Diretório de logs",
-  "settings.loggedIn": "Você entrou como {account}.",
   "settings.mcp.alwaysAsk": "Perguntar sempre",
   "settings.mcp.approval": "Aprovação",
   "settings.mcp.command": "Comando",
@@ -981,6 +981,8 @@ export const ptBR = {
   "settings.noSsh": "Ainda não há conexões SSH.",
   "settings.noWorkspace": "Sem espaço de trabalho",
   "settings.off": "Desativado",
+  "settings.passwordForgotten":
+    "O ohbaby não guarda mais uma senha para {address}.",
   "settings.plugins": "Plugins",
   "settings.project": "Projeto",
   "settings.quitUpdate": "Feche o aplicativo e execute {command}.",
@@ -1172,7 +1174,8 @@ export const ptBR = {
   "ssh.alias": "user@host ou um alias",
   "ssh.binary":
     "O programa ohbaby-exec para a plataforma deste dispositivo está ausente no computador que executa o ohbaby.",
-  "ssh.busy": "Muitos logins SSH ao mesmo tempo. Tente novamente em instantes.",
+  "ssh.busy":
+    "Muitas conexões SSH ao mesmo tempo. Tente novamente em instantes.",
   "ssh.choose": "Escolher esta pasta",
   "ssh.chooseAgain": "Escolha a pasta novamente.",
   "ssh.chooseOn": "Escolher uma pasta em {device}",
@@ -1192,19 +1195,21 @@ export const ptBR = {
   "ssh.fingerprintHint":
     "Você nunca se conectou a este dispositivo antes. Compare a impressão digital dele com a exibida no próprio dispositivo ou fornecida por quem o administra.",
   "ssh.folders": "Pastas",
+  "ssh.forgetFailed":
+    "Não foi possível apagar a senha salva. Desbloqueie o armazenamento de credenciais deste computador e tente novamente.",
   "ssh.go": "Ir para o caminho",
   "ssh.goDevice": "Ir para um caminho neste dispositivo",
   "ssh.home": "Início",
   "ssh.host": "Host",
   "ssh.invalid": "Verifique o host e a porta.",
-  "ssh.keyHint": "Não é salva. Deixe em branco para usar suas chaves SSH.",
+  "ssh.keyHint": "Deixe em branco para usar suas chaves SSH.",
   "ssh.keyType": "Tipo de chave",
   "ssh.label": "Dispositivo: {label}",
   "ssh.local": "Local",
-  "ssh.login": "Entrar",
+  "ssh.login": "Conectar",
   "ssh.loginFailed":
-    "Não foi possível entrar. Verifique o endereço e sua chave SSH ou senha. Se você alterou a chave do host deste dispositivo, verifique também o registro em known_hosts.",
-  "ssh.loginTo": "Fazer login em {device}",
+    "Não foi possível conectar. Verifique o endereço e sua chave SSH ou senha. Se você alterou a chave do host deste dispositivo, verifique também o registro em known_hosts.",
+  "ssh.loginTo": "Conectar a {device}",
   "ssh.lost": "A conexão com o dispositivo foi perdida.",
   "ssh.lostLabel": "Dispositivo: {label}, desconectado",
   "ssh.manifest":
@@ -1215,7 +1220,6 @@ export const ptBR = {
   "ssh.newConnection": "Adicionar conexão SSH…",
   "ssh.noFolder": "Esta pasta não existe no dispositivo.",
   "ssh.notDirectory": "Isto é um arquivo, não uma pasta.",
-  "ssh.notSaved": "Não salvo.",
   "ssh.open": "Abrir pasta em {device}",
   "ssh.optional": "Opcional",
   "ssh.package":
@@ -1223,6 +1227,8 @@ export const ptBR = {
   "ssh.password": "Senha",
   "ssh.passwordFor": "Senha de {account} em {host}",
   "ssh.passwordRequired": "Este dispositivo precisa da senha da sua conta.",
+  "ssh.passwordUnsaved":
+    "Não foi possível salvar a senha por enquanto. Você precisará digitá-la novamente depois que o ohbaby reiniciar em segundo plano.",
   "ssh.path": "Caminho da pasta",
   "ssh.pathHint": "Ir para um caminho, por exemplo /srv/app",
   "ssh.platform":
@@ -1231,7 +1237,7 @@ export const ptBR = {
   "ssh.prepare":
     "Reinstale o ohbaby lá ou execute pnpm exec:prepare em um checkout do código-fonte e tente novamente.",
   "ssh.rejected": "O dispositivo não aceitou esta senha.",
-  "ssh.relogin": "Entrar novamente…",
+  "ssh.remember": "Lembrar senha",
   "ssh.resume": "Retomar",
   "ssh.retry": "Tentar novamente",
   "ssh.selectionExpired": "Isso demorou demais. Conecte novamente.",

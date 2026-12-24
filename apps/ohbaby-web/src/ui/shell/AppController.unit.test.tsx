@@ -700,3 +700,161 @@ it("says why an SSH device refused a message, and keeps the text", async () => {
   );
   expect(textarea(container).value).toBe("hello");
 });
+
+it("moves a disconnected SSH chat between its folders without contacting the device", async () => {
+  const base = createMockRuntime("ssh");
+  const request = vi.fn<typeof base.ssh.request>((input, signal) =>
+    base.ssh.request(input, signal),
+  );
+  const changeRemoteSession = vi.fn<typeof base.changeRemoteSession>((input) =>
+    base.changeRemoteSession(input),
+  );
+  const runtime: OhbabyWebRuntime = {
+    ...base,
+    ssh: { ...base.ssh, available: true, request },
+    changeRemoteSession,
+  };
+  const container = mount(runtime);
+  await settle();
+  const openMove = async (): Promise<void> => {
+    act(() => {
+      button(container, "Actions for Move the site to Astro").click();
+    });
+    act(() => {
+      item("Move to workspace…").click();
+    });
+    await settle();
+  };
+  const items = (): HTMLButtonElement[] => [
+    ...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]"),
+  ];
+  const item = (text: string): HTMLButtonElement => {
+    const found = items().find((entry) => entry.textContent === text);
+    if (!found) throw new Error(`no menu item ${text}`);
+    return found;
+  };
+
+  await openMove();
+  // The other device's folder and "Remove from workspace" are not offered.
+  expect(items().map(({ textContent }) => textContent)).toEqual([
+    "Move to workspace",
+    "web(current)",
+    "garden-sensors",
+    "Open folder…",
+  ]);
+  act(() => {
+    item("garden-sensors").click();
+  });
+  await vi.waitFor(() => {
+    expect(
+      runtime.catalog.getSnapshot().sessions.find(({ id }) => id === "ssh_2")
+        ?.remoteWorkspace,
+    ).toMatchObject({
+      disconnected: true,
+      directories: [{ id: "dir_2" }, { id: "dir_1" }],
+    });
+  });
+  expect(request).not.toHaveBeenCalled();
+  await settle();
+
+  await openMove();
+  act(() => {
+    item("Open folder…").click();
+  });
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain(
+    "Resume it first",
+  );
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each(["the chat", "the device menu", "elsewhere"])(
+  "asks to resume again only for a new call, once resumed from %s",
+  async (entry) => {
+    const runtime = createMockRuntime("ssh");
+    const container = mount(runtime);
+    await settle();
+    await act(async () => {
+      button(container, "Select Move the site to Astro").click();
+      await Promise.resolve();
+    });
+    const refuse = (callId: string): void => {
+      const { sessionSync } = runtime.store.getSnapshot();
+      const { view } = sessionSync;
+      if (!view) throw new Error("no open chat");
+      act(() => {
+        runtime.store.setSessionSync({
+          ...sessionSync,
+          view: {
+            ...view,
+            session: {
+              ...view.session,
+              messages: [
+                {
+                  id: `message-${callId}`,
+                  role: "assistant",
+                  createdAt: "2026-12-24T00:00:00Z",
+                  parts: [
+                    {
+                      type: "tool-result",
+                      result: { callId, output: "", sshCode: "DISCONNECTED" },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+      });
+    };
+    const prompt = (): Element | null =>
+      container.querySelector(".ohb-ssh-access");
+    const disconnected = async (expected: boolean): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(
+          runtime.catalog
+            .getSnapshot()
+            .sessions.find(({ id }) => id === "ssh_2")?.remoteWorkspace
+            ?.disconnected,
+        ).toBe(expected);
+      });
+      await settle();
+    };
+    const choose = (device: string, action: string): void => {
+      act(() => {
+        button(container, device).click();
+      });
+      act(() => {
+        [...document.querySelectorAll<HTMLElement>("[role=menuitem]")]
+          .find((item) => item.textContent === action)
+          ?.click();
+      });
+    };
+
+    refuse("call-1");
+    expect(prompt()?.textContent).toContain("Resume");
+    if (entry === "the chat")
+      act(() => {
+        prompt()?.querySelector("button")?.click();
+      });
+    else if (entry === "the device menu")
+      // The chat has a Resume of its own, so look in the menu only.
+      choose("Device: hansun-pi, disconnected", "Resume");
+    else
+      await act(async () => {
+        await runtime.changeRemoteSession({
+          action: "resume",
+          sessionId: "ssh_2",
+          accessVersion: 1,
+        });
+      });
+    await disconnected(false);
+    expect(prompt()).toBeNull();
+
+    choose("Device: hansun-pi", "Disconnect");
+    await disconnected(true);
+    expect(prompt()).toBeNull();
+
+    refuse("call-2");
+    expect(prompt()?.textContent).toContain("Resume");
+  },
+);

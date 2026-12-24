@@ -1,5 +1,5 @@
 import { t } from "../../i18n/index.js";
-import { Check, Laptop, LogIn, Plug, Plus, Server, Unplug } from "lucide-react";
+import { Check, Laptop, Plug, Plus, Server, Unplug } from "lucide-react";
 import type { UiSshConnection, UiSshTarget } from "ohbaby-sdk";
 import {
   Fragment,
@@ -42,7 +42,7 @@ export function DevicePicker(props: {
   readonly onLocal: () => void;
   readonly onConnect: (connection: UiSshConnection) => void;
   readonly onAdd: (passwordSupported: boolean) => void;
-  readonly onAccess: (action: "disconnect" | "resume" | "login") => void;
+  readonly onAccess: (action: "disconnect" | "resume") => void;
 }): ReactElement {
   const { device, ssh } = props;
   const [anchor, setAnchor] = useState<MenuAnchor>();
@@ -74,6 +74,7 @@ export function DevicePicker(props: {
   const disconnected =
     device.kind === "session" && device.remote?.disconnected === true;
   const Icon = disconnected ? Unplug : remote ? Server : Laptop;
+  const className = `ohb-workspace-picker ohb-device-picker${disconnected ? " is-disconnected" : ""}`;
   const content = (
     <>
       <Icon aria-hidden="true" size={14} />
@@ -88,7 +89,7 @@ export function DevicePicker(props: {
   if (!ssh.available || (device.kind === "session" && !remote))
     return (
       <span
-        className="ohb-workspace-picker ohb-device-picker is-static"
+        className={`${className} is-static`}
         role="img"
         aria-label={name}
         title={label}
@@ -163,7 +164,7 @@ export function DevicePicker(props: {
       <button
         ref={buttonRef}
         type="button"
-        className="ohb-workspace-picker ohb-device-picker"
+        className={className}
         aria-haspopup="menu"
         aria-expanded={anchor !== undefined}
         aria-label={name}
@@ -195,14 +196,9 @@ export function DevicePicker(props: {
                 props.onAccess("resume");
               })
             ) : (
-              <>
-                {item(t("ssh.relogin"), LogIn, () => {
-                  props.onAccess("login");
-                })}
-                {item(t("ssh.disconnect"), Unplug, () => {
-                  props.onAccess("disconnect");
-                })}
-              </>
+              item(t("ssh.disconnect"), Unplug, () => {
+                props.onAccess("disconnect");
+              })
             )
           ) : (
             <>

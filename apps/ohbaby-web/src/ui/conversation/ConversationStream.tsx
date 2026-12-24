@@ -57,6 +57,7 @@ import { useDayClock } from "../shared/use-day-clock.js";
 import { ChatFilesContext } from "../side-panel/files/use-files-panel.js";
 import { filterTodoToolMessages, MessageRow } from "./MessageRow.js";
 import { ImageCards } from "../shared/ImageCards.js";
+import { latestSshFailure, SshAccessPrompt } from "../ssh/SshAccessPrompt.js";
 import {
   isExpectedInterruption,
   projectRunProcesses,
@@ -155,6 +156,24 @@ function restoreReadingRow(
   const offset = block ? position.blockOffset : position.offset;
   element.scrollTop +=
     targetTop - element.getBoundingClientRect().top - (offset ?? 0);
+}
+
+/** The messages the transcript shows. */
+export function visibleConversationMessages(
+  messages: readonly UiMessage[],
+): readonly UiMessage[] {
+  // A step retry replaced these answers and the model no longer sees them.
+  const retriedIds = listRetriedAttemptIds(messages);
+  return filterTodoToolMessages(
+    messages.filter(
+      (message) =>
+        !retriedIds.has(message.id) &&
+        message.runtimeInputKind !== "subagent-status" &&
+        message.runtimeInputKind !== "subagent-result" &&
+        // Task results are for the agent only (background tasks README D6).
+        message.runtimeInputKind !== "background-task-result",
+    ),
+  );
 }
 
 export interface ConversationReadingPosition {
@@ -280,18 +299,8 @@ export function ConversationStream(props: {
     latest.current = { props, readingPosition };
   });
   const messages = props.messages;
-  // A step retry replaced these answers and the model no longer sees them.
-  const retriedIds = listRetriedAttemptIds(messages);
-  const visibleMessages = filterTodoToolMessages(
-    messages.filter(
-      (message) =>
-        !retriedIds.has(message.id) &&
-        message.runtimeInputKind !== "subagent-status" &&
-        message.runtimeInputKind !== "subagent-result" &&
-        // Task results are for the agent only (background tasks README D6).
-        message.runtimeInputKind !== "background-task-result",
-    ),
-  );
+  const visibleMessages = visibleConversationMessages(messages);
+  const sshFailure = latestSshFailure(visibleMessages);
   const timelineItems = [
     ...visibleMessages.map((message, index) => ({
       createdAt: message.createdAt,
@@ -1226,6 +1235,7 @@ export function ConversationStream(props: {
             recalling={activeRecallCount(props.activeRun, messages)}
           />
         ) : null}
+        {sshFailure ? <SshAccessPrompt result={sshFailure} /> : null}
         {props.compacting ? <Compacting /> : null}
         {props.compactNotice ? (
           <div className="ohb-compact-notice" role="status">

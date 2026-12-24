@@ -63,7 +63,7 @@ export const de = {
     "Der Server hat keinen gültigen Abschluss zurückgegeben. Prüfe die Auswirkungen, bevor du es erneut ausführst.",
   "client.limit": "Zu viele ausstehende Befehle",
   "client.login":
-    "Melde dich bei {device} an und sende die Nachricht dann erneut.",
+    "Verbinde dich mit {device} und sende die Nachricht dann erneut.",
   "client.move":
     "Dieser Chat wird nach dem aktuellen Zug nach {workspace} verschoben. Sende die Nachricht erneut, sobald er abgeschlossen ist.",
   "client.moved":
@@ -893,13 +893,14 @@ export const de = {
   "settings.deleteChat": "„{title}“ löschen",
   "settings.deleteConnection": "Diese Verbindung löschen?",
   "settings.deleteConnectionHint":
-    "Die Verbindung wird aus der Liste entfernt. Bestehende Chats auf diesem Gerät funktionieren weiterhin.",
+    "Die Verbindung wird aus der Liste entfernt und ihr gespeichertes Passwort gelöscht. Bestehende Chats auf diesem Gerät bleiben erhalten, fragen aber möglicherweise erneut nach dem Passwort.",
   "settings.deleted": "„{title}“ wurde gelöscht.",
   "settings.diagnostics": "Diagnosedatei",
   "settings.emptyArchive": "Keine archivierten Chats",
   "settings.emptyArchiveHint":
     "Hier erscheinen Chats, die du über die Seitenleiste archivierst.",
   "settings.fieldsInvalid": "Prüfe die markierten Felder.",
+  "settings.forgetPassword": "Passwort entfernen",
   "settings.general": "Allgemein",
   "settings.home": "ohbaby-Stammverzeichnis",
   "settings.keyVariable": "Schlüsselvariable",
@@ -907,7 +908,6 @@ export const de = {
   "settings.loadFailed": "Einstellungen konnten nicht geladen werden.",
   "settings.loading": "Wird geladen",
   "settings.logDirectory": "Protokollverzeichnis",
-  "settings.loggedIn": "Angemeldet als {account}.",
   "settings.mcp.alwaysAsk": "Immer nachfragen",
   "settings.mcp.approval": "Genehmigung",
   "settings.mcp.command": "Befehl",
@@ -1013,6 +1013,8 @@ export const de = {
   "settings.noSsh": "Noch keine SSH-Verbindungen.",
   "settings.noWorkspace": "Kein Arbeitsbereich",
   "settings.off": "Aus",
+  "settings.passwordForgotten":
+    "ohbaby bewahrt kein Passwort mehr für {address} auf.",
   "settings.plugins": "Erweiterungen",
   "settings.project": "Projekt",
   "settings.quitUpdate": "Beende die App und führe dann {command} aus.",
@@ -1200,13 +1202,13 @@ export const de = {
   "sidebar.workspaces": "Arbeitsbereiche",
 
   "ssh.absolute": "Gib einen vollständigen Pfad ein, z. B. /srv/app.",
-  "ssh.account": "Angemeldet als {account}.",
+  "ssh.account": "Verbunden als {account}.",
   "ssh.add": "SSH-Verbindung hinzufügen",
   "ssh.alias": "user@host oder ein Alias",
   "ssh.binary":
     "Das ohbaby-exec-Programm für die Plattform dieses Geräts fehlt auf dem Computer, auf dem ohbaby läuft.",
   "ssh.busy":
-    "Zu viele gleichzeitige SSH-Anmeldungen. Versuche es gleich noch einmal.",
+    "Zu viele gleichzeitige SSH-Verbindungen. Versuche es gleich noch einmal.",
   "ssh.choose": "Diesen Ordner wählen",
   "ssh.chooseAgain": "Wähle den Ordner erneut.",
   "ssh.chooseOn": "Ordner auf {device} auswählen",
@@ -1227,20 +1229,21 @@ export const de = {
   "ssh.fingerprintHint":
     "Du warst noch nie mit diesem Gerät verbunden. Vergleiche seinen Fingerabdruck mit dem, der auf dem Gerät selbst angezeigt oder vom Betreiber angegeben wird.",
   "ssh.folders": "Ordner",
+  "ssh.forgetFailed":
+    "Das gespeicherte Passwort konnte nicht gelöscht werden. Entsperre den Anmeldeinformationsspeicher dieses Computers und versuche es erneut.",
   "ssh.go": "Zu Pfad wechseln",
   "ssh.goDevice": "Zu einem Pfad auf diesem Gerät wechseln",
   "ssh.home": "Home",
   "ssh.host": "Host",
   "ssh.invalid": "Überprüfe Host und Port.",
-  "ssh.keyHint":
-    "Wird nicht gespeichert. Leer lassen, um deine SSH-Schlüssel zu verwenden.",
+  "ssh.keyHint": "Leer lassen, um deine SSH-Schlüssel zu verwenden.",
   "ssh.keyType": "Schlüsseltyp",
   "ssh.label": "Gerät: {label}",
   "ssh.local": "Lokal",
-  "ssh.login": "Anmelden",
+  "ssh.login": "Verbinden",
   "ssh.loginFailed":
-    "Anmeldung fehlgeschlagen. Überprüfe die Adresse sowie deinen SSH-Schlüssel oder dein Passwort. Wenn du den Host-Schlüssel dieses Geräts geändert hast, überprüfe auch den Eintrag in known_hosts.",
-  "ssh.loginTo": "Bei {device} anmelden",
+    "Verbindung fehlgeschlagen. Überprüfe die Adresse sowie deinen SSH-Schlüssel oder dein Passwort. Wenn du den Host-Schlüssel dieses Geräts geändert hast, überprüfe auch den Eintrag in known_hosts.",
+  "ssh.loginTo": "Mit {device} verbinden",
   "ssh.lost": "Die Verbindung zum Gerät wurde unterbrochen.",
   "ssh.lostLabel": "Gerät: {label}, getrennt",
   "ssh.manifest":
@@ -1251,7 +1254,6 @@ export const de = {
   "ssh.newConnection": "SSH-Verbindung hinzufügen…",
   "ssh.noFolder": "Dieser Ordner existiert nicht auf dem Gerät.",
   "ssh.notDirectory": "Dies ist eine Datei, kein Ordner.",
-  "ssh.notSaved": "Nicht gespeichert.",
   "ssh.open": "Ordner auf {device} öffnen",
   "ssh.optional": "Optional",
   "ssh.package":
@@ -1259,6 +1261,8 @@ export const de = {
   "ssh.password": "Passwort",
   "ssh.passwordFor": "Passwort für {account} auf {host}",
   "ssh.passwordRequired": "Dieses Gerät benötigt dein Kontopasswort.",
+  "ssh.passwordUnsaved":
+    "Das Passwort kann derzeit nicht gespeichert werden. Nach einem Neustart von ohbaby im Hintergrund musst du es erneut eingeben.",
   "ssh.path": "Ordnerpfad",
   "ssh.pathHint": "Zu einem Pfad wechseln, z. B. /srv/app",
   "ssh.platform":
@@ -1267,14 +1271,14 @@ export const de = {
   "ssh.prepare":
     "Installiere ohbaby dort neu oder führe pnpm exec:prepare in einem Quellcode-Checkout aus und versuche es dann erneut.",
   "ssh.rejected": "Das Gerät hat dieses Passwort nicht akzeptiert.",
-  "ssh.relogin": "Erneut anmelden…",
+  "ssh.remember": "Passwort merken",
   "ssh.resume": "Fortsetzen",
   "ssh.retry": "Erneut versuchen",
   "ssh.selectionExpired": "Das hat zu lange gedauert. Verbinde dich erneut.",
   "ssh.setup":
     "Die erste Verbindung kann eine Minute dauern, während sich ohbaby auf dem Gerät einrichtet.",
   "ssh.setupFailed":
-    "Angemeldet, aber dieses Gerät konnte nicht für ohbaby eingerichtet werden ({stage}: {code}).",
+    "Verbunden, aber dieses Gerät konnte nicht für ohbaby eingerichtet werden ({stage}: {code}).",
   "ssh.skipped":
     "{count} Elemente werden nicht angezeigt, da ihre Namen nicht gelesen werden können.",
   "ssh.skippedOne":

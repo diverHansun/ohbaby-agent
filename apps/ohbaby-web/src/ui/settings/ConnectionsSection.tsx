@@ -18,7 +18,8 @@ import { SshConnectionDialog } from "../ssh/SshConnectionDialog.js";
 import { SshLoginDialog } from "../ssh/SshLoginDialog.js";
 import { SectionHeader } from "./SectionFrame.js";
 
-type Action = "test" | "edit" | "delete";
+type DialogAction = "test" | "edit" | "delete";
+type Action = DialogAction | "forget";
 
 function address({ label, port }: UiSshConnection): string {
   return sshAddress({ host: label, port });
@@ -46,10 +47,15 @@ export function ConnectionsSection(props: {
   }>();
   const [dialog, setDialog] = useState<
     | { readonly action: "add" }
-    | { readonly action: Action; readonly connection: UiSshConnection }
+    | { readonly action: DialogAction; readonly connection: UiSshConnection }
   >();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
+  /** How the last password change went. */
+  const [password, setPassword] = useState<{
+    readonly failed?: true;
+    readonly text: string;
+  }>();
   const ticket = useRef(0);
   const load = useCallback(async (): Promise<void> => {
     const current = ++ticket.current;
@@ -94,6 +100,24 @@ export function ConnectionsSection(props: {
       setDeleting(false);
     }
   };
+  const forget = async (connection: UiSshConnection): Promise<void> => {
+    setPassword(undefined);
+    try {
+      const result = await ssh.request({
+        action: "forgetPassword",
+        id: connection.id,
+      });
+      if (result.kind !== "connections") throw new Error(t("ssh.unexpected"));
+      setPassword({
+        text: t("settings.passwordForgotten", { address: address(connection) }),
+      });
+    } catch (cause) {
+      setPassword({
+        failed: true,
+        text: `${address(connection)}: ${sshErrorText(cause)}`,
+      });
+    }
+  };
   const menuItem = (
     label: string,
     action: Action,
@@ -107,7 +131,11 @@ export function ConnectionsSection(props: {
         if (!menu) return;
         menu.trigger.focus({ preventScroll: true });
         setMenu(undefined);
-        setDialog({ action, connection: menu.connection });
+        if (action === "forget") void forget(menu.connection);
+        else {
+          setPassword(undefined);
+          setDialog({ action, connection: menu.connection });
+        }
       }}
     >
       {label}
@@ -127,6 +155,7 @@ export function ConnectionsSection(props: {
               type="button"
               className="ohb-text-button"
               onClick={() => {
+                setPassword(undefined);
                 setDialog({ action: "add" });
               }}
             >
@@ -148,6 +177,14 @@ export function ConnectionsSection(props: {
           >
             {t("common.retry")}
           </button>
+        </p>
+      ) : null}
+      {password ? (
+        <p
+          className={`ohb-settings-status${password.failed ? " is-error" : ""}`}
+          role={password.failed ? "alert" : "status"}
+        >
+          {password.text}
         </p>
       ) : null}
       {list?.connections.length === 0 ? (
@@ -192,6 +229,9 @@ export function ConnectionsSection(props: {
           }}
         >
           {menuItem(t("settings.testConnection"), "test")}
+          {list?.passwordSupported
+            ? menuItem(t("settings.forgetPassword"), "forget")
+            : null}
           {menu.connection.source === "manual" ? (
             <>
               {menuItem(t("common.edit"), "edit")}
@@ -207,8 +247,11 @@ export function ConnectionsSection(props: {
             ? { connection: dialog.connection }
             : {})}
           passwordSupported={list?.passwordSupported ?? true}
-          onSaved={({ connections }) => {
+          verifyPassword
+          onSaved={({ connections, passwordSaveFailed }) => {
             saved(connections);
+            if (passwordSaveFailed)
+              setPassword({ failed: true, text: t("ssh.passwordUnsaved") });
           }}
           onClose={closeDialog}
         />
@@ -232,7 +275,7 @@ export function ConnectionsSection(props: {
           onResult={(result) =>
             Promise.resolve(
               result.kind === "login"
-                ? t("settings.loggedIn", { account: result.account })
+                ? t("ssh.account", { account: result.account })
                 : undefined,
             )
           }

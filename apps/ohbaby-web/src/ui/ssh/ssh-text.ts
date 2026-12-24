@@ -6,6 +6,7 @@ const BY_CODE: Readonly<Record<string, StaticKey>> = {
   SSH_MANAGEMENT_REQUIRED: "ssh.expired",
   SSH_SELECTION_EXPIRED: "ssh.selectionExpired",
   SSH_DISCONNECTED: "ssh.disconnected",
+  SSH_FORGET_FAILED: "ssh.forgetFailed",
   BUSY: "ssh.busy",
   TIMEOUT: "ssh.timeout",
   DISCONNECTED: "ssh.lost",

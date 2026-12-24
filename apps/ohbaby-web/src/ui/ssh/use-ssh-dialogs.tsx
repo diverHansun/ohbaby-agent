@@ -7,6 +7,7 @@ import { RemoteFolderDialog } from "./RemoteFolderDialog.js";
 import { SshConnectionDialog } from "./SshConnectionDialog.js";
 import { SshLoginDialog } from "./SshLoginDialog.js";
 import { sshAddress } from "./ssh-text.js";
+import type { SshSecret } from "./use-ssh-login.js";
 
 type Browse = Extract<UiSshRequest, { action: "browse" }>;
 
@@ -21,6 +22,7 @@ type Open =
       readonly kind: "session-login";
       readonly label: string;
       readonly sessionId: string;
+      readonly onLogin: () => void;
     };
 
 export interface SshDialogs {
@@ -28,10 +30,15 @@ export interface SshDialogs {
   readonly connect: (
     label: string,
     from: UiSshTarget | { readonly groupId: string },
-    password?: string,
+    secret?: SshSecret,
   ) => void;
   readonly add: (passwordSupported: boolean) => void;
-  readonly loginToSession: (label: string, sessionId: string) => void;
+  /** Asks for what an open chat's device needs; `onLogin` once it let us in. */
+  readonly loginToSession: (
+    label: string,
+    sessionId: string,
+    onLogin: () => void,
+  ) => void;
   readonly dialogs: ReactNode;
 }
 
@@ -42,27 +49,25 @@ export interface SshDialogs {
 export function useSshDialogs(
   runtime: OhbabyWebRuntime,
   remote: RemoteDraft | undefined,
+  onPasswordUnsaved: () => void,
 ): SshDialogs {
   const { ssh } = runtime;
   const [open, setOpen] = useState<Open>();
   const close = useCallback((): void => {
     setOpen(undefined);
   }, []);
-  const connect = useCallback<SshDialogs["connect"]>(
-    (label, from, password) => {
-      setOpen({
-        kind: "folder",
-        label,
-        request: {
-          action: "browse",
-          draftId: globalThis.crypto.randomUUID(),
-          ...from,
-          ...(password === undefined ? {} : { password }),
-        },
-      });
-    },
-    [],
-  );
+  const connect = useCallback<SshDialogs["connect"]>((label, from, secret) => {
+    setOpen({
+      kind: "folder",
+      label,
+      request: {
+        action: "browse",
+        draftId: globalThis.crypto.randomUUID(),
+        ...from,
+        ...secret,
+      },
+    });
+  }, []);
   const loginNeeded = remote?.loginNeeded === true;
   // A login question for the message just sent replaces any other card.
   useEffect(() => {
@@ -97,6 +102,8 @@ export function useSshDialogs(
             ssh.release(result.operationId);
             throw error;
           }
+          // The dialog is gone by now.
+          if (result.passwordSaveFailed) onPasswordUnsaved();
           return undefined;
         }}
         onClose={done}
@@ -133,6 +140,7 @@ export function useSshDialogs(
           );
           close();
         }}
+        onPasswordUnsaved={onPasswordUnsaved}
         onClose={close}
       />
     );
@@ -141,8 +149,9 @@ export function useSshDialogs(
       <SshConnectionDialog
         ssh={ssh}
         passwordSupported={open.passwordSupported}
-        onSaved={({ target, password }) => {
-          connect(sshAddress(target), target, password);
+        onSaved={({ target, secret, passwordSaveFailed }) => {
+          if (passwordSaveFailed) onPasswordUnsaved();
+          connect(sshAddress(target), target, secret);
         }}
         onClose={close}
       />
@@ -154,13 +163,11 @@ export function useSshDialogs(
         ssh={ssh}
         title={t("ssh.loginTo", { device: open.label })}
         request={{ action: "login", sessionId: open.sessionId }}
-        onResult={(result) =>
-          Promise.resolve(
-            result.kind === "login"
-              ? t("ssh.account", { account: result.account })
-              : undefined,
-          )
-        }
+        onResult={(result) => {
+          if (result.kind !== "login") return Promise.resolve(undefined);
+          open.onLogin();
+          return Promise.resolve(t("ssh.account", { account: result.account }));
+        }}
         onClose={close}
       />
     );
@@ -170,8 +177,8 @@ export function useSshDialogs(
     add: useCallback((passwordSupported) => {
       setOpen({ kind: "add", passwordSupported });
     }, []),
-    loginToSession: useCallback((label, sessionId) => {
-      setOpen({ kind: "session-login", label, sessionId });
+    loginToSession: useCallback((label, sessionId, onLogin) => {
+      setOpen({ kind: "session-login", label, sessionId, onLogin });
     }, []),
     dialogs,
   };

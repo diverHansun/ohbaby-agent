@@ -52,7 +52,7 @@ export const en = {
   "client.invalidCompletion":
     "server did not return a valid completion. Check its effects before running it again.",
   "client.limit": "Too many pending commands",
-  "client.login": "Log in to {device}, then send the message again.",
+  "client.login": "Connect to {device}, then send the message again.",
   "client.move":
     "This chat moves to {workspace} after the current turn. Send again when it finishes.",
   "client.moved": "The moved session did not synchronize in time",
@@ -828,13 +828,14 @@ export const en = {
   "settings.deleteChat": "Delete “{title}”",
   "settings.deleteConnection": "Delete this connection?",
   "settings.deleteConnectionHint":
-    "It leaves the list. Chats already on this device keep working.",
+    "It leaves the list and its saved password is removed. Chats already on this device stay, but may ask for the password again.",
   "settings.deleted": "Deleted “{title}”.",
   "settings.diagnostics": "Diagnostics file",
   "settings.emptyArchive": "No archived chats",
   "settings.emptyArchiveHint":
     "Chats you archive from the sidebar show up here.",
   "settings.fieldsInvalid": "Check the highlighted fields.",
+  "settings.forgetPassword": "Forget password",
   "settings.general": "General",
   "settings.home": "ohbaby home",
   "settings.keyVariable": "Key variable",
@@ -842,7 +843,6 @@ export const en = {
   "settings.loadFailed": "Couldn't load these settings.",
   "settings.loading": "Loading",
   "settings.logDirectory": "Log directory",
-  "settings.loggedIn": "Logged in as {account}.",
   "settings.mcp.alwaysAsk": "Ask every time",
   "settings.mcp.approval": "Approval",
   "settings.mcp.command": "Command",
@@ -941,6 +941,8 @@ export const en = {
   "settings.noSsh": "No SSH connections yet.",
   "settings.noWorkspace": "No workspace",
   "settings.off": "Off",
+  "settings.passwordForgotten":
+    "ohbaby no longer keeps a password for {address}.",
   "settings.plugins": "Plugins",
   "settings.project": "Project",
   "settings.quitUpdate": "Quit the app, then run {command}.",
@@ -1122,12 +1124,12 @@ export const en = {
   "sidebar.workspaces": "Workspaces",
 
   "ssh.absolute": "Enter a full path, for example /srv/app.",
-  "ssh.account": "Logged in as {account}.",
+  "ssh.account": "Connected as {account}.",
   "ssh.add": "Add SSH connection",
   "ssh.alias": "user@host or an alias",
   "ssh.binary":
     "The ohbaby-exec program for this device's platform is missing on the computer running ohbaby.",
-  "ssh.busy": "Too many SSH logins at once. Try again in a moment.",
+  "ssh.busy": "Too many SSH connections at once. Try again in a moment.",
   "ssh.choose": "Choose this folder",
   "ssh.chooseAgain": "Choose the folder again.",
   "ssh.chooseOn": "Choose a folder on {device}",
@@ -1146,19 +1148,21 @@ export const en = {
   "ssh.fingerprintHint":
     "You haven't connected to this device before. Compare its fingerprint with the one shown on the device itself or by whoever runs it.",
   "ssh.folders": "Folders",
+  "ssh.forgetFailed":
+    "Couldn't clear the saved password. Unlock this computer's credential store and try again.",
   "ssh.go": "Go to path",
   "ssh.goDevice": "Go to a path on this device",
   "ssh.home": "Home",
   "ssh.host": "Host",
   "ssh.invalid": "Check the host and port.",
-  "ssh.keyHint": "Not saved. Leave empty to use your SSH keys.",
+  "ssh.keyHint": "Leave empty to use your SSH keys.",
   "ssh.keyType": "Key type",
   "ssh.label": "Device: {label}",
   "ssh.local": "Local",
-  "ssh.login": "Log in",
+  "ssh.login": "Connect",
   "ssh.loginFailed":
-    "Couldn't log in. Check the address and your SSH key or password. If you changed this device's host key, check its record in known_hosts too.",
-  "ssh.loginTo": "Log in to {device}",
+    "Couldn't connect. Check the address and your SSH key or password. If you changed this device's host key, check its record in known_hosts too.",
+  "ssh.loginTo": "Connect to {device}",
   "ssh.lost": "The connection to the device was lost.",
   "ssh.lostLabel": "Device: {label}, disconnected",
   "ssh.manifest":
@@ -1169,7 +1173,6 @@ export const en = {
   "ssh.newConnection": "Add SSH connection…",
   "ssh.noFolder": "This folder doesn't exist on the device.",
   "ssh.notDirectory": "This is a file, not a folder.",
-  "ssh.notSaved": "Not saved.",
   "ssh.open": "Open folder on {device}",
   "ssh.optional": "Optional",
   "ssh.package":
@@ -1177,6 +1180,8 @@ export const en = {
   "ssh.password": "Password",
   "ssh.passwordFor": "Password for {account} on {host}",
   "ssh.passwordRequired": "This device needs your account password.",
+  "ssh.passwordUnsaved":
+    "Couldn't save the password for now. You'll need to enter it again after ohbaby's background process restarts.",
   "ssh.path": "Folder path",
   "ssh.pathHint": "Go to a path, for example /srv/app",
   "ssh.platform":
@@ -1185,14 +1190,14 @@ export const en = {
   "ssh.prepare":
     "Reinstall ohbaby there, or run pnpm exec:prepare in a source checkout, then try again.",
   "ssh.rejected": "The device didn't accept this password.",
-  "ssh.relogin": "Log in again…",
+  "ssh.remember": "Remember password",
   "ssh.resume": "Resume",
   "ssh.retry": "Try again",
   "ssh.selectionExpired": "This took too long. Connect again.",
   "ssh.setup":
     "The first connection can take a minute while ohbaby sets itself up on the device.",
   "ssh.setupFailed":
-    "Logged in, but this device couldn't be set up for ohbaby ({stage}: {code}).",
+    "Connected, but this device couldn't be set up for ohbaby ({stage}: {code}).",
   "ssh.skipped":
     "{count} items aren't shown because their names can't be read.",
   "ssh.skippedOne": "1 item isn't shown because its name can't be read.",

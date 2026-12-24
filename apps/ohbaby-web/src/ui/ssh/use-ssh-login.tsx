@@ -19,6 +19,12 @@ export type SshPrompt = Extract<
 >;
 export type SshLoginResult = Exclude<UiSshResult, SshPrompt>;
 
+/** A typed password, and whether this computer may keep it once it worked. */
+export interface SshSecret {
+  readonly password: string;
+  readonly rememberPassword: boolean;
+}
+
 export type SshLoginState =
   | { readonly status: "idle" }
   | { readonly status: "connecting" }
@@ -29,7 +35,7 @@ export interface SshLogin {
   readonly state: SshLoginState;
   /** Starts a login, dropping any earlier one. */
   readonly start: (request: UiSshRequest) => void;
-  readonly answer: (reply: { trust: true } | { password: string }) => void;
+  readonly answer: (reply: { trust: true } | SshSecret) => void;
   /** Asks a question that came up while an operation was already in use. */
   readonly ask: (prompt: SshPrompt) => void;
   /** Stops waiting and tells the host; late answers are ignored. */
@@ -85,6 +91,8 @@ export function useSshLogin(
         (result) => {
           if (run.current !== current) {
             if ("operationId" in result) ssh.release(result.operationId);
+            else if (result.kind === "login" && result.testId !== undefined)
+              ssh.release(result.testId);
             return;
           }
           if (isSshPrompt(result)) {
@@ -134,6 +142,27 @@ export function useSshLogin(
   );
 }
 
+/** Whether the system's credential store may keep the password beside it. */
+export function RememberPassword(props: {
+  readonly checked: boolean;
+  readonly disabled?: boolean;
+  readonly onChange: (checked: boolean) => void;
+}): ReactElement {
+  return (
+    <label className="ohb-confirm-check">
+      <input
+        type="checkbox"
+        checked={props.checked}
+        disabled={props.disabled}
+        onChange={(event) => {
+          props.onChange(event.target.checked);
+        }}
+      />
+      {t("ssh.remember")}
+    </label>
+  );
+}
+
 /** What a dialog shows and offers while a login waits. */
 export interface SshLoginStep {
   readonly body: ReactElement;
@@ -145,6 +174,7 @@ export interface SshLoginStep {
 /** The questions of a login; absent when idle or failed. */
 export function useSshLoginStep(login: SshLogin): SshLoginStep | undefined {
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(true);
   const passwordId = useId();
   const { state } = login;
   // Any answer, cancel or new question leaves no password behind.
@@ -191,33 +221,38 @@ export function useSshLoginStep(login: SshLogin): SshLoginStep | undefined {
     };
   const submit = (): void => {
     if (password === "") return;
-    login.answer({ password });
+    login.answer({ password, rememberPassword: remember });
     setPassword("");
   };
   return {
     body: (
-      <div className="ohb-ssh-field">
-        <label htmlFor={passwordId}>
-          {t("ssh.passwordFor", { account: prompt.account, host: prompt.host })}
-        </label>
-        <input
-          id={passwordId}
-          type="password"
-          autoComplete="off"
-          autoFocus
-          value={password}
-          onChange={(event) => {
-            setPassword(event.target.value);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              submit();
-            }
-          }}
-        />
-        <small>{t("ssh.notSaved")}</small>
-      </div>
+      <>
+        <div className="ohb-ssh-field">
+          <label htmlFor={passwordId}>
+            {t("ssh.passwordFor", {
+              account: prompt.account,
+              host: prompt.host,
+            })}
+          </label>
+          <input
+            id={passwordId}
+            type="password"
+            autoComplete="off"
+            autoFocus
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+          />
+        </div>
+        <RememberPassword checked={remember} onChange={setRemember} />
+      </>
     ),
     confirmLabel: t("ssh.login"),
     confirmDisabled: password === "",

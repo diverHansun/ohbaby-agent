@@ -57,7 +57,7 @@ export const ko = {
   "client.invalidCompletion":
     "서버가 유효한 완료 응답을 반환하지 않았습니다. 다시 실행하기 전에 그 영향을 확인하세요.",
   "client.limit": "대기 중인 명령이 너무 많습니다",
-  "client.login": "{device}에 로그인한 다음 메시지를 다시 전송하세요.",
+  "client.login": "{device}에 연결한 다음 메시지를 다시 전송하세요.",
   "client.move":
     "현재 턴이 끝나면 이 채팅은 {workspace}(으)로 이동합니다. 완료된 후 다시 전송하세요.",
   "client.moved": "이동된 세션이 제때 동기화되지 않았습니다",
@@ -833,12 +833,13 @@ export const ko = {
   "settings.deleteChat": "‘{title}’ 삭제",
   "settings.deleteConnection": "이 연결을 삭제할까요?",
   "settings.deleteConnectionHint":
-    "목록에서 연결이 삭제됩니다. 이 기기의 기존 채팅은 계속 사용할 수 있습니다.",
+    "목록에서 연결이 삭제되고 저장된 비밀번호도 함께 삭제됩니다. 이 기기의 기존 채팅은 유지되지만 비밀번호를 다시 입력해야 할 수 있습니다.",
   "settings.deleted": "‘{title}’ 삭제 완료.",
   "settings.diagnostics": "진단 파일",
   "settings.emptyArchive": "보관한 채팅 없음",
   "settings.emptyArchiveHint": "사이드바에서 보관한 채팅이 여기에 표시됩니다.",
   "settings.fieldsInvalid": "강조 표시된 항목을 확인하세요.",
+  "settings.forgetPassword": "저장된 비밀번호 삭제",
   "settings.general": "일반",
   "settings.home": "ohbaby 홈",
   "settings.keyVariable": "키 환경 변수",
@@ -846,7 +847,6 @@ export const ko = {
   "settings.loadFailed": "설정을 불러오지 못했습니다.",
   "settings.loading": "불러오는 중",
   "settings.logDirectory": "로그 디렉터리",
-  "settings.loggedIn": "{account} 계정으로 로그인했습니다.",
   "settings.mcp.alwaysAsk": "항상 묻기",
   "settings.mcp.approval": "승인",
   "settings.mcp.command": "명령",
@@ -948,6 +948,8 @@ export const ko = {
   "settings.noSsh": "아직 SSH 연결이 없습니다.",
   "settings.noWorkspace": "작업 공간 없음",
   "settings.off": "꺼짐",
+  "settings.passwordForgotten":
+    "ohbaby가 더 이상 {address}의 비밀번호를 보관하지 않습니다.",
   "settings.plugins": "플러그인",
   "settings.project": "프로젝트",
   "settings.quitUpdate": "앱을 종료한 다음 {command} 명령을 실행하세요.",
@@ -1131,13 +1133,13 @@ export const ko = {
   "sidebar.workspaces": "작업 공간",
 
   "ssh.absolute": "전체 경로를 입력하세요(예: /srv/app).",
-  "ssh.account": "{account}(으)로 로그인됨.",
+  "ssh.account": "{account} 계정으로 연결되었습니다.",
   "ssh.add": "SSH 연결 추가",
   "ssh.alias": "user@host 또는 별칭",
   "ssh.binary":
     "ohbaby를 실행 중인 컴퓨터에 이 기기 플랫폼용 ohbaby-exec 프로그램이 없습니다.",
   "ssh.busy":
-    "동시에 너무 많은 SSH 로그인이 시도되고 있습니다. 잠시 후 다시 시도하세요.",
+    "동시에 너무 많은 SSH 연결이 시도되고 있습니다. 잠시 후 다시 시도하세요.",
   "ssh.choose": "이 폴더 선택",
   "ssh.chooseAgain": "폴더를 다시 선택하세요.",
   "ssh.chooseOn": "{device}에서 폴더 선택",
@@ -1157,19 +1159,21 @@ export const ko = {
   "ssh.fingerprintHint":
     "이 기기에 처음 연결합니다. 기기 자체에 표시된 지문이나 기기 관리자가 제공한 지문과 비교하세요.",
   "ssh.folders": "폴더",
+  "ssh.forgetFailed":
+    "저장된 비밀번호를 삭제할 수 없습니다. 이 컴퓨터의 자격 증명 저장소를 잠금 해제한 후 다시 시도하세요.",
   "ssh.go": "경로로 이동",
   "ssh.goDevice": "이 기기의 경로로 이동",
   "ssh.home": "홈",
   "ssh.host": "호스트",
   "ssh.invalid": "호스트와 포트를 확인하세요.",
-  "ssh.keyHint": "저장되지 않습니다. SSH 키를 사용하려면 비워 두세요.",
+  "ssh.keyHint": "SSH 키를 사용하려면 비워 두세요.",
   "ssh.keyType": "키 유형",
   "ssh.label": "기기: {label}",
   "ssh.local": "로컬",
-  "ssh.login": "로그인",
+  "ssh.login": "연결",
   "ssh.loginFailed":
-    "로그인할 수 없습니다. 주소와 SSH 키 또는 비밀번호를 확인하세요. 이 기기의 호스트 키를 변경했다면 known_hosts의 기록도 함께 확인하세요.",
-  "ssh.loginTo": "{device}에 로그인",
+    "연결할 수 없습니다. 주소와 SSH 키 또는 비밀번호를 확인하세요. 이 기기의 호스트 키를 변경했다면 known_hosts의 기록도 함께 확인하세요.",
+  "ssh.loginTo": "{device}에 연결",
   "ssh.lost": "기기와의 연결이 끊어졌습니다.",
   "ssh.lostLabel": "기기: {label}, 연결 끊김",
   "ssh.manifest":
@@ -1180,7 +1184,6 @@ export const ko = {
   "ssh.newConnection": "SSH 연결 추가…",
   "ssh.noFolder": "이 폴더는 기기에 존재하지 않습니다.",
   "ssh.notDirectory": "이것은 폴더가 아니라 파일입니다.",
-  "ssh.notSaved": "저장되지 않았습니다.",
   "ssh.open": "{device}에서 폴더 열기",
   "ssh.optional": "선택 사항",
   "ssh.package":
@@ -1188,6 +1191,8 @@ export const ko = {
   "ssh.password": "비밀번호",
   "ssh.passwordFor": "{host}의 {account} 비밀번호",
   "ssh.passwordRequired": "이 기기에는 계정 비밀번호가 필요합니다.",
+  "ssh.passwordUnsaved":
+    "지금은 비밀번호를 저장할 수 없습니다. ohbaby 백그라운드가 다시 시작되면 비밀번호를 다시 입력해야 합니다.",
   "ssh.path": "폴더 경로",
   "ssh.pathHint": "경로로 이동 (예: /srv/app)",
   "ssh.platform":
@@ -1196,14 +1201,14 @@ export const ko = {
   "ssh.prepare":
     "해당 기기에서 ohbaby를 다시 설치하거나 소스 체크아웃에서 pnpm exec:prepare를 실행한 다음 다시 시도하세요.",
   "ssh.rejected": "기기가 이 비밀번호를 수락하지 않았습니다.",
-  "ssh.relogin": "다시 로그인…",
+  "ssh.remember": "비밀번호 저장",
   "ssh.resume": "재개",
   "ssh.retry": "다시 시도",
   "ssh.selectionExpired": "시간이 너무 오래 걸렸습니다. 다시 연결하세요.",
   "ssh.setup":
     "첫 연결 시 기기에서 ohbaby를 설정하는 동안 1분 정도 걸릴 수 있습니다.",
   "ssh.setupFailed":
-    "로그인했지만 이 기기에서 ohbaby를 설정할 수 없습니다({stage}: {code}).",
+    "연결했지만 이 기기에서 ohbaby를 설정할 수 없습니다({stage}: {code}).",
   "ssh.skipped": "이름을 읽을 수 없어 {count}개 항목이 표시되지 않았습니다.",
   "ssh.skippedOne": "이름을 읽을 수 없어 1개 항목이 표시되지 않았습니다.",
   "ssh.sshHost": "SSH 호스트",

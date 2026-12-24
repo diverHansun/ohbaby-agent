@@ -6,6 +6,7 @@ import {
   Download,
   FolderInput,
   FolderMinus,
+  FolderPlus,
   Check,
   Pencil,
   Pin,
@@ -29,8 +30,13 @@ export function SessionMenu(props: {
   readonly busy: boolean;
   readonly workspaceDirectory: string | null;
   readonly workspaces: readonly SidebarWorkspace[];
-  /** Absent for a chat on an SSH device: it stays there. */
+  /** Absent for a chat on an SSH device this page cannot manage. */
   readonly onMove?: (directory: string | null) => void;
+  /**
+   * Only for a chat on an SSH device: picks and confirms a folder there. The
+   * chat stays on the device, so it can't leave its workspace.
+   */
+  readonly onChooseFolder?: (startDirectory?: string) => void;
   readonly onClose: (restoreFocus: boolean) => void;
   readonly onPin: () => void;
   /** Turns the row title into an input. */
@@ -83,7 +89,9 @@ export function SessionMenu(props: {
               workspace.directory === props.workspaceDirectory
             }
             onClick={() => {
-              props.onMove?.(workspace.directory);
+              if (workspace.unconfirmed)
+                props.onChooseFolder?.(workspace.directory);
+              else props.onMove?.(workspace.directory);
             }}
           >
             {workspace.directory === props.workspaceDirectory ? (
@@ -97,7 +105,23 @@ export function SessionMenu(props: {
             ) : null}
           </button>
         ))}
-        {props.workspaceDirectory !== null ? (
+        {props.onChooseFolder ? (
+          <>
+            <div className="ohb-menu-separator" role="separator" />
+            <button
+              role="menuitem"
+              type="button"
+              aria-haspopup="dialog"
+              data-menu-filter="false"
+              onClick={() => {
+                props.onChooseFolder?.();
+              }}
+            >
+              <FolderPlus aria-hidden="true" size={13} />
+              <span>{t("sidebar.folder")}</span>
+            </button>
+          </>
+        ) : props.workspaceDirectory !== null ? (
           <>
             <div className="ohb-menu-separator" role="separator" />
             <button
