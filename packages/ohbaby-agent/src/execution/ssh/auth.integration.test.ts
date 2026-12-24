@@ -9,8 +9,35 @@ import {
   type SshLoginOptions,
 } from "./index.js";
 import { identify } from "./openssh.js";
+import {
+  credentialId,
+  saveCredential,
+  forgetCredential,
+  loadCredential,
+} from "./credentials.js";
 
-// Isolate the network only. The real observer and askpass helper run as child processes.
+const vault = vi.hoisted(() => new Map<string, string>());
+vi.mock("@napi-rs/keyring", () => ({
+  AsyncEntry: class {
+    constructor(
+      readonly service: string,
+      readonly id: string,
+    ) {
+      expect(service).toBe("ohbaby.ssh");
+    }
+    getPassword(): string | null {
+      return vault.get(this.id) ?? null;
+    }
+    setPassword(value: string): void {
+      if (fixture.mode === "locked") throw new Error("locked");
+      vault.set(this.id, value);
+    }
+    deleteCredential(): boolean {
+      return vault.delete(this.id);
+    }
+  },
+}));
+// Isolate the network and credential store. The real observer and askpass helper run as child processes.
 const fixture = vi.hoisted(() => ({
   mode: "trusted",
   password: "fixture-pass",
@@ -18,6 +45,7 @@ const fixture = vi.hoisted(() => ({
   script: String.raw`
 const {spawnSync} = require("node:child_process")
 const {createHash} = require("node:crypto")
+if (process.env.FIXTURE_NODE_OPTIONS) process.env.NODE_OPTIONS = process.env.FIXTURE_NODE_OPTIONS
 const args = process.argv.slice(1)
 const mode = process.env.FIXTURE_MODE
 const host = args[args.indexOf("--") + 1]
@@ -73,13 +101,19 @@ vi.mock("node:child_process", async (importOriginal) => {
     ): ReturnType<typeof native.spawn> {
       if (command !== "ssh") throw new Error("unexpected child");
       expect(JSON.stringify([args, opts.env])).not.toContain(fixture.password);
-      if (opts.env?.SSH_ASKPASS) fixture.helpers.push(opts.env.SSH_ASKPASS);
+      if (opts.env?.SSH_ASKPASS && opts.env.SSH_ASKPASS !== process.execPath)
+        fixture.helpers.push(opts.env.SSH_ASKPASS);
       return native.spawn(
         process.execPath,
         ["-e", fixture.script, "--", ...args],
         {
           ...opts,
-          env: { ...(opts.env ?? process.env), FIXTURE_MODE: fixture.mode },
+          env: {
+            ...(opts.env ?? process.env),
+            NODE_OPTIONS: undefined,
+            FIXTURE_NODE_OPTIONS: opts.env?.NODE_OPTIONS,
+            FIXTURE_MODE: fixture.mode,
+          },
         },
       );
     },
@@ -91,6 +125,7 @@ const target = { host: "lab" };
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "ohbaby-auth-"));
   vi.stubEnv("OHBABY_HOME", home);
+  vault.clear();
   fixture.mode = "trusted";
   fixture.helpers = [];
 });
@@ -217,3 +252,81 @@ it.runIf(supportsSshPassword())(
     expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+it("persists only a verified password and discards a rejected one", async () => {
+  expect(
+    (await challenge({ password: "wrong", rememberPassword: true })).code,
+  ).toBe("PASSWORD_REJECTED");
+  expect(vault.size).toBe(0);
+  await testLogin(target, undefined, {
+    password: fixture.password,
+    rememberPassword: true,
+  });
+  expect(vault.size).toBe(1);
+  await expect(testLogin(target)).resolves.toMatchObject({ account: "alice" });
+  await expect(testLogin({ ...target, user: "bob" })).rejects.toMatchObject({
+    code: "PASSWORD_REQUIRED",
+  });
+  fixture.mode = "changed";
+  expect((await challenge()).code).toBe("MISMATCH");
+  fixture.mode = "revoked";
+  expect((await challenge()).code).toBe("PASSWORD_REJECTED");
+  expect(vault.size).toBe(0);
+  expect((await challenge()).code).toBe("PASSWORD_REQUIRED");
+});
+it("defers storage until Save and replaces a saved password when Remember is unchecked", async () => {
+  let commit: (() => Promise<boolean>) | undefined;
+  await testLogin(target, undefined, {
+    password: fixture.password,
+    rememberPassword: true,
+    deferPassword: (save) => {
+      commit = save;
+    },
+  });
+  expect(vault.size).toBe(0);
+  expect((await challenge()).code).toBe("PASSWORD_REQUIRED");
+  expect(await commit?.()).toBe(true);
+  expect(vault.size).toBe(1);
+  await testLogin(target, undefined, {
+    password: fixture.password,
+    rememberPassword: false,
+  });
+  expect(vault.size).toBe(0);
+  expect(await readdir(join(home, "ssh"))).toEqual([]);
+  await expect(testLogin(target)).resolves.toMatchObject({ account: "alice" });
+});
+
+it("keeps a verified password in memory when the store cannot save", async () => {
+  fixture.mode = "locked";
+  const warning = vi.fn();
+  await testLogin(target, undefined, {
+    password: fixture.password,
+    rememberPassword: true,
+    onPasswordSaveFailed: warning,
+  });
+  expect(warning).toHaveBeenCalledOnce();
+  expect(vault.size).toBe(0);
+  await expect(testLogin(target)).resolves.toMatchObject({ account: "alice" });
+  expect(await readdir(join(home, "ssh"))).toEqual([]);
+});
+
+it("orders a forget issued during a save and never writes the secret to the marker", async () => {
+  const id = credentialId(["--", "example"]);
+  const value = {
+    route: "fixture",
+    identity: { account: "fixture", fingerprint: "test" },
+    password: fixture.password,
+  };
+  const put = saveCredential(id, value, true);
+  const forget = forgetCredential(id);
+  expect(await put).toBe(true);
+  await forget;
+  expect(vault.size).toBe(0);
+  expect(await loadCredential(id)).toBeUndefined();
+  expect(await saveCredential(id, value, true)).toBe(true);
+  expect(await readFile(join(home, "ssh", id + ".remembered"), "utf8")).toBe(
+    "",
+  );
+  await forgetCredential(id);
+  expect(await readdir(join(home, "ssh"))).toEqual([]);
+});

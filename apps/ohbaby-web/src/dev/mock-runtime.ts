@@ -738,7 +738,7 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
                     : [
                         {
                           id: item.selectionId,
-                          path: `/home/pi/${item.selectionId}`,
+                          path: item.selectionId.replace(/^[^:]*:/u, ""),
                           groupId: remote.directories[0].groupId,
                         },
                       ],

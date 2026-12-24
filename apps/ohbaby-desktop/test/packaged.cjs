@@ -31,6 +31,7 @@ async function test() {
   for (const name of [
     "sharp",
     "@vscode/ripgrep",
+    "@napi-rs/keyring",
     "koffi",
     "ohbaby-exec/package.json",
   ]) {
@@ -42,6 +43,7 @@ async function test() {
   assert(fromServer.resolve("@lydell/node-pty").startsWith(modules));
   fromServer("@lydell/node-pty");
   fromAgent("koffi");
+  assert.equal(typeof fromAgent("@napi-rs/keyring").AsyncEntry, "function");
   const image = await fromAgent("sharp")(join(resources, "lychee-logo.png"))
     .png()
     .toBuffer();

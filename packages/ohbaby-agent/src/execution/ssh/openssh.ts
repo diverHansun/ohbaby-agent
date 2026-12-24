@@ -7,6 +7,7 @@ import {
   type HostKeyObserver,
   type SshLoginOptions,
 } from "./identity.js";
+import { credentialId } from "./credentials.js";
 import { askpass, supportsSshPassword, type Password } from "./password.js";
 import {
   destination,
@@ -335,7 +336,7 @@ async function connect(
   return withHostKey(async (observer) => {
     const password = await askpass(
       dest,
-      JSON.stringify(args),
+      credentialId(args),
       observer,
       fingerprint,
       attempt.expected,
@@ -365,7 +366,7 @@ async function connect(
         error instanceof SshLoginError &&
         (error.code === "PASSWORD_REJECTED" || error.code === "MISMATCH")
       )
-        password?.discard();
+        await password?.discard();
       throw error;
     } finally {
       password?.close();
@@ -398,7 +399,15 @@ async function connect(
       result.code !== 0
     )
       throw new SshLoginError("identity", "UNVERIFIED");
-    password?.remember(result.identity);
+    if (
+      password &&
+      !(await password.remember(
+        result.identity,
+        attempt.auth?.rememberPassword === true,
+        attempt.auth?.deferPassword,
+      ))
+    )
+      attempt.auth?.onPasswordSaveFailed?.();
     return result;
   });
 }

@@ -14,6 +14,7 @@ const messages = {
   UNVERIFIED: "Could not verify the SSH host and account.",
   MISMATCH: "The SSH host or account differs from the expected identity.",
   UNKNOWN_HOST: "Check this SSH host key before connecting.",
+  SSH_FORGET_FAILED: "Could not clear the saved SSH password.",
   PASSWORD_REQUIRED: "Enter the remote SSH account password.",
   PASSWORD_REJECTED: "The SSH account password was rejected.",
 };
@@ -27,6 +28,9 @@ export interface SshHostKey {
 
 export interface SshLoginOptions {
   readonly password?: string;
+  readonly rememberPassword?: boolean;
+  readonly deferPassword?: (save: () => Promise<boolean>) => void;
+  readonly onPasswordSaveFailed?: () => void;
   /** Original in-process observation, never a key supplied by a client. */
   readonly trust?: SshHostKey;
 }

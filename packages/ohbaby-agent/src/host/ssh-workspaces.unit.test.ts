@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SshWorkspacePage, verifiedSshSelection } from "./ssh-workspaces.js";
+import { credentialId } from "../execution/ssh/credentials.js";
 import { parseSshTarget, sshConnections } from "./ssh-connections.js";
 import { parseSshRequest } from "./ssh-requests.js";
 import {
@@ -13,6 +14,19 @@ import {
 } from "../execution/ssh/index.js";
 import { createRemoteWorkspace } from "../services/session/remote-workspace.js";
 import type { Session } from "../services/session/types.js";
+
+const cleared = vi.hoisted(() => vi.fn());
+vi.mock("@napi-rs/keyring", () => ({
+  AsyncEntry: class {
+    constructor(
+      readonly service: string,
+      readonly id: string,
+    ) {}
+    deleteCredential(): void {
+      cleared(this.id);
+    }
+  },
+}));
 
 const identity = { fingerprint: "SHA256:fixture", account: "pi" };
 const target = { host: "lab", expectedIdentity: identity };
@@ -91,6 +105,46 @@ function fixture() {
 }
 const draft = { action: "browse", draftId: "draft", host: "lab" };
 describe("trusted SSH workspace selection", () => {
+  it("discards cancelled tests and only commits once for the tested target", async () => {
+    const { page, login, host } = fixture();
+    const save = vi.fn(() => Promise.resolve(false));
+    login.mockImplementation((_target, _signal, auth) => {
+      auth?.deferPassword?.(save);
+      return Promise.resolve(identity);
+    });
+    const test = async (): Promise<string> => {
+      const result = await page.request({
+        action: "test",
+        host: "pi@lab",
+        deferSave: true,
+        password: "fixture",
+      });
+      if (result.kind !== "login" || !result.testId)
+        throw new Error("missing test");
+      return result.testId;
+    };
+    const cancelled = await test();
+    await page.request({ action: "cancel", operationId: cancelled });
+    const request = { action: "save", host: "pi@lab", testId: await test() };
+    const expired = { code: "SSH_SELECTION_EXPIRED" };
+    await expect(
+      page.request({ ...request, testId: cancelled }),
+    ).rejects.toMatchObject(expired);
+    await expect(page.request({ ...request, port: 22 })).rejects.toMatchObject(
+      expired,
+    );
+    expect(host.connections).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    await expect(page.request(request)).resolves.toMatchObject({
+      kind: "connections",
+      passwordSaveFailed: true,
+    });
+    await expect(page.request(request)).rejects.toMatchObject(expired);
+    expect(save).toHaveBeenCalledOnce();
+    expect(login).toHaveBeenCalledTimes(2);
+    page.close();
+  });
+
   it("preserves the account from a saved row without allowing an ambiguous target", async () => {
     const { page, login } = fixture();
     await page.request({ action: "test", host: "lab", user: "pi", port: 2222 });
@@ -119,7 +173,21 @@ describe("trusted SSH workspace selection", () => {
       expect(() =>
         parseSshRequest({ action: "save", host: "lab", password: "x" }),
       ).toThrow();
-      expect(await list({ action: "save", host: "lab" })).toHaveLength(1);
+      const [alias] = await list({ action: "save", host: "lab" });
+      cleared.mockClear();
+      const mark = (args: string[]): Promise<void> =>
+        writeFile(
+          join(home, "ssh", credentialId(args, home) + ".remembered"),
+          "",
+        );
+      await mkdir(join(home, "ssh"));
+      await mark(["--", "lab"]);
+      await mark(["-l", "pi", "--", "lab"]);
+      await mark(["-p", "22", "--", "lab"]);
+      expect(await list({ action: "forgetPassword", id: alias.id })).toEqual([
+        alias,
+      ]);
+      expect(cleared).toHaveBeenCalledOnce();
       const rows = await list({ action: "save", host: "pi@lab" });
       expect(rows[1]).toMatchObject({
         source: "manual",
@@ -132,6 +200,16 @@ describe("trusted SSH workspace selection", () => {
       expect(
         await list({ action: "save", id: rows[1].id, host: "lab", port: 22 }),
       ).toHaveLength(2);
+      expect(cleared).toHaveBeenCalledTimes(2);
+      expect(cleared.mock.calls[0]).not.toEqual(cleared.mock.calls[1]);
+      const [, edited] = await list({ action: "list" });
+      cleared.mockImplementationOnce(() => {
+        throw new Error("locked");
+      });
+      await expect(
+        list({ action: "delete", id: edited.id }),
+      ).rejects.toMatchObject({ code: "SSH_FORGET_FAILED" });
+      expect(await list({ action: "delete", id: edited.id })).toEqual([alias]);
       await expect(
         list({ action: "delete", id: rows[0].id }),
       ).rejects.toThrow();
@@ -200,6 +278,9 @@ describe("trusted SSH workspace selection", () => {
     if (unknown.kind !== "fingerprint") throw new Error();
     const { operationId } = unknown;
     await page.request({ action: "cancel", operationId });
+    expect(await page.request({ action: "cancel", operationId })).toEqual({
+      kind: "cancelled",
+    });
     await expect(
       page.request({ action: "continue", operationId, trust: true }),
     ).rejects.toThrow();
@@ -330,4 +411,39 @@ describe("trusted SSH workspace selection", () => {
     expect(host.commit).toHaveBeenCalledOnce();
     expect(acquire).toHaveBeenCalledOnce();
   });
+});
+
+it("keeps Remember through host confirmation and reports a failed save", async () => {
+  const { login, page } = fixture();
+  login.mockRejectedValueOnce(
+    new SshLoginError("identity", "UNKNOWN_HOST", undefined, key, "pi"),
+  );
+  login.mockImplementationOnce((_target, _signal, options) => {
+    expect(options?.rememberPassword).toBe(true);
+    options?.onPasswordSaveFailed?.();
+    return Promise.resolve(identity);
+  });
+  const start = await page.request({
+    ...draft,
+    password: "fixture",
+    rememberPassword: true,
+  });
+  if (start.kind !== "fingerprint") throw new Error();
+  const result = await page.request({
+    action: "continue",
+    trust: true,
+    operationId: start.operationId,
+  });
+  expect(result).toMatchObject({ kind: "directory", passwordSaveFailed: true });
+  expect(JSON.stringify(result)).not.toContain("fixture");
+  page.close();
+});
+it("offers an inline password challenge after a saved password is rejected", async () => {
+  const { login, page } = fixture();
+  login.mockRejectedValueOnce(
+    new SshLoginError("login", "PASSWORD_REJECTED", undefined, key, "pi"),
+  );
+  const next = await page.request({ action: "login", sessionId: "session" });
+  expect(next).toMatchObject({ kind: "password", account: "pi" });
+  page.close();
 });

@@ -58,8 +58,24 @@ export function mockRemoteWorkspace(
     label: group.label,
     disconnected,
     accessVersion: 1,
-    directories: [{ id: "dir_1", path: group.path, groupId: group.groupId }],
+    directories: [
+      { id: "dir_1", path: group.path, groupId: group.groupId },
+      ...(group.groupId === "ssh:pi-web"
+        ? [
+            {
+              id: "dir_2",
+              path: `${HOME}/Projects/garden-sensors`,
+              groupId: "ssh:pi-garden",
+            },
+          ]
+        : []),
+    ],
   };
+}
+
+interface Secret {
+  readonly password?: string;
+  readonly rememberPassword?: boolean;
 }
 
 function fail(stage: string, code: string, status = 422): never {
@@ -74,7 +90,8 @@ function fail(stage: string, code: string, status = 422): never {
  * `?mock=ssh`: a host without a network. `hansun-pi` logs in at once,
  * `build-box…` asks for its fingerprint and a password (`demo`), and
  * `offline-nas` never answers a login. `&ssh=off` takes management away;
- * `&relogin` makes the device ask for the password again on Projects.
+ * `&relogin` makes the device ask for the password again on Projects, and
+ * `&keychain=off` can't store a password.
  */
 export function createMockSsh(
   sessions: () => readonly UiGlobalSession[],
@@ -97,6 +114,8 @@ export function createMockSsh(
     },
   ];
   const trusted = new Set<string>();
+  const unsaved =
+    new URLSearchParams(location.search).get("keychain") === "off";
   let relogin = new URLSearchParams(location.search).has("relogin");
   /** What an operation was doing when the device asked for a login. */
   const paused = new Map<string, () => UiSshResult>();
@@ -157,7 +176,7 @@ export function createMockSsh(
     { user, ...rest }: UiSshTarget,
     path: string,
     login: boolean,
-    password?: string,
+    { password, rememberPassword }: Secret = {},
   ): UiSshResult => {
     // Like the host: a user goes back as part of the address.
     const target =
@@ -188,9 +207,13 @@ export function createMockSsh(
         };
       }
     }
-    if (!login) return directory(operationId, path);
+    const saved =
+      unsaved && password !== undefined && rememberPassword
+        ? { passwordSaveFailed: true }
+        : {};
+    if (!login) return { ...directory(operationId, path), ...saved };
     operations.delete(operationId);
-    return { kind: "login", account: user ?? "pi" };
+    return { kind: "login", account: user ?? "pi", ...saved };
   };
   return {
     available: new URLSearchParams(location.search).get("ssh") !== "off",
@@ -203,6 +226,13 @@ export function createMockSsh(
       );
       await new Promise((resolve) => setTimeout(resolve, slow ? 900 : 80));
       signal?.throwIfAborted();
+      if (
+        (input.action === "login" || input.action === "browse") &&
+        "sessionId" in input &&
+        sessions().find((row) => row.id === input.sessionId)?.remoteWorkspace
+          ?.disconnected
+      )
+        fail("workspace", "SSH_DISCONNECTED", 409);
       switch (input.action) {
         case "list":
           return list();
@@ -225,14 +255,16 @@ export function createMockSsh(
         case "delete":
           connections = connections.filter((entry) => entry.id !== input.id);
           return list();
+        case "forgetPassword":
+          return list();
         case "test":
-          return connect(input, HOME, true, input.password);
+          return connect(input, HOME, true, input);
         case "login":
           return connect(
             { host: deviceOf(sessions(), input.sessionId) },
             HOME,
             true,
-            input.password,
+            input,
           );
         case "browse": {
           const group =
@@ -255,7 +287,7 @@ export function createMockSsh(
             target,
             input.directory ?? group?.path ?? HOME,
             false,
-            input.password,
+            input,
           );
         }
         case "continue": {
@@ -271,7 +303,7 @@ export function createMockSsh(
             operation.target,
             operation.directory,
             operation.login,
-            input.password,
+            input,
           );
         }
         case "listDirectory":
@@ -282,7 +314,8 @@ export function createMockSsh(
             return {
               kind: "selection",
               operationId: input.operationId,
-              selectionId: `sel_${String(++next)}`,
+              // The mock runtime reads the folder back from it.
+              selectionId: `sel_${String(++next)}:${input.directory}`,
               directory: input.directory,
             };
           });

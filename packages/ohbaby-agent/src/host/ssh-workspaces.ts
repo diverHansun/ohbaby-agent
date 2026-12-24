@@ -70,7 +70,10 @@ interface Operation {
     key: SshHostKey;
     mode: "fingerprint" | "password";
     password?: string;
+    rememberPassword?: boolean;
   };
+  deferSave?: boolean;
+  savePassword?: () => Promise<boolean>;
   busy?: boolean;
   ready?: boolean;
   confirming?: boolean;
@@ -125,6 +128,7 @@ export class SshWorkspacePage {
   private cancel(op: Operation): void {
     clearTimeout(op.timeout);
     op.challenge = undefined;
+    op.savePassword = undefined;
     this.operations.delete(op.id);
     op.controller.abort();
     for (const [id, selection] of this.selections)
@@ -136,7 +140,7 @@ export class SshWorkspacePage {
       () => {
         this.cancel(op);
       },
-      op.challenge ? 120000 : 30 * 60000,
+      op.challenge || op.savePassword ? 120000 : 30 * 60000,
     );
     op.timeout.unref();
   }
@@ -181,6 +185,7 @@ export class SshWorkspacePage {
     const op: Operation = {
       id: randomUUID(),
       kind: input.action,
+      deferSave: input.action === "test" && input.deferSave,
       controller: new AbortController(),
       target,
       directory,
@@ -271,11 +276,39 @@ export class SshWorkspacePage {
     if (
       input.action === "list" ||
       input.action === "save" ||
-      input.action === "delete"
+      input.action === "delete" ||
+      input.action === "forgetPassword"
     ) {
+      // A test belongs to this page and this exact target. Only Save may
+      // consume the verified password, without making a second SSH connection.
+      let test: Operation | undefined;
+      if (input.action === "save" && input.testId) {
+        test = this.operations.get(input.testId);
+        if (
+          !test?.savePassword ||
+          test.busy ||
+          JSON.stringify(targetArgs(test.target)) !==
+            JSON.stringify(targetArgs(parseSshTarget(input)))
+        )
+          stale();
+        test.busy = true;
+      }
+      let rows;
+      try {
+        rows = await this.host.connections(input);
+      } finally {
+        if (test) test.busy = false;
+      }
+      let passwordSaveFailed = false;
+      if (test) {
+        const save = test.savePassword ?? stale();
+        this.cancel(test);
+        passwordSaveFailed = !(await save());
+      }
       return {
         kind: "connections",
-        connections: await this.host.connections(input),
+        connections: rows,
+        ...(passwordSaveFailed && { passwordSaveFailed }),
         passwordSupported: supportsSshPassword(),
       };
     }
@@ -291,14 +324,16 @@ export class SshWorkspacePage {
         "INVALID_SSH_REQUEST",
         "Expected a connection operation",
       );
+    // Saving a move may already have closed its picker before the UI unmounts.
+    if (input.action === "cancel") {
+      const pending = this.operations.get(input.operationId);
+      if (pending) this.cancel(pending);
+      return { kind: "cancelled" };
+    }
     const op =
       "operationId" in input
         ? (this.operations.get(input.operationId) ?? stale())
         : this.start(input);
-    if (input.action === "cancel") {
-      this.cancel(op);
-      return { kind: "cancelled" };
-    }
     if (op.busy) throw new SshRequestError("BUSY", "SSH operation in progress");
     const prompt = op.challenge;
     if (input.action === "continue") {
@@ -317,6 +352,10 @@ export class SshWorkspacePage {
       stale();
     const password =
       prompt?.password ?? ("password" in input ? input.password : undefined);
+    const rememberPassword = prompt?.password
+      ? prompt.rememberPassword
+      : "rememberPassword" in input && input.rememberPassword;
+    const warning: { passwordSaveFailed?: true } = {};
     op.challenge = undefined;
     op.busy = true;
     const combined = AbortSignal.any([signal, op.controller.signal]);
@@ -326,6 +365,17 @@ export class SshWorkspacePage {
         const identity = await this.host.testLogin(op.target, combined, {
           password,
           trust: prompt?.key,
+          ...(op.deferSave && {
+            deferPassword: (save: () => Promise<boolean>): void => {
+              op.savePassword = save;
+            },
+          }),
+          ...(rememberPassword && {
+            rememberPassword,
+            onPasswordSaveFailed: (): void => {
+              warning.passwordSaveFailed = true;
+            },
+          }),
         });
         combined.throwIfAborted();
         this.check(op, identity);
@@ -333,9 +383,11 @@ export class SshWorkspacePage {
           const binding = op.sessionId
             ? remoteWorkspaceSummary(this.bound(op.sessionId))
             : undefined;
-          this.cancel(op);
+          if (!op.savePassword) this.cancel(op);
           return {
             kind: "login",
+            ...(op.savePassword && { testId: op.id }),
+            ...warning,
             account: identity.account,
             ...(binding && { remoteWorkspace: binding }),
           };
@@ -363,6 +415,7 @@ export class SshWorkspacePage {
         });
         return {
           kind: "selection",
+          ...warning,
           operationId: op.id,
           directory,
           selectionId,
@@ -371,6 +424,7 @@ export class SshWorkspacePage {
       op.ready = true;
       return {
         kind: "directory",
+        ...warning,
         operationId: op.id,
         label: remoteTargetLabel(target),
         deviceId: remoteFsId(target.expectedIdentity),
@@ -386,7 +440,12 @@ export class SshWorkspacePage {
       if (error instanceof SshLoginError && error.hostKey) {
         const key = error.hostKey;
         if (error.code === "UNKNOWN_HOST" && !prompt?.key) {
-          op.challenge = { mode: "fingerprint", key, password };
+          op.challenge = {
+            mode: "fingerprint",
+            key,
+            password,
+            rememberPassword,
+          };
           return {
             kind: "fingerprint",
             operationId: op.id,
@@ -396,7 +455,12 @@ export class SshWorkspacePage {
             fingerprint: key.fingerprint,
           };
         }
-        if (error.code === "PASSWORD_REQUIRED" && error.login && !password) {
+        if (
+          (error.code === "PASSWORD_REQUIRED" ||
+            error.code === "PASSWORD_REJECTED") &&
+          error.login &&
+          !password
+        ) {
           op.challenge = { mode: "password", key };
           return { kind: "password", operationId: op.id, ...error.login };
         }

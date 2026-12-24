@@ -33,6 +33,7 @@ export interface UiSshSelection {
   readonly selections: readonly string[];
 }
 interface Login {
+  readonly rememberPassword?: boolean;
   readonly password?: string;
 }
 interface SessionEdit {
@@ -41,9 +42,9 @@ interface SessionEdit {
 }
 export type UiSshRequest =
   | { action: "list" }
-  | ({ action: "save"; id?: string } & UiSshTarget)
-  | { action: "delete"; id: string }
-  | ({ action: "test" } & UiSshTarget & Login)
+  | ({ action: "save"; id?: string; testId?: string } & UiSshTarget)
+  | { action: "delete" | "forgetPassword"; id: string }
+  | ({ action: "test"; deferSave?: boolean } & UiSshTarget & Login)
   | ({ action: "login"; sessionId: string } & Login)
   | ({ action: "browse"; directory?: string } & Login &
       (
@@ -71,6 +72,7 @@ export type UiSshResult =
       kind: "connections";
       connections: readonly UiSshConnection[];
       passwordSupported: boolean;
+      passwordSaveFailed?: boolean;
     }
   | {
       kind: "fingerprint";
@@ -81,10 +83,17 @@ export type UiSshResult =
       fingerprint: string;
     }
   | { kind: "password"; operationId: string; host: string; account: string }
-  | { kind: "login"; account: string; remoteWorkspace?: UiRemoteWorkspace }
+  | {
+      kind: "login";
+      testId?: string;
+      passwordSaveFailed?: boolean;
+      account: string;
+      remoteWorkspace?: UiRemoteWorkspace;
+    }
   | { kind: "cancelled" }
   | {
       kind: "directory";
+      passwordSaveFailed?: boolean;
       operationId: string;
       label: string;
       deviceId: string;
@@ -97,6 +106,7 @@ export type UiSshResult =
     }
   | {
       kind: "selection";
+      passwordSaveFailed?: boolean;
       operationId: string;
       selectionId: string;
       directory: string;

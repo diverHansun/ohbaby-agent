@@ -15,6 +15,7 @@ const password = z
   .max(1023)
   .refine((s) => Buffer.byteLength(s) <= 1023 && !/[\r\n\0]/.test(s))
   .optional();
+const login = { password, rememberPassword: z.boolean().optional() };
 const edit = {
   sessionId,
   accessVersion: z.number().int().nonnegative().safe(),
@@ -22,17 +23,29 @@ const edit = {
 const browse = {
   action: z.literal("browse"),
   directory: directory.optional(),
-  password,
+  ...login,
 };
 const draft = { ...browse, draftId: id, deviceId: id.optional() };
 const request = z.union([
   z.object({ action: z.literal("list") }).strict(),
   z
-    .object({ action: z.literal("save"), ...target, id: id.optional() })
+    .object({
+      action: z.literal("save"),
+      ...target,
+      id: id.optional(),
+      testId: id.optional(),
+    })
     .strict(),
-  z.object({ action: z.literal("delete"), id }).strict(),
-  z.object({ action: z.literal("test"), ...target, password }).strict(),
-  z.object({ action: z.literal("login"), sessionId, password }).strict(),
+  z.object({ action: z.enum(["delete", "forgetPassword"]), id }).strict(),
+  z
+    .object({
+      action: z.literal("test"),
+      deferSave: z.boolean().optional(),
+      ...target,
+      ...login,
+    })
+    .strict(),
+  z.object({ action: z.literal("login"), sessionId, ...login }).strict(),
   z.object({ ...draft, ...target }).strict(),
   z.object({ ...draft, groupId: id }).strict(),
   z.object({ ...browse, sessionId }).strict(),
@@ -41,7 +54,7 @@ const request = z.union([
       action: z.literal("continue"),
       operationId,
       trust: z.literal(true).optional(),
-      password,
+      ...login,
     })
     .strict(),
   z
