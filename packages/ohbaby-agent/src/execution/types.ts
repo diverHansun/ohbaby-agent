@@ -158,7 +158,7 @@ export interface WorkspaceFiles {
   resourcePath(path: string): Promise<string>;
   stat(path: string, options?: { noFollow?: boolean }): Promise<FileInfo>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
-  readdir(path: string): Promise<DirectoryEntry[]>;
+  readdir(path: string, limit?: number): Promise<DirectoryEntry[]>;
   digest?(
     path: string,
     expected: FileVersion,
@@ -245,6 +245,7 @@ export interface ExecutionLease {
 }
 
 export interface ExecutionTarget {
+  readonly sessionOwnerId?: string;
   readonly deviceLabel?: string;
   /** Root-session disconnect is stronger than removing just this directory. */
   readonly disconnected?: AbortSignal;
@@ -265,6 +266,7 @@ export interface ExecutionTargets {
   readonly ssh?: () => {
     readonly disconnected: boolean;
     readonly platform?: string;
+    readonly scratch?: string;
     readonly shellPath?: string | null;
   };
   /** Pinned at turn start. Omission keeps the existing host environment. */

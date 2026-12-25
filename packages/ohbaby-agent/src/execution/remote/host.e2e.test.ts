@@ -1,4 +1,5 @@
 import {
+  copyFile,
   mkdir,
   readFile,
   readdir,
@@ -7,11 +8,13 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ExecutionLease, ExecutionTarget } from "../types.js";
 import { createToolHost } from "./host.test-utils.js";
-import { PipeFixture } from "./pipe.test-utils.js";
+import { binary, PipeFixture } from "./pipe.test-utils.js";
+import { sshFiles } from "../../host/ssh-files.js";
+import { remoteScratchPath } from "./scratch.js";
 import { ExecError, type ExecClient } from "./client.js";
 import { resultToToolState } from "../../core/lifecycle/lifecycle.js";
 import { serializeHistoryMessages } from "../../core/context/serializer.js";
@@ -487,11 +490,14 @@ afterEach(async () => {
   closeDatabase();
   for (const path of locks.splice(0)) await rm(path, { force: true });
 });
-async function trackCommitLock(relative: string): Promise<void> {
+async function trackCommitLock(
+  relative: string,
+  directory = root,
+): Promise<void> {
   const key = await remoteFiles(client, {
-    root,
+    root: directory,
     fsId: "device-pi",
-  }).resourcePath(join(root, relative));
+  }).resourcePath(join(directory, relative));
   const name = createHash("sha256").update(key).digest("hex") + ".lock";
   const path = join(
     userInfo().homedir,
@@ -1170,3 +1176,84 @@ it.each([true, false])(
     expect(calls.filter((op) => op === "exec")).toHaveLength(2);
   },
 );
+
+it("managed SSH tools and Files share only the owning session's scratch", async () => {
+  initDatabase({ dbPath: join(pipes.root, "host.db") });
+  expect(remoteScratchPath(client.info, "main")).toBeUndefined();
+  const home = join(pipes.root, "远端 data");
+  const install = join(home, "execute");
+  const id = "f".repeat(32);
+  const file = join(install, "copies", id, basename(binary));
+  await mkdir(join(install, "copies", id), { recursive: true });
+  await mkdir(join(install, "locks"));
+  await writeFile(join(install, "locks", id + ".lock"), "");
+  await copyFile(binary, file);
+  client = (await pipes.open(file, ["--managed", install, id])).client;
+  const scratch = join(home, "sessions", "main", "scratch");
+  expect(remoteScratchPath(client.info, "main")).toBe(scratch);
+  selected[1] = { ...selected[1], sessionOwnerId: "main" };
+  const { execute, manager } = createToolHost(host, { list: () => selected });
+  manager.state.setLevel("full-access");
+  expect(
+    (await execute("project", "read", { workspace: "pi", ...note })).output,
+  ).toBe("1: pi");
+  await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+  const file_path = join(scratch, "result.txt");
+  await trackCommitLock(
+    join("sessions", "main", "scratch", "result.txt"),
+    home,
+  );
+  const write = await execute("put", "write", {
+    workspace: "pi",
+    file_path,
+    content: "hello",
+  });
+  expect(write.status, write.error?.message).toBe("success");
+  const signal = new AbortController().signal;
+  const lease: import("../ssh/index.js").SshLease = {
+    client,
+    identity: { account: "user", fingerprint: "test-key" },
+    check: () => undefined,
+    revoked: signal,
+    warnings: [],
+    retain: () => (): void => undefined,
+    release: () => undefined,
+  };
+  const files = await sshFiles(lease, { sessionId: "main" }, signal);
+  expect(files.directory).toBe(scratch);
+  expect(
+    Buffer.from(
+      await files.files.readBounded({
+        filePath: file_path,
+        limit: 10,
+        label: "Preview",
+      }),
+    ).toString(),
+  ).toBe("hello");
+  const other = await sshFiles(lease, { sessionId: "other" }, signal);
+  await expect(other.files.stat(file_path)).rejects.toMatchObject({
+    code: "EACCES",
+  });
+  selected[1] = { ...selected[1], sessionOwnerId: "other" };
+  expect(
+    (await execute("denied", "read", { workspace: "pi", file_path })).status,
+  ).toBe("error");
+  const browse = await sshFiles(lease, { workspace: host }, signal);
+  expect((await browse.files.readdir(host)).map((item) => item.name)).toContain(
+    "note.txt",
+  );
+  expect(
+    (
+      await execute("no-grant", "read", {
+        workspace: "pi",
+        file_path: join(host, "note.txt"),
+      })
+    ).status,
+  ).toBe("error");
+  if (process.platform !== "win32") {
+    await symlink("main", join(home, "sessions", "redirect"));
+    await expect(
+      sshFiles(lease, { sessionId: "redirect" }, signal),
+    ).rejects.toMatchObject({ code: "EACCES" });
+  }
+});

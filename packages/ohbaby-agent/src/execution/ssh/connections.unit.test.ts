@@ -380,6 +380,16 @@ describe("pause, loss and recovery", () => {
 
   it("never replays or transfers work from a lost channel", async () => {
     const lease = await acquire();
+    const lost = vi.fn();
+    const off = manager.onLost(lost);
+    const bound = { ...lab, expectedIdentity: lease.identity };
+    expect(manager.peekInfo(bound)).toBe(lease.client.info);
+    expect(
+      manager.peekInfo({
+        ...bound,
+        expectedIdentity: { ...lease.identity, account: "other" },
+      }),
+    ).toBeUndefined();
     const command = lease.client.request("exec", { root: "/app" });
     await setImmediate();
     peers[0].drop();
@@ -388,6 +398,10 @@ describe("pause, loss and recovery", () => {
       outcomeUnknown: true,
     });
     expect(lease.revoked.aborted).toBe(true);
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(lost).toHaveBeenCalledWith(bound);
+    expect(manager.peekInfo(bound)).toBeUndefined();
+    off();
     expect(prepare).toHaveBeenCalledTimes(1);
     const next = await acquire();
     expect(lease.check).toThrow();
@@ -417,16 +431,16 @@ describe("connection slots", () => {
     );
 
   it("never interrupts active work, for a channel or a login test", async () => {
-    await hosts(8);
+    await hosts(16);
     await expect(acquire()).rejects.toMatchObject(busy);
     await expect(manager.testLogin(lab)).rejects.toMatchObject(busy);
     expect(mocks.testLogin).not.toHaveBeenCalled();
-    expect(prepare).toHaveBeenCalledTimes(8);
+    expect(prepare).toHaveBeenCalledTimes(16);
   });
 
   it("reclaims the longest idle channel, waits for its exit and shares the wait", async () => {
     prepare.mockImplementation(() => connect({ lingers: true }));
-    const leases = await hosts(8);
+    const leases = await hosts(16);
     leases[3].release();
     await vi.advanceTimersByTimeAsync(10);
     leases[1].release();
@@ -434,22 +448,22 @@ describe("connection slots", () => {
     await setImmediate();
     expect(leases[3].revoked.aborted).toBe(true);
     expect(leases[1].revoked.aborted).toBe(false);
-    expect(prepare).toHaveBeenCalledTimes(8);
+    expect(prepare).toHaveBeenCalledTimes(16);
     peers[3].exit();
     const [a, b] = await waiting;
     expect(a.client).toBe(b.client);
-    expect(prepare).toHaveBeenCalledTimes(9);
+    expect(prepare).toHaveBeenCalledTimes(17);
   });
 
   it("gives up once if the process does not exit, and keeps counting it", async () => {
     prepare.mockImplementation(() => connect({ lingers: true }));
-    const leases = await hosts(8);
+    const leases = await hosts(16);
     leases[0].release();
     const waiting = expect(acquire()).rejects.toMatchObject(busy);
     await vi.advanceTimersByTimeAsync(3000);
     await waiting;
     await expect(acquire()).rejects.toMatchObject(busy);
-    expect(prepare).toHaveBeenCalledTimes(8);
+    expect(prepare).toHaveBeenCalledTimes(16);
     peers[0].exit();
     await setImmediate();
     await acquire();
@@ -461,8 +475,8 @@ describe("connection slots", () => {
     await expect(manager.testLogin(lab)).resolves.toEqual(pi);
     mocks.testLogin.mockRejectedValue(new Error("denied"));
     await expect(manager.testLogin(lab)).rejects.toThrow("denied");
-    await hosts(8);
-    expect(prepare).toHaveBeenCalledTimes(8);
+    await hosts(16);
+    expect(prepare).toHaveBeenCalledTimes(16);
   });
 });
 

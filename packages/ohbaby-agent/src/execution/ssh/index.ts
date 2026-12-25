@@ -13,6 +13,7 @@ export {
   type SshHostKey,
   type SshLoginOptions,
 } from "./identity.js";
+export { openTerminal, type TerminalLogin } from "./openssh.js";
 export { supportsSshPassword } from "./password.js";
 export { PreparationError } from "./preparation.js";
 export type { SshLease, CheckAccess } from "./connections.js";

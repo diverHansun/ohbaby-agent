@@ -106,18 +106,19 @@ export function createEnvironmentReminderProvider(
       const info = context.environment;
       if (context.targets?.ssh) {
         const { targets } = context;
-        const { disconnected, platform, shellPath } = context.targets.ssh();
+        const { disconnected, platform, shellPath, scratch } =
+          context.targets.ssh();
         const roots = targets.list();
         const primary = roots.find(({ id }) => id === targets.defaultId);
         const lines = [
           "SSH session. File tools and Bash run directly on the selected device. Never request a password in chat. Use the device connection dialog for credentials.",
           disconnected
-            ? "The user disconnected this session. Continue chatting. Only when the task needs the device, ask them to choose Resume in the device menu. Never run remote actions locally."
+            ? "Remote access is paused for this older session. Continue chatting. If the task needs the device, ask the user to restore access. Never run remote actions locally."
             : primary
               ? "Turn default workspace: " + primary.id
               : "No default workspace is available for this turn.",
           ...roots.map(({ id, root }) => "- " + id + " " + root),
-          "Use the workspace ID for another directory. Stay within the chosen root.",
+          "Use the workspace ID for another directory. Stay within the chosen root or this session’s scratch directory.",
           "Platform: " + (platform ?? "unknown"),
           "Shell: " +
             (shellPath === null ? "unavailable" : (shellPath ?? "unknown")),
@@ -128,7 +129,7 @@ export function createEnvironmentReminderProvider(
                 ? "Windows"
                 : "POSIX"),
           "Date: " + info.date,
-          "Session scratch directory: unavailable",
+          "Session scratch directory: " + (scratch ?? "unavailable"),
           ...remoteWriteLines(
             context.sessionOwnerId ?? context.sessionId,
             roots,

@@ -17,7 +17,7 @@ type Client = Pick<ExecClient, "request"> & {
   readonly info: Pick<ExecClient["info"], "shellPath">;
 };
 
-type Binding = Pick<RemoteBinding, "root" | "revoked" | "check">;
+type Binding = Pick<RemoteBinding, "root" | "rootFor" | "revoked" | "check">;
 
 export function remoteProcess(
   client: Client,
@@ -31,11 +31,11 @@ export function remoteProcess(
 
 function spawn(
   client: Client,
-  { root, revoked, check }: Binding,
+  { root, rootFor, revoked, check }: Binding,
   input: PreparedCommand,
 ): ProcessHandle {
   const command = {
-    root,
+    root: rootFor?.(input.cwd) ?? root,
     file: input.file,
     args: [...input.args],
     cwd: input.cwd,

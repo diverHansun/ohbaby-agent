@@ -161,3 +161,29 @@ it("reminders list the SSH roots without disclosing the host or connecting to di
   expect(reminder?.text).not.toMatch(/\/host|win32|host-version|test-key/u);
   expect(dial).not.toHaveBeenCalled();
 });
+
+it("uses the verified executor data directory for the main chat, children and side chat", async () => {
+  const { bind } = sessions();
+  const info = {
+    protocol: 1 as const,
+    executorVersion: "1",
+    platform: "win32" as const,
+    arch: "x64" as const,
+    home: "C:\\User",
+    ohbabyHome: "D:\\数据",
+    caseSensitive: false,
+    shellPath: null,
+    cleanupMode: "none" as const,
+    capabilities: [],
+    heartbeatMs: 1000,
+  };
+  vi.spyOn(connections, "peekInfo").mockReturnValue(info);
+  for (const id of ["a", "child", "side", "b"]) {
+    const targets = await bind(id);
+    const owner = id === "b" ? id : "a";
+    expect(targets.list()[0].sessionOwnerId).toBe(owner);
+    expect(targets.ssh?.().scratch).toBe(
+      "D:\\数据\\sessions\\" + owner + "\\scratch",
+    );
+  }
+});

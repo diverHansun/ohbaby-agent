@@ -38,8 +38,47 @@ const options = [
   "SessionType=default",
 ].flatMap((setting) => ["-o", setting]);
 
+// The two transports use the same trust and forwarding policy. Interactive
+// shells need their own PTY and must not interpret local SSH escapes.
+export function sshRoute(
+  mode: "pipe" | "terminal",
+  args: string[],
+  command: string,
+): string[] {
+  const flags =
+    mode === "pipe"
+      ? ["-T"]
+      : [
+          "-tt",
+          "-e",
+          "none",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+        ];
+  return [...flags, "-a", "-x", ...options, ...args, command];
+}
+
+export function checkedDestination(
+  config: string,
+  args: string[],
+): Destination {
+  if (
+    !/^hostname \S+/im.test(config) ||
+    /^knownhostscommand\b(?![ \t]+none[ \t]*\r?$)/im.test(config)
+  )
+    throw new SshLoginError(
+      "identity",
+      "UNVERIFIED",
+      "Cannot verify SSH identity without overriding KnownHostsCommand.",
+    );
+
+  return destination(config, args);
+}
+
 const loginMs = 60_000;
-const maxLogins = 8;
+const maxLogins = 16;
 let active = 0;
 
 interface Attempt {
@@ -47,6 +86,7 @@ interface Attempt {
   readonly signal?: AbortSignal;
   readonly expected?: SshIdentity;
   readonly auth?: SshLoginOptions;
+  readonly terminal?: boolean;
   priorKey?: string;
   windows?: boolean;
 }
@@ -101,6 +141,14 @@ function loginFailure(text: string, login: Login): SshLoginError {
       dest.user,
     );
   }
+  // Only classify explicit transport failures. Authentication can also exit 255.
+  if (
+    /^ssh: Could not resolve hostname \S+: .+$/im.test(text) ||
+    /^ssh: connect to host .+ port \d+: (?:Connection (?:refused|timed out)|Operation timed out|No route to host|Network is unreachable|Host is down)\s*$/im.test(
+      text,
+    )
+  )
+    return new SshLoginError("login", "NETWORK");
   return new SshLoginError("login", "FAILED");
 }
 
@@ -178,17 +226,21 @@ async function runSsh(
   checkDeadline(attempt, "login");
   // Guard physical processes as well as pool slots. A failed kill cannot
   // admit a replacement until the operating system confirms the old exit.
-  if (active >= maxLogins) throw new SshLoginError("admission", "BUSY");
+  if (!attempt.terminal && active >= maxLogins)
+    throw new SshLoginError("admission", "BUSY");
   const child = spawn("ssh", args, {
     env: login?.password?.env,
     detached: process.platform !== "win32",
     windowsHide: true,
     stdio: "pipe",
   });
-  active++;
-  child.once("close", () => {
-    active--;
-  });
+  // Terminal probes are counted by the terminal manager, not the executor pool.
+  if (!attempt.terminal) {
+    active++;
+    child.once("close", () => {
+      active--;
+    });
+  }
   manageWithWindowsJob(child);
 
   let stage: "login" | "identity" = "login";
@@ -297,13 +349,15 @@ async function runSsh(
   }
 }
 
-async function connect(
+// Use exactly the same host-key observer and askpass policy for both paths.
+// The PTY owner supplies the launcher; this module never retains a user shell.
+async function withLogin<T>(
   args: string[],
   command: string,
   attempt: Attempt,
-  grant?: (identity: SshIdentity) => void,
-): Promise<Result> {
-  const route = ["-T", "-a", "-x", ...options, ...args, command];
+  run: (argv: string[], login: Login) => Promise<T>,
+): Promise<T> {
+  const route = sshRoute(attempt.terminal ? "terminal" : "pipe", args, command);
   const config = await runSsh(["-G", "-o", "BatchMode=yes", ...route], attempt);
   if (config.code !== 0)
     throw new SshLoginError(
@@ -311,17 +365,7 @@ async function connect(
       "FAILED",
       "Check your OpenSSH version and SSH client configuration.",
     );
-  if (
-    !/^hostname \S+/im.test(config.text) ||
-    /^knownhostscommand\b(?![ \t]+none[ \t]*\r?$)/im.test(config.text)
-  )
-    throw new SshLoginError(
-      "identity",
-      "UNVERIFIED",
-      "Cannot verify SSH identity without overriding KnownHostsCommand.",
-    );
-
-  const dest = destination(config.text, args);
+  const dest = checkedDestination(config.text, args);
   const expected = attempt.expected?.fingerprint ?? attempt.priorKey;
   if (
     expected &&
@@ -342,9 +386,9 @@ async function connect(
       attempt.expected,
       attempt.auth?.password,
     );
-    let result: Result;
     try {
-      result = await runSsh(
+      checkDeadline(attempt, "login");
+      return await run(
         [
           ...(password?.args ?? ["-o", "BatchMode=yes"]),
           ...trust.args,
@@ -352,14 +396,12 @@ async function connect(
           observer.option,
           ...route,
         ],
-        attempt,
         {
           observer,
           dest,
           password,
           fingerprint: password?.fingerprint ?? fingerprint,
         },
-        grant,
       );
     } catch (error) {
       if (
@@ -371,6 +413,62 @@ async function connect(
     } finally {
       password?.close();
     }
+  });
+}
+
+export interface TerminalLogin {
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  verify(account: string): void;
+  failure(diagnostic: string): SshLoginError;
+}
+
+export async function openTerminal(
+  target: SshTarget & { expectedIdentity: SshIdentity },
+  command: string,
+  signal: AbortSignal,
+  launch: (login: TerminalLogin) => Promise<void>,
+): Promise<void> {
+  const attempt: Attempt = {
+    expected: target.expectedIdentity,
+    signal,
+    terminal: true,
+    deadline: performance.now() + loginMs,
+  };
+  await withLogin(targetArgs(target), command, attempt, (args, login) =>
+    launch({
+      args,
+      env: login.password?.env ?? process.env,
+      verify(account) {
+        checkDeadline(attempt, "identity");
+        const key = checkKey(
+          login.observer.observation(),
+          login.dest,
+          login.fingerprint,
+        );
+        if (login.password && !login.password.used())
+          throw new SshLoginError("login", "FAILED");
+        verifyAccount("ohbaby-ssh " + account + "\n", key, attempt.expected);
+      },
+      failure(diagnostic) {
+        const seen = login.observer.observation();
+        if (seen && seen.fingerprint !== target.expectedIdentity.fingerprint)
+          return new SshLoginError("identity", "MISMATCH");
+        return loginFailure(diagnostic, login);
+      },
+    }),
+  );
+}
+
+async function connect(
+  args: string[],
+  command: string,
+  attempt: Attempt,
+  grant?: (identity: SshIdentity) => void,
+): Promise<Result> {
+  return withLogin(args, command, attempt, async (argv, login) => {
+    const { observer, dest, password, fingerprint } = login;
+    const result = await runSsh(argv, attempt, login, grant);
     if (result.code === 31 && result.identity)
       throw new SshLoginError("identity", "TIMEOUT");
     if (grant) {
@@ -384,11 +482,7 @@ async function connect(
       !result.text &&
       (result.code === 1 || result.code === 127)
     ) {
-      const key = checkKey(
-        observer.observation(),
-        dest,
-        password?.fingerprint ?? fingerprint,
-      );
+      const key = checkKey(observer.observation(), dest, fingerprint);
       attempt.priorKey = key.fingerprint;
       attempt.windows = true;
       return connect(args, windowsProbe, attempt);

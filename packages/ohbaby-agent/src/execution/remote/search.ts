@@ -135,7 +135,12 @@ export function remoteSearch(
     try {
       const value = await client.request(
         grep ? "search.grep" : "search.glob",
-        { root: binding.root, target, filter, ...params },
+        {
+          root: binding.rootFor?.(target) ?? binding.root,
+          target,
+          filter,
+          ...params,
+        },
         {
           signal: AbortSignal.any([
             input.signal,

@@ -9,6 +9,9 @@ export interface RemoteBinding {
   readonly workspace?: string;
   readonly workspaceGrant?: string;
   readonly root: string;
+  /** Choose only between the authorized workspace and this turn's scratch. */
+  readonly rootFor?: (path: string) => string;
+  readonly ensureScratch?: () => Promise<string>;
   readonly revoked?: AbortSignal;
   readonly disconnected?: AbortSignal;
   readonly check?: () => void;
@@ -21,6 +24,8 @@ export function remoteExecution(
   client: ExecClient,
   {
     root,
+    rootFor,
+    ensureScratch,
     fsId,
     workspace,
     workspaceGrant,
@@ -32,6 +37,8 @@ export function remoteExecution(
 ): ExecutionCapabilities {
   const binding = {
     root,
+    rootFor,
+    ensureScratch,
     fsId,
     workspace,
     workspaceGrant,

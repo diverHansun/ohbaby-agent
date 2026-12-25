@@ -13,6 +13,7 @@ import type {
   ExecutionTarget,
   ToolExecutionEnvironment,
 } from "../../execution/types.js";
+import { remoteScratchPath } from "../../execution/remote/scratch.js";
 import { connections } from "../../execution/ssh/index.js";
 import {
   remoteFsId,
@@ -127,10 +128,25 @@ export function createSessionWorkspaces(
           throw new Error("SSH workspace identity changed");
         return workspace;
       }
-      let observed: { platform: string; shellPath: string | null } | undefined;
+      let observed: ExecutionLease["client"]["info"] | undefined;
       return {
         defaultId: initial.directories[0]?.id,
-        ssh: () => ({ ...observed, disconnected: current().disconnected }),
+        ssh: (): ReturnType<NonNullable<ExecutionTargets["ssh"]>> => {
+          const workspace = current();
+          const info =
+            !workspace.disconnected &&
+            (connections.peekInfo(workspace.target) ?? observed);
+          return {
+            disconnected: workspace.disconnected,
+            ...(info
+              ? {
+                  platform: info.platform,
+                  shellPath: info.shellPath,
+                  scratch: remoteScratchPath(info, ownerId),
+                }
+              : {}),
+          };
+        },
         list(): readonly ExecutionTarget[] {
           const workspace = current();
           if (workspace.disconnected || !workspace.directories.length)
@@ -149,6 +165,7 @@ export function createSessionWorkspaces(
             active.directories.set(id, grant);
             return {
               id,
+              sessionOwnerId: ownerId,
               fsId,
               deviceLabel: remoteTargetLabel(workspace.target),
               root: path,
@@ -160,8 +177,7 @@ export function createSessionWorkspaces(
                   signal,
                   check,
                 );
-                const { platform, shellPath } = lease.client.info;
-                observed = { platform, shellPath };
+                observed = lease.client.info;
                 return lease;
               },
             };

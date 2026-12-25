@@ -4,6 +4,8 @@ import {
   containsTrustedPath,
   type TrustedRoot,
 } from "../sandbox/trusted-roots.js";
+import { containsOrEqualPath } from "../sandbox/boundary.js";
+import { remoteScratchPath, ensureRemoteScratch } from "./remote/scratch.js";
 import { remoteExecution } from "./remote/environment.js";
 import type {
   ExecutionLease,
@@ -134,6 +136,9 @@ export class TargetBinding {
     };
     check();
     const workspaceGrant = lease ? grantId(revoked) : undefined;
+    const ownerId = target.sessionOwnerId;
+    const scratch = lease && remoteScratchPath(lease.client.info, ownerId);
+    let prepared: Promise<string> | undefined;
     const capabilities = lease
       ? remoteExecution(lease.client, {
           fsId,
@@ -141,6 +146,18 @@ export class TargetBinding {
           workspaceGrant,
           disconnected: target.disconnected,
           root,
+          rootFor: (path): string =>
+            scratch && containsOrEqualPath(scratch, path, fs.paths)
+              ? scratch
+              : root,
+          ensureScratch: ownerId
+            ? (): Promise<string> =>
+                (prepared ??= ensureRemoteScratch(lease.client, ownerId, {
+                  check,
+                  revoked,
+                  signal,
+                }))
+            : undefined,
           check,
           revoked: AbortSignal.any([
             revoked,
@@ -174,6 +191,9 @@ export class TargetBinding {
     const trustedRoots = (): TrustedRoot[] => [
       ...(local
         ? (host.trustedRoots?.().filter((r) => r.kind !== "workspace") ?? [])
+        : []),
+      ...(scratch
+        ? [{ kind: "session-scratch" as const, path: scratch, source: fsId }]
         : []),
       ...workspaces().map(({ path }) => ({ kind: "workspace" as const, path })),
     ];

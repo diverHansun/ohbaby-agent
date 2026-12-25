@@ -73,6 +73,7 @@ export function currentRoots(
   ].filter(
     (root) =>
       environment.fs.id === "local" ||
+      (root.kind === "session-scratch" && root.source === environment.fs.id) ||
       !["sessions", "session-storage", "session-scratch"].includes(root.kind),
   );
 }

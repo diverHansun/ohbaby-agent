@@ -4,7 +4,7 @@ import { testLogin } from "./openssh.js";
 import { compareVersions } from "./release.js";
 import type { SshIdentity, SshTarget } from "./target.js";
 
-const MAX_CONNECTIONS = 8;
+const MAX_CONNECTIONS = 16;
 const MAX_WAITERS = 64;
 const IDLE_MS = 5 * 60_000;
 // The client allows two seconds to drain. Leave time to confirm the process exit.
@@ -101,6 +101,39 @@ export class SshConnections {
   private closing?: Promise<void>;
 
   constructor(private readonly options: SshConnectionsOptions) {}
+
+  private readonly lost = new Set<
+    (target: SshTarget & { expectedIdentity: SshIdentity }) => void
+  >();
+
+  onLost(
+    handler: (target: SshTarget & { expectedIdentity: SshIdentity }) => void,
+  ): () => void {
+    this.lost.add(handler);
+    return () => {
+      this.lost.delete(handler);
+    };
+  }
+
+  // A read-only snapshot for the environment reminder. Never acquire a
+  // connection or inspect a new executor package while composing a prompt.
+  peekInfo(target: SshTarget): ExecClient["info"] | undefined {
+    if (!target.expectedIdentity) return;
+    for (const entry of this.entries) {
+      if (
+        entry.available &&
+        entry.ready &&
+        !entry.ready.client.revoked.aborted &&
+        entry.target.host === target.host &&
+        entry.target.user === target.user &&
+        entry.target.port === target.port &&
+        sameIdentity(entry.ready.identity, target.expectedIdentity)
+      ) {
+        return entry.ready.client.info;
+      }
+    }
+    return undefined;
+  }
 
   async testLogin(
     target: SshTarget,
@@ -272,20 +305,24 @@ export class SshConnections {
       );
       entry.ready = ready;
       entry.identity = ready.identity;
+      const lost = (): void => {
+        const unexpected = entry.available && !this.shutdown.signal.aborted;
+        this.retire(entry);
+        if (unexpected)
+          for (const handler of this.lost)
+            handler({ ...entry.target, expectedIdentity: ready.identity });
+      };
       // An unconfirmed exit must keep its slot.
       void ready.closed.then(
         () => {
-          this.retire(entry);
+          lost();
           this.entries.delete(entry);
           this.freeSlot(entry);
         },
         () => undefined,
       );
-      const retire = (): void => {
-        this.retire(entry);
-      };
-      ready.client.revoked.addEventListener("abort", retire, { once: true });
-      if (ready.client.revoked.aborted) retire();
+      ready.client.revoked.addEventListener("abort", lost, { once: true });
+      if (ready.client.revoked.aborted) lost();
       this.deliver(entry, ready);
     } catch (error) {
       entry.available = false;

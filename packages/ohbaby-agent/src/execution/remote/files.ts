@@ -203,6 +203,8 @@ export function remoteFiles(
   {
     fsId,
     root,
+    rootFor,
+    ensureScratch,
     workspace,
     workspaceGrant,
     revoked,
@@ -231,11 +233,13 @@ export function remoteFiles(
   ): Promise<Fields> {
     if (!p.isAbsolute(path))
       throw new ExecError("EINVAL", "Expected an absolute target path");
-    if (!containsOrEqualPath(root, path, paths))
+    const selected = rootFor?.(path) ?? root;
+    if (!containsOrEqualPath(selected, path, paths))
       throw new ExecError("EACCES", "Path outside selected workspace");
+    if (selected !== root) await ensureScratch?.();
     return client.request(
       op,
-      { ...params, root, path },
+      { ...params, root: selected, path },
       {
         ...options,
         check,
@@ -356,7 +360,7 @@ export function remoteFiles(
         recursive: options?.recursive ?? false,
       });
     },
-    async readdir(path): Promise<DirectoryEntry[]> {
+    async readdir(path, limit = Infinity): Promise<DirectoryEntry[]> {
       const entries: DirectoryEntry[] = [];
       await request(
         "fs.readdir",
@@ -367,8 +371,10 @@ export function remoteFiles(
             for (const entry of data.entries as {
               name: string;
               kind: string;
-            }[])
+            }[]) {
+              if (entries.length >= limit) break;
               entries.push({ name: entry.name, ...fileType(entry.kind) });
+            }
           },
         },
       );

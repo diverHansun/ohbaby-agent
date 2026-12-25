@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import * as tree from "../../shell/process.js";
-import { openVerified, testLogin } from "./openssh.js";
+import { openVerified, sshRoute, testLogin } from "./openssh.js";
 
 // Exercise real pipes, process exit and the exact KnownHostsCommand helper without a server.
 const fixture = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ function observe(reason, key) {
   const result = require("node:child_process").spawnSync(node,[file,reason,key,"ssh-ed25519","AAAA","server","server","22","alice"]);
   if (result.status !== 0 || result.stdout.length) process.exit(89);
 }
+if(host==="dns-down"){console.error("ssh: Could not resolve hostname server: Temporary failure in name resolution");process.exit(255);}
 if (host === "denied") {
   console.error("secret authentication details");
   process.exit(255);
@@ -108,6 +109,28 @@ it("uses strict host trust, observes only HOSTNAME and drains diagnostic output"
       "PermitLocalCommand=no",
     ]),
   );
+});
+it("requests a dedicated PTY without changing pipe trust or forwarding", () => {
+  const args = ["--", "lab"];
+  const pipe = sshRoute("pipe", args, "run");
+  const terminal = sshRoute("terminal", args, "run");
+  expect(pipe[0]).toBe("-T");
+  expect(pipe).not.toContain("ServerAliveInterval=15");
+  expect(terminal).toEqual([
+    "-tt",
+    "-e",
+    "none",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=3",
+    ...pipe.slice(1),
+  ]);
+});
+it("can retry a network DNS failure without treating permission failures as offline", async () => {
+  await expect(testLogin({ host: "dns-down" })).rejects.toMatchObject({
+    code: "NETWORK",
+  });
 });
 it("preserves a user's known-hosts command without connecting", async () => {
   await expect(testLogin({ host: "custom" })).rejects.toMatchObject({
@@ -199,7 +222,7 @@ it("shares a single 60-second deadline across login steps", async () => {
 
 it("limits simultaneous logins and returns slots after cancellation", async () => {
   const cancel = new AbortController();
-  const active = Array.from({ length: 8 }, () =>
+  const active = Array.from({ length: 16 }, () =>
     testLogin({ host: "slow" }, cancel.signal),
   );
   const completed = Promise.allSettled(active);
@@ -208,7 +231,7 @@ it("limits simultaneous logins and returns slots after cancellation", async () =
       stage: "admission",
       code: "BUSY",
     });
-    expect(fixture.calls).toHaveLength(8);
+    expect(fixture.calls).toHaveLength(16);
   } finally {
     cancel.abort();
     await completed;
@@ -229,7 +252,7 @@ it("reserves the slot until the original SSH process actually exits", async () =
     const first = testLogin({ host: "lab" }, controller.signal);
     controller.abort();
     await expect(first).rejects.toMatchObject({ code: "CANCELLED" });
-    const pending = Array.from({ length: 7 }, () =>
+    const pending = Array.from({ length: 15 }, () =>
       testLogin({ host: "slow" }, others.signal),
     );
     running = Promise.allSettled(pending);

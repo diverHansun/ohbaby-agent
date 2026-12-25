@@ -7,6 +7,7 @@ import type { SshIdentity } from "./target.js";
 
 const messages = {
   BUSY: "Too many SSH login attempts. Try again later.",
+  NETWORK: "Could not reach the SSH device.",
   CANCELLED: "SSH login cancelled.",
   TIMEOUT: "SSH login timed out.",
   FAILED:
