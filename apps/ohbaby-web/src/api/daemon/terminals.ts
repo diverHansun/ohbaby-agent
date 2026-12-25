@@ -1,8 +1,11 @@
 import {
   TERMINAL_MAX_INPUT_BYTES,
   TERMINAL_PROTOCOL,
+  TERMINAL_SSH_PREFIX,
   TERMINAL_TOKEN_PREFIX,
+  type TerminalCreateRequest,
   type TerminalInfo,
+  type TerminalOwner,
 } from "ohbaby-sdk";
 import { createDaemonHttpClient, type DaemonHttpClient } from "./http.js";
 import type { OhbabyBootstrapConfig } from "./wire.js";
@@ -23,13 +26,25 @@ export function terminalSocketUrl(
   baseUrl: string,
   id: string,
   origin?: string,
+  owner?: TerminalOwner,
+  clientId?: string,
 ): string {
   const url = new URL(
     `/v1/terminals/${encodeURIComponent(id)}/attach`,
     baseUrl.length > 0 ? baseUrl : (origin ?? globalThis.location.origin),
   );
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.search = ownerQuery(owner);
+  if (clientId) url.searchParams.set("clientId", clientId);
   return url.toString();
+}
+
+function ownerQuery(owner?: TerminalOwner, force = false): string {
+  const query = new URLSearchParams();
+  if (owner?.sessionId) query.set("sessionId", owner.sessionId);
+  if (owner?.draftId) query.set("draftId", owner.draftId);
+  if (force) query.set("force", "1");
+  return query.size ? "?" + query.toString() : "";
 }
 
 /**
@@ -65,16 +80,13 @@ export function chunkTerminalInput(
 
 /** What the right panel needs from the daemon's terminals. */
 export interface TerminalApi {
-  list(): Promise<readonly TerminalInfo[]>;
-  create(input: {
-    readonly directory: string | null;
-    /** The open chat: the terminal starts in its project or session files. */
-    readonly sessionId?: string;
-    readonly cols: number;
-    readonly rows: number;
-  }): Promise<TerminalInfo>;
-  close(id: string, force: boolean): Promise<void>;
-  connect(id: string): WebSocket;
+  list(owner?: TerminalOwner): Promise<readonly TerminalInfo[]>;
+  listDrafts?(): Promise<readonly TerminalInfo[]>;
+  create(
+    input: TerminalCreateRequest & { readonly directory: string | null },
+  ): Promise<TerminalInfo>;
+  close(id: string, force: boolean, owner?: TerminalOwner): Promise<void>;
+  connect(id: string, owner?: TerminalOwner): WebSocket;
 }
 
 /**
@@ -82,22 +94,32 @@ export interface TerminalApi {
  * beside `UiBackendClient` instead of inside it (architecture §2).
  */
 export class TerminalClient implements TerminalApi {
-  private readonly http: DaemonHttpClient;
-
   constructor(
     private readonly config: OhbabyBootstrapConfig,
     private readonly fetchImpl?: typeof fetch,
-  ) {
-    this.http = createDaemonHttpClient(
-      { ...config, directory: undefined },
-      fetchImpl,
+    private readonly getClientId: () => string | undefined = () =>
+      config.clientId,
+  ) {}
+
+  private http(directory?: string): DaemonHttpClient {
+    return createDaemonHttpClient(
+      { ...this.config, directory, clientId: this.getClientId() ?? "" },
+      this.fetchImpl,
     );
   }
 
-  async list(): Promise<readonly TerminalInfo[]> {
-    const response = await this.http.request<{
+  list(owner?: TerminalOwner): Promise<readonly TerminalInfo[]> {
+    return this.fetchList(ownerQuery(owner));
+  }
+
+  listDrafts(): Promise<readonly TerminalInfo[]> {
+    return this.fetchList("?drafts=1");
+  }
+
+  private async fetchList(query: string): Promise<readonly TerminalInfo[]> {
+    const response = await this.http().request<{
       readonly terminals: readonly TerminalInfo[];
-    }>("/v1/terminals");
+    }>("/v1/terminals" + query, { manageSsh: true });
     return response.terminals;
   }
 
@@ -106,15 +128,13 @@ export class TerminalClient implements TerminalApi {
    * over it: the daemon opens the chat's own folder, creating `scratch/`
    * when the chat has no project.
    */
-  async create(input: {
-    readonly directory: string | null;
-    readonly sessionId?: string;
-    readonly cols: number;
-    readonly rows: number;
-  }): Promise<TerminalInfo> {
-    const http = createDaemonHttpClient(
-      { ...this.config, directory: input.directory ?? undefined },
-      this.fetchImpl,
+  async create(
+    input: TerminalCreateRequest & { readonly directory: string | null },
+  ): Promise<TerminalInfo> {
+    const http = this.http(
+      input.draft || input.sessionId
+        ? undefined
+        : (input.directory ?? undefined),
     );
     const response = await http.request<{ readonly terminal: TerminalInfo }>(
       "/v1/terminals",
@@ -122,27 +142,45 @@ export class TerminalClient implements TerminalApi {
         body: {
           cols: input.cols,
           rows: input.rows,
+          draft: input.draft,
+          draftId: input.draftId,
           ...(input.sessionId === undefined
             ? {}
             : { sessionId: input.sessionId }),
         },
         method: "POST",
+        manageSsh: true,
       },
     );
     return response.terminal;
   }
 
-  async close(id: string, force: boolean): Promise<void> {
-    await this.http.request(
-      `/v1/terminals/${encodeURIComponent(id)}${force ? "?force=1" : ""}`,
-      { method: "DELETE" },
+  async close(
+    id: string,
+    force: boolean,
+    owner?: TerminalOwner,
+  ): Promise<void> {
+    await this.http().request(
+      `/v1/terminals/${encodeURIComponent(id)}${ownerQuery(owner, force)}`,
+      { method: "DELETE", manageSsh: true },
     );
   }
 
-  connect(id: string): WebSocket {
-    return new WebSocket(terminalSocketUrl(this.config.baseUrl, id), [
-      TERMINAL_PROTOCOL,
-      encodeTokenProtocol(this.config.token),
-    ]);
+  connect(id: string, owner?: TerminalOwner): WebSocket {
+    const token = this.config.sshManagementToken;
+    return new WebSocket(
+      terminalSocketUrl(
+        this.config.baseUrl,
+        id,
+        undefined,
+        owner,
+        this.getClientId(),
+      ),
+      [
+        TERMINAL_PROTOCOL,
+        encodeTokenProtocol(this.config.token),
+        ...(token ? [TERMINAL_SSH_PREFIX + token] : []),
+      ],
+    );
   }
 }

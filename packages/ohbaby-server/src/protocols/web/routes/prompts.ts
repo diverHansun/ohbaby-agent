@@ -174,6 +174,18 @@ export function registerPromptMutationRoutes(
         return sshFailure(context, error);
       }
     }
+    if (initialWorkspaces?.terminalDraftId) {
+      if (
+        sessionId ||
+        binding.rootSessionId ||
+        !ctx.options.prepareTerminalDraft
+      )
+        return context.json(
+          promptRejectionBody("Terminal handoff requires a new chat"),
+          400,
+        );
+      ctx.options.prepareTerminalDraft(context, initialWorkspaces);
+    }
     const commandBackend = ctx.commandBackend("server-rest", { clientId });
     const priorGeneration = binding.bindingGeneration;
     ctx.clientViews.assertBinding(clientId, binding, ctx.permissionEpoch);

@@ -398,11 +398,13 @@ export type {
 export {
   TERMINAL_PROTOCOL,
   TERMINAL_TOKEN_PREFIX,
+  TERMINAL_SSH_PREFIX,
   TERMINAL_MAX_INPUT_BYTES,
   TERMINAL_MAX_BUFFER_BYTES,
   TERMINAL_ERROR_CODES,
   TERMINAL_CLOSE_CODES,
   type TerminalCreateRequest,
+  type TerminalOwner,
   type TerminalInfo,
   type TerminalClientMessage,
   type TerminalServerMessage,

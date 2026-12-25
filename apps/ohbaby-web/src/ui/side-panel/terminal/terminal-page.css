@@ -23,3 +23,12 @@
 .ohb-terminal-screen .xterm {
   height: 100%;
 }
+
+.ohb-terminal-recovery {
+  color: var(--text);
+  background: var(--bg-hover);
+  border: none;
+  border-radius: var(--radius-xs);
+  padding: 6px;
+  width: 100%;
+}

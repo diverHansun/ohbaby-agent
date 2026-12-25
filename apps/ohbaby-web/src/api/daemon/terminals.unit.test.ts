@@ -146,3 +146,64 @@ describe("TerminalClient", () => {
     expect(String(fetchImpl.mock.calls[0])).toContain("/v1/terminals/t1");
   });
 });
+
+it("scopes list, close and socket attachment to the owner without putting SSH credentials in URLs", async () => {
+  let clientId = "first";
+  const fetchImpl = vi.fn(
+    (_path: string | Request | URL, _init?: RequestInit) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ ok: true, terminals: [], terminal: { id: "id" } }),
+        ),
+      ),
+  );
+  const client = new TerminalClient(
+    {
+      baseUrl: "http://127.0.0.1:4567",
+      clientId: "c",
+      token: "test",
+      sshManagementToken: "page-secret",
+    },
+    fetchImpl,
+    () => clientId,
+  );
+  const owner = { draftId: "first draft" };
+  const draft = {
+    workspaceDirectory: null,
+    additionalWorkspaceDirectories: [],
+    ssh: { draftId: "selection", selections: ["choice"] },
+  };
+  await client.create({ directory: null, rows: 24, cols: 80, draft, ...owner });
+  await client.list(owner);
+  clientId = "next";
+  await client.close("t", true, { sessionId: "chat" });
+  const calls = fetchImpl.mock.calls;
+  expect(
+    calls.map(([, init]) =>
+      new Headers(init?.headers).get("x-ohbaby-client-id"),
+    ),
+  ).toEqual(["first", "first", "next"]);
+  expect(JSON.parse(calls[0][1]?.body as string)).toMatchObject({
+    ...owner,
+    draft,
+  });
+  expect(calls[1][0]).toContain("?draftId=first+draft");
+  expect(calls[2][0]).toContain("?sessionId=chat&force=1");
+  for (const [url, init] of calls) {
+    expect(url).not.toContain("page-secret");
+    expect(new Headers(init?.headers).get("X-Ohbaby-SSH-Management")).toBe(
+      "page-secret",
+    );
+  }
+  const createSocket = vi.fn();
+  vi.stubGlobal("WebSocket", createSocket);
+  try {
+    client.connect("t", owner);
+    expect(createSocket).toHaveBeenCalledWith(
+      "ws://127.0.0.1:4567/v1/terminals/t/attach?draftId=first+draft&clientId=next",
+      expect.arrayContaining(["ohbaby.ssh.page-secret"]),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -5,6 +5,7 @@
     "fixtures/**/*.ts",
     "unit/*/**/*.ts",
     "contract/**/*.ts",
+    "diagnostics/ssh-pty.ts",
     "e2e/**/*.ts",
     "integration/adapters/**/*.ts",
     "integration/agents/subagents/**/*.ts",
@@ -14,6 +15,7 @@
   "references": [
     { "path": "../packages/ohbaby-agent" },
     { "path": "../packages/ohbaby-llm" },
-    { "path": "../packages/ohbaby-sdk" }
+    { "path": "../packages/ohbaby-sdk" },
+    { "path": "../packages/ohbaby-server" }
   ]
 }

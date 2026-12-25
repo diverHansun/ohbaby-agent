@@ -12,14 +12,24 @@ import { type CreateTerminalSurface, TerminalView } from "./TerminalView.js";
 export function TerminalPage(props: {
   readonly api: TerminalApi;
   readonly state: SidePageStates["terminal"];
-  readonly onExit: (exitCode: number) => void;
+  readonly onExit: (exitCode: number, disconnected?: boolean) => void;
+  readonly disabled?: boolean;
+  readonly onError?: (code: string, message: string) => void;
   readonly onMissing: () => void;
   readonly createSurface?: CreateTerminalSurface;
 }): ReactElement {
   const { t } = useI18n();
   const { terminal, gone, exitCode } = props.state;
   // A tab reopened after its shell exited has no screen left to show.
-  const [connectable] = useState(exitCode === undefined);
+  const [connectable] = useState(
+    exitCode === undefined || !!terminal.remoteLabel,
+  );
+  if (terminal.state === "exited" && terminal.error)
+    return (
+      <div className="ohb-terminal">
+        <Banner tone="error" message={terminal.error} />
+      </div>
+    );
   // A record that disappeared says so, whatever its last state was.
   if (gone && exitCode === undefined) {
     return (
@@ -50,6 +60,10 @@ export function TerminalPage(props: {
       <TerminalView
         api={props.api}
         terminalId={terminal.id}
+        sessionId={terminal.sessionId}
+        draftId={terminal.draftId}
+        disabled={props.disabled === true || !!terminal.disconnected}
+        onError={props.onError}
         onExit={props.onExit}
         onMissing={props.onMissing}
         createSurface={props.createSurface}

@@ -5,20 +5,31 @@ import { Hono, type Context } from "hono";
 import WebSocket, { WebSocketServer } from "ws";
 import {
   isLoopbackHost,
+  isUiWorkspaceSelection,
+  SSH_MANAGEMENT_HEADER,
   REQUEST_DIRECTORY_HEADER,
   REQUEST_DIRECTORY_ENCODING_HEADER,
   REQUEST_DIRECTORY_ENCODING_PERCENT_UTF8,
   TERMINAL_PROTOCOL,
   TERMINAL_TOKEN_PREFIX,
+  TERMINAL_SSH_PREFIX,
   TERMINAL_MAX_INPUT_BYTES,
   TERMINAL_MAX_BUFFER_BYTES,
   TERMINAL_CLOSE_CODES,
   TERMINAL_ERROR_CODES,
   type TerminalCreateRequest,
   type TerminalInfo,
+  type TerminalOwner,
+  type UiWorkspaceSelection,
   type TerminalServerMessage,
 } from "ohbaby-sdk";
-import { SessionArchiveError } from "ohbaby-agent";
+import {
+  remoteFsId,
+  SessionArchiveError,
+  Ssh,
+  SshRequestError,
+} from "ohbaby-agent";
+import { sshFailure } from "../../../coordination/ssh-management.js";
 import { globalSessionErrorStatus } from "../../global-sessions.js";
 import { isAuthorizedDaemonRequest } from "../../../auth/token.js";
 import {
@@ -30,17 +41,53 @@ import {
   WorkspaceScopeError,
 } from "../../../runtime/workspace-scope.js";
 import { TerminalError } from "../../../terminal/errors.js";
-import type { TerminalManager } from "../../../terminal/terminal-manager.js";
+import type {
+  TerminalManager,
+  TerminalLocation,
+} from "../../../terminal/terminal-manager.js";
 import type { NodeWebSocketTransport } from "../../../transport/node-listen.js";
 
 interface TerminalRouteOptions {
   readonly manager: TerminalManager;
   readonly host: string;
   readonly authToken?: string;
+  readonly authorizedSsh?: (token?: string) => boolean;
+  readonly authorizedOwner?: (
+    clientId: string | undefined,
+    owner: TerminalOwner,
+  ) => boolean;
+  readonly resolveDraft?: (
+    context: Context,
+    draft: UiWorkspaceSelection,
+  ) => Promise<TerminalLocation>;
   readonly createForSession?: (
     sessionId: string,
     size: TerminalCreateRequest,
+    context: Context,
   ) => Promise<TerminalInfo>;
+}
+
+function ownerOf(url: string): TerminalOwner {
+  const params = new URL(url, "http://localhost").searchParams;
+  return {
+    sessionId: params.get("sessionId") ?? undefined,
+    draftId: params.get("draftId") ?? undefined,
+  };
+}
+function canAccess(
+  info: TerminalInfo | undefined,
+  owner: TerminalOwner,
+  manage: boolean,
+  options: TerminalRouteOptions,
+  clientId: string | undefined,
+): boolean {
+  return (
+    !!info &&
+    info.sessionId === owner.sessionId &&
+    info.draftId === owner.draftId &&
+    (info.remoteLabel === undefined ||
+      (manage && (options.authorizedOwner?.(clientId, owner) ?? true)))
+  );
 }
 
 function validSize(cols: unknown, rows: unknown): boolean {
@@ -57,6 +104,12 @@ function validSize(cols: unknown, rows: unknown): boolean {
 }
 
 function failure(context: Context, error: unknown): Response {
+  if (
+    error instanceof SshRequestError ||
+    error instanceof Ssh.SshLoginError ||
+    error instanceof Ssh.PreparationError
+  )
+    return sshFailure(context, error);
   if (error instanceof TerminalError) {
     return context.json(
       {
@@ -113,12 +166,74 @@ export function registerTerminalRoutes(
     }
     return undefined;
   };
-  app.get(
-    "/v1/terminals",
-    (context) =>
-      guard(context) ??
-      context.json({ ok: true, terminals: options.manager.list() }),
-  );
+  const authorized = (context: Context): boolean =>
+    options.authorizedSsh?.(context.req.header(SSH_MANAGEMENT_HEADER)) ?? false;
+  const requireOwner = (context: Context, owner: TerminalOwner): void => {
+    if (
+      options.authorizedOwner?.(
+        context.req.header("x-ohbaby-client-id"),
+        owner,
+      ) === false
+    )
+      throw new TerminalError(
+        TERMINAL_ERROR_CODES.NOT_FOUND,
+        "Terminal owner is not active",
+        404,
+      );
+  };
+  app.get("/v1/terminals", (context) => {
+    const denied = guard(context);
+    if (denied) return denied;
+    context.header("Cache-Control", "no-store");
+    const manage = authorized(context);
+    const sessions = options.manager.list();
+    if (context.req.query("drafts") === "1") {
+      if (!manage)
+        return context.json(
+          {
+            ok: false,
+            error: {
+              code: "SSH_MANAGEMENT_REQUIRED",
+              message: "This action requires a trusted page.",
+            },
+          },
+          403,
+        );
+      const terminals = sessions
+        .filter((item) => item.draftId)
+        .map((info) => {
+          const target = options.manager.get(info.id)?.target;
+          if (!target) return info;
+          return {
+            ...info,
+            deviceId: remoteFsId(target.expectedIdentity),
+            target: { host: target.host, user: target.user, port: target.port },
+          };
+        });
+      return context.json({ ok: true, terminals });
+    }
+    const owner = ownerOf(context.req.url);
+    const clientId = context.req.header("x-ohbaby-client-id");
+    if (
+      clientId &&
+      (owner.sessionId || owner.draftId) &&
+      options.authorizedOwner?.(clientId, owner) === false
+    )
+      return context.json(
+        {
+          ok: false,
+          error: {
+            code: "TERMINAL_OWNER_CHANGED",
+            message: "Terminal owner is not active",
+          },
+        },
+        409,
+      );
+    const terminals = [...sessions, ...options.manager.history()].filter(
+      (info) => canAccess(info, owner, manage, options, clientId),
+    );
+    return context.json({ ok: true, terminals });
+  });
   app.post("/v1/terminals", async (context) => {
     const denied = guard(context);
     if (denied) return denied;
@@ -157,6 +272,44 @@ export function registerTerminalRoutes(
     }
     try {
       const size = { cols: body.cols as number, rows: body.rows as number };
+      if ("draft" in body || "draftId" in body) {
+        const draftId = "draftId" in body ? body.draftId : undefined;
+        if (
+          "sessionId" in body ||
+          !("draft" in body) ||
+          !isUiWorkspaceSelection(body.draft) ||
+          (draftId !== undefined &&
+            (typeof draftId !== "string" || !draftId.trim())) ||
+          !options.resolveDraft
+        )
+          throw new TerminalError(
+            TERMINAL_ERROR_CODES.INVALID_REQUEST,
+            "Invalid terminal draft.",
+            400,
+          );
+        if (body.draft.ssh && !authorized(context))
+          throw new SshRequestError(
+            "SSH_MANAGEMENT_REQUIRED",
+            "Reload this page on the local host to access SSH terminals.",
+          );
+        if (body.draft.ssh) requireOwner(context, { draftId });
+        const location = await options.resolveDraft(context, body.draft);
+        if (
+          !!location.ssh !== !!body.draft.ssh ||
+          (location.ssh && !authorized(context))
+        )
+          throw new TerminalError(
+            TERMINAL_ERROR_CODES.INVALID_REQUEST,
+            "The draft target changed.",
+            409,
+          );
+        if (location.ssh) requireOwner(context, { draftId });
+        const terminal = await options.manager.create(
+          { ...location, ...size, draft: body.draft, draftId },
+          true,
+        );
+        return context.json({ ok: true, terminal }, 201);
+      }
       if ("sessionId" in body) {
         if (typeof body.sessionId !== "string" || !body.sessionId.trim())
           throw new TerminalError(
@@ -175,7 +328,15 @@ export function registerTerminalRoutes(
             },
             501,
           );
-        const terminal = await options.createForSession(body.sessionId, size);
+        // A direct local caller has no Web view. The catalog handler checks
+        // the resolved root again before starting any SSH terminal.
+        if (context.req.header("x-ohbaby-client-id"))
+          requireOwner(context, { sessionId: body.sessionId });
+        const terminal = await options.createForSession(
+          body.sessionId,
+          size,
+          context,
+        );
         return context.json({ ok: true, terminal }, 201);
       }
       let requested = context.req.header(REQUEST_DIRECTORY_HEADER);
@@ -216,10 +377,23 @@ export function registerTerminalRoutes(
     const denied = guard(context);
     if (denied) return denied;
     try {
-      await options.manager.close(
-        context.req.param("id"),
-        context.req.query("force") === "1",
-      );
+      const id = context.req.param("id");
+      const terminal = options.manager.get(id) ?? options.manager.record(id);
+      if (
+        !canAccess(
+          terminal?.info,
+          ownerOf(context.req.url),
+          authorized(context),
+          options,
+          context.req.header("x-ohbaby-client-id"),
+        )
+      )
+        throw new TerminalError(
+          TERMINAL_ERROR_CODES.NOT_FOUND,
+          "Terminal not found",
+          404,
+        );
+      await options.manager.close(id, context.req.query("force") === "1");
       return context.json({ ok: true });
     } catch (error) {
       return failure(context, error);
@@ -256,7 +430,10 @@ export class TerminalWebSocketViewer {
   private snapshotSending = false;
   private queued: string[] = [];
   private queuedBytes = 0;
-  constructor(private readonly socket: WebSocket) {
+  constructor(
+    private readonly socket: WebSocket,
+    private readonly authorized: () => boolean = () => true,
+  ) {
     socket.once("close", () => {
       clearTimeout(this.timeout);
       this.clearSnapshot();
@@ -276,6 +453,10 @@ export class TerminalWebSocketViewer {
   }
   send(message: TerminalServerMessage): void {
     if (!this.open) return;
+    if (!this.authorized()) {
+      this.close(TERMINAL_CLOSE_CODES.UNAUTHORIZED);
+      return;
+    }
     const encoded = JSON.stringify(message);
     if (message.type === "snapshot") {
       this.snapshotSending = true;
@@ -306,6 +487,10 @@ export class TerminalWebSocketViewer {
   }
   private sendEncoded(encoded: string): void {
     if (!this.open) return;
+    if (!this.authorized()) {
+      this.close(TERMINAL_CLOSE_CODES.UNAUTHORIZED);
+      return;
+    }
     if (
       this.bufferedAmount + Buffer.byteLength(encoded) >
       TERMINAL_MAX_BUFFER_BYTES
@@ -385,7 +570,29 @@ export function createTerminalWebSocketTransport(
         return;
       }
       server.handleUpgrade(request, socket, head, (webSocket) => {
-        const viewer = new TerminalWebSocketViewer(webSocket);
+        const id = match[1];
+        const owner = ownerOf(request.url ?? "");
+        const clientId =
+          new URL(request.url ?? "", "http://localhost").searchParams.get(
+            "clientId",
+          ) ?? undefined;
+        const page = request.headers["sec-websocket-protocol"]
+          ?.split(",")
+          .map((value) => value.trim())
+          .find((value) => value.startsWith(TERMINAL_SSH_PREFIX))
+          ?.slice(TERMINAL_SSH_PREFIX.length);
+        const authorized = (): boolean => {
+          const terminal =
+            options.manager.get(id) ?? options.manager.record(id);
+          return canAccess(
+            terminal?.info,
+            owner,
+            options.authorizedSsh?.(page) ?? false,
+            options,
+            clientId,
+          );
+        };
+        const viewer = new TerminalWebSocketViewer(webSocket, authorized);
         if (
           !isAuthorizedDaemonRequest(
             bearerAuthorization(request),
@@ -395,46 +602,78 @@ export function createTerminalWebSocketTransport(
           viewer.close(TERMINAL_CLOSE_CODES.UNAUTHORIZED);
           return;
         }
-        const session = options.manager.get(match[1]);
-        if (session?.info.state !== "running") {
+        if (!authorized()) {
           viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
           return;
         }
-        webSocket.once("close", () => {
-          session.detach(viewer);
-        });
-        webSocket.on("message", (data, binary) => {
-          if (binary || !viewer.open || !Buffer.isBuffer(data)) return;
-          let message: unknown;
-          try {
-            message = JSON.parse(data.toString());
-          } catch {
-            return;
-          }
-          if (!message || typeof message !== "object" || !("type" in message))
-            return;
-          if (
-            message.type === "input" &&
-            "data" in message &&
-            typeof message.data === "string"
-          ) {
-            session.input(message.data);
-          } else if (
-            message.type === "resize" &&
-            "cols" in message &&
-            "rows" in message &&
-            validSize(message.cols, message.rows)
-          ) {
-            void session
-              .resize(message.cols as number, message.rows as number)
-              .catch(() => {
-                viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
-              });
-          }
-        });
-        void session.attach(viewer).catch(() => {
-          viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
-        });
+        // The terminal may still be logging in or change owner while we wait.
+        // Ignore input before SSH is ready. A running terminal already accepts
+        // keys while its initial snapshot is draining.
+        void options.manager
+          .ready(id)
+          .then(async () => {
+            if (!viewer.open) return;
+            if (!authorized()) {
+              viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
+              return;
+            }
+            const record = options.manager.record(id);
+            if (record) {
+              for (const message of record.messages) viewer.send(message);
+              viewer.close(TERMINAL_CLOSE_CODES.NORMAL);
+              return;
+            }
+            const session = options.manager.get(id);
+            if (session?.info.state !== "running") {
+              viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
+              return;
+            }
+            webSocket.once("close", () => {
+              session.detach(viewer);
+            });
+            const attaching = session.attach(viewer, authorized);
+            webSocket.on("message", (data, binary) => {
+              if (!authorized()) {
+                viewer.close(TERMINAL_CLOSE_CODES.UNAUTHORIZED);
+                return;
+              }
+              if (binary || !viewer.open || !Buffer.isBuffer(data)) return;
+              let message: unknown;
+              try {
+                message = JSON.parse(data.toString());
+              } catch {
+                return;
+              }
+              if (
+                !message ||
+                typeof message !== "object" ||
+                !("type" in message)
+              )
+                return;
+              if (
+                message.type === "input" &&
+                "data" in message &&
+                typeof message.data === "string"
+              ) {
+                session.input(message.data);
+              } else if (
+                message.type === "resize" &&
+                "cols" in message &&
+                "rows" in message &&
+                validSize(message.cols, message.rows)
+              ) {
+                void session
+                  .resize(message.cols as number, message.rows as number)
+                  .catch(() => {
+                    viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
+                  });
+              }
+            });
+            await attaching;
+          })
+          .catch(() => {
+            viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
+          });
       });
     },
     stop(): Promise<void> {

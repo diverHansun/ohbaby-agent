@@ -16,6 +16,10 @@ import type { PermissionRouter } from "../../../coordination/permission-router.j
 /** Per-workspace dependencies shared by the ordered REST and RPC handlers. */
 export interface DaemonRouteContext {
   readonly options: {
+    readonly prepareTerminalDraft?: (
+      context: Context,
+      selection: import("ohbaby-sdk").UiWorkspaceSelection,
+    ) => void;
     readonly checkSshAccess?: (context: Context, sessionId: string) => void;
     readonly ssh?: import("../../../coordination/ssh-management.js").SshManagement;
     readonly backend: UiBackendClient &

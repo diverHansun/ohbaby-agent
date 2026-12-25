@@ -9,6 +9,7 @@ import {
   chunkTerminalInput,
   type TerminalApi,
 } from "../../../api/daemon/terminals.js";
+import { Spinner } from "../../shared/Spinner.js";
 import { Banner } from "../../shared/Banner.js";
 import { terminalFontFamily, terminalTheme } from "./terminal-theme.js";
 
@@ -111,8 +112,12 @@ const HEALTHY_MS = 10_000;
 export function TerminalView(props: {
   readonly api: TerminalApi;
   readonly terminalId: string;
+  readonly sessionId?: string;
+  readonly draftId?: string;
+  readonly disabled?: boolean;
+  readonly onError?: (code: string, message: string) => void;
   /** The shell exited; its code is already written into the screen. */
-  readonly onExit: (exitCode: number) => void;
+  readonly onExit: (exitCode: number, disconnected?: boolean) => void;
   /** The server closed or no longer has this terminal; the page re-reads the list. */
   readonly onMissing: () => void;
   readonly createSurface?: CreateTerminalSurface;
@@ -122,7 +127,7 @@ export function TerminalView(props: {
   const [status, setStatus] = useState<Status>("connecting");
   const callbacks = useRef(props);
   callbacks.current = props;
-  const { api, terminalId } = props;
+  const { api, terminalId, sessionId, draftId } = props;
   const createSurface = props.createSurface ?? createXtermSurface;
 
   useEffect(() => {
@@ -143,7 +148,11 @@ export function TerminalView(props: {
     let frame = 0;
 
     const send = (message: object): void => {
-      if (socket?.readyState === WebSocket.OPEN)
+      if (
+        !exited &&
+        !callbacks.current.disabled &&
+        socket?.readyState === WebSocket.OPEN
+      )
         socket.send(JSON.stringify(message));
     };
     const fit = (announce: boolean): void => {
@@ -235,7 +244,10 @@ export function TerminalView(props: {
       queuedBytes = 0;
       writing = false;
       try {
-        socket = callbacks.current.api.connect(terminalId);
+        socket =
+          sessionId || draftId
+            ? api.connect(terminalId, sessionId ? { sessionId } : { draftId })
+            : api.connect(terminalId);
       } catch {
         retry();
         return;
@@ -264,10 +276,18 @@ export function TerminalView(props: {
           }
           queue.push({ type: "output", data: message.data, bytes });
         } else {
+          if (exited) return;
           exited = true;
-          const text = `\r\n\x1b[2m${translate("panel.term.exit", { code: message.exitCode })}\x1b[0m\r\n`;
+          if (message.type === "error") {
+            setStatus("failed");
+            callbacks.current.onError?.(message.code, message.message);
+            return;
+          }
+          const text = message.disconnected
+            ? "\r\n[Connection closed]\r\n"
+            : `\r\n\x1b[2m${translate("panel.term.exit", { code: message.exitCode })}\x1b[0m\r\n`;
           queue.push({ type: "output", data: text, bytes: 0 });
-          callbacks.current.onExit(message.exitCode);
+          callbacks.current.onExit(message.exitCode, message.disconnected);
         }
         pump(owner);
       };
@@ -275,7 +295,7 @@ export function TerminalView(props: {
         if (owner !== generation || stopped) return;
         clearTimeout(healthyTimer);
         if (exited) {
-          setStatus("exited");
+          setStatus((current) => (current === "failed" ? current : "exited"));
         } else if (event.code === TERMINAL_CLOSE_CODES.UNAUTHORIZED) {
           setStatus("failed");
         } else if (
@@ -308,7 +328,13 @@ export function TerminalView(props: {
         }
         surface = created;
         input = created.onData((data) => {
-          if (socket?.readyState !== WebSocket.OPEN) return;
+          if (
+            !snapshotRestored ||
+            exited ||
+            callbacks.current.disabled ||
+            socket?.readyState !== WebSocket.OPEN
+          )
+            return;
           for (const chunk of chunkTerminalInput(data))
             send({ type: "input", data: chunk });
         });
@@ -341,11 +367,13 @@ export function TerminalView(props: {
       socket?.close(1000);
       surface?.dispose();
     };
-  }, [api, terminalId, createSurface]);
+  }, [api, terminalId, sessionId, draftId, createSurface]);
 
   return (
     <div className="ohb-terminal">
-      {status === "reconnecting" ? (
+      {status === "connecting" && !props.disabled ? (
+        <Spinner label={t("panel.connecting")} />
+      ) : status === "reconnecting" ? (
         <Banner tone="attention" message={t("sideChat.reconnect")} />
       ) : status === "failed" ? (
         <Banner tone="error" message={t("panel.term.connectError")} />

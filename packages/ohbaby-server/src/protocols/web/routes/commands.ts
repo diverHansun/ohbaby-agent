@@ -113,6 +113,19 @@ export function registerCommandRoutes(
         return sshFailure(context, error);
       }
     }
+    if (invocation.initialWorkspaces?.terminalDraftId) {
+      if (
+        invocation.sessionId ||
+        binding.rootSessionId ||
+        !ctx.options.prepareTerminalDraft ||
+        !supportsWebSkillCommandInvocation(catalog, invocation)
+      )
+        return context.json(
+          webErrorBody("Terminal handoff requires a new chat"),
+          400,
+        );
+      ctx.options.prepareTerminalDraft(context, invocation.initialWorkspaces);
+    }
     ctx.clientViews.assertBinding(clientId, binding, ctx.permissionEpoch);
     try {
       const completion = await executeCommandForClient({

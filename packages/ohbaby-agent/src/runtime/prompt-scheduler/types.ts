@@ -52,7 +52,7 @@ export interface PromptSubmissionRecord {
 
 export interface InitialPromptWorkspaces {
   readonly checkInitialWorkspace?: () => void;
-  readonly commitInitialWorkspace?: () => void;
+  readonly commitInitialWorkspace?: (sessionId: string) => void;
   readonly initialRemoteWorkspace?: RemoteSessionWorkspace;
   readonly initialWorkspaces?: import("ohbaby-sdk").UiWorkspaceSelection;
 }

@@ -401,7 +401,7 @@ export class DatabasePromptSubmissionStore implements PromptSubmissionStore {
         };
       },
       ({ inserted }) => {
-        if (inserted) input.commitInitialWorkspace?.();
+        if (inserted) input.commitInitialWorkspace?.(input.sessionId);
       },
     );
     if (expired) void cleanupFileHistory(this.db, input.sessionId, this.logger);

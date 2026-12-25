@@ -3,7 +3,7 @@ import { basename, delimiter, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { IPty } from "@lydell/node-pty";
 import { ensureMacosSessionSupport } from "./macos-session.js";
-import { shellLaunchCandidates } from "./shell-launch.js";
+import { shellLaunchCandidates, type ShellLaunch } from "./shell-launch.js";
 import {
   collectTerminalProcesses,
   readProcessTable,
@@ -52,7 +52,8 @@ class NativeTerminalPty implements TerminalPty {
   constructor(private readonly native: IPty) {
     this.pid = native.pid;
     this.dataSubscription = native.onData((data) => {
-      for (const listener of this.dataListeners) listener(data);
+      // A listener installed at the SSH handshake boundary starts on the next chunk.
+      for (const listener of [...this.dataListeners]) listener(data);
     });
     this.exitSubscription = native.onExit((event) => {
       if (this.exit) return;
@@ -231,15 +232,26 @@ export async function createTerminalPty(options: {
   rows: number;
   env?: NodeJS.ProcessEnv;
 }): Promise<{ pty: TerminalPty; shell: string }> {
+  const candidates = shellLaunchCandidates(options.directory, options.env);
+  const launch = candidates.find(({ file, env }) => executable(file, env));
+  if (!launch) throw new Error("No executable terminal shell found");
+  return {
+    pty: await spawnTerminalPty(launch, options),
+    shell: basename(launch.file).replace(/\.exe$/i, ""),
+  };
+}
+
+// A prepared SSH launch uses the same process tracking and teardown as a local shell.
+export async function spawnTerminalPty(
+  launch: ShellLaunch,
+  options: { cols: number; rows: number },
+): Promise<TerminalPty> {
   if (!["darwin", "linux", "win32"].includes(process.platform))
     throw new Error("Terminal is unsupported on this platform");
   // Cache the rejected promise as well: a missing native binary must not break serve startup.
   nativeModule ??= import("@lydell/node-pty");
   const nodePty = await nativeModule;
   if (process.platform === "darwin") await ensureMacosSessionSupport();
-  const candidates = shellLaunchCandidates(options.directory, options.env);
-  const launch = candidates.find(({ file, env }) => executable(file, env));
-  if (!launch) throw new Error("No executable terminal shell found");
   const native = nodePty.spawn(launch.file, launch.args, {
     cwd: launch.cwd,
     env: launch.env,
@@ -248,8 +260,5 @@ export async function createTerminalPty(options: {
     name: "xterm-256color",
     encoding: "utf8",
   });
-  return {
-    pty: new NativeTerminalPty(native),
-    shell: basename(launch.file).replace(/\.exe$/i, ""),
-  };
+  return new NativeTerminalPty(native);
 }

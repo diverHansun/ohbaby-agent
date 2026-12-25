@@ -66,6 +66,7 @@ export function promptAdmissionStatus(
   if (code === "QUEUE_FULL") return 429;
   if (
     code === SESSION_OCCUPIED_ERROR_CODE ||
+    code === "TERMINAL_DRAFT_CHANGED" ||
     code === "IDEMPOTENCY_CONFLICT" ||
     code === SIDE_CHAT_UNSUPPORTED_ERROR_CODE ||
     code === SESSION_MOVED_ERROR_CODE

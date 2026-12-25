@@ -9,6 +9,13 @@ import {
 } from "ohbaby-sdk";
 import type { TerminalPty } from "./pty.js";
 import { TerminalError } from "./errors.js";
+import type { VerifiedSshTarget } from "ohbaby-agent";
+
+export interface TerminalRecord {
+  info: TerminalInfo;
+  target?: VerifiedSshTarget;
+  messages: TerminalServerMessage[];
+}
 
 export interface TerminalViewer {
   readonly open: boolean;
@@ -29,14 +36,16 @@ export class TerminalSession {
   private pendingBytes = 0;
   private paused = false;
   private disposed = false;
-  private exit?: { exitCode: number; signal?: number };
+  private exit?: { exitCode: number; signal?: number; disconnected?: boolean };
   private exitNotified = false;
   private closePromise?: Promise<void>;
 
   constructor(
     info: TerminalInfo,
     dimensions: { cols: number; rows: number },
-    private readonly onClosed: () => void,
+    private readonly onClosed: (record?: TerminalRecord) => void,
+    readonly target?: VerifiedSshTarget,
+    private readonly onSshLost?: (target: VerifiedSshTarget) => void,
   ) {
     this.currentInfo = info;
     this.screen = new headless.Terminal({
@@ -51,9 +60,27 @@ export class TerminalSession {
     return this.currentInfo;
   }
 
-  start(pty: TerminalPty, shell: string): void {
+  get running(): boolean {
+    return !this.disposed && !this.exit && this.currentInfo.state === "running";
+  }
+
+  adopt(sessionId: string): void {
+    const { draftId: _draftId, ...rest } = this.currentInfo;
+    this.currentInfo = { ...rest, sessionId };
+    for (const viewer of this.viewers)
+      viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
+    this.viewers.clear();
+  }
+
+  // Retain ownership during the handshake, even if cancellation or cleanup fails.
+  track(pty: TerminalPty): void {
     this.pty = pty;
-    this.currentInfo = { ...this.currentInfo, shell };
+  }
+
+  start(pty: TerminalPty, shell: string, initial = ""): void {
+    this.pty = pty;
+    this.currentInfo = { ...this.currentInfo, shell, state: "running" };
+    if (initial) this.output(initial);
     this.subscriptions.push(
       pty.onData((data) => {
         this.output(data);
@@ -62,7 +89,13 @@ export class TerminalSession {
     this.subscriptions.push(
       pty.onExit((event) => {
         if (this.exit) return;
-        this.exit = event;
+        const target = this.target;
+        const lost =
+          target &&
+          this.currentInfo.state === "running" &&
+          (event.exitCode === 255 || !!event.signal);
+        this.exit = lost ? { ...event, disconnected: true } : event;
+        if (lost) this.onSshLost?.(target);
         // Drain output received before exit so the final line precedes the exit frame.
         void this.enqueue(() => {
           this.notifyExit();
@@ -117,10 +150,18 @@ export class TerminalSession {
     });
   }
 
-  attach(viewer: TerminalViewer): Promise<void> {
+  attach(
+    viewer: TerminalViewer,
+    authorized: () => boolean = () => true,
+  ): Promise<void> {
     return this.enqueue(() => {
       if (!viewer.open) return;
-      if (this.disposed || this.exit || this.currentInfo.state !== "running") {
+      if (
+        !authorized() ||
+        this.disposed ||
+        this.exit ||
+        this.currentInfo.state !== "running"
+      ) {
         viewer.close(TERMINAL_CLOSE_CODES.NOT_FOUND);
         return;
       }
@@ -207,7 +248,14 @@ export class TerminalSession {
 
   private async closeOnce(force: boolean): Promise<void> {
     if (this.disposed) return;
+    const natural = this.exit && this.currentInfo.state === "running";
     if (this.currentInfo.state === "running" && !force && !this.exit) {
+      if (this.target)
+        throw new TerminalError(
+          TERMINAL_ERROR_CODES.BUSY,
+          "Closing this terminal may interrupt a remote program.",
+          409,
+        );
       const children = await this.pty?.inspectChildren();
       const child = children?.[0];
       if (child)
@@ -232,8 +280,30 @@ export class TerminalSession {
       await this.pty?.terminate();
       await this.operations;
       this.notifyExit();
+      const record =
+        natural &&
+        this.exit &&
+        (this.currentInfo.sessionId || this.currentInfo.draftId)
+          ? {
+              info: {
+                ...this.currentInfo,
+                state: "exited" as const,
+                disconnected: this.exit.disconnected,
+              },
+              target: this.target,
+              messages: [
+                {
+                  type: "snapshot" as const,
+                  data: this.serializer.serialize({ scrollback: 0 }),
+                  cols: this.screen.cols,
+                  rows: this.screen.rows,
+                },
+                { type: "exit" as const, ...this.exit },
+              ],
+            }
+          : undefined;
       this.dispose();
-      this.onClosed();
+      this.onClosed(record);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.currentInfo = {

@@ -102,7 +102,7 @@ function viewer(): {
 }
 
 describe("terminal manager", () => {
-  it("reserves pending creates before the seventeenth allocation and releases failed slots", async () => {
+  it("reserves pending creates before the thirty-third allocation and releases failed slots", async () => {
     const gate = deferred<undefined>();
     const manager = new TerminalManager({
       createPty: async (): Promise<{ pty: TerminalPty; shell: string }> => {
@@ -110,7 +110,7 @@ describe("terminal manager", () => {
         throw new Error("unavailable");
       },
     });
-    const results = Array.from({ length: 16 }, () =>
+    const results = Array.from({ length: 32 }, () =>
       manager.create(options).catch((error: unknown) => error),
     );
     await expect(manager.create(options)).rejects.toMatchObject({
@@ -362,4 +362,163 @@ it("allows a complete large snapshot without weakening the live-output backlog l
   await expect.poll(() => client.messages.length).toBe(2);
   expect(client.messages[1]).toEqual({ type: "output", data: "tail" });
   await manager.stop();
+});
+
+const draft = { workspaceDirectory: null, additionalWorkspaceDirectories: [] };
+const target = {
+  host: "pi",
+  expectedIdentity: { account: "test", fingerprint: "SHA256:test" },
+};
+const ssh = { target, windows: false, label: "Pi" };
+
+it("adopts the registered draft before its PTY starts and never reuses a consumed id", async () => {
+  const gate = deferred<undefined>();
+  const pty = new FakePty();
+  const manager = new TerminalManager({
+    createPty: async (): Promise<{ pty: TerminalPty; shell: string }> => {
+      await gate.promise;
+      return { pty, shell: "bash" };
+    },
+  });
+  const info = await manager.create({ ...options, draft }, true);
+  expect(info.state).toBe("starting");
+  const id = info.draftId;
+  if (!id) throw new Error("Missing draft id");
+  manager.adoptDraft(id, "session");
+  manager.adoptDraft(id, "other");
+  expect(manager.list()[0]).toMatchObject({
+    id: info.id,
+    sessionId: "session",
+  });
+  expect(manager.list()[0].draftId).toBeUndefined();
+  await expect(
+    manager.create({ ...options, draft, draftId: id }),
+  ).rejects.toMatchObject({ code: "TERMINAL_DRAFT_CHANGED" });
+  const deleting = manager.closeForSession("session");
+  gate.resolve(undefined);
+  await deleting;
+  expect(pty.closed).toBe(true);
+  expect(manager.list()).toEqual([]);
+  expect(manager.history()).toEqual([]);
+});
+
+it("requires a matching device and account and detaches old viewers on adoption", async () => {
+  const { manager, ptys } = setup();
+  try {
+    const info = await manager.create({ ...options, ssh, draft });
+    const id = info.draftId;
+    if (!id) throw new Error("Missing draft id");
+    const old = viewer();
+    const session = requireSession(manager, info.id);
+    await session.attach(old);
+    expect(() => {
+      manager.assertDraft(id);
+    }).toThrow();
+    expect(() => {
+      manager.assertDraft(id, { ...target, host: "other" });
+    }).toThrow();
+    expect(() => {
+      manager.assertDraft(id, {
+        ...target,
+        expectedIdentity: { ...target.expectedIdentity, account: "other" },
+      });
+    }).toThrow();
+    expect(manager.draftTarget(id)).toEqual(target);
+    manager.adoptDraft(id, "chat", target);
+    expect(old.open).toBe(false);
+    expect(manager.draftTarget(id)).toBeUndefined();
+    expect(manager.list()[0]).toMatchObject({
+      remoteLabel: "Pi",
+      sessionId: "chat",
+      id: info.id,
+    });
+    expect(ptys[0].closed).toBe(false);
+    await expect(manager.close(info.id)).rejects.toMatchObject({
+      code: "TERMINAL_BUSY",
+    });
+    expect(ptys[0].closed).toBe(false);
+    await manager.close(info.id, true);
+    expect(manager.history()).toEqual([]);
+  } finally {
+    await manager.stop();
+  }
+});
+
+it("keeps the viewport and reason of a lost SSH process out of the live quota", async () => {
+  const lost: unknown[] = [];
+  const pty = new FakePty();
+  const manager = new TerminalManager({
+    onSshLost(item): void {
+      lost.push(item);
+    },
+    createPty: (): Promise<{ pty: TerminalPty; shell: string }> =>
+      Promise.resolve({ pty, shell: "ssh" }),
+  });
+  const terminal = await manager.create({ ...options, sessionId: "A", ssh });
+  const open = viewer();
+  await requireSession(manager, terminal.id).attach(open);
+  pty.emit("last screen");
+  for (const listener of pty.exits) listener({ exitCode: 255 });
+  await expect.poll(() => manager.list().length).toBe(0);
+  expect(lost).toEqual([target]);
+  expect(open.messages.at(-1)).toMatchObject({
+    type: "exit",
+    disconnected: true,
+  });
+  expect(manager.history()).toMatchObject([
+    { sessionId: "A", state: "exited", disconnected: true },
+  ]);
+  expect(manager.record(terminal.id)?.messages).toMatchObject([
+    {
+      type: "snapshot",
+      data: expect.stringContaining("last screen") as string,
+    },
+    { type: "exit", disconnected: true },
+  ]);
+  await manager.closeForSession("A");
+  expect(manager.history()).toEqual([]);
+  await manager.stop();
+});
+
+it("does not expose diagnostics or retain a live slot after a failed SSH login", async () => {
+  const manager = new TerminalManager({
+    createPty: (): Promise<never> =>
+      Promise.reject(new Error("private SSH details")),
+  });
+  const info = await manager.create({ ...options, sessionId: "A", ssh }, true);
+  await manager.ready(info.id);
+  expect(manager.list()).toEqual([]);
+  expect(manager.history()).toMatchObject([
+    { state: "exited", errorCode: "TERMINAL_UNAVAILABLE" },
+  ]);
+  expect(JSON.stringify(manager.record(info.id))).not.toContain(
+    "private SSH details",
+  );
+  await manager.close(info.id);
+  await manager.stop();
+});
+
+it("only reports SSH loss when the last live PTY on that device exits", async () => {
+  const lost: unknown[] = [];
+  const ptys: FakePty[] = [];
+  const manager = new TerminalManager({
+    onSshLost(item): void {
+      lost.push(item);
+    },
+    createPty(): Promise<{ pty: TerminalPty; shell: string }> {
+      const pty = new FakePty();
+      ptys.push(pty);
+      return Promise.resolve({ pty, shell: "ssh" });
+    },
+  });
+  try {
+    for (const sessionId of ["A", "B"])
+      await manager.create({ ...options, sessionId, ssh });
+    for (const listener of ptys[0].exits) listener({ exitCode: 255 });
+    expect(lost).toEqual([]);
+    for (const listener of ptys[1].exits) listener({ exitCode: 255 });
+    expect(lost).toEqual([target]);
+  } finally {
+    await manager.stop();
+  }
 });
