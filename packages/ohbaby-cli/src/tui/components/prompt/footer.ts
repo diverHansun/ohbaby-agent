@@ -37,26 +37,21 @@ export function sameFooterModel(
   );
 }
 
+/** Only a level known to be in effect; the footer omits everything else. */
 export function footerEffort(
   model: UiCurrentModelConfig | null | undefined,
   preference?: UiReasoningConfig | null,
 ): string | undefined {
   const view = model?.reasoning;
-  if (view?.default?.enabled === false || view?.mode === "binary")
+  if (
+    view?.status !== "identified" ||
+    view.mode !== "effort" ||
+    view.default?.enabled === false
+  )
     return undefined;
-  if (view?.status !== "identified") return "unknown";
-  if (view.mode === "none") return "n/a";
-  const resolve = (choice?: UiReasoningConfig | null): string | undefined => {
-    if (!choice) return undefined;
-    if (
-      view.mode === "effort" &&
-      choice.effort &&
-      view.efforts.includes(choice.effort)
-    )
-      return choice.effort;
-    return undefined;
-  };
-  return resolve(preference) ?? resolve(view.default) ?? "unknown";
+  return [preference?.effort, view.default?.effort].find(
+    (effort) => effort !== undefined && view.efforts.includes(effort),
+  );
 }
 
 export function formatFooterRows(input: {

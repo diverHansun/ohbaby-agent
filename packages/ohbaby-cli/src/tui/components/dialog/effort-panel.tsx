@@ -169,7 +169,12 @@ export function EffortPanel({
       {(view === null || view.status === "detecting") && error === null ? (
         <Text dimColor>Loading reasoning options...</Text>
       ) : null}
-      {view?.status === "unknown" ? <Text dimColor>unknown</Text> : null}
+      {view?.status === "unknown" ? (
+        <Text dimColor>
+          Reasoning levels not detected. Save this model again in /connect to
+          retry.
+        </Text>
+      ) : null}
       {view?.default?.enabled === false ? (
         <Text dimColor>
           Thinking is off for this model.

@@ -4234,8 +4234,10 @@ describe("OhbabyTerminalApp", () => {
     await flush();
     app.stdin.write("/effort");
     app.stdin.write("\r");
-    await waitForFrame(app, (frame) => frame.includes("unknown"));
-    expect(app.lastFrame()).not.toContain("No verified reasoning levels");
+    await waitForFrame(app, (frame) =>
+      frame.includes("Reasoning levels not detected."),
+    );
+    expect(app.lastFrame()).not.toContain("unknown-model · unknown");
     app.stdin.write("\r");
     await flush();
     expect(client.updateSessionReasoning).not.toHaveBeenCalled();

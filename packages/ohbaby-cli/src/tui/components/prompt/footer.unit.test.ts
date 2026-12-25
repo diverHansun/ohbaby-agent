@@ -47,7 +47,7 @@ describe("footer current configuration", () => {
     expect(footerEffort(model, null)).toBe("low");
     expect(
       footerEffort({ ...model, reasoning: undefined }, { effort: "high" }),
-    ).toBe("unknown");
+    ).toBeUndefined();
     expect(
       footerEffort(
         {
@@ -56,7 +56,7 @@ describe("footer current configuration", () => {
         },
         { effort: "high" },
       ),
-    ).toBe("n/a");
+    ).toBeUndefined();
     expect(
       footerEffort(
         {
@@ -65,9 +65,11 @@ describe("footer current configuration", () => {
         },
         { effort: "high" },
       ),
-    ).toBe("unknown");
+    ).toBeUndefined();
   });
   it.each([
+    { status: "detecting", efforts: [] },
+    { status: "unknown", efforts: [] },
     {
       status: "identified",
       mode: "effort",
@@ -115,6 +117,6 @@ describe("footer current configuration", () => {
   it("clears missing current session fields instead of inventing values", () => {
     const rows = formatFooterRows({ width: 80 });
     expect(rows[0]).toMatch(/^unknown\s+unknown$/);
-    expect(rows[1]).toMatch(/^unknown · unknown\s+—$/);
+    expect(rows[1]).toMatch(/^unknown\s+—$/);
   });
 });

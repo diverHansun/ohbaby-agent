@@ -20,7 +20,7 @@
 | 状态内容 | 保留 working phrases；reasoning 正文默认隐藏，完成后不留逐段 Thought |
 | 内部消息 | 内部观察 JSON 不应直接占据普通用户时间线；保留必要的可见业务状态 |
 | 历史提示 | Earlier history may be stale 不在 TUI 中提示；内部历史判断与刷新仍需正确 |
-| 底栏 | 已确认两行：会话项目路径＋模式/权限值；模型＋effort 值＋百分比 当前 token/窗口总量。无 effort/Permission/Context 标签、无 session ID；模型/effort 获取不到显示 unknown |
+| 底栏 | 已确认两行：会话项目路径＋模式/权限值；模型＋effort 值＋百分比 当前 token/窗口总量。无 effort/Permission/Context 标签、无 session ID；模型获取不到显示 unknown；effort 没有确定值时不显示（2026-12-25 更新，原为显示 unknown） |
 | Permission | 保留纵向选择，区分发起者、操作、授权范围和按键后果 |
 | Tasks | 保留结构，补完成计数、当前项强调与换行对齐 |
 | 工具内容 | 读取摘要，修改/执行必要详情；短内容完整、长内容预览并按需进入详情 |
