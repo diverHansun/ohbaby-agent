@@ -1,5 +1,7 @@
 # Web 端 SSH 设备菜单和远程目录连接失败
 
+> 本文记录 12 月 23 日的问题和当时的决策。设备列表、添加流程和移除时的凭据处理已按 [12 月 25 日定稿](../../plans/2026-12-24-ssh-sidebar-files-terminal.md#settings-中管理-ssh-设备2026-12-25-定稿)调整。
+
 ## 复现环境
 
 2026 年 12 月 23 日，Mac 上从源码工作区启动 `pnpm --filter ohbaby-cli start serve`，版本为 0.1.25。在 Web 端新建对话，点击 **Local**，选择 `hansun-pi`。也可以从 **Add SSH connection…** 添加主机。进入选择目录的弹窗后，页面显示 `Logged in, but this device couldn't be set up for ohbaby (deploy: MISSING_PACKAGE).`。
