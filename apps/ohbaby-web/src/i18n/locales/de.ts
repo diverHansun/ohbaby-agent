@@ -717,8 +717,13 @@ export const de = {
     "Es sind bereits 16 Terminals geöffnet. Schließe ein nicht mehr benötigtes Terminal und versuche es erneut.",
   "panel.term.processExit": "Prozess mit Code {code} beendet.",
   "panel.term.program": "Ein Programm",
+  "panel.term.switchDevice":
+    "Schließe alle Terminals des Entwurfs, bevor du das Gerät wechselst.",
+  "panel.term.closeRemote":
+    "Beim Schließen dieses Terminals wird möglicherweise ein Programm auf dem Remote-Gerät unterbrochen.",
   "panel.refreshFiles": "Dateien aktualisieren",
   "panel.parentFolder": "Übergeordneter Ordner",
+  "panel.term.recover": "Terminal wiederherstellen",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Zeitüberschreitung",
   "panel.title": "Seitenbereich",
@@ -1220,7 +1225,6 @@ export const de = {
   "ssh.default": "Standard",
   "ssh.denied": "Dein Konto kann diesen Ordner nicht öffnen.",
   "ssh.device": "Gerät",
-  "ssh.disconnect": "Trennen",
   "ssh.disconnected": "Dieser Chat ist getrennt. Setze ihn zuerst fort.",
   "ssh.edit": "SSH-Verbindung bearbeiten",
   "ssh.empty":
@@ -1249,12 +1253,10 @@ export const de = {
     "Verbindung fehlgeschlagen. Überprüfe die Adresse sowie deinen SSH-Schlüssel oder dein Passwort. Wenn du den Host-Schlüssel dieses Geräts geändert hast, überprüfe auch den Eintrag in known_hosts.",
   "ssh.loginTo": "Mit {device} verbinden",
   "ssh.lost": "Die Verbindung zum Gerät wurde unterbrochen.",
-  "ssh.lostLabel": "Gerät: {label}, getrennt",
   "ssh.manifest":
     "Das ohbaby-exec-Manifest fehlt auf dem Computer, auf dem ohbaby läuft, oder ist ungültig.",
   "ssh.mismatch":
     "Dies ist nicht das Gerät, mit dem du zuvor verbunden warst: Der Host-Schlüssel oder das Konto hat sich geändert. Es wurde nichts gesendet.",
-  "ssh.named": "Gerät {label}",
   "ssh.newConnection": "SSH-Verbindung hinzufügen…",
   "ssh.noFolder": "Dieser Ordner existiert nicht auf dem Gerät.",
   "ssh.notDirectory": "Dies ist eine Datei, kein Ordner.",

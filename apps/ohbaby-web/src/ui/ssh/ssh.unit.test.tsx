@@ -10,7 +10,8 @@ import type {
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SshApi } from "../../runtime/index.js";
+import type { SshApi, OhbabyWebRuntime } from "../../runtime/index.js";
+import { useSshConnection } from "./use-ssh-connection.js";
 import { DevicePicker, type DevicePickerState } from "./DevicePicker.js";
 import { RemoteFolderDialog } from "./RemoteFolderDialog.js";
 import { ConnectionsSection } from "../settings/ConnectionsSection.js";
@@ -117,6 +118,60 @@ const BROWSE = {
   draftId: "draft",
   host: "hansun-pi",
 } as const;
+
+it("keeps failed host verification disabled until a user retry is verified", async () => {
+  vi.useFakeTimers();
+  try {
+    let online = false;
+    const ssh = api((request) => {
+      if (request.action === "watch" && request.retry) {
+        online = true;
+        return { kind: "connection", state: "offline", revision: 2 };
+      }
+      return online
+        ? { kind: "connection", state: "online", revision: 3 }
+        : {
+            kind: "connection",
+            state: "unavailable",
+            code: "MISMATCH",
+            revision: 1,
+          };
+    });
+    const runtime = { ssh } as unknown as OhbabyWebRuntime;
+    function Probe(): ReactElement {
+      const state = useSshConnection(runtime, "r1");
+      return (
+        <button
+          onClick={() => {
+            void state.retry();
+          }}
+        >
+          {state.code ?? (state.offline ? "offline" : "online")}
+        </button>
+      );
+    }
+    await mount(<Probe />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(
+      ssh.sent.some((request) => request.action === "watch" && request.retry),
+    ).toBe(false);
+    await click("MISMATCH");
+    expect(ssh.sent.at(-1)).toMatchObject({
+      sessionId: "r1",
+      action: "watch",
+      retry: true,
+    });
+    expect(button("offline")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(button("online")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("choosing a folder on a device", () => {
   it("walks fingerprint, password and folder, then hands over the operation", async () => {
@@ -792,7 +847,7 @@ describe("moving a chat on its device", () => {
     const root = await mount(dialog(true));
     await click("Resume");
     expect(changeRemoteSession).toHaveBeenLastCalledWith({
-      action: "resume",
+      action: "restoreAccess",
       sessionId: "s",
       accessVersion: 3,
     });
@@ -1019,7 +1074,6 @@ describe("device button", () => {
         onLocal={vi.fn()}
         onConnect={vi.fn()}
         onAdd={vi.fn()}
-        onAccess={vi.fn()}
       />,
     );
   const nothing = api(() => ({ kind: "cancelled" }));
@@ -1115,22 +1169,17 @@ describe("device button", () => {
     );
   });
 
-  it.each([
-    [true, "Device: hansun-pi, disconnected", "Resume"],
-    [false, "Device: hansun-pi", "Disconnect"],
-  ])(
-    "offers one action to an SSH chat (disconnected=%s)",
-    async (disconnected, name, action) => {
+  it.each([true, false])(
+    "keeps the device fixed on an existing SSH chat (paused=%s)",
+    async (disconnected) => {
       await show(
         { kind: "session", remote: { label: "hansun-pi", disconnected } },
         nothing,
       );
-      await click(name);
-      expect(
-        [...document.querySelectorAll("[role=menuitem]")].map(
-          (item) => item.textContent,
-        ),
-      ).toEqual([action]);
+      const name = document.querySelector('[aria-label="Device: hansun-pi"]');
+      expect(name?.tagName).toBe("SPAN");
+      expect(name?.textContent).toBe("hansun-pi");
+      expect(name?.hasAttribute("aria-haspopup")).toBe(false);
     },
   );
 });

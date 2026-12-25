@@ -182,7 +182,7 @@ export * from "./shell/index.js";
 export { sshFiles } from "./host/ssh-files.js";
 export { remoteScratchPath } from "./execution/remote/scratch.js";
 export * as Ssh from "./execution/ssh/index.js";
-export { SshWorkspacePage } from "./host/ssh-workspaces.js";
+export { SshWorkspacePage, bindTerminalDraft } from "./host/ssh-workspaces.js";
 export { SshRequestError, parseSshRequest } from "./host/ssh-requests.js";
 export { invalidateSessionTargets } from "./adapters/ui-runtime/session-workspaces.js";
 export * from "./snapshot/index.js";

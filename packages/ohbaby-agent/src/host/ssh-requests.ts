@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { UiSshRequest } from "ohbaby-sdk";
+import {
+  isUiWorkspaceSelection,
+  type UiWorkspaceSelection,
+  type UiSshRequest,
+} from "ohbaby-sdk";
 const id = z.string().min(1).max(2048);
 const operationId = id;
 const sessionId = id;
@@ -26,7 +30,20 @@ const browse = {
   ...login,
 };
 const draft = { ...browse, draftId: id, deviceId: id.optional() };
+const watch = {
+  action: z.literal("watch"),
+  retry: z.literal(true).optional(),
+  revision: z.number().int().nonnegative().safe().optional(),
+};
 const request = z.union([
+  z.object({ ...watch, sessionId }).strict(),
+  z.object({ ...watch, terminalDraftId: id }).strict(),
+  z
+    .object({
+      ...watch,
+      draft: z.custom<UiWorkspaceSelection>(isUiWorkspaceSelection),
+    })
+    .strict(),
   z.object({ action: z.literal("list") }).strict(),
   z
     .object({
@@ -65,7 +82,7 @@ const request = z.union([
     })
     .strict(),
   z.object({ action: z.literal("cancel"), operationId }).strict(),
-  z.object({ action: z.enum(["disconnect", "resume"]), ...edit }).strict(),
+  z.object({ action: z.literal("restoreAccess"), ...edit }).strict(),
   z
     .object({
       action: z.literal("update"),

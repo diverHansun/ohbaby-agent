@@ -137,7 +137,8 @@ it("leaves the New tab alone when another main chat was opened meanwhile", async
     finish(entry);
     await Promise.resolve();
   });
-  expect(kinds()).toEqual(["newTab", "files"]);
+  // The pending side chat and Files both belong to main-a.
+  expect(kinds()).toEqual(["newTab"]);
   expect(panel.state.activeTabId).toBe(id);
   expect(requestFocus).not.toHaveBeenCalled();
   await render("main-a");

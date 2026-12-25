@@ -707,8 +707,13 @@ export const es = {
     "Ya hay 16 terminales abiertos. Cierra uno que no necesites y vuelve a intentarlo.",
   "panel.term.processExit": "El proceso terminó con el código {code}.",
   "panel.term.program": "Un programa",
+  "panel.term.switchDevice":
+    "Cierra todos los terminales del borrador antes de cambiar de dispositivo.",
+  "panel.term.closeRemote":
+    "Cerrar este terminal puede interrumpir un programa en el dispositivo remoto.",
   "panel.refreshFiles": "Actualizar archivos",
   "panel.parentFolder": "Carpeta superior",
+  "panel.term.recover": "Recuperar terminal",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Tiempo agotado",
   "panel.title": "Panel lateral",
@@ -1202,7 +1207,6 @@ export const es = {
   "ssh.default": "Predeterminado",
   "ssh.denied": "Tu cuenta no puede abrir esta carpeta.",
   "ssh.device": "Dispositivo",
-  "ssh.disconnect": "Desconectar",
   "ssh.disconnected": "Este chat está desconectado. Reanúdalo primero.",
   "ssh.edit": "Editar conexión SSH",
   "ssh.empty": "Aquí no hay carpetas. Aun así puedes elegir esta ubicación.",
@@ -1230,12 +1234,10 @@ export const es = {
     "No se pudo conectar. Comprueba la dirección y tu clave SSH o contraseña. Si cambiaste la clave de host de este dispositivo, comprueba también su registro en known_hosts.",
   "ssh.loginTo": "Conectar a {device}",
   "ssh.lost": "Se perdió la conexión con el dispositivo.",
-  "ssh.lostLabel": "Dispositivo: {label}, desconectado",
   "ssh.manifest":
     "Falta el manifiesto de ohbaby-exec o no es válido en el equipo que ejecuta ohbaby.",
   "ssh.mismatch":
     "Este no es el dispositivo al que te conectaste antes: su clave de host o cuenta cambió. No se envió nada.",
-  "ssh.named": "Dispositivo {label}",
   "ssh.newConnection": "Añadir conexión SSH…",
   "ssh.noFolder": "Esta carpeta no existe en el dispositivo.",
   "ssh.notDirectory": "Esto es un archivo, no una carpeta.",

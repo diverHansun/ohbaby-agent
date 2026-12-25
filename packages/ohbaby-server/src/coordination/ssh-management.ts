@@ -1,3 +1,4 @@
+import { SshWatch } from "./ssh-watch.js";
 import { randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import {
@@ -7,6 +8,7 @@ import {
   invalidateSessionTargets,
   Ssh,
   type CoreSession,
+  type VerifiedSshTarget,
 } from "ohbaby-agent";
 import {
   SSH_MANAGEMENT_HEADER,
@@ -63,6 +65,15 @@ export function sshFailure(ctx: Context, error: unknown): Response {
 // clientId. Another page, a transport token or a JSON-RPC client cannot
 // resume a pending authentication prompt or submit an unverified directory.
 export class SshManagement {
+  readonly watch: SshWatch;
+  constructor(
+    private readonly terminalTarget?: (
+      id: string,
+    ) => VerifiedSshTarget | undefined,
+    hasRunningSsh?: (target: VerifiedSshTarget) => boolean,
+  ) {
+    this.watch = new SshWatch(hasRunningSsh);
+  }
   private pages = new Map<string, SshWorkspacePage>();
   issue(): string | undefined {
     if (this.pages.size >= 64) {
@@ -77,8 +88,18 @@ export class SshManagement {
     return key;
   }
   close(): void {
+    this.watch.close();
     for (const page of this.pages.values()) page.close();
     this.pages.clear();
+  }
+  supportsToken(token?: string): boolean {
+    return !!token && this.pages.has(token);
+  }
+  sidebar(
+    context: Context,
+    selection: UiWorkspaceSelection,
+  ): ReturnType<SshWorkspacePage["sidebar"]> {
+    return this.page(context).sidebar(selection, context.req.raw.signal);
   }
   authorized(context: Context): boolean {
     const token = context.req.header(SSH_MANAGEMENT_HEADER);
@@ -119,12 +140,29 @@ export class SshManagement {
           body.status as 400 | 413,
         );
       const input = parseSshRequest(body.value);
+      if (input.action === "watch") {
+        const signal = context.req.raw.signal;
+        const target =
+          "sessionId" in input
+            ? page.sessionTarget(input.sessionId)
+            : "draft" in input
+              ? page.sidebar(input.draft, signal).workspace.target
+              : this.terminalTarget?.(input.terminalDraftId);
+        if (!target)
+          throw new SshRequestError(
+            "SSH_SELECTION_EXPIRED",
+            "No active SSH draft",
+          );
+        const update = await this.watch.watch(
+          target,
+          input.revision,
+          signal,
+          input.retry,
+        );
+        return context.json({ ok: true, ...update });
+      }
       let result: UiSshResult;
-      if (
-        input.action === "disconnect" ||
-        input.action === "resume" ||
-        input.action === "update"
-      ) {
+      if (input.action === "restoreAccess" || input.action === "update") {
         const write = await page.prepareChange(input, context.req.raw.signal);
         const id = input.sessionId;
         const { result: saved, fileGeneration } = await generations.commit(

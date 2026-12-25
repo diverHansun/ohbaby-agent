@@ -679,7 +679,7 @@ it("starts fresh session terminals in separate scratch roots and closes only the
     const scratch = join(root, "home", "sessions", sessionId, "scratch");
     expect(terminal).toMatchObject({ sessionId, directory: scratch });
     const socket = new WebSocket(
-      `${server.url.replace("http:", "ws:")}/v1/terminals/${terminal.id}/attach`,
+      `${server.url.replace("http:", "ws:")}/v1/terminals/${terminal.id}/attach?sessionId=${sessionId}`,
       [
         `ohbaby.bearer.${Buffer.from("test-token").toString("base64url")}`,
         "ohbaby.terminal.v1",
@@ -722,7 +722,7 @@ it("starts fresh session terminals in separate scratch roots and closes only the
   });
   expect(result.status).toBe(200);
   const remaining = (await (
-    await fetch(`${server.url}/v1/terminals`, { headers })
+    await fetch(`${server.url}/v1/terminals?sessionId=second`, { headers })
   ).json()) as { terminals: TerminalInfo[] };
   expect(remaining.terminals.map((t) => t.sessionId)).toEqual(["second"]);
   await expect(

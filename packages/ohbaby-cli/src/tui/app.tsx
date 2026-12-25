@@ -72,6 +72,7 @@ import {
 import { TodoPanel } from "./components/todo-panel.js";
 import { AppShell } from "./layout/app-shell.js";
 import { formatFooterContextUsage } from "./render/usage.js";
+import { footerWorkspace } from "./components/prompt/footer.js";
 import { useFooterModel } from "./use-footer-model.js";
 import { useSubagentState } from "./use-subagent-state.js";
 import { createTuiStore } from "./store/events.js";
@@ -473,8 +474,10 @@ export function OhbabyTerminalApp({
     state.sessions.find((session) => session.id === state.activeSessionId),
   );
   // A new TUI session starts in the launch directory, so show it before one exists.
-  const footerWorkingDirectory =
-    activeSession?.workingDirectory ?? pendingPromptWorkspace;
+  const footerWorkingDirectory = footerWorkspace(
+    activeSession,
+    pendingPromptWorkspace,
+  );
   useEffect(() => {
     if (activeSessionId === null) return;
     setPendingReasoning(null);

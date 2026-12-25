@@ -13,6 +13,7 @@ import {
   fileWorkspaces,
 } from "../../files/generation.js";
 import { dirname } from "node:path";
+import { homedir } from "node:os";
 import { registerGlobalSettingsRoutes } from "../../protocols/web/routes/global-settings.js";
 import type {
   InstanceSettingsReader,
@@ -24,8 +25,11 @@ import {
   REQUEST_DIRECTORY_ENCODING_HEADER,
   REQUEST_DIRECTORY_ENCODING_PERCENT_UTF8,
   REQUEST_DIRECTORY_HEADER,
+  SSH_MANAGEMENT_HEADER,
+  type UiWorkspaceSelection,
   type TerminalCreateRequest,
   type TerminalInfo,
+  type TerminalOwner,
   type UiSessionActiveOwner,
   type UiGlobalSession,
   type UiGlobalSessionPage,
@@ -34,6 +38,10 @@ import {
   type UiBackendClient,
 } from "ohbaby-sdk";
 import {
+  normalizeWorkspaceSelection,
+  bindTerminalDraft,
+  SshRequestError,
+  type RemoteSessionWorkspace,
   assertArchivedRoot,
   assertSessionRoot,
   interactionCleanupFailure,
@@ -93,7 +101,10 @@ import {
 import { isAuthorizedDaemonRequest } from "../../auth/token.js";
 import { isAllowedDaemonHost } from "../../auth/host-check.js";
 import { TerminalError } from "../../terminal/errors.js";
-import { TerminalManager } from "../../terminal/terminal-manager.js";
+import {
+  TerminalManager,
+  type TerminalLocation,
+} from "../../terminal/terminal-manager.js";
 import {
   registerTerminalRoutes,
   createTerminalWebSocketTransport,
@@ -223,9 +234,19 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
   }
   private readonly app = new Hono();
   private readonly shared?: SharedService;
-  private readonly terminalManager = new TerminalManager();
+  // The terminal transport is shared across instances. Resolve a client to
+  // its live view instead of trusting the session ID in its attach URL.
+  private readonly terminalClients = new Map<string, DaemonServerAppHandle>();
+  private readonly terminalManager = new TerminalManager({
+    onSshLost: (target): void => {
+      this.ssh.watch.lost(target);
+    },
+  });
   private readonly externalOpen = new ExternalOpenService();
-  private readonly ssh = new SshManagement();
+  private readonly ssh = new SshManagement(
+    (id) => this.terminalManager.draftTarget(id),
+    (target) => this.terminalManager.hasRunningSsh(target),
+  );
   private readonly fileGenerations = new FileGenerationRegistry();
   // Hold through PTY spawn/termination so permanent deletion cannot race a pending owner.
   private readonly sessionLifecycle = new KeyLockManager();
@@ -289,6 +310,27 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     const localManagement =
       this.options.sessionCatalog && isLoopbackHost(this.options.host);
     const handle: DaemonServerAppHandle = createDaemonServerApp({
+      resolveSidebar: (context, owner) => this.resolveSidebar(context, owner),
+      prepareTerminalDraft: this.options.sessionCatalog
+        ? (context, selection): void => {
+            const id = selection.terminalDraftId;
+            if (!id) return;
+            bindTerminalDraft(selection, {
+              check: (target) => {
+                if (
+                  target &&
+                  (!localManagement || !this.ssh.authorized(context))
+                )
+                  throw new DaemonForbiddenError("Reload the local SSH page");
+                // Another viewer may have closed the last tab before admission.
+                this.terminalManager.assertDraft(id, target, true);
+              },
+              commit: (sessionId, target) => {
+                this.terminalManager.adoptDraft(id, sessionId, target);
+              },
+            });
+          }
+        : undefined,
       checkSshAccess: (context, id) => {
         if (localManagement && this.ssh.authorized(context)) return;
         const catalog = this.options.sessionCatalog;
@@ -322,6 +364,7 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       eventBufferCapacity: this.options.eventBufferCapacity,
       logger: this.options.logger,
       onClientRegistered: (clientId, signal): void => {
+        this.terminalClients.set(clientId, handle);
         this.shared?.registered(
           signal,
           `${scopeKey ?? ""}\u0000${clientId}`,
@@ -331,6 +374,8 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         );
       },
       onClientExpired: (clientId): void => {
+        if (this.terminalClients.get(clientId) === handle)
+          this.terminalClients.delete(clientId);
         this.shared?.expired(`${scopeKey ?? ""}\u0000${clientId}`);
       },
       onStreamConnected: (clientId, signal, announceShutdown): void => {
@@ -482,6 +527,8 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
           "x-ohbaby-directory",
           "x-ohbaby-directory-encoding",
           "x-ohbaby-client-id",
+          SSH_MANAGEMENT_HEADER,
+          "x-ohbaby-files-draft",
         ],
         exposeHeaders: [
           "X-Ohbaby-File-Generation",
@@ -554,11 +601,15 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     const catalog = this.options.sessionCatalog;
     registerTerminalRoutes(this.app, {
       manager: this.terminalManager,
+      authorizedSsh: (token) => this.ssh.supportsToken(token),
+      authorizedOwner: this.authorizedTerminalOwner,
       host: this.options.host,
       authToken: this.options.authToken,
+      resolveDraft: async (context, draft) =>
+        this.terminalDraftLocation(context, draft),
       createForSession: catalog
-        ? (id, size): Promise<TerminalInfo> =>
-            this.createSessionTerminal(catalog, id, size)
+        ? (id, size, context): Promise<TerminalInfo> =>
+            this.createSessionTerminal(catalog, id, size, context)
         : undefined,
     });
     this.app.get("/v1/sessions/:sessionId/active-owner", (context) =>
@@ -1121,10 +1172,152 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     }
   }
 
+  private readonly authorizedTerminalOwner = (
+    clientId: string | undefined,
+    owner: TerminalOwner,
+  ): boolean => {
+    if (!clientId) {
+      // Existing direct local terminal clients have no Web view.
+      if (!owner.sessionId) return false;
+      const session = this.options.sessionCatalog?.get(owner.sessionId);
+      return (
+        !!session &&
+        !session.remoteWorkspace &&
+        !session.parentId &&
+        !session.sideChat
+      );
+    }
+    return (
+      this.terminalClients
+        .get(clientId)
+        ?.hasActiveOwner(clientId, owner.sessionId ?? null) === true
+    );
+  };
+
+  private async resolveSidebar(
+    context: Context,
+    owner: string | UiWorkspaceSelection,
+  ): Promise<{
+    workspaceDirectory: string | null;
+    additionalWorkspaceDirectories: readonly string[];
+    remoteWorkspace?: RemoteSessionWorkspace;
+    check: () => void;
+  }> {
+    const authorized = (): void => {
+      context.req.raw.signal.throwIfAborted();
+      if (
+        (typeof owner === "string" || owner.ssh) &&
+        (!isLoopbackHost(this.options.host) || !this.ssh.authorized(context))
+      )
+        throw new SshRequestError(
+          "SSH_MANAGEMENT_REQUIRED",
+          "Open a trusted local page to access this device",
+        );
+    };
+    authorized();
+    const catalog = this.options.sessionCatalog;
+    let workspace: RemoteSessionWorkspace;
+    let verify: () => void;
+    if (typeof owner === "string") {
+      const current = (): RemoteSessionWorkspace => {
+        const session = catalog?.get(owner);
+        if (
+          !session?.remoteWorkspace ||
+          session.parentId ||
+          session.sideChat ||
+          session.status !== "active"
+        )
+          throw new SshRequestError(
+            "SSH_SELECTION_EXPIRED",
+            "Refresh the session",
+          );
+        if (session.remoteWorkspace.disconnected)
+          throw new SshRequestError(
+            "SSH_DISCONNECTED",
+            "Restore access to this SSH session first",
+          );
+        return session.remoteWorkspace;
+      };
+      workspace = current();
+      verify = (): void => {
+        if (JSON.stringify(current()) !== JSON.stringify(workspace))
+          throw new SshRequestError(
+            "SSH_SELECTION_EXPIRED",
+            "Refresh the session",
+          );
+      };
+    } else if (owner.ssh) {
+      const draft = this.ssh.sidebar(context, owner);
+      workspace = draft.workspace;
+      verify = draft.check;
+    } else {
+      const local = await normalizeWorkspaceSelection(
+        owner,
+        resolveWorkspaceScope,
+        isDefaultDirectory,
+      );
+      authorized();
+      return {
+        workspaceDirectory: local.workspaceDirectory,
+        additionalWorkspaceDirectories: local.additionalWorkspaceDirectories,
+        check: authorized,
+      };
+    }
+    return {
+      workspaceDirectory: workspace.directories[0]?.path ?? null,
+      additionalWorkspaceDirectories: workspace.directories
+        .slice(1)
+        .map((d) => d.path),
+      remoteWorkspace: workspace,
+      check: (): void => {
+        authorized();
+        verify();
+      },
+    };
+  }
+
+  private remoteTerminalLocation(
+    workspace: RemoteSessionWorkspace,
+  ): TerminalLocation {
+    const directory = workspace.directories[0]?.path;
+    if (!directory)
+      throw new TerminalError(
+        "SSH_DIRECTORY_REQUIRED",
+        "Choose a remote workspace first",
+        409,
+      );
+    return {
+      directory,
+      ssh: {
+        target: workspace.target,
+        windows: /^(?:[a-z]:[\\/]|\\\\)/i.test(directory),
+        label: remoteWorkspaceSummary(workspace).label,
+      },
+    };
+  }
+
+  private async terminalDraftLocation(
+    context: Context,
+    draft: UiWorkspaceSelection,
+  ): Promise<TerminalLocation> {
+    if (!draft.ssh) {
+      const local = await normalizeWorkspaceSelection(
+        draft,
+        resolveWorkspaceScope,
+        isDefaultDirectory,
+      );
+      return { directory: local.workspaceDirectory ?? homedir() };
+    }
+    const { workspace, check } = this.ssh.sidebar(context, draft);
+    check();
+    return this.remoteTerminalLocation(workspace);
+  }
+
   private async createSessionTerminal(
     catalog: GlobalSessionCatalog,
     sessionId: string,
     size: TerminalCreateRequest,
+    context: Context,
   ): Promise<TerminalInfo> {
     const active = (id: string): CoreSession => {
       const session = catalog.get(id);
@@ -1139,12 +1332,33 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     return this.sessionLifecycle.exclusive(ownerId, async () => {
       active(sessionId);
       const owner = active(ownerId);
-      if (owner.remoteWorkspace)
-        throw new TerminalError(
-          "SSH_TERMINAL_UNAVAILABLE",
-          "Interactive terminals are unavailable for SSH workspaces",
-          409,
+      if (owner.remoteWorkspace) {
+        if (
+          !this.ssh.authorized(context) ||
+          !this.authorizedTerminalOwner(
+            context.req.header("x-ohbaby-client-id"),
+            { sessionId: ownerId },
+          )
+        )
+          throw new SshRequestError(
+            "SSH_MANAGEMENT_REQUIRED",
+            "Open a local SSH page",
+          );
+        if (owner.remoteWorkspace.disconnected)
+          throw new TerminalError(
+            "SSH_DISCONNECTED",
+            "Restore access to this SSH session first",
+            409,
+          );
+        return this.terminalManager.create(
+          {
+            ...size,
+            sessionId: ownerId,
+            ...this.remoteTerminalLocation(owner.remoteWorkspace),
+          },
+          true,
         );
+      }
       const directory = await prepareExecutionDirectory(
         sessionExecutionTarget(
           ownerId,
@@ -1530,6 +1744,8 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
 
     const transport = createTerminalWebSocketTransport({
       manager: this.terminalManager,
+      authorizedSsh: (token) => this.ssh.supportsToken(token),
+      authorizedOwner: this.authorizedTerminalOwner,
       host: this.options.host,
       authToken: this.options.authToken,
     });

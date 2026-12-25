@@ -2,7 +2,12 @@ import { describe, it, expect, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SshWorkspacePage, verifiedSshSelection } from "./ssh-workspaces.js";
+import {
+  SshWorkspacePage,
+  verifiedSshSelection,
+  bindTerminalDraft,
+  initialWorkspaceAdmission,
+} from "./ssh-workspaces.js";
 import { credentialId } from "../execution/ssh/credentials.js";
 import { parseSshTarget, sshConnections } from "./ssh-connections.js";
 import { parseSshRequest } from "./ssh-requests.js";
@@ -371,11 +376,34 @@ describe("trusted SSH workspace selection", () => {
         signal,
       ),
     ).rejects.toThrow();
+    const panel = page.sidebar(input, signal);
+    expect(panel.workspace.directories[0].path).toBe("/repo");
+    expect(() => fixture().page.sidebar(input, signal)).toThrow();
+    expect(() =>
+      page.sidebar(
+        { ...input, ssh: { ...input.ssh, draftId: "another" } },
+        signal,
+      ),
+    ).toThrow();
     realpath.mockReturnValueOnce("/other");
     await expect(page.authorizeInitial(input, "r", signal)).rejects.toThrow();
     const rejected = await page.authorizeInitial(input, "refused", signal);
     const verified = await page.authorizeInitial(input, "r", signal);
-    verifiedSshSelection(verified)?.commit();
+    const handoff = { check: vi.fn(), commit: vi.fn() };
+    bindTerminalDraft(verified, handoff);
+    const admission = initialWorkspaceAdmission(verified);
+    admission?.check();
+    expect(handoff.check).toHaveBeenCalledWith(panel.workspace.target);
+    expect(handoff.commit).not.toHaveBeenCalled();
+    admission?.commit("created");
+    expect(handoff.commit).toHaveBeenCalledWith(
+      "created",
+      panel.workspace.target,
+    );
+    expect(() => {
+      panel.check();
+    }).toThrow();
+    expect(() => page.sidebar(input, signal)).toThrow();
     expect(() => verifiedSshSelection(rejected)?.check()).toThrow();
     expect(verifiedSshSelection(verified)?.workspace.directories[0].path).toBe(
       "/repo",

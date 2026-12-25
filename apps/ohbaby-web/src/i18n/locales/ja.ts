@@ -686,8 +686,13 @@ export const ja = {
     "ターミナルが 16 個開いています。不要なものを閉じて再試行してください。",
   "panel.term.processExit": "プロセスは終了コード {code} で終了しました。",
   "panel.term.program": "プログラム",
+  "panel.term.switchDevice":
+    "デバイスを切り替える前に下書きのターミナルをすべて閉じてください。",
+  "panel.term.closeRemote":
+    "このターミナルを閉じると、リモートで実行中のプログラムが中断されることがあります。",
   "panel.refreshFiles": "ファイルを更新",
   "panel.parentFolder": "親ディレクトリ",
+  "panel.term.recover": "ターミナルを復元",
   "panel.terminal": "ターミナル",
   "panel.timedOut": "タイムアウト",
   "panel.title": "サイドパネル",
@@ -1180,7 +1185,6 @@ export const ja = {
   "ssh.default": "デフォルト",
   "ssh.denied": "このアカウントではこのフォルダーを開けません。",
   "ssh.device": "デバイス",
-  "ssh.disconnect": "切断",
   "ssh.disconnected": "このチャットは切断されています。先に再開してください。",
   "ssh.edit": "SSH 接続を編集",
   "ssh.empty": "ここにはフォルダーがありませんが、このまま選択できます。",
@@ -1208,12 +1212,10 @@ export const ja = {
     "接続できませんでした。アドレスと SSH 鍵またはパスワードを確認してください。このデバイスのホスト鍵を変更した場合は、known_hosts の記録も確認してください。",
   "ssh.loginTo": "{device} に接続",
   "ssh.lost": "デバイスとの接続が切れました。",
-  "ssh.lostLabel": "デバイス: {label}（切断済み）",
   "ssh.manifest":
     "ohbaby を実行しているコンピューターに ohbaby-exec マニフェストがないか、無効です。",
   "ssh.mismatch":
     "以前接続したデバイスではありません。ホスト鍵またはアカウントが変更されています。データは何も送信されていません。",
-  "ssh.named": "デバイス {label}",
   "ssh.newConnection": "SSH 接続を追加…",
   "ssh.noFolder": "このフォルダーはデバイス上に存在しません。",
   "ssh.notDirectory": "これはフォルダーではなくファイルです。",

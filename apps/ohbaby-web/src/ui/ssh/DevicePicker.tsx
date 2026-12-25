@@ -1,5 +1,5 @@
 import { t } from "../../i18n/index.js";
-import { Check, Laptop, Plug, Plus, Server, Unplug } from "lucide-react";
+import { Check, Laptop, Plus, Server } from "lucide-react";
 import type { UiSshConnection, UiSshTarget } from "ohbaby-sdk";
 import {
   Fragment,
@@ -42,7 +42,6 @@ export function DevicePicker(props: {
   readonly onLocal: () => void;
   readonly onConnect: (connection: UiSshConnection) => void;
   readonly onAdd: (passwordSupported: boolean) => void;
-  readonly onAccess: (action: "disconnect" | "resume") => void;
 }): ReactElement {
   const { device, ssh } = props;
   const [anchor, setAnchor] = useState<MenuAnchor>();
@@ -71,22 +70,16 @@ export function DevicePicker(props: {
     : device.kind === "session" && device.remote
       ? device.remote.label
       : t("ssh.local");
-  const disconnected =
-    device.kind === "session" && device.remote?.disconnected === true;
-  const Icon = disconnected ? Unplug : remote ? Server : Laptop;
-  const className = `ohb-workspace-picker ohb-device-picker${disconnected ? " is-disconnected" : ""}`;
+  const Icon = remote ? Server : Laptop;
+  const className = "ohb-workspace-picker ohb-device-picker";
   const content = (
     <>
       <Icon aria-hidden="true" size={14} />
       <span className="ohb-workspace-picker-name">{label}</span>
-      {disconnected ? (
-        <span className="ohb-device-status">· {t("shell.disconnected")}</span>
-      ) : null}
     </>
   );
-  const name = t(disconnected ? "ssh.lostLabel" : "ssh.label", { label });
-  // Local chats stay on this computer; without management nothing can change.
-  if (!ssh.available || (device.kind === "session" && !remote))
+  const name = t("ssh.label", { label });
+  if (!ssh.available || device.kind === "session")
     return (
       <span
         className={`${className} is-static`}
@@ -114,10 +107,6 @@ export function DevicePicker(props: {
         alignRight: false,
       });
     };
-    if (device.kind === "session") {
-      place();
-      return;
-    }
     // Only reads the host's own files, so the menu waits for it.
     const ticket = ++reading.current;
     setError(undefined);
@@ -178,78 +167,58 @@ export function DevicePicker(props: {
         <Menu
           anchor={anchor}
           className="ohb-device-menu"
-          filterable={
-            device.kind === "draft" && connections.length >= FILTER_FROM
-          }
-          label={
-            device.kind === "draft"
-              ? t("ssh.device")
-              : t("ssh.named", { label })
-          }
+          filterable={connections.length >= FILTER_FROM}
+          label={t("ssh.device")}
           focusSelector="[aria-current='true']"
           triggerRef={buttonRef}
           onClose={close}
         >
-          {device.kind === "session" ? (
-            disconnected ? (
-              item(t("ssh.resume"), Plug, () => {
-                props.onAccess("resume");
-              })
-            ) : (
-              item(t("ssh.disconnect"), Unplug, () => {
-                props.onAccess("disconnect");
-              })
-            )
-          ) : (
-            <>
-              {item(t("ssh.local"), Laptop, props.onLocal, {
-                checked: !remote,
-                pinned: true,
-              })}
-              <div className="ohb-menu-group-label" aria-hidden="true">
-                SSH
-              </div>
-              {error ? (
-                <p className="ohb-menu-empty" role="alert">
-                  {error}
-                </p>
-              ) : null}
-              <div
-                ref={listRef}
-                className="ohb-device-menu-list"
-                role="group"
-                aria-label="SSH"
-              >
-                {connections.map((connection) => (
-                  <Fragment key={connection.id}>
-                    {item(
-                      sshAddress({
-                        host: connection.label,
-                        port: connection.port,
-                      }),
-                      Server,
-                      () => {
-                        props.onConnect(connection);
-                      },
-                      {
-                        // The host writes a chosen target the way it lists one.
-                        checked:
-                          chosen?.host === connection.label &&
-                          chosen.port === connection.port,
-                      },
-                    )}
-                  </Fragment>
-                ))}
-              </div>
-              {item(
-                t("ssh.newConnection"),
-                Plus,
-                () => {
-                  props.onAdd(list?.passwordSupported ?? true);
-                },
-                { pinned: true },
-              )}
-            </>
+          {item(t("ssh.local"), Laptop, props.onLocal, {
+            checked: !remote,
+            pinned: true,
+          })}
+          <div className="ohb-menu-group-label" aria-hidden="true">
+            SSH
+          </div>
+          {error ? (
+            <p className="ohb-menu-empty" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div
+            ref={listRef}
+            className="ohb-device-menu-list"
+            role="group"
+            aria-label="SSH"
+          >
+            {connections.map((connection) => (
+              <Fragment key={connection.id}>
+                {item(
+                  sshAddress({
+                    host: connection.label,
+                    port: connection.port,
+                  }),
+                  Server,
+                  () => {
+                    props.onConnect(connection);
+                  },
+                  {
+                    // The host writes a chosen target the way it lists one.
+                    checked:
+                      chosen?.host === connection.label &&
+                      chosen.port === connection.port,
+                  },
+                )}
+              </Fragment>
+            ))}
+          </div>
+          {item(
+            t("ssh.newConnection"),
+            Plus,
+            () => {
+              props.onAdd(list?.passwordSupported ?? true);
+            },
+            { pinned: true },
           )}
         </Menu>
       ) : null}

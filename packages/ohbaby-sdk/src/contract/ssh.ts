@@ -66,8 +66,19 @@ export type UiSshRequest =
       expectedIds: readonly string[];
       directories: readonly ({ id: string } | { selectionId: string })[];
     } & SessionEdit)
-  | ({ action: "disconnect" | "resume" } & SessionEdit);
+  | ({ action: "restoreAccess" } & SessionEdit)
+  | ({ action: "watch"; revision?: number; retry?: true } & (
+      | { sessionId: string }
+      | { terminalDraftId: string }
+      | { draft: import("./global-sessions.js").UiWorkspaceSelection }
+    ));
 export type UiSshResult =
+  | {
+      kind: "connection";
+      code?: string;
+      state: "idle" | "online" | "offline" | "unavailable";
+      revision: number;
+    }
   | {
       kind: "connections";
       connections: readonly UiSshConnection[];

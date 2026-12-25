@@ -5,12 +5,24 @@ import {
 import { homedir } from "node:os";
 import type {
   UiCurrentModelConfig,
+  UiSession,
   UiPermissionState,
   UiReasoningConfig,
 } from "ohbaby-sdk";
 import { visibleWidth } from "../../render/wrap.js";
 
 const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** A remote session's local storage directory isn't its working directory. */
+export function footerWorkspace(
+  session: Pick<UiSession, "workingDirectory" | "remoteWorkspace"> | undefined,
+  initial?: string,
+): string | undefined {
+  const remote = session?.remoteWorkspace;
+  if (!remote) return session?.workingDirectory ?? initial;
+  const path = remote.directories[0]?.path;
+  return path ? `${remote.label} · ${path}` : remote.label;
+}
 
 export function sameFooterModel(
   a: UiCurrentModelConfig | null | undefined,

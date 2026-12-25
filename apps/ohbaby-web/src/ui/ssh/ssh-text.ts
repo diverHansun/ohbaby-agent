@@ -21,6 +21,10 @@ const BY_CODE: Readonly<Record<string, StaticKey>> = {
   EINVAL: "ssh.absolute",
 };
 
+export function sshFailureText(code: string): string {
+  return t(BY_CODE[code] ?? "ssh.loginFailed");
+}
+
 /** The host lacks its own copy of ohbaby-exec; the device is not at fault. */
 const HOST_PACKAGE: Readonly<Record<string, StaticKey>> = {
   EXEC_MANIFEST_INVALID: "ssh.manifest",

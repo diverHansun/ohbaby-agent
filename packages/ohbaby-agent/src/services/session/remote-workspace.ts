@@ -70,7 +70,7 @@ export function bindInitialRemoteWorkspace(
 
 export type RemoteWorkspaceChange =
   | { readonly directories: readonly (string | RemoteDirectory)[] }
-  | { readonly disconnected: boolean };
+  | { readonly restoreAccess: true };
 
 export function commitRemoteWorkspace(
   sessionId: string,
@@ -86,11 +86,11 @@ export function commitRemoteWorkspace(
     const current = session.remoteWorkspace;
     if (!current || !isDeepStrictEqual(current, expected)) invalidBinding();
     let next: RemoteSessionWorkspace;
-    if ("disconnected" in change) {
-      if (current.disconnected === change.disconnected) return session;
+    if ("restoreAccess" in change) {
+      if (!current.disconnected) invalidBinding();
       next = validateBinding({
         ...current,
-        disconnected: change.disconnected,
+        disconnected: false,
         accessVersion: current.accessVersion + 1,
       });
     } else {

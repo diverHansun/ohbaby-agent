@@ -22,7 +22,7 @@ export function SshResumeDialog(props: {
     setError(undefined);
     try {
       await props.runtime.changeRemoteSession({
-        action: "resume",
+        action: "restoreAccess",
         sessionId: props.sessionId,
         accessVersion: props.remote.accessVersion,
       });

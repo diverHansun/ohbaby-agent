@@ -663,8 +663,13 @@ export const en = {
     "You already have 16 terminals open. Close one you no longer need and try again.",
   "panel.term.processExit": "Process exited with code {code}.",
   "panel.term.program": "A program",
+  "panel.term.switchDevice":
+    "Close all draft terminals before switching devices.",
+  "panel.term.closeRemote":
+    "Closing this terminal may interrupt a program running on the remote device.",
   "panel.refreshFiles": "Refresh files",
   "panel.parentFolder": "Parent directory",
+  "panel.term.recover": "Recover a terminal",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Timed out",
   "panel.title": "Side panel",
@@ -1141,7 +1146,6 @@ export const en = {
   "ssh.default": "Default",
   "ssh.denied": "Your account can't open this folder.",
   "ssh.device": "Device",
-  "ssh.disconnect": "Disconnect",
   "ssh.disconnected": "This chat is disconnected. Resume it first.",
   "ssh.edit": "Edit SSH connection",
   "ssh.empty": "No folders in here. You can still choose it.",
@@ -1168,12 +1172,10 @@ export const en = {
     "Couldn't connect. Check the address and your SSH key or password. If you changed this device's host key, check its record in known_hosts too.",
   "ssh.loginTo": "Connect to {device}",
   "ssh.lost": "The connection to the device was lost.",
-  "ssh.lostLabel": "Device: {label}, disconnected",
   "ssh.manifest":
     "The ohbaby-exec manifest is missing or invalid on the computer running ohbaby.",
   "ssh.mismatch":
     "This isn't the device you connected to before: its host key or account changed. Nothing was sent to it.",
-  "ssh.named": "Device {label}",
   "ssh.newConnection": "Add SSH connection…",
   "ssh.noFolder": "This folder doesn't exist on the device.",
   "ssh.notDirectory": "This is a file, not a folder.",

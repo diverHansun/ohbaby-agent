@@ -51,10 +51,7 @@ const runtime = {
   connections: sshConnections,
 };
 type Start = Extract<UiSshRequest, { action: "test" | "browse" | "login" }>;
-type Edit = Extract<
-  UiSshRequest,
-  { action: "update" | "disconnect" | "resume" }
->;
+type Edit = Extract<UiSshRequest, { action: "update" | "restoreAccess" }>;
 interface Operation {
   id: string;
   kind: Start["action"];
@@ -110,6 +107,48 @@ export function verifiedSshSelection(
 ): VerifiedSelection | undefined {
   if (!input?.ssh) return undefined;
   return verified.get(input) ?? stale();
+}
+
+// Keep the handoff on the same object as the other in-process admission
+// proof. A transport field alone cannot claim a terminal or change its owner.
+interface DraftAdmission {
+  readonly check: () => void;
+  readonly commit: (sessionId: string) => void;
+}
+const admissions = new WeakMap<UiWorkspaceSelection, DraftAdmission>();
+export function bindTerminalDraft(
+  selection: UiWorkspaceSelection,
+  hooks: {
+    check(target?: VerifiedSshTarget): void;
+    commit(sessionId: string, target?: VerifiedSshTarget): void;
+  },
+): void {
+  const target = verifiedSshSelection(selection)?.workspace.target;
+  admissions.set(selection, {
+    check: () => {
+      hooks.check(target);
+    },
+    commit: (id) => {
+      hooks.commit(id, target);
+    },
+  });
+}
+export function initialWorkspaceAdmission(
+  selection?: UiWorkspaceSelection,
+): DraftAdmission | undefined {
+  const remote = verifiedSshSelection(selection);
+  const terminals = selection && admissions.get(selection);
+  if (!terminals) return remote;
+  return {
+    check(): void {
+      remote?.check();
+      terminals.check();
+    },
+    commit(id): void {
+      remote?.commit();
+      terminals.commit(id);
+    },
+  };
 }
 
 /** One instance per trusted page or in-process host. Only leases use the shared pool. */
@@ -273,6 +312,7 @@ export class SshWorkspacePage {
     if (this.closed) stale();
     signal.throwIfAborted();
     const input = parseSshRequest(body);
+    if (input.action === "watch") stale();
     if (
       input.action === "list" ||
       input.action === "save" ||
@@ -493,17 +533,22 @@ export class SshWorkspacePage {
     return { path: current.directory, key: current.key };
   }
 
-  async authorizeInitial(
+  // Side panels may read a page's live selection without consuming the
+  // single-use claim reserved for first prompt admission.
+  private chosen(
     input: UiWorkspaceSelection,
-    requestId: string,
     signal: AbortSignal,
-  ): Promise<UiWorkspaceSelection> {
+    requestId?: string,
+  ): {
+    chosen: Selection[];
+    target: VerifiedSshTarget;
+    check: () => void;
+  } {
     const draft = input.ssh ?? stale();
     if (
       input.workspaceDirectory !== null ||
       input.additionalWorkspaceDirectories.length ||
-      !draft.selections.length ||
-      !requestId
+      !draft.selections.length
     )
       stale();
     const chosen = draft.selections.map(
@@ -524,13 +569,42 @@ export class SshWorkspacePage {
       }
     };
     check();
+    return { chosen, target, check };
+  }
+
+  sessionTarget(id: string): VerifiedSshTarget {
+    const workspace = this.bound(id);
+    if (workspace.disconnected)
+      throw new SshRequestError(
+        "SSH_DISCONNECTED",
+        "Restore access to this SSH session first",
+      );
+    return workspace.target;
+  }
+
+  sidebar(
+    input: UiWorkspaceSelection,
+    signal: AbortSignal,
+  ): Pick<VerifiedSelection, "workspace" | "check"> {
+    const { chosen, target, check } = this.chosen(input, signal);
+    return { workspace: createRemoteWorkspace(target, chosen), check };
+  }
+
+  async authorizeInitial(
+    input: UiWorkspaceSelection,
+    requestId: string,
+    signal: AbortSignal,
+  ): Promise<UiWorkspaceSelection> {
+    if (!requestId) stale();
+    const { chosen, target, check } = this.chosen(input, signal, requestId);
     const dirs: RemoteDirectory[] = [];
     for (const s of chosen) dirs.push(await this.recheck(s, signal));
     check();
     const selection: UiWorkspaceSelection = {
       workspaceDirectory: null,
       additionalWorkspaceDirectories: [],
-      ssh: draft,
+      ssh: input.ssh,
+      ...(input.terminalDraftId && { terminalDraftId: input.terminalDraftId }),
     };
     verified.set(selection, {
       workspace: createRemoteWorkspace(target, dirs),
@@ -574,7 +648,10 @@ export class SshWorkspacePage {
         directories.push(await this.recheck(s, signal));
       }
       change = { directories };
-    } else change = { disconnected: input.action === "disconnect" };
+    } else {
+      if (!current.disconnected) invalidBinding();
+      change = { restoreAccess: true };
+    }
     return async () => {
       signal.throwIfAborted();
       if (this.closed) stale();

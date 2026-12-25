@@ -73,6 +73,8 @@ export type ServerPageKind = Extract<SidePageKind, "terminal" | "sideChat">;
 export type SidePanelTab = {
   readonly [K in SidePageKind]: {
     readonly id: string;
+    /** Files and terminals stay with their draft or primary session. */
+    readonly owner?: string;
     readonly kind: K;
     readonly state: SidePageStates[K];
   };
@@ -139,15 +141,20 @@ export const SIDE_PAGES: {
     descriptionKey: "panel.browseFiles",
     icon: FolderOpen,
     initialState: {},
-    sessionScoped: true,
+    sessionScoped: false,
   },
   terminal: {
     titleKey: "panel.terminal",
     descriptionKey: "panel.run",
     icon: SquareTerminal,
     tabLabel: ({ terminal }) => ({
-      title: terminal.title,
-      detail: `${terminal.directory} · ${terminal.shell}`,
+      title: terminal.remoteLabel
+        ? `${terminal.remoteLabel} · ${terminal.title}`
+        : terminal.title,
+      // The shell is unknown until the terminal has started.
+      detail: [terminal.remoteLabel, terminal.directory, terminal.shell]
+        .filter(Boolean)
+        .join(" · "),
     }),
     sessionScoped: false,
   },

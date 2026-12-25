@@ -329,3 +329,19 @@
     display: inline;
   }
 }
+
+.ohb-device-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ohb-device-page[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.ohb-device-page[aria-disabled="true"] > * {
+  pointer-events: none;
+}

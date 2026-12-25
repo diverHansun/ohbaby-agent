@@ -214,10 +214,7 @@ export class GlobalLayer {
 
   /** Changes an SSH chat's folders or access; the list shows the saved row. */
   async changeRemoteSession(
-    input: Extract<
-      UiSshRequest,
-      { action: "update" | "disconnect" | "resume" }
-    >,
+    input: Extract<UiSshRequest, { action: "update" | "restoreAccess" }>,
   ): Promise<UiGlobalSession> {
     const settle = this.beginWrite();
     try {

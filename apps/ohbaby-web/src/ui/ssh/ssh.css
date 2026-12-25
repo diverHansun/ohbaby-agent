@@ -4,68 +4,6 @@
   max-width: 200px;
 }
 
-/* A long name gives way; the state stays readable. */
-.ohb-device-status {
-  color: var(--text-dim);
-  flex: none;
-  white-space: nowrap;
-}
-
-/* Never narrower than its icon and state; the name takes what is left. */
-.ohb-device-picker.is-disconnected {
-  display: inline-grid;
-  /* The folder and model give way first: the name tells devices apart. */
-  flex: 0 0.4 auto;
-  grid-template-columns: auto minmax(0, max-content) auto;
-  max-width: 320px;
-  min-width: min-content;
-  padding: 0 9px;
-  width: auto;
-}
-
-/* Where a connected device is only an icon, the state still shows. */
-.ohb-device-picker.is-disconnected > span {
-  display: block;
-}
-
-/* With room, the name shows whole. */
-@container composer (min-width: 680px) {
-  .ohb-device-picker.is-disconnected {
-    flex-shrink: 0;
-  }
-}
-
-/* Too narrow for one line: the device takes its own above the controls. */
-@container composer (max-width: 445px) {
-  .ohb-composer-bar:has(> .is-disconnected) {
-    flex-wrap: wrap;
-  }
-
-  .ohb-composer-bar:has(> .ohb-model-button)
-    > .ohb-device-picker.is-disconnected {
-    flex: 0 0 100%;
-    grid-column: 1 / -1;
-    max-width: 100%;
-    order: -1;
-    padding: 0 9px;
-  }
-}
-
-/* On a phone the model name shrinks, so the controls stay on one line. */
-@media (max-width: 639px) {
-  @container composer (max-width: 445px) {
-    .ohb-composer-bar:has(> .is-disconnected) > .ohb-composer-bar-spacer {
-      display: none;
-    }
-
-    .ohb-composer-bar:has(> .is-disconnected) > .ohb-model-button {
-      flex: 1 1 0;
-      margin-left: auto;
-      max-width: max-content;
-    }
-  }
-}
-
 .ohb-workspace-picker.is-static:hover {
   background: transparent;
   color: var(--text-muted);

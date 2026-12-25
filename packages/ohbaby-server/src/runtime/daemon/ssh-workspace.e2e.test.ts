@@ -1,3 +1,5 @@
+import * as sshPty from "../../terminal/ssh-pty.js";
+import { getDatabase } from "../../../../ohbaby-agent/src/services/database/index.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -16,6 +18,7 @@ import {
   Ssh,
 } from "ohbaby-agent";
 import {
+  FILE_DRAFT_HEADER,
   SSH_MANAGEMENT_HEADER,
   type UiSshRequest,
   type UiSshResult,
@@ -182,22 +185,81 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
     if (choice.kind !== "selection")
       throw new Error("Expected verified directory");
     expect(readRemoteWorkspace(sessionId)).toBeUndefined();
+    const registered = await post("clients", {
+      clientId: "http-test",
+      startupIntent: { kind: "new" },
+    });
+    expect(registered.ok).toBe(true);
+    const binding = (await registered.json()) as {
+      runtimeEpoch: string;
+      bindingGeneration: number;
+    };
+    const params = new URLSearchParams({
+      runtimeEpoch: binding.runtimeEpoch,
+      bindingGeneration: String(binding.bindingGeneration),
+    });
+    // A registered Web view needs SSH management authority only for remote files.
+    const scopeWithoutSshToken = (selection: unknown): Promise<Response> =>
+      fetch(
+        server.url + "/v1/sessions/draft/files/scope?" + params.toString(),
+        {
+          headers: {
+            authorization: daemonAuthHeader(authToken),
+            "x-ohbaby-client-id": "http-test",
+            "x-ohbaby-directory": workdir,
+            [FILE_DRAFT_HEADER]: encodeURIComponent(JSON.stringify(selection)),
+          },
+        },
+      );
     expect(
       (
-        await post("clients", {
-          clientId: "http-test",
-          startupIntent: { kind: "new" },
+        await scopeWithoutSshToken({
+          workspaceDirectory: null,
+          additionalWorkspaceDirectories: [],
         })
-      ).ok,
-    ).toBe(true);
+      ).status,
+    ).toBe(200);
+    const draft = {
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+      ssh: { draftId, selections: [choice.selectionId] },
+    };
+    const opening = vi
+      .spyOn(sshPty, "startSshTerminal")
+      .mockImplementation(async (_session, _ssh, _size, signal) => {
+        await new Promise<void>((_resolve, reject) => {
+          const cancel = (): void => {
+            reject(new Ssh.SshLoginError("login", "CANCELLED"));
+          };
+          if (signal.aborted) cancel();
+          else signal.addEventListener("abort", cancel, { once: true });
+        });
+      });
+    expect(await (await scopeWithoutSshToken(draft)).json()).toMatchObject({
+      ok: false,
+      error: { code: "SSH_MANAGEMENT_REQUIRED" },
+    });
+    const pending = await post("terminals", { draft, rows: 24, cols: 80 });
+    const { terminal: tab } = (await pending.json()) as {
+      terminal: { id: string; draftId: string; state: string };
+    };
+    expect(pending.status).toBe(201);
+    expect(tab).toMatchObject({
+      state: "starting",
+      shell: "ssh",
+      directory,
+      remoteLabel: listing.label,
+    });
+    expect(tab.draftId).toBeTruthy();
+    expect(await ssh({ action: "watch", draft })).toMatchObject({
+      kind: "connection",
+      state: "idle",
+    });
+    expect(readRemoteWorkspace(sessionId)).toBeUndefined();
     const first = await post("prompts", {
       text: "Where are we?",
       clientRequestId: "first-send",
-      initialWorkspaces: {
-        workspaceDirectory: null,
-        additionalWorkspaceDirectories: [],
-        ssh: { draftId, selections: [choice.selectionId] },
-      },
+      initialWorkspaces: { ...draft, terminalDraftId: tab.draftId },
     });
     const receipt = (await first.json()) as {
       promptId: string;
@@ -207,6 +269,19 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
     };
     expect(first.status, JSON.stringify(receipt)).toBe(202);
     expect(receipt.sessionId).toBe(sessionId);
+    const scoped = async (owner: string): Promise<Response> =>
+      fetch(server.url + "/v1/terminals?" + owner, {
+        headers: {
+          authorization: daemonAuthHeader(authToken),
+          [SSH_MANAGEMENT_HEADER]: sshManagementToken,
+          "x-ohbaby-client-id": "http-test",
+        },
+      });
+    expect(await (await scoped("sessionId=" + sessionId)).json()).toMatchObject(
+      { terminals: [{ id: tab.id, sessionId, state: "starting" }] },
+    );
+    expect((await scoped("draftId=" + tab.draftId)).status).toBe(409);
+    await expect.poll(() => opening.mock.calls.length).toBe(1);
     const directories = [{ id: "w1", path: directory }];
     expect(readRemoteWorkspace(sessionId)).toMatchObject({
       target: {
@@ -248,16 +323,20 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
     const files = await read("sessions/" + sessionId + "/files/scope");
     expect(await files.json()).toMatchObject({
       ok: false,
-      error: { code: "PERMISSION_SCOPE_CHANGED" },
+      error: { code: "SSH_MANAGEMENT_REQUIRED" },
     });
     const move = await post("sessions/" + sessionId + "/workspace", {
       workspaceDirectory: null,
     });
     expect(move.status).toBe(409);
-    const terminal = await post("terminals", { sessionId, rows: 24, cols: 80 });
-    expect(terminal.status).toBe(409);
+    const terminal = await post(
+      "terminals",
+      { sessionId, rows: 24, cols: 80 },
+      "invalid",
+    );
+    expect(terminal.status).toBe(403);
     expect(await terminal.json()).toMatchObject({
-      error: { code: "SSH_TERMINAL_UNAVAILABLE" },
+      error: { code: "SSH_MANAGEMENT_REQUIRED" },
     });
     query.set("clientRequestId", "first-send");
     expect(await (await read("prompts/receipt")).json()).toMatchObject({
@@ -280,21 +359,25 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
         updatedAt: expect.any(Number) as unknown,
       },
     ]);
-    const disconnected = await ssh({
-      action: "disconnect",
-      sessionId,
-      accessVersion: 0,
-    });
-    expect(disconnected).toMatchObject({
-      kind: "session",
-      session: {
-        remoteWorkspace: { directories, disconnected: true, accessVersion: 1 },
-      },
-    });
+    for (const action of ["disconnect", "resume"]) {
+      expect(
+        (await post("ssh", { action, sessionId, accessVersion: 0 })).status,
+      ).toBe(400);
+    }
     expect(updates[0]).toBe(false);
-    expect(updates.at(-1)).toBe(true);
+    const workspace = readRemoteWorkspace(sessionId);
+    expect(workspace?.disconnected).toBe(false);
+    getDatabase()
+      .prepare("UPDATE session SET remote_workspace=? WHERE id=?")
+      .run(
+        JSON.stringify({ ...workspace, disconnected: true, accessVersion: 1 }),
+        sessionId,
+      );
+    expect(
+      (await post("terminals", { sessionId, rows: 24, cols: 80 })).status,
+    ).toBe(409);
     const stale = await post("ssh", {
-      action: "resume",
+      action: "restoreAccess",
       sessionId,
       accessVersion: 0,
     });
@@ -305,7 +388,7 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
     });
     expect(readRemoteWorkspace(sessionId)?.disconnected).toBe(true);
     const resumed = await ssh({
-      action: "resume",
+      action: "restoreAccess",
       sessionId,
       accessVersion: 1,
     });
@@ -343,16 +426,16 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
       directories: [],
       nextId: 2,
     });
-    const changes = [disconnected, resumed, cleared];
+    const changes = [resumed, cleared];
     const generations = changes.map((change) => {
       if (change.kind !== "session" || !change.session.fileGeneration)
         throw new Error("Missing Files generation");
       return change.session.fileGeneration;
     });
-    expect(new Set(generations).size).toBe(3);
+    expect(new Set(generations).size).toBe(2);
     expect(JSON.stringify(changes)).not.toContain(identity.fingerprint);
-    expect(acquire).toHaveBeenCalledTimes(3);
-    expect(release).toHaveBeenCalledTimes(3);
+    expect(acquire).toHaveBeenCalledTimes(4);
+    expect(release).toHaveBeenCalledTimes(4);
   } finally {
     unsubscribe();
     invalidateSessionTargets(sessionId);

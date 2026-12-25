@@ -377,3 +377,112 @@ it.each([
     expect(runtime.draft.getSnapshot().remote).toEqual(next);
   },
 );
+
+it("keeps the SSH confirmation for first send and transfers a terminal registered during submission", async () => {
+  const { runtime, prompts, ssh } = await start();
+  await runtime.saveRemoteDraft(draft());
+  const panels = runtime.draftPanels;
+  if (!panels) throw new Error("missing draft panels");
+  const key = panels.snapshot().key;
+  const adopt = vi.fn();
+  panels.onTransfer(adopt);
+  const command = await runtime.withPanelDraft?.(async (selection) =>
+    Promise.resolve(selection),
+  );
+  expect(command?.ssh?.selections).toEqual(["first-0", "first-1"]);
+  expect(ssh).toEqual([]);
+  let registered!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    registered = resolve;
+  });
+  const registering = panels.register(async () => {
+    await waiting;
+    return {
+      id: "t1",
+      draftId: "open-1",
+      directory: "/srv/app",
+      title: "shell",
+      shell: "bash",
+      remoteLabel: "pi",
+      createdAt: 0,
+      state: "starting",
+    };
+  });
+  const pending = runtime.submitPrompt("first", {
+    clientRequestId: "test-first",
+  });
+  await expect(runtime.useLocalDraft()).rejects.toThrow(/terminal/i);
+  expect(prompts).toHaveLength(0);
+  registered();
+  await registering;
+  const receipt = await pending;
+  expect(prompts[0].body.initialWorkspaces).toMatchObject({
+    terminalDraftId: "open-1",
+    ssh: { selections: ["first-0", "first-1"] },
+  });
+  expect(adopt).toHaveBeenCalledWith(key, receipt.sessionId);
+  expect(panels.snapshot().id).toBeUndefined();
+  expect(panels.snapshot().key).not.toBe(key);
+});
+
+it("only transfers the submitted local draft when another chat starts before its receipt", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { runtime, prompts } = await start({
+    wait: (action) => (action === "submit" ? held : undefined),
+  });
+  const panels = runtime.draftPanels;
+  if (!panels) throw new Error("missing panels");
+  const adopt = vi.fn();
+  panels.onTransfer(adopt);
+  const previous = panels.snapshot().key;
+  const pending = runtime.submitPrompt("first");
+  await vi.waitFor(() => {
+    expect(prompts).toHaveLength(1);
+  });
+  await runtime.openDraft("/a");
+  const next = panels.snapshot().key;
+  expect(next).not.toBe(previous);
+  panels.sent("later");
+  release();
+  const oldReceipt = await pending;
+  expect(panels.snapshot().key).toBe(next);
+  expect(adopt).toHaveBeenCalledWith(previous, oldReceipt.sessionId);
+  panels.accepted("later", "second");
+  expect(adopt).toHaveBeenCalledWith(next, "second");
+});
+
+it("blocks changing a draft device until the last terminal is closed", async () => {
+  const { runtime } = await start();
+  await runtime.saveRemoteDraft(draft());
+  const panels = runtime.draftPanels;
+  if (!panels) throw new Error("missing draft panels");
+  await panels.register(async () =>
+    Promise.resolve({
+      id: "ta",
+      draftId: "d1",
+      directory: "/srv/app",
+      title: "t",
+      shell: "bash",
+      state: "running",
+      createdAt: 0,
+    }),
+  );
+  await expect(runtime.openDraft(null)).rejects.toThrow(/terminal/i);
+  await expect(
+    runtime.saveRemoteDraft({ ...draft(), deviceId: "other" }, "new"),
+  ).rejects.toThrow(/terminal/i);
+  await expect(
+    runtime.saveRemoteDraft({ ...draft(), target: { ...TARGET, port: 2222 } }),
+  ).rejects.toThrow(/terminal/i);
+  await runtime.saveRemoteDraft({
+    ...draft(),
+    folders: [...draft().folders].reverse(),
+  });
+  expect(panels.snapshot().id).toBe("d1");
+  panels.released("d1");
+  await runtime.useLocalDraft();
+  expect(runtime.draft.getSnapshot().remote).toBeUndefined();
+});

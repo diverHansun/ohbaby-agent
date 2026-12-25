@@ -50,6 +50,7 @@ export function useSshDialogs(
   runtime: OhbabyWebRuntime,
   remote: RemoteDraft | undefined,
   onPasswordUnsaved: () => void,
+  onDraftLogin?: () => void,
 ): SshDialogs {
   const { ssh } = runtime;
   const [open, setOpen] = useState<Open>();
@@ -98,6 +99,7 @@ export function useSshDialogs(
           try {
             // Confirming the folders also clears the login request.
             await runtime.confirmRemoteDraft(result.operationId);
+            onDraftLogin?.();
           } catch (error) {
             ssh.release(result.operationId);
             throw error;

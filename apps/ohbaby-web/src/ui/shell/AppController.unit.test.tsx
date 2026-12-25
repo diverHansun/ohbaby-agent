@@ -767,8 +767,8 @@ it("moves a disconnected SSH chat between its folders without contacting the dev
   expect(request).not.toHaveBeenCalled();
 });
 
-it.each(["the chat", "the device menu", "elsewhere"])(
-  "asks to resume again only for a new call, once resumed from %s",
+it.each(["the chat", "elsewhere"])(
+  "allows a legacy paused chat to restore access once from %s",
   async (entry) => {
     const runtime = createMockRuntime("ssh");
     const container = mount(runtime);
@@ -819,30 +819,16 @@ it.each(["the chat", "the device menu", "elsewhere"])(
       });
       await settle();
     };
-    const choose = (device: string, action: string): void => {
-      act(() => {
-        button(container, device).click();
-      });
-      act(() => {
-        [...document.querySelectorAll<HTMLElement>("[role=menuitem]")]
-          .find((item) => item.textContent === action)
-          ?.click();
-      });
-    };
-
     refuse("call-1");
     expect(prompt()?.textContent).toContain("Resume");
     if (entry === "the chat")
       act(() => {
         prompt()?.querySelector("button")?.click();
       });
-    else if (entry === "the device menu")
-      // The chat has a Resume of its own, so look in the menu only.
-      choose("Device: hansun-pi, disconnected", "Resume");
     else
       await act(async () => {
         await runtime.changeRemoteSession({
-          action: "resume",
+          action: "restoreAccess",
           sessionId: "ssh_2",
           accessVersion: 1,
         });
@@ -850,11 +836,6 @@ it.each(["the chat", "the device menu", "elsewhere"])(
     await disconnected(false);
     expect(prompt()).toBeNull();
 
-    choose("Device: hansun-pi", "Disconnect");
-    await disconnected(true);
-    expect(prompt()).toBeNull();
-
-    refuse("call-2");
-    expect(prompt()?.textContent).toContain("Resume");
+    expect(container.querySelector(".ohb-device-picker")?.tagName).toBe("SPAN");
   },
 );

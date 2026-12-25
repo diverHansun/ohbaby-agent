@@ -185,10 +185,8 @@ it("rejects stale edits, legacy moves and local reuse without recycling revoked 
 });
 
 it("switches authorized directories while disconnected and rejects a new one", async () => {
-  const { id } = await manager.create(host, { remoteWorkspace: initial });
-  const off = (await commitRemoteWorkspace(id, initial, { disconnected: true }))
-    .remoteWorkspace;
-  if (!off) throw new Error("Missing binding");
+  const off = { ...initial, disconnected: true, accessVersion: 1 };
+  const { id } = await manager.create(host, { remoteWorkspace: off });
   const moved = (
     await commitRemoteWorkspace(id, off, { directories: ["w2", "w1"] })
   ).remoteWorkspace;
@@ -206,10 +204,8 @@ it("switches authorized directories while disconnected and rejects a new one", a
 });
 
 it("keeps disconnect version, device and numbering through restart, fork and archive", async () => {
-  const { id } = await manager.create(host, { remoteWorkspace: initial });
-  const off = (await commitRemoteWorkspace(id, initial, { disconnected: true }))
-    .remoteWorkspace;
-  if (!off) throw new Error("Missing SSH binding");
+  const off = { ...initial, disconnected: true, accessVersion: 1 };
+  const { id } = await manager.create(host, { remoteWorkspace: off });
   expect(off).toEqual({ ...initial, accessVersion: 1, disconnected: true });
   await expect(
     commitRemoteWorkspace(id, off, { directories: [api] }),
@@ -237,7 +233,7 @@ it("keeps disconnect version, device and numbering through restart, fork and arc
   expect(
     (await manager.create(host, { parentId: id })).remoteWorkspace,
   ).toBeUndefined();
-  await commitRemoteWorkspace(fork, off, { disconnected: false });
+  await commitRemoteWorkspace(fork, off, { restoreAccess: true });
   await manager.update(id, { status: "archived" });
   expect(listRemoteGroups().map((g) => g.sessionId)).toEqual([fork]);
   closeDatabase();

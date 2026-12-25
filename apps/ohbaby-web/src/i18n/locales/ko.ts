@@ -670,8 +670,13 @@ export const ko = {
     "터미널이 16개 열려 있습니다. 사용하지 않는 터미널을 닫은 후 다시 시도하세요.",
   "panel.term.processExit": "프로세스가 코드 {code}로 종료되었습니다.",
   "panel.term.program": "프로그램",
+  "panel.term.switchDevice":
+    "기기를 전환하기 전에 초안의 터미널을 모두 닫으세요.",
+  "panel.term.closeRemote":
+    "이 터미널을 닫으면 원격 기기에서 실행 중인 프로그램이 중단될 수 있습니다.",
   "panel.refreshFiles": "파일 새로고침",
   "panel.parentFolder": "상위 폴더",
+  "panel.term.recover": "터미널 복구",
   "panel.terminal": "터미널",
   "panel.timedOut": "시간 초과",
   "panel.title": "사이드 패널",
@@ -1151,7 +1156,6 @@ export const ko = {
   "ssh.default": "기본값",
   "ssh.denied": "내 계정으로 이 폴더를 열 수 없습니다.",
   "ssh.device": "기기",
-  "ssh.disconnect": "연결 끊기",
   "ssh.disconnected": "이 채팅의 연결이 끊어졌습니다. 먼저 재개하세요.",
   "ssh.edit": "SSH 연결 편집",
   "ssh.empty": "여기에 폴더가 없지만 이 위치를 선택할 수 있습니다.",
@@ -1179,12 +1183,10 @@ export const ko = {
     "연결할 수 없습니다. 주소와 SSH 키 또는 비밀번호를 확인하세요. 이 기기의 호스트 키를 변경했다면 known_hosts의 기록도 함께 확인하세요.",
   "ssh.loginTo": "{device}에 연결",
   "ssh.lost": "기기와의 연결이 끊어졌습니다.",
-  "ssh.lostLabel": "기기: {label}, 연결 끊김",
   "ssh.manifest":
     "ohbaby를 실행 중인 컴퓨터에 ohbaby-exec 매니페스트가 없거나 유효하지 않습니다.",
   "ssh.mismatch":
     "이전에 연결한 기기가 아닙니다. 호스트 키 또는 계정이 변경되었습니다. 아무 데이터도 전송되지 않았습니다.",
-  "ssh.named": "기기 {label}",
   "ssh.newConnection": "SSH 연결 추가…",
   "ssh.noFolder": "이 폴더는 기기에 존재하지 않습니다.",
   "ssh.notDirectory": "이것은 폴더가 아니라 파일입니다.",

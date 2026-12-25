@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { UiCurrentModelConfig } from "ohbaby-sdk";
-import { footerEffort, formatFooterRows } from "./footer.js";
+import { footerEffort, footerWorkspace, formatFooterRows } from "./footer.js";
 import { visibleWidth } from "../../render/wrap.js";
 
 const model: UiCurrentModelConfig = {
@@ -22,6 +22,25 @@ const model: UiCurrentModelConfig = {
 };
 
 describe("footer current configuration", () => {
+  it("shows the SSH device and its own main directory on resume", () => {
+    expect(footerWorkspace(undefined, "/launch")).toBe("/launch");
+    expect(footerWorkspace({ workingDirectory: "/project" })).toBe("/project");
+    const remoteWorkspace = {
+      label: "desktop",
+      disconnected: false,
+      accessVersion: 1,
+      directories: [{ id: "main", groupId: "g", path: "C:\\Work" }],
+    };
+    expect(
+      footerWorkspace({ workingDirectory: "/local", remoteWorkspace }),
+    ).toBe("desktop · C:\\Work");
+    expect(
+      footerWorkspace({
+        workingDirectory: "/local",
+        remoteWorkspace: { ...remoteWorkspace, directories: [] },
+      }),
+    ).toBe("desktop");
+  });
   it("uses compatible effort or confirmed default and never guesses capability", () => {
     expect(footerEffort(model, { effort: "high" })).toBe("high");
     expect(footerEffort(model, { effort: "obsolete" })).toBe("low");

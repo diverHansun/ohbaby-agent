@@ -614,3 +614,52 @@ it("offers Background tasks only while the chat has some, hiding its tab without
   render("root", []);
   expect(element.querySelectorAll('[role="tab"]')).toHaveLength(2);
 });
+
+it("keeps files, terminal selection and late replies with the originating chat", () => {
+  const { render } = mount("a");
+  const terminal = {
+    id: "ta",
+    sessionId: "a",
+    directory: "/repo",
+    title: "shell",
+    shell: "bash",
+    createdAt: 1,
+    state: "running" as const,
+  };
+  act(() => {
+    controls?.openPage("files", {
+      preview: { root: "workspace", path: "a.md" },
+    });
+    controls?.openPage("terminal", { terminal });
+  });
+  const previous = controls;
+  const selected = controls?.state.activeTabId;
+  render("b");
+  expect(controls?.state.tabs).toEqual([]);
+  act(() => {
+    controls?.openPage("files", {
+      preview: { root: "workspace", path: "b.md" },
+    });
+  });
+  const b = controls?.state;
+  act(() => {
+    previous?.addTabs(
+      "terminal",
+      [{ terminal: { ...terminal, id: "late" } }],
+      (a, b) => a.terminal.id === b.terminal.id,
+      true,
+    );
+  });
+  expect(controls?.state.tabs).toEqual(b?.tabs);
+  expect(controls?.state.activeTabId).toBe(b?.activeTabId);
+  render("a");
+  expect(controls?.state.tabs.map((tab) => tab.kind)).toEqual([
+    "files",
+    "terminal",
+    "terminal",
+  ]);
+  expect(controls?.state.tabs[0].state).toMatchObject({
+    preview: { path: "a.md" },
+  });
+  expect(controls?.state.activeTabId).toBe(selected);
+});

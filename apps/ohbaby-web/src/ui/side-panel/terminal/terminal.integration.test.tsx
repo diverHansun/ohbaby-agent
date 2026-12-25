@@ -8,6 +8,7 @@ import {
 } from "ohbaby-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalApi } from "../../../api/daemon/terminals.js";
+import { DraftPanels } from "../../../runtime/draft-panels.js";
 import { ConfirmDialog } from "../../shared/ConfirmDialog.js";
 import { SidePanel } from "../SidePanel.js";
 import { useSidePanel } from "../use-side-panel.js";
@@ -202,6 +203,7 @@ function mount(node: ReactElement): {
 
 function Panel(props: {
   readonly api: TerminalApi;
+  readonly draft?: DraftPanels;
   readonly open?: boolean;
   readonly directory?: string | null;
   readonly onError?: (error: unknown) => void;
@@ -210,6 +212,7 @@ function Panel(props: {
   const panel = useSidePanel(undefined);
   const terminals = useTerminalTabs({
     api: props.api,
+    draft: props.draft,
     panel,
     directory: () => props.directory ?? null,
     onError: props.onError ?? ((): void => undefined),
@@ -311,6 +314,64 @@ beforeEach(() => {
 });
 
 describe("terminal tabs", () => {
+  it("restores explicit SSH usernames only for a matching device", async () => {
+    const remote = info("t2", {
+      draftId: "old-ssh",
+      remoteLabel: "pi",
+      deviceId: "ssh-1",
+      target: { host: "pi", user: "alex" },
+    });
+    const api = fakeApi([remote]);
+    api.listDrafts = (): Promise<readonly TerminalInfo[]> =>
+      Promise.resolve([remote]);
+    const draft = new DraftPanels();
+    sessionStorage.setItem("ohbaby:draft-terminal:new", "old-ssh");
+    const saved = {
+      label: "pi",
+      draftId: "draft",
+      deviceId: "ssh-1",
+      target: { host: "alex@pi" },
+      folders: [{ directory: "/srv" }],
+    };
+    await draft.restore(api, saved);
+    expect(draft.snapshot().id).toBe("old-ssh");
+    const mismatch = new DraftPanels();
+    await mismatch.restore(api, { ...saved, deviceId: "ssh-2" });
+    expect(mismatch.snapshot().id).toBeUndefined();
+  });
+  it("never attaches a remembered SSH terminal to a local draft", async () => {
+    const remote = info("t2", {
+      draftId: "old-ssh",
+      remoteLabel: "pi",
+      deviceId: "ssh-1",
+      target: { host: "pi" },
+    });
+    const api = fakeApi([remote]);
+    api.listDrafts = (): Promise<readonly TerminalInfo[]> =>
+      Promise.resolve([remote]);
+    const draft = new DraftPanels();
+    sessionStorage.setItem("ohbaby:draft-terminal:new", "old-ssh");
+    await draft.restore(api);
+    expect(draft.snapshot().id).toBeUndefined();
+    mount(<Panel api={api} draft={draft} />);
+    await settle();
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.sockets).toHaveLength(0);
+  });
+  it("releases a remembered draft whose only terminals ended before reload", async () => {
+    const draft = new DraftPanels();
+    const previous = info("t1", { draftId: "old", state: "exited" });
+    await draft.register(() => Promise.resolve(previous));
+    const api = fakeApi([previous]);
+    const { element } = mount(<Panel api={api} draft={draft} />);
+    await settle();
+    expect(api.list).toHaveBeenCalledWith({ draftId: "old" });
+    expect(tabs(element)).toBe("");
+    expect(draft.snapshot().id).toBeUndefined();
+    expect(() => {
+      draft.changeDevice();
+    }).not.toThrow();
+  });
   it("preserves the chat input focus when sync restores the first terminal into an open panel", async () => {
     const terminals: TerminalInfo[] = [];
     const api = fakeApi(terminals);
@@ -666,6 +727,12 @@ describe("terminal view", () => {
     const { api, surface } = view();
     await settle();
     const socket = api.sockets[0];
+    surface.typed("ignored until the terminal is ready");
+    expect(socket.sent).toEqual([]);
+    socket.receive({ type: "snapshot", data: "SNAP", cols: 80, rows: 24 });
+    surface.flush();
+    surface.flush();
+    socket.sent.length = 0;
     const paste = "x".repeat(200_000);
     surface.typed(paste);
     const sent = socket.sent as { type: string; data: string }[];
@@ -714,4 +781,40 @@ describe("terminal view", () => {
     });
     expect(api.sockets).toHaveLength(1);
   });
+});
+
+it("attaches to the owning SSH session, freezes input and writes one disconnect line", async () => {
+  const api = fakeApi();
+  const connect = vi.spyOn(api, "connect");
+  const onExit = vi.fn();
+  const surface = fakeSurface();
+  const terminal = info("t1", { sessionId: "root-1", remoteLabel: "pi" });
+  const view = (disabled: boolean): ReactElement => (
+    <TerminalPage
+      api={api}
+      disabled={disabled}
+      createSurface={surface.create}
+      state={{ terminal }}
+      onExit={onExit}
+      onMissing={vi.fn()}
+    />
+  );
+  const { render } = mount(view(false));
+  await settle();
+  expect(connect).toHaveBeenCalledWith("t1", { sessionId: "root-1" });
+  const socket = api.sockets[0];
+  socket.receive({ type: "snapshot", cols: 80, rows: 24, data: "shell" });
+  const before = socket.sent.length;
+  render(view(true));
+  surface.typed("whoami");
+  expect(socket.sent).toHaveLength(before);
+  socket.receive({ type: "exit", exitCode: 255, disconnected: true });
+  socket.receive({ type: "exit", exitCode: 255, disconnected: true });
+  expect(surface.writes.join("")).toContain("shell");
+  expect(surface.writes.join("").split("[Connection closed]")).toHaveLength(2);
+  expect(onExit).toHaveBeenCalledTimes(1);
+  render(view(false));
+  surface.typed("date");
+  expect(socket.sent).toHaveLength(before);
+  expect(api.sockets).toHaveLength(1);
 });

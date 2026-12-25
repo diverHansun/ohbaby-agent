@@ -726,10 +726,7 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
         remoteWorkspace: {
           ...remote,
           accessVersion: remote.accessVersion + 1,
-          disconnected:
-            input.action === "update"
-              ? remote.disconnected
-              : input.action === "disconnect",
+          disconnected: input.action === "update" ? remote.disconnected : false,
           ...(input.action === "update"
             ? {
                 directories: input.directories.flatMap((item) =>

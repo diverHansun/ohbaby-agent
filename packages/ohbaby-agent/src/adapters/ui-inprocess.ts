@@ -1,5 +1,9 @@
 import { remoteWorkspaceSummary } from "../services/session/remote-binding.js";
-import { verifiedSshSelection } from "../host/ssh-workspaces.js";
+import { connections as sshConnections } from "../execution/ssh/index.js";
+import {
+  verifiedSshSelection,
+  initialWorkspaceAdmission,
+} from "../host/ssh-workspaces.js";
 import { canWakeShellJob } from "../shell-jobs/store.js";
 import { approveRestorePlan } from "./ui-inprocess/restore-plan.js";
 import { parsePromptImages, isUiPermissionLevel } from "ohbaby-sdk";
@@ -2561,12 +2565,15 @@ export function createInProcessUiBackendClient(
     const images = parsePromptImages(submitOptions?.images);
     const reused = admission.imageRefs;
     const remote = verifiedSshSelection(submitOptions?.initialWorkspaces);
+    const admissionHooks = initialWorkspaceAdmission(
+      submitOptions?.initialWorkspaces,
+    );
     const { record: accepted, steer } = await promptScheduler.accept(
       {
         initialWorkspaces: submitOptions?.initialWorkspaces,
         initialRemoteWorkspace: remote?.workspace,
-        checkInitialWorkspace: remote?.check,
-        commitInitialWorkspace: remote?.commit,
+        checkInitialWorkspace: admissionHooks?.check,
+        commitInitialWorkspace: admissionHooks?.commit,
         imageDigests:
           reused?.map((ref) => ref.sourceDigest) ??
           images?.map(promptImageDigest),
@@ -5766,6 +5773,28 @@ export function createInProcessUiBackendClient(
         activePromptsBySession.set(promptSessionId, activePrompt);
       }
 
+      // Let the pool check the bundled version even when a previous handshake
+      // is visible. A healthy connection is reused without another login.
+      // Tool admission still checks authority and reports any login error.
+      const workspace = ownerSession?.remoteWorkspace;
+      if (workspace && !workspace.disconnected) {
+        const signal = submitOptions?.signal
+          ? AbortSignal.any([
+              submitOptions.signal,
+              activePrompt.preparation.signal,
+            ])
+          : activePrompt.preparation.signal;
+        void sshConnections
+          .acquire(workspace.target, signal, () => {
+            signal.throwIfAborted();
+          })
+          .then(
+            (lease) => {
+              lease.release();
+            },
+            () => undefined,
+          );
+      }
       observeSubagentSession(session.id);
       subagentSupervisor.active(session.id);
       const runId = submitOptions?.reservedRunId ?? (await nextRunId());

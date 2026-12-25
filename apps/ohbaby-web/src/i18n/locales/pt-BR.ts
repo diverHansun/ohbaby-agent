@@ -698,8 +698,13 @@ export const ptBR = {
     "Já há 16 terminais abertos. Feche um que não esteja em uso e tente novamente.",
   "panel.term.processExit": "O processo terminou com o código {code}.",
   "panel.term.program": "Um programa",
+  "panel.term.switchDevice":
+    "Feche todos os terminais do rascunho antes de trocar de dispositivo.",
+  "panel.term.closeRemote":
+    "Fechar este terminal pode interromper um programa em execução no dispositivo remoto.",
   "panel.refreshFiles": "Atualizar arquivos",
   "panel.parentFolder": "Pasta superior",
+  "panel.term.recover": "Recuperar terminal",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Tempo esgotado",
   "panel.title": "Painel lateral",
@@ -1187,7 +1192,6 @@ export const ptBR = {
   "ssh.default": "Padrão",
   "ssh.denied": "Sua conta não pode abrir esta pasta.",
   "ssh.device": "Dispositivo",
-  "ssh.disconnect": "Desconectar",
   "ssh.disconnected": "Este chat está desconectado. Retome-o primeiro.",
   "ssh.edit": "Editar conexão SSH",
   "ssh.empty": "Não há pastas aqui. Você ainda pode escolhê-la.",
@@ -1215,12 +1219,10 @@ export const ptBR = {
     "Não foi possível conectar. Verifique o endereço e sua chave SSH ou senha. Se você alterou a chave do host deste dispositivo, verifique também o registro em known_hosts.",
   "ssh.loginTo": "Conectar a {device}",
   "ssh.lost": "A conexão com o dispositivo foi perdida.",
-  "ssh.lostLabel": "Dispositivo: {label}, desconectado",
   "ssh.manifest":
     "O manifesto do ohbaby-exec está ausente ou inválido no computador que executa o ohbaby.",
   "ssh.mismatch":
     "Este não é o dispositivo ao qual você se conectou antes: a chave do host ou a conta mudou. Nada foi enviado a ele.",
-  "ssh.named": "Dispositivo {label}",
   "ssh.newConnection": "Adicionar conexão SSH…",
   "ssh.noFolder": "Esta pasta não existe no dispositivo.",
   "ssh.notDirectory": "Isto é um arquivo, não uma pasta.",

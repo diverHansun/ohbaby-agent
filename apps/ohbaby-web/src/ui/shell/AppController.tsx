@@ -38,6 +38,7 @@ import {
 import { useSidePanel } from "../side-panel/use-side-panel.js";
 import type { SidePageKind } from "../side-panel/side-pages.js";
 import { useSideChats } from "../side-chat/use-side-chats.js";
+import { DraftTerminalRecovery } from "../side-panel/terminal/DraftTerminalRecovery.js";
 import { useTerminalTabs } from "../side-panel/terminal/use-terminal-tabs.js";
 import {
   ChatFilesContext,
@@ -66,7 +67,14 @@ import {
   SshAccess,
   useAnsweredCalls,
 } from "../ssh/SshAccessPrompt.js";
-import { actionErrorText, sshAddress } from "../ssh/ssh-text.js";
+import {
+  actionErrorText,
+  sshAddress,
+  sshFailureText,
+} from "../ssh/ssh-text.js";
+import { sameSshAddress } from "../../runtime/draft-panels.js";
+import { useSshConnection } from "../ssh/use-ssh-connection.js";
+import { SshResumeDialog } from "../ssh/SshResumeDialog.js";
 import { useSshDialogs } from "../ssh/use-ssh-dialogs.js";
 import { DirectoryPickerDialog } from "../workspace/directory-picker/DirectoryPickerDialog.js";
 import { useSessionWorkspaces } from "../workspace/use-session-workspaces.js";
@@ -284,9 +292,17 @@ export function AppController(props: {
   const backgroundTasksShown =
     backgroundTaskProbe.hasTasks ||
     (activeId !== undefined && tasksRevealedFor === activeId);
+  const panelDraft = useSyncExternalStore(
+    (listen) =>
+      runtime.draftPanels?.subscribe(listen) ?? ((): void => undefined),
+    () => runtime.draftPanels?.snapshot(),
+    () => undefined,
+  );
+  const openRowId = activeId ?? (client ? runtime.openSessionId() : null);
   const sidePanel = useSidePanel(
-    activeId,
+    openRowId ?? undefined,
     backgroundTasksShown ? NO_HIDDEN_PAGES : HIDE_BACKGROUND_TASKS,
+    runtime.draftPanels,
   );
   const hasTaskDetail = sidePanel.state.tabs.some(
     (tab) => tab.kind === "backgroundTasks" && tab.state.jobId !== undefined,
@@ -305,7 +321,6 @@ export function AppController(props: {
   const subagentInstances = useSubagentInstances(client, activeId);
   // Which device the open chat, or the new one, runs on. The list and the open
   // chat can each be behind; every change raises the access version.
-  const openRowId = activeId ?? (client ? runtime.openSessionId() : null);
   const sessionRemote = [
     catalog.sessions.find((row) => row.id === openRowId)?.remoteWorkspace,
     view.activeSession?.remoteWorkspace,
@@ -324,13 +339,35 @@ export function AppController(props: {
           remote: sessionRemote,
         }
       : draft.remote && { kind: "draft", remote: draft.remote };
-  const localUnavailable = remoteOwner
-    ? t("shell.remote", { device: remoteOwner.remote.label })
-    : undefined;
+  const paused = sessionRemote?.disconnected === true;
+  const connection = useSshConnection(
+    runtime,
+    sessionRemote && !paused ? (openRowId ?? undefined) : undefined,
+    openRowId === null ? draft.remote : undefined,
+    openRowId === null ? panelDraft?.id : undefined,
+  );
+  const { offline } = connection;
+  const unavailable =
+    remoteOwner && !runtime.ssh.available
+      ? t("shell.remote", { device: remoteOwner.remote.label })
+      : offline && !connection.code
+        ? t("shell.disconnected")
+        : undefined;
+  const [restoreDevice, setRestoreDevice] = useState<string>();
   const passwordUnsaved = useCallback((): void => {
     pushError(new Error(t("ssh.passwordUnsaved")));
   }, [pushError]);
-  const sshDialogs = useSshDialogs(runtime, draft.remote, passwordUnsaved);
+  const [panelLogin, setPanelLogin] = useState(0);
+  const afterLogin = (): void => {
+    setPanelLogin((value) => value + 1);
+    if (connection.code) void connection.retry().catch(pushError);
+  };
+  const sshDialogs = useSshDialogs(
+    runtime,
+    draft.remote,
+    passwordUnsaved,
+    afterLogin,
+  );
   const terminalDirectory = useCallback(
     () => runtime.terminalDirectory(),
     [runtime],
@@ -356,20 +393,97 @@ export function AppController(props: {
     },
     [pushError],
   );
+
+  const accessError = (code: string): void => {
+    if (remoteOwner && (code === "MISMATCH" || code === "UNVERIFIED")) {
+      connection.failed(code);
+      pushText(sshFailureText(code));
+      return;
+    }
+    if (!remoteOwner || !/^(SSH_)?PASSWORD_(REQUIRED|REJECTED)$/u.test(code))
+      return;
+    if (remoteOwner.kind === "draft") {
+      const current = runtime.draft.getSnapshot().remote;
+      if (
+        current &&
+        !current.loginNeeded &&
+        current.deviceId === remoteOwner.remote.deviceId
+      )
+        runtime.draft.setRemote({
+          ...current,
+          loginNeeded: true,
+          folders: current.folders.map(({ directory }) => ({ directory })),
+        });
+    } else {
+      sshDialogs.loginToSession(
+        remoteOwner.remote.label,
+        remoteOwner.sessionId,
+        () => {
+          if (runtime.openSessionId() === remoteOwner.sessionId) afterLogin();
+        },
+      );
+    }
+  };
+  const disconnected = (): void => {
+    const { code } = connection;
+    if (!code) {
+      pushText(t("shell.disconnected"));
+      return;
+    }
+    if (/^(SSH_)?PASSWORD_(REQUIRED|REJECTED)$/u.test(code)) {
+      accessError(code);
+      return;
+    }
+    pushText(sshFailureText(code));
+    void connection.retry().catch(pushError);
+  };
   const filesPanel = useFilesPanel({
     api: runtime.sessionFiles,
     client,
-    // Files of an SSH chat are on its device, which this page cannot read.
-    rootSessionId: remoteOwner ? undefined : activeId,
+    rootSessionId:
+      paused || (remoteOwner && !runtime.ssh.available)
+        ? undefined
+        : (openRowId ??
+          (draft.remote || draft.workspaceDirectory ? "draft" : undefined)),
+    remote: !!remoteOwner,
+    offline,
+    onAccessError: accessError,
+    foldersKey:
+      openRowId === null
+        ? JSON.stringify([
+            draft.workspaceDirectory,
+            draft.additionalWorkspaceDirectories,
+            draft.remote?.deviceId,
+            draft.remote?.folders.map((folder) => folder.directory),
+            panelLogin,
+          ])
+        : sessionRemote
+          ? JSON.stringify([sessionRemote.accessVersion, panelLogin])
+          : undefined,
     panel: sidePanel,
     onError: pushText,
   });
   const filesStore = filesPanel.store;
+  // A replacement client is registered before its binding arrives. Do not
+  // interpret an unbound list as evidence that a remembered terminal is gone.
+  const terminalClientId =
+    runtime.draftPanels &&
+    storeSnapshot.permissionSync.binding?.rootSessionId !== openRowId
+      ? null
+      : runtime.terminalClientId;
   const terminalTabs = useTerminalTabs({
+    clientId: terminalClientId,
     api: runtime.terminals,
     panel: sidePanel,
     directory: terminalDirectory,
-    sessionId: () => activeId,
+    sessionId: () => openRowId ?? undefined,
+    blocked:
+      terminalClientId === null ||
+      offline ||
+      paused ||
+      (openRowId === null && (draft.locked || hasUnknownDraft(storeSnapshot))),
+    draft: runtime.draftPanels,
+    withPanelDraft: runtime.withPanelDraft?.bind(runtime),
     // The chat's new terminal may have just created its session folder.
     onCreated: () => {
       filesStore?.scratchMayExist();
@@ -384,15 +498,26 @@ export function AppController(props: {
     backgroundTaskProbe,
     setTabState: sidePanel.setTabState,
     files: {
-      ...(localUnavailable ? { unavailable: `${localUnavailable}.` } : {}),
+      ...(unavailable && !offline ? { unavailable: unavailable } : {}),
+      ...(openRowId === null && !draft.remote && !draft.workspaceDirectory
+        ? {
+            chooseWorkspace: (): void => {
+              setEditingWorkspacesOf(null);
+            },
+          }
+        : {}),
       store: filesPanel.store,
       targets: filesPanel.targets,
-      onMenuOpen: filesPanel.loadTargets,
-      onOpenIn: filesPanel.openIn,
+      onMenuOpen: remoteOwner ? undefined : filesPanel.loadTargets,
+      onOpenIn: remoteOwner ? undefined : filesPanel.openIn,
       onCopy: filesPanel.copy,
       onDownload: filesPanel.download,
     },
     terminals: runtime.terminals,
+    terminalClientId,
+    offline,
+    disconnected,
+    onTerminalError: accessError,
     onTerminalExit: terminalTabs.markExited,
     onTerminalMissing: terminalTabs.sync,
     sideChat: sideChats.connection,
@@ -482,30 +607,23 @@ export function AppController(props: {
   const [answeredCalls, answerCall] = useAnsweredCalls();
   const answeredCall =
     openRowId === null ? undefined : answeredCalls[openRowId];
-  const changeAccess = useCallback(
-    (action: "disconnect" | "resume"): void => {
-      if (openRowId === null || !sessionRemote) return;
-      // A call already refused here is settled by Resume. It is also older than
-      // a new Disconnect, however the chat was resumed in between.
-      const { activeSession } = selectViewModel(runtime.store.getSnapshot());
-      const refused =
-        activeSession?.id === openRowId
-          ? latestSshFailure(
-              visibleConversationMessages(activeSession.messages),
-            )
-          : undefined;
-      void runAction(async () => {
-        await runtime.changeRemoteSession({
-          action,
-          sessionId: openRowId,
-          accessVersion: sessionRemote.accessVersion,
-        });
-        if (refused?.sshCode === "DISCONNECTED")
-          answerCall(openRowId, refused.callId);
+  const restoreAccess = useCallback((): void => {
+    if (openRowId === null || !sessionRemote?.disconnected) return;
+    const { activeSession } = selectViewModel(runtime.store.getSnapshot());
+    const refused =
+      activeSession?.id === openRowId
+        ? latestSshFailure(visibleConversationMessages(activeSession.messages))
+        : undefined;
+    void runAction(async () => {
+      await runtime.changeRemoteSession({
+        action: "restoreAccess",
+        sessionId: openRowId,
+        accessVersion: sessionRemote.accessVersion,
       });
-    },
-    [answerCall, openRowId, runAction, runtime, sessionRemote],
-  );
+      if (refused?.sshCode === "DISCONNECTED")
+        answerCall(openRowId, refused.callId);
+    });
+  }, [answerCall, openRowId, runAction, runtime, sessionRemote]);
   const { loginToSession } = sshDialogs;
   const sshAccess = useMemo(
     () =>
@@ -514,9 +632,7 @@ export function AppController(props: {
             label: sessionRemote.label,
             disconnected: sessionRemote.disconnected,
             answeredCall,
-            resume: (): void => {
-              changeAccess("resume");
-            },
+            resume: restoreAccess,
             login: (callId: string): void => {
               loginToSession(sessionRemote.label, openRowId, () => {
                 answerCall(openRowId, callId);
@@ -530,7 +646,7 @@ export function AppController(props: {
       sessionRemote,
       answeredCall,
       answerCall,
-      changeAccess,
+      restoreAccess,
       loginToSession,
     ],
   );
@@ -561,6 +677,14 @@ export function AppController(props: {
           void runWorkspaceAction(() => runtime.useLocalDraft());
         }}
         onConnect={({ label, host, user, port }) => {
+          if (
+            (panelDraft?.id || terminalTabs.creating) &&
+            (!draft.remote ||
+              !sameSshAddress(draft.remote.target, { host, user, port }))
+          ) {
+            pushText(t("panel.term.switchDevice"));
+            return;
+          }
           sshDialogs.connect(sshAddress({ host: label, port }), {
             host,
             ...(user === undefined ? {} : { user }),
@@ -568,7 +692,6 @@ export function AppController(props: {
           });
         }}
         onAdd={sshDialogs.add}
-        onAccess={changeAccess}
       />
       <WorkspacePicker
         selection={workspaceSelection}
@@ -587,13 +710,19 @@ export function AppController(props: {
 
   const chatFiles = useMemo(
     () =>
-      activeId && filesPanel.store?.rootSessionId === activeId
+      activeId && !remoteOwner && filesPanel.store?.rootSessionId === activeId
         ? {
             openTarget: filesPanel.openTarget,
             loadImage: filesPanel.loadImage,
           }
         : undefined,
-    [activeId, filesPanel.store, filesPanel.openTarget, filesPanel.loadImage],
+    [
+      activeId,
+      remoteOwner,
+      filesPanel.store,
+      filesPanel.openTarget,
+      filesPanel.loadImage,
+    ],
   );
 
   return (
@@ -789,6 +918,13 @@ export function AppController(props: {
                   <SidePanel
                     controls={sidePanel}
                     focusOnOpen={panelOpenedByUser}
+                    recoverTerminal={
+                      openRowId === null &&
+                      !draftBusy &&
+                      !terminalTabs.creating ? (
+                        <DraftTerminalRecovery runtime={runtime} />
+                      ) : null
+                    }
                     onNewTerminal={terminalTabs.createTerminal}
                     onCloseTerminal={(tab, remove) => {
                       terminalTabs.closeTerminal(tab, false, remove);
@@ -802,7 +938,16 @@ export function AppController(props: {
                           : undefined
                     }
                     sideChatUnavailable={sideChats.unavailable}
-                    localUnavailable={localUnavailable}
+                    localUnavailable={unavailable}
+                    onRestore={
+                      connection.code
+                        ? disconnected
+                        : paused && openRowId
+                          ? (): void => {
+                              setRestoreDevice(openRowId);
+                            }
+                          : undefined
+                    }
                     onCloseSideChat={sideChats.close}
                     onClosed={() => {
                       setPanelOpenedByUser(false);
@@ -837,12 +982,27 @@ export function AppController(props: {
               overlays={
                 <>
                   <NoticeStack notices={notices} onDismiss={dismissNotice} />
+                  {restoreDevice && restoreDevice === openRowId && paused ? (
+                    <SshResumeDialog
+                      key={restoreDevice}
+                      runtime={runtime}
+                      sessionId={restoreDevice}
+                      remote={sessionRemote}
+                      onClose={() => {
+                        setRestoreDevice(undefined);
+                      }}
+                    />
+                  ) : null}
                   {terminalTabs.confirmation ? (
                     <ConfirmDialog
                       title={t("shell.closeTerminal")}
-                      description={t("shell.terminal", {
-                        process: terminalTabs.confirmation.process,
-                      })}
+                      description={
+                        terminalTabs.confirmation.tab.state.terminal.remoteLabel
+                          ? t("panel.term.closeRemote")
+                          : t("shell.terminal", {
+                              process: terminalTabs.confirmation.process,
+                            })
+                      }
                       confirmLabel={t("common.close")}
                       danger
                       onConfirm={() => {

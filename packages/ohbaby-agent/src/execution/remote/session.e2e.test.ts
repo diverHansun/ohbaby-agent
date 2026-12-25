@@ -18,7 +18,11 @@ import {
   invalidateSessionTargets,
 } from "../../adapters/ui-runtime/session-workspaces.js";
 import { ensureDefaultDirectory } from "../../paths/default-directory.js";
-import { closeDatabase, initDatabase } from "../../services/database/index.js";
+import {
+  closeDatabase,
+  initDatabase,
+  getDatabase,
+} from "../../services/database/index.js";
 import { createBus } from "../../bus/index.js";
 import { createSessionManager } from "../../services/session/manager.js";
 import { createDatabaseSessionStore } from "../../services/session/database-store.js";
@@ -198,7 +202,8 @@ it("routes persistent-session reads through the executor, pinning only this turn
       },
       { timeout: 5000 },
     );
-    expect(acquire).not.toHaveBeenCalled();
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
     const binding = readRemoteWorkspace(sessionId);
     if (!binding) throw new Error("Missing first-send SSH binding");
     const snapshot = await backend.getSnapshot();
@@ -208,6 +213,13 @@ it("routes persistent-session reads through the executor, pinning only this turn
     ).toBe("w1");
     expect(updates[0]).toBe("w1");
     expect(projected[0]).toBe("w1");
+    // The second message sees the previous handshake. Only acquire can tell
+    // whether that connection still matches the bundled executor.
+    const firstLease = acquire.mock.settledResults.at(0);
+    if (firstLease?.type !== "fulfilled") throw new Error("Missing SSH lease");
+    vi.spyOn(connections, "peekInfo").mockReturnValue(
+      firstLease.value.client.info,
+    );
     const queued = await backend.submitPromptAccepted("Read again.", {
       sessionId,
     });
@@ -228,8 +240,8 @@ it("routes persistent-session reads through the executor, pinning only this turn
         .at(-1);
       expect(JSON.stringify(lastTool)).toContain("remote-" + String(index));
     }
-    expect(acquire).toHaveBeenCalledTimes(2);
-    expect(release).toHaveBeenCalledTimes(2);
+    expect(acquire).toHaveBeenCalledTimes(4);
+    expect(release).toHaveBeenCalledTimes(4);
     const first = JSON.stringify(requests[0]?.messages);
     expect(first).toContain("Turn default workspace: w1");
     expect(first).toContain("Platform: unknown");
@@ -252,21 +264,10 @@ it("routes persistent-session reads through the executor, pinning only this turn
     if (!backend.getSessionView) throw new Error("Missing session view");
     const view = await backend.getSessionView({ sessionId });
     expect(view.session.remoteWorkspace?.directories[0]?.id).toBe("w2");
-    const write = await page.prepareChange(
-      { action: "disconnect", sessionId, accessVersion: 0 },
-      new AbortController().signal,
-    );
-    const saved = await write();
-    invalidateSessionTargets(sessionId, saved.remoteWorkspace);
+
     expect(updates.slice(firstW2).every((id) => id === "w2")).toBe(true);
     expect(disconnected).toBe(false);
-    backend.notifyRemoteWorkspaceChanged(saved);
-    await expect.poll(() => disconnected).toBe(true);
     expect(projected.at(-1)).toBe("w2");
-    expect(
-      (await backend.getSessionView({ sessionId })).session.remoteWorkspace
-        ?.disconnected,
-    ).toBe(true);
   } finally {
     unsubscribe();
     resume();
@@ -275,7 +276,7 @@ it("routes persistent-session reads through the executor, pinning only this turn
   }
 });
 
-it("revokes only A's pending approvals on disconnect, requires explicit resume, and never falls back to the host", async () => {
+it("isolates a legacy paused binding, requires explicit restoration, and never falls back to the host", async () => {
   initDatabase({ dbPath: join(pipes.root, "agent.db") });
   const manager = createSessionManager({
     bus: createBus(),
@@ -324,7 +325,12 @@ it("revokes only A's pending approvals on disconnect, requires explicit resume, 
     const [active] = B.manager.listPending();
     expect(active.metadata.summary).toContain("Workspace w1 (lab)");
     expect(active.metadata.summary).not.toContain("ssh:");
-    await change({ action: "disconnect", sessionId: a, accessVersion: 0 });
+    // Simulate loading an older paused binding without exposing a pause API.
+    const legacy = { ...remoteWorkspace, disconnected: true, accessVersion: 1 };
+    getDatabase()
+      .prepare("UPDATE session SET remote_workspace=? WHERE id=?")
+      .run(JSON.stringify(legacy), a);
+    invalidateSessionTargets(a, legacy);
     expect((await waiting).status).toBe("error");
     const dials = acquire.mock.calls.length;
     expect(await A.execute("blocked", "read", text, a)).toMatchObject({
@@ -336,9 +342,9 @@ it("revokes only A's pending approvals on disconnect, requires explicit resume, 
     B.manager.respond(b, active.id, { type: "once" });
     expect((await other).output).toContain("remote-secret");
     await expect(
-      change({ action: "resume", sessionId: a, accessVersion: 0 }),
+      change({ action: "restoreAccess", sessionId: a, accessVersion: 0 }),
     ).rejects.toMatchObject({ code: "WORKSPACE_MOVE_STALE" });
-    await change({ action: "resume", sessionId: a, accessVersion: 1 });
+    await change({ action: "restoreAccess", sessionId: a, accessVersion: 1 });
     expect(A.manager.respond(a, stale.id, { type: "once" })).toBe("revoked");
     const denied = ["PASSWORD_REQUIRED", "PASSWORD_REJECTED"] as const;
     for (const code of denied) {

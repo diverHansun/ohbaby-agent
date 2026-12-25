@@ -64,6 +64,8 @@ export function SidePanel(props: {
   readonly sideChatUnavailable?: string;
   /** Why pages of this computer cannot be opened: the chat is elsewhere. */
   readonly localUnavailable?: string;
+  readonly onRestore?: () => void;
+  readonly recoverTerminal?: ReactNode;
   /** Closing a side chat deletes it; the tab leaves at once. */
   readonly onCloseSideChat?: (
     tab: Extract<SidePanelTab, { kind: "sideChat" }>,
@@ -146,6 +148,10 @@ export function SidePanel(props: {
     });
   };
   const open = (kind: LaunchableKind): void => {
+    if ((kind === "files" || kind === "terminal") && props.onRestore) {
+      props.onRestore();
+      return;
+    }
     // A page picked in a New tab takes its place (D39).
     const replaceId = active?.kind === "newTab" ? active.id : undefined;
     // Terminals and side chats take focus themselves once they are there.
@@ -355,6 +361,7 @@ export function SidePanel(props: {
             );
           })}
         </div>
+        {!active || active.kind === "newTab" ? props.recoverTerminal : null}
         <IconButton label={t("panel.newTab")} onClick={openNewTab}>
           <Plus aria-hidden="true" size={15} />
         </IconButton>

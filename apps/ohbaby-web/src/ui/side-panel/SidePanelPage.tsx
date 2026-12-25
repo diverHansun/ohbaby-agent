@@ -28,6 +28,7 @@ import type { SidePanelControls } from "./use-side-panel.js";
 export interface FilesPageContext {
   /** Why this chat shows no files. */
   readonly unavailable?: string;
+  readonly chooseWorkspace?: () => void;
   /** The open chat's cache; absent until it is created for that chat. */
   readonly store?: FilesStore;
   readonly targets?: ExternalOpenCapabilities;
@@ -53,9 +54,14 @@ export interface SidePageContext {
   readonly setTabState: SidePanelControls["setTabState"];
   readonly files: FilesPageContext;
   readonly terminals: TerminalApi;
+  readonly terminalClientId?: string | null;
+  readonly offline?: boolean;
+  readonly disconnected?: () => void;
+  readonly onTerminalError?: (code: string) => void;
   readonly onTerminalExit: (
     tab: Extract<SidePanelTab, { kind: "terminal" }>,
     exitCode: number,
+    disconnected?: boolean,
   ) => void;
   /** Re-reads the terminal list after a socket says its terminal is gone. */
   readonly onTerminalMissing: () => void;
@@ -70,6 +76,41 @@ export function SidePanelPage(props: {
 }): ReactElement {
   const { t } = useI18n();
   const { tab, context } = props;
+  const readOnly = (page: ReactElement): ReactElement => {
+    const disabled =
+      context.offline === true ||
+      (tab.kind === "files" && context.files.store?.recovering === true) ||
+      (tab.kind === "terminal" && tab.state.terminal.disconnected);
+    return (
+      <div
+        className="ohb-device-page"
+        aria-disabled={disabled ? true : undefined}
+        title={disabled ? t("shell.disconnected") : undefined}
+        onPointerDownCapture={(event) => {
+          if (disabled) {
+            event.preventDefault();
+            event.stopPropagation();
+            context.disconnected?.();
+          }
+        }}
+        onClickCapture={(event) => {
+          if (disabled) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onKeyDownCapture={(event) => {
+          if (disabled && event.key !== "Tab" && event.key !== "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            context.disconnected?.();
+          }
+        }}
+      >
+        {page}
+      </div>
+    );
+  };
   switch (tab.kind) {
     case "browser": {
       const browser = window.ohbabyDesktop?.browser;
@@ -118,13 +159,25 @@ export function SidePanelPage(props: {
     case "files": {
       if (context.files.unavailable)
         return <p className="ohb-side-notice">{context.files.unavailable}</p>;
-      if (!context.client || !context.rootSessionId)
+      if (context.files.chooseWorkspace)
+        return (
+          <p className="ohb-side-notice">
+            <button
+              type="button"
+              className="ohb-text-button"
+              onClick={context.files.chooseWorkspace}
+            >
+              {t("composer.chooseWorkspace")}
+            </button>
+          </p>
+        );
+      if (!context.client)
         return <p className="ohb-side-notice">{t("panel.openForFiles")}</p>;
       const { store } = context.files;
       // The store follows the chat one render later; show nothing meanwhile.
-      if (store?.rootSessionId !== context.rootSessionId)
+      if (store?.rootSessionId !== (context.rootSessionId ?? "draft"))
         return <div className="ohb-files-view" />;
-      return (
+      return readOnly(
         <FilesView
           key={store.rootSessionId}
           store={store}
@@ -137,19 +190,24 @@ export function SidePanelPage(props: {
           onOpenIn={context.files.onOpenIn}
           onCopy={context.files.onCopy}
           onDownload={context.files.onDownload}
-        />
+        />,
       );
     }
     case "terminal":
-      return (
+      if (context.terminalClientId === null)
+        return <div className="ohb-terminal" />;
+      return readOnly(
         <TerminalPage
+          key={context.terminalClientId}
           api={context.terminals}
           state={tab.state}
-          onExit={(exitCode) => {
-            context.onTerminalExit(tab, exitCode);
+          disabled={context.offline}
+          onError={context.onTerminalError}
+          onExit={(exitCode, disconnected) => {
+            context.onTerminalExit(tab, exitCode, disconnected);
           }}
           onMissing={context.onTerminalMissing}
-        />
+        />,
       );
     case "sideChat": {
       const connection = context.sideChat(tab.state.entry.sideChatId);
