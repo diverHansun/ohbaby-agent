@@ -97,13 +97,14 @@ export function shownPlace(
   scope: {
     readonly workspaceDirectory: string | null;
     readonly additionalWorkspaceDirectories?: readonly string[];
+    readonly remote?: boolean;
   },
 ): FilesPlace {
   const primary = scope.workspaceDirectory;
   if (primary === null || state.root === "session") return { root: "session" };
   const folder =
     state.workspace !== undefined &&
-    selectedFolders(scope).includes(state.workspace)
+    (scope.remote || selectedFolders(scope).includes(state.workspace))
       ? state.workspace
       : primary;
   return { root: "workspace", workspace: folder };
@@ -323,6 +324,7 @@ function target(place: FilesPlace, dir: string): WatchTarget {
 export function watchTargets(
   state: FilesTabState,
   shown: FileRoot | FilesPlace,
+  onDemand = false,
 ): WatchTarget[] {
   const place = toPlace(shown);
   const targets: WatchTarget[] = [target(place, "")];
@@ -351,7 +353,7 @@ export function watchTargets(
       seen.add(key);
       return true;
     })
-    .slice(0, FILE_WATCH_MAX_TARGETS);
+    .slice(0, onDemand ? undefined : FILE_WATCH_MAX_TARGETS);
 }
 
 function depth(dir: string): number {

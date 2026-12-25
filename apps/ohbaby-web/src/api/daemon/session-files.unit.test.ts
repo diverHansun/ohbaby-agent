@@ -1,4 +1,6 @@
 import {
+  FILE_DRAFT_HEADER,
+  SSH_MANAGEMENT_HEADER,
   FILE_GENERATION_HEADER,
   FILE_MTIME_HEADER,
   FILE_SIZE_HEADER,
@@ -36,6 +38,51 @@ afterEach(() => {
 });
 
 describe("DaemonHttpClient files routes", () => {
+  it("keeps page authorization and the draft reference off file URLs", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(Response.json({ ok: true })),
+    );
+    const http = new DaemonHttpClient({
+      baseUrl: "http://daemon.test",
+      clientId: "client-1",
+      token: "secret",
+      sshManagementToken: "page-key",
+      fetch,
+    });
+    const draft = {
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+      ssh: { draftId: "选中的设备", selections: ["one"] },
+    };
+    const input = {
+      draft,
+      sessionId: "draft",
+      runtimeEpoch: "epoch",
+      bindingGeneration: 2,
+    };
+    await http.getFileScope(input);
+    await http.listFiles({
+      ...input,
+      root: "workspace",
+      dir: "",
+      fileGeneration: "g",
+    });
+    await http.readFileContent({
+      ...input,
+      root: "workspace",
+      path: "a.txt",
+      fileGeneration: "g",
+    });
+    for (const [url, init] of fetch.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get(SSH_MANAGEMENT_HEADER)).toBe("page-key");
+      expect(headers.get(FILE_DRAFT_HEADER)).toBe(
+        encodeURIComponent(JSON.stringify(draft)),
+      );
+      expect(requestUrlOf(url).href).not.toMatch(/page-key|selections/u);
+    }
+  });
+
   it("requests file scope with binding query and auth/client/directory headers", async () => {
     const fetchImpl = vi.fn<typeof fetch>(() =>
       Promise.resolve(

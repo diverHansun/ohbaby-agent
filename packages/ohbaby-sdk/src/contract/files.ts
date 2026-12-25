@@ -129,12 +129,14 @@ export type FileOpenRequest = { readonly target: ExternalOpenAppId } & (
 
 /** Authoritative Files context of one root session. */
 export interface UiSessionFileScope {
+  readonly remote?: boolean;
+  readonly remotePlatform?: "win32" | "linux" | "darwin";
   readonly sessionId: string;
   readonly workspaceBound: boolean;
   readonly workspaceDirectory: string | null;
   readonly additionalWorkspaceDirectories?: readonly string[];
   readonly fileGeneration: string;
-  /** Absolute scratch path for display and absolute `@` references. */
+  /** Absolute scratch path, or "" for drafts and unavailable remote scratch. */
   readonly sessionRootPath: string;
 }
 
@@ -180,6 +182,7 @@ export interface FilesScopeChangedEvent {
 
 export type FilesSseEvent = FilesChangedEvent | FilesScopeChangedEvent;
 
+export const FILE_DRAFT_HEADER = "x-ohbaby-files-draft";
 export const FILE_GENERATION_HEADER = "x-ohbaby-file-generation";
 /** Selected workspace for raw image/download responses, percent-encoded UTF-8. */
 export const FILE_WORKSPACE_HEADER = "x-ohbaby-file-workspace";
@@ -201,7 +204,9 @@ export const FILE_ERROR_CODES = {
   INVALID_WATCH_REQUEST: "INVALID_WATCH_REQUEST",
   PATH_OUTSIDE_ROOT: "PATH_OUTSIDE_ROOT",
   FILE_NOT_FOUND: "FILE_NOT_FOUND",
+  FILE_IS_DIRECTORY: "FILE_IS_DIRECTORY",
   FILE_ACCESS_DENIED: "FILE_ACCESS_DENIED",
+  SESSION_FILES_UNAVAILABLE: "SESSION_FILES_UNAVAILABLE",
   DOWNLOAD_TOO_LARGE: "DOWNLOAD_TOO_LARGE",
   WATCH_LIMIT_EXCEEDED: "WATCH_LIMIT_EXCEEDED",
   OPEN_TARGET_UNAVAILABLE: "OPEN_TARGET_UNAVAILABLE",

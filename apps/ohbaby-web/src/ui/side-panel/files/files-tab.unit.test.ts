@@ -185,5 +185,8 @@ describe("Files tab state", () => {
     expect(
       watchTargets({ expandedByRoot: { session: dirs } }, "session"),
     ).toHaveLength(64);
+    expect(
+      watchTargets({ expandedByRoot: { session: dirs } }, "session", true),
+    ).toHaveLength(101);
   });
 });

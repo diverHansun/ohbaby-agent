@@ -82,7 +82,14 @@ function collectRows(
 ): void {
   const state = store.directory(root, dir, workspace);
   for (const entry of ordered(state?.listing?.entries ?? [])) {
-    const folder = isDirectoryEntry(entry);
+    // Remote listings omit symlink target types. The open link's own
+    // successful listing remains authoritative across a parent refresh.
+    const folder =
+      isDirectoryEntry(entry) ||
+      (store.remote &&
+        entry.kind === "symlink" &&
+        open.has(entry.path) &&
+        !!store.directory(root, entry.path, workspace)?.listing);
     const expanded = folder && open.has(entry.path);
     rows.push({
       type: "entry",
@@ -172,7 +179,7 @@ function EntryRow(props: {
       onFocus={props.onFocus}
       onContextMenu={
         props.onMenu
-          ? (event) => {
+          ? (event): void => {
               event.preventDefault();
               props.onMenu?.({
                 x: event.clientX,
@@ -315,15 +322,21 @@ export function FileTree(props: {
         actions={[
           {
             label: t("common.retry"),
-            onClick: () => {
+            onClick: (): void => {
               store.retryRoot(root, workspace);
             },
           },
-          { label: t("panel.showSession"), onClick: props.onShowSession },
+          ...(store.rootSessionId === "draft"
+            ? []
+            : [
+                { label: t("panel.showSession"), onClick: props.onShowSession },
+              ]),
         ]}
       />
     );
   if (!rootState?.listing) {
+    if (rootState?.error === "unsupported")
+      return <TreeMessage title={t("panel.sessionFilesUnavailable")} />;
     if (rootState?.error === "denied")
       return <TreeMessage title={t("panel.folderDenied")} />;
     if (rootState?.error === "failed")
@@ -333,7 +346,7 @@ export function FileTree(props: {
           actions={[
             {
               label: t("common.retry"),
-              onClick: () => {
+              onClick: (): void => {
                 store.loadDirectory(root, "", { workspace });
               },
             },
@@ -450,7 +463,7 @@ export function FileTree(props: {
             }}
             onMenu={
               props.onMenu
-                ? (anchor) => {
+                ? (anchor): void => {
                     props.onMenu?.(row.entry, anchor);
                   }
                 : undefined

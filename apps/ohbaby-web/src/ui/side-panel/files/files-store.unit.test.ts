@@ -59,7 +59,7 @@ function listing(
 }
 
 /** A fake daemon whose every call waits until the test answers it. */
-function setup() {
+function setup(remote = false) {
   const scopes: Deferred<UiSessionFileScope>[] = [];
   const lists: { request: FileRequest; answer: Deferred<DirectoryListing> }[] =
     [];
@@ -111,11 +111,18 @@ function setup() {
       };
     },
   };
+  let emit: Parameters<UiBackendClient["subscribeEvents"]>[0] | undefined;
   const client = {
-    subscribeEvents: () => () => undefined,
+    subscribeEvents: (listener: typeof emit) => {
+      emit = listener;
+      return (): void => undefined;
+    },
   } as unknown as UiBackendClient;
-  const store = new FilesStore(api, client, "root-1");
-  const scope = (fileGeneration: string, workspaceDirectory: string | null) =>
+  const store = new FilesStore(api, client, "root-1", remote);
+  const scope = (
+    fileGeneration: string,
+    workspaceDirectory: string | null,
+  ): UiSessionFileScope =>
     ({
       ok: true,
       sessionId: "root-1",
@@ -130,6 +137,9 @@ function setup() {
     reads,
     watches,
     scope,
+    interrupt: (runId: string): void => {
+      emit?.({ type: "run.interrupted", sessionId: "root-1", runId });
+    },
     send: (event: FilesSseEvent): void => {
       fileHandler?.(event);
     },
@@ -702,3 +712,103 @@ describe("FilesStore retry on a lost project folder", () => {
     }
   });
 });
+
+it("keeps cached content read-only through both reconnect reads, but not ordinary refresh", async () => {
+  const t = setup(true);
+  t.store.setVisible(true);
+  t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+  await flush();
+  const preview = { root: "workspace", path: "a.md" } as const;
+  t.store.retainPreviews([preview], preview);
+  t.store.setWatches([{ root: "workspace", dir: "" }]);
+  t.store.loadDirectory("workspace", "");
+  t.store.loadPreview("workspace", "a.md");
+  t.lists[0]?.answer.resolve(listing("workspace", "", ["a.md"]));
+  t.reads[0]?.answer.resolve({
+    kind: "text",
+    path: "a.md",
+    text: "before",
+    size: 6,
+    modifiedAt: 0,
+    fileGeneration: "g1",
+  });
+  await flush();
+  t.store.setVisible(false);
+  t.store.setVisible(true);
+  t.store.refreshVisible("reconnect");
+  expect(t.store.recovering).toBe(true);
+  t.lists[1]?.answer.resolve(listing("workspace", "", ["a.md"]));
+  await flush();
+  expect(t.store.recovering).toBe(true);
+  expect(t.store.preview("workspace", "a.md")?.content).toMatchObject({
+    text: "before",
+  });
+  t.reads[1]?.answer.resolve({
+    kind: "text",
+    path: "a.md",
+    text: "after",
+    size: 5,
+    modifiedAt: 0,
+    fileGeneration: "g1",
+  });
+  await flush();
+  expect(t.store.recovering).toBe(false);
+  expect(t.store.preview("workspace", "a.md")?.content).toMatchObject({
+    text: "after",
+  });
+  t.store.refreshVisible();
+  expect(t.store.recovering).toBe(false);
+  t.store.dispose();
+});
+
+it("distinguishes a missing executor capability from a permission denial", async () => {
+  const t = setup(true);
+  t.store.setVisible(true);
+  t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+  await flush();
+  t.store.loadDirectory("session", "");
+  t.lists[0]?.answer.reject(daemonError(409, "SESSION_FILES_UNAVAILABLE"));
+  await flush();
+  expect(t.store.directory("session", "")?.error).toBe("unsupported");
+  t.store.dispose();
+});
+
+it("only reads visible remote files, refreshes interrupted runs once and never installs a watch", async () => {
+  const t = setup(true);
+  expect(t.scopes).toHaveLength(0);
+  t.store.setVisible(true);
+  t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+  await flush();
+  t.store.setWatches([{ root: "workspace", dir: "", workspace: "/elsewhere" }]);
+  t.store.loadDirectory("workspace", "", { workspace: "/elsewhere" });
+  expect(t.lists).toHaveLength(1);
+  expect(t.lists[0]?.request.workspace).toBe("/elsewhere");
+  t.interrupt("stop");
+  t.interrupt("stop");
+  expect(t.lists).toHaveLength(2);
+  t.store.setVisible(false);
+  expect(t.lists[1]?.request.signal?.aborted).toBe(true);
+  t.interrupt("stop2");
+  t.store.refreshVisible();
+  expect(t.lists).toHaveLength(2);
+  expect(t.watches).toHaveLength(0);
+  t.store.dispose();
+});
+
+it.each([true, false])(
+  "never watches when the scope says remote before the session list does (visible: %s)",
+  async (visible) => {
+    const t = setup();
+    t.store.setVisible(visible);
+    t.store.setWatches([{ root: "workspace", dir: "" }]);
+    t.scopes[0]?.resolve({ ...t.scope("g1", "/repo"), remote: true });
+    await flush();
+    t.store.resyncWatches();
+    expect(t.store.scope).toMatchObject({ status: "ready", remote: true });
+    expect(t.watches).toHaveLength(0);
+    // A hidden tab still reads nothing once its device is known.
+    t.interrupt("stop");
+    expect(t.lists).toHaveLength(visible ? 1 : 0);
+    t.store.dispose();
+  },
+);

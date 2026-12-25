@@ -531,6 +531,8 @@ export const ko = {
   "panel.files": "파일",
   "panel.filesError": "파일을 불러오지 못했습니다.",
   "panel.first": "처음 {count}개 항목만 표시합니다.",
+  "panel.sessionFilesUnavailable":
+    "이 기기에서는 세션 파일을 사용할 수 없습니다.",
   "panel.folderDenied": "이 폴더를 열 권한이 없습니다.",
   "panel.folderError": "이 폴더를 불러오지 못했습니다.",
   "panel.forward": "앞으로",
@@ -668,6 +670,8 @@ export const ko = {
     "터미널이 16개 열려 있습니다. 사용하지 않는 터미널을 닫은 후 다시 시도하세요.",
   "panel.term.processExit": "프로세스가 코드 {code}로 종료되었습니다.",
   "panel.term.program": "프로그램",
+  "panel.refreshFiles": "파일 새로고침",
+  "panel.parentFolder": "상위 폴더",
   "panel.terminal": "터미널",
   "panel.timedOut": "시간 초과",
   "panel.title": "사이드 패널",

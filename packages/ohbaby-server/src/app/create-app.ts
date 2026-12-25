@@ -76,10 +76,15 @@ import { DaemonSseHub } from "./sse-hub.js";
 import { serveWebAsset, type WebAssetsOptions } from "./static-assets.js";
 
 export interface DaemonServerAppOptions {
+  readonly prepareTerminalDraft?: (
+    context: Context,
+    selection: import("ohbaby-sdk").UiWorkspaceSelection,
+  ) => void;
   readonly checkSshAccess?: (context: Context, sessionId: string) => void;
   readonly ssh?: import("../coordination/ssh-management.js").SshManagement;
   readonly fileGenerations?: FileGenerationRegistry;
   readonly workspaceOf?: FileRouteDeps["workspaceOf"];
+  readonly resolveSidebar?: FileRouteDeps["resolveSidebar"];
   readonly externalOpen?: ExternalOpenService;
   readonly allowExternalOpen?: boolean;
   readonly backend: UiBackendClient &
@@ -115,6 +120,7 @@ const NOOP_COMMAND_RECORDER: UiCommandRecorder = {
 };
 
 export interface DaemonServerAppHandle {
+  hasActiveOwner(clientId: string, sessionId: string | null): boolean;
   expireClient(clientId: string): void;
   interactionReasons(): readonly string[];
   readonly app: Hono;
@@ -391,6 +397,7 @@ class DaemonServerAppRuntime implements DaemonRouteContext {
       generations: this.fileGenerations,
       watches: this.fileWatches,
       workspaceOf: this.options.workspaceOf,
+      resolveSidebar: this.options.resolveSidebar,
       externalOpen: this.options.externalOpen ?? new ExternalOpenService(),
       allowExternalOpen: this.options.allowExternalOpen === true,
     });
@@ -491,6 +498,13 @@ export function createDaemonServerApp(
   const runtime = new DaemonServerAppRuntime(options);
   return {
     app: runtime.app,
+    hasActiveOwner(clientId, sessionId): boolean {
+      return (
+        runtime.isRegisteredWebClient(clientId) &&
+        runtime.clientViews.binding(clientId, runtime.permissionEpoch)
+          .rootSessionId === sessionId
+      );
+    },
     expireClient: (clientId): void => {
       runtime.expireClient(clientId);
     },

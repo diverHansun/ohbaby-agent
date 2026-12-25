@@ -568,6 +568,8 @@ export const de = {
   "panel.files": "Dateien",
   "panel.filesError": "Dateien konnten nicht geladen werden.",
   "panel.first": "Die ersten {count} Einträge werden angezeigt.",
+  "panel.sessionFilesUnavailable":
+    "Sitzungsdateien sind auf diesem Gerät nicht verfügbar.",
   "panel.folderDenied": "Du hast keine Berechtigung, diesen Ordner zu öffnen.",
   "panel.folderError": "Dieser Ordner konnte nicht geladen werden.",
   "panel.forward": "Vorwärts",
@@ -715,6 +717,8 @@ export const de = {
     "Es sind bereits 16 Terminals geöffnet. Schließe ein nicht mehr benötigtes Terminal und versuche es erneut.",
   "panel.term.processExit": "Prozess mit Code {code} beendet.",
   "panel.term.program": "Ein Programm",
+  "panel.refreshFiles": "Dateien aktualisieren",
+  "panel.parentFolder": "Übergeordneter Ordner",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Zeitüberschreitung",
   "panel.title": "Seitenbereich",

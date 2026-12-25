@@ -205,6 +205,7 @@ export interface UiSessionSearchPage {
 }
 
 export interface UiWorkspaceSelection {
+  readonly terminalDraftId?: string;
   readonly ssh?: import("./ssh.js").UiSshSelection;
   readonly workspaceDirectory: string | null;
   readonly additionalWorkspaceDirectories: readonly string[];
@@ -215,6 +216,13 @@ export function isUiWorkspaceSelection(
 ): value is UiWorkspaceSelection {
   if (!value || typeof value !== "object") return false;
   const input = value as Partial<UiWorkspaceSelection>;
+  if (
+    input.terminalDraftId !== undefined &&
+    (typeof input.terminalDraftId !== "string" ||
+      !input.terminalDraftId.trim() ||
+      input.terminalDraftId.length > 128)
+  )
+    return false;
   if (input.ssh !== undefined) {
     const ssh = input.ssh as Partial<import("./ssh.js").UiSshSelection> | null;
     return (
@@ -224,6 +232,7 @@ export function isUiWorkspaceSelection(
         (k) =>
           k === "workspaceDirectory" ||
           k === "additionalWorkspaceDirectories" ||
+          k === "terminalDraftId" ||
           k === "ssh",
       ) &&
       typeof ssh.draftId === "string" &&

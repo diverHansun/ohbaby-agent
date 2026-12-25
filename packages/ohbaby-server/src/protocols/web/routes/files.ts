@@ -1,7 +1,22 @@
 import path from "node:path";
 import type { Context, Hono } from "hono";
 import {
+  Ssh,
+  SshRequestError,
+  type RemoteSessionWorkspace,
+} from "ohbaby-agent";
+import { sshFailure } from "../../../coordination/ssh-management.js";
+import {
+  listRemote,
+  previewRemote,
+  remoteScope,
+  type RemoteFileAccess,
+} from "../../../files/remote-browser.js";
+import {
   FILE_ERROR_CODES,
+  FILE_DRAFT_HEADER,
+  isUiWorkspaceSelection,
+  type UiWorkspaceSelection,
   FILE_GENERATION_HEADER,
   FILE_MTIME_HEADER,
   FILE_SIZE_HEADER,
@@ -48,7 +63,23 @@ import {
 import { isRecord, readJsonWithLimit } from "../request-helpers.js";
 import type { DaemonRouteContext } from "./context.js";
 
+interface SidebarSelection extends FileWorkspaces {
+  readonly remoteWorkspace?: RemoteSessionWorkspace;
+  readonly check: () => void;
+}
+
+interface FileRequest {
+  readonly context: Context;
+  readonly clientId: string;
+  readonly raw: Record<string, string | undefined>;
+  readonly query: ReturnType<typeof parseSessionQuery>;
+}
+
 export interface FileRouteDeps {
+  readonly resolveSidebar?: (
+    context: Context,
+    owner: string | UiWorkspaceSelection,
+  ) => Promise<SidebarSelection>;
   readonly generations: FileGenerationRegistry;
   readonly watches: FileWatchManager;
   readonly externalOpen: ExternalOpenService;
@@ -71,6 +102,12 @@ const OPEN_TARGETS: readonly ExternalOpenAppId[] = [
 
 /** Typed Files failures get their status; binding failures keep the app's mapping. */
 function failure(context: Context, error: unknown): Response {
+  if (
+    error instanceof SshRequestError ||
+    error instanceof Ssh.SshLoginError ||
+    error instanceof Ssh.PreparationError
+  )
+    return sshFailure(context, error);
   const typed = asFileError(error);
   if (typed)
     return context.json(
@@ -199,13 +236,7 @@ export function registerFileRoutes(
 
   const begin = (
     context: Context,
-  ):
-    | { readonly response: Response }
-    | {
-        readonly clientId: string;
-        readonly raw: Record<string, string | undefined>;
-        readonly query: ReturnType<typeof parseSessionQuery>;
-      } => {
+  ): { readonly response: Response } | FileRequest => {
     context.header("Cache-Control", "no-store");
     context.header("X-Content-Type-Options", "nosniff");
     const authorization = ctx.authorizePromptMutation(context);
@@ -216,41 +247,97 @@ export function registerFileRoutes(
       sessionId: context.req.param("id"),
       bindingGeneration: Number(raw.bindingGeneration),
     });
-    return { clientId: authorization.clientId, raw, query };
+    return { context, clientId: authorization.clientId, raw, query };
   };
 
-  const access = <T>(
-    clientId: string,
-    query: ReturnType<typeof parseSessionQuery>,
+  const access = async <T>(
+    { context, clientId, query }: FileRequest,
     fileGeneration: string | undefined,
     run: (
       check: () => Promise<void>,
       workspaces: FileWorkspaces,
       generation: string,
+      remote?: RemoteFileAccess,
+      draft?: boolean,
     ) => Promise<T>,
     discard?: (result: T) => void | Promise<void>,
-  ): Promise<T> =>
-    sessionFilesForClient({
+  ): Promise<T> => {
+    const raw = context.req.header(FILE_DRAFT_HEADER);
+    let draft: UiWorkspaceSelection | undefined;
+    if (raw !== undefined) {
+      let selection: unknown;
+      try {
+        selection = JSON.parse(decodeURIComponent(raw));
+      } catch {
+        /* rejected below */
+      }
+      if (!isUiWorkspaceSelection(selection))
+        throw fileError("INVALID_FILE_PATH", "Invalid draft workspace");
+      draft = selection;
+    }
+    return sessionFilesForClient({
       backend: ctx.options.backend,
       views: ctx.clientViews,
       clientId,
       epoch: ctx.permissionEpoch,
       query,
+      draft,
       fileGeneration,
       generations: deps.generations,
-      run: (check, generation, sessionWorkspace) =>
-        run(
-          check,
-          deps.workspaceOf
-            ? deps.workspaceOf(query.sessionId)
-            : {
-                workspaceDirectory: sessionWorkspace,
-                additionalWorkspaceDirectories: [],
-              },
+      run: async (check, generation, sessionWorkspace, remote) => {
+        if (!draft && !remote)
+          return run(
+            check,
+            deps.workspaceOf?.(query.sessionId) ?? {
+              workspaceDirectory: sessionWorkspace,
+              additionalWorkspaceDirectories: [],
+            },
+            generation,
+          );
+        if (!deps.resolveSidebar)
+          throw fileError(
+            "FILE_ACCESS_DENIED",
+            "Files are unavailable for this selection",
+          );
+        const selection = await deps.resolveSidebar(
+          context,
+          draft ?? query.sessionId,
+        );
+        if (
+          !!selection.remoteWorkspace !== remote ||
+          selection.remoteWorkspace?.disconnected
+        )
+          throw fileError(
+            "FILE_ACCESS_DENIED",
+            "This SSH workspace is unavailable",
+          );
+        const guarded = async (): Promise<void> => {
+          await check();
+          selection.check();
+        };
+        await guarded();
+        const {
+          workspaceDirectory,
+          additionalWorkspaceDirectories,
+          remoteWorkspace,
+        } = selection;
+        // Never serialize internal SSH targets, identities or permission proofs.
+        return run(
+          guarded,
+          { workspaceDirectory, additionalWorkspaceDirectories },
           generation,
-        ),
+          remoteWorkspace && {
+            remote: remoteWorkspace,
+            sessionId: draft ? undefined : query.sessionId,
+            check: selection.check,
+            signal: context.req.raw.signal,
+          },
+          !!draft,
+        );
+      },
       discard,
     });
+  };
 
   // Authoritative Files context; the only read that does not need a generation.
   app.get("/v1/sessions/:id/files/scope", async (context) => {
@@ -259,21 +346,29 @@ export function registerFileRoutes(
     try {
       const sessionId = request.query.sessionId;
       const scope = await access(
-        request.clientId,
-        request.query,
+        request,
         undefined,
         async (
           _check,
           workspaces,
           fileGeneration,
+          remote,
+          draft,
         ): Promise<UiSessionFileScope> => {
-          const scratch = await resolveScratchRoot(sessionId);
+          const scratch =
+            remote || draft ? undefined : await resolveScratchRoot(sessionId);
           return {
             sessionId,
             workspaceBound: workspaces.workspaceDirectory !== null,
             ...workspaces,
             fileGeneration,
-            sessionRootPath: scratch?.path ?? scratchDisplayPath(sessionId),
+            ...(remote
+              ? remoteScope(remote)
+              : {
+                  sessionRootPath: draft
+                    ? ""
+                    : (scratch?.path ?? scratchDisplayPath(sessionId)),
+                }),
           };
         },
       );
@@ -293,10 +388,28 @@ export function registerFileRoutes(
       const dir = parseRelativePath(request.raw.dir ?? "", true);
       const sessionId = request.query.sessionId;
       const listing = await access(
-        request.clientId,
-        request.query,
+        request,
         fileGeneration,
-        async (_check, selection): Promise<DirectoryListing> => {
+        async (
+          _check,
+          selection,
+          _generation,
+          remote,
+          draft,
+        ): Promise<DirectoryListing> => {
+          if (remote)
+            return listRemote(
+              remote,
+              root,
+              request.raw.workspace,
+              dir,
+              fileGeneration,
+            );
+          if (draft && root !== "workspace")
+            throw fileError(
+              "FILE_ACCESS_DENIED",
+              "Drafts have no session files",
+            );
           const workspaceBound = selection.workspaceDirectory !== null;
           const resolved = await rootFor(
             sessionId,
@@ -346,10 +459,17 @@ export function registerFileRoutes(
       const sessionId = request.query.sessionId;
       if (request.raw.download === "1") {
         const download = await access(
-          request.clientId,
-          request.query,
+          request,
           fileGeneration,
-          async (check, selection) => {
+          async (check, selection, _generation, remote, draft) => {
+            if (
+              remote ||
+              (draft && (!("root" in address) || address.root !== "workspace"))
+            )
+              throw fileError(
+                "FILE_ACCESS_DENIED",
+                "Download unavailable for this selection",
+              );
             const { root, relative } = await fileFor(
               sessionId,
               selection,
@@ -386,10 +506,26 @@ export function registerFileRoutes(
         return context.body(download.stream);
       }
       const { preview, relative, workspace } = await access(
-        request.clientId,
-        request.query,
+        request,
         fileGeneration,
-        async (_check, selection) => {
+        async (_check, selection, _generation, remote, draft) => {
+          if ((remote || draft) && "absolutePath" in address)
+            throw fileError(
+              "FILE_ACCESS_DENIED",
+              "Host files are unavailable here",
+            );
+          if (draft && "root" in address && address.root !== "workspace")
+            throw fileError(
+              "FILE_ACCESS_DENIED",
+              "Drafts have no session files",
+            );
+          if (remote && "root" in address)
+            return previewRemote(
+              remote,
+              address.root,
+              address.workspace,
+              address.relative,
+            );
           const { root, relative } = await fileFor(
             sessionId,
             selection,
@@ -469,11 +605,21 @@ export function registerFileRoutes(
       const all = body.watches as WatchTarget[];
       const sessionId = request.query.sessionId;
       const result = await access(
-        request.clientId,
-        request.query,
+        request,
         fileGeneration,
-        (check, selection): Promise<WatchSyncResult> =>
-          deps.watches.sync({
+        (
+          check,
+          selection,
+          _generation,
+          remote,
+          draft,
+        ): Promise<WatchSyncResult> => {
+          if (remote || draft)
+            throw fileError(
+              "FILE_ACCESS_DENIED",
+              "File watches are unavailable for this selection",
+            );
+          return deps.watches.sync({
             clientId: request.clientId,
             bindingGeneration: request.query.bindingGeneration,
             sessionId,
@@ -512,7 +658,8 @@ export function registerFileRoutes(
               return (await resolveDirectory(resolved, target.dir)).physical;
             },
             assertLive: check,
-          }),
+          });
+        },
       );
       context.header(FILE_GENERATION_HEADER, fileGeneration);
       return context.json({ ok: true, ...result });
@@ -556,10 +703,17 @@ export function registerFileRoutes(
           };
       const sessionId = request.query.sessionId;
       const workspace = await access(
-        request.clientId,
-        request.query,
+        request,
         fileGeneration,
-        async (check, selection) => {
+        async (check, selection, _generation, remote, draft) => {
+          if (
+            remote ||
+            (draft && (!("root" in address) || address.root !== "workspace"))
+          )
+            throw fileError(
+              "FILE_ACCESS_DENIED",
+              "External apps are unavailable for this selection",
+            );
           const { root, relative } = await fileFor(
             sessionId,
             selection,

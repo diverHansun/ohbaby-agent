@@ -544,6 +544,8 @@ export const ja = {
   "panel.files": "ファイル",
   "panel.filesError": "ファイルを読み込めませんでした。",
   "panel.first": "先頭の {count} 件を表示しています。",
+  "panel.sessionFilesUnavailable":
+    "このデバイスではセッションファイルを利用できません。",
   "panel.folderDenied": "このフォルダーを開く権限がありません。",
   "panel.folderError": "このフォルダーを読み込めませんでした。",
   "panel.forward": "進む",
@@ -684,6 +686,8 @@ export const ja = {
     "ターミナルが 16 個開いています。不要なものを閉じて再試行してください。",
   "panel.term.processExit": "プロセスは終了コード {code} で終了しました。",
   "panel.term.program": "プログラム",
+  "panel.refreshFiles": "ファイルを更新",
+  "panel.parentFolder": "親ディレクトリ",
   "panel.terminal": "ターミナル",
   "panel.timedOut": "タイムアウト",
   "panel.title": "サイドパネル",

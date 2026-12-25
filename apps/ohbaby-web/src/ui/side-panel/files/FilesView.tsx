@@ -1,5 +1,5 @@
 import { useI18n } from "../../../i18n/index.js";
-import { ChevronsDownUp } from "lucide-react";
+import { ChevronsDownUp, ArrowUp, RefreshCw } from "lucide-react";
 import type {
   ExternalOpenAppId,
   ExternalOpenCapabilities,
@@ -149,6 +149,7 @@ export function FilesView(props: {
   const { t } = useI18n();
   const { store, state, onChange } = props;
   const fileManager = fileManagerName(props.targets);
+  const draft = store.rootSessionId === "draft";
   const previewMenuTrigger = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{
     readonly ref: ViewerAction;
@@ -167,6 +168,12 @@ export function FilesView(props: {
   const shown = shownPlace(state, scope);
   const root = shown.root;
   const folder = shown.workspace;
+  const parent = folder
+    ?.replace(/[^/\\]+[/\\]?$/u, "")
+    .replace(/([^:/\\])[/\\]$/u, "$1");
+  const navigate = (workspace: string): void => {
+    onChange(withPlace(state, { root: "workspace", workspace }));
+  };
   const place: FilesPlace =
     folder === undefined ? { root } : { root, workspace: folder };
   const expanded = expandedDirs(state, place);
@@ -333,7 +340,7 @@ export function FilesView(props: {
           actions={[
             {
               label: t("common.retry"),
-              onClick: () => {
+              onClick: (): void => {
                 store.refreshScope();
               },
             },
@@ -380,12 +387,23 @@ export function FilesView(props: {
       <div className="ohb-files-tree-header">
         <RootPicker
           place={place}
+          draft={draft}
           workspaceDirectory={scope.workspaceDirectory}
           additionalWorkspaceDirectories={scope.additionalWorkspaceDirectories}
           onSelect={(next) => {
             onChange(withPlace(state, next));
           }}
         />
+        {store.onDemand && (
+          <IconButton
+            label={t("panel.refreshFiles")}
+            onClick={() => {
+              store.refreshVisible();
+            }}
+          >
+            <RefreshCw aria-hidden="true" size={14} />
+          </IconButton>
+        )}
         <IconButton
           label={t("panel.collapse")}
           disabled={expanded.length === 0}
@@ -396,6 +414,54 @@ export function FilesView(props: {
           <ChevronsDownUp aria-hidden="true" size={14} />
         </IconButton>
       </div>
+      {store.remote && folder && (
+        <div className="ohb-files-address">
+          <IconButton
+            label={t("panel.parentFolder")}
+            disabled={!parent || parent === folder}
+            onClick={() => {
+              if (parent) navigate(parent);
+            }}
+          >
+            <ArrowUp aria-hidden="true" size={14} />
+          </IconButton>
+          <input
+            key={folder}
+            aria-label={t("ssh.path")}
+            defaultValue={folder}
+            onFocus={(event) => {
+              event.currentTarget.select();
+            }}
+            onKeyDown={(event) => {
+              const field = event.currentTarget;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                field.value = folder;
+                field.blur();
+              } else if (
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                const next = field.value;
+                if (!/^(?:\/|[a-z]:[\\/])/iu.test(next)) {
+                  field.setCustomValidity(t("ssh.absolute"));
+                  field.reportValidity();
+                  return;
+                }
+                field.blur();
+                navigate(next);
+              }
+            }}
+            onChange={(event) => {
+              event.currentTarget.setCustomValidity("");
+            }}
+            onBlur={(event) => {
+              event.currentTarget.value = folder;
+            }}
+          />
+        </div>
+      )}
       <div className="ohb-files-tree-body">
         <FileTree
           store={store}

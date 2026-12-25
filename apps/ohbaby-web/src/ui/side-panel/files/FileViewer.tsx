@@ -352,9 +352,10 @@ export function FileViewer(props: {
     size === undefined ? name : `${name} · ${formatFileSize(size)}`;
   const tooLargeToDownload =
     size !== undefined && size > FILE_DOWNLOAD_MAX_BYTES;
-  const downloadAction = tooLargeToDownload
-    ? []
-    : [{ label: t("panel.download"), onClick: download }];
+  const downloadAction =
+    tooLargeToDownload || store.remote
+      ? []
+      : [{ label: t("panel.download"), onClick: download }];
   const largeText = props.fileManager
     ? t("panel.tooLargeOpen", { manager: props.fileManager })
     : t("panel.tooLarge");
@@ -394,7 +395,7 @@ export function FileViewer(props: {
         actions={[
           {
             label: t("common.retry"),
-            onClick: () => {
+            onClick: (): void => {
               store.loadPreview(preview.root, preview.path, {
                 workspace: preview.workspace,
               });
@@ -451,7 +452,8 @@ export function FileViewer(props: {
     );
 
   const segments = preview.path.split("/");
-  const canDownload = content !== undefined && !tooLargeToDownload;
+  const canDownload =
+    !store.remote && content !== undefined && !tooLargeToDownload;
   return (
     <section className="ohb-file-viewer" aria-label={name}>
       <header className="ohb-file-viewer-header">

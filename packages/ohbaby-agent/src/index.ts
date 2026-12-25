@@ -179,6 +179,8 @@ export * from "./runtime/prompt-scheduler/index.js";
 export { SessionRunBusyError } from "./runtime/run-ledger/index.js";
 export * from "./sandbox/index.js";
 export * from "./shell/index.js";
+export { sshFiles } from "./host/ssh-files.js";
+export { remoteScratchPath } from "./execution/remote/scratch.js";
 export * as Ssh from "./execution/ssh/index.js";
 export { SshWorkspacePage } from "./host/ssh-workspaces.js";
 export { SshRequestError, parseSshRequest } from "./host/ssh-requests.js";

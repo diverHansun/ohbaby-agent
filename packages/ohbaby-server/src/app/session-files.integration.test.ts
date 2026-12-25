@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  FILE_DRAFT_HEADER,
   FILE_GENERATION_HEADER,
   FILE_WORKSPACE_HEADER,
   parseFilesSseEvent,
@@ -17,6 +18,10 @@ import {
 } from "ohbaby-sdk";
 import {
   createPersistentUiBackendClient,
+  createRemoteWorkspace,
+  remoteWorkspaceSummary,
+  Ssh,
+  type RemoteSessionWorkspace,
   type UiPromptQueueExecutionPort,
 } from "ohbaby-agent";
 import { createBus } from "../../../ohbaby-agent/src/bus/index.js";
@@ -35,7 +40,10 @@ import {
   FileGenerationRegistry,
   type FileWorkspaces,
 } from "../files/generation.js";
-import { createDaemonServerApp } from "./create-app.js";
+import {
+  createDaemonServerApp,
+  type DaemonServerAppOptions,
+} from "./create-app.js";
 import { listenToNodeServer } from "../transport/node-listen.js";
 
 const epoch = "files-epoch";
@@ -72,6 +80,11 @@ async function setup(
   realBackend?: ReturnType<typeof createPersistentUiBackendClient>,
   externalOpen?: ExternalOpenService,
   allowExternalOpen = externalOpen !== undefined,
+  sidebar?: {
+    draft?: boolean;
+    remote?: RemoteSessionWorkspace;
+    resolve: DaemonServerAppOptions["resolveSidebar"];
+  },
 ): Promise<{
   request: (route: string, init?: RequestInit) => Promise<Response>;
   removeRoot: () => void;
@@ -79,6 +92,9 @@ async function setup(
   const stamp = "2026-11-05T00:00:00Z";
   let sessions: UiSessionIndexEntry[] = [
     ...["root", "other"].map((id) => ({
+      ...(sidebar?.remote && id === "root"
+        ? { remoteWorkspace: remoteWorkspaceSummary(sidebar.remote) }
+        : {}),
       id,
       title: id,
       createdAt: stamp,
@@ -112,6 +128,7 @@ async function setup(
   } as unknown as UiBackendClient & UiPromptQueueExecutionPort;
   const app = createDaemonServerApp({
     backend: realBackend ?? backend,
+    resolveSidebar: sidebar?.resolve,
     authToken: "files-token",
     fileGenerations,
     workspaceOf:
@@ -147,7 +164,7 @@ async function setup(
     method: "POST",
     body: JSON.stringify({
       clientId: "files-client",
-      startupIntent: { resumeSessionId: "root" },
+      startupIntent: sidebar?.draft ? {} : { resumeSessionId: "root" },
     }),
   });
   expect(registered.status).toBe(200);
@@ -1472,5 +1489,170 @@ describe("session Files REST contract", () => {
       ok: false,
       error: { code: "FILE_ACCESS_DENIED", message: "File access denied" },
     });
+  });
+});
+
+describe("draft and SSH file boundaries", () => {
+  const remote = createRemoteWorkspace(
+    {
+      host: "test",
+      expectedIdentity: { account: "pi", fingerprint: "test-key" },
+    },
+    [{ path: "/srv/project", key: "/srv/project" }],
+  );
+
+  it("authorizes each draft read without creating scratch and rejects a changed selection", async () => {
+    const selection = {
+      workspaceDirectory: home,
+      additionalWorkspaceDirectories: [],
+    };
+    const resolve = vi.fn(() =>
+      Promise.resolve({ ...selection, check: () => undefined }),
+    );
+    const { request } = await setup(undefined, undefined, undefined, true, {
+      draft: true,
+      resolve,
+    });
+    const draft = (dir: string): RequestInit => ({
+      headers: {
+        ...headers,
+        [FILE_DRAFT_HEADER]: encodeURIComponent(
+          JSON.stringify({ ...selection, workspaceDirectory: dir }),
+        ),
+      },
+    });
+    await fs.writeFile(path.join(home, "draft.txt"), "local");
+    const base = "/v1/sessions/draft/files";
+    const res = await request(base + "/scope?" + chatBinding, draft(home));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      sessionId: "draft",
+      sessionRootPath: "",
+      workspaceDirectory: home,
+    });
+    const bound =
+      chatBinding +
+      "&fileGeneration=" +
+      String(res.headers.get(FILE_GENERATION_HEADER));
+    const route = base + "/content?" + bound + "&root=workspace&path=draft.txt";
+    expect(await (await request(route, draft(home))).json()).toMatchObject({
+      text: "local",
+    });
+    expect((await request(route, draft("/another"))).status).toBe(409);
+    expect(
+      (await request(base + "?" + bound + "&root=session", draft(home))).status,
+    ).toBe(403);
+    expect((await request(route)).status).toBe(409);
+    await expect(fs.stat(path.join(home, "sessions"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(resolve).toHaveBeenCalledTimes(3);
+  });
+
+  it("SSH scope is passive and cannot open, watch or read even an existing local file", async () => {
+    const resolve = vi.fn(() =>
+      Promise.resolve({
+        workspaceDirectory: remote.directories[0].path,
+        additionalWorkspaceDirectories: [],
+        remoteWorkspace: remote,
+        check: () => undefined,
+      }),
+    );
+    const { request } = await setup(undefined, undefined, undefined, true, {
+      remote,
+      resolve,
+    });
+    const acquire = vi
+      .spyOn(Ssh.connections, "acquire")
+      .mockRejectedValue(new Ssh.SshLoginError("login", "PASSWORD_REQUIRED"));
+    await put("local.txt", "must not leave this host");
+    const base = "/v1/sessions/root/files";
+    const scope = await (await request(base + "/scope?" + chatBinding)).json();
+    expect(scope).toMatchObject({
+      remote: true,
+      workspaceDirectory: "/srv/project",
+      sessionRootPath: "",
+    });
+    expect(JSON.stringify(scope)).not.toContain("test-key");
+    expect(
+      (await request(hostContentRoute(path.join(scratch, "local.txt")))).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(
+          base + "/open?" + binding,
+          hostOpen(path.join(scratch, "local.txt")),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(base + "/watch?" + binding, {
+          method: "PUT",
+          body: JSON.stringify({ revision: 1, watches: [] }),
+        })
+      ).status,
+    ).toBe(403);
+    expect(acquire).not.toHaveBeenCalled();
+    const failure = await request(contentRoute("local.txt"));
+    expect(failure.status).toBe(400);
+    expect(await failure.json()).toMatchObject({
+      error: { code: "PASSWORD_REQUIRED" },
+    });
+    expect(acquire).toHaveBeenCalledWith(
+      remote.target,
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
+  });
+
+  it("routes remote drafts only through the current page selection", async () => {
+    const check = vi.fn();
+    const resolve = vi.fn(() =>
+      Promise.resolve({
+        workspaceDirectory: remote.directories[0].path,
+        additionalWorkspaceDirectories: [],
+        remoteWorkspace: remote,
+        check,
+      }),
+    );
+    const { request } = await setup(undefined, undefined, undefined, true, {
+      draft: true,
+      resolve,
+    });
+    const draft = {
+      workspaceDirectory: null,
+      additionalWorkspaceDirectories: [],
+      ssh: { draftId: "d", selections: ["s"] },
+    };
+    const init = {
+      headers: {
+        ...headers,
+        [FILE_DRAFT_HEADER]: encodeURIComponent(JSON.stringify(draft)),
+      },
+    };
+    const scope = await request(
+      "/v1/sessions/draft/files/scope?" + chatBinding,
+      init,
+    );
+    expect(scope.status).toBe(200);
+    expect(resolve).toHaveBeenCalledWith(expect.anything(), draft);
+    const query =
+      chatBinding +
+      "&fileGeneration=" +
+      String(scope.headers.get(FILE_GENERATION_HEADER));
+    const acquire = vi
+      .spyOn(Ssh.connections, "acquire")
+      .mockRejectedValue(new Error("Unexpected login"));
+    expect(
+      (
+        await request(
+          "/v1/sessions/draft/files?" + query + "&root=session",
+          init,
+        )
+      ).status,
+    ).toBe(403);
+    expect(acquire).not.toHaveBeenCalled();
+    expect(check).toHaveBeenCalled();
   });
 });

@@ -9,6 +9,7 @@ import {
   createContext,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -156,6 +157,10 @@ export function useFilesPanel(input: {
   readonly client: UiBackendClient | null;
   readonly rootSessionId: string | undefined;
   readonly panel: SidePanelControls;
+  readonly remote?: boolean;
+  readonly offline?: boolean;
+  readonly foldersKey?: string;
+  readonly onAccessError?: (code: string) => void;
   readonly onError: (message: string) => void;
 }): {
   readonly store: FilesStore | undefined;
@@ -176,6 +181,9 @@ export function useFilesPanel(input: {
 } {
   const { api, client, rootSessionId, panel, onError } = input;
   const { updateTabs, revealPage } = panel;
+  const { remote, offline, foldersKey } = input;
+  const accessError = useRef(input.onAccessError);
+  accessError.current = input.onAccessError;
   const [store, setStore] = useState<FilesStore>();
   const [resetVersion, setResetVersion] = useState(0);
   const [targets, setTargets] = useState<ExternalOpenCapabilities>();
@@ -186,13 +194,15 @@ export function useFilesPanel(input: {
   // One store per connection and chat; the old one aborts everything it had.
   useEffect(() => {
     if (!client || !rootSessionId) return;
-    const next = new FilesStore(api, client, rootSessionId);
+    const next = new FilesStore(api, client, rootSessionId, remote, (code) => {
+      accessError.current?.(code);
+    });
     const stopReset = next.onReset((removed, previousPrimary) => {
       setResetVersion((value) => value + 1);
       // Only removed folders lose their previews and open folders; tabs
       // without them keep their identity (no re-render). A ref without a
       // folder meant the old primary, so it is pinned there first.
-      if (removed.size === 0) return;
+      if (next.remote || removed.size === 0) return;
       updateTabs("files", (state: FilesTabState) =>
         withoutProject(withPrimaryFolder(state, previousPrimary), removed),
       );
@@ -203,7 +213,7 @@ export function useFilesPanel(input: {
       next.dispose();
       setStore((current) => (current === next ? undefined : current));
     };
-  }, [api, client, rootSessionId, updateTabs]);
+  }, [api, client, rootSessionId, updateTabs, remote, foldersKey]);
 
   useSyncExternalStore(
     store?.subscribe ?? NO_SUBSCRIPTION,
@@ -217,10 +227,26 @@ export function useFilesPanel(input: {
   const active = tabs.find((tab) => tab.id === activeTabId);
   const activeFiles = active?.kind === "files" ? active.state : undefined;
   const watched = open ? activeFiles : undefined;
+  const visibleId =
+    watched && !offline && store?.rootSessionId === rootSessionId
+      ? activeTabId
+      : undefined;
+  const offlineStore = useRef<FilesStore | undefined>(undefined);
+  useLayoutEffect(() => {
+    store?.setVisible(!!visibleId);
+    if (offlineStore.current === store && visibleId)
+      store?.refreshVisible("reconnect");
+    offlineStore.current = offline ? store : undefined;
+    return (): void => {
+      store?.setVisible(false);
+    };
+  }, [store, visibleId, offline]);
   useEffect(() => {
     if (!store || !scope) return;
     store.setWatches(
-      watched ? watchTargets(watched, shownPlace(watched, scope)) : [],
+      watched
+        ? watchTargets(watched, shownPlace(watched, scope), store.onDemand)
+        : [],
     );
   }, [store, watched, scope]);
 
@@ -241,15 +267,19 @@ export function useFilesPanel(input: {
     ),
   );
   useEffect(() => {
-    store?.retainPreviews(JSON.parse(retainedKey) as PreviewRef[]);
-  }, [store, retainedKey]);
+    store?.retainPreviews(
+      JSON.parse(retainedKey) as PreviewRef[],
+      activeFiles?.preview,
+    );
+  }, [store, retainedKey, activeFiles?.preview]);
 
   // Switching back to the window catches changes a network drive never reported.
   useEffect(() => {
-    if (!store) return;
+    if (!store || store.onDemand) return;
     let last = 0;
     const refresh = (): void => {
-      if (document.visibilityState !== "visible") return;
+      // The scope may have named a device since this store was created.
+      if (store.onDemand || document.visibilityState !== "visible") return;
       const now = Date.now();
       if (now - last < REFOCUS_COOLDOWN_MS) return;
       last = now;
@@ -287,7 +317,7 @@ export function useFilesPanel(input: {
   const openFile = useCallback(
     (ref: OpenFileRequest): void => {
       const current = panelRef.current;
-      if (ref.sessionId !== current.rootSessionId) return;
+      if (store?.remote || ref.sessionId !== current.rootSessionId) return;
       const state = currentFilesTabState();
       if (
         ref.root === "host" &&
@@ -380,7 +410,8 @@ export function useFilesPanel(input: {
         store.scope.status === "ready"
           ? store.scope
           : await store.waitForScope(signal);
-      if (!scope || store.isDisposed || aborted()) return undefined;
+      if (!scope || store.remote || store.isDisposed || aborted())
+        return undefined;
       const resolved = resolveFileRefTarget(src, scope);
       if (!resolved) return undefined;
       return store.readImage(
@@ -454,13 +485,14 @@ export function useFilesPanel(input: {
   );
   // Known before the first menu, so notes can name the file manager.
   useEffect(() => {
-    if (client) loadTargets();
-  }, [client, loadTargets]);
+    if (client && !remote) loadTargets();
+  }, [client, remote, loadTargets]);
 
   const openIn = useCallback(
     (ref: EntryRef, target: ExternalOpenAppId, label: string): void => {
       const generation = store?.scope.fileGeneration;
       if (!store || !rootSessionId || generation === undefined) return;
+      if (store.remote) return;
       api
         .open({
           rootSessionId,
@@ -505,7 +537,7 @@ export function useFilesPanel(input: {
     openTarget,
     loadImage,
     download,
-    targets,
+    targets: remote || store?.remote ? undefined : targets,
     loadTargets,
     openIn,
     copy,

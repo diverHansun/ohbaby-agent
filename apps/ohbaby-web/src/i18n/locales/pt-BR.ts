@@ -552,6 +552,8 @@ export const ptBR = {
   "panel.files": "Arquivos",
   "panel.filesError": "Não foi possível carregar os arquivos.",
   "panel.first": "Exibindo os primeiros {count} itens.",
+  "panel.sessionFilesUnavailable":
+    "Os arquivos de sessão não estão disponíveis neste dispositivo.",
   "panel.folderDenied": "Você não tem permissão para abrir esta pasta.",
   "panel.folderError": "Não foi possível carregar esta pasta.",
   "panel.forward": "Avançar",
@@ -696,6 +698,8 @@ export const ptBR = {
     "Já há 16 terminais abertos. Feche um que não esteja em uso e tente novamente.",
   "panel.term.processExit": "O processo terminou com o código {code}.",
   "panel.term.program": "Um programa",
+  "panel.refreshFiles": "Atualizar arquivos",
+  "panel.parentFolder": "Pasta superior",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Tempo esgotado",
   "panel.title": "Painel lateral",

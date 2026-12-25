@@ -522,6 +522,8 @@ export const en = {
   "panel.files": "Files",
   "panel.filesError": "Couldn't load files.",
   "panel.first": "Showing the first {count} items.",
+  "panel.sessionFilesUnavailable":
+    "Session files are unavailable on this device.",
   "panel.folderDenied": "You don't have permission to open this folder.",
   "panel.folderError": "Couldn't load this folder.",
   "panel.forward": "Forward",
@@ -661,6 +663,8 @@ export const en = {
     "You already have 16 terminals open. Close one you no longer need and try again.",
   "panel.term.processExit": "Process exited with code {code}.",
   "panel.term.program": "A program",
+  "panel.refreshFiles": "Refresh files",
+  "panel.parentFolder": "Parent directory",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Timed out",
   "panel.title": "Side panel",

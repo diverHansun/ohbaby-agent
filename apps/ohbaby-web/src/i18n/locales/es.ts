@@ -560,6 +560,8 @@ export const es = {
   "panel.files": "Archivos",
   "panel.filesError": "No se pudieron cargar los archivos.",
   "panel.first": "Se muestran los primeros {count} elementos.",
+  "panel.sessionFilesUnavailable":
+    "Los archivos de sesión no están disponibles en este dispositivo.",
   "panel.folderDenied": "No tienes permiso para abrir esta carpeta.",
   "panel.folderError": "No se pudo cargar esta carpeta.",
   "panel.forward": "Adelante",
@@ -705,6 +707,8 @@ export const es = {
     "Ya hay 16 terminales abiertos. Cierra uno que no necesites y vuelve a intentarlo.",
   "panel.term.processExit": "El proceso terminó con el código {code}.",
   "panel.term.program": "Un programa",
+  "panel.refreshFiles": "Actualizar archivos",
+  "panel.parentFolder": "Carpeta superior",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Tiempo agotado",
   "panel.title": "Panel lateral",

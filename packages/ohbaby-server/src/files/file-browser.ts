@@ -228,6 +228,29 @@ function decodeText(bytes: Buffer): string | undefined {
   }
 }
 
+/** The same magic-byte and UTF-8 rules apply to remote and local data. */
+export function previewBytes(
+  bytes: Buffer,
+  meta: { size: number; modifiedAt: number },
+  expectedMime = rasterMimeType(bytes),
+): FilePreview {
+  const limit = expectedMime
+    ? FILE_IMAGE_PREVIEW_MAX_BYTES
+    : FILE_TEXT_PREVIEW_MAX_BYTES;
+  if (bytes.length > limit) return { kind: "too-large", ...meta };
+  if (expectedMime && rasterMimeType(bytes) === expectedMime)
+    return {
+      kind: "image",
+      ...meta,
+      mimeType: expectedMime,
+      bytes: new Uint8Array(bytes),
+    };
+  const text = expectedMime ? undefined : decodeText(bytes);
+  return text === undefined
+    ? { kind: "binary", ...meta }
+    : { kind: "text", ...meta, text };
+}
+
 /**
  * Preview from the verified handle. Only magic-number raster images are
  * images; SVG and HTML are text, so they never render as active content.
@@ -261,21 +284,7 @@ export async function readPreview(
             : bytes.length;
         meta.modifiedAt = Math.trunc(latest.mtimeMs);
       }
-      if (bytes.length > limit) result = { kind: "too-large", ...meta };
-      else if (mimeType && rasterMimeType(bytes) === mimeType)
-        result = {
-          kind: "image",
-          ...meta,
-          mimeType,
-          bytes: new Uint8Array(bytes),
-        };
-      else {
-        const text = mimeType ? undefined : decodeText(bytes);
-        result =
-          text === undefined
-            ? { kind: "binary", ...meta }
-            : { kind: "text", ...meta, text };
-      }
+      result = previewBytes(bytes, meta, mimeType);
     }
     signal?.throwIfAborted();
     await reverifyFile(root, relative, file);

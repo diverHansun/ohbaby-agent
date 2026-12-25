@@ -27,7 +27,12 @@ import {
  * `gone`, a folder that 404'd: it stays cached so pages do not read it again
  * until its parent lists it once more.
  */
-export type DirectoryError = "denied" | "failed" | "missing-root" | "gone";
+export type DirectoryError =
+  | "unsupported"
+  | "denied"
+  | "failed"
+  | "missing-root"
+  | "gone";
 
 export interface DirectoryState {
   /** The last good listing; a failed silent reload keeps it. */
@@ -47,6 +52,7 @@ export interface PreviewState {
 }
 
 export interface FilesScopeState {
+  readonly remote?: boolean;
   readonly status: "loading" | "ready" | "error";
   readonly fileGeneration?: string;
   readonly workspaceDirectory: string | null;
@@ -137,6 +143,16 @@ export class FilesStore {
   >();
   private version = 0;
   private disposed = false;
+  private suspended = false;
+  private visible = false;
+  private onDevice: boolean;
+  private reconnecting = false;
+
+  /** Keep cached remote content read-only until this reconnect's reads finish. */
+  get recovering(): boolean {
+    return this.reconnecting;
+  }
+  private lastFinishedRun?: string;
   private readonly cleanups: (() => void)[] = [];
 
   // Watch sync (06 §2.2 item 3): one request at a time, the latest list wins.
@@ -151,12 +167,32 @@ export class FilesStore {
     private readonly api: SessionFilesApi,
     client: UiBackendClient,
     readonly rootSessionId: string,
+    remote = false,
+    private readonly onAccessError?: (code: string) => void,
   ) {
+    this.onDevice = remote;
+    this.suspended = this.onDemand;
     this.cleanups.push(
       api.subscribe((event) => {
-        this.receive(event);
+        if (!this.onDemand) this.receive(event);
       }),
       client.subscribeEvents((event) => {
+        if (this.onDemand) {
+          const ended =
+            event.type === "run.interrupted" &&
+            event.sessionId === rootSessionId
+              ? event.runId
+              : event.type === "run.updated" &&
+                  event.run.sessionId === rootSessionId &&
+                  (event.run.outcome || event.run.endedAt)
+                ? event.run.id
+                : undefined;
+          if (ended && ended !== this.lastFinishedRun) {
+            this.lastFinishedRun = ended;
+            if (!this.suspended) this.refreshVisible();
+          }
+          return;
+        }
         if (event.type === "run.updated") this.scratchMayExist();
         if (
           event.type === "session.resync-required" &&
@@ -166,7 +202,38 @@ export class FilesStore {
           this.reconnected();
       }),
     );
-    this.refreshScope();
+    if (!this.suspended) this.refreshScope();
+  }
+
+  get remote(): boolean {
+    return this.onDevice;
+  }
+
+  get onDemand(): boolean {
+    return this.remote || this.rootSessionId === "draft";
+  }
+
+  /** Stop a hidden tab's pending reads, retaining only previously received content. */
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    if (!this.onDemand || this.disposed || this.suspended === !visible) return;
+    this.suspended = !visible;
+    if (visible) {
+      this.refreshScope();
+      return;
+    }
+    this.scopeLoad?.abort();
+    this.abortAll();
+    for (const [key, entry] of this.directories) {
+      if (!entry.listing) this.directories.delete(key);
+      else if (entry.loading)
+        this.directories.set(key, { ...entry, loading: false });
+    }
+    for (const [key, entry] of this.previews) {
+      if (!entry.content) this.previews.delete(key);
+      else if (entry.loading)
+        this.previews.set(key, { ...entry, loading: false });
+    }
   }
 
   dispose(): void {
@@ -260,6 +327,8 @@ export class FilesStore {
 
   private emit(): void {
     if (this.disposed) return;
+    if (!this.directoryLoads.size && !this.previewLoads.size)
+      this.reconnecting = false;
     this.version += 1;
     for (const listener of this.listeners) listener();
   }
@@ -302,6 +371,7 @@ export class FilesStore {
    * the old binding, and the client that follows it brings its own store.
    */
   refreshScope(mayHaveMoved = false): void {
+    if (this.suspended || this.disposed) return;
     if (mayHaveMoved) this.mayHaveMoved = true;
     this.scopeLoad?.abort();
     const controller = new AbortController();
@@ -324,6 +394,11 @@ export class FilesStore {
       (scope) => {
         if (!scope || controller.signal.aborted || this.disposed) return;
         this.mayHaveMoved = false;
+        // Just after a first send the page may not know the chat's device yet.
+        if (scope.remote && !this.onDevice) {
+          this.onDevice = true;
+          this.suspended = !this.visible;
+        }
         this.acceptScope(
           scope.fileGeneration,
           scope.workspaceDirectory,
@@ -333,6 +408,7 @@ export class FilesStore {
       },
       (error: unknown) => {
         if (controller.signal.aborted || this.disposed) return;
+        this.onAccessError?.(codeOf(error) ?? "");
         if (isStale(error)) {
           this.resolveScopeWaiters(
             this.scopeState.status === "ready" ? this.scopeState : undefined,
@@ -408,6 +484,7 @@ export class FilesStore {
       return;
     }
     this.scopeState = {
+      ...(this.remote ? { remote: true } : {}),
       status: "ready",
       fileGeneration,
       workspaceDirectory,
@@ -440,22 +517,26 @@ export class FilesStore {
         }
       this.acceptedWatches = new Set();
       this.notifyReset(before);
-      for (const key of [...this.directories.keys()]) {
-        const ref = splitRefKey(key);
-        if (ref.root !== "host")
-          this.loadDirectory(ref.root, ref.path, {
+      if (!this.onDemand) {
+        for (const key of [...this.directories.keys()]) {
+          const ref = splitRefKey(key);
+          if (ref.root !== "host")
+            this.loadDirectory(ref.root, ref.path, {
+              silent: true,
+              ...(ref.workspace === undefined
+                ? {}
+                : { workspace: ref.workspace }),
+            });
+        }
+        for (const key of [...this.previews.keys()]) {
+          const ref = splitRefKey(key);
+          this.loadPreview(ref.root, ref.path, {
             silent: true,
             ...(ref.workspace === undefined
               ? {}
               : { workspace: ref.workspace }),
           });
-      }
-      for (const key of [...this.previews.keys()]) {
-        const ref = splitRefKey(key);
-        this.loadPreview(ref.root, ref.path, {
-          silent: true,
-          ...(ref.workspace === undefined ? {} : { workspace: ref.workspace }),
-        });
+        }
       }
     }
     this.resolveScopeWaiters(this.scopeState);
@@ -464,6 +545,7 @@ export class FilesStore {
   }
 
   private abortAll(): void {
+    this.reconnecting = false;
     for (const load of this.directoryLoads.values()) load.controller.abort();
     for (const load of this.previewLoads.values()) load.controller.abort();
     this.directoryLoads.clear();
@@ -473,6 +555,7 @@ export class FilesStore {
   /** Handles errors every Files call shares; true when nothing else should happen. */
   private settledByScope(error: unknown): boolean {
     const code = codeOf(error);
+    this.onAccessError?.(code ?? "");
     if (
       code === FILE_ERROR_CODES.FILE_SCOPE_CHANGED ||
       code === FILE_ERROR_CODES.WORKSPACE_NOT_BOUND ||
@@ -492,7 +575,7 @@ export class FilesStore {
    */
   loadDirectory(root: FileRoot, dir: string, options: LoadOptions = {}): void {
     const generation = this.scopeState.fileGeneration;
-    if (generation === undefined || this.disposed) return;
+    if (generation === undefined || this.disposed || this.suspended) return;
     const workspace = this.folderOf(root, options.workspace);
     const key = refKey(root, dir, workspace);
     this.directoryLoads.get(key)?.controller.abort();
@@ -536,7 +619,10 @@ export class FilesStore {
           // A folder that came back may be read again.
           for (const entry of listing.entries) {
             const child = refKey(root, entry.path, workspace);
-            if (this.directories.get(child)?.error === "gone")
+            if (
+              this.directories.get(child)?.error === "gone" &&
+              !(this.remote && entry.kind === "symlink")
+            )
               this.directories.delete(child);
           }
           this.emit();
@@ -569,6 +655,11 @@ export class FilesStore {
   ): void {
     const key = this.key(root, dir, options.workspace);
     const code = codeOf(error);
+    if (code === FILE_ERROR_CODES.SESSION_FILES_UNAVAILABLE) {
+      this.directories.set(key, { loading: false, error: "unsupported" });
+      this.emit();
+      return;
+    }
     if (dir === "" && root === "workspace" && isMissingRoot(error)) {
       this.directories.set(key, { loading: false, error: "missing-root" });
       this.emit();
@@ -594,12 +685,20 @@ export class FilesStore {
       return;
     }
     const before = this.directories.get(key);
-    if (options.silent && before?.listing !== undefined) {
+    if (
+      options.silent &&
+      before?.listing !== undefined &&
+      !(
+        this.remote &&
+        (code === FILE_ERROR_CODES.FILE_ACCESS_DENIED ||
+          statusOf(error) === 403)
+      )
+    ) {
       this.settle(key);
       return;
     }
     this.directories.set(key, {
-      listing: before?.listing,
+      listing: this.remote ? undefined : before?.listing,
       loading: false,
       error:
         code === FILE_ERROR_CODES.FILE_ACCESS_DENIED || statusOf(error) === 403
@@ -612,7 +711,9 @@ export class FilesStore {
   // ---- Previews -------------------------------------------------------------
 
   /** Previews no tab shows any more are dropped (and their images revoked). */
-  retainPreviews(refs: readonly PreviewRef[]): void {
+  private activePreview?: PreviewRef;
+  retainPreviews(refs: readonly PreviewRef[], active?: PreviewRef): void {
+    this.activePreview = active;
     this.retainedRefs = refs;
     const retained = this.retained();
     let changed = false;
@@ -638,7 +739,7 @@ export class FilesStore {
     signal?: AbortSignal,
     folder?: string,
   ): Promise<string | undefined> {
-    const alive = (): boolean => !this.disposed;
+    const alive = (): boolean => !this.disposed && !this.suspended;
     const aborted = (): boolean => signal?.aborted ?? false;
     if (!alive() || aborted()) return undefined;
     const scope =
@@ -688,7 +789,7 @@ export class FilesStore {
     options: LoadOptions = {},
   ): void {
     const generation = this.scopeState.fileGeneration;
-    if (generation === undefined || this.disposed) return;
+    if (generation === undefined || this.disposed || this.suspended) return;
     const workspace = this.folderOf(root, options.workspace);
     const key = refKey(root, path, workspace);
     this.previewLoads.get(key)?.controller.abort();
@@ -759,6 +860,38 @@ export class FilesStore {
     const key = this.key(root, path, options.workspace);
     const code = codeOf(error);
     const before = this.previews.get(key);
+    if (this.remote && code === "FILE_IS_DIRECTORY" && root !== "host") {
+      const parentKey = this.key(root, parentDir(path), options.workspace);
+      const parent = this.directories.get(parentKey);
+      if (parent?.listing) {
+        if (this.directories.get(key)?.error === "gone")
+          this.directories.delete(key);
+        this.directories.set(parentKey, {
+          ...parent,
+          listing: {
+            ...parent.listing,
+            entries: parent.listing.entries.map((entry) =>
+              entry.path === path
+                ? { ...entry, symlinkTargetKind: "directory" }
+                : entry,
+            ),
+          },
+        });
+        if (before) revokePreview(before);
+        this.previews.delete(key);
+        this.emit();
+        return;
+      }
+    }
+    if (
+      this.remote &&
+      (code === FILE_ERROR_CODES.FILE_ACCESS_DENIED || statusOf(error) === 403)
+    ) {
+      if (before) revokePreview(before);
+      this.previews.set(key, { loading: false, error: "denied" });
+      this.emit();
+      return;
+    }
     if (
       code === FILE_ERROR_CODES.FILE_NOT_FOUND ||
       code === FILE_ERROR_CODES.EXTERNAL_OPEN_LOOPBACK_ONLY
@@ -842,21 +975,30 @@ export class FilesStore {
    * Re-reads what the visible tab shows and re-sends its watch list under a
    * new revision: the fallback for missed events (06 §2.3 item 3).
    */
-  refreshVisible(): void {
+  refreshVisible(reason?: "reconnect"): void {
+    if (this.suspended || this.disposed) return;
+    if (reason === "reconnect" && this.remote) this.reconnecting = true;
     for (const target of this.desiredWatches)
       this.loadDirectory(target.root, target.dir, {
-        silent: true,
+        silent: !this.reconnecting,
         workspace: target.workspace,
       });
-    for (const key of this.retained()) {
+    const preview = this.activePreview;
+    const visible = this.onDemand
+      ? preview
+        ? [this.key(preview.root, preview.path, preview.workspace)]
+        : []
+      : this.retained();
+    for (const key of visible) {
       const ref = splitRefKey(key);
       if (this.previews.has(key))
         this.loadPreview(ref.root, ref.path, {
-          silent: true,
+          silent: !this.reconnecting,
           workspace: ref.workspace,
         });
     }
-    this.resyncWatches();
+    if (this.reconnecting) this.emit();
+    if (!this.onDemand) this.resyncWatches();
   }
 
   /**
@@ -889,7 +1031,7 @@ export class FilesStore {
   setWatches(targets: readonly WatchTarget[]): void {
     const unique = new Map<string, WatchTarget>();
     for (const target of targets) {
-      if (unique.size >= FILE_WATCH_MAX_TARGETS) break;
+      if (!this.onDemand && unique.size >= FILE_WATCH_MAX_TARGETS) break;
       // Each watch names its actual folder, so the server never guesses.
       const workspace = this.folderOf(target.root, target.workspace);
       unique.set(
@@ -927,7 +1069,7 @@ export class FilesStore {
   }
 
   private syncWatches(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.onDemand) return;
     if (this.watchSending) {
       this.watchDirty = true;
       return;

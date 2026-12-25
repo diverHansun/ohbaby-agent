@@ -21,6 +21,7 @@ import {
   type UiPromptReceiptResult,
   type UiSessionControl,
   type UiSessionFileScope,
+  type UiWorkspaceSelection,
   type UiSessionHistory,
   type UiSessionHistoryQuery,
   type UiSessionScope,
@@ -219,6 +220,10 @@ export class BrowserDaemonClient implements UiBackendClient {
     return this.sync.connect();
   }
 
+  get clientId(): string {
+    return this.sync.config.clientId;
+  }
+
   get closed(): boolean {
     return this.sync.closed;
   }
@@ -411,10 +416,12 @@ export class BrowserDaemonClient implements UiBackendClient {
   async getFileScope(
     rootSessionId: string,
     signal?: AbortSignal,
+    draft?: UiWorkspaceSelection,
   ): Promise<UiSessionFileScope> {
     const binding = this.sync.permissionSync.getState().binding;
     const result = await this.http.getFileScope({
       sessionId: rootSessionId,
+      draft,
       runtimeEpoch: binding?.permissionEpoch,
       bindingGeneration: binding?.bindingGeneration,
       signal,
@@ -427,6 +434,7 @@ export class BrowserDaemonClient implements UiBackendClient {
     const binding = this.sync.permissionSync.getState().binding;
     const result = await this.http.listFiles({
       sessionId: request.rootSessionId,
+      draft: request.draft,
       root: request.root,
       dir: request.path,
       ...(request.workspace === undefined
@@ -445,6 +453,7 @@ export class BrowserDaemonClient implements UiBackendClient {
     const binding = this.sync.permissionSync.getState().binding;
     const response = await this.http.readFileContent({
       sessionId: request.rootSessionId,
+      draft: request.draft,
       root: request.root,
       path: request.path,
       ...(request.workspace === undefined
@@ -469,6 +478,7 @@ export class BrowserDaemonClient implements UiBackendClient {
     const binding = this.sync.permissionSync.getState().binding;
     const response = await this.http.downloadFile({
       sessionId: request.rootSessionId,
+      draft: request.draft,
       root: request.root,
       path: request.path,
       ...(request.workspace === undefined
@@ -495,6 +505,7 @@ export class BrowserDaemonClient implements UiBackendClient {
     };
   }
   async watchFiles(input: {
+    readonly draft?: UiWorkspaceSelection;
     readonly rootSessionId: string;
     readonly fileGeneration: string;
     readonly revision: number;
@@ -504,6 +515,7 @@ export class BrowserDaemonClient implements UiBackendClient {
     const binding = this.sync.permissionSync.getState().binding;
     const result = await this.http.syncFileWatches({
       sessionId: input.rootSessionId,
+      draft: input.draft,
       fileGeneration: input.fileGeneration,
       revision: input.revision,
       watches: input.watches,
@@ -523,6 +535,7 @@ export class BrowserDaemonClient implements UiBackendClient {
     const binding = this.sync.permissionSync.getState().binding;
     await this.http.openFile({
       sessionId: request.rootSessionId,
+      draft: request.draft,
       fileGeneration: request.fileGeneration,
       root: request.root,
       path: request.path,

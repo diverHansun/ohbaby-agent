@@ -103,7 +103,7 @@ function fakeApi(input: {
   let generation = GENERATION;
   let handler: ((event: FilesSseEvent) => void) | undefined;
   return {
-    move: (directory) => {
+    move: (directory): void => {
       workspaceDirectory = directory;
       generation = `${generation}+`;
       handler?.({
@@ -174,10 +174,11 @@ function fakeApi(input: {
 }
 
 const client = {
-  subscribeEvents: () => () => undefined,
+  subscribeEvents: (): (() => void) => (): void => undefined,
 } as unknown as UiBackendClient;
 
 function Harness(props: {
+  readonly remote?: boolean;
   readonly api: SessionFilesApi;
   readonly initial: FilesTabState;
   readonly onState: (state: FilesTabState) => void;
@@ -190,8 +191,18 @@ function Harness(props: {
   ) => void;
   readonly onCopy?: (text: string) => void;
 }): ReactElement {
-  const [store] = useState(() => new FilesStore(props.api, client, "root"));
+  const [store] = useState(
+    () => new FilesStore(props.api, client, "root", props.remote),
+  );
   const [state, setState] = useState(props.initial);
+  useEffect(() => {
+    if (!props.remote) return;
+    store.setVisible(true);
+    store.setWatches([
+      { root: "workspace", dir: "" },
+      { root: "workspace", dir: "link" },
+    ]);
+  }, [store, props.remote]);
   useEffect(
     () => (): void => {
       store.dispose();
@@ -224,6 +235,7 @@ async function render(
   api: SessionFilesApi,
   initial: FilesTabState = {},
   menu: {
+    readonly remote?: boolean;
     readonly targets?: ExternalOpenCapabilities;
     readonly onOpenIn?: (
       ref: ViewerAction,
@@ -526,6 +538,36 @@ describe("Files view", () => {
         );
     },
   );
+
+  it("keeps an expanded SSH link open across refresh until the target becomes a file", async () => {
+    let directory = true;
+    const api = fakeApi({
+      tree: {
+        workspace: {
+          "": [file("link", { kind: "symlink" })],
+          link: [file("link/a.md")],
+        },
+      },
+      listError: ({ path }) =>
+        path === "link" && !directory
+          ? codedError(404, "FILE_NOT_FOUND")
+          : undefined,
+      readError: () =>
+        directory ? codedError(400, "FILE_IS_DIRECTORY") : undefined,
+      contents: { "workspace:link": text("link", "updated link") },
+    });
+    const { view } = await render(api, {}, { remote: true });
+    await click(row(view, "link"));
+    expect(row(view, "link/a.md")).toBeTruthy();
+    await click(button(view, "Refresh files"));
+    expect(row(view, "link").getAttribute("aria-expanded")).toBe("true");
+    expect(row(view, "link/a.md")).toBeTruthy();
+    directory = false;
+    await click(button(view, "Refresh files"));
+    expect(row(view, "link").hasAttribute("aria-expanded")).toBe(false);
+    await click(row(view, "link"));
+    expect(view.textContent).toContain("updated link");
+  });
 
   it("never reads through a link that points outside the folder", async () => {
     const api = fakeApi({

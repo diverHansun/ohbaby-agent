@@ -173,6 +173,68 @@ describe("Files panel open targets", () => {
     }
   });
 
+  it("stops local-only behavior once the scope says remote before the session list does", async () => {
+    const open = vi.fn(() => Promise.resolve());
+    const read = vi.fn<SessionFilesApi["read"]>(
+      () => new Promise(() => undefined),
+    );
+    const list = vi.fn<SessionFilesApi["list"]>(
+      () => new Promise(() => undefined),
+    );
+    let folder = "/repo";
+    const scope = (): ReturnType<SessionFilesApi["scope"]> =>
+      Promise.resolve({
+        remote: true,
+        sessionId: "root",
+        workspaceBound: true,
+        workspaceDirectory: folder,
+        fileGeneration: folder,
+        sessionRootPath: "",
+      });
+    let controls!: SidePanelControls;
+    const t = setup(
+      { open, read, list, scope },
+      () => (controls = useSidePanel("root")),
+    );
+    act(() => {
+      controls.openPage("files", {
+        root: "workspace",
+        workspace: "/repo",
+        preview: { root: "workspace", workspace: "/repo", path: "a.ts" },
+      });
+    });
+    await settle();
+    const { store } = t.latest();
+    expect(store?.remote).toBe(true);
+    const before = controls.state.tabs;
+    list.mockClear();
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect.soft(list).not.toHaveBeenCalled();
+    expect.soft(t.latest().targets).toBeUndefined();
+    t.latest().openIn({ root: "workspace", path: "a.ts" }, "vscode", "VS Code");
+    expect.soft(open).not.toHaveBeenCalled();
+
+    // Links and images in an SSH chat never open files.
+    act(() => {
+      t.latest().openTarget("/repo/b.ts");
+    });
+    void t.latest().loadImage("/repo/b.png", new AbortController().signal);
+    await settle();
+    expect.soft(read).not.toHaveBeenCalled();
+    expect.soft(controls.state.tabs).toEqual(before);
+
+    // Remote browsing is not limited to the chat's folders.
+    folder = "/other";
+    act(() => {
+      store?.refreshScope();
+    });
+    await settle();
+    expect(store?.scope.workspaceDirectory).toBe("/other");
+    expect.soft(controls.state.tabs).toEqual(before);
+  });
+
   it("L32: waits for scope before opening, and falls back to outside when scope fails", async () => {
     const revealPage = vi.mocked(panel.revealPage);
     revealPage.mockClear();

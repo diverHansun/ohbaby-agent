@@ -34,6 +34,7 @@ export type PreviewRoot = FileRoot | "host";
 
 /** One file request under the root session's file generation. */
 export interface FileRequest {
+  readonly draft?: UiWorkspaceSelection;
   readonly rootSessionId: string;
   readonly fileGeneration: string;
   readonly root: PreviewRoot;
@@ -78,6 +79,7 @@ export interface SessionFilesApi {
   scope(
     rootSessionId: string,
     signal?: AbortSignal,
+    draft?: UiWorkspaceSelection,
   ): Promise<UiSessionFileScope>;
   /** Asks without the chat binding, so it also answers after a move. */
   owner(rootSessionId: string): Promise<FilesOwner>;
@@ -89,6 +91,7 @@ export interface SessionFilesApi {
   download(request: FileRequest): Promise<FileDownload>;
   /** Replaces this client's watched directories for the session. */
   watch(input: {
+    readonly draft?: UiWorkspaceSelection;
     readonly rootSessionId: string;
     readonly fileGeneration: string;
     readonly revision: number;

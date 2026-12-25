@@ -15,6 +15,7 @@ import { type FilesPlace, samePlace } from "./files-tab.js";
  */
 export function RootPicker(props: {
   readonly place: FilesPlace;
+  readonly draft?: boolean;
   readonly workspaceDirectory: string | null;
   readonly additionalWorkspaceDirectories?: readonly string[];
   readonly onSelect: (place: FilesPlace) => void;
@@ -49,11 +50,26 @@ export function RootPicker(props: {
       ...(index === 0 ? { detail: t("panel.workspace") } : {}),
       Icon: Folder,
     })),
-    { place: { root: "session" }, label: t("panel.sessionFiles"), Icon: Files },
+    ...(props.draft
+      ? []
+      : [
+          {
+            place: { root: "session" as const },
+            label: t("panel.sessionFiles"),
+            Icon: Files,
+          },
+        ]),
   ];
   const shown =
     options.find((option) => samePlace(option.place, props.place)) ??
-    options[0];
+    (props.place.workspace
+      ? {
+          place: props.place,
+          label: props.place.workspace,
+          title: props.place.workspace,
+          Icon: Folder,
+        }
+      : options[0]);
   return (
     <>
       <button

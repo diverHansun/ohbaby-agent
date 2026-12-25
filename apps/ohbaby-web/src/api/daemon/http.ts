@@ -6,6 +6,7 @@ import type {
   UiSessionActiveOwner,
   UiSessionArchiveImpact,
   UiSessionFileScope,
+  UiWorkspaceSelection,
   UiSubagentQuery,
   UiSubagentExecutionList,
   UiSubagentExecutionView,
@@ -75,6 +76,7 @@ import {
   parseUndoRewindInput,
   requestDirectoryHeaders,
   SSH_MANAGEMENT_HEADER,
+  FILE_DRAFT_HEADER,
 } from "ohbaby-sdk";
 import type {
   UiInteractionResponse,
@@ -84,6 +86,8 @@ import type {
   UiSshResult,
 } from "ohbaby-sdk";
 import type { FileRequest } from "./session-files.js";
+
+type FileScope = UiSessionScope & { readonly draft?: UiWorkspaceSelection };
 
 type FileAddress = Pick<FileRequest, "root" | "path" | "workspace">;
 
@@ -392,16 +396,14 @@ export class DaemonHttpClient {
       { signal: input.signal },
     );
   }
-  getFileScope(
-    input: UiSessionScope,
-  ): Promise<OkResponse & UiSessionFileScope> {
+  getFileScope(input: FileScope): Promise<OkResponse & UiSessionFileScope> {
     return this.request(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/scope?${scopeQuery(input)}`,
-      { signal: input.signal },
+      { signal: input.signal, manageSsh: true, filesDraft: input.draft },
     );
   }
   listFiles(
-    input: UiSessionScope & {
+    input: FileScope & {
       readonly root: FileRoot;
       readonly dir: string;
       readonly workspace?: string;
@@ -416,12 +418,12 @@ export class DaemonHttpClient {
     query.set("fileGeneration", input.fileGeneration);
     return this.request(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files?${query}`,
-      { signal: input.signal },
+      { signal: input.signal, manageSsh: true, filesDraft: input.draft },
     );
   }
   /** The raw preview body: JSON (`FileContentResult`) or raster image bytes. */
   readFileContent(
-    input: UiSessionScope &
+    input: FileScope &
       FileAddress & {
         readonly fileGeneration: string;
       },
@@ -432,12 +434,17 @@ export class DaemonHttpClient {
     query.set("fileGeneration", input.fileGeneration);
     return this.send(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/content?${query}`,
-      { accept: "*/*", signal: input.signal },
+      {
+        accept: "*/*",
+        signal: input.signal,
+        manageSsh: true,
+        filesDraft: input.draft,
+      },
     );
   }
   /** Authenticated file download stream (`download=1`). */
   downloadFile(
-    input: UiSessionScope &
+    input: FileScope &
       FileAddress & {
         readonly fileGeneration: string;
       },
@@ -449,11 +456,16 @@ export class DaemonHttpClient {
     query.set("download", "1");
     return this.send(
       `/v1/sessions/${encodeURIComponent(input.sessionId)}/files/content?${query}`,
-      { accept: "*/*", signal: input.signal },
+      {
+        accept: "*/*",
+        signal: input.signal,
+        manageSsh: true,
+        filesDraft: input.draft,
+      },
     );
   }
   syncFileWatches(
-    input: UiSessionScope & {
+    input: FileScope & {
       readonly fileGeneration: string;
       readonly revision: number;
       readonly watches: readonly WatchTarget[];
@@ -467,11 +479,13 @@ export class DaemonHttpClient {
         body: { revision: input.revision, watches: input.watches },
         method: "PUT",
         signal: input.signal,
+        manageSsh: true,
+        filesDraft: input.draft,
       },
     );
   }
   openFile(
-    input: UiSessionScope &
+    input: FileScope &
       FileAddress & {
         readonly fileGeneration: string;
         readonly target: ExternalOpenAppId;
@@ -485,6 +499,8 @@ export class DaemonHttpClient {
         body: { ...fileAddress(input), target: input.target },
         method: "POST",
         signal: input.signal,
+        manageSsh: true,
+        filesDraft: input.draft,
       },
     );
   }
@@ -974,6 +990,7 @@ export class DaemonHttpClient {
       readonly body?: unknown;
       readonly includeDirectory?: boolean;
       readonly manageSsh?: boolean;
+      readonly filesDraft?: UiWorkspaceSelection;
       readonly method?: "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
       readonly signal?: AbortSignal;
     } = {},
@@ -999,6 +1016,7 @@ export class DaemonHttpClient {
        * for what can start or change work in a chat bound to an SSH device.
        */
       readonly manageSsh?: boolean;
+      readonly filesDraft?: UiWorkspaceSelection;
       readonly method?: "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
       readonly signal?: AbortSignal;
     } = {},
@@ -1010,6 +1028,13 @@ export class DaemonHttpClient {
         ? {}
         : requestDirectoryHeaders(this.directory)),
       "x-ohbaby-client-id": this.clientId,
+      ...(options.filesDraft
+        ? {
+            [FILE_DRAFT_HEADER]: encodeURIComponent(
+              JSON.stringify(options.filesDraft),
+            ),
+          }
+        : {}),
       ...(options.manageSsh && this.sshManagementToken !== undefined
         ? { [SSH_MANAGEMENT_HEADER]: this.sshManagementToken }
         : {}),

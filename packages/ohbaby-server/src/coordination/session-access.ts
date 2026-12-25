@@ -26,7 +26,8 @@ import type {
   UiSessionView,
 } from "ohbaby-sdk";
 import type { DaemonClientViewCoordinator } from "./client-view.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { UiWorkspaceSelection } from "ohbaby-sdk";
 import { permissionError, validateRoot } from "./permission-access.js";
 
 export function sessionRecoveryCapability(
@@ -136,6 +137,7 @@ function recheck(input: Access, binding: UiPermissionBinding): void {
 export async function sessionFilesForClient<T>(
   input: Access & {
     readonly query: UiSessionScope;
+    readonly draft?: UiWorkspaceSelection;
     /** Only the initial scope lookup may request the current generation. */
     readonly fileGeneration?: string;
     readonly generations: Pick<
@@ -146,12 +148,57 @@ export async function sessionFilesForClient<T>(
       check: () => Promise<void>,
       fileGeneration: string,
       sessionWorkspace: string | null,
+      remote: boolean,
     ) => Promise<T>;
     readonly discard?: (result: T) => void | Promise<void>;
   },
 ): Promise<T> {
   const binding = capture(input, input.query);
   const { sessionId } = input.query;
+  if (input.draft) {
+    if (sessionId !== "draft" || binding.rootSessionId !== null)
+      throw permissionError(
+        "SESSION_SCOPE_CHANGED",
+        "Files require the current draft",
+      );
+    // No session row, watch or server registry is needed for a draft. Selections
+    // still have to be authorised separately on every request.
+    const { workspaceDirectory, additionalWorkspaceDirectories, ssh } =
+      input.draft;
+    const generation = createHash("sha256")
+      .update(
+        JSON.stringify([
+          binding,
+          input.clientId,
+          workspaceDirectory,
+          additionalWorkspaceDirectories,
+          ssh,
+        ]),
+      )
+      .digest("base64url");
+    if (
+      input.fileGeneration !== undefined &&
+      input.fileGeneration !== generation
+    )
+      throw scopeChanged();
+    const check = (): Promise<void> => {
+      recheck(input, binding);
+      return Promise.resolve();
+    };
+    const result = await input.run(
+      check,
+      generation,
+      workspaceDirectory,
+      !!ssh,
+    );
+    try {
+      await check();
+      return result;
+    } catch (error) {
+      await input.discard?.(result);
+      throw error;
+    }
+  }
   if (binding.rootSessionId !== sessionId)
     throw permissionError(
       "SESSION_SCOPE_CHANGED",
@@ -163,11 +210,6 @@ export async function sessionFilesForClient<T>(
       throw permissionError(
         "PERMISSION_SCOPE_CHANGED",
         "Files require a root session",
-      );
-    if (session.remoteWorkspace)
-      throw permissionError(
-        "PERMISSION_SCOPE_CHANGED",
-        "Files are unavailable for SSH workspaces",
       );
     return session;
   };
@@ -192,10 +234,17 @@ export async function sessionFilesForClient<T>(
   );
   const result = await input.generations.whenSettled(sessionId, () => {
     assertCurrent();
-    return input.run(check, generation, session.workspaceDirectory ?? null);
+    return input.run(
+      check,
+      generation,
+      session.workspaceDirectory ?? null,
+      !!session.remoteWorkspace,
+    );
   });
   try {
-    await validateFileRoot();
+    const current = await validateFileRoot();
+    if (!!session.remoteWorkspace !== !!current.remoteWorkspace)
+      throw scopeChanged();
     await check();
     return result;
   } catch (error) {
