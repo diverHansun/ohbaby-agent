@@ -17,7 +17,7 @@ tui-improve-2 = **主题系统（地基）+ message-list 拆分 + 5 个前端修
 ## 与 tui-improve-1 的关系
 
 - **主题系统**：tui-improve-1 02a 设计了 `colors.ts → tokens.ts` 紫金蓝调色板，但**尚未实现**（当前 `theme.ts` 仍是 `cyan/yellow` 扁平版）。本轮把这套主题系统做完，作为权威调色板来源；本文档不重复 hex 表，**直接引用 02a**。
-- **Logo 决策覆盖**：tui-improve-1 决策 #4 原定「OHBABY 手绘三色、不引入 figlet/big-text 依赖」。本轮**覆盖**为 `figlet + ink-gradient` 平滑渐变（接受新依赖）。理由：`ink-big-text` 运行时会带入 GPL-3.0-or-later 的 `cfonts`；`figlet` 与 `ink-gradient` 均为 MIT，更适合后续 npm 发布。本文档为该决策的最新口径。
+- **Logo 决策覆盖**：tui-improve-1 决策 #4 原定「OHBABY 手绘三色、不引入 figlet/big-text 依赖」。本轮**覆盖**为 `figlet + ink-gradient` 平滑渐变（接受新依赖）。理由：`ink-big-text` 运行时会带入 GPL-3.0-or-later 的 `cfonts`；`figlet` 与 `ink-gradient` 均为 MIT，更适合后续 npm 发布。本文档为该决策的最新口径。2026-12-25 起大字右侧加灰色 `AGENT`：内容宽度不少于 96 列时用同一字体，不够时缩成一个小号单词，再窄就不显示。
 - **Spinner**：直接采用 tui-improve-1 决策 #3 的紫金 braille 规格。
 
 ## 5 个修复一览

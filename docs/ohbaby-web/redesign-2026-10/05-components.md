@@ -22,7 +22,7 @@
 | `MessageActions` | 组合 | 消息下面的图标操作栏，按钮由调用方给 | `ui/conversation/` | 新增（消息复制议题） |
 | `Spinner` | 基础 | 转圈 | `ui/shared/` | 新增（替换三色波点） |
 | `Notice` / `NoticeStack` | 基础 | 对话区右上角的通知（失败、后台事件） | `ui/shared/` | 新增 |
-| `Wordmark` | 基础 | 三色字标，`size: "sm" \| "md"`；`sm` 用于侧栏，`md` 只用于启动失败页 | `ui/shared/` | 由 `SessionStatus` 中的字标抽出 |
+| `Wordmark` | 基础 | 字标：三色 ohbaby 加浅灰 agent，`size: "sm" \| "md"`；`sm` 用于侧栏，`md` 只用于启动失败页 | `ui/shared/` | 由 `SessionStatus` 中的字标抽出 |
 | `LycheeMark` | 基础 | Lychee 线条图标（单颗、疙瘩边，D36），`size`，线条颜色取 `--brand-lychee` | `ui/shared/` | 新增 |
 | `AppController` | 功能区 | runtime 接线、视图切换、目录选择，向外壳提供区域内容 | `ui/shell/` | 新增 |
 | `AppShell` | 组合 | 侧栏 + 主区布局、收起、窄屏抽屉 | `ui/shell/` | 新增 |
@@ -208,7 +208,7 @@
 - 实例快照由 `AppController` 用 SDK 的 `createSubagentInstanceReader` 读一份，右侧栏列表和主会话入口行共用；只传 `rootSessionId`，绑定由 client 注入。收到失效事件、`session.resync-required`，或停止之后，都刷新一次。快照里没有的实例算已关闭，读取失败不算。
 - 分组只在前端推导：Active 是 `pending`、`running`，或 `settling`、`approvalBlocked` 为真；其余是 Done。
 - 详情用 SDK 的 conversation reader，由页面持有：回到列表时保留，再打开同一个实例就沿用已加载的内容和阅读位置，只在第一次打开、或主会话入口行明确要求定位时按锚点定位；实例离开快照（被关闭）时释放。服务端每个客户端只保留一个子代理订阅；Subagents 页是唯一持有阅读器的地方，右侧栏也只渲染当前 Tab，所以同一时刻最多一个订阅。
-- 从顶栏打开右侧栏时，焦点移到选中的 Tab 或启动器第一格；刷新后自动恢复打开时不抢焦点。
+- 从顶栏打开右侧栏时，焦点移到选中的 Tab 或启动器第一格；从会话里的入口打开某一页时不抢焦点。
 - 在 SDK 能按 `subagentId` 直接打开之前（improve-2 B4），打开时先取一次执行记录再交给 reader：入口行给了 `executionId` 就用它，否则用实例的 `latestExecutionId`。
 - 停止调用 `stopSubagent`，带上实例当前的 `currentExecutionId`。错误码 `SUBAGENT_SNAPSHOT_CHANGED`（HTTP 409）当成“已提交，结果不确定”，刷新列表后以列表为准；其他 409（比如跨会话）照常报错。
 

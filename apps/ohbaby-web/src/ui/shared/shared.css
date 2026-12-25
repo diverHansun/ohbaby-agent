@@ -21,6 +21,12 @@
   color: var(--brand-by);
 }
 
+.ohb-wordmark span:nth-child(4) {
+  color: var(--brand-agent);
+  letter-spacing: -0.03em;
+  margin-left: 0.28em;
+}
+
 .ohb-wordmark-sm {
   font-size: 18px;
 }

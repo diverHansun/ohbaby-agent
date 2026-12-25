@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderOhbabyLogo } from "./logo.js";
+import { measureWidth, renderAgentLogo, renderOhbabyLogo } from "./logo.js";
 
 describe("renderOhbabyLogo", () => {
   it("renders the fixed FIGfont logo when there is enough width", () => {
@@ -13,5 +13,15 @@ describe("renderOhbabyLogo", () => {
 
   it("falls back to a compact wordmark on narrow terminals", () => {
     expect(renderOhbabyLogo({ maxWidth: 30 })).toEqual(["OHBABY"]);
+  });
+});
+
+describe("renderAgentLogo", () => {
+  it("matches the logo's height with room, then shrinks to a word, then to nothing", () => {
+    const wide = renderAgentLogo(60);
+    expect(wide).toHaveLength(renderOhbabyLogo().length);
+    expect(renderAgentLogo(measureWidth(wide))).toEqual(wide);
+    expect(renderAgentLogo(measureWidth(wide) - 1)).toEqual(["AGENT"]);
+    expect(renderAgentLogo(4)).toEqual([]);
   });
 });
