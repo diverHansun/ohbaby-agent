@@ -498,7 +498,6 @@ async function connect(
       !(await password.remember(
         result.identity,
         attempt.auth?.rememberPassword === true,
-        attempt.auth?.deferPassword,
       ))
     )
       attempt.auth?.onPasswordSaveFailed?.();

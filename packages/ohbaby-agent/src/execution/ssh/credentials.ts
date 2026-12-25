@@ -50,8 +50,13 @@ async function marked(file: string): Promise<boolean> {
   }
 }
 
+// A best-effort hint for Edit. Never open the keyring or block the device list.
+export function hasSavedCredential(id: string, home: string): Promise<boolean> {
+  return marked(marker(id, home)).catch(() => false);
+}
+
 // Only temporary passwords are cached. Saved credentials must reflect
-// Forget password in another ohbaby process on the next connection.
+// explicit removal in another ohbaby process on the next connection.
 // Serialize changes from concurrent dialogs before touching the marker and store.
 const changes = new KeyLockManager();
 const temporary = new Map<string, Credential | null>();

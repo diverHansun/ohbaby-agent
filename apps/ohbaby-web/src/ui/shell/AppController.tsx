@@ -690,7 +690,9 @@ export function AppController(props: {
             ...(port === undefined ? {} : { port }),
           });
         }}
-        onAdd={sshDialogs.add}
+        onManage={() => {
+          openSettings({ section: "connections" });
+        }}
       />
       <WorkspacePicker
         selection={workspaceSelection}

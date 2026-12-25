@@ -1,82 +1,60 @@
 import { t } from "../../i18n/index.js";
+import { Server } from "lucide-react";
 import type { UiSshConnection, UiSshTarget } from "ohbaby-sdk";
-import {
-  type ReactElement,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ReactElement, useEffect, useId, useRef, useState } from "react";
 import type { SshApi } from "../../runtime/index.js";
 import { ConfirmDialog } from "../shared/ConfirmDialog.js";
-import { sshErrorText } from "./ssh-text.js";
-import {
-  RememberPassword,
-  type SshSecret,
-  useSshLogin,
-  useSshLoginStep,
-} from "./use-ssh-login.js";
-
-export interface SavedSshConnection {
-  readonly connections: readonly UiSshConnection[];
-  readonly target: UiSshTarget;
-  /** Typed here but not tried yet; only for the login that follows. */
-  readonly secret?: SshSecret;
-  /** The tested password worked, but this computer couldn't keep it. */
-  readonly passwordSaveFailed?: boolean;
-}
+import { menuItemMatches } from "../shared/Menu.js";
+import { sshAddress, sshErrorText } from "./ssh-text.js";
 
 /**
- * Adds or edits a manual SSH connection. Without a password, saving never
- * contacts the device. The host only remembers a password that worked, so a
- * typed one is tried first, here or by the login that follows. The host holds
- * a tested password until the connection is saved.
+ * Adds a device to Connections, or edits one. Neither contacts the device: it
+ * asks for its password when it is tested or first used. Adding offers the
+ * aliases of `~/.ssh/config`; picking one only fills in the host.
  */
 export function SshConnectionDialog(props: {
   readonly ssh: SshApi;
   /** Present when editing. */
   readonly connection?: UiSshConnection;
-  readonly passwordSupported: boolean;
-  /** Nothing logs in after this dialog, so a typed password is tried here. */
-  readonly verifyPassword?: boolean;
-  readonly onSaved: (saved: SavedSshConnection) => void;
+  /** Everything added so far, hidden or not. */
+  readonly connections: readonly UiSshConnection[];
+  readonly onSaved: (connections: readonly UiSshConnection[]) => void;
+  /** The saved password is gone; the card stays open. */
+  readonly onPasswordCleared: (connections: readonly UiSshConnection[]) => void;
   readonly onClose: () => void;
 }): ReactElement {
-  const { connection } = props;
+  const { connection, ssh } = props;
+  const adding = connection === undefined;
   const [host, setHost] = useState(connection?.label ?? "");
   const [port, setPort] = useState(
     connection?.port === undefined ? "" : String(connection.port),
   );
-  const [password, setPassword] = useState("");
-  const [remember, setRemember] = useState(true);
+  const [aliases, setAliases] = useState<readonly string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const [account, setAccount] = useState<string>();
+  const [password, setPassword] = useState<
+    "none" | "saved" | "asking" | "clearing" | "cleared"
+  >(connection?.hasSavedPassword ? "saved" : "none");
+  const [clearError, setClearError] = useState<string>();
   const id = useId();
   const hostRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     hostRef.current?.focus();
   }, []);
-  // The test that worked for what the form says now, held by the host.
-  const tested = useRef<string>(undefined);
-  const { ssh } = props;
-  const dropTest = useCallback((): void => {
-    if (tested.current !== undefined) ssh.release(tested.current);
-    tested.current = undefined;
-  }, [ssh]);
-  useEffect(() => dropTest, [dropTest]);
-  // The connection to save once its password has worked.
-  const pending = useRef<UiSshTarget>(undefined);
-  const login = useSshLogin(props.ssh, (result) => {
-    if (result.kind !== "login") return;
-    tested.current = result.testId;
-    setAccount(result.account);
-    if (pending.current) void store(pending.current);
-  });
-  const step = useSshLoginStep(login);
-  const testing = login.state.status === "connecting";
-  const asking = login.state.status === "prompt";
+  useEffect(() => {
+    if (!adding) return;
+    let current = true;
+    ssh.request({ action: "aliases" }).then(
+      (result) => {
+        if (current && result.kind === "aliases") setAliases(result.aliases);
+      },
+      // Only a shortcut: the host can still be typed.
+      () => undefined,
+    );
+    return (): void => {
+      current = false;
+    };
+  }, [ssh, adding]);
 
   const target = (): UiSshTarget | undefined => {
     const name = host.trim();
@@ -92,201 +70,176 @@ export function SshConnectionDialog(props: {
     }
     return { host: name, port: number };
   };
-  const stop = (): void => {
-    pending.current = undefined;
-    login.stop();
-  };
-  const edited = (): void => {
-    dropTest();
-    setError(undefined);
-    setAccount(undefined);
-    if (login.state.status !== "idle") stop();
-  };
-  // A password belongs to the device it was typed for.
-  const retargeted = (): void => {
-    setPassword("");
-    edited();
-  };
-  const secret =
-    password === "" ? undefined : { password, rememberPassword: remember };
-  const test = (value = target(), saveAfter = false): void => {
+  const save = async (): Promise<void> => {
+    const value = saving ? undefined : target();
     if (!value) return;
-    dropTest();
-    pending.current = saveAfter ? value : undefined;
-    setError(undefined);
-    setAccount(undefined);
-    login.start({ action: "test", ...value, ...secret, deferSave: true });
-    // The host has it now, and saving the connection refers to this test.
-    setPassword("");
-  };
-  const save = (): void => {
-    const value = target();
-    if (!value || saving || testing) return;
-    if (secret && props.verifyPassword) {
-      test(value, true);
-      return;
-    }
-    stop();
-    void store(value, secret);
-  };
-  const store = async (
-    value: UiSshTarget,
-    untried?: SshSecret,
-  ): Promise<void> => {
-    pending.current = undefined;
-    // The save owns the test from here on, unless it fails.
-    const testId = tested.current;
-    tested.current = undefined;
     setSaving(true);
     setError(undefined);
     try {
-      const result = await props.ssh.request({
+      const result = await ssh.request({
         action: "save",
         ...(connection ? { id: connection.id } : {}),
         ...value,
-        ...(testId === undefined ? {} : { testId }),
       });
       if (result.kind !== "connections") throw new Error(t("ssh.unexpected"));
-      setPassword("");
-      props.onSaved({
-        connections: result.connections,
-        target: value,
-        ...(untried ? { secret: untried } : {}),
-        ...(result.passwordSaveFailed ? { passwordSaveFailed: true } : {}),
-      });
+      props.onSaved(result.connections);
     } catch (cause) {
-      tested.current = testId;
       setError(sshErrorText(cause));
       setSaving(false);
+    }
+  };
+  const clearPassword = async (from: UiSshConnection): Promise<void> => {
+    setPassword("clearing");
+    setClearError(undefined);
+    try {
+      const result = await ssh.request({
+        action: "forgetPassword",
+        id: from.id,
+      });
+      if (result.kind !== "connections") throw new Error(t("ssh.unexpected"));
+      setPassword("cleared");
+      props.onPasswordCleared(result.connections);
+    } catch (cause) {
+      setClearError(sshErrorText(cause));
+      setPassword("asking");
     }
   };
   const submitOnEnter = (event: React.KeyboardEvent): void => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    save();
+    void save();
   };
 
+  // Aliases left to add that match the host typed so far. A port makes it
+  // another entry, and so does one that was added with its own user or port.
+  const typed = host.trim();
+  const offered = aliases.filter(
+    (alias) =>
+      port.trim() === "" &&
+      alias !== typed &&
+      menuItemMatches(alias, typed) &&
+      !props.connections.some(
+        (entry) =>
+          entry.host === alias &&
+          entry.user === undefined &&
+          entry.port === undefined,
+      ),
+  );
+  const savedAddress =
+    connection && sshAddress({ host: connection.label, port: connection.port });
   return (
-    <ConfirmDialog
-      form
-      title={connection ? t("ssh.edit") : t("ssh.add")}
-      busy={saving}
-      error={
-        error ?? (login.state.status === "failed" ? login.state.message : null)
-      }
-      confirmLabel={
-        asking
-          ? (step?.confirmLabel ?? t("ssh.continue"))
-          : connection
-            ? t("common.save")
-            : t("common.add")
-      }
-      confirmDisabled={
-        asking ? step?.confirmDisabled : testing || host.trim() === ""
-      }
-      {...(asking || testing
-        ? {}
-        : {
-            secondary: {
-              label: t("ssh.test"),
-              onClick: (): void => {
-                test();
-              },
-            },
-          })}
-      onConfirm={() => {
-        if (asking) step?.onConfirm();
-        else save();
-      }}
-      onCancel={() => {
-        // Cancel first leaves the test, then the form.
-        if (asking || testing) stop();
-        else props.onClose();
-      }}
-    >
-      {asking ? (
-        step?.body
-      ) : (
-        <>
-          <div className="ohb-ssh-row">
-            <div className="ohb-ssh-field">
-              <label htmlFor={`${id}-host`}>{t("ssh.sshHost")}</label>
-              <input
-                ref={hostRef}
-                id={`${id}-host`}
-                type="text"
-                autoCapitalize="none"
-                autoComplete="off"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder={t("ssh.alias")}
-                disabled={saving}
-                value={host}
-                onChange={(event) => {
-                  setHost(event.target.value);
-                  retargeted();
-                }}
-                onKeyDown={submitOnEnter}
-              />
-            </div>
-            <div className="ohb-ssh-field is-port">
-              <label htmlFor={`${id}-port`}>{t("ssh.port")}</label>
-              <input
-                id={`${id}-port`}
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder={t("ssh.default")}
-                disabled={saving}
-                value={port}
-                onChange={(event) => {
-                  setPort(event.target.value);
-                  retargeted();
-                }}
-                onKeyDown={submitOnEnter}
-              />
-            </div>
+    <>
+      <ConfirmDialog
+        form
+        title={adding ? t("ssh.add") : t("ssh.edit")}
+        busy={saving}
+        error={error}
+        confirmLabel={adding ? t("common.add") : t("common.save")}
+        confirmDisabled={host.trim() === ""}
+        onConfirm={() => void save()}
+        onCancel={props.onClose}
+      >
+        <div className="ohb-ssh-row">
+          <div className="ohb-ssh-field">
+            <label htmlFor={`${id}-host`}>{t("ssh.sshHost")}</label>
+            <input
+              ref={hostRef}
+              id={`${id}-host`}
+              type="text"
+              autoCapitalize="none"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder={t("ssh.alias")}
+              disabled={saving}
+              value={host}
+              onChange={(event) => {
+                setHost(event.target.value);
+                setError(undefined);
+              }}
+              onKeyDown={submitOnEnter}
+            />
           </div>
-          {props.passwordSupported ? (
-            <>
-              <div className="ohb-ssh-field">
-                <label htmlFor={`${id}-password`}>
-                  {t("ssh.password")}
-                  <span>{t("ssh.optional")}</span>
-                </label>
-                <input
-                  id={`${id}-password`}
-                  type="password"
-                  autoComplete="off"
-                  aria-describedby={`${id}-hint`}
-                  disabled={saving}
-                  value={password}
-                  onChange={(event) => {
-                    setPassword(event.target.value);
-                    edited();
-                  }}
-                  onKeyDown={submitOnEnter}
-                />
-                <small id={`${id}-hint`}>{t("ssh.keyHint")}</small>
-              </div>
-              <RememberPassword
-                checked={remember}
-                // A password that worked went to the host with its answer.
-                disabled={saving || account !== undefined}
-                onChange={(checked) => {
-                  setRemember(checked);
-                  edited();
-                }}
-              />
-            </>
-          ) : null}
-          {testing ? (
-            step?.body
-          ) : account !== undefined ? (
-            <p role="status">{t("ssh.account", { account })}</p>
-          ) : null}
-        </>
-      )}
-    </ConfirmDialog>
+          <div className="ohb-ssh-field is-port">
+            <label htmlFor={`${id}-port`}>{t("ssh.port")}</label>
+            <input
+              id={`${id}-port`}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder={t("ssh.default")}
+              disabled={saving}
+              value={port}
+              onChange={(event) => {
+                setPort(event.target.value);
+                setError(undefined);
+              }}
+              onKeyDown={submitOnEnter}
+            />
+          </div>
+        </div>
+        {offered.length > 0 ? (
+          <>
+            <span id={`${id}-aliases`} className="ohb-ssh-aliases-label">
+              {t("settings.sshFrom")}
+            </span>
+            <ul
+              className="ohb-remote-list ohb-ssh-aliases"
+              aria-labelledby={`${id}-aliases`}
+            >
+              {offered.map((alias) => (
+                <li key={alias}>
+                  <button
+                    type="button"
+                    title={alias}
+                    disabled={saving}
+                    onClick={() => {
+                      setHost(alias);
+                      setError(undefined);
+                      hostRef.current?.focus();
+                    }}
+                  >
+                    <Server aria-hidden="true" size={14} />
+                    <span>{alias}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {password === "cleared" && savedAddress ? (
+          <p role="status">
+            {t("settings.passwordForgotten", { address: savedAddress })}
+          </p>
+        ) : password !== "none" ? (
+          <button
+            type="button"
+            className="ohb-text-button ohb-ssh-clear-password"
+            disabled={saving}
+            onClick={() => {
+              setPassword("asking");
+            }}
+          >
+            {t("settings.clearPassword")}
+          </button>
+        ) : null}
+      </ConfirmDialog>
+      {connection && (password === "asking" || password === "clearing") ? (
+        <ConfirmDialog
+          title={t("settings.clearPasswordTitle")}
+          subject={savedAddress}
+          description={t("settings.clearPasswordHint")}
+          confirmLabel={t("settings.clearPasswordConfirm")}
+          danger
+          busy={password === "clearing"}
+          error={clearError}
+          onConfirm={() => void clearPassword(connection)}
+          onCancel={() => {
+            setClearError(undefined);
+            setPassword("saved");
+          }}
+        />
+      ) : null}
+    </>
   );
 }

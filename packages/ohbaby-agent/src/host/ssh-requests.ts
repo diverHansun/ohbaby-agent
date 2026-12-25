@@ -44,20 +44,21 @@ const request = z.union([
       draft: z.custom<UiWorkspaceSelection>(isUiWorkspaceSelection),
     })
     .strict(),
-  z.object({ action: z.literal("list") }).strict(),
+  z.object({ action: z.enum(["list", "aliases"]) }).strict(),
+  z
+    .object({ action: z.literal("setHidden"), id, hidden: z.boolean() })
+    .strict(),
   z
     .object({
       action: z.literal("save"),
       ...target,
       id: id.optional(),
-      testId: id.optional(),
     })
     .strict(),
   z.object({ action: z.enum(["delete", "forgetPassword"]), id }).strict(),
   z
     .object({
       action: z.literal("test"),
-      deferSave: z.boolean().optional(),
       ...target,
       ...login,
     })

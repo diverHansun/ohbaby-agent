@@ -1,5 +1,5 @@
 import { t } from "../../i18n/index.js";
-import { Check, Laptop, Plus, Server } from "lucide-react";
+import { Check, Laptop, Server, Settings2 } from "lucide-react";
 import type { UiSshConnection, UiSshTarget } from "ohbaby-sdk";
 import {
   Fragment,
@@ -32,8 +32,9 @@ export type DevicePickerState =
     };
 
 /**
- * The device a chat runs on, in front of its folders. Many SSH devices scroll
- * inside the menu, while `Local` and `Add SSH connection…` stay put.
+ * The device a chat runs on, in front of its folders. It offers the devices
+ * added in Settings → Connections and not hidden there. Many of them scroll
+ * inside the menu, while `Local` and `Manage connections…` stay put.
  */
 export function DevicePicker(props: {
   readonly ssh: SshApi;
@@ -41,14 +42,13 @@ export function DevicePicker(props: {
   readonly disabled?: boolean;
   readonly onLocal: () => void;
   readonly onConnect: (connection: UiSshConnection) => void;
-  readonly onAdd: (passwordSupported: boolean) => void;
+  readonly onManage: () => void;
 }): ReactElement {
   const { device, ssh } = props;
   const [anchor, setAnchor] = useState<MenuAnchor>();
-  const [list, setList] = useState<{
-    readonly connections: readonly UiSshConnection[];
-    readonly passwordSupported: boolean;
-  }>();
+  const [connections, setConnections] = useState<readonly UiSshConnection[]>(
+    [],
+  );
   const [error, setError] = useState<string>();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -113,11 +113,13 @@ export function DevicePicker(props: {
     ssh.request({ action: "list" }).then(
       (result) => {
         if (ticket !== reading.current) return;
-        if (result.kind === "connections") setList(result);
+        if (result.kind === "connections")
+          setConnections(result.connections.filter(({ hidden }) => !hidden));
         place();
       },
       (cause: unknown) => {
         if (ticket !== reading.current) return;
+        setConnections([]);
         setError(sshErrorText(cause));
         place();
       },
@@ -147,7 +149,6 @@ export function DevicePicker(props: {
       ) : null}
     </button>
   );
-  const connections = list?.connections ?? [];
   return (
     <>
       <button
@@ -177,9 +178,11 @@ export function DevicePicker(props: {
             checked: !remote,
             pinned: true,
           })}
-          <div className="ohb-menu-group-label" aria-hidden="true">
-            SSH
-          </div>
+          {error || connections.length > 0 ? (
+            <div className="ohb-menu-group-label" aria-hidden="true">
+              SSH
+            </div>
+          ) : null}
           {error ? (
             <p className="ohb-menu-empty" role="alert">
               {error}
@@ -212,14 +215,7 @@ export function DevicePicker(props: {
               </Fragment>
             ))}
           </div>
-          {item(
-            t("ssh.newConnection"),
-            Plus,
-            () => {
-              props.onAdd(list?.passwordSupported ?? true);
-            },
-            { pinned: true },
-          )}
+          {item(t("ssh.manage"), Settings2, props.onManage, { pinned: true })}
         </Menu>
       ) : null}
     </>

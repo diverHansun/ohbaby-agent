@@ -97,12 +97,12 @@ export function createMockSsh(
   sessions: () => readonly UiGlobalSession[],
 ): SshApi {
   let connections: UiSshConnection[] = [
-    { id: "c1", label: "hansun-pi", host: "hansun-pi", source: "config" },
+    { id: "c1", label: "hansun-pi", host: "hansun-pi" },
     {
       id: "c2",
       label: "build-box-with-a-rather-long-name",
       host: "build-box-with-a-rather-long-name",
-      source: "config",
+      hasSavedPassword: true,
     },
     {
       id: "m1",
@@ -110,8 +110,19 @@ export function createMockSsh(
       host: "offline-nas",
       user: "admin",
       port: 2222,
-      source: "manual",
+      hidden: true,
     },
+  ];
+  /** What `~/.ssh/config` names; the first two are added already. */
+  const aliases = [
+    "hansun-pi",
+    "build-box-with-a-rather-long-name",
+    "github.com",
+    "hansun-pi-ts",
+    "hansun-desktop",
+    "hansun-desktop-ts",
+    "bandwagon-la",
+    "offline-nas",
   ];
   const trusted = new Set<string>();
   const unsaved =
@@ -139,12 +150,20 @@ export function createMockSsh(
     string,
     { target: UiSshTarget; directory: string; login: boolean }
   >();
-  let next = 1; // m1 is the preconfigured manual connection.
+  let next = 1; // m1 is the preconfigured connection.
   const list = (): UiSshResult => ({
     kind: "connections",
     connections,
-    passwordSupported: true,
   });
+  const change = (
+    id: string,
+    edit: (entry: UiSshConnection) => UiSshConnection,
+  ): UiSshResult => {
+    connections = connections.map((entry) =>
+      entry.id === id ? edit(entry) : entry,
+    );
+    return list();
+  };
   const directory = (operationId: string, path: string): UiSshResult => {
     const operation = operations.get(operationId);
     if (!operation) return fail("browse", "SSH_SELECTION_EXPIRED", 409);
@@ -238,25 +257,42 @@ export function createMockSsh(
           return list();
         case "save": {
           const at = input.host.lastIndexOf("@");
+          const old = connections.find(({ id }) => id === input.id);
           const item: UiSshConnection = {
-            id: input.id ?? `m${String(++next)}`,
+            id: old?.id ?? `m${String(++next)}`,
             host: input.host.slice(at + 1),
             label: input.host,
-            source: "manual",
+            ...(old?.hidden ? { hidden: true } : {}),
             ...(at < 0 ? {} : { user: input.host.slice(0, at) }),
             ...(input.port === undefined ? {} : { port: input.port }),
           };
-          connections = [
-            ...connections.filter((entry) => entry.id !== item.id),
-            item,
-          ];
+          if (
+            connections.some(
+              (entry) =>
+                entry.id !== item.id &&
+                sshAddress(labelled(entry)) === sshAddress(labelled(item)),
+            )
+          )
+            fail("connections", "SSH_CONNECTION_EXISTS", 409);
+          if (old) return change(old.id, () => item);
+          connections = [...connections, item];
           return list();
         }
+        case "aliases":
+          return { kind: "aliases", aliases };
+        case "setHidden":
+          return change(input.id, (entry) => ({
+            ...entry,
+            hidden: input.hidden,
+          }));
         case "delete":
           connections = connections.filter((entry) => entry.id !== input.id);
           return list();
         case "forgetPassword":
-          return list();
+          return change(input.id, (entry) => ({
+            ...entry,
+            hasSavedPassword: false,
+          }));
         case "test":
           return connect(input, HOME, true, input);
         case "login":
@@ -324,6 +360,10 @@ export function createMockSsh(
       }
     },
   };
+}
+
+function labelled({ label, port }: UiSshConnection): UiSshTarget {
+  return { host: label, port };
 }
 
 function deviceOf(sessions: readonly UiGlobalSession[], id: string): string {

@@ -11,7 +11,7 @@ import {
   type SshTarget,
   type SshHostKey,
   type SshIdentity,
-  supportsSshPassword,
+  listTargets,
   targetArgs,
 } from "../execution/ssh/index.js";
 import { getGlobalSession } from "../services/session/global-query.js";
@@ -49,6 +49,7 @@ const runtime = {
   groups: listRemoteGroups,
   commit: commitRemoteWorkspace,
   connections: sshConnections,
+  aliases: listTargets,
 };
 type Start = Extract<UiSshRequest, { action: "test" | "browse" | "login" }>;
 type Edit = Extract<UiSshRequest, { action: "update" | "restoreAccess" }>;
@@ -69,8 +70,6 @@ interface Operation {
     password?: string;
     rememberPassword?: boolean;
   };
-  deferSave?: boolean;
-  savePassword?: () => Promise<boolean>;
   busy?: boolean;
   ready?: boolean;
   confirming?: boolean;
@@ -167,7 +166,6 @@ export class SshWorkspacePage {
   private cancel(op: Operation): void {
     clearTimeout(op.timeout);
     op.challenge = undefined;
-    op.savePassword = undefined;
     this.operations.delete(op.id);
     op.controller.abort();
     for (const [id, selection] of this.selections)
@@ -179,7 +177,7 @@ export class SshWorkspacePage {
       () => {
         this.cancel(op);
       },
-      op.challenge || op.savePassword ? 120000 : 30 * 60000,
+      op.challenge ? 120000 : 30 * 60000,
     );
     op.timeout.unref();
   }
@@ -224,7 +222,6 @@ export class SshWorkspacePage {
     const op: Operation = {
       id: randomUUID(),
       kind: input.action,
-      deferSave: input.action === "test" && input.deferSave,
       controller: new AbortController(),
       target,
       directory,
@@ -313,43 +310,18 @@ export class SshWorkspacePage {
     signal.throwIfAborted();
     const input = parseSshRequest(body);
     if (input.action === "watch") stale();
+    if (input.action === "aliases")
+      return { kind: "aliases", aliases: await this.host.aliases() };
     if (
       input.action === "list" ||
+      input.action === "setHidden" ||
       input.action === "save" ||
       input.action === "delete" ||
       input.action === "forgetPassword"
     ) {
-      // A test belongs to this page and this exact target. Only Save may
-      // consume the verified password, without making a second SSH connection.
-      let test: Operation | undefined;
-      if (input.action === "save" && input.testId) {
-        test = this.operations.get(input.testId);
-        if (
-          !test?.savePassword ||
-          test.busy ||
-          JSON.stringify(targetArgs(test.target)) !==
-            JSON.stringify(targetArgs(parseSshTarget(input)))
-        )
-          stale();
-        test.busy = true;
-      }
-      let rows;
-      try {
-        rows = await this.host.connections(input);
-      } finally {
-        if (test) test.busy = false;
-      }
-      let passwordSaveFailed = false;
-      if (test) {
-        const save = test.savePassword ?? stale();
-        this.cancel(test);
-        passwordSaveFailed = !(await save());
-      }
       return {
         kind: "connections",
-        connections: rows,
-        ...(passwordSaveFailed && { passwordSaveFailed }),
-        passwordSupported: supportsSshPassword(),
+        connections: await this.host.connections(input),
       };
     }
     if (
@@ -405,11 +377,6 @@ export class SshWorkspacePage {
         const identity = await this.host.testLogin(op.target, combined, {
           password,
           trust: prompt?.key,
-          ...(op.deferSave && {
-            deferPassword: (save: () => Promise<boolean>): void => {
-              op.savePassword = save;
-            },
-          }),
           ...(rememberPassword && {
             rememberPassword,
             onPasswordSaveFailed: (): void => {
@@ -423,10 +390,9 @@ export class SshWorkspacePage {
           const binding = op.sessionId
             ? remoteWorkspaceSummary(this.bound(op.sessionId))
             : undefined;
-          if (!op.savePassword) this.cancel(op);
+          this.cancel(op);
           return {
             kind: "login",
-            ...(op.savePassword && { testId: op.id }),
             ...warning,
             account: identity.account,
             ...(binding && { remoteWorkspace: binding }),

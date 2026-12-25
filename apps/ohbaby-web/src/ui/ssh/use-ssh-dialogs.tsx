@@ -4,10 +4,8 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { OhbabyWebRuntime } from "../../runtime/index.js";
 import type { RemoteDraft } from "../../store/draft.js";
 import { RemoteFolderDialog } from "./RemoteFolderDialog.js";
-import { SshConnectionDialog } from "./SshConnectionDialog.js";
 import { SshLoginDialog } from "./SshLoginDialog.js";
 import { sshAddress } from "./ssh-text.js";
-import type { SshSecret } from "./use-ssh-login.js";
 
 type Browse = Extract<UiSshRequest, { action: "browse" }>;
 
@@ -17,7 +15,6 @@ type Open =
       readonly label: string;
       readonly request: Browse;
     }
-  | { readonly kind: "add"; readonly passwordSupported: boolean }
   | {
       readonly kind: "session-login";
       readonly label: string;
@@ -30,9 +27,7 @@ export interface SshDialogs {
   readonly connect: (
     label: string,
     from: UiSshTarget | { readonly groupId: string },
-    secret?: SshSecret,
   ) => void;
-  readonly add: (passwordSupported: boolean) => void;
   /** Asks for what an open chat's device needs; `onLogin` once it let us in. */
   readonly loginToSession: (
     label: string,
@@ -57,7 +52,7 @@ export function useSshDialogs(
   const close = useCallback((): void => {
     setOpen(undefined);
   }, []);
-  const connect = useCallback<SshDialogs["connect"]>((label, from, secret) => {
+  const connect = useCallback<SshDialogs["connect"]>((label, from) => {
     setOpen({
       kind: "folder",
       label,
@@ -65,7 +60,6 @@ export function useSshDialogs(
         action: "browse",
         draftId: globalThis.crypto.randomUUID(),
         ...from,
-        ...secret,
       },
     });
   }, []);
@@ -146,18 +140,6 @@ export function useSshDialogs(
         onClose={close}
       />
     );
-  else if (open?.kind === "add")
-    dialogs = (
-      <SshConnectionDialog
-        ssh={ssh}
-        passwordSupported={open.passwordSupported}
-        onSaved={({ target, secret, passwordSaveFailed }) => {
-          if (passwordSaveFailed) onPasswordUnsaved();
-          connect(sshAddress(target), target, secret);
-        }}
-        onClose={close}
-      />
-    );
   else if (open?.kind === "session-login")
     dialogs = (
       <SshLoginDialog
@@ -176,9 +158,6 @@ export function useSshDialogs(
 
   return {
     connect,
-    add: useCallback((passwordSupported) => {
-      setOpen({ kind: "add", passwordSupported });
-    }, []),
     loginToSession: useCallback((label, sessionId, onLogin) => {
       setOpen({ kind: "session-login", label, sessionId, onLogin });
     }, []),

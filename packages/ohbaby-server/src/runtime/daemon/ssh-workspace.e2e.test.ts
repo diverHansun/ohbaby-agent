@@ -33,7 +33,11 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
   await mkdir(webAssetsDir);
   await writeFile(join(webAssetsDir, "index.html"), "<head></head>");
   vi.stubEnv("OHBABY_HOME", join(root, "home"));
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("USERPROFILE", root);
   vi.spyOn(os, "homedir").mockReturnValue(root);
+  await mkdir(join(root, ".ssh"));
+  await writeFile(join(root, ".ssh", "config"), "Host lab\nHost *\n");
   const workdir = await ensureDefaultDirectory();
   const identity = { account: "pi", fingerprint: "fixture-fingerprint" };
   const release = vi.fn();
@@ -166,6 +170,26 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
       expect(response.status, JSON.stringify(result)).toBe(200);
       return result;
     };
+    expect((await post("ssh", { action: "aliases" }, "untrusted")).status).toBe(
+      403,
+    );
+    expect(await ssh({ action: "aliases" })).toMatchObject({
+      aliases: ["lab"],
+    });
+    expect(await ssh({ action: "list" })).toMatchObject({ connections: [] });
+    const saved = await ssh({ action: "save", host: "pi@lab", port: 2222 });
+    if (saved.kind !== "connections") throw new Error("Expected connections");
+    const id = saved.connections[0].id;
+    expect(
+      (
+        await post(
+          "ssh",
+          { action: "setHidden", id, hidden: true },
+          "untrusted",
+        )
+      ).status,
+    ).toBe(403);
+    expect(acquire).not.toHaveBeenCalled();
     const draftId = "draft";
     const listing = await ssh({
       action: "browse",
@@ -269,6 +293,13 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
     };
     expect(first.status, JSON.stringify(receipt)).toBe(202);
     expect(receipt.sessionId).toBe(sessionId);
+    // Editing the picker has no effect on a session or its pending terminal.
+    expect(await ssh({ action: "setHidden", id, hidden: true })).toMatchObject({
+      connections: [{ id, hidden: true }],
+    });
+    expect(await ssh({ action: "delete", id })).toMatchObject({
+      connections: [],
+    });
     const scoped = async (owner: string): Promise<Response> =>
       fetch(server.url + "/v1/terminals?" + owner, {
         headers: {

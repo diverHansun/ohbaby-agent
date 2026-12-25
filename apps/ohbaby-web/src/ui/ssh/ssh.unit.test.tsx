@@ -3,6 +3,7 @@ import type {
   UiGlobalSession,
   UiMessage,
   UiRemoteWorkspace,
+  UiSshConnection,
   UiSshRequest,
   UiSshResult,
   UiToolResult,
@@ -331,27 +332,6 @@ describe("choosing a folder on a device", () => {
     expect(button("web")).toBeTruthy();
     expect(ssh.released).toEqual([]);
   });
-
-  it("asks again instead of resending a refused password", async () => {
-    const ssh = api(() => {
-      throw refused("PASSWORD_REJECTED", "login");
-    });
-    await mount(
-      <RemoteFolderDialog
-        onPasswordUnsaved={vi.fn()}
-        ssh={ssh}
-        title="hansun-pi"
-        request={{ ...BROWSE, password: "wrong", rememberPassword: true }}
-        onChoose={vi.fn(() => Promise.resolve())}
-        onClose={vi.fn()}
-      />,
-    );
-    await click("Try again");
-    expect(ssh.sent).toEqual([
-      { ...BROWSE, password: "wrong", rememberPassword: true },
-      BROWSE,
-    ]);
-  });
 });
 
 describe("a login the device asks for while browsing", () => {
@@ -460,275 +440,171 @@ describe("a login the device asks for while browsing", () => {
   });
 });
 
-describe("adding a connection", () => {
-  const connections: UiSshResult = {
-    kind: "connections",
-    connections: [],
-    passwordSupported: true,
-  };
-  const show = async (ssh: SshApi): Promise<ReturnType<typeof vi.fn>> => {
+const HOST = "input[type=text]";
+const PORT = "input[inputmode=numeric]";
+const device = (
+  id: string,
+  extra: Partial<UiSshConnection> = {},
+): UiSshConnection => ({ id, host: id, label: id, ...extra });
+const listed = (...connections: readonly UiSshConnection[]): UiSshResult => ({
+  kind: "connections",
+  connections,
+});
+
+describe("the card that adds or edits a connection", () => {
+  const show = async (
+    ssh: SshApi,
+    connections: readonly UiSshConnection[] = [],
+    connection?: UiSshConnection,
+  ): Promise<{
+    readonly onSaved: ReturnType<typeof vi.fn>;
+    readonly onPasswordCleared: ReturnType<typeof vi.fn>;
+  }> => {
     const onSaved = vi.fn();
+    const onPasswordCleared = vi.fn();
     await mount(
       <SshConnectionDialog
         ssh={ssh}
-        passwordSupported
+        connections={connections}
+        {...(connection ? { connection } : {})}
         onSaved={onSaved}
+        onPasswordCleared={onPasswordCleared}
         onClose={vi.fn()}
       />,
     );
-    return onSaved;
+    return { onSaved, onPasswordCleared };
   };
-  const HOST = "input[type=text]";
-  const PORT = "input[inputmode=numeric]";
-  const PASSWORD = "input[type=password]";
-  const value = (selector: string): string | undefined =>
-    document.querySelector<HTMLInputElement>(selector)?.value;
-
-  it("tests without saving, and hands the password over only once", async () => {
-    const ssh = api((request) =>
-      request.action === "test"
-        ? { kind: "login", account: "pi", testId: "test-1" }
-        : connections,
+  const offered = (): (string | null)[] =>
+    [...document.querySelectorAll(".ohb-ssh-aliases button")].map(
+      (item) => item.textContent,
     );
-    const onSaved = await show(ssh);
+
+  it("offers aliases that aren't added, and saves only on Add", async () => {
+    const saved = listed(device("lab"));
+    const ssh = api((request) =>
+      request.action === "aliases"
+        ? { kind: "aliases", aliases: ["pi", "lab", "lab-ts", "nas"] }
+        : saved,
+    );
+    const { onSaved } = await show(ssh, [
+      // Hidden is still added; an explicit port is another entry.
+      device("pi", { hidden: true }),
+      device("nas", { port: 22 }),
+    ]);
+    expect(document.querySelector("input[type=password]")).toBeNull();
+    expect(() => button("Test connection")).toThrow();
     expect(button("Add").disabled).toBe(true);
+    expect(offered()).toEqual(["lab", "lab-ts", "nas"]);
+    type(HOST, "LAB");
+    expect(offered()).toEqual(["lab", "lab-ts"]);
+    await click("lab");
+    expect(document.querySelector<HTMLInputElement>(HOST)?.value).toBe("lab");
+    expect(document.activeElement).toBe(document.querySelector(HOST));
+    // What is filled in already isn't offered again.
+    expect(offered()).toEqual(["lab-ts"]);
+    expect(ssh.sent).toEqual([{ action: "aliases" }]);
+    await click("Add");
+    expect(ssh.sent.at(-1)).toEqual({ action: "save", host: "lab" });
+    expect(onSaved).toHaveBeenCalledWith([device("lab")]);
+  });
+
+  it("leaves no empty alias list without a match or with a port", async () => {
+    await show(api(() => ({ kind: "aliases", aliases: ["lab", "lab-ts"] })));
+    const title = "From ~/.ssh/config";
+    const expectNone = (): void => {
+      expect(document.querySelector(".ohb-ssh-aliases")).toBeNull();
+      expect(document.body.textContent).not.toContain(title);
+    };
+    expect(document.body.textContent).toContain(title);
+    for (const host of ["user@", "10.0.0.2", "lab-ts"]) {
+      type(HOST, host);
+      expectNone();
+    }
+    type(HOST, "lab");
+    expect(offered()).toEqual(["lab-ts"]);
+    type(PORT, "22");
+    expectNone();
+    type(PORT, "");
+    expect(offered()).toEqual(["lab-ts"]);
+  });
+
+  it("still adds a typed host when the aliases can't be read", async () => {
+    const ssh = api((request) => {
+      if (request.action === "aliases") throw new Error("unreadable");
+      return listed();
+    });
+    const { onSaved } = await show(ssh);
+    expect(document.querySelector("[role=alert]")).toBeNull();
     type(HOST, " pi@10.0.0.2 ");
     type(PORT, "2222");
-    type(PASSWORD, "secret");
-    await click("Test connection");
-    expect(document.body.textContent).toContain("Connected as pi.");
-    expect(value(PASSWORD)).toBe("");
-    expect(onSaved).not.toHaveBeenCalled();
-    await click("Add");
-    expect(ssh.sent).toEqual([
-      {
-        action: "test",
-        host: "pi@10.0.0.2",
-        port: 2222,
-        password: "secret",
-        rememberPassword: true,
-        deferSave: true,
-      },
-      {
-        action: "save",
-        host: "pi@10.0.0.2",
-        port: 2222,
-        testId: "test-1",
-      },
-    ]);
-    act(() => {
-      for (const root of roots.splice(0)) root.unmount();
-    });
-    // The save took the test over.
-    expect(ssh.released).toEqual([]);
-    expect(onSaved).toHaveBeenCalledWith({
-      connections: [],
-      target: { host: "pi@10.0.0.2", port: 2222 },
-    });
-  });
-
-  it("passes an untested password on to the login that follows", async () => {
-    const onSaved = await show(api(() => connections));
-    type(HOST, "10.0.0.2");
-    type(PASSWORD, "secret");
-    await click("Add");
-    expect(onSaved).toHaveBeenCalledWith(
-      expect.objectContaining({
-        secret: { password: "secret", rememberPassword: true },
-      }),
-    );
-  });
-
-  const settings = async (
-    ssh: SshApi,
-  ): Promise<{ readonly onSaved: ReturnType<typeof vi.fn> }> => {
-    const onSaved = vi.fn();
-    await mount(
-      <SshConnectionDialog
-        ssh={ssh}
-        passwordSupported
-        verifyPassword
-        onSaved={onSaved}
-        onClose={vi.fn()}
-      />,
-    );
-    return { onSaved };
-  };
-  const actions = (ssh: ReturnType<typeof api>): string[] =>
-    ssh.sent.map(({ action }) => action);
-
-  it("tries a typed password once before saving where nothing logs in after", async () => {
-    const ssh = api((request) =>
-      request.action === "test"
-        ? { kind: "login", account: "pi", testId: "test-1" }
-        : { ...connections, passwordSaveFailed: true },
-    );
-    const { onSaved } = await settings(ssh);
-    type(HOST, "10.0.0.2");
-    type(PASSWORD, "secret");
-    act(() => {
-      document.querySelector<HTMLInputElement>("input[type=checkbox]")?.click();
-    });
-    await click("Add");
-    expect(ssh.sent).toEqual([
-      {
-        action: "test",
-        host: "10.0.0.2",
-        password: "secret",
-        rememberPassword: false,
-        deferSave: true,
-      },
-      { action: "save", host: "10.0.0.2", testId: "test-1" },
-    ]);
-    expect(onSaved).toHaveBeenCalledWith({
-      connections: [],
-      target: { host: "10.0.0.2" },
-      passwordSaveFailed: true,
-    });
-  });
-
-  it("doesn't try a tested password again, or contact the device for an address", async () => {
-    const ssh = api((request) =>
-      request.action === "test"
-        ? { kind: "login", account: "pi" }
-        : connections,
-    );
-    await settings(ssh);
-    type(HOST, "10.0.0.2");
-    type(PASSWORD, "secret");
-    await click("Test connection");
-    // What was chosen for that password can't change after the fact.
-    const remember = document.querySelector<HTMLInputElement>(
-      "input[type=checkbox]",
-    );
-    expect(remember?.disabled).toBe(true);
-    await click("Add");
-    expect(actions(ssh)).toEqual(["test", "save"]);
-  });
-
-  it("saves nothing when the password is refused or the form changes", async () => {
-    let answer!: (result: UiSshResult) => void;
-    const ssh = api((request) => {
-      if (request.action !== "test") return connections;
-      if (request.password === "wrong")
-        throw refused("PASSWORD_REJECTED", "login");
-      return new Promise((resolve) => {
-        answer = resolve;
-      });
-    });
-    const { onSaved } = await settings(ssh);
-    type(HOST, "10.0.0.2");
-    type(PASSWORD, "wrong");
-    await click("Add");
-    expect(document.querySelector("[role=alert]")?.textContent).toContain(
-      "didn't accept this password",
-    );
-    expect(value(PASSWORD)).toBe("");
-    type(PASSWORD, "secret");
-    await click("Add");
-    type(HOST, "10.0.0.3");
-    await act(async () => {
-      answer({ kind: "login", account: "pi", testId: "late" });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(actions(ssh)).toEqual(["test", "test"]);
-    expect(ssh.released).toEqual(["late"]);
-    expect(onSaved).not.toHaveBeenCalled();
-  });
-
-  it("gives a test back unless it is being saved", async () => {
-    let tests = 0;
-    let fail!: (error: Error) => void;
-    const ssh = api((request) =>
-      request.action === "test"
-        ? {
-            kind: "login",
-            account: "pi",
-            testId: `test-${String((tests += 1))}`,
-          }
-        : new Promise((_resolve, reject) => {
-            fail = reject;
-          }),
-    );
-    await settings(ssh);
-    type(HOST, "10.0.0.2");
-    await click("Test connection");
-    await click("Test connection");
-    expect(ssh.released).toEqual(["test-1"]);
-    type(HOST, "10.0.0.3");
-    expect(ssh.released).toEqual(["test-1", "test-2"]);
-    await click("Test connection");
     await click("Add");
     expect(ssh.sent.at(-1)).toEqual({
       action: "save",
-      host: "10.0.0.3",
-      testId: "test-3",
+      host: "pi@10.0.0.2",
+      port: 2222,
     });
-    expect(ssh.released).toHaveLength(2);
-    await act(async () => {
-      fail(refused("BUSY", "workspace"));
-      for (let index = 0; index < 5; index += 1) await Promise.resolve();
-    });
-    act(() => {
-      for (const root of roots.splice(0)) root.unmount();
-    });
-    expect(ssh.released).toEqual(["test-1", "test-2", "test-3"]);
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
-  it("forgets the password when the host or port changes", async () => {
-    const onSaved = await show(api(() => connections));
-    type(HOST, "first");
-    type(PASSWORD, "secret");
-    type(HOST, "second");
-    expect(value(PASSWORD)).toBe("");
-    type(PASSWORD, "secret");
-    type(PORT, "2200");
-    expect(value(PASSWORD)).toBe("");
-    await click("Add");
-    expect(onSaved).toHaveBeenCalledWith({
-      connections: [],
-      target: { host: "second", port: 2200 },
+  it("refuses a bad port before asking the host, and names a duplicate", async () => {
+    const ssh = api((request) => {
+      if (request.action === "save")
+        throw refused("SSH_CONNECTION_EXISTS", "connections");
+      return { kind: "aliases", aliases: [] };
     });
-  });
-
-  it("keeps the keyboard in the card and ignores Enter while testing", async () => {
-    const ssh = api(() => new Promise(() => undefined));
-    await show(ssh);
+    const { onSaved } = await show(ssh);
+    const alert = (): string | null | undefined =>
+      document.querySelector("[role=alert]")?.textContent;
     type(HOST, "10.0.0.2");
-    button("Test connection").focus();
-    await click("Test connection");
-    expect(document.activeElement).toBe(
-      document.querySelector("[role=dialog]"),
-    );
-    act(() => {
-      document
-        .querySelector(HOST)
-        ?.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-        );
-    });
-    expect(ssh.sent.map(({ action }) => action)).toEqual(["test"]);
+    type(PORT, "70000");
+    await click("Add");
+    expect(ssh.sent).toEqual([{ action: "aliases" }]);
+    expect(alert()).toContain("between 1 and 65535");
+    type(PORT, "");
+    await click("Add");
+    expect(alert()).toContain("already been added");
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it("refuses a bad port before asking the host", async () => {
-    const ssh = api(() => ({ kind: "cancelled" }));
-    await mount(
-      <SshConnectionDialog
-        ssh={ssh}
-        passwordSupported={false}
-        onSaved={vi.fn()}
-        onClose={vi.fn()}
-      />,
+  it("clears a saved password only once that is confirmed", async () => {
+    let locked = true;
+    const ssh = api(() => {
+      if (locked) throw refused("SSH_FORGET_FAILED", "workspace");
+      return listed(device("nas"));
+    });
+    const nas = device("nas", { hasSavedPassword: true });
+    const { onPasswordCleared } = await show(ssh, [nas], nas);
+    // The login it belongs to, whatever the form says by now.
+    type(HOST, "elsewhere");
+    await click("Clear saved password…");
+    expect(document.activeElement).toBe(
+      document.querySelector("[role=alertdialog] button"),
     );
-    expect(document.querySelector("input[type=password]")).toBeNull();
-    type("input[type=text]", "10.0.0.2");
-    type("input[inputmode=numeric]", "70000");
-    await click("Add");
+    expect(
+      document.querySelector("[role=alertdialog] .ohb-confirm-subject")
+        ?.textContent,
+    ).toBe("nas");
     expect(ssh.sent).toEqual([]);
+    await click("Clear");
     expect(document.querySelector("[role=alert]")?.textContent).toContain(
-      "between 1 and 65535",
+      "Couldn't clear the saved password",
     );
+    expect(onPasswordCleared).not.toHaveBeenCalled();
+    locked = false;
+    await click("Clear");
+    expect(ssh.sent.at(-1)).toEqual({ action: "forgetPassword", id: "nas" });
+    expect(document.querySelector("[role=alertdialog]")).toBeNull();
+    expect(document.querySelector("[role=status]")?.textContent).toBe(
+      "ohbaby no longer keeps a password for nas.",
+    );
+    expect(onPasswordCleared).toHaveBeenCalledWith([device("nas")]);
+  });
+
+  it("offers no clearing without a saved password, and no aliases to edit", async () => {
+    const ssh = api(() => listed());
+    await show(ssh, [device("nas")], device("nas"));
+    expect(() => button("Clear saved password…")).toThrow();
+    expect(ssh.sent).toEqual([]);
   });
 });
 
@@ -992,80 +868,159 @@ describe("a call the device kept out", () => {
   );
 });
 
-describe("saved passwords in Settings", () => {
-  const open = async (
-    forget: () => UiSshResult,
-  ): Promise<ReturnType<typeof api>> => {
-    const ssh = api((request) =>
-      request.action === "forgetPassword"
-        ? forget()
-        : {
-            kind: "connections",
-            passwordSupported: true,
-            connections: [
-              {
-                id: "c1",
-                host: "hansun-pi",
-                label: "hansun-pi",
-                source: "config",
-              },
-            ],
-          },
-    );
-    await mount(<ConnectionsSection ssh={ssh} visible />);
-    await click("Actions for hansun-pi");
-    await click("Forget password");
+describe("Connections in Settings", () => {
+  /** A host that keeps the list, like the real one. */
+  const host = (
+    ...initial: UiSshConnection[]
+  ): ReturnType<typeof api> & { fail?: Error } => {
+    let connections = initial;
+    const ssh: ReturnType<typeof api> & { fail?: Error } = api((request) => {
+      if (request.action === "list") return listed(...connections);
+      if (ssh.fail) throw ssh.fail;
+      if (request.action === "setHidden")
+        connections = connections.map((entry) =>
+          entry.id === request.id
+            ? { ...entry, hidden: request.hidden }
+            : entry,
+        );
+      if (request.action === "delete")
+        connections = connections.filter(({ id }) => id !== request.id);
+      return listed(...connections);
+    });
     return ssh;
   };
-
-  it("forgets one, and keeps the connection", async () => {
-    const ssh = await open(() => ({
-      kind: "connections",
-      connections: [],
-      passwordSupported: true,
-    }));
-    expect(ssh.sent.at(-1)).toEqual({ action: "forgetPassword", id: "c1" });
-    expect(document.querySelector("[role=status]")?.textContent).toBe(
-      "ohbaby no longer keeps a password for hansun-pi.",
+  const rows = (): (string | undefined)[] =>
+    [...document.querySelectorAll<HTMLElement>("[data-connection-id]")].map(
+      (row) => row.dataset.connectionId,
     );
-    expect(button("Actions for hansun-pi")).toBeTruthy();
+
+  it("hides a device, and shows it again from the folded list", async () => {
+    const ssh = host(device("pi"), device("nas"));
+    await mount(<ConnectionsSection ssh={ssh} visible />);
+    expect(() => button("Show hidden devices (1)")).toThrow();
+    await click("Actions for pi");
+    expect(
+      [...document.querySelectorAll("[role=menuitem]")].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(["Test connection", "Edit", "Hide", "Remove"]);
+    await click("Hide");
+    expect(rows()).toEqual(["nas"]);
+    expect(document.activeElement).toBe(button("Actions for nas"));
+    await click("Show hidden devices (1)");
+    expect(rows()).toEqual(["nas", "pi"]);
+    await click("Actions for pi");
+    expect(() => button("Hide")).toThrow();
+    await click("Show pi");
+    expect(rows()).toEqual(["pi", "nas"]);
+    expect(ssh.sent.slice(1)).toEqual([
+      { action: "setHidden", id: "pi", hidden: true },
+      { action: "setHidden", id: "pi", hidden: false },
+    ]);
+    // Emptied, the list folds again for the next one.
+    await click("Actions for nas");
+    await click("Hide");
+    expect(rows()).toEqual(["pi"]);
+    expect(
+      button("Show hidden devices (1)").getAttribute("aria-expanded"),
+    ).toBe("false");
   });
 
-  it("never claims it is gone when that failed", async () => {
-    await open(() => {
-      throw refused("SSH_FORGET_FAILED", "workspace");
-    });
-    expect(document.querySelector("[role=alert]")?.textContent).toContain(
-      "Couldn't clear the saved password",
+  it.each(["Cancel", "Done"])(
+    "reads the saved passwords again once a test closes with %s",
+    async (closing) => {
+      let hasSavedPassword = true;
+      const ssh = api((request) => {
+        if (request.action === "list")
+          return listed(device("nas", { hasSavedPassword }));
+        if (request.action === "continue") {
+          hasSavedPassword = true;
+          return { kind: "login", account: "pi" };
+        }
+        // The device refused the saved password, so the host dropped it.
+        hasSavedPassword = false;
+        return {
+          kind: "password",
+          operationId: "op",
+          host: "nas",
+          account: "pi",
+        };
+      });
+      const lists = (): number =>
+        ssh.sent.filter(({ action }) => action === "list").length;
+      await mount(<ConnectionsSection ssh={ssh} visible />);
+      await click("Actions for nas");
+      await click("Test connection");
+      if (closing === "Done") {
+        type("input[type=password]", "secret");
+        await click("Connect");
+      }
+      expect(lists()).toBe(1);
+      await click(closing);
+      expect(lists()).toBe(2);
+      await click("Actions for nas");
+      await click("Edit");
+      expect(document.querySelector(".ohb-ssh-clear-password") !== null).toBe(
+        closing === "Done",
+      );
+    },
+  );
+
+  it("keeps the way back when every device is hidden", async () => {
+    await mount(
+      <ConnectionsSection ssh={host(device("pi", { hidden: true }))} visible />,
     );
-    expect(document.body.textContent).not.toContain("no longer keeps");
+    expect(document.body.textContent).not.toContain("No devices added yet");
+    expect(button("Show hidden devices (1)")).toBeTruthy();
   });
 
-  it("keeps a connection listed when its password couldn't be cleared", async () => {
-    const ssh = api((request) => {
-      if (request.action === "delete")
-        throw refused("SSH_FORGET_FAILED", "workspace");
-      return {
-        kind: "connections",
-        passwordSupported: true,
-        connections: [
-          { id: "m1", host: "nas", label: "nas", source: "manual" },
-        ],
-      };
-    });
+  it("removes a device only once confirmed, and stays open on failure", async () => {
+    const ssh = host(device("nas"));
     await mount(<ConnectionsSection ssh={ssh} visible />);
     await click("Actions for nas");
-    await click("Delete");
-    await click("Delete");
-    expect(ssh.sent.at(-1)).toEqual({ action: "delete", id: "m1" });
+    await click("Remove");
+    expect(document.querySelector("[role=alertdialog]")?.textContent).toContain(
+      "SSH settings, saved passwords, chats, and terminals won’t change.",
+    );
+    expect(document.activeElement).toBe(button("Cancel"));
+    act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(button("Actions for nas"));
+    expect(ssh.sent).toEqual([{ action: "list" }]);
+    await click("Actions for nas");
+    await click("Remove");
+    ssh.fail = refused("BUSY", "workspace");
+    await click("Remove");
     expect(
-      document.querySelector("[role=alertdialog] [role=alert]")?.textContent,
-    ).toContain("Couldn't clear the saved password");
-    expect(button("Actions for nas")).toBeTruthy();
+      document.querySelector("[role=alertdialog] [role=alert]"),
+    ).toBeTruthy();
+    expect(rows()).toEqual(["nas"]);
+    ssh.fail = undefined;
+    await click("Remove");
+    expect(ssh.sent.at(-1)).toEqual({ action: "delete", id: "nas" });
+    expect(rows()).toEqual([]);
+    expect(document.body.textContent).toContain("No devices added yet");
+    expect(document.activeElement).toBe(button("Add"));
+  });
+
+  it("says which device couldn't be hidden", async () => {
+    const ssh = host(device("nas"));
+    ssh.fail = refused("BUSY", "workspace");
+    await mount(<ConnectionsSection ssh={ssh} visible />);
+    await click("Actions for nas");
+    await click("Hide");
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "nas: ",
+    );
+    expect(rows()).toEqual(["nas"]);
   });
 });
 
 describe("device button", () => {
+  const onManage = vi.fn();
   const show = (device: DevicePickerState, ssh: SshApi): Promise<Root> =>
     mount(
       <DevicePicker
@@ -1073,7 +1028,7 @@ describe("device button", () => {
         device={device}
         onLocal={vi.fn()}
         onConnect={vi.fn()}
-        onAdd={vi.fn()}
+        onManage={onManage}
       />,
     );
   const nothing = api(() => ({ kind: "cancelled" }));
@@ -1096,10 +1051,9 @@ describe("device button", () => {
       },
       api(() => ({
         kind: "connections",
-        passwordSupported: true,
         connections: [
-          { ...connection, id: "a", source: "config" },
-          { ...connection, id: "b", source: "manual", port: 2222 },
+          { ...connection, id: "a" },
+          { ...connection, id: "b", port: 2222 },
         ],
       })),
     );
@@ -1114,12 +1068,10 @@ describe("device button", () => {
   const devices = (count: number): SshApi =>
     api(() => ({
       kind: "connections",
-      passwordSupported: true,
       connections: Array.from({ length: count }, (_, index) => ({
         id: `c${String(index)}`,
         host: `box-${String(index)}`,
         label: `box-${String(index)}`,
-        source: "config" as const,
       })),
     }));
   const visible = (): (string | null)[] =>
@@ -1135,14 +1087,14 @@ describe("device button", () => {
       const list = document.querySelector(".ohb-device-menu-list");
       expect(list?.querySelectorAll("[role=menuitem]")).toHaveLength(count);
       expect(list?.contains(button("Local"))).toBe(false);
-      expect(list?.contains(button("Add SSH connection…"))).toBe(false);
+      expect(list?.contains(button("Manage connections…"))).toBe(false);
       expect(document.querySelector(".ohb-menu-filter") !== null).toBe(
         count > 8,
       );
     },
   );
 
-  it("filters devices by keyboard, keeping Local and Add", async () => {
+  it("filters devices by keyboard, keeping Local and Manage", async () => {
     await show({ kind: "draft" }, devices(12));
     await click("Device: Local");
     const press = (key: string): void => {
@@ -1156,17 +1108,48 @@ describe("device button", () => {
       document.querySelector(".ohb-menu-filter"),
     );
     type(".ohb-menu-filter", "BOX-11");
-    expect(visible()).toEqual(["Local", "box-11", "Add SSH connection…"]);
+    expect(visible()).toEqual(["Local", "box-11", "Manage connections…"]);
     press("ArrowDown");
     press("ArrowDown");
     expect(document.activeElement).toBe(button("box-11"));
     press("ArrowDown");
-    expect(document.activeElement).toBe(button("Add SSH connection…"));
+    expect(document.activeElement).toBe(button("Manage connections…"));
     type(".ohb-menu-filter", "nowhere");
-    expect(visible()).toEqual(["Local", "Add SSH connection…"]);
+    expect(visible()).toEqual(["Local", "Manage connections…"]);
     expect(document.querySelector(".ohb-menu-empty")?.textContent).toBe(
       "No matches",
     );
+  });
+
+  it("leaves out hidden devices, and leads to where they are managed", async () => {
+    await show(
+      { kind: "draft", remote: { target: { host: "nas" } } },
+      api(() => listed(device("pi"), device("nas", { hidden: true }))),
+    );
+    // The draft keeps its device.
+    await click("Device: nas");
+    expect(visible()).toEqual(["Local", "pi", "Manage connections…"]);
+    await click("Manage connections…");
+    expect(onManage).toHaveBeenCalledOnce();
+    expect(document.querySelector("[role=menu]")).toBeNull();
+  });
+
+  it("offers no devices from an earlier read when the list fails", async () => {
+    let broken = false;
+    await show(
+      { kind: "draft" },
+      api(() => {
+        if (broken) throw refused("BUSY", "workspace");
+        return listed(device("pi"));
+      }),
+    );
+    await click("Device: Local");
+    expect(visible()).toEqual(["Local", "pi", "Manage connections…"]);
+    await click("Device: Local");
+    broken = true;
+    await click("Device: Local");
+    expect(visible()).toEqual(["Local", "Manage connections…"]);
+    expect(document.querySelector("[role=menu] [role=alert]")).toBeTruthy();
   });
 
   it.each([true, false])(

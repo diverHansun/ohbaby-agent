@@ -701,6 +701,32 @@ it("says why an SSH device refused a message, and keeps the text", async () => {
   expect(textarea(container).value).toBe("hello");
 });
 
+it("opens Connections in Settings from a new chat's device menu", async () => {
+  const base = createMockRuntime("ssh");
+  const container = mount({ ...base, ssh: { ...base.ssh, available: true } });
+  await settle();
+  act(() => {
+    button(container, "New chat").click();
+  });
+  await settle();
+  act(() => {
+    button(container, "Device: Local").click();
+  });
+  const manage = await vi.waitFor(() => {
+    const found = [
+      ...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]"),
+    ].find(({ textContent }) => textContent === "Manage connections…");
+    if (!found) throw new Error("the menu is not open yet");
+    return found;
+  });
+  act(() => {
+    manage.click();
+  });
+  expect(
+    document.querySelector(".ohb-settings-dialog [aria-label=Connections]"),
+  ).toBeTruthy();
+});
+
 it("moves a disconnected SSH chat between its folders without contacting the device", async () => {
   const base = createMockRuntime("ssh");
   const request = vi.fn<typeof base.ssh.request>((input, signal) =>

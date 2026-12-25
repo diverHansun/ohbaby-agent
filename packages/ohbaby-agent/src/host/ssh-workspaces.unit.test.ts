@@ -104,49 +104,42 @@ function fixture() {
     groups: vi.fn(() => []),
     commit: vi.fn(() => Promise.resolve(session)),
     connections: vi.fn(() => Promise.resolve([])),
+    aliases: vi.fn(() => Promise.resolve(["lab"])),
   };
   const page = new SshWorkspacePage(host);
   return { page, host, release, login, realpath, acquire, request, session };
 }
 const draft = { action: "browse", draftId: "draft", host: "lab" };
 describe("trusted SSH workspace selection", () => {
-  it("discards cancelled tests and only commits once for the tested target", async () => {
-    const { page, login, host } = fixture();
-    const save = vi.fn(() => Promise.resolve(false));
-    login.mockImplementation((_target, _signal, auth) => {
-      auth?.deferPassword?.(save);
-      return Promise.resolve(identity);
-    });
-    const test = async (): Promise<string> => {
-      const result = await page.request({
-        action: "test",
-        host: "pi@lab",
-        deferSave: true,
-        password: "fixture",
+  it("only discovers system aliases on request and never logs in to manage devices", async () => {
+    const { page, login, host, acquire } = fixture();
+    for (const change of [
+      { action: "list" },
+      { action: "save", host: "lab" },
+      { action: "setHidden", id: "lab", hidden: true },
+      { action: "delete", id: "lab" },
+    ]) {
+      expect(await page.request(change)).toEqual({
+        kind: "connections",
+        connections: [],
       });
-      if (result.kind !== "login" || !result.testId)
-        throw new Error("missing test");
-      return result.testId;
-    };
-    const cancelled = await test();
-    await page.request({ action: "cancel", operationId: cancelled });
-    const request = { action: "save", host: "pi@lab", testId: await test() };
-    const expired = { code: "SSH_SELECTION_EXPIRED" };
-    await expect(
-      page.request({ ...request, testId: cancelled }),
-    ).rejects.toMatchObject(expired);
-    await expect(page.request({ ...request, port: 22 })).rejects.toMatchObject(
-      expired,
-    );
-    expect(host.connections).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
-    await expect(page.request(request)).resolves.toMatchObject({
-      kind: "connections",
-      passwordSaveFailed: true,
+      expect(host.connections).toHaveBeenLastCalledWith(change);
+    }
+    expect(host.aliases).not.toHaveBeenCalled();
+    expect(await page.request({ action: "aliases" })).toEqual({
+      kind: "aliases",
+      aliases: ["lab"],
     });
-    await expect(page.request(request)).rejects.toMatchObject(expired);
-    expect(save).toHaveBeenCalledOnce();
-    expect(login).toHaveBeenCalledTimes(2);
+    expect(host.aliases).toHaveBeenCalledOnce();
+    expect(login).not.toHaveBeenCalled();
+    expect(acquire).not.toHaveBeenCalled();
+    for (const body of [
+      { action: "save", host: "lab", password: "x" },
+      { action: "save", host: "lab", hidden: true },
+      { action: "setHidden", id: "a", hidden: "false" },
+      { action: "aliases", path: "/tmp/custom" },
+    ])
+      expect(() => parseSshRequest(body)).toThrow();
     page.close();
   });
 
@@ -168,57 +161,109 @@ describe("trusted SSH workspace selection", () => {
     });
     page.close();
   });
-  it("keeps target metadata independent of login secrets and config aliases", async () => {
+  it("keeps legacy rows, remembers visibility and refuses to overwrite another entry", async () => {
     const home = await mkdtemp(join(tmpdir(), "ohbaby-ssh-list-"));
+    try {
+      const file = join(home, "ssh-connections.json");
+      await writeFile(file, JSON.stringify([{ host: "lab", user: "pi" }]));
+      const list = (
+        change: Parameters<typeof sshConnections>[0],
+      ): ReturnType<typeof sshConnections> => sshConnections(change, home);
+      const [legacy] = await list({ action: "list" });
+      expect(legacy.label).toBe("pi@lab");
+      const added = await list({ action: "save", host: "lab" });
+      expect(added.map((x) => x.label)).toEqual(["pi@lab", "lab"]);
+      const { id } = added[1];
+      await list({ action: "setHidden", id, hidden: true });
+      await expect(list({ action: "save", host: "lab" })).rejects.toMatchObject(
+        { code: "SSH_CONNECTION_EXISTS" },
+      );
+      await expect(
+        list({ action: "save", id: legacy.id, host: "lab" }),
+      ).rejects.toMatchObject({ code: "SSH_CONNECTION_EXISTS" });
+      expect((await list({ action: "list" }))[1]).toMatchObject({
+        id,
+        hidden: true,
+      });
+      const edited = await list({ action: "save", id, host: "lab", port: 22 });
+      expect(edited[1].hidden).toBe(true);
+      expect(edited[1].id).not.toBe(id);
+      await expect(
+        list({ action: "setHidden", id, hidden: false }),
+      ).rejects.toThrow();
+      await list({ action: "setHidden", id: edited[1].id, hidden: false });
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual([
+        { host: "lab", user: "pi" },
+        { host: "lab", port: 22 },
+      ]);
+      for (const host of ["-ofoo", "user@"]) {
+        await expect(list({ action: "save", host })).rejects.toMatchObject({
+          code: "INVALID_SSH_REQUEST",
+        });
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("still lists and saves devices when credential markers cannot be read", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ohbaby-ssh-list-"));
+    try {
+      await writeFile(join(home, "ssh"), "");
+      await sshConnections({ action: "save", host: "lab" }, home);
+      await expect(
+        sshConnections({ action: "list" }, home),
+      ).resolves.toMatchObject([{ host: "lab", hasSavedPassword: false }]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves credentials across hide, edit and remove, and clears only by explicit request", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ohbaby-ssh-credentials-"));
     try {
       const list = (
         change: Parameters<typeof sshConnections>[0],
-      ): ReturnType<typeof sshConnections> =>
-        sshConnections(change, home, () => Promise.resolve(["lab"]));
-      expect(() =>
-        parseSshRequest({ action: "save", host: "lab", password: "x" }),
-      ).toThrow();
-      const [alias] = await list({ action: "save", host: "lab" });
-      cleared.mockClear();
-      const mark = (args: string[]): Promise<void> =>
-        writeFile(
-          join(home, "ssh", credentialId(args, home) + ".remembered"),
-          "",
-        );
+      ): ReturnType<typeof sshConnections> => sshConnections(change, home);
       await mkdir(join(home, "ssh"));
-      await mark(["--", "lab"]);
-      await mark(["-l", "pi", "--", "lab"]);
-      await mark(["-p", "22", "--", "lab"]);
-      expect(await list({ action: "forgetPassword", id: alias.id })).toEqual([
-        alias,
-      ]);
-      expect(cleared).toHaveBeenCalledOnce();
-      const rows = await list({ action: "save", host: "pi@lab" });
-      expect(rows[1]).toMatchObject({
-        source: "manual",
-        host: "lab",
-        user: "pi",
+      const marker = join(
+        home,
+        "ssh",
+        credentialId(["--", "lab"], home) + ".remembered",
+      );
+      await writeFile(marker, "");
+      cleared.mockClear();
+      const [row] = await list({ action: "save", host: "lab" });
+      expect(row.hasSavedPassword).toBe(true);
+      await list({ action: "setHidden", id: row.id, hidden: true });
+      const [other] = await list({
+        action: "save",
+        id: row.id,
+        host: "pi@lab",
       });
+      expect(other.hasSavedPassword).not.toBe(true);
+      await list({ action: "delete", id: other.id });
+      await list({ action: "save", host: "lab" });
+      expect(await list({ action: "delete", id: row.id })).toEqual([]);
+      expect(await readFile(marker, "utf8")).toBe("");
+      expect(cleared).not.toHaveBeenCalled();
       expect(
-        JSON.parse(await readFile(join(home, "ssh-connections.json"), "utf8")),
-      ).toEqual([{ host: "lab", user: "pi" }]);
-      expect(
-        await list({ action: "save", id: rows[1].id, host: "lab", port: 22 }),
-      ).toHaveLength(2);
-      expect(cleared).toHaveBeenCalledTimes(2);
-      expect(cleared.mock.calls[0]).not.toEqual(cleared.mock.calls[1]);
-      const [, edited] = await list({ action: "list" });
+        (await list({ action: "save", host: "lab" }))[0].hasSavedPassword,
+      ).toBe(true);
       cleared.mockImplementationOnce(() => {
         throw new Error("locked");
       });
       await expect(
-        list({ action: "delete", id: edited.id }),
+        list({ action: "forgetPassword", id: row.id }),
       ).rejects.toMatchObject({ code: "SSH_FORGET_FAILED" });
-      expect(await list({ action: "delete", id: edited.id })).toEqual([alias]);
-      await expect(
-        list({ action: "delete", id: rows[0].id }),
-      ).rejects.toThrow();
-      await expect(list({ action: "save", host: "-ofoo" })).rejects.toThrow();
+      expect((await list({ action: "list" }))[0].hasSavedPassword).toBe(true);
+      const [retained] = await list({ action: "forgetPassword", id: row.id });
+      expect(retained.id).toBe(row.id);
+      expect(retained.hasSavedPassword).not.toBe(true);
+      expect(cleared).toHaveBeenLastCalledWith(
+        credentialId(["--", "lab"], home),
+      );
+      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await rm(home, { recursive: true, force: true });
     }

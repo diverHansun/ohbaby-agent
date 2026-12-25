@@ -20,7 +20,7 @@ export type SshPrompt = Extract<
 export type SshLoginResult = Exclude<UiSshResult, SshPrompt>;
 
 /** A typed password, and whether this computer may keep it once it worked. */
-export interface SshSecret {
+interface SshSecret {
   readonly password: string;
   readonly rememberPassword: boolean;
 }
@@ -91,8 +91,6 @@ export function useSshLogin(
         (result) => {
           if (run.current !== current) {
             if ("operationId" in result) ssh.release(result.operationId);
-            else if (result.kind === "login" && result.testId !== undefined)
-              ssh.release(result.testId);
             return;
           }
           if (isSshPrompt(result)) {
@@ -143,9 +141,8 @@ export function useSshLogin(
 }
 
 /** Whether the system's credential store may keep the password beside it. */
-export function RememberPassword(props: {
+function RememberPassword(props: {
   readonly checked: boolean;
-  readonly disabled?: boolean;
   readonly onChange: (checked: boolean) => void;
 }): ReactElement {
   return (
@@ -153,7 +150,6 @@ export function RememberPassword(props: {
       <input
         type="checkbox"
         checked={props.checked}
-        disabled={props.disabled}
         onChange={(event) => {
           props.onChange(event.target.checked);
         }}

@@ -214,6 +214,7 @@ export const ptBR = {
   "common.delete": "Excluir",
   "common.done": "Concluído",
   "common.edit": "Editar",
+  "common.hide": "Ocultar",
   "common.loading": "Carregando…",
   "common.open": "Abrir",
   "common.remove": "Remover",
@@ -221,6 +222,7 @@ export const ptBR = {
   "common.retry": "Tentar novamente",
   "common.save": "Salvar",
   "common.search": "Buscar",
+  "common.show": "Mostrar",
 
   "composer.accepted": "Aceito",
   "composer.acceptedError": "Na fila · {error}",
@@ -863,6 +865,11 @@ export const ptBR = {
     "Não foi possível verificar se há atualizações. Tente mais tarde.",
   "settings.checkUpdate": "Buscar atualizações",
   "settings.checking": "Verificando…",
+  "settings.clearPassword": "Apagar senha salva…",
+  "settings.clearPasswordConfirm": "Apagar",
+  "settings.clearPasswordHint":
+    "O ohbaby pedirá a senha novamente se este dispositivo precisar.",
+  "settings.clearPasswordTitle": "Apagar a senha salva?",
   "settings.cliNewer":
     "É uma versão mais recente do que a do aplicativo. Busque atualizações para o aplicativo.",
   "settings.close": "Fechar configurações",
@@ -871,17 +878,14 @@ export const ptBR = {
   "settings.copy": "Copiar: {label}",
   "settings.defaultDirectory": "Diretório padrão",
   "settings.deleteChat": "Excluir “{title}”",
-  "settings.deleteConnection": "Excluir esta conexão?",
-  "settings.deleteConnectionHint":
-    "A conexão sai da lista e a senha salva é removida. Os chats existentes neste dispositivo continuam, mas podem pedir a senha novamente.",
   "settings.deleted": "“{title}” foi excluído.",
   "settings.diagnostics": "Arquivo de diagnóstico",
   "settings.emptyArchive": "Nenhum chat arquivado",
   "settings.emptyArchiveHint":
     "Os chats arquivados pela barra lateral aparecem aqui.",
   "settings.fieldsInvalid": "Confira os campos destacados.",
-  "settings.forgetPassword": "Esquecer senha",
   "settings.general": "Geral",
+  "settings.hiddenDevices": "Dispositivos ocultos ({count})",
   "settings.home": "Diretório do ohbaby",
   "settings.keyVariable": "Variável da chave",
   "settings.language": "Idioma",
@@ -986,7 +990,8 @@ export const ptBR = {
   "settings.moreError": "Não foi possível carregar mais itens.",
   "settings.moreOptions": "Mais opções",
   "settings.noSkills": "Nenhum Skill encontrado.",
-  "settings.noSsh": "Ainda não há conexões SSH.",
+  "settings.noSsh":
+    "Nenhum dispositivo adicionado ainda. Escolha um de ~/.ssh/config ou digite o endereço.",
   "settings.noWorkspace": "Sem espaço de trabalho",
   "settings.off": "Desativado",
   "settings.passwordForgotten":
@@ -997,6 +1002,9 @@ export const ptBR = {
   "settings.recall": "Recuperar histórico da sessão",
   "settings.recallDescription":
     "Após duas compactações da sessão, o Agent pode consultar o trabalho anterior. A alteração entra em vigor na próxima vez que o Agent começar a trabalhar.",
+  "settings.removeDevice": "Remover este dispositivo?",
+  "settings.removeDeviceHint":
+    "As configurações de SSH, as senhas salvas, os chats e os terminais não serão alterados.",
   "settings.restore": "Restaurar",
   "settings.restoreChat": "Restaurar “{title}”",
   "settings.restoreError": "Não foi possível restaurar. {error}",
@@ -1021,11 +1029,13 @@ export const ptBR = {
   "settings.secret.replace": "Substituir",
   "settings.secret.undo": "Desfazer",
   "settings.sections": "Categorias de configurações",
+  "settings.showDevice": "Mostrar {address}",
+  "settings.showHidden": "Mostrar dispositivos ocultos ({count})",
   "settings.showMore": "Mostrar mais",
   "settings.sshActions": "Ações para {address}",
   "settings.sshFrom": "De ~/.ssh/config",
   "settings.sshHint":
-    "Dispositivos em que você pode executar chats via SSH. Os hosts de ~/.ssh/config aparecem automaticamente.",
+    "Dispositivos que você adicionou para executar chats via SSH.",
   "settings.sshLocal":
     "Para gerenciar as conexões SSH, abra esta página no computador que executa o ohbaby.",
   "settings.subagent.cannotDisable":
@@ -1187,7 +1197,6 @@ export const ptBR = {
   "ssh.choose": "Escolher esta pasta",
   "ssh.chooseAgain": "Escolha a pasta novamente.",
   "ssh.chooseOn": "Escolher uma pasta em {device}",
-  "ssh.continue": "Continuar",
   "ssh.default": "Padrão",
   "ssh.denied": "Sua conta não pode abrir esta pasta.",
   "ssh.device": "Dispositivo",
@@ -1196,6 +1205,8 @@ export const ptBR = {
   "ssh.empty": "Não há pastas aqui. Você ainda pode escolhê-la.",
   "ssh.enterHost": "Informe um host.",
   "ssh.enterPort": "Informe uma porta entre 1 e 65535.",
+  "ssh.exists":
+    "Este dispositivo já foi adicionado. Ele pode estar entre os dispositivos ocultos.",
   "ssh.expired":
     "Esta página não pode mais gerenciar SSH. Recarregue-a e tente novamente.",
   "ssh.fingerprint": "Impressão digital",
@@ -1209,7 +1220,6 @@ export const ptBR = {
   "ssh.home": "Início",
   "ssh.host": "Host",
   "ssh.invalid": "Verifique o host e a porta.",
-  "ssh.keyHint": "Deixe em branco para usar suas chaves SSH.",
   "ssh.keyType": "Tipo de chave",
   "ssh.label": "Dispositivo: {label}",
   "ssh.local": "Local",
@@ -1218,18 +1228,16 @@ export const ptBR = {
     "Não foi possível conectar. Verifique o endereço e sua chave SSH ou senha. Se você alterou a chave do host deste dispositivo, verifique também o registro em known_hosts.",
   "ssh.loginTo": "Conectar a {device}",
   "ssh.lost": "A conexão com o dispositivo foi perdida.",
+  "ssh.manage": "Gerenciar conexões…",
   "ssh.manifest":
     "O manifesto do ohbaby-exec está ausente ou inválido no computador que executa o ohbaby.",
   "ssh.mismatch":
     "Este não é o dispositivo ao qual você se conectou antes: a chave do host ou a conta mudou. Nada foi enviado a ele.",
-  "ssh.newConnection": "Adicionar conexão SSH…",
   "ssh.noFolder": "Esta pasta não existe no dispositivo.",
   "ssh.notDirectory": "Isto é um arquivo, não uma pasta.",
   "ssh.open": "Abrir pasta em {device}",
-  "ssh.optional": "Opcional",
   "ssh.package":
     "ohbaby-exec está ausente ou incompleto no computador que executa o ohbaby.",
-  "ssh.password": "Senha",
   "ssh.passwordFor": "Senha de {account} em {host}",
   "ssh.passwordRequired": "Este dispositivo precisa da senha da sua conta.",
   "ssh.passwordUnsaved":
@@ -1255,7 +1263,6 @@ export const ptBR = {
   "ssh.skippedOne":
     "1 item não está sendo exibido porque seu nome não pode ser lido.",
   "ssh.sshHost": "Host SSH",
-  "ssh.test": "Testar conexão",
   "ssh.timeout": "O dispositivo não respondeu a tempo.",
   "ssh.trust": "Confiar e continuar",
   "ssh.unexpected": "Resposta SSH inesperada",

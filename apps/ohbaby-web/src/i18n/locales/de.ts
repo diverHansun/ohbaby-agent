@@ -222,6 +222,7 @@ export const de = {
   "common.delete": "Löschen",
   "common.done": "Fertig",
   "common.edit": "Bearbeiten",
+  "common.hide": "Ausblenden",
   "common.loading": "Wird geladen…",
   "common.open": "Öffnen",
   "common.remove": "Entfernen",
@@ -229,6 +230,7 @@ export const de = {
   "common.retry": "Erneut versuchen",
   "common.save": "Speichern",
   "common.search": "Suchen",
+  "common.show": "Einblenden",
 
   "composer.accepted": "Angenommen",
   "composer.acceptedError": "Eingereiht · {error}",
@@ -891,6 +893,11 @@ export const de = {
     "Updates konnten nicht gesucht werden. Versuche es später erneut.",
   "settings.checkUpdate": "Nach Updates suchen",
   "settings.checking": "Suche läuft…",
+  "settings.clearPassword": "Gespeichertes Passwort löschen…",
+  "settings.clearPasswordConfirm": "Löschen",
+  "settings.clearPasswordHint":
+    "ohbaby fragt erneut danach, wenn dieses Gerät eines benötigt.",
+  "settings.clearPasswordTitle": "Gespeichertes Passwort löschen?",
   "settings.cliNewer":
     "Diese Version ist neuer als die App. Suche nach Updates für die App.",
   "settings.close": "Einstellungen schließen",
@@ -899,17 +906,14 @@ export const de = {
   "settings.copy": "{label} kopieren",
   "settings.defaultDirectory": "Standardverzeichnis",
   "settings.deleteChat": "„{title}“ löschen",
-  "settings.deleteConnection": "Diese Verbindung löschen?",
-  "settings.deleteConnectionHint":
-    "Die Verbindung wird aus der Liste entfernt und ihr gespeichertes Passwort gelöscht. Bestehende Chats auf diesem Gerät bleiben erhalten, fragen aber möglicherweise erneut nach dem Passwort.",
   "settings.deleted": "„{title}“ wurde gelöscht.",
   "settings.diagnostics": "Diagnosedatei",
   "settings.emptyArchive": "Keine archivierten Chats",
   "settings.emptyArchiveHint":
     "Hier erscheinen Chats, die du über die Seitenleiste archivierst.",
   "settings.fieldsInvalid": "Prüfe die markierten Felder.",
-  "settings.forgetPassword": "Passwort entfernen",
   "settings.general": "Allgemein",
+  "settings.hiddenDevices": "Ausgeblendete Geräte ({count})",
   "settings.home": "ohbaby-Stammverzeichnis",
   "settings.keyVariable": "Schlüsselvariable",
   "settings.language": "Sprache",
@@ -1018,7 +1022,8 @@ export const de = {
   "settings.moreError": "Weitere Einträge konnten nicht geladen werden.",
   "settings.moreOptions": "Weitere Optionen",
   "settings.noSkills": "Keine Skills gefunden.",
-  "settings.noSsh": "Noch keine SSH-Verbindungen.",
+  "settings.noSsh":
+    "Noch keine Geräte hinzugefügt. Wähle eines aus ~/.ssh/config oder gib seine Adresse ein.",
   "settings.noWorkspace": "Kein Arbeitsbereich",
   "settings.off": "Aus",
   "settings.passwordForgotten":
@@ -1029,6 +1034,9 @@ export const de = {
   "settings.recall": "Sitzungsverlauf abrufen",
   "settings.recallDescription":
     "Nach zweimaliger Komprimierung der Sitzung kann der Agent frühere Arbeit einsehen. Die Änderung gilt ab dem nächsten Arbeitsbeginn des Agent.",
+  "settings.removeDevice": "Dieses Gerät entfernen?",
+  "settings.removeDeviceHint":
+    "SSH-Einstellungen, gespeicherte Passwörter, Chats und Terminals bleiben unverändert.",
   "settings.restore": "Wiederherstellen",
   "settings.restoreChat": "„{title}“ wiederherstellen",
   "settings.restoreError": "Wiederherstellung fehlgeschlagen. {error}",
@@ -1053,11 +1061,13 @@ export const de = {
   "settings.secret.replace": "Ersetzen",
   "settings.secret.undo": "Rückgängig",
   "settings.sections": "Einstellungskategorien",
+  "settings.showDevice": "{address} einblenden",
+  "settings.showHidden": "Ausgeblendete Geräte anzeigen ({count})",
   "settings.showMore": "Mehr anzeigen",
   "settings.sshActions": "Aktionen für {address}",
   "settings.sshFrom": "Aus ~/.ssh/config",
   "settings.sshHint":
-    "Auf diesen Geräten kannst du Chats über SSH ausführen. Hosts aus ~/.ssh/config erscheinen automatisch.",
+    "Von dir hinzugefügte Geräte, auf denen du Chats über SSH ausführen kannst.",
   "settings.sshLocal":
     "Um SSH-Verbindungen zu verwalten, öffne diese Seite auf dem Computer, auf dem ohbaby läuft.",
   "settings.subagent.cannotDisable":
@@ -1220,7 +1230,6 @@ export const de = {
   "ssh.choose": "Diesen Ordner wählen",
   "ssh.chooseAgain": "Wähle den Ordner erneut.",
   "ssh.chooseOn": "Ordner auf {device} auswählen",
-  "ssh.continue": "Weiter",
   "ssh.default": "Standard",
   "ssh.denied": "Dein Konto kann diesen Ordner nicht öffnen.",
   "ssh.device": "Gerät",
@@ -1230,6 +1239,8 @@ export const de = {
     "Hier gibt es keine Ordner. Du kannst diesen Ort trotzdem wählen.",
   "ssh.enterHost": "Gib einen Host ein.",
   "ssh.enterPort": "Gib einen Port zwischen 1 und 65535 ein.",
+  "ssh.exists":
+    "Dieses Gerät wurde bereits hinzugefügt. Vielleicht ist es ausgeblendet.",
   "ssh.expired":
     "Diese Seite kann SSH nicht mehr verwalten. Lade sie neu und versuche es erneut.",
   "ssh.fingerprint": "Fingerabdruck",
@@ -1243,7 +1254,6 @@ export const de = {
   "ssh.home": "Home",
   "ssh.host": "Host",
   "ssh.invalid": "Überprüfe Host und Port.",
-  "ssh.keyHint": "Leer lassen, um deine SSH-Schlüssel zu verwenden.",
   "ssh.keyType": "Schlüsseltyp",
   "ssh.label": "Gerät: {label}",
   "ssh.local": "Lokal",
@@ -1252,18 +1262,16 @@ export const de = {
     "Verbindung fehlgeschlagen. Überprüfe die Adresse sowie deinen SSH-Schlüssel oder dein Passwort. Wenn du den Host-Schlüssel dieses Geräts geändert hast, überprüfe auch den Eintrag in known_hosts.",
   "ssh.loginTo": "Mit {device} verbinden",
   "ssh.lost": "Die Verbindung zum Gerät wurde unterbrochen.",
+  "ssh.manage": "Verbindungen verwalten…",
   "ssh.manifest":
     "Das ohbaby-exec-Manifest fehlt auf dem Computer, auf dem ohbaby läuft, oder ist ungültig.",
   "ssh.mismatch":
     "Dies ist nicht das Gerät, mit dem du zuvor verbunden warst: Der Host-Schlüssel oder das Konto hat sich geändert. Es wurde nichts gesendet.",
-  "ssh.newConnection": "SSH-Verbindung hinzufügen…",
   "ssh.noFolder": "Dieser Ordner existiert nicht auf dem Gerät.",
   "ssh.notDirectory": "Dies ist eine Datei, kein Ordner.",
   "ssh.open": "Ordner auf {device} öffnen",
-  "ssh.optional": "Optional",
   "ssh.package":
     "ohbaby-exec fehlt auf dem Computer, auf dem ohbaby läuft, oder ist unvollständig.",
-  "ssh.password": "Passwort",
   "ssh.passwordFor": "Passwort für {account} auf {host}",
   "ssh.passwordRequired": "Dieses Gerät benötigt dein Kontopasswort.",
   "ssh.passwordUnsaved":
@@ -1289,7 +1297,6 @@ export const de = {
   "ssh.skippedOne":
     "1 Element wird nicht angezeigt, da sein Name nicht gelesen werden kann.",
   "ssh.sshHost": "SSH-Host",
-  "ssh.test": "Verbindung testen",
   "ssh.timeout": "Das Gerät hat nicht rechtzeitig geantwortet.",
   "ssh.trust": "Vertrauen und fortfahren",
   "ssh.unexpected": "Unerwartete SSH-Antwort",

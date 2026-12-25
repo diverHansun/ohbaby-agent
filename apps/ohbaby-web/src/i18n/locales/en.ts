@@ -201,6 +201,7 @@ export const en = {
   "common.delete": "Delete",
   "common.done": "Done",
   "common.edit": "Edit",
+  "common.hide": "Hide",
   "common.loading": "Loading…",
   "common.open": "Open",
   "common.remove": "Remove",
@@ -208,6 +209,7 @@ export const en = {
   "common.retry": "Retry",
   "common.save": "Save",
   "common.search": "Search",
+  "common.show": "Show",
 
   "composer.accepted": "Accepted",
   "composer.acceptedError": "Accepted in queue · {error}",
@@ -826,6 +828,11 @@ export const en = {
   "settings.checkFailed": "Couldn't check for updates. Try again later.",
   "settings.checkUpdate": "Check for updates",
   "settings.checking": "Checking…",
+  "settings.clearPassword": "Clear saved password…",
+  "settings.clearPasswordConfirm": "Clear",
+  "settings.clearPasswordHint":
+    "ohbaby will ask for it again if this device needs one.",
+  "settings.clearPasswordTitle": "Clear the saved password?",
   "settings.cliNewer":
     "It's newer than the app. Check for updates to bring the app up to date.",
   "settings.close": "Close settings",
@@ -834,17 +841,14 @@ export const en = {
   "settings.copy": "Copy {label}",
   "settings.defaultDirectory": "Default directory",
   "settings.deleteChat": "Delete “{title}”",
-  "settings.deleteConnection": "Delete this connection?",
-  "settings.deleteConnectionHint":
-    "It leaves the list and its saved password is removed. Chats already on this device stay, but may ask for the password again.",
   "settings.deleted": "Deleted “{title}”.",
   "settings.diagnostics": "Diagnostics file",
   "settings.emptyArchive": "No archived chats",
   "settings.emptyArchiveHint":
     "Chats you archive from the sidebar show up here.",
   "settings.fieldsInvalid": "Check the highlighted fields.",
-  "settings.forgetPassword": "Forget password",
   "settings.general": "General",
+  "settings.hiddenDevices": "Hidden devices ({count})",
   "settings.home": "ohbaby home",
   "settings.keyVariable": "Key variable",
   "settings.language": "Language",
@@ -946,7 +950,8 @@ export const en = {
   "settings.moreError": "Couldn't load more.",
   "settings.moreOptions": "More options",
   "settings.noSkills": "No skills found.",
-  "settings.noSsh": "No SSH connections yet.",
+  "settings.noSsh":
+    "No devices added yet. Add one from ~/.ssh/config or by its address.",
   "settings.noWorkspace": "No workspace",
   "settings.off": "Off",
   "settings.passwordForgotten":
@@ -957,6 +962,9 @@ export const en = {
   "settings.recall": "Session recall",
   "settings.recallDescription":
     "After a session has been compacted twice, the agent can look back at its earlier work. Takes effect the next time the agent starts working.",
+  "settings.removeDevice": "Remove this device?",
+  "settings.removeDeviceHint":
+    "SSH settings, saved passwords, chats, and terminals won’t change.",
   "settings.restore": "Restore",
   "settings.restoreChat": "Restore “{title}”",
   "settings.restoreError": "Couldn't restore. {error}",
@@ -981,11 +989,12 @@ export const en = {
   "settings.secret.replace": "Replace",
   "settings.secret.undo": "Undo",
   "settings.sections": "Settings sections",
+  "settings.showDevice": "Show {address}",
+  "settings.showHidden": "Show hidden devices ({count})",
   "settings.showMore": "Show more",
   "settings.sshActions": "Actions for {address}",
   "settings.sshFrom": "From ~/.ssh/config",
-  "settings.sshHint":
-    "Devices you can run chats on over SSH. Hosts in ~/.ssh/config appear here on their own.",
+  "settings.sshHint": "Devices you added to run chats on over SSH.",
   "settings.sshLocal":
     "SSH connections can only be managed in a page opened on the computer that runs ohbaby.",
   "settings.subagent.cannotDisable": "This model can't turn thinking off",
@@ -1141,7 +1150,6 @@ export const en = {
   "ssh.choose": "Choose this folder",
   "ssh.chooseAgain": "Choose the folder again.",
   "ssh.chooseOn": "Choose a folder on {device}",
-  "ssh.continue": "Continue",
   "ssh.default": "Default",
   "ssh.denied": "Your account can't open this folder.",
   "ssh.device": "Device",
@@ -1150,6 +1158,8 @@ export const en = {
   "ssh.empty": "No folders in here. You can still choose it.",
   "ssh.enterHost": "Enter a host.",
   "ssh.enterPort": "Enter a port between 1 and 65535.",
+  "ssh.exists":
+    "This device has already been added. It may be among the hidden devices.",
   "ssh.expired": "This page can no longer manage SSH. Reload it and try again.",
   "ssh.fingerprint": "Fingerprint",
   "ssh.fingerprintHint":
@@ -1162,7 +1172,6 @@ export const en = {
   "ssh.home": "Home",
   "ssh.host": "Host",
   "ssh.invalid": "Check the host and port.",
-  "ssh.keyHint": "Leave empty to use your SSH keys.",
   "ssh.keyType": "Key type",
   "ssh.label": "Device: {label}",
   "ssh.local": "Local",
@@ -1171,18 +1180,16 @@ export const en = {
     "Couldn't connect. Check the address and your SSH key or password. If you changed this device's host key, check its record in known_hosts too.",
   "ssh.loginTo": "Connect to {device}",
   "ssh.lost": "The connection to the device was lost.",
+  "ssh.manage": "Manage connections…",
   "ssh.manifest":
     "The ohbaby-exec manifest is missing or invalid on the computer running ohbaby.",
   "ssh.mismatch":
     "This isn't the device you connected to before: its host key or account changed. Nothing was sent to it.",
-  "ssh.newConnection": "Add SSH connection…",
   "ssh.noFolder": "This folder doesn't exist on the device.",
   "ssh.notDirectory": "This is a file, not a folder.",
   "ssh.open": "Open folder on {device}",
-  "ssh.optional": "Optional",
   "ssh.package":
     "ohbaby-exec is missing or incomplete on the computer running ohbaby.",
-  "ssh.password": "Password",
   "ssh.passwordFor": "Password for {account} on {host}",
   "ssh.passwordRequired": "This device needs your account password.",
   "ssh.passwordUnsaved":
@@ -1207,7 +1214,6 @@ export const en = {
     "{count} items aren't shown because their names can't be read.",
   "ssh.skippedOne": "1 item isn't shown because its name can't be read.",
   "ssh.sshHost": "SSH host",
-  "ssh.test": "Test connection",
   "ssh.timeout": "The device didn't answer in time.",
   "ssh.trust": "Trust and continue",
   "ssh.unexpected": "Unexpected SSH reply",

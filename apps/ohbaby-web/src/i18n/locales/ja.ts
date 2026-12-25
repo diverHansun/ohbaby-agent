@@ -211,6 +211,7 @@ export const ja = {
   "common.delete": "削除",
   "common.done": "完了",
   "common.edit": "編集",
+  "common.hide": "非表示",
   "common.loading": "読み込み中…",
   "common.open": "開く",
   "common.remove": "削除",
@@ -218,6 +219,7 @@ export const ja = {
   "common.retry": "再試行",
   "common.save": "保存",
   "common.search": "検索",
+  "common.show": "表示",
 
   "composer.accepted": "受理済み",
   "composer.acceptedError": "キューに追加しました · {error}",
@@ -852,6 +854,11 @@ export const ja = {
     "更新を確認できませんでした。後でもう一度お試しください。",
   "settings.checkUpdate": "更新を確認",
   "settings.checking": "確認中…",
+  "settings.clearPassword": "保存済みのパスワードを削除…",
+  "settings.clearPasswordConfirm": "削除",
+  "settings.clearPasswordHint":
+    "このデバイスで必要な場合は、ohbaby が再度入力を求めます。",
+  "settings.clearPasswordTitle": "保存済みのパスワードを削除しますか？",
   "settings.cliNewer":
     "アプリより新しいバージョンです。アプリの更新を確認してください。",
   "settings.close": "設定を閉じる",
@@ -860,17 +867,14 @@ export const ja = {
   "settings.copy": "{label}をコピー",
   "settings.defaultDirectory": "既定のディレクトリ",
   "settings.deleteChat": "「{title}」を削除",
-  "settings.deleteConnection": "この接続を削除しますか？",
-  "settings.deleteConnectionHint":
-    "一覧から接続を削除し、保存済みのパスワードも削除します。このデバイスの既存のチャットは残りますが、パスワードの再入力が必要になる場合があります。",
   "settings.deleted": "「{title}」を削除しました。",
   "settings.diagnostics": "診断ファイル",
   "settings.emptyArchive": "アーカイブしたチャットはありません",
   "settings.emptyArchiveHint":
     "サイドバーからアーカイブしたチャットがここに表示されます。",
   "settings.fieldsInvalid": "強調表示された項目を確認してください。",
-  "settings.forgetPassword": "パスワードを削除",
   "settings.general": "一般",
+  "settings.hiddenDevices": "非表示のデバイス ({count})",
   "settings.home": "ohbaby ホーム",
   "settings.keyVariable": "キーの環境変数",
   "settings.language": "言語",
@@ -978,7 +982,8 @@ export const ja = {
   "settings.moreError": "追加で読み込めませんでした。",
   "settings.moreOptions": "その他のオプション",
   "settings.noSkills": "Skill が見つかりません。",
-  "settings.noSsh": "SSH 接続はまだありません。",
+  "settings.noSsh":
+    "デバイスはまだ追加されていません。~/.ssh/config から選ぶか、アドレスを入力して追加してください。",
   "settings.noWorkspace": "ワークスペースなし",
   "settings.off": "オフ",
   "settings.passwordForgotten":
@@ -989,6 +994,9 @@ export const ja = {
   "settings.recall": "セッションの振り返り",
   "settings.recallDescription":
     "セッションが 2 回圧縮されると、Agent は以前の作業を振り返ることができます。次に Agent が作業を始めるときから有効になります。",
+  "settings.removeDevice": "このデバイスを一覧から削除しますか？",
+  "settings.removeDeviceHint":
+    "SSH 設定、保存済みのパスワード、チャット、ターミナルは変更されません。",
   "settings.restore": "復元",
   "settings.restoreChat": "「{title}」を復元",
   "settings.restoreError": "復元できませんでした。{error}",
@@ -1013,11 +1021,13 @@ export const ja = {
   "settings.secret.replace": "置き換え",
   "settings.secret.undo": "元に戻す",
   "settings.sections": "設定カテゴリ",
+  "settings.showDevice": "{address} を表示",
+  "settings.showHidden": "非表示のデバイスを表示 ({count})",
   "settings.showMore": "さらに表示",
   "settings.sshActions": "{address} の操作",
   "settings.sshFrom": "~/.ssh/config から",
   "settings.sshHint":
-    "SSH 経由でチャットを実行できるデバイスです。~/.ssh/config のホストは自動的に表示されます。",
+    "SSH 経由でチャットを実行するために追加したデバイスです。",
   "settings.sshLocal":
     "SSH 接続を管理するには、ohbaby が動作するコンピューターでこのページを開いてください。",
   "settings.subagent.cannotDisable":
@@ -1180,7 +1190,6 @@ export const ja = {
   "ssh.choose": "このフォルダーを選択",
   "ssh.chooseAgain": "フォルダーをもう一度選択してください。",
   "ssh.chooseOn": "{device} 上のフォルダーを選択",
-  "ssh.continue": "続行",
   "ssh.default": "デフォルト",
   "ssh.denied": "このアカウントではこのフォルダーを開けません。",
   "ssh.device": "デバイス",
@@ -1189,6 +1198,8 @@ export const ja = {
   "ssh.empty": "ここにはフォルダーがありませんが、このまま選択できます。",
   "ssh.enterHost": "ホストを入力してください。",
   "ssh.enterPort": "1 から 65535 の間のポート番号を入力してください。",
+  "ssh.exists":
+    "このデバイスはすでに追加されています。非表示のデバイスに含まれている可能性があります。",
   "ssh.expired":
     "このページでは SSH を管理できなくなりました。再読み込みしてからやり直してください。",
   "ssh.fingerprint": "指紋",
@@ -1202,7 +1213,6 @@ export const ja = {
   "ssh.home": "ホーム",
   "ssh.host": "ホスト",
   "ssh.invalid": "ホストとポートを確認してください。",
-  "ssh.keyHint": "SSH 鍵を使用する場合は空欄にしてください。",
   "ssh.keyType": "鍵の種類",
   "ssh.label": "デバイス: {label}",
   "ssh.local": "ローカル",
@@ -1211,18 +1221,16 @@ export const ja = {
     "接続できませんでした。アドレスと SSH 鍵またはパスワードを確認してください。このデバイスのホスト鍵を変更した場合は、known_hosts の記録も確認してください。",
   "ssh.loginTo": "{device} に接続",
   "ssh.lost": "デバイスとの接続が切れました。",
+  "ssh.manage": "接続を管理…",
   "ssh.manifest":
     "ohbaby を実行しているコンピューターに ohbaby-exec マニフェストがないか、無効です。",
   "ssh.mismatch":
     "以前接続したデバイスではありません。ホスト鍵またはアカウントが変更されています。データは何も送信されていません。",
-  "ssh.newConnection": "SSH 接続を追加…",
   "ssh.noFolder": "このフォルダーはデバイス上に存在しません。",
   "ssh.notDirectory": "これはフォルダーではなくファイルです。",
   "ssh.open": "{device} 上のフォルダーを開く",
-  "ssh.optional": "任意",
   "ssh.package":
     "ohbaby を実行しているコンピューターに ohbaby-exec がないか、不完全です。",
-  "ssh.password": "パスワード",
   "ssh.passwordFor": "{host} 上の {account} のパスワード",
   "ssh.passwordRequired": "このデバイスにはアカウントのパスワードが必要です。",
   "ssh.passwordUnsaved":
@@ -1247,7 +1255,6 @@ export const ja = {
     "名前を読み取れないため、{count} 件の項目が表示されていません。",
   "ssh.skippedOne": "名前を読み取れないため、1 件の項目が表示されていません。",
   "ssh.sshHost": "SSH ホスト",
-  "ssh.test": "接続をテスト",
   "ssh.timeout": "デバイスが時間内に応答しませんでした。",
   "ssh.trust": "信頼して続行",
   "ssh.unexpected": "予期しない SSH 応答です",

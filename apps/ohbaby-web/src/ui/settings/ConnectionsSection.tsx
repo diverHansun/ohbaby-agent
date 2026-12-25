@@ -1,10 +1,11 @@
 import { useI18n } from "../../i18n/index.js";
-import { MoreHorizontal } from "lucide-react";
+import { ChevronRight, MoreHorizontal } from "lucide-react";
 import type { UiSshConnection } from "ohbaby-sdk";
 import {
   type ReactElement,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -18,16 +19,16 @@ import { SshConnectionDialog } from "../ssh/SshConnectionDialog.js";
 import { SshLoginDialog } from "../ssh/SshLoginDialog.js";
 import { SectionHeader } from "./SectionFrame.js";
 
-type DialogAction = "test" | "edit" | "delete";
-type Action = DialogAction | "forget";
+type DialogAction = "test" | "edit" | "remove";
 
 function address({ label, port }: UiSshConnection): string {
   return sshAddress({ host: label, port });
 }
 
 /**
- * SSH devices chats can run on. Entries from `~/.ssh/config` are read-only;
- * reading the list never contacts a device, so it shows no online state.
+ * The SSH devices the user added. Reading the list never contacts a device, so
+ * it shows no online state. Hiding or removing one only changes what new chats
+ * offer: chats, terminals, SSH settings and saved passwords stay.
  */
 export function ConnectionsSection(props: {
   readonly ssh: SshApi;
@@ -35,10 +36,8 @@ export function ConnectionsSection(props: {
 }): ReactElement {
   const { t } = useI18n();
   const { ssh, visible } = props;
-  const [list, setList] = useState<{
-    readonly connections: readonly UiSshConnection[];
-    readonly passwordSupported: boolean;
-  }>();
+  const [connections, setConnections] = useState<readonly UiSshConnection[]>();
+  const [showHidden, setShowHidden] = useState(false);
   const [error, setError] = useState<string>();
   const [menu, setMenu] = useState<{
     readonly anchor: MenuAnchor;
@@ -49,20 +48,21 @@ export function ConnectionsSection(props: {
     | { readonly action: "add" }
     | { readonly action: DialogAction; readonly connection: UiSshConnection }
   >();
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string>();
-  /** How the last password change went. */
-  const [password, setPassword] = useState<{
-    readonly failed?: true;
-    readonly text: string;
-  }>();
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string>();
+  /** A device that couldn't be hidden or shown. */
+  const [hideError, setHideError] = useState<string>();
+  const sectionRef = useRef<HTMLElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  /** Takes the focus of a row that is about to leave its place. */
+  const nextFocus = useRef<HTMLElement | null>(null);
   const ticket = useRef(0);
   const load = useCallback(async (): Promise<void> => {
     const current = ++ticket.current;
     try {
       const result = await ssh.request({ action: "list" });
       if (current !== ticket.current || result.kind !== "connections") return;
-      setList(result);
+      setConnections(result.connections);
       setError(undefined);
     } catch (cause) {
       if (current === ticket.current) setError(sshErrorText(cause));
@@ -75,52 +75,69 @@ export function ConnectionsSection(props: {
       ticket.current += 1;
     };
   }, [visible, ssh, load]);
+  useLayoutEffect(() => {
+    const next = nextFocus.current;
+    nextFocus.current = null;
+    if (!next || document.activeElement !== document.body) return;
+    (next.isConnected ? next : addRef.current)?.focus({ preventScroll: true });
+  }, [connections]);
   const closeDialog = (): void => {
     setDialog(undefined);
-    setDeleteError(undefined);
+    setRemoveError(undefined);
   };
-  const saved = (connections: readonly UiSshConnection[]): void => {
+  const update = (next: readonly UiSshConnection[]): void => {
     // A read still on its way is older than this.
     ticket.current += 1;
-    setList((current) => ({
-      passwordSupported: current?.passwordSupported ?? true,
-      connections,
-    }));
-    closeDialog();
+    setConnections(next);
+    setError(undefined);
   };
-  const remove = async (connection: UiSshConnection): Promise<void> => {
-    setDeleting(true);
-    setDeleteError(undefined);
+  const leaveRow = (id: string): void => {
+    const rows = [
+      ...(sectionRef.current?.querySelectorAll<HTMLElement>(
+        "[data-connection-id]",
+      ) ?? []),
+    ];
+    const index = rows.findIndex((row) => row.dataset.connectionId === id);
+    nextFocus.current =
+      rows.at(index + 1)?.querySelector<HTMLElement>("button") ??
+      addRef.current;
+  };
+  const remove = async ({ id }: UiSshConnection): Promise<void> => {
+    setRemoving(true);
+    setRemoveError(undefined);
     try {
-      const result = await ssh.request({ action: "delete", id: connection.id });
-      if (result.kind === "connections") saved(result.connections);
+      const result = await ssh.request({ action: "delete", id });
+      if (result.kind !== "connections") throw new Error(t("ssh.unexpected"));
+      leaveRow(id);
+      update(result.connections);
+      closeDialog();
     } catch (cause) {
-      setDeleteError(sshErrorText(cause));
+      setRemoveError(sshErrorText(cause));
     } finally {
-      setDeleting(false);
+      setRemoving(false);
     }
   };
-  const forget = async (connection: UiSshConnection): Promise<void> => {
-    setPassword(undefined);
+  const setHidden = async (
+    connection: UiSshConnection,
+    hidden: boolean,
+  ): Promise<void> => {
+    setHideError(undefined);
     try {
       const result = await ssh.request({
-        action: "forgetPassword",
+        action: "setHidden",
         id: connection.id,
+        hidden,
       });
       if (result.kind !== "connections") throw new Error(t("ssh.unexpected"));
-      setPassword({
-        text: t("settings.passwordForgotten", { address: address(connection) }),
-      });
+      leaveRow(connection.id);
+      update(result.connections);
     } catch (cause) {
-      setPassword({
-        failed: true,
-        text: `${address(connection)}: ${sshErrorText(cause)}`,
-      });
+      setHideError(`${address(connection)}: ${sshErrorText(cause)}`);
     }
   };
   const menuItem = (
     label: string,
-    action: Action,
+    action: DialogAction | "hide",
     danger = false,
   ): ReactElement => (
     <button
@@ -131,9 +148,9 @@ export function ConnectionsSection(props: {
         if (!menu) return;
         menu.trigger.focus({ preventScroll: true });
         setMenu(undefined);
-        if (action === "forget") void forget(menu.connection);
+        if (action === "hide") void setHidden(menu.connection, true);
         else {
-          setPassword(undefined);
+          setHideError(undefined);
           setDialog({ action, connection: menu.connection });
         }
       }}
@@ -142,8 +159,53 @@ export function ConnectionsSection(props: {
     </button>
   );
 
+  const row = (connection: UiSshConnection): ReactElement => (
+    <div key={connection.id} data-connection-id={connection.id}>
+      <SettingsRow
+        label={address(connection)}
+        muted={connection.hidden}
+        control={
+          <>
+            {connection.hidden ? (
+              <button
+                type="button"
+                className="ohb-text-button"
+                aria-label={t("settings.showDevice", {
+                  address: address(connection),
+                })}
+                onClick={() => void setHidden(connection, false)}
+              >
+                {t("common.show")}
+              </button>
+            ) : null}
+            <IconButton
+              label={t("settings.sshActions", { address: address(connection) })}
+              className="ohb-settings-hover-action"
+              aria-haspopup="menu"
+              aria-expanded={menu?.connection.id === connection.id}
+              onClick={(event) => {
+                setMenu({
+                  anchor: anchorBelow(event.currentTarget),
+                  trigger: event.currentTarget,
+                  connection,
+                });
+              }}
+            >
+              <MoreHorizontal aria-hidden="true" size={15} />
+            </IconButton>
+          </>
+        }
+      />
+    </div>
+  );
+  const shown = connections?.filter(({ hidden }) => !hidden) ?? [];
+  const hidden = connections?.filter((entry) => entry.hidden) ?? [];
+  // The next device to be hidden starts folded away again.
+  if (showHidden && hidden.length === 0) setShowHidden(false);
+
   return (
     <section
+      ref={sectionRef}
       className="ohb-settings-section"
       aria-label={t("settings.connections")}
     >
@@ -152,10 +214,11 @@ export function ConnectionsSection(props: {
         action={
           ssh.available ? (
             <button
+              ref={addRef}
               type="button"
               className="ohb-text-button"
               onClick={() => {
-                setPassword(undefined);
+                setHideError(undefined);
                 setDialog({ action: "add" });
               }}
             >
@@ -179,42 +242,35 @@ export function ConnectionsSection(props: {
           </button>
         </p>
       ) : null}
-      {password ? (
-        <p
-          className={`ohb-settings-status${password.failed ? " is-error" : ""}`}
-          role={password.failed ? "alert" : "status"}
-        >
-          {password.text}
+      {hideError ? (
+        <p className="ohb-settings-status is-error" role="alert">
+          {hideError}
         </p>
       ) : null}
-      {list?.connections.length === 0 ? (
+      {connections?.length === 0 ? (
         <p className="ohb-settings-status">{t("settings.noSsh")}</p>
       ) : null}
-      {(list?.connections ?? []).map((connection) => (
-        <SettingsRow
-          key={connection.id}
-          label={address(connection)}
-          description={
-            connection.source === "config" ? t("settings.sshFrom") : undefined
-          }
-          control={
-            <IconButton
-              label={t("settings.sshActions", { address: address(connection) })}
-              aria-haspopup="menu"
-              aria-expanded={menu?.connection.id === connection.id}
-              onClick={(event) => {
-                setMenu({
-                  anchor: anchorBelow(event.currentTarget),
-                  trigger: event.currentTarget,
-                  connection,
-                });
-              }}
-            >
-              <MoreHorizontal aria-hidden="true" size={15} />
-            </IconButton>
-          }
-        />
-      ))}
+      {shown.map(row)}
+      {hidden.length > 0 ? (
+        <button
+          type="button"
+          className="ohb-text-button ohb-connections-hidden"
+          aria-expanded={showHidden}
+          onClick={() => {
+            setShowHidden(!showHidden);
+          }}
+        >
+          <ChevronRight
+            aria-hidden="true"
+            size={14}
+            className={`ohb-settings-disclosure-chevron${showHidden ? " is-open" : ""}`}
+          />
+          {t(showHidden ? "settings.hiddenDevices" : "settings.showHidden", {
+            count: hidden.length,
+          })}
+        </button>
+      ) : null}
+      {showHidden ? hidden.map(row) : null}
       {menu ? (
         <Menu
           anchor={menu.anchor}
@@ -229,15 +285,9 @@ export function ConnectionsSection(props: {
           }}
         >
           {menuItem(t("settings.testConnection"), "test")}
-          {list?.passwordSupported
-            ? menuItem(t("settings.forgetPassword"), "forget")
-            : null}
-          {menu.connection.source === "manual" ? (
-            <>
-              {menuItem(t("common.edit"), "edit")}
-              {menuItem(t("common.delete"), "delete", true)}
-            </>
-          ) : null}
+          {menuItem(t("common.edit"), "edit")}
+          {menu.connection.hidden ? null : menuItem(t("common.hide"), "hide")}
+          {menuItem(t("common.remove"), "remove", true)}
         </Menu>
       ) : null}
       {dialog?.action === "add" || dialog?.action === "edit" ? (
@@ -246,13 +296,12 @@ export function ConnectionsSection(props: {
           {...(dialog.action === "edit"
             ? { connection: dialog.connection }
             : {})}
-          passwordSupported={list?.passwordSupported ?? true}
-          verifyPassword
-          onSaved={({ connections, passwordSaveFailed }) => {
-            saved(connections);
-            if (passwordSaveFailed)
-              setPassword({ failed: true, text: t("ssh.passwordUnsaved") });
+          connections={connections ?? []}
+          onSaved={(next) => {
+            update(next);
+            closeDialog();
           }}
+          onPasswordCleared={update}
           onClose={closeDialog}
         />
       ) : null}
@@ -279,18 +328,22 @@ export function ConnectionsSection(props: {
                 : undefined,
             )
           }
-          onClose={closeDialog}
+          onClose={() => {
+            closeDialog();
+            // Even a cancelled test may have saved or dropped a password.
+            void load();
+          }}
         />
       ) : null}
-      {dialog?.action === "delete" ? (
+      {dialog?.action === "remove" ? (
         <ConfirmDialog
-          title={t("settings.deleteConnection")}
+          title={t("settings.removeDevice")}
           subject={address(dialog.connection)}
-          description={t("settings.deleteConnectionHint")}
-          confirmLabel={t("common.delete")}
+          description={t("settings.removeDeviceHint")}
+          confirmLabel={t("common.remove")}
           danger
-          busy={deleting}
-          error={deleteError}
+          busy={removing}
+          error={removeError}
           onConfirm={() => void remove(dialog.connection)}
           onCancel={closeDialog}
         />

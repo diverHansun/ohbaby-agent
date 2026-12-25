@@ -220,6 +220,18 @@
   opacity: 1;
 }
 
+@media (hover: none) {
+  .ohb-settings-hover-action {
+    opacity: 1;
+  }
+}
+
+/* Hidden devices, folded away under the list. */
+.ohb-connections-hidden {
+  gap: 4px;
+  margin: 12px 0 4px -8px;
+}
+
 .ohb-settings-row-note {
   color: var(--text-muted);
   font-size: 13px;

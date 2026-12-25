@@ -7,11 +7,7 @@ import {
   saveCredential,
   rejectCredential,
 } from "./credentials.js";
-import {
-  SshLoginError,
-  type SshLoginOptions,
-  type HostKeyObserver,
-} from "./identity.js";
+import { SshLoginError, type HostKeyObserver } from "./identity.js";
 import { shellQuote } from "./probe.js";
 import type { SshIdentity } from "./target.js";
 import { checkKey, type Destination } from "./trust.js";
@@ -25,11 +21,7 @@ export interface Password {
   readonly env: NodeJS.ProcessEnv;
   readonly fingerprint?: string;
   used(): boolean;
-  remember(
-    identity: SshIdentity,
-    persist: boolean,
-    defer?: SshLoginOptions["deferPassword"],
-  ): Promise<boolean>;
+  remember(identity: SshIdentity, persist: boolean): Promise<boolean>;
   discard(): Promise<void>;
   close(): void;
 }
@@ -161,17 +153,13 @@ export async function askpass(
       }),
     },
     used: () => used,
-    async remember(identity, persist, defer): Promise<boolean> {
+    async remember(identity, persist): Promise<boolean> {
       if (!used) throw new SshLoginError("login", "FAILED");
       if (saved && identity.account !== saved.identity.account)
         throw new SshLoginError("identity", "MISMATCH");
       if (!input) return true;
       const credential = { route: dest.route, identity, password: value };
-      const save = (): Promise<boolean> =>
-        saveCredential(entry, credential, persist);
-      if (!defer) return save();
-      defer(save);
-      return true;
+      return saveCredential(entry, credential, persist);
     },
     async discard(): Promise<void> {
       // A failed explicit test must not evict another working password.

@@ -19,7 +19,8 @@ export interface UiSshTarget {
 export interface UiSshConnection extends UiSshTarget {
   readonly label: string;
   readonly id: string;
-  readonly source: "config" | "manual";
+  readonly hidden?: boolean;
+  readonly hasSavedPassword?: boolean;
 }
 export interface UiSshGroup {
   /** Last update of the most recent session, Unix milliseconds. */
@@ -42,9 +43,11 @@ interface SessionEdit {
 }
 export type UiSshRequest =
   | { action: "list" }
-  | ({ action: "save"; id?: string; testId?: string } & UiSshTarget)
+  | { action: "aliases" }
+  | ({ action: "save"; id?: string } & UiSshTarget)
+  | { action: "setHidden"; id: string; hidden: boolean }
   | { action: "delete" | "forgetPassword"; id: string }
-  | ({ action: "test"; deferSave?: boolean } & UiSshTarget & Login)
+  | ({ action: "test" } & UiSshTarget & Login)
   | ({ action: "login"; sessionId: string } & Login)
   | ({ action: "browse"; directory?: string } & Login &
       (
@@ -79,11 +82,10 @@ export type UiSshResult =
       state: "idle" | "online" | "offline" | "unavailable";
       revision: number;
     }
+  | { kind: "aliases"; aliases: readonly string[] }
   | {
       kind: "connections";
       connections: readonly UiSshConnection[];
-      passwordSupported: boolean;
-      passwordSaveFailed?: boolean;
     }
   | {
       kind: "fingerprint";
@@ -96,7 +98,6 @@ export type UiSshResult =
   | { kind: "password"; operationId: string; host: string; account: string }
   | {
       kind: "login";
-      testId?: string;
       passwordSaveFailed?: boolean;
       account: string;
       remoteWorkspace?: UiRemoteWorkspace;

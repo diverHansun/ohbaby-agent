@@ -30,7 +30,6 @@ export interface SshHostKey {
 export interface SshLoginOptions {
   readonly password?: string;
   readonly rememberPassword?: boolean;
-  readonly deferPassword?: (save: () => Promise<boolean>) => void;
   readonly onPasswordSaveFailed?: () => void;
   /** Original in-process observation, never a key supplied by a client. */
   readonly trust?: SshHostKey;

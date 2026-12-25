@@ -274,18 +274,11 @@ it("persists only a verified password and discards a rejected one", async () => 
   expect(vault.size).toBe(0);
   expect((await challenge()).code).toBe("PASSWORD_REQUIRED");
 });
-it("defers storage until Save and replaces a saved password when Remember is unchecked", async () => {
-  let commit: (() => Promise<boolean>) | undefined;
+it("replaces a saved password when Remember is unchecked", async () => {
   await testLogin(target, undefined, {
     password: fixture.password,
     rememberPassword: true,
-    deferPassword: (save) => {
-      commit = save;
-    },
   });
-  expect(vault.size).toBe(0);
-  expect((await challenge()).code).toBe("PASSWORD_REQUIRED");
-  expect(await commit?.()).toBe(true);
   expect(vault.size).toBe(1);
   await testLogin(target, undefined, {
     password: fixture.password,

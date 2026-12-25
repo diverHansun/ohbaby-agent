@@ -206,6 +206,7 @@ export const ko = {
   "common.delete": "삭제",
   "common.done": "완료",
   "common.edit": "편집",
+  "common.hide": "숨기기",
   "common.loading": "불러오는 중…",
   "common.open": "열기",
   "common.remove": "제거",
@@ -213,6 +214,7 @@ export const ko = {
   "common.retry": "다시 시도",
   "common.save": "저장",
   "common.search": "검색",
+  "common.show": "표시",
 
   "composer.accepted": "수락됨",
   "composer.acceptedError": "대기열에 추가됨 · {error}",
@@ -832,6 +834,11 @@ export const ko = {
     "업데이트를 확인하지 못했습니다. 나중에 다시 시도하세요.",
   "settings.checkUpdate": "업데이트 확인",
   "settings.checking": "확인 중…",
+  "settings.clearPassword": "저장된 비밀번호 삭제…",
+  "settings.clearPasswordConfirm": "삭제",
+  "settings.clearPasswordHint":
+    "이 기기에 비밀번호가 필요하면 ohbaby가 다시 묻습니다.",
+  "settings.clearPasswordTitle": "저장된 비밀번호를 삭제할까요?",
   "settings.cliNewer": "앱보다 최신 버전입니다. 앱 업데이트를 확인하세요.",
   "settings.close": "설정 닫기",
   "settings.connections": "연결",
@@ -839,16 +846,13 @@ export const ko = {
   "settings.copy": "{label} 복사",
   "settings.defaultDirectory": "기본 디렉터리",
   "settings.deleteChat": "‘{title}’ 삭제",
-  "settings.deleteConnection": "이 연결을 삭제할까요?",
-  "settings.deleteConnectionHint":
-    "목록에서 연결이 삭제되고 저장된 비밀번호도 함께 삭제됩니다. 이 기기의 기존 채팅은 유지되지만 비밀번호를 다시 입력해야 할 수 있습니다.",
   "settings.deleted": "‘{title}’ 삭제 완료.",
   "settings.diagnostics": "진단 파일",
   "settings.emptyArchive": "보관한 채팅 없음",
   "settings.emptyArchiveHint": "사이드바에서 보관한 채팅이 여기에 표시됩니다.",
   "settings.fieldsInvalid": "강조 표시된 항목을 확인하세요.",
-  "settings.forgetPassword": "저장된 비밀번호 삭제",
   "settings.general": "일반",
+  "settings.hiddenDevices": "숨긴 기기({count})",
   "settings.home": "ohbaby 홈",
   "settings.keyVariable": "키 환경 변수",
   "settings.language": "언어",
@@ -953,7 +957,8 @@ export const ko = {
   "settings.moreError": "더 불러오지 못했습니다.",
   "settings.moreOptions": "추가 옵션",
   "settings.noSkills": "Skill을 찾을 수 없습니다.",
-  "settings.noSsh": "아직 SSH 연결이 없습니다.",
+  "settings.noSsh":
+    "아직 추가한 기기가 없습니다. ~/.ssh/config에서 선택하거나 주소를 입력해 추가하세요.",
   "settings.noWorkspace": "작업 공간 없음",
   "settings.off": "꺼짐",
   "settings.passwordForgotten":
@@ -964,6 +969,9 @@ export const ko = {
   "settings.recall": "세션 회상",
   "settings.recallDescription":
     "세션이 두 번 압축되면 Agent가 이전 작업을 다시 살펴볼 수 있습니다. 다음에 Agent가 작업을 시작할 때부터 적용됩니다.",
+  "settings.removeDevice": "이 기기를 제거할까요?",
+  "settings.removeDeviceHint":
+    "SSH 설정, 저장된 비밀번호, 채팅, 터미널은 변경되지 않습니다.",
   "settings.restore": "복원",
   "settings.restoreChat": "‘{title}’ 복원",
   "settings.restoreError": "복원하지 못했습니다. {error}",
@@ -988,11 +996,12 @@ export const ko = {
   "settings.secret.replace": "교체",
   "settings.secret.undo": "실행 취소",
   "settings.sections": "설정 카테고리",
+  "settings.showDevice": "{address} 표시",
+  "settings.showHidden": "숨긴 기기 표시({count})",
   "settings.showMore": "더 보기",
   "settings.sshActions": "{address} 작업",
   "settings.sshFrom": "~/.ssh/config에서 가져옴",
-  "settings.sshHint":
-    "SSH를 통해 채팅을 실행할 수 있는 기기입니다. ~/.ssh/config의 호스트는 자동으로 표시됩니다.",
+  "settings.sshHint": "SSH를 통해 채팅을 실행하려고 추가한 기기입니다.",
   "settings.sshLocal":
     "ohbaby가 실행 중인 컴퓨터에서 이 페이지를 열어야 SSH 연결을 관리할 수 있습니다.",
   "settings.subagent.cannotDisable": "이 모델은 사고 모드를 끌 수 없습니다",
@@ -1151,7 +1160,6 @@ export const ko = {
   "ssh.choose": "이 폴더 선택",
   "ssh.chooseAgain": "폴더를 다시 선택하세요.",
   "ssh.chooseOn": "{device}에서 폴더 선택",
-  "ssh.continue": "계속",
   "ssh.default": "기본값",
   "ssh.denied": "내 계정으로 이 폴더를 열 수 없습니다.",
   "ssh.device": "기기",
@@ -1160,6 +1168,7 @@ export const ko = {
   "ssh.empty": "여기에 폴더가 없지만 이 위치를 선택할 수 있습니다.",
   "ssh.enterHost": "호스트를 입력하세요.",
   "ssh.enterPort": "1에서 65535 사이의 포트를 입력하세요.",
+  "ssh.exists": "이미 추가된 기기입니다. 숨긴 기기에 있을 수 있습니다.",
   "ssh.expired":
     "이 페이지에서는 더 이상 SSH를 관리할 수 없습니다. 페이지를 새로고침하고 다시 시도하세요.",
   "ssh.fingerprint": "지문",
@@ -1173,7 +1182,6 @@ export const ko = {
   "ssh.home": "홈",
   "ssh.host": "호스트",
   "ssh.invalid": "호스트와 포트를 확인하세요.",
-  "ssh.keyHint": "SSH 키를 사용하려면 비워 두세요.",
   "ssh.keyType": "키 유형",
   "ssh.label": "기기: {label}",
   "ssh.local": "로컬",
@@ -1182,18 +1190,16 @@ export const ko = {
     "연결할 수 없습니다. 주소와 SSH 키 또는 비밀번호를 확인하세요. 이 기기의 호스트 키를 변경했다면 known_hosts의 기록도 함께 확인하세요.",
   "ssh.loginTo": "{device}에 연결",
   "ssh.lost": "기기와의 연결이 끊어졌습니다.",
+  "ssh.manage": "연결 관리…",
   "ssh.manifest":
     "ohbaby를 실행 중인 컴퓨터에 ohbaby-exec 매니페스트가 없거나 유효하지 않습니다.",
   "ssh.mismatch":
     "이전에 연결한 기기가 아닙니다. 호스트 키 또는 계정이 변경되었습니다. 아무 데이터도 전송되지 않았습니다.",
-  "ssh.newConnection": "SSH 연결 추가…",
   "ssh.noFolder": "이 폴더는 기기에 존재하지 않습니다.",
   "ssh.notDirectory": "이것은 폴더가 아니라 파일입니다.",
   "ssh.open": "{device}에서 폴더 열기",
-  "ssh.optional": "선택 사항",
   "ssh.package":
     "ohbaby를 실행 중인 컴퓨터에 ohbaby-exec가 없거나 불완전합니다.",
-  "ssh.password": "비밀번호",
   "ssh.passwordFor": "{host}의 {account} 비밀번호",
   "ssh.passwordRequired": "이 기기에는 계정 비밀번호가 필요합니다.",
   "ssh.passwordUnsaved":
@@ -1217,7 +1223,6 @@ export const ko = {
   "ssh.skipped": "이름을 읽을 수 없어 {count}개 항목이 표시되지 않았습니다.",
   "ssh.skippedOne": "이름을 읽을 수 없어 1개 항목이 표시되지 않았습니다.",
   "ssh.sshHost": "SSH 호스트",
-  "ssh.test": "연결 테스트",
   "ssh.timeout": "기기가 제시간에 응답하지 않았습니다.",
   "ssh.trust": "신뢰하고 계속",
   "ssh.unexpected": "예기치 않은 SSH 응답",

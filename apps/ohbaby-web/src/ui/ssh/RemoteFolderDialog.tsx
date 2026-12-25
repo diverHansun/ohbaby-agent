@@ -212,13 +212,7 @@ export function RemoteFolderDialog(props: {
       onConfirm={() => {
         if (retry) {
           setError(undefined);
-          // A password from the form may be what failed; the device asks again.
-          const {
-            password: _password,
-            rememberPassword: _remember,
-            ...again
-          } = request.current;
-          login.start(again);
+          login.start(request.current);
         } else if (step) step.onConfirm();
         else if (typed) openTyped();
         else void choose();
