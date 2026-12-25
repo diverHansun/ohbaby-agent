@@ -93,7 +93,14 @@ fn shared_until_last_exit() {
     let usage = lock(root, A);
     let mut one = command(root, A, "--managed").spawn().unwrap();
     let mut two = command(root, A, "--managed").spawn().unwrap();
-    assert_eq!(hello(&mut one)["protocol"], 1);
+    let info = hello(&mut one);
+    assert_eq!(info["protocol"], 1);
+    assert_eq!(
+        Path::new(info["ohbabyHome"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        root.parent().unwrap().canonicalize().unwrap(),
+    );
     hello(&mut two);
     assert!(in_use(&usage));
     assert!(one.wait().unwrap().success());

@@ -269,10 +269,10 @@ impl Replica<'_> {
     }
 }
 
-pub fn run(execute: fn() -> Result<()>) -> Result<()> {
+pub fn run(execute: fn(Option<&Path>) -> Result<()>) -> Result<()> {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     if args.is_empty() {
-        return execute();
+        return execute(None);
     }
     let (mode, root, id, fallback) = match args.as_slice() {
         [mode, root, id] if mode == "--managed" || mode == "--maintain" => (mode, root, id, false),
@@ -306,5 +306,5 @@ pub fn run(execute: fn() -> Result<()>) -> Result<()> {
     if fallback {
         copy.register_fallback(&usage)?;
     }
-    execute()
+    execute(root.parent())
 }

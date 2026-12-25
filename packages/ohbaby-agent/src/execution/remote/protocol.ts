@@ -46,6 +46,7 @@ const info = z.object({
   platform: z.enum(["darwin", "linux", "win32"]),
   arch: z.enum(["x64", "arm64"]),
   home: z.string(),
+  ohbabyHome: z.string().optional(),
   caseSensitive: z.boolean(),
   shellPath: z.string().nullable(),
   cleanupMode: z.enum([
@@ -84,6 +85,17 @@ export function validateHello(
       "INVALID_HELLO",
       "Executor identity or capabilities do not match",
     );
+  }
+  // An unsupported scratch root must not disable unrelated workspace tools.
+  const root = data.ohbabyHome;
+  if (
+    root !== undefined &&
+    (!paths.isAbsolute(root) ||
+      root.includes("\0") ||
+      (data.platform === "win32" && !/^[a-z]:[\\/]/i.test(root)) ||
+      paths.normalize(root) !== root)
+  ) {
+    delete data.ohbabyHome;
   }
   return data;
 }

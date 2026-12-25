@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  validateHello,
   encodeFrame,
   FrameDecoder,
   ResponseState,
@@ -128,4 +129,39 @@ describe("Exec wire frames", () => {
     }).toThrow();
     state.result(value);
   });
+});
+
+it("keeps the workspace available without using an ambiguous scratch root", () => {
+  const target = {
+    executorVersion: "1",
+    platform: "win32",
+    arch: "x64",
+  } as const;
+  const info = {
+    ...target,
+    protocol: 1,
+    home: "C:\\user",
+    shellPath: null,
+    caseSensitive: false,
+    cleanupMode: "none",
+    capabilities: [],
+    heartbeatMs: 1000,
+  };
+  expect(validateHello(info, target).ohbabyHome).toBeUndefined();
+  const ohbabyHome = "D:\\data dir";
+  expect(validateHello({ ...info, ohbabyHome }, target).ohbabyHome).toBe(
+    ohbabyHome,
+  );
+  for (const value of [
+    "\\\\server\\share\\.ohbaby",
+    "\\\\?\\UNC\\server\\share\\.ohbaby",
+    "relative",
+    "C:drive",
+    "/wrong",
+    "D:\\base\\..\\other",
+    "D:\\x\0",
+  ]) {
+    expect(validateHello({ ...info, ohbabyHome: value }, target)).toEqual(info);
+  }
+  expect(() => validateHello({ ...info, ohbabyHome: 123 }, target)).toThrow();
 });

@@ -24,13 +24,13 @@ fn main() -> io::Result<()> {
     install::run(execute)
 }
 
-fn execute() -> io::Result<()> {
+fn execute(home: Option<&std::path::Path>) -> io::Result<()> {
     process::supervise();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(8)
         .build()?;
-    let result = rt.block_on(serve());
+    let result = rt.block_on(serve(home));
     // stdin may still be waiting in a blocking system read after a lost heartbeat.
     rt.shutdown_timeout(Duration::from_millis(150));
     result
@@ -58,7 +58,7 @@ async fn interrupted() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn serve() -> io::Result<()> {
+async fn serve(home: Option<&std::path::Path>) -> io::Result<()> {
     let mut input = BufReader::new(tokio::io::stdin());
     let mut output = tokio::io::stdout();
     let handshake = async {
@@ -74,7 +74,7 @@ async fn serve() -> io::Result<()> {
             write(&mut output, &encode(err).map_err(|_| broken())?).await?;
             return Ok(None);
         }
-        let info = environment::hello();
+        let info = environment::hello(home);
         let frame = encode(json!({"id":1, "type":"result", "value":info})).map_err(|_| broken())?;
         write(&mut output, &frame).await?;
         Ok(Some(info))

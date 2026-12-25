@@ -40,7 +40,7 @@ pub fn platform_arch() -> (&'static str, &'static str) {
     (platform, arch)
 }
 
-pub fn hello() -> Value {
+pub fn hello(ohbaby_home: Option<&std::path::Path>) -> Value {
     let (platform, arch) = platform_arch();
     let home = env::home_dir().filter(|p| p.is_absolute());
     let shell = shell();
@@ -57,10 +57,18 @@ pub fn hello() -> Value {
     if shell.is_some() {
         caps.push("exec");
     }
-    json!({
+    let mut info = json!({
         "protocol":1, "executorVersion":env!("CARGO_PKG_VERSION"),
         "platform":platform, "arch":arch, "home":home, "caseSensitive":cfg!(target_os="linux"),
         "shellPath":shell, "cleanupMode":crate::process::cleanup_mode(),"capabilities":caps,
         "writeWindowBytes":crate::upload::WINDOW,"heartbeatMs":crate::HEARTBEAT.as_millis()
-    })
+    });
+    // Only managed installs have an authoritative data directory. A standalone
+    // executor cannot infer a remote session root from the account's HOME.
+    if let Some(path) = ohbaby_home.and_then(|p| p.canonicalize().ok())
+        && let Ok(home) = crate::paths::text(&path)
+    {
+        info["ohbabyHome"] = json!(home);
+    }
+    info
 }
