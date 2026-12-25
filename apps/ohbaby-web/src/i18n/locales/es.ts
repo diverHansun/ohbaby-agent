@@ -713,7 +713,6 @@ export const es = {
     "Cerrar este terminal puede interrumpir un programa en el dispositivo remoto.",
   "panel.refreshFiles": "Actualizar archivos",
   "panel.parentFolder": "Carpeta superior",
-  "panel.term.recover": "Recuperar terminal",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Tiempo agotado",
   "panel.title": "Panel lateral",

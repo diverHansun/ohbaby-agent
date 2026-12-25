@@ -81,7 +81,6 @@ export function chunkTerminalInput(
 /** What the right panel needs from the daemon's terminals. */
 export interface TerminalApi {
   list(owner?: TerminalOwner): Promise<readonly TerminalInfo[]>;
-  listDrafts?(): Promise<readonly TerminalInfo[]>;
   create(
     input: TerminalCreateRequest & { readonly directory: string | null },
   ): Promise<TerminalInfo>;
@@ -108,18 +107,10 @@ export class TerminalClient implements TerminalApi {
     );
   }
 
-  list(owner?: TerminalOwner): Promise<readonly TerminalInfo[]> {
-    return this.fetchList(ownerQuery(owner));
-  }
-
-  listDrafts(): Promise<readonly TerminalInfo[]> {
-    return this.fetchList("?drafts=1");
-  }
-
-  private async fetchList(query: string): Promise<readonly TerminalInfo[]> {
+  async list(owner?: TerminalOwner): Promise<readonly TerminalInfo[]> {
     const response = await this.http().request<{
       readonly terminals: readonly TerminalInfo[];
-    }>("/v1/terminals" + query, { manageSsh: true });
+    }>("/v1/terminals" + ownerQuery(owner), { manageSsh: true });
     return response.terminals;
   }
 

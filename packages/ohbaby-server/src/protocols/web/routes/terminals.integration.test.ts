@@ -158,10 +158,19 @@ it("gates draft and session SSH terminals on both owner and trusted page through
     const query = "?draftId=" + draft;
     const url = endpoint + "/" + terminal.id;
     const ws = url.replace(/^http:/, "ws:") + "/attach";
-    const drafts = await fetch(endpoint + "?drafts=1", { headers: page });
-    const json = await drafts.text();
-    expect(json).toContain('"host":"pi"');
-    expect(json).not.toContain("never serialized");
+    const scoped = (await (
+      await fetch(endpoint + query, { headers })
+    ).json()) as { terminals: TerminalInfo[] };
+    expect(scoped.terminals).toMatchObject([
+      { id: terminal.id, draftId: draft, remoteLabel: "Pi" },
+    ]);
+    expect(scoped.terminals[0]).not.toHaveProperty("target");
+    expect(scoped.terminals[0]).not.toHaveProperty("deviceId");
+    expect(JSON.stringify(scoped)).not.toContain("never serialized");
+    // Even a trusted page cannot enumerate drafts with the old query.
+    expect(
+      await (await fetch(endpoint + "?drafts=1", { headers })).json(),
+    ).toMatchObject({ terminals: [] });
     for (const [scope, auth, protocol] of [
       ["", headers, authorized],
       [query, bearer, protocols],

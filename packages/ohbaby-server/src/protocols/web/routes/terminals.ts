@@ -23,12 +23,7 @@ import {
   type UiWorkspaceSelection,
   type TerminalServerMessage,
 } from "ohbaby-sdk";
-import {
-  remoteFsId,
-  SessionArchiveError,
-  Ssh,
-  SshRequestError,
-} from "ohbaby-agent";
+import { SessionArchiveError, Ssh, SshRequestError } from "ohbaby-agent";
 import { sshFailure } from "../../../coordination/ssh-management.js";
 import { globalSessionErrorStatus } from "../../global-sessions.js";
 import { isAuthorizedDaemonRequest } from "../../../auth/token.js";
@@ -186,32 +181,6 @@ export function registerTerminalRoutes(
     if (denied) return denied;
     context.header("Cache-Control", "no-store");
     const manage = authorized(context);
-    const sessions = options.manager.list();
-    if (context.req.query("drafts") === "1") {
-      if (!manage)
-        return context.json(
-          {
-            ok: false,
-            error: {
-              code: "SSH_MANAGEMENT_REQUIRED",
-              message: "This action requires a trusted page.",
-            },
-          },
-          403,
-        );
-      const terminals = sessions
-        .filter((item) => item.draftId)
-        .map((info) => {
-          const target = options.manager.get(info.id)?.target;
-          if (!target) return info;
-          return {
-            ...info,
-            deviceId: remoteFsId(target.expectedIdentity),
-            target: { host: target.host, user: target.user, port: target.port },
-          };
-        });
-      return context.json({ ok: true, terminals });
-    }
     const owner = ownerOf(context.req.url);
     const clientId = context.req.header("x-ohbaby-client-id");
     if (
@@ -229,9 +198,10 @@ export function registerTerminalRoutes(
         },
         409,
       );
-    const terminals = [...sessions, ...options.manager.history()].filter(
-      (info) => canAccess(info, owner, manage, options, clientId),
-    );
+    const terminals = [
+      ...options.manager.list(),
+      ...options.manager.history(),
+    ].filter((info) => canAccess(info, owner, manage, options, clientId));
     return context.json({ ok: true, terminals });
   });
   app.post("/v1/terminals", async (context) => {

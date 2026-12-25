@@ -643,7 +643,6 @@ export const zhHant = {
   "panel.term.closeRemote": "關閉此終端機可能會中斷遠端正在執行的程式。",
   "panel.refreshFiles": "重新整理檔案",
   "panel.parentFolder": "上層目錄",
-  "panel.term.recover": "找回終端機",
   "panel.terminal": "終端機",
   "panel.timedOut": "已逾時",
   "panel.title": "側邊面板",

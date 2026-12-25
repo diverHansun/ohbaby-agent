@@ -692,7 +692,6 @@ export const ja = {
     "このターミナルを閉じると、リモートで実行中のプログラムが中断されることがあります。",
   "panel.refreshFiles": "ファイルを更新",
   "panel.parentFolder": "親ディレクトリ",
-  "panel.term.recover": "ターミナルを復元",
   "panel.terminal": "ターミナル",
   "panel.timedOut": "タイムアウト",
   "panel.title": "サイドパネル",

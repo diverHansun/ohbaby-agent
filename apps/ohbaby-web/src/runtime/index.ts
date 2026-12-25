@@ -254,7 +254,7 @@ class RunningChatConnectionError extends Error {
 class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
   readonly store = createOhbabyWebStore();
   readonly draft = createDraftStore();
-  readonly draftPanels = new DraftPanels();
+  readonly draftPanels = new DraftPanels(() => this.draft.getSnapshot().remote);
   readonly ready: Promise<void>;
   readonly settings: SettingsLayer;
   readonly terminals: TerminalApi;
@@ -1306,10 +1306,6 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
         hinted,
       );
     }
-    await this.draftPanels.restore(
-      this.terminals,
-      this.draft.getSnapshot().remote,
-    );
     // Past this point the app always mounts: a directory that cannot be
     // reached falls back to a draft, or to no instance with the reason shown.
     try {

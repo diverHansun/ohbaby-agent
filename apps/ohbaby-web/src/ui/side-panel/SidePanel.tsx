@@ -65,7 +65,6 @@ export function SidePanel(props: {
   /** Why pages of this computer cannot be opened: the chat is elsewhere. */
   readonly localUnavailable?: string;
   readonly onRestore?: () => void;
-  readonly recoverTerminal?: ReactNode;
   /** Closing a side chat deletes it; the tab leaves at once. */
   readonly onCloseSideChat?: (
     tab: Extract<SidePanelTab, { kind: "sideChat" }>,
@@ -361,7 +360,6 @@ export function SidePanel(props: {
             );
           })}
         </div>
-        {!active || active.kind === "newTab" ? props.recoverTerminal : null}
         <IconButton label={t("panel.newTab")} onClick={openNewTab}>
           <Plus aria-hidden="true" size={15} />
         </IconButton>

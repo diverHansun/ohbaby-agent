@@ -669,7 +669,6 @@ export const en = {
     "Closing this terminal may interrupt a program running on the remote device.",
   "panel.refreshFiles": "Refresh files",
   "panel.parentFolder": "Parent directory",
-  "panel.term.recover": "Recover a terminal",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Timed out",
   "panel.title": "Side panel",

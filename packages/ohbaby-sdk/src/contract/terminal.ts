@@ -16,9 +16,6 @@ export interface TerminalCreateRequest extends TerminalOwner {
 export interface TerminalInfo extends TerminalOwner {
   readonly id: string;
   readonly remoteLabel?: string;
-  /** Only returned by the explicit draft recovery list on a trusted page. */
-  readonly deviceId?: string;
-  readonly target?: import("./ssh.js").UiSshTarget;
   readonly directory: string;
   readonly title: string;
   readonly shell: string;

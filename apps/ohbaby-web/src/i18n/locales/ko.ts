@@ -676,7 +676,6 @@ export const ko = {
     "이 터미널을 닫으면 원격 기기에서 실행 중인 프로그램이 중단될 수 있습니다.",
   "panel.refreshFiles": "파일 새로고침",
   "panel.parentFolder": "상위 폴더",
-  "panel.term.recover": "터미널 복구",
   "panel.terminal": "터미널",
   "panel.timedOut": "시간 초과",
   "panel.title": "사이드 패널",

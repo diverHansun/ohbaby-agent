@@ -311,57 +311,64 @@ function closeButton(element: HTMLElement, title: string): HTMLElement {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe("terminal tabs", () => {
-  it("restores explicit SSH usernames only for a matching device", async () => {
-    const remote = info("t2", {
-      draftId: "old-ssh",
-      remoteLabel: "pi",
-      deviceId: "ssh-1",
-      target: { host: "pi", user: "alex" },
-    });
-    const api = fakeApi([remote]);
-    api.listDrafts = (): Promise<readonly TerminalInfo[]> =>
-      Promise.resolve([remote]);
-    const draft = new DraftPanels();
-    sessionStorage.setItem("ohbaby:draft-terminal:new", "old-ssh");
+  it("only requests the current SSH draft after a reload", async () => {
     const saved = {
       label: "pi",
-      draftId: "draft",
+      draftId: "selection",
       deviceId: "ssh-1",
-      target: { host: "alex@pi" },
+      target: { host: "pi", user: "alex" },
       folders: [{ directory: "/srv" }],
     };
-    await draft.restore(api, saved);
-    expect(draft.snapshot().id).toBe("old-ssh");
-    const mismatch = new DraftPanels();
-    await mismatch.restore(api, { ...saved, deviceId: "ssh-2" });
-    expect(mismatch.snapshot().id).toBeUndefined();
+    const terminal = info("t2", { draftId: "old-ssh", remoteLabel: "pi" });
+    await new DraftPanels(() => saved).register(() =>
+      Promise.resolve(terminal),
+    );
+    const draft = new DraftPanels(() => ({
+      ...saved,
+      draftId: "new-selection",
+      target: { host: "alex@pi" },
+    }));
+    const api = fakeApi([terminal]);
+    mount(<Panel api={api} draft={draft} />);
+    await settle();
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(api.list).toHaveBeenCalledWith({ draftId: "old-ssh" });
   });
-  it("never attaches a remembered SSH terminal to a local draft", async () => {
-    const remote = info("t2", {
-      draftId: "old-ssh",
-      remoteLabel: "pi",
+  it("ignores a saved terminal when the device, SSH address or user changed", async () => {
+    const saved = {
+      label: "pi",
+      draftId: "selection",
       deviceId: "ssh-1",
-      target: { host: "pi" },
-    });
-    const api = fakeApi([remote]);
-    api.listDrafts = (): Promise<readonly TerminalInfo[]> =>
-      Promise.resolve([remote]);
+      target: { host: "pi", user: "alex" },
+      folders: [{ directory: "/srv" }],
+    };
+    const terminal = info("t2", { draftId: "old-ssh", remoteLabel: "pi" });
+    await new DraftPanels(() => saved).register(() =>
+      Promise.resolve(terminal),
+    );
+    for (const change of [
+      { deviceId: "ssh-2" },
+      { target: { host: "pi", user: "sam" } },
+      { target: { ...saved.target, port: 2222 } },
+    ]) {
+      const other = new DraftPanels(() => ({ ...saved, ...change }));
+      expect(other.snapshot().id).toBeUndefined();
+    }
     const draft = new DraftPanels();
-    sessionStorage.setItem("ohbaby:draft-terminal:new", "old-ssh");
-    await draft.restore(api);
-    expect(draft.snapshot().id).toBeUndefined();
+    const api = fakeApi([terminal]);
     mount(<Panel api={api} draft={draft} />);
     await settle();
     expect(api.list).not.toHaveBeenCalled();
     expect(api.sockets).toHaveLength(0);
   });
   it("releases a remembered draft whose only terminals ended before reload", async () => {
-    const draft = new DraftPanels();
     const previous = info("t1", { draftId: "old", state: "exited" });
-    await draft.register(() => Promise.resolve(previous));
+    await new DraftPanels().register(() => Promise.resolve(previous));
+    const draft = new DraftPanels();
     const api = fakeApi([previous]);
     const { element } = mount(<Panel api={api} draft={draft} />);
     await settle();

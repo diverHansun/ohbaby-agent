@@ -38,7 +38,6 @@ import {
 import { useSidePanel } from "../side-panel/use-side-panel.js";
 import type { SidePageKind } from "../side-panel/side-pages.js";
 import { useSideChats } from "../side-chat/use-side-chats.js";
-import { DraftTerminalRecovery } from "../side-panel/terminal/DraftTerminalRecovery.js";
 import { useTerminalTabs } from "../side-panel/terminal/use-terminal-tabs.js";
 import {
   ChatFilesContext,
@@ -918,13 +917,6 @@ export function AppController(props: {
                   <SidePanel
                     controls={sidePanel}
                     focusOnOpen={panelOpenedByUser}
-                    recoverTerminal={
-                      openRowId === null &&
-                      !draftBusy &&
-                      !terminalTabs.creating ? (
-                        <DraftTerminalRecovery runtime={runtime} />
-                      ) : null
-                    }
                     onNewTerminal={terminalTabs.createTerminal}
                     onCloseTerminal={(tab, remove) => {
                       terminalTabs.closeTerminal(tab, false, remove);

@@ -704,7 +704,6 @@ export const ptBR = {
     "Fechar este terminal pode interromper um programa em execução no dispositivo remoto.",
   "panel.refreshFiles": "Atualizar arquivos",
   "panel.parentFolder": "Pasta superior",
-  "panel.term.recover": "Recuperar terminal",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Tempo esgotado",
   "panel.title": "Painel lateral",

@@ -4,20 +4,30 @@ import type {
   UiWorkspaceSelection,
 } from "ohbaby-sdk";
 import { t } from "../i18n/index.js";
-import type { TerminalApi } from "../api/daemon/terminals.js";
 import type { RemoteDraft } from "../store/draft.js";
 
 const KEY = "ohbaby:draft-terminal:new";
 
-function remembered(): string | undefined {
+function remembered(remote?: RemoteDraft): string | undefined {
   try {
-    return sessionStorage.getItem(KEY) ?? undefined;
+    const saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as {
+      id?: unknown;
+      deviceId?: string;
+      target?: UiSshTarget;
+    } | null;
+    if (typeof saved?.id !== "string" || !saved.id) return;
+    const matches = remote
+      ? saved.deviceId === remote.deviceId &&
+        saved.target &&
+        sameSshAddress(saved.target, remote.target)
+      : !saved.deviceId && !saved.target;
+    return matches ? saved.id : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** The picker shows user@host. Terminal metadata carries user and host separately. */
+/** The picker may store user@host or separate user and host fields. */
 export function sameSshAddress(left: UiSshTarget, right: UiSshTarget): boolean {
   const address = ({ host, user }: UiSshTarget): string =>
     user ? user + "@" + host : host;
@@ -43,16 +53,20 @@ export function panelSelection(remote: RemoteDraft): UiWorkspaceSelection {
  * present when a given first request was accepted, even after navigation.
  */
 export class DraftPanels {
-  private current = {
-    key: crypto.randomUUID(),
-    id: undefined as string | undefined,
-  };
+  private current: { key: string; id: string | undefined };
   private readonly listeners = new Set<() => void>();
   private readonly transfers = new Set<
     (key: string, sessionId?: string) => void
   >();
   private creating?: Promise<unknown>;
   private readonly requests = new Map<string, string>();
+
+  constructor(
+    private readonly readRemote: () => RemoteDraft | undefined = () =>
+      undefined,
+  ) {
+    this.current = { key: crypto.randomUUID(), id: remembered(readRemote()) };
+  }
 
   readonly snapshot = (): typeof this.current => this.current;
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -72,33 +86,21 @@ export class DraftPanels {
   private publish(id?: string, key = this.current.key): void {
     this.current = { key, id };
     try {
-      if (id) sessionStorage.setItem(KEY, id);
-      else sessionStorage.removeItem(KEY);
+      if (id) {
+        const remote = this.readRemote();
+        sessionStorage.setItem(
+          KEY,
+          JSON.stringify({
+            id,
+            deviceId: remote?.deviceId,
+            target: remote?.target,
+          }),
+        );
+      } else sessionStorage.removeItem(KEY);
     } catch {
       // A page without storage can still use its running terminals.
     }
     for (const listener of this.listeners) listener();
-  }
-
-  /** The terminal ID and device are separate storage records. Never attach
-   * from the ID alone if one was lost or restored from another draft. */
-  async restore(api: TerminalApi, remote?: RemoteDraft): Promise<void> {
-    const id = remembered();
-    if (!id) return;
-    const before = this.current;
-    const records = await api.listDrafts?.().catch(() => []);
-    if (this.current !== before || this.creating) return;
-    const active = records?.find(
-      (item) => item.draftId === id && item.state !== "exited",
-    );
-    const matches =
-      active &&
-      (remote
-        ? active.deviceId === remote.deviceId &&
-          active.target &&
-          sameSshAddress(active.target, remote.target)
-        : !active.remoteLabel && !active.deviceId && !active.target);
-    this.publish(matches ? id : undefined);
   }
 
   register(create: () => Promise<TerminalInfo>): Promise<TerminalInfo> {

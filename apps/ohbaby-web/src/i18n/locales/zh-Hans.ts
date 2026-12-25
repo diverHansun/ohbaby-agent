@@ -638,7 +638,6 @@ export const zhHans = {
   "panel.term.closeRemote": "关闭此终端可能中断远端正在运行的程序。",
   "panel.refreshFiles": "刷新文件",
   "panel.parentFolder": "上级目录",
-  "panel.term.recover": "找回终端",
   "panel.terminal": "终端",
   "panel.timedOut": "已超时",
   "panel.title": "侧面板",

@@ -723,7 +723,6 @@ export const de = {
     "Beim Schließen dieses Terminals wird möglicherweise ein Programm auf dem Remote-Gerät unterbrochen.",
   "panel.refreshFiles": "Dateien aktualisieren",
   "panel.parentFolder": "Übergeordneter Ordner",
-  "panel.term.recover": "Terminal wiederherstellen",
   "panel.terminal": "Terminal",
   "panel.timedOut": "Zeitüberschreitung",
   "panel.title": "Seitenbereich",
