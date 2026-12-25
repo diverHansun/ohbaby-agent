@@ -408,21 +408,11 @@ it("selects a tab once it is dragged, keeps it in the strip and never drags from
   expect(tabs[0]?.classList.contains("is-dragging")).toBe(false);
 });
 
-it("starts closed on a narrow window even when it was open before", () => {
+it("starts closed with the last width even when it was open before", () => {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({ open: true, width: 500 }));
-  const original = window.matchMedia;
-  window.matchMedia = ((query: string) => ({
-    matches: query.includes("1023px"),
-    addEventListener: (): void => undefined,
-    removeEventListener: (): void => undefined,
-  })) as unknown as typeof window.matchMedia;
-  try {
-    const { element } = mount();
-    expect(element.querySelector('[data-testid="collapsed"]')).not.toBeNull();
-    expect(controls?.state.width).toBe(500);
-  } finally {
-    window.matchMedia = original;
-  }
+  const { element } = mount();
+  expect(element.querySelector('[data-testid="collapsed"]')).not.toBeNull();
+  expect(controls?.state.width).toBe(500);
 });
 
 it("moves focus into a panel the user opens so Escape reaches it on a narrow window", () => {
@@ -526,7 +516,7 @@ it("opens a page straight into its state and expands over the chat until Escape"
   expect(controls?.state.expanded).toBe(false);
 });
 
-it("remembers only whether the panel is open and its width", () => {
+it("remembers only its width", () => {
   const { element } = mount();
   act(() => {
     controls?.openPage("subagents");
@@ -544,7 +534,6 @@ it("remembers only whether the panel is open and its width", () => {
   });
   expect(controls?.state.width).toBe(960);
   expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")).toEqual({
-    open: true,
     width: 960,
   });
 });

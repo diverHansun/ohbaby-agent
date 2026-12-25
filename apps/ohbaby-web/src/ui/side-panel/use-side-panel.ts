@@ -3,8 +3,8 @@ import type { DraftPanels } from "../../runtime/draft-panels.js";
 import { useBrowserTabs } from "./browser/use-browser-tabs.js";
 import {
   clampSidePanelWidth,
-  initialSidePanel,
-  rememberSidePanel,
+  initialSidePanelWidth,
+  rememberSidePanelWidth,
 } from "./side-panel-preference.js";
 import {
   SIDE_PAGES,
@@ -121,7 +121,7 @@ function showTab<T extends SidePanelState>(
 
 /**
  * Right panel state lives only in the front end (D46). Tabs stay in memory, so
- * collapsing keeps them while a reload shows the launcher again (D50). A new
+ * collapsing keeps them while a reload starts closed and empty (D50). A new
  * primary session resets session-scoped pages; tabs themselves stay open.
  */
 export function useSidePanel(
@@ -145,7 +145,8 @@ export function useSidePanel(
       selected: ReadonlyMap<string, string>;
     }
   >(() => ({
-    ...initialSidePanel(),
+    open: false,
+    width: initialSidePanelWidth(),
     expanded: false,
     tabs: [],
     owner,
@@ -224,8 +225,8 @@ export function useSidePanel(
     [draft],
   );
   useEffect(() => {
-    rememberSidePanel({ open: state.open, width: state.width });
-  }, [state.open, state.width]);
+    rememberSidePanelWidth(state.width);
+  }, [state.width]);
   useEffect(() => {
     setState((current) => ({
       ...current,

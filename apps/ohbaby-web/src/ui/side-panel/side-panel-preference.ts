@@ -5,11 +5,6 @@ export const SIDE_PANEL_MIN_WIDTH = 320;
 export const SIDE_PANEL_MAX_WIDTH = 960;
 export const SIDE_PANEL_DEFAULT_WIDTH = 600;
 
-export interface SidePanelPreference {
-  readonly open: boolean;
-  readonly width: number;
-}
-
 export function clampSidePanelWidth(width: number): number {
   if (!Number.isFinite(width)) return SIDE_PANEL_DEFAULT_WIDTH;
   return Math.round(
@@ -18,29 +13,24 @@ export function clampSidePanelWidth(width: number): number {
 }
 
 /**
- * Only whether the panel is open and its width survive a reload (D50). Narrow
- * windows always start closed, because the panel covers the main area there.
+ * Only the width survives a reload; the panel itself always starts closed.
  */
-export function initialSidePanel(): SidePanelPreference {
-  const fallback = { open: false, width: SIDE_PANEL_DEFAULT_WIDTH };
+export function initialSidePanelWidth(): number {
   try {
     const raw = globalThis.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
-    const value = JSON.parse(raw) as Partial<SidePanelPreference>;
-    return {
-      open: !isNarrowViewport() && value.open === true,
-      width: clampSidePanelWidth(Number(value.width)),
-    };
+    if (!raw) return SIDE_PANEL_DEFAULT_WIDTH;
+    const value = JSON.parse(raw) as { readonly width?: unknown };
+    return clampSidePanelWidth(Number(value.width));
   } catch {
-    return fallback;
+    return SIDE_PANEL_DEFAULT_WIDTH;
   }
 }
 
-export function rememberSidePanel(preference: SidePanelPreference): void {
+export function rememberSidePanelWidth(width: number): void {
   if (isNarrowViewport()) return;
   try {
-    globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(preference));
+    globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify({ width }));
   } catch {
-    // Remembering the panel is a convenience only.
+    // Remembering the width is a convenience only.
   }
 }

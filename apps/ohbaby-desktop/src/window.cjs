@@ -12,7 +12,14 @@ function createWindow(runtime, profile, updates) {
     height: 920,
     minWidth: 780,
     minHeight: 520,
-    title: "ohbaby",
+    title: "ohbaby agent",
+    // macOS: the page draws the top row and the window buttons sit in it.
+    // The overlay gives the page their size as CSS env(titlebar-area-*).
+    ...(process.platform === "darwin" && {
+      titleBarStyle: "hidden",
+      titleBarOverlay: { height: 44 },
+      trafficLightPosition: { x: 16, y: 15 },
+    }),
     icon: app.isPackaged
       ? join(process.resourcesPath, "lychee-logo.png")
       : join(__dirname, "../../../assets/images/lychee-logo.png"),

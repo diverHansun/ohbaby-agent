@@ -1,3 +1,29 @@
+/* Mac app: no native title bar, so the top row moves the window. The
+   titlebar-area values exist only there; browsers and full screen get an empty
+   strip. Rows in the strip leave room for the window buttons the same way. */
+body::before {
+  -webkit-app-region: drag;
+  content: "";
+  height: env(titlebar-area-height, 0px);
+  left: 0;
+  position: fixed;
+  right: 0;
+  top: 0;
+}
+
+/* A drag region swallows clicks, whatever is drawn above it. */
+.ohb-sidebar-top button,
+.ohb-main-header button,
+.ohb-side-panel-header button,
+[aria-modal="true"] {
+  -webkit-app-region: no-drag;
+}
+
+/* Menus may reach into the strip, and a click beside them closes them. */
+body:has([role="menu"])::before {
+  display: none;
+}
+
 /* Two-column shell (03 §4.1): sidebar + main area. On narrow windows the sidebar
    is a drawer over the main area. */
 .ohb-shell {
@@ -55,7 +81,7 @@
 }
 
 .ohb-shell:not(.is-sidebar-open) .ohb-main-header {
-  padding-left: 8px;
+  padding-left: max(8px, env(titlebar-area-x, 0px));
 }
 
 .ohb-main-header-title {

@@ -16,7 +16,7 @@
   flex: none;
   height: var(--header-height);
   justify-content: space-between;
-  padding: 0 8px 0 16px;
+  padding: 0 8px 0 max(16px, env(titlebar-area-x, 0px));
 }
 
 .ohb-sidebar-nav {

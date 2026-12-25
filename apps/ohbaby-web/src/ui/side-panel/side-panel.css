@@ -300,6 +300,10 @@
   z-index: 30;
 }
 
+.ohb-shell.is-aside-expanded:not(.is-sidebar-open) .ohb-side-panel-header {
+  padding-left: max(10px, env(titlebar-area-x, 0px));
+}
+
 .ohb-shell.is-aside-expanded .ohb-side-panel-resize {
   display: none;
 }
@@ -318,6 +322,10 @@
     position: absolute;
     width: auto;
     z-index: 30;
+  }
+
+  .ohb-side-panel-header {
+    padding-left: max(10px, env(titlebar-area-x, 0px));
   }
 
   .ohb-side-panel-resize,

@@ -43,7 +43,7 @@ export function SidePanel(props: {
   readonly onClosed?: () => void;
   /**
    * The user opened the panel, so focus moves into it; otherwise Escape below
-   * 1024px would reach nothing. A panel restored on reload leaves focus alone.
+   * 1024px would reach nothing. A page revealed from the chat leaves focus alone.
    */
   readonly focusOnOpen?: boolean;
   /**
