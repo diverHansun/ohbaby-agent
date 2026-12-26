@@ -64,6 +64,7 @@ import {
 } from "./components/dialog/command-panel-state.js";
 import { Header } from "./components/header.js";
 import { TranscriptViewport } from "./components/transcript/transcript-viewport.js";
+import { turnStartedAt } from "./components/working-spinner.js";
 import {
   Prompt,
   type PendingReasoningSelection,
@@ -1872,6 +1873,9 @@ function TranscriptViewportContainer({
         run.id === state.runtime.runId,
     ),
   );
+  const runStartedAt = useTuiStoreSelector(store, (state) =>
+    turnStartedAt(activeRun, state.prompts),
+  );
   const recalling = useTuiStoreSelector(store, selectActiveRecallCount);
   return (
     <DurationSampleContext.Provider value={sample}>
@@ -1888,6 +1892,7 @@ function TranscriptViewportContainer({
         runtime={runtime}
         // Waiting on subagents has its own status; so does a lost connection.
         run={waitingForSubagents || offline ? undefined : activeRun}
+        runStartedAt={runStartedAt}
         recalling={recalling}
       />
     </DurationSampleContext.Provider>

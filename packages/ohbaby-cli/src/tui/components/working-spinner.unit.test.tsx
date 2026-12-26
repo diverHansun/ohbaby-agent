@@ -9,9 +9,9 @@ import { render } from "ink-testing-library";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TuiRuntimeStatus } from "../store/snapshot.js";
-import { WorkingSpinner } from "./working-spinner.js";
+import { turnStartedAt, WorkingSpinner } from "./working-spinner.js";
 import { WORKING_PHRASES } from "./working-phrases.js";
-import type { UiModelActivity, UiRun } from "ohbaby-sdk";
+import type { UiModelActivity, UiPromptSubmission, UiRun } from "ohbaby-sdk";
 import { SHIMMER_INTERVAL_MS } from "./shimmer-text.js";
 
 const previousNoAnimation = process.env.OHBABY_TUI_NO_ANIM;
@@ -266,7 +266,7 @@ it("turns into Retrying #n in the same slot while retries run, without a timer",
     app.rerender(view({ ...failed, requestId: "r2", attempt: 2 }));
   });
   expect(app.lastFrame()).toBe("Retrying #2");
-  // Recovered: back to the phrase with the step's time.
+  // Recovered: back to the phrase with the turn's time.
   act(() => {
     app.rerender(
       view({
@@ -389,7 +389,7 @@ it("runs one animation timer and stops animation and duration timers when hidden
   });
 });
 
-it("keeps the run phrase while displaying current state titles and the step's time", () => {
+it("keeps the run phrase while displaying current state titles and the turn's time", () => {
   const sample = { serverNow: 5000, receivedAt: performance.now() };
   const view = (retry: boolean, title?: string): ReactElement => (
     <DurationSampleContext.Provider value={sample}>
@@ -419,7 +419,6 @@ it("keeps the run phrase while displaying current state titles and the step's ti
     app.rerender(view(true, "Retrying request"));
   });
   expect(app.lastFrame()).toContain("Retrying request");
-  // The retry keeps the same model step's clock.
   expect(app.lastFrame()).toContain("4s");
   act(() => {
     app.rerender(view(true));
@@ -431,13 +430,17 @@ it("keeps the run phrase while displaying current state titles and the step's ti
   });
 });
 
-it("starts the timer for the current model step and keeps it during a step retry", () => {
+it("times the whole turn, whether a request, a tool or a retry is running", () => {
   const sample = { serverNow: 15_000, receivedAt: performance.now() };
-  const view = (activity?: UiModelActivity): ReactElement => (
+  const view = (
+    activity?: UiModelActivity,
+    startedAt?: string,
+  ): ReactElement => (
     <DurationSampleContext.Provider value={sample}>
       <WorkingSpinner
         runtime={{ kind: "running", runId: "run_1" }}
         run={runOf(activity)}
+        startedAt={startedAt}
       />
     </DurationSampleContext.Provider>
   );
@@ -455,29 +458,50 @@ it("starts the timer for the current model step and keeps it during a step retry
     app = render(view());
   });
   try {
+    for (const activity of [
+      stepTwo,
+      undefined,
+      {
+        ...stepTwo,
+        requestId: "step-two-retry",
+        attempt: 2,
+        startedAt: 14_000,
+        waitingStartedAt: 11_000,
+      },
+    ]) {
+      expect(app.lastFrame()).toMatch(/ 14s$/u);
+      act(() => {
+        app.rerender(view(activity));
+      });
+    }
     expect(app.lastFrame()).toMatch(/ 14s$/u);
+    // A prompt accepted before its run started counts from there.
     act(() => {
-      app.rerender(view(stepTwo));
+      app.rerender(view(undefined, new Date(0).toISOString()));
     });
-    expect(app.lastFrame()).toMatch(/ 4s$/u);
-    act(() => {
-      app.rerender(
-        view({
-          ...stepTwo,
-          requestId: "step-two-retry",
-          messageId: "step-two-retry-message",
-          attempt: 2,
-          startedAt: 14_000,
-          waitingStartedAt: 11_000,
-        }),
-      );
-    });
-    expect(app.lastFrame()).toMatch(/ 4s$/u);
+    expect(app.lastFrame()).toMatch(/ 15s$/u);
   } finally {
     act(() => {
       app.unmount();
     });
   }
+});
+
+it("starts the clock where the turn's end line starts its total", () => {
+  const run = runOf();
+  const prompt = {
+    runId: "run_1",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    acceptedAt: "2026-01-01T00:00:05.000Z",
+  } as UiPromptSubmission;
+  expect(turnStartedAt(run, [prompt])).toBe(prompt.acceptedAt);
+  expect(turnStartedAt(run, [{ ...prompt, acceptedAt: undefined }])).toBe(
+    prompt.createdAt,
+  );
+  expect(turnStartedAt(run, [{ ...prompt, runId: "other" }])).toBe(
+    run.startedAt,
+  );
+  expect(turnStartedAt(undefined, [prompt])).toBeUndefined();
 });
 
 it("keeps the same run phrase after the transcript is remounted", () => {

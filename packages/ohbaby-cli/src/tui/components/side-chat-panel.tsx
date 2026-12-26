@@ -26,7 +26,7 @@ import { usePermissionSync } from "../use-permission-sync.js";
 import { renderMessageParts } from "./message/message-row.js";
 import { TOOL_MARKER_WIDTH } from "./message/parts/tool-marker.js";
 import { isExpectedInterruption } from "./transcript/prompt-completion.js";
-import { WorkingSpinner } from "./working-spinner.js";
+import { turnStartedAt, WorkingSpinner } from "./working-spinner.js";
 import { Prompt, type PromptProps } from "./prompt/index.js";
 
 /** The side chat's approvals stay out of the main session's list. */
@@ -285,6 +285,7 @@ export function SideChatPanel(props: {
       <WorkingSpinner
         runtime={running?.status ?? { kind: "idle" }}
         run={running}
+        startedAt={turnStartedAt(running, view?.prompts ?? [])}
       />
       {error ? <Text color={theme.status.error}>{error}</Text> : null}
       <Text color={theme.text.dim}>{rule}</Text>

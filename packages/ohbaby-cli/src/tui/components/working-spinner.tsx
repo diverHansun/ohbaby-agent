@@ -1,4 +1,4 @@
-import type { UiModelActivity, UiRun } from "ohbaby-sdk";
+import type { UiModelActivity, UiPromptSubmission, UiRun } from "ohbaby-sdk";
 import { useExecutionDuration } from "./execution-duration.js";
 import { Box, Text } from "ink";
 import { useRef } from "react";
@@ -12,8 +12,22 @@ export interface WorkingSpinnerProps {
   readonly runtime: TuiRuntimeStatus;
   /** The active session's run behind `runtime`; command runs have none. */
   readonly run?: UiRun;
+  /** When the turn began (`turnStartedAt`); the run's own start by default. */
+  readonly startedAt?: string;
   /** History recalls still out in the run's latest step. */
   readonly recalling?: number;
+}
+
+/**
+ * When the running turn began, by the rule its end line uses (`listEndedTurns`
+ * in the SDK), so the clock runs into the turn's total.
+ */
+export function turnStartedAt(
+  run: UiRun | undefined,
+  prompts: readonly UiPromptSubmission[],
+): string | undefined {
+  const prompt = run && prompts.find((item) => item.runId === run.id);
+  return prompt ? (prompt.acceptedAt ?? prompt.createdAt) : run?.startedAt;
 }
 
 export function recallLabel(count: number): string {
@@ -21,14 +35,14 @@ export function recallLabel(count: number): string {
 }
 
 /**
- * One status slot with a phrase fixed for the whole turn. While model
- * activity is available, the timer follows the current step's request chain.
- * A retry before any output uses the same slot for `Retrying #n`, and history
- * recalls use it for `Recalling n session memories` while they run.
+ * One status slot with a phrase and a clock fixed for the whole turn. A retry
+ * before any output uses the same slot for `Retrying #n`, and history recalls
+ * use it for `Recalling n session memories` while they run.
  */
 export function WorkingSpinner({
   runtime,
   run,
+  startedAt,
   recalling = 0,
 }: WorkingSpinnerProps): ReactElement | null {
   // Call the hook unconditionally; an empty runId while idle keeps order stable.
@@ -53,7 +67,11 @@ export function WorkingSpinner({
         ? runtime.title
         : phrase;
   return retry === undefined ? (
-    <VisibleWorkingPhrase text={text} run={run} />
+    <VisibleWorkingPhrase
+      text={text}
+      runId={run.id}
+      startedAt={Date.parse(startedAt ?? run.startedAt)}
+    />
   ) : (
     <RetryStatus retry={retry} />
   );
@@ -81,17 +99,14 @@ function RetryStatus({ retry }: { readonly retry: number }): ReactElement {
 // Mount time-dependent hooks only while the indicator is visible.
 function VisibleWorkingPhrase({
   text,
-  run,
+  runId,
+  startedAt,
 }: {
   readonly text: string;
-  readonly run: UiRun;
+  readonly runId: string;
+  readonly startedAt: number;
 }): ReactElement {
-  const activity = run.modelActivity;
-  const startedAt =
-    activity?.waitingStartedAt ??
-    activity?.startedAt ??
-    Date.parse(run.startedAt);
-  const duration = useExecutionDuration(run.id, startedAt);
+  const duration = useExecutionDuration(runId, startedAt);
   return (
     <Box>
       <Box flexShrink={1}>
