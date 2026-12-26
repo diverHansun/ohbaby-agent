@@ -44,8 +44,6 @@ jobs:
         run: pnpm exec vitest run packages/ohbaby-agent/src/utils/network-proxy tests/integration/network-proxy tests/integration/core/bash-tool-scheduler.integration.test.ts
 
       - name: Lint
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
         run: pnpm lint
 
       - name: Unit tests
