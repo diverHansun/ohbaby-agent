@@ -1,0 +1,64 @@
+name: Issue first
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+# Use only the base repository's workflow. Never check out or run PR code here.
+permissions:
+  issues: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: issue-first-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const repo = context.repo;
+            // Fetch the current text and head even when re-running an old event.
+            const { data: pr } = await github.rest.pulls.get({
+              ...repo, pull_number: context.payload.number,
+            });
+            const repository = context.payload.repository;
+            // pull_request_target runs on the base branch. Report on the PR head.
+            const report = (state, description) => github.rest.repos.createCommitStatus({
+              ...repo, sha: pr.head.sha, context: 'Issue first', state, description,
+              target_url: `${repository.html_url}/actions/runs/${context.runId}`,
+            });
+
+            if (pr.user.id === repository.owner.id) {
+              await report('success', 'Repository owner is exempt.');
+              return;
+            }
+
+            await report('pending', 'Checking the linked issue.');
+            const fail = async message => {
+              await report('failure', message);
+              core.setFailed(message);
+            };
+            const body = (pr.body ?? '').replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+            const ref = body.match(/^[ \t]*(?:refs|fixes|closes|resolves)[ \t]+#([1-9]\d{0,9})[ \t]*$/im);
+            if (!ref) return fail('Add a line such as "Refs #123" linking an existing issue in this repository.');
+
+            let issue;
+            try {
+              ({ data: issue } = await github.rest.issues.get({ ...repo, issue_number: Number(ref[1]) }));
+            } catch (error) {
+              if (error.status === 404) return fail('Issue not found in this repository.');
+              await report('error', 'Could not verify the issue. Re-run this check.');
+              throw error;
+            }
+            if (issue.pull_request || issue.repository_url !== repository.url) {
+              return fail('Link an issue in this repository, not a pull request or a transferred issue.');
+            }
+            if (issue.number >= pr.number || Date.parse(issue.created_at) > Date.parse(pr.created_at)) {
+              return fail('The issue must exist before the pull request. Open a new PR referencing it.');
+            }
+            await report('success', `Issue #${issue.number} predates this pull request.`);
