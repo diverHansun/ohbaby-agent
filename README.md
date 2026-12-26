@@ -31,17 +31,17 @@
 
 ## Install
 
-**Upgrading from v0.1.24?** Back up your data before opening v0.1.25 in any interface. The older version cannot read the upgraded database. See the [upgrade notes](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
+**Upgrading from v0.1.24?** Back up your data before opening v0.1.26 in any interface. The older version cannot read the upgraded database. See the [upgrade notes](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
 
 ### Desktop app
 
 | Platform | Desktop download |
 | --- | --- |
-| macOS (Apple silicon) | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.zip) |
-| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-win-x64.exe) |
-| Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-arm64.deb) |
+| macOS (Apple silicon) | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-win-x64.exe) |
+| Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-arm64.deb) |
 
-The desktop app includes its own runtime. It leaves your PATH alone and does not install the CLI. The v0.1.25 downloads above require a manual update. The macOS app is not notarized and the Windows installer is unsigned. Your OS may warn you or block launch. Check the file against the release checksums before opening it.
+The desktop app includes its own runtime. It leaves your PATH alone and does not install the CLI. If you use v0.1.25, download and install v0.1.26 manually. The macOS app is not notarized and the Windows installer is unsigned. Your OS may warn you or block launch. Check the file against the release checksums before opening it.
 
 Starting with v0.1.26, the app and web UI can share one local service. Install the CLI separately and run `ohbaby serve` to open the web UI. The default TUI runs independently. While one window is running a task, other windows can read the conversation and draft the next message.
 

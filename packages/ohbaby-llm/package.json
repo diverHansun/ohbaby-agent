@@ -1,6 +1,6 @@
 {
   "name": "ohbaby-llm",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "Provider-neutral LLM clients, streaming, and configuration contracts",
   "type": "module",
   "publishConfig": {

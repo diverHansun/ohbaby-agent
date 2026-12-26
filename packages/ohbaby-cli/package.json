@@ -1,6 +1,6 @@
 {
   "name": "ohbaby-cli",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "Terminal and bundled web interfaces for the ohbaby AI coding agent",
   "type": "module",
   "engines": {

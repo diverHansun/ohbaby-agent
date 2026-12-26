@@ -1,6 +1,6 @@
 {
   "name": "ohbaby-exec",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "Workspace file, search and process executor for ohbaby-agent",
   "scripts": {
     "build:debug": "cargo build --locked --manifest-path daemon/Cargo.toml",

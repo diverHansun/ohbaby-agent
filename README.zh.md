@@ -31,17 +31,17 @@
 
 ## 安装
 
-**从 v0.1.24 升级时，请先备份数据。** 首次启动 v0.1.25 时，ohbaby 会升级三种界面共用的数据库。升级后，v0.1.24 无法再打开它。详见[升级说明](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25)。
+**从 v0.1.24 升级时，请先备份数据。** 首次启动 v0.1.26 时，ohbaby 会升级三种界面共用的数据库。升级后，v0.1.24 无法再打开它。详见[升级说明](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25)。
 
 ### 桌面版
 
 | 平台 | 桌面版下载 |
 | --- | --- |
-| macOS（Apple 芯片） | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-mac-arm64.zip) |
-| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-win-x64.exe) |
-| Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.25/ohbaby-0.1.25-linux-arm64.deb) |
+| macOS（Apple 芯片） | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-win-x64.exe) |
+| Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-arm64.deb) |
 
-桌面版自带运行环境，可以单独使用。安装 App 不会安装终端命令或修改 PATH。上表的 v0.1.25 需要手动更新。macOS 安装包未经 Apple 公证，Windows 安装包没有发布者签名。系统可能会提示风险或阻止启动，打开前请核对发布页的校验值。
+桌面版自带运行环境，可以单独使用。安装 App 不会安装终端命令或修改 PATH。如果你用的是 v0.1.25，请手动下载安装 v0.1.26。macOS 安装包未经 Apple 公证，Windows 安装包没有发布者签名。系统可能会提示风险或阻止启动，打开前请核对发布页的校验值。
 
 从 v0.1.26 起，桌面版和 Web 可以同时打开，共用本机后台。需要 Web 时请单独安装 CLI，再运行 `ohbaby serve`。默认 TUI 独立运行。多个窗口可以查看同一会话，发起任务的窗口负责操作，其他窗口可以先写草稿。
 
