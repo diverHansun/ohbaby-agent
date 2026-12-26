@@ -27,9 +27,7 @@ import { listRetriedAttemptIds } from "ohbaby-sdk";
 import type { ReactNode } from "react";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import {
-  activeRecallCount,
-  Compacting,
-  ModelWaiting,
+  RunStatusRow,
   TurnError,
   PromptDuration,
 } from "./ExecutionProgress.js";
@@ -55,7 +53,16 @@ import { isCompactionMessage, messageBodyText } from "./message-text.js";
 import { formatFullMessageTime, formatMessageTime } from "./message-time.js";
 import { useDayClock } from "../shared/use-day-clock.js";
 import { ChatFilesContext } from "../side-panel/files/use-files-panel.js";
-import { filterTodoToolMessages, MessageRow } from "./MessageRow.js";
+import { ActivityGroupTitle } from "./ActivityGroup.js";
+import { projectRunStatus, runStartedAt } from "./run-status.js";
+import {
+  activityHidden,
+  activityRow,
+  projectActivityGroups,
+  type ActivityGroup,
+} from "./activity-groups.js";
+import { filterTodoToolMessages } from "./message-parts.js";
+import { MessageRow, type RowActivity } from "./MessageRow.js";
 import { ImageCards } from "../shared/ImageCards.js";
 import { latestSshFailure, SshAccessPrompt } from "../ssh/SshAccessPrompt.js";
 import {
@@ -99,6 +106,26 @@ function findRow(
 const readingBlocks = (row: HTMLElement): NodeListOf<HTMLElement> =>
   row.querySelectorAll<HTMLElement>(".ohb-markdown > *");
 
+function clearReadingDetail(position: ConversationReadingPosition): void {
+  position.blockIndex = undefined;
+  position.blockOffset = undefined;
+  position.activityId = undefined;
+  position.activityOffset = undefined;
+}
+
+/**
+ * The group title the reader is at, when no text of the row comes first. An
+ * earlier page can move that title to another row, so it is kept by itself.
+ */
+function readingTitle(row: HTMLElement, top: number): HTMLElement | undefined {
+  const first = [
+    ...row.querySelectorAll<HTMLElement>(
+      ".ohb-markdown > *, [data-activity-title]",
+    ),
+  ].find((node) => node.getBoundingClientRect().bottom > top);
+  return first?.dataset.activityTitle === undefined ? undefined : first;
+}
+
 /**
  * The first visible row at the top of the stream, and its offset there. When
  * the reader is partway into a long answer, the block they are reading is
@@ -109,8 +136,7 @@ function captureReadingRow(
   position: ConversationReadingPosition,
 ): void {
   const top = element.getBoundingClientRect().top;
-  position.blockIndex = undefined;
-  position.blockOffset = undefined;
+  clearReadingDetail(position);
   for (const node of element.querySelectorAll<HTMLElement>(
     "[data-message-id]",
   )) {
@@ -118,7 +144,11 @@ function captureReadingRow(
     if (rect && rect.bottom > top) {
       position.messageId = node.dataset.messageId;
       position.offset = rect.top - top;
-      if (rect.top < top) {
+      const title = readingTitle(node, top);
+      if (title) {
+        position.activityId = title.dataset.activityTitle;
+        position.activityOffset = title.getBoundingClientRect().top - top;
+      } else if (rect.top < top) {
         const blocks = [...readingBlocks(node)];
         const index = blocks.findIndex(
           (block) => block.getBoundingClientRect().bottom > top,
@@ -143,8 +173,17 @@ function captureReadingRow(
 function restoreReadingRow(
   element: HTMLElement,
   position: ConversationReadingPosition,
+  findTitle: (position: ConversationReadingPosition) => HTMLElement | null,
 ): void {
   if (!position.messageId) return;
+  const title = findTitle(position);
+  if (title) {
+    element.scrollTop +=
+      title.getBoundingClientRect().top -
+      element.getBoundingClientRect().top -
+      (position.activityOffset ?? Math.max(0, position.offset ?? 0));
+    return;
+  }
   const row = findRow(element, position.messageId);
   const rect = row ? visibleRowRect(row) : undefined;
   if (!row || !rect) return;
@@ -184,6 +223,9 @@ export interface ConversationReadingPosition {
   /** The top-level Markdown block being read inside `messageId`. */
   blockIndex?: number;
   blockOffset?: number;
+  /** The title of the group of tool calls being read, by its first tool. */
+  activityId?: string;
+  activityOffset?: number;
 }
 
 export function ConversationStream(props: {
@@ -373,6 +415,52 @@ export function ConversationStream(props: {
       for (const id of process.processIds) processOwners.set(id, process);
     }
   }
+  const [openTools, setOpenTools] = useState<ReadonlySet<string>>(new Set());
+  const activity = projectActivityGroups({
+    activeRunId: props.isRunning ? props.activeRun?.id : undefined,
+    failedRunIds,
+    messages: timelineItems.flatMap((item) =>
+      item.kind === "message" ? [item.message] : [],
+    ),
+    reasoning: props.reasoningByMessageId,
+  });
+  // Any opened member keeps its group open, so a group that grows at either
+  // end, or forms around a card being read, stays as the reader left it.
+  const isGroupOpen = (group: ActivityGroup): boolean =>
+    group.tools.some((tool) => openTools.has(tool.key));
+  const groupTitleId = (group: ActivityGroup): string =>
+    `${messageDomId(group.id)}-activity`;
+  const findGroupTitle = (key: string | undefined): HTMLElement | null => {
+    const group = key === undefined ? undefined : activity.groupOf.get(key);
+    return group ? document.getElementById(groupTitleId(group)) : null;
+  };
+  /** The title to read from: the one kept, or the one a hidden row folded into. */
+  const findReadingTitle = (
+    position: ConversationReadingPosition,
+  ): HTMLElement | null => {
+    const id = position.messageId;
+    if (position.activityId !== undefined || id === undefined)
+      return findGroupTitle(position.activityId);
+    return activityRow(activity, isGroupOpen, id).empty
+      ? findGroupTitle(
+          activity.rows.get(id)?.find((key) => key !== null) ?? undefined,
+        )
+      : null;
+  };
+  const readingTitleRef = useRef(findReadingTitle);
+  useLayoutEffect(() => {
+    readingTitleRef.current = findReadingTitle;
+  });
+  const setToolsOpen = (keys: readonly string[], open: boolean): void => {
+    setOpenTools((current) => {
+      const next = new Set(current);
+      for (const key of keys) {
+        if (open) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  };
   // A prompt that failed before its turn could form still answers under its message.
   const turnRunIds = new Set(processes.map((process) => process.runId));
   const promptErrorAfter = new Map<string, UiPromptError>();
@@ -648,6 +736,58 @@ export function ConversationStream(props: {
         )}
       />
     ) : null;
+  /** Keeps a disclosure where it is on screen while its content toggles. */
+  const holdControl = (id: string): void => {
+    const stream = streamRef.current;
+    const control = document.getElementById(id);
+    if (stream && control) {
+      toggleAnchor.current = {
+        id,
+        offset:
+          control.getBoundingClientRect().top -
+          stream.getBoundingClientRect().top,
+      };
+    }
+    // Manual disclosure is a reading action, not new output to follow.
+    stickToBottomRef.current = false;
+    readingPosition.sticky = false;
+    readingPosition.messageId = undefined;
+    clearReadingDetail(readingPosition);
+  };
+  const rowActivity: RowActivity = {
+    placement: (key) => {
+      const group = activity.groupOf.get(key);
+      return {
+        className: group ? " ohb-activity-member" : "",
+        hidden: activityHidden(activity, isGroupOpen, key),
+        memberKey: key,
+        onOpenChange: group
+          ? undefined
+          : (open): void => {
+              setToolsOpen([key], open);
+            },
+      };
+    },
+    title: (key) => {
+      const group = activity.groupOf.get(key);
+      if (group?.lead !== key) return null;
+      const open = isGroupOpen(group);
+      return (
+        <ActivityGroupTitle
+          group={group}
+          id={groupTitleId(group)}
+          open={open}
+          onToggle={() => {
+            holdControl(groupTitleId(group));
+            setToolsOpen(
+              group.tools.map((tool) => tool.key),
+              !open,
+            );
+          }}
+        />
+      );
+    },
+  };
   const renderDuration = (process: RunProcess): ReactNode => {
     const answer = visibleMessages.find(
       (message) => message.id === process.answerId,
@@ -684,23 +824,9 @@ export function ConversationStream(props: {
                 controls: controls.join(" "),
                 id: `${messageDomId(`run:${process.runId}`)}-disclosure`,
                 onToggle: (): void => {
-                  const stream = streamRef.current;
-                  const id = `${messageDomId(`run:${process.runId}`)}-disclosure`;
-                  const control = document.getElementById(id);
-                  if (stream && control) {
-                    toggleAnchor.current = {
-                      id,
-                      offset:
-                        control.getBoundingClientRect().top -
-                        stream.getBoundingClientRect().top,
-                    };
-                  }
-                  // Manual disclosure is a reading action, not new output to follow.
-                  stickToBottomRef.current = false;
-                  readingPosition.sticky = false;
-                  readingPosition.messageId = undefined;
-                  readingPosition.blockIndex = undefined;
-                  readingPosition.blockOffset = undefined;
+                  holdControl(
+                    `${messageDomId(`run:${process.runId}`)}-disclosure`,
+                  );
                   setExpandedRuns((current) => ({
                     ...current,
                     [runKey(process)]: current[runKey(process)] !== true,
@@ -712,6 +838,13 @@ export function ConversationStream(props: {
       />
     );
   };
+  /** Everything in the row is folded away and nothing else hangs under it. */
+  const isEmptyRow = (id: string): boolean =>
+    activityRow(activity, isGroupOpen, id).empty &&
+    !terminalAfter.has(id) &&
+    !errorAfter.has(id) &&
+    !promptErrorAfter.has(id) &&
+    !(undoRevert && undoAfterId === id);
   const activeSessionId = props.sessionId ?? null;
   const lastMessage = visibleMessages.at(-1);
   const messagesSignature = [
@@ -792,8 +925,7 @@ export function ConversationStream(props: {
       readingPosition.sticky = stickToBottomRef.current;
       readingPosition.messageId = props.anchorMessageId;
       readingPosition.offset = 12;
-      readingPosition.blockIndex = undefined;
-      readingPosition.blockOffset = undefined;
+      clearReadingDetail(readingPosition);
     }
   }, [
     props.anchorMessageId,
@@ -818,8 +950,15 @@ export function ConversationStream(props: {
       position.top = element.scrollTop;
       toggleAnchor.current = null;
     }
-    const hiddenFocus =
-      focusedProcessElement.current?.closest<HTMLElement>("[hidden]");
+    const focused = focusedProcessElement.current;
+    const hiddenFocus = focused?.closest<HTMLElement>("[hidden]");
+    // A title moves to an earlier row when the page above extends its group.
+    if (focused && !focused.isConnected) {
+      focusedProcessElement.current = null;
+      findGroupTitle(focused.dataset.activityTitle)?.focus({
+        preventScroll: true,
+      });
+    }
     if (hiddenFocus) {
       const row = hiddenFocus.closest<HTMLElement>("[data-message-id]");
       const owner =
@@ -828,11 +967,17 @@ export function ConversationStream(props: {
           (process) =>
             process.answerId === row?.dataset.messageId && process.foldable,
         );
-      if (owner)
-        document
-          .getElementById(`${messageDomId(`run:${owner.runId}`)}-disclosure`)
-          ?.focus({ preventScroll: true });
+      const control =
+        owner && !isOpen(owner)
+          ? document.getElementById(
+              `${messageDomId(`run:${owner.runId}`)}-disclosure`,
+            )
+          : findGroupTitle(
+              focused?.closest<HTMLElement>("[data-activity-member]")?.dataset
+                .activityMember,
+            );
       focusedProcessElement.current = null;
+      control?.focus({ preventScroll: true });
     }
     const readingOwner = position.messageId
       ? (processOwners.get(position.messageId) ??
@@ -862,8 +1007,7 @@ export function ConversationStream(props: {
         position.offset =
           answer.getBoundingClientRect().top -
           element.getBoundingClientRect().top;
-        position.blockIndex = undefined;
-        position.blockOffset = undefined;
+        clearReadingDetail(position);
         position.top = element.scrollTop;
       }
     }
@@ -888,7 +1032,7 @@ export function ConversationStream(props: {
   useLayoutEffect(() => {
     const element = streamRef.current;
     if (element && !stickToBottomRef.current)
-      restoreReadingRow(element, readingPosition);
+      restoreReadingRow(element, readingPosition, readingTitleRef.current);
   }, [messagesSignature]);
 
   /** Loads an earlier page near the top; see 02 §2.5 for the rules. */
@@ -1054,7 +1198,7 @@ export function ConversationStream(props: {
     const observer = new ResizeObserver(() => {
       const element = streamRef.current;
       if (element && !stickToBottomRef.current)
-        restoreReadingRow(element, readingPosition);
+        restoreReadingRow(element, readingPosition, readingTitleRef.current);
       scheduleStickScroll();
     });
     observer.observe(inner);
@@ -1143,9 +1287,16 @@ export function ConversationStream(props: {
             <Fragment key={`message:${item.message.id}`}>
               {(beforeProcess.get(item.message.id) ?? []).map(renderDuration)}
               <div
+                className={
+                  activityRow(activity, isGroupOpen, item.message.id).continued
+                    ? "ohb-activity-continued"
+                    : undefined
+                }
                 data-message-id={item.message.id}
                 id={messageDomId(item.message.id)}
-                hidden={hiddenIds.has(item.message.id)}
+                hidden={
+                  hiddenIds.has(item.message.id) || isEmptyRow(item.message.id)
+                }
               >
                 {editingId === item.message.id &&
                 editablePrompt(item.message) ? (
@@ -1178,6 +1329,7 @@ export function ConversationStream(props: {
                   <MessageRow
                     message={item.message}
                     activeRunId={activeRunId}
+                    activity={rowActivity}
                     loadImage={chatFiles?.loadImage}
                     steerState={
                       props.unconsumedSteers?.find(
@@ -1227,16 +1379,20 @@ export function ConversationStream(props: {
         <div className="ohb-visually-hidden" role="status">
           {failureAnnouncement}
         </div>
-        {props.isRunning ? (
-          <ModelWaiting
-            run={props.activeRun}
-            messages={messages}
-            reasoningByMessageId={props.reasoningByMessageId}
-            recalling={activeRecallCount(props.activeRun, messages)}
-          />
-        ) : null}
+        <RunStatusRow
+          run={props.activeRun}
+          startedAt={runStartedAt(props.activeRun, props.prompts)}
+          status={
+            props.isRunning || props.compacting
+              ? projectRunStatus({
+                  compacting: props.compacting,
+                  messages,
+                  run: props.activeRun,
+                })
+              : undefined
+          }
+        />
         {sshFailure ? <SshAccessPrompt result={sshFailure} /> : null}
-        {props.compacting ? <Compacting /> : null}
         {props.compactNotice ? (
           <div className="ohb-compact-notice" role="status">
             {props.compactNotice}

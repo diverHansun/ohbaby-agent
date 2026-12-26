@@ -194,10 +194,12 @@
   color: var(--text-muted);
   display: flex;
   gap: 8px;
+  /* The icon starts on the text's own edge; the hover fill reaches past it. */
+  margin-left: -8px;
   min-height: 30px;
   padding: 4px 8px;
   transition: background-color 140ms ease;
-  width: 100%;
+  width: calc(100% + 8px);
 }
 
 .ohb-tool-panel button:hover {
@@ -209,21 +211,20 @@
   flex: none;
 }
 
-.ohb-tool-spinner {
-  animation: ohb-spin 1s linear infinite;
-}
-
-/* Tool name in UI type, like Claude and Codex; the argument stays mono. */
+/* What the call did in UI type; the argument stays mono. */
 .ohb-tool-name {
-  color: var(--text);
+  color: var(--text-muted);
   flex: none;
   font-size: 13px;
-  font-weight: 500;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ohb-tool-summary {
   color: var(--text-dim);
-  flex: 1;
+  flex: 0 1 auto;
   font-family: var(--font-mono);
   font-size: 12.5px;
   min-width: 0;
@@ -256,7 +257,7 @@
   display: grid;
   gap: 10px;
   grid-template-columns: minmax(0, 1fr);
-  margin: 4px 0 10px 30px;
+  margin: 4px 0 10px 22px;
   min-width: 0;
   padding: 10px 12px;
 }
@@ -306,7 +307,7 @@
   font-size: 12.5px;
   line-height: 18px;
   overflow: hidden;
-  padding: 0 8px 2px 30px;
+  padding: 0 8px 2px 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -320,6 +321,47 @@
 
 .ohb-chevron-open {
   transform: rotate(90deg);
+}
+
+/* A group of tool calls (activity-groups.ts): one line in the tool rows' own
+   style. Opened, its members line up under the title's text, and rows of the
+   same group close the gap between steps. */
+.ohb-activity-chevron {
+  color: var(--text-dim);
+  flex: none;
+  transition: transform 140ms ease;
+}
+
+.ohb-activity-kinds {
+  font-size: 13px;
+  min-width: 0;
+  text-align: left;
+}
+
+/* A narrow title breaks between kinds, not inside one. */
+.ohb-activity-kind {
+  white-space: nowrap;
+}
+
+.ohb-activity-failed {
+  color: var(--danger-ink);
+}
+
+.ohb-activity-member {
+  margin-left: 22px;
+}
+
+.ohb-reasoning.ohb-activity-member {
+  margin-bottom: 4px;
+  margin-top: 4px;
+}
+
+.ohb-reasoning.ohb-activity-member > summary {
+  font-size: 13px;
+}
+
+.ohb-stream-inner > .ohb-activity-continued {
+  margin-top: -26px;
 }
 
 .ohb-reasoning > summary,
@@ -401,23 +443,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ohb-activity-chevron,
   .ohb-run-chevron {
     transition: none;
   }
-}
-
-/* A running tool's label shimmers; durations stay quiet. */
-.ohb-tool-panel button span.ohb-tool-executing {
-  animation: ohb-tool-shimmer 2.4s linear infinite;
-  background: linear-gradient(
-    100deg,
-    currentColor 35%,
-    var(--text-dim) 50%,
-    currentColor 65%
-  );
-  background-clip: text;
-  background-size: 250% 100%;
-  -webkit-text-fill-color: transparent;
 }
 
 @keyframes ohb-tool-shimmer {
@@ -433,6 +462,10 @@
 .ohb-prompt-duration {
   font-size: 0.85em;
   opacity: 0.6;
+}
+
+.ohb-tool-duration {
+  flex: none;
 }
 
 .ohb-prompt-duration {
@@ -471,14 +504,6 @@
 @media (max-width: 720px) {
   .ohb-message-user-bubble {
     max-width: 92%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ohb-tool-panel button span.ohb-tool-executing {
-    animation: none;
-    background: none;
-    -webkit-text-fill-color: currentColor;
   }
 }
 

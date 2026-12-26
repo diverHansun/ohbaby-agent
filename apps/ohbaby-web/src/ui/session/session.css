@@ -199,13 +199,16 @@
   }
 }
 
-/* Thinking and Compacting: a brand-coloured mark, a shimmering label, a timer. */
+/* A running turn's status: a brand-coloured mark, a shimmering label, a clock.
+   Its words line up with the tool rows' above it. */
 .ohb-thinking {
   align-items: center;
   color: var(--text-muted);
   display: flex;
-  font-size: 13.5px;
-  gap: 10px;
+  font-size: 13px;
+  gap: 8px;
+  line-height: 20px;
+  min-width: 0;
 }
 
 .ohb-activity-mark {
@@ -253,9 +256,41 @@
   }
 }
 
-.ohb-thinking > span:nth-child(3) {
+/* Centred on the 14px tool icons above, taking the same room. */
+.ohb-thinking > .ohb-activity-mark {
+  margin: 0 -2px;
+}
+
+/* Waiting for the user is not work: the mark rests. */
+.ohb-status-still .ohb-activity-mark i {
+  animation: none !important;
+}
+
+.ohb-status-still .ohb-activity-label {
+  animation: none;
+  background: none;
+  -webkit-text-fill-color: currentcolor;
+}
+
+.ohb-thinking > .ohb-activity-label {
+  flex: none;
+}
+
+.ohb-status-detail {
   color: var(--text-dim);
+  font-family: var(--font-mono);
   font-size: 12.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ohb-status-time {
+  color: var(--text-dim);
+  flex: none;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The retry number rolls up a line when it changes; reduced motion jumps. */

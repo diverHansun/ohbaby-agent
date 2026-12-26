@@ -42,7 +42,11 @@ import {
   selectPromptProjection,
   shouldKeepPromptAttempt,
 } from "../session/prompt-projection.js";
-import { isConnectionAbnormal, selectViewModel } from "../session/selectors.js";
+import {
+  isConnectionAbnormal,
+  isRunCompacting,
+  selectViewModel,
+} from "../session/selectors.js";
 import { useStopRequest } from "../session/use-stop-request.js";
 import { Banner } from "../shared/Banner.js";
 import { readableError } from "../shared/error-text.js";
@@ -230,6 +234,7 @@ export function SideChatPage(props: {
                     )
               }
               isRunning={view.composer.isRunning}
+              compacting={!offline && isRunCompacting(view.snapshot?.status)}
               reasoningByMessageId={view.reasoningByMessageId}
               commandNotices={null}
               followToken={followToken}

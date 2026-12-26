@@ -4,7 +4,6 @@ import {
   FilePen,
   FileText,
   Globe,
-  LoaderCircle,
   type LucideIcon,
   Search,
   SquareTerminal,
@@ -20,6 +19,13 @@ import type {
 import type { ReactElement } from "react";
 import { useContext, useState } from "react";
 import { ConversationPresentation } from "./ConversationPresentation.js";
+import {
+  toolEnded,
+  toolKind,
+  toolLabel,
+  toolSummary,
+  type ToolKind,
+} from "./tool-kinds.js";
 import { useExecutionDuration } from "./use-execution-duration.js";
 
 export type PairedToolPart =
@@ -76,11 +82,33 @@ export function pairToolParts(
   });
 }
 
+export function toolFailed(
+  call: UiToolCall | undefined,
+  result: UiToolResult | undefined,
+): boolean {
+  const outcome = (result?.execution ?? call?.execution)?.outcome;
+  return (
+    call?.status === "failed" ||
+    result?.error !== undefined ||
+    (outcome !== undefined && outcome !== "success")
+  );
+}
+
+/** How a card sits in a group of tool calls (activity-groups.ts). */
+export interface ToolCardPlacement {
+  readonly className?: string;
+  readonly hidden?: boolean;
+  readonly memberKey?: string;
+  readonly onOpenChange?: (open: boolean) => void;
+}
+
 export function ToolCard(props: {
   readonly call: UiToolCall;
+  readonly placement?: ToolCardPlacement;
   readonly result: UiToolResult | undefined;
 }): ReactElement {
   const { t } = useI18n();
+  const ended = toolEnded(props.call, props.result);
   const [localOpen, setOpen] = useState(false);
   const { tools } = useContext(ConversationPresentation);
   const toolKey = props.call.id;
@@ -95,10 +123,7 @@ export function ToolCard(props: {
     execution?.outcome && execution.outcome !== "success"
       ? execution.outcome
       : undefined;
-  const failed =
-    props.call.status === "failed" ||
-    props.result?.error !== undefined ||
-    abnormal !== undefined;
+  const failed = toolFailed(props.call, props.result);
 
   return (
     <ToolPanel
@@ -110,18 +135,25 @@ export function ToolCard(props: {
       onToggle={() => {
         tools?.set(toolKey, !open);
         setOpen((value) => !value);
+        props.placement?.onOpenChange?.(!open);
       }}
+      placement={props.placement}
       open={open}
       output={props.result === undefined ? undefined : resultBody(props.result)}
       summary={toolSummary(props.call.input)}
+      name={props.call.name}
       title={
-        props.call.name.trim() ? props.call.name : t("conversation.unnamed")
+        // It has not started, so neither tense fits.
+        !ended && props.call.execution?.phase === "awaiting-approval"
+          ? t("conversation.tool.pending")
+          : toolLabel(props.call.name, !ended)
       }
     />
   );
 }
 
 export function OrphanToolResultCard(props: {
+  readonly placement?: ToolCardPlacement;
   readonly result: UiToolResult;
 }): ReactElement {
   const { t } = useI18n();
@@ -146,19 +178,17 @@ export function OrphanToolResultCard(props: {
             : undefined
       }
       duration={duration}
-      accent={
-        props.result.error === undefined &&
-        (execution?.outcome === undefined || execution.outcome === "success")
-          ? "green"
-          : "red"
-      }
+      accent={toolFailed(undefined, props.result) ? "red" : "green"}
       onToggle={() => {
         tools?.set(toolKey, !open);
         setOpen((value) => !value);
+        props.placement?.onOpenChange?.(!open);
       }}
+      placement={props.placement}
       open={open}
       output={resultBody(props.result)}
       summary={t("conversation.result")}
+      name=""
       title={t("conversation.toolResult")}
     />
   );
@@ -173,40 +203,35 @@ function ToolPanel(props: {
   readonly onToggle: () => void;
   readonly open: boolean;
   readonly output?: string;
+  readonly placement?: ToolCardPlacement;
   readonly summary: string;
+  /** The tool's own name, for its icon and for anyone who needs it. */
+  readonly name: string;
   readonly title: string;
 }): ReactElement {
   const { t } = useI18n();
-  const executing =
-    props.execution?.phase === "executing" &&
-    props.execution.endedAt === undefined;
-  const Icon = props.abnormal ? TriangleAlert : toolIcon(props.title);
+  const Icon = props.abnormal ? TriangleAlert : toolIcon(props.name);
   return (
-    <div className={`ohb-tool-panel ohb-tool-${props.accent}`}>
+    <div
+      className={`ohb-tool-panel ohb-tool-${props.accent}${props.placement?.className ?? ""}`}
+      data-activity-member={props.placement?.memberKey}
+      hidden={props.placement?.hidden}
+    >
       <button
         aria-expanded={props.open}
         aria-label={`${props.title}${props.abnormal ? ` · ${t(`conversation.${props.abnormal}`)}` : ""}`}
         onClick={props.onToggle}
         type="button"
       >
-        {executing ? (
-          <LoaderCircle
-            aria-hidden="true"
-            className="ohb-tool-icon ohb-tool-spinner"
-            size={14}
-          />
-        ) : (
-          <Icon aria-hidden="true" className="ohb-tool-icon" size={14} />
-        )}
-        <span
-          className={`ohb-tool-name${executing ? " ohb-tool-executing" : ""}`}
-        >
+        <Icon aria-hidden="true" className="ohb-tool-icon" size={14} />
+        <span className="ohb-tool-name" title={props.name || undefined}>
           {props.title}
         </span>
-        {props.duration !== undefined ? (
-          <span className="ohb-tool-duration">{props.duration}</span>
-        ) : null}
         <span className="ohb-tool-summary">{props.summary}</span>
+        {/* Under a second there is nothing to tell. */}
+        {props.duration === undefined || props.duration === "0s" ? null : (
+          <span className="ohb-tool-duration">{props.duration}</span>
+        )}
         <ChevronRight
           aria-hidden="true"
           className={`ohb-tool-chevron ${props.open ? "ohb-chevron-open" : ""}`}
@@ -258,8 +283,19 @@ function resultBody(result: UiToolResult): string {
   return `${result.output}\n\nError: ${error}`;
 }
 
+const KIND_ICONS: Readonly<Record<Exclude<ToolKind, "other">, LucideIcon>> = {
+  command: SquareTerminal,
+  edit: FilePen,
+  read: FileText,
+  search: Search,
+  webFetch: Globe,
+  webSearch: Globe,
+};
+
 /** One neutral icon per kind of tool, so rows scan without colour. */
-function toolIcon(name: string): LucideIcon {
+export function toolIcon(name: string): LucideIcon {
+  const kind = toolKind(name);
+  if (kind !== "other") return KIND_ICONS[kind];
   const lowered = name.toLowerCase();
   if (/bash|shell|exec|command|terminal/u.test(lowered)) return SquareTerminal;
   if (/edit|write|patch|apply/u.test(lowered)) return FilePen;
@@ -278,22 +314,4 @@ function toolAccent(name: string): "blue" | "gold" | "green" {
     return "green";
   }
   return "blue";
-}
-
-function toolSummary(input: Record<string, unknown>): string {
-  for (const key of ["command", "file_path", "path", "query", "prompt"]) {
-    const value = input[key];
-    if (typeof value === "string" && value.trim() !== "") {
-      return truncate(value.replaceAll(/\s+/g, " ").trim(), 120);
-    }
-  }
-  for (const [key, value] of Object.entries(input)) {
-    const rendered = typeof value === "string" ? value : JSON.stringify(value);
-    return truncate(`${key}: ${rendered}`, 120);
-  }
-  return "";
-}
-
-function truncate(value: string, limit: number): string {
-  return value.length <= limit ? value : `${value.slice(0, limit - 1)}…`;
 }

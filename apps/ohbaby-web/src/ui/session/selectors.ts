@@ -326,6 +326,11 @@ function selectConnectionKind(
     : "idle";
 }
 
+/** A running status carries a title only while its context compacts. */
+export function isRunCompacting(status: UiRunStatus | undefined): boolean {
+  return status?.kind === "running" && status.title !== undefined;
+}
+
 function selectStatusLabel(
   connectionState: ConnectionState,
   status: UiRunStatus,

@@ -1,213 +1,162 @@
 import { plural, t, useI18n } from "../../i18n/index.js";
 import { ChevronRight, CircleAlert } from "lucide-react";
-import type {
-  UiMessage,
-  UiModelActivity,
-  UiPromptError,
-  UiRun,
-} from "ohbaby-sdk";
+import type { UiPromptError, UiRun } from "ohbaby-sdk";
 import { type ReactElement, useEffect, useState } from "react";
-import type { ReasoningViewState } from "../../api/daemon/wire.js";
+import type { ActivityMotion } from "./activity-mark.js";
 import { ActivityMark } from "./ActivityMark.js";
+import type { RunStatus } from "./run-status.js";
 import type { TurnTiming } from "./run-process.js";
+import { toolLabel } from "./tool-kinds.js";
 import { useExecutionDuration } from "./use-execution-duration.js";
 
-/** How long a finished recall stays up while the next request starts. */
-export const RECALL_HOLD_MS = 300;
+/** The shortest time a passing status stays up, so quick calls do not blink. */
+export const STATUS_HOLD_MS = 300;
 
 export function recallLabel(count: number): string {
   return t(`conversation.recall.${plural(count)}`, { count });
 }
 
-/**
- * History recalls still out in the running run's latest step: calls whose
- * result has not arrived. Ended runs and orphaned calls never count, so a
- * recall cut off by a crash cannot shimmer forever (history recall display
- * 00 F6-F7).
- */
-export function activeRecallCount(
-  run: UiRun | undefined,
-  messages: readonly UiMessage[],
-): number {
-  if (run?.status.kind !== "running" || run.outcome !== undefined) return 0;
-  const owned = messages.filter((message) => message.runId === run.id);
-  const step = owned.filter((message) => message.role === "assistant").at(-1);
-  if (!step) return 0;
-  const answered = new Set(
-    owned.flatMap((message) =>
-      message.parts.flatMap((part) =>
-        part.type === "tool-result" ? [part.result.callId] : [],
-      ),
-    ),
-  );
-  return step.parts.filter(
-    (part) =>
-      part.type === "tool-call" &&
-      part.call.name === "history" &&
-      (part.call.status === "pending" || part.call.status === "running") &&
-      part.endReason === undefined &&
-      !answered.has(part.call.id),
-  ).length;
+/** Which status this is; the same one can still change its count. */
+function statusKey(status: RunStatus | undefined): string {
+  if (status?.kind === "tool" || status?.kind === "subagent") return status.id;
+  return status?.kind ?? "";
 }
 
-/**
- * The recall count to show: the live count, or for a moment after the last
- * recall ends, the count that just ended, so the row does not blink out
- * before the next request's Thinking arrives.
- */
-function useHeldRecallCount(runId: string | undefined, count: number): number {
-  const [seen, setSeen] = useState({ runId, count, held: 0 });
-  if (seen.runId !== runId || seen.count !== count) {
-    setSeen({
+/** Tool calls and recalls can be over in milliseconds; the rest last. */
+function isBrief(status: RunStatus | undefined): boolean {
+  return (
+    status?.kind === "tool" ||
+    status?.kind === "tools" ||
+    status?.kind === "recalling"
+  );
+}
+
+/** The status to show: a brief one holds its place before the next takes over. */
+function useHeldStatus(
+  runId: string | undefined,
+  status: RunStatus | undefined,
+): RunStatus | undefined {
+  const signature = JSON.stringify([runId, status]);
+  const [shown, setShown] = useState({
+    held: isBrief(status),
+    runId,
+    signature,
+    status,
+  });
+  const key = statusKey(shown.status);
+  const same = shown.runId === runId && key === statusKey(status);
+  // Waiting for the user cannot wait.
+  const waits =
+    shown.held &&
+    shown.runId === runId &&
+    status !== undefined &&
+    status.kind !== "approval";
+  if (shown.signature !== signature && (same || !waits))
+    setShown({
+      held: same ? shown.held : isBrief(status),
       runId,
-      count,
-      held:
-        seen.runId === runId && count === 0 && seen.count > 0 ? seen.count : 0,
+      signature,
+      status,
     });
-  }
-  const held = seen.held;
   useEffect(() => {
-    if (held === 0) return;
+    if (!shown.held) return;
     const timer = setTimeout(() => {
-      setSeen((current) =>
-        current.held === held ? { ...current, held: 0 } : current,
-      );
-    }, RECALL_HOLD_MS);
+      setShown((current) => ({ ...current, held: false }));
+    }, STATUS_HOLD_MS);
     return (): void => {
       clearTimeout(timer);
     };
-  }, [held]);
-  return count > 0 ? count : held;
+  }, [shown.held, key]);
+  return shown.status;
 }
 
 /**
- * The model step's wait, one row for its whole request chain: Thinking while
- * a request is out, `Retrying #n` while the service retries a request that
- * failed before any output. It steps aside when the current step shows
- * something the reader can see. History recalls take the same row while they
- * run, ahead of Thinking, since their calls never show in the transcript.
+ * The one moving row of a running turn, always last. It stays from the first
+ * request to the end and only its words change; the tool rows above it record
+ * what is done and hold still. Its clock runs for the whole turn.
  */
-export function ModelWaiting({
-  run,
-  messages,
-  reasoningByMessageId,
-  recalling = 0,
-}: {
+export function RunStatusRow(props: {
   readonly run: UiRun | undefined;
-  readonly messages: readonly UiMessage[];
-  readonly reasoningByMessageId: Readonly<
-    Partial<Record<string, ReasoningViewState>>
-  >;
-  /** History calls still out in the active run's latest step. */
-  readonly recalling?: number;
+  readonly status: RunStatus | undefined;
+  readonly startedAt: number | undefined;
 }): ReactElement | null {
   const { t } = useI18n();
-  const recallCount = useHeldRecallCount(run?.id, recalling);
-  const activity = run?.modelActivity;
-  const waiting =
-    run !== undefined &&
-    activity !== undefined &&
-    isWaiting(run, activity) &&
-    // A failed attempt's partial text is not progress: its retry is pending.
-    (activity.outcome !== "running" ||
-      !hasVisibleProgress(
-        messages.find((message) => message.id === activity.messageId),
-        reasoningByMessageId[activity.messageId],
-      ));
-  const retry = waiting ? retryNumber(activity) : undefined;
-  // One clock per request chain; a retry does not start it over. Only
-  // Thinking shows it, so retries do not tick every second.
-  const startedAt = activity?.waitingStartedAt ?? activity?.startedAt;
+  const status = useHeldStatus(props.run?.id, props.status);
   const duration = useExecutionDuration(
-    `${activity?.messageId ?? "model"}:${String(startedAt)}`,
-    waiting && retry === undefined ? startedAt : undefined,
+    `run:${props.run?.id ?? ""}`,
+    props.startedAt,
   );
-  if (recalling > 0 || (recallCount > 0 && !waiting)) {
-    const recall = recallLabel(recallCount);
-    return (
-      <div className="ohb-thinking" role="status" aria-label={recall}>
-        <ActivityMark motion="recalling" />
-        <span className="ohb-activity-label">{recall}</span>
-      </div>
-    );
-  }
-  if (!waiting) return null;
-  const label =
-    retry === undefined
-      ? t("conversation.thinking")
-      : t("conversation.retry") + String(retry);
-  // Screen readers hear the label when it changes, never the ticking timer.
+  if (!status) return null;
+  const { detail, label } = statusText(status);
+  const spoken =
+    status.kind === "retrying" ? label + String(status.retry) : label;
   return (
-    <div className="ohb-thinking" role="status" aria-label={label}>
-      <ActivityMark motion="thinking" />
-      {retry === undefined ? (
-        <>
-          <span aria-hidden="true" className="ohb-activity-label">
-            {t("conversation.thinking")}
-          </span>
-          {duration === undefined ? null : (
-            <span aria-hidden="true">{duration}</span>
-          )}
-        </>
-      ) : (
-        <span aria-hidden="true">
-          {t("conversation.retry")}
-          <FlipNumber value={retry} />
+    <div
+      className={`ohb-thinking${status.kind === "approval" ? " ohb-status-still" : ""}`}
+      role="group"
+      aria-label={detail ? `${spoken} ${detail}` : spoken}
+    >
+      <ActivityMark motion={STATUS_MOTIONS[status.kind] ?? "thinking"} />
+      <span aria-hidden="true" className="ohb-activity-label">
+        {label}
+        {status.kind === "retrying" ? (
+          <FlipNumber value={status.retry} />
+        ) : null}
+      </span>
+      {detail ? (
+        <span aria-hidden="true" className="ohb-status-detail" title={detail}>
+          {detail}
+        </span>
+      ) : null}
+      {status.kind === "retrying" ||
+      status.kind === "compacting" ||
+      duration === undefined ||
+      duration === "0s" ? null : (
+        <span aria-hidden="true" className="ohb-status-time">
+          {duration}
         </span>
       )}
-      <span className="ohb-visually-hidden">{label}</span>
+      {/* Naming every call aloud would talk over everything else. */}
+      <span className="ohb-visually-hidden" role="status">
+        {isBrief(status) && status.kind !== "recalling"
+          ? t("conversation.thinking")
+          : spoken}
+      </span>
     </div>
   );
 }
 
-function isWaiting(run: UiRun, activity: UiModelActivity): boolean {
-  if (
-    run.status.kind !== "running" ||
-    activity.purpose !== "agent-step" ||
-    activity.runId !== run.id
-  )
-    return false;
-  // Servers without `phase` only know the open request.
-  if (activity.phase === undefined)
-    return activity.outcome === "running" && activity.endedAt === undefined;
-  return true;
-}
+const STATUS_MOTIONS: Readonly<
+  Partial<Record<RunStatus["kind"], ActivityMotion>>
+> = {
+  compacting: "compacting",
+  recalling: "recalling",
+};
 
-/**
- * Which retry this is: a failed attempt with a retry scheduled points at the
- * next one; a request running inside a retried chain is that retry.
- */
-function retryNumber(
-  activity: UiModelActivity | undefined,
-): number | undefined {
-  if (activity?.phase !== "retrying") return undefined;
-  const retry =
-    activity.outcome === "running" ? activity.attempt - 1 : activity.attempt;
-  return retry >= 1 ? retry : undefined;
-}
-
-/**
- * Whether the step's message already shows the reader something: text,
- * thinking or a tool card. Notes the app adds and hidden tool calls do not
- * count, so the wait never vanishes into a blank page.
- */
-function hasVisibleProgress(
-  message: UiMessage | undefined,
-  reasoning: ReasoningViewState | undefined,
-): boolean {
-  if (reasoning?.content.trim()) return true;
-  return (
-    message?.parts.some((part) => {
-      if (
-        part.metadata?.kind === "lifecycle-interruption" ||
-        part.metadata?.kind === "context-compaction"
-      )
-        return false;
-      if (part.type === "text" || part.type === "reasoning")
-        return part.text.trim().length > 0;
-      return part.type === "tool-call" && part.call.name !== "history";
-    }) === true
-  );
+function statusText(status: RunStatus): {
+  readonly label: string;
+  readonly detail?: string;
+} {
+  switch (status.kind) {
+    case "compacting":
+      return { label: t("conversation.compacting") };
+    case "recalling":
+      return { label: recallLabel(status.count) };
+    case "approval":
+      return { label: t("conversation.status.approval") };
+    case "subagent":
+      return { label: t("conversation.status.subagent") };
+    case "tool":
+      return { detail: status.detail, label: toolLabel(status.name, true) };
+    case "tools":
+      return { label: t("conversation.status.tools", { count: status.count }) };
+    case "retrying":
+      return { label: t("conversation.retry") };
+    case "replying":
+      return { label: t("conversation.status.replying") };
+    case "thinking":
+      return { label: t("conversation.thinking") };
+  }
 }
 
 /** A number that rolls up to its new value, like a page turning. */
@@ -222,21 +171,6 @@ function FlipNumber({ value }: { readonly value: number }): ReactElement {
         <span>{shown.value}</span>
       </span>
     </span>
-  );
-}
-
-/** Dots spiral into a core while history compacts. */
-export function Compacting(): ReactElement {
-  const { t } = useI18n();
-  return (
-    <div
-      className="ohb-thinking"
-      role="status"
-      aria-label={t("conversation.compacting")}
-    >
-      <ActivityMark motion="compacting" />
-      <span className="ohb-activity-label">{t("conversation.compacting")}</span>
-    </div>
   );
 }
 

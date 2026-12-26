@@ -6,8 +6,14 @@ import { ConversationPresentation } from "./ConversationPresentation.js";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import { MarkdownBlock, StreamingMarkdown } from "../shared/MarkdownBlock.js";
 import type { MarkdownImageLoader } from "../shared/markdown-images.js";
+import { rowEntries } from "./message-parts.js";
 import { isCompactionMessage } from "./message-text.js";
-import { OrphanToolResultCard, pairToolParts, ToolCard } from "./tool-card.js";
+import { activityKey, LIVE_REASONING } from "./activity-groups.js";
+import {
+  OrphanToolResultCard,
+  ToolCard,
+  type ToolCardPlacement,
+} from "./tool-card.js";
 import { BackgroundTaskEntry, backgroundJobId } from "./BackgroundTaskEntry.js";
 import { CollapsibleUserText } from "./CollapsibleUserText.js";
 import { MessageImages, messageImageParts } from "./MessageImages.js";
@@ -20,7 +26,15 @@ const outputLimitLabels = {
   no_text: "conversation.cutoffText",
 } as const satisfies Record<NonNullable<UiMessage["outputLimit"]>, string>;
 
+/** Where a row's entries sit in the groups of tool calls around them. */
+export interface RowActivity {
+  /** The group title drawn before this entry, when it leads one. */
+  readonly title: (key: string) => ReactNode;
+  readonly placement: (key: string) => ToolCardPlacement;
+}
+
 export function MessageRow(props: {
+  readonly activity?: RowActivity;
   readonly steerState?: "unconsumed" | "unconfirmed";
   readonly message: UiMessage;
   readonly activeRunId?: string;
@@ -42,6 +56,7 @@ export function MessageRow(props: {
   const delegation = presentation.executions?.find(
     (item) => item.childUserMessageId === props.message.id,
   );
+  const liveReasoningKey = activityKey(props.message.id, LIVE_REASONING);
   const isUser = props.message.role === "user";
   const isCompaction = isCompactionMessage(props.message);
   // A user's own words show as typed; a compaction summary stays markdown.
@@ -53,17 +68,11 @@ export function MessageRow(props: {
       props.message.status === undefined &&
       props.activeRunId !== undefined &&
       props.message.runId === props.activeRunId);
-  const visibleParts = filterTodoToolParts(props.message.parts).filter(
-    (part) =>
-      !(
-        props.hideInterruptionNote &&
-        part.metadata?.kind === "lifecycle-interruption"
-      ),
+  const { entries: pairedParts, parts: visibleParts } = rowEntries(
+    props.message,
+    props.hideInterruptionNote,
   );
   const imageParts = messageImageParts(props.message);
-  const pairedParts = pairToolParts(
-    visibleParts.filter((part) => part.type !== "image"),
-  );
   const firstText = pairedParts.findIndex(
     (entry) => entry.kind === "part" && entry.part.type === "text",
   );
@@ -112,11 +121,13 @@ export function MessageRow(props: {
               ) : null}
             </div>
           ) : null}
+          {props.reasoning ? props.activity?.title(liveReasoningKey) : null}
           {props.reasoning ? (
             <ReasoningDetails
               open={!props.reasoning.folded}
               label={t("conversation.thought")}
               hidden={props.reasoningHidden}
+              placement={props.activity?.placement(liveReasoningKey)}
               id={
                 props.reasoningIdPrefix
                   ? `${props.reasoningIdPrefix}-live`
@@ -148,7 +159,12 @@ export function MessageRow(props: {
             </CollapsibleUserText>
           ) : null}
           {(plainUser ? [] : pairedParts).map((entry, index) => {
+            const entryKey = activityKey(props.message.id, entry);
+            const title = props.activity?.title(entryKey);
+            const placement = props.activity?.placement(entryKey);
+            // The title is a sibling, so gaining one never remounts the card.
             if (entry.kind === "tool") {
+              const key = `${props.message.id}-tool-${entry.call.id}`;
               const custom = presentation.renderTool?.(
                 props.message,
                 entry.call,
@@ -156,35 +172,47 @@ export function MessageRow(props: {
               );
               if (custom !== undefined)
                 return (
-                  <div key={`${props.message.id}-tool-${entry.call.id}`}>
-                    {custom}
-                  </div>
+                  <Fragment key={key}>
+                    {title}
+                    <div
+                      className={placement?.className}
+                      data-activity-member={placement?.memberKey}
+                      hidden={placement?.hidden}
+                    >
+                      {custom}
+                    </div>
+                  </Fragment>
                 );
               const jobId = backgroundJobId(entry.call, entry.result);
               if (jobId)
                 return (
-                  <div
-                    className="ohb-delegation"
-                    key={`${props.message.id}-tool-${entry.call.id}`}
-                  >
+                  <div className="ohb-delegation" key={key}>
                     <ToolCard call={entry.call} result={entry.result} />
                     <BackgroundTaskEntry jobId={jobId} />
                   </div>
                 );
               return (
-                <ToolCard
-                  call={entry.call}
-                  key={`${props.message.id}-tool-${entry.call.id}`}
-                  result={entry.result}
-                />
+                <Fragment key={key}>
+                  {title}
+                  <ToolCard
+                    call={entry.call}
+                    placement={placement}
+                    result={entry.result}
+                  />
+                </Fragment>
               );
             }
             if (entry.kind === "orphan-result") {
               return (
-                <OrphanToolResultCard
+                <Fragment
                   key={`${props.message.id}-orphan-result-${entry.result.callId}`}
-                  result={entry.result}
-                />
+                >
+                  {title}
+                  <OrphanToolResultCard
+                    placement={placement}
+                    result={entry.result}
+                  />
+                </Fragment>
               );
             }
             return (
@@ -192,7 +220,9 @@ export function MessageRow(props: {
                 key={`${props.message.id}-${messagePartKey(visibleParts, entry.sourceIndex)}`}
               >
                 {index === firstText ? props.beforeText : null}
+                {title}
                 <MessagePart
+                  placement={placement}
                   isStreaming={isStreaming}
                   rich={props.message.role === "assistant" && !isCompaction}
                   part={entry.part}
@@ -239,79 +269,6 @@ function messagePartKey(
   return `${part.type}-${String(typeIndex)}`;
 }
 
-/**
- * Tools the transcript never shows: todo calls live in the dock, and history
- * recalls show only in the activity slot while they run (history recall
- * display 02 §2.1).
- */
-const HIDDEN_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "todo_read",
-  "todo_write",
-  "history",
-]);
-
-function hiddenToolCallIds(
-  parts: readonly UiMessagePart[],
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const part of parts)
-    if (part.type === "tool-call" && HIDDEN_TOOL_NAMES.has(part.call.name))
-      ids.add(part.call.id);
-  return ids;
-}
-
-function isHiddenToolPart(
-  part: UiMessagePart,
-  hiddenCallIds: ReadonlySet<string>,
-): boolean {
-  return (
-    (part.type === "tool-call" && hiddenCallIds.has(part.call.id)) ||
-    (part.type === "tool-result" && hiddenCallIds.has(part.result.callId))
-  );
-}
-
-function filterTodoToolParts(
-  parts: readonly UiMessagePart[],
-): readonly UiMessagePart[] {
-  const hiddenCallIds = hiddenToolCallIds(parts);
-  if (hiddenCallIds.size === 0) {
-    return parts;
-  }
-  return parts.filter((part) => !isHiddenToolPart(part, hiddenCallIds));
-}
-
-/**
- * Drops hidden tool calls and their results from the transcript. A step that
- * lost a call is marked `hiddenToolCalls`, so its text never reads as the
- * turn's final answer; a step left with nothing to show is dropped.
- */
-export function filterTodoToolMessages(
-  messages: readonly UiMessage[],
-): readonly UiMessage[] {
-  const hiddenCallIds = hiddenToolCallIds(
-    messages.flatMap((message) => message.parts),
-  );
-  if (hiddenCallIds.size === 0) {
-    return messages;
-  }
-
-  return messages.flatMap((message) => {
-    const parts = message.parts.filter(
-      (part) => !isHiddenToolPart(part, hiddenCallIds),
-    );
-    if (parts.length === message.parts.length) return [message];
-    if (parts.length === 0 && !message.outputLimit) return [];
-    const hidCall = message.parts.some(
-      (part) => part.type === "tool-call" && hiddenCallIds.has(part.call.id),
-    );
-    return [
-      hidCall
-        ? { ...message, parts, hiddenToolCalls: true as const }
-        : { ...message, parts },
-    ];
-  });
-}
-
 function MessagePart(props: {
   readonly isStreaming: boolean;
   /**
@@ -323,6 +280,7 @@ function MessagePart(props: {
   readonly loadImage?: MarkdownImageLoader;
   readonly hidden?: boolean;
   readonly id?: string;
+  readonly placement?: ToolCardPlacement;
 }): ReactElement | null {
   const { t } = useI18n();
   switch (props.part.type) {
@@ -348,6 +306,7 @@ function MessagePart(props: {
           open={props.part.endReason === undefined}
           hidden={props.hidden}
           id={props.id}
+          placement={props.placement}
           text={props.part.text}
           label={
             <>
@@ -409,13 +368,15 @@ function ReasoningDetails(props: {
   readonly text: string;
   readonly hidden?: boolean;
   readonly id?: string;
+  readonly placement?: ToolCardPlacement;
 }): ReactElement {
   const { t } = useI18n();
   return (
     <details
-      className="ohb-reasoning"
+      className={`ohb-reasoning${props.placement?.className ?? ""}`}
+      data-activity-member={props.placement?.memberKey}
       open={props.open}
-      hidden={props.hidden}
+      hidden={props.hidden === true || props.placement?.hidden}
       id={props.id}
     >
       <summary>

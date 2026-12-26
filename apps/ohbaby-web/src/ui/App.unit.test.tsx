@@ -2770,7 +2770,7 @@ describe("OhbabyWebApp slash command interactions", () => {
     expect(textareaValue(app.container)).toBe("");
   });
 
-  it("calculates thinking elapsed time from the actual model request and server sample", () => {
+  it("times the running turn from its start on the server clock", () => {
     vi.spyOn(Date, "now").mockReturnValue(999999999999);
     const initial = snapshotWithStatus({ kind: "running", runId: "run_1" });
     const fake = createFakeRuntime({
@@ -2780,6 +2780,7 @@ describe("OhbabyWebApp slash command interactions", () => {
         runs: [
           {
             ...initial.runs[0],
+            startedAt: new Date(500).toISOString(),
             modelActivity: {
               requestId: "r",
               runId: "run_1",
@@ -2787,7 +2788,7 @@ describe("OhbabyWebApp slash command interactions", () => {
               step: 1,
               attempt: 1,
               purpose: "agent-step",
-              startedAt: 1000,
+              startedAt: 11000,
               outcome: "running",
             },
           },
@@ -6927,8 +6928,12 @@ it("keeps Stop uncertain across disconnect without repeating RPC and permits dra
   expect(app.container.textContent).toContain("offline");
 });
 
-it("hides model waiting once the step shows text and resets for the next step", () => {
-  const initial = snapshotWithStatus({ kind: "running", runId: "run_1" });
+it("keeps one status row and one clock from thinking to replying and back", () => {
+  const base = snapshotWithStatus({ kind: "running", runId: "run_1" });
+  const initial = {
+    ...base,
+    runs: [{ ...base.runs[0], startedAt: new Date(1000).toISOString() }],
+  };
   const request = {
     requestId: "r1",
     runId: "run_1",
@@ -6961,9 +6966,13 @@ it("hides model waiting once the step shows text and resets for the next step", 
     },
   });
   const app = mountApp(fake.runtime);
-  expect(app.container.querySelector(".ohb-thinking")?.textContent).toContain(
-    "3s",
-  );
+  const row = (): Element | null =>
+    app.container.querySelector(".ohb-thinking");
+  const time = (): string | null | undefined =>
+    row()?.querySelector(".ohb-status-time")?.textContent;
+  const first = row();
+  expect(first?.getAttribute("aria-label")).toBe("Thinking");
+  expect(time()).toBe("3s");
   // Blank text is not progress the reader can see.
   act(() => {
     fake.store.replaceSnapshot(
@@ -6976,7 +6985,7 @@ it("hides model waiting once the step shows text and resets for the next step", 
       2,
     );
   });
-  expect(app.container.querySelector(".ohb-thinking")).not.toBeNull();
+  expect(row()?.getAttribute("aria-label")).toBe("Thinking");
   act(() => {
     fake.store.replaceSnapshot(
       {
@@ -6988,7 +6997,9 @@ it("hides model waiting once the step shows text and resets for the next step", 
       3,
     );
   });
-  expect(app.container.querySelector(".ohb-thinking")).toBeNull();
+  expect(row()).toBe(first);
+  expect(row()?.getAttribute("aria-label")).toBe("Replying");
+  expect(time()).toBe("7s");
   act(() => {
     fake.store.replaceSnapshot(
       {
@@ -7011,13 +7022,17 @@ it("hides model waiting once the step shows text and resets for the next step", 
       4,
     );
   });
-  expect(app.container.querySelector(".ohb-thinking")?.textContent).toContain(
-    "0s",
-  );
+  expect(row()).toBe(first);
+  expect(row()?.getAttribute("aria-label")).toBe("Thinking");
+  expect(time()).toBe("10s");
 });
 
 it("keeps one waiting row through retries and counts them without a timer", () => {
-  const initial = snapshotWithStatus({ kind: "running", runId: "run_1" });
+  const base = snapshotWithStatus({ kind: "running", runId: "run_1" });
+  const initial = {
+    ...base,
+    runs: [{ ...base.runs[0], startedAt: new Date(1000).toISOString() }],
+  };
   const failed = {
     requestId: "r1",
     runId: "run_1",
@@ -7095,7 +7110,7 @@ it("keeps one waiting row through retries and counts them without a timer", () =
   expect(row()).toBe(first);
   expect(row()?.getAttribute("aria-label")).toBe("Retrying #2");
   expect(row()?.querySelector(".ohb-flip-roll")?.textContent).toBe("12");
-  // Hidden progress puts the wait back to Thinking, timed from the chain's start.
+  // Hidden progress puts the wait back to Thinking, on the turn's own clock.
   act(() => {
     fake.store.replaceSnapshot(
       {
@@ -7248,7 +7263,7 @@ it("thinks through a step retry after partial text and hides the replaced attemp
       3,
     );
   });
-  expect(row()).toBeNull();
+  expect(row()?.getAttribute("aria-label")).toBe("Replying");
   expect(app.container.textContent).toContain("The full answer");
   expect(app.container.textContent).not.toContain("Half an answer");
 });

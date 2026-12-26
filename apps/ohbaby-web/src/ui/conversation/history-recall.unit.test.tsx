@@ -10,12 +10,9 @@ import type {
 } from "ohbaby-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversationStream } from "./ConversationStream.js";
-import {
-  activeRecallCount,
-  RECALL_HOLD_MS,
-  recallLabel,
-} from "./ExecutionProgress.js";
-import { filterTodoToolMessages } from "./MessageRow.js";
+import { STATUS_HOLD_MS, recallLabel } from "./ExecutionProgress.js";
+import { filterTodoToolMessages } from "./message-parts.js";
+import { projectRunStatus } from "./run-status.js";
 import { projectRunProcesses } from "./run-process.js";
 
 (
@@ -104,6 +101,7 @@ function harness(): {
   container: HTMLDivElement;
   render: (patch: Partial<StreamProps>) => void;
   slots: () => HTMLElement[];
+  label: () => string | null | undefined;
   close: () => void;
 } {
   const container = document.createElement("div");
@@ -134,6 +132,8 @@ function harness(): {
     slots: (): HTMLElement[] => [
       ...container.querySelectorAll<HTMLElement>(".ohb-thinking"),
     ],
+    label: (): string | null | undefined =>
+      container.querySelector(".ohb-thinking")?.getAttribute("aria-label"),
     close: (): void => {
       act(() => {
         root.unmount();
@@ -170,7 +170,6 @@ describe("W1 history recall in the activity slot", () => {
       });
       const [slot] = h.slots();
       expect(h.slots()).toHaveLength(1);
-      expect(slot.textContent).toBe("Recalling 1 session memory");
       expect(slot.getAttribute("aria-label")).toBe(
         "Recalling 1 session memory",
       );
@@ -192,22 +191,25 @@ describe("W2 parallel recalls", () => {
   it("counts every call still out and drops one as its result lands", () => {
     const calls = [recall("h1"), recall("h2"), recall("h3", "pending")];
     h.render({ messages: [user, step("step", calls)] });
-    expect(h.slots()[0]?.textContent).toBe("Recalling 3 session memories");
+    expect(h.label()).toBe("Recalling 3 session memories");
     h.render({
       messages: [user, step("step", [...calls, recalled("h2")])],
     });
     expect(h.slots()).toHaveLength(1);
-    expect(h.slots()[0]?.textContent).toBe("Recalling 2 session memories");
+    expect(h.label()).toBe("Recalling 2 session memories");
   });
 
   it("only counts the active run's latest step", () => {
     expect(
-      activeRecallCount(running, [
-        user,
-        step("earlier", [recall("old")]),
-        step("latest", [recall("h1"), text("done")]),
-      ]),
-    ).toBe(1);
+      projectRunStatus({
+        run: running,
+        messages: [
+          user,
+          step("earlier", [recall("old")]),
+          step("latest", [recall("h1"), text("done")]),
+        ],
+      }),
+    ).toEqual({ count: 1, kind: "recalling" });
   });
 });
 
@@ -217,12 +219,12 @@ describe("W3 ended and orphaned recalls", () => {
     ["failed", [recall("h1", "failed"), recalled("h1")]],
     ["failed without a result", [recall("h1", "failed")]],
     ["interrupted", [recall("h1", "running", { endReason: "interrupted" })]],
-  ] as const)("leaves the slot once the call %s", (_, parts) => {
+  ] as const)("goes back to Thinking once the call %s", (_, parts) => {
     h.render({ messages: [user, step("step", parts)] });
     act(() => {
-      vi.advanceTimersByTime(RECALL_HOLD_MS);
+      vi.advanceTimersByTime(STATUS_HOLD_MS);
     });
-    expect(h.slots()).toHaveLength(0);
+    expect(h.label()).toBe("Thinking");
     expect(h.container.querySelector('[data-message-id="step"]')).toBeNull();
     expect(h.container.querySelector(".ohb-tool-panel")).toBeNull();
     expect(h.container.textContent).not.toContain(SECRET_QUERY);
@@ -282,23 +284,26 @@ describe("W3 ended and orphaned recalls", () => {
     expect(h.slots()).toHaveLength(0);
     // A live run whose own latest step has no recall.
     h.render({ messages: [user, orphan, step("live", [text("Working.")])] });
-    expect(h.slots()).toHaveLength(0);
+    expect(h.label()).toBe("Replying");
     expect(h.container.textContent).not.toContain("Recalling");
     // A run that has an outcome is over, whatever its status says.
     expect(
-      activeRecallCount({ ...running, outcome: "interrupted" }, [
-        user,
-        step("step", [recall("h1")]),
-      ]),
-    ).toBe(0);
+      projectRunStatus({
+        run: { ...running, outcome: "interrupted" },
+        messages: [user, step("step", [recall("h1")])],
+      }),
+    ).toBeUndefined();
     expect(
-      activeRecallCount(undefined, [user, step("step", [recall("h1")])]),
-    ).toBe(0);
+      projectRunStatus({
+        run: undefined,
+        messages: [user, step("step", [recall("h1")])],
+      }),
+    ).toBeUndefined();
   });
 });
 
 describe("W4 no blink between recall and the next request", () => {
-  it("holds the finished recall briefly, then clears", () => {
+  it("holds the finished recall briefly, then thinks on", () => {
     h.render({ messages: [user, step("step", [recall("h1"), recall("h2")])] });
     h.render({
       messages: [
@@ -312,32 +317,33 @@ describe("W4 no blink between recall and the next request", () => {
       ],
     });
     expect(h.slots()).toHaveLength(1);
-    expect(h.slots()[0]?.textContent).toBe("Recalling 2 session memories");
+    expect(h.label()).toBe("Recalling 2 session memories");
     act(() => {
-      vi.advanceTimersByTime(RECALL_HOLD_MS - 1);
+      vi.advanceTimersByTime(STATUS_HOLD_MS - 1);
     });
-    expect(h.slots()).toHaveLength(1);
+    expect(h.label()).toBe("Recalling 2 session memories");
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(h.slots()).toHaveLength(0);
+    expect(h.slots()).toHaveLength(1);
+    expect(h.label()).toBe("Thinking");
   });
 
-  it("hands over to Thinking at once, in the same single row", () => {
+  it("hands over to the next request in the same single row", () => {
     const done = step("step", [recall("h1", "completed"), recalled("h1")]);
     h.render({ messages: [user, step("step", [recall("h1")])] });
     h.render({
       messages: [user, done, step("next", [], { status: "streaming" })],
       activeRun: { ...running, modelActivity: requesting("next") },
     });
-    expect(h.slots()).toHaveLength(1);
-    expect(h.slots()[0]?.getAttribute("aria-label")).toBe("Thinking");
-    expect(h.container.textContent).not.toContain("Recalling");
+    const [slot] = h.slots();
+    expect(h.label()).toBe("Recalling 1 session memory");
     act(() => {
-      vi.advanceTimersByTime(RECALL_HOLD_MS);
+      vi.advanceTimersByTime(STATUS_HOLD_MS);
     });
-    expect(h.slots()).toHaveLength(1);
-    expect(h.slots()[0]?.getAttribute("aria-label")).toBe("Thinking");
+    expect(h.slots()).toEqual([slot]);
+    expect(h.label()).toBe("Thinking");
+    expect(h.container.textContent).not.toContain("Recalling");
   });
 
   it("keeps the unfiltered array when nothing is hidden", () => {

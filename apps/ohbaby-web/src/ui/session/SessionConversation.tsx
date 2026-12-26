@@ -31,7 +31,11 @@ import {
   delegationNotStarted,
   isDelegationCall,
 } from "./DelegationRow.js";
-import { isConnectionAbnormal, type ViewModel } from "./selectors.js";
+import {
+  isConnectionAbnormal,
+  isRunCompacting,
+  type ViewModel,
+} from "./selectors.js";
 import { selectPromptProjection } from "./prompt-projection.js";
 import type { SearchReading } from "./use-search-location.js";
 import type { useSessionInteractions } from "./useSessionInteractions.js";
@@ -230,7 +234,10 @@ export function SessionConversation(props: {
               !interactions.subagentState.list?.waiting
             }
             reasoningByMessageId={page ? {} : view.reasoningByMessageId}
-            compacting={!page && props.compacting}
+            compacting={
+              !page &&
+              (props.compacting || isRunCompacting(view.snapshot?.status))
+            }
             compactNotice={page ? undefined : props.compactNotice}
             followToken={props.followToken}
             onAskInSideChat={props.onAskInSideChat}

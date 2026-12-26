@@ -4,6 +4,7 @@ import type { UiMessagePart, UiToolCall, UiToolResult } from "ohbaby-sdk";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toolLabel } from "./tool-kinds.js";
 import { DurationSampleContext } from "./use-execution-duration.js";
 import { OrphanToolResultCard, pairToolParts, ToolCard } from "./tool-card.js";
 
@@ -94,7 +95,7 @@ describe("pairToolParts", () => {
 });
 
 describe("ToolCard", () => {
-  it("animates only real executing and freezes the execution duration at logical end", () => {
+  it("says what a call is doing or did, and freezes its duration at logical end", () => {
     const execution = {
       phase: "executing" as const,
       phaseStartedAt: 1000,
@@ -102,9 +103,10 @@ describe("ToolCard", () => {
       executionStartedAt: 1000,
     };
     const app = mountCard(toolCall({ execution }), undefined);
-    expect(
-      app.container.querySelector(".ohb-tool-executing")?.textContent,
-    ).toBe("bash");
+    const name = (): Element | null =>
+      app.container.querySelector(".ohb-tool-name");
+    expect(name()?.textContent).toBe("Running");
+    expect(name()?.getAttribute("title")).toBe("bash");
     renderCard(
       app.root,
       toolCall({
@@ -117,7 +119,6 @@ describe("ToolCard", () => {
       }),
       undefined,
     );
-    expect(app.container.querySelector(".ohb-tool-executing")).toBeNull();
     expect(app.container.querySelector(".ohb-tool-duration")).toBeNull();
     act(() => {
       app.container.querySelector("button")?.click();
@@ -137,7 +138,7 @@ describe("ToolCard", () => {
       }),
       undefined,
     );
-    expect(app.container.querySelector(".ohb-tool-executing")).toBeNull();
+    expect(name()?.textContent).toBe("Ran");
     expect(
       app.container.querySelector(".ohb-tool-duration")?.textContent,
     ).toContain("1m 1s");
@@ -205,7 +206,7 @@ describe("ToolCard", () => {
       output: "stderr text",
     });
 
-    expect(app.container.textContent).toContain("bash");
+    expect(app.container.textContent).toContain("Ran");
     expect(app.container.textContent).toContain("sleep 10");
     expect(app.container.textContent).not.toContain("failed");
     expect(app.container.textContent).not.toContain("stderr text");
@@ -376,7 +377,7 @@ describe("ToolCard", () => {
       ).toContain("ohb-tool-red");
       expect(
         app.container.querySelector("button")?.getAttribute("aria-label"),
-      ).toBe(`${name} · error`);
+      ).toBe(`${toolLabel(name, false)} · error`);
       act(() => app.container.querySelector("button")?.click());
       expect(app.container.textContent).toContain("fetch failed");
       expect(app.container.textContent).toContain("partial output");
@@ -528,9 +529,8 @@ it("reports an invalid clock once per anchor and never invents an active duratio
     };
     draw();
     draw();
-    expect(app.container.querySelector(".ohb-tool-duration")?.textContent).toBe(
-      "0s",
-    );
+    // Under a second is not worth a number.
+    expect(app.container.querySelector(".ohb-tool-duration")).toBeNull();
     expect(diagnostic).toHaveBeenCalledTimes(1);
     expect(String(diagnostic.mock.calls[0][0])).toContain("duration-clock");
   } finally {
