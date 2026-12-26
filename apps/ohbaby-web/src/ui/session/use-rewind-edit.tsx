@@ -54,6 +54,7 @@ export function useRewindEdit(options: {
   readonly client: UiBackendClient;
   readonly sessionId: string | undefined;
   readonly workingDirectory?: string;
+  readonly prepareSend: () => Promise<boolean>;
   /** A Send stops this running task first. */
   readonly running: boolean;
   /** The rewind went through; `joint` when files were rewound with it. */
@@ -69,7 +70,9 @@ export function useRewindEdit(options: {
     signal: AbortSignal,
   ) => Promise<EditSendResult>;
   readonly dialog: ReactNode;
+  readonly sending: boolean;
 } {
+  const [sendingSession, setSendingSession] = useState<string>();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [remote, setRemote] = useState<NoticeItem | null>(null);
   const dismiss = useCallback(() => {
@@ -98,13 +101,16 @@ export function useRewindEdit(options: {
       input: EditedPrompt,
       signal: AbortSignal,
     ): Promise<EditSendResult> => {
-      const { client, sessionId } = latest.current;
+      const { client, sessionId, prepareSend } = latest.current;
       if (sessionId === undefined) return { status: "cancelled" };
       const ticket = ++tickets.current;
+      setSendingSession(sessionId);
       setRemote(null);
       // A newer edit or another chat supersedes this one.
       const superseded = (): boolean =>
-        tickets.current !== ticket || latest.current.sessionId !== sessionId;
+        tickets.current !== ticket ||
+        latest.current.sessionId !== sessionId ||
+        latest.current.client !== client;
       // A late answer belongs to a closed editor, another message or chat.
       const stale = (): boolean => signal.aborted || superseded();
       const ask = (
@@ -128,6 +134,7 @@ export function useRewindEdit(options: {
       const text = composeSkillText(input.skill, input.text);
       let notice: string | undefined;
       try {
+        if (!(await prepareSend()) || stale()) return { status: "cancelled" };
         for (let round = 0; ; round += 1) {
           const preview = client.previewRewind
             ? await client.previewRewind({ sessionId, promptId })
@@ -143,6 +150,9 @@ export function useRewindEdit(options: {
             // The files that needed asking are gone; a new Send previews again.
             return { status: "failed", error: notice };
           }
+          // Recheck availability after the preview or file confirmation.
+          if (!(await latest.current.prepareSend()) || stale())
+            return { status: "cancelled" };
           const running = latest.current.running;
           try {
             const result = await client.rewindSession({
@@ -192,7 +202,10 @@ export function useRewindEdit(options: {
                 : sessionActionErrorText("edit", error),
             };
       } finally {
-        if (tickets.current === ticket) setDialog(null);
+        if (tickets.current === ticket) {
+          setDialog(null);
+          setSendingSession(undefined);
+        }
       }
     },
     [],
@@ -200,6 +213,8 @@ export function useRewindEdit(options: {
 
   return {
     send,
+    sending:
+      sendingSession !== undefined && sendingSession === options.sessionId,
     dialog: dialog ? (
       <RewindFilesDialog
         key={dialog.round}

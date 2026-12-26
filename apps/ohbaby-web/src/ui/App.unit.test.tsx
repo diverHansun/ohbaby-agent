@@ -8221,36 +8221,128 @@ it.each(["user-stop", "service-shutdown"])(
   },
 );
 
-it.each(["success", "failure", "session-change"])(
-  "waits for an in-flight model choice before sending (%s)",
-  async (outcome) => {
+it.each([
+  ...["success", "failure", "session-change"].flatMap((outcome) =>
+    ["prompt", "edit", "effort", "effort-then-model"].map((kind) => ({
+      outcome,
+      kind,
+    })),
+  ),
+  { outcome: "reopened", kind: "effort-then-model" },
+])(
+  "waits for the selection before sending $kind ($outcome)",
+  async ({ outcome, kind }) => {
     const snapshot = snapshotWithStatus({ kind: "idle" });
-    const fake = createFakeRuntime({ snapshot });
+    const fake = createFakeRuntime({
+      snapshot:
+        kind === "prompt"
+          ? snapshot
+          : {
+              ...snapshot,
+              sessions: [
+                {
+                  ...snapshot.sessions[0],
+                  messages: [
+                    {
+                      role: "user",
+                      id: "message_projected",
+                      createdAt: timestamp,
+                      parts: [{ type: "text", text: "edit this" }],
+                    },
+                  ],
+                },
+              ],
+              prompts: [
+                promptSubmission({
+                  status: "interrupted",
+                  text: "edit this",
+                  runId: "stopped",
+                }),
+              ],
+            },
+    });
+    const preview =
+      deferred<
+        Awaited<ReturnType<NonNullable<UiBackendClient["previewRewind"]>>>
+      >();
+    fake.client.previewRewind = vi.fn(() => preview.promise);
+    vi.mocked(fake.client.rewindSession).mockResolvedValue({
+      sessionId: "session_1",
+      restoredText: "edit this",
+    });
     const saved =
       deferred<Awaited<ReturnType<UiBackendClient["updateSessionModel"]>>>();
     vi.mocked(fake.client.updateSessionModel).mockReturnValue(saved.promise);
+    if (kind.startsWith("effort")) {
+      vi.mocked(fake.client.getCurrentModel).mockResolvedValue({
+        id: "test-model",
+        source: "default",
+        ...AUTO_LIMITS,
+        provider: "p",
+        model: "m",
+        baseUrl: "https://p",
+        interfaceProvider: "openai-compatible",
+        reasoning: {
+          status: "identified",
+          mode: "effort",
+          supportsDisabled: false,
+          efforts: ["low", "high"],
+          default: { enabled: true, effort: "high" },
+        },
+      });
+      vi.mocked(fake.client.updateSessionReasoning).mockReturnValue(
+        saved.promise,
+      );
+    }
     const app = mountApp(fake.runtime);
     await flushTimers();
-    const trigger =
-      app.container.querySelector<HTMLButtonElement>(".ohb-model-button");
-    if (!trigger) throw new Error("Expected model button");
-    await act(async () => {
-      trigger.click();
-      await Promise.resolve();
-    });
-    const choice = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        ".ohb-model-menu-list [role='menuitem']",
-      ),
-    ].find((row) => row.getAttribute("aria-current") !== "true");
-    if (!choice) throw new Error("Expected alternate model");
-    await act(async () => {
-      choice.click();
-      await Promise.resolve();
-    });
-    await setTextareaValue(app.container, "use the newly selected model");
-    await pressTextareaKey(app.container, "Enter");
-    expect.soft(fake.submitPromptAccepted).not.toHaveBeenCalled();
+    if (kind !== "prompt")
+      act(() =>
+        app.container
+          .querySelector<HTMLButtonElement>('[aria-label="Edit"]')
+          ?.click(),
+      );
+    if (kind.startsWith("effort")) {
+      await pickEffort(app.container, "low");
+    }
+    if (outcome === "reopened") {
+      // The earlier effort save still belongs to the previous visit.
+      await act(async () => {
+        await fake.runtime.openDraft();
+        await fake.runtime.openSession("session_1");
+      });
+    }
+    if (kind !== "effort") {
+      openModelMenu(app.container);
+      const choice = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          ".ohb-model-menu-list [role='menuitem']",
+        ),
+      ].find((row) => row.getAttribute("aria-current") !== "true");
+      if (!choice) throw new Error("Expected alternate model");
+      await act(async () => {
+        choice.click();
+        await Promise.resolve();
+      });
+    }
+    const submission =
+      kind === "prompt" ? fake.submitPromptAccepted : fake.client.rewindSession;
+    if (kind === "prompt") {
+      await setTextareaValue(app.container, "use the newly selected model");
+      await pressTextareaKey(app.container, "Enter");
+    } else {
+      const editor = app.container.querySelector<HTMLTextAreaElement>(
+        ".ohb-message-editor textarea",
+      );
+      if (!editor) throw new Error("Missing editor");
+      act(() => {
+        editor.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+      });
+      await flushTimers();
+    }
+    expect.soft(submission).not.toHaveBeenCalled();
     if (outcome === "session-change")
       await act(async () => fake.runtime.openDraft());
     await act(async () => {
@@ -8263,11 +8355,49 @@ it.each(["success", "failure", "session-change"])(
       await Promise.resolve();
     });
     await flushTimers();
-    if (outcome === "success")
-      expect(fake.submitPromptAccepted).toHaveBeenCalledTimes(1);
-    else expect(fake.submitPromptAccepted).not.toHaveBeenCalled();
+    if (outcome === "reopened") {
+      expect(fake.client.previewRewind).not.toHaveBeenCalled();
+      expect(
+        app.container.querySelector<HTMLTextAreaElement>(
+          ".ohb-message-editor textarea",
+        )?.value,
+      ).toBe("edit this");
+    }
+    if (kind !== "prompt" && outcome === "success") {
+      expect(fake.client.previewRewind).toHaveBeenCalledTimes(1);
+      const button =
+        app.container.querySelector<HTMLButtonElement>(".ohb-model-button");
+      expect(button?.disabled).toBe(true);
+      expect(document.querySelector(".ohb-model-menu")).toBeNull();
+      await act(async () => {
+        preview.resolve({
+          changedFileCount: 0,
+          planHash: "0".repeat(64),
+          conflicts: [],
+          unavailable: [],
+        });
+        await Promise.resolve();
+      });
+      expect(button?.disabled).toBe(false);
+    }
+    if (outcome === "success") expect(submission).toHaveBeenCalledTimes(1);
+    else expect(submission).not.toHaveBeenCalled();
+    if (outcome === "failure" && kind !== "prompt") {
+      expect(
+        app.container.querySelector(".ohb-message-editor [role=alert]")
+          ?.textContent,
+      ).toContain("model save failed");
+      if (kind === "effort-then-model")
+        expect(fake.client.updateSessionModel).not.toHaveBeenCalled();
+    }
     if (outcome === "failure")
-      expect(textareaValue(app.container)).toBe("use the newly selected model");
+      expect(
+        kind === "prompt"
+          ? textareaValue(app.container)
+          : app.container.querySelector<HTMLTextAreaElement>(
+              ".ohb-message-editor textarea",
+            )?.value,
+      ).toBe(kind === "prompt" ? "use the newly selected model" : "edit this");
   },
 );
 

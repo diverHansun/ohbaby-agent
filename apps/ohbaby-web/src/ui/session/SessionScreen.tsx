@@ -56,6 +56,13 @@ import { useStopRequest } from "./use-stop-request.js";
 import { useRewindEdit } from "./use-rewind-edit.js";
 import { useUndoRevert } from "./use-undo-revert.js";
 
+type SelectionSave = ReturnType<UiBackendClient["updateSessionModel"]>;
+export interface PendingModelSave {
+  readonly selection: number;
+  readonly result: SelectionSave;
+  readonly includesModel: boolean;
+}
+
 /** An editor opened before another window took the chat keeps its text. */
 function refuseEdit(): Promise<EditSendResult> {
   return Promise.resolve({ status: "failed", error: SESSION_OCCUPIED_MESSAGE });
@@ -67,6 +74,7 @@ function refuseEdit(): Promise<EditSendResult> {
  * folder picker) lives in `ui/shell`.
  */
 export function SessionScreen({
+  modelSaves,
   client,
   runtime,
   workspaceControl,
@@ -80,6 +88,7 @@ export function SessionScreen({
   onFork,
 }: {
   readonly runtime: OhbabyWebRuntime;
+  readonly modelSaves: Map<string, PendingModelSave>;
   readonly location?: SearchLocation;
   readonly clearLocation?: () => void;
   readonly client: UiBackendClient;
@@ -220,33 +229,83 @@ export function SessionScreen({
 
   const activeSessionId = view.composer.activeSessionId;
   const recovered = storeSnapshot.recoveredDraft;
-  const modelSave = useRef<{
-    client: UiBackendClient;
-    sessionId: string;
-    result: ReturnType<UiBackendClient["updateSessionModel"]>;
-  } | null>(null);
+  // Model and effort are saved separately but both affect the next send.
+  // Serialize writes for this chat so a model switch sees the latest effort.
+  const saveSelection = useCallback(
+    async (
+      sessionId: string,
+      kind: "model" | "effort",
+      write: () => SelectionSave,
+    ): SelectionSave => {
+      const previous = modelSaves.get(sessionId);
+      const result = previous ? previous.result.then(write) : write();
+      const saving = {
+        // A second choice must not hide a write started before navigation.
+        selection: previous?.selection ?? runtime.getSelectionGeneration(),
+        result,
+        includesModel: kind === "model" || previous?.includesModel === true,
+      };
+      modelSaves.set(sessionId, saving);
+      try {
+        return await result;
+      } finally {
+        if (modelSaves.get(sessionId) === saving) modelSaves.delete(sessionId);
+      }
+    },
+    [modelSaves, runtime],
+  );
   const selectModel = useCallback(
     async (id: string): Promise<void> => {
       if (activeSessionId === undefined) {
         setDraftModel(id);
         return;
       }
-      const saving = {
-        client,
-        sessionId: activeSessionId,
-        result: client.updateSessionModel({
+      await saveSelection(activeSessionId, "model", () =>
+        client.updateSessionModel({
           sessionId: activeSessionId,
           modelEntryId: id,
         }),
-      };
-      modelSave.current = saving;
-      try {
+      );
+    },
+    [activeSessionId, client, saveSelection],
+  );
+  const prepareSend = useCallback(
+    async (includesEffort = false): Promise<boolean> => {
+      if (modelMissing) {
+        onOpenModelSettings(inDraft);
+        return false;
+      }
+      if (activeSessionId === undefined) return true;
+      const selection = runtime.getSelectionGeneration();
+      for (;;) {
+        const saving = modelSaves.get(activeSessionId);
+        if (!saving) return true;
+        // On returning to a chat the newly mounted menu may still show the
+        // old value. Keep the draft instead of sending under a hidden choice.
+        if (saving.selection !== selection) {
+          setActionError(t("client.changedDevice"));
+          return false;
+        }
+        // The main composer can send its effort directly. Rewind relies on
+        // the saved session preference, so it always waits for the write.
+        if (includesEffort && !saving.includesModel) return true;
         await saving.result;
-      } finally {
-        if (modelSave.current === saving) modelSave.current = null;
+        if (
+          runtime.client !== client ||
+          runtime.getSelectionGeneration() !== selection
+        )
+          return false;
       }
     },
-    [activeSessionId, client],
+    [
+      modelMissing,
+      modelSaves,
+      onOpenModelSettings,
+      inDraft,
+      runtime,
+      client,
+      activeSessionId,
+    ],
   );
   // A choice deleted since it was made falls back to the default, so the
   // draft sends nothing and the server picks the default as well.
@@ -260,41 +319,17 @@ export function SessionScreen({
       images?: Parameters<typeof submitText>[4],
     ): ReturnType<typeof submitText> => {
       const command = text.startsWith("/") && !images?.length;
-      if (modelMissing && !command) {
-        onOpenModelSettings(inDraft);
-        return false;
-      }
-      const saving = modelSave.current;
-      if (
-        !command &&
-        saving?.client === client &&
-        saving.sessionId === activeSessionId
-      ) {
-        const selection = runtime.getSelectionGeneration();
+      if (!command) {
         try {
-          await saving.result;
+          if (!(await prepareSend(reasoning !== undefined))) return false;
         } catch {
-          // The menu reports the save error; returning false restores the draft.
+          // The menu reports the error. Returning false restores the draft.
           return false;
         }
-        if (
-          runtime.client !== client ||
-          runtime.getSelectionGeneration() !== selection
-        )
-          return false;
       }
       return submitText(text, clientRequestId, reasoning, draftEntryId, images);
     },
-    [
-      modelMissing,
-      onOpenModelSettings,
-      inDraft,
-      submitText,
-      draftEntryId,
-      client,
-      activeSessionId,
-      runtime,
-    ],
+    [prepareSend, submitText, draftEntryId],
   );
 
   // Editing a message: the server stops the chat, rewinds to that message and
@@ -336,6 +371,7 @@ export function SessionScreen({
   const rewindEdit = useRewindEdit({
     client,
     sessionId: editSessionId,
+    prepareSend,
     workingDirectory: view.activeSession?.workingDirectory,
     running: view.composer.isRunning,
     onRewound,
@@ -630,6 +666,11 @@ export function SessionScreen({
       >
         <Composer
           client={client}
+          saveReasoning={(input) =>
+            saveSelection(input.sessionId, "effort", () =>
+              client.updateSessionReasoning(input),
+            )
+          }
           compact={!chatLayout}
           draftScopeKey={draftScopeKey}
           onEditRevision={overlays.trackComposerRevision}
@@ -657,7 +698,7 @@ export function SessionScreen({
               onSelect={selectModel}
               fallbackLabel={view.header.modelLabel}
               missing={modelMissing}
-              disabled={approvalDialogVisible || occupied}
+              disabled={approvalDialogVisible || occupied || rewindEdit.sending}
               onManage={() => {
                 onOpenModelSettings(false);
               }}

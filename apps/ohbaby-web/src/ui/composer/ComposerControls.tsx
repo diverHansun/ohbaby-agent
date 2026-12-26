@@ -16,6 +16,7 @@ import {
  */
 export function ComposerControls(props: {
   readonly client: ReasoningClient;
+  readonly saveReasoning?: ReasoningClient["updateSessionReasoning"];
   readonly session: UiSession | null;
   /** The settings entry this chat's next turn uses, once the list loads. */
   readonly modelEntry?: UiSettingsModel;
@@ -42,6 +43,7 @@ export function ComposerControls(props: {
     props.session,
     props.onReasoningChange,
     props.modelEntry,
+    props.saveReasoning,
   );
   return (
     <div className="ohb-composer-bar">

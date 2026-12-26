@@ -464,6 +464,7 @@ describe("improve-3 sidebar actions", () => {
     act(() => {
       root.render(
         <SessionScreen
+          modelSaves={new Map()}
           runtime={runtime}
           client={client}
           location={{

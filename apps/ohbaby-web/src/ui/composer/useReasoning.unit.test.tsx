@@ -177,3 +177,19 @@ it("offers only levels and saves just the effort when Thinking is on (T14)", asy
     reasoning: { effort: "low" },
   });
 });
+
+it("restores the last saved effort when the next choice fails before the session echo", async () => {
+  const backend = client({ ...effortView, efforts: ["low", "medium", "high"] });
+  vi.mocked(backend.updateSessionReasoning)
+    .mockResolvedValueOnce({ ...session, reasoning: { effort: "medium" } })
+    .mockRejectedValueOnce(new Error("effort rejected"));
+  const read = await mount(backend, session);
+  const state = read();
+  if (state.kind !== "choice") throw new Error("Missing effort menu");
+  await act(async () => {
+    state.select("medium");
+    state.select("high");
+    await Promise.resolve();
+  });
+  expect(read()).toMatchObject({ value: "medium", error: "effort rejected" });
+});

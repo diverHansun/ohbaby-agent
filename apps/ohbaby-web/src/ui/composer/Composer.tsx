@@ -115,6 +115,7 @@ export function Composer(props: {
     | "subscribeEvents"
     | "updateSessionReasoning"
   >;
+  readonly saveReasoning?: UiBackendClient["updateSessionReasoning"];
   readonly compact?: boolean;
   readonly unconsumedSteers?: readonly UiUnconsumedSteer[];
   readonly draftScopeKey: string;
@@ -625,6 +626,7 @@ export function Composer(props: {
             <ComposerControls
               client={props.client}
               session={props.activeSession}
+              saveReasoning={props.saveReasoning}
               permissionControl={props.permissionControl}
               modelControl={props.modelControl}
               modelEntry={props.modelEntry}

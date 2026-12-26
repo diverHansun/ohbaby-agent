@@ -54,6 +54,8 @@ export function useReasoning(
   session: UiSession | null,
   onChange: (reasoning: UiReasoningConfig | undefined) => void,
   entry?: UiSettingsModel,
+  saveReasoning: ReasoningClient["updateSessionReasoning"] = (input) =>
+    client.updateSessionReasoning(input),
 ): ReasoningState {
   const sessionId = session?.id;
   const entryId = entry?.id;
@@ -82,6 +84,7 @@ export function useReasoning(
   const [preference, setPreference] = useState<UiReasoningConfig | undefined>(
     session?.reasoning,
   );
+  const savedPreference = useRef(session?.reasoning);
   const [error, setError] = useState<string>();
   const viewGeneration = useRef(0);
   useEffect(() => {
@@ -105,7 +108,6 @@ export function useReasoning(
       onChange(undefined);
     }
   }, [view, preference, onChange]);
-  const pending = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     const local = localPreference.current;
     if (
@@ -115,6 +117,7 @@ export function useReasoning(
     )
       return;
     localPreference.current = undefined;
+    savedPreference.current = session?.reasoning;
     setPreference(session?.reasoning);
   }, [client, session?.id, session?.reasoning]);
   // A chat rereads when it switches entry, or when the list reloads that
@@ -161,24 +164,29 @@ export function useReasoning(
     if (!session) return;
     const sessionId = session.id;
     const generation = viewGeneration.current;
-    pending.current = pending.current
-      .catch(() => undefined)
-      .then(() => client.updateSessionReasoning({ sessionId, reasoning }))
+    void saveReasoning({ sessionId, reasoning })
       .then((saved) => {
-        if (
-          viewGeneration.current === generation &&
-          localPreference.current === local
-        ) {
+        if (viewGeneration.current !== generation) return;
+        // A later choice may fail before the session stream echoes this one.
+        savedPreference.current = saved.reasoning;
+        if (localPreference.current === local) {
           // PATCH and session events travel independently. Keep the local
           // selection until the session stream echoes it, even after this ack.
           setPreference(saved.reasoning);
         }
       })
       .catch((failure: unknown) => {
-        if (viewGeneration.current === generation)
+        if (
+          viewGeneration.current === generation &&
+          localPreference.current === local
+        ) {
+          localPreference.current = undefined;
+          setPreference(savedPreference.current);
+          onChange(undefined);
           setError(
             failure instanceof Error ? failure.message : String(failure),
           );
+        }
       });
   };
   // The entry's saved switch counts during detection and for drafts, where

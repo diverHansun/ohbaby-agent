@@ -39,6 +39,7 @@ it("offers Undo revert in a chat left empty by a first-turn rewind (rewind files
   await act(async () => {
     root?.render(
       <SessionScreen
+        modelSaves={new Map()}
         runtime={runtime}
         client={client}
         onOpenModelSettings={vi.fn()}

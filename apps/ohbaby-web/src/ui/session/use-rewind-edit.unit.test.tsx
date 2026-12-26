@@ -78,6 +78,7 @@ function conflictError(code: string): Error {
 }
 
 interface Fixture {
+  readonly prepareSend: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
   readonly previewRewind: ReturnType<typeof vi.fn>;
   readonly rewindSession: ReturnType<typeof vi.fn>;
   readonly onRewound: ReturnType<typeof vi.fn>;
@@ -94,6 +95,7 @@ function fixture(
     { sessionId: "session", restoredText: "question a" },
   ],
 ): Fixture {
+  const prepareSend = vi.fn(() => Promise.resolve(true));
   const previewQueue = [...previews];
   const rewindQueue = [...rewinds];
   // The last answer repeats once the queue runs out.
@@ -114,6 +116,7 @@ function fixture(
   }): ReactElement {
     const edit = useRewindEdit({
       client,
+      prepareSend,
       sessionId: props.sessionId,
       workingDirectory: "/work",
       running: props.running,
@@ -155,7 +158,7 @@ function fixture(
     });
   };
   render();
-  return { previewRewind, rewindSession, onRewound, render };
+  return { prepareSend, previewRewind, rewindSession, onRewound, render };
 }
 
 async function flush(): Promise<void> {
@@ -261,6 +264,22 @@ describe("Edit Send with a file preview (rewind files W1–W6)", () => {
       );
     },
   );
+
+  it("keeps the draft and files if a choice fails while confirming a rewind", async () => {
+    const f = fixture([preview({ changedFileCount: 1 })]);
+    openEditor();
+    await pressEnter();
+    act(() => {
+      checkbox().click();
+    });
+    f.prepareSend.mockRejectedValueOnce(new Error("selection failed"));
+    await clickDialog("Confirm");
+    expect(f.rewindSession).not.toHaveBeenCalled();
+    expect(textarea().value).toBe("question blue");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "selection failed",
+    );
+  });
 
   it("resends a remote-only edit without offering file restoration and reports the final write status", async () => {
     const f = fixture(

@@ -19,7 +19,10 @@ import { visibleConversationMessages } from "../conversation/ConversationStream.
 import { DraftFallback } from "../session/DraftFallback.js";
 import { selectViewModel } from "../session/selectors.js";
 import type { SearchLocation } from "../session/use-search-location.js";
-import { SessionScreen } from "../session/SessionScreen.js";
+import {
+  SessionScreen,
+  type PendingModelSave,
+} from "../session/SessionScreen.js";
 import { downloadTextFile } from "../shared/download-file.js";
 import { readableError, sessionOpenError } from "../shared/error-text.js";
 import { type NoticeItem, NoticeStack } from "../shared/Notice.js";
@@ -113,6 +116,9 @@ export function AppController(props: {
   const client = runtime.client;
   const [searchOpen, setSearchOpen] = useState(false);
   const [location, setLocation] = useState<SearchLocation>();
+  // Navigating between workspaces can unmount SessionScreen while a PATCH
+  // is still in flight. Only pending writes need to outlive the screen.
+  const [modelSaves] = useState(() => new Map<string, PendingModelSave>());
   const searchTicket = useRef(0);
   const openingSession = useRef<number>(undefined);
   const clearLocation = useCallback(() => {
@@ -885,6 +891,7 @@ export function AppController(props: {
               main={
                 client ? (
                   <SessionScreen
+                    modelSaves={modelSaves}
                     location={location}
                     clearLocation={clearLocation}
                     client={client}

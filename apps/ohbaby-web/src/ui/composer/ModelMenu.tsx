@@ -74,6 +74,13 @@ export function ModelMenu(props: {
     if (echoed) setPending(null);
   }, [echoed]);
 
+  useLayoutEffect(() => {
+    if (props.disabled) {
+      setAnchor(null);
+      setLevel("models");
+    }
+  }, [props.disabled]);
+
   const complete =
     models?.models.filter((model) => model.configurationComplete) ?? [];
   const shown = resolveModelEntry(models, selectedId);
@@ -88,7 +95,9 @@ export function ModelMenu(props: {
       ? reasoning.options.find((option) => option.value === reasoning.value)
       : undefined;
   const effort =
-    reasoning.kind === "choice" && reasoning.value !== ""
+    (!pending || echoed) &&
+    reasoning.kind === "choice" &&
+    reasoning.value !== ""
       ? (effortOption?.label ?? reasoning.value)
       : undefined;
   const effortError = reasoning.kind === "choice" ? reasoning.error : undefined;
