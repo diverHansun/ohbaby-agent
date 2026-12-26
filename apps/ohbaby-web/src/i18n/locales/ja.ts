@@ -93,8 +93,6 @@ export const ja = {
     "Prompt の結果が不明です。再送信する前に受信確認を照会してください",
   "client.unsynced": "セッションが同期されていません",
   "client.unverified": "実行中の正確なタスクが確認されていません",
-  "client.webClosed":
-    "Web アクセスが閉じられました。再接続するには ohbaby serve を実行してください。",
 
   "commands.active": "進行中",
   "commands.activeTime": "実行時間",

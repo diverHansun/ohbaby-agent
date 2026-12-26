@@ -81,7 +81,6 @@ export const zhHant = {
   "client.unknown": "Prompt 結果未知；請先查詢其回執再重新提交",
   "client.unsynced": "工作階段未同步",
   "client.unverified": "尚未驗證目前確切執行的任務",
-  "client.webClosed": "Web 存取已關閉。請執行 ohbaby serve 重新連線。",
 
   "commands.active": "進行中",
   "commands.activeTime": "執行時間",

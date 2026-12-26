@@ -96,8 +96,6 @@ export const ptBR = {
     "O resultado do Prompt é desconhecido; consulte o recibo antes de enviar novamente",
   "client.unsynced": "A sessão não está sincronizada",
   "client.unverified": "A tarefa exata em execução não foi verificada",
-  "client.webClosed":
-    "Acesso web fechado. Execute ohbaby serve para reconectar.",
 
   "commands.active": "Ativo",
   "commands.activeTime": "Tempo ativo",

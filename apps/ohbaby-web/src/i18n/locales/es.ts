@@ -100,8 +100,6 @@ export const es = {
     "El resultado del Prompt es desconocido; consulta su acuse antes de volver a enviar",
   "client.unsynced": "La sesión no está sincronizada",
   "client.unverified": "No se ha verificado la tarea exacta en ejecución",
-  "client.webClosed":
-    "Acceso web cerrado. Ejecuta ohbaby serve para volver a conectarte.",
 
   "commands.active": "Activo",
   "commands.activeTime": "Tiempo activo",

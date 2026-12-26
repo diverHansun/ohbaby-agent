@@ -103,8 +103,6 @@ export const de = {
     "Das Prompt-Ergebnis ist unbekannt; frage die Quittung ab, bevor du erneut sendest",
   "client.unsynced": "Sitzung ist nicht synchronisiert",
   "client.unverified": "Die genau ausgeführte Aufgabe wurde nicht verifiziert",
-  "client.webClosed":
-    "Webzugriff geschlossen. Führe ohbaby serve aus, um dich erneut zu verbinden.",
 
   "commands.active": "Aktiv",
   "commands.activeTime": "Laufzeit",

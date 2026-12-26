@@ -101,18 +101,6 @@ describe("connection outage notice", () => {
     await sync.close();
   });
 
-  it("does not show a retry notice after the service closes Web access", async () => {
-    const { store, sync, transport } = connection();
-    await sync.connect();
-    transport().onConnectionState?.("live");
-    transport().onConnectionState?.("reconnecting");
-    transport().onConnectionState?.("disconnected");
-    vi.advanceTimersByTime(CONNECTION_LOST_AFTER_MS);
-    expect(store.getSnapshot().connectionState).toBe("disconnected");
-    expect(store.getSnapshot().connectionNotice).toBeNull();
-    await sync.close();
-  });
-
   it("leaves a brief drop to the header", async () => {
     const { store, sync, transport } = connection();
     await sync.connect();

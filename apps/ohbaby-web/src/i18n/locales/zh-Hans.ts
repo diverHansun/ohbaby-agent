@@ -80,7 +80,6 @@ export const zhHans = {
   "client.unknown": "Prompt 结果未知；请先查询其回执再重新提交",
   "client.unsynced": "会话未同步",
   "client.unverified": "尚未验证当前确切运行的任务",
-  "client.webClosed": "Web 访问已关闭。请运行 ohbaby serve 重新连接。",
 
   "commands.active": "进行中",
   "commands.activeTime": "运行时间",

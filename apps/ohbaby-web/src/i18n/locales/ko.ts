@@ -89,8 +89,6 @@ export const ko = {
     "Prompt 결과를 알 수 없습니다. 다시 제출하기 전에 수신 확인을 조회하세요",
   "client.unsynced": "세션이 동기화되지 않았습니다",
   "client.unverified": "실행 중인 정확한 작업이 확인되지 않았습니다",
-  "client.webClosed":
-    "웹 액세스가 닫혔습니다. 다시 연결하려면 ohbaby serve를 실행하세요.",
 
   "commands.active": "진행 중",
   "commands.activeTime": "실행 시간",

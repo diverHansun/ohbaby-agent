@@ -85,7 +85,6 @@ export const en = {
     "Prompt result is unknown; query its receipt before submitting again",
   "client.unsynced": "Session is not synchronized",
   "client.unverified": "The exact running task has not been verified",
-  "client.webClosed": "Web access closed. Run ohbaby serve to reconnect.",
 
   "commands.active": "Active",
   "commands.activeTime": "Active time",

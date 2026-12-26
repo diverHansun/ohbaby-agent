@@ -1,4 +1,3 @@
-import { t } from "../../i18n/index.js";
 import type { ConnectionState, WebSseEvent } from "./wire.js";
 import { parseFilesSseEvent, requestDirectoryHeaders } from "ohbaby-sdk";
 
@@ -60,13 +59,6 @@ export class DaemonEventsRejectedError extends Error {
   constructor(readonly status: 401 | 409) {
     super(`Daemon SSE failed with HTTP ${String(status)}`);
     this.name = "DaemonEventsRejectedError";
-  }
-}
-
-/** The foreground command closed Web access. Retrying or reloading cannot reopen it. */
-class WebAccessClosedError extends Error {
-  constructor() {
-    super(t("client.webClosed"));
   }
 }
 
@@ -253,11 +245,6 @@ export class FetchDaemonEventStream implements DaemonEventStream {
         reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof WebAccessClosedError) {
-          callbacks.onConnectionState?.("disconnected");
-          ready.reject(error);
-          return;
-        }
         if (outcome.woken) continue;
         const cause: unknown = attempt.signal.aborted
           ? attempt.signal.reason
@@ -314,7 +301,6 @@ export class FetchDaemonEventStream implements DaemonEventStream {
         signal,
       },
     );
-    if (response.status === 403) throw new WebAccessClosedError();
     if (response.status === 401 || response.status === 409) {
       throw new DaemonEventsRejectedError(response.status);
     }
@@ -416,7 +402,6 @@ export class FetchDaemonEventStream implements DaemonEventStream {
     ready: { resolve(): void },
     onFrame: (event?: WebSseEvent) => void,
   ): Promise<void> {
-    if (rawFrame === ": ohbaby-disconnect") throw new WebAccessClosedError();
     if (rawFrame === ": heartbeat") {
       onFrame();
       return;

@@ -416,10 +416,6 @@ export class ClientSync {
   private trackOutage(): void {
     if (this.closedValue) return;
     const snapshot = this.store.getSnapshot();
-    if (snapshot.connectionState === "disconnected") {
-      this.endOutage();
-      return;
-    }
     if (snapshot.connectionNotice === "restarted") return;
     // The transport flag flips before the store hears about a drop.
     if (this.transportLive && snapshot.connectionState === "live") {
