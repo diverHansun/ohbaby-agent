@@ -276,7 +276,7 @@ describe("message copy buttons", () => {
     expect(copyButtonsIn(view).has("old-answer")).toBe(true);
   });
 
-  it("labels a subagent wake-up turn and copies its final answer (T7)", async () => {
+  it("shows a subagent wake-up like any turn and copies its final answer (T7)", async () => {
     const wake: UiRun = {
       id: "wake",
       sessionId: "session",
@@ -308,7 +308,8 @@ describe("message copy buttons", () => {
       false,
       [wake],
     );
-    expect(view.textContent).toContain("Subagent update · Total 4s");
+    expect(view.textContent).toContain("Total 4s");
+    expect(view.textContent).not.toMatch(/subagent update/i);
     const buttons = copyButtonsIn(view);
     expect([...buttons.keys()]).toEqual(["user-run", "answer", "wake-answer"]);
     const persistent = view.querySelector(".ohb-message-actions.is-persistent");

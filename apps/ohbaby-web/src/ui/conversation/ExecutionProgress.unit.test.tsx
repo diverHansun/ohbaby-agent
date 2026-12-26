@@ -7,7 +7,7 @@ import type { TurnTiming } from "./run-process.js";
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
-it("shows the result and total, labels non-user turns, and never times a recovered closure", () => {
+it("shows the result and total, and never times a recovered closure", () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   const timing: TurnTiming = {
@@ -24,13 +24,10 @@ it("shows the result and total, labels non-user turns, and never times a recover
     expect(container.textContent).toBe("interrupted · Total 2s");
     act(() => {
       root.render(
-        <PromptDuration
-          timing={{ ...timing, status: "succeeded" }}
-          label="Subagent update"
-        />,
+        <PromptDuration timing={{ ...timing, status: "succeeded" }} />,
       );
     });
-    expect(container.textContent).toBe("Subagent update · Total 2s");
+    expect(container.textContent).toBe("Total 2s");
     act(() => {
       root.render(
         <PromptDuration

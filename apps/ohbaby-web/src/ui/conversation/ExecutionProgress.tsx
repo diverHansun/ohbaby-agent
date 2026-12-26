@@ -177,15 +177,13 @@ function FlipNumber({ value }: { readonly value: number }): ReactElement {
 /**
  * A turn's end line: total time and, unless it succeeded, how it ended. The
  * name predates turns by run; it now serves any turn, with or without a prompt
- * (turn-projection 00 P12). `label` names what started a non-user turn.
+ * (turn-projection 00 P12).
  */
 export function PromptDuration({
   timing,
-  label: origin,
   disclosure,
 }: {
   readonly timing: TurnTiming;
-  readonly label?: string;
   readonly disclosure?: {
     readonly open: boolean;
     readonly controls: string;
@@ -203,10 +201,9 @@ export function PromptDuration({
     timing.status === undefined || timing.status === "succeeded"
       ? ""
       : `${terminalStatus(timing.status)} · `;
-  const result = timing.recovered
+  const label = timing.recovered
     ? `${terminalStatus(timing.status ?? "ended")} · ${t("conversation.recovered")}`
     : status + t("conversation.total", { duration: duration ?? "—" });
-  const label = origin ? `${origin} · ${result}` : result;
   return disclosure ? (
     <div className="ohb-run-header">
       <button

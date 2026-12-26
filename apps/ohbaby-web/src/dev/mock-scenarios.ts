@@ -11,6 +11,7 @@ import type {
 import type { WorkspaceSnapshot } from "../api/daemon/wire.js";
 import { markdownMessages } from "./mock-markdown.js";
 import { recallStep } from "./mock-recall.js";
+import { wakeTurnChat, type WakeTurnStage } from "./mock-wake-turns.js";
 import { skillMessages, skillPrompts } from "./mock-skill-messages.js";
 
 /**
@@ -1179,6 +1180,43 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
     model: null,
     sessions: typicalSessions(),
   }),
+  /** Three background tasks report back in turn; one wake-up may fail. */
+  ...Object.fromEntries(
+    (["done", "failed"] as const).map((stage: WakeTurnStage) => [
+      `wake-${stage}`,
+      (): MockScenario => {
+        const chat = wakeTurnChat(stage);
+        return {
+          snapshot: {
+            ...base,
+            activeSessionId: "wake_session",
+            sessions: [
+              session(
+                "wake_session",
+                "跑测试、类型检查和构建",
+                1,
+                chat.messages,
+              ),
+              ...history,
+            ],
+            runs: chat.runs,
+            prompts: chat.prompts,
+          },
+          workspace,
+          model,
+          sessions: byRecency([
+            globalRow(
+              "wake_session",
+              "跑测试、类型检查和构建",
+              1,
+              agentWorkspace,
+            ),
+            ...typicalSessions(),
+          ]),
+        };
+      },
+    ]),
+  ),
   /** Every Markdown element; `&stream=1` replays a second answer (mock-markdown). */
   "skill-messages": () => ({
     snapshot: {

@@ -126,7 +126,7 @@
 | 消息 | 表现 |
 |---|---|
 | `runtimeInputKind` 为 `background-task-result` | 不渲染（和 `subagent-result`、`subagent-status` 同样处理） |
-| 被它唤醒的那一轮的助手回复 | 照常渲染；上方没有用户气泡。轮次末尾沿用 SDK 已有的小标签 `Background task update`，和子代理唤醒的 `Subagent update` 一致 |
+| 被它唤醒的那一轮的助手回复 | 照常渲染；上方没有用户气泡。耗时行和普通轮次一样，不加来源标签（2026-12-26 去掉了 `Background task update`，子代理唤醒的 `Subagent update` 同样去掉） |
 | 该轮的运行过程（工具调用折叠组） | 照常渲染 |
 
 权限相关状态：单角色，不适用（见 01 §1.3）。

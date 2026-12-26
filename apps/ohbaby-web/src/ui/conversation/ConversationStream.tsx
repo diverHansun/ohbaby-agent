@@ -394,8 +394,13 @@ export function ConversationStream(props: {
   // A failed turn's reason closes the turn, after its last message.
   const errorAfter = new Map<string, RunProcess[]>();
   const failedRunIds = new Set<string>();
+  let previousAnchor: string | undefined;
+  const leadingProcesses: RunProcess[] = [];
   for (const process of processes) {
-    const anchor = process.answerId ?? process.afterId;
+    // A turn that failed before writing anything follows the turn before it.
+    const anchor = process.answerId ?? process.afterId ?? previousAnchor;
+    if (anchor) previousAnchor = anchor;
+    else leadingProcesses.push(process);
     if (anchor) {
       const map = process.answerId ? beforeAnswer : terminalAfter;
       map.set(anchor, [...(map.get(anchor) ?? []), process]);
@@ -810,13 +815,6 @@ export function ConversationStream(props: {
       <PromptDuration
         key={process.runId}
         timing={process.timing}
-        label={
-          process.trigger === "subagent"
-            ? t("conversation.subagentUpdate")
-            : process.trigger === "background-task"
-              ? t("conversation.taskUpdate")
-              : undefined
-        }
         disclosure={
           process.foldable
             ? {
@@ -1367,12 +1365,10 @@ export function ConversationStream(props: {
             <PromptProjectionRow key={`prompt:${item.row.id}`} row={item.row} />
           ),
         )}
-        {processes
-          .filter((process) => !process.answerId && !process.afterId)
-          .flatMap((process) => [
-            renderDuration(process),
-            renderTurnError(process),
-          ])}
+        {leadingProcesses.flatMap((process) => [
+          renderDuration(process),
+          renderTurnError(process),
+        ])}
         {undoRevert && !undoAnswerId && !undoAfterId ? undoRow() : null}
         {props.commandNotices}
         <div className="ohb-visually-hidden" role="status">
