@@ -561,6 +561,26 @@ describe("fullscreen review probes", () => {
     }
   });
 
+  it("clamps each wheel step but requests history once per input chunk", async () => {
+    const onNearTop = vi.fn();
+    const h = await harness({
+      text: "LATEST",
+      history: historyItems(30),
+      onNearTop,
+    });
+    try {
+      await h.press(SHIFT_HOME);
+      const before = screen(h.term);
+      onNearTop.mockClear();
+      await h.press("\x1b[<64;3;2M".repeat(4) + "\x1b[<65;3;2M");
+      expect(onNearTop).toHaveBeenCalledTimes(1);
+      expect(screen(h.term)[0]).toBe(before[2]);
+    } finally {
+      await h.close();
+      h.term.dispose();
+    }
+  });
+
   it("does not redraw every message for each scrolled row", async () => {
     let renders = 0;
     function Probe(): null {

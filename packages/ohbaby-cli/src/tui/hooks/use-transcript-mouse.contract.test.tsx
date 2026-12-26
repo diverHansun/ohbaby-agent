@@ -55,7 +55,7 @@ it("observes Ink reads without stealing keys, routes split wheel reports, ignore
   }: {
     readonly enabled?: boolean;
   }): ReactElement => {
-    useTranscriptMouse((event) => wheels.push(event), enabled);
+    useTranscriptMouse((events) => wheels.push(...events), enabled);
     useInput((text) => keys.push(text));
     usePaste((text) => pastes.push(text));
     return <Text>content</Text>;

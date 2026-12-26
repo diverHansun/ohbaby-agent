@@ -172,6 +172,10 @@ describe("fullscreen scrolling input bursts", () => {
       h.input.push("\u001b[<64;3;2M".repeat(3) + "\u001b[<65;3;2M".repeat(2));
       await h.drain();
       expect(h.firstRow()).toBe(before - 2);
+      // Extra downward steps at the bottom must not cancel a later reversal.
+      h.input.push("\u001b[<65;3;2M".repeat(4) + "\u001b[<64;3;2M".repeat(2));
+      await h.drain();
+      expect(h.firstRow()).toBe(before - 4);
     } finally {
       await h.close();
     }
@@ -220,6 +224,9 @@ describe("fullscreen scrolling input bursts", () => {
       h.input.push("\u001b[<64;3;19M");
       await h.drain();
       expect(h.firstRow()).toBe(before);
+      h.input.push("\u001b[<64;3;2M\u001b[<64;3;19M");
+      await h.drain();
+      expect(h.firstRow()).toBe(before - 2);
     } finally {
       await h.close();
     }

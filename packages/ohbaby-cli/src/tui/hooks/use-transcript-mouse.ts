@@ -97,7 +97,7 @@ export function createTranscriptMouseParser(): {
  * mouse events never become prompt text.
  */
 export function useTranscriptMouse(
-  onWheel: (event: TranscriptMouseWheel) => void,
+  onWheel: (events: readonly TranscriptMouseWheel[]) => void,
   enabled = true,
 ): void {
   const { stdin, setRawMode, isRawModeSupported } = useStdin();
@@ -119,7 +119,8 @@ export function useTranscriptMouse(
           : Buffer.isBuffer(chunk)
             ? chunk.toString("utf8")
             : "";
-      for (const event of parser.push(text)) handleWheel(event);
+      const events = parser.push(text);
+      if (events.length) handleWheel(events);
     };
     setRawMode(true);
     stdin.on("data", handleData);

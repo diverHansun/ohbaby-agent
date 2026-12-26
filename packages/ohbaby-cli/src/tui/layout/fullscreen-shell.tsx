@@ -94,22 +94,17 @@ export function FullscreenShell({
       }
     }
   };
-  const selectPosition = (next: number): void => {
-    anchorTo(next);
+  const scrollTo = (next: number, nearTop: boolean): void => {
+    if (next < end) anchorTo(next);
+    else anchor.current = null;
     setPosition(next >= end ? null : next);
+    if (nearTop) onNearTop?.();
   };
-  const scrollTo = (next: number, up: boolean): void => {
-    selectPosition(next);
-    if (up && next <= viewport.height) onNearTop?.();
-  };
-  const scroll = (delta: number): void => {
-    scrollTo(
-      Math.max(0, Math.min(end, (positionRef.current ?? end) + delta)),
-      delta < 0,
-    );
-  };
+  const clamp = (row: number): number => Math.max(0, Math.min(end, row));
   const page: TranscriptPager = (direction) => {
-    scroll(direction * Math.max(1, viewport.height - 1));
+    const delta = direction * Math.max(1, viewport.height - 1);
+    const next = clamp((positionRef.current ?? end) + delta);
+    scrollTo(next, direction < 0 && next <= viewport.height);
   };
   useLayoutEffect(() => {
     if (pageRef) pageRef.current = scrollEnabled ? page : null;
@@ -154,9 +149,17 @@ export function FullscreenShell({
     },
     { isActive: scrollEnabled },
   );
-  useTranscriptMouse(({ delta, y }) => {
-    if (scrollEnabled && (!priorityDock || y < viewport.height))
-      scroll(delta * 2);
+  useTranscriptMouse((events) => {
+    if (!scrollEnabled) return;
+    // Preserve reversals at either edge, but measure anchors only once per read.
+    let next: number | undefined;
+    let nearTop = false;
+    for (const { delta, y } of events) {
+      if (priorityDock && y >= viewport.height) continue;
+      next = clamp((next ?? positionRef.current ?? end) + delta * 2);
+      if (delta < 0 && next <= viewport.height) nearTop = true;
+    }
+    if (next !== undefined) scrollTo(next, nearTop);
   });
   // Every message reads this window. Moving it a screen at a time keeps one
   // scrolled row from redrawing them all. A shorter document can pull hidden
