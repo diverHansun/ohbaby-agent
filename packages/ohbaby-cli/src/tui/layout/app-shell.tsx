@@ -5,13 +5,19 @@ import {
   useStdout,
   type DOMElement,
 } from "ink";
-import { useMemo, useRef, type ReactElement, type ReactNode } from "react";
+import {
+  useMemo,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   LayoutProvider,
   LiveTailRefContext,
   TodoPanelRefContext,
 } from "./context.js";
-import { FullscreenShell } from "./fullscreen-shell.js";
+import { FullscreenShell, type TranscriptPager } from "./fullscreen-shell.js";
 import { computeLayoutMetrics } from "./metrics.js";
 
 export function AppShell({
@@ -21,6 +27,8 @@ export function AppShell({
   priorityDock = false,
   identity,
   scrollEnabled = true,
+  pageRef,
+  onNearTop,
 }: {
   readonly children: ReactNode;
   readonly output?: ReactNode;
@@ -28,6 +36,10 @@ export function AppShell({
   readonly priorityDock?: boolean;
   readonly identity?: string;
   readonly scrollEnabled?: boolean;
+  /** Filled by the fullscreen shell; null while there is nothing to page. */
+  readonly pageRef?: RefObject<TranscriptPager | null>;
+  /** The reader scrolled up to where earlier messages should be ready. */
+  readonly onNearTop?: () => void;
 }): ReactElement {
   if (fullscreen)
     return (
@@ -36,6 +48,8 @@ export function AppShell({
         output={output}
         identity={identity}
         scrollEnabled={scrollEnabled}
+        pageRef={pageRef}
+        onNearTop={onNearTop}
       >
         {children}
       </FullscreenShell>

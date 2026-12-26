@@ -16,6 +16,7 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   LayoutProvider,
@@ -27,6 +28,9 @@ import {
 import { computeLayoutMetrics } from "./metrics.js";
 import { useTranscriptMouse } from "../hooks/use-transcript-mouse.js";
 
+/** Turns the transcript one screen up (-1) or down (1). */
+export type TranscriptPager = (direction: -1 | 1) => void;
+
 /** One screen owner; the complete document scrolls independently of the dock. */
 export function FullscreenShell({
   output,
@@ -34,12 +38,16 @@ export function FullscreenShell({
   children,
   identity,
   scrollEnabled,
+  pageRef,
+  onNearTop,
 }: {
   readonly output: ReactNode;
   readonly priorityDock: boolean;
   readonly children: ReactNode;
   readonly identity?: string;
   readonly scrollEnabled: boolean;
+  readonly pageRef?: RefObject<TranscriptPager | null>;
+  readonly onNearTop?: () => void;
 }): ReactElement {
   const anchors = useRef(new Map<string, DOMElement>());
   const anchor = useRef<{ id: string; row: number } | null>(null);
@@ -68,7 +76,7 @@ export function FullscreenShell({
   }, [identity, setPosition]);
   const end = Math.max(0, document.height - viewport.height);
   const offset = position === null ? end : Math.min(position, end);
-  const selectPosition = (next: number): void => {
+  const anchorTo = (next: number): void => {
     anchor.current = null;
     let nearest = -1;
     for (const [id, node] of anchors.current) {
@@ -81,22 +89,52 @@ export function FullscreenShell({
         };
       }
     }
+  };
+  const selectPosition = (next: number): void => {
+    anchorTo(next);
     setPosition(next >= end ? null : next);
   };
+  const scrollTo = (next: number, up: boolean): void => {
+    selectPosition(next);
+    if (up && next <= viewport.height) onNearTop?.();
+  };
   const scroll = (delta: number): void => {
-    selectPosition(
+    scrollTo(
       Math.max(0, Math.min(end, (positionRef.current ?? end) + delta)),
+      delta < 0,
     );
   };
+  const page: TranscriptPager = (direction) => {
+    scroll(direction * Math.max(1, viewport.height - 1));
+  };
+  useLayoutEffect(() => {
+    if (pageRef) pageRef.current = scrollEnabled ? page : null;
+  });
   // A document row alone is not an identity: prepending history and reflowing
   // earlier messages must keep the reader attached to the same message.
+  const documentRows = useRef(0);
   useLayoutEffect(() => {
+    // Measured now: the box metrics above still describe the last layout.
+    const rows = documentRef.current
+      ? measureElement(documentRef.current).height
+      : 0;
+    const added = rows - documentRows.current;
+    documentRows.current = rows;
     const target = anchor.current;
-    const node = target && anchors.current.get(target.id);
-    if (positionRef.current === null || !target || !node) return;
+    if (positionRef.current === null || !target) return;
+    const last = Math.max(0, rows - viewport.height);
+    const node = anchors.current.get(target.id);
+    if (!node) {
+      // Earlier messages joined the group being read and it goes by a new
+      // identity. What came after it moved down by the rows added above.
+      const next = Math.max(0, Math.min(last, positionRef.current + added));
+      anchorTo(next);
+      setPosition(next);
+      return;
+    }
     const box = measureElement(node);
     const next = Math.min(
-      end,
+      last,
       box.y + Math.min(target.row, Math.max(0, box.height - 1)),
     );
     if (next !== positionRef.current) setPosition(next);
@@ -105,9 +143,8 @@ export function FullscreenShell({
     (_value, key) => {
       // Ctrl+B/F/Y paging was removed with its hint (TUI background tasks T11).
       if (!key.shift) return;
-      if (key.pageUp || key.pageDown)
-        scroll((key.pageDown ? 1 : -1) * Math.max(1, viewport.height - 1));
-      else if (key.home) selectPosition(0);
+      if (key.pageUp || key.pageDown) page(key.pageDown ? 1 : -1);
+      else if (key.home) scrollTo(0, true);
       else if (key.end) setPosition(null);
     },
     { isActive: scrollEnabled },
@@ -116,9 +153,18 @@ export function FullscreenShell({
     if (scrollEnabled && (!priorityDock || y < viewport.height))
       scroll(delta * 2);
   });
+  // Every message reads this window. Moving it a screen at a time keeps one
+  // scrolled row from redrawing them all. A shorter document can pull hidden
+  // messages into view without moving the window, so that also renews it.
+  const lastHeight = useRef(0);
+  const shrinks = useRef(0);
+  if (document.height < lastHeight.current) shrinks.current += 1;
+  lastHeight.current = document.height;
+  const screen = Math.max(1, viewport.height);
+  const windowTop = Math.floor(offset / screen) * screen;
   const transcriptWindow = useMemo(
-    () => ({ top: offset, height: viewport.height }),
-    [offset, viewport.height],
+    () => ({ top: windowTop, height: viewport.height }),
+    [windowTop, viewport.height, shrinks.current],
   );
   const height = Math.max(1, layout.rows - 1);
   const minimumDocumentRows = priorityDock

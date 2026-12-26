@@ -76,7 +76,7 @@ export interface PromptProps {
   readonly unconsumedSteers?: readonly UiUnconsumedSteer[];
   readonly onQueueModeChange?: (active: boolean) => void;
   readonly submitPrompt?: SubmitPrompt;
-  readonly onLoadHistory?: () => void;
+  readonly onPage?: (direction: -1 | 1) => void;
   readonly activeSessionId: string | null;
   readonly activeRunId?: string;
   readonly pendingReasoning?: PendingReasoningSelection | null;
@@ -128,7 +128,7 @@ export function Prompt({
   unconsumedSteers = [],
   onQueueModeChange,
   submitPrompt,
-  onLoadHistory,
+  onPage,
   pendingReasoning,
   pendingModelEntryId = null,
   catalog,
@@ -1096,8 +1096,7 @@ export function Prompt({
           value,
           false,
         );
-        if (navigation && navigation.type !== "load-history")
-          applyEditor(navigation);
+        if (navigation && navigation.type !== "page") applyEditor(navigation);
         return;
       }
       if (currentQueuedEdit) renewQueuedEditLease();
@@ -1141,7 +1140,7 @@ export function Prompt({
 
       const navigation = editorNavigation(editorRef.current, key, value);
       if (navigation) {
-        if (navigation.type === "load-history") onLoadHistory?.();
+        if (navigation.type === "page") onPage?.(navigation.direction);
         else applyEditor(navigation);
         return;
       }

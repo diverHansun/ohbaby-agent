@@ -103,7 +103,8 @@ export function createTuiSessionRecovery(options: {
   readonly client: CoreAPI;
   readonly store: TuiStore;
   readonly onChange?: (state: TuiRecoveryState) => void;
-  readonly onHistory?: () => void;
+  /** The transcript was rebuilt, or `earlier` messages were put before it. */
+  readonly onHistory?: (earlier: boolean) => void;
   readonly onModelInvalidated?: () => void;
   readonly pending?: readonly PendingTuiPrompt[];
   readonly savePending?: (pending: readonly PendingTuiPrompt[]) => void;
@@ -298,7 +299,7 @@ export function createTuiSessionRecovery(options: {
         store.installSessionView(next.view, older, resetTranscript);
         if (resetTranscript) {
           resetTranscript = false;
-          options.onHistory?.();
+          options.onHistory?.(false);
         }
         if (scope && !scope.runtimeEpoch)
           scope = { ...scope, runtimeEpoch: next.view.version.runtimeEpoch };
@@ -754,7 +755,7 @@ export function createTuiSessionRecovery(options: {
           older,
           true,
         );
-        options.onHistory?.();
+        options.onHistory?.(true);
       } catch (error) {
         if (isConnected() && generation === selection)
           publish({ error: `History unavailable: ${String(error)}` });

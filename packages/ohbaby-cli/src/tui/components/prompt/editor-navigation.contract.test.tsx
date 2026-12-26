@@ -13,11 +13,11 @@ const PGDN = "\u001b[6~";
 function prompt(): {
   readonly app: ReturnType<typeof render>;
   readonly submit: ReturnType<typeof vi.fn>;
-  readonly loadHistory: ReturnType<typeof vi.fn>;
+  readonly page: ReturnType<typeof vi.fn>;
   readonly press: (keys: readonly string[]) => Promise<void>;
 } {
   const submit = vi.fn().mockResolvedValue({ sessionId: "s" });
-  const loadHistory = vi.fn();
+  const page = vi.fn();
   // SAFETY: the prompt only needs this CoreAPI method in these input scenarios.
   const client = { submitPromptAccepted: submit } as unknown as CoreAPI;
   const app = render(
@@ -27,7 +27,7 @@ function prompt(): {
         catalog={null}
         disabled={false}
         client={client}
-        onLoadHistory={loadHistory}
+        onPage={page}
       />
     </LayoutProvider>,
   );
@@ -37,27 +37,27 @@ function prompt(): {
       await tick();
     }
   };
-  return { app, submit, loadHistory, press };
+  return { app, submit, page, press };
 }
 
 describe("prompt cursor navigation through real Ink input", () => {
-  it("maps single-line PgUp/PgDn to start/end without replaying history", async () => {
-    const { app, submit, loadHistory, press } = prompt();
+  it("maps single-line PgUp/PgDn to start/end, and pages when empty", async () => {
+    const { app, submit, page, press } = prompt();
     try {
       await tick();
       await press(["middle", PGUP, PGUP, "A", PGDN, "Z", "\r"]);
       expect(submit).toHaveBeenCalledWith("AmiddleZ", expect.anything());
-      expect(loadHistory).not.toHaveBeenCalled();
-      // Session history still has an entry point when the input is empty.
-      await press([PGUP]);
-      expect(loadHistory).toHaveBeenCalledTimes(1);
+      expect(page).not.toHaveBeenCalled();
+      // With nothing typed the same keys turn the transcript's pages.
+      await press([PGUP, PGDN]);
+      expect(page.mock.calls).toEqual([[-1], [1]]);
     } finally {
       app.unmount();
     }
   });
 
   it("switches logical lines with PgUp/PgDn and retains the desired cell column", async () => {
-    const { app, submit, loadHistory, press } = prompt();
+    const { app, submit, page, press } = prompt();
     try {
       await tick();
       await press(["ab\ncdef\nuvwxyz", PGUP, PGUP, PGDN, "!", PGDN, "#", "\r"]);
@@ -65,7 +65,7 @@ describe("prompt cursor navigation through real Ink input", () => {
         "ab\ncdef!\nuvwxy#z",
         expect.anything(),
       );
-      expect(loadHistory).not.toHaveBeenCalled();
+      expect(page).not.toHaveBeenCalled();
     } finally {
       app.unmount();
     }

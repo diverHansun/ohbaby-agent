@@ -111,7 +111,7 @@ export const MessageRow = memo(function MessageRow({
     geometry &&
     valid &&
     (geometry.y + geometry.height < window.top - window.height ||
-      geometry.y > window.top + window.height * 2),
+      geometry.y > window.top + window.height * 3),
   );
   useLayoutEffect(() => {
     if (!anchorId || !window || !element.current || valid) return;

@@ -5,7 +5,9 @@ import {
   type EditorState,
 } from "./editor-reducer.js";
 
-export type EditorNavigation = EditorAction | { readonly type: "load-history" };
+export type EditorNavigation =
+  | EditorAction
+  | { readonly type: "page"; readonly direction: -1 | 1 };
 
 /** Called only after dialogs, queue selection and slash completion own their keys. */
 export function editorNavigation(
@@ -16,12 +18,10 @@ export function editorNavigation(
 ): EditorNavigation | undefined {
   const first = state.cursor.row === 0;
   const last = state.cursor.row === state.lines.length - 1;
-  if (key.pageUp) {
-    // Never replace the transcript while moving around a non-empty draft.
-    if (allowHistory && editorText(state) === "")
-      return { type: "load-history" };
-    return { type: first ? "move-home" : "move-up" };
-  }
+  // With nothing to move around in, paging belongs to the transcript.
+  if ((key.pageUp || key.pageDown) && allowHistory && editorText(state) === "")
+    return { type: "page", direction: key.pageUp ? -1 : 1 };
+  if (key.pageUp) return { type: first ? "move-home" : "move-up" };
   if (key.pageDown) return { type: last ? "move-end" : "move-down" };
   if (key.upArrow)
     return { type: first && allowHistory ? "history-up" : "move-up" };

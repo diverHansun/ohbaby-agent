@@ -72,6 +72,7 @@ import {
 } from "./components/prompt/index.js";
 import { TodoPanel } from "./components/todo-panel.js";
 import { AppShell } from "./layout/app-shell.js";
+import type { TranscriptPager } from "./layout/fullscreen-shell.js";
 import { formatFooterContextUsage } from "./render/usage.js";
 import { footerWorkspace } from "./components/prompt/footer.js";
 import { useFooterModel } from "./use-footer-model.js";
@@ -159,6 +160,9 @@ export function OhbabyTerminalApp({
   const contextNoticeSequenceRef = useRef(0);
   const diagnosticsNoticeSequenceRef = useRef(0);
   const recoveryRef = useRef<TuiSessionRecovery | null>(null);
+  const loadEarlier = useCallback((): void => {
+    void recoveryRef.current?.loadHistory();
+  }, []);
   const [recoveryState, setRecoveryState] = useState<TuiRecoveryState>({
     sync: { status: "idle", scope: null, attempts: 0 },
     control: null,
@@ -168,6 +172,7 @@ export function OhbabyTerminalApp({
   const didClearOnStartRef = useRef(false);
   const disposedRef = useRef(false);
   const [screenGeneration, setScreenGeneration] = useState(0);
+  const pageRef = useRef<TranscriptPager | null>(null);
   const submissionGenerationRef = useRef(0);
   const [submissionContextGeneration, setSubmissionContextGeneration] =
     useState(0);
@@ -1317,7 +1322,10 @@ export function OhbabyTerminalApp({
       savePending: (pending) => {
         pendingStorage.write(pending);
       },
-      onHistory: () => {
+      onHistory: (earlier) => {
+        // The fullscreen document takes earlier messages where they belong and
+        // keeps the reader's place; printed output has to be written again.
+        if (earlier && fullscreen) return;
         resetTranscriptSurface("switch-session", false);
       },
       onModelInvalidated: () => {
@@ -1375,6 +1383,7 @@ export function OhbabyTerminalApp({
     pendingPromptWorkspace,
     refreshOpenModels,
     exit,
+    fullscreen,
     loadCatalog,
     resetTranscriptSurface,
     setActiveCommandPanel,
@@ -1481,6 +1490,8 @@ export function OhbabyTerminalApp({
         scrollEnabled={
           !subagentBrowserOpen && !backgroundTasksOpen && sideChat === null
         }
+        pageRef={pageRef}
+        onNearTop={loadEarlier}
         output={
           <>
             {permissions.length === 0 && sideChat === null ? (
@@ -1770,8 +1781,9 @@ export function OhbabyTerminalApp({
               (activeSessionId === null ||
                 recoveryState.sync.status === "ready")
             }
-            onLoadHistory={() => {
-              void recoveryRef.current?.loadHistory();
+            onPage={(direction) => {
+              if (pageRef.current) pageRef.current(direction);
+              else if (direction < 0) loadEarlier();
             }}
             submitPrompt={submitPrompt}
             submissionContextGeneration={submissionContextGeneration}

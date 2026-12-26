@@ -14,13 +14,21 @@ import type {
   UiPermissionRequest,
   UiSessionTodoList,
 } from "ohbaby-sdk";
-import type { ReactElement, ReactNode } from "react";
+import {
+  createRef,
+  useContext,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TodoPanel } from "../components/todo-panel.js";
 import { TranscriptViewport } from "../components/transcript/transcript-viewport.js";
 import { createFrameCoalescingStdout } from "../terminal-output.js";
 import { ThemeProvider } from "../theme/index.js";
 import { AppShell } from "./app-shell.js";
+import { TranscriptWindowContext } from "./context.js";
+import type { TranscriptPager } from "./fullscreen-shell.js";
 import {
   advanceTranscriptCommit,
   type TranscriptItem,
@@ -83,6 +91,9 @@ interface SceneOptions {
   readonly priorityDock?: boolean;
   readonly toolsExpanded?: boolean;
   readonly liveMessage?: UiMessage | null;
+  readonly pageRef?: RefObject<TranscriptPager | null>;
+  readonly onNearTop?: () => void;
+  readonly probe?: ReactNode;
 }
 
 function scene({
@@ -94,6 +105,9 @@ function scene({
   priorityDock = Boolean(dock),
   toolsExpanded = false,
   liveMessage,
+  pageRef,
+  onNearTop,
+  probe,
 }: SceneOptions): ReactElement {
   const message: UiMessage = {
     id: "live_message",
@@ -116,33 +130,38 @@ function scene({
         fullscreen
         priorityDock={priorityDock}
         identity="test_session"
+        pageRef={pageRef}
+        onNearTop={onNearTop}
         output={
-          <TranscriptViewport
-            toolsExpanded={toolsExpanded}
-            committedItems={
-              complete
-                ? [
-                    ...history,
-                    {
-                      id: message.id,
-                      messageId: message.id,
-                      message,
-                      spacing: true,
-                    },
-                  ]
-                : history
-            }
-            liveMessage={
-              liveMessage === undefined
-                ? complete
-                  ? null
-                  : message
-                : liveMessage
-            }
-            commandNotices={[]}
-            notices={[]}
-            runtime={{ kind: "idle" }}
-          />
+          <>
+            {probe}
+            <TranscriptViewport
+              toolsExpanded={toolsExpanded}
+              committedItems={
+                complete
+                  ? [
+                      ...history,
+                      {
+                        id: message.id,
+                        messageId: message.id,
+                        message,
+                        spacing: true,
+                      },
+                    ]
+                  : history
+              }
+              liveMessage={
+                liveMessage === undefined
+                  ? complete
+                    ? null
+                    : message
+                  : liveMessage
+              }
+              commandNotices={[]}
+              notices={[]}
+              runtime={{ kind: "idle" }}
+            />
+          </>
         }
       >
         {dock ?? (
@@ -413,6 +432,97 @@ describe("fullscreen review probes", () => {
         history: [...historyItems(3, "PRE"), ...history],
       });
       expect(screen(h.term)).toEqual(previous);
+    } finally {
+      await h.close();
+      h.term.dispose();
+    }
+  });
+
+  it("keeps the place when the group being read takes in earlier messages", async () => {
+    const [first, ...rest] = historyItems(30);
+    const group = (id: string, from: number): TranscriptItem => ({
+      ...first,
+      id,
+      messageId: id,
+      message: {
+        ...first.message,
+        id,
+        parts: [
+          {
+            type: "text",
+            text: Array.from(
+              { length: 12 - from },
+              (_, index) => `STEP-${String(index + from).padStart(2, "0")}`,
+            ).join("\n"),
+          },
+        ],
+      },
+    });
+    const h = await harness({
+      text: "LATEST",
+      history: [group("late", 6), ...rest],
+    });
+    try {
+      await h.press(SHIFT_HOME);
+      await h.press("\u001b[<65;3;2M");
+      const reading = screen(h.term);
+      expect(reading.join("\n")).toContain("STEP-08");
+      expect(reading.join("\n")).not.toContain("STEP-07");
+      await h.update({
+        text: "LATEST",
+        history: [...historyItems(20, "PRE"), group("early", 0), ...rest],
+      });
+      expect(screen(h.term)).toEqual(reading);
+    } finally {
+      await h.close();
+      h.term.dispose();
+    }
+  });
+
+  it("asks for earlier messages near the top and turns pages on request", async () => {
+    const pageRef = createRef<TranscriptPager>();
+    const onNearTop = vi.fn();
+    const history = historyItems(60);
+    const h = await harness({ text: "LATEST", history, pageRef, onNearTop });
+    try {
+      pageRef.current?.(-1);
+      await h.press("");
+      expect(screen(h.term).join("\n")).not.toContain("LATEST");
+      expect(onNearTop).not.toHaveBeenCalled();
+      pageRef.current?.(1);
+      await h.press("");
+      expect(screen(h.term).join("\n")).toContain("LATEST");
+      await h.press(SHIFT_HOME);
+      expect(onNearTop).toHaveBeenCalledTimes(1);
+      // Going down from the top is not a request for what came earlier.
+      await h.press("\u001b[<65;3;2M");
+      expect(onNearTop).toHaveBeenCalledTimes(1);
+      await h.press("\u001b[<64;3;2M");
+      expect(onNearTop).toHaveBeenCalledTimes(2);
+    } finally {
+      await h.close();
+      h.term.dispose();
+    }
+  });
+
+  it("does not redraw every message for each scrolled row", async () => {
+    let renders = 0;
+    function Probe(): null {
+      useContext(TranscriptWindowContext);
+      renders += 1;
+      return null;
+    }
+    const h = await harness({
+      text: "LATEST",
+      history: historyItems(60),
+      probe: <Probe />,
+    });
+    try {
+      const before = screen(h.term);
+      renders = 0;
+      for (let step = 0; step < 5; step += 1) await h.press("\u001b[<64;3;2M");
+      expect(screen(h.term)).not.toEqual(before);
+      expect(renders).toBeLessThanOrEqual(1);
     } finally {
       await h.close();
       h.term.dispose();

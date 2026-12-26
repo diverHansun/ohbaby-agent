@@ -17,6 +17,7 @@ export const TranscriptAnchorContext = createContext<
   Map<string, DOMElement> | undefined
 >(undefined);
 
+/** What is on screen lies within two heights of `top`. */
 export const TranscriptWindowContext = createContext<
   { top: number; height: number } | undefined
 >(undefined);
