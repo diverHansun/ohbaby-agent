@@ -174,6 +174,7 @@ export function readRewindCut(
   requireIdle = false,
 ): {
   revision: number;
+  session: ReturnType<typeof readActiveMainSession>;
   target: PromptSubmissionRecord;
   prompts: PromptSubmissionRecord[];
   runIds: Set<string>;
@@ -233,6 +234,7 @@ export function readRewindCut(
   for (const prompt of prompts) if (prompt.runId) runIds.add(prompt.runId);
   return {
     revision: rewindState(db, sessionId).revision,
+    session,
     target,
     prompts,
     runIds,

@@ -5842,14 +5842,10 @@ describe("persistent conversation rewind", () => {
       await expect(
         client.rewindSession({ sessionId, promptId: draft.promptId }),
       ).rejects.toMatchObject({ code: "REWIND_TARGET_INVALID" });
-      const setModel = db.prepare(
+      // An unavailable historical model must not block editing this running turn.
+      db.prepare(
         "UPDATE prompt_submission SET model_entry_id=? WHERE prompt_id=?",
-      );
-      setModel.run("deleted-model", promptId);
-      await expect(
-        client.rewindSession({ sessionId, promptId, text: "wrong model" }),
-      ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
-      setModel.run("injected", promptId);
+      ).run("deleted-model", promptId);
       const setStatus = db.prepare(
         "UPDATE prompt_submission SET status=? WHERE prompt_id=?",
       );

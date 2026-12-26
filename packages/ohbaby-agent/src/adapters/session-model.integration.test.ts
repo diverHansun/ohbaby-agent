@@ -237,6 +237,129 @@ describe("session model integration", () => {
       closeDatabase();
     }
   });
+  it.each([
+    "completed",
+    "interrupted",
+    "deleted",
+    "fallback",
+    "unavailable",
+    "effort only",
+    "implicit",
+  ])(
+    "uses the chat model and effort for an edited turn (%s)",
+    async (scenario) => {
+      const models = ["a", "b"].map(
+        (id): ReturnType<typeof entry> => ({
+          ...entry(id),
+          reasoningCapabilities: {
+            mode: "effort",
+            wire: "openai",
+            supportsDisabled: true,
+            efforts: ["low", "high"],
+          },
+        }),
+      );
+      const configure = (entries: ReturnType<typeof entry>[]): Promise<void> =>
+        writeFile(
+          join(home, "model.json"),
+          JSON.stringify({
+            schemaVersion: 2,
+            activeProfileId: entries[0].id,
+            models: entries,
+          }),
+        );
+      await configure(models);
+      const entered = deferred();
+      let block = scenario === "interrupted";
+      beforeResponse = async (_, request): Promise<void> => {
+        if (!block || request.purpose !== "agent-step") return;
+        block = false;
+        entered.resolve();
+        await new Promise<void>((resolve) => {
+          request.signal?.addEventListener(
+            "abort",
+            () => {
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      };
+      const persistent = createPersistentUiBackendClient({
+        dbPath: join(home, "edit.sqlite"),
+        workdir: directory,
+        createLLMClient: (config) =>
+          Promise.resolve(fake(config, requests, beforeResponse)),
+      });
+      try {
+        const { sessionId, promptId } = await persistent.submitPromptAccepted(
+          "original",
+          {
+            modelEntryId: scenario === "implicit" ? undefined : "a",
+            reasoning: { effort: "high" },
+          },
+        );
+        if (scenario === "interrupted") {
+          await entered.promise;
+          const runId = (await persistent.getSnapshot()).prompts?.find(
+            (p) => p.promptId === promptId,
+          )?.runId;
+          if (!runId) throw new Error("Missing running prompt");
+          await persistent.abortRun(runId);
+        }
+        expect((await persistent.waitForPrompt(promptId)).prompt.status).toBe(
+          scenario === "interrupted" ? "interrupted" : "succeeded",
+        );
+        if (scenario !== "effort only")
+          await persistent.updateSessionModel({ sessionId, modelEntryId: "b" });
+        await persistent.updateSessionReasoning({
+          sessionId,
+          reasoning: { effort: "low" },
+        });
+        const edit = { sessionId, promptId, text: "edited" };
+        if (scenario === "unavailable") {
+          await configure([{ ...models[1], needsConfiguration: true }]);
+          await expect(persistent.rewindSession(edit)).rejects.toMatchObject({
+            code: "MODEL_CONFIG_INCOMPLETE",
+          });
+          expect(
+            (await persistent.getSessionView?.({ sessionId }))?.prompts.map(
+              (p) => p.promptId,
+            ),
+          ).toContain(promptId);
+          return;
+        }
+        if (scenario === "deleted") await configure([models[1]]);
+        if (scenario === "fallback") await configure([models[0]]);
+        const { prompt } = await persistent.rewindSession(edit);
+        if (!prompt) throw new Error("Missing replacement");
+        expect(
+          (await persistent.waitForPrompt(prompt.promptId)).prompt.status,
+        ).toBe("succeeded");
+        expect(
+          requests
+            .filter(({ request }) => request.purpose === "agent-step")
+            .map(({ config, request }) => [
+              config.provider,
+              request.reasoning?.effort,
+            ]),
+        ).toEqual([
+          ["a", "high"],
+          [
+            scenario === "fallback" || scenario === "effort only" ? "a" : "b",
+            "low",
+          ],
+        ]);
+        if (scenario === "fallback")
+          expect(
+            (await persistent.getCurrentModel({ sessionId }))?.source,
+          ).toBe("default");
+      } finally {
+        await persistent.dispose();
+        closeDatabase();
+      }
+    },
+  );
   it("switches one session without changing the default and can clear its explicit choice", async () => {
     const first = await client.submitPromptAndWait("one");
     const sessionId = first.prompt.sessionId;

@@ -2546,7 +2546,8 @@ export function createInProcessUiBackendClient(
       imageRefs?: readonly PromptImageRef[];
       admittedSessionId?: string;
       resendOfPromptId?: string;
-      rewindReplacement?: boolean;
+      /** Settings checked before stopping the old run and rewinding history. */
+      rewindSettings?: Pick<UiSession, "modelEntryId" | "reasoning">;
     } = {},
   ): Promise<UiPromptReceipt> {
     await ready;
@@ -2563,8 +2564,11 @@ export function createInProcessUiBackendClient(
       throw new PromptSubmissionRejectedError(error);
     }
     let submissionSession: Promise<UiSession> | undefined;
-    const snapshotSession = (sessionId: string): Promise<UiSession> =>
-      (submissionSession ??= requireOwnedSession(sessionId));
+    const snapshotSession = async (
+      sessionId: string,
+    ): Promise<Pick<UiSession, "modelEntryId" | "reasoning">> =>
+      admission.rewindSettings ??
+      (await (submissionSession ??= requireOwnedSession(sessionId)));
     const images = parsePromptImages(submitOptions?.images);
     const reused = admission.imageRefs;
     const remote = verifiedSshSelection(submitOptions?.initialWorkspaces);
@@ -2610,7 +2614,6 @@ export function createInProcessUiBackendClient(
           (async (
             sessionId,
           ): Promise<import("ohbaby-llm").ReasoningConfig | undefined> => {
-            if (admission.rewindReplacement) return undefined;
             const session = await snapshotSession(sessionId);
             const preference = normalizeSessionReasoning(session.reasoning);
             if (!preference) return undefined;
@@ -5177,12 +5180,13 @@ export function createInProcessUiBackendClient(
         text === undefined
           ? undefined
           : await editedSubmission(before.target, text, true);
-      if (replacement) {
-        const model =
-          before.target.modelEntryId ?? (await sessionModelEntryId(sessionId));
-        if (model !== undefined) await assertModelEntrySelectable(model);
-        else await resolveSessionModel(sessionId);
-      }
+      // Use normal session resolution, including the default shown for a
+      // deleted entry. Reject unusable settings before stopping or rewinding.
+      if (replacement)
+        await modelClients.read(
+          await modelConfigDirectory(sessionId),
+          before.session.modelEntryId,
+        );
       await initializeSessionView(sessionId);
       rewindRuntime.markRewoundShellRuns?.(affectedShellRuns);
       await stopForRewind({
@@ -5309,10 +5313,8 @@ export function createInProcessUiBackendClient(
             sessionId,
             clientRequestId: replacementClientRequestId,
             namingSource: replacement.namingSource,
-            modelEntryId: cut.target.modelEntryId,
-            reasoning: cut.target.reasoning,
           },
-          { rewindReplacement: true, imageRefs: cut.target.images },
+          { rewindSettings: before.session, imageRefs: cut.target.images },
         );
         return { ...result, prompt };
       } catch (error) {
