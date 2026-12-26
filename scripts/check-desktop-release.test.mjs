@@ -162,4 +162,8 @@ test("test feed is loopback-only, and configuring a certificate forces signing",
   const signed = build({ CSC_LINK: "test", OHBABY_MAC_CERT_SHA1: fingerprint });
   assert.equal(signed.mac.identity, fingerprint.toUpperCase());
   assert.equal(signed.mac.forceCodeSigning, true);
+  assert.throws(() => build({ CSC_KEYCHAIN: "ci" }), /OHBABY_MAC_CERT_SHA1/);
+  const ci = build({ CSC_KEYCHAIN: "ci", OHBABY_MAC_CERT_SHA1: fingerprint });
+  assert.equal(ci.mac.identity, fingerprint.toUpperCase());
+  assert.equal(ci.mac.forceCodeSigning, true);
 });

@@ -20,10 +20,10 @@ function publishConfig() {
   return { provider: "generic", url: url.href };
 }
 
-const signing = Boolean(process.env.CSC_LINK);
+const signing = Boolean(process.env.CSC_LINK || process.env.CSC_KEYCHAIN);
 const fingerprint = process.env.OHBABY_MAC_CERT_SHA1?.toUpperCase();
 if (signing && !/^[0-9A-F]{40}$/.test(fingerprint ?? ""))
-  throw new Error("CSC_LINK requires a 40-digit OHBABY_MAC_CERT_SHA1");
+  throw new Error("Signing requires a 40-digit OHBABY_MAC_CERT_SHA1");
 
 function runtime(context) {
   const resources =

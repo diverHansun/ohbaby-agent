@@ -118,17 +118,27 @@ jobs:
           fi
           if [[ "$SIGN_MAC" == true ]]; then
             : "${MAC_P12:?Missing CSC_LINK}" "${MAC_PASSWORD:?Missing CSC_KEY_PASSWORD}" "${OHBABY_MAC_CERT_SHA1:?Missing certificate fingerprint}"
-            # On the disposable hosted runner only, trust the pinned public
-            # certificate. electron-builder imports the P12 into a temporary keychain.
+            # app-builder-lib 26.15.3 passes the P12 password to set-key-partition-list.
+            # Manage the disposable runner's keychain separately from the P12.
+            p12="$RUNNER_TEMP/ohbaby-signing.p12"
             cert="$RUNNER_TEMP/ohbaby-signing.pem"
-            MAC_P12="$(printf %s "$MAC_P12" | tr -d '[:space:]')"
-            printf %s "$MAC_P12" | openssl base64 -d -A |
-              openssl pkcs12 -clcerts -nokeys -passin env:MAC_PASSWORD |
+            export CSC_KEYCHAIN="$RUNNER_TEMP/ohbaby-signing.keychain-db"
+            trap 'security delete-keychain "$CSC_KEYCHAIN" || true; rm -f "$p12" "$cert"' EXIT
+            (umask 077; printf %s "$MAC_P12" | tr -d '[:space:]' | openssl base64 -d -A > "$p12")
+            openssl pkcs12 -in "$p12" -clcerts -nokeys -passin env:MAC_PASSWORD |
               openssl x509 -out "$cert"
             actual="$(openssl x509 -in "$cert" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)"
             test "$actual" = "$(printf %s "$OHBABY_MAC_CERT_SHA1" | tr '[:lower:]' '[:upper:]')"
             sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert"
-            export CSC_LINK="$MAC_P12" CSC_KEY_PASSWORD="$MAC_PASSWORD"
+            keychain_password="$(openssl rand -hex 32)"
+            echo "::add-mask::$keychain_password"
+            security create-keychain -p "$keychain_password" "$CSC_KEYCHAIN"
+            security set-keychain-settings -lut 3600 "$CSC_KEYCHAIN"
+            security unlock-keychain -p "$keychain_password" "$CSC_KEYCHAIN"
+            security import "$p12" -k "$CSC_KEYCHAIN" -P "$MAC_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$CSC_KEYCHAIN" >/dev/null
+            security find-identity -v -p codesigning "$CSC_KEYCHAIN" | grep -iF "$actual"
+            unset keychain_password
           fi
           unset MAC_P12 MAC_PASSWORD
           pnpm --filter ohbaby-desktop exec electron-builder --config electron-builder.config.cjs --publish never
