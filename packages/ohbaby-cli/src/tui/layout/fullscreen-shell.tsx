@@ -31,6 +31,11 @@ import { useTranscriptMouse } from "../hooks/use-transcript-mouse.js";
 /** Turns the transcript one screen up (-1) or down (1). */
 export type TranscriptPager = (direction: -1 | 1) => void;
 
+// Blank lines and turn summaries follow the preceding message when it reflows.
+type TranscriptAnchor =
+  | { id: string; row: number }
+  | { id: string; after: number };
+
 /** One screen owner; the complete document scrolls independently of the dock. */
 export function FullscreenShell({
   output,
@@ -50,7 +55,7 @@ export function FullscreenShell({
   readonly onNearTop?: () => void;
 }): ReactElement {
   const anchors = useRef(new Map<string, DOMElement>());
-  const anchor = useRef<{ id: string; row: number } | null>(null);
+  const anchor = useRef<TranscriptAnchor | null>(null);
   const dimensions = useWindowSize();
   const layout = computeLayoutMetrics(dimensions);
   const dockRef = useRef<DOMElement>(null);
@@ -83,10 +88,9 @@ export function FullscreenShell({
       const box = measureElement(node);
       if (box.y <= next && box.y >= nearest) {
         nearest = box.y;
-        anchor.current = {
-          id,
-          row: Math.min(next - box.y, Math.max(0, box.height - 1)),
-        };
+        const row = next - box.y;
+        anchor.current =
+          row < box.height ? { id, row } : { id, after: row - box.height };
       }
     }
   };
@@ -133,10 +137,11 @@ export function FullscreenShell({
       return;
     }
     const box = measureElement(node);
-    const next = Math.min(
-      last,
-      box.y + Math.min(target.row, Math.max(0, box.height - 1)),
-    );
+    const row =
+      "after" in target
+        ? box.height + target.after
+        : Math.min(target.row, Math.max(0, box.height - 1));
+    const next = Math.min(last, box.y + row);
     if (next !== positionRef.current) setPosition(next);
   });
   useInput(

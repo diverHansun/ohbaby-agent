@@ -420,6 +420,62 @@ describe("fullscreen review probes", () => {
     }
   });
 
+  it("scrolls through Total in both directions and keeps it in view on prepend and reflow", async () => {
+    const [first, ...tail] = historyItems(10);
+    const answer: TranscriptItem = {
+      ...first,
+      message: {
+        ...first.message,
+        parts: [{ type: "text", text: "answer " + "a".repeat(43) }],
+      },
+    };
+    const end: TranscriptItem = {
+      id: "turn-completion:run1",
+      messageId: "turn-completion:run1",
+      spacing: true,
+      message: {
+        id: "turn-completion:run1",
+        role: "system",
+        createdAt: "2026-01-01T00:00:12Z",
+        parts: [],
+      },
+      turnCompletion: {
+        runId: "run1",
+        trigger: "user",
+        timing: {
+          id: "p1",
+          startedAt: "2026-01-01T00:00:00Z",
+          endedAt: "2026-01-01T00:00:12Z",
+          recovered: false,
+          status: "succeeded",
+        },
+      },
+    };
+    const history = [answer, end, ...tail];
+    const h = await harness({ text: "LATEST", history });
+    try {
+      await h.press(SHIFT_HOME);
+      expect(screen(h.term)[0]).toContain("answer");
+      const down = "\x1b[<65;3;2M";
+      await h.press(down);
+      expect(screen(h.term)[0]).toContain("Total 12s");
+      await h.update({
+        text: "LATEST",
+        history: [...historyItems(4, "PRE"), ...history],
+      });
+      expect(screen(h.term)[0]).toContain("Total 12s");
+      await h.resize(38, 20);
+      expect(screen(h.term)[0]).toContain("Total 12s");
+      await h.press(down);
+      expect(screen(h.term)[0]).toContain("ROW-001");
+      await h.press("\x1b[<64;3;2M");
+      expect(screen(h.term)[0]).toContain("Total 12s");
+    } finally {
+      await h.close();
+      h.term.dispose();
+    }
+  });
+
   it("preserves the read message when older history is prepended", async () => {
     const history = historyItems(30);
     const h = await harness({ text: "LATEST", history });
