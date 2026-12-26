@@ -29,6 +29,7 @@ import { useTheme, type Theme } from "../../theme/index.js";
 import { renderToolLabelParts, renderToolPart } from "./parts/tool-part.js";
 
 import { renderToolDisplay } from "./parts/tool-display.js";
+import { renderToolGroup } from "./parts/tool-group.js";
 import {
   TOOL_DURATION_MINIMUM_MS,
   TOOL_MARKER_WIDTH,
@@ -39,7 +40,10 @@ import {
   type ToolMarker,
 } from "./parts/tool-marker.js";
 
-import { outputLimitLabel } from "../../store/transcript.js";
+import {
+  outputLimitLabel,
+  type TranscriptItem,
+} from "../../store/transcript.js";
 
 export interface MessageRowProps {
   readonly steerState?: "unconsumed" | "unconfirmed";
@@ -50,6 +54,8 @@ export interface MessageRowProps {
   readonly message: UiMessage;
   readonly reasoning?: TuiReasoningViewState;
   readonly toolsExpanded?: boolean;
+  /** `message` holds one group of lookups, drawn as a single title. */
+  readonly toolGroup?: TranscriptItem["toolGroup"];
 }
 
 export type PairedMessagePart =
@@ -73,6 +79,7 @@ export const MessageRow = memo(function MessageRow({
   message,
   reasoning,
   toolsExpanded = false,
+  toolGroup,
 }: MessageRowProps): ReactElement {
   const theme = useTheme();
   const anchors = useContext(TranscriptAnchorContext);
@@ -136,17 +143,21 @@ export const MessageRow = memo(function MessageRow({
     () => (
       <MessageParts
         message={message}
-        parts={renderMessageParts(
-          message,
-          partWidth,
-          theme,
-          reasoning,
-          toolsExpanded,
-          true,
-        )}
+        parts={
+          toolGroup
+            ? renderToolGroupParts(message, partWidth, theme, toolGroup)
+            : renderMessageParts(
+                message,
+                partWidth,
+                theme,
+                reasoning,
+                toolsExpanded,
+                true,
+              )
+        }
       />
     ),
-    [message, partWidth, theme, reasoning, toolsExpanded],
+    [message, partWidth, theme, reasoning, toolsExpanded, toolGroup],
   );
   if (hidden && measured)
     return (
@@ -348,6 +359,35 @@ export function renderMessageParts(
   }
 
   return rendered;
+}
+
+/** The single part that stands for a group of lookups. */
+export function renderToolGroupParts(
+  message: UiMessage,
+  partWidth: number,
+  theme: Theme,
+  toolGroup: "open" | "closed",
+): readonly RenderedPart[] {
+  const { marker, segments } = renderToolGroup(
+    pairToolCallResult(message.parts).flatMap((part) =>
+      part.kind === "tool" ? [part] : [],
+    ),
+    Math.max(1, partWidth - TOOL_MARKER_WIDTH),
+    theme,
+    toolGroup === "open",
+  );
+  return [
+    {
+      width: partWidth,
+      color: theme.tool.name,
+      dimColor: false,
+      indent: TOOL_MARKER_WIDTH,
+      index: 0,
+      marker,
+      segments,
+      text: segments.map(({ text }) => text).join(""),
+    },
+  ];
 }
 
 function renderTextPart(message: UiMessage, part: RenderedPart): ReactElement {

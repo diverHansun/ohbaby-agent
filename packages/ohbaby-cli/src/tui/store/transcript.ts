@@ -29,6 +29,10 @@ export interface TranscriptItem {
   readonly message: UiMessage;
   /** Render a bottom margin: true for whole messages and final fragments. */
   readonly spacing: boolean;
+  /** Set by the display layout: `message` holds one group's lookups. */
+  readonly toolGroup?: "open" | "closed";
+  /** Set by the display layout: where `message` starts in its source. */
+  readonly partStart?: number;
 }
 
 export interface TranscriptCommitState {

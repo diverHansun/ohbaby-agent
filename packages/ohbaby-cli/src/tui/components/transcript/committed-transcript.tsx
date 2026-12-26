@@ -6,6 +6,7 @@ import {
   useTuiLayout,
 } from "../../layout/context.js";
 import type { TranscriptItem } from "../../store/transcript.js";
+import { transcriptAnchorId } from "../../store/transcript-layout.js";
 import { ReplayableTranscript } from "./replayable-transcript.js";
 import { PromptCompletion } from "./prompt-completion.js";
 import { MessageRow } from "../message/message-row.js";
@@ -46,26 +47,20 @@ export const CommittedTranscript = memo(function CommittedTranscript({
     );
   }
 
-  const partStarts = new Map<string, number>();
-  const entries = items.map((item) => {
-    const start = partStarts.get(item.messageId) ?? 0;
-    if (!item.turnCompletion)
-      partStarts.set(item.messageId, start + item.message.parts.length);
-    return { item, anchorId: transcriptAnchorId(item.messageId, start) };
-  });
   return (
     <Box flexDirection="column">
-      {entries.map(({ item, anchorId }) =>
+      {items.map((item) =>
         item.turnCompletion ? (
           <PromptCompletion key={item.id} turn={item.turnCompletion} />
         ) : (
           <MessageRow
-            anchorId={anchorId}
+            anchorId={transcriptAnchorId(item.messageId, item.partStart ?? 0)}
             bottomMargin={item.spacing ? 1 : 0}
             contentWidth={layout.contentWidth}
             key={item.id}
             toolsExpanded={toolsExpanded}
             message={item.message}
+            toolGroup={item.toolGroup}
             steerState={
               unconsumedSteers?.find(
                 (input) => input.messageId === item.messageId,
@@ -93,12 +88,4 @@ export function shouldUseStaticTranscript(
   }
 
   return input.isTTY === true;
-}
-
-/** Stable across live → committed fragment transitions. */
-export function transcriptAnchorId(
-  messageId: string,
-  partStart: number,
-): string {
-  return JSON.stringify([messageId, partStart]);
 }

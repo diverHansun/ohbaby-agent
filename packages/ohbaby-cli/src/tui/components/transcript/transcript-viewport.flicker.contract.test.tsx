@@ -8,6 +8,7 @@ import { LayoutProvider, LiveTailRefContext } from "../../layout/context.js";
 import { computeLayoutMetrics } from "../../layout/metrics.js";
 import { ReplayableTranscript } from "./replayable-transcript.js";
 import { AppShell } from "../../layout/app-shell.js";
+import type { TranscriptItem } from "../../store/transcript.js";
 import { ThemeProvider } from "../../theme/index.js";
 import {
   advanceTranscriptCommit,
@@ -56,6 +57,10 @@ class FakeStdin extends EventEmitter {
   ref(): this {
     return this;
   }
+}
+
+function liveItem(message: UiMessage): TranscriptItem {
+  return { id: message.id, messageId: message.id, message, spacing: false };
 }
 
 describe("TranscriptViewport streaming render contract", () => {
@@ -266,7 +271,7 @@ describe("TranscriptViewport streaming render contract", () => {
               >
                 <ReplayableTranscript
                   items={[]}
-                  liveMessage={liveMessage(20)}
+                  liveItems={[liveItem(liveMessage(20))]}
                 />
               </LiveTailRefContext.Provider>
             </LayoutProvider>
@@ -389,10 +394,12 @@ describe("TranscriptViewport streaming render contract", () => {
           >
             <ReplayableTranscript
               items={[]}
-              liveMessage={{
-                ...liveMessage(0),
-                parts: [{ type: "text", text }],
-              }}
+              liveItems={[
+                liveItem({
+                  ...liveMessage(0),
+                  parts: [{ type: "text", text }],
+                }),
+              ]}
             />
           </LayoutProvider>
         </ThemeProvider>
@@ -441,7 +448,7 @@ describe("TranscriptViewport streaming render contract", () => {
                 spacing: false,
               },
             ]}
-            liveMessage={liveMessage(lineCount)}
+            liveItems={[liveItem(liveMessage(lineCount))]}
           />
         </AppShell>
       </ThemeProvider>

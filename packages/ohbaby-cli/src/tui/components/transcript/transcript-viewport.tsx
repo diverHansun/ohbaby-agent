@@ -1,6 +1,6 @@
 import { Box, useStdout } from "ink";
 import type { UiMessage, UiNotice, UiRun, UiUnconsumedSteer } from "ohbaby-sdk";
-import { useContext, type ReactElement } from "react";
+import { useContext, useMemo, type ReactElement } from "react";
 import { TranscriptDocumentContext } from "../../layout/context.js";
 import type {
   TuiCommandNotice,
@@ -8,11 +8,14 @@ import type {
   TuiRuntimeStatus,
 } from "../../store/snapshot.js";
 import type { TranscriptItem } from "../../store/transcript.js";
+import {
+  layoutCommittedItems,
+  layoutTranscript,
+} from "../../store/transcript-layout.js";
 import { WorkingSpinner } from "../working-spinner.js";
 import { CommandNoticeLane } from "./command-notice-lane.js";
 import {
   CommittedTranscript,
-  transcriptAnchorId,
   shouldUseStaticTranscript,
 } from "./committed-transcript.js";
 import { ReplayableTranscript } from "./replayable-transcript.js";
@@ -58,44 +61,39 @@ export function TranscriptViewport({
     shouldUseStaticTranscript({
       isTTY: "isTTY" in stdout && stdout.isTTY === true,
     });
+  // Two steps, so streaming text does not lay out the whole history again.
+  const committedLayout = useMemo(
+    () => layoutCommittedItems(committedItems, toolsExpanded),
+    [committedItems, toolsExpanded],
+  );
+  const { committed, live, trailingGap } = useMemo(
+    () => layoutTranscript(committedLayout, liveMessage, runtime),
+    [committedLayout, liveMessage, runtime],
+  );
+  const gap = trailingGap ? <Box height={1} flexShrink={0} /> : null;
   return (
     <Box flexDirection="column">
       {useStatic ? (
         <ReplayableTranscript
           unconsumedSteers={unconsumedSteers}
-          items={committedItems}
-          liveMessage={liveMessage}
+          items={committed}
+          liveItems={live}
           toolsExpanded={toolsExpanded}
         >
+          {gap}
           <CommandNoticeLane commandNotices={commandNotices} />
         </ReplayableTranscript>
       ) : (
         <>
           <CommittedTranscript
             unconsumedSteers={unconsumedSteers}
-            items={committedItems}
+            items={committed}
             toolsExpanded={toolsExpanded}
           />
+          {gap}
           <CommandNoticeLane commandNotices={commandNotices} />
           <LiveTail
-            anchorId={
-              liveMessage
-                ? transcriptAnchorId(
-                    liveMessage.id,
-                    committedItems
-                      .filter(
-                        (item) =>
-                          !item.turnCompletion &&
-                          item.messageId === liveMessage.id,
-                      )
-                      .reduce(
-                        (count, item) => count + item.message.parts.length,
-                        0,
-                      ),
-                  )
-                : undefined
-            }
-            message={liveMessage}
+            items={live}
             reasoning={liveReasoning}
             toolsExpanded={toolsExpanded}
           />

@@ -12,6 +12,7 @@ import type { UiMessage } from "ohbaby-sdk";
 import { useRef, useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../../layout/app-shell.js";
+import type { TranscriptItem } from "../../store/transcript.js";
 import { LiveTail } from "./live-tail.js";
 import { ThemeProvider } from "../../theme/index.js";
 import { ReplayableTranscript } from "./replayable-transcript.js";
@@ -80,6 +81,10 @@ function message(text: string): UiMessage {
     parts: [{ type: "text", text }],
     role: "assistant",
   };
+}
+
+function item(message: UiMessage): TranscriptItem {
+  return { id: message.id, messageId: message.id, message, spacing: false };
 }
 
 function history(text: string): ReactElement {
@@ -160,7 +165,7 @@ describe("replayable committed output", () => {
               },
             ]}
           />
-          <LiveTail message={message("live\n".repeat(40))} />
+          <LiveTail items={[item(message("live\n".repeat(40)))]} />
           <Text>
             {Array.from(
               { length: controls },
@@ -269,7 +274,7 @@ describe("replayable committed output", () => {
       const view = (controls: number): ReactElement => (
         <ThemeProvider>
           <AppShell>
-            <LiveTail message={message("live\n".repeat(40))} />
+            <LiveTail items={[item(message("live\n".repeat(40)))]} />
             <Text>
               {Array.from(
                 { length: controls },

@@ -7,24 +7,35 @@ import {
   useTuiLayout,
 } from "../../layout/context.js";
 import type { TuiReasoningViewState } from "../../store/snapshot.js";
+import type { TranscriptItem } from "../../store/transcript.js";
+import { transcriptAnchorId } from "../../store/transcript-layout.js";
 import {
   MessageRow,
   MessageParts,
   renderMessageParts,
+  renderToolGroupParts,
+  type RenderedPart,
 } from "../message/message-row.js";
 import { useTheme } from "../../theme/index.js";
 import { clampRenderedPartsToTail } from "./live-tail-window.js";
 
+const BLANK_ROW: RenderedPart = {
+  color: undefined,
+  dimColor: false,
+  indent: 0,
+  index: 0,
+  text: " ",
+};
+
 export interface LiveTailProps {
-  readonly anchorId?: string;
   readonly toolsExpanded?: boolean;
-  readonly message: UiMessage | null;
+  /** What may still change, in order: a growing group, the live message. */
+  readonly items: readonly TranscriptItem[];
   readonly reasoning?: TuiReasoningViewState;
 }
 
 export const LiveTail = memo(function LiveTail({
-  anchorId,
-  message,
+  items,
   reasoning,
   toolsExpanded = false,
 }: LiveTailProps): ReactElement | null {
@@ -33,34 +44,51 @@ export const LiveTail = memo(function LiveTail({
   const theme = useTheme();
   const fullDocument = useContext(TranscriptDocumentContext);
 
-  if (!message) {
+  if (items.length === 0) {
     return null;
   }
 
+  // The blank row is there from the start, so a finished step adds none.
   if (fullDocument)
     return (
-      <MessageRow
-        anchorId={anchorId}
-        bottomMargin={0}
-        message={message}
-        contentWidth={layout.contentWidth}
-        reasoning={reasoning}
-        toolsExpanded={toolsExpanded}
-      />
+      <Box flexDirection="column" marginBottom={1}>
+        {items.map((item) => (
+          <MessageRow
+            key={item.id}
+            anchorId={transcriptAnchorId(item.messageId, item.partStart ?? 0)}
+            bottomMargin={item.spacing ? 1 : 0}
+            message={item.message}
+            contentWidth={layout.contentWidth}
+            reasoning={reasoning}
+            toolsExpanded={toolsExpanded}
+            toolGroup={item.toolGroup}
+          />
+        ))}
+      </Box>
     );
 
+  // The live items share one row budget. They belong to one step, or to a
+  // group of the assistant's lookups before it, so any of them names the role.
+  const { message } = items[items.length - 1];
   const partWidth = Math.max(
     1,
     layout.contentWidth - (message.role === "user" ? 2 : 0),
   );
-  const rendered = renderMessageParts(
-    message,
-    partWidth,
-    theme,
-    reasoning,
-    toolsExpanded,
-    true,
-  );
+  const rendered = items
+    .flatMap((item) => [
+      ...(item.toolGroup
+        ? renderToolGroupParts(item.message, partWidth, theme, item.toolGroup)
+        : renderMessageParts(
+            item.message,
+            partWidth,
+            theme,
+            reasoning,
+            toolsExpanded,
+            true,
+          )),
+      ...(item.spacing ? [BLANK_ROW] : []),
+    ])
+    .map((part, index) => ({ ...part, index }));
   const window = clampRenderedPartsToTail(
     rendered,
     Math.max(0, layout.liveTailRows - (liveTailRef ? 1 : 0)),

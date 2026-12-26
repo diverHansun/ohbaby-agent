@@ -15,6 +15,7 @@ import { useTheme } from "../../theme/index.js";
 import {
   MessageParts,
   renderMessageParts,
+  renderToolGroupParts,
   type RenderedPart,
   type RenderedTextSegment,
 } from "../message/message-row.js";
@@ -46,7 +47,7 @@ export function ReplayableTranscript({
   items,
   identity,
   toolsExpanded = false,
-  liveMessage,
+  liveItems = [],
   children,
 }: {
   readonly children?: ReactNode;
@@ -54,7 +55,8 @@ export function ReplayableTranscript({
   readonly items: readonly TranscriptItem[];
   readonly identity?: string;
   readonly toolsExpanded?: boolean;
-  readonly liveMessage?: UiMessage | null;
+  /** Rows that may still change; see `TranscriptLayout.live`. */
+  readonly liveItems?: readonly TranscriptItem[];
 }): ReactElement {
   const layout = useTuiLayout();
   const liveTailRef = useContext(LiveTailRefContext);
@@ -77,16 +79,27 @@ export function ReplayableTranscript({
     () => new WeakMap<UiMessage, readonly CachedRow[]>(),
     [layout.contentWidth, theme, toolsExpanded],
   );
-  const project = (message: UiMessage): readonly CachedRow[] => {
+  const project = ({
+    message,
+    toolGroup,
+  }: TranscriptItem): readonly CachedRow[] => {
     const cached = projections.get(message);
     if (cached) return cached;
-    const rows = renderMessageParts(
-      message,
-      Math.max(1, layout.contentWidth - (message.role === "user" ? 2 : 0)),
-      theme,
-      undefined,
-      toolsExpanded,
-      true,
+    const width = Math.max(
+      1,
+      layout.contentWidth - (message.role === "user" ? 2 : 0),
+    );
+    const rows = (
+      toolGroup
+        ? renderToolGroupParts(message, width, theme, toolGroup)
+        : renderMessageParts(
+            message,
+            width,
+            theme,
+            undefined,
+            toolsExpanded,
+            true,
+          )
     )
       .flatMap(splitPartRows)
       .map((part) => ({
@@ -132,7 +145,7 @@ export function ReplayableTranscript({
           undefined,
           recovery.state,
         );
-      for (const part of project(item.message))
+      for (const part of project(item))
         append(item.message, item.messageId, part);
       if (item.spacing) append(item.message, item.messageId);
     }
@@ -140,14 +153,16 @@ export function ReplayableTranscript({
   const committedRowCount = rows.length;
   // Tools remain in the normal live renderer until their facts are sealed by
   // the store. Do not freeze pending status, elapsed timers or partial output.
+  const liveItem = liveItems.length === 1 ? liveItems[0] : undefined;
+  const liveMessage = liveItem?.message;
   const streamsText =
     liveMessage?.role === "assistant" &&
     liveMessage.parts.every(
       (part) => part.type === "text" || part.type === "reasoning",
     );
   let tail: readonly RenderedPart[] = [];
-  if (liveMessage && streamsText) {
-    const projected = project(liveMessage);
+  if (liveItem && liveMessage && streamsText) {
+    const projected = project(liveItem);
     const staticCount = Math.max(0, projected.length - STREAM_TAIL_ROWS);
     for (const part of projected.slice(0, staticCount))
       append(liveMessage, liveMessage.id, part);
@@ -263,9 +278,9 @@ export function ReplayableTranscript({
             ),
           )}
         </Box>
-      ) : liveMessage ? (
-        <LiveTail message={liveMessage} toolsExpanded={toolsExpanded} />
-      ) : null}
+      ) : (
+        <LiveTail items={liveItems} toolsExpanded={toolsExpanded} />
+      )}
     </>
   );
 }
