@@ -133,6 +133,8 @@ jobs:
             keychain_password="$(openssl rand -hex 32)"
             echo "::add-mask::$keychain_password"
             security create-keychain -p "$keychain_password" "$CSC_KEYCHAIN"
+            # codesign needs the keychain in the search list even with --keychain.
+            security list-keychains -d user -s "$CSC_KEYCHAIN" "$HOME/Library/Keychains/login.keychain-db"
             security set-keychain-settings -lut 3600 "$CSC_KEYCHAIN"
             security unlock-keychain -p "$keychain_password" "$CSC_KEYCHAIN"
             security import "$p12" -k "$CSC_KEYCHAIN" -P "$MAC_PASSWORD" -T /usr/bin/codesign
