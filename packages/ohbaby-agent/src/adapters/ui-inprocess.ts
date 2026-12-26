@@ -1370,10 +1370,13 @@ export function createInProcessUiBackendClient(
           await sourceProjection.owner
             .initialize(sessionId)
             .catch(() => undefined);
+          throw error;
+        } finally {
+          // A retry may reuse a seeded view. Wait for queued recovery events
+          // before callers read either the ready or blocked state.
           await sourceProjection.owner.runControl(sessionId, () =>
             Promise.resolve(),
           );
-          throw error;
         }
       })
       .finally(() => {
@@ -2728,6 +2731,10 @@ export function createInProcessUiBackendClient(
   }
 
   function publish(event: UiEvent): void {
+    void publishAndProject(event);
+  }
+
+  function publishAndProject(event: UiEvent): void | Promise<void> {
     if (event.type === "session.updated") {
       const { mode, level } = readSessionSettings(event.session.id);
       // A running turn may publish metadata captured before a directory edit.
@@ -2765,9 +2772,10 @@ export function createInProcessUiBackendClient(
       }
       sessionMetadataById.set(event.session.id, event.session);
     }
+    let projected: ReturnType<typeof sourceProjection.commitEvent> = undefined;
     try {
       if (event.type !== "run.updated")
-        void sourceProjection.commitEvent(event);
+        projected = sourceProjection.commitEvent(event);
     } catch (error) {
       const sessionId =
         "sessionId" in event
@@ -2782,6 +2790,7 @@ export function createInProcessUiBackendClient(
         sourceProjection.owner.markUnavailable(sessionId, error);
     }
     eventRouter.publish(event);
+    return projected;
   }
 
   function publishNotice(notice: NoticeDraft): void {
@@ -3268,7 +3277,8 @@ export function createInProcessUiBackendClient(
         throw new Error("This session store cannot save settings");
       session = stateStore.updateSessionSettings(id, patch);
     }
-    publish({ type: "session.updated", session });
+    // A concurrent settings change may be queued behind a projection yield.
+    await publishAndProject({ type: "session.updated", session });
     return currentPermissionState(id);
   }
 

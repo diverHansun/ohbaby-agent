@@ -81,7 +81,13 @@
             ? t("downloadingVersion", { version })
             : t("downloading"),
           meta: known ? `${percent}%` : t("starting"),
-          body: [recovery ? t("restartWhenReady") : t("keepOpen")],
+          body: [
+            recovery
+              ? t("restartWhenReady")
+              : state.background
+                ? t("background")
+                : t("keepOpen"),
+          ],
           notes: true,
           ring: known ? "progress" : "busy",
           percent,
@@ -90,7 +96,7 @@
       }
       case "ready":
         return {
-          title: t("ready"),
+          title: message ? t("waiting") : t("ready"),
           meta: change,
           body: [message || t("finish")],
           notes: true,
@@ -98,7 +104,11 @@
           percent: 100,
           actions: [
             ...quit,
-            { action: "install", label: t("restart"), primary: true },
+            {
+              action: "install",
+              label: message ? t("retry") : t("restart"),
+              primary: true,
+            },
           ],
         };
       case "installing":
@@ -115,7 +125,12 @@
       case "error": {
         return {
           title: message || t("incomplete"),
-          body: [hint && t(hint), state.reason],
+          body: [
+            state.detail && t(state.detail),
+            state.errorCode,
+            hint && t(hint),
+            state.reason,
+          ],
           actions: state.reopen
             ? [{ action: "reopen", label: t("reopen"), primary: true }]
             : [...quit, RETRY],

@@ -180,7 +180,6 @@ export function ConnectionsSection(props: {
             ) : null}
             <IconButton
               label={t("settings.sshActions", { address: address(connection) })}
-              className="ohb-settings-hover-action"
               aria-haspopup="menu"
               aria-expanded={menu?.connection.id === connection.id}
               onClick={(event) => {

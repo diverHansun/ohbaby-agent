@@ -9,6 +9,7 @@ const BY_CODE: Readonly<Record<string, StaticKey>> = {
   SSH_FORGET_FAILED: "ssh.forgetFailed",
   SSH_CONNECTION_EXISTS: "ssh.exists",
   BUSY: "ssh.busy",
+  NETWORK: "ssh.network",
   TIMEOUT: "ssh.timeout",
   DISCONNECTED: "ssh.lost",
   INVALID_SSH_REQUEST: "ssh.invalid",

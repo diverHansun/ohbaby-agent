@@ -29,6 +29,9 @@ type PanelState = Partial<DesktopUpdateState> & {
   locale?: Locale;
   notice?: string;
   hint?: string;
+  background?: boolean;
+  detail?: string;
+  errorCode?: string;
 };
 async function open(first: PanelState = {}): Promise<{
   readonly perform: Mock<(action: string) => Promise<void>>;
@@ -105,7 +108,9 @@ describe("update window", () => {
     });
     expect(text("title")).toBe("Update available");
     expect(text("meta")).toBe("0.1.26 → 0.1.27");
-    expect(text("body")).toContain("(0.1.25) will be updated too");
+    expect(text("body")).toContain(
+      "try to update the terminal command (0.1.25)",
+    );
     expect(labels()).toEqual(["Update and restart"]);
     document.getElementById("notes")?.click();
     buttons()[0].click();
@@ -136,7 +141,8 @@ describe("update window", () => {
       message: "Wait for active tasks to finish.",
     });
     expect(text("body")).toBe("Wait for active tasks to finish.");
-    expect(labels()).toEqual(["Restart to update"]);
+    expect(text("title")).toBe("Update on hold");
+    expect(labels()).toEqual(["Try again"]);
     buttons()[0].click();
     expect(perform).toHaveBeenCalledWith("install");
   });
@@ -201,9 +207,15 @@ describe("update window", () => {
       reopen: true,
       notice: "installFailed",
       hint: "retryOpen",
+      detail: "installerError",
+      errorCode: "EACCES",
     });
     expect(text("title")).toBe("Installation failed");
-    expect(text("body")).toBe("Reopen ohbaby to try again.");
+    expect(text("body")).toContain(
+      "The installer could not complete the update.",
+    );
+    expect(text("body")).toContain("EACCES");
+    expect(text("body")).toContain("Reopen ohbaby to try again.");
     expect(labels()).toEqual(["Reopen ohbaby"]);
     buttons()[0].click();
     expect(perform).toHaveBeenCalledWith("reopen");
@@ -223,6 +235,11 @@ describe("update window", () => {
     const { push } = await open();
     for (const locale of Object.keys(dictionaries) as Locale[]) {
       const messages = dictionaries[locale];
+      push({ locale, status: "downloading", background: true });
+      expect(text("body")).toBe(messages["desktop.background"]);
+      push({ locale, status: "ready", notice: "wait" });
+      expect(text("title")).toBe(messages["desktop.waiting"]);
+      expect(labels()).toEqual([messages["desktop.retry"]]);
       push({ locale, status: "installing", notice: "installing" });
       expect(text("title")).toBe(messages["desktop.installing"]);
       expect(text("body")).toContain(messages["desktop.restartAfter"]);

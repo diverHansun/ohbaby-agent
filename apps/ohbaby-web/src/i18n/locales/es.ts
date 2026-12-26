@@ -447,6 +447,8 @@ export const es = {
   "desktop.attach":
     "No se puede conectar al servicio de ohbaby en ejecución. Comprueba si hay otra ventana abierta.",
   "desktop.available": "Actualización disponible",
+  "desktop.background":
+    "La descarga continúa en segundo plano. Cuando termine, usa el botón para reiniciar y actualizar.",
   "desktop.busy":
     "El servicio sigue ocupado. Espera a que terminen las tareas y cierra cualquier terminal abierto antes de salir.",
   "desktop.changed": "Cambió la identidad del servicio de ohbaby.",
@@ -456,7 +458,7 @@ export const es = {
   "desktop.checkTasks": "Comprobando tareas activas…",
   "desktop.checking": "Buscando actualizaciones…",
   "desktop.cli":
-    "También se actualizará el comando ohbaby en tu terminal ({version}).",
+    "ohbaby también intentará actualizar el comando de la terminal ({version}).",
   "desktop.cliFailed":
     "La versión de terminal no se actualizó. Sal de ohbaby y luego ejecuta ohbaby update.",
   "desktop.compatibility":
@@ -491,6 +493,9 @@ export const es = {
     "La instancia en ejecución de ohbaby {running} es incompatible con la versión de escritorio {version}. Busca actualizaciones o detén el servicio al terminar el trabajo activo.",
   "desktop.incomplete": "La actualización no finalizó.",
   "desktop.installFailed": "Error de instalación",
+  "desktop.installerError": "El instalador no pudo completar la actualización.",
+  "desktop.installerTimeout":
+    "El instalador no ha respondido en cinco minutos.",
   "desktop.installing": "Instalando…",
   "desktop.keepOpen":
     "Mantén esta ventana abierta para reiniciar automáticamente. Si la cierras, la descarga continuará y podrás reiniciar más tarde.",
@@ -509,6 +514,8 @@ export const es = {
   "desktop.other":
     "Sal de otras aplicaciones de ohbaby o ejecuta ohbaby serve stop y vuelve a intentarlo.",
   "desktop.password": "Es posible que se te pida tu contraseña.",
+  "desktop.prepareError":
+    "No se pudo preparar la instalación. Comprueba el espacio libre y los permisos de escritura.",
   "desktop.process": "No se puede verificar el proceso del servicio de ohbaby.",
   "desktop.quit": "Salir",
   "desktop.ready": "Listo para actualizar",
@@ -538,6 +545,7 @@ export const es = {
   "desktop.version": "Versión {version}",
   "desktop.wait":
     "Espera a que terminen las tareas activas, cierra los terminales abiertos e inténtalo de nuevo.",
+  "desktop.waiting": "Actualización en pausa",
   "desktop.web":
     "No se pueden verificar la interfaz web y el servicio local de ohbaby.",
   "desktop.window": "Actualización de ohbaby",
@@ -1278,6 +1286,7 @@ export const es = {
     "Falta el manifiesto de ohbaby-exec o no es válido en el equipo que ejecuta ohbaby.",
   "ssh.mismatch":
     "Este no es el dispositivo al que te conectaste antes: su clave de host o cuenta cambió. No se envió nada.",
+  "ssh.network": "No se pudo contactar con el dispositivo SSH.",
   "ssh.noFolder": "Esta carpeta no existe en el dispositivo.",
   "ssh.notDirectory": "Esto es un archivo, no una carpeta.",
   "ssh.open": "Abrir carpeta en {device}",

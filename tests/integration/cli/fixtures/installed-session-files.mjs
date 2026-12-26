@@ -277,7 +277,8 @@ try {
       origin.replace("http:", "ws:") +
         "/v1/terminals/" +
         terminal.id +
-        "/attach",
+        "/attach?sessionId=" +
+        encodeURIComponent(session.id),
       [
         "ohbaby.bearer." + Buffer.from(authToken).toString("base64url"),
         "ohbaby.terminal.v1",

@@ -65,6 +65,8 @@ async function run() {
       app.isPackaged &&
       !app.isInApplicationsFolder(),
     stop: async (confirmation) => {
+      // Finish reading the last attempt before this one can replace its marker.
+      await previous;
       if (service) return service.stopForUpdate(confirmation);
       // Startup recovery has no service handle. Never assume the daemon that
       // refused our version has exited, nor try to stop it from this app.
@@ -117,7 +119,9 @@ async function run() {
     const path = await require("./shell-path.cjs").loginPath(process.env.PATH);
     if (path) process.env.PATH = path;
   }
-  const last = await previousUpdate(
+  // A Windows CLI version probe can take seconds on a cold machine. Let the
+  // desktop open while we verify the result of the previous update.
+  const previous = previousUpdate(
     app.getPath("userData"),
     app.getVersion(),
   ).catch(() => undefined);
@@ -126,6 +130,7 @@ async function run() {
     profile = browserSession(new URL(service.url));
     open();
   } catch (error) {
+    const last = await previous;
     const database = error.exitCode === 78;
     if (!database && !error.updateAvailable && last !== "retry") {
       const result = await dialog.showMessageBox({
@@ -154,6 +159,7 @@ async function run() {
     setTimeout(check, 10000).unref();
     setInterval(check, 4 * 60 * 60 * 1000).unref();
   }
+  const last = await previous;
   if (last === "cli") {
     await dialog.showMessageBox({
       message: t("cliFailed"),

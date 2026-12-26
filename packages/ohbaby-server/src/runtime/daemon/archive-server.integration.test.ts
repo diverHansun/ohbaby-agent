@@ -693,10 +693,14 @@ it("starts fresh session terminals in separate scratch roots and closes only the
           : `echo '${sessionId}' > result.csv\r`;
       socket.send(JSON.stringify({ type: "input", data: command }));
       await expect
-        .poll(async () =>
-          (
-            await readFile(join(scratch, "result.csv"), "utf8").catch(() => "")
-          ).trim(),
+        .poll(
+          async () =>
+            (
+              await readFile(join(scratch, "result.csv"), "utf8").catch(
+                () => "",
+              )
+            ).trim(),
+          { timeout: 10_000 },
         )
         .toBe(sessionId);
     } finally {

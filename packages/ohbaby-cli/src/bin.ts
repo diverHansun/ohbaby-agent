@@ -674,6 +674,13 @@ async function loadDefaultDependencies(
       }
       const sharedHost = process.env.OHBABY_SHARED_DAEMON === "1";
       delete process.env.OHBABY_SHARED_DAEMON;
+      // Both launchers close the startup diagnostics pipe when the daemon is ready.
+      // A later stderr write (for example a ConPTY warning) must not take it down.
+      if (sharedHost) {
+        process.stderr.on("error", (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EPIPE") throw error;
+        });
+      }
       const startDaemonServer = (await requireServerFunction(
         "startDaemonServer",
       )) as DefaultStartDaemonServer;

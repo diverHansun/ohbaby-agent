@@ -4279,6 +4279,9 @@ describe("persistent conversation rewind", () => {
     const c = await trackedWrite(third, "bin/c", null, "#!/bin/sh");
     await chmod(c, 0o751);
     await chmod(a, 0o744);
+    // Windows only exposes a subset of POSIX permission bits.
+    const modeC = (await stat(c)).mode & 0o777;
+    const modeA = (await stat(a)).mode & 0o777;
     const target = { sessionId, promptId: second.promptId };
     const preview = await client.previewRewind(target);
     expect(preview).toEqual({
@@ -4298,7 +4301,7 @@ describe("persistent conversation rewind", () => {
       undoRewindRevision: 1,
     });
     expect(await readFile(a, "utf8")).toBe("\ufeffbefore\r\n");
-    expect((await stat(a)).mode & 0o777).toBe(0o744);
+    expect((await stat(a)).mode & 0o777).toBe(modeA);
     expect(await readFile(b, "utf8")).toBe("");
     expect(await readdir(join(directory, "workspace", "bin"))).toEqual([]);
     expect(
@@ -4322,7 +4325,7 @@ describe("persistent conversation rewind", () => {
     expect(await readFile(a, "utf8")).toBe("last");
     expect(await readFile(b, "utf8")).toBe("after");
     expect(await readFile(c, "utf8")).toBe("#!/bin/sh");
-    expect((await stat(c)).mode & 0o777).toBe(0o751);
+    expect((await stat(c)).mode & 0o777).toBe(modeC);
     await expect(client.undoRewind(undo)).rejects.toMatchObject({
       code: "REWIND_UNDO_EXPIRED",
     });
@@ -4336,7 +4339,8 @@ describe("persistent conversation rewind", () => {
     });
     await client.submitPromptAndWait("continue", { sessionId });
     const sent = JSON.stringify(requests.at(-1)?.messages);
-    for (const file of [a, b, c]) expect(sent).toContain(file);
+    for (const file of [a, b, c])
+      expect(sent).toContain(JSON.stringify(file).slice(1, -1));
     expect(sent).toContain("These files were restored");
     expect(readUndo(getDatabase(), sessionId)).toBeUndefined();
     expect(
@@ -4427,6 +4431,7 @@ describe("persistent conversation rewind", () => {
     const input = { sessionId, promptId };
     const a = await trackedWrite(prompt, "new", null, "executable");
     await chmod(a, 0o755);
+    const modeA = (await stat(a)).mode & 0o777;
     const stale = await client.previewRewind(input);
     const b = await trackedWrite(prompt, "b", "old", "new");
     for (const files of ["restore", "force"] as const)
@@ -4458,7 +4463,7 @@ describe("persistent conversation rewind", () => {
       code: "REWIND_FILES_FAILED",
     });
     expect(writer.get(sessionId)).toEqual({ pid: null, revision: 0 });
-    expect((await stat(a)).mode & 0o777).toBe(0o755);
+    expect((await stat(a)).mode & 0o777).toBe(modeA);
     expect(await readFile(a, "utf8")).toBe("executable");
     expect(await readFile(b, "utf8")).toBe("new");
     retry();

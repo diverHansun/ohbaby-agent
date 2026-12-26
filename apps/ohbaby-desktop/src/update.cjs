@@ -2,11 +2,16 @@
 const { join } = require("node:path");
 const { readFile, writeFile, rm } = require("node:fs/promises");
 const semver = require("semver");
-const { detectCli, exactVersion, syncCli } = require("./cli-sync.cjs");
+const {
+  detectCli,
+  exactVersion,
+  probeCli,
+  syncCli,
+} = require("./cli-sync.cjs");
 
 const pendingFile = (dir) => join(dir, "update-pending.json");
 
-async function previousUpdate(dir, current, detect = detectCli) {
+async function previousUpdate(dir, current, detect = probeCli) {
   const path = pendingFile(dir);
   let record;
   try {
@@ -27,14 +32,30 @@ async function previousUpdate(dir, current, detect = detectCli) {
     } catch (error) {
       if (error.code !== "ESRCH") return;
     }
+    // Windows may close the .cmd launcher with Electron while npm is still
+    // writing. Skip the automatic restart's check, then verify on next launch.
+    if (process.platform === "win32" && record.target === current) {
+      await writeFile(path, JSON.stringify({ ...record, pid: undefined }));
+      return;
+    }
+  }
+  let notice;
+  if (exactVersion(record?.target)) {
+    if (semver.lt(current, record.target)) notice = "retry";
+    else if (
+      ["updated", "failed", "timeout", "probe-timeout", "unreadable"].includes(
+        record.cli,
+      )
+    ) {
+      const cli = await detect();
+      // A slow launch is not evidence the user uninstalled the CLI. Keep the
+      // pending check until we know whether the terminal actually needs help.
+      if (cli === "probe-timeout") return;
+      if (cli?.version && semver.lt(cli.version, current)) notice = "cli";
+    }
   }
   await rm(path, { force: true });
-  if (!exactVersion(record?.target)) return;
-  if (semver.lt(current, record.target)) return "retry";
-  if (["updated", "failed", "timeout"].includes(record.cli)) {
-    const cli = await detect();
-    if (cli && semver.lt(cli.version, current)) return "cli";
-  }
+  return notice;
 }
 
 // The updater owns the feed, cached download and installer. Only this process
@@ -58,7 +79,6 @@ function createUpdates({
     committing = false;
   let installTimer;
   let allowQuit = false;
-  let background = false;
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
 
@@ -74,24 +94,30 @@ function createUpdates({
   function ready(fields = {}) {
     publish("ready", { version: downloaded, ...fields });
   }
-  function failedInstall() {
+  function failedInstall(detail, error) {
     clearTimeout(installTimer);
     installTimer = undefined;
     publish("error", {
       notice: "installFailed",
+      detail,
+      // Installer messages can contain URLs, local paths and credentials.
+      errorCode:
+        typeof error?.code === "string" && /^E[A-Z0-9_]{1,63}$/.test(error.code)
+          ? error.code
+          : undefined,
       hint: "retryOpen",
       reopen: true,
     });
   }
-  updater.on("error", () => {
+  updater.on("error", (error) => {
     // Check/download also reject their promises. Native macOS installation
     // instead reports signing and staging errors asynchronously.
-    if (installTimer) failedInstall();
+    if (installTimer) failedInstall("installerError", error);
   });
   updater.on("download-progress", ({ percent }) => {
     if (state.status === "downloading" && Number.isFinite(percent))
       publish("downloading", {
-        version: state.version,
+        ...state,
         percent: Math.min(100, Math.max(0, Math.round(percent))),
       });
   });
@@ -136,7 +162,6 @@ function createUpdates({
         return;
       }
       const version = state.version;
-      background = false;
       publish("downloading", { version, percent: 0 });
       try {
         await updater.downloadUpdate();
@@ -149,6 +174,7 @@ function createUpdates({
         return;
       }
       downloaded = version;
+      const background = state.background;
       ready();
       if (background) return;
     }
@@ -211,11 +237,14 @@ function createUpdates({
         { mode: 0o600 },
       );
       // Squirrel still needs this process to serve the ZIP and verify it.
-      installTimer = setTimeout(failedInstall, 300_000);
+      installTimer = setTimeout(
+        () => failedInstall("installerTimeout"),
+        300_000,
+      );
       installTimer.unref();
       updater.quitAndInstall(true, true);
-    } catch {
-      failedInstall();
+    } catch (error) {
+      failedInstall(installTimer ? "installerError" : "prepareError", error);
     }
   }
 
@@ -233,7 +262,8 @@ function createUpdates({
     check,
     install,
     cancel() {
-      if (state.status === "downloading") background = true;
+      if (state.status === "downloading" && !state.background)
+        publish("downloading", { ...state, background: true });
       if (confirmation) {
         confirmation = undefined;
         ready();

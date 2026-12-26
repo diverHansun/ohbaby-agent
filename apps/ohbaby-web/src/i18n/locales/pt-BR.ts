@@ -441,6 +441,8 @@ export const ptBR = {
   "desktop.attach":
     "Não é possível conectar ao serviço ohbaby em execução. Verifique se há outra janela aberta.",
   "desktop.available": "Atualização disponível",
+  "desktop.background":
+    "O download continua em segundo plano. Quando terminar, use o botão para reiniciar e atualizar.",
   "desktop.busy":
     "O serviço ainda está ocupado. Aguarde a conclusão das tarefas e feche todos os terminais abertos antes de sair.",
   "desktop.changed": "A identidade do serviço do ohbaby mudou.",
@@ -450,7 +452,7 @@ export const ptBR = {
   "desktop.checkTasks": "Verificando tarefas ativas…",
   "desktop.checking": "Verificando atualizações…",
   "desktop.cli":
-    "O comando ohbaby no seu terminal ({version}) também será atualizado.",
+    "O ohbaby também tentará atualizar o comando do terminal ({version}).",
   "desktop.cliFailed":
     "A versão de terminal não foi atualizada. Saia do ohbaby e execute ohbaby update.",
   "desktop.compatibility":
@@ -483,6 +485,9 @@ export const ptBR = {
     "O ohbaby {running} em execução é incompatível com a versão desktop {version}. Verifique se há atualizações ou pare o serviço após concluir o trabalho ativo.",
   "desktop.incomplete": "A atualização não foi concluída.",
   "desktop.installFailed": "Falha na instalação",
+  "desktop.installerError":
+    "O instalador não conseguiu concluir a atualização.",
+  "desktop.installerTimeout": "O instalador não respondeu em cinco minutos.",
   "desktop.installing": "Instalando…",
   "desktop.keepOpen":
     "Mantenha esta janela aberta para reiniciar automaticamente. Se fechá-la, o download continuará e você poderá reiniciar depois.",
@@ -501,6 +506,8 @@ export const ptBR = {
   "desktop.other":
     "Saia de outros aplicativos ohbaby ou execute ohbaby serve stop e tente novamente.",
   "desktop.password": "Pode ser solicitada a sua senha.",
+  "desktop.prepareError":
+    "Não foi possível preparar a instalação. Confira o espaço livre e as permissões de gravação.",
   "desktop.process":
     "Não foi possível verificar o processo do serviço do ohbaby.",
   "desktop.quit": "Sair",
@@ -529,6 +536,7 @@ export const ptBR = {
   "desktop.version": "Versão {version}",
   "desktop.wait":
     "Aguarde a conclusão das tarefas ativas, feche os terminais abertos e tente novamente.",
+  "desktop.waiting": "Atualização em pausa",
   "desktop.web":
     "Não foi possível verificar a interface web e o serviço local do ohbaby.",
   "desktop.window": "Atualização do ohbaby",
@@ -1263,6 +1271,7 @@ export const ptBR = {
     "O manifesto do ohbaby-exec está ausente ou inválido no computador que executa o ohbaby.",
   "ssh.mismatch":
     "Este não é o dispositivo ao qual você se conectou antes: a chave do host ou a conta mudou. Nada foi enviado a ele.",
+  "ssh.network": "Não foi possível acessar o dispositivo SSH.",
   "ssh.noFolder": "Esta pasta não existe no dispositivo.",
   "ssh.notDirectory": "Isto é um arquivo, não uma pasta.",
   "ssh.open": "Abrir pasta em {device}",

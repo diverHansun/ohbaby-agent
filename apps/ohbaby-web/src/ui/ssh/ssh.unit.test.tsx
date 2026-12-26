@@ -11,7 +11,10 @@ import type {
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { initializeLanguage } from "../../i18n/index.js";
 import type { SshApi, OhbabyWebRuntime } from "../../runtime/index.js";
+import type { RemoteDraft } from "../../store/draft.js";
+import { panelSelection } from "../../runtime/draft-panels.js";
 import { useSshConnection } from "./use-ssh-connection.js";
 import { DevicePicker, type DevicePickerState } from "./DevicePicker.js";
 import { RemoteFolderDialog } from "./RemoteFolderDialog.js";
@@ -119,6 +122,80 @@ const BROWSE = {
   draftId: "draft",
   host: "hansun-pi",
 } as const;
+
+it.each([503, "SSH_SELECTION_EXPIRED"])(
+  "recovers an offline SSH draft after %s without replaying actions",
+  async (error) => {
+    vi.useFakeTimers();
+    try {
+      const remote: RemoteDraft = {
+        draftId: "draft",
+        deviceId: "device",
+        label: "pi",
+        target: { host: "pi" },
+        folders: [
+          {
+            directory: "/srv",
+            confirmed: { operationId: "op", selectionId: "sel" },
+          },
+        ],
+      };
+      let calls = 0;
+      const ssh = api(() => {
+        calls++;
+        if (calls === 1)
+          return { kind: "connection", state: "offline", revision: 1 };
+        if (calls === 2)
+          throw typeof error === "number"
+            ? Object.assign(new Error(), { status: error })
+            : refused(error, "workspace");
+        return { kind: "connection", state: "online", revision: 2 };
+      });
+      const renew = vi.fn<NonNullable<OhbabyWebRuntime["withPanelDraft"]>>(
+        (open) => open(panelSelection(remote)),
+      );
+      const runtime = {
+        ssh,
+        draft: { getSnapshot: () => ({ remote }) },
+        withPanelDraft: renew,
+      } as unknown as OhbabyWebRuntime;
+      let state!: ReturnType<typeof useSshConnection>;
+      function Probe(): null {
+        state = useSshConnection(runtime, undefined, remote);
+        return null;
+      }
+      await mount(<Probe />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3200);
+      });
+      expect(renew).not.toHaveBeenCalled();
+      if (typeof error === "number") {
+        expect(ssh.sent[2]).toEqual({
+          action: "watch",
+          draft: panelSelection(remote),
+          revision: 1,
+        });
+      } else {
+        expect(ssh.sent).toHaveLength(2);
+        expect(state.code).toBe(error);
+        renew.mockRejectedValueOnce(refused("MISMATCH", "identity"));
+        await expect(state.retry()).rejects.toMatchObject({ code: "MISMATCH" });
+        expect(state.offline).toBe(true);
+        await act(async () => {
+          await state.retry();
+        });
+        expect(ssh.sent[2]).toEqual({
+          action: "watch",
+          draft: panelSelection(remote),
+          retry: true,
+        });
+      }
+      expect(state.offline).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("keeps failed host verification disabled until a user retry is verified", async () => {
   vi.useFakeTimers();
@@ -898,6 +975,9 @@ describe("Connections in Settings", () => {
     const ssh = host(device("pi"), device("nas"));
     await mount(<ConnectionsSection ssh={ssh} visible />);
     expect(() => button("Show hidden devices (1)")).toThrow();
+    expect(
+      button("Actions for pi").classList.contains("ohb-settings-hover-action"),
+    ).toBe(false);
     await click("Actions for pi");
     expect(
       [...document.querySelectorAll("[role=menuitem]")].map(
@@ -1186,6 +1266,19 @@ it("says a changed device is not the one trusted before", () => {
   expect(sshErrorText(refused("MISMATCH", "identity"))).toContain(
     "isn't the device you connected to before",
   );
+});
+
+it("localizes network failures instead of showing the English SSH diagnostic", () => {
+  try {
+    localStorage.setItem("ohbaby.language", "de");
+    initializeLanguage();
+    const error = refused("NETWORK", "login");
+    error.message = "Could not reach the SSH device.";
+    expect(sshErrorText(error)).toBe("Das SSH-Gerät ist nicht erreichbar.");
+  } finally {
+    localStorage.removeItem("ohbaby.language");
+    initializeLanguage();
+  }
 });
 
 it.each([

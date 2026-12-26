@@ -115,16 +115,15 @@ async function runCommand(input: {
   });
 
   return new Promise((resolveResult, reject) => {
+    const timeoutMs = input.timeoutMs ?? 30_000;
     const timeout = setTimeout(() => {
       killProcessTree(child.pid);
       reject(
         new Error(
-          `${input.command} ${input.args.join(" ")} timed out after ${String(
-            input.timeoutMs,
-          )}ms\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+          `${input.command} ${input.args.join(" ")} timed out after ${String(timeoutMs)}ms\nstdout:\n${stdout}\nstderr:\n${stderr}`,
         ),
       );
-    }, input.timeoutMs ?? 30_000);
+    }, timeoutMs);
 
     child.once("error", (error) => {
       clearTimeout(timeout);
@@ -908,7 +907,8 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
     args: [cliImportSmokePath],
     cwd: installedCliPackage,
     env: isolatedEnv,
-    timeoutMs: 30_000,
+    // First import walks the freshly installed dependency tree on Windows.
+    timeoutMs: process.platform === "win32" ? 90_000 : 30_000,
   });
   expectSuccess(cliImportResult, "import installed ohbaby packages");
   expect(cliImportResult.stdout).toBe("");
@@ -1219,6 +1219,7 @@ async function repackCliVersion(
     await runCommand({
       command: tarCommand(),
       args: ["-czf", tarballPath, "-C", source, "package"],
+      timeoutMs: 90_000,
     }),
     "pack CLI fixture for its second version",
   );

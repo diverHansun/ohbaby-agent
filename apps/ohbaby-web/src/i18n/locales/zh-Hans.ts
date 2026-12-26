@@ -413,6 +413,7 @@ export const zhHans = {
   "desktop.attach":
     "无法连接到正在运行的 ohbaby 服务。请检查是否已有其他打开的窗口。",
   "desktop.available": "有可用更新",
+  "desktop.background": "正在后台下载。下载完成后，请点击“重启并更新”。",
   "desktop.busy":
     "服务仍在忙碌中。退出前请等待任务完成并关闭所有已打开的终端。",
   "desktop.changed": "ohbaby 服务的身份已更改。",
@@ -421,7 +422,7 @@ export const zhHans = {
   "desktop.checkFailed": "无法检查更新",
   "desktop.checkTasks": "正在检查活动任务…",
   "desktop.checking": "正在检查更新…",
-  "desktop.cli": "终端中的 ohbaby 命令（{version}）也会一并更新。",
+  "desktop.cli": "ohbaby 也会尝试更新终端命令（{version}）。",
   "desktop.cliFailed":
     "终端版本未能更新。请先退出 ohbaby，然后运行 ohbaby update。",
   "desktop.compatibility": "无法验证 ohbaby 服务的兼容性。",
@@ -450,6 +451,8 @@ export const zhHans = {
     "当前运行的 ohbaby {running} 与桌面版 {version} 不兼容。请检查更新，或在完成当前工作后停止该服务。",
   "desktop.incomplete": "更新未完成。",
   "desktop.installFailed": "安装失败",
+  "desktop.installerError": "安装程序未能完成更新。",
+  "desktop.installerTimeout": "安装程序已超过五分钟没有响应。",
   "desktop.installing": "正在安装…",
   "desktop.keepOpen":
     "保持此窗口打开即可自动重启。如果关闭窗口，下载会继续进行，您可以稍后手动重启。",
@@ -466,6 +469,7 @@ export const zhHans = {
     "更新后仅桌面应用会重启。如需使用网页应用或连接远程 TUI，请重新运行 ohbaby serve。",
   "desktop.other": "请退出其他 ohbaby 应用或运行 ohbaby serve stop，然后重试。",
   "desktop.password": "系统可能会提示您输入密码。",
+  "desktop.prepareError": "无法准备安装。请检查可用磁盘空间和写入权限。",
   "desktop.process": "无法验证 ohbaby 服务进程。",
   "desktop.quit": "退出",
   "desktop.ready": "准备就绪，可以更新",
@@ -488,6 +492,7 @@ export const zhHans = {
   "desktop.verify": "无法确认服务是否处于空闲状态，请重试。",
   "desktop.version": "版本 {version}",
   "desktop.wait": "请等待活动任务完成并关闭已打开的终端，然后重试。",
+  "desktop.waiting": "更新已暂停",
   "desktop.web": "无法验证本地 ohbaby Web 界面和服务。",
   "desktop.window": "ohbaby 更新",
 
@@ -1152,6 +1157,7 @@ export const zhHans = {
   "ssh.manifest": "运行 ohbaby 的计算机上缺少 ohbaby-exec 清单或清单无效。",
   "ssh.mismatch":
     "这不是你之前连接的设备：其主机密钥或账户已更改。未向其发送任何内容。",
+  "ssh.network": "无法连接到 SSH 设备。",
   "ssh.noFolder": "此文件夹在设备上不存在。",
   "ssh.notDirectory": "这是一个文件，而不是文件夹。",
   "ssh.open": "在 {device} 上打开文件夹",

@@ -537,6 +537,38 @@ fn failed_delete_keeps_registration_and_unknown_files_then_resumes_by_id() {
     assert_eq!(record(root)["pendingCleanup"], json!([]));
 }
 
+#[cfg(windows)]
+#[test]
+fn blocked_retirement_preserves_the_pending_copy_until_windows_allows_rename() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    let dir = setup(&[A, B]);
+    let root = dir.path();
+    let mut fallback = command(root, A, "--managed")
+        .arg("--fallback")
+        .spawn()
+        .unwrap();
+    hello(&mut fallback);
+    assert!(fallback.wait().unwrap().success());
+    // Keep the directory open without FILE_SHARE_DELETE across all retries.
+    let held = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(binary(root, A).parent().unwrap())
+        .unwrap();
+    reject(root, B, &serde_json::to_vec(&collect(A)).unwrap());
+    assert!(binary(root, A).exists() && lock(root, A).exists());
+    assert_eq!(record(root)["pendingCleanup"], json!([A]));
+    drop(held);
+    assert_eq!(maintain(root, B, &collect(A)), "ok");
+    assert!(!binary(root, A).exists() && !lock(root, A).exists());
+    assert_eq!(record(root)["pendingCleanup"], json!([]));
+}
+
 #[test]
 fn only_an_empty_retirement_can_finish_without_the_lock() {
     let dir = setup(&[A, B]);

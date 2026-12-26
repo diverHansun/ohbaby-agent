@@ -436,6 +436,8 @@ export const ja = {
   "desktop.attach":
     "実行中の ohbaby サービスに接続できません。他に開いているウィンドウがないか確認してください。",
   "desktop.available": "アップデートがあります",
+  "desktop.background":
+    "バックグラウンドでダウンロード中です。完了したらボタンを押して再起動してください。",
   "desktop.busy":
     "サービスはまだビジー状態です。終了する前にタスクの完了を待ち、開いているターミナルをすべて閉じてください。",
   "desktop.changed": "ohbaby サービスの識別情報が変わりました。",
@@ -445,8 +447,7 @@ export const ja = {
   "desktop.checkFailed": "アップデートを確認できませんでした",
   "desktop.checkTasks": "実行中のタスクを確認中…",
   "desktop.checking": "アップデートを確認中…",
-  "desktop.cli":
-    "ターミナルの ohbaby コマンド（{version}）も同時にアップデートされます。",
+  "desktop.cli": "ターミナルの ohbaby コマンド（{version}）の更新も試みます。",
   "desktop.cliFailed":
     "ターミナル版がアップデートされませんでした。ohbaby を終了してから ohbaby update を実行してください。",
   "desktop.compatibility": "ohbaby サービスの互換性を確認できませんでした。",
@@ -478,6 +479,8 @@ export const ja = {
     "実行中の ohbaby {running} はデスクトップ版 {version} と互換性がありません。アップデートを確認するか、実行中の作業を終えてからサービスを停止してください。",
   "desktop.incomplete": "アップデートが完了しませんでした。",
   "desktop.installFailed": "インストールに失敗しました",
+  "desktop.installerError": "インストーラーが更新を完了できませんでした。",
+  "desktop.installerTimeout": "インストーラーから5分間応答がありません。",
   "desktop.installing": "インストール中…",
   "desktop.keepOpen":
     "自動的に再起動するには、このウィンドウを開いたままにしてください。閉じてもダウンロードは継続され、後で再起動できます。",
@@ -496,6 +499,8 @@ export const ja = {
   "desktop.other":
     "他の ohbaby アプリを終了するか ohbaby serve stop を実行してから再試行してください。",
   "desktop.password": "パスワードの入力を求められる場合があります。",
+  "desktop.prepareError":
+    "インストールの準備ができませんでした。空き容量と書き込み権限を確認してください。",
   "desktop.process": "ohbaby サービスのプロセスを確認できません。",
   "desktop.quit": "終了",
   "desktop.ready": "アップデートの準備完了",
@@ -523,6 +528,7 @@ export const ja = {
   "desktop.version": "バージョン {version}",
   "desktop.wait":
     "実行中のタスクが完了するのを待ち、開いているターミナルを閉じてからもう一度お試しください。",
+  "desktop.waiting": "更新を一時停止中",
   "desktop.web": "ローカルの ohbaby Web UI とサービスを確認できません。",
   "desktop.window": "ohbaby アップデート",
 
@@ -1256,6 +1262,7 @@ export const ja = {
     "ohbaby を実行しているコンピューターに ohbaby-exec マニフェストがないか、無効です。",
   "ssh.mismatch":
     "以前接続したデバイスではありません。ホスト鍵またはアカウントが変更されています。データは何も送信されていません。",
+  "ssh.network": "SSH デバイスに接続できませんでした。",
   "ssh.noFolder": "このフォルダーはデバイス上に存在しません。",
   "ssh.notDirectory": "これはフォルダーではなくファイルです。",
   "ssh.open": "{device} 上のフォルダーを開く",

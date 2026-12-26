@@ -28,7 +28,14 @@ function preflight(overrides: Partial<UpgradePreflightOptions> = {}) {
       env: { ...process.env, OHBABY_HOME: home },
       ...overrides,
     },
-    { resolveOhbabyHome, inspectDaemonForMaintenance, stopDaemonFromState },
+    {
+      resolveOhbabyHome,
+      // Isolate the legacy project-local daemon lookup as well as OHBABY_HOME.
+      inspectDaemonForMaintenance: (options) =>
+        inspectDaemonForMaintenance({ ...options, workdir: home }),
+      stopDaemonFromState: (options) =>
+        stopDaemonFromState({ ...options, workdir: home }),
+    },
   );
 }
 

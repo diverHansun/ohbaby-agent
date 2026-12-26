@@ -228,7 +228,7 @@ async function run() {
     await capture(next, "busy");
     assert.deepEqual(actions, ["download"]);
     busy = false;
-    await click(next, "Restart to update");
+    await click(next, "Try again");
     await capture(next, "confirm");
     await click(next, "Cancel");
     assert.deepEqual(actions, ["download"]);

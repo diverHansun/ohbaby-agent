@@ -430,6 +430,8 @@ export const ko = {
   "desktop.attach":
     "실행 중인 ohbaby 서비스에 연결할 수 없습니다. 열려 있는 다른 창이 있는지 확인하세요.",
   "desktop.available": "업데이트 가능",
+  "desktop.background":
+    "백그라운드에서 다운로드 중입니다. 다운로드가 끝나면 버튼을 눌러 다시 시작하세요.",
   "desktop.busy":
     "서비스가 아직 사용 중입니다. 종료하기 전에 작업이 끝날 때까지 기다리고 열려 있는 모든 터미널을 닫으세요.",
   "desktop.changed": "ohbaby 서비스 ID가 변경되었습니다.",
@@ -438,7 +440,7 @@ export const ko = {
   "desktop.checkFailed": "업데이트를 확인할 수 없습니다",
   "desktop.checkTasks": "활성 작업 확인 중…",
   "desktop.checking": "업데이트 확인 중…",
-  "desktop.cli": "터미널의 ohbaby 명령({version})도 함께 업데이트됩니다.",
+  "desktop.cli": "터미널의 ohbaby 명령({version})도 업데이트를 시도합니다.",
   "desktop.cliFailed":
     "터미널 버전이 업데이트되지 않았습니다. ohbaby를 종료한 뒤 ohbaby update를 실행하세요.",
   "desktop.compatibility": "ohbaby 서비스의 호환성을 확인할 수 없습니다.",
@@ -469,6 +471,8 @@ export const ko = {
     "실행 중인 ohbaby {running}은(는) 데스크톱 버전 {version}과 호환되지 않습니다. 업데이트를 확인하거나 진행 중인 작업을 마친 후 서비스를 중지하세요.",
   "desktop.incomplete": "업데이트가 완료되지 않았습니다.",
   "desktop.installFailed": "설치 실패",
+  "desktop.installerError": "설치 프로그램이 업데이트를 완료하지 못했습니다.",
+  "desktop.installerTimeout": "설치 프로그램이 5분 동안 응답하지 않았습니다.",
   "desktop.installing": "설치 중…",
   "desktop.keepOpen":
     "자동으로 다시 시작하려면 이 창을 열어 두세요. 창을 닫아도 다운로드는 계속되며 나중에 다시 시작할 수 있습니다.",
@@ -487,6 +491,8 @@ export const ko = {
   "desktop.other":
     "다른 ohbaby 앱을 종료하거나 ohbaby serve stop을 실행한 뒤 다시 시도하세요.",
   "desktop.password": "비밀번호 입력을 요청받을 수 있습니다.",
+  "desktop.prepareError":
+    "설치를 준비하지 못했습니다. 디스크 여유 공간과 쓰기 권한을 확인하세요.",
   "desktop.process": "ohbaby 서비스 프로세스를 확인할 수 없습니다.",
   "desktop.quit": "종료",
   "desktop.ready": "업데이트 준비 완료",
@@ -513,6 +519,7 @@ export const ko = {
   "desktop.version": "버전 {version}",
   "desktop.wait":
     "활성 작업이 끝날 때까지 기다리고 열려 있는 터미널을 닫은 뒤 다시 시도하세요.",
+  "desktop.waiting": "업데이트 보류 중",
   "desktop.web": "로컬 ohbaby Web UI와 서비스를 확인할 수 없습니다.",
   "desktop.window": "ohbaby 업데이트",
 
@@ -1225,6 +1232,7 @@ export const ko = {
     "ohbaby를 실행 중인 컴퓨터에 ohbaby-exec 매니페스트가 없거나 유효하지 않습니다.",
   "ssh.mismatch":
     "이전에 연결한 기기가 아닙니다. 호스트 키 또는 계정이 변경되었습니다. 아무 데이터도 전송되지 않았습니다.",
+  "ssh.network": "SSH 기기에 연결할 수 없습니다.",
   "ssh.noFolder": "이 폴더는 기기에 존재하지 않습니다.",
   "ssh.notDirectory": "이것은 폴더가 아니라 파일입니다.",
   "ssh.open": "{device}에서 폴더 열기",

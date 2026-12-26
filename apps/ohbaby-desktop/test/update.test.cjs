@@ -13,7 +13,7 @@ const { tmpdir } = require("node:os");
 const { join, delimiter } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createUpdates, previousUpdate } = require("../src/update.cjs");
-const { detectCli, syncCli } = require("../src/cli-sync.cjs");
+const { detectCli, probeCli, syncCli } = require("../src/cli-sync.cjs");
 
 function fixture(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ohbaby update "));
@@ -90,6 +90,9 @@ test("a closed download stays ready even when reopened; one download and a singl
   updater.emit("download-progress", { percent: 47 });
   assert.equal(updates.getState().percent, 47);
   updates.cancel();
+  assert.equal(updates.getState().background, true);
+  updater.emit("download-progress", { percent: 86 });
+  assert.equal(updates.getState().background, true);
   wait.resolve();
   await first;
   await updates.check(false);
@@ -178,8 +181,14 @@ test("block quitting until sync finishes, surface late native installation error
   await installing;
   assert.equal(updates.blocking, true);
   assert.deepEqual(calls.at(-1), ["install", true, true]);
-  updater.emit("error", new Error("signature"));
+  updater.emit(
+    "error",
+    Object.assign(new Error("private path"), { code: "EACCES" }),
+  );
   assert.equal(updates.getState().reopen, true);
+  assert.equal(updates.getState().detail, "installerError");
+  assert.equal(updates.getState().errorCode, "EACCES");
+  assert.doesNotMatch(JSON.stringify(updates.getState()), /private path/);
   assert.equal(updates.blocking, false);
 });
 
@@ -212,10 +221,37 @@ test("only verify real attempts and report the actual versions once", async (t) 
   assert.equal(await verify(null), undefined);
 });
 
+test("a CLI probe timeout retains the pending check until the version is known", async (t) => {
+  const { dir } = fixture(t);
+  const pending = join(dir, "update-pending.json");
+  for (const outcome of ["missing", "probe-timeout", "unreadable"]) {
+    const detect = async () => outcome;
+    assert.equal(
+      await syncCli("0.1.27", join(dir, "log"), { detect }),
+      outcome,
+    );
+  }
+  writeFileSync(
+    pending,
+    JSON.stringify({ target: "0.1.27", cli: "probe-timeout" }),
+  );
+  assert.equal(
+    await previousUpdate(dir, "0.1.27", async () => "probe-timeout"),
+    undefined,
+  );
+  assert.equal(existsSync(pending), true);
+  assert.equal(
+    await previousUpdate(dir, "0.1.27", async () => ({ version: "0.1.26" })),
+    "cli",
+  );
+  assert.equal(existsSync(pending), false);
+});
+
 test("never install a missing, unreadable, current or newer CLI", async (t) => {
   const { dir } = fixture(t);
   const log = join(dir, "log");
   assert.equal(await detectCli(dir), null);
+  assert.equal(await probeCli(dir), "missing");
   for (const version of [null, "0.1.27", "0.1.28"]) {
     const detect = async () =>
       version ? { version, file: "unreachable" } : null;
@@ -234,9 +270,9 @@ test("probe and update only the first external CLI, preserving PATH", async (t) 
   const detect = () => detectCli(path);
   const launcher = (version) =>
     win
-      ? '@echo off\r\nif "%1"=="--version" (echo ' +
+      ? '@echo off\r\nif "%~1"=="--version" (echo ' +
         version +
-        ") else (echo %* %OHBABY_NO_MODIFY_PATH%)\r\n"
+        ") else (echo %~1 %~2 %~3 %OHBABY_NO_MODIFY_PATH%)\r\n"
       : '#!/bin/sh\nif [ "$1" = --version ]; then echo ' +
         version +
         '; else echo "$@ $OHBABY_NO_MODIFY_PATH"; fi\n';
@@ -247,6 +283,7 @@ test("probe and update only the first external CLI, preserving PATH", async (t) 
     { mode: 0o755 },
   );
   assert.equal(await detect(), null);
+  assert.equal(await probeCli(path), "unreadable");
   writeFileSync(file, launcher("0.1.26"));
   assert.deepEqual(await detect(), { file, version: "0.1.26" });
   assert.equal(await syncCli("0.1.27", log, { detect }), "updated");
@@ -254,26 +291,75 @@ test("probe and update only the first external CLI, preserving PATH", async (t) 
 });
 
 test(
-  "a timed-out installer can finish writing to its log",
-  { skip: process.platform === "win32" },
+  "Windows probes a slow CLI and logs both streams of its Node child",
+  {
+    skip: process.platform !== "win32",
+  },
   async (t) => {
     const { dir } = fixture(t);
-    const file = join(dir, "ohbaby"),
-      log = join(dir, "log");
-    writeFileSync(file, "#!/bin/sh\nsleep .2\necho finished\n", {
-      mode: 0o755,
-    });
-    const detect = async () => ({ file, version: "0.1.26" });
-    const result = await syncCli("0.1.27", log, { detect, timeout: 20 });
-    assert.equal(result.status, "timeout");
-    const pending = join(dir, "update-pending.json");
+    const file = join(dir, "ohbaby.cmd");
+    const log = join(dir, "update & %PATH% !.log");
     writeFileSync(
-      pending,
-      JSON.stringify({ target: "0.1.27", cli: "timeout", pid: result.pid }),
+      file,
+      '@echo off\r\n"' + process.execPath + '" "%~dp0cli.cjs" %*\r\n',
     );
-    assert.equal(await previousUpdate(dir, "0.1.27", detect), undefined);
-    assert.equal(existsSync(pending), true);
-    for (let i = 0; i < 100 && !readFileSync(log, "utf8"); i++) await delay(20);
-    assert.match(readFileSync(log, "utf8"), /finished/);
+    writeFileSync(
+      join(dir, "cli.cjs"),
+      [
+        'if (process.argv[2] === "--version") setTimeout(() => console.log("0.1.26"), 3700);',
+        'else { console.log(process.argv.slice(2).join(" ")); console.error("diagnostics"); process.exitCode = 1; }',
+      ].join("\n"),
+    );
+    assert.equal(await probeCli(dir, 20), "probe-timeout");
+    assert.equal(
+      await syncCli("0.1.27", log, { detect: () => probeCli(dir) }),
+      "failed",
+    );
+    assert.match(
+      readFileSync(log, "utf8"),
+      /update 0\.1\.27 -y\r?\ndiagnostics/,
+    );
   },
 );
+
+test("a timed-out installer can finish writing to its log", async (t) => {
+  const { dir } = fixture(t);
+  const win = process.platform === "win32";
+  const file = join(dir, win ? "ohbaby.cmd" : "ohbaby"),
+    log = join(dir, "log");
+  const script = win
+    ? '@echo off\r\n"' +
+      process.execPath +
+      '" -e "setTimeout(() => console.log(\'finished\'), 500)"\r\n'
+    : "#!/bin/sh\nsleep .2\necho finished\n";
+  writeFileSync(file, script, {
+    mode: 0o755,
+  });
+  const detect = async () => ({ file, version: "0.1.26" });
+  const result = await syncCli("0.1.27", log, { detect, timeout: 20 });
+  assert.equal(result.status, "timeout");
+  const pending = join(dir, "update-pending.json");
+  writeFileSync(
+    pending,
+    JSON.stringify({ target: "0.1.27", cli: "timeout", pid: result.pid }),
+  );
+  assert.equal(await previousUpdate(dir, "0.1.27", detect), undefined);
+  assert.equal(existsSync(pending), true);
+  for (let i = 0; i < 500 && !readFileSync(log, "utf8"); i++) await delay(20);
+  assert.match(readFileSync(log, "utf8"), /finished/);
+  if (win) {
+    // Electron may have closed the shim before its Node child is done.
+    const { pid } = require("node:child_process").spawnSync(
+      process.execPath,
+      ["-v"],
+      { windowsHide: true },
+    );
+    writeFileSync(
+      pending,
+      JSON.stringify({ target: "0.1.27", cli: "timeout", pid }),
+    );
+    assert.equal(await previousUpdate(dir, "0.1.27", detect), undefined);
+    assert.equal(await previousUpdate(dir, "0.1.27", detect), "cli");
+    assert.equal(existsSync(pending), false);
+  }
+});

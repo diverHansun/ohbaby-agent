@@ -258,7 +258,8 @@ export async function spawnTerminalPty(
     cols: options.cols,
     rows: options.rows,
     name: "xterm-256color",
-    encoding: "utf8",
+    // ConPTY always uses UTF-8. node-pty warns on stderr for any explicit encoding.
+    ...(process.platform !== "win32" && { encoding: "utf8" }),
   });
   return new NativeTerminalPty(native);
 }

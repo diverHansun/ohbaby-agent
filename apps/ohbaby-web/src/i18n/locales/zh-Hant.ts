@@ -415,6 +415,8 @@ export const zhHant = {
   "desktop.attach":
     "無法連線至執行中的 ohbaby 服務。請檢查是否已有其他開啟的視窗。",
   "desktop.available": "有可用的更新",
+  "desktop.background":
+    "正在背景下載。下載完成後，請按一下「重新啟動以更新」。",
   "desktop.busy":
     "服務仍處於忙碌狀態。結束前請等待任務完成並關閉所有開啟的終端機。",
   "desktop.changed": "ohbaby 服務的身分已變更。",
@@ -423,7 +425,7 @@ export const zhHant = {
   "desktop.checkFailed": "無法檢查更新",
   "desktop.checkTasks": "正在檢查執行中的任務…",
   "desktop.checking": "正在檢查更新…",
-  "desktop.cli": "終端機中的 ohbaby 指令（{version}）也會一併更新。",
+  "desktop.cli": "ohbaby 也會嘗試更新終端機指令（{version}）。",
   "desktop.cliFailed":
     "終端機版本未能更新。請先結束 ohbaby，再執行 ohbaby update。",
   "desktop.compatibility": "無法驗證 ohbaby 服務的相容性。",
@@ -452,6 +454,8 @@ export const zhHant = {
     "執行中的 ohbaby {running} 與桌面版 {version} 不相容。請檢查更新，或在完成進行中的工作後停止該服務。",
   "desktop.incomplete": "更新未能完成。",
   "desktop.installFailed": "安裝失敗",
+  "desktop.installerError": "安裝程式無法完成更新。",
+  "desktop.installerTimeout": "安裝程式已超過五分鐘沒有回應。",
   "desktop.installing": "正在安裝…",
   "desktop.keepOpen":
     "保持此視窗開啟即可自動重新啟動。若關閉視窗，下載仍會繼續，您可稍後再重新啟動。",
@@ -469,6 +473,7 @@ export const zhHant = {
   "desktop.other":
     "請結束其他 ohbaby 應用程式或執行 ohbaby serve stop，然後重試。",
   "desktop.password": "系統可能會要求您輸入密碼。",
+  "desktop.prepareError": "無法準備安裝。請檢查可用磁碟空間和寫入權限。",
   "desktop.process": "無法驗證 ohbaby 服務程序。",
   "desktop.quit": "結束",
   "desktop.ready": "已準備好更新",
@@ -491,6 +496,7 @@ export const zhHant = {
   "desktop.verify": "無法確認服務是否閒置，請重試。",
   "desktop.version": "版本 {version}",
   "desktop.wait": "請等待執行中的任務完成並關閉已開啟的終端機，然後重試。",
+  "desktop.waiting": "更新已暫停",
   "desktop.web": "無法驗證本機 ohbaby Web 介面和服務。",
   "desktop.window": "ohbaby 更新",
 
@@ -1159,6 +1165,7 @@ export const zhHant = {
   "ssh.manifest": "執行 ohbaby 的電腦上遺失 ohbaby-exec 清單或清單無效。",
   "ssh.mismatch":
     "這不是你先前連線的裝置：其主機金鑰或帳號已變更。未向其傳送任何內容。",
+  "ssh.network": "無法連線至 SSH 裝置。",
   "ssh.noFolder": "此資料夾在裝置上不存在。",
   "ssh.notDirectory": "這是一個檔案，而不是資料夾。",
   "ssh.open": "在 {device} 上開啟資料夾",

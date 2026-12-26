@@ -452,6 +452,8 @@ export const de = {
   "desktop.attach":
     "Verbindung zum laufenden ohbaby-Dienst nicht möglich. Prüfen Sie, ob ein weiteres Fenster geöffnet ist.",
   "desktop.available": "Update verfügbar",
+  "desktop.background":
+    "Der Download läuft im Hintergrund. Starten Sie ohbaby nach dem Download über die Schaltfläche neu.",
   "desktop.busy":
     "Der Dienst ist noch ausgelastet. Warten Sie, bis alle Aufgaben abgeschlossen sind, und schließen Sie alle geöffneten Terminals, bevor Sie beenden.",
   "desktop.changed": "Die Identität des ohbaby-Dienstes hat sich geändert.",
@@ -462,7 +464,7 @@ export const de = {
   "desktop.checkTasks": "Prüfe auf aktive Aufgaben…",
   "desktop.checking": "Suche nach Updates…",
   "desktop.cli":
-    "Der Befehl ohbaby in Ihrem Terminal ({version}) wird ebenfalls aktualisiert.",
+    "ohbaby versucht auch, den Terminalbefehl ({version}) zu aktualisieren.",
   "desktop.cliFailed":
     "Die Terminal-Version wurde nicht aktualisiert. Beenden Sie ohbaby und führen Sie dann ohbaby update aus.",
   "desktop.compatibility":
@@ -496,6 +498,10 @@ export const de = {
     "Die laufende Instanz ohbaby {running} ist nicht kompatibel mit Desktop {version}. Suchen Sie nach Updates oder stoppen Sie den Dienst nach Abschluss aktiver Aufgaben.",
   "desktop.incomplete": "Das Update wurde nicht abgeschlossen.",
   "desktop.installFailed": "Installation fehlgeschlagen",
+  "desktop.installerError":
+    "Das Installationsprogramm konnte das Update nicht abschließen.",
+  "desktop.installerTimeout":
+    "Das Installationsprogramm hat fünf Minuten lang nicht reagiert.",
   "desktop.installing": "Wird installiert…",
   "desktop.keepOpen":
     "Lassen Sie dieses Fenster für den automatischen Neustart geöffnet. Wenn Sie es schließen, läuft der Download weiter und Sie können später neu starten.",
@@ -516,6 +522,8 @@ export const de = {
   "desktop.other":
     "Beenden Sie andere ohbaby-Apps oder führen Sie ohbaby serve stop aus und versuchen Sie es erneut.",
   "desktop.password": "Möglicherweise werden Sie nach Ihrem Passwort gefragt.",
+  "desktop.prepareError":
+    "Die Installation konnte nicht vorbereitet werden. Prüfen Sie Speicherplatz und Schreibrechte.",
   "desktop.process":
     "Der Prozess des ohbaby-Dienstes konnte nicht überprüft werden.",
   "desktop.quit": "Beenden",
@@ -547,6 +555,7 @@ export const de = {
   "desktop.version": "Version {version}",
   "desktop.wait":
     "Warten Sie, bis aktive Aufgaben abgeschlossen sind, schließen Sie geöffnete Terminals und versuchen Sie es erneut.",
+  "desktop.waiting": "Update pausiert",
   "desktop.web":
     "Die lokale Weboberfläche und der Dienst von ohbaby konnten nicht überprüft werden.",
   "desktop.window": "ohbaby-Update",
@@ -1297,6 +1306,7 @@ export const de = {
     "Das ohbaby-exec-Manifest fehlt auf dem Computer, auf dem ohbaby läuft, oder ist ungültig.",
   "ssh.mismatch":
     "Dies ist nicht das Gerät, mit dem du zuvor verbunden warst: Der Host-Schlüssel oder das Konto hat sich geändert. Es wurde nichts gesendet.",
+  "ssh.network": "Das SSH-Gerät ist nicht erreichbar.",
   "ssh.noFolder": "Dieser Ordner existiert nicht auf dem Gerät.",
   "ssh.notDirectory": "Dies ist eine Datei, kein Ordner.",
   "ssh.open": "Ordner auf {device} öffnen",

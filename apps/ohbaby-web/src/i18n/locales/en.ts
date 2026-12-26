@@ -424,6 +424,8 @@ export const en = {
   "desktop.attach":
     "Cannot attach to the running ohbaby service. Check for another open window.",
   "desktop.available": "Update available",
+  "desktop.background":
+    "The download is running in the background. When it finishes, choose Restart to update.",
   "desktop.busy":
     "The service is still busy. Wait for tasks to finish and close any open terminals before quitting.",
   "desktop.changed": "The ohbaby service identity changed.",
@@ -433,7 +435,7 @@ export const en = {
   "desktop.checkTasks": "Checking for active tasks…",
   "desktop.checking": "Checking for updates…",
   "desktop.cli":
-    "The ohbaby command in your terminal ({version}) will be updated too.",
+    "ohbaby will also try to update the terminal command ({version}).",
   "desktop.cliFailed":
     "The terminal version wasn't updated. Quit ohbaby, then run ohbaby update.",
   "desktop.compatibility": "Could not verify ohbaby service compatibility.",
@@ -462,6 +464,9 @@ export const en = {
     "Running ohbaby {running} is incompatible with desktop {version}. Check for updates or stop the service after finishing active work.",
   "desktop.incomplete": "The update didn't finish.",
   "desktop.installFailed": "Installation failed",
+  "desktop.installerError": "The installer could not complete the update.",
+  "desktop.installerTimeout":
+    "The installer did not respond within five minutes.",
   "desktop.installing": "Installing…",
   "desktop.keepOpen":
     "Keep this window open to restart automatically. If you close it, the download continues and you can restart later.",
@@ -479,6 +484,8 @@ export const en = {
   "desktop.other":
     "Quit other ohbaby apps or run ohbaby serve stop, then retry.",
   "desktop.password": "You may be asked for your password.",
+  "desktop.prepareError":
+    "Couldn’t prepare the installation. Check available space and write permissions.",
   "desktop.process": "Cannot verify the ohbaby service process.",
   "desktop.quit": "Quit",
   "desktop.ready": "Ready to update",
@@ -504,6 +511,7 @@ export const en = {
   "desktop.version": "Version {version}",
   "desktop.wait":
     "Wait for active tasks to finish and close open terminals, then try again.",
+  "desktop.waiting": "Update on hold",
   "desktop.web": "Cannot verify the local ohbaby Web UI and service.",
   "desktop.window": "ohbaby update",
 
@@ -1216,6 +1224,7 @@ export const en = {
     "The ohbaby-exec manifest is missing or invalid on the computer running ohbaby.",
   "ssh.mismatch":
     "This isn't the device you connected to before: its host key or account changed. Nothing was sent to it.",
+  "ssh.network": "Could not reach the SSH device.",
   "ssh.noFolder": "This folder doesn't exist on the device.",
   "ssh.notDirectory": "This is a file, not a folder.",
   "ssh.open": "Open folder on {device}",

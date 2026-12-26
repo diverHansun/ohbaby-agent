@@ -221,7 +221,29 @@ impl Replica<'_> {
 
     fn maintain(&self, usage: &File, action: Action) -> Result<Status> {
         match action {
-            Action::Collect { id } => self.collect(usage, &id),
+            Action::Collect { id } => {
+                // Windows may still deny renaming an image directory just after
+                // its last process exits. Drop both locks before each delay and
+                // recheck the record and identities on the next attempt.
+                #[cfg(windows)]
+                for ms in [10, 30, 60] {
+                    use windows_sys::Win32::Foundation::{
+                        ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION,
+                    };
+                    match self.collect(usage, &id) {
+                        Err(e)
+                            if matches!(
+                                e.raw_os_error().map(|n| n as u32),
+                                Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                            ) =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(ms));
+                        }
+                        result => return result,
+                    }
+                }
+                self.collect(usage, &id)
+            }
             Action::Publish {
                 current,
                 previous,

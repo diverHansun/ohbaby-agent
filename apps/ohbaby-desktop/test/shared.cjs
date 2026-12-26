@@ -27,6 +27,8 @@ mkdirSync(home, { recursive: true });
 mkdirSync(workspace);
 writeFileSync(join(workspace, "fixture.txt"), "OHBABY_FILE_OK\n");
 app.setPath("userData", temp);
+// The plain Web client follows Chromium's language. Its fixtures use English labels.
+app.commandLine.appendSwitch("lang", "en-US");
 app.on("window-all-closed", () => {});
 Object.assign(process.env, {
   OHBABY_HOME: home,

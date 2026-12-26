@@ -940,7 +940,7 @@ it("rejects evicted real terminal IDs through REST/RPC without reviving or leaki
   } finally {
     await fixture.dispose();
   }
-}, 30_000);
+}, 120_000); // 1,026 real approval cycles, including durable writes on Windows.
 
 function nextValidationApproval(
   backend: UiBackendClient,

@@ -48,9 +48,12 @@ async function findCommand(path) {
 }
 
 // A broken first launcher does not authorize us to update a different installation.
-async function detectCli(path = process.env.PATH || "", timeout = 3500) {
+async function probeCli(
+  path = process.env.PATH || "",
+  timeout = process.platform === "win32" ? 30_000 : 3500,
+) {
   const file = await findCommand(path);
-  if (!file) return null;
+  if (!file) return "missing";
   return new Promise((resolve) => {
     const child = spawn(file, ["--version"], {
       windowsHide: true,
@@ -58,35 +61,44 @@ async function detectCli(path = process.env.PATH || "", timeout = 3500) {
       stdio: ["ignore", "pipe", "ignore"],
     });
     let text = "";
-    function abort() {
+    function abort(reason) {
+      clearTimeout(timer);
       child.stdout?.destroy();
       child.kill("SIGKILL");
-      resolve(null);
+      resolve(reason);
     }
-    const timer = setTimeout(abort, timeout);
+    const timer = setTimeout(() => abort("probe-timeout"), timeout);
     child.stdout?.setEncoding("utf8").on("data", (chunk) => {
       text += chunk;
-      if (text.length > 512) abort();
+      if (text.length > 512) abort("unreadable");
     });
     child.once("error", () => {
       clearTimeout(timer);
-      resolve(null);
+      resolve("unreadable");
     });
     child.once("close", (code) => {
       clearTimeout(timer);
       const version = text.trim();
-      resolve(code === 0 && exactVersion(version) ? { file, version } : null);
+      resolve(
+        code === 0 && exactVersion(version) ? { file, version } : "unreadable",
+      );
     });
-  }).catch(() => null);
+  }).catch(() => "unreadable");
+}
+
+async function detectCli(path, timeout) {
+  const result = await probeCli(path, timeout);
+  return typeof result === "string" ? null : result;
 }
 
 async function syncCli(
   target,
   log,
-  { detect = detectCli, timeout = 300000 } = {},
+  { detect = probeCli, timeout = 300000 } = {},
 ) {
   if (!exactVersion(target)) throw new Error("Invalid update version.");
   const cli = await detect();
+  if (typeof cli === "string") return cli;
   if (!cli || !semver.lt(cli.version, target)) return "skipped";
   // npm can outlive Electron on timeout. Never leave it writing to a dead pipe.
   const fd = openSync(log, "a", 0o600);
@@ -94,7 +106,8 @@ async function syncCli(
     const child = spawn(cli.file, ["update", target, "-y"], {
       env: environment(),
       windowsHide: true,
-      detached: true,
+      // A detached Windows shim opens a console and loses the nested Node output.
+      detached: process.platform !== "win32",
       stdio: ["ignore", fd, fd],
     });
     child.unref();
@@ -114,4 +127,4 @@ async function syncCli(
     closeSync(fd);
   }
 }
-module.exports = { detectCli, syncCli, exactVersion };
+module.exports = { detectCli, probeCli, syncCli, exactVersion };

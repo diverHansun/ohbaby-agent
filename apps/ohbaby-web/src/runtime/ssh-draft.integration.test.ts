@@ -11,6 +11,8 @@ import { createOhbabyWebRuntime, type OhbabyWebRuntime } from "./index.js";
 const runtimes: OhbabyWebRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.dispose()));
+  // Node 25 keeps a process-wide sessionStorage between these independent tabs.
+  if (typeof sessionStorage !== "undefined") sessionStorage.clear();
 });
 
 const TARGET = { host: "hansun-pi" };

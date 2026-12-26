@@ -53,6 +53,7 @@ it.each(["Path", "PATH", "path"])(
     expect(result.shell).toBe("pwsh");
     expect(spawn.mock.calls[0]?.slice(0, 2)).toEqual(["pwsh.exe", []]);
     const options = spawn.mock.calls[0][2];
+    expect(options).not.toHaveProperty("encoding");
     expect(options.env[pathKey]).toBe(env[pathKey]);
     expect(
       Object.keys(options.env).filter((key) => key.toUpperCase() === "PATH"),
@@ -93,7 +94,12 @@ it("rejects a missing macOS inspection capability before allocating a shell", as
   }));
   const { createTerminalPty } = await import("./pty.js");
   await expect(
-    createTerminalPty({ directory: "/tmp", cols: 80, rows: 24 }),
+    createTerminalPty({
+      directory: "/tmp",
+      cols: 80,
+      rows: 24,
+      env: { SHELL: process.execPath },
+    }),
   ).rejects.toThrow("system inspection disabled");
   expect(spawn).not.toHaveBeenCalled();
 });

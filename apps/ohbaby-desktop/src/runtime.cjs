@@ -392,7 +392,13 @@ async function startRuntime({
       // expected-exit handler suppressed until the original PID has exited.
     }
     for (let i = 0; i < 250; i++) {
-      if (!alive(state.pid)) {
+      // Windows can report a dead PID before Node delivers the child's exit code.
+      const owned = child?.pid === state.pid;
+      if (
+        owned
+          ? child.exitCode !== null || child.signalCode !== null
+          : !alive(state.pid)
+      ) {
         try {
           const report = await readRecord(
             join(home, "server", "daemon-shutdown.json"),
@@ -401,7 +407,7 @@ async function startRuntime({
             report?.pid === state.pid &&
             report.pidToken === state.pidToken &&
             report.cleanup?.status === "confirmed" &&
-            (!child || child.pid !== state.pid || child.exitCode === 0)
+            (!owned || child.exitCode === 0)
           )
             return { status: "stopped", exited: true };
         } catch {

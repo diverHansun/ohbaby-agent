@@ -5,6 +5,7 @@ import { openVerified, sshRoute, testLogin } from "./openssh.js";
 // Exercise real pipes, process exit and the exact KnownHostsCommand helper without a server.
 const fixture = vi.hoisted(() => ({
   calls: [] as string[][],
+  closed: [] as Promise<void>[],
   script: String.raw`
 const args = process.argv.slice(1);
 const host = args[args.indexOf("--") + 1];
@@ -76,19 +77,36 @@ vi.mock("node:child_process", async (importOriginal) => {
     ): ReturnType<typeof original.spawn> {
       if (command !== "ssh") throw new Error("unexpected child");
       fixture.calls.push(args);
-      return original.spawn(
+      const script = args.includes("held")
+        ? "setInterval(()=>{}, 1000)"
+        : fixture.script;
+      const child = original.spawn(
         process.execPath,
-        ["-e", fixture.script, "--", ...args],
+        ["-e", script, "--", ...args],
         options,
       );
+      fixture.closed.push(
+        new Promise<void>((resolve) => {
+          child.once("close", () => {
+            resolve();
+          });
+        }),
+      );
+      return child;
     },
   };
 });
 
 const identity = { account: "alice", fingerprint: "SHA256:" + "A".repeat(43) };
-afterEach(() => {
-  fixture.calls.length = 0;
+// Cancellation can settle before Windows delivers close. Only close returns
+// a physical login slot, including for children from the preceding test.
+async function waitForChildren(): Promise<void> {
+  await Promise.all(fixture.closed.splice(0));
+}
+afterEach(async () => {
   vi.useRealTimers();
+  await waitForChildren();
+  fixture.calls.length = 0;
 });
 
 it("uses strict host trust, observes only HOSTNAME and drains diagnostic output", async () => {
@@ -236,6 +254,7 @@ it("limits simultaneous logins and returns slots after cancellation", async () =
     cancel.abort();
     await completed;
   }
+  await waitForChildren();
   await expect(testLogin({ host: "lab" })).resolves.toEqual(identity);
 });
 
@@ -249,7 +268,7 @@ it("reserves the slot until the original SSH process actually exits", async () =
   let running: Promise<unknown> | undefined;
   try {
     // Interrupt the first configuration query before the OS reports an exit.
-    const first = testLogin({ host: "lab" }, controller.signal);
+    const first = testLogin({ host: "held" }, controller.signal);
     controller.abort();
     await expect(first).rejects.toMatchObject({ code: "CANCELLED" });
     const pending = Array.from({ length: 15 }, () =>

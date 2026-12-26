@@ -7,6 +7,7 @@ import { panelSelection } from "../../runtime/draft-panels.js";
 interface Failure {
   readonly key: string;
   readonly code?: string;
+  readonly watchStopped?: boolean;
 }
 
 /** A watch only observes the current device. The server owns retry and backoff. */
@@ -22,9 +23,12 @@ export function useSshConnection(
   retry: () => Promise<void>;
 } {
   const [failure, setFailure] = useState<Failure>();
-  const key = sessionId ?? remote?.deviceId;
+  const key =
+    sessionId ?? (remote && JSON.stringify([remote.draftId, remote.deviceId]));
+  const active = failure?.key === key ? failure : undefined;
+  const watchStopped = active?.watchStopped;
   useEffect(() => {
-    if (!runtime.ssh.available || !key) return;
+    if (!runtime.ssh.available || !key || watchStopped) return;
     const target = sessionId
       ? { sessionId }
       : terminalDraftId
@@ -43,7 +47,8 @@ export function useSshConnection(
           signal,
         );
         if (signal.aborted || result.kind !== "connection") return;
-        if (result.state === "offline") setFailure({ key });
+        if (result.state === "offline")
+          setFailure((old) => (old?.key === key && old.code ? old : { key }));
         if (result.state === "unavailable")
           setFailure({ key, code: result.code ?? "FAILED" });
         // An idle or stale watch is never proof that identity verification passed.
@@ -54,9 +59,27 @@ export function useSshConnection(
         timer = setTimeout(() => void watch(result.revision), 200);
       } catch (error) {
         if (signal.aborted) return;
-        if (isDaemonRequestError(error) || !(error instanceof TypeError))
+        const http = isDaemonRequestError(error) ? error : undefined;
+        if (
+          http
+            ? http.status === 408 || http.status === 429 || http.status >= 500
+            : error instanceof TypeError
+        ) {
+          // Repeat the passive poll, never a login, prompt or terminal command.
+          timer = setTimeout(() => void watch(revision), 3000);
           return;
-        timer = setTimeout(() => void watch(revision), 3000);
+        }
+        // Idle drafts renew expired selections on the next panel action.
+        // An offline panel needs an actionable error to offer that same path.
+        setFailure((old) =>
+          old?.key === key
+            ? {
+                key,
+                code: old.code ?? http?.code ?? "FAILED",
+                watchStopped: true,
+              }
+            : old,
+        );
       }
     };
     void watch();
@@ -64,8 +87,7 @@ export function useSshConnection(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [runtime, sessionId, remote, terminalDraftId, key]);
-  const active = failure?.key === key ? failure : undefined;
+  }, [runtime, sessionId, remote, terminalDraftId, key, watchStopped]);
   return {
     offline: !!active,
     code: active?.code,
@@ -82,11 +104,16 @@ export function useSshConnection(
           retry: true,
           terminalDraftId,
         });
-      } else if (
-        remote &&
-        runtime.draft.getSnapshot().remote?.deviceId === remote.deviceId
-      ) {
-        await runtime.withPanelDraft?.((draft) =>
+      } else {
+        const current = runtime.draft.getSnapshot().remote;
+        if (
+          !remote ||
+          !runtime.withPanelDraft ||
+          current?.draftId !== remote.draftId ||
+          current.deviceId !== remote.deviceId
+        )
+          return;
+        await runtime.withPanelDraft((draft) =>
           runtime.ssh.request({ action: "watch", draft, retry: true }),
         );
       }

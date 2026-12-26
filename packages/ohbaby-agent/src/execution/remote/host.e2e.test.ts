@@ -3,6 +3,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   symlink,
@@ -113,6 +114,30 @@ afterEach(async () => {
   expect(leases).toBe(0);
 });
 const note = { file_path: "note.txt" };
+
+// A junction redirects a directory without the Windows file-symlink privilege.
+// Keep the same file behind the alias and only fall back on that specific denial.
+async function makeFileAlias(
+  directory: string,
+  name: string,
+  alias: string,
+): Promise<"file" | "junction"> {
+  try {
+    await symlink(join(directory, name), alias, "file");
+    return "file";
+  } catch (error) {
+    if (
+      process.platform !== "win32" ||
+      (error as NodeJS.ErrnoException).code !== "EPERM"
+    )
+      throw error;
+    await symlink(directory, alias, "junction");
+    return "junction";
+  }
+}
+
+const directoryLink = process.platform === "win32" ? "junction" : "dir";
+
 it("A1 shows target parameters only in turns with execution targets", async () => {
   const { scheduler } = createToolHost(host, { list: () => selected });
   for (const hasExecutionTargets of [false, true, false]) {
@@ -205,7 +230,10 @@ it("A2 releases a late lease exactly once and lets a second device run during ac
   expect(leases).toBe(0);
 });
 it("A2 a later alias read waits for an earlier writer on the same device", async () => {
-  await symlink("note.txt", join(root, "alias"));
+  const notes = join(root, "notes");
+  await mkdir(notes);
+  await copyFile(join(root, "note.txt"), join(notes, "note.txt"));
+  const link = await makeFileAlias(notes, "note.txt", join(root, "alias"));
   const { promise, resolve } = deferred();
   const acquire = selected[1].acquire?.bind(selected[1]);
   if (!acquire) throw new Error("Missing test lease");
@@ -225,11 +253,14 @@ it("A2 a later alias read waits for an earlier writer on the same device", async
     calls: [
       request("slow", "write", {
         workspace: "pi",
-        ...note,
+        file_path: "notes/note.txt",
         content: "dry",
         dry_run: true,
       }),
-      request("alias", "read", { workspace: "pi", file_path: "alias" }),
+      request("alias", "read", {
+        workspace: "pi",
+        file_path: link === "file" ? "alias" : "alias/note.txt",
+      }),
     ],
   });
   await expect.poll(() => calls.includes("fs.path")).toBe(true);
@@ -1018,7 +1049,7 @@ it("A3 keeps host-only protected roots, without inheriting the previous workspac
 });
 it("A3 rejects relative roots and root symlinks before reading", async () => {
   const alias = join(pipes.root, "alias");
-  await symlink(host, alias, "dir");
+  await symlink(host, alias, directoryLink);
   const { execute, manager } = createToolHost(host, { list: () => selected });
   manager.state.setLevel("full-access");
   for (const path of ["relative", alias]) {
@@ -1070,7 +1101,7 @@ it("C2 rechecks new parent directories when they are redirected immediately afte
       const result = await original(op, params, options);
       if (op === "fs.mkdir") {
         await rm(join(root, "a/b"), { recursive: true });
-        await symlink(join(root, "other"), join(root, "a/b"), "dir");
+        await symlink(join(root, "other"), join(root, "a/b"), directoryLink);
       }
       return result;
     },
@@ -1139,10 +1170,21 @@ it.each([true, false])(
   async (changed) => {
     const { execute, manager } = createToolHost(host, { list: () => selected });
     const remembered = vi.spyOn(manager.state, "rememberGrant");
-    const command = "curl -b auth.cookies -o report.txt https://example.test";
+    const redirect = join(root, "redirect");
+    let replaceDirectory = false;
+    if (changed) {
+      const other = join(root, "other");
+      await mkdir(other);
+      await writeFile(join(other, "report.txt"), "other");
+      replaceDirectory =
+        (await makeFileAlias(other, "report.txt", redirect)) === "junction";
+      if (replaceDirectory) await mkdir(join(root, "out"));
+    }
+    const output = replaceDirectory ? "out/report.txt" : "report.txt";
+    const command = `curl -b auth.cookies -o ${output} https://example.test`;
     fault = (): Promise<never> =>
       Promise.reject(new ExecError("DISCONNECTED", "no network"));
-    await writeFile(join(root, "report.txt"), "original");
+    await writeFile(join(root, output), "original");
     const waiting = execute("moved-grant", "bash", {
       workspace: "pi",
       command,
@@ -1151,8 +1193,9 @@ it.each([true, false])(
     const [pending] = manager.listPending();
     expect(pending.metadata.rememberable).toBe(true);
     if (changed) {
-      await rm(join(root, "report.txt"));
-      await symlink("note.txt", join(root, "report.txt"));
+      const replaced = join(root, replaceDirectory ? "out" : output);
+      await rm(replaced, { recursive: replaceDirectory });
+      await rename(redirect, replaced);
     }
     manager.respond("host", pending.id, { type: "always" });
     expect((await waiting).status).not.toBe("success");
@@ -1250,10 +1293,12 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
       })
     ).status,
   ).toBe("error");
-  if (process.platform !== "win32") {
-    await symlink("main", join(home, "sessions", "redirect"));
-    await expect(
-      sshFiles(lease, { sessionId: "redirect" }, signal),
-    ).rejects.toMatchObject({ code: "EACCES" });
-  }
+  await symlink(
+    join(home, "sessions", "main"),
+    join(home, "sessions", "redirect"),
+    directoryLink,
+  );
+  await expect(
+    sshFiles(lease, { sessionId: "redirect" }, signal),
+  ).rejects.toMatchObject({ code: "EACCES" });
 });
