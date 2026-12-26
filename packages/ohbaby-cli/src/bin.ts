@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./react-production.js";
 import { realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";

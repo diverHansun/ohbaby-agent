@@ -1,7 +1,7 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/bin.ts"],
+  entry: ["src/index.ts", "src/bin.ts", "src/react-production.ts"],
   format: ["esm"],
   dts: false,
   splitting: false,
@@ -12,6 +12,8 @@ export default defineConfig({
   treeshake: true,
   minify: false,
   external: [
+    // Bundled into bin.js it would run after React's import, too late.
+    "./react-production.js",
     "ohbaby-agent",
     "ohbaby-sdk",
     "ohbaby-server",
