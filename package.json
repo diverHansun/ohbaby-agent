@@ -92,6 +92,9 @@
     "zod": "^3.24.1"
   },
   "pnpm": {
+    "overrides": {
+      "@electron/osx-sign@1.3.3>isbinaryfile": "5.0.7"
+    },
     "neverBuiltDependencies": [
       "tree-sitter-bash",
       "tree-sitter-powershell"
