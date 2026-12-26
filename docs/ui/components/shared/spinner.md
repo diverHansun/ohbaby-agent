@@ -1,5 +1,7 @@
 # Spinner 加载动画
 
+> 已移除。工具行改用静态标记，见 [ToolPart](../message/parts/tool-part.md)；运行中的动效由底部的 WorkingSpinner 承担。以下内容只作历史参考。
+
 ## 一、职责
 
 Spinner 提供终端中的旋转加载动画，使用 braille dots 字符序列实现。作为纯展示组件，被 LoadingIndicator 和 ToolPart（running 状态）使用。

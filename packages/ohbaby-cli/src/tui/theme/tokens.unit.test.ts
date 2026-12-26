@@ -2,19 +2,6 @@ import { describe, expect, it } from "vitest";
 import { darkPalette, lightPalette } from "./colors.js";
 import { createTheme } from "./tokens.js";
 
-const BRAILLE_SPINNER_FRAMES = [
-  "⠋",
-  "⠙",
-  "⠹",
-  "⠸",
-  "⠼",
-  "⠴",
-  "⠦",
-  "⠧",
-  "⠇",
-  "⠏",
-] as const;
-
 describe("createTheme", () => {
   it("maps dark semantic tokens to the agreed raw palette", () => {
     const theme = createTheme("dark", 3);
@@ -23,10 +10,6 @@ describe("createTheme", () => {
       primary: darkPalette.gold,
       secondary: darkPalette.purple,
       tertiary: darkPalette.skyBlue,
-    });
-    expect(theme.spinner).toEqual({
-      frames: BRAILLE_SPINNER_FRAMES,
-      palette: [darkPalette.gold],
     });
     expect(theme.workingSpinner).toEqual({
       base: darkPalette.purple,
@@ -42,7 +25,6 @@ describe("createTheme", () => {
     expect(theme.message.userGutter).toBe(darkPalette.textMuted);
     expect(theme.message.userBlockBg).not.toBe(theme.border);
     expect(theme.message.userBlockBg).not.toBe(darkPalette.surface);
-    expect(theme.spinner.palette).not.toContain(theme.message.userBlockBg);
   });
 
   it("maps light semantic tokens to the light palette", () => {
@@ -77,7 +59,6 @@ describe("createTheme", () => {
     expect(theme.message.userGutter).toBe("gray");
     expect(theme.tool.name).toBe("yellow");
     expect(theme.tool.arg).toBe("white");
-    expect(theme.spinner.palette).toEqual(["yellow"]);
     expect(theme.workingSpinner).toEqual({
       base: "magenta",
       highlight: "whiteBright",

@@ -33,8 +33,7 @@ components/
 │   ├── ScrollableList     # 可滚动选择列表（弹窗内使用）
 │   ├── Collapsible        # 可折叠容器
 │   ├── MaxSizedBox        # 高度限制容器
-│   ├── Spinner            # 加载旋转动画（braille dots）
-│   ├── LoadingIndicator   # 加载指示器（Spinner + 剑图标）
+│   ├── LoadingIndicator   # 加载指示器（WorkingSpinner）
 │   ├── TipsBlock          # 首页引导提示块
 │   ├── Typewriter         # 打字机逐字效果
 │   └── DiffRenderer       # 文件差异渲染器
@@ -61,7 +60,7 @@ StatusBar ← TuiStore.useRuntime()
 Prompt ← useInput, useHistory, useKeypress
 DialogManager ← AppStateContext, AppActionsContext
 MessageList ← TuiStore.useMessages(), shared/VirtualizedList
-LoadingIndicator ← AppStateContext, shared/Spinner
+LoadingIndicator ← AppStateContext, WorkingSpinner
 ```
 
 依赖方向始终为：业务组件 --> 通用组件（shared/），不允许反向依赖。

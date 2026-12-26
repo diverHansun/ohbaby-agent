@@ -284,3 +284,41 @@ it("marks its own unprocessed Steer and Ctrl+R resends it; the copied ones stay 
   );
   app.unmount();
 });
+
+it("marks a tool's title and lines its other rows up under it", async () => {
+  const { app, frame } = mount(
+    sessionView({
+      messages: [
+        {
+          id: "tools",
+          role: "assistant",
+          createdAt: at,
+          parts: [
+            {
+              type: "tool-call",
+              call: {
+                id: "call",
+                name: "bash",
+                input: { command: "pnpm test" },
+                status: "completed",
+              },
+            },
+            { type: "tool-result", result: { callId: "call", output: "ok" } },
+          ],
+        },
+      ],
+    }),
+    {},
+  );
+  try {
+    await vi.waitFor(() => {
+      expect(frame()).toContain("✓ Bash pnpm test");
+    });
+    const lines = frame().split("\n");
+    const title = lines.findIndex((line) => line.includes("✓ Bash"));
+    // The body keeps its own two-column indent under the title's text.
+    expect(lines[title + 1].indexOf("ok")).toBe(lines[title].indexOf("✓") + 4);
+  } finally {
+    app.unmount();
+  }
+});

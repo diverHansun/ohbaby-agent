@@ -27,7 +27,7 @@ shared/ 提供可复用的基础 UI 构建块，被 message/、dialogs/、prompt
 
 | 组件 | 文档 | 职责 | 使用者 |
 |------|------|------|--------|
-| Spinner | [spinner.md](./spinner.md) | Braille dots 旋转动画 | LoadingIndicator, ToolPart |
+| Spinner | [spinner.md](./spinner.md) | 已移除，工具行改用静态标记 | 无 |
 | Typewriter | [typewriter.md](./typewriter.md) | 文本逐字显示效果 | HomeView 欢迎文本 |
 
 ### 内容渲染组件
@@ -40,7 +40,7 @@ shared/ 提供可复用的基础 UI 构建块，被 message/、dialogs/、prompt
 
 | 组件 | 职责 | 说明 |
 |------|------|------|
-| LoadingIndicator | Spinner + 剑图标 + 文案 | 由 DefaultLayout 使用，详见 layouts/default-layout.md |
+| LoadingIndicator | WorkingSpinner + 文案 | 由 DefaultLayout 使用，详见 layouts/default-layout.md |
 | TipsBlock | 首页引导提示列表 | 由 HomeView 使用，详见 views/home-view.md |
 | Logo | Logo 文本展示 | 纯静态组件，无需独立文档 |
 

@@ -21,8 +21,11 @@ export function renderToolDisplay(
   width: number,
   expanded: boolean,
   theme: Theme,
+  /** Columns kept free after the title; every title row wraps short of them. */
+  titleReserve = 0,
 ): readonly ToolDisplayLine[] {
   width = Math.max(1, width);
+  const titleWidth = Math.max(1, width - titleReserve);
   const label = renderToolLabelParts(call, result);
   const primary = primaryInput(call);
   const details = result?.details;
@@ -47,10 +50,10 @@ export function renderToolDisplay(
   const titleBudget = call.name === "bash" ? 2 : 1;
   const rows: ToolDisplayLine[] = (
     expanded
-      ? wrapAnsi(`${title}${suffix}`, width)
+      ? wrapAnsi(`${title}${suffix}`, titleWidth)
       : call.name === "bash"
-        ? limitTitle(title, suffix, titleBudget, width)
-        : [compactTitle(label.name, primary, summary, width)]
+        ? limitTitle(title, suffix, titleBudget, titleWidth)
+        : [compactTitle(label.name, primary, summary, titleWidth)]
   ).map((text) => ({ text, color: theme.tool.arg }));
   const bodyWidth = Math.max(1, width - Math.min(2, Math.max(0, width - 1)));
   const indent = " ".repeat(width - bodyWidth);

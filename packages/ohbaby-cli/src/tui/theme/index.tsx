@@ -15,7 +15,6 @@ export {
   type ThemeDetection,
 } from "./detect.js";
 export {
-  BRAILLE_SPINNER_FRAMES,
   createTheme,
   type ColorLevel,
   type ColorMode,

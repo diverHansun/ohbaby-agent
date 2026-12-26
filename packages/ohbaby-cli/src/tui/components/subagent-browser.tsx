@@ -68,12 +68,9 @@ export function SubagentBrowser({
                 width,
                 theme,
               ).flatMap((rendered) => {
-                const text =
-                  rendered.kind !== "text"
-                    ? rendered.label
-                    : rendered.dimColor
-                      ? chalk.dim(rendered.text)
-                      : rendered.text;
+                const text = rendered.dimColor
+                  ? chalk.dim(rendered.text)
+                  : rendered.text;
                 // Shared message rendering has already sanitized raw input.
                 // Preserve its web links across the browser's final reflow.
                 return wrapAnsi(

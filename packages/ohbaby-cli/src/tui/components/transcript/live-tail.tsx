@@ -59,6 +59,7 @@ export const LiveTail = memo(function LiveTail({
     theme,
     reasoning,
     toolsExpanded,
+    true,
   );
   const window = clampRenderedPartsToTail(
     rendered,

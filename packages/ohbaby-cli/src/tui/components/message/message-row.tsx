@@ -12,6 +12,7 @@ import type {
   UiToolResult,
 } from "ohbaby-sdk";
 import {
+  Fragment,
   memo,
   useCallback,
   useContext,
@@ -25,10 +26,18 @@ import { mdToAnsi } from "../../render/markdown.js";
 import { visibleWidth, wrapAnsi } from "../../render/wrap.js";
 import type { TuiReasoningViewState } from "../../store/snapshot.js";
 import { useTheme, type Theme } from "../../theme/index.js";
-import { Spinner } from "../spinner.js";
 import { renderToolLabelParts, renderToolPart } from "./parts/tool-part.js";
 
 import { renderToolDisplay } from "./parts/tool-display.js";
+import {
+  TOOL_DURATION_MINIMUM_MS,
+  TOOL_MARKER_WIDTH,
+  toolDurationText,
+  toolMarker,
+  toolOutcomeText,
+  toolSuffixWidth,
+  type ToolMarker,
+} from "./parts/tool-marker.js";
 
 import { outputLimitLabel } from "../../store/transcript.js";
 
@@ -133,6 +142,7 @@ export const MessageRow = memo(function MessageRow({
           theme,
           reasoning,
           toolsExpanded,
+          true,
         )}
       />
     ),
@@ -173,15 +183,7 @@ export function MessageParts({
     <>
       {parts.map((part) => (
         <Box key={`${message.id}_${String(part.index)}`}>
-          {part.kind === "spinner"
-            ? renderSpinnerPart(part)
-            : renderTextPart(message, part)}
-          {part.execution ? (
-            <ToolDuration
-              callId={part.callId ?? "tool"}
-              execution={part.execution}
-            />
-          ) : null}
+          {renderTextPart(message, part)}
         </Box>
       ))}
     </>
@@ -232,7 +234,14 @@ export function pairToolCallResult(
   return paired;
 }
 
-export interface RenderedMessagePart {
+/** What follows a tool title, with the columns the title left free for it. */
+export interface ToolSuffixFacts {
+  readonly callId: string;
+  readonly execution: UiToolExecution;
+  readonly width: number;
+}
+
+export interface RenderedPart {
   readonly width?: number;
   readonly backgroundColor?: string;
   readonly color: string | undefined;
@@ -240,9 +249,9 @@ export interface RenderedMessagePart {
   readonly gutterColor?: string;
   readonly indent: number;
   readonly index: number;
-  readonly execution?: UiToolExecution;
-  readonly callId?: string;
-  readonly kind: "text";
+  /** A tool title's status, drawn in the first two columns of its indent. */
+  readonly marker?: ToolMarker;
+  readonly suffix?: ToolSuffixFacts;
   readonly segments?: readonly RenderedTextSegment[];
   readonly text: string;
 }
@@ -253,60 +262,32 @@ export interface RenderedTextSegment {
   readonly text: string;
 }
 
-export interface RenderedSpinnerPart {
-  readonly execution?: UiToolExecution;
-  readonly callId?: string;
-  readonly index: number;
-  readonly kind: "spinner";
-  readonly label: string;
-  readonly segments?: readonly RenderedTextSegment[];
-}
-
-export type RenderedPart = RenderedMessagePart | RenderedSpinnerPart;
-
 export function renderMessageParts(
   message: UiMessage,
   partWidth: number,
   theme: Theme,
   _reasoning?: TuiReasoningViewState,
   toolsExpanded = false,
-): readonly (RenderedMessagePart | RenderedSpinnerPart)[] {
-  const rendered: (RenderedMessagePart | RenderedSpinnerPart)[] = [];
+  /** Only callers that draw `suffix` reserve room for it in the title. */
+  toolSuffixes = false,
+): readonly RenderedPart[] {
+  const rendered: RenderedPart[] = [];
 
   for (const part of pairToolCallResult(message.parts)) {
-    if (
-      part.kind === "tool" &&
-      part.result === undefined &&
-      part.call.execution?.phase === "executing" &&
-      part.call.execution.endedAt === undefined
-    ) {
-      const label = renderToolDisplay(
-        part.call,
-        undefined,
-        Math.max(1, partWidth - 2),
-        toolsExpanded,
-        theme,
-      )
-        .map((line) => line.text)
-        .join("\n");
-      rendered.push({
-        index: part.index,
-        kind: "spinner",
-        execution: part.call.execution,
-        callId: part.call.id,
-        label,
-        segments: renderToolLabelSegments(part.call, part.result, theme, label),
-      });
-      continue;
-    }
-
     const indent = message.role === "user" ? 0 : pairedPartIndent(part);
+    const execution =
+      part.kind === "tool"
+        ? (part.result?.execution ?? part.call.execution)
+        : undefined;
+    const width = Math.max(1, partWidth - indent);
+    const suffixWidth = toolSuffixes ? toolSuffixWidth(execution, width) : 0;
     const renderedPart = renderPairedMessagePart(
       message,
       part,
-      Math.max(1, partWidth - indent),
+      width,
       theme,
       toolsExpanded,
+      suffixWidth,
     );
     if (renderedPart.text === "") {
       continue;
@@ -327,12 +308,12 @@ export function renderMessageParts(
         message.role === "user" ? theme.message.userGutter : undefined,
       indent,
       index: part.index,
-      kind: "text",
-      execution:
-        part.kind === "tool"
-          ? (part.result?.execution ?? part.call.execution)
-          : undefined,
-      callId: part.kind === "tool" ? part.call.id : undefined,
+      ...(part.kind === "tool"
+        ? { marker: toolMarker(part.call, part.result, theme) }
+        : {}),
+      ...(part.kind === "tool" && execution && suffixWidth > 0
+        ? { suffix: { callId: part.call.id, execution, width: suffixWidth } }
+        : {}),
       ...(renderedPart.segments === undefined
         ? {}
         : { segments: renderedPart.segments }),
@@ -348,7 +329,6 @@ export function renderMessageParts(
         dimColor: true,
         indent: 0,
         index: message.parts.length,
-        kind: "text",
         text: time.toLocaleTimeString(undefined, {
           hour: "2-digit",
           minute: "2-digit",
@@ -363,7 +343,6 @@ export function renderMessageParts(
       dimColor: true,
       indent: 0,
       index: message.parts.length,
-      kind: "text",
       text: cutOff,
     });
   }
@@ -371,49 +350,33 @@ export function renderMessageParts(
   return rendered;
 }
 
-function renderSpinnerPart(part: RenderedSpinnerPart): ReactElement {
-  if (!part.segments) {
-    return <Spinner label={part.label} />;
-  }
-
-  return (
-    <Text>
-      <Spinner />
-      <Text> </Text>
-      {part.segments.map((segment, index) => (
-        <Text
-          color={segment.color}
-          dimColor={segment.dimColor}
-          key={String(index)}
-        >
-          {segment.text}
-        </Text>
-      ))}
-    </Text>
-  );
-}
-
-function renderTextPart(
-  message: UiMessage,
-  part: RenderedMessagePart,
-): ReactElement {
+function renderTextPart(message: UiMessage, part: RenderedPart): ReactElement {
   if (message.role !== "user") {
+    const suffix = part.suffix ? <ToolSuffix suffix={part.suffix} /> : null;
+    // A tool's rows are separated by segments of their own.
+    const titleEnd =
+      part.segments?.findIndex(({ text }) => text === "\n") ?? -1;
     return (
-      <Box marginLeft={part.indent}>
+      <>
+        <Box flexShrink={0} width={part.indent}>
+          {part.marker ? (
+            <Text color={part.marker.color}>{part.marker.symbol}</Text>
+          ) : null}
+        </Box>
         <Text color={part.color} dimColor={part.dimColor}>
           {part.segments
             ? part.segments.map((segment, index) => (
-                <Text
-                  color={segment.color}
-                  dimColor={segment.dimColor}
-                  key={String(index)}
-                >
-                  {segment.text}
-                </Text>
+                <Fragment key={String(index)}>
+                  {index === titleEnd ? suffix : null}
+                  <Text color={segment.color} dimColor={segment.dimColor}>
+                    {segment.text}
+                  </Text>
+                </Fragment>
               ))
             : part.text}
+          {titleEnd < 0 ? suffix : null}
         </Text>
-      </Box>
+      </>
     );
   }
 
@@ -447,6 +410,7 @@ function renderPairedMessagePart(
   partWidth: number,
   theme: Theme,
   toolsExpanded: boolean,
+  suffixWidth: number,
 ): {
   readonly segments?: readonly RenderedTextSegment[];
   readonly text: string;
@@ -458,6 +422,7 @@ function renderPairedMessagePart(
       partWidth,
       toolsExpanded,
       theme,
+      suffixWidth,
     );
     const segments: RenderedTextSegment[] = [];
     const name = renderToolLabelParts(part.call, part.result).name;
@@ -516,85 +481,6 @@ function renderPairedMessagePart(
   };
 }
 
-function renderToolLabelSegments(
-  call: UiToolCall,
-  result: UiToolResult | undefined,
-  theme: Theme,
-  wrappedText: string,
-): readonly RenderedTextSegment[] {
-  const parts = renderToolLabelParts(call, result);
-  const nameText = parts.name;
-  const summaryText = parts.summary === "" ? "" : ` ${parts.summary}`;
-  const errorText = parts.error === "" ? "" : ` ${parts.error}`;
-  const nameEnd = Array.from(nameText).length;
-  const errorStart = Array.from(`${nameText}${summaryText}`).length;
-  const rawChars = Array.from(`${nameText}${summaryText}${errorText}`);
-  const segments: RenderedTextSegment[] = [];
-  let rawIndex = 0;
-
-  for (const char of Array.from(wrappedText)) {
-    appendSegment(
-      segments,
-      colorForToolLabelIndex(rawIndex, theme, {
-        errorStart,
-        hasError: errorText !== "",
-        nameEnd,
-        nameColor: toolNameColor(call.name, theme),
-        statusColor:
-          (result?.execution ?? call.execution)?.phase ===
-            "awaiting-approval" &&
-          !result?.error &&
-          call.status !== "failed"
-            ? theme.status.waiting
-            : theme.tool.failed,
-      }),
-      char,
-    );
-
-    if (rawChars[rawIndex] === char || char !== "\n") {
-      rawIndex += 1;
-    }
-  }
-
-  return segments;
-}
-
-function appendSegment(
-  segments: RenderedTextSegment[],
-  color: string,
-  text: string,
-): void {
-  const previous = segments.at(-1);
-  if (previous?.color === color && previous.dimColor === undefined) {
-    segments[segments.length - 1] = {
-      color,
-      text: `${previous.text}${text}`,
-    };
-    return;
-  }
-  segments.push({ color, text });
-}
-
-function colorForToolLabelIndex(
-  rawIndex: number,
-  theme: Theme,
-  boundaries: {
-    readonly errorStart: number;
-    readonly hasError: boolean;
-    readonly nameEnd: number;
-    readonly nameColor: string;
-    readonly statusColor: string;
-  },
-): string {
-  if (rawIndex < boundaries.nameEnd) {
-    return boundaries.nameColor;
-  }
-  if (boundaries.hasError && rawIndex >= boundaries.errorStart) {
-    return boundaries.statusColor;
-  }
-  return theme.tool.arg;
-}
-
 function toolNameColor(name: string, theme: Theme): string {
   if (["read", "glob", "grep", "web_search", "web_fetch"].includes(name))
     return theme.tool.read;
@@ -603,12 +489,10 @@ function toolNameColor(name: string, theme: Theme): string {
 }
 
 function pairedPartIndent(part: PairedMessagePart): number {
-  if (part.kind === "tool") {
-    return 2;
-  }
-
-  return part.part.type === "tool-call" || part.part.type === "tool-result"
-    ? 2
+  return part.kind === "tool" ||
+    part.part.type === "tool-call" ||
+    part.part.type === "tool-result"
+    ? TOOL_MARKER_WIDTH
     : 0;
 }
 
@@ -660,26 +544,28 @@ function pairedPartColor(
   }
 }
 
-function ToolDuration({
-  callId,
-  execution,
+/** Outcome and duration, right after the first row of a tool's title. */
+function ToolSuffix({
+  suffix,
 }: {
-  readonly callId: string;
-  readonly execution: UiToolExecution;
+  readonly suffix: ToolSuffixFacts;
 }): ReactElement {
-  const duration = useExecutionDuration(
-    callId,
-    execution.executionStartedAt,
-    execution.endedAt,
+  const theme = useTheme();
+  const { callId, execution, width } = suffix;
+  const duration = toolDurationText(
+    useExecutionDuration(
+      callId,
+      execution.executionStartedAt,
+      execution.endedAt,
+      TOOL_DURATION_MINIMUM_MS,
+    ),
   );
-  const abnormal =
-    execution.outcome && execution.outcome !== "success"
-      ? execution.outcome
-      : undefined;
+  const outcome = toolOutcomeText(execution);
+  // A call running past an hour outgrows its reserved columns until it ends.
+  const fits = visibleWidth(`${duration}${outcome}`) <= width;
   return (
-    <Text dimColor>
-      {abnormal ? ` ⚠ ${abnormal}` : ""}
-      {duration === undefined ? "" : ` · ${duration}`}
+    <Text color={theme.text.dim}>
+      {fits ? `${duration}${outcome}` : outcome}
     </Text>
   );
 }

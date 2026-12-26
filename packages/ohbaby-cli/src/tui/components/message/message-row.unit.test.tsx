@@ -1,5 +1,5 @@
 import { render } from "ink-testing-library";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { UiMessage, UiMessagePart, UiToolCall } from "ohbaby-sdk";
 import {
   MessageRow,
@@ -93,7 +93,6 @@ describe("MessageRow", () => {
     );
     expect(parts).toMatchObject([
       {
-        kind: "text",
         dimColor: true,
         text: "Compacted (estimated): 92,000 -> 12,000 tokens",
       },
@@ -112,7 +111,6 @@ describe("MessageRow", () => {
       backgroundColor: theme.message.userBlockBg,
       color: theme.role.user,
       gutterColor: theme.message.userGutter,
-      kind: "text",
       text: "please inspect the repo",
     });
   });
@@ -131,11 +129,7 @@ describe("MessageRow", () => {
         content: "private transient",
         folded: false,
       });
-      expect(
-        parts
-          .map((part) => (part.kind === "text" ? part.text : part.label))
-          .join("\n"),
-      ).toBe("visible answer");
+      expect(parts.map((part) => part.text).join("\n")).toBe("visible answer");
     }
   });
 
@@ -184,7 +178,6 @@ describe("MessageRow", () => {
       theme,
     );
     expect(parts.at(-1)).toMatchObject({
-      kind: "text",
       text: label,
       dimColor: true,
     });
@@ -248,10 +241,9 @@ describe("MessageRow", () => {
 
     const rendered = renderMessageParts(message, 80, theme);
     expect(rendered[0]).toMatchObject({
-      kind: "text",
       text: "Bash pnpm test\n  ok",
     });
-    expect(rendered[0].kind === "text" && rendered[0].segments?.[0]).toEqual({
+    expect(rendered[0].segments?.[0]).toEqual({
       color: theme.tool.name,
       text: "Bash",
     });
@@ -283,8 +275,7 @@ describe("MessageRow", () => {
     const rendered = renderMessageParts(message, 24, theme);
 
     const first = rendered[0];
-    expect(first.kind).toBe("text");
-    if (first.kind !== "text" || !first.segments) {
+    if (!first.segments) {
       throw new Error("Expected wrapped tool label segments");
     }
     expect(first.segments[0]).toEqual({ color: theme.tool.name, text: "Bash" });
@@ -318,8 +309,7 @@ describe("MessageRow", () => {
     const rendered = renderMessageParts(message, 26, theme);
 
     const first = rendered[0];
-    expect(first.kind).toBe("text");
-    if (first.kind !== "text" || !first.segments) {
+    if (!first.segments) {
       throw new Error("Expected wrapped failed tool label segments");
     }
     const failedText = first.segments
@@ -330,7 +320,7 @@ describe("MessageRow", () => {
     expect(failedText.replace(/\s+/gu, " ")).toContain("Permission denied");
   });
 
-  it("keeps completed tool rows aligned with the running spinner prefix", () => {
+  it("marks completed tool rows in the running marker's columns", () => {
     const message = assistantMessage([
       {
         call: {
@@ -349,14 +339,12 @@ describe("MessageRow", () => {
     const app = render(<MessageRow contentWidth={80} message={message} />);
     const frame = app.lastFrame() ?? "";
 
-    expect(frame).toContain("  Bash pnpm test");
-    expect(frame).not.toContain("✓");
-    expect(frame).not.toContain("✗");
+    expect(frame).toContain("✓ Bash pnpm test");
+    expect(frame).toContain("    ok");
   });
 
-  it("renders an unpaired running tool call with the live spinner", () => {
-    const previousNoAnimation = process.env.OHBABY_TUI_NO_ANIM;
-    process.env.OHBABY_TUI_NO_ANIM = "1";
+  it("renders an unpaired running tool call with a still marker", () => {
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
     const message = assistantMessage([
       {
         call: {
@@ -377,18 +365,16 @@ describe("MessageRow", () => {
     const app = render(<MessageRow contentWidth={80} message={message} />);
 
     try {
-      expect(app.lastFrame()).toContain("⠋ Bash pnpm test");
+      expect(app.lastFrame()).toContain("● Bash pnpm test");
+      // Without a server clock sample nothing ticks, the marker included.
+      expect(setIntervalSpy).not.toHaveBeenCalled();
     } finally {
       app.unmount();
-      if (previousNoAnimation === undefined) {
-        delete process.env.OHBABY_TUI_NO_ANIM;
-      } else {
-        process.env.OHBABY_TUI_NO_ANIM = previousNoAnimation;
-      }
+      setIntervalSpy.mockRestore();
     }
   });
 
-  it("keeps running tool label colors stable outside the spinner frame", () => {
+  it("keeps running tool label colors stable", () => {
     const theme = createTheme("dark", 3);
     const message = assistantMessage([
       {
@@ -410,7 +396,6 @@ describe("MessageRow", () => {
     const rendered = renderMessageParts(message, 80, theme);
 
     expect(rendered[0]).toMatchObject({
-      kind: "spinner",
       segments: [
         { color: theme.tool.name, text: "Bash" },
         { color: theme.tool.arg, text: " pnpm test" },
@@ -446,7 +431,7 @@ function toolCall(id: string): UiToolCall {
   };
 }
 
-it("does not spin legacy pending tools without executing facts", () => {
+it("marks legacy pending tools as waiting without executing facts", () => {
   const message = {
     id: "wait",
     role: "assistant" as const,
@@ -460,9 +445,9 @@ it("does not spin legacy pending tools without executing facts", () => {
   };
   expect(
     renderMessageParts(message, 80, createTheme("dark", 3)).map(
-      (part) => part.kind,
+      (part) => part.marker?.symbol,
     ),
-  ).toEqual(["text"]);
+  ).toEqual(["○"]);
 });
 
 it.each(["dark", "light"] as const)(
@@ -564,7 +549,7 @@ it.each(["web_search", "web_fetch"])(
   },
 );
 
-it("bounds executing long tool summaries and sanitizes the actual spinner segments", () => {
+it("bounds executing long tool summaries and sanitizes the drawn segments", () => {
   const theme = createTheme("dark", 3);
   const message = assistantMessage([
     {
@@ -586,14 +571,12 @@ it("bounds executing long tool summaries and sanitizes the actual spinner segmen
     },
   ]);
   const parts = renderMessageParts(message, 24, theme);
-  const spinner = parts[0];
-  expect(spinner.kind).toBe("spinner");
-  if (spinner.kind !== "spinner") throw new Error("spinner expected");
-  const actual = spinner.segments?.map((segment) => segment.text).join("");
-  expect(actual).toBe(spinner.label);
+  const running = parts[0];
+  const actual = running.segments?.map((segment) => segment.text).join("");
+  expect(actual).toBe(running.text);
   expect(actual).not.toContain("[2J");
   expect(actual).not.toContain("52;");
-  expect(spinner.label.split("\n")).toHaveLength(2);
+  expect(running.text.split("\n")).toHaveLength(2);
 });
 
 it("shows saved orphan result output instead of silently hiding older records", () => {

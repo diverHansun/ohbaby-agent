@@ -1716,7 +1716,7 @@ describe("OhbabyTerminalApp", () => {
 
     await flush();
 
-    expect(app.lastFrame()).toContain("  Bash pwd");
+    expect(app.lastFrame()).toContain("✓ Bash pwd");
     expect(app.lastFrame()).not.toContain("tool bash");
     expect(app.lastFrame()).not.toContain('input: {"command":"pwd"}');
     expect(app.lastFrame()).not.toContain("tool result");
@@ -1771,7 +1771,7 @@ describe("OhbabyTerminalApp", () => {
 
     await flush();
 
-    expect(app.lastFrame()).toContain("  Web Search secret query");
+    expect(app.lastFrame()).toContain("✓ Web Search secret query");
     expect(app.lastFrame()).not.toContain("tool web_search");
     expect(app.lastFrame()).not.toContain("tool result");
     expect(app.lastFrame()).not.toContain("result hidden");
@@ -1824,7 +1824,7 @@ describe("OhbabyTerminalApp", () => {
 
     await flush();
 
-    expect(app.lastFrame()).toContain("  Edit src/app.ts");
+    expect(app.lastFrame()).toContain("✗ Edit src/app.ts");
     expect(app.lastFrame()).toContain("failed: permission denied");
     expect(app.lastFrame()).not.toContain("  Error permission denied");
   });

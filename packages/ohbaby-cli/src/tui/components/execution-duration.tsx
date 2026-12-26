@@ -28,6 +28,8 @@ export function useExecutionDuration(
   identity: string,
   startedAt?: number,
   endedAt?: number,
+  /** Shorter spans report no duration. */
+  minimumMs = 0,
 ): string | undefined {
   const receivedSample = useContext(DurationSampleContext);
   const sample = endedAt === undefined ? receivedSample : undefined;
@@ -65,7 +67,7 @@ export function useExecutionDuration(
     };
   }, [anchor]);
   const elapsed = elapsedDurationMs(anchor, performance.now());
-  return elapsed === undefined
+  return elapsed === undefined || elapsed < minimumMs
     ? undefined
     : formatDurationSeconds(elapsed / 1000);
 }

@@ -34,11 +34,7 @@ export function clampRenderedPartsToTail(
       continue;
     }
 
-    const sliced = sliceTextPartTail(part, remaining);
-    if (sliced !== null) {
-      included.unshift(sliced);
-      remaining = 0;
-    }
+    included.unshift(sliceTextPartTail(part, remaining));
     break;
   }
 
@@ -54,34 +50,22 @@ export function clampRenderedPartsToTail(
 }
 
 function partLines(part: RenderedPart): number {
-  return part.kind === "spinner"
-    ? part.label.split("\n").length
-    : part.text.split("\n").length;
+  return part.text.split("\n").length;
 }
 
+/** The title row is cut first, so its marker, suffix and colours go with it. */
 function sliceTextPartTail(
   part: RenderedPart,
   lineCount: number,
-): RenderedPart | null {
-  if (part.kind === "spinner") {
-    const { segments: _segments, ...plainPart } = part;
-    return {
-      ...plainPart,
-      label: part.label.split("\n").slice(-lineCount).join("\n"),
-    };
-  }
-
-  const text = part.text.split("\n").slice(-lineCount).join("\n");
-  if (part.segments !== undefined) {
-    const { segments: _segments, ...plainPart } = part;
-    return {
-      ...plainPart,
-      text,
-    };
-  }
-
+): RenderedPart {
+  const {
+    marker: _marker,
+    segments: _segments,
+    suffix: _suffix,
+    ...rest
+  } = part;
   return {
-    ...part,
-    text,
+    ...rest,
+    text: part.text.split("\n").slice(-lineCount).join("\n"),
   };
 }

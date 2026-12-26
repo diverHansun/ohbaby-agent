@@ -24,6 +24,7 @@ import {
 import { useTheme } from "../theme/index.js";
 import { usePermissionSync } from "../use-permission-sync.js";
 import { renderMessageParts } from "./message/message-row.js";
+import { TOOL_MARKER_WIDTH } from "./message/parts/tool-marker.js";
 import { isExpectedInterruption } from "./transcript/prompt-completion.js";
 import { WorkingSpinner } from "./working-spinner.js";
 import { Prompt, type PromptProps } from "./prompt/index.js";
@@ -201,16 +202,18 @@ export function SideChatPanel(props: {
     }
     return shown.flatMap((message) => {
       const parts = renderMessageParts(message, width - 2, theme).flatMap(
-        (part) =>
-          wrapAnsi(
-            part.kind === "spinner"
-              ? part.label
-              : part.dimColor
-                ? chalk.dim(part.text)
-                : part.text,
-            width - 2,
+        ({ dimColor, marker, text }) => {
+          const indent = marker ? TOOL_MARKER_WIDTH : 0;
+          return wrapAnsi(
+            dimColor ? chalk.dim(text) : text,
+            Math.max(1, width - 2 - indent),
             { hyperlinks: true },
-          ),
+          ).map((line, index) =>
+            marker
+              ? `${index === 0 ? `${paint(marker.color, marker.symbol)} ` : "  "}${line}`
+              : line,
+          );
+        },
       );
       // An undelivered Steer says so above it, as in the main transcript.
       const steerState = unconsumedSteers.find(

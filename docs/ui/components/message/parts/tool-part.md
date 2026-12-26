@@ -24,33 +24,35 @@ ToolPart 的渲染由 `state.status` 驱动，对应 message 模块定义的 5 �
 
 ```
 pending:
-  [pending] read_file src/auth/index.ts
+  ○ Read src/auth/index.ts
 
 running:
-  [spinner] read_file src/auth/index.ts
+  ● Bash pnpm test · 12s
 
 completed:
-  [done] read_file
-  [result] src/auth/index.ts (142 lines)
+  ✓ Bash pnpm test · 14s
+      142 passed
 
 error:
-  [error] read_file
-  [result] Permission denied: src/auth/index.ts
+  ✗ Read src/auth/index.ts ⚠ error
+      failed: Permission denied
 
 aborted:
-  [aborted] read_file
-  [result] Cancelled by user
+  ✗ Bash pnpm test · 3s ⚠ cancelled
+      failed: Cancelled by user
 ```
 
 ### 状态颜色
 
 | status | 颜色 | 图标 |
 |--------|------|------|
-| `pending` | 黄色 | 时钟或等待符号 |
-| `running` | 蓝色 | Spinner（旋转动画） |
-| `completed` | 绿色 | 完成标记 |
-| `error` | 红色 | 错误标记 |
-| `aborted` | 灰色 | 中断标记 |
+| `pending` | 灰色；等待审批时为黄色 | `○` |
+| `running` | 蓝色 | `●`（静止，不做动画） |
+| `completed` | 绿色 | `✓` |
+| `error` | 红色 | `✗` |
+| `aborted` | 灰色 | `✗` |
+
+标记固定占左侧 2 列，只出现在标题第一行。耗时满 2 秒才显示，接在标题第一行末尾。取舍见 [TUI 工具状态标记](../../../../problem-lists/2026-12-25-tui-tool-status-marker/README.md)。
 
 ### 显示内容组合
 
@@ -80,7 +82,7 @@ ToolPart 通过订阅 `Message.Event.PartUpdated` Bus 事件接收状态变化�
 Part 创建（pending）
     ↓
 Message.Event.PartUpdated（state: running）
-    ↓ ToolPart 更新显示：spinner + 工具名
+    ↓ ToolPart 更新显示：`●` + 工具名
     ↓
 Message.Event.PartUpdated（state: completed/error/aborted）
     ↓ ToolPart 更新显示：最终状态 + 结果摘要
@@ -106,7 +108,7 @@ ToolPart 组件在挂载时订阅 Bus 事件，通过 `partId` 匹配更新。
 1. **单行摘要，不折叠**：始终可见，不提供展开查看完整 output 的交互
 2. **不调用工具模块**：ToolPart 只渲染数据，不触发工具执行或重试
 3. **摘要策略按工具名匹配**：不同工具的摘要格式可以不同，但都限制在 1-2 行
-4. **running 状态使用 Spinner**：与 LoadingIndicator 的 Spinner 样式一致
+4. **状态标记静止**：工具行不做动画，运行中的动效只由底部状态行承担
 
 ## 九、文档自检
 

@@ -27,10 +27,6 @@ export interface Theme {
     readonly assistant: string;
     readonly user: string;
   };
-  readonly spinner: {
-    readonly frames: readonly string[];
-    readonly palette: readonly string[];
-  };
   readonly workingSpinner: {
     readonly base: string;
     readonly highlight: string;
@@ -65,19 +61,6 @@ export interface Theme {
     readonly success: string;
   };
 }
-
-export const BRAILLE_SPINNER_FRAMES = [
-  "⠋",
-  "⠙",
-  "⠹",
-  "⠸",
-  "⠼",
-  "⠴",
-  "⠦",
-  "⠧",
-  "⠇",
-  "⠏",
-] as const;
 
 export interface ThemeSurfaceOptions {
   /**
@@ -122,10 +105,6 @@ export function createTheme(
     role: {
       assistant: color("text", "white"),
       user: color("text", mode === "dark" ? "white" : "black"),
-    },
-    spinner: {
-      frames: BRAILLE_SPINNER_FRAMES,
-      palette: [color("gold", "yellow")],
     },
     workingSpinner: {
       base: color("purple", "magenta"),

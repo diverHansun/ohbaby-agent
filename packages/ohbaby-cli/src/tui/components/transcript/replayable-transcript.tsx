@@ -86,6 +86,7 @@ export function ReplayableTranscript({
       theme,
       undefined,
       toolsExpanded,
+      true,
     )
       .flatMap(splitPartRows)
       .map((part) => ({
@@ -250,10 +251,7 @@ export function ReplayableTranscript({
             </Text>
           ) : null}
           {tail.map((part, index) =>
-            deferReflow &&
-            tailBudget === 1 &&
-            layout.contentWidth > 2 &&
-            part.kind === "text" ? (
+            deferReflow && tailBudget === 1 && layout.contentWidth > 2 ? (
               <Box key={index}>
                 <Text dimColor>… </Text>
                 <Box width={layout.contentWidth - 2}>
@@ -297,8 +295,7 @@ function isAppendOnlyLiveText(
 }
 
 /** Preserve per-segment tool colors when a rendered part spans terminal rows. */
-function splitPartRows(part: RenderedPart): readonly RenderedPart[] {
-  const text = part.kind === "spinner" ? part.label : part.text;
+export function splitPartRows(part: RenderedPart): readonly RenderedPart[] {
   let segmentsByLine: RenderedTextSegment[][] | undefined;
   if (part.segments) {
     let currentLine: RenderedTextSegment[] = [];
@@ -314,11 +311,12 @@ function splitPartRows(part: RenderedPart): readonly RenderedPart[] {
       }
     }
   }
-  return text.split("\n").map((line, index) => ({
+  return part.text.split("\n").map((line, index) => ({
     ...part,
     index: 0,
-    execution: index === 0 ? part.execution : undefined,
-    ...(part.kind === "spinner" ? { label: line } : { text: line }),
+    marker: index === 0 ? part.marker : undefined,
+    suffix: index === 0 ? part.suffix : undefined,
+    text: line,
     segments: segmentsByLine?.[index],
   }));
 }

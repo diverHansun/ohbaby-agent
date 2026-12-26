@@ -4,6 +4,7 @@ import type { UiModelRequest } from "ohbaby-sdk";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createTheme, ThemeProvider } from "../theme/index.js";
 import { DurationSampleContext } from "./execution-duration.js";
+import { MessageRow } from "./message/message-row.js";
 import { WorkingSpinner } from "./working-spinner.js";
 
 // Ink's color support is detected when its modules load, before test callbacks.
@@ -182,4 +183,62 @@ describe("working indicator real Ink stdout", () => {
       }
     },
   );
+});
+
+it("writes running tool rows only when their seconds change", async () => {
+  vi.stubEnv("OHBABY_TUI_NO_ANIM", "0");
+  const stdout = new FakeStdout();
+  const app = render(
+    <ThemeProvider theme={createTheme("dark", 3)}>
+      <DurationSampleContext.Provider
+        value={{ serverNow: 5000, receivedAt: performance.now() }}
+      >
+        <MessageRow
+          contentWidth={76}
+          message={{
+            id: "message",
+            role: "assistant",
+            createdAt: new Date(0).toISOString(),
+            parts: ["a", "b", "c"].map((id) => ({
+              type: "tool-call",
+              call: {
+                id,
+                name: "bash",
+                input: { command: `sleep ${id}` },
+                status: "running",
+                execution: {
+                  createdAt: 0,
+                  executionStartedAt: 0,
+                  phase: "executing",
+                  phaseStartedAt: 0,
+                },
+              },
+            })),
+          }}
+        />
+      </DurationSampleContext.Provider>
+    </ThemeProvider>,
+    {
+      exitOnCtrlC: false,
+      incrementalRendering: true,
+      patchConsole: false,
+      stdin: new FakeStdin() as unknown as NodeJS.ReadStream,
+      stdout: stdout as unknown as NodeJS.WriteStream,
+    },
+  );
+  try {
+    await wait(250);
+    const start = stdout.chunks.length;
+    await wait(1000);
+    const updates = stdout.chunks
+      .slice(start)
+      .filter(
+        (chunk) => chunk !== "\u001b[?2026h" && chunk !== "\u001b[?2026l",
+      );
+    // One tick for the three rows, split at most by Ink's own frame limit.
+    expect(updates.length).toBeGreaterThan(0);
+    expect(updates.length).toBeLessThanOrEqual(3);
+  } finally {
+    app.unmount();
+  }
 });
