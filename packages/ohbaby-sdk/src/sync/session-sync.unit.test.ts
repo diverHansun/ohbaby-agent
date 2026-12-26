@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSessionSync } from "./session-sync.js";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { createSessionSync, type SessionSyncState } from "./session-sync.js";
 import type { UiSessionView } from "../contract/session-view.js";
 function view(revision = 0, text = "base"): UiSessionView {
   return {
@@ -570,5 +570,106 @@ describe("recovery interleavings found during independent review", () => {
       text: "complete",
     });
     sync.dispose();
+  });
+  describe("streamed text with textFlushMs", () => {
+    const live = (): UiSessionView => {
+      const base = view();
+      return {
+        ...base,
+        session: {
+          ...base.session,
+          messages: [
+            {
+              id: "m",
+              role: "assistant",
+              createdAt: "2026",
+              parts: [{ id: "p", type: "text", text: "" }],
+            },
+          ],
+        },
+      };
+    };
+    const append = (
+      revision: number,
+      offset: number,
+      text: string,
+    ): Parameters<ReturnType<typeof createSessionSync>["receive"]>[0] => ({
+      type: "session.changed",
+      serverNow: revision,
+      version: view(revision).version,
+      // The source restates these with every piece of text.
+      removedMessageIds: [],
+      reasoningMissing: false,
+      historyInvalidated: false,
+      textAppends: [{ messageId: "m", partId: "p", offset, text }],
+    });
+    const shown = (state: { view?: UiSessionView }): unknown =>
+      state.view?.session.messages[0]?.parts[0];
+    async function start(): Promise<{
+      sync: ReturnType<typeof createSessionSync>;
+      onChange: Mock<(state: SessionSyncState) => void>;
+    }> {
+      vi.useFakeTimers();
+      const onChange = vi.fn<(state: SessionSyncState) => void>();
+      const sync = createSessionSync({
+        query: () => Promise.resolve(live()),
+        onChange,
+        textFlushMs: 50,
+      });
+      sync.begin(scope, 1);
+      await flushPromises();
+      onChange.mockClear();
+      return { sync, onChange };
+    }
+
+    it("reports many tokens once, and keeps getState current", async () => {
+      const { sync, onChange } = await start();
+      for (let index = 0; index < 40; index++)
+        sync.receive(append(index + 1, index, "x"));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(shown(sync.getState())).toMatchObject({ text: "x".repeat(40) });
+      vi.advanceTimersByTime(50);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(shown(onChange.mock.calls[0][0])).toMatchObject({
+        text: "x".repeat(40),
+      });
+      // A steady stream is not held back until it pauses.
+      for (let index = 40; index < 60; index++) {
+        sync.receive(append(index + 1, index, "x"));
+        vi.advanceTimersByTime(10);
+      }
+      expect(onChange).toHaveBeenCalledTimes(5);
+      sync.dispose();
+    });
+
+    it.each([
+      { runs: [] },
+      { reasoningMissing: true },
+      { historyInvalidated: true },
+      { evictedMessageIds: ["old"] },
+      { textAppends: undefined, messages: [] },
+    ])("reports %o at once, with the text before it", async (change) => {
+      const { sync, onChange } = await start();
+      sync.receive(append(1, 0, "tail"));
+      sync.receive({ ...append(2, 4, ""), ...change });
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(shown(onChange.mock.calls[0][0])).toMatchObject({ text: "tail" });
+      vi.advanceTimersByTime(200);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      sync.dispose();
+    });
+
+    it("reports the text still waiting when flushed or disposed", async () => {
+      const { sync, onChange } = await start();
+      sync.receive(append(1, 0, "a"));
+      sync.flush();
+      sync.flush();
+      expect(onChange).toHaveBeenCalledTimes(1);
+      sync.receive(append(2, 1, "b"));
+      sync.dispose();
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(shown(onChange.mock.calls[1][0])).toMatchObject({ text: "ab" });
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });

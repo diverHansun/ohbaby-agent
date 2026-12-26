@@ -42,6 +42,8 @@ function reportEventSubscriberFailure(): void {
 
 /** How long the connection may stay down before the page says it is lost. */
 export const CONNECTION_LOST_AFTER_MS = 10_000;
+/** Streamed text redraws the conversation at most this often. */
+const TEXT_FLUSH_MS = 50;
 /** Minimum interval between automatic reloads after a daemon restart. */
 export const AUTO_RELOAD_COOLDOWN_MS = 30_000;
 export const AUTO_RELOAD_STORAGE_KEY = "ohbaby:web-auto-reload-at";
@@ -212,6 +214,7 @@ export class ClientSync {
         }
         if (becameReady) void this.refreshControl();
       },
+      textFlushMs: TEXT_FLUSH_MS,
     });
     let validatedPermissionScope: string | undefined;
     this.permissionSync = createPermissionSync({
@@ -768,6 +771,8 @@ export class ClientSync {
         !sameSessionGeneration(history.version, current.version)
       )
         throw new Error(t("client.history"));
+      // The page may already hold text the store has not been told about.
+      this.sessionSync.flush();
       const installed = this.store.installSessionHistory(history);
       this.store.setHistoryState("ready");
       return installed && (history.before !== before || !history.hasMore);

@@ -36,6 +36,20 @@ const MISSED_HEARTBEAT_LIMIT = 3;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 /** One attempt may take this long to open and say hello before it is retried. */
 export const EVENT_STREAM_ATTEMPT_TIMEOUT_MS = 10_000;
+/** A backlog is worked off in slices this long, so the page can paint between. */
+const MAX_BUSY_MS = 50;
+
+/** Lets the page paint and handle input. A timer would be slowed in hidden tabs. */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = (): void => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(undefined);
+  });
+}
 
 /**
  * The daemon refused this page outright: its token (401) or its client
@@ -369,6 +383,7 @@ export class FetchDaemonEventStream implements DaemonEventStream {
   ): Promise<void> {
     const decoder = new TextDecoder();
     let buffer = "";
+    let yieldedAt = performance.now();
     for (;;) {
       if (signal.aborted) {
         return;
@@ -387,6 +402,10 @@ export class FetchDaemonEventStream implements DaemonEventStream {
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         await this.handleFrame(frame, callbacks, ready, onFrame);
+        if (performance.now() - yieldedAt > MAX_BUSY_MS) {
+          await nextTask();
+          yieldedAt = performance.now();
+        }
       }
     }
   }

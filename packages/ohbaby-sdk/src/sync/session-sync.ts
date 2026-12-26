@@ -2,6 +2,7 @@ import {
   applySessionChange,
   sameSessionGeneration,
   type UiSessionScope,
+  type UiSessionChangedEvent,
   type UiSessionView,
   type UiSessionRecoveryEvent,
 } from "../contract/session-view.js";
@@ -19,6 +20,13 @@ export interface SessionSyncOptions {
     signal: AbortSignal,
   ) => Promise<UiSessionView>;
   readonly onChange?: (state: SessionSyncState) => void;
+  /**
+   * Streamed text reaches `onChange` at most once per this many milliseconds.
+   * Showing a change costs the whole transcript, so a frontend that redraws for
+   * every token falls behind a fast model. Any other change is reported at
+   * once, with the text before it. `getState` is always current. Off by default.
+   */
+  readonly textFlushMs?: number;
   readonly limits?: {
     readonly timeoutMs?: number;
     readonly maxAttempts?: number;
@@ -31,6 +39,8 @@ export interface SessionSync {
   getState(): SessionSyncState;
   begin(scope: UiSessionScope | null, connection: string | number): void;
   receive(event: UiSessionRecoveryEvent): void;
+  /** Report streamed text still waiting for `textFlushMs`. */
+  flush(): void;
   resync(): void;
   retry(): void;
   disconnect(): void;
@@ -46,6 +56,7 @@ export function createSessionSync(options: SessionSyncOptions): SessionSync {
   let controller: AbortController | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let textTimer: ReturnType<typeof setTimeout> | undefined;
   let buffer: UiSessionRecoveryEvent[] = [];
   let bytes = 0;
   let rapidFailures = 0;
@@ -63,8 +74,13 @@ export function createSessionSync(options: SessionSyncOptions): SessionSync {
   const limits = options.limits;
   const maxAttempts = limits?.maxAttempts ?? 4;
   function publish(patch: Partial<SessionSyncState>): void {
+    clearTimeout(textTimer);
+    textTimer = undefined;
     state = { ...state, ...patch };
     options.onChange?.(state);
+  }
+  function flush(): void {
+    if (textTimer !== undefined) publish({});
   }
   function clearBuffer(): void {
     buffer = [];
@@ -288,7 +304,13 @@ export function createSessionSync(options: SessionSyncOptions): SessionSync {
       if (state.status === "ready" && state.view) {
         const next = applySessionChange(state.view, event);
         if (next) {
-          publish({ view: next });
+          if (
+            options.textFlushMs !== undefined &&
+            onlyGrowsText(state.view, event)
+          ) {
+            state = { ...state, view: next };
+            textTimer ??= setTimeout(flush, options.textFlushMs);
+          } else publish({ view: next });
           return;
         }
         if (!invalidateReadyView()) return;
@@ -306,6 +328,7 @@ export function createSessionSync(options: SessionSyncOptions): SessionSync {
       bytes += size;
       resync();
     },
+    flush,
     resync,
     retry(): void {
       if (!eligible()) return;
@@ -324,12 +347,42 @@ export function createSessionSync(options: SessionSyncOptions): SessionSync {
       publish({ status: state.scope ? "syncing" : "idle" });
     },
     dispose(): void {
+      flush();
       disposed = true;
       connected = false;
       cancel();
       clearBuffer();
     },
   };
+}
+/**
+ * Streamed text also restates flags that did not change. Anything else,
+ * including a field added later, counts as a change to report at once.
+ */
+function onlyGrowsText(
+  view: UiSessionView,
+  event: UiSessionChangedEvent,
+): boolean {
+  const {
+    type: _type,
+    version: _version,
+    bindingGeneration: _bindingGeneration,
+    serverNow: _serverNow,
+    textAppends,
+    removedMessageIds,
+    evictedMessageIds,
+    historyInvalidated,
+    reasoningMissing = view.reasoningMissing,
+    ...rest
+  } = event;
+  return (
+    textAppends !== undefined &&
+    !removedMessageIds?.length &&
+    !evictedMessageIds?.length &&
+    !historyInvalidated &&
+    reasoningMissing === view.reasoningMissing &&
+    Object.values<unknown>(rest).every((value) => value === undefined)
+  );
 }
 function sameScope(
   a: UiSessionScope | null,

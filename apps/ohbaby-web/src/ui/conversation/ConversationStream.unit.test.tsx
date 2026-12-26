@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { UiMessage } from "ohbaby-sdk";
@@ -220,6 +220,66 @@ function processButton(container: HTMLElement): HTMLButtonElement | null {
     "button.ohb-prompt-duration",
   );
 }
+
+describe("following the newest output", () => {
+  it("scrolls while updates keep coming, also after a StrictMode remount", () => {
+    vi.useFakeTimers();
+    const height = vi
+      .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+      .mockReturnValue(1000);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const render = (text: string): void => {
+      act(() => {
+        root.render(
+          <StrictMode>
+            <ConversationStream
+              historyState="ready"
+              historyHasMore={false}
+              historyStale={false}
+              onLoadHistory={() => Promise.resolve(false)}
+              promptRows={[]}
+              messages={[
+                runMessage("answer", { parts: [{ type: "text", text }] }),
+              ]}
+              sessionId="session"
+              prompts={[]}
+              activeRun={undefined}
+              isRunning
+              reasoningByMessageId={{}}
+              commandNotices={null}
+            />
+          </StrictMode>,
+        );
+      });
+    };
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      render("a");
+      const stream = required(
+        container.querySelector<HTMLElement>(".ohb-stream"),
+      );
+      vi.advanceTimersByTime(0);
+      expect(stream.scrollTop).toBe(1000);
+      stream.scrollTop = 0;
+      clear.mockClear();
+      // Each update used to cancel the scroll the one before had asked for.
+      for (const text of ["ab", "abc", "abcd"]) render(text);
+      expect(clear).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(0);
+      expect(stream.scrollTop).toBe(1000);
+    } finally {
+      clear.mockRestore();
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      height.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("completed run disclosure", () => {
   it.each(["separate-process", "answer-reasoning"])(

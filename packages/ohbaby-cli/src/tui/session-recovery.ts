@@ -20,6 +20,7 @@ import {
   type TuiOlderHistory,
   type TuiStore,
 } from "./store/snapshot.js";
+import { STREAMING_UI_FLUSH_MS } from "./store/stream-coalescer.js";
 
 export interface PendingTuiPrompt {
   readonly clientRequestId: string;
@@ -304,6 +305,7 @@ export function createTuiSessionRecovery(options: {
       }
       publish({ sync: next, historyStale, runtimeEpoch: backendEpoch });
     },
+    textFlushMs: STREAMING_UI_FLUSH_MS,
   });
   const isConnected = (): boolean => connected && !disposed;
   const readControl = (): UiSessionControl | null => state.control;

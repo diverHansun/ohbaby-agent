@@ -864,10 +864,8 @@ export function ConversationStream(props: {
     if (!stickToBottomRef.current) {
       return;
     }
-    if (scheduledScrollRef.current !== null) {
-      globalThis.clearTimeout(scheduledScrollRef.current);
-    }
-    scheduledScrollRef.current = globalThis.setTimeout(() => {
+    // Restarting the timer for each update would starve it on a fast stream.
+    scheduledScrollRef.current ??= globalThis.setTimeout(() => {
       scheduledScrollRef.current = null;
       if (!stickToBottomRef.current) {
         return;
@@ -1212,6 +1210,7 @@ export function ConversationStream(props: {
     return (): void => {
       if (scheduledScrollRef.current !== null) {
         globalThis.clearTimeout(scheduledScrollRef.current);
+        scheduledScrollRef.current = null;
       }
     };
   }, []);

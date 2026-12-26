@@ -893,11 +893,13 @@ describe("TUI source text append transcript reset", () => {
       };
       recovery.receive(event);
       recovery.receive(event);
-      await tick();
-      expect(store.getState().messages[0].parts).toMatchObject([
-        { text: "😀a完成" },
-        { text: "思考🚀" },
-      ]);
+      // Streamed text is shown in batches, not for every token.
+      await vi.waitFor(() => {
+        expect(store.getState().messages[0].parts).toMatchObject([
+          { text: "😀a完成" },
+          { text: "思考🚀" },
+        ]);
+      });
       expect(onHistory).toHaveBeenCalledTimes(status === "completed" ? 1 : 0);
       recovery.dispose();
     },

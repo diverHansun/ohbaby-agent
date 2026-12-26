@@ -6149,8 +6149,7 @@ describe("independent TUI approvals", () => {
         ],
       };
       client.emit(append);
-      await flush();
-      expect(app.frames.join("\n")).toContain("😀hello world");
+      await waitForFrame(app, (frame) => frame.includes("😀hello world"));
       client.emit(append);
       await flush();
       expect(app.lastFrame()).toContain("😀hello world");

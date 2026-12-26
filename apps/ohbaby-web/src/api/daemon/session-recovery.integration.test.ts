@@ -1058,6 +1058,77 @@ describe("browser session recovery", () => {
     await f.runtime.loadEarlierHistory();
     expect(cursors).toEqual(["recent", "recent"]);
   });
+  it("redraws in batches while text streams, and still takes a page read meanwhile", async () => {
+    const older = deferred<Response>();
+    const f = fixture({
+      query: () =>
+        Promise.resolve(
+          Response.json({
+            ok: true,
+            view: { ...view(), history: { hasMore: true, before: "recent" } },
+          }),
+        ),
+      history: () => older.promise,
+    });
+    await f.runtime.ready;
+    const store = f.runtime.store;
+    await vi.waitFor(() => {
+      expect(store.getSnapshot().sessionSync.status).toBe("ready");
+    });
+    const text = (): unknown =>
+      store.getSnapshot().sessionSync.view?.session.messages[0]?.parts[0];
+    const loading = f.runtime.loadEarlierHistory();
+    let redraws = 0;
+    let shown = text();
+    store.subscribe(() => {
+      if (text() !== shown) redraws += 1;
+      shown = text();
+    });
+    for (let index = 0; index < 60; index += 1)
+      f.emit(
+        {
+          type: "ui.event",
+          event: {
+            type: "session.changed",
+            version: { ...view().version, sessionRevision: index + 1 },
+            bindingGeneration: 1,
+            serverNow: index,
+            reasoningMissing: false,
+            historyInvalidated: false,
+            textAppends: [
+              {
+                messageId: "message",
+                partId: "part",
+                offset: 4 + index,
+                text: "x",
+              },
+            ],
+          },
+        },
+        index + 1,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    older.resolve(
+      Response.json({
+        ok: true,
+        history: {
+          version: { ...view().version, sessionRevision: 60 },
+          bindingGeneration: 1,
+          messages: [
+            { id: "older", role: "user", createdAt: "2025", parts: [] },
+          ],
+          runs: [],
+          prompts: [],
+          reasoningMissing: false,
+          hasMore: false,
+        },
+      }),
+    );
+    // The page is as new as text the store had not been told about yet.
+    await expect(loading).resolves.toBe(true);
+    expect(text()).toMatchObject({ text: `base${"x".repeat(60)}` });
+    expect(redraws).toBeLessThanOrEqual(3);
+  });
   it("tells whether a history load moved the cursor (T21)", async () => {
     const pages: Promise<Response>[] = [];
     const f = fixture({
