@@ -9,6 +9,10 @@ import {
   type ToolCallResult,
 } from "../../core/tool-scheduler/index.js";
 import { createPermissionState } from "../../permission/index.js";
+import {
+  authorizedFiles,
+  inspectFileAccess,
+} from "../../sandbox/authorized-files.js";
 import { createEditTool } from "../../tools/edit.js";
 import { createGlobTool } from "../../tools/glob.js";
 import { createGrepTool } from "../../tools/grep.js";
@@ -349,4 +353,28 @@ it("P3 starts from new facts on the next call", async () => {
     "1: second",
   );
   expect(calls).toEqual([...admitted, "readPage"]);
+});
+
+it("stops reusing a write path when the target workspace grant is replaced", async () => {
+  const sibling = path.join(root, "sibling");
+  await fs.mkdir(sibling);
+  const file = path.join(sibling, "note.txt");
+  await fs.writeFile(file, "original");
+  let grant = "first";
+  const env = {
+    ...environment,
+    directoryGrants: () => [
+      { path: workdir, grant: "start" },
+      { path: sibling, grant },
+    ],
+  };
+  const access = await inspectFileAccess(env, file, "write", false);
+  if (!access) throw new Error("Missing file facts");
+  const bound = authorizedFiles(env, access, false);
+  await expect(bound.resolvePathForWrite(file)).resolves.toBe(file);
+  grant = "second";
+  await expect(bound.resolvePathForWrite(file)).rejects.toThrow(
+    "File write authorization changed",
+  );
+  expect(calls).not.toContain("writeAtomic");
 });

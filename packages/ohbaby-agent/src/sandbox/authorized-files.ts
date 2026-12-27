@@ -318,7 +318,8 @@ export function authorizedFiles(
     !isLinuxSystemPath(env.platform ?? "", op.realpath);
   const known = (p: string): string | undefined => {
     if (!settled || resolve(p) !== op.realpath) return undefined;
-    env.assertCurrent?.();
+    if (access.write) access.write.scope.assertCurrent();
+    else env.assertCurrent?.();
     return check(op.realpath);
   };
   const approvedRead: ReadTarget | undefined =
