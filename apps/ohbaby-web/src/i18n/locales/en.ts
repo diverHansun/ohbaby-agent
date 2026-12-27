@@ -518,7 +518,7 @@ export const en = {
     "Wait for active tasks to finish and close open terminals, then try again.",
   "desktop.waiting": "Update on hold",
   "desktop.web": "Cannot verify the local ohbaby Web UI and service.",
-  "desktop.window": "ohbaby update",
+  "desktop.window": "ohbaby agent update",
 
   "draft.afternoon": "Good afternoon",
   "draft.evening": "Good evening",

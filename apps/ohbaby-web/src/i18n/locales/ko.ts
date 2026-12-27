@@ -526,7 +526,7 @@ export const ko = {
     "활성 작업이 끝날 때까지 기다리고 열려 있는 터미널을 닫은 뒤 다시 시도하세요.",
   "desktop.waiting": "업데이트 보류 중",
   "desktop.web": "로컬 ohbaby Web UI와 서비스를 확인할 수 없습니다.",
-  "desktop.window": "ohbaby 업데이트",
+  "desktop.window": "ohbaby agent 업데이트",
 
   "draft.afternoon": "좋은 오후입니다",
   "draft.evening": "좋은 저녁입니다",

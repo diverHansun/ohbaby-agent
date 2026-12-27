@@ -535,7 +535,7 @@ export const ja = {
     "実行中のタスクが完了するのを待ち、開いているターミナルを閉じてからもう一度お試しください。",
   "desktop.waiting": "更新を一時停止中",
   "desktop.web": "ローカルの ohbaby Web UI とサービスを確認できません。",
-  "desktop.window": "ohbaby アップデート",
+  "desktop.window": "ohbaby agent アップデート",
 
   "draft.afternoon": "こんにちは",
   "draft.evening": "こんばんは",

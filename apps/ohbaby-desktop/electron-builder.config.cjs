@@ -35,6 +35,11 @@ function runtime(context) {
 
 module.exports = {
   appId: "ai.ohbaby.desktop",
+  // Display name only. File names stay "ohbaby", and package.json keeps its own
+  // productName because Electron derives the user data directory from it.
+  // On Linux this would also move the app to a /opt directory with a space.
+  productName: process.platform === "linux" ? "ohbaby" : "ohbaby agent",
+  executableName: "ohbaby",
   directories: {
     output: testFeed ? "dist/test-installers" : "dist/installers",
   },
@@ -66,6 +71,7 @@ module.exports = {
     category: "Development",
     syncDesktopName: true,
     executableName: "ohbaby-desktop",
+    desktop: { entry: { Name: "ohbaby agent" } },
     maintainer: "ohbaby contributors <diverHansun@users.noreply.github.com>",
   },
   async afterPack(context) {

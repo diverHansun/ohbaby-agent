@@ -552,7 +552,7 @@ export const es = {
   "desktop.waiting": "Actualización en pausa",
   "desktop.web":
     "No se pueden verificar la interfaz web y el servicio local de ohbaby.",
-  "desktop.window": "Actualización de ohbaby",
+  "desktop.window": "Actualización de ohbaby agent",
 
   "draft.afternoon": "Buenas tardes",
   "draft.evening": "Buenas noches",

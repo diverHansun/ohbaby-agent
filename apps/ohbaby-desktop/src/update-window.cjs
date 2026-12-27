@@ -66,7 +66,7 @@ function desktopUpdates({
       return;
     }
     const win = new BrowserWindow({
-      title: "ohbaby",
+      title: "ohbaby agent",
       width: 440,
       height: 426,
       useContentSize: true,

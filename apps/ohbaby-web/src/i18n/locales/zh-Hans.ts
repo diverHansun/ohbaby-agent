@@ -496,7 +496,7 @@ export const zhHans = {
   "desktop.wait": "请等待活动任务完成并关闭已打开的终端，然后重试。",
   "desktop.waiting": "更新已暂停",
   "desktop.web": "无法验证本地 ohbaby Web 界面和服务。",
-  "desktop.window": "ohbaby 更新",
+  "desktop.window": "ohbaby agent 更新",
 
   "draft.afternoon": "下午好",
   "draft.evening": "晚上好",

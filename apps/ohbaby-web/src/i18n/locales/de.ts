@@ -561,7 +561,7 @@ export const de = {
   "desktop.waiting": "Update pausiert",
   "desktop.web":
     "Die lokale Weboberfläche und der Dienst von ohbaby konnten nicht überprüft werden.",
-  "desktop.window": "ohbaby-Update",
+  "desktop.window": "Update für ohbaby agent",
 
   "draft.afternoon": "Guten Tag",
   "draft.evening": "Guten Abend",

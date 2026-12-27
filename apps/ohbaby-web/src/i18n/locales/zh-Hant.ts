@@ -500,7 +500,7 @@ export const zhHant = {
   "desktop.wait": "請等待執行中的任務完成並關閉已開啟的終端機，然後重試。",
   "desktop.waiting": "更新已暫停",
   "desktop.web": "無法驗證本機 ohbaby Web 介面和服務。",
-  "desktop.window": "ohbaby 更新",
+  "desktop.window": "ohbaby agent 更新",
 
   "draft.afternoon": "午安",
   "draft.evening": "晚安",

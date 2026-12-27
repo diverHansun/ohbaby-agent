@@ -138,7 +138,7 @@
       }
       default:
         return {
-          title: message || "ohbaby",
+          title: message || "ohbaby agent",
           body: [],
           meta: current,
           actions: [...quit, CHECK],
@@ -242,7 +242,7 @@
       if (!received) receive(state);
     },
     () => {
-      if (!received) failure.textContent = "ohbaby";
+      if (!received) failure.textContent = "ohbaby agent";
     },
   );
 })();

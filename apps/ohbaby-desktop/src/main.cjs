@@ -7,6 +7,32 @@ const { browserSession } = require("./browser.cjs");
 const { desktopUpdates } = require("./update-window.cjs");
 const { previousUpdate } = require("./update.cjs");
 
+// The default menu takes its labels from app.name, which has to stay "ohbaby":
+// the user data directory depends on it.
+function macMenu() {
+  const name = "ohbaby agent";
+  return Menu.buildFromTemplate([
+    {
+      label: name,
+      submenu: [
+        { role: "about", label: "About " + name },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide", label: "Hide " + name },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit", label: "Quit " + name },
+      ],
+    },
+    { role: "fileMenu" },
+    { role: "editMenu" },
+    { role: "viewMenu" },
+    { role: "windowMenu" },
+  ]);
+}
+
 async function run() {
   if (!app.requestSingleInstanceLock()) return app.exit(0);
   let window, service, updates, profile;
@@ -40,7 +66,7 @@ async function run() {
       .then((stopped) => {
         if (!stopped) {
           quitting = false;
-          dialog.showErrorBox("ohbaby", t("busy"));
+          dialog.showErrorBox("ohbaby agent", t("busy"));
           return;
         }
         service = undefined;
@@ -49,13 +75,13 @@ async function run() {
       })
       .catch((error) => {
         quitting = false;
-        dialog.showErrorBox("ohbaby", error.message);
+        dialog.showErrorBox("ohbaby agent", error.message);
       });
   });
   await app.whenReady();
   require("./language.cjs").initialize(app);
   if (process.platform === "win32") app.setAppUserModelId("ai.ohbaby.desktop");
-  if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+  Menu.setApplicationMenu(process.platform === "darwin" ? macMenu() : null);
 
   updates = desktopUpdates({
     updater: require("electron-updater").autoUpdater,
@@ -90,7 +116,7 @@ async function run() {
   function onExit(error) {
     if (quitting) return;
     service = undefined;
-    if (error) dialog.showErrorBox("ohbaby", error.message);
+    if (error) dialog.showErrorBox("ohbaby agent", error.message);
     app.quit();
   }
   function open() {
@@ -110,7 +136,7 @@ async function run() {
     });
     void win.loadURL(service.url).catch((error) => {
       if (!win.isDestroyed() && !quitting) {
-        dialog.showErrorBox("ohbaby", error.message);
+        dialog.showErrorBox("ohbaby agent", error.message);
         app.quit();
       }
     });
@@ -177,6 +203,6 @@ async function run() {
   }
 }
 void run().catch((error) => {
-  dialog.showErrorBox("ohbaby", error.message);
+  dialog.showErrorBox("ohbaby agent", error.message);
   app.quit();
 });

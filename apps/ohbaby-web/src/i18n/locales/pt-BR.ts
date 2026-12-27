@@ -544,7 +544,7 @@ export const ptBR = {
   "desktop.waiting": "Atualização em pausa",
   "desktop.web":
     "Não foi possível verificar a interface web e o serviço local do ohbaby.",
-  "desktop.window": "Atualização do ohbaby",
+  "desktop.window": "Atualização do ohbaby agent",
 
   "draft.afternoon": "Boa tarde",
   "draft.evening": "Boa noite",
