@@ -78,6 +78,7 @@ function edit(text: string): void {
 let unmount: () => void;
 afterEach(() => {
   unmount();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -107,6 +108,7 @@ function mount(): {
   const host: DesktopBrowser = {
     show: vi.fn(),
     hide: vi.fn(),
+    capture: vi.fn(() => Promise.resolve("data:image/jpeg;base64,AA==")),
     action: vi.fn(),
     syncTabs: vi.fn(),
     navigate: vi.fn(),
@@ -219,7 +221,113 @@ it("多标签和折叠时保留后台网页，后台标题继续更新，显式�
   expect(document.body.textContent).not.toContain("Late notification");
 });
 
-it("按视口变化同步原生视图，菜单或弹窗令视口消失时隐藏，恢复时重新显示", () => {
+function snapshot(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".ohb-browser-snapshot");
+}
+
+/** Stand in for image decoding and frames, which jsdom does not provide. */
+function stubPainting(): { readonly frame: () => void } {
+  let frames: FrameRequestCallback[] = [];
+  vi.stubGlobal(
+    "Image",
+    class {
+      src = "";
+      decode(): Promise<void> {
+        return Promise.resolve();
+      }
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    frames.push(callback),
+  );
+  return {
+    frame: (): void => {
+      const due = frames;
+      frames = [];
+      for (const callback of due) callback(0);
+    },
+  };
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
+it("菜单或弹窗打开时，先画好网页截图再隐藏原生视图", async () => {
+  vi.useFakeTimers();
+  const { host, id, notify, resize } = mount();
+  const { frame } = stubPainting();
+  notify();
+  resize(new DOMRect(480, 85, 600, 720));
+  resize(new DOMRect());
+  expect(host.capture).toHaveBeenCalledWith(id);
+  expect(host.hide).not.toHaveBeenCalled();
+  await settle();
+  expect(snapshot()?.style.backgroundImage).toContain("data:image/jpeg");
+  expect(snapshot()?.style.backgroundSize).toBe("600px 720px");
+  frame();
+  expect(host.hide).not.toHaveBeenCalled();
+  frame();
+  expect(host.hide).toHaveBeenCalledWith(id);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(host.hide).toHaveBeenCalledTimes(1);
+  // An error message is never drawn over an old picture of the page.
+  notify({ error: "Could not load this page" });
+  expect(snapshot()).toBeNull();
+});
+
+it("截图完成前弹窗已关闭时，不再隐藏网页", async () => {
+  vi.useFakeTimers();
+  const { host, resize } = mount();
+  const { frame } = stubPainting();
+  const rect = new DOMRect(480, 85, 600, 720);
+  resize(rect);
+  resize(new DOMRect());
+  resize(rect);
+  await settle();
+  frame();
+  frame();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(snapshot()).toBeNull();
+  expect(host.hide).not.toHaveBeenCalled();
+  expect(host.show).toHaveBeenCalledTimes(2);
+});
+
+it("截图失败或迟迟不返回时，仍会隐藏网页，不挡住弹窗", async () => {
+  vi.useFakeTimers();
+  const { host, resize } = mount();
+  const { frame } = stubPainting();
+  const rect = new DOMRect(480, 85, 600, 720);
+  vi.mocked(host.capture).mockRejectedValueOnce(new Error("capture failed"));
+  resize(rect);
+  resize(new DOMRect());
+  await settle();
+  frame();
+  frame();
+  expect(host.hide).toHaveBeenCalledTimes(1);
+  expect(snapshot()).toBeNull();
+
+  let finish: (url: string) => void = () => undefined;
+  vi.mocked(host.capture).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  resize(rect);
+  resize(new DOMRect());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(host.hide).toHaveBeenCalledTimes(2);
+  finish("data:image/jpeg;base64,AA==");
+  await settle();
+  expect(snapshot()).toBeNull();
+});
+
+it("按视口变化同步原生视图，菜单或弹窗令视口消失时隐藏，恢复时重新显示", async () => {
+  vi.useFakeTimers();
   const { host, id, resize } = mount();
   const rect = new DOMRect(480, 85, 600, 720);
   resize(rect);
@@ -232,6 +340,9 @@ it("按视口变化同步原生视图，菜单或弹窗令视口消失时隐藏�
     height: 720,
   });
   resize(new DOMRect());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
   expect(host.hide).toHaveBeenCalledWith(id);
   resize(rect);
   expect(host.show).toHaveBeenCalledTimes(2);

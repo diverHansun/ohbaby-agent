@@ -23,6 +23,8 @@ export interface DesktopBrowser {
   readonly syncTabs: (ids: string[]) => void;
   readonly show: (id: string, rect: BrowserRect) => void;
   readonly hide: (id: string) => void;
+  /** An image of the page on display, as a data URL; null when there is none. */
+  readonly capture: (id: string) => Promise<string | null>;
   readonly navigate: (id: string, url: string) => void;
   readonly action: (id: string, action: BrowserAction) => void;
   readonly onState: (listener: (state: BrowserState) => void) => () => void;

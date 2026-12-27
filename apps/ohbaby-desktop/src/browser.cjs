@@ -237,7 +237,17 @@ function createBrowserHost(win, profile, runtime) {
     }
   }
 
-  return { handle, dispose: () => syncTabs([]) };
+  // The application stands this still in for the page while one of its own
+  // menus or dialogs is open, because the native view would cover them.
+  async function capture(id) {
+    const page = pages.get(id);
+    if (!page || id !== selected || !page.view.getVisible()) return null;
+    const image = await page.view.webContents.capturePage();
+    if (image.isEmpty()) return null;
+    return "data:image/jpeg;base64," + image.toJPEG(90).toString("base64");
+  }
+
+  return { handle, capture, dispose: () => syncTabs([]) };
 }
 
 module.exports = { browserSession, createBrowserHost };

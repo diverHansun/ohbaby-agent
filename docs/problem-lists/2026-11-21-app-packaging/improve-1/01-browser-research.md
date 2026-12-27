@@ -23,6 +23,6 @@ DeepSeek Harness 和 ZCode 的实现已对照本地源码与对应的 GitHub 提
 
 ## 接口与下一步验证
 
-1. **手动浏览。** [桌面桥](../../../../apps/ohbaby-web/src/ohbaby-desktop.d.ts) 的 `syncTabs` 对齐存活标签，`show` 和 `hide` 控制显示，`navigate` 和 `action` 处理用户导航，`onState` 回传状态。仅可信应用界面可调用。外站与应用分开存储，允许用户访问开发预览地址，禁止访问 ohbaby 自身服务或读取[首页注入的令牌](../../../../packages/ohbaby-server/src/app/static-assets.ts)。参见 [Electron 安全指南](https://www.electronjs.org/docs/latest/tutorial/security)。
+1. **手动浏览。** [桌面桥](../../../../apps/ohbaby-web/src/ohbaby-desktop.d.ts) 的 `syncTabs` 对齐存活标签，`show` 和 `hide` 控制显示，`capture` 在菜单或弹窗打开时提供一张静止画面垫在原位，`navigate` 和 `action` 处理用户导航，`onState` 回传状态。仅可信应用界面可调用。外站与应用分开存储，允许用户访问开发预览地址，禁止访问 ohbaby 自身服务或读取[首页注入的令牌](../../../../packages/ohbaby-server/src/app/static-assets.ts)。参见 [Electron 安全指南](https://www.electronjs.org/docs/latest/tutorial/security)。
 2. **只读辅助。** 用户明确选定标签并授权后，优先试验主进程通过 [单页调试接口](https://www.electronjs.org/docs/latest/api/debugger) 提取可访问性信息或截图。用同一组页面对照 Browser Use 的结果。比较目标标签隔离、页面识别准确率、打包负担与退出清理，任何方案都不得接触应用主页面或未授权标签。
 3. **可接管操作。** 在现有 Agent 的权限流程中加入按会话、标签和页面版本约束的操作。关闭标签、页面变化或用户接管后，旧指令应失效。先验证两个同网址标签不会误操作、用户能即时中止、操作后能读回结果，再决定是否引入外部驱动。第三方控制库尚未做兼容性实测。

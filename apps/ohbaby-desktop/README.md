@@ -34,7 +34,7 @@ pnpm desktop:dev
 - 每个标签对应一个独立网页。切换、收起和展开保留页面，关闭标签或重新加载主界面会销毁页面。桌面浏览器标签共享独立的网站存储，持久 Cookie 可跨重启保留，不会导入系统浏览器的账号。
 - 只有可信主窗口加载 [preload](src/preload.cjs)。第三方网页在独立分区中运行，不注入桌面接口。浏览器保留本机 ohbaby 服务的端口，禁止网页通过其他主机名访问该端口。相同端口的其他服务也会被拦截。
 - 当前不支持下载、设备授权及依赖独立弹窗的登录流程。普通新窗口链接在当前网页内打开，必要时可转到系统浏览器。聊天中的普通外链沿用系统浏览器。
-- 管理页面的 [主进程模块](src/browser.cjs) 按窗口和标签 ID 管理生命周期。[Web 接口](../ohbaby-web/src/ohbaby-desktop.d.ts) 仅提供手动导航、布局与状态通知。未开放调试端口、网页读取或 Agent 操控。后续驱动选择见[调研记录](../../docs/problem-lists/2026-11-21-app-packaging/improve-1/01-browser-research.md)。
+- 管理页面的 [主进程模块](src/browser.cjs) 按窗口和标签 ID 管理生命周期。[Web 接口](../ohbaby-web/src/ohbaby-desktop.d.ts) 仅提供手动导航、布局、状态通知，以及弹窗打开期间垫在原位的网页截图。未开放调试端口、网页读取或 Agent 操控。后续驱动选择见[调研记录](../../docs/problem-lists/2026-11-21-app-packaging/improve-1/01-browser-research.md)。
 
 ## 验证
 
@@ -93,7 +93,7 @@ pnpm desktop:e2e
 pnpm desktop:start
 ```
 
-1. 在 App 右栏打开两个 Browser 标签。切换标签、收起侧栏、调整窗口大小，检查页面是否保留，弹出菜单是否被网页遮挡。
+1. 在 App 右栏打开两个 Browser 标签。切换标签、收起侧栏、调整窗口大小，检查页面是否保留，弹出菜单是否被网页遮挡，以及菜单或弹窗打开时网页区域是否仍显示原画面。
 2. 在 App 中新建会话，发送一个便于辨认的校验词。保持 App 打开，运行 `node packages/ohbaby-cli/dist/bin.js serve` 启动同一分支的 Web。选择相同工作区，搜索校验词并续聊。
 3. 在启动 Web 的终端按 Ctrl+C，确认 Web 断开且 App 仍能查看回复。
 

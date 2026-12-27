@@ -38,6 +38,7 @@ if (
       syncTabs: (ids) => send("syncTabs", ids),
       show: (id, rect) => send("show", id, rect),
       hide: (id) => send("hide", id),
+      capture: (id) => ipcRenderer.invoke("browser:capture", id),
       navigate: (id, value) => send("navigate", id, value),
       action: (id, action) => send("action", id, action),
       onState(listener) {

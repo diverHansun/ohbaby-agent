@@ -112,6 +112,10 @@ function createWindow(runtime, profile, updates) {
     if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return;
     host.handle(...args);
   });
+  wc.ipc.handle("browser:capture", (event, id) => {
+    if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return null;
+    return host.capture(id);
+  });
   wc.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) host.dispose();
   });

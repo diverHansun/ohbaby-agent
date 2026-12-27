@@ -127,6 +127,29 @@ async function test() {
     await until(() => first.getBounds().width > width, "expanded view");
     await click("Restore side panel");
     await until(() => first.getBounds().width === width, "restored view");
+    // Both leave a still of the page in place: the first menu does not reach
+    // the panel, the dialog covers the whole window.
+    for (const [name, trigger] of [
+      ["permission menu", "button.ohb-permission-button"],
+      [
+        "workspace dialog",
+        "button.ohb-workspace-picker:not(.ohb-device-picker)",
+      ],
+    ]) {
+      await evaluate(
+        "document.querySelector(" + JSON.stringify(trigger) + ").click()",
+      );
+      await until(() => !first.getVisible(), name + " hides the native page");
+      const still = await evaluate(
+        "(() => { const e=document.querySelector('.ohb-browser-snapshot'); return e && {image:e.style.backgroundImage.slice(0,27), size:e.style.backgroundSize, width:e.clientWidth}; })()",
+      );
+      assert.equal(still?.image, 'url("data:image/jpeg;base64', name);
+      assert.equal(parseFloat(still.size), still.width, name);
+      await evaluate(
+        "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))",
+      );
+      await until(() => first.getVisible(), name + " restores the page");
+    }
     await click("New tab");
     await until(() => !first.getVisible(), "launcher replaces page");
     await click("Browser");

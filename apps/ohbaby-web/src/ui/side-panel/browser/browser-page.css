@@ -66,15 +66,20 @@
   text-align: center;
 }
 
-.ohb-browser-viewport {
+.ohb-browser-viewport,
+.ohb-browser-snapshot {
   /* Leave the panel's resize handle reachable next to the native view. */
   inset: 0 0 0 3px;
   pointer-events: none;
   position: absolute;
 }
 
+.ohb-browser-snapshot {
+  background-repeat: no-repeat;
+}
+
 /* Native content sits above DOM overlays. A zero-sized viewport tells the
-   observer to detach the view until the menu or dialog closes. */
+   observer to swap the view for a still until the menu or dialog closes. */
 body:has([role="menu"], [aria-modal="true"], dialog[open])
   .ohb-browser-viewport {
   display: none;
