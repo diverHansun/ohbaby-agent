@@ -244,6 +244,10 @@ describe("file tools scheduler integration", () => {
     };
     const f = backend();
     expect((await f.write("child-active")).status).toBe("rejected");
+    expect(pending[0].title).not.toContain(target);
+    expect(pending[0].metadata.summary).toContain(
+      "Local working directory: " + (await fs.realpath(tempRoot)),
+    );
     expect(pending[0].metadata.summary).toContain(
       "mkdir " + path.dirname(target),
     );

@@ -628,7 +628,9 @@ export function decideTool(
     return commandApproval
       ? base
       : ask(
-          "Confirm " + (parts[missing[0]] ?? toolName),
+          command
+            ? "Confirm this command"
+            : "Allow this change outside the selected workspaces?",
           key ? {} : { rememberable: false },
         );
   };
@@ -644,6 +646,8 @@ export function decideTool(
         ") " +
         redactGit(env.workdir),
     );
+  } else if (facts && env?.fs.id === "local") {
+    summary.push("Local working directory: " + redactGit(env.workdir));
   }
   if (command && env?.workspace && env.platform) {
     summary.push(
