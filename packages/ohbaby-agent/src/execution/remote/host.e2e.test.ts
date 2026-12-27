@@ -2950,7 +2950,9 @@ it.skipIf(process.platform === "win32").each([false, true])(
     expect(review).toHaveBeenCalledTimes(3);
     expect(
       intercepted.mock.calls
-        .filter(([op]) => op !== "fs.path" && op !== "fs.stat")
+        .filter(
+          ([op]) => !["fs.path", "fs.targetPaths", "fs.stat"].includes(op),
+        )
         .map(([op, args]) => [
           op,
           args.root,
@@ -2996,8 +2998,8 @@ it.skipIf(process.platform === "win32")(
     expect(result.status).toBe("error");
     expect(result.error?.message).toMatch(/snapshot/i);
     expect(
-      intercepted.mock.calls.every(
-        ([op]) => op === "fs.path" || op === "fs.stat",
+      intercepted.mock.calls.every(([op]) =>
+        ["fs.path", "fs.targetPaths", "fs.stat"].includes(op),
       ),
     ).toBe(true);
   },
@@ -3668,7 +3670,7 @@ it
     for (const [op, args] of observed.mock.calls) {
       if (op === "exec")
         expect(["/usr/bin/printenv", "/bin/test"]).toContain(args.file);
-      else expect(["fs.path", "fs.stat"]).toContain(op);
+      else expect(["fs.path", "fs.targetPaths", "fs.stat"]).toContain(op);
     }
     await expect(stat(join(x, "count"))).rejects.toMatchObject({
       code: "ENOENT",

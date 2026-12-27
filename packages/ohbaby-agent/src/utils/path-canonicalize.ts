@@ -193,6 +193,10 @@ async function resourcePath(
   return path.join(current, ...parts);
 }
 
+export type TargetPathResult =
+  | { readonly path: string }
+  | { readonly error: Error };
+
 /** Only filesystem facts needed to check sandbox boundaries and command paths. */
 export interface PathQueries {
   sensitiveLocations?(): import("../sandbox/denylist.js").SensitiveLocations;
@@ -200,6 +204,8 @@ export interface PathQueries {
   readonly paths: TargetPaths;
   realpath(path: string): Promise<string>;
   targetPath(path: string): Promise<string>;
+  /** Optional round-trip saving. Each entry answers targetPath for that input. */
+  targetPaths?(paths: readonly string[]): Promise<TargetPathResult[]>;
   stat(path: string): Promise<{ isDirectory(): boolean }>;
 }
 

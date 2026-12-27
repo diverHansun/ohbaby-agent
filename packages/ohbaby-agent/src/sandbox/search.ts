@@ -82,9 +82,12 @@ export async function searchFilter(
       if (under(root, tree)) excluded.add(tree);
     }
   }
-  const resources = await sensitiveResources(fs, currentRoots(environment));
+  // Only filtering reads this table. Access checks build their own.
+  const resources = scope?.allowSensitive
+    ? undefined
+    : await sensitiveResources(fs, currentRoots(environment));
   const excludeNames: string[] = [];
-  if (!scope?.allowSensitive) {
+  if (resources) {
     if (
       !environment.expectedReadIdentity &&
       !isTrustedProductPath(resources, root)
@@ -131,7 +134,7 @@ export async function searchFilter(
       )
         return false;
       return (
-        !!scope?.allowSensitive ||
+        !resources ||
         classifyResources(resources, file, target).every(
           (hit) =>
             !!environment.expectedReadIdentity &&
@@ -143,13 +146,12 @@ export async function searchFilter(
     },
   };
   if (fs.id !== "local") {
-    const allowSensitive = !!scope?.allowSensitive;
     const ignoreProduct = (reason: string): boolean =>
       !!environment.expectedReadIdentity &&
       ["ohbaby-config", "ohbaby-data", "session-data"].includes(reason);
-    const trustedProduct = isTrustedProductPath(resources, root);
+    const trustedProduct = !!resources && isTrustedProductPath(resources, root);
     const blockedRoot =
-      !allowSensitive &&
+      !!resources &&
       resources.trees.some(
         ([tree, reason]) =>
           under(tree, root) &&
@@ -166,16 +168,16 @@ export async function searchFilter(
       rules: {
         restricted,
         caseSensitive: paths.caseSensitive,
-        allowSensitive,
+        allowSensitive: !resources,
         excludeTrees: blockedRoot ? [root] : [...excludeTrees],
         excludeNames: [...excludeNames],
-        excludeFiles: allowSensitive
-          ? []
-          : [...resources.files]
+        excludeFiles: resources
+          ? [...resources.files]
               .filter(
                 ([file, reason]) => under(root, file) && !ignoreProduct(reason),
               )
-              .map(([file]) => file),
+              .map(([file]) => file)
+          : [],
       },
     });
   }

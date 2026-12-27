@@ -81,11 +81,12 @@
 
 ### 3.3 文件与搜索
 
-宿主按 [`ToolExecutionEnvironment`](../../packages/ohbaby-agent/src/execution/types.ts#L69) 把工具调用转换为下列操作。除握手外，每个请求的 `params` 都带本次授权的 `root`，路径按目标系统写成绝对路径。宿主逐次检查操作权限。执行器检查文件目标、链接解析结果和命令工作目录，拒绝越界。路径查询只返回所需的路径信息，不授予后续访问权。校验 `cwd` 本身不限制命令运行后能访问哪些路径，隔离范围见[架构约束](./architecture.md#4-约束与权衡)。
+宿主按 [`ToolExecutionEnvironment`](../../packages/ohbaby-agent/src/execution/types.ts#L69) 把工具调用转换为下列操作。除握手外，每个请求的 `params` 都带本次授权的 `root`，路径按目标系统写成绝对路径。`fs.targetPaths` 在每项里分别携带。宿主逐次检查操作权限。执行器检查文件目标、链接解析结果和命令工作目录，拒绝越界。路径查询只返回所需的路径信息，不授予后续访问权。校验 `cwd` 本身不限制命令运行后能访问哪些路径，隔离范围见[架构约束](./architecture.md#4-约束与权衡)。
 
 | `op` | 主要输入 | 输出 |
 | --- | --- | --- |
 | `fs.path` | `path` 和 `mode` | `realpath` 要求目标存在。`targetPath` 按[最近存在的父目录](../../packages/ohbaby-agent/src/utils/path-canonicalize.ts#L61)解析真实路径，再拼回全部缺失段。`resourcePath` 只用于比较资源身份。返回 `path`，资源键不能用来打开文件 |
+| `fs.targetPaths` | 可选，`items` 为 1 至 16 个 `{root, path}` | `results` 与输入同序等长，每项是 `{path}` 或 `{error}`，见下文 |
 | `fs.stat` | `path, noFollow` | `kind, version`，宿主据此恢复文件类型、大小、时间和身份 |
 | `fs.mkdir` | `path, recursive` | 成功返回空对象 |
 | `fs.readdir` | `path` | 分批发 `entries` 事件，每项含名称和类型。结束时返回已发条目数 `count`，另用可选 `skipped` 统计跳过的非 UTF-8 名称。旧执行器省略此字段时按零处理，不能用替换字符生成路径 |
@@ -94,6 +95,18 @@
 | `fs.writeAtomic` | `path, sizeBytes`、可选 `previous, mode, base64` | 可发 `writeProgress`，提交成功返回 `version, sizeBytes`，可附 `metadataWarning` |
 | `search.grep` | 搜索目标、模式、包含条件、大小写、上下文和结果预算 | 通过 `matches` 或 `fileCounts` 分批返回匹配位置、内容或文件计数 |
 | `search.glob` | 搜索目录、路径模式和忽略规则 | 通过 `paths` 分批返回相对于搜索目录的路径 |
+
+**批量解析路径。** 声明 `fs.targetPaths` 的执行器在一个工作位内依次解析各项，规则与 `fs.path` 的 `targetPath` 相同，重复项也各有结果。宿主目前只用它解析敏感路径，并且只在已有元数据访问权的接口上使用。请求不含审批模式或敏感分类，结果也不授予访问权。
+
+```jsonl
+{"type":"request","id":7,"op":"fs.targetPaths","params":{"items":[{"root":"/","path":"/home/pi/.ssh"},{"root":"/","path":"/home/pi/.aws"}]}}
+{"type":"result","id":7,"value":{"results":[{"path":"/data/keys"},{"error":{"code":"EACCES","message":"Permission denied","origin":"os"}}]}}
+```
+
+- 单项失败放在该项的 `error` 中，字段与[错误帧](#36-错误模型)的 `code, message, path, syscall, origin` 含义相同，不影响其他项。`path` 与 `error` 必须恰好出现一个。宿主逐项核对绝对路径和 Windows 盘符，数量或结构不符按协议损坏处理。
+- 每项开始前检查取消。取消使整个请求返回 `CANCELLED`，不交付部分结果。各项依次查询，整批不是同一时刻的文件系统快照。
+- 空批、超过 16 项或字段无效时，整个请求返回 `EINVAL`。对于这个操作，请求级 `LIMIT_EXCEEDED` 只表示整批请求或回复超过发送预算。宿主仅在此时减半重查，丢弃原批，剩一项时改用 `fs.path`。其他失败不重试，也不改用单查。
+- 未声明此能力的执行器继续逐条使用 `fs.path`。旧宿主不受影响。
 
 **读取与版本。** `version` 和 `previous` 沿用 [FileVersion](../../packages/ohbaby-agent/src/tools/utils/file-versions.ts#L17) 的五个十进制字符串，依次为设备号、文件号、大小、修改时间和状态变更时间，时间以纳秒计。宿主不得经浮点数往返转换版本。执行器读取前检查身份和预期版本，读取后复查。宿主核对块偏移连续、返回长度与最终回执相符，文件变化时丢弃本次不一致的数据。偏移均从文件第 0 字节开始计算。
 

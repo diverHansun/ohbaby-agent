@@ -15,7 +15,7 @@ import { verifiedToolResultsRoot } from "./tool-results-read.js";
 import { preflightSandboxCommand } from "./preflight.js";
 import { sensitiveResources, classifyResources } from "./denylist.js";
 import { inspectBoundary, recheckBoundary } from "./facts.js";
-import { searchFilter } from "./search.js";
+import { remoteSearchRules, searchFilter } from "./search.js";
 import type { GitReader } from "./git.js";
 it("B4 classifies original and resolved target by device metadata without reading bytes", async () => {
   const files = {
@@ -574,6 +574,194 @@ it("S2 keeps a known inaccessible exclusion but stops on an unresolved credentia
   ).rejects.toBe(denied);
 });
 
+it.each([
+  ["/home/.ssh", "/home/.aws"],
+  ["/home/.aws", "/home/.ssh"],
+])(
+  "P1 keeps declared alias order and failure when %s answers before %s",
+  async (first, second) => {
+    async function load(fail: boolean): Promise<{
+      hits: string[];
+      peak: number;
+    }> {
+      let answered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        answered = resolve;
+      });
+      let active = 0;
+      let peak = 0;
+      const resources = await sensitiveResources({
+        id: "ssh",
+        paths: { home: "/home", platform: "posix", caseSensitive: true },
+        sensitiveLocations: () => ({}),
+        async targetPath(value) {
+          peak = Math.max(peak, ++active);
+          await (value === second ? gate : Promise.resolve());
+          active--;
+          if (value === first) setImmediate(answered);
+          if (value !== first && value !== second) return value;
+          if (fail) throw Object.assign(new Error(value), { code: "EIO" });
+          return "/shared";
+        },
+      });
+      return {
+        hits: classifyResources(resources, "/shared/key", "/shared/key").map(
+          (hit) => hit.reason,
+        ),
+        peak,
+      };
+    }
+    expect(await load(false)).toEqual({
+      hits: ["ssh-key-dir", "aws-credentials"],
+      peak: 4,
+    });
+    await expect(load(true)).rejects.toThrow("/home/.ssh");
+  },
+);
+
+it.each([
+  "aliases",
+  "constraint",
+  "unresolved",
+  "early failure",
+  "without capability",
+])("P2 judges batched lookups like separate ones (%s)", async (scenario) => {
+  const fail = (code: string, origin?: string): Error =>
+    Object.assign(new Error(code + String(origin)), { code, origin });
+  const outcomes = new Map<string, string | Error>([
+    ["/home/.ssh", "/shared"],
+    ["/home/.aws", "/shared"],
+    ["/home/.gnupg", fail("ELOOP", "os")],
+    ["/home/.docker/config.json", fail("EACCES", "os")],
+    ["/home/.netrc", "/secrets/netrc"],
+    ["/x/.ohbaby", fail("ENOENT", "os")],
+  ]);
+  if (scenario === "constraint")
+    outcomes.set("/home/.kube/config", fail("EACCES", "constraint"));
+  if (scenario === "unresolved") outcomes.set("/home/.npmrc", fail("EIO"));
+  if (scenario === "early failure") {
+    outcomes.set("/config", fail("EIO", "first"));
+    outcomes.set("/home/.ssh", fail("EIO", "second"));
+  }
+  const lookup = (value: string): Promise<string> => {
+    const outcome = outcomes.get(value) ?? value;
+    return typeof outcome === "string"
+      ? Promise.resolve(outcome)
+      : Promise.reject(outcome);
+  };
+  const targetPath = vi.fn(lookup);
+  const targetPaths = vi.fn((values: readonly string[]) =>
+    Promise.all(
+      values.map((value) =>
+        lookup(value).then(
+          (path) => ({ path }),
+          (error: unknown) => ({ error: error as Error }),
+        ),
+      ),
+    ),
+  );
+  const stat = vi.fn(() =>
+    Promise.resolve({ isDirectory: () => false, isSymbolicLink: () => false }),
+  );
+  const load = async (batch: boolean): Promise<unknown> => {
+    stat.mockClear();
+    const table = await sensitiveResources(
+      {
+        id: "ssh",
+        paths: { home: "/home", platform: "posix", caseSensitive: true },
+        sensitiveLocations: () => ({ config: "/config", data: "/data" }),
+        targetPath,
+        ...(batch && { targetPaths }),
+        stat,
+      },
+      [{ kind: "workspace", path: "/x" }],
+    ).then(
+      ({ trees, files }) => ({ trees, files: [...files] }),
+      (error: unknown) => ({ error }),
+    );
+    return { table, stats: stat.mock.calls };
+  };
+  const separate = structuredClone(await load(false));
+  expect(targetPaths).not.toHaveBeenCalled();
+  if (scenario === "without capability") {
+    expect(targetPath).toHaveBeenCalledTimes(12);
+    return;
+  }
+  targetPath.mockClear();
+  expect(structuredClone(await load(true))).toEqual(separate);
+  expect(targetPath).not.toHaveBeenCalled();
+  expect(targetPaths.mock.calls).toEqual([
+    [
+      [
+        "/config",
+        "/data",
+        "/x/.ohbaby",
+        "/home/.ssh",
+        "/home/.aws",
+        "/home/.gnupg",
+        "/home/.config/gh/hosts.yml",
+        "/home/.docker/config.json",
+        "/home/.kube/config",
+        "/home/.netrc",
+        "/home/.npmrc",
+        "/home/.git-credentials",
+      ],
+    ],
+  ]);
+});
+
+it("P1 builds the sensitive table only for a search that filters with it", async () => {
+  const failed = Object.assign(new Error("alias query failed"), {
+    code: "EIO",
+  });
+  const missing = Object.assign(new Error(), { code: "ENOENT" });
+  const queried: string[] = [];
+  const search = (allowSensitive: boolean): ReturnType<typeof searchFilter> => {
+    queried.length = 0;
+    return searchFilter(
+      createTestEnvironment({
+        workdir: "/x",
+        platform: "linux",
+        fs: {
+          ...localFiles,
+          id: "ssh",
+          paths: { home: "/home", platform: "posix", caseSensitive: true },
+          sensitiveLocations: () => ({}),
+          targetPath(value) {
+            queried.push(value);
+            return value === "/home/.ssh"
+              ? Promise.reject(failed)
+              : Promise.resolve(value === "/x/link" ? "/x/deny" : value);
+          },
+          realpath: (value) => Promise.resolve(value),
+          stat: () => Promise.reject(missing),
+        },
+        searchScope: {
+          fsId: "ssh",
+          root: "/x",
+          exclude: ["/x/link"],
+          allowSensitive,
+        },
+      }),
+      "/x",
+      "content",
+    );
+  };
+  await expect(search(false)).rejects.toBe(failed);
+  const filter = await search(true);
+  expect(queried).toEqual(["/x/link"]);
+  expect(remoteSearchRules(filter, "ssh", "/x")).toEqual({
+    restricted: false,
+    caseSensitive: true,
+    allowSensitive: true,
+    excludeTrees: ["/x/link", "/x/deny"],
+    excludeNames: [],
+    excludeFiles: [],
+  });
+  expect(await filter.allowFile("/x/.env")).toBe(true);
+  expect(await filter.allowFile("/x/deny/file")).toBe(false);
+});
+
 it.each(
   ["list", "glob", "grep"].flatMap((tool) =>
     [true, false].map((restore) => ({ tool, restore })),
@@ -661,17 +849,15 @@ it.each(["constraint", "os", undefined])(
         sensitiveLocations: () => ({}),
         targetPath: (path) =>
           path === credential ? Promise.reject(denied) : Promise.resolve(path),
-        stat: vi
-          .fn()
-          .mockImplementation((path: string) =>
-            path === credential
-              ? Promise.reject(denied)
-              : Promise.resolve({
-                  isFile: () => true,
-                  isDirectory: () => false,
-                  version: ["1", "2", "0", "0", "0"],
-                }),
-          ),
+        stat: vi.fn().mockImplementation((path: string) =>
+          path === credential
+            ? Promise.reject(denied)
+            : Promise.resolve({
+                isFile: () => true,
+                isDirectory: () => false,
+                version: ["1", "2", "0", "0", "0"],
+              }),
+        ),
       },
     });
     if (origin === "os") {
@@ -779,4 +965,28 @@ it("S2 asks for a retry if entries change while listing an approved directory", 
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+it("keeps the first failure when a home workspace repeats the config path", async () => {
+  const failure = Object.assign(new Error("Drive constraint"), {
+    code: "EACCES",
+    origin: "constraint",
+  });
+  await expect(
+    sensitiveResources(
+      {
+        id: "ssh",
+        paths: { home: "/home", platform: "posix", caseSensitive: true },
+        sensitiveLocations: () => ({ config: "/home/.ohbaby" }),
+        targetPath: (path) => Promise.resolve(path),
+        targetPaths(paths) {
+          expect(paths.slice(0, 2)).toEqual(["/home/.ohbaby", "/home/.ohbaby"]);
+          return Promise.resolve(
+            paths.map((path, i) => (i === 0 ? { error: failure } : { path })),
+          );
+        },
+      },
+      [{ kind: "workspace", path: "/home" }],
+    ),
+  ).rejects.toBe(failure);
 });

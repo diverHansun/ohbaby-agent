@@ -41,11 +41,17 @@ impl Error {
     pub fn cancelled() -> Self {
         Self::new("CANCELLED", "Operation cancelled")
     }
-    pub fn frame(self, id: u64) -> Value {
-        let mut frame = json!({"type":"error","id":id,"code":self.code,"message":self.message});
+    pub fn fields(self) -> Value {
+        let mut fields = json!({"code":self.code,"message":self.message});
         if let Some(origin) = self.origin {
-            frame["origin"] = json!(origin);
+            fields["origin"] = json!(origin);
         }
+        fields
+    }
+    pub fn frame(self, id: u64) -> Value {
+        let mut frame = self.fields();
+        frame["type"] = json!("error");
+        frame["id"] = json!(id);
         frame
     }
 }

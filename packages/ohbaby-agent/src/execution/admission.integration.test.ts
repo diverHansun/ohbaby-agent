@@ -428,20 +428,82 @@ it("T3 uses the same target in shell and sandbox preflight without starting a pr
   ).toBe(file);
 });
 
-it("T2 fails closed if the target rejects a resource query even when a host file exists", async () => {
+// A lone call only locks. Siblings also need one plan each to be compared.
+it.each([
+  { ids: ["lone"], lookups: 1 },
+  { ids: ["one", "two"], lookups: 4 },
+])(
+  "T2 fails closed if the target rejects a resource query even when a host file exists ($ids)",
+  async ({ ids, lookups }) => {
+    const execute = vi.fn<Tool["execute"]>(() => ({}));
+    const scheduler = schedulerFor(execute);
+    const resourcePath = vi
+      .spyOn(environment.fs, "resourcePath")
+      .mockRejectedValue(new Error("target unavailable"));
+    const results = await scheduler.executeBatch({
+      calls: ids.map((id) => request(id, "read", "same.txt")),
+    });
+    for (const result of results)
+      expect(result).toMatchObject({
+        status: "error",
+        error: { message: "target unavailable" },
+      });
+    expect(resourcePath).toHaveBeenCalledTimes(lookups);
+    expect(execute).not.toHaveBeenCalled();
+  },
+);
+
+function useRemoteScratch(scratch: string): void {
+  const remote: ToolExecutionEnvironment = {
+    ...environment,
+    fs: { ...environment.fs, id: "pi" },
+    workspaces: () => [{ fsId: "pi", path: workdir }],
+    trustedRoots: () => [
+      { kind: "session-scratch", path: scratch, source: "pi" },
+    ],
+  };
+  environment = remote;
+}
+
+it("P1 still prepares a remote scratch directory before inspecting a lone read", async () => {
+  useRemoteScratch(outside);
+  const scheduler = schedulerFor(() => ({ output: "ok" }));
+  const run = async (id: string, target: string): Promise<void> => {
+    queries.length = 0;
+    const [result] = await scheduler.executeBatch({
+      calls: [request(id, "list", target)],
+    });
+    expect(result.status, result.error?.message).toBe("success");
+  };
+  await run("scratch", outside);
+  const planned = queries.indexOf("key " + outside);
+  expect(planned).toBeGreaterThanOrEqual(0);
+  expect(planned).toBeLessThan(queries.indexOf("stat " + outside));
+  await run("workspace", workdir);
+  expect(queries.indexOf("key " + workdir)).toBeGreaterThan(
+    queries.indexOf("stat " + workdir),
+  );
+});
+
+it("P1 still reports a remote scratch redirected into the workspace", async () => {
+  useRemoteScratch(alias);
+  const resourcePath = environment.fs.resourcePath.bind(environment.fs);
+  const redirected = vi
+    .spyOn(environment.fs, "resourcePath")
+    .mockImplementation((value) =>
+      value.startsWith(alias)
+        ? Promise.reject(new Error("Session directory was redirected"))
+        : resourcePath(value),
+    );
   const execute = vi.fn<Tool["execute"]>(() => ({}));
   const scheduler = schedulerFor(execute);
-  const resourcePath = vi
-    .spyOn(environment.fs, "resourcePath")
-    .mockRejectedValue(new Error("target unavailable"));
-  const results = await scheduler.executeBatch({
-    calls: [request("cannot-read", "read", "same.txt")],
+  const file = path.join(alias, "existing.txt");
+  const [batch] = await scheduler.executeBatch({
+    calls: [request("batch", "read", file)],
   });
-  expect(results[0]).toMatchObject({
-    status: "error",
-    error: { message: "target unavailable" },
-  });
-  expect(resourcePath.mock.calls.length).toBeGreaterThanOrEqual(2);
+  const direct = await scheduler.execute(request("direct", "read", file));
+  expect([batch.status, direct.status]).toEqual(["error", "error"]);
+  expect(redirected).toHaveBeenCalledWith(file);
   expect(execute).not.toHaveBeenCalled();
 });
 

@@ -263,3 +263,26 @@ it("S2 describes changed read targets without suggesting an edit", () => {
     "before editing",
   );
 });
+
+it("P2 accepts one unambiguous result for every requested target", () => {
+  const state = (): ResponseState =>
+    new ResponseState("fs.targetPaths", undefined, 2);
+  const error = { code: "EACCES", message: "denied", origin: "future" };
+  state().result({ results: [{ path: "/a", extra: 1 }, { error }] });
+  for (const results of [
+    undefined,
+    [],
+    [{ path: "/a" }],
+    [{ path: "/a" }, { path: "/b" }, { path: "/c" }],
+    [{ path: "/a" }, {}],
+    [{ path: "/a" }, { path: "/b", error }],
+    [{ path: "/a" }, { path: 1 }],
+    [{ path: "/a" }, { error: { message: "no code" } }],
+  ])
+    expect(() => {
+      state().result({ results });
+    }).toThrow();
+  expect(() => {
+    state().event("entries", {});
+  }).toThrow();
+});

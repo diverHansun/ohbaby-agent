@@ -10,6 +10,7 @@ import {
   type Fields,
   FrameDecoder,
   type Reply,
+  reportedError,
   ResponseState,
   SEND_BYTES,
   validateHello,
@@ -246,7 +247,11 @@ export class ExecClient {
         response: new ResponseState(
           op,
           params.mode,
-          op === "fs.mkdir" && params.parentIdentity ? params.path : undefined,
+          op === "fs.targetPaths" && Array.isArray(params.items)
+            ? params.items.length
+            : op === "fs.mkdir" && params.parentIdentity
+              ? params.path
+              : undefined,
         ),
         resolve,
         reject,
@@ -477,16 +482,7 @@ export class ExecClient {
           msg.code === "VERSION_CONFLICT" ||
           msg.code === "UNSUPPORTED")
           ? new SnapshotError(msg.code, true)
-          : new ExecError(
-              msg.code,
-              msg.message,
-              true,
-              false,
-              msg.path,
-              msg.syscall,
-              msg.protocol,
-              msg.origin,
-            );
+          : reportedError(msg);
     } else if (p.id === 1) {
       this.hello = validateHello(msg.value, this.options);
       this.lastSent = this.lastReceived;

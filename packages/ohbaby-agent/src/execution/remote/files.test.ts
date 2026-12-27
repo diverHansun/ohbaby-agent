@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_READ_OUTPUT_BYTES } from "../../tools/utils/read-file-page.js";
 import { BinaryTextFileError } from "../../tools/utils/text-files.js";
 import type { FileVersion } from "../types.js";
@@ -454,4 +454,132 @@ it("S5 only dispatches a snapshot for the bound file and its exact identity", as
     sent: false,
   });
   expect(f.request).not.toHaveBeenCalled();
+});
+
+describe("P2 batched target paths", () => {
+  const answers = (
+    params: Record<string, unknown>,
+  ): { results: { path: string }[] } => ({
+    results: (params.items as { path: string }[]).map(({ path }) => ({ path })),
+  });
+  function batching(
+    info: Partial<ExecClient["info"]> = {},
+    extra: Partial<Parameters<typeof remoteFiles>[1]> = {},
+  ): { f: Fixture; files: ReturnType<typeof remoteFiles> } {
+    const f = new Fixture();
+    const client = {
+      ...f.client,
+      info: { ...f.client.info, capabilities: ["fs.targetPaths"], ...info },
+    };
+    const files = remoteFiles(client, {
+      ...binding,
+      read: "metadata",
+      ...extra,
+    });
+    return { f, files };
+  }
+
+  it("is offered only with the capability and metadata access", () => {
+    expect(batching().files.targetPaths).toBeDefined();
+    expect(batching({ capabilities: [] }).files.targetPaths).toBeUndefined();
+    expect(batching({}, { read: undefined }).files.targetPaths).toBeUndefined();
+  });
+
+  it("keeps a separate Windows root, drive check and failure per item", async () => {
+    const { f, files } = batching({
+      platform: "win32",
+      home: "C:\\Users\\test",
+      caseSensitive: false,
+    });
+    const paths = ["C:\\a", "D:\\b", "C:\\c", "C:\\d", "C:\\a"];
+    f.request.mockResolvedValueOnce({
+      results: [
+        { path: "C:\\a" },
+        { path: "D:\\real" },
+        { path: "D:\\moved" },
+        { error: { code: "EACCES", message: "denied", origin: "constraint" } },
+        { path: "C:\\a" },
+      ],
+    });
+    const results = await files.targetPaths?.(paths);
+    expect(results?.map((r) => ("path" in r ? r.path : r.error))).toEqual([
+      "C:\\a",
+      "D:\\real",
+      expect.objectContaining({ code: "EINVAL" }),
+      expect.objectContaining({
+        code: "EACCES",
+        message: "denied",
+        origin: "constraint",
+        sent: true,
+      }),
+      "C:\\a",
+    ]);
+    expect(f.request).toHaveBeenCalledOnce();
+    expect(f.request.mock.calls[0].slice(0, 2)).toEqual([
+      "fs.targetPaths",
+      { items: paths.map((path) => ({ root: path.slice(0, 3), path })) },
+    ]);
+    await expect(
+      files.targetPaths?.(["C:\\a", "\\\\host\\share"]),
+    ).rejects.toMatchObject({ code: "EINVAL" });
+    expect(f.request).toHaveBeenCalledOnce();
+  });
+
+  it("splits at 16 items and after an oversized frame, ending in the original query", async () => {
+    const { f, files } = batching();
+    const paths = Array.from({ length: 20 }, (_, i) => "/p" + String(i));
+    f.request.mockImplementation((_op, params) =>
+      Promise.resolve(answers(params)),
+    );
+    expect(await files.targetPaths?.(paths)).toEqual(
+      paths.map((path) => ({ path })),
+    );
+    expect(
+      f.request.mock.calls.map(([, p]) => (p.items as unknown[]).length),
+    ).toEqual([16, 4]);
+    f.request.mockReset();
+    f.request.mockImplementation((op, params) => {
+      if (op === "fs.targetPaths")
+        return Promise.reject(new ExecError("LIMIT_EXCEEDED", "large", true));
+      return params.path === "/p1"
+        ? Promise.reject(new ExecError("ELOOP", "loop", true))
+        : Promise.resolve({ path: params.path });
+    });
+    expect(await files.targetPaths?.(paths.slice(0, 3))).toEqual([
+      { path: "/p0" },
+      { error: expect.objectContaining({ code: "ELOOP" }) as unknown },
+      { path: "/p2" },
+    ]);
+    expect(f.request.mock.calls.map(([op, p]) => [op, p.mode, p.root])).toEqual(
+      [
+        ["fs.targetPaths", undefined, undefined],
+        ["fs.targetPaths", undefined, undefined],
+        ["fs.path", "targetPath", "/"],
+        ["fs.path", "targetPath", "/"],
+        ["fs.path", "targetPath", "/"],
+      ],
+    );
+  });
+
+  it.each(["CANCELLED", "DISCONNECTED", "PROTOCOL_ERROR", "BUSY", "EACCES"])(
+    "never replaces a failed batch with separate queries (%s)",
+    async (code) => {
+      const { f, files } = batching();
+      const failure = new ExecError(code, "failed", true);
+      f.request.mockRejectedValue(failure);
+      await expect(files.targetPaths?.(["/a", "/b"])).rejects.toBe(failure);
+      expect(f.request).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("withholds a finished batch if the grant ended before delivery", async () => {
+    const revoked = new AbortController();
+    const { f, files } = batching({}, { revoked: revoked.signal });
+    f.request.mockImplementation((_op, params) => {
+      revoked.abort(new Error("revoked"));
+      return Promise.resolve(answers(params));
+    });
+    await expect(files.targetPaths?.(["/a", "/b"])).rejects.toThrow("revoked");
+    expect(f.request).toHaveBeenCalledOnce();
+  });
 });

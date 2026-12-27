@@ -205,6 +205,7 @@ export interface WorkspaceFiles {
   readonly paths: import("../utils/path-canonicalize.js").TargetPaths;
   realpath(path: string): Promise<string>;
   targetPath(path: string): Promise<string>;
+  targetPaths?: import("../utils/path-canonicalize.js").PathQueries["targetPaths"];
   /** Lock identity only. Never open a file by this key. */
   resourcePath(path: string): Promise<string>;
   stat(path: string, options?: { noFollow?: boolean }): Promise<FileInfo>;

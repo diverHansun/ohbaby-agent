@@ -32,6 +32,7 @@ import {
   reviewFileAccess,
   type FileAccess,
 } from "../../sandbox/authorized-files.js";
+import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { pathKey, resolveToolPath } from "../../utils/path-canonicalize.js";
 import { cancelledAfterToolReturn, guardToolOutput } from "./output-guard.js";
 import { projectToolMetadataForModel } from "../context/tool-metadata-projection.js";
@@ -1337,6 +1338,31 @@ export function createToolScheduler(
     };
   }
 
+  // Planning a remote scratch read also creates that directory and reports a
+  // redirected one. No other file plan does more than name its resource.
+  function planPreparesScratch({ tool, request }: PreparedCall): boolean {
+    const admission = trustedToolAdmission(tool);
+    const env = request.environment;
+    if (
+      !env ||
+      env.fs.id === "local" ||
+      !admission?.pathParam ||
+      admission.fileAccess === "write"
+    )
+      return false;
+    const value = request.params[admission.pathParam] ?? ".";
+    if (typeof value !== "string") return false;
+    const { paths } = env.fs;
+    const target = resolveToolPath(env.workdir, value, paths);
+    return !!env
+      .trustedRoots?.()
+      .some(
+        (root) =>
+          root.kind === "session-scratch" &&
+          containsOrEqualPath(root.path, target, paths),
+      );
+  }
+
   async function runTool(
     prepared: PreparedCall,
     publish: ReturnType<typeof factPublisher>,
@@ -1375,7 +1401,13 @@ export function createToolScheduler(
           },
         controller.signal,
       );
-      const plan = admission?.plan;
+      const resolvedFile = access.resources.some(
+        (resource) => resource.kind === "file",
+      );
+      const plan =
+        resolvedFile && !planPreparesScratch(prepared)
+          ? undefined
+          : admission?.plan;
       const plannedResources = plan
         ? await waitForAbortable(
             () => plan(params, contextFor(prepared, environment)),
@@ -1384,7 +1416,7 @@ export function createToolScheduler(
         : undefined;
       const sourceSensitive =
         capacityKind !== "control" &&
-        (access.resources.some((resource) => resource.kind === "file") ||
+        (resolvedFile ||
           (plannedResources === undefined &&
             admission?.resolve === undefined) ||
           plannedResources?.some((resource) => resource.kind === "file"));
@@ -2202,14 +2234,16 @@ export function createToolScheduler(
       const { tool, controller } = item.prepared;
       let resources: readonly ResourceAccess[] | undefined;
       try {
-        resources = await waitForAbortable(
-          () =>
-            trustedToolAdmission(tool)?.plan?.(
-              call.params,
-              contextFor(item.prepared),
-            ),
-          controller.signal,
-        );
+        // A lone call has no sibling to compare with.
+        if (batchCalls.length > 1 || planPreparesScratch(item.prepared))
+          resources = await waitForAbortable(
+            () =>
+              trustedToolAdmission(tool)?.plan?.(
+                call.params,
+                contextFor(item.prepared),
+              ),
+            controller.signal,
+          );
       } catch {
         /* Actual preparation reports errors; unknown scope stays conservative. */
       }

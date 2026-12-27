@@ -143,7 +143,8 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
         .toHaveBeenCalledTimes(policyLevel === "auto-review" ? 1 : 0);
       expect(
         requests.filter(
-          (op) => !["fs.path", "fs.stat", "fs.read"].includes(op),
+          (op) =>
+            !["fs.path", "fs.targetPaths", "fs.stat", "fs.read"].includes(op),
         ),
       ).toEqual([]);
       expect(create).not.toHaveBeenCalled();
@@ -663,6 +664,7 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
       "remove",
       "unrelated",
       "batch plan",
+      "single lock",
       "nested origin",
       "nested target",
       "added",
@@ -689,7 +691,10 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
         if (change.startsWith("nested") || change === "fallback")
           dirs.push({ path: pipes.root, fsId: "local", grant: "ancestor" });
         const { fs } = call.environment;
-        const lookup = change === "batch plan" ? "resourcePath" : "targetPath";
+        const lookup =
+          change === "batch plan" || change === "single lock"
+            ? "resourcePath"
+            : "targetPath";
         let changed = false;
         const environment = {
           ...call.environment,
@@ -719,9 +724,17 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
           },
         };
         const input = { ...call, environment };
+        const calls = [input];
+        if (change === "batch plan") {
+          // A single call skips conflict planning and first queries the lock.
+          const sibling = request("sibling", "read", {
+            file_path: join(w1, "note"),
+          });
+          calls.push({ ...sibling, environment });
+        }
         const result =
-          change === "batch plan"
-            ? (await scheduler.executeBatch({ calls: [input] }))[0]
+          lookup === "resourcePath"
+            ? (await scheduler.executeBatch({ calls }))[0]
             : await scheduler.execute(input);
         expect(changed).toBe(true);
         expect(ask).not.toHaveBeenCalled();

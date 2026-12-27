@@ -233,6 +233,98 @@ fn bound_mkdir_creates_one_level_and_returns_its_identity() {
 }
 
 #[test]
+fn target_batch_matches_single_queries_and_fails_whole_only_on_shape_or_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    #[cfg(windows)]
+    let root = dunce::simplified(&root).to_owned();
+    let inner = root.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::write(root.join("file"), b"").unwrap();
+    let mut peer = Peer::open();
+    assert!(
+        peer.hello(1)["value"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("fs.targetPaths"))
+    );
+    let mut id = 1;
+    let mut request = |op: &str, params: Value| {
+        id += 1;
+        peer.send(json!({"type":"request","id":id,"op":op,"params":params}));
+        peer.receive()
+    };
+    let item = |path: &Path| json!({"root":root,"path":path});
+    let file = item(&root.join("file"));
+    let items = vec![
+        file.clone(),
+        json!({"root":inner,"path":root.join("file")}),
+        item(&root.join("missing").join("tail")),
+        item(&root.join("file").join("child")),
+        item(Path::new("relative")),
+        json!({"root":inner,"path":inner}),
+        file.clone(),
+    ];
+    #[cfg(unix)]
+    let items = {
+        let mut items = items;
+        for (name, target) in [("link", "file"), ("dangling", "gone"), ("loop", "loop")] {
+            std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+            items.push(item(&root.join(name)));
+        }
+        items
+    };
+    let single: Vec<Value> = items
+        .iter()
+        .map(|item| {
+            let mut params = item.clone();
+            params["mode"] = json!("targetPath");
+            let mut reply = request("fs.path", params);
+            if reply["type"] == "result" {
+                return reply["value"].take();
+            }
+            let error = reply.as_object_mut().unwrap();
+            error.remove("type");
+            error.remove("id");
+            json!({"error":error})
+        })
+        .collect();
+    assert_eq!(single[0]["path"], file["path"]);
+    assert_eq!(single[1]["error"]["origin"], "constraint");
+    assert_eq!(single[4]["error"]["code"], "EINVAL");
+    let batch = request("fs.targetPaths", json!({"items":items}));
+    assert_eq!(batch["value"], json!({"results":single}));
+
+    for bad in [
+        json!({}),
+        json!({"items":[]}),
+        json!({"items":vec![file.clone(); 17]}),
+        json!({"items":[file.clone(), {"root":root}]}),
+        json!({"items":[{"root":root,"path":1}]}),
+    ] {
+        assert_eq!(request("fs.targetPaths", bad)["code"], "EINVAL");
+    }
+
+    // Escaped control characters make a reply far larger than its request.
+    #[cfg(unix)]
+    {
+        let deep = (0..3).fold(root.clone(), |dir, _| dir.join("\u{1}".repeat(255)));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::os::unix::fs::symlink(&deep, root.join("deep")).unwrap();
+        let link = item(&root.join("deep"));
+        let large = request("fs.targetPaths", json!({"items":vec![link.clone(); 16]}));
+        assert_eq!(large["code"], "LIMIT_EXCEEDED");
+        let half = request("fs.targetPaths", json!({"items":vec![link; 8]}));
+        assert_eq!(
+            half["value"]["results"],
+            json!(vec![json!({"path":deep}); 8])
+        );
+    }
+    let full = request("fs.targetPaths", json!({"items":vec![file; 16]}));
+    assert_eq!(full["value"]["results"].as_array().unwrap().len(), 16);
+}
+
+#[test]
 fn snapshot_is_linux_only_and_never_replaces_static_read() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().canonicalize().unwrap().join("cpuinfo");
