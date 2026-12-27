@@ -64,9 +64,10 @@ export interface BoundaryReview {
 }
 export function currentRoots(
   environment: ToolExecutionEnvironment,
+  purpose?: "write",
 ): readonly TrustedRoot[] {
   const roots = environment.trustedRoots?.() ?? [];
-  const selected = environment.workspaces?.();
+  const selected = environment.workspaces?.(purpose);
   const workspace =
     selected === undefined
       ? roots.some((r) => r.kind === "workspace")
@@ -92,7 +93,7 @@ export function coveringRoots(
   path: string,
   operation: OperationInput["operation"],
 ): TrustedRoot[] {
-  const roots = currentRoots(env);
+  const roots = currentRoots(env, operation === "write" ? "write" : undefined);
   if (isSessionSystemPath(roots, path)) return [];
   return roots
     .filter(

@@ -226,8 +226,10 @@ export class TargetBinding {
     )
       throw new Error("Expected a canonical workspace directory");
     check();
-    const workspaces = (): { fsId: string; path: string }[] =>
-      local || mode === "write"
+    // An explicit Shell output can use a sibling grant without making that
+    // directory a trusted working directory or a file access root.
+    const workspaces = (purpose?: "write"): { fsId: string; path: string }[] =>
+      local || mode === "write" || (mode === "shell" && purpose === "write")
         ? directories().map((t) => ({ fsId, path: t.root }))
         : [{ fsId, path: root }];
     const trustedRoots = (): TrustedRoot[] => [
