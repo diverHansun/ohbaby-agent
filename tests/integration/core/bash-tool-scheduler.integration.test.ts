@@ -503,17 +503,22 @@ it
     await fs.mkdir(path.join(workspace, "tree"));
     await fs.writeFile(path.join(workspace, "file"), "fixture");
     expect((await run("cp file dst")).status).toBe("success");
+    expect((await run("cp -a file dst")).status).toBe("success");
     const direct = level === "full-access";
-    for (const command of ["cp -r tree dst", "cp --archive tree dst"]) {
+    for (const command of [
+      "cp -r tree dst",
+      "cp --archive tree dst",
+      "cp -R file tree dst",
+    ]) {
       expect((await run(command)).status, command).toBe(
         direct ? "success" : "rejected",
       );
     }
-    expect(spawn).toHaveBeenCalledTimes(direct ? 3 : 1);
-    expect(ask).toHaveBeenCalledTimes(level === "default" ? 2 : 0);
+    expect(spawn).toHaveBeenCalledTimes(direct ? 5 : 2);
+    expect(ask).toHaveBeenCalledTimes(level === "default" ? 3 : 0);
     for (const [input] of ask.mock.calls)
       expect(input.rememberable).toBe(false);
-    expect(review).toHaveBeenCalledTimes(level === "auto-review" ? 2 : 0);
+    expect(review).toHaveBeenCalledTimes(level === "auto-review" ? 3 : 0);
   },
 );
 

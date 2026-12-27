@@ -246,7 +246,6 @@ export async function preflightSandboxShellAnalysis(
 
     if (
       ["rg", "find"].includes(command.root) ||
-      facts.some((fact) => fact.copy?.recursive) ||
       (command.root === "grep" &&
         command.tokens
           .slice(1)
