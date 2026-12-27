@@ -46,13 +46,14 @@ const inspect = (
 async function gitPolicy(
   command: string,
   reader = readGit,
+  cwd = workdir,
 ): Promise<{ decision: PermissionDecision; facts: BoundaryFacts }> {
   const store = createPermissionState({ bus: createBus() });
-  const environment = createTestEnvironment({ workdir });
-  const shellAnalysis = await analyzeShellCommand(command, "bash");
+  const environment = createTestEnvironment({ workdir: cwd });
+  const shellAnalysis = await analyzeShellCommand(command, "bash", cwd);
   const shell = await preflightSandboxShellAnalysis({
     shellAnalysis,
-    workdir,
+    workdir: cwd,
     readGit: reader,
   });
   const facts = await inspectBoundary(environment, [], shell);
@@ -177,6 +178,8 @@ it("only auto-approves a configured push without overrides or mirroring", async 
 it("reads remote mirror as a Git boolean, including a key with no value", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-mirror-"));
   try {
+    // A system credential helper independently makes push require review.
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     execFileSync("git", ["init", "--quiet", "-b", "main", root]);
     const config = path.join(root, ".git", "config");
     const base = await fs.readFile(config, "utf8");
@@ -202,7 +205,16 @@ it("reads remote mirror as a Git boolean, including a key with no value", async 
       });
       expect(result.git?.[0].complete, mirror).toBe(mirror === "mirror = off");
     }
+    await fs.appendFile(config, "\n[credential]\nhelper = fixture\n");
+    const { facts, decision } = await gitPolicy(
+      "/usr/bin/git push origin main",
+      readLocalGit,
+      root,
+    );
+    expect(facts.git[0].complete).toBe(false);
+    expect(decision).toMatchObject({ type: "ask", rememberable: false });
   } finally {
+    vi.unstubAllEnvs();
     await fs.rm(root, { recursive: true, force: true });
   }
 });
