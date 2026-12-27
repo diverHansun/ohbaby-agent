@@ -28,6 +28,8 @@ export interface RipgrepMatch {
 }
 
 interface SearchOptions {
+  readonly identity?: { readonly dev: string; readonly ino: string };
+  readonly inputFd?: number;
   readonly filter?: import("../../sandbox/search.js").SearchFilter;
   readonly targets?: readonly string[];
   readonly before?: number;
@@ -126,16 +128,20 @@ export async function searchWithRipgrep(
     "--regexp",
     options.pattern,
     "--",
-    ...(options.targets ?? [options.target]),
+    ...(options.targets ?? [
+      options.inputFd === undefined ? options.target : "-",
+    ]),
   );
 
   return await new Promise<SearchCompletion>((resolve, reject) => {
     const child = spawn(options.executablePath, args, {
       cwd: options.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [options.inputFd ?? "ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
     });
+    if (!child.stdout || !child.stderr)
+      throw new Error("Missing ripgrep output pipes");
     const recordBuffer = Buffer.allocUnsafe(RIPGREP_RECORD_BYTES);
     let recordBytes = 0;
     let stdoutBytes = 0;
@@ -220,7 +226,9 @@ export async function searchWithRipgrep(
               throw new Error("Invalid file match statistics");
             if (stats.matched_lines) {
               const reason = options.onFileEnd(
-                decodePath(event.data.path),
+                options.inputFd === undefined
+                  ? decodePath(event.data.path)
+                  : options.target,
                 stats.matched_lines,
                 stats.matches,
               );
@@ -242,7 +250,10 @@ export async function searchWithRipgrep(
           if (!Number.isSafeInteger(matchStart) || matchStart < 0)
             throw new Error("Invalid match offset");
           const match = {
-            path: decodePath(data.path),
+            path:
+              options.inputFd === undefined
+                ? decodePath(data.path)
+                : options.target,
             line: data.line_number,
             text:
               typeof data.lines.text === "string" ? data.lines.text : undefined,

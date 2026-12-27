@@ -198,6 +198,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             : pathFor(environment.fs.paths).dirname(resolvedPath),
           target: resolvedPath,
           fileOnly: stats.isFile(),
+          identity: environment.approvedRead?.identity,
           pattern,
           include,
           signal: context.signal,

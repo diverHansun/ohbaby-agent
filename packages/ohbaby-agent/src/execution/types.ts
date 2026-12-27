@@ -200,7 +200,7 @@ export interface WorkspaceFiles {
 
 export type GrepRequest = Omit<
   Parameters<typeof searchWithRipgrep>[0],
-  "executablePath" | "targets" | "grepCandidates"
+  "executablePath" | "targets" | "grepCandidates" | "inputFd"
 >;
 export type GlobRequest = Omit<
   Parameters<typeof listFilesWithRipgrep>[0],

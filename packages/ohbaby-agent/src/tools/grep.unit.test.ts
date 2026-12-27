@@ -28,6 +28,70 @@ describe("grep file tool", () => {
     await fs.rm(tempRoot, { force: true, recursive: true });
   });
 
+  it("S2 checks the actual file passed to ripgrep in every output mode", async () => {
+    const file = path.join(tempRoot, "note");
+    await writeFile(tempRoot, "note", "match\n");
+    const stat = await fs.stat(file, { bigint: true });
+    const context = createTestContext(tempRoot);
+    context.environment = {
+      ...context.environment,
+      approvedRead: {
+        path: file,
+        kind: "file",
+        identity: { dev: String(stat.dev), ino: String(stat.ino) },
+        external: true,
+      },
+    };
+    for (const output_mode of ["files", "count", "content"]) {
+      const result = await createGrepTool().execute(
+        { path: file, pattern: "match", output_mode },
+        context,
+      );
+      expect(result.output).toContain(file);
+      expect(result.output).not.toContain("<stdin>");
+    }
+    await fs.rename(file, file + ".original");
+    await writeFile(tempRoot, "note", "replacement match");
+    await expect(
+      createGrepTool().execute({ path: file, pattern: "match" }, context),
+    ).rejects.toThrow("changed");
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "S2 keeps local hits on confirmed descendant refusals and fails on direct targets",
+    async () => {
+      const dir = path.join(tempRoot, "private");
+      const locked = path.join(tempRoot, "locked");
+      await fs.mkdir(dir, { mode: 0 });
+      await fs.writeFile(locked, "match", { mode: 0 });
+      await writeFile(tempRoot, "ok", "match");
+      try {
+        const context = createTestContext(tempRoot);
+        const tool = createGrepTool();
+        for (const pattern of ["match", "absent"]) {
+          const result = await tool.execute({ pattern }, context);
+          expect(result.output).toContain("incomplete");
+          expect(result.metadata).toMatchObject({
+            count: pattern === "match" ? 1 : 0,
+            scanComplete: false,
+            displayLimited: false,
+            restricted: false,
+          });
+        }
+        for (const value of [dir, locked])
+          await expect(
+            tool.execute({ path: value, pattern: "match" }, context),
+          ).rejects.toThrow();
+        await fs.chmod(dir, 0o700);
+        expect(
+          (await tool.execute({ pattern: "absent" }, context)).metadata,
+        ).toMatchObject({ scanComplete: false, displayLimited: false });
+      } finally {
+        await fs.chmod(dir, 0o700);
+      }
+    },
+  );
+
   it("rejects a directory when admission restricted the search to one regular file", async () => {
     const context = { ...createTestContext(tempRoot), singleFileSearch: true };
     await expect(
