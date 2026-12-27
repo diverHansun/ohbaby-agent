@@ -114,8 +114,14 @@ export async function preflightSandboxShellAnalysis(
   const inherited = files.id === "local" ? process.env.PATH : undefined;
   const builtin = (name: string): boolean =>
     ["pwd", "cd", "echo", "printf", "exit"].includes(name);
+  const explicitPath =
+    files.paths.platform === "win32"
+      ? Object.entries(input.env ?? {}).find(
+          ([name]) => name.toUpperCase() === "PATH",
+        )?.[1]
+      : input.env?.PATH;
   const search =
-    input.env?.PATH ??
+    explicitPath ??
     inherited ??
     (commands.some(
       ({ tokens: [name] }) => name && !name.includes("/") && !builtin(name),
@@ -185,7 +191,7 @@ export async function preflightSandboxShellAnalysis(
       search?.split(p.delimiter).some(inWorkspace);
     if (["source", "."].includes(token))
       reasons.add("Shell loads a script into the current environment.");
-    if (input.env?.PATH !== undefined && !needsProgram && !token.includes("/"))
+    if (explicitPath !== undefined && !needsProgram && !token.includes("/"))
       reasons.add("Explicit PATH overrides login program lookup.");
     if (
       cwd &&

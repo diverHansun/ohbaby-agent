@@ -41,7 +41,10 @@ class Fixture {
     revoked: new AbortController().signal,
   };
   readonly process = remoteProcess(
-    { request: this.request, info: { shellPath: "/bin/bash" } },
+    {
+      request: this.request,
+      info: { platform: "linux", shellPath: "/bin/bash" },
+    },
     this.binding,
   );
   readonly handle = this.process.spawn(command);
@@ -58,6 +61,25 @@ class Fixture {
     await Promise.resolve();
   }
 }
+
+it("skips the POSIX PATH probe on Windows", async () => {
+  const request = vi
+    .fn<ExecClient["request"]>()
+    .mockRejectedValue(new ExecError("EINVAL", "invalid executable"));
+  const remote = remoteProcess(
+    {
+      request,
+      info: {
+        platform: "win32",
+        shellPath:
+          "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      },
+    },
+    { root: "C:\\project" },
+  );
+  await expect(remote.searchPath?.()).resolves.toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+});
 
 afterEach(() => {
   vi.useRealTimers();
