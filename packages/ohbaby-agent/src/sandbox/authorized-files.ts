@@ -45,14 +45,24 @@ export function isToolResultsRead(file?: FileAccess): boolean {
 
 export function captureWriteGrants(
   env: ToolExecutionEnvironment,
+  when: "before-acquire" | "current" = "before-acquire",
 ): ReadonlyMap<string, string> {
   const dirs =
-    env.directoryGrants?.() ??
+    env.directoryGrants?.(when === "before-acquire" ? when : undefined) ??
     env.workspaces?.().filter((w) => w.fsId === env.fs.id) ??
     [];
   return new Map(
     dirs.map((w) => [pathKey(w.path, env.fs.paths), w.grant ?? "initial"]),
   );
+}
+
+// A new nested selection does not revoke the grant already used for this file.
+function retained(
+  env: ToolExecutionEnvironment,
+  grants: BoundaryFacts["grants"],
+): boolean {
+  const current = captureWriteGrants(env, "current");
+  return !!grants && grants.every(([dir, id]) => current.get(dir) === id);
 }
 
 export async function inspectFileAccess(
@@ -149,7 +159,10 @@ export async function inspectFileAccess(
             : undefined,
         assertCurrent: (): void => {
           env.assertCurrent?.();
-          if (!grantsCurrent(env, { ...facts, grants: write?.grants }))
+          if (
+            !grantsCurrent(env, { ...facts, grants: write?.grants }) &&
+            !retained(env, write?.grants)
+          )
             throw new Error("File write authorization changed.");
         },
       },
@@ -187,7 +200,7 @@ export async function reviewFileAccess(
           now.parent.identity[1] !== parent.identity.ino))
     )
       throw new Error(
-        "File write target or approved version changed. Read it again before modifying it.",
+        "File write target or approved version changed since the last check. Read it again before modifying it.",
       );
     if (review.grantsChanged) {
       const current = review.current.grants ?? [];
@@ -195,7 +208,10 @@ export async function reviewFileAccess(
       const original = new Map(facts.grants);
       // Only an already selected ancestor may replace a removed inner
       // directory. Never turn revocation into a fresh external approval.
-      if (JSON.stringify(current) !== JSON.stringify(write.grants)) {
+      if (
+        JSON.stringify(current) !== JSON.stringify(write.grants) &&
+        !retained(env, write.grants)
+      ) {
         if (
           write.scope.sent ||
           !before.roots.length ||
@@ -314,6 +330,7 @@ export function authorizedFiles(
           assertCurrent: access.write.scope.assertCurrent,
           approvedWrite: {
             progress: access.write.progress,
+            dispatch: access.write.scope,
             version: op.version,
             missingParents: op.missingParents,
             scopedParents: op.crossRoot,
@@ -335,7 +352,7 @@ export function authorizedFiles(
         }
       : {}),
     resolvePath: (p) => check(resolve(p)),
-    resolvePathForExisting: async (p) => {
+    resolvePathForExisting: async (p): Promise<string> => {
       const path = check(await fs.realpath(resolve(p)));
       if (
         op.type === "missing" &&

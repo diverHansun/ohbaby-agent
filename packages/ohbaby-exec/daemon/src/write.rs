@@ -37,15 +37,23 @@ pub fn run(ctx: &Request, params: Value, chunks: mpsc::Receiver<Vec<u8>>) -> Res
     // that name may belong to a different directory and a different file.
     temp.disable_cleanup(true);
     let path = temp.path().to_owned();
-    let id = opened_version(temp.as_file())?;
-    let result = upload.receive(ctx, &target, temp, chunks);
-    if result.is_err()
-        && Identity::directory(&upload.root).is_ok_and(|dir| &dir == parent)
-        && inspect(&path).is_ok_and(|v| v[..2] == id[..2])
-    {
-        let _ = fs::remove_file(&path);
-    }
-    result
+    let unconfirmed = || {
+        Error::new(
+            "STAGE_CLEANUP_UNCONFIRMED",
+            "Upload stopped. Temporary file cleanup could not be confirmed.",
+        )
+    };
+    let id = opened_version(temp.as_file()).map_err(|_| unconfirmed())?;
+    upload.receive(ctx, &target, temp, chunks).map_err(|error| {
+        if Identity::directory(&upload.root).is_ok_and(|dir| &dir == parent)
+            && inspect(&path).is_ok_and(|v| v[..2] == id[..2])
+            && fs::remove_file(&path).is_ok()
+        {
+            error
+        } else {
+            unconfirmed()
+        }
+    })
 }
 
 fn conflict() -> Error {
@@ -448,11 +456,13 @@ mod tests {
                 .file_name();
             fs::rename(&root, &old).unwrap();
             fs::create_dir(&root).unwrap();
-            let substitute = root.join(name);
+            let substitute = root.join(&name);
             fs::write(&substitute, b"unrelated").unwrap();
             drop(tx);
-            assert_eq!(worker.join().unwrap().unwrap_err().code, "CANCELLED");
+            let error = worker.join().unwrap().unwrap_err();
             assert_eq!(fs::read(&substitute).unwrap(), b"unrelated");
+            assert_eq!(fs::read(old.join(name)).unwrap(), [1]);
+            assert_eq!(error.code, "STAGE_CLEANUP_UNCONFIRMED");
         });
     }
 

@@ -636,8 +636,12 @@ export async function writeWithFileHistory(
       : undefined;
   let written;
   try {
+    if (pending) await approved?.check();
+    context.signal.throwIfAborted();
     environment.assertCurrent?.();
+    if (approved) approved.dispatch.sent = true;
     written = await files.writeAtomic({
+      beforePublish: approved?.check,
       filePath,
       content,
       previous,
@@ -657,6 +661,7 @@ export async function writeTextFileAtomic(
   previous: FileVersion | undefined,
   signal?: AbortSignal,
   mode?: number,
+  beforePublish?: () => Promise<void>,
 ): Promise<{
   version: FileVersion;
   mtimeMs?: number;
@@ -665,7 +670,7 @@ export async function writeTextFileAtomic(
 }> {
   signal?.throwIfAborted();
   const directory = path.dirname(filePath);
-  await fs.mkdir(directory, { recursive: true });
+  if (!beforePublish) await fs.mkdir(directory, { recursive: true });
   const tempPath = path.join(
     directory,
     `.ohbaby-tmp-${randomUUID()}-${path.basename(filePath)}`,
@@ -692,13 +697,16 @@ export async function writeTextFileAtomic(
       await fs.chmod(tempPath, mode & 0o777);
     }
     staged = fileVersion(await fs.stat(tempPath, { bigint: true }));
-    signal?.throwIfAborted();
     if (previous) {
       assertFileVersion(
         filePath,
         fileVersion(await fs.stat(filePath, { bigint: true })),
         previous,
       );
+    }
+    if (beforePublish) await beforePublish();
+    signal?.throwIfAborted();
+    if (previous) {
       await fs.rename(tempPath, filePath);
       publishedByRename = true;
     } else {

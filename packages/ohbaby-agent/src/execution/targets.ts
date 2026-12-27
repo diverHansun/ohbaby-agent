@@ -269,8 +269,11 @@ export class TargetBinding {
           : undefined,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
-      directoryGrants: () =>
-        directories().map((t) => ({
+      directoryGrants: (when) =>
+        (when === "before-acquire" && mode === "write"
+          ? initial
+          : directories()
+        ).map((t) => ({
           path: t.root,
           grant: grantId(t.revoked),
           revoked: t.revoked,

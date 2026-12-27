@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import { renameSync, writeFileSync } from "node:fs";
 import {
   mkdir,
@@ -368,7 +369,176 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
     expect(await readdir(x)).toEqual(["note"]);
   });
 
+  it.each(["default", "auto-review"] as const)(
+    "retains explicit external write denies on preview in %s",
+    async (policyLevel) => {
+      const { manager, execute } = createToolHost(w1, targets, { policyLevel });
+      manager.state.addSessionRule("host", {
+        tool: "external_directory_write",
+        scope: "session",
+        decision: "deny",
+        pattern: join(x, "**"),
+      });
+      for (const tool of ["write", "edit"]) {
+        const preview = await execute(tool, tool, {
+          file_path: "../x/note",
+          dry_run: true,
+          ...(tool === "write" ? write : edit),
+        });
+        expect(preview.status).toBe("rejected");
+        expect(preview.metadata?.diff).toBeUndefined();
+      }
+      expect(requests).not.toContain("fs.read");
+      expect(
+        (await execute("read", "read", { file_path: "../x/note" })).status,
+      ).toBe("success");
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "previews a missing file through a directory alias (retarget %s)",
+    async (retarget) => {
+      const real = join(w1, "real");
+      const alias = join(w1, "alias");
+      const next = join(w1, "next");
+      await mkdir(real);
+      await symlink(real, alias);
+      await symlink(x, next);
+      const bus = createBus();
+      const { execute } = createToolHost(w1, targets, { bus });
+      if (retarget)
+        bus.subscribe(ToolSchedulerEvent.ExecutionStarted, () => {
+          renameSync(next, alias);
+        });
+      const create = vi.spyOn(localFiles, "mkdir");
+      const publish = vi.spyOn(localFiles, "writeAtomic");
+      const result = await execute("new", "write", {
+        file_path: "alias/new.txt",
+        content: "new",
+        dry_run: true,
+      });
+      expect(result.status, result.error?.message).toBe(
+        retarget ? "error" : "success",
+      );
+      if (retarget) expect(result.metadata?.diff).toBeUndefined();
+      else expect(result.metadata?.diff).toContain("+new");
+      expect(await readdir(real)).toEqual([]);
+      expect(await readdir(x)).toEqual(["note"]);
+      expect(create).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(requests).not.toContain("fs.mkdir");
+      expect(requests).not.toContain("fs.writeAtomic");
+    },
+  );
+
   if (transport === "local") {
+    it.each(["once", "always"] as const)(
+      "does not recreate a parent moved during file history preparation (%s)",
+      async (choice) => {
+        const dir = join(x, "parent");
+        await mkdir(dir);
+        const file_path = join(dir, "new");
+        const bus = createBus();
+        let move = false;
+        const discard = vi.fn().mockResolvedValue(undefined);
+        const { execute, manager } = createToolHost(w1, targets, {
+          bus,
+          fileHistory: {
+            prepare: async () => {
+              if (move) await rename(dir, join(x, "moved"));
+              return { commit: vi.fn(), discard };
+            },
+          },
+        });
+        const ask = vi.fn();
+        bus.subscribe(PermissionEvent.Updated, ({ info }) => {
+          ask();
+          manager.respond(info.sessionId, info.id, { type: choice });
+        });
+        const params = { file_path, content: "new" };
+        if (choice === "always") {
+          vi.spyOn(localFiles, "writeAtomic").mockRejectedValueOnce(
+            new Error("fixture"),
+          );
+          expect(
+            (await execute("grant", "write", params)).error?.message,
+          ).toContain("fixture");
+          discard.mockClear();
+        }
+        move = true;
+        const result = await execute("publish", "write", params);
+        expect(result.status).toBe("error");
+        expect(ask).toHaveBeenCalledOnce();
+        expect(discard).toHaveBeenCalledOnce();
+        expect(await readdir(x)).not.toContain("parent");
+        expect(await readdir(join(x, "moved"))).toEqual([]);
+      },
+    );
+
+    it.each(["note", "new"])(
+      "rechecks the target grant before local publication of %s",
+      async (name) => {
+        const { execute } = createToolHost(w1, targets);
+        const original = fs.stat.bind(fs);
+        let revoked = false;
+        vi.spyOn(fs, "stat").mockImplementation(async (...args) => {
+          const value = await original(...args);
+          if (!revoked && String(args[0]).includes(".ohbaby-tmp-")) {
+            selected.pop();
+            revoked = true;
+          }
+          return value;
+        });
+        const result = await execute("publish", "write", {
+          file_path: join(w2, name),
+          content: "no",
+        });
+        expect(revoked).toBe(true);
+        expect(result.status).toBe("error");
+        expect(await readdir(w2)).toEqual(["note"]);
+        expect(await readFile(join(w2, "note"), "utf8")).toBe("original");
+      },
+    );
+
+    it.each(["revoked", "blocked"])(
+      "reports a partial local mkdir without publishing after %s",
+      async (change) => {
+        const nested = join(w2, "nested");
+        await mkdir(nested);
+        const revoked = new AbortController();
+        selected.push({
+          ...selected[1],
+          id: "nested",
+          root: nested,
+          revoked: revoked.signal,
+        });
+        const { execute } = createToolHost(w1, targets);
+        const first = join(nested, "a");
+        const dir = join(first, "b");
+        const original = localFiles.mkdir.bind(localFiles);
+        vi.spyOn(localFiles, "mkdir").mockImplementation(
+          async (path, opts): Promise<void> => {
+            if (path === dir && change === "blocked") {
+              if (opts?.recursive) await mkdir(first);
+              throw Object.assign(new Error("blocked"), { code: "EACCES" });
+            }
+            await original(path, opts);
+            if (change === "revoked") revoked.abort();
+          },
+        );
+        const result = await execute("partial", "write", {
+          file_path: join(dir, "file"),
+          content: "no",
+        });
+        expect(result.status).toBe("error");
+        expect(result.metadata).toMatchObject({
+          directoriesCreated: true,
+          directoriesCreatedCount: 1,
+        });
+        expect(result.error?.message).toContain("Parent directories created");
+        expect(await readdir(first)).toEqual([]);
+      },
+    );
     it.each([
       "origin",
       "target",

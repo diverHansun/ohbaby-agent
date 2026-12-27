@@ -58,6 +58,7 @@ const reasons = new Map([
   ["LIMIT_EXCEEDED", "The remote request exceeded an execution limit."],
   ["BUSY", "The remote resource or executor is busy."],
   ["SPAWN_ERROR", "The remote command could not start."],
+  ["STAGE_CLEANUP_UNCONFIRMED", "The remote upload stopped."],
   ["CANCELLED", "The remote request was cancelled."],
   ["DISCONNECTED", "The connection to the remote executor closed."],
   ["TIMEOUT", "The remote executor stopped responding."],

@@ -97,10 +97,11 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly workspaceGrant?: string;
   readonly approvedWrite?: {
     readonly progress: RemoteWriteProgress;
+    readonly dispatch: { sent: boolean };
     readonly scopedParents?: boolean;
     readonly version?: FileVersion;
     readonly missingParents: readonly string[];
-    check(): Promise<void>;
+    readonly check: () => Promise<void>;
   };
   readonly disconnected?: AbortSignal;
   readonly outputRoot?: string;
@@ -111,7 +112,7 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   retain?(): () => void | Promise<void>;
   workspaces?(): readonly { fsId: string; path: string; grant?: string }[];
   /** Identity only. Does not grant additional filesystem access. */
-  directoryGrants?(): readonly {
+  directoryGrants?(when?: "before-acquire"): readonly {
     path: string;
     grant: string;
     revoked?: AbortSignal;
@@ -182,9 +183,12 @@ export interface RemoteWriteProgress {
   metadataWarning?: string;
   parents?: "creating" | "created";
   createdCount?: number;
+  stagingCleanupUnconfirmed?: boolean;
   status?: "submitted" | "committed" | "rejected";
 }
 export interface AtomicWrite {
+  /** For approved local writes the caller owns parent creation and publication checks. */
+  readonly beforePublish?: () => Promise<void>;
   readonly progress?: RemoteWriteProgress;
   readonly filePath: string;
   readonly content: string | Uint8Array;

@@ -36,7 +36,7 @@ export async function readTarget(
     // A cooperating writer may own an as-yet missing target. Validate the
     // boundary now, and leave existence/content checks inside the resource lease.
     const target = await environment.fs.targetPath(
-      environment.resolvePath(value),
+      resolveToolPath(environment.workdir, value, environment.fs.paths),
     );
     return environment.resolvePath(target);
   }

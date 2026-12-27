@@ -1,6 +1,7 @@
 import * as outputGuard from "../../core/tool-scheduler/output-guard.js";
 import * as sessionStorage from "../../services/session-storage.js";
 import * as images from "../../services/prepare-image.js";
+import { mkdirSync, renameSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import type { ReminderContext } from "../../services/reminder/index.js";
@@ -3895,6 +3896,14 @@ it("S4 keeps the old one-root protocol for direct and nested writes only", async
     expect(result.status, result.error?.message).toBe("success");
   }
   expect(await readFile(join(nested, "note"), "utf8")).toBe("ok");
+  const alias = join(host, "alias");
+  await symlink(nested, alias, directoryLink);
+  const via = await execute("alias", "write", {
+    file_path: join(alias, "note"),
+    content: "alias",
+  });
+  expect(via.status, via.error?.message).toBe("success");
+  expect(await readFile(join(nested, "note"), "utf8")).toBe("alias");
   expect(await readFile(join(path, "direct/file"), "utf8")).toBe("ok");
   for (const [op, args] of observed.mock.calls)
     if (op === "fs.writeAtomic" || op === "fs.mkdir")
@@ -3995,6 +4004,42 @@ it.each([
   },
 );
 
+it.each([false, true])(
+  "S4 uses only continuous grants when a nested target is removed during lease acquisition (re-add %s)",
+  async (readd) => {
+    const { execute, path } = siblingWrite();
+    const child = join(path, "nested");
+    await mkdir(child);
+    const nested = new AbortController();
+    selected.push({
+      ...selected[2],
+      id: "nested",
+      root: child,
+      revoked: nested.signal,
+    });
+    const acquire = selected[1].acquire?.bind(selected[1]);
+    if (!acquire) throw new Error("Missing lease");
+    selected[1] = {
+      ...selected[1],
+      acquire: (...args): Promise<ExecutionLease> => {
+        const removed = selected.pop();
+        if (removed?.id !== "nested") throw new Error("Missing nested target");
+        nested.abort();
+        if (readd)
+          selected.push({ ...removed, revoked: new AbortController().signal });
+        return acquire(...args);
+      },
+    };
+    const result = await execute("nested", "write", {
+      file_path: join(child, "new"),
+      content: "ok",
+    });
+    expect(result.status === "success", result.error?.message).toBe(!readd);
+    expect(await readdir(child)).toEqual(readd ? [] : ["new"]);
+    expect(calls.includes("fs.writeAtomic")).toBe(!readd);
+  },
+);
+
 it("S4 invalidates an outstanding sensitive target approval on removal", async () => {
   const { execute, manager, path, sibling } = siblingWrite();
   const waiting = execute("wait", "write", {
@@ -4009,10 +4054,12 @@ it("S4 invalidates an outstanding sensitive target approval on removal", async (
   expect((await execute("unaffected", "read", note)).output).toBe("1: pi");
 });
 
-it.each(["target", "origin", "unrelated"] as const)(
+it.each(["target", "origin", "unrelated", "added"] as const)(
   "S4 rechecks the selected grants after upload credit (%s)",
   async (phase) => {
     const { execute, path, sibling, db } = siblingWrite();
+    const nested = join(path, "more");
+    await mkdir(nested);
     const extra = new AbortController();
     selected.push({
       ...selected[2],
@@ -4031,6 +4078,13 @@ it.each(["target", "origin", "unrelated"] as const)(
           if (kind !== "writeProgress" || changed) return;
           changed = true;
           if (phase === "origin") grant.abort();
+          if (phase === "added")
+            selected.push({
+              ...selected[2],
+              root: nested,
+              id: "added",
+              revoked: new AbortController().signal,
+            });
           if (phase === "unrelated") {
             extra.abort();
             selected.reverse();
@@ -4044,14 +4098,14 @@ it.each(["target", "origin", "unrelated"] as const)(
           }
         },
       });
-    const target = join(path, "note.txt");
+    const target = join(phase === "added" ? nested : path, "note.txt");
     const result = await execute("upload", "write", {
       file_path: target,
       content,
     });
     expect(changed).toBe(true);
     expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(1);
-    if (phase === "unrelated") {
+    if (phase === "unrelated" || phase === "added") {
       expect(result.status, result.error?.message).toBe("success");
       expect(await readFile(target, "utf8")).toBe(content);
     } else {
@@ -4069,6 +4123,42 @@ it.each(["target", "origin", "unrelated"] as const)(
         })
       ).status,
     ).toBe("success");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S4 reports unconfirmed cleanup when the staging directory moves during upload",
+  async () => {
+    const { path, execute } = siblingWrite();
+    const dir = join(path, "active");
+    const moved = join(path, "moved");
+    await mkdir(dir);
+    let changed = false;
+    writeFault = (op, params, options): ReturnType<ExecClient["request"]> =>
+      original(op, params, {
+        ...options,
+        onEvent(kind) {
+          if (changed || kind !== "writeProgress") return;
+          renameSync(dir, moved);
+          mkdirSync(dir);
+          changed = true;
+        },
+      });
+    const result = await execute("swap-upload", "write", {
+      file_path: join(dir, "new"),
+      content: "s".repeat(1024 * 1024),
+    });
+    expect(changed).toBe(true);
+    expect(result.status).toBe("error");
+    expect(result.error?.message).toContain(
+      "Temporary file cleanup is unconfirmed",
+    );
+    expect(result.error?.message).toContain("not committed");
+    expect(result.metadata?.stagingCleanupUnconfirmed).toBe(true);
+    expect(await readdir(dir)).toEqual([]);
+    expect(await readdir(moved)).toHaveLength(1);
+    expect(await readdir(moved)).not.toContain("new");
+    expect(pendingRemoteWrites("host")).toEqual([]);
   },
 );
 

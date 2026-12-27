@@ -494,6 +494,13 @@ export function decideTool(
           : op.operation === "write"
             ? "external_directory_write"
             : "external_directory_read",
+        // A file preview uses read defaults but must still honor explicit
+        // denials applying to the original write tool.
+        ...(!shellAnalysis &&
+        input.category === "write" &&
+        op.operation === "read"
+          ? ["external_directory_write"]
+          : []),
         ...(op.sensitive.length ? ["sensitive_path"] : []),
       ]) {
         const denied = evaluateSessionDenyRules(

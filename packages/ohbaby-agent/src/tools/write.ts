@@ -68,7 +68,10 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         try {
           if (!dryRun && (!missing || missing.length)) {
             await ensureWritableParent(environment, inputPath, context.signal);
-            directoriesCreated = !!missing?.length;
+            directoriesCreated =
+              environment.fs.id === "local"
+                ? !!environment.approvedWrite?.progress.createdCount
+                : !!missing?.length;
             context.signal.throwIfAborted();
           }
           if (directoriesCreated) await environment.approvedWrite?.check();
@@ -212,11 +215,8 @@ export function createWriteTool(versions = new FileVersions()): Tool {
             },
           );
         } catch (error) {
-          if (
-            !directoriesCreated &&
-            !environment.approvedWrite?.progress.createdCount
-          )
-            throw error;
+          const count = environment.approvedWrite?.progress.createdCount;
+          if (!directoriesCreated && !count) throw error;
           const detail = error instanceof Error ? error.message : String(error);
           const metadata =
             error &&
@@ -229,7 +229,13 @@ export function createWriteTool(versions = new FileVersions()): Tool {
             new Error("Parent directories created. File write: " + detail, {
               cause: error,
             }),
-            { metadata: { ...metadata, directoriesCreated } },
+            {
+              metadata: {
+                ...metadata,
+                directoriesCreated: true,
+                ...(count && { directoriesCreatedCount: count }),
+              },
+            },
           );
         }
       },

@@ -221,8 +221,7 @@ export async function inspectBoundary(
       !shell &&
       input.operation === "write" &&
       !!env.bindWrite &&
-      (!env.containsTrustedPath?.(lexical) ||
-        !env.containsTrustedPath(realpath, lexical));
+      !env.containsTrustedPath?.(realpath, lexical);
     if (
       crossRoot ||
       (!info && (input.operation === "write" || input.operation === "delete"))

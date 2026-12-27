@@ -242,6 +242,10 @@ function writeFacts(
           : "Parent directories created.",
       ]
     : [];
+  if (progress.stagingCleanupUnconfirmed) {
+    metadata.stagingCleanupUnconfirmed = true;
+    notes.push("Temporary file cleanup is unconfirmed.");
+  }
   if (parents === "creating")
     notes.push(
       "Parent directory creation is unconfirmed. Check the directory.",

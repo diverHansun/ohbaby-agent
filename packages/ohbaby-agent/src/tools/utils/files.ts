@@ -21,16 +21,29 @@ export async function ensureWritableParent(
 ): Promise<void> {
   const path = pathFor(environment.fs.paths);
   const approved = environment.approvedWrite;
-  if (approved?.scopedParents) {
+  const local = environment.fs.id === "local";
+  if (approved && (local || approved.scopedParents)) {
     for (const dir of approved.missingParents) {
       signal.throwIfAborted();
       await approved.check();
       signal.throwIfAborted();
-      await environment.fs.mkdir(dir, {
-        recursive: false,
-        signal,
-        progress: approved.progress,
-      });
+      environment.assertCurrent?.();
+      if (local) approved.dispatch.sent = true;
+      try {
+        await environment.fs.mkdir(dir, {
+          recursive: false,
+          signal,
+          progress: approved.progress,
+        });
+        if (local)
+          approved.progress.createdCount =
+            (approved.progress.createdCount ?? 0) + 1;
+      } catch (error) {
+        // Another local writer may have filled a shared parent. Recheck it
+        // before advancing, never count it as our own.
+        if (!local || !isNodeErrorCode(error, "EEXIST")) throw error;
+        await approved.check();
+      }
     }
     return;
   }
