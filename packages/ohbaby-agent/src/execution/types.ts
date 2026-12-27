@@ -166,7 +166,14 @@ export interface WorkspaceFiles {
   /** Lock identity only. Never open a file by this key. */
   resourcePath(path: string): Promise<string>;
   stat(path: string, options?: { noFollow?: boolean }): Promise<FileInfo>;
-  mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
+  mkdir(
+    path: string,
+    options?: {
+      recursive?: boolean;
+      signal?: AbortSignal;
+      progress?: RemoteWriteProgress;
+    },
+  ): Promise<void>;
   readdir(path: string, limit?: number): Promise<DirectoryEntry[]>;
   digest?(
     path: string,

@@ -246,13 +246,16 @@ describe("ExecClient handshake and channel lifetime", () => {
   it("waits for a final receipt before closing stdin", async () => {
     const peer = fakePeer();
     const client = await peer.start();
-    const request = client.request("fs.mkdir", path);
+    const writeProgress = {};
+    const request = client.request("fs.mkdir", path, { writeProgress });
+    expect(writeProgress).toEqual({ parents: "creating" });
     const closed = client.close();
     expect(peer.channel.writable.writableEnded).toBe(false);
     await expect(client.request("fs.path", path)).rejects.toMatchObject({
       sent: false,
     });
     peer.result(2, {});
+    expect(writeProgress).toEqual({ parents: "created" });
     await request;
     await setImmediate();
     expect(peer.channel.writable.writableEnded).toBe(true);
@@ -297,7 +300,11 @@ describe("ExecClient cancellation and writes", () => {
     const a = new AbortController(),
       b = new AbortController();
     const sent = client.request("exec", { root: "/app" }, { signal: a.signal });
-    const queued = client.request("fs.mkdir", path, { signal: b.signal });
+    const writeProgress = {};
+    const queued = client.request("fs.mkdir", path, {
+      signal: b.signal,
+      writeProgress,
+    });
     const other = client.request("fs.path", path);
     b.abort();
     a.abort();
@@ -307,6 +314,7 @@ describe("ExecClient cancellation and writes", () => {
     });
     peer.unblock();
     await setImmediate();
+    expect(writeProgress).toEqual({});
     expect(peer.frames.slice(1).map(({ type, id }) => [type, id])).toEqual([
       ["request", 2],
       ["cancel", 2],

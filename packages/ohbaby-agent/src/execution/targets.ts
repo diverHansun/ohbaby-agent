@@ -30,6 +30,14 @@ export class SshDisconnected extends Error {
   }
 }
 
+export class NoSshWorkspace extends Error {
+  constructor() {
+    super(
+      "No SSH workspace is selected.\nSelect a workspace on the original device. The requested operation did not run.",
+    );
+  }
+}
+
 export function selectTarget(
   host: ToolExecutionEnvironment | undefined,
   params: Record<string, unknown>,
@@ -38,13 +46,12 @@ export function selectTarget(
   if (targets?.ssh?.().disconnected) throw new SshDisconnected();
   const explicit = Object.hasOwn(params, "workspace");
   const id = explicit ? params.workspace : targets?.defaultId;
-  if (!explicit && id === undefined) {
-    if (targets?.ssh) throw new Error("No SSH workspace selected");
-    return;
-  }
+  if (!explicit && id === undefined && !targets?.ssh) return;
+  const available = targets?.list();
+  if (targets?.ssh && !available?.length) throw new NoSshWorkspace();
   if (typeof id !== "string" || !id.trim())
     throw new Error("Expected a workspace ID");
-  const selected = targets?.list().filter((t) => t.id === id);
+  const selected = available?.filter((t) => t.id === id);
   if (
     selected?.length !== 1 ||
     selected[0].revoked.aborted ||

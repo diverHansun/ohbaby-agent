@@ -2,6 +2,7 @@ import { ExecError } from "../../execution/remote/protocol.js";
 import { remoteFailure } from "../../execution/remote/diagnostics.js";
 import { SshLoginError } from "../../execution/ssh/identity.js";
 import {
+  NoSshWorkspace,
   selectTarget,
   SshDisconnected,
   TargetBinding,
@@ -1816,13 +1817,13 @@ export function createToolScheduler(
             : undefined;
       const failure = diagnostic(
         selectedId,
-        error instanceof SshDisconnected
+        error instanceof SshDisconnected || error instanceof NoSshWorkspace
           ? error.message
           : error instanceof SshLoginError
             ? error.publicMessage
             : selectedId
               ? remoteFailure(error, selectedId, request.toolName, "workspace")
-              : "No valid SSH workspace is available.\nSelect a workspace on the original device. The requested operation did not run.",
+              : "The requested workspace is unavailable.\nCheck the workspace selection. The requested operation did not run.",
         sshCode ? { sshCode } : undefined,
       );
       return { result: makeResult(call, "error", failure) };

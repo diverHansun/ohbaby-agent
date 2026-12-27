@@ -195,6 +195,27 @@ it("A1 binds real reads per invocation without switching the host or inspecting 
   expect(acquired).toEqual(["pi", "test"]);
   expect(calls).toEqual([]);
 });
+it("S1 distinguishes an unavailable selection from an empty SSH workspace list", async () => {
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+    ssh: () => ({ disconnected: false }),
+  });
+  const result = await execute("removed", "read", {
+    ...note,
+    workspace: "SECRET-removed",
+  });
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain("requested workspace is unavailable");
+  expect(JSON.stringify(result)).not.toMatch(/SECRET|No valid SSH/);
+  expect(acquired).toEqual([]);
+  expect(calls).toEqual([]);
+  expect((await execute("default", "read", note)).output).toBe("1: pi");
+  selected = [];
+  const empty = await execute("empty", "read", note);
+  expect(empty.error?.message).toContain("Select a workspace");
+  expect(acquired).toEqual(["pi"]);
+});
 it("A1 leaves explicit host calls available while the turn default is offline", async () => {
   selected[1] = { ...selected[1], acquire: undefined };
   const { execute } = createToolHost(host, {
@@ -1249,6 +1270,63 @@ it.each([
   },
 );
 
+it.each(["cancel", "timeout"])(
+  "S1 prevents mkdir after %s during write path resolution",
+  async (phase) => {
+    let started = false;
+    const { scheduler, request } = createToolHost(
+      host,
+      {
+        defaultId: "pi",
+        list: () => selected,
+      },
+      {
+        onExecutionFact(fact) {
+          if (fact.phase === "started") started = true;
+        },
+        config: {
+          timeout: { byTool: { write: phase === "timeout" ? 500 : 5000 } },
+        },
+      },
+    );
+    const stop = new AbortController();
+    const blocked = deferred();
+    const resume = deferred();
+    vi.spyOn(client, "request").mockImplementation(
+      async (op, params, options) => {
+        calls.push(op);
+        const pause =
+          started && op === "fs.path" && params.mode === "targetPath";
+        const reply = await original(op, params, options);
+        if (pause) {
+          blocked.resolve();
+          await resume.promise;
+        }
+        return reply;
+      },
+    );
+    const pending = scheduler.execute({
+      ...request("resolve", "write", {
+        file_path: "fresh/new.txt",
+        content: "x",
+      }),
+      signal: stop.signal,
+    });
+    await blocked.promise;
+    if (phase === "cancel") stop.abort();
+    const result = await pending;
+    resume.resolve();
+    await expect.poll(() => leases).toBe(0);
+    expect(result.error?.type).toBe(
+      phase === "cancel" ? "CancelledError" : "TimeoutError",
+    );
+    expect(result.output).toContain("not committed");
+    expect(result.output).not.toMatch(/directory|directories/i);
+    expect(calls).not.toContain("fs.mkdir");
+    expect(calls).not.toContain("fs.writeAtomic");
+    expect(await readdir(root)).toEqual(["note.txt"]);
+  },
+);
 it("S1 preserves the completed mkdir if the grant is revoked before the write", async () => {
   const { execute } = createToolHost(host, {
     defaultId: "pi",
@@ -1288,7 +1366,12 @@ it("S1 keeps directory uncertainty separate from a file write cancelled during m
     async (op, params, options) => {
       calls.push(op);
       if (op !== "fs.mkdir") return original(op, params, options);
+      // Simulate transport handoff without a final receipt.
+      if (!options?.writeProgress || !options.signal)
+        throw new Error("Missing mkdir controls");
+      options.writeProgress.parents = "creating";
       stop.abort();
+      expect(options.signal.aborted).toBe(true);
       await pending.promise;
       throw new ExecError("DISCONNECTED", "SECRET", true, true);
     },
