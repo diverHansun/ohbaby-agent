@@ -9,13 +9,13 @@
 | 轮次 | 开始日期 | 起因 | 状态 |
 | --- | --- | --- | --- |
 | improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 至 S6 已合入本地开发分支，双机联验及合并后复验完成，未发布 |
-| improve-2 | 2026-12-27 | 首轮验收后用真实模型复测，发现普通文件操作重复查询远端路径 | P1 先精简宿主，P2 按双机实测决定 |
+| improve-2 | 2026-12-27 | 首轮验收后用真实模型复测，发现普通文件操作重复查询远端路径 | P1 和 P2 已合入本地开发分支，双机复验完成，未发布 |
 
 ## 第二轮 · 远程文件查询性能
 
 [00 讨论边界](improve-2/00-discussion.md) · [01 现状与实测](improve-2/01-problem-analysis-and-current-state.md) · [02 分阶段方案](improve-2/02-optimization-plan-and-change-scope.md) · [03 同类项目与双模型意见](improve-2/03-reference-projects.md) · [04 测试和验收](improve-2/04-test-and-acceptance.md)
 
-沿用首轮审批规则。Opus 主写，Neon 主持分支和独立验收，Codex 加固、双机复测并合并。结果另记第二轮的 `05-implementation-acceptance.md`。
+沿用首轮审批规则。Opus 主写，Neon 主持分支和独立验收，Codex 加固、双机复测并合并。详见 [05 实施和验收](improve-2/05-implementation-acceptance.md)。
 
 ## 第一轮 · 权限与工具行为
 
