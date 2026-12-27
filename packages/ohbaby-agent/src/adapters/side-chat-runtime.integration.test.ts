@@ -988,7 +988,7 @@ describe("conversation copies through the persistent backend", () => {
     let choiceId: "allow_always" | "allow_once" | "reject" = "allow_always";
     client.subscribePermissionEvents((event) => {
       if (event.type !== "permission.requested") return;
-      approvals.push(event.request.description.split(" ")[0]);
+      approvals.push(event.request.description);
       void client.respondPermission(
         event.request.id,
         { choiceId },
@@ -1005,7 +1005,9 @@ describe("conversation copies through the persistent backend", () => {
     calls.push(write);
     const source = (await client.submitPromptAndWait("allow this write")).prompt
       .sessionId;
-    expect(approvals.splice(0)).toEqual(["write"]);
+    expect(approvals.splice(0)).toEqual([
+      expect.stringContaining("create " + write.args.file_path),
+    ]);
     const writeAndReadScratch = async (
       sessionId: string,
       content: string,
@@ -1054,7 +1056,9 @@ describe("conversation copies through the persistent backend", () => {
       "try the same write and read the source results",
       { sessionId },
     );
-    expect(approvals.splice(0)).toEqual(["write", "read", "read"]);
+    expect(approvals).toHaveLength(1 + files.length);
+    expect(approvals.shift()).toContain("replace " + write.args.file_path);
+    for (const file of files) expect(approvals.shift()).toContain("read " + file);
     const sent = JSON.stringify(requests.at(-1)?.messages);
     for (const file of files)
       expect(sent).toContain(JSON.stringify(file).slice(1, -1));
@@ -1064,11 +1068,17 @@ describe("conversation copies through the persistent backend", () => {
     await writeAndReadScratch(sessionId, "fork-only scratch");
     expect(await readFile(sourceScratch, "utf8")).toBe("source-only scratch");
     choiceId = "reject";
-    calls.push(write);
+    calls.push({
+      ...write,
+      args: { ...write.args, content: "replaced by source" },
+    });
     await client.submitPromptAndWait("reuse source approval", {
       sessionId: source,
     });
     expect(approvals).toEqual([]);
+    expect(await readFile(write.args.file_path, "utf8")).toBe(
+      "replaced by source",
+    );
   });
 
   it("I16/I17 quotes ordinary and steered image captions without side-chat or image preparation notes", async () => {
@@ -1545,8 +1555,8 @@ describe("conversation copies through the persistent backend", () => {
     const { sideChatId: sessionId } = await client.openSideChat({
       mainSessionId,
     });
-    for (const subdir of ["allowed", "pending"])
-      await mkdir(join(directory, subdir));
+    // Only the second write needs to create a parent, so it stays one-time.
+    await mkdir(join(fixtureRoot, "allowed"));
     calls.push(
       {
         name: "todo_write",
@@ -1570,14 +1580,22 @@ describe("conversation copies through the persistent backend", () => {
         return pending;
       })
     )[0];
+    expect(approval.choices.map((choice) => choice.id)).toContain(
+      "allow_always",
+    );
     await client.respondPermission(approval.id, { choiceId: "allow_always" });
     await vi.waitFor(async () => {
       const view = await client.getSnapshot();
-      expect(
-        view.permissions.some(
-          (p) => p.sessionId === sessionId && p.id !== approval.id,
-        ),
-      ).toBe(true);
+      const second = view.permissions.find(
+        (p) => p.sessionId === sessionId && p.id !== approval.id,
+      );
+      expect(second?.description).toContain(
+        "mkdir " + join(fixtureRoot, "pending"),
+      );
+      expect(second?.choices.map((c) => c.id)).toEqual([
+        "allow_once",
+        "reject",
+      ]);
       expect(view.todos).toContainEqual(expect.objectContaining({ sessionId }));
       expect(view.permission?.sessionRules).not.toContainEqual(
         expect.objectContaining({ sessionId }),
@@ -1602,8 +1620,9 @@ describe("conversation copies through the persistent backend", () => {
   });
 
   it("asks separately and archives open side chats in their owning workspaces after a move", async () => {
-    for (const subdir of ["shared", "private"])
-      await mkdir(join(directory, subdir));
+    await mkdir(join(fixtureRoot, "shared"));
+    const target = join(fixtureRoot, "shared", "a.txt");
+    await writeFile(target, "initial");
     const write = (dir: string): void => {
       calls.push({
         name: "write",
@@ -1620,7 +1639,10 @@ describe("conversation copies through the persistent backend", () => {
       });
     write("shared");
     const main = await client.submitPromptAccepted("main write");
-    await client.respondPermission((await waitApproval()).id, {
+    const mainApproval = await waitApproval();
+    expect(mainApproval.description).toContain("replace " + target);
+    expect(mainApproval.choices.map((c) => c.id)).toContain("allow_always");
+    await client.respondPermission(mainApproval.id, {
       choiceId: "allow_always",
     });
     await client.waitForPrompt(main.promptId);
@@ -1633,6 +1655,7 @@ describe("conversation copies through the persistent backend", () => {
     });
     const sideApproval = await waitApproval();
     expect(sideApproval.sessionId).toBe(sessionId);
+    expect(sideApproval.description).toContain("replace " + target);
     await client.respondPermission(sideApproval.id, { choiceId: "allow_once" });
     expect((await client.waitForPrompt(repeated.promptId)).prompt.status).toBe(
       "succeeded",
