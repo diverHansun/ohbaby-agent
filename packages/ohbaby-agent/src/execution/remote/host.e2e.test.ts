@@ -2334,7 +2334,7 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
   ).rejects.toMatchObject({ code: "EACCES" });
 });
 
-it.each(process.platform === "win32" ? ["local"] : ["local", "pipe"])(
+it.each(["local", "pipe"])(
   "S2 five ordinary tools stay bound to w1 on %s",
   async (transport) => {
     const remote = transport === "pipe";
@@ -2413,13 +2413,22 @@ it.each(process.platform === "win32" ? ["local"] : ["local", "pipe"])(
                 : name === "read"
                   ? join(dir, "marker.txt")
                   : dir;
-            const actual = await stat(target, { bigint: true });
+            // On Windows the wire uses the executor's volume serial and
+            // file index. Node may use a different representation for dev.
+            const actual =
+              process.platform === "win32"
+                ? await remoteFiles(client, {
+                    root: dir,
+                    fsId: only.fsId,
+                  }).stat(target)
+                : await stat(target, { bigint: true });
+            const [dev, ino] =
+              "version" in actual
+                ? actual.version
+                : [String(actual.dev), String(actual.ino)];
             expect(bodies[0][1]).toMatchObject({
               root: target,
-              expectedDeviceInode: {
-                dev: String(actual.dev),
-                ino: String(actual.ino),
-              },
+              expectedDeviceInode: { dev, ino },
             });
             expect(bodies[0][1].target ?? bodies[0][1].path).toBe(target);
           }
@@ -2581,13 +2590,17 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it
-  .skipIf(process.platform === "win32")
-  .each(
-    ["read", "view_image", "list", "glob", "grep", "single"].flatMap((tool) =>
-      [false, true].map((link) => ({ tool, link })),
-    ),
-  )(
+it.each(
+  ["read", "view_image", "list", "glob", "grep", "single"].flatMap((tool) =>
+    (process.platform === "win32" && !["list", "glob", "grep"].includes(tool)
+      ? [false]
+      : [false, true]
+    ).map((link) => ({
+      tool,
+      link,
+    })),
+  ),
+)(
   "S2 fails closed when $tool target changes after host review (link=$link)",
   async ({ tool, link }) => {
     const x = join(pipes.root, "x");
@@ -2615,6 +2628,7 @@ it
             await symlink(
               target === x ? keys : join(keys, "substitute"),
               target,
+              target === x ? directoryLink : "file",
             );
           } else if (target === x || tool === "single") {
             await mkdir(target);
@@ -2644,6 +2658,47 @@ it
     ).toHaveLength(1);
   },
 );
+
+it("S2 walks a sibling without following a nested directory link or leaking sensitive matches", async () => {
+  const x = join(pipes.root, "sibling");
+  const nested = join(x, "nested");
+  const outside = join(pipes.root, "elsewhere");
+  await mkdir(nested, { recursive: true });
+  await mkdir(outside);
+  await writeFile(join(outside, "other.txt"), "match forbidden");
+  await writeFile(join(nested, "可见.txt"), "match visible");
+  await writeFile(join(nested, ".env"), "match secret");
+  await symlink(outside, join(nested, "link"), directoryLink);
+  // The ignore loader must not follow .git/info out of the approved tree.
+  await mkdir(join(x, ".git"));
+  await writeFile(join(outside, "exclude"), "可见.txt\n");
+  await symlink(outside, join(x, ".git", "info"), directoryLink);
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => [selected[1]],
+  });
+  expect(client.info.capabilities).toEqual(
+    expect.arrayContaining(["fs.readIdentity", "search.partial"]),
+  );
+  const glob = await execute("glob", "glob", { path: x, pattern: "nested/**" });
+  expect(glob.status, glob.error?.message).toBe("success");
+  expect(glob.output).toContain("nested/可见.txt");
+  expect(glob.output).not.toContain("other.txt");
+  for (const output_mode of ["content", "files", "count"]) {
+    const result = await execute("grep-" + output_mode, "grep", {
+      path: x,
+      pattern: "match",
+      output_mode,
+    });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).toContain("可见.txt");
+    expect(result.output).not.toMatch(/secret|forbidden|other\.txt|\.env/u);
+    expect(result.metadata).toMatchObject({
+      restricted: true,
+      scanComplete: true,
+    });
+  }
+});
 
 it("S2 distinguishes skipped names and an empty directory", async () => {
   const { execute } = createToolHost(host, {
@@ -2692,32 +2747,38 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       pattern: "no-hit",
     });
     expect(older.error?.message).toContain("EACCES");
-    client.info.capabilities.push("search.partial");
-    client.info.capabilities.splice(
-      client.info.capabilities.indexOf("fs.readIdentity"),
-      1,
-    );
-    calls.length = 0;
-    for (const name of ["grep", "glob", "list"]) {
-      const r = await execute("blocked" + name, name, {
-        path: x,
-        ...(name !== "list" && { pattern: "no-hit" }),
-      });
-      expect(r.error?.message).toContain("fs.readIdentity");
-    }
-    expect(
-      calls.filter((op) => op.startsWith("search.") || op === "fs.readdir"),
-    ).toEqual([]);
-    expect((await execute("old-list", "list", { path: "." })).output).toContain(
-      "note.txt",
-    );
-    await writeFile(join(x, "file"), "ok");
-    expect(
-      (await execute("old-file", "read", { file_path: join(x, "file") }))
-        .output,
-    ).toBe("1: ok");
   },
 );
+
+it("S2 keeps legacy directory reads scoped when fs.readIdentity is absent", async () => {
+  const x = join(pipes.root, "x");
+  await mkdir(x);
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => [selected[1]],
+  });
+  const index = client.info.capabilities.indexOf("fs.readIdentity");
+  expect(index).toBeGreaterThan(-1);
+  client.info.capabilities.splice(index, 1);
+  calls.length = 0;
+  for (const name of ["grep", "glob", "list"]) {
+    const r = await execute("blocked" + name, name, {
+      path: x,
+      ...(name !== "list" && { pattern: "no-hit" }),
+    });
+    expect(r.error?.message).toContain("fs.readIdentity");
+  }
+  expect(
+    calls.filter((op) => op.startsWith("search.") || op === "fs.readdir"),
+  ).toEqual([]);
+  expect((await execute("old-list", "list", { path: "." })).output).toContain(
+    "note.txt",
+  );
+  await writeFile(join(x, "file"), "ok");
+  expect(
+    (await execute("old-file", "read", { file_path: join(x, "file") })).output,
+  ).toBe("1: ok");
+});
 
 const cpu = "/proc/cpuinfo";
 const temperature = "/sys/devices/virtual/thermal/thermal_zone2/temp";
