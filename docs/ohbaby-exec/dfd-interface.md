@@ -90,6 +90,7 @@
 | `fs.mkdir` | `path, recursive` | 成功返回空对象 |
 | `fs.readdir` | `path` | 分批发 `entries` 事件，每项含名称和类型。结束时返回已发条目数 `count`，另用可选 `skipped` 统计跳过的非 UTF-8 名称。旧执行器省略此字段时按零处理，不能用替换字符生成路径 |
 | `fs.read` | `path, mode` 和对应读取预算，可附预期版本、文件身份、`noFollow` | `fileChunk` 事件给出 `offset, base64`。最终返回 `startByte, sizeBytes, version, eof`，分别表示起点、实际返回字节数、版本和是否读到末尾 |
+| `fs.readSnapshot` | Linux 可选，传入 `path, expectedDeviceInode, startLine, lineLimit` | 复用 `fileChunk`，返回 `startByte, sizeBytes, scannedBytes, stopReason` |
 | `fs.writeAtomic` | `path, sizeBytes`、可选 `previous, mode, base64` | 可发 `writeProgress`，提交成功返回 `version, sizeBytes`，可附 `metadataWarning` |
 | `search.grep` | 搜索目标、模式、包含条件、大小写、上下文和结果预算 | 通过 `matches` 或 `fileCounts` 分批返回匹配位置、内容或文件计数 |
 | `search.glob` | 搜索目录、路径模式和忽略规则 | 通过 `paths` 分批返回相对于搜索目录的路径 |
@@ -103,6 +104,22 @@
 | `writeTarget` | 从头[检查整个目标的文本有效性](../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L463)，结果附 `bom`。文件超过 `previewBudget` 字节时不传预览内容，仍要完成检查。宿主负责 Edit 的文本匹配和差异预览，不为备份额外读取原文 |
 
 **续读游标只在宿主解析。** 远端游标按 `fsId` 和规范路径键区分目标，旧本机游标只适用于本机。换通道后重新核实授权、目标和版本。执行器在实际打开的文件上[检查续读位置](../../packages/ohbaby-agent/src/tools/utils/read-file-page.ts#L128)，拒绝越界、切断 UTF-8 字符或 CRLF、与半行状态不符的偏移。无须在远端保存分页状态。
+
+**Linux 文本快照。** 仅当目标端在 protocol 1 的 `capabilities` 里声明 `fs.readSnapshot` 时，宿主才能请求快照。宿主先核准单个文件，传入同一个规范路径作为 `root` 和 `path`，用十进制字符串传递设备号和文件号。执行器核实普通文件类型、挂载类型与打开对象的身份。当前支持 procfs 的 `/proc/cpuinfo`、sysfs 的 `/sys/class/thermal/thermal_zone<N>/temp` 所指的实际文件和 `/sys/firmware/devicetree/base/model`。文本 Read 解析到 Linux 的 `/proc/` 或 `/sys/` 下其他文件时，直接说明暂不支持，不打开内容。旧执行器缺能力时仅此操作提示升级，不重试 `fs.read` 或 Shell。旧宿主仍按原协议读取普通文件。
+
+下面用一条返回 `45000` 和换行的温度样例说明。假设设备报告的长度是 4096，实际读取了 6 字节。设备号、文件号和温度值均为示例。
+
+```jsonl
+{"type":"request","id":42,"op":"fs.readSnapshot","params":{"root":"/sys/devices/virtual/thermal/thermal_zone0/temp","path":"/sys/devices/virtual/thermal/thermal_zone0/temp","expectedDeviceInode":{"dev":"7","ino":"42"},"startLine":1,"lineLimit":2000}}
+{"type":"event","id":42,"kind":"fileChunk","data":{"offset":0,"base64":"NDUwMDAK"}}
+{"type":"result","id":42,"value":{"startByte":0,"sizeBytes":6,"scannedBytes":6,"stopReason":"eof"}}
+```
+
+- `startLine` 从 1 开始，`lineLimit` 为 1 至 20,000。执行器从头顺序读取，短读后继续，实际读到 0 字节才能确认 EOF。跳行和预读均计入 `scannedBytes`，最多扫描 64 MiB。
+- 首块从 `startByte` 开始，偏移连续。分块原始字节数之和等于 `sizeBytes`，最多 50 KiB。三个计数均为非负安全整数，`startByte + sizeBytes ≤ scannedBytes`。只有选区确实到达末尾才返回 `eof`，此时等式成立。行数和字节限制分别返回 `lineLimit`、`byteLimit`。尚未选中任何可用内容就耗尽预算时返回 `LIMIT_EXCEEDED`。
+- 设备树型号只允许一个非空 UTF-8 字符串，末尾可带一个 NUL。执行器有界收齐并验证后才发整份原始属性。宿主复核起点为 0、实际 EOF 和完整字节，再去掉展示用的尾零、选择行号。其他文本仍拒绝 NUL。
+- 宿主把行号和提示计入 50 KiB。即使回执为 `eof`，展示也可能截断。长行截断提示为 `[Snapshot truncated; last line is incomplete. Read again for a new sample.]`。快照不产生游标或编辑版本，后续读取重新采样，不作为写入、预览、摘要或写后核查依据。
+- 从获准开始读取起，排队、打开和读取合计最多 5 秒，外层工具提前截止时随之停止。执行器同时容纳一个快照读取进程。父进程仅在子进程成功退出后交付分块和终帧。取消或超时会中断读取，未确认退出时保留名额。普通读取不等待快照名额。
 
 **写入。** 小文件直接带 `base64`，空文件传空串，解码后长度必须等于 `sizeBytes`。省略 `base64` 表示后续按块发送，要求 `sizeBytes > 0`。省略 `previous` 只允许新建。对已有文件，`previous` 使用宿主为这次操作固定的完整版本。即使首次 Write 没有先 Read，也不能在审批后用刚读到的新版本替换审批依据。目标已变化或消失均报告版本冲突。同一远端账号的执行器按目标规范路径共用[跨进程提交锁](./architecture.md#多个执行器如何提交文件)。
 

@@ -16,8 +16,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 import type { ExecutionLease, ExecutionTarget } from "../types.js";
+import { FileVersions } from "../../tools/utils/file-versions.js";
 import { createToolHost } from "./host.test-utils.js";
 import { binary, PipeFixture } from "./pipe.test-utils.js";
 import { sshFiles } from "../../host/ssh-files.js";
@@ -447,6 +455,47 @@ it.each(denials)(
       );
       expect(manager.listPending()).toEqual([]);
     }
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "S5 gives the model and user the same snapshot identity warning without edit advice",
+  async () => {
+    // Simulate replacement between the final approval check and open.
+    vi.spyOn(client, "request").mockImplementation((op, params, options) =>
+      original(
+        op,
+        op === "fs.readSnapshot"
+          ? { ...params, expectedDeviceInode: { dev: "0", ino: "0" } }
+          : params,
+        options,
+      ),
+    );
+    const target = { file_path: "/proc/cpuinfo" };
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    const result = await execute("snapshot-conflict", "read", target);
+    const summary =
+      "The snapshot target changed. Read it again for a new sample.";
+    expect(result.metadata?.__hostErrorSummary).toBe(summary);
+    expect(result.error?.message).toBe(
+      summary +
+        "\nWorkspace pi · Read · VERSION_CONFLICT. The operation failed during execution.",
+    );
+    const model = toolResultContent({
+      id: "part",
+      type: "tool",
+      callId: result.callId,
+      tool: "read",
+      messageId: "msg",
+      sessionId: "host",
+      orderIndex: 0,
+      state: resultToToolState(result, target),
+    });
+    expect(model).toContain(summary);
+    expect(model).not.toMatch(/edit/i);
   },
 );
 
@@ -2636,27 +2685,73 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "S2 uses Linux metadata for virtual and process files without sending a static read",
-  async () => {
-    Object.assign(client.info, { platform: "linux" });
-    const intercepted = vi
-      .spyOn(client, "request")
-      .mockImplementation((op, args, options) => {
-        if (
-          typeof args.path === "string" &&
-          /^\/(?:proc|sys)\//u.test(args.path)
-        ) {
-          if (op === "fs.path") return Promise.resolve({ path: args.path });
-          if (op === "fs.stat")
-            return Promise.resolve({
-              kind: "file",
-              version: ["1", "2", "0", "0", "0"],
-            });
-          return Promise.reject(new Error("Unexpected virtual file operation"));
+const cpu = "/proc/cpuinfo";
+const temperature = "/sys/devices/virtual/thermal/thermal_zone2/temp";
+const modelPath = "/sys/firmware/devicetree/base/model";
+
+function linuxSnapshots(
+  supported: boolean,
+  revoke = false,
+): MockInstance<ExecClient["request"]> {
+  const capabilities = client.info.capabilities.filter(
+    (op) => op !== "fs.readSnapshot",
+  );
+  if (supported) capabilities.push("fs.readSnapshot");
+  Object.assign(client.info, { platform: "linux", capabilities });
+  const aliases = new Map([
+    [join(root, "cpu"), cpu],
+    [join(root, "events"), "/sys/kernel/tracing/trace_pipe"],
+    ["/sys/class/thermal/thermal_zone2/temp", temperature],
+    ["/proc/device-tree/model", modelPath],
+    [join(root, "board"), modelPath],
+  ]);
+  const bytes = new Map([
+    [cpu, "processor: 0\n"],
+    [temperature, "45000\n"],
+    [modelPath, "Test board\0"],
+  ]);
+  return vi.spyOn(client, "request").mockImplementation((op, args, options) => {
+    if (typeof args.path === "string") {
+      const path = aliases.get(args.path) ?? args.path;
+      if (/^\/(?:proc|sys)\//u.test(path)) {
+        if (op === "fs.path") return Promise.resolve({ path });
+        if (op === "fs.stat")
+          return Promise.resolve({
+            kind:
+              path === "/sys/firmware/devicetree/base" ? "directory" : "file",
+            version: [
+              "1",
+              "9007199254740993",
+              path === temperature ? "4096" : "0",
+              "0",
+              "0",
+            ],
+          });
+        const text = bytes.get(path);
+        if (op === "fs.readSnapshot" && text && supported) {
+          options?.onEvent?.("fileChunk", {
+            offset: 0,
+            base64: Buffer.from(text).toString("base64"),
+          });
+          if (revoke) grant.abort();
+          return Promise.resolve({
+            startByte: 0,
+            sizeBytes: text.length,
+            scannedBytes: text.length,
+            stopReason: "eof",
+          });
         }
-        return original(op, args, options);
-      });
+        return Promise.reject(new Error("Unexpected virtual file operation"));
+      }
+    }
+    return original(op, args, options);
+  });
+}
+
+it.skipIf(process.platform === "win32").each([false, true])(
+  "S5 gates Linux Read on explicit snapshot support (%s) without changing List or static Read",
+  async (supported) => {
+    const intercepted = linuxSnapshots(supported);
     const review = vi.fn(() => Promise.resolve(false));
     const { execute, manager } = createToolHost(
       host,
@@ -2664,15 +2759,53 @@ it.skipIf(process.platform === "win32")(
       { review },
     );
     manager.state.setLevel("auto-review");
+    const remember = vi.spyOn(FileVersions.prototype, "remember");
+    const cases = [
+      [cpu, cpu, "processor: 0"],
+      [join(root, "cpu"), cpu, "processor: 0"],
+      [temperature, temperature, "45000"],
+      ["/sys/class/thermal/thermal_zone2/temp", temperature, "45000"],
+      [modelPath, modelPath, "Test board"],
+      ["/proc/device-tree/model", modelPath, "Test board"],
+      [join(root, "board"), modelPath, "Test board"],
+    ];
+    for (const [file_path, path, text] of cases) {
+      const result = await execute(file_path, "read", { file_path });
+      if (supported) {
+        expect(result.status, result.error?.message).toBe("success");
+        expect(result.output).toBe("1: " + text);
+        expect(result.metadata).toMatchObject({
+          path,
+          snapshot: true,
+          returnedBytes: text.length + 1,
+        });
+        expect(result.metadata?.nextCursor).toBeUndefined();
+      } else {
+        expect(result.status).toBe("error");
+        expect(result.error?.message).toContain(
+          "snapshot requires an upgraded executor",
+        );
+      }
+    }
+    // These targets are metadata-only fixtures. They must never be opened.
     for (const file_path of [
-      "/proc/cpuinfo",
-      "/sys/devices/virtual/thermal/thermal_zone2/temp",
-      "/sys/firmware/devicetree/base/model",
+      "/proc/kmsg",
+      "/proc/uptime",
+      join(root, "events"),
     ]) {
       const result = await execute(file_path, "read", { file_path });
       expect(result.status).toBe("error");
-      expect(result.error?.message).toMatch(/snapshot/i);
+      expect(result.error?.message).toContain(
+        "not supported for bounded text reads",
+      );
     }
+    const verify = await execute("verify", "read", {
+      file_path: "/proc/device-tree/model",
+      verify_write: "attempt",
+    });
+    expect(verify.status).toBe("error");
+    expect(verify.error?.message).toContain("EACCES");
+    expect(remember).not.toHaveBeenCalled();
     expect(review).not.toHaveBeenCalled();
     for (const file_path of [
       "/proc/self/environ",
@@ -2685,10 +2818,103 @@ it.skipIf(process.platform === "win32")(
     }
     expect(review).toHaveBeenCalledTimes(3);
     expect(
+      intercepted.mock.calls
+        .filter(([op]) => op !== "fs.path" && op !== "fs.stat")
+        .map(([op, args]) => [
+          op,
+          args.root,
+          args.path,
+          args.expectedDeviceInode,
+        ]),
+    ).toEqual(
+      supported
+        ? cases.map(([, path]) => [
+            "fs.readSnapshot",
+            path,
+            path,
+            { dev: "1", ino: "9007199254740993" },
+          ])
+        : [],
+    );
+    await symlink(modelPath, join(root, "board"));
+    for (const file_path of ["model", "cpuinfo", "temp"]) {
+      await writeFile(join(root, file_path), "ordinary");
+      const read = await execute(file_path, "read", { file_path });
+      expect(read.output).toBe("1: ordinary");
+    }
+    expect(remember).toHaveBeenCalledTimes(3);
+    remember.mockRestore();
+    const list = await execute("list", "list", { path: "." });
+    expect(list.output).toContain("board");
+    expect(list.output).toContain("model");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S5 blocks even an in-workspace snapshot before write verification or digest",
+  async () => {
+    const intercepted = linuxSnapshots(true);
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [{ ...selected[1], root: "/sys/firmware/devicetree/base" }],
+    });
+    const result = await execute("verify", "read", {
+      file_path: "model",
+      verify_write: "attempt",
+    });
+    expect(result.status).toBe("error");
+    expect(result.error?.message).toMatch(/snapshot/i);
+    expect(
       intercepted.mock.calls.every(
         ([op]) => op === "fs.path" || op === "fs.stat",
       ),
     ).toBe(true);
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "S5 reads the approved CPU alias on the real pipe and rejects a static cursor",
+  async () => {
+    await symlink(cpu, join(root, "processor"));
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    const input = { file_path: "processor", limit: 1 };
+    const read = await execute("cpu", "read", input);
+    expect(read.status, read.error?.message).toBe("success");
+    expect(read.output).toContain(
+      "1: " + (await readFile(cpu, "utf8")).split(":")[0],
+    );
+    expect(read.metadata).toMatchObject({
+      snapshot: true,
+      path: cpu,
+      shownLineCount: 1,
+    });
+    const cursor = await execute("cursor", "read", {
+      ...input,
+      cursor: "static",
+    });
+    expect(cursor.error?.message).toMatch(/cannot resume/i);
+    expect(calls.filter((op) => op === "fs.readSnapshot")).toHaveLength(1);
+    expect(calls).not.toContain("fs.read");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S5 discards received snapshot bytes when the grant expires before delivery",
+  async () => {
+    const intercepted = linuxSnapshots(true, true);
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    const result = await execute("revoked", "read", { file_path: modelPath });
+    expect(
+      intercepted.mock.calls.filter(([op]) => op === "fs.readSnapshot"),
+    ).toHaveLength(1);
+    expect(result.status).not.toBe("success");
+    expect(JSON.stringify(result)).not.toContain("Test board");
   },
 );
 
