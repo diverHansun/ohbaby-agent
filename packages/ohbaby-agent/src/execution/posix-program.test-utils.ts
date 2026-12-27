@@ -11,7 +11,9 @@ export function createPosixProgramTestEnvironment(
 ): ToolExecutionEnvironment {
   const host = createHostLocalEnvironment(workspace);
   const root = "/fixture";
-  const hostRoot = path.dirname(workspace);
+  // The host resolves temp-directory aliases, so both sides of the
+  // virtual path mapping must use that same canonical workspace.
+  const hostRoot = path.dirname(host.workdir);
   const programs = names.map((name) => "/usr/bin/" + name);
   const contains = (file: string): boolean =>
     file === root || file.startsWith(root + "/");
@@ -24,7 +26,7 @@ export function createPosixProgramTestEnvironment(
       ? host.fs.targetPath(native(file)).then(virtual)
       : Promise.resolve(file);
   return createTestEnvironment({
-    workdir: path.posix.join(root, path.basename(workspace)),
+    workdir: path.posix.join(root, path.basename(host.workdir)),
     fs: {
       ...host.fs,
       id: "fixture-posix-programs",

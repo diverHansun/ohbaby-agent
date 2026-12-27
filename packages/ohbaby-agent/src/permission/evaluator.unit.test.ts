@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
@@ -503,49 +503,62 @@ it.each([
   },
 );
 
-it("allows manual approval to remember a curl output target with a cookie file", async () => {
-  const root = await mkdtemp(join(tmpdir(), "curl-policy-"));
-  try {
-    const workspace = join(root, "workspace");
-    await mkdir(workspace);
-    const environment = createPosixProgramTestEnvironment(workspace, ["curl"]);
-    const policyFor = (command: string): Promise<PolicyResult> =>
-      bashPolicy(command, false, "bash", undefined, environment);
-    const command =
-      "/usr/bin/curl -b auth.cookies -o report.txt https://example.test";
-    expect(
-      (await policyFor(command.slice("/usr/bin/".length))).grantKey,
-    ).toBeUndefined();
-    const policy = await policyFor(command);
-    expect(policy.displayCommand).toBeUndefined();
-    expect(policy.grantKey).toBeDefined();
-    assert(policy.decision.type === "ask");
-    const permission = createPermissionManager({ bus: createBus() });
-    const answer = permission.ask({
-      ...call("bash", { command }, "s"),
-      shellAnalysis: await analyzeShellCommand(
-        command,
-        "bash",
-        undefined,
-        environment.fs.paths,
-      ),
-      runId: "run_1",
-      signal: new AbortController().signal,
-      source: { rootSessionId: "s", ancestorSessionIds: [] },
-      category: "dangerous",
-      reason: policy.decision.reason,
-      grantKey: policy.grantKey,
-      displayCommand: policy.displayCommand,
-      rememberable: policy.decision.rememberable,
-    });
-    const [request] = permission.listPending();
-    expect(request.metadata.rememberable).toBe(true);
-    permission.respond(request.sessionId, request.id, { type: "once" });
-    await expect(answer).resolves.toBe("once");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+it.each(["direct", "aliased"] as const)(
+  "allows manual approval to remember a curl output target with a cookie file (%s)",
+  async (layout) => {
+    const root = await mkdtemp(join(tmpdir(), "curl-policy-"));
+    try {
+      const physical = join(root, "physical");
+      await mkdir(join(physical, "workspace"), { recursive: true });
+      const parent = layout === "direct" ? physical : join(root, "alias");
+      if (layout === "aliased")
+        await symlink(
+          physical,
+          parent,
+          process.platform === "win32" ? "junction" : "dir",
+        );
+      const workspace = join(parent, "workspace");
+      const environment = createPosixProgramTestEnvironment(workspace, [
+        "curl",
+      ]);
+      const policyFor = (command: string): Promise<PolicyResult> =>
+        bashPolicy(command, false, "bash", undefined, environment);
+      const command =
+        "/usr/bin/curl -b auth.cookies -o report.txt https://example.test";
+      expect(
+        (await policyFor(command.slice("/usr/bin/".length))).grantKey,
+      ).toBeUndefined();
+      const policy = await policyFor(command);
+      expect(policy.displayCommand).toBeUndefined();
+      expect(policy.grantKey).toBeDefined();
+      assert(policy.decision.type === "ask");
+      const permission = createPermissionManager({ bus: createBus() });
+      const answer = permission.ask({
+        ...call("bash", { command }, "s"),
+        shellAnalysis: await analyzeShellCommand(
+          command,
+          "bash",
+          undefined,
+          environment.fs.paths,
+        ),
+        runId: "run_1",
+        signal: new AbortController().signal,
+        source: { rootSessionId: "s", ancestorSessionIds: [] },
+        category: "dangerous",
+        reason: policy.decision.reason,
+        grantKey: policy.grantKey,
+        displayCommand: policy.displayCommand,
+        rememberable: policy.decision.rememberable,
+      });
+      const [request] = permission.listPending();
+      expect(request.metadata.rememberable).toBe(true);
+      permission.respond(request.sessionId, request.id, { type: "once" });
+      await expect(answer).resolves.toBe("once");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it.each([
   "cp -T a b",
