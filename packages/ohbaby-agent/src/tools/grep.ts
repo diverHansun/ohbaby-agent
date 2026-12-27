@@ -166,14 +166,14 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           throw new Error(
             "Search failed: path must be a regular file or directory.",
           );
-        if (stats.isFile() && environment.searchScope) {
-          const scope = await searchFilter(environment, resolvedPath);
-          if (!(await scope.allowFile(resolvedPath)))
-            throw new Error("Excluded search file");
-        }
-        const filter = stats.isDirectory()
-          ? await searchFilter(environment, resolvedPath, "content")
-          : undefined;
+        const scope = await searchFilter(environment, resolvedPath, "content");
+        if (
+          stats.isFile() &&
+          environment.searchScope &&
+          !(await scope.allowFile(resolvedPath))
+        )
+          throw new Error("Excluded search file");
+        const filter = stats.isDirectory() ? scope : undefined;
         if (filter && !environment.search.supportsFilter)
           throw new Error("Target cannot enforce search scope");
         const matches: string[] = [];

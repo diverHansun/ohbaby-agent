@@ -518,8 +518,8 @@ it("S2 classifies Linux process credentials by both spellings, without reading a
   expect((await searchFilter(env, "/", "content")).excludeTrees).toContain(
     "/proc",
   );
-  expect((await searchFilter(env, "/proc", "content")).excludeNames).toContain(
-    "environ",
+  await expect(searchFilter(env, "/proc", "content")).rejects.toThrow(
+    "Linux system files",
   );
   expect((await searchFilter(env, "/proc")).excludeNames).not.toContain(
     "environ",
@@ -543,7 +543,7 @@ it("S2 classifies Linux process credentials by both spellings, without reading a
         "content",
       )
     ).excludeTrees,
-  ).toEqual([]);
+  ).toEqual(["/proc", "/sys"]);
   await expect(
     (await searchFilter(env, roots[0].path, "content")).allowFile(
       roots[0].path + "/ok",
