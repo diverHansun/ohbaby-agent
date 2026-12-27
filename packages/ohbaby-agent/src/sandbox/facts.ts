@@ -3,7 +3,11 @@ import type {
   FileInfo,
   FileVersion,
 } from "../execution/types.js";
-import { pathFor, resolveToolPath } from "../utils/path-canonicalize.js";
+import {
+  pathFor,
+  pathKey,
+  resolveToolPath,
+} from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
 import {
   classifyResources,
@@ -40,6 +44,7 @@ export interface BoundaryFacts {
   readonly fsId: string;
   readonly cwd: string;
   readonly scopeKey?: string;
+  readonly grants?: readonly (readonly [string, string])[];
   readonly operations: readonly OperationFact[];
   readonly git: readonly GitTarget[];
   readonly incompleteReasons: readonly string[];
@@ -48,6 +53,7 @@ export interface BoundaryFacts {
 export interface BoundaryReview {
   readonly current: BoundaryFacts;
   readonly changed: readonly number[];
+  readonly grantsChanged?: boolean;
   readonly gitChanged: boolean;
   readonly coverageChanged: readonly number[];
   readonly valid: boolean;
@@ -92,6 +98,28 @@ export function coveringRoots(
         root.kind !== "active-skill") &&
       containsOrEqualPath(root.path, path, env.fs.paths),
   );
+}
+/** Only the starting workspace and the most specific grant per actual target. */
+export function authorizationDependencies(
+  env: ToolExecutionEnvironment,
+  targets: readonly string[],
+): NonNullable<BoundaryFacts["grants"]> {
+  const available =
+    env.directoryGrants?.() ??
+    env.workspaces?.().filter((w) => w.fsId === env.fs.id) ??
+    [];
+  const keys = new Map<string, string>();
+  const paths = env.fs.paths;
+  if (env.workspaceGrant)
+    keys.set(pathKey(env.workdir, paths), env.workspaceGrant);
+  for (const target of [env.workdir, ...targets]) {
+    const match = available
+      .filter((w) => containsOrEqualPath(w.path, target, paths))
+      .sort((a, b) => b.path.length - a.path.length)
+      .at(0);
+    if (match) keys.set(pathKey(match.path, paths), match.grant ?? "initial");
+  }
+  return [...keys].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 async function stat(
   env: ToolExecutionEnvironment,
@@ -237,6 +265,10 @@ export async function inspectBoundary(
     fsId: fs.id,
     cwd: workdir,
     scopeKey,
+    grants: authorizationDependencies(
+      env,
+      operations.flatMap((op) => [op.cwd, op.realpath]),
+    ),
     operations,
     git: shell?.git ?? [],
     complete: shell?.completeness !== "incomplete" && !reasons.size,
@@ -292,6 +324,7 @@ function boundaryIdentity(fact: OperationFact): string {
     realpath,
     type,
     identity,
+    operation === "execute" ? fact.version : undefined,
     sensitive,
     restrictions,
   ]);
@@ -340,16 +373,20 @@ export async function recheckBoundary(
     if (JSON.stringify(a?.roots) !== JSON.stringify(b?.roots))
       coverageChanged.push(i);
   }
+  const grantsChanged =
+    JSON.stringify(previous.grants) !== JSON.stringify(current.grants);
   const gitChanged =
     JSON.stringify(previous.git) !== JSON.stringify(current.git);
   return {
     current,
     changed,
+    grantsChanged,
     gitChanged,
     coverageChanged,
     valid:
       !changed.length &&
       !coverageChanged.length &&
+      !grantsChanged &&
       !gitChanged &&
       previous.complete === current.complete &&
       !current.operations.some((f) => f.restrictions.length),

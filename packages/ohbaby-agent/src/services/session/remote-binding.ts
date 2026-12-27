@@ -169,6 +169,7 @@ export function checkSessionPatch(
   patch: Partial<Session>,
 ): void {
   if (
+    "workspaceGrantIds" in patch ||
     "remoteWorkspace" in patch ||
     (session.remoteWorkspace &&
       ("workspaceDirectory" in patch ||

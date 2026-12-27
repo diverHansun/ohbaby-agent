@@ -302,8 +302,10 @@ export function createPermissionManager(
     }
     if (!claim(request)) return existingResult(request.info.id);
     const key = response.type === "always" ? request.input.grantKey : undefined;
-    const { assertTarget, revalidate } = request.input;
-    const checkGrant = key && assertTarget && revalidate;
+    // Bash can still be rescheduled after the UI resolves the question.
+    // Bind this intent to that admission only, until its final pre-spawn check.
+    const { assertTarget, revalidate, deferGrant } = request.input;
+    const checkGrant = key && !deferGrant && assertTarget && revalidate;
     let terminal = terminalFor(
       request,
       revoked ? "revoked" : "resolved",
@@ -315,7 +317,17 @@ export function createPermissionManager(
         identity: terminal,
         response,
       });
-      if (key && !checkGrant)
+      if (key && deferGrant) {
+        const { rootSessionId, pattern } = request.info;
+        deferGrant(() => {
+          request.input.signal.throwIfAborted();
+          assertTarget?.();
+          const failure = healthError(rootSessionId);
+          if (failure) throw failure;
+          state.rememberGrant(rootSessionId, key);
+          autoApproveMatching(rootSessionId, key, pattern);
+        });
+      } else if (key && !checkGrant)
         state.rememberGrant(request.info.rootSessionId, key);
       remember(terminal);
     } catch (cause) {
@@ -378,7 +390,7 @@ export function createPermissionManager(
         response,
       });
     });
-    if (key && !checkGrant)
+    if (key && !checkGrant && !deferGrant)
       autoApproveMatching(
         request.info.rootSessionId,
         key,
@@ -729,6 +741,11 @@ export async function requestApproval(input: {
     displayCommand: policy.displayCommand,
     metadata: { summary: policy.summary },
     assertTarget: input.assertTarget,
+    deferGrant: shellAnalysis
+      ? (save): void => {
+          policy.commitGrant = save;
+        }
+      : undefined,
     shellAnalysis,
     revalidate,
   });

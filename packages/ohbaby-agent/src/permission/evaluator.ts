@@ -203,6 +203,7 @@ export interface PolicyResult {
   basis: readonly ("workspace" | "default" | "rule" | "approval" | "level")[];
   current(): boolean;
   useGrant(): void;
+  commitGrant?: () => void;
   covers(review: import("../sandbox/facts.js").BoundaryReview): boolean;
 }
 function commandPolicy(
@@ -571,6 +572,7 @@ export function decideTool(
       (!!facts &&
         !review.changed.length &&
         !review.gitChanged &&
+        !review.grantsChanged &&
         review.current.complete === facts.complete &&
         !review.current.operations.some((o) => o.restrictions.length) &&
         review.coverageChanged.every(

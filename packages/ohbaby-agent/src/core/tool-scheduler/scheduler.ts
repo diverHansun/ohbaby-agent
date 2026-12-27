@@ -1966,7 +1966,7 @@ export function createToolScheduler(
           if (!(error instanceof AdmissionChangedError)) throw error;
           // Registered Bash raises AdmissionChangedError only before spawn.
           if (
-            (prepared.target && env?.fs.id !== "local") ||
+            (prepared.target && env?.fs.id !== "local" && !prepareShell) ||
             (prepared.call.startedAt !== undefined && !prepareShell)
           )
             throw new Error("Execution target or permission changed");

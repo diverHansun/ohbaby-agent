@@ -204,7 +204,15 @@ export function authorizeShell(
     commandPrefix: Object.freeze([...binding.commandPrefix]),
     review: async (): Promise<BoundaryReview> => {
       const checked = await review();
-      return { ...checked, valid: policy.current() && policy.covers(checked) };
+      const valid = policy.current() && policy.covers(checked);
+      if (valid && policy.commitGrant) {
+        signal.throwIfAborted();
+        environment.assertCurrent?.();
+        const save = policy.commitGrant;
+        policy.commitGrant = undefined;
+        save();
+      }
+      return { ...checked, valid };
     },
   });
   approved.set(authorized, { identity: identity(call), signal, environment });

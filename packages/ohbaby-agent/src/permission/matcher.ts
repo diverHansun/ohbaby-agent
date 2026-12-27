@@ -368,7 +368,7 @@ export function exactGrantKey(
   facts:
     | Pick<
         import("../sandbox/facts.js").BoundaryFacts,
-        "fsId" | "cwd" | "operations" | "git" | "complete"
+        "fsId" | "cwd" | "operations" | "git" | "complete" | "grants"
       >
     | undefined,
   paths: TargetPaths,
@@ -407,5 +407,6 @@ export function exactGrantKey(
       command && pathKey(o.cwd, paths),
     ]),
     facts.git,
+    facts.grants,
   ]);
 }

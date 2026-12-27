@@ -1,6 +1,9 @@
 import { verifyWorkdir } from "../../execution/workdir.js";
 import { localPathQueries } from "../../utils/path-canonicalize.js";
-import { sessionTargetWorkingDirectory } from "../../services/session/working-directory.js";
+import {
+  normalizeSessionDirectory,
+  sessionTargetWorkingDirectory,
+} from "../../services/session/working-directory.js";
 import {
   resolveExecutionDirectory,
   resolveSessionOwnerId,
@@ -29,6 +32,7 @@ type WorkspaceSession = Pick<
   | "isSubagent"
   | "workingDirectory"
   | "pendingWorkingDirectory"
+  | "workspaceGrantIds"
   | "workspaceDirectory"
   | "remoteWorkspace"
   | "additionalWorkspaceDirectories"
@@ -221,6 +225,9 @@ export function createSessionWorkspaces(
         return (scratch ? [...paths, scratch] : paths).map((path) => ({
           fsId: "local",
           path,
+          ...(owner.workspaceGrantIds && {
+            grant: owner.workspaceGrantIds[normalizeSessionDirectory(path)],
+          }),
         }));
       };
     },

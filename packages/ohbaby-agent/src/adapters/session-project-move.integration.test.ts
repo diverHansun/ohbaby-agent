@@ -237,7 +237,7 @@ describe("moving a session between workspaces", () => {
   );
 
   it.skipIf(process.platform === "win32")(
-    "S3-4 preserves scratch writes and npm test without approvals in a no-workspace chat",
+    "S3-4 allows scratch writes but asks before npm test in a no-workspace chat",
     async () => {
       const log: ProviderLog = { turns: [] };
       const tools = [
@@ -264,9 +264,9 @@ describe("moving a session between workspaces", () => {
       const { prompt } = await client.submitPromptAndWait("scratch check", {
         sessionId,
       });
-      expect(approvals).toBe(0);
+      expect(approvals).toBe(1);
       expect(await readFile(join(scratch, "note.txt"), "utf8")).toBe("scratch");
-      expect(log.turns.at(-1)).toContain("scratch-npm-passed");
+      expect(log.turns.at(-1)).not.toContain("scratch-npm-passed");
       const target = { sessionId, promptId: prompt.promptId };
       const preview = await client.previewRewind(target);
       expect(preview.unavailable).toEqual([]);
@@ -278,7 +278,7 @@ describe("moving a session between workspaces", () => {
       await expect(readFile(join(scratch, "note.txt"))).rejects.toMatchObject({
         code: "ENOENT",
       });
-      expect(approvals).toBe(0);
+      expect(approvals).toBe(1);
     },
   );
 

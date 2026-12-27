@@ -83,7 +83,9 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly commandEnv?: Readonly<Record<string, string | undefined>>;
   readonly platform?: string;
   retain?(): () => void | Promise<void>;
-  workspaces?(): readonly { fsId: string; path: string }[];
+  workspaces?(): readonly { fsId: string; path: string; grant?: string }[];
+  /** Identity only. Does not grant additional filesystem access. */
+  directoryGrants?(): readonly { path: string; grant: string }[];
   readonly searchScope?: import("../sandbox/search.js").SearchScope;
   readonly fs: WorkspaceFiles;
   readonly search: WorkspaceSearch;

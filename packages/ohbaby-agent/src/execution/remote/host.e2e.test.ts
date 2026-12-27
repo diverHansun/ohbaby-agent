@@ -2072,6 +2072,12 @@ it.each([true, false])(
       await rename(redirect, replaced);
     }
     manager.respond("host", pending.id, { type: "always" });
+    if (changed) {
+      await expect.poll(() => manager.listPending().length).toBe(1);
+      const [again] = manager.listPending();
+      expect(again.id).not.toBe(pending.id);
+      manager.respond("host", again.id, { type: "reject" });
+    }
     expect((await waiting).status).not.toBe("success");
     expect(calls.includes("exec")).toBe(!changed);
     expect(remembered).toHaveBeenCalledTimes(changed ? 0 : 1);
@@ -2176,3 +2182,74 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
     sshFiles(lease, { sessionId: "redirect" }, signal),
   ).rejects.toMatchObject({ code: "EACCES" });
 });
+
+it.each(["host", "pi"])(
+  "S3 rechecks %s script versions before remembering and matches only live grants",
+  async (workspace) => {
+    vi.stubEnv(
+      "PATH",
+      process.env.PATH?.split(process.platform === "win32" ? ";" : ":")
+        .filter((p) => p !== "./node_modules/.bin")
+        .join(process.platform === "win32" ? ";" : ":"),
+    );
+    try {
+      const dir = workspace === "host" ? host : root;
+      const file = join(dir, "task.sh");
+      await writeFile(file, "# initial");
+      const { manager, registry, execute } = createToolHost(host, {
+        list: () => selected,
+      });
+      const remember = vi.spyOn(manager.state, "rememberGrant");
+      const launch = vi.fn();
+      vi.spyOn(registry, "start").mockImplementation(async (input) => {
+        await input.beforeSpawn?.();
+        launch();
+        throw new Error("Intercepted before spawn");
+      });
+      let serial = 0;
+      const run = (command = "./task.sh"): ReturnType<typeof execute> =>
+        execute(String(++serial), "bash", { workspace, command });
+      const pending = async (): Promise<
+        ReturnType<typeof manager.listPending>[number]
+      > => {
+        await expect.poll(() => manager.listPending().length).toBe(1);
+        return manager.listPending()[0];
+      };
+      const first = run();
+      const request = await pending();
+      expect(request.metadata.rememberable).toBe(true);
+      await writeFile(file, "# changed while waiting");
+      manager.respond("host", request.id, { type: "always" });
+      const again = await pending();
+      expect(again.id).not.toBe(request.id);
+      expect(remember).not.toHaveBeenCalled();
+      expect(launch).not.toHaveBeenCalled();
+      manager.respond("host", again.id, { type: "once" });
+      await first;
+      expect(remember).not.toHaveBeenCalled();
+      const second = run();
+      manager.respond("host", (await pending()).id, { type: "always" });
+      await second;
+      expect(remember).toHaveBeenCalledOnce();
+      await writeFile(file, "# edited between calls");
+      await run();
+      expect(launch).toHaveBeenCalledTimes(3);
+      const different = run("./task.sh --verbose");
+      manager.respond("host", (await pending()).id, { type: "reject" });
+      expect((await different).status).toBe("rejected");
+      selected = selected.map((t) =>
+        t.id === workspace
+          ? { ...t, revoked: new AbortController().signal }
+          : t,
+      );
+      const replaced = run();
+      manager.respond("host", (await pending()).id, { type: "reject" });
+      expect((await replaced).status).toBe("rejected");
+      expect(launch).toHaveBeenCalledTimes(3);
+      expect(calls).not.toContain("exec");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  12000,
+);

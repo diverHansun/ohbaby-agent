@@ -1,3 +1,7 @@
+import { createSessionWorkspaces } from "../../adapters/ui-runtime/session-workspaces.js";
+import { createTestEnvironment } from "../../execution/testing.js";
+import { inspectBoundary, recheckBoundary } from "../../sandbox/facts.js";
+import { exactGrantKey } from "../../permission/matcher.js";
 import { createSqliteGoalPersistence } from "../../goals/persistence.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -536,4 +540,40 @@ describe("session project binding", () => {
       "SESSION_NOT_FOUND",
     );
   });
+});
+
+it("S3 invalidates only removed directory grants, including remove/add between reads", async () => {
+  const { id } = await manager.create(root);
+  const w2 = join(root, "w2"),
+    other = join(root, "other");
+  const move = (
+    ...dirs: string[]
+  ): ReturnType<typeof commitSessionWorkspaceMove> =>
+    commitSessionWorkspaceMove(
+      planSessionWorkspaceMove(id, {
+        workspaceDirectory: root,
+        additionalWorkspaceDirectories: dirs,
+      }),
+    );
+  await move(w2, other);
+  const workspaces = await createSessionWorkspaces((key) =>
+    readSessionRow(getDatabase(), key),
+  ).bind(id);
+  const env = createTestEnvironment({ workdir: root, workspaces });
+  const inspect = (): ReturnType<typeof inspectBoundary> =>
+    inspectBoundary(env, [
+      { operation: "execute", original: join(w2, "s.sh") },
+    ]);
+  const first = await inspect();
+  const key = (facts: typeof first): string | undefined =>
+    exactGrantKey("bash", facts, env.fs.paths, "./w2/s.sh");
+  expect(key(first)).toBeTruthy();
+  await move(other, w2);
+  expect(key(await inspect())).toEqual(key(first));
+  await move(w2);
+  expect((await recheckBoundary(env, first)).valid).toBe(true);
+  await move();
+  await move(w2);
+  expect(key(await inspect())).not.toEqual(key(first));
+  expect((await recheckBoundary(env, first)).valid).toBe(false);
 });

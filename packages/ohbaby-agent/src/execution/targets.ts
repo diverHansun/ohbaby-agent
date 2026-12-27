@@ -160,7 +160,7 @@ export class TargetBinding {
       lease?.check();
     };
     check();
-    const workspaceGrant = lease ? grantId(revoked) : undefined;
+    const workspaceGrant = grantId(revoked);
     const ownerId = target.sessionOwnerId;
     const scratch = lease && remoteScratchPath(lease.client.info, ownerId);
     let prepared: Promise<string> | undefined;
@@ -236,6 +236,16 @@ export class TargetBinding {
       search: capabilities.search,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
+      directoryGrants: () =>
+        (host.targets?.list() ?? [])
+          .filter(
+            (t) =>
+              t.fsId === fsId &&
+              t.sessionOwnerId === ownerId &&
+              !t.revoked.aborted &&
+              !t.disconnected?.aborted,
+          )
+          .map((t) => ({ path: t.root, grant: grantId(t.revoked) })),
       workspace: id,
       deviceLabel: target.deviceLabel,
       workspaceGrant,
