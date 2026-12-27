@@ -105,6 +105,31 @@ it.skipIf(process.platform === "win32")(
         (await probe("/usr/bin/git diff --stat", other)).policy("default")
           .decision,
       ).toMatchObject({ type: "ask", rememberable: false });
+      // The two Git inspections share the same 32 request slots with file tools.
+      const readGit = device.process.readGit;
+      if (!readGit) throw new Error("Missing remote Git reader");
+      const rootQuery = (): Promise<readonly string[]> =>
+        readGit({
+          operation: "status",
+          cwd: remote,
+          program: "/usr/bin/git",
+          globals: [],
+          args: ["rev-parse", "--show-toplevel"],
+          env: {},
+        });
+      const [a, b, page] = await Promise.all([
+        rootQuery(),
+        rootQuery(),
+        device.fs.readPage({
+          filePath: config,
+          offset: 1,
+          limit: 2,
+          signal: new AbortController().signal,
+        }),
+      ]);
+      expect(a).toEqual([remote]);
+      expect(b).toEqual([remote]);
+      expect(page.output).toContain("[core]");
       const clean = await probe("/usr/bin/git status");
       for (const cmd of [
         "/usr/bin/git status",

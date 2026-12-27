@@ -73,19 +73,23 @@ export function remoteProcess(
             "GIT_ASKPASS",
             "GIT_PROXY_COMMAND",
           );
-        const absent = await Promise.all(
-          keys.map(async (key): Promise<boolean> => {
-            const r = await readMetadata(client, binding, {
-              cwd: binding.root,
-              file: "/usr/bin/printenv",
-              args: [key],
-              env: {},
-            });
-            return r.code === 1 && !r.stderr && !r.stdout;
-          }),
-        );
-        if (!absent.every(Boolean))
-          throw new Error("Unverified Git environment");
+        // Share the 32 pending slots with other Git checks and file tools.
+        const batchSize = 8;
+        for (let i = 0; i < keys.length; i += batchSize) {
+          const absent = await Promise.all(
+            keys.slice(i, i + batchSize).map(async (key): Promise<boolean> => {
+              const r = await readMetadata(client, binding, {
+                cwd: binding.root,
+                file: "/usr/bin/printenv",
+                args: [key],
+                env: {},
+              });
+              return r.code === 1 && !r.stderr && !r.stdout;
+            }),
+          );
+          if (!absent.every(Boolean))
+            throw new Error("Unverified Git environment");
+        }
       }
       const result = await readMetadata(client, binding, command);
       return gitMetadataResult(
