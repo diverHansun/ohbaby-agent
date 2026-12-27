@@ -2010,9 +2010,10 @@ it("A3 invalidates an outstanding rememberable approval after a long pause", asy
   };
   const { execute, manager } = createToolHost(host, { list: () => selected });
   const remembered = vi.spyOn(manager.state, "rememberGrant");
+  await writeFile(join(root, "download"), "# fixture");
   const waiting = execute("pause", "bash", {
     workspace: "pi",
-    command: "curl -b auth.cookies -o report.txt https://example.test",
+    command: "./download > report.txt",
   });
   await expect.poll(() => manager.listPending().length).toBe(1);
   const [pending] = manager.listPending();
@@ -2055,7 +2056,8 @@ it.each([true, false])(
       if (replaceDirectory) await mkdir(join(root, "out"));
     }
     const output = replaceDirectory ? "out/report.txt" : "report.txt";
-    const command = `curl -b auth.cookies -o ${output} https://example.test`;
+    await writeFile(join(root, "download"), "# fixture");
+    const command = `./download > ${output}`;
     fault = (): Promise<never> =>
       Promise.reject(new ExecError("DISCONNECTED", "no network"));
     await writeFile(join(root, output), "original");
@@ -2252,4 +2254,98 @@ it.each(["host", "pi"])(
     }
   },
   12000,
+);
+
+it.each(["host", "pi"])(
+  "S3 tracks %s package programs and manifests across calls",
+  async (workspace) => {
+    const dir = workspace === "host" ? host : root;
+    const manifest = join(dir, "package.json");
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    const program = join(bin, "pnpm");
+    await writeFile(program, "# test program", { mode: 0o755 });
+    await writeFile(manifest, '{"scripts":{"test":"initial"}}');
+    if (workspace === "host") vi.stubEnv("PATH", bin);
+    else
+      selected = selected.map((t) =>
+        t.id === workspace ? { ...t, env: { PATH: bin } } : t,
+      );
+    try {
+      const { manager, registry, execute } = createToolHost(host, {
+        list: () => selected,
+      });
+      const remember = vi.spyOn(manager.state, "rememberGrant");
+      const launch = vi.fn();
+      vi.spyOn(registry, "start").mockImplementation(async (input) => {
+        await input.beforeSpawn?.();
+        launch();
+        throw new Error("intercepted");
+      });
+      let serial = 0;
+      const run = (command = "pnpm test"): ReturnType<typeof execute> =>
+        execute(String(++serial), "bash", { workspace, command });
+      const pending = async (): Promise<
+        ReturnType<typeof manager.listPending>[number]
+      > => {
+        await expect.poll(() => manager.listPending().length).toBe(1);
+        return manager.listPending()[0];
+      };
+      const first = run();
+      const initial = await pending();
+      expect(initial.metadata.rememberable).toBe(true);
+      expect(initial.metadata.summary).toContain(manifest);
+      expect(initial.metadata.summary).toContain(program);
+      expect(initial.metadata.summary).toContain(
+        "Always allow covers this project task",
+      );
+      await writeFile(manifest, '{"scripts":{"test":"while waiting"}}');
+      manager.respond("host", initial.id, { type: "always" });
+      const next = await pending();
+      expect(next.id).not.toBe(initial.id);
+      expect(remember).not.toHaveBeenCalled();
+      await writeFile(program, "# updated program");
+      manager.respond("host", next.id, { type: "always" });
+      const current = await pending();
+      expect(current.id).not.toBe(next.id);
+      expect(remember).not.toHaveBeenCalled();
+      expect(launch).not.toHaveBeenCalled();
+      manager.respond("host", current.id, { type: "once" });
+      await first;
+      const second = run();
+      manager.respond("host", (await pending()).id, { type: "always" });
+      await second;
+      expect(remember).toHaveBeenCalledOnce();
+      await writeFile(
+        manifest,
+        '{"scripts":{"pretest":"changed","test":"updated","posttest":"changed"}}',
+      );
+      await run();
+      expect(launch).toHaveBeenCalledTimes(3);
+      for (const command of [
+        "pnpm test -- --watch",
+        "pnpm test > report",
+        "pnpm --filter other test",
+        "pnpm test -- ../other",
+      ]) {
+        const changed = run(command);
+        const request = await pending();
+        if (command.includes("other")) {
+          expect(request.metadata.rememberable).toBe(false);
+          expect(request.metadata.summary).not.toContain("Always allow");
+        }
+        manager.respond("host", request.id, { type: "reject" });
+        await changed;
+      }
+      await rename(program, program + ".previous");
+      await writeFile(program, "# replacement program", { mode: 0o755 });
+      const replaced = run();
+      manager.respond("host", (await pending()).id, { type: "reject" });
+      await replaced;
+      expect(launch).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  15000,
 );

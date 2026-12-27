@@ -53,7 +53,16 @@ export interface ShellOperationFact {
   readonly inside: boolean;
   readonly sensitive: readonly import("./denylist.js").SensitiveHit[];
 }
+export interface ShellProgram {
+  readonly index: number;
+  readonly path: string;
+  readonly version: import("../execution/types.js").FileVersion;
+  /** Only the search path is relevant, never credentials or the full environment. */
+  readonly search?: string;
+}
 export interface PreflightResult {
+  readonly programs?: readonly ShellProgram[];
+  readonly shellPath?: string;
   readonly operations?: readonly ShellOperationFact[];
   readonly git?: readonly import("./git.js").GitTarget[];
 
@@ -84,6 +93,9 @@ export interface SandboxPreflightInput {
 }
 
 export interface SandboxShellAnalysisPreflightInput {
+  readonly shellPath?: string;
+  readonly requestedCwd?: string;
+  readonly searchPath?: () => Promise<string | undefined>;
   readonly explicitRoots?: boolean;
   readonly readGit?: import("./git.js").GitReader;
   readonly env?: Record<string, string>;

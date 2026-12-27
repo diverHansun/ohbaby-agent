@@ -340,3 +340,22 @@ export function resolveShellExecutionTarget(
 
   return {};
 }
+
+/** Only a single manifest and a named task. Selectors and forwarded targets need a fresh review. */
+export function projectTask(tokens: readonly string[]): string | undefined {
+  const [program, ...args] = tokens;
+  if (program === "bun" && args[0] !== "run") return;
+  if (program === "npm" && !["test", "run", "run-script"].includes(args[0]))
+    return;
+  if (!["npm", "pnpm", "yarn", "bun"].includes(program)) return;
+  if (args[0] === "run" || args[0] === "run-script") args.shift();
+  const task = args.shift();
+  if (!task || !["test", "build", "lint", "typecheck", "check"].includes(task))
+    return;
+  if (args[0] === "--") args.shift();
+  return args.every((arg) =>
+    /^--(?:watch|silent|verbose|runInBand|reporter=[\w-]+)$/u.test(arg),
+  )
+    ? task
+    : undefined;
+}

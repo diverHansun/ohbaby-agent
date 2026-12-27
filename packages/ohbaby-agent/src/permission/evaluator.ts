@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { projectTask } from "../shell/interpreters.js";
+import { resolveAnalyzedPath } from "../shell/preflight.js";
 import { coveringRoots, type BoundaryFacts } from "../sandbox/facts.js";
 import { redactGit } from "../sandbox/git.js";
 import { deniesDirectoryRead, exactGrantKey, fileGrantKey } from "./matcher.js";
@@ -232,10 +233,31 @@ function commandPolicy(
       )
     )
       return ask("Confirm deletion", { rememberable: false });
+    const program = facts.programs?.find((p) => p.index === index);
+    const entry = (name: string): boolean => {
+      const lexical = resolveAnalyzedPath(
+        command,
+        name,
+        analysis.workdir ?? environment.workdir,
+        analysis.shellKind,
+        environment.fs.paths,
+      );
+      return facts.operations.some(
+        (o) =>
+          o.operation === "execute" &&
+          o.lexical === lexical &&
+          o.type === "file" &&
+          !!o.version,
+      );
+    };
     if (["npm", "pnpm", "yarn", "bun"].includes(root)) {
       const task = tokens[1] ?? "";
       if (/^(?:i|install|add|ci|reinstall)$/u.test(task))
         return ask("Confirm dependency installation", { rememberable: false });
+      if (program && projectTask(tokens) && entry("package.json")) {
+        needsApproval = true;
+        continue;
+      }
       return ask("Confirm project task or package manager execution", {
         rememberable: false,
       });
@@ -287,13 +309,10 @@ function commandPolicy(
     }
     if (executedScript) {
       if (
-        command.interpreter ||
-        !facts.operations.some(
-          (op) =>
-            op.operation === "execute" &&
-            op.original === executedScript &&
-            op.type === "file",
-        )
+        ["source", "."].includes(root) ||
+        !entry(executedScript) ||
+        (command.interpreter && (!program || tokens[1] !== executedScript)) ||
+        (!command.interpreter && !tokens[0].includes("/"))
       )
         return ask("Unverified script or interpreter", { rememberable: false });
       needsApproval = true;
@@ -337,9 +356,13 @@ export function decideTool(
       [
         o.operation,
         redactGit(o.realpath),
+        ...(o.lexical !== o.realpath ? ["via", redactGit(o.lexical)] : []),
+        ...o.sensitive.map((hit) => "(" + hit.reason + ")"),
         ...o.missingParents.map((p) => "mkdir " + redactGit(p)),
       ].join(" "),
     ),
+    ...(facts?.programs ?? []).map((p) => "program " + redactGit(p.path)),
+    ...(facts?.incompleteReasons ?? []).map(redactGit),
     ...(facts?.git ?? []).map((g) =>
       redactGit([g.repository, ...g.urls, ...g.refs].join(" ")),
     ),
@@ -468,6 +491,18 @@ export function decideTool(
       (targets.some((o) => o.operation === "execute") ||
         !evaluateSessionAllowRules(input, rules));
     if (!missing.length && !commandApproval) return allow();
+    // Trust in a bare login query is for this invocation only.
+    if (
+      shellAnalysis?.commands.some(
+        (c, index) =>
+          !c.executedScript &&
+          !["pwd", "cd", "printf", "echo"].includes(c.root) &&
+          !facts?.programs?.some((p) => p.index === index),
+      )
+    )
+      return ask("Program identity could not be confirmed for reuse.", {
+        rememberable: false,
+      });
     const identity =
       env &&
       exactGrantKey(
@@ -484,13 +519,7 @@ export function decideTool(
         ? JSON.stringify([identity, missing, commandApproval])
         : identity;
     if (key && env?.workspace && env.fs.id !== "local") {
-      const commandScope = command && [
-        env.platform,
-        env.process.shellPath,
-        createHash("sha256")
-          .update(JSON.stringify(Object.entries(env.commandEnv ?? {})))
-          .digest("hex"),
-      ];
+      const commandScope = command && [env.platform, env.process.shellPath];
       key = JSON.stringify([
         env.workspace,
         env.workspaceGrant,
@@ -573,6 +602,7 @@ export function decideTool(
         !review.changed.length &&
         !review.gitChanged &&
         !review.grantsChanged &&
+        !review.programsChanged &&
         review.current.complete === facts.complete &&
         !review.current.operations.some((o) => o.restrictions.length) &&
         review.coverageChanged.every(

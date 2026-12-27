@@ -44,6 +44,8 @@ export interface BoundaryFacts {
   readonly fsId: string;
   readonly cwd: string;
   readonly scopeKey?: string;
+  readonly programs?: PreflightResult["programs"];
+  readonly shellPath?: string;
   readonly grants?: readonly (readonly [string, string])[];
   readonly operations: readonly OperationFact[];
   readonly git: readonly GitTarget[];
@@ -53,6 +55,7 @@ export interface BoundaryFacts {
 export interface BoundaryReview {
   readonly current: BoundaryFacts;
   readonly changed: readonly number[];
+  readonly programsChanged?: boolean;
   readonly grantsChanged?: boolean;
   readonly gitChanged: boolean;
   readonly coverageChanged: readonly number[];
@@ -265,11 +268,13 @@ export async function inspectBoundary(
     fsId: fs.id,
     cwd: workdir,
     scopeKey,
-    grants: authorizationDependencies(
-      env,
-      operations.flatMap((op) => [op.cwd, op.realpath]),
-    ),
+    grants: authorizationDependencies(env, [
+      ...operations.flatMap((op) => [op.cwd, op.realpath]),
+      ...(shell?.programs ?? []).map((p) => p.path),
+    ]),
     operations,
+    programs: shell?.programs,
+    shellPath: shell?.shellPath,
     git: shell?.git ?? [],
     complete: shell?.completeness !== "incomplete" && !reasons.size,
     incompleteReasons: [...reasons],
@@ -373,6 +378,9 @@ export async function recheckBoundary(
     if (JSON.stringify(a?.roots) !== JSON.stringify(b?.roots))
       coverageChanged.push(i);
   }
+  const programsChanged =
+    previous.shellPath !== current.shellPath ||
+    JSON.stringify(previous.programs) !== JSON.stringify(current.programs);
   const grantsChanged =
     JSON.stringify(previous.grants) !== JSON.stringify(current.grants);
   const gitChanged =
@@ -380,12 +388,14 @@ export async function recheckBoundary(
   return {
     current,
     changed,
+    programsChanged,
     grantsChanged,
     gitChanged,
     coverageChanged,
     valid:
       !changed.length &&
       !coverageChanged.length &&
+      !programsChanged &&
       !grantsChanged &&
       !gitChanged &&
       previous.complete === current.complete &&

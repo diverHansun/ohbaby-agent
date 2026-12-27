@@ -1,3 +1,4 @@
+import { projectTask } from "../shell/interpreters.js";
 import type { BusInstance } from "../bus/index.js";
 import { PermissionEvent } from "./events.js";
 import {
@@ -90,6 +91,12 @@ function createInfo(
     shellAnalysis: input.shellAnalysis,
   });
   const display = type === "bash" ? input.displayCommand : undefined;
+  const rememberable = !!input.grantKey && input.rememberable !== false;
+  const note =
+    rememberable &&
+    type === "bash" &&
+    input.shellAnalysis?.commands.some((c) => projectTask(c.tokens)) &&
+    typeof input.metadata?.summary === "string";
   // An exact pattern may itself contain credentials. Only publish a display
   // pattern for a non-rememberable request, never persist it as a rule.
   return {
@@ -114,7 +121,14 @@ function createInfo(
           : {}
         : input.params,
       reason: input.reason,
-      rememberable: !!input.grantKey && input.rememberable !== false,
+      rememberable,
+      ...(note
+        ? {
+            summary:
+              String(input.metadata.summary) +
+              "\nAlways allow covers this project task for this session, even if its script changes.",
+          }
+        : {}),
       toolName: input.toolName,
     },
     pattern: display ? `bash(${display})` : pattern,

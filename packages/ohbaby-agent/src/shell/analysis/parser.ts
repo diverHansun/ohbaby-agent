@@ -524,10 +524,24 @@ export async function analyzeShellCommand(
               operation: "execute",
             });
           if (["pnpm", "npm", "yarn", "bun"].includes(root))
-            operations.push(
-              { original: ".", operation: "execute" },
-              { original: "package.json", operation: "execute" },
-            );
+            operations.push({ original: "package.json", operation: "execute" });
+          if (facts.interpreter) {
+            for (
+              let i = 1;
+              i < safe.tokens.length && safe.tokens[i] !== facts.executedScript;
+              i++
+            ) {
+              const option =
+                /^(?:-r|--require|--import|--loader|--experimental-loader|--rcfile|--init-file)(?:=(.+))?$/u.exec(
+                  safe.tokens[i],
+                );
+              if (!option) continue;
+              const entry = option.at(1) ?? safe.tokens[++i];
+              if (entry && /^(?:\.{1,2}\/|\/)/u.test(entry))
+                operations.push({ original: entry, operation: "execute" });
+              reasons.add("Interpreter can load another script.");
+            }
+          }
           const gitEnvironment: Record<string, string> = {};
           if (root === "git") {
             const assignments = [

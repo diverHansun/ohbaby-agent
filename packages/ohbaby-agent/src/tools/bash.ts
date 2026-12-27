@@ -167,6 +167,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     const refresh = (): ReturnType<typeof preflightSandboxShellAnalysis> => {
       const roots = environment ? currentRoots(environment) : undefined;
       return preflightSandboxShellAnalysis({
+        shellPath,
+        requestedCwd,
         readGit: (environment ?? localExecution).process.readGit,
         env: environment?.commandEnv
           ? Object.fromEntries(
