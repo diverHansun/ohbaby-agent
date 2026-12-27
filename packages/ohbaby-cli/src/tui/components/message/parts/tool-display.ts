@@ -167,6 +167,15 @@ export function renderToolDisplay(
     details.exitCode !== 0
   )
     body(`exit ${String(details.exitCode)}`, theme.tool.failed);
+  if (
+    call.name === "bash" &&
+    ((details?.kind === "bash" ? details.cleanup : undefined) ??
+      execution?.cleanup) === "unconfirmed"
+  )
+    body(
+      "Cleanup unconfirmed. The process may still be running.",
+      theme.status.waiting,
+    );
   if (details?.kind === "bash" && details.outputTruncated)
     body("Output truncated", undefined, true);
   if (result.outputAvailable === false && !result.error && content.length === 0)

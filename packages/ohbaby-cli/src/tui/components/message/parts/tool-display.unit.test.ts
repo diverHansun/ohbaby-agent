@@ -553,3 +553,25 @@ it.each([false, true])(
     });
   },
 );
+
+it("marks unconfirmed cleanup separately from a known exit", () => {
+  const rendered = text(
+    display(
+      "bash",
+      { command: "fixture" },
+      {
+        output: "kept",
+        error: "failed",
+        details: {
+          kind: "bash",
+          status: "failed",
+          exitCode: 1,
+          cleanup: "unconfirmed",
+        },
+      },
+    ),
+  );
+  expect(rendered).toContain("kept");
+  expect(rendered).toContain("exit 1");
+  expect(rendered).toContain("Cleanup unconfirmed");
+});

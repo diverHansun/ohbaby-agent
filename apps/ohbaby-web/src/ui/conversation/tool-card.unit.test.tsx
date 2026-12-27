@@ -729,3 +729,30 @@ it("separates incomplete searches from output limits, including empty results an
   expect(app.container.textContent).toContain("Output truncated");
   expect(app.container.textContent).toContain("new sample");
 });
+
+it("shows the actual Bash exit and cleanup next to retained output", () => {
+  const { container } = mountCard(toolCall({ status: "failed" }), {
+    callId: "call_bash",
+    output: "kept",
+    error: "failed",
+    details: {
+      kind: "bash",
+      jobId: "job-a",
+      status: "failed",
+      exitCode: 1,
+      cleanup: "unconfirmed",
+    },
+  });
+  expect(container.textContent).toContain("may still be running");
+  act(() => {
+    container.querySelector("button")?.click();
+  });
+  expect(container.querySelector(".ohb-tool-output")?.textContent).toContain(
+    "kept",
+  );
+  const execution = container.querySelector(
+    ".ohb-tool-details pre",
+  )?.textContent;
+  expect(execution).toContain('"exitCode": 1');
+  expect(execution).toContain('"jobId": "job-a"');
+});

@@ -229,6 +229,11 @@ function ToolPanel(props: {
   const { t } = useI18n();
   const { result } = props;
   const limits = toolLimits([result], t);
+  const shell = result?.details?.kind === "bash" ? result.details : undefined;
+  const cleanup = shell?.cleanup ?? props.execution?.cleanup;
+  const execution = shell
+    ? { ...props.execution, ...shell, cleanup }
+    : props.execution;
   const reason =
     props.execution?.review?.status === "denied"
       ? (props.execution.review.reason ?? t("conversation.denied"))
@@ -270,12 +275,15 @@ function ToolPanel(props: {
         </div>
       ) : null}
       {limits ? <div className="ohb-tool-limits">{limits}</div> : null}
+      {cleanup === "unconfirmed" && (shell || props.name === "bash") ? (
+        <div className="ohb-tool-denied">{t("panel.tasks.cleanupUnknown")}</div>
+      ) : null}
       {props.open && (props.input !== undefined || result !== undefined) ? (
         <div className="ohb-tool-details">
-          {props.execution ? (
+          {execution ? (
             <section>
               <span>Execution</span>
-              <pre>{JSON.stringify(props.execution, null, 2)}</pre>
+              <pre>{JSON.stringify(execution, null, 2)}</pre>
             </section>
           ) : null}
           {props.input !== undefined ? (
