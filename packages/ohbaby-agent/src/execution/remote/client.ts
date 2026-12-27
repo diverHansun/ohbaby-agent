@@ -15,6 +15,8 @@ import {
 } from "./protocol.js";
 
 export { ExecError, type ExecInfo } from "./protocol.js";
+export const POST_WRITE_WARNING =
+  "Change committed, post-write metadata unavailable.";
 
 export interface ExecChannel {
   readable: Readable;
@@ -468,9 +470,12 @@ export class ExecClient {
     }
     // Cancellation can win the scheduler race before promise continuations run.
     // Publish only a validated final receipt, never a progress acknowledgement.
-    if (p.size !== undefined && p.options.writeProgress)
+    if (p.size !== undefined && p.options.writeProgress) {
       p.options.writeProgress.status =
         msg.type === "result" ? "committed" : "rejected";
+      if (msg.type === "result" && msg.value.metadataWarning !== undefined)
+        p.options.writeProgress.metadataWarning = POST_WRITE_WARNING;
+    }
     this.remove(p);
     // A progress observer cannot turn a confirmed commit into a failed write.
     if (p.callbackError && p.op !== "fs.writeAtomic") p.reject(p.callbackError);

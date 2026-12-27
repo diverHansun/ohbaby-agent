@@ -460,11 +460,19 @@ describe("ExecClient cancellation and writes", () => {
     await setImmediate();
     expect(peer.frames.at(-1)).toMatchObject({ data: { offset: 32100 } });
     expect(writeProgress).toEqual({ status: "submitted" });
-    peer.result(2, { sizeBytes: upload.length, version });
-    expect(writeProgress).toEqual({ status: "committed" });
+    peer.result(2, {
+      sizeBytes: upload.length,
+      version,
+      metadataWarning: "SECRET",
+    });
+    expect(writeProgress).toEqual({
+      status: "committed",
+      metadataWarning: "Change committed, post-write metadata unavailable.",
+    });
     await expect(written).resolves.toEqual({
       sizeBytes: upload.length,
       version,
+      metadataWarning: "SECRET",
     });
     peer.end();
     await client.closed;

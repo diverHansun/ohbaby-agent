@@ -141,7 +141,8 @@ export type WriteTarget = Awaited<ReturnType<typeof readWriteTarget>>;
 /** Per invocation only. The journal exists before any bytes leave the host. */
 export interface RemoteWriteProgress {
   id?: string;
-  directoriesCreated?: boolean;
+  metadataWarning?: string;
+  parents?: "creating" | "created";
   status?: "submitted" | "committed" | "rejected";
 }
 export interface AtomicWrite {

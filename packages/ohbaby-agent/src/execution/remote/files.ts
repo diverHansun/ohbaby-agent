@@ -32,6 +32,7 @@ import type {
 } from "../types.js";
 import {
   ExecError,
+  POST_WRITE_WARNING,
   type ExecClient,
   type ExecRequestOptions,
 } from "./client.js";
@@ -512,8 +513,7 @@ export function remoteFiles(
         sizeBytes: upload.length,
         ...(metadataWarning !== undefined
           ? {
-              metadataWarning:
-                "Change committed, post-write metadata unavailable.",
+              metadataWarning: POST_WRITE_WARNING,
             }
           : { mtimeMs: Number(value[3]) / 1e6 }),
       };

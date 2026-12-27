@@ -36,6 +36,7 @@ export function remoteFailure(
   const cause = error instanceof ExecError ? error : undefined;
   const code = cause?.code;
   let reason = code && reasons.get(code);
+  if (!cause && stage === "workspace") reason = "The workspace is unavailable.";
   if (code === "EACCES") {
     const target =
       stage === "workspace" ? "this workspace" : "the requested resource";

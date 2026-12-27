@@ -117,6 +117,26 @@ it("allows both pipes to close before a long-running command exits", async () =>
   expect(f.handle.probeTree()).toBe("stopped");
 });
 
+it.each([false, true])(
+  "does not report a confirmed cancellation as a launch rejection (sent=%s)",
+  async (sent) => {
+    const f = new Fixture();
+    f.handle.observe(f.events);
+    const stopped = f.handle.stop();
+    await f.fail(new ExecError("CANCELLED", "cancelled", sent));
+    expect(await stopped).toEqual({ status: "confirmed" });
+    expect(f.events.close).toHaveBeenCalledOnce();
+    expect(f.events.close).toHaveBeenCalledWith(null, null, {
+      cleanup: "confirmed",
+      outputComplete: false,
+      outcomeUnknown: false,
+      delivery: sent ? undefined : "not-sent",
+    });
+    expect(f.events.error).not.toHaveBeenCalled();
+    expect(f.events.exit).not.toHaveBeenCalled();
+  },
+);
+
 it("stops an unobserved command without ever sending it", async () => {
   const f = new Fixture();
   expect(await f.handle.stop()).toEqual({ status: "confirmed" });

@@ -1,4 +1,5 @@
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
+import type { ReminderContext } from "../../services/reminder/index.js";
 import {
   copyFile,
   mkdir,
@@ -200,7 +201,10 @@ it("A1 leaves explicit host calls available while the turn default is offline", 
     defaultId: "pi",
     list: () => selected,
   });
-  expect((await execute("offline", "read", note)).status).toBe("error");
+  const offline = await execute("offline", "read", note);
+  expect(offline.status).toBe("error");
+  expect(offline.error?.message).toContain("workspace is unavailable");
+  expect(offline.error?.message).not.toContain("remote request failed");
   expect(
     (await execute("host", "read", { ...note, workspace: "host" })).output,
   ).toBe("1: host");
@@ -313,6 +317,31 @@ const denials = [
   ["constraint", "outside the allowed scope"],
   [undefined, "was denied"],
 ] as const;
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "S1 distinguishes a visible file from an open denied by the operating system",
+  async () => {
+    const locked = join(root, "locked.txt");
+    await writeFile(locked, "do not read", { mode: 0 });
+    const { execute, manager } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    manager.state.setLevel("full-access");
+    expect((await stat(locked)).isFile()).toBe(true);
+    const read = await execute("file", "read", { file_path: "locked.txt" });
+    expect(read.error?.message).toContain("remote account cannot access");
+    expect(read.error?.message).toContain("EACCES");
+    expect(read.metadata?.sshCode).toBeUndefined();
+    expect(calls).toContain("fs.read");
+    const command = await execute("cat", "bash", { command: "cat locked.txt" });
+    expect(command.executionOutcome).toBe("error");
+    expect(command.metadata?.exitCode).not.toBe(0);
+    expect(command.output).toContain("locked.txt");
+    expect(command.output).not.toContain("do not read");
+    expect((await execute("continue", "read", note)).output).toBe("1: pi");
+  },
+);
 
 it.each(denials)(
   "S1 keeps %s denial safe from workspace check through actual Read",
@@ -492,6 +521,7 @@ it("B1 keeps file tools usable when the target has no interpreter", async () => 
   });
   const result = await execute("noshell", "bash", { command: "pwd" });
   expect(result.error?.message).toContain("did not run");
+  expect(result.error?.message).not.toContain("workspace check failed");
   expect(calls).not.toContain("exec");
   expect((await execute("read", "read", note)).output).toBe("1: pi");
 });
@@ -982,6 +1012,65 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
   const db = initDatabase({ dbPath });
   expect(remoteWriteSummary(db, "host")).toEqual({ retained: 1, pending: 1 });
   const [row] = pendingRemoteWrites("host");
+  const reminder = createEnvironmentReminderProvider();
+  const context = {
+    sessionId: "host",
+    isSubagent: false,
+    history: [],
+    protectedInputs: [],
+    environment: {
+      cwd: host,
+      platform: process.platform,
+      date: "today",
+      isGitRepo: false,
+    },
+    targets: { defaultId: "pi", list: (): ExecutionTarget[] => selected },
+  };
+  const active: ReminderContext = {
+    ...context,
+    runId: "run",
+    fullHistory: [
+      {
+        info: {
+          id: "message",
+          sessionId: "host",
+          runId: "run",
+          role: "assistant",
+          agent: "main",
+          time: { created: 1 },
+        },
+        parts: [
+          {
+            id: "part",
+            sessionId: "host",
+            messageId: "message",
+            orderIndex: 0,
+            type: "tool",
+            tool: "write",
+            callId: "lost",
+            state: { status: "running", input: {} },
+          },
+        ],
+      },
+    ],
+  };
+  const running = await reminder.collect(active);
+  expect(running?.text).not.toContain(row.id);
+  // After reopening the database, even a stale running tool in history
+  // must not hide the original verification id from a subsequent run.
+  const restarted = await reminder.collect({ ...active, runId: "next" });
+  expect(restarted?.text).toContain("verify_write=" + row.id);
+  const other = await reminder.collect({
+    ...context,
+    fullHistory: [],
+    targets: {
+      ssh: () => ({ disconnected: false }),
+      list: () => [{ ...selected[1], fsId: "another-fs", root: host }],
+    },
+  });
+  expect(other?.text).toContain(row.id);
+  expect(other?.text).not.toContain(row.path);
+  expect(other?.text).not.toContain("verify_write=");
   expect(
     JSON.stringify(db.prepare("SELECT * FROM remote_write").all()),
   ).not.toContain("changed");
@@ -1003,6 +1092,11 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
   await writeFile(join(root, "note.txt"), content);
   const check = await execute("check", "read", { ...verify, workspace: "pi" });
   expect(check.output, check.error?.message).toContain("match exactly");
+  const checkedAgain = await execute("checked-again", "read", {
+    ...verify,
+    workspace: "pi",
+  });
+  expect(checkedAgain.output).toContain("previously verified");
   expect(calls.filter((op) => op === "fs.read")).toHaveLength(reads + 4);
   expect(remoteWriteSummary(db, "host")).toEqual({ retained: 2, pending: 0 });
   expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(2);
@@ -1043,6 +1137,8 @@ it.each([
       if (!progress) throw new Error("Missing progress");
       if (phase === "confirmed") {
         const receipt = await original(op, params, options);
+        progress.metadataWarning =
+          "Change committed, post-write metadata unavailable.";
         stop.abort();
         return receipt;
       }
@@ -1095,6 +1191,12 @@ it.each([
         phase === "confirmed" ? "File committed" : "not committed",
       );
       expect(result.metadata?.remoteWriteId).toBeUndefined();
+      if (phase === "confirmed") {
+        expect(result.output).toContain("post-write metadata unavailable");
+        expect(result.metadata?.metadataWarning).toBe(
+          "Change committed, post-write metadata unavailable.",
+        );
+      }
       expect(pendingRemoteWrites("host")).toEqual([]);
     } else {
       expect(result.output).toContain("Outcome unknown");
@@ -1123,9 +1225,19 @@ it.each([
           isGitRepo: false,
         },
       });
-      if (phase === "late-success")
+      if (phase === "late-success") {
         expect(reminder?.text).not.toContain(row.id);
-      else {
+        const check = await scheduler.execute(
+          request("late-check", "read", {
+            workspace: "pi",
+            file_path: input.file_path,
+            verify_write: row.id,
+          }),
+        );
+        expect(check.status, check.error?.message).toBe("success");
+        expect(check.output).toContain("committed");
+        expect(calls).not.toContain("fs.read");
+      } else {
         expect(reminder?.text).toContain("Unconfirmed remote write " + row.id);
         expect(reminder?.text.includes("verify_write=")).toBe(
           phase !== "revoked",
@@ -1136,6 +1248,63 @@ it.each([
     expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(1);
   },
 );
+
+it("S1 preserves the completed mkdir if the grant is revoked before the write", async () => {
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+  });
+  vi.spyOn(client, "request").mockImplementation(
+    async (op, params, options) => {
+      calls.push(op);
+      const result = await original(op, params, options);
+      if (op === "fs.mkdir") grant.abort();
+      return result;
+    },
+  );
+  const result = await execute("withdraw", "write", {
+    file_path: "new/file.txt",
+    content: "x",
+  });
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain("not committed");
+  expect(result.error?.message).not.toContain("not sent");
+  expect(result.metadata?.__hostErrorSummary).toBe(
+    result.error?.message.split("\n")[0],
+  );
+  expect(result.metadata?.directoriesCreated).toBe(true);
+  expect(calls).not.toContain("fs.writeAtomic");
+  expect(await readdir(join(root, "new"))).toEqual([]);
+});
+
+it("S1 keeps directory uncertainty separate from a file write cancelled during mkdir", async () => {
+  const stop = new AbortController();
+  const { scheduler, request } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+  });
+  const pending = deferred();
+  vi.spyOn(client, "request").mockImplementation(
+    async (op, params, options) => {
+      calls.push(op);
+      if (op !== "fs.mkdir") return original(op, params, options);
+      stop.abort();
+      await pending.promise;
+      throw new ExecError("DISCONNECTED", "SECRET", true, true);
+    },
+  );
+  const result = await scheduler.execute({
+    ...request("mkdir", "write", { file_path: "new/file.txt", content: "x" }),
+    signal: stop.signal,
+  });
+  pending.resolve();
+  await expect.poll(() => leases).toBe(0);
+  expect(result.status).toBe("cancelled");
+  expect(result.output).toContain("directory creation is unconfirmed");
+  expect(result.output).toContain("not committed");
+  expect(result.metadata?.remoteWriteId).toBeUndefined();
+  expect(calls).not.toContain("fs.writeAtomic");
+});
 
 it("C3 clears an attempt known not to have published", async () => {
   initDatabase({ dbPath: join(host, "host.db") });

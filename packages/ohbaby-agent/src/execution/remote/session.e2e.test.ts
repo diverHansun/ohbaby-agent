@@ -35,6 +35,7 @@ import {
 } from "../../services/session/remote-workspace.js";
 import { getGlobalSession } from "../../services/session/global-query.js";
 import { SshLoginError, connections } from "../ssh/index.js";
+import { ExecError } from "./client.js";
 import { PipeFixture } from "./pipe.test-utils.js";
 
 const identity = { account: "pi", fingerprint: "test-fingerprint" };
@@ -84,6 +85,8 @@ it("routes persistent-session reads through the executor, pinning only this turn
     await writeFile(join(path, "value.txt"), "remote-" + String(i));
   }
   const requests: InterfaceProviderRequest[] = [];
+  const denialId = crypto.randomUUID();
+  const live = new Set<string>();
   const sessionId = "remote_test_session";
   let resume!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -122,13 +125,16 @@ it("routes persistent-session reads through the executor, pinning only this turn
               if (request.purpose === "agent-step") {
                 requests.push(request);
                 if (requests.length === 1) await gate;
-                if (requests.length === 1 || requests.length === 3) {
+                if ([1, 3, 5].includes(requests.length)) {
                   yield {
                     finishReason: "tool_calls",
                     toolCallDeltas: [
                       {
                         index: 0,
-                        id: crypto.randomUUID(),
+                        id:
+                          requests.length === 5
+                            ? denialId
+                            : crypto.randomUUID(),
                         name: "read",
                         argumentsDelta: JSON.stringify({
                           file_path: "value.txt",
@@ -150,6 +156,11 @@ it("routes persistent-session reads through the executor, pinning only this turn
   const projected: (string | undefined)[] = [];
   let disconnected: boolean | undefined;
   const unsubscribe = backend.subscribeEvents((event) => {
+    if (event.type === "session.changed")
+      for (const part of event.messages?.flatMap((message) => message.parts) ??
+        [])
+        if (part.type === "tool-result" && part.result.callId === denialId)
+          live.add(part.result.error ?? "");
     if (event.type === "session.updated" && event.session.id === sessionId)
       updates.push(event.session.remoteWorkspace?.directories[0]?.id);
     if (event.type === "session.changed" && event.session?.id === sessionId) {
@@ -268,6 +279,50 @@ it("routes persistent-session reads through the executor, pinning only this turn
     expect(updates.slice(firstW2).every((id) => id === "w2")).toBe(true);
     expect(disconnected).toBe(false);
     expect(projected.at(-1)).toBe("w2");
+
+    // One failed read must carry the same safe reason to the next model step,
+    // stream events, and a fresh history query, without replaying the request.
+    const client = firstLease.value.client;
+    const original = client.request.bind(client);
+    let attempts = 0;
+    vi.spyOn(client, "request").mockImplementation((op, params, options) => {
+      if (op !== "fs.read") return original(op, params, options);
+      attempts++;
+      return Promise.reject(
+        new ExecError(
+          "EACCES",
+          "SECRET_TOKEN",
+          true,
+          false,
+          "/SECRET",
+          "SECRET",
+          undefined,
+          "os",
+        ),
+      );
+    });
+    const denied = await backend.submitPromptAccepted("Read once more.", {
+      sessionId,
+    });
+    await backend.waitForPrompt(denied.promptId);
+    expect(attempts).toBe(1);
+    const history = await backend.getSessionHistory?.({ sessionId });
+    const parts = history?.messages
+      .flatMap((m) => m.parts)
+      .filter((p) => p.type === "tool-result" && p.result.callId === denialId);
+    expect(parts).toHaveLength(1);
+    const part = parts?.[0];
+    if (part?.type !== "tool-result") throw new Error("Missing tool result");
+    const reason = part.result.error;
+    expect(reason).toContain("The remote account cannot access");
+    expect(reason).toContain("Workspace w2 · Read · EACCES");
+    expect(live).toEqual(new Set([reason]));
+    const model = requests[5]?.messages.filter((m) => m.role === "tool").at(-1);
+    expect(model).toMatchObject({ callId: denialId, isError: true });
+    expect(JSON.stringify(model)).toContain("Workspace w2 · Read · EACCES");
+    expect(JSON.stringify({ model, history })).not.toMatch(
+      /SECRET|__hostErrorSummary/,
+    );
   } finally {
     unsubscribe();
     resume();

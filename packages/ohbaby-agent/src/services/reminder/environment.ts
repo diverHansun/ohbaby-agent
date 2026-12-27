@@ -10,6 +10,7 @@ import {
 import {
   sanitizeReminderLine,
   type ReminderBody,
+  type ReminderContext,
   type ReminderProvider,
 } from "./index.js";
 
@@ -73,32 +74,51 @@ function workspaceLines(
 }
 
 function remoteWriteLines(
-  sessionId: string,
+  context: ReminderContext,
   roots: readonly ExecutionTarget[],
 ): string[] {
+  const pending = pendingRemoteWrites(
+    context.sessionOwnerId ?? context.sessionId,
+  );
+  const active = new Set<string>();
+  // A stale running part after a restart is not evidence of a live write.
+  if (pending.length && context.runId) {
+    for (const { info, parts } of context.fullHistory) {
+      if (info.runId !== context.runId) continue;
+      for (const part of parts)
+        if (
+          part.type === "tool" &&
+          (part.state.status === "pending" || part.state.status === "running")
+        )
+          active.add(part.callId);
+    }
+  }
   return [
     "Remote files stay on the target and cannot be restored by rewind.",
-    ...pendingRemoteWrites(sessionId).map((row) => {
-      const available = roots.some(
-        (root) =>
-          root.id === row.workspace &&
-          root.fsId === row.fsId &&
-          !root.revoked.aborted &&
-          !root.disconnected?.aborted,
-      );
-      const notice = "Unconfirmed remote write " + row.id + ". Do not replay. ";
-      return (
-        notice +
-        (available
-          ? "Check current contents via read workspace=" +
-            row.workspace +
-            " file_path=" +
-            row.path +
-            " verify_write=" +
-            row.id
-          : "Verification is unavailable without the original workspace.")
-      );
-    }),
+    ...pending
+      .filter((row) => row.runId !== context.runId || !active.has(row.callId))
+      .map((row) => {
+        const available = roots.some(
+          (root) =>
+            root.id === row.workspace &&
+            root.fsId === row.fsId &&
+            !root.revoked.aborted &&
+            !root.disconnected?.aborted,
+        );
+        const notice =
+          "Unconfirmed remote write " + row.id + ". Do not replay. ";
+        return (
+          notice +
+          (available
+            ? "Check current contents via read workspace=" +
+              row.workspace +
+              " file_path=" +
+              row.path +
+              " verify_write=" +
+              row.id
+            : "Verification is unavailable without the original workspace.")
+        );
+      }),
   ];
 }
 
@@ -141,10 +161,7 @@ export function createEnvironmentReminderProvider(
                 : "POSIX"),
           "Date: " + info.date,
           "Session scratch directory: " + (scratch ?? "unavailable"),
-          ...remoteWriteLines(
-            context.sessionOwnerId ?? context.sessionId,
-            roots,
-          ),
+          ...remoteWriteLines(context, roots),
         ];
         const text = lines.map(sanitizeReminderLine).join("\n");
         return { key: text, text };
@@ -188,10 +205,7 @@ export function createEnvironmentReminderProvider(
                     "- " + t.id + " (" + t.fsId + ") " + t.root,
                   ),
                 ),
-              ...remoteWriteLines(
-                context.sessionOwnerId ?? context.sessionId,
-                roots,
-              ).map(sanitizeReminderLine),
+              ...remoteWriteLines(context, roots).map(sanitizeReminderLine),
             ]
           : workspaceLines(
               info.cwd,

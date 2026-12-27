@@ -210,16 +210,25 @@ function writeFacts(
     prepared.call.startedAt === undefined
   )
     return;
-  const { id, status, directoriesCreated } = progress;
+  const { id, status, parents } = progress;
+  const directoriesCreated = parents === "created";
   const metadata = hostResultMetadata(
     prepared,
     directoriesCreated ? { directoriesCreated } : undefined,
     false,
   );
   const notes = directoriesCreated ? ["Parent directories created."] : [];
-  if (status === "committed")
+  if (parents === "creating")
+    notes.push(
+      "Parent directory creation is unconfirmed. Check the directory.",
+    );
+  if (status === "committed") {
     notes.push("File committed. Do not replay the write.");
-  else if (status === "submitted" && id) {
+    if (progress.metadataWarning) {
+      notes.push(progress.metadataWarning);
+      metadata.metadataWarning = progress.metadataWarning;
+    }
+  } else if (status === "submitted" && id) {
     metadata.remoteWriteId = id;
     metadata.outcomeUnknown = true;
     notes.push(
@@ -249,28 +258,31 @@ function executionFailure(
   const { environment: env } = prepared.request;
   const remote = prepared.target && env?.workspace && env.fs.id !== "local";
   const cause =
-    error instanceof Error && error.cause instanceof ExecError
+    error instanceof Error &&
+    (error.cause instanceof ExecError || error.cause instanceof TargetRevoked)
       ? error.cause
       : error;
-  if (cause instanceof ExecError) {
+  if (
+    cause instanceof ExecError ||
+    (remote && cause instanceof TargetRevoked)
+  ) {
     if (!remote)
       return {
         error: createError("ExecutionError", "The remote request failed."),
       };
-    const message = remoteFailure(
-      cause,
-      env.workspace,
-      prepared.tool.name,
-      stage,
-    );
-    const note =
-      write && cause.outcomeUnknown && !write.metadata.remoteWriteId
-        ? "Parent directory creation is unconfirmed. Check the directory. " +
-          write.output
-        : write?.output;
+    const message =
+      cause instanceof TargetRevoked
+        ? "The workspace became unavailable.\nWorkspace " +
+          env.workspace +
+          " · " +
+          prepared.tool.name +
+          (stage === "preflight"
+            ? " stopped before execution."
+            : " stopped during execution.")
+        : remoteFailure(cause, env.workspace, prepared.tool.name, stage);
     return diagnostic(
       env.workspace,
-      note ? message + " " + note : message,
+      write ? message + " " + write.output : message,
       write?.metadata ?? hostResultMetadata(prepared, undefined, false),
     );
   }
@@ -1368,7 +1380,8 @@ export function createToolScheduler(
             throw new AdmissionChangedError();
         },
       );
-      if (isStopped(call, controller)) return cancelExecution();
+      // The operation won the race. Keep its bounded result even if a stop
+      // arrived before this continuation, without starting a new spill.
       const bounded = await guardToolOutput(
         call.toolName,
         {
@@ -1378,7 +1391,9 @@ export function createToolScheduler(
         },
         environment,
         {
-          spillExempt: isToolResultsRead(prepared.permissionContext.file),
+          spillExempt:
+            isStopped(call, controller) ||
+            isToolResultsRead(prepared.permissionContext.file),
         },
       );
       const stopped = isStopped(call, controller);

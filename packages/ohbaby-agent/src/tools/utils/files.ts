@@ -21,6 +21,8 @@ export async function ensureWritableParent(
   const path = pathFor(environment.fs.paths);
   try {
     const resolvedTarget = await environment.resolvePathForWrite(inputPath);
+    if (environment.approvedWrite?.missingParents.length)
+      environment.approvedWrite.progress.parents = "creating";
     await environment.fs.mkdir(path.dirname(resolvedTarget), {
       recursive: true,
     });
