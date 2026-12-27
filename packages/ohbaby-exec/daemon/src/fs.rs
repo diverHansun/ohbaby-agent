@@ -5,13 +5,43 @@ use std::path::Path;
 
 pub type Version = [String; 5];
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize, PartialEq)]
 pub struct Identity {
     pub dev: String,
     pub ino: String,
 }
 
 impl Identity {
+    // Directory timestamps change when we add a child or stage a file.
+    pub fn directory(path: &Path) -> Result<Self> {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_dir() {
+            return Err(Error::new("VERSION_CONFLICT", "Write directory changed"));
+        }
+        #[cfg(unix)]
+        let [dev, ino, ..] = unix_version(&meta)?;
+        #[cfg(windows)]
+        let [dev, ino, ..] = windows_parent_version(path)?;
+        if ino == "0" {
+            return Err(Error::new("UNSUPPORTED", "Directory identity unavailable"));
+        }
+        Ok(Self { dev, ino })
+    }
+
+    pub fn check_child(&self, root: &Path, path: &Path, resolved: &Path) -> Result<()> {
+        let path = paths::normalized(path);
+        if path.parent() != Some(paths::normalized(root)) {
+            return Err(Error::invalid());
+        }
+        if path != paths::normalized(resolved) || *self != Self::directory(root)? {
+            return Err(Error::new(
+                "VERSION_CONFLICT",
+                "Write directory or target changed",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn check(&self, file: &File) -> Result<()> {
         let actual = opened_version(file)?;
         if self.dev != actual[0] || self.ino != actual[1] {
@@ -71,6 +101,102 @@ fn unix_version(meta: &Metadata) -> Result<Version> {
         nanos(meta.mtime(), meta.mtime_nsec()),
         nanos(meta.ctime(), meta.ctime_nsec()),
     ])
+}
+
+// The protocol carries a 64-bit index. ReFS requires 128 bits, and FAT
+// directory entries do not have a stable index. A network share can also
+// report NTFS, so check the device backing this particular open handle.
+#[cfg(any(windows, test))]
+fn local_ntfs(path: &[u16], filesystem: &[u16]) -> bool {
+    filesystem
+        .iter()
+        .copied()
+        .take(5)
+        .eq("NTFS\0".encode_utf16())
+        && String::from_utf16_lossy(path)
+            .strip_prefix(r"\Device\HarddiskVolume")
+            .and_then(|tail| tail.split_once('\\'))
+            .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(windows)]
+fn windows_parent_version(path: &Path) -> Result<Version> {
+    use std::os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
+        VOLUME_NAME_NT,
+    };
+    let file = File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(Error::new("VERSION_CONFLICT", "Write directory changed"));
+    }
+    let handle = file.as_raw_handle();
+    let mut name = vec![0u16; 32768];
+    let mut filesystem = [0u16; 32];
+    // SAFETY: file owns the handle throughout both calls and each output
+    // buffer has the requested capacity in UTF-16 code units.
+    let (n, ok) = unsafe {
+        (
+            GetFinalPathNameByHandleW(handle, name.as_mut_ptr(), name.len() as u32, VOLUME_NAME_NT),
+            GetVolumeInformationByHandleW(
+                handle,
+                null_mut(),
+                0,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                filesystem.as_mut_ptr(),
+                filesystem.len() as u32,
+            ),
+        )
+    };
+    if ok == 0
+        || !name
+            .get(..n as usize)
+            .is_some_and(|path| local_ntfs(path, &filesystem))
+    {
+        return Err(Error::new(
+            "PARENT_IDENTITY_UNAVAILABLE",
+            "Expected a local NTFS directory",
+        ));
+    }
+    win_version(&file)
+}
+
+#[test]
+fn cross_root_windows_parent_requires_a_known_local_ntfs_device() {
+    let supported = |path: &str, fs: &str| {
+        local_ntfs(
+            &path.encode_utf16().collect::<Vec<_>>(),
+            &fs.encode_utf16().collect::<Vec<_>>(),
+        )
+    };
+    let volume = r"\Device\HarddiskVolume12\";
+    assert!(supported(volume, "NTFS\0"));
+    assert!(supported(
+        &format!("{volume}nested\\{}", "x".repeat(300)),
+        "NTFS\0"
+    ));
+    for fs in ["ReFS\0", "FAT32\0", "exFAT\0", "", "NTFS", "NTFSX\0"] {
+        assert!(!supported(volume, fs));
+    }
+    for path in [
+        "",
+        r"\Device\Mup\host\share",
+        r"\Device\HarddiskVolume\",
+        r"\Device\HarddiskVolume2x\",
+    ] {
+        assert!(!supported(path, "NTFS\0"));
+    }
 }
 
 #[cfg(windows)]
@@ -246,7 +372,21 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         }
         "fs.mkdir" => {
             let target = paths::target(root, path)?;
-            if flag("recursive")? {
+            let recursive = flag("recursive")?;
+            if let Some(value) = params.get("parentIdentity") {
+                if recursive {
+                    return Err(Error::invalid());
+                }
+                let parent: Identity =
+                    serde_json::from_value(value.clone()).map_err(|_| Error::invalid())?;
+                parent.check_child(root, path, &target)?;
+                ctx.check()?;
+                fs::create_dir(&target)?;
+                let child = Identity::directory(&target)?;
+                parent.check_child(root, path, &paths::existing(root, path)?)?;
+                return Ok(json!({"path":paths::text(&target)?, "identity":child}));
+            }
+            if recursive {
                 let base = paths::canonical_root(root)?;
                 let mut current = base.clone();
                 for name in target.strip_prefix(&base).map_err(|_| Error::invalid())? {

@@ -32,7 +32,7 @@ import {
   PermissionEvent,
   type PermissionInfo,
 } from "../permission/index.js";
-import type { ReviewHook } from "../permission/evaluator.js";
+import { restoreAccess, type ReviewHook } from "../permission/evaluator.js";
 import { createBuiltinTools } from "./index.js";
 import { trustedToolAdmission } from "../core/tool-scheduler/tool-admission.js";
 import * as fileLocks from "./utils/file-locks.js";
@@ -201,7 +201,7 @@ describe("file tools scheduler integration", () => {
         ? { rootSessionId: "A", ancestorSessionIds: ["A"] }
         : { rootSessionId: id, ancestorSessionIds: [] };
     const pending: PermissionInfo[] = [];
-    let choice: "always" | "reject" = "reject";
+    let choice: "once" | "always" | "reject" = "reject";
     let serial = 0;
     const backend = () => {
       const manager = createPermissionManager({ bus });
@@ -250,8 +250,23 @@ describe("file tools scheduler integration", () => {
     await expect(fs.stat(path.dirname(target))).rejects.toMatchObject({
       code: "ENOENT",
     });
+    expect(pending[0].metadata.rememberable).toBe(false);
+    choice = "once";
+    expect((await f.write("child-grant")).status).toBe("success");
+    expect(pending[1].metadata.rememberable).toBe(false);
     choice = "always";
     expect((await f.write("child-grant")).status).toBe("success");
+    expect(pending[2].metadata.rememberable).toBe(true);
+    const restore = (cwd: string): string =>
+      restoreAccess(
+        f.manager.state,
+        "A",
+        target,
+        true,
+        createHostLocalEnvironment(cwd),
+      );
+    expect(restore(tempRoot)).toBe("outside");
+    expect(restore(path.join(tempRoot, "other"))).toBe("denied");
     choice = "reject";
     f.manager.clearSession("child-grant");
     f.manager.state.setLevel("full-access");
@@ -260,7 +275,7 @@ describe("file tools scheduler integration", () => {
       expect((await f.write(agent)).status).toBe("success");
     expect(await fs.readFile(target, "utf8")).toBe("child-new");
     expect(await fs.readdir(path.dirname(target))).toEqual(["file.txt"]);
-    expect(pending).toHaveLength(2);
+    expect(pending).toHaveLength(3);
     expect(f.manager.state.toSnapshot("A").sessionRules).toEqual([]);
     expect(
       (await f.write("A", path.join(path.dirname(target), "sibling.txt")))
@@ -617,15 +632,15 @@ describe("file tools scheduler integration", () => {
     expect((await calls[3](tempRoot)).status).toBe("success");
   });
 
-  it.each(["reject", "once"] as const)(
-    "S3-2 joint 11 rechecks a removed additional workspace after waiting for a file lock (%s)",
-    async (answer) => {
+  it.each([false, true])(
+    "S4 stops a queued write after losing its additional workspace (readded=%s)",
+    async (readded) => {
       const bus = createBus();
       let queued!: () => void;
       const waiting = new Promise<void>((resolve) => {
         queued = resolve;
       });
-      const ask = vi.fn(() => Promise.resolve(answer));
+      const ask = vi.fn(() => Promise.resolve("once" as const));
       const permissionState = createPermissionState({
         bus,
         initialLevel: "default",
@@ -668,14 +683,11 @@ describe("file tools scheduler integration", () => {
         });
         await waiting;
         await selection.select(tempRoot);
+        if (readded) await selection.select(tempRoot, outsideRoot);
       });
-      expect((await execution).status).toBe(
-        answer === "reject" ? "rejected" : "success",
-      );
-      expect(ask).toHaveBeenCalledOnce();
-      expect(await fs.readFile(target, "utf8")).toBe(
-        answer === "reject" ? "first" : "second",
-      );
+      expect((await execution).status).toBe("error");
+      expect(ask).not.toHaveBeenCalled();
+      expect(await fs.readFile(target, "utf8")).toBe("first");
       await expect(fs.stat(path.join(tempRoot, "test"))).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1584,7 +1596,7 @@ describe("file tools scheduler integration", () => {
     bus.subscribe(PermissionEvent.Updated, (event) => {
       permissionUpdates.push(event.info);
       permission.respond(event.info.sessionId, event.info.id, {
-        type: permissionUpdates.length === 1 ? "always" : "once",
+        type: "once",
       });
     });
     const environment = createHostLocalEnvironment(tempRoot);
@@ -1611,6 +1623,7 @@ describe("file tools scheduler integration", () => {
     expect(permissionUpdates.map((info) => info.callId)).toEqual([
       "write_relative_symlink_escape",
     ]);
+    expect(permissionUpdates[0]?.metadata.rememberable).toBe(false);
     expect(permissionUpdates[0]?.name).toBe("write");
     expect(permissionUpdates[0]?.pattern.replaceAll("\\", "/")).toContain(
       "/newdir/note.txt",

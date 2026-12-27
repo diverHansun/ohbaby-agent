@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFileTestContext as createTestContext } from "../execution/testing.js";
+import { createEditTool } from "./edit.js";
 import { createWriteTool } from "./write.js";
 
 async function writeFile(
@@ -29,6 +30,36 @@ describe("write file tool", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await fs.rm(tempRoot, { force: true, recursive: true });
+  });
+
+  it("resolves pure previews without write access, including missing parents", async () => {
+    await writeFile(tempRoot, "note", "old");
+    const context = createTestContext(tempRoot);
+    const env = context.environment;
+    const write = vi
+      .spyOn(env, "resolvePathForWrite")
+      .mockRejectedValue(new Error("write access"));
+    const edit = createEditTool();
+    const params = {
+      file_path: "note",
+      dry_run: true,
+      old_string: "old",
+      new_string: "new",
+    };
+    await expect(edit.execute(params, context)).resolves.toMatchObject({
+      metadata: { dryRun: true },
+    });
+    await expect(
+      edit.execute({ ...params, file_path: "missing" }, context),
+    ).rejects.toThrow();
+    await expect(
+      createWriteTool().execute(
+        { file_path: "missing/file", content: "new", dry_run: true },
+        context,
+      ),
+    ).resolves.toMatchObject({ metadata: { dryRun: true } });
+    expect(write).not.toHaveBeenCalled();
+    expect(await fs.readdir(tempRoot)).toEqual(["note"]);
   });
 
   it("commits successfully when the optional diff calculation fails", async () => {
@@ -297,10 +328,17 @@ describe("write file tool", () => {
   it("honors cancellation before rename and removes temporary files", async () => {
     const target = await writeFile(tempRoot, "cancel.txt", "old");
     const controller = new AbortController();
-    const actualChmod = fs.chmod.bind(fs);
-    vi.spyOn(fs, "chmod").mockImplementation(async (...args) => {
-      await actualChmod(...args);
-      controller.abort();
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (args[1] === "wx") {
+        const chmod = handle.chmod.bind(handle);
+        vi.spyOn(handle, "chmod").mockImplementation(async (mode) => {
+          await chmod(mode);
+          controller.abort();
+        });
+      }
+      return handle;
     });
     await expect(
       createWriteTool().execute(
@@ -315,13 +353,19 @@ describe("write file tool", () => {
     expect(await fs.readdir(tempRoot)).toEqual(["cancel.txt"]);
   });
 
-  it("checks write permission during dry run", async () => {
+  it("still requires write access on submission after a successful preview", async () => {
     const context = createTestContext(tempRoot);
     context.environment.resolvePathForWrite = (): Promise<string> =>
       Promise.reject(new Error("write denied"));
     await expect(
       createWriteTool().execute(
         { file_path: "new.txt", content: "x", dry_run: true },
+        context,
+      ),
+    ).resolves.toMatchObject({ metadata: { dryRun: true } });
+    await expect(
+      createWriteTool().execute(
+        { file_path: "new.txt", content: "x" },
         context,
       ),
     ).rejects.toThrow("write denied");

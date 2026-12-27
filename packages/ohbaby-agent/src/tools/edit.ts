@@ -87,7 +87,9 @@ export function createEditTool(versions = new FileVersions()): Tool {
         const environment = requireEnvironment(context);
         const existingPath =
           await environment.resolvePathForExisting(inputPath);
-        const writePath = await resolveWritableFile(environment, inputPath);
+        const writePath = dryRun
+          ? existingPath
+          : await resolveWritableFile(environment, inputPath);
         return await withFileLock(
           writePath,
           async () => {
@@ -98,6 +100,7 @@ export function createEditTool(versions = new FileVersions()): Tool {
               existingPath,
               inputPath,
               context.signal,
+              environment.approvedRead?.identity,
             );
             assertFileVersion(
               inputPath,
@@ -190,12 +193,13 @@ export function createEditTool(versions = new FileVersions()): Tool {
           {
             signal: context.signal,
             lease: context.resourceLease,
+            readOnly: dryRun,
             resourcePath: resourcePathFor(environment),
           },
         );
       },
     },
     "write",
-    { fileOpKind: "modified" },
+    { fileOpKind: "modified", preview: true },
   );
 }

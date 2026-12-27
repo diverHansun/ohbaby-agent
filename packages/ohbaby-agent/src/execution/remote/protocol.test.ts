@@ -245,6 +245,13 @@ describe("fs.readSnapshot receipts", () => {
   });
 });
 
+it("S4 distinguishes an unsupported Windows parent from a missing executor capability", () => {
+  const error = new ExecError("PARENT_IDENTITY_UNAVAILABLE", "private", true);
+  const message = remoteFailure(error, "w1", "write", "execution");
+  expect(message).toContain("local NTFS");
+  expect(message).not.toMatch(/private|upgrade/iu);
+});
+
 it("S2 describes changed read targets without suggesting an edit", () => {
   const changed = new ExecError("VERSION_CONFLICT", "private", true);
   for (const name of ["read", "view_image", "list", "glob", "grep"]) {

@@ -243,7 +243,11 @@ export class ExecClient {
         size,
         sentBytes: 0,
         acknowledged: 0,
-        response: new ResponseState(op, params.mode),
+        response: new ResponseState(
+          op,
+          params.mode,
+          op === "fs.mkdir" && params.parentIdentity ? params.path : undefined,
+        ),
         resolve,
         reject,
         dispose() {
@@ -348,7 +352,11 @@ export class ExecClient {
       if (p.frame) {
         const frame = p.frame;
         p.frame = undefined;
-        if (p.options.dispatch) p.options.dispatch.sent = true;
+        if (p.options.dispatch) {
+          p.options.dispatch.sent = true;
+          if (p.upload && p.options.writeProgress)
+            p.options.writeProgress.stagingCleanupUnconfirmed = true;
+        }
         if (p.op === "fs.mkdir" && p.options.writeProgress)
           p.options.writeProgress.parents = "creating";
         if (!p.upload && p.size !== undefined) {
@@ -495,11 +503,22 @@ export class ExecClient {
     }
     // Cancellation can win the scheduler race before promise continuations run.
     // Publish only a validated final receipt, never a progress acknowledgement.
-    if (p.op === "fs.mkdir" && p.options.writeProgress && msg.type === "result")
-      p.options.writeProgress.parents = "created";
+    if (
+      p.op === "fs.mkdir" &&
+      p.options.writeProgress &&
+      msg.type === "result"
+    ) {
+      const progress = p.options.writeProgress;
+      progress.parents = "created";
+      if (msg.value.identity)
+        progress.createdCount = (progress.createdCount ?? 0) + 1;
+    }
     if (p.size !== undefined && p.options.writeProgress) {
       p.options.writeProgress.status =
         msg.type === "result" ? "committed" : "rejected";
+      if (msg.type === "error" && msg.code === "STAGE_CLEANUP_UNCONFIRMED")
+        p.options.writeProgress.stagingCleanupUnconfirmed = true;
+      else delete p.options.writeProgress.stagingCleanupUnconfirmed;
       if (msg.type === "result" && msg.value.metadataWarning !== undefined)
         p.options.writeProgress.metadataWarning = POST_WRITE_WARNING;
     }

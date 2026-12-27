@@ -465,7 +465,7 @@ describe("cancelable scheduler preparation", () => {
     }
   });
 
-  it("asks again when a symlink moves to another workspace target while its first approval is pending", async () => {
+  it("stops the write when a symlink moves during approval", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "c2-retarget-")),
     );
@@ -505,20 +505,15 @@ describe("cancelable scheduler preparation", () => {
       await fs.unlink(link);
       await fs.symlink(path.join(root, "new"), link);
       approvals[0]?.release();
-      await expect.poll(() => asks).toBe(2);
+      const result = await write;
+      expect(result.status).toBe("error");
+      expect(result.error?.message).toContain("approved version changed");
+      expect(asks).toBe(1);
       await expect(
         fs.access(path.join(root, "old", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
       await expect(
         fs.access(path.join(root, "new", ".env")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-      approvals[1]?.release();
-      expect((await write).status).toBe("success");
-      expect(await fs.readFile(path.join(root, "new", ".env"), "utf8")).toBe(
-        "new-target",
-      );
-      await expect(
-        fs.access(path.join(root, "old", ".env")),
       ).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       for (const approval of approvals) approval.release();
@@ -1064,7 +1059,7 @@ it.each([
 );
 
 it.each(["read", "write"])(
-  "B5 admits %s once while the target log grows during approval",
+  "B5 checks %s once, preserving appends made during approval",
   async (toolName) => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "busy-log-")),
@@ -1090,9 +1085,16 @@ it.each(["read", "write"])(
         },
       });
       expect(ask).toHaveBeenCalledOnce();
-      expect(result.status, result.error?.message).toBe("success");
-      if (toolName === "read") expect(result.output).toContain("appended");
-      else expect(await fs.readFile(file, "utf8")).toContain("replaced");
+      if (toolName === "read") {
+        expect(result.status, result.error?.message).toBe("success");
+        expect(result.output).toContain("appended");
+      } else {
+        expect(result.status).toBe("error");
+        expect(result.error?.message).toContain("approved version changed");
+        expect(await fs.readFile(file, "utf8")).toEqual(
+          "initial\n" + "appended\n".repeat(4),
+        );
+      }
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

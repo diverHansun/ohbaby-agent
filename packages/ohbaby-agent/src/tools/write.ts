@@ -1,4 +1,8 @@
-import { withFileAccess, fileDisplayPath } from "./utils/file-access.js";
+import {
+  withFileAccess,
+  fileDisplayPath,
+  readTarget,
+} from "./utils/file-access.js";
 import type {
   Tool,
   ToolExecutionResult,
@@ -22,7 +26,6 @@ import {
   FILE_PATH_SCHEMA,
   getDryRunParam,
   resolveExistingFileIfPresent,
-  resolveWritablePreview,
   resolveWritableFile,
   withUtf8Bom,
   writeWithFileHistory,
@@ -60,17 +63,20 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         assertWellFormedUnicode(content, "Write content");
         const environment = requireEnvironment(context);
         const dryRun = getDryRunParam(params);
-        const missing = environment.approvedWrite?.missingParents;
+        const missing = environment.approvedWrite?.scope.missingParents;
         let directoriesCreated = false;
-        if (!dryRun && (!missing || missing.length)) {
-          await ensureWritableParent(environment, inputPath, context.signal);
-          directoriesCreated = !!missing?.length;
-          context.signal.throwIfAborted();
-        }
         try {
+          if (!dryRun && (!missing || missing.length)) {
+            await ensureWritableParent(environment, inputPath, context.signal);
+            directoriesCreated =
+              environment.fs.id === "local"
+                ? !!environment.approvedWrite?.progress.createdCount
+                : !!missing?.length;
+            context.signal.throwIfAborted();
+          }
           if (directoriesCreated) await environment.approvedWrite?.check();
           const resolvedPath = dryRun
-            ? await resolveWritablePreview(environment, inputPath)
+            ? await readTarget(environment, inputPath)
             : await resolveWritableFile(environment, inputPath);
           return await withFileLock(
             resolvedPath,
@@ -81,22 +87,29 @@ export function createWriteTool(versions = new FileVersions()): Tool {
                 inputPath,
               );
               const existed = lockedExistingPath !== undefined;
-              if (!existed && versions.observed(context, resolvedPath)) {
+              if (
+                !dryRun &&
+                !existed &&
+                versions.observed(context, resolvedPath)
+              ) {
                 versions.remember(context, resolvedPath, undefined);
                 throw new Error(
                   `File has been removed since it was observed: ${inputPath}. Retry only if you intend to recreate it.`,
                 );
               }
+              if (dryRun && environment.approvedRead && !existed)
+                throw new Error("Preview target changed.");
               const existing = existed
                 ? await environment.fs.readWriteTarget({
                     filePath: lockedExistingPath,
+                    noFollow: true,
+                    expectedDeviceInode: environment.approvedRead?.identity,
                     previewBudget:
                       DIFF_INPUT_MAX_BYTES - Buffer.byteLength(content),
                     signal: context.signal,
                   })
                 : undefined;
               if (
-                !dryRun &&
                 lockedExistingPath !== undefined &&
                 lockedExistingPath !== resolvedPath
               )
@@ -197,11 +210,13 @@ export function createWriteTool(versions = new FileVersions()): Tool {
             {
               signal: context.signal,
               lease: context.resourceLease,
+              readOnly: dryRun,
               resourcePath: resourcePathFor(environment),
             },
           );
         } catch (error) {
-          if (!directoriesCreated) throw error;
+          const count = environment.approvedWrite?.progress.createdCount;
+          if (!directoriesCreated && !count) throw error;
           const detail = error instanceof Error ? error.message : String(error);
           const metadata =
             error &&
@@ -214,12 +229,18 @@ export function createWriteTool(versions = new FileVersions()): Tool {
             new Error("Parent directories created. File write: " + detail, {
               cause: error,
             }),
-            { metadata: { ...metadata, directoriesCreated } },
+            {
+              metadata: {
+                ...metadata,
+                directoriesCreated: true,
+                ...(count && { directoriesCreatedCount: count }),
+              },
+            },
           );
         }
       },
     },
     "write",
-    { fileOpKind: "modified" },
+    { fileOpKind: "modified", preview: true },
   );
 }

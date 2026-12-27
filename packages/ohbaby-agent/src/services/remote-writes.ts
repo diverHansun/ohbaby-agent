@@ -38,6 +38,10 @@ export function remoteWriteSummary(
   return retained || pending ? { retained, pending } : undefined;
 }
 
+// A child and its parent have separate histories and run IDs. Only the
+// submitting call knows when the transport and journal have both settled.
+const inFlight = new Set<string>();
+
 interface PendingRemoteWrite {
   id: string;
   callId: string;
@@ -49,6 +53,7 @@ interface PendingRemoteWrite {
 
 export function pendingRemoteWrites(
   sessionId: string,
+  options?: { excludeInFlight: boolean },
 ): readonly PendingRemoteWrite[] {
   let db: DatabaseConnection;
   try {
@@ -61,7 +66,8 @@ export function pendingRemoteWrites(
     .prepare<PendingRemoteWrite>(
       "SELECT id,call_id AS callId,run_id AS runId,workspace,fs_id AS fsId,path FROM remote_write WHERE session_id=? AND status='pending' ORDER BY rowid DESC LIMIT 20",
     )
-    .all(sessionId);
+    .all(sessionId)
+    .filter((row) => !options?.excludeInFlight || !inFlight.has(row.id));
 }
 
 function session(context: ToolExecutionContext): string {
@@ -74,10 +80,24 @@ export async function submitRemoteWrite(
   env: ToolExecutionEnvironment,
   input: AtomicWrite,
 ): Promise<WriteResult> {
+  const id = randomUUID();
+  inFlight.add(id);
+  try {
+    return await recordAndSubmit(id, context, env, input);
+  } finally {
+    inFlight.delete(id);
+  }
+}
+
+async function recordAndSubmit(
+  id: string,
+  context: ToolExecutionContext,
+  env: ToolExecutionEnvironment,
+  input: AtomicWrite,
+): Promise<WriteResult> {
   if (!env.workspace || env.fs.id === "local")
     throw new Error("Missing remote workspace identity");
   const db = getDatabase();
-  const id = randomUUID();
   const progress = env.approvedWrite?.progress;
   if (progress) progress.id = id;
   const bytes =
@@ -171,6 +191,11 @@ export async function verifyRemoteWrite(
     throw new Error(
       "Cannot verify this write for the selected workspace and path. Check the original file. Do not replay the write.",
     );
+  if (inFlight.has(id))
+    throw new Error(
+      "This write is still in progress. Do not replay the write.",
+    );
+  context.signal.throwIfAborted();
   env.assertCurrent?.();
   const original =
     row.status === "committed"
@@ -178,13 +203,18 @@ export async function verifyRemoteWrite(
       : row.status === "verified"
         ? "The contents were previously verified to match. The original write outcome remains unknown."
         : "The original write outcome remains unknown.";
+  function verificationFailed(error: unknown): never {
+    if (!(error instanceof ExecError)) throw error;
+    context.signal.throwIfAborted();
+    env.assertCurrent?.();
+    throw new WriteVerificationError(error, original);
+  }
   const stat = await env.fs
     .stat(filePath, { noFollow: true })
     .catch((error: unknown) => {
-      if (!(error instanceof ExecError)) throw error;
-      if (error.code === "ENOENT") return undefined;
-      env.assertCurrent?.();
-      throw new WriteVerificationError(error, original);
+      if (error instanceof ExecError && error.code === "ENOENT")
+        return undefined;
+      return verificationFailed(error);
     });
   context.signal.throwIfAborted();
   env.assertCurrent?.();
@@ -194,11 +224,26 @@ export async function verifyRemoteWrite(
       : "The original path does not exist now. Current contents cannot be verified.";
     return original + " " + current + " Do not replay the write.";
   }
+  const approved = env.approvedRead;
   if (
     !stat.isFile() ||
-    stat.size !== row.size_bytes ||
-    (await env.fs.digest(filePath, stat.version, context.signal)) !== row.sha256
+    approved?.kind !== "file" ||
+    approved.path !== filePath ||
+    approved.identity.dev !== stat.version[0] ||
+    approved.identity.ino !== stat.version[1]
   )
+    throw new WriteVerificationError(
+      new ExecError("VERSION_CONFLICT", "Approved read target changed"),
+      original,
+    );
+  const matches =
+    stat.size === row.size_bytes &&
+    (await env.fs
+      .digest(filePath, stat.version, context.signal)
+      .catch(verificationFailed)) === row.sha256;
+  context.signal.throwIfAborted();
+  env.assertCurrent?.();
+  if (!matches)
     return "Current contents differ. Original write outcome remains unknown. Do not replay the write.";
   await runWriteTransaction(db, (tx) => {
     context.signal.throwIfAborted();

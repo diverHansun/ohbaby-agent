@@ -25,6 +25,8 @@ export interface ToolAdmission {
   readonly fileOpKind?: "read" | "modified" | "bash-read";
   readonly toolResultsReadOnly?: boolean;
   readonly fileAccess?: FileAccessKind;
+  /** Registered by the built-in text mutations only. */
+  readonly preview?: true;
   readonly pathParam?: "file_path" | "path";
   readonly readsRegisteredSkill?: true;
   /** Builtin Bash only: bind its actual injected interpreter and mature analysis. */

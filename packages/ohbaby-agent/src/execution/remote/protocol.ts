@@ -177,6 +177,14 @@ export class FrameDecoder {
   }
 }
 
+const device = z.string().regex(/^-?\d{1,40}$/u);
+export const directoryReceipt = z.object({
+  path: z.string(),
+  identity: z.object({
+    dev: device,
+    ino: z.string().regex(/^[1-9]\d{0,39}$/u),
+  }),
+});
 const version = z.array(z.string().regex(/^-?\d+$/)).length(5);
 const kind = z.enum(["file", "directory", "symlink", "other"]);
 const exit = z.object({
@@ -232,6 +240,7 @@ export class ResponseState {
   constructor(
     private readonly op: string,
     private readonly mode: unknown,
+    private readonly mkdirPath?: unknown,
   ) {}
 
   event(name: string, data: Fields): void {
@@ -325,6 +334,10 @@ export class ResponseState {
       case "fs.readdir":
         size.optional().parse(value.skipped);
         check(value.count === this.count);
+        break;
+      case "fs.mkdir":
+        if (this.mkdirPath !== undefined)
+          check(directoryReceipt.parse(value).path === this.mkdirPath);
         break;
       case "fs.writeAtomic": {
         written.parse(value);

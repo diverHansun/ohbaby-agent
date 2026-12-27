@@ -1947,7 +1947,16 @@ export async function createUiRuntimeComposition(
         ? await workspaces.forRewind(sessionId)
         : [await verifyWorkdir(workdir, localPathQueries)];
       const outside = !roots.some((root) => containsOrEqualPath(root, file));
-      return restoreAccess(options.permissionState, sessionId, file, outside);
+      return restoreAccess(options.permissionState, sessionId, file, outside, {
+        ...createHostLocalEnvironment(workdir),
+        // Match RunManager's scratch grant without reauthorizing a removed root.
+        workspaces: outside
+          ? await workspaces?.bind(
+              sessionId,
+              roots.includes(workdir) ? workdir : undefined,
+            )
+          : undefined,
+      });
     },
     setSessionWorkdir(sessionId, workdir): Promise<void> {
       return sandboxManager.setSessionWorkdir(sessionId, workdir);
