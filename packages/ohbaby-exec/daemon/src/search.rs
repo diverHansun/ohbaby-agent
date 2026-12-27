@@ -20,7 +20,7 @@ use std::{
 struct Search {
     root: PathBuf,
     target: PathBuf,
-    expected_device_inode: Option<crate::fs::Identity>,
+    expected_device_inode: Option<crate::directory::ReadIdentity>,
     #[serde(default)]
     allow_partial: bool,
     pattern: String,
@@ -333,12 +333,16 @@ impl Sink for Scan<'_, '_> {
 }
 
 #[cfg(unix)]
-fn open_file(path: &Path) -> Result<File> {
+fn open_file(path: &Path, expected: Option<&crate::fs::Identity>) -> Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    Ok(File::options()
+    let file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?)
+        .open(path)?;
+    if let Some(id) = expected {
+        id.check(&file)?;
+    }
+    Ok(file)
 }
 
 #[cfg(windows)]
@@ -418,6 +422,7 @@ mod pinned {
         search: &'a Search,
         filter: &'a Filter,
         overrides: Override,
+        listing: directory::Listing,
         ignores: Vec<(usize, Gitignore)>,
         matcher: Option<&'a RegexMatcher>,
         searcher: &'a mut Searcher,
@@ -508,43 +513,44 @@ mod pinned {
 
         fn list(&mut self, dir: &File, base: &Path, batch: &mut Batch<'_>) -> Result<Vec<Entry>> {
             let mut entries = Vec::new();
-            let listed = directory::entries(batch.ctx, dir, |name, kind, listed_entry| {
-                let path = base.join(name);
-                if self.filter.excluded(
-                    &path,
-                    kind == FileType::RegularFile,
-                    self.matcher.is_some(),
-                ) {
-                    batch.restricted = true;
-                    return Ok(());
-                }
-                // Windows provides the file ID in the directory record. Unix
-                // resolves it only after the host filter has accepted the name.
-                let entry = match listed_entry.map_or_else(|| Entry::at(dir, name), Ok) {
-                    Ok(entry) => entry,
-                    Err(e)
-                        if self.search.allow_partial
-                            && e.kind() == io::ErrorKind::PermissionDenied =>
-                    {
-                        batch.partial = true;
+            let listed =
+                directory::entries(batch.ctx, dir, self.listing, |name, kind, listed_entry| {
+                    let path = base.join(name);
+                    if self.filter.excluded(
+                        &path,
+                        kind == FileType::RegularFile,
+                        self.matcher.is_some(),
+                    ) {
+                        batch.restricted = true;
                         return Ok(());
                     }
-                    Err(e) => return Err(e.into()),
-                };
-                let is_file = entry.kind == FileType::RegularFile;
-                if !is_file && entry.kind != FileType::Directory {
-                    return Ok(());
-                }
-                if is_file
-                    && kind != FileType::RegularFile
-                    && self.filter.excluded(&path, true, self.matcher.is_some())
-                {
-                    batch.restricted = true;
-                } else {
-                    entries.push(entry);
-                }
-                Ok(())
-            });
+                    // NTFS includes the file ID in the record. Other filesystems
+                    // resolve it only after the host filter accepts the name.
+                    let entry = match listed_entry.map_or_else(|| Entry::at(dir, name), Ok) {
+                        Ok(entry) => entry,
+                        Err(e)
+                            if self.search.allow_partial
+                                && e.kind() == io::ErrorKind::PermissionDenied =>
+                        {
+                            batch.partial = true;
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
+                    let is_file = entry.kind == FileType::RegularFile;
+                    if !is_file && entry.kind != FileType::Directory {
+                        return Ok(());
+                    }
+                    if is_file
+                        && kind != FileType::RegularFile
+                        && self.filter.excluded(&path, true, self.matcher.is_some())
+                    {
+                        batch.restricted = true;
+                    } else {
+                        entries.push(entry);
+                    }
+                    Ok(())
+                });
             if let Err(error) = listed {
                 // No match from this directory has been emitted yet.
                 if base != self.search.target && self.search.allow_partial && error.code == "EACCES"
@@ -687,7 +693,8 @@ mod pinned {
         searcher: &mut Searcher,
         batch: &mut Batch<'_>,
     ) -> Result<()> {
-        let dir = directory::open(&search.target, search.expected_device_inode.as_ref())?;
+        let (dir, listing) =
+            directory::open(&search.target, search.expected_device_inode.as_ref())?;
         // Reading names can succeed without directory search permission.
         // Refusal on the explicit root must never look like a partial scan.
         #[cfg(unix)]
@@ -706,6 +713,7 @@ mod pinned {
             matcher,
             searcher,
             overrides,
+            listing,
             ignores: vec![],
         }
         .visit(dir, &search.target, batch)
@@ -779,10 +787,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         {
             return Err(Error::constraint("Excluded search target"));
         }
-        let file = open_file(&search.target)?;
-        if let Some(id) = &search.expected_device_inode {
-            id.check(&file)?;
-        }
+        let file = open_file(&search.target, search.expected_device_inode.as_ref())?;
         grep_file(
             &search,
             &search.target,
@@ -908,6 +913,59 @@ mod tests {
             };
             assert_eq!(result.unwrap_err().code, "VERSION_CONFLICT");
             assert!(rx.try_recv().is_err());
+        }
+    }
+
+    // Run with TEMP on either NTFS or exFAT. All four operations must keep
+    // their old single-root behavior without relaxing identity conflicts.
+    #[cfg(windows)]
+    #[test]
+    fn s2_windows_single_root_read_compatibility() {
+        use crate::directory::{self, Listing};
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let workspace = paths::normalized(&base);
+        let root = workspace.join("project");
+        let sibling = workspace.join("sibling");
+        fs::create_dir(&sibling).unwrap();
+        fs::create_dir(&root).unwrap();
+        let file = root.join("note.txt");
+        fs::write(&file, "hit").unwrap();
+        fs::write(root.join(".env"), "hit secret").unwrap();
+        let names_only = directory::open(&root, None).unwrap().1 == Listing::Names;
+        let mut single = params(&file, "hit");
+        single["fileOnly"] = json!(true);
+        for (op, target, mut req, count) in [
+            ("fs.readdir", &root, json!({"path": root}), 2),
+            ("search.glob", &root, params(&root, "*.txt"), 1),
+            ("search.grep", &root, params(&root, "hit"), 1),
+            ("search.grep", &file, single, 1),
+        ] {
+            let execute = |request: &Value| -> Result<usize> {
+                if op == "fs.readdir" {
+                    let (ctx, _rx) = Request::test_channel();
+                    let value = crate::fs::run(&ctx, op, request.clone())?;
+                    Ok(value["count"].as_u64().unwrap() as usize)
+                } else {
+                    Ok(search(op, request.clone())?.1.len())
+                }
+            };
+            // Legacy host / personal Files. The original root is still enforced.
+            req["root"] = json!(workspace);
+            assert_eq!(execute(&req).unwrap(), count);
+            req["root"] = json!(sibling);
+            assert_eq!(execute(&req).unwrap_err().code, "EACCES");
+            req["root"] = json!(target);
+            req["expectedDeviceInode"] = read_id(target);
+            if names_only {
+                assert_eq!(execute(&req).unwrap_err().code, "READ_IDENTITY_UNSUPPORTED");
+            } else {
+                assert_eq!(execute(&req).unwrap(), count);
+            }
+            req["expectedDeviceInode"]["withinRoot"] = json!(true);
+            assert_eq!(execute(&req).unwrap(), count);
+            req["expectedDeviceInode"]["ino"] = json!("-1");
+            assert_eq!(execute(&req).unwrap_err().code, "VERSION_CONFLICT");
         }
     }
 

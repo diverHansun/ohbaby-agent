@@ -142,7 +142,11 @@ fn invalid_name_does_not_replace_or_hide_its_neighbors() {
     assert_eq!(skipped, 1);
 }
 
-fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value> {
+fn list(
+    ctx: &Request,
+    dir: &Path,
+    expected: Option<&crate::directory::ReadIdentity>,
+) -> Result<Value> {
     let mut count = 0u64;
     let mut skipped = 0u64;
     let mut batch = Vec::new();
@@ -166,8 +170,8 @@ fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value>
     };
     {
         use crate::directory::FileType;
-        let file = crate::directory::open(dir, expected)?;
-        crate::directory::entries(ctx, &file, |name, kind, _| {
+        let (file, listing) = crate::directory::open(dir, expected)?;
+        crate::directory::entries(ctx, &file, listing, |name, kind, _| {
             // Listing requires read permission on the directory, but need
             // not require search permission on every entry.
             let kind = if kind == FileType::Unknown {

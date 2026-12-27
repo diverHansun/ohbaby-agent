@@ -31,11 +31,11 @@ use windows_sys::{
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
             FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
-            FileAttributeTagInfo, FileIdBothDirectoryInfo, GetFileInformationByHandle,
-            GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
-            SYNCHRONIZE, VOLUME_NAME_NT,
+            FILE_FULL_DIR_INFO, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
+            FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+            FileAttributeTagInfo, FileFullDirectoryInfo, FileIdBothDirectoryInfo,
+            GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+            GetVolumeInformationByHandleW, SYNCHRONIZE, VOLUME_NAME_NT,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -82,6 +82,37 @@ fn handle_error(error: io::Error) -> io::Error {
     }
 }
 
+// Only directory/search requests use this hint. An expected identity with
+// no hint always needs stable IDs, including requests from earlier hosts.
+#[derive(serde::Deserialize)]
+pub struct ReadIdentity {
+    #[serde(flatten)]
+    id: Identity,
+    #[serde(default, rename = "withinRoot")]
+    within_root: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing {
+    WithIds,
+    Names,
+}
+
+fn listing(ntfs: bool, expected: Option<&ReadIdentity>) -> Result<Listing> {
+    if ntfs {
+        Ok(Listing::WithIds)
+    } else if expected.is_none_or(|id| id.within_root) {
+        // Legacy hosts and personal Files don't send an identity. The caller
+        // has already constrained their target with paths::existing.
+        Ok(Listing::Names)
+    } else {
+        Err(crate::Error::new(
+            "READ_IDENTITY_UNSUPPORTED",
+            "Cross-root reads require stable file IDs",
+        ))
+    }
+}
+
 fn identity(file: &File) -> io::Result<(FileType, u64)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is borrowed for the call and info is a fixed-size output.
@@ -89,7 +120,7 @@ fn identity(file: &File) -> io::Result<(FileType, u64)> {
         return Err(handle_error(io::Error::last_os_error()));
     }
     let id = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    if id == 0 {
+    if id == 0 && is_ntfs(file)? {
         return Err(changed());
     }
     if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -114,6 +145,27 @@ fn identity(file: &File) -> io::Result<(FileType, u64)> {
     Ok((kind(info.dwFileAttributes, 0), id))
 }
 
+fn is_ntfs(file: &File) -> io::Result<bool> {
+    let mut fs = [0u16; 32];
+    // SAFETY: fs is writable for the supplied number of WCHARs.
+    if unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            fs.as_mut_ptr(),
+            fs.len() as u32,
+        )
+    } == 0
+    {
+        return Err(handle_error(io::Error::last_os_error()));
+    }
+    Ok(fs[..5].iter().copied().eq("NTFS\0".encode_utf16()))
+}
+
 // This handle anchors drive-letter resolution. It has no list permission
 // unless the approved directory is itself the drive root.
 fn volume(letter: u8, list: bool) -> io::Result<File> {
@@ -129,8 +181,7 @@ fn volume(letter: u8, list: bool) -> io::Result<File> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(format!("{}:\\", char::from(letter)))?;
     let mut path = [0u16; 128];
-    let mut fs = [0u16; 32];
-    // SAFETY: both buffers are live for each synchronous call, sizes are in WCHARs.
+    // SAFETY: path is writable for the supplied number of WCHARs.
     let n = unsafe {
         GetFinalPathNameByHandleW(
             root.as_raw_handle(),
@@ -145,26 +196,10 @@ fn volume(letter: u8, list: bool) -> io::Result<File> {
             .and_then(|tail| tail.strip_suffix('\\'))
             .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
     });
-    // The existing wire identity is a volume serial plus a 64-bit file index.
-    // It cannot represent ReFS 128-bit IDs or identify replacements on FAT.
-    if !local
-        || unsafe {
-            GetVolumeInformationByHandleW(
-                root.as_raw_handle(),
-                null_mut(),
-                0,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                fs.as_mut_ptr(),
-                fs.len() as u32,
-            )
-        } == 0
-        || !fs[..5].iter().copied().eq("NTFS\0".encode_utf16())
-    {
+    if !local {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "Expected a local NTFS volume",
+            "Expected a local volume",
         ));
     }
     if identity(&root)?.0 != FileType::Directory {
@@ -237,25 +272,30 @@ fn relative(parent: &File, name: &OsStr, access: u32, options: u32) -> io::Resul
     Ok(unsafe { File::from_raw_handle(handle) })
 }
 
-fn target(path: &Path, wanted: FileType) -> io::Result<File> {
+fn target(
+    path: &Path,
+    wanted: FileType,
+    expected: Option<&ReadIdentity>,
+) -> Result<(File, Listing)> {
     let mut parts = path.components().peekable();
     let Some(Component::Prefix(prefix)) = parts.next() else {
-        return Err(changed());
+        return Err(changed().into());
     };
     let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
-        return Err(changed());
+        return Err(changed().into());
     };
     if parts.next() != Some(Component::RootDir) {
-        return Err(changed());
+        return Err(changed().into());
     }
     let at_root = parts.peek().is_none();
     if at_root && wanted != FileType::Directory {
-        return Err(changed());
+        return Err(changed().into());
     }
     let mut file = volume(letter, at_root)?;
+    let listing = listing(is_ntfs(&file)?, expected)?;
     while let Some(part) = parts.next() {
         let Component::Normal(name) = part else {
-            return Err(changed());
+            return Err(changed().into());
         };
         let leaf = parts.peek().is_none();
         let (access, options) = if !leaf {
@@ -266,24 +306,23 @@ fn target(path: &Path, wanted: FileType) -> io::Result<File> {
             (FILE_READ_DATA, FILE_NON_DIRECTORY_FILE)
         };
         file = relative(&file, name, access, options)?;
-        let expected = if leaf { wanted } else { FileType::Directory };
-        if identity(&file)?.0 != expected {
-            return Err(changed());
+        let kind = if leaf { wanted } else { FileType::Directory };
+        if identity(&file)?.0 != kind {
+            return Err(changed().into());
         }
     }
-    Ok(file)
-}
-
-pub fn open(path: &Path, expected: Option<&Identity>) -> Result<File> {
-    let dir = target(path, FileType::Directory)?;
-    if let Some(id) = expected {
-        id.check(&dir)?;
+    if let Some(expected) = expected {
+        expected.id.check(&file)?;
     }
-    Ok(dir)
+    Ok((file, listing))
 }
 
-pub fn open_file(path: &Path) -> Result<File> {
-    Ok(target(path, FileType::RegularFile)?)
+pub fn open(path: &Path, expected: Option<&ReadIdentity>) -> Result<(File, Listing)> {
+    target(path, FileType::Directory, expected)
+}
+
+pub fn open_file(path: &Path, expected: Option<&ReadIdentity>) -> Result<File> {
+    Ok(target(path, FileType::RegularFile, expected)?.0)
 }
 
 pub struct Entry {
@@ -305,7 +344,7 @@ impl Entry {
         }
     }
 
-    // Only used for known ignore-file components absent from the listing.
+    // Resolve a filtered name when the directory record has no file ID.
     pub fn at(parent: &File, name: &OsStr) -> io::Result<Self> {
         let (kind, id) = identity(&relative(parent, name, 0, 0)?)?;
         Ok(Self {
@@ -336,10 +375,22 @@ impl Entry {
 pub fn entries(
     ctx: &Request,
     dir: &File,
+    listing: Listing,
     mut visit: impl FnMut(&OsStr, FileType, Option<Entry>) -> Result<()>,
 ) -> Result<()> {
-    // FileIdBothDirectoryInfo advances the enumeration on this handle.
-    // Its variable-length records are aligned on 8-byte boundaries.
+    // Both formats advance the same directory handle. FileFullDirectoryInfo
+    // has no FileId. As on Unix, look up those children only after filtering.
+    let (class, header) = match listing {
+        Listing::WithIds => (
+            FileIdBothDirectoryInfo,
+            offset_of!(FILE_ID_BOTH_DIR_INFO, FileName),
+        ),
+        Listing::Names => (
+            FileFullDirectoryInfo,
+            offset_of!(FILE_FULL_DIR_INFO, FileName),
+        ),
+    };
+    // Records are aligned on 8-byte boundaries.
     let mut buf = vec![0u64; 8192];
     loop {
         ctx.check()?;
@@ -348,7 +399,7 @@ pub fn entries(
         if unsafe {
             GetFileInformationByHandleEx(
                 dir.as_raw_handle(),
-                FileIdBothDirectoryInfo,
+                class,
                 buf.as_mut_ptr().cast(),
                 size as u32,
             )
@@ -363,15 +414,16 @@ pub fn entries(
         let mut offset = 0;
         loop {
             ctx.check()?;
-            if offset + size_of::<FILE_ID_BOTH_DIR_INFO>() > size {
+            if offset + header + 2 > size {
                 return Err(changed().into());
             }
             // SAFETY: offset is aligned and the fixed record is within buf.
             let ptr = unsafe { buf.as_ptr().byte_add(offset) };
-            let item = unsafe { &*ptr.cast::<FILE_ID_BOTH_DIR_INFO>() };
+            // Both records have the same prefix through EaSize.
+            let item = unsafe { &*ptr.cast::<FILE_FULL_DIR_INFO>() };
             let next = item.NextEntryOffset as usize;
             let end = if next == 0 { size } else { offset + next };
-            let start = offset + offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+            let start = offset + header;
             let len = item.FileNameLength as usize;
             if end > size
                 || !next.is_multiple_of(8)
@@ -387,8 +439,14 @@ pub fn entries(
             };
             let name = OsString::from_wide(words);
             if name != "." && name != ".." {
-                let entry = Entry::listed(name.clone(), item);
-                visit(&name, entry.kind, Some(entry))?;
+                let entry = (listing == Listing::WithIds).then(|| {
+                    // SAFETY: the class selects the longer header, and a
+                    // complete name of at least one WCHAR was checked above.
+                    Entry::listed(name.clone(), unsafe {
+                        &*ptr.cast::<FILE_ID_BOTH_DIR_INFO>()
+                    })
+                });
+                visit(&name, kind(item.FileAttributes, item.EaSize), entry)?;
             }
             if next == 0 {
                 break;
@@ -404,6 +462,20 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn windows_requires_stable_ids_only_outside_the_original_root() {
+        let mut expected: ReadIdentity = serde_json::from_str(r#"{"dev":"1","ino":"42"}"#).unwrap();
+        assert_eq!(listing(false, None).unwrap(), Listing::Names);
+        assert_eq!(
+            listing(false, Some(&expected)).unwrap_err().code,
+            "READ_IDENTITY_UNSUPPORTED"
+        );
+        assert_eq!(listing(true, Some(&expected)).unwrap(), Listing::WithIds);
+        expected.within_root = true;
+        assert_eq!(listing(false, Some(&expected)).unwrap(), Listing::Names);
+        assert_eq!(listing(true, Some(&expected)).unwrap(), Listing::WithIds);
+    }
+
+    #[test]
     fn windows_keeps_open_directory_and_rejects_replaced_children() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
@@ -412,9 +484,12 @@ mod tests {
         fs::create_dir(&path).unwrap();
         fs::write(path.join("marker"), "approved").unwrap();
         fs::create_dir(path.join("sub")).unwrap();
-        let dir = open(&path, None).unwrap();
+        let (dir, listing) = open(&path, None).unwrap();
         let [dev, ino, ..] = crate::fs::opened_version(&dir).unwrap();
-        let expected = Identity { dev, ino };
+        let expected = ReadIdentity {
+            id: Identity { dev, ino },
+            within_root: true,
+        };
         fs::rename(&path, &old).unwrap();
         fs::create_dir(&path).unwrap();
         fs::write(path.join("marker"), "replacement").unwrap();
@@ -424,8 +499,8 @@ mod tests {
         );
         let (ctx, _rx) = Request::test_channel();
         let mut seen = Vec::new();
-        entries(&ctx, &dir, |_, _, entry| {
-            seen.push(entry.unwrap());
+        entries(&ctx, &dir, listing, |name, _, entry| {
+            seen.push(entry.map_or_else(|| Entry::at(&dir, name), Ok)?);
             Ok(())
         })
         .unwrap();
@@ -468,17 +543,24 @@ mod tests {
             fs::write(path.join(&name), "ok").unwrap();
             expected.push(name);
         }
-        let dir = open(&path, None).unwrap();
-        let (ctx, _rx) = Request::test_channel();
-        let mut found = Vec::new();
-        entries(&ctx, &dir, |name, _, entry| {
-            assert_eq!(io::read_to_string(entry.unwrap().open(&dir)?)?, "ok");
-            found.push(name.to_owned());
-            Ok(())
-        })
-        .unwrap();
-        found.sort();
-        assert_eq!(found, expected);
+        for listing in [Listing::WithIds, Listing::Names] {
+            let (dir, mode) = open(&path, None).unwrap();
+            if listing == Listing::WithIds && mode == Listing::Names {
+                continue;
+            }
+            let (ctx, _rx) = Request::test_channel();
+            let mut found = Vec::new();
+            entries(&ctx, &dir, listing, |name, _, entry| {
+                assert_eq!(entry.is_some(), listing == Listing::WithIds);
+                let child = entry.map_or_else(|| Entry::at(&dir, name), Ok)?;
+                assert_eq!(io::read_to_string(child.open(&dir)?)?, "ok");
+                found.push(name.to_owned());
+                Ok(())
+            })
+            .unwrap();
+            found.sort();
+            assert_eq!(found, expected);
+        }
     }
 
     #[test]
@@ -505,7 +587,7 @@ mod tests {
     #[test]
     fn windows_rejects_reparse_points_and_non_component_names() {
         let temp = tempfile::tempdir().unwrap();
-        let dir = open(&temp.path().canonicalize().unwrap(), None).unwrap();
+        let (dir, _) = open(&temp.path().canonicalize().unwrap(), None).unwrap();
         for tag in [0xa000_000c, 0xa000_0003] {
             // symlink and mount point
             assert!(kind(FILE_ATTRIBUTE_REPARSE_POINT, tag) == FileType::Symlink);
