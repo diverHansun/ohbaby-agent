@@ -89,6 +89,8 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   };
   readonly disconnected?: AbortSignal;
   readonly outputRoot?: string;
+  /** Only direct Shell references may initialize the owning session’s remote scratch. */
+  prepareShellScratch?(paths: readonly string[]): Promise<void>;
   readonly commandEnv?: Readonly<Record<string, string | undefined>>;
   readonly platform?: string;
   retain?(): () => void | Promise<void>;

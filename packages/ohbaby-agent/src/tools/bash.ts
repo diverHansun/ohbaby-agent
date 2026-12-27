@@ -149,6 +149,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       params.cwd === undefined
         ? undefined
         : resolveToolPath(baseCwd, getStringParam(params, "cwd"), files.paths);
+    if (requestedCwd)
+      await context.environment?.prepareShellScratch?.([requestedCwd]);
     const commandContext = structuredClone(
       requestedCwd === undefined
         ? base
@@ -219,6 +221,9 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       const shellPreflight = await preflightShellCommand(check);
       await options.preflight?.(check);
       const sandboxPreflight = await refresh();
+      await environment?.prepareShellScratch?.(
+        (sandboxPreflight.operations ?? []).map(({ lexical }) => lexical),
+      );
       const facts = environment
         ? await inspectBoundary(environment, [], sandboxPreflight)
         : undefined;

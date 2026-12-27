@@ -2147,9 +2147,7 @@ it.each([true, false])(
   },
 );
 
-it("managed SSH tools and Files share only the owning session's scratch", async () => {
-  initDatabase({ dbPath: join(pipes.root, "host.db") });
-  expect(remoteScratchPath(client.info, "main")).toBeUndefined();
+async function connectManagedDevice(): Promise<string> {
   const home = join(pipes.root, "远端 data");
   const install = join(home, "execute");
   const id = "f".repeat(32);
@@ -2159,6 +2157,13 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
   await writeFile(join(install, "locks", id + ".lock"), "");
   await copyFile(binary, file);
   client = (await pipes.open(file, ["--managed", install, id])).client;
+  return home;
+}
+
+it("managed SSH tools and Files share only the owning session's scratch", async () => {
+  initDatabase({ dbPath: join(pipes.root, "host.db") });
+  expect(remoteScratchPath(client.info, "main")).toBeUndefined();
+  const home = await connectManagedDevice();
   const scratch = join(home, "sessions", "main", "scratch");
   expect(remoteScratchPath(client.info, "main")).toBe(scratch);
   selected[1] = { ...selected[1], sessionOwnerId: "main" };
@@ -3518,4 +3523,56 @@ it.skipIf(process.platform === "win32")(
       code: "ENOENT",
     });
   },
+);
+
+it.skipIf(process.platform === "win32").each(["cwd", "output"])(
+  "S3 prepares only the owned scratch on the first explicit Shell %s",
+  async (use) => {
+    const home = await connectManagedDevice();
+    const scratch = join(home, "sessions", "main", "scratch");
+    const foreign = join(home, "sessions", "other", "scratch");
+    selected[1] = { ...selected[1], sessionOwnerId: "main" };
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const { execute } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask } },
+    );
+    const trace = vi.spyOn(client, "request");
+    const plain = await execute("plain", "bash", { command: "pwd" });
+    expect(plain.status, plain.error?.message).toBe("success");
+    await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+    const name = join(scratch, "first.txt");
+    const result = await execute(
+      "first",
+      "bash",
+      use === "cwd"
+        ? { command: "pwd", cwd: scratch }
+        : { command: 'echo fixture > "' + name + '"' },
+    );
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.metadata?.exitCode, result.output).toBe(0);
+    if (use === "cwd") expect(result.output).toContain(scratch);
+    else expect(await readFile(name, "utf8")).toBe("fixture\n");
+    expect(ask).not.toHaveBeenCalled();
+    const next = await execute("next", "bash", { command: "pwd" });
+    expect(next.output).toContain(root);
+    expect(
+      (
+        await execute("foreign", "bash", {
+          command: 'echo x > "' + join(foreign, "out") + '"',
+        })
+      ).status,
+    ).toBe("rejected");
+    await expect(stat(foreign)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(
+      trace.mock.calls
+        .filter(([op]) => op === "fs.mkdir")
+        .map(([, params]) => params.path),
+    ).toEqual([scratch]);
+    expect(trace.mock.calls.some(([op]) => op === "fs.writeAtomic")).toBe(
+      false,
+    );
+  },
+  20000,
 );

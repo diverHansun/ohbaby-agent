@@ -170,6 +170,15 @@ export class TargetBinding {
     const rootFor = (path: string): string =>
       scratch && containsOrEqualPath(scratch, path, fs.paths) ? scratch : root;
     let prepared: Promise<string> | undefined;
+    const ensureScratch =
+      lease && ownerId && scratch
+        ? (): Promise<string> =>
+            (prepared ??= ensureRemoteScratch(lease.client, ownerId, {
+              check,
+              revoked,
+              signal,
+            }))
+        : undefined;
     const capabilities = lease
       ? remoteExecution(lease.client, {
           fsId,
@@ -186,14 +195,7 @@ export class TargetBinding {
                 }
               : undefined,
           rootFor,
-          ensureScratch: ownerId
-            ? (): Promise<string> =>
-                (prepared ??= ensureRemoteScratch(lease.client, ownerId, {
-                  check,
-                  revoked,
-                  signal,
-                }))
-            : undefined,
+          ensureScratch,
           check,
           revoked: AbortSignal.any([
             revoked,
@@ -252,6 +254,13 @@ export class TargetBinding {
       process: capabilities.process,
       search: capabilities.search,
       bindRead: readOnly ? capabilities.bindRead : undefined,
+      prepareShellScratch:
+        mode === "shell" && ensureScratch
+          ? async (paths): Promise<void> => {
+              if (paths.some((path) => rootFor(path) === scratch))
+                await ensureScratch();
+            }
+          : undefined,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
       directoryGrants: () =>
