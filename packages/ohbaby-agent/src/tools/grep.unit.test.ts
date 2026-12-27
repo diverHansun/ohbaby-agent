@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createFileTestContext as createTestContext } from "../execution/testing.js";
+import { createGlobTool } from "./glob.js";
 import { createGrepTool } from "./grep.js";
 
 async function writeFile(
@@ -88,6 +89,42 @@ describe("grep file tool", () => {
         ).toMatchObject({ scanComplete: false, displayLimited: false });
       } finally {
         await fs.chmod(dir, 0o700);
+      }
+    },
+  );
+
+  it
+    .skipIf(process.platform === "win32" || process.getuid?.() === 0)
+    .each(["glob", "grep"])(
+    "S2 %s keeps matches when a readable descendant lacks search permission",
+    async (name) => {
+      await writeFile(tempRoot, "visible", "match");
+      await writeFile(tempRoot, "restricted/folder/inside", "match");
+      await writeFile(tempRoot, "restricted/leaf", "match");
+      const blocked = path.join(tempRoot, "restricted");
+      await fs.chmod(blocked, 0o444);
+      try {
+        const context = createTestContext(tempRoot);
+        const tool = name === "glob" ? createGlobTool() : createGrepTool();
+        const pattern = name === "glob" ? "**" : "match";
+        const result = await tool.execute({ pattern }, context);
+        expect(result.metadata).toMatchObject({
+          scanComplete: false,
+          displayLimited: false,
+        });
+        expect(result.output).toContain("visible");
+        expect(result.output).not.toContain("inside");
+        const empty = await tool.execute({ pattern: "absent" }, context);
+        expect(empty.metadata).toMatchObject({
+          count: 0,
+          scanComplete: false,
+          displayLimited: false,
+        });
+        await expect(
+          tool.execute({ pattern, path: blocked }, context),
+        ).rejects.toThrow();
+      } finally {
+        await fs.chmod(blocked, 0o700);
       }
     },
   );

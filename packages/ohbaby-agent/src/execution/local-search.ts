@@ -4,7 +4,11 @@ import {
   assertOpenedIdentity,
 } from "../tools/utils/text-files.js";
 import path from "node:path";
-import { listFilesWithRipgrep } from "../tools/utils/ripgrep-files.js";
+import {
+  deniedDescendant,
+  isAccessDenied,
+  listFilesWithRipgrep,
+} from "../tools/utils/ripgrep-files.js";
 import {
   searchWithRipgrep,
   resolveBundledRipgrepPath,
@@ -61,8 +65,20 @@ export async function localGrep(input: GrepRequest): Promise<SearchCompletion> {
     while (length < 12000 && batch.length < 128) {
       const file = candidates.pop();
       if (file === undefined) break;
-      if (!(await filter.allowFile(file))) {
-        restricted = true;
+      try {
+        if (!(await filter.allowFile(file))) {
+          restricted = true;
+          continue;
+        }
+      } catch (error) {
+        if (
+          !isAccessDenied(error) ||
+          error.syscall !== "realpath" ||
+          error.path !== file ||
+          !(await deniedDescendant(input.cwd, path.dirname(file)))
+        )
+          throw error;
+        partial = true;
         continue;
       }
       // Only omit a refused ordinary descendant before handing it to rg.
@@ -70,14 +86,7 @@ export async function localGrep(input: GrepRequest): Promise<SearchCompletion> {
       try {
         await access(file, constants.R_OK);
       } catch (error) {
-        if (
-          !(
-            error instanceof Error &&
-            "code" in error &&
-            (error.code === "EACCES" || error.code === "EPERM")
-          )
-        )
-          throw error;
+        if (!isAccessDenied(error)) throw error;
         partial = true;
         continue;
       }

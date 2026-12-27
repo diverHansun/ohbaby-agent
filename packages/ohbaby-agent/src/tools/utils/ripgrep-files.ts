@@ -67,6 +67,49 @@ function abortError(signal: AbortSignal): Error {
     ? signal.reason
     : new Error("Glob cancelled.");
 }
+export function isAccessDenied(error: unknown): error is NodeJS.ErrnoException {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "EACCES" || error.code === "EPERM")
+  );
+}
+
+// A directory may allow readdir but deny lookup of its children. In that
+// case rg reports the child. Verify the nearest resolvable directory, never
+// the requested root, before accepting a partial scan.
+export async function deniedDescendant(
+  root: string,
+  child: string,
+): Promise<boolean> {
+  const relative = path.relative(root, child);
+  if (path.isAbsolute(relative) || relative.split(path.sep).includes(".."))
+    return false;
+  while (child !== root) {
+    try {
+      if (
+        (await realpath(child)) !== child ||
+        !(await lstat(child)).isDirectory()
+      )
+        return false;
+    } catch (error) {
+      if (!isAccessDenied(error)) throw error;
+      const parent = path.dirname(child);
+      if (parent === child) return false;
+      child = parent;
+      continue;
+    }
+    try {
+      await access(child, constants.R_OK | constants.X_OK);
+      return false;
+    } catch (error) {
+      if (!isAccessDenied(error)) throw error;
+      return true;
+    }
+  }
+  return false;
+}
+
 // rg emits no structured traversal errors. Accept only complete diagnostics
 // for a confirmed, still inaccessible subdirectory beneath this exact root.
 async function deniedSubdirectories(
@@ -87,25 +130,8 @@ async function deniedSubdirectories(
       relative.split("/").some((part) => !part || part === ".." || part === ".")
     )
       return false;
-    const child = path.join(root, relative);
-    if (
-      (await realpath(child)) !== child ||
-      !(await lstat(child)).isDirectory()
-    )
+    if (!(await deniedDescendant(root, path.join(root, relative))))
       return false;
-    try {
-      await access(child, constants.R_OK | constants.X_OK);
-      return false;
-    } catch (error) {
-      if (
-        !(
-          error instanceof Error &&
-          "code" in error &&
-          (error.code === "EACCES" || error.code === "EPERM")
-        )
-      )
-        throw error;
-    }
   }
   return lines.length > 0;
 }
