@@ -43,8 +43,7 @@ export function createEditTool(versions = new FileVersions()): Tool {
         properties: {
           dry_run: {
             type: "boolean",
-            description:
-              "Preview only. Read permissions apply. Saving the change requires a separate write check.",
+            description: "Read-only preview. Saving needs write access.",
           },
           file_path: FILE_PATH_SCHEMA,
           new_string: {

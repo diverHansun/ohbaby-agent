@@ -124,7 +124,7 @@ function remoteWriteLines(
 }
 
 const workspaceScope =
-  "Use paths on the selected device. Ordinary reads can go beyond the workspace. Selected workspaces allow ordinary edits. Outside writes, sensitive access and running scripts follow the current permission level.";
+  "Ordinary reads can go beyond the workspace on this device. Selected workspaces allow ordinary edits. Outside writes, sensitive access and running scripts follow the current permission level.";
 
 export function createEnvironmentReminderProvider(
   readWorkspaces?: (

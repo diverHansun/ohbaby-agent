@@ -27,7 +27,7 @@ export function createReadTool(
     {
       name: "read",
       description:
-        "Read a UTF-8 file with line numbers (call in parallel for multiple files). Returns up to limit lines or 50 KiB first (continued partial line counts as one). Resume only when a cursor is returned. Reading a system snapshot again takes a new sample. Offset scans cap at 64 MiB. Restart if the file changed between pages.",
+        "Read a UTF-8 file with line numbers (call in parallel for multiple files). Returns up to limit lines or 50 KiB first (continued partial line counts as one). Resume only with a returned cursor. Snapshots resample on reread. Offset scans cap at 64 MiB. Restart if changed.",
       parametersJsonSchema: {
         additionalProperties: false,
         properties: {

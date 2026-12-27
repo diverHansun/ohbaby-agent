@@ -45,8 +45,7 @@ export function createWriteTool(versions = new FileVersions()): Tool {
           content: { type: "string" },
           dry_run: {
             type: "boolean",
-            description:
-              "Preview only. Read permissions apply. Saving the change requires a separate write check.",
+            description: "Read-only preview. Saving needs write access.",
           },
           file_path: FILE_PATH_SCHEMA,
         },

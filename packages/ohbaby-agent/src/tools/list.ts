@@ -37,7 +37,7 @@ export function createListTool(options: FileReadOptions = {}): Tool {
           path: {
             ...FILE_PATH_SCHEMA,
             description:
-              "Directory to list (defaults to the working directory). Use an absolute, ~/, or relative path (on the same device).",
+              "Directory to list (absolute, ~/, or relative). Defaults to cwd.",
           },
         },
         type: "object",

@@ -104,7 +104,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           path: {
             ...FILE_PATH_SCHEMA,
             description:
-              "File or directory (defaults to the working directory). Use an absolute, ~/, or relative path (on the same device).",
+              "File or directory (absolute, ~/, or relative). Defaults to cwd.",
           },
           pattern: {
             description: "Ripgrep regex pattern.",
@@ -310,7 +310,8 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             ...(mode === "files" ? {} : { matchCount }),
             restricted: !!result.restricted,
             scanComplete,
-            displayLimited: display.limited || result.stopReason === "output-limit",
+            displayLimited:
+              display.limited || result.stopReason === "output-limit",
             truncated: !scanComplete || display.limited,
             stopReason: result.stopReason,
             binaryFileCount: result.binaryFileCount,
