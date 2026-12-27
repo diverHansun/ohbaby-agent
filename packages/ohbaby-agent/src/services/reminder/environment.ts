@@ -77,9 +77,8 @@ function remoteWriteLines(
   context: ReminderContext,
   roots: readonly ExecutionTarget[],
 ): string[] {
-  const pending = pendingRemoteWrites(
-    context.sessionOwnerId ?? context.sessionId,
-  );
+  const owner = context.sessionOwnerId ?? context.sessionId;
+  const pending = pendingRemoteWrites(owner, { excludeInFlight: true });
   const active = new Set<string>();
   // A stale running part after a restart is not evidence of a live write.
   if (pending.length && context.runId) {
@@ -102,6 +101,8 @@ function remoteWriteLines(
           (root) =>
             root.id === row.workspace &&
             root.fsId === row.fsId &&
+            (root.sessionOwnerId === undefined ||
+              root.sessionOwnerId === owner) &&
             !root.revoked.aborted &&
             !root.disconnected?.aborted,
         );
@@ -139,7 +140,7 @@ export function createEnvironmentReminderProvider(
         const { targets } = context;
         const { disconnected, platform, shellPath, scratch } =
           context.targets.ssh();
-        const roots = targets.list();
+        const roots = disconnected ? [] : targets.list();
         const primary = roots.find(({ id }) => id === targets.defaultId);
         const lines = [
           "SSH session. File tools and Bash run directly on the selected device. Never request a password in chat. Use the device connection dialog for credentials.",
