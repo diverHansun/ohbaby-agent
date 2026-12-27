@@ -2700,6 +2700,7 @@ function linuxSnapshots(
   Object.assign(client.info, { platform: "linux", capabilities });
   const aliases = new Map([
     [join(root, "cpu"), cpu],
+    [join(root, "events"), "/sys/kernel/tracing/trace_pipe"],
     ["/sys/class/thermal/thermal_zone2/temp", temperature],
     ["/proc/device-tree/model", modelPath],
     [join(root, "board"), modelPath],
@@ -2785,6 +2786,18 @@ it.skipIf(process.platform === "win32").each([false, true])(
           "snapshot requires an upgraded executor",
         );
       }
+    }
+    // These targets are metadata-only fixtures. They must never be opened.
+    for (const file_path of [
+      "/proc/kmsg",
+      "/proc/uptime",
+      join(root, "events"),
+    ]) {
+      const result = await execute(file_path, "read", { file_path });
+      expect(result.status).toBe("error");
+      expect(result.error?.message).toContain(
+        "not supported for bounded text reads",
+      );
     }
     const verify = await execute("verify", "read", {
       file_path: "/proc/device-tree/model",

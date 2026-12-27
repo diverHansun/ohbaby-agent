@@ -1,4 +1,4 @@
-import { isSnapshotTarget } from "../execution/snapshot.js";
+import { isLinuxSystemPath, isSnapshotTarget } from "../execution/snapshot.js";
 import { verifyRemoteWrite } from "../services/remote-writes.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
@@ -92,8 +92,10 @@ export function createReadTool(
           const resolvedPath = environment.resolvePath(
             await environment.fs.targetPath(inputPath),
           );
-          if (isSnapshotTarget(platform, resolvedPath))
-            throw new ToolParameterError("A snapshot cannot verify a write.");
+          if (isLinuxSystemPath(platform, resolvedPath))
+            throw new ToolParameterError(
+              "Cannot verify writes to Linux system files. Snapshots have no stable version.",
+            );
           const output = await verifyRemoteWrite(
             context,
             environment,
@@ -113,7 +115,11 @@ export function createReadTool(
         };
         const expected = environment.expectedReadIdentity?.(resolvedPath);
         const target = environment.approvedRead;
-        if (isSnapshotTarget(platform, resolvedPath)) {
+        if (isLinuxSystemPath(platform, resolvedPath)) {
+          if (!isSnapshotTarget(platform, resolvedPath))
+            throw new Error(
+              "This Linux system file is not supported for bounded text reads.",
+            );
           if (
             expected ||
             target?.kind !== "file" ||

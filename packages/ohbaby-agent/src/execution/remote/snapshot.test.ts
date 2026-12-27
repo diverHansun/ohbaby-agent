@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { isSnapshotTarget, readRemoteSnapshot } from "../snapshot.js";
+import {
+  isLinuxSystemPath,
+  isSnapshotTarget,
+  readRemoteSnapshot,
+} from "../snapshot.js";
 import { BinaryTextFileError } from "../../tools/utils/text-files.js";
 import { MAX_READ_OUTPUT_BYTES } from "../../tools/utils/read-limits.js";
 import { ExecError, type ExecClient } from "./client.js";
@@ -47,6 +51,16 @@ class Fixture {
 }
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("keeps unknown Linux system nodes out of static reads without matching similar directory names", () => {
+  for (const path of ["/proc/uptime", "/sys/kernel/tracing/trace_pipe"]) {
+    expect(isLinuxSystemPath("linux", path)).toBe(true);
+    expect(isSnapshotTarget("linux", path)).toBe(false);
+    expect(isLinuxSystemPath("darwin", path)).toBe(false);
+  }
+  for (const path of ["/process/cpuinfo", "/system/model", "/tmp/sys/temp"])
+    expect(isLinuxSystemPath("linux", path)).toBe(false);
 });
 
 it("only selects canonical Linux CPU, temperature and model candidates", () => {

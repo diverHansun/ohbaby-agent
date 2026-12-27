@@ -105,7 +105,7 @@
 
 **续读游标只在宿主解析。** 远端游标按 `fsId` 和规范路径键区分目标，旧本机游标只适用于本机。换通道后重新核实授权、目标和版本。执行器在实际打开的文件上[检查续读位置](../../packages/ohbaby-agent/src/tools/utils/read-file-page.ts#L128)，拒绝越界、切断 UTF-8 字符或 CRLF、与半行状态不符的偏移。无须在远端保存分页状态。
 
-**Linux 文本快照。** 仅当目标端在 protocol 1 的 `capabilities` 里声明 `fs.readSnapshot` 时，宿主才能请求快照。宿主先核准单个文件，传入同一个规范路径作为 `root` 和 `path`，用十进制字符串传递设备号和文件号。执行器核实普通文件类型、挂载类型与打开对象的身份。当前支持 procfs 的 `/proc/cpuinfo`、sysfs 的 `/sys/class/thermal/thermal_zone<N>/temp` 所指的实际文件和 `/sys/firmware/devicetree/base/model`。旧执行器缺能力时仅此操作提示升级，不重试 `fs.read` 或 Shell。旧宿主仍按原协议读取普通文件。
+**Linux 文本快照。** 仅当目标端在 protocol 1 的 `capabilities` 里声明 `fs.readSnapshot` 时，宿主才能请求快照。宿主先核准单个文件，传入同一个规范路径作为 `root` 和 `path`，用十进制字符串传递设备号和文件号。执行器核实普通文件类型、挂载类型与打开对象的身份。当前支持 procfs 的 `/proc/cpuinfo`、sysfs 的 `/sys/class/thermal/thermal_zone<N>/temp` 所指的实际文件和 `/sys/firmware/devicetree/base/model`。文本 Read 解析到 Linux 的 `/proc/` 或 `/sys/` 下其他文件时，直接说明暂不支持，不打开内容。旧执行器缺能力时仅此操作提示升级，不重试 `fs.read` 或 Shell。旧宿主仍按原协议读取普通文件。
 
 下面用一条返回 `45000` 和换行的温度样例说明。假设设备报告的长度是 4096，实际读取了 6 字节。设备号、文件号和温度值均为示例。
 

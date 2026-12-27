@@ -21,6 +21,15 @@ export interface SnapshotIdentity {
   readonly ino: string;
 }
 
+// Unknown procfs/sysfs nodes may block or consume events even when stat
+// reports a regular file. Do not send them to the static reader.
+export function isLinuxSystemPath(platform: string, path: string): boolean {
+  return (
+    platform === "linux" &&
+    (path.startsWith("/proc/") || path.startsWith("/sys/"))
+  );
+}
+
 // Only the canonical object approved by the caller is eligible. The reader
 // additionally checks the mount, file type and pinned handle before reading.
 export function isSnapshotTarget(platform: string, path: string): boolean {
