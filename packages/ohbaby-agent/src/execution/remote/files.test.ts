@@ -3,6 +3,7 @@ import { MAX_READ_OUTPUT_BYTES } from "../../tools/utils/read-file-page.js";
 import { BinaryTextFileError } from "../../tools/utils/text-files.js";
 import type { FileVersion } from "../types.js";
 import { ExecError, type ExecClient } from "./client.js";
+import { remoteSearch } from "./search.js";
 import { remoteFiles } from "./files.js";
 
 const filePath = "/srv/project/file.txt";
@@ -360,6 +361,73 @@ it("S2 limits Windows metadata to local drives and keeps an approved file distin
     code: "READ_IDENTITY_UNSUPPORTED",
   });
   expect(fixture.request).toHaveBeenCalledTimes(3);
+});
+
+it("S2 Windows marks only previously scoped reads and never resends an identity failure", async () => {
+  const f = new Fixture();
+  const root = "E:\\project";
+  const scratch = "E:\\scratch";
+  const client = {
+    ...f.client,
+    info: {
+      platform: "win32" as const,
+      home: "C:\\home",
+      caseSensitive: false,
+      capabilities: ["fs.readIdentity"],
+    },
+  };
+  const identity = { dev: "123", ino: "9007199254740993" };
+  const scope = { ...binding, root, rootFor: (): string => scratch };
+  for (const external of [false, true]) {
+    // A junction from the workspace into scratch is external even though
+    // its resolved target is inside one of the caller's roots.
+    const path = scratch + "\\sub";
+    const read = { path, kind: "directory" as const, identity, external };
+    const expected = external ? identity : { ...identity, withinRoot: true };
+    f.request.mockClear();
+    const failure = new ExecError(
+      external ? "READ_IDENTITY_UNSUPPORTED" : "VERSION_CONFLICT",
+      "changed",
+    );
+    f.request.mockRejectedValue(failure);
+    await expect(
+      remoteFiles(client, { ...scope, read }).readdir(path),
+    ).rejects.toBe(failure);
+    const single = {
+      ...read,
+      kind: "file" as const,
+      path: path + "\\note.txt",
+    };
+    await expect(
+      remoteSearch(client, { ...scope, read: single }).grep({
+        cwd: path,
+        target: single.path,
+        fileOnly: true,
+        pattern: "hello",
+        signal: input.signal,
+        onMatch: () => undefined,
+      }),
+    ).rejects.toBe(failure);
+    expect(
+      f.request.mock.calls.map(([op, params]) => [
+        op,
+        params.root,
+        params.expectedDeviceInode,
+      ]),
+    ).toEqual([
+      ["fs.readdir", path, expected],
+      ["search.grep", single.path, expected],
+    ]);
+  }
+  f.request.mockClear();
+  f.request.mockResolvedValue({ count: 0, skipped: 0 });
+  const files = remoteFiles(client, { ...binding, root });
+  await files.readdir(root);
+  expect(f.request.mock.calls[0][1]).toEqual({ root, path: root });
+  await expect(files.readdir(scratch)).rejects.toMatchObject({
+    code: "EACCES",
+  });
+  expect(f.request).toHaveBeenCalledOnce();
 });
 
 it("S5 only dispatches a snapshot for the bound file and its exact identity", async () => {
