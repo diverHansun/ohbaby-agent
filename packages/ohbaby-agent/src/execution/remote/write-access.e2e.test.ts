@@ -144,7 +144,13 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
       expect(
         requests.filter(
           (op) =>
-            !["fs.path", "fs.targetPaths", "fs.stat", "fs.read"].includes(op),
+            ![
+              "fs.path",
+              "fs.targetPaths",
+              "fs.stat",
+              "fs.pathStat",
+              "fs.read",
+            ].includes(op),
         ),
       ).toEqual([]);
       expect(create).not.toHaveBeenCalled();

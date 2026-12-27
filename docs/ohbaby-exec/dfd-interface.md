@@ -88,6 +88,7 @@
 | `fs.path` | `path` 和 `mode` | `realpath` 要求目标存在。`targetPath` 按[最近存在的父目录](../../packages/ohbaby-agent/src/utils/path-canonicalize.ts#L61)解析真实路径，再拼回全部缺失段。`resourcePath` 只用于比较资源身份。返回 `path`，资源键不能用来打开文件 |
 | `fs.targetPaths` | 可选，`items` 为 1 至 16 个 `{root, path}` | `results` 与输入同序等长，每项是 `{path}` 或 `{error}`，见下文 |
 | `fs.stat` | `path, noFollow` | `kind, version`，宿主据此恢复文件类型、大小、时间和身份 |
+| `fs.pathStat` | 可选，`path` 和 `mode` | `path`，另附 `kind, version` 或 `error`，见下文 |
 | `fs.mkdir` | `path, recursive` | 成功返回空对象 |
 | `fs.readdir` | `path` | 分批发 `entries` 事件，每项含名称和类型。结束时返回已发条目数 `count`，另用可选 `skipped` 统计跳过的非 UTF-8 名称。旧执行器省略此字段时按零处理，不能用替换字符生成路径 |
 | `fs.read` | `path, mode` 和对应读取预算，可附预期版本、文件身份、`noFollow` | `fileChunk` 事件给出 `offset, base64`。最终返回 `startByte, sizeBytes, version, eof`，分别表示起点、实际返回字节数、版本和是否读到末尾 |
@@ -107,6 +108,19 @@
 - 每项开始前检查取消。取消使整个请求返回 `CANCELLED`，不交付部分结果。各项依次查询，整批不是同一时刻的文件系统快照。
 - 空批、超过 16 项或字段无效时，整个请求返回 `EINVAL`。对于这个操作，请求级 `LIMIT_EXCEEDED` 只表示整批请求或回复超过发送预算。宿主仅在此时减半重查，丢弃原批，剩一项时改用 `fs.path`。其他失败不重试，也不改用单查。
 - 未声明此能力的执行器继续逐条使用 `fs.path`。旧宿主不受影响。
+
+**合并路径与状态。** 声明 `fs.pathStat` 的执行器在一次请求里先按 `fs.path` 解析，再对解析结果执行 `fs.stat`，检查和错误与分开请求相同。`mode` 为 `realpath` 时状态查询跟随链接，用于确认工作区目录。为 `targetPath` 时按 `noFollow` 查询，用于核对操作目标。其他取值返回 `EINVAL`。响应不含正文、资源键或权限结论。宿主只在已有元数据访问权的接口上使用。
+
+```jsonl
+{"type":"request","id":8,"op":"fs.pathStat","params":{"root":"/","path":"/srv/app/new.txt","mode":"targetPath"}}
+{"type":"result","id":8,"value":{"path":"/srv/app/new.txt","error":{"code":"ENOENT","message":"No such file or directory","origin":"os"}}}
+```
+
+- 路径解析失败时整个请求返回错误，包括悬空链接的 `ENOENT`。只有 `path` 已返回、`error.code` 为 `ENOENT` 时才表示目标缺失。其他 `error` 按原状态查询的失败处理。
+- `error` 与 `kind, version` 必须恰好出现一组，否则按协议损坏处理。`error` 的字段与[错误帧](#36-错误模型)含义相同。
+- 宿主先比较 `path`，再看状态。工作区改指时仍报告目录已改变，不采用新目录的状态或错误。
+- 两步之间检查取消。它们不是原子操作，不能代替后续的路径复查、持锁复核或打开时的身份核对。
+- 请求失败后不重发，也不改用分开的查询。未声明此能力时使用 `fs.path` 和 `fs.stat`。Shell 写入要在两步之间登记监听，始终分开查询。
 
 **读取与版本。** `version` 和 `previous` 沿用 [FileVersion](../../packages/ohbaby-agent/src/tools/utils/file-versions.ts#L17) 的五个十进制字符串，依次为设备号、文件号、大小、修改时间和状态变更时间，时间以纳秒计。宿主不得经浮点数往返转换版本。执行器读取前检查身份和预期版本，读取后复查。宿主核对块偏移连续、返回长度与最终回执相符，文件变化时丢弃本次不一致的数据。偏移均从文件第 0 字节开始计算。
 

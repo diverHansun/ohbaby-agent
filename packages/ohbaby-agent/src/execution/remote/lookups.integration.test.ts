@@ -247,6 +247,53 @@ it("keeps search lookups when the executor cannot check the root identity", asyn
   expect(calls.filter((name) => name === "stat")).toHaveLength(7);
 });
 
+it("P3 combines only the path and state that one stage reads together", async () => {
+  const pathStat: WorkspaceFiles["pathStat"] = async (target, mode) => {
+    calls.push("pathStat");
+    const found = await localFiles[mode](target);
+    try {
+      const noFollow = mode === "targetPath";
+      return { path: found, info: await localFiles.stat(found, { noFollow }) };
+    } catch (error) {
+      return { path: found, error: error as Error };
+    }
+  };
+  environment = { ...environment, fs: { ...environment.fs, pathStat } };
+  const review = ["pathStat", "targetPaths", "pathStat"];
+  expect((await execute("read", { file_path: "note.txt" })).output).toBe(
+    "1: original",
+  );
+  expect(calls).toEqual([
+    ...review,
+    "targetPath",
+    "resourcePath",
+    ...review,
+    "resourcePath",
+    "readPage",
+  ]);
+  calls.length = 0;
+  const written = await execute("write", {
+    file_path: "new.txt",
+    content: "new",
+  });
+  expect(written.status, written.error?.message).toBe("success");
+  expect(calls).toEqual([
+    ...review,
+    "stat",
+    "targetPath",
+    "resourcePath",
+    ...review,
+    "stat",
+    "resourcePath",
+    "stat",
+    "resourcePath",
+    "realpath",
+    ...review,
+    "stat",
+    "writeAtomic",
+  ]);
+});
+
 it("P3 keeps every lookup for a link and for a missing parent", async () => {
   await fs.symlink(
     path.join(workdir, "dir"),

@@ -329,6 +329,38 @@ fn target_path(root: &Path, path: &Path) -> Result<Value> {
     Ok(json!({"path":paths::text(&paths::target(root, path)?)?}))
 }
 
+fn stat(root: &Path, path: &Path, no_follow: bool) -> Result<Value> {
+    let (path, meta) = if no_follow && root != path {
+        paths::check(root, path)?;
+        let parent = paths::existing(root, path.parent().ok_or_else(Error::invalid)?)?;
+        let path = parent.join(path.file_name().ok_or_else(Error::invalid)?);
+        let meta = path.symlink_metadata()?;
+        (path, meta)
+    } else {
+        let path = paths::existing(root, path)?;
+        let meta = path.metadata()?;
+        (path, meta)
+    };
+    Ok(json!({"kind":kind(meta.file_type()),"version":version(&path,&meta)?}))
+}
+
+// The same answers as fs.path and then fs.stat on its result. A path that does
+// not resolve fails the request. A later failure is reported beside the path,
+// so a dangling link is never mistaken for a missing target.
+fn path_stat(ctx: &Request, root: &Path, path: &Path, mode: Option<&str>) -> Result<Value> {
+    let (target, no_follow) = match mode {
+        Some("realpath") => (paths::existing(root, path)?, false),
+        Some("targetPath") => (paths::target(root, path)?, true),
+        _ => return Err(Error::invalid()),
+    };
+    let target = paths::text(&target)?;
+    ctx.check()?;
+    let mut reply = stat(root, Path::new(target), no_follow)
+        .unwrap_or_else(|error| json!({"error":error.fields()}));
+    reply["path"] = json!(target);
+    Ok(reply)
+}
+
 const MAX_TARGET_PATHS: usize = 16;
 
 #[derive(serde::Deserialize)]
@@ -389,20 +421,8 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
             };
             Ok(json!({"path":paths::text(&path)?}))
         }
-        "fs.stat" => {
-            let (path, meta) = if flag("noFollow")? && root != path {
-                paths::check(root, path)?;
-                let parent = paths::existing(root, path.parent().ok_or_else(Error::invalid)?)?;
-                let path = parent.join(path.file_name().ok_or_else(Error::invalid)?);
-                let meta = path.symlink_metadata()?;
-                (path, meta)
-            } else {
-                let path = paths::existing(root, path)?;
-                let meta = path.metadata()?;
-                (path, meta)
-            };
-            Ok(json!({"kind":kind(meta.file_type()),"version":version(&path,&meta)?}))
-        }
+        "fs.stat" => stat(root, path, flag("noFollow")?),
+        "fs.pathStat" => path_stat(ctx, root, path, params["mode"].as_str()),
         "fs.mkdir" => {
             let target = paths::target(root, path)?;
             let recursive = flag("recursive")?;

@@ -1120,3 +1120,25 @@ it("P2 sends an item alone when only the batch envelope is too large", async () 
   await expect(batch).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
   await client.closed;
 });
+
+it("P3 ends the channel on a damaged combined reply without asking again", async () => {
+  const peer = fakePeer();
+  const client = await peer.start({
+    capabilities: ["fs.path", "fs.stat", "fs.pathStat"],
+  });
+  const files = remoteFiles(client, {
+    root: "/app",
+    fsId: "ssh:pi",
+    read: "metadata",
+  });
+  const pending = files.pathStat?.("/app/a", "targetPath");
+  await setImmediate();
+  // Neither a state nor a failure. This must not read as a missing file.
+  peer.result(peer.frames.at(-1)?.id as number, { path: "/app/a" });
+  await expect(pending).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
+  await client.closed;
+  expect(peer.frames.map((frame) => frame.op)).toEqual([
+    "hello",
+    "fs.pathStat",
+  ]);
+});

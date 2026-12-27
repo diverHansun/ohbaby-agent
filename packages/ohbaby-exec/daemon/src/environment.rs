@@ -48,6 +48,7 @@ pub fn hello(ohbaby_home: Option<&std::path::Path>) -> Value {
         "fs.path",
         "fs.targetPaths",
         "fs.stat",
+        "fs.pathStat",
         "fs.mkdir",
         "fs.readdir",
         "fs.read",

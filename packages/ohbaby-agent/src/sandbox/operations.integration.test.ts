@@ -1,8 +1,13 @@
-import { it, expect, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { localFiles, localExecution } from "../execution/local.js";
+import type {
+  FileInfo,
+  PathStat,
+  ToolExecutionEnvironment,
+} from "../execution/types.js";
 import {
   createFileTestContext,
   createTestEnvironment,
@@ -830,6 +835,164 @@ it.each(
     }
   },
 );
+describe("P3 combined path and state facts", () => {
+  type State = "file" | "directory" | Error;
+  const failed = (code: string): Error =>
+    Object.assign(new Error(code), { code });
+  // One table of resolutions and states answers both kinds of executor.
+  function device(
+    combined: boolean,
+    entries: Partial<Record<string, { path?: string | Error; state?: State }>>,
+  ): { env: ToolExecutionEnvironment; calls: string[] } {
+    const calls: string[] = [];
+    const resolve = (path: string): string => {
+      const answer = entries[path]?.path ?? path;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const state = (path: string): FileInfo => {
+      const kind = entries[path]?.state ?? "directory";
+      if (kind instanceof Error) throw kind;
+      return {
+        isFile: () => kind === "file",
+        isDirectory: () => kind === "directory",
+        isSymbolicLink: () => false,
+        dev: 1,
+        ino: 2,
+        size: 0,
+        mtimeMs: 0,
+        version: ["1", "2", "0", "0", "0"],
+      };
+    };
+    const record =
+      <T>(op: string, action: (path: string) => T) =>
+      (path: string): Promise<T> => {
+        calls.push(op + " " + path);
+        return new Promise((done) => {
+          done(action(path));
+        });
+      };
+    const env = createTestEnvironment({
+      workdir: "/w",
+      assertCurrent: vi.fn(),
+      watchWrite: (path) => calls.push("watch " + path),
+      fs: {
+        ...localFiles,
+        id: "ssh",
+        paths: { home: "/home", platform: "posix", caseSensitive: true },
+        sensitiveLocations: () => ({}),
+        targetPaths: (paths) =>
+          Promise.resolve(paths.map((path) => ({ path }))),
+        realpath: record("realpath", resolve),
+        targetPath: record("targetPath", resolve),
+        stat: record("stat", state),
+        ...(combined && {
+          pathStat: record("pathStat", (path): PathStat => {
+            const target = resolve(path);
+            try {
+              return { path: target, info: state(target) };
+            } catch (error) {
+              return { path: target, error: error as Error };
+            }
+          }),
+        }),
+      },
+    });
+    return { env, calls };
+  }
+  const inspect = (
+    env: ToolExecutionEnvironment,
+    original = "/w/a",
+  ): ReturnType<typeof inspectBoundary> =>
+    inspectBoundary(env, [{ operation: "write", original }]);
+
+  it.each([true, false])(
+    "reads the same facts in one or two queries (combined=%s)",
+    async (combined) => {
+      const { env, calls } = device(combined, {
+        "/w/link": { path: "/w/a" },
+        "/w/a": { state: "file" },
+      });
+      const { operations } = await inspect(env, "/w/link");
+      expect(operations[0]).toMatchObject({
+        lexical: "/w/link",
+        realpath: "/w/a",
+        type: "file",
+        identity: ["1", "2"],
+      });
+      expect(calls).toEqual(
+        combined
+          ? ["pathStat /w", "pathStat /w/link"]
+          : ["realpath /w", "stat /w", "targetPath /w/link", "stat /w/a"],
+      );
+    },
+  );
+
+  it.each([true, false])(
+    "treats only a resolved target without state as missing (combined=%s)",
+    async (combined) => {
+      const gone = failed("ENOENT");
+      const absent = device(combined, { "/w/a": { state: gone } });
+      expect((await inspect(absent.env)).operations[0]).toMatchObject({
+        realpath: "/w/a",
+        type: "missing",
+      });
+      // A dangling link fails to resolve with the same code.
+      const dangling = device(combined, { "/w/a": { path: gone } });
+      await expect(inspect(dangling.env)).rejects.toBe(gone);
+      const denied = failed("EACCES");
+      const refused = device(combined, { "/w/a": { state: denied } });
+      await expect(inspect(refused.env)).rejects.toBe(denied);
+      expect(
+        refused.calls.filter((call) => call.endsWith(" /w/a")),
+      ).toHaveLength(combined ? 1 : 2);
+    },
+  );
+
+  it.each([true, false])(
+    "diagnoses a redirected workspace before its new state (combined=%s)",
+    async (combined) => {
+      for (const state of ["directory", failed("EACCES")] as const) {
+        const moved = device(combined, {
+          "/w": { path: "/other" },
+          "/other": { state },
+        });
+        await expect(inspect(moved.env)).rejects.toThrow(
+          "Working directory changed",
+        );
+        expect(moved.calls).toEqual([combined ? "pathStat /w" : "realpath /w"]);
+      }
+      const file = device(combined, { "/w": { state: "file" } });
+      await expect(inspect(file.env)).rejects.toThrow(
+        "Working directory changed",
+      );
+      const denied = failed("EACCES");
+      const refused = device(combined, { "/w": { state: denied } });
+      await expect(inspect(refused.env)).rejects.toBe(denied);
+    },
+  );
+
+  it("watches a shell write between its path and state", async () => {
+    const { env, calls } = device(true, { "/w/a": { state: "file" } });
+    const command = await preflightSandboxCommand({
+      command: "cat a > b",
+      shellKind: "bash",
+      workdir: "/w",
+      files: env.fs,
+    });
+    calls.length = 0;
+    await inspectBoundary(env, [], command);
+    expect(calls).toContain("pathStat /w/a");
+    const at = calls.indexOf("targetPath /w/b");
+    expect(calls.slice(at, at + 3)).toEqual([
+      "targetPath /w/b",
+      "watch /w/b",
+      "stat /w/b",
+    ]);
+    expect(calls).not.toContain("pathStat /w/b");
+  });
+});
+
 it.each([
   { name: "plain target", input: "C:\\w\\a", reused: true },
   { name: "target relative to cwd", input: "a", reused: true },

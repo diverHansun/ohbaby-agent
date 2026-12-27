@@ -28,6 +28,7 @@ import type {
   FileType,
   FileVersion,
   PageRequest,
+  PathStat,
   ReadTarget,
   WorkspaceFiles,
   WriteResult,
@@ -43,6 +44,7 @@ import {
   directoryReceipt,
   type Fields,
   MAX_TARGET_PATHS,
+  type PathStatReply,
   reportedError,
   type TargetPathReplies,
 } from "./protocol.js";
@@ -60,6 +62,18 @@ function fileType(kind: unknown): FileType {
     isFile: () => kind === "file",
     isDirectory: () => kind === "directory",
     isSymbolicLink: () => kind === "symlink",
+  };
+}
+
+function fileInfo(result: Fields): FileInfo {
+  const version = result.version as FileVersion;
+  return {
+    ...fileType(result.kind),
+    dev: Number(version[0]),
+    ino: Number(version[1]),
+    size: Number(version[2]),
+    mtimeMs: Number(version[3]) / 1e6,
+    version,
   };
 }
 
@@ -289,7 +303,7 @@ export function remoteFiles(
     assertTarget(path);
     let selected = rootFor?.(path) ?? root;
     if (access) {
-      if (op === "fs.path" || op === "fs.stat") {
+      if (op === "fs.path" || op === "fs.stat" || op === "fs.pathStat") {
         // Only planning a direct scratch operation may prepare that directory.
         if (
           !planningWrite &&
@@ -409,6 +423,18 @@ export function remoteFiles(
     )
       throw new ExecError("EINVAL", "Unverified drive transition");
     return result;
+  }
+
+  async function pathStat(
+    target: string,
+    mode: "realpath" | "targetPath",
+  ): Promise<PathStat> {
+    const result = await request("fs.pathStat", target, { mode });
+    const { path: resolved, error } = result as PathStatReply;
+    const path = verified(target, resolved);
+    return error
+      ? { path, error: reportedError(error) }
+      : { path, info: fileInfo(result) };
   }
 
   async function settle(
@@ -557,23 +583,17 @@ export function remoteFiles(
       ...(client.info.capabilities?.includes("fs.targetPaths") && {
         targetPaths,
       }),
+      ...(client.info.capabilities?.includes("fs.pathStat") && { pathStat }),
     }),
     realpath: (path) => query(path, "realpath"),
     targetPath: (path) => query(path, "targetPath"),
     resourcePath: (path) => query(path, "resourcePath"),
     async stat(path, options): Promise<FileInfo> {
-      const result = await request("fs.stat", path, {
-        noFollow: options?.noFollow ?? false,
-      });
-      const version = result.version as FileVersion;
-      return {
-        ...fileType(result.kind),
-        dev: Number(version[0]),
-        ino: Number(version[1]),
-        size: Number(version[2]),
-        mtimeMs: Number(version[3]) / 1e6,
-        version,
-      };
+      return fileInfo(
+        await request("fs.stat", path, {
+          noFollow: options?.noFollow ?? false,
+        }),
+      );
     },
     async mkdir(path, options): Promise<void> {
       const receipt = await request(

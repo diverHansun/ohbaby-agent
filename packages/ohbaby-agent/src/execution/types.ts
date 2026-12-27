@@ -151,6 +151,11 @@ export interface FileInfo extends FileType {
   readonly mtimeMs: number;
   readonly version: FileVersion;
 }
+/** The path resolved. An ENOENT error here means nothing exists at it. */
+export type PathStat = { readonly path: string } & (
+  | { readonly info: FileInfo; readonly error?: undefined }
+  | { readonly info?: undefined; readonly error: Error }
+);
 export interface DirectoryEntry extends FileType {
   readonly name: string;
 }
@@ -217,6 +222,9 @@ export interface WorkspaceFiles {
   /** Lock identity only. Never open a file by this key. */
   resourcePath(path: string): Promise<string>;
   stat(path: string, options?: { noFollow?: boolean }): Promise<FileInfo>;
+  /** Optional round-trip saving. Answers realpath and then stat, or targetPath
+   * and then stat with noFollow. Rejects only if the path does not resolve. */
+  pathStat?(path: string, mode: "realpath" | "targetPath"): Promise<PathStat>;
   mkdir(
     path: string,
     options?: {
