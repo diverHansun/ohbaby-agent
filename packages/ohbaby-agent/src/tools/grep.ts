@@ -265,7 +265,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             "Restricted search scope. Sensitive files or excluded paths were skipped.",
           );
         else if (
-          !matches.length &&
+          (!matches.length || environment.searchScope) &&
           environment.fs.id === "local" &&
           filter?.excludeNames.length
         )

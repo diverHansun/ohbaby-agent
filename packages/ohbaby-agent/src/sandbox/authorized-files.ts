@@ -106,21 +106,26 @@ function localDirectory(
   env: ToolExecutionEnvironment,
   target: ReadTarget,
 ): Pick<ToolExecutionEnvironment, "fs" | "search"> {
-  async function verify(path: string): Promise<void> {
+  async function verify(path: string): Promise<string> {
     env.assertCurrent?.();
     if (path !== target.path) throw new Error("Unapproved directory");
     const info = await env.fs.stat(path, { noFollow: true });
     if (
+      target.kind !== "directory" ||
       !info.isDirectory() ||
       info.version[0] !== target.identity.dev ||
       info.version[1] !== target.identity.ino
     )
       throw new Error("Approved directory changed");
+    return info.version[4];
   }
   async function run<T>(path: string, action: () => Promise<T>): Promise<T> {
-    await verify(path);
+    // Renaming a directory away and back can preserve its inode but change
+    // ctime. This supplements the identity check, not a pinned traversal.
+    const changedAt = await verify(path);
     const value = await action();
-    await verify(path);
+    if ((await verify(path)) !== changedAt)
+      throw new Error("Approved directory changed during search");
     return value;
   }
   return {
@@ -165,7 +170,7 @@ export function authorizedFiles(
           identity: { dev: op.identity[0], ino: op.identity[1] },
           external:
             !env.containsTrustedPath?.(op.lexical) ||
-            !env.containsTrustedPath(op.realpath),
+            !env.containsTrustedPath(op.realpath, op.lexical),
         }
       : undefined;
   return {
@@ -173,7 +178,7 @@ export function authorizedFiles(
     bindRead: undefined,
     approvedRead,
     ...(approvedRead &&
-      (fs.id === "local" && approvedRead.kind === "directory"
+      (fs.id === "local" && access.directory
         ? localDirectory(env, approvedRead)
         : env.bindRead?.(approvedRead))),
     ...(op.operation === "write" && env.workspace && fs.id !== "local"

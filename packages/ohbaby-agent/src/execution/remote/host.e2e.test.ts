@@ -2170,6 +2170,36 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
       expect(owned.output).not.toContain("hello-secret");
     }
   }
+  if (process.platform !== "win32") {
+    const alias = join(root, "scratch-link");
+    await symlink(scratch, alias);
+    const caps = client.info.capabilities;
+    const observed = vi.spyOn(client, "request");
+    caps.splice(caps.indexOf("fs.readIdentity"), 1);
+    for (const tool of ["list", "glob", "grep"]) {
+      const params = {
+        workspace: "pi",
+        ...(tool !== "list" && { pattern: tool === "glob" ? "**" : "hello" }),
+      };
+      observed.mockClear();
+      const crossed = await execute("old-cross-" + tool, tool, {
+        ...params,
+        path: alias,
+      });
+      expect(crossed.error?.message).toContain("fs.readIdentity");
+      expect(
+        observed.mock.calls.filter(
+          ([op]) => op === "fs.readdir" || op.startsWith("search."),
+        ),
+      ).toHaveLength(0);
+      const direct = await execute("old-own-" + tool, tool, {
+        ...params,
+        path: scratch,
+      });
+      expect(direct.output, direct.error?.message).toContain("result.txt");
+    }
+    caps.push("fs.readIdentity");
+  }
   const other = await sshFiles(lease, { sessionId: "other" }, signal);
   await expect(other.files.stat(file_path)).rejects.toMatchObject({
     code: "EACCES",

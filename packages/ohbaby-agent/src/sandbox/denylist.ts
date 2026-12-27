@@ -116,23 +116,27 @@ export async function sensitiveResources(
       if (fs.id !== "local" && fs.sensitiveLocations) {
         if (!(error instanceof Error && "code" in error)) throw error;
         if (error.code === "EACCES" || error.code === "EPERM") {
-          if (!fs.stat) throw error;
+          // A drive constraint can hide an alias. Legacy Windows failures
+          // without an origin cannot confirm an ordinary OS refusal either.
+          const accountDenied = (cause: Error): boolean => {
+            const origin = "origin" in cause ? cause.origin : undefined;
+            return (
+              origin === "os" ||
+              (origin === undefined && paths.platform !== "win32")
+            );
+          };
+          if (!fs.stat || !accountDenied(error)) throw error;
           const entry = await fs
             .stat(value, { noFollow: true })
             .catch((failure: unknown) => {
-              // An inaccessible parent does not establish a link.
+              if (!(failure instanceof Error && "code" in failure))
+                throw failure;
+              if (failure.code === "ENOENT") throw error;
               if (
-                failure instanceof Error &&
-                "code" in failure &&
-                (failure.code === "EACCES" || failure.code === "EPERM")
+                (failure.code === "EACCES" || failure.code === "EPERM") &&
+                accountDenied(failure)
               )
                 return;
-              if (
-                failure instanceof Error &&
-                "code" in failure &&
-                failure.code === "ENOENT"
-              )
-                throw error;
               throw failure;
             });
           if (entry && entry.isSymbolicLink?.() !== false) throw error;

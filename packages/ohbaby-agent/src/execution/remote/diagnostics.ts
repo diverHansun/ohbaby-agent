@@ -55,6 +55,11 @@ export function remoteFailure(
   const cause = error instanceof ExecError ? error : undefined;
   const code = cause?.code;
   let reason = code && reasons.get(code);
+  if (
+    code === "VERSION_CONFLICT" &&
+    ["read", "view_image", "list", "glob", "grep"].includes(tool)
+  )
+    reason = "The remote target changed. Retry the operation.";
   if (!cause && stage === "workspace") reason = "The workspace is unavailable.";
   if (code === "EACCES") {
     const target =

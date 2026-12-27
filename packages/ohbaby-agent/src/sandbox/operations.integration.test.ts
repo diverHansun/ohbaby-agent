@@ -7,6 +7,7 @@ import {
   createFileTestContext,
   createTestEnvironment,
 } from "../execution/testing.js";
+import { createGrepTool } from "../tools/grep.js";
 import { createGlobTool } from "../tools/glob.js";
 import { createListTool } from "../tools/list.js";
 import { authorizedFiles, inspectFileAccess } from "./authorized-files.js";
@@ -572,17 +573,29 @@ it("S2 keeps a known inaccessible exclusion but stops on an unresolved credentia
   ).rejects.toBe(denied);
 });
 
-it.each(["list", "glob", "grep"])(
-  "S2 rejects a same-name local directory swap during %s",
-  async (tool) => {
+it.each(
+  ["list", "glob", "grep"].flatMap((tool) =>
+    [true, false].map((restore) => ({ tool, restore })),
+  ),
+)(
+  "S2 rejects a same-name local directory swap during $tool (restore=$restore)",
+  async ({ tool, restore }) => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "local-swap-")),
     );
     const x = path.join(root, "x");
-    const change = async (): Promise<void> => {
+    const swapped = async <T>(action: () => Promise<T>): Promise<T> => {
       await fs.rename(x, x + ".old");
       await fs.mkdir(x);
-      await fs.writeFile(path.join(x, "replacement"), "unexpected");
+      await fs.writeFile(path.join(x, "replacement"), "match replacement");
+      try {
+        return await action();
+      } finally {
+        if (restore) {
+          await fs.rename(x, x + ".new");
+          await fs.rename(x + ".old", x);
+        }
+      }
     };
     try {
       await fs.mkdir(x);
@@ -590,51 +603,146 @@ it.each(["list", "glob", "grep"])(
         workdir: root,
         fs: {
           ...localFiles,
-          readdir: async () => {
-            await change();
-            return [];
-          },
+          readdir: (...args) => swapped(() => localFiles.readdir(...args)),
         },
         search: {
           ...localExecution.search,
-          grep: async () => {
-            await change();
-            return { processExited: true, binaryFileCount: 0 };
-          },
-          glob: async () => {
-            await change();
-            return { processExited: true };
-          },
+          grep: (input) => swapped(() => localExecution.search.grep(input)),
+          glob: (input) => swapped(() => localExecution.search.glob(input)),
         },
       });
-      const access = await inspectFileAccess(env, x, "search", false);
-      if (!access) throw new Error("unstable test setup");
+      const access = await inspectFileAccess(
+        env,
+        x,
+        tool === "grep" ? "search" : "tree",
+        false,
+      );
+      if (!access) throw new Error("Missing approval");
       const bound = authorizedFiles(env, access, false);
-      const request = {
-        cwd: x,
-        pattern: "**",
-        signal: new AbortController().signal,
-      };
-      await expect(
+      const impl =
         tool === "list"
-          ? bound.fs.readdir(x)
+          ? createListTool()
           : tool === "glob"
-            ? bound.search.glob({
-                ...request,
-                includeIgnored: false,
-                onPath: () => undefined,
-              })
-            : bound.search.grep({
-                ...request,
-                target: x,
-                fileOnly: false,
-                before: 0,
-                after: 0,
-                ignoreCase: false,
-                firstMatchPerFile: false,
-                onMatch: () => undefined,
-              }),
+            ? createGlobTool()
+            : createGrepTool();
+      await expect(
+        impl.execute(
+          {
+            path: x,
+            ...(tool !== "list" && {
+              pattern: tool === "glob" ? "**" : "match",
+            }),
+          },
+          { ...createFileTestContext(root), environment: bound },
+        ),
       ).rejects.toThrow(/changed/iu);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
+it.each(["constraint", "os", undefined])(
+  "S2 distinguishes Windows credential alias constraints from unrelated OS denial (%s)",
+  async (origin) => {
+    const denied = Object.assign(new Error("unverified drive transition"), {
+      code: "EACCES",
+      origin,
+    });
+    const home = "C:\\acct";
+    const credential = home + "\\.docker\\config.json";
+    const dest = "D:\\moved\\config.json";
+    const env = createTestEnvironment({
+      workdir: "C:\\w1",
+      fs: {
+        ...localFiles,
+        id: "ssh",
+        paths: { home, platform: "win32", caseSensitive: false },
+        sensitiveLocations: () => ({}),
+        targetPath: (path) =>
+          path === credential ? Promise.reject(denied) : Promise.resolve(path),
+        stat: vi
+          .fn()
+          .mockImplementation((path: string) =>
+            path === credential
+              ? Promise.reject(denied)
+              : Promise.resolve({
+                  isFile: () => true,
+                  isDirectory: () => false,
+                  version: ["1", "2", "0", "0", "0"],
+                }),
+          ),
+      },
+    });
+    if (origin === "os") {
+      const facts = await inspectBoundary(env, [
+        { operation: "read", original: "D:\\ordinary.txt" },
+      ]);
+      expect(facts.operations[0].sensitive).toEqual([]);
+      return;
+    }
+    await expect(
+      inspectBoundary(env, [{ operation: "read", original: dest }]),
+    ).rejects.toBe(denied);
+    await expect(searchFilter(env, "D:\\moved", "content")).rejects.toBe(
+      denied,
+    );
+  },
+);
+
+it.each(["list", "glob"])(
+  "S2 refuses a file replaced by a directory before local %s",
+  async (name) => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "s2-shape-")),
+    );
+    try {
+      const x = path.join(root, "x");
+      await fs.writeFile(x, "text");
+      const env = createTestEnvironment({ workdir: root });
+      const file = await inspectFileAccess(env, x, "tree", false);
+      if (!file) throw new Error("Missing approval");
+      const bound = authorizedFiles(env, file, false);
+      await fs.rename(x, x + ".old");
+      await fs.mkdir(x);
+      await fs.writeFile(path.join(x, "wrong"), "new");
+      const tool = name === "list" ? createListTool() : createGlobTool();
+      await expect(
+        tool.execute(
+          { path: x, ...(name === "glob" && { pattern: "**" }) },
+          { ...createFileTestContext(root), environment: bound },
+        ),
+      ).rejects.toThrow(/changed|directory/iu);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
+it.each(["glob", "grep"])(
+  "S2 local %s declares name exclusions even with visible hits",
+  async (name) => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "s2-scope-")),
+    );
+    try {
+      await fs.mkdir(path.join(root, "foo", ".ohbaby"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "foo", ".ohbaby", "hidden"),
+        "match sensitive",
+      );
+      await fs.writeFile(path.join(root, "visible"), "match");
+      const env = createTestEnvironment({
+        workdir: root,
+        searchScope: { root, fsId: "local", exclude: [] },
+      });
+      const tool = name === "grep" ? createGrepTool() : createGlobTool();
+      const result = await tool.execute(
+        { path: root, pattern: name === "grep" ? "match" : "**" },
+        { ...createFileTestContext(root), environment: env },
+      );
+      expect(result.output).toContain("visible");
+      expect(result.output).not.toMatch(/hidden|sensitive/u);
+      expect(result.output).toContain("excludes protected names");
+      expect(result.metadata?.scanComplete).toBe(true);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { remoteFailure } from "./diagnostics.js";
 import {
+  ExecError,
   validateHello,
   encodeFrame,
   FrameDecoder,
@@ -168,4 +170,16 @@ it("keeps the workspace available without using an ambiguous scratch root", () =
     expect(validateHello({ ...info, ohbabyHome: value }, target)).toEqual(info);
   }
   expect(() => validateHello({ ...info, ohbabyHome: 123 }, target)).toThrow();
+});
+
+it("S2 describes changed read targets without suggesting an edit", () => {
+  const changed = new ExecError("VERSION_CONFLICT", "private", true);
+  for (const name of ["read", "view_image", "list", "glob", "grep"]) {
+    const message = remoteFailure(changed, "w1", name, "execution");
+    expect(message).toContain("remote target changed");
+    expect(message).not.toMatch(/private|editing/u);
+  }
+  expect(remoteFailure(changed, "w1", "edit", "execution")).toContain(
+    "before editing",
+  );
 });

@@ -117,7 +117,7 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
               : "") +
             (restricted
               ? "\nRestricted search scope."
-              : !matches.length &&
+              : (!matches.length || environment.searchScope) &&
                   environment.fs.id === "local" &&
                   filter.excludeNames.length
                 ? "\nSearch scope excludes protected names."

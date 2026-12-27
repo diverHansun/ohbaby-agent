@@ -304,7 +304,7 @@ export function assertOpenedIdentity(
     expected &&
     (stats.dev !== BigInt(expected.dev) || stats.ino !== BigInt(expected.ino))
   )
-    throw new Error("Session output file changed before it could be opened");
+    throw new Error("File changed before it could be opened");
 }
 
 async function openRegularFile(

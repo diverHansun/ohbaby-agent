@@ -33,7 +33,7 @@ export interface ExecutionBoundary {
   readonly scopeKey?: string;
   assertCurrent?(): void;
   readonly workdir: string;
-  containsTrustedPath?(absolutePath: string): boolean;
+  containsTrustedPath?(absolutePath: string, original?: string): boolean;
   expectedReadIdentity?(resolvedPath: string): { dev: number; ino: number };
   resolvePath(inputPath: string): string;
   resolvePathForExisting(inputPath: string): Promise<string>;
