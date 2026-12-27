@@ -20,7 +20,7 @@ const STOP_WAIT_MS = 1_200;
 const CLOSE_WAIT_MS = 5_000;
 
 type Client = Pick<ExecClient, "request"> & {
-  readonly info: Pick<ExecClient["info"], "shellPath">;
+  readonly info: Pick<ExecClient["info"], "shellPath" | "platform">;
 };
 
 type Binding = Pick<
@@ -50,6 +50,7 @@ export function remoteProcess(
       return result.code === 0;
     },
     searchPath: async (): Promise<string | undefined> => {
+      if (client.info.platform === "win32") return undefined;
       try {
         const { code, stdout, stderr } = await readMetadata(client, binding, {
           cwd: binding.root,
