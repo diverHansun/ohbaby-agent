@@ -166,7 +166,14 @@ export interface WorkspaceFiles {
   /** Lock identity only. Never open a file by this key. */
   resourcePath(path: string): Promise<string>;
   stat(path: string, options?: { noFollow?: boolean }): Promise<FileInfo>;
-  mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
+  mkdir(
+    path: string,
+    options?: {
+      recursive?: boolean;
+      signal?: AbortSignal;
+      progress?: RemoteWriteProgress;
+    },
+  ): Promise<void>;
   readdir(path: string, limit?: number): Promise<DirectoryEntry[]>;
   digest?(
     path: string,
@@ -230,6 +237,8 @@ export interface ProcessEvents {
 }
 export interface ProcessHandle {
   readonly local?: LocalProcessIdentity;
+  /** The remote output pipes can close before the final cleanup receipt. */
+  readonly outputComplete?: boolean;
   observe(events: ProcessEvents): void;
   /** Request output shutdown. The observer must still receive close eventually. */
   closeOutput(): void;

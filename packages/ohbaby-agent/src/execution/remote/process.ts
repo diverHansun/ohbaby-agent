@@ -199,6 +199,9 @@ function spawn(
   }
 
   return {
+    get outputComplete(): boolean | undefined {
+      return discardOutput ? false : outputComplete;
+    },
     observe(events): void {
       if (observer) throw new Error("Process already has an observer");
       for (const key of [

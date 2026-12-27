@@ -1,7 +1,11 @@
 import { ExecError } from "../../execution/remote/protocol.js";
-import { remoteFailure } from "../../execution/remote/diagnostics.js";
+import {
+  remoteFailure,
+  WriteVerificationError,
+} from "../../execution/remote/diagnostics.js";
 import { SshLoginError } from "../../execution/ssh/identity.js";
 import {
+  NoSshWorkspace,
   selectTarget,
   SshDisconnected,
   TargetBinding,
@@ -28,6 +32,7 @@ import {
 } from "../../sandbox/authorized-files.js";
 import { pathKey, resolveToolPath } from "../../utils/path-canonicalize.js";
 import { cancelledAfterToolReturn, guardToolOutput } from "./output-guard.js";
+import { projectToolMetadataForModel } from "../context/tool-metadata-projection.js";
 import { CallDelivery, ToolDeliveryError } from "./delivery.js";
 import { RunCleanupTracker, type ToolCleanupState } from "./run-cleanup.js";
 import {
@@ -121,6 +126,9 @@ interface PreparedCall extends ScheduledCall {
   // Owned by the original call, including any admission restarts.
   approvedReview?: { key: string; round: number; policy: PolicyResult };
   shellPreparation?: BashPreparation;
+  foreground?: () =>
+    | Pick<ToolExecutionResult, "output" | "metadata">
+    | undefined;
 }
 
 interface ToolPermissionContext {
@@ -254,7 +262,7 @@ function executionFailure(
   error: unknown,
   stage: "preflight" | "execution",
   write?: ReturnType<typeof writeFacts>,
-): Pick<ToolCallResult, "error" | "metadata"> {
+): Pick<ToolCallResult, "error" | "metadata" | "output"> {
   const { environment: env } = prepared.request;
   const remote = prepared.target && env?.workspace && env.fs.id !== "local";
   const cause =
@@ -280,11 +288,29 @@ function executionFailure(
             ? " stopped before execution."
             : " stopped during execution.")
         : remoteFailure(cause, env.workspace, prepared.tool.name, stage);
-    return diagnostic(
+    // The model's error envelope already includes output. Keep the verification
+    // instructions in one place for both the live result and persisted history.
+    const verify =
+      prepared.call.params.verify_write !== undefined &&
+      trustedToolAdmission(prepared.tool)?.fileOpKind === "read";
+    const result = diagnostic(
       env.workspace,
-      write ? message + " " + write.output : message,
+      write && !write.metadata.outcomeUnknown
+        ? message + " " + write.output
+        : message,
       write?.metadata ?? hostResultMetadata(prepared, undefined, false),
     );
+    if (verify)
+      return {
+        ...result,
+        output:
+          error instanceof WriteVerificationError
+            ? error.message
+            : "Current contents could not be verified. Do not replay the write.",
+      };
+    if (write?.metadata.outcomeUnknown === true)
+      return { ...result, output: write.output };
+    return result;
   }
   const metadata =
     isRecord(error) && isRecord(error.metadata)
@@ -703,7 +729,7 @@ export function createToolScheduler(
     call: ToolCall,
     message = "Tool call was cancelled",
     knownResult?: ToolCallResult,
-    write?: ReturnType<typeof writeFacts>,
+    facts?: Pick<ToolCallResult, "output" | "metadata">,
   ): ToolCallResult {
     const reason: unknown = controllers.get(identity(call))?.signal.reason;
     if (reason instanceof TargetRevoked) {
@@ -725,7 +751,7 @@ export function createToolScheduler(
     }
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
-      ...(write ?? (knownResult && cancelledAfterToolReturn(knownResult))),
+      ...(facts ?? (knownResult && cancelledAfterToolReturn(knownResult))),
       error: createError("CancelledError", message),
     });
   }
@@ -912,6 +938,14 @@ export function createToolScheduler(
           fileHistory:
             environment?.fs.id === "local" ? options.fileHistory : undefined,
           canManageBackgroundShellJobs: prepared.canManageBackgroundShellJobs,
+          onForeground:
+            admission?.bashBackground &&
+            environment?.workspace &&
+            environment.fs.id !== "local"
+              ? (read): void => {
+                  prepared.foreground = read;
+                }
+              : undefined,
           detachCleanupOwnership:
             toolOwnsCleanup && admission.bashBackground
               ? (): void => {
@@ -1270,13 +1304,20 @@ export function createToolScheduler(
     let resourceLease: ResourceLease | undefined;
     let invoked = false;
     let environment: ToolExecutionEnvironment | undefined;
-    const cancelExecution = (known?: ToolCallResult): ToolCallResult =>
-      makeCancelledResult(
-        call,
-        undefined,
-        known,
-        writeFacts(prepared, environment),
-      );
+    const cancelExecution = (known?: ToolCallResult): ToolCallResult => {
+      const foreground = !known && prepared.foreground?.();
+      const facts = foreground
+        ? {
+            output: foreground.output,
+            metadata: hostResultMetadata(
+              prepared,
+              projectToolMetadataForModel("bash", foreground.metadata),
+              false,
+            ),
+          }
+        : writeFacts(prepared, environment);
+      return makeCancelledResult(call, undefined, known, facts);
+    };
     try {
       environment = executionEnvironmentFor(prepared);
       let params = executionParamsFor(prepared);
@@ -1816,13 +1857,13 @@ export function createToolScheduler(
             : undefined;
       const failure = diagnostic(
         selectedId,
-        error instanceof SshDisconnected
+        error instanceof SshDisconnected || error instanceof NoSshWorkspace
           ? error.message
           : error instanceof SshLoginError
             ? error.publicMessage
             : selectedId
               ? remoteFailure(error, selectedId, request.toolName, "workspace")
-              : "No valid SSH workspace is available.\nSelect a workspace on the original device. The requested operation did not run.",
+              : "The requested workspace is unavailable.\nCheck the workspace selection. The requested operation did not run.",
         sshCode ? { sshCode } : undefined,
       );
       return { result: makeResult(call, "error", failure) };

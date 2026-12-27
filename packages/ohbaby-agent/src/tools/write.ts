@@ -63,10 +63,9 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         const missing = environment.approvedWrite?.missingParents;
         let directoriesCreated = false;
         if (!dryRun && (!missing || missing.length)) {
-          await ensureWritableParent(environment, inputPath);
+          await ensureWritableParent(environment, inputPath, context.signal);
           directoriesCreated = !!missing?.length;
-          if (directoriesCreated && environment.approvedWrite)
-            environment.approvedWrite.progress.parents = "created";
+          context.signal.throwIfAborted();
         }
         try {
           if (directoriesCreated) await environment.approvedWrite?.check();

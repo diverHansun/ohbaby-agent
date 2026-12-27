@@ -334,6 +334,8 @@ export class ExecClient {
       if (p.frame) {
         const frame = p.frame;
         p.frame = undefined;
+        if (p.op === "fs.mkdir" && p.options.writeProgress)
+          p.options.writeProgress.parents = "creating";
         if (!p.upload && p.size !== undefined) {
           p.sentBytes = p.size;
           if (p.options.writeProgress)
@@ -470,6 +472,8 @@ export class ExecClient {
     }
     // Cancellation can win the scheduler race before promise continuations run.
     // Publish only a validated final receipt, never a progress acknowledgement.
+    if (p.op === "fs.mkdir" && p.options.writeProgress && msg.type === "result")
+      p.options.writeProgress.parents = "created";
     if (p.size !== undefined && p.options.writeProgress) {
       p.options.writeProgress.status =
         msg.type === "result" ? "committed" : "rejected";

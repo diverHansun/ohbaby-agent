@@ -88,7 +88,8 @@ it("B3 creates the target's Windows parent and propagates a denied query", async
       },
     },
   });
-  await ensureWritableParent(env, "one/two/report");
+  const signal = new AbortController().signal;
+  await ensureWritableParent(env, "one/two/report", signal);
   expect(dirs).toEqual(["D:\\Repo\\one\\two"]);
   const denied = Object.assign(new Error("permission denied"), {
     code: "EACCES",
@@ -97,6 +98,7 @@ it("B3 creates the target's Windows parent and propagates a denied query", async
     ensureWritableParent(
       { ...env, resolvePathForWrite: () => Promise.reject(denied) },
       "file",
+      signal,
     ),
   ).rejects.toBe(denied);
   expect(dirs).toHaveLength(1);

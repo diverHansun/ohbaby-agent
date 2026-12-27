@@ -1,4 +1,5 @@
 import { ExecError } from "../execution/remote/protocol.js";
+import { WriteVerificationError } from "../execution/remote/diagnostics.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { ToolExecutionContext } from "../core/tool-scheduler/types.js";
 import type {
@@ -171,17 +172,34 @@ export async function verifyRemoteWrite(
       "Cannot verify this write for the selected workspace and path. Check the original file. Do not replay the write.",
     );
   env.assertCurrent?.();
-  if (row.status === "committed")
-    return "The original write was confirmed committed. Current contents were not checked. Do not replay the write.";
-  if (row.status === "verified")
-    return "The contents were previously verified to match. Current contents were not checked. The original write outcome remains unknown.";
-  const stat = await env.fs.stat(filePath, { noFollow: true });
+  const original =
+    row.status === "committed"
+      ? "The original write was confirmed committed."
+      : row.status === "verified"
+        ? "The contents were previously verified to match. The original write outcome remains unknown."
+        : "The original write outcome remains unknown.";
+  const stat = await env.fs
+    .stat(filePath, { noFollow: true })
+    .catch((error: unknown) => {
+      if (!(error instanceof ExecError)) throw error;
+      if (error.code === "ENOENT") return undefined;
+      env.assertCurrent?.();
+      throw new WriteVerificationError(error, original);
+    });
+  context.signal.throwIfAborted();
+  env.assertCurrent?.();
+  if (!stat || row.status !== "pending") {
+    const current = stat
+      ? "Current contents were not checked."
+      : "The original path does not exist now. Current contents cannot be verified.";
+    return original + " " + current + " Do not replay the write.";
+  }
   if (
     !stat.isFile() ||
     stat.size !== row.size_bytes ||
     (await env.fs.digest(filePath, stat.version, context.signal)) !== row.sha256
   )
-    return "Current contents differ. Original write outcome remains unknown.";
+    return "Current contents differ. Original write outcome remains unknown. Do not replay the write.";
   await runWriteTransaction(db, (tx) => {
     context.signal.throwIfAborted();
     env.assertCurrent?.();
@@ -189,5 +207,5 @@ export async function verifyRemoteWrite(
       "UPDATE remote_write SET status='verified', verified_version=? WHERE id=? AND status='pending'",
     ).run(JSON.stringify(stat.version), id);
   });
-  return "Verified current contents match exactly. Original write outcome remains unknown.";
+  return "Verified current contents match exactly. Original write outcome remains unknown. Do not replay the write.";
 }

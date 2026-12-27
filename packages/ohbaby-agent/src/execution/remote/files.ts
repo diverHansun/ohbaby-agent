@@ -357,9 +357,14 @@ export function remoteFiles(
       };
     },
     async mkdir(path, options): Promise<void> {
-      await request("fs.mkdir", path, {
-        recursive: options?.recursive ?? false,
-      });
+      await request(
+        "fs.mkdir",
+        path,
+        {
+          recursive: options?.recursive ?? false,
+        },
+        { signal: options?.signal, writeProgress: options?.progress },
+      );
     },
     async readdir(path, limit = Infinity): Promise<DirectoryEntry[]> {
       const entries: DirectoryEntry[] = [];

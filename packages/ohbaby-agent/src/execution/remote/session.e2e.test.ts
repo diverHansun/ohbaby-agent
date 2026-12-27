@@ -34,6 +34,7 @@ import {
   readRemoteWorkspace,
 } from "../../services/session/remote-workspace.js";
 import { getGlobalSession } from "../../services/session/global-query.js";
+import { pendingRemoteWrites } from "../../services/remote-writes.js";
 import { SshLoginError, connections } from "../ssh/index.js";
 import { ExecError } from "./client.js";
 import { PipeFixture } from "./pipe.test-utils.js";
@@ -86,7 +87,9 @@ it("routes persistent-session reads through the executor, pinning only this turn
   }
   const requests: InterfaceProviderRequest[] = [];
   const denialId = crypto.randomUUID();
+  const writeId = crypto.randomUUID();
   const live = new Set<string>();
+  const writeOutputs = new Set<string>();
   const sessionId = "remote_test_session";
   let resume!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -125,20 +128,24 @@ it("routes persistent-session reads through the executor, pinning only this turn
               if (request.purpose === "agent-step") {
                 requests.push(request);
                 if (requests.length === 1) await gate;
-                if ([1, 3, 5].includes(requests.length)) {
+                if ([1, 3, 5, 7].includes(requests.length)) {
+                  const writing = requests.length === 7;
                   yield {
                     finishReason: "tool_calls",
                     toolCallDeltas: [
                       {
                         index: 0,
-                        id:
-                          requests.length === 5
+                        id: writing
+                          ? writeId
+                          : requests.length === 5
                             ? denialId
                             : crypto.randomUUID(),
-                        name: "read",
-                        argumentsDelta: JSON.stringify({
-                          file_path: "value.txt",
-                        }),
+                        name: writing ? "write" : "read",
+                        argumentsDelta: JSON.stringify(
+                          writing
+                            ? { file_path: "pending.txt", content: "fixture" }
+                            : { file_path: "value.txt" },
+                        ),
                       },
                     ],
                   };
@@ -158,9 +165,12 @@ it("routes persistent-session reads through the executor, pinning only this turn
   const unsubscribe = backend.subscribeEvents((event) => {
     if (event.type === "session.changed")
       for (const part of event.messages?.flatMap((message) => message.parts) ??
-        [])
-        if (part.type === "tool-result" && part.result.callId === denialId)
-          live.add(part.result.error ?? "");
+        []) {
+        if (part.type !== "tool-result") continue;
+        if (part.result.callId === denialId) live.add(part.result.error ?? "");
+        if (part.result.callId === writeId)
+          writeOutputs.add(part.result.output);
+      }
     if (event.type === "session.updated" && event.session.id === sessionId)
       updates.push(event.session.remoteWorkspace?.directories[0]?.id);
     if (event.type === "session.changed" && event.session?.id === sessionId) {
@@ -323,6 +333,37 @@ it("routes persistent-session reads through the executor, pinning only this turn
     expect(JSON.stringify({ model, history })).not.toMatch(
       /SECRET|__hostErrorSummary/,
     );
+    // Inject a lost receipt here. C3 separately verifies the real disk commit.
+    let writes = 0;
+    vi.spyOn(client, "request").mockImplementation((op, params, options) => {
+      if (op !== "fs.writeAtomic") return original(op, params, options);
+      writes++;
+      return Promise.reject(
+        new ExecError("DISCONNECTED", "SECRET", true, true),
+      );
+    });
+    const write = await backend.submitPromptAccepted("Write once.", {
+      sessionId,
+    });
+    await backend.waitForPrompt(write.promptId);
+    expect(writes).toBe(1);
+    const [row] = pendingRemoteWrites(sessionId);
+    const updated = await backend.getSessionHistory?.({ sessionId });
+    const written = updated?.messages
+      .flatMap((m) => m.parts)
+      .filter((p) => p.type === "tool-result" && p.result.callId === writeId);
+    expect(written).toHaveLength(1);
+    const saved = written?.[0];
+    if (saved?.type !== "tool-result") throw new Error("Missing write result");
+    expect(saved.result.output).toContain(row.id);
+    expect(saved.result.output).toContain("Do not replay");
+    expect(saved.result.error).not.toContain(row.id);
+    expect(writeOutputs).toEqual(new Set([saved.result.output]));
+    const next = requests[7]?.messages.filter((m) => m.role === "tool").at(-1);
+    expect(next).toMatchObject({ callId: writeId, isError: true });
+    expect(JSON.stringify(next).split(row.id)).toHaveLength(2);
+    expect(JSON.stringify(next)).toContain("Do not replay");
+    expect(JSON.stringify({ saved, next })).not.toContain("SECRET");
   } finally {
     unsubscribe();
     resume();

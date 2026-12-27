@@ -83,9 +83,11 @@ export function createReadTool(
           min: 1,
         });
         const environment = requireEnvironment(context);
-        const resolvedPath =
-          await environment.resolvePathForExisting(inputPath);
         if (params.verify_write !== undefined) {
+          // Recheck the approved target even when its final component has gone.
+          const resolvedPath = environment.resolvePath(
+            await environment.fs.targetPath(inputPath),
+          );
           const output = await verifyRemoteWrite(
             context,
             environment,
@@ -94,6 +96,8 @@ export function createReadTool(
           );
           return { output, metadata: { path: resolvedPath } };
         }
+        const resolvedPath =
+          await environment.resolvePathForExisting(inputPath);
         const page = await environment.fs.readPage({
           filePath: resolvedPath,
           expectedDeviceInode: environment.expectedReadIdentity?.(resolvedPath),

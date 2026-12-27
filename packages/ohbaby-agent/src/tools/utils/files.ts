@@ -17,14 +17,16 @@ export function isProbablyBinary(buffer: Buffer): boolean {
 export async function ensureWritableParent(
   environment: ToolExecutionEnvironment,
   inputPath: string,
+  signal: AbortSignal,
 ): Promise<void> {
   const path = pathFor(environment.fs.paths);
   try {
     const resolvedTarget = await environment.resolvePathForWrite(inputPath);
-    if (environment.approvedWrite?.missingParents.length)
-      environment.approvedWrite.progress.parents = "creating";
+    signal.throwIfAborted();
     await environment.fs.mkdir(path.dirname(resolvedTarget), {
       recursive: true,
+      signal,
+      progress: environment.approvedWrite?.progress,
     });
     return;
   } catch (error) {
@@ -34,7 +36,7 @@ export async function ensureWritableParent(
   }
 
   const parent = path.dirname(inputPath);
-  await ensureWritableDirectory(environment, parent);
+  await ensureWritableDirectory(environment, parent, signal);
 }
 
 function isNodeErrorCode(error: unknown, code: string): boolean {
@@ -49,7 +51,9 @@ function isNodeErrorCode(error: unknown, code: string): boolean {
 async function ensureWritableDirectory(
   environment: ToolExecutionEnvironment,
   inputPath: string,
+  signal: AbortSignal,
 ): Promise<void> {
+  signal.throwIfAborted();
   const path = pathFor(environment.fs.paths);
   if (
     inputPath === "." ||
@@ -64,11 +68,15 @@ async function ensureWritableDirectory(
     resolved = await environment.resolvePathForWrite(inputPath);
   } catch (error) {
     if (!isNodeErrorCode(error, "ENOENT")) throw error;
-    await ensureWritableDirectory(environment, path.dirname(inputPath));
+    await ensureWritableDirectory(environment, path.dirname(inputPath), signal);
+    signal.throwIfAborted();
     resolved = await environment.resolvePathForWrite(inputPath);
   }
 
-  await environment.fs.mkdir(resolved).catch((error: unknown) => {
-    if (!isNodeErrorCode(error, "EEXIST")) throw error;
-  });
+  signal.throwIfAborted();
+  await environment.fs
+    .mkdir(resolved, { signal, progress: environment.approvedWrite?.progress })
+    .catch((error: unknown) => {
+      if (!isNodeErrorCode(error, "EEXIST")) throw error;
+    });
 }

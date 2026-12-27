@@ -45,6 +45,7 @@ import {
 import { DIFF_INPUT_MAX_BYTES } from "../../tools/utils/mutation-budgets.js";
 import { TargetBinding } from "../targets.js";
 import { currentRoots } from "../../sandbox/facts.js";
+import { TOOL_OUTPUT_MAX_BYTES } from "../../utils/truncate.js";
 
 let execParams: Record<string, unknown> | undefined;
 let client: ExecClient;
@@ -194,6 +195,34 @@ it("A1 binds real reads per invocation without switching the host or inspecting 
   ).toBe("local");
   expect(acquired).toEqual(["pi", "test"]);
   expect(calls).toEqual([]);
+});
+it("S1 distinguishes an unavailable selection from an empty SSH workspace list", async () => {
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+    ssh: () => ({ disconnected: false }),
+  });
+  const result = await execute("removed", "read", {
+    ...note,
+    workspace: "SECRET-removed",
+  });
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain("requested workspace is unavailable");
+  expect(JSON.stringify(result)).not.toMatch(/SECRET|No valid SSH/);
+  expect(acquired).toEqual([]);
+  expect(calls).toEqual([]);
+  expect((await execute("default", "read", note)).output).toBe("1: pi");
+  const unpinned = createToolHost(host, {
+    list: () => selected,
+    ssh: () => ({ disconnected: false }),
+  });
+  const choose = await unpinned.execute("unpinned", "read", note);
+  expect(choose.error?.message).toContain("Select a workspace");
+  expect(choose.metadata?.sshCode).toBeUndefined();
+  selected = [];
+  const empty = await execute("empty", "read", note);
+  expect(empty.error?.message).toContain("Select a workspace");
+  expect(acquired).toEqual(["pi"]);
 });
 it("A1 leaves explicit host calls available while the turn default is offline", async () => {
   selected[1] = { ...selected[1], acquire: undefined };
@@ -525,6 +554,113 @@ it("B1 keeps file tools usable when the target has no interpreter", async () => 
   expect(calls).not.toContain("exec");
   expect((await execute("read", "read", note)).output).toBe("1: pi");
 });
+
+it.each([
+  ["before registration completes", 1, false],
+  ["before registration completes", 0, true],
+  ["during the foreground wait", 1, false],
+  ["after output closed", 0, true],
+  ["before exit", null, false],
+] as const)(
+  "S1 keeps foreground facts on cancellation %s (exit %s, EOF %s)",
+  async (phase, exitCode, eof) => {
+    const { scheduler, request, manager, registry, store } = createToolHost(
+      host,
+      {
+        defaultId: "pi",
+        list: () => selected,
+      },
+    );
+    manager.state.setLevel("full-access");
+    const wait = vi.spyOn(registry, "waitForForeground");
+    const stop = new AbortController();
+    const receipt = deferred();
+    const settled = vi.fn().mockResolvedValue(undefined);
+    const output = eof
+      ? "begin" + "界".repeat(85000) + "known output"
+      : "known output";
+    fault = async (_op, _params, options): Promise<never> => {
+      options?.onEvent?.("stdout", {
+        base64: Buffer.from(output).toString("base64"),
+      });
+      if (exitCode !== null)
+        options?.onEvent?.("exit", { exitCode, signal: null });
+      if (eof) options?.onEvent?.("outputClosed", { outputComplete: true });
+      if (phase === "before registration completes") stop.abort();
+      await receipt.promise;
+      throw new ExecError("DISCONNECTED", "SECRET", true, true);
+    };
+    const input = { command: "pwd", auto_background: false };
+    const pending = scheduler.executeBatch({
+      calls: [{ ...request("stop-bash", "bash", input), signal: stop.signal }],
+      observer: {
+        onCallState: vi.fn().mockResolvedValue(undefined),
+        onCallSettled: settled,
+      },
+    });
+    if (phase !== "before registration completes") {
+      await expect.poll(() => wait.mock.calls.length).toBe(1);
+      stop.abort();
+    }
+    const [result] = await pending;
+    const delivered = JSON.stringify(result);
+    receipt.resolve();
+    await expect.poll(() => leases).toBe(0);
+    expect(result.status).toBe("cancelled");
+    expect(result.output).toContain("known output");
+    expect(result.output).not.toContain("already returned");
+    expect(result.metadata?.exitCode ?? null).toBe(exitCode);
+    const complete = eof
+      ? true
+      : phase === "before registration completes"
+        ? false
+        : null;
+    expect(result.metadata?.outputComplete).toBe(complete);
+    expect(result.output).toContain(
+      complete === null
+        ? "output completeness unconfirmed"
+        : complete
+          ? "output complete"
+          : "output incomplete",
+    );
+    expect(result.metadata?.command).toBeUndefined();
+    expect(result.metadata?.cwd).toBeUndefined();
+    expect(result.output).toContain("cleanup");
+    if (exitCode !== null)
+      expect(result.output).toContain("exit " + String(exitCode));
+    else expect(result.output).toContain("exit unknown");
+    const state = resultToToolState(result, input);
+    const model = toolResultContent({
+      id: "part",
+      sessionId: "host",
+      messageId: "msg",
+      orderIndex: 0,
+      type: "tool",
+      tool: "bash",
+      callId: result.callId,
+      state,
+    });
+    expect(model).toContain("known output");
+    expect(model).toContain("Tool execution aborted by user");
+    if (exitCode === 1) expect(model).toContain("Exit code: 1");
+    if (eof) {
+      expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(
+        TOOL_OUTPUT_MAX_BYTES,
+      );
+      expect(Buffer.byteLength(model)).toBeLessThanOrEqual(
+        TOOL_OUTPUT_MAX_BYTES,
+      );
+      expect(model).toContain("begin");
+      expect(result.metadata?.truncated).toBe(true);
+    }
+    expect(JSON.stringify(result)).toBe(delivered);
+    expect(settled).toHaveBeenCalledOnce();
+    expect(store.get(String(result.metadata?.jobId))).toMatchObject({
+      exitCode,
+    });
+    expect(calls.filter((op) => op === "exec")).toHaveLength(1);
+  },
+);
 
 it.each(["unsent", "unknown", "exited", "failed"])(
   "B2 projects one original tool message after %s",
@@ -1006,12 +1142,31 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
     content,
   });
   expect(result.status).toBe("error");
-  expect(result.error?.message).toContain("Outcome unknown");
+  expect(result.output).toContain("Outcome unknown");
+  expect(result.output).toContain("Do not replay");
+  expect(result.error?.message).not.toContain("Outcome unknown");
   expect(await readFile(join(root, "note.txt"), "utf8")).toBe(content);
   closeDatabase();
   const db = initDatabase({ dbPath });
   expect(remoteWriteSummary(db, "host")).toEqual({ retained: 1, pending: 1 });
   const [row] = pendingRemoteWrites("host");
+  expect(result.output).toContain(row.id);
+  expect(result.error?.message).not.toContain(row.id);
+  const state = resultToToolState(result, note);
+  if (state.status !== "error") throw new Error("Expected failed write");
+  expect(state.output).toBe(result.output);
+  const model = toolResultContent({
+    id: "part",
+    sessionId: "host",
+    messageId: "msg",
+    orderIndex: 0,
+    type: "tool",
+    tool: "write",
+    callId: result.callId,
+    state,
+  });
+  expect(model.split(row.id)).toHaveLength(2);
+  expect(model).toContain("Do not replay");
   const reminder = createEnvironmentReminderProvider();
   const context = {
     sessionId: "host",
@@ -1082,6 +1237,17 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
   });
   expect(skipped.status).toBe("error");
   expect(calls.filter((op) => op === "fs.read")).toHaveLength(reads);
+  await rename(join(root, "note.txt"), join(root, "moved.txt"));
+  const absent = await execute("absent", "read", {
+    ...verify,
+    workspace: "pi",
+  });
+  expect(absent.output).toContain("original path does not exist");
+  expect(absent.output).toContain("outcome remains unknown");
+  expect(absent.output).toContain("Do not replay");
+  expect(pendingRemoteWrites("host")).toHaveLength(1);
+  expect(calls.filter((op) => op === "fs.read")).toHaveLength(reads);
+  await rename(join(root, "moved.txt"), join(root, "note.txt"));
   await writeFile(join(root, "note.txt"), "?" + content.slice(1));
   const mismatch = await execute("wrong-bytes", "read", {
     ...verify,
@@ -1236,6 +1402,80 @@ it.each([
         );
         expect(check.status, check.error?.message).toBe("success");
         expect(check.output).toContain("committed");
+        await rename(join(root, input.file_path), join(root, "moved.txt"));
+        const verify = {
+          workspace: "pi",
+          file_path: input.file_path,
+          verify_write: row.id,
+        };
+        const missing = await scheduler.execute(
+          request("missing", "read", verify),
+        );
+        expect(missing.output).toContain("committed");
+        expect(missing.output).toContain("original path does not exist");
+        expect(missing.output).toContain("Do not replay");
+        const moved = await scheduler.execute(
+          request("moved", "read", { ...verify, file_path: "moved.txt" }),
+        );
+        expect(moved.status).toBe("error");
+        expect(moved.error?.message).toContain("Do not replay");
+        expect(moved.error?.message).not.toContain("committed");
+        const differentSession = await scheduler.execute(
+          request("another-session", "read", verify, "other"),
+        );
+        expect(differentSession.error?.message).toContain("Cannot verify");
+        expect(differentSession.error?.message).not.toContain("committed");
+        const plain = await scheduler.execute(
+          request("plain", "read", { file_path: input.file_path }),
+        );
+        expect(plain.error?.message).toContain("ENOENT");
+        expect(remoteWriteSummary(db, "host")).toEqual({
+          retained: 1,
+          pending: 0,
+        });
+        let checking = false;
+        const retry = createToolHost(host, targets, {
+          onExecutionFact(fact) {
+            if (fact.phase === "started") checking = true;
+          },
+        });
+        let denyPreflight = false;
+        vi.spyOn(client, "request").mockImplementation(
+          (op, params, options) => {
+            calls.push(op);
+            if (
+              denyPreflight
+                ? op === "fs.path" && params.path !== root
+                : op === "fs.stat" && checking
+            )
+              return Promise.reject(
+                new ExecError(
+                  "EACCES",
+                  "SECRET",
+                  true,
+                  false,
+                  undefined,
+                  undefined,
+                  undefined,
+                  "os",
+                ),
+              );
+            return original(op, params, options);
+          },
+        );
+        const denied = await retry.execute("denied", "read", verify);
+        expect(denied.status).toBe("error");
+        expect(denied.error?.message).toContain("EACCES");
+        expect(denied.output).toContain("confirmed committed");
+        expect(denied.output).toContain("Do not replay");
+        expect(JSON.stringify(denied)).not.toMatch(/SECRET|does not exist/);
+        denyPreflight = true;
+        const preflight = await retry.execute("denied-before", "read", verify);
+        expect(preflight.status).toBe("error");
+        expect(preflight.output).toContain("Do not replay");
+        expect(JSON.stringify(preflight)).not.toMatch(
+          /SECRET|confirmed committed/,
+        );
         expect(calls).not.toContain("fs.read");
       } else {
         expect(reminder?.text).toContain("Unconfirmed remote write " + row.id);
@@ -1249,6 +1489,63 @@ it.each([
   },
 );
 
+it.each(["cancel", "timeout"])(
+  "S1 prevents mkdir after %s during write path resolution",
+  async (phase) => {
+    let started = false;
+    const { scheduler, request } = createToolHost(
+      host,
+      {
+        defaultId: "pi",
+        list: () => selected,
+      },
+      {
+        onExecutionFact(fact) {
+          if (fact.phase === "started") started = true;
+        },
+        config: {
+          timeout: { byTool: { write: phase === "timeout" ? 500 : 5000 } },
+        },
+      },
+    );
+    const stop = new AbortController();
+    const blocked = deferred();
+    const resume = deferred();
+    vi.spyOn(client, "request").mockImplementation(
+      async (op, params, options) => {
+        calls.push(op);
+        const pause =
+          started && op === "fs.path" && params.mode === "targetPath";
+        const reply = await original(op, params, options);
+        if (pause) {
+          blocked.resolve();
+          await resume.promise;
+        }
+        return reply;
+      },
+    );
+    const pending = scheduler.execute({
+      ...request("resolve", "write", {
+        file_path: "fresh/new.txt",
+        content: "x",
+      }),
+      signal: stop.signal,
+    });
+    await blocked.promise;
+    if (phase === "cancel") stop.abort();
+    const result = await pending;
+    resume.resolve();
+    await expect.poll(() => leases).toBe(0);
+    expect(result.error?.type).toBe(
+      phase === "cancel" ? "CancelledError" : "TimeoutError",
+    );
+    expect(result.output).toContain("not committed");
+    expect(result.output).not.toMatch(/directory|directories/i);
+    expect(calls).not.toContain("fs.mkdir");
+    expect(calls).not.toContain("fs.writeAtomic");
+    expect(await readdir(root)).toEqual(["note.txt"]);
+  },
+);
 it("S1 preserves the completed mkdir if the grant is revoked before the write", async () => {
   const { execute } = createToolHost(host, {
     defaultId: "pi",
@@ -1288,7 +1585,12 @@ it("S1 keeps directory uncertainty separate from a file write cancelled during m
     async (op, params, options) => {
       calls.push(op);
       if (op !== "fs.mkdir") return original(op, params, options);
+      // Simulate transport handoff without a final receipt.
+      if (!options?.writeProgress || !options.signal)
+        throw new Error("Missing mkdir controls");
+      options.writeProgress.parents = "creating";
       stop.abort();
+      expect(options.signal.aborted).toBe(true);
       await pending.promise;
       throw new ExecError("DISCONNECTED", "SECRET", true, true);
     },
