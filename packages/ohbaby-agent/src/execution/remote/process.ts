@@ -61,16 +61,18 @@ export function remoteProcess(
       // that the restricted probe would mask or that could launch a helper.
       // BSD printenv accepts just one name. Never return values in the facts.
       if (query.args[1] === "--show-toplevel") {
-        const keys = [
-          "GIT_CONFIG_COUNT",
-          "GIT_CONFIG_PARAMETERS",
-          "GIT_EXEC_PATH",
-          "GIT_CONFIG",
-        ];
+        const keys = Object.keys(command.env).filter(
+          (key) => command.env[key] === undefined,
+        );
         if (["diff", "log", "show", "commit"].includes(query.operation ?? ""))
           keys.push("GIT_EXTERNAL_DIFF");
         if (query.operation === "push")
-          keys.push("GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS");
+          keys.push(
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_ASKPASS",
+            "GIT_PROXY_COMMAND",
+          );
         const absent = await Promise.all(
           keys.map(async (key): Promise<boolean> => {
             const r = await readMetadata(client, binding, {

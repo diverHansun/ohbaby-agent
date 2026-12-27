@@ -99,6 +99,10 @@ export function gitMetadataCommand({
     GIT_TRACE_PACKET: undefined,
     GIT_TRACE_PACK_ACCESS: undefined,
     GIT_TRACE_REFS: undefined,
+    GIT_TRACE_CURL: undefined,
+    GIT_TRACE_SHALLOW: undefined,
+    GIT_TRACE_FSMONITOR: undefined,
+    GIT_TRACE_PACKFILE: undefined,
     GIT_EXEC_PATH: undefined,
   };
   for (const key of gitMetadataEnvironment)

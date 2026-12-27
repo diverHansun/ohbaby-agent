@@ -493,3 +493,31 @@ it("S3 does not exclude Git external execution when inherited settings or a subm
     await fs.rm(pathToRepo, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "S3 limits known runtime overrides to Git commands with hooks",
+  async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-runtime-"));
+    try {
+      const hook = path.join(root, "pre-commit");
+      const query = (): ReturnType<typeof preflightSandboxCommand> =>
+        preflightSandboxCommand({
+          command: "/usr/bin/git commit -m ok",
+          workdir: root,
+          shellKind: "bash",
+          readGit: ({ args }) =>
+            Promise.resolve(args[0] === "config" ? [] : [root]),
+        });
+      vi.stubEnv("NODE_OPTIONS", "--require=fixture");
+      expect((await query()).completeness).toBe("complete");
+      await fs.writeFile(hook, "#!/usr/bin/env node\n", { mode: 0o755 });
+      const result = await query();
+      expect(result.git?.[0].hooks).toContain(hook);
+      expect(result.completeness).toBe("incomplete");
+      expect(result.incompleteReasons.join(" ")).not.toContain("fixture");
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);

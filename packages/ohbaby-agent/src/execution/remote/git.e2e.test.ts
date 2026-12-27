@@ -187,3 +187,43 @@ it.skipIf(process.platform === "win32")(
   },
   30000,
 );
+
+it.skipIf(process.platform === "win32").each([
+  ["GIT_CONFIG_COUNT", "0", "status"],
+  ["GIT_TRACE2_EVENT", "0", "status"],
+  ["GIT_TRACE_CURL", "0", "push"],
+  ["GIT_PROXY_COMMAND", "fixture", "push"],
+])(
+  "S3 detects %s inherited only by the executor before Git metadata runs",
+  async (key, value, operation) => {
+    const pipe = await PipeFixture.create();
+    try {
+      for (const name of Object.keys(process.env))
+        if (name.startsWith("GIT_")) vi.stubEnv(name, undefined);
+      vi.stubEnv(key, value);
+      const client = await pipe.connect();
+      vi.unstubAllEnvs();
+      const requests = vi.spyOn(client, "request");
+      const { process: device } = remoteExecution(client, {
+        fsId: "device",
+        root: pipe.root,
+      });
+      await expect(
+        device.readGit?.({
+          operation,
+          program: "/usr/bin/git",
+          cwd: pipe.root,
+          args: ["rev-parse", "--show-toplevel"],
+          globals: [],
+          env: {},
+        }),
+      ).rejects.toThrow("Unverified Git environment");
+      expect(
+        requests.mock.calls.some(([, input]) => input.file === "/usr/bin/git"),
+      ).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      await pipe.close();
+    }
+  },
+);
