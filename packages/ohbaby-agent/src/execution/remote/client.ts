@@ -1,3 +1,4 @@
+import { SnapshotError } from "./diagnostics.js";
 import type { RemoteWriteProgress } from "../types.js";
 import { uptime } from "node:os";
 import type { Readable, Writable } from "node:stream";
@@ -40,6 +41,8 @@ export interface ExecRequestOptions {
   onEvent?(kind: string, data: Fields): void;
   upload?: Uint8Array;
   writeProgress?: RemoteWriteProgress;
+  /** Updated before handing the request to the transport, even under backpressure. */
+  dispatch?: { sent: boolean };
 }
 
 interface Pending {
@@ -228,7 +231,8 @@ export class ExecClient {
         this.cancel(entry);
       };
       const revoke = (): void => {
-        if (entry.frame || entry.upload) this.cancel(entry);
+        if (entry.frame || entry.upload || op === "fs.readSnapshot")
+          this.cancel(entry);
       };
       const entry: Pending = {
         id,
@@ -271,6 +275,16 @@ export class ExecClient {
           new ExecError("CANCELLED", "Request cancelled before dispatch"),
       );
     } else {
+      if (p.op === "fs.readSnapshot") {
+        // Release the caller immediately. Keep validating this ID until the
+        // peer sends its one terminal frame, even after a local deadline.
+        p.options.onEvent = undefined;
+        p.reject(
+          error instanceof ExecError
+            ? new ExecError(error.code, error.message, true)
+            : (error ?? new ExecError("CANCELLED", "Snapshot cancelled", true)),
+        );
+      }
       this.cancels.add(p.id);
       this.pump();
     }
@@ -334,6 +348,7 @@ export class ExecClient {
       if (p.frame) {
         const frame = p.frame;
         p.frame = undefined;
+        if (p.options.dispatch) p.options.dispatch.sent = true;
         if (p.op === "fs.mkdir" && p.options.writeProgress)
           p.options.writeProgress.parents = "creating";
         if (!p.upload && p.size !== undefined) {
@@ -446,16 +461,24 @@ export class ExecClient {
       ) {
         this.protocolError("Invalid protocol mismatch");
       }
-      error = new ExecError(
-        msg.code,
-        msg.message,
-        true,
-        false,
-        msg.path,
-        msg.syscall,
-        msg.protocol,
-        msg.origin,
-      );
+      // Keep snapshot failures distinct from a channel timeout or a
+      // static file's editable version conflict.
+      error =
+        p.op === "fs.readSnapshot" &&
+        (msg.code === "TIMEOUT" ||
+          msg.code === "VERSION_CONFLICT" ||
+          msg.code === "UNSUPPORTED")
+          ? new SnapshotError(msg.code, true)
+          : new ExecError(
+              msg.code,
+              msg.message,
+              true,
+              false,
+              msg.path,
+              msg.syscall,
+              msg.protocol,
+              msg.origin,
+            );
     } else if (p.id === 1) {
       this.hello = validateHello(msg.value, this.options);
       this.lastSent = this.lastReceived;
@@ -504,7 +527,7 @@ export class ExecClient {
       this.revoke(
         new ExecError(
           "CANCELLED",
-          "The host was suspended before this operation was sent. Start it again.",
+          "The host was suspended. Start the operation again.",
         ),
       );
     return true;
@@ -512,7 +535,8 @@ export class ExecClient {
 
   private revoke(reason: ExecError): void {
     for (const p of [...this.pending.values()]) {
-      if (p.frame || p.upload) this.cancel(p, reason);
+      if (p.frame || p.upload || p.op === "fs.readSnapshot")
+        this.cancel(p, reason);
     }
     this.binding.abort(reason);
   }

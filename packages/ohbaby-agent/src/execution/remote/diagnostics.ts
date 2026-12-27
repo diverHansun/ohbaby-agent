@@ -1,5 +1,24 @@
 import { ExecError } from "./protocol.js";
 
+const snapshotReasons = {
+  TIMEOUT: "The snapshot read timed out.",
+  UNSUPPORTED: "This snapshot requires an upgraded executor.",
+  VERSION_CONFLICT:
+    "The snapshot target changed. Read it again for a new sample.",
+};
+
+export class SnapshotError extends ExecError {
+  constructor(code: keyof typeof snapshotReasons, sent = false) {
+    super(
+      code,
+      code === "UNSUPPORTED" && sent
+        ? "This target does not support snapshots."
+        : snapshotReasons[code],
+      sent,
+    );
+  }
+}
+
 /** A journal match can outlive a failed check of the file's current state. */
 export class WriteVerificationError extends Error {
   constructor(cause: ExecError, prior: string) {
@@ -31,10 +50,6 @@ const reasons = new Map([
     "READ_IDENTITY_UNSUPPORTED",
     "This executor cannot verify the identity of a search or directory outside the workspace (fs.readIdentity).",
   ],
-  [
-    "SNAPSHOT_UNSUPPORTED",
-    "Reading this Linux system file requires snapshot support.",
-  ],
   ["UNSUPPORTED", "The executor does not support this operation."],
   ["LIMIT_EXCEEDED", "The remote request exceeded an execution limit."],
   ["BUSY", "The remote resource or executor is busy."],
@@ -55,7 +70,8 @@ export function remoteFailure(
   const cause = error instanceof ExecError ? error : undefined;
   const code = cause?.code;
   let reason = code && reasons.get(code);
-  if (
+  if (cause instanceof SnapshotError) reason = cause.message;
+  else if (
     code === "VERSION_CONFLICT" &&
     ["read", "view_image", "list", "glob", "grep"].includes(tool)
   )

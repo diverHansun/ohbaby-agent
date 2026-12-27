@@ -1,7 +1,14 @@
+import { remoteFailure } from "./diagnostics.js";
+import { readRemoteSnapshot } from "../snapshot.js";
 import { PassThrough, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ExecClient, type ExecChannel, type ExecInfo } from "./client.js";
+import {
+  ExecClient,
+  ExecError,
+  type ExecChannel,
+  type ExecInfo,
+} from "./client.js";
 import { encodeFrame, type Fields, SEND_BYTES } from "./protocol.js";
 
 const host = vi.hoisted(() => ({ uptime: 1000 }));
@@ -725,3 +732,326 @@ describe("ExecClient after a host pause", () => {
     await expect(opened).rejects.toMatchObject({ code: "TIMEOUT" });
   });
 });
+
+describe("snapshot cancellation", () => {
+  it.each(["suspend", "close", "timeout", "queued"] as const)(
+    "reports whether the request reached the transport on %s",
+    async (action) => {
+      const peer = fakePeer();
+      const client = await peer.start({
+        capabilities: ["fs.readSnapshot", "fs.path"],
+      });
+      vi.useFakeTimers();
+      peer.block();
+      const queued = action === "queued";
+      const first = queued ? client.request("fs.path", path) : undefined;
+      const pending = readRemoteSnapshot(
+        client,
+        {
+          filePath: "/proc/cpuinfo",
+          offset: 1,
+          limit: 1,
+          signal: new AbortController().signal,
+        },
+        { dev: "1", ino: "2" },
+        { revoked: client.revoked },
+      );
+      const check = expect(pending).rejects.toMatchObject({
+        code:
+          action === "close"
+            ? "DISCONNECTED"
+            : action === "suspend"
+              ? "CANCELLED"
+              : "TIMEOUT",
+        sent: !queued,
+      });
+      if (action === "close") void client.close();
+      else if (action === "suspend") {
+        host.uptime += 17;
+        expect(() => {
+          client.check();
+        }).toThrow("suspended");
+      } else vi.advanceTimersByTime(5000);
+      await check;
+      await expect(pending).rejects.not.toThrow(
+        "before this operation was sent",
+      );
+      expect(peer.frames.some((f) => f.op === "fs.readSnapshot")).toBe(!queued);
+      peer.unblock();
+      if (first) {
+        peer.result(2, { path: path.path });
+        await first;
+      } else
+        peer.send({
+          type: "error",
+          id: 2,
+          code: "CANCELLED",
+          message: "stopped",
+        });
+      peer.end();
+      await client.closed;
+    },
+  );
+  it.each(["signal", "revoked"] as const)(
+    "stops a dispatched read on %s but drains and checks late replies",
+    async (key) => {
+      const peer = fakePeer();
+      const client = await peer.start({
+        capabilities: ["fs.readSnapshot", "fs.path"],
+      });
+      const controller = new AbortController();
+      const onEvent = vi.fn();
+      const pending = client.request(
+        "fs.readSnapshot",
+        {},
+        { [key]: controller.signal, onEvent },
+      );
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({
+        code: "CANCELLED",
+        sent: true,
+      });
+      await setImmediate();
+      expect(peer.frames.filter((f) => f.type === "cancel")).toEqual([
+        { type: "cancel", id: 2 },
+      ]);
+      const other = client.request("fs.path", path);
+      peer.result(3, { path: path.path });
+      await expect(other).resolves.toEqual({ path: path.path });
+      peer.event(2, "fileChunk", { offset: 0, base64: "YQ==" });
+      peer.result(2, {
+        startByte: 0,
+        scannedBytes: 1,
+        sizeBytes: 1,
+        stopReason: "eof",
+      });
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(client.revoked.aborted).toBe(false);
+      await client.close();
+    },
+  );
+  it("still treats a late gap as a protocol error", async () => {
+    const peer = fakePeer();
+    const client = await peer.start({
+      capabilities: ["fs.readSnapshot", "fs.path"],
+    });
+    const controller = new AbortController();
+    const pending = client.request(
+      "fs.readSnapshot",
+      {},
+      { signal: controller.signal },
+    );
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "CANCELLED" });
+    await setImmediate();
+    const other = client.request("fs.path", path);
+    peer.event(2, "fileChunk", { offset: 0, base64: "YQ==" });
+    peer.event(2, "fileChunk", { offset: 2, base64: "YQ==" });
+    await expect(other).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
+    await client.closed;
+  });
+});
+
+it("leaves List and static reads available on an older executor without requesting a fallback", async () => {
+  const peer = fakePeer();
+  const client = await peer.start({
+    capabilities: ["fs.readdir", "fs.read", "exec"],
+  });
+  const root = "/sys/firmware/devicetree/base";
+  const list = client.request("fs.readdir", { root, path: root });
+  peer.event(2, "entries", {
+    entries: [
+      { name: "model", kind: "file" },
+      { name: "note", kind: "file" },
+    ],
+  });
+  peer.result(2, { count: 2 });
+  await expect(list).resolves.toEqual({ count: 2 });
+  const read = readRemoteSnapshot(
+    client,
+    {
+      filePath: root + "/model",
+      offset: 1,
+      limit: 10,
+      signal: new AbortController().signal,
+    },
+    { dev: "1", ino: "2" },
+    {},
+  );
+  await expect(read).rejects.toMatchObject({
+    code: "UNSUPPORTED",
+    sent: false,
+  });
+  await setImmediate();
+  const plain = client.request("fs.read", {
+    root,
+    path: root + "/note",
+    mode: "lines",
+    startLine: 1,
+    lineLimit: 1,
+    byteLimit: 51200,
+  });
+  peer.event(3, "fileChunk", { offset: 0, base64: "b2sK" });
+  peer.result(3, { startByte: 0, sizeBytes: 3, version, eof: true });
+  await expect(plain).resolves.toMatchObject({ sizeBytes: 3 });
+  expect(peer.frames.map((f) => f.op)).toEqual([
+    "hello",
+    "fs.readdir",
+    "fs.read",
+  ]);
+  await client.close();
+});
+
+it("reports a dispatched snapshot when the peer returns the wrong selection", async () => {
+  const peer = fakePeer();
+  const client = await peer.start({ capabilities: ["fs.readSnapshot"] });
+  const read = readRemoteSnapshot(
+    client,
+    {
+      filePath: "/proc/cpuinfo",
+      offset: 1,
+      limit: 1,
+      signal: new AbortController().signal,
+    },
+    { dev: "1", ino: "2" },
+    {},
+  );
+  peer.event(2, "fileChunk", { offset: 1, base64: "YQ==" });
+  peer.result(2, {
+    startByte: 1,
+    sizeBytes: 1,
+    scannedBytes: 2,
+    stopReason: "eof",
+  });
+  await expect(read).rejects.toMatchObject({
+    code: "PROTOCOL_ERROR",
+    sent: true,
+  });
+  await client.closed;
+});
+
+it.each(["signal", "check"] as const)(
+  "keeps dispatch status if %s revokes delivery after a valid snapshot receipt",
+  async (stage) => {
+    const peer = fakePeer();
+    const client = await peer.start({ capabilities: ["fs.readSnapshot"] });
+    const revoked = new AbortController();
+    const reason = new ExecError("CANCELLED", "Binding retired");
+    let retired = false;
+    const read = readRemoteSnapshot(
+      client,
+      {
+        filePath: "/proc/cpuinfo",
+        offset: 1,
+        limit: 1,
+        signal: new AbortController().signal,
+      },
+      { dev: "1", ino: "2" },
+      {
+        revoked: revoked.signal,
+        check() {
+          if (retired) throw reason;
+        },
+      },
+    );
+    peer.event(2, "fileChunk", { offset: 0, base64: "YQ==" });
+    peer.result(2, {
+      startByte: 0,
+      sizeBytes: 1,
+      scannedBytes: 1,
+      stopReason: "eof",
+    });
+    if (stage === "signal")
+      queueMicrotask(() => {
+        revoked.abort(reason);
+      });
+    else retired = true;
+    await expect(read).rejects.toMatchObject({ code: "CANCELLED", sent: true });
+    expect(reason.sent).toBe(false);
+    await client.close();
+  },
+);
+
+it.each(["revoked", "heartbeat", "worker"] as const)(
+  "distinguishes snapshot cancellation and timeout sources on %s",
+  async (cause) => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const peer = fakePeer();
+    const client = await peer.start({
+      capabilities: ["fs.readSnapshot"],
+      heartbeatMs: 100,
+    });
+    const revoked = new AbortController();
+    const error = readRemoteSnapshot(
+      client,
+      {
+        filePath: "/proc/cpuinfo",
+        offset: 1,
+        limit: 1,
+        signal: new AbortController().signal,
+      },
+      { dev: "1", ino: "2" },
+      { revoked: revoked.signal },
+    ).catch((e: unknown) => e);
+    if (cause === "revoked") revoked.abort();
+    else if (cause === "heartbeat") await vi.advanceTimersByTimeAsync(301);
+    else
+      peer.send({
+        type: "error",
+        id: 2,
+        code: "TIMEOUT",
+        message: "untrusted",
+      });
+    const failure = await error;
+    peer.end();
+    await client.closed;
+    expect(failure).toMatchObject({
+      code: cause === "revoked" ? "CANCELLED" : "TIMEOUT",
+      sent: true,
+    });
+    const wording = {
+      revoked: "request was cancelled",
+      heartbeat: "executor stopped responding",
+      worker: "snapshot read timed out",
+    };
+    expect(remoteFailure(failure, "w", "read", "execution")).toContain(
+      wording[cause],
+    );
+  },
+);
+
+it.each([
+  [
+    "fs.readSnapshot",
+    "VERSION_CONFLICT",
+    "The snapshot target changed. Read it again for a new sample.",
+  ],
+  ["fs.readSnapshot", "UNSUPPORTED", "This target does not support snapshots."],
+  [
+    "fs.read",
+    "VERSION_CONFLICT",
+    "The remote target changed. Read it again without a cursor.",
+  ],
+] as const)(
+  "uses the correct advice for %s returning %s",
+  async (op, code, advice) => {
+    const peer = fakePeer();
+    const client = await peer.start({
+      capabilities: ["fs.readSnapshot", "fs.read"],
+    });
+    const request = client.request(op, path);
+    peer.send({
+      type: "error",
+      id: 2,
+      code,
+      message: "untrusted advice to edit or upgrade",
+    });
+    const error: unknown = await request.catch((e: unknown) => e);
+    expect(error).toMatchObject({ code, sent: true });
+    expect(remoteFailure(error, "w", "read", "execution")).toBe(
+      advice +
+        `\nWorkspace w · Read · ${code}. The operation failed during execution.`,
+    );
+    await client.close();
+  },
+);

@@ -1,3 +1,4 @@
+import { readLocalSnapshot } from "./local-snapshot.js";
 import { readLocalGit } from "./local-git.js";
 import { localGrep } from "./local-search.js";
 import { localSensitiveLocations } from "./local-sensitive.js";
@@ -46,6 +47,7 @@ export const localFiles: WorkspaceFiles = {
   },
   readdir: (path) => fs.readdir(path, { withFileTypes: true }),
   readPage: readFilePage,
+  readSnapshot: readLocalSnapshot,
   readBounded: (input) =>
     readBoundedFile(
       input.filePath,

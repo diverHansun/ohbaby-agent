@@ -1,4 +1,4 @@
-import { ExecError } from "../execution/remote/client.js";
+import { isLinuxSystemPath, isSnapshotTarget } from "../execution/snapshot.js";
 import { verifyRemoteWrite } from "../services/remote-writes.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
@@ -84,11 +84,18 @@ export function createReadTool(
           min: 1,
         });
         const environment = requireEnvironment(context);
+        const platform =
+          environment.platform ??
+          (environment.fs.id === "local" ? process.platform : "");
         if (params.verify_write !== undefined) {
           // Recheck the approved target even when its final component has gone.
           const resolvedPath = environment.resolvePath(
             await environment.fs.targetPath(inputPath),
           );
+          if (isLinuxSystemPath(platform, resolvedPath))
+            throw new ToolParameterError(
+              "Cannot verify writes to Linux system files. Snapshots have no stable version.",
+            );
           const output = await verifyRemoteWrite(
             context,
             environment,
@@ -99,28 +106,37 @@ export function createReadTool(
         }
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
-        // S5 supplies the snapshot protocol. Static length is unreliable for these nodes.
-        if (
-          (environment.platform ??
-            (environment.fs.id === "local" ? process.platform : undefined)) ===
-            "linux" &&
-          (/^\/proc\/cpuinfo$/u.test(resolvedPath) ||
-            /^\/sys\/(?:.*\/)?thermal_zone\d+\/temp$/u.test(resolvedPath) ||
-            resolvedPath === "/sys/firmware/devicetree/base/model")
-        ) {
-          const reason = "Linux system text requires snapshot support.";
-          if (environment.fs.id === "local") throw new Error(reason);
-          throw new ExecError("SNAPSHOT_UNSUPPORTED", reason);
-        }
-        const page = await environment.fs.readPage({
+        const input = {
           filePath: resolvedPath,
-          expectedDeviceInode:
-            environment.expectedReadIdentity?.(resolvedPath) ??
-            environment.approvedRead?.identity,
           offset,
           limit,
           cursor,
           signal: context.signal,
+        };
+        const expected = environment.expectedReadIdentity?.(resolvedPath);
+        const target = environment.approvedRead;
+        if (isLinuxSystemPath(platform, resolvedPath)) {
+          if (!isSnapshotTarget(platform, resolvedPath))
+            throw new Error(
+              "This Linux system file is not supported for bounded text reads.",
+            );
+          if (
+            expected ||
+            target?.kind !== "file" ||
+            target.path !== resolvedPath
+          )
+            throw new Error("Snapshot requires an approved file target.");
+          if (!environment.fs.readSnapshot)
+            throw new Error("This environment does not support snapshots.");
+          const page = await environment.fs.readSnapshot(
+            input,
+            target.identity,
+          );
+          return { output: page.output, metadata: page.metadata };
+        }
+        const page = await environment.fs.readPage({
+          ...input,
+          expectedDeviceInode: expected ?? target?.identity,
         });
         if (page.version)
           versions.remember(context, resolvedPath, page.version);
