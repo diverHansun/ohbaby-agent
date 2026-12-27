@@ -222,7 +222,13 @@ export async function preflightSandboxShellAnalysis(
           classifyResources(resources, program.candidate, program.path).length
         )
           reasons.add("Sensitive executable path.");
-      } else if (needsProgram || (knownOverride && program === undefined))
+      } else if (
+        needsProgram ||
+        // A failed lookup can hide a later symlink into the workspace.
+        (program === undefined &&
+          (knownOverride ||
+            (files.id === "local" && files.paths.platform === "posix")))
+      )
         reasons.add("Program identity could not be confirmed.");
     }
 

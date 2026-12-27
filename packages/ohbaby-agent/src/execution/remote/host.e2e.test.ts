@@ -2433,6 +2433,9 @@ it.skipIf(process.platform === "win32")(
       await writeFile(entry, "# no execute bit", { mode: 0o600 });
       expect((await run("file")).status).toBe("rejected");
       await rm(entry);
+      await symlink("ls", entry);
+      expect((await run("loop")).status).toBe("rejected");
+      await rm(entry);
       await mkdir(entry);
       expect((await run("directory")).status).toBe("rejected");
       expect(launch).not.toHaveBeenCalled();
@@ -2445,7 +2448,7 @@ it.skipIf(process.platform === "win32")(
         command: "free -h",
       });
       expect(launch).toHaveBeenCalledTimes(2);
-      expect(ask).toHaveBeenCalledTimes(4);
+      expect(ask).toHaveBeenCalledTimes(5);
     } finally {
       vi.unstubAllEnvs();
     }
