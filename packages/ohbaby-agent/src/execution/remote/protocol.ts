@@ -89,14 +89,18 @@ export function validateHello(
     );
   }
   // An unsupported scratch root must not disable unrelated workspace tools.
+  // A trailing separator is valid in a directory name. Keep its canonical
+  // spelling for both sensitive-data filtering and scratch ownership.
   const root = data.ohbabyHome;
   if (
-    root !== undefined &&
-    (!paths.isAbsolute(root) ||
-      root.includes("\0") ||
-      (data.platform === "win32" && !/^[a-z]:[\\/]/i.test(root)) ||
-      paths.normalize(root) !== root)
+    root &&
+    paths.isAbsolute(root) &&
+    !root.includes("\0") &&
+    (data.platform !== "win32" || /^[a-z]:[\\/]/iu.test(root)) &&
+    !root.split(paths === win32 ? /[\\/]/u : /\//u).includes("..")
   ) {
+    data.ohbabyHome = paths.resolve(root);
+  } else {
     delete data.ohbabyHome;
   }
   return data;

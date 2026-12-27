@@ -1,7 +1,7 @@
 import { TOOL_RESULTS_DIR } from "../paths/session-storage.js";
 import path from "node:path";
 import { pathKey, localPathQueries } from "../utils/path-canonicalize.js";
-import type { PathQueries } from "../utils/path-canonicalize.js";
+import type { PathQueries, TargetPaths } from "../utils/path-canonicalize.js";
 import { containsOrEqualPath } from "./boundary.js";
 
 export type TrustedRootKind =
@@ -117,16 +117,17 @@ export function isShellTrustedRootKind(kind: TrustedRootKind): boolean {
 export function isSessionSystemPath(
   roots: readonly TrustedRoot[],
   target: string,
+  paths?: TargetPaths,
 ): boolean {
   return roots.some(
     (storage) =>
       (storage.kind === "sessions" || storage.kind === "session-storage") &&
-      containsOrEqualPath(storage.path, target) &&
+      containsOrEqualPath(storage.path, target, paths) &&
       !roots.some(
         (scratch) =>
           scratch.kind === "session-scratch" &&
-          containsOrEqualPath(storage.path, scratch.path) &&
-          containsOrEqualPath(scratch.path, target),
+          containsOrEqualPath(storage.path, scratch.path, paths) &&
+          containsOrEqualPath(scratch.path, target, paths),
       ),
   );
 }

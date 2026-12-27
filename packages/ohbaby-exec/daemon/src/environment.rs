@@ -54,6 +54,8 @@ pub fn hello(ohbaby_home: Option<&std::path::Path>) -> Value {
         "search.grep",
         "search.glob",
     ];
+    #[cfg(unix)]
+    caps.extend(["fs.readIdentity", "search.partial"]);
     if shell.is_some() {
         caps.push("exec");
     }

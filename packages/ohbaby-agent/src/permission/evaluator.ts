@@ -423,7 +423,11 @@ export function decideTool(
       : display,
     ...targets.map((o) =>
       [
-        o.operation,
+        o.operation === "search" &&
+        o.type === "directory" &&
+        (toolName === "grep" || toolName === "glob")
+          ? "search recursively"
+          : o.operation,
         redactGit(o.realpath),
         ...(o.lexical !== o.realpath ? ["via", redactGit(o.lexical)] : []),
         ...o.sensitive.map((hit) => "(" + hit.reason + ")"),

@@ -97,7 +97,8 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
             return undefined;
           },
         });
-        const scanComplete = !scan.stopReason;
+        const restricted = !!scan.restricted || filter.restricted;
+        const scanComplete = !scan.stopReason && !scan.partial;
         const content = matches.length
           ? matches
           : scanComplete
@@ -110,12 +111,23 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
           context,
           content,
           notice:
-            notice + (filter.restricted ? "\nRestricted search scope." : ""),
+            notice +
+            (scan.partial
+              ? "\nGlob incomplete: some descendants could not be accessed."
+              : "") +
+            (restricted
+              ? "\nRestricted search scope."
+              : (!matches.length || environment.searchScope) &&
+                  environment.fs.id === "local" &&
+                  filter.excludeNames.length
+                ? "\nSearch scope excludes protected names."
+                : ""),
           metadata: (displayLimited) => ({
             count: matches.length,
             truncated: !scanComplete,
+            restricted,
             scanComplete,
-            displayLimited,
+            displayLimited: displayLimited || !!scan.stopReason,
             stopReason: scan.stopReason,
           }),
         });

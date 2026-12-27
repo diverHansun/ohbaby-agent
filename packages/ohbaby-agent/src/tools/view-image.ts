@@ -28,7 +28,9 @@ export function createViewImageTool(options: FileReadOptions = {}): Tool {
         const path = await environment.resolvePathForExisting(
           getStringParam(params, "file_path"),
         );
-        const identity = environment.expectedReadIdentity?.(path);
+        const identity =
+          environment.expectedReadIdentity?.(path) ??
+          environment.approvedRead?.identity;
         const bytes = await environment.fs.readBounded({
           filePath: path,
           limit: 64 * 1024 * 1024,

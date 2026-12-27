@@ -58,6 +58,7 @@ export function remoteSearchRules(
 export async function searchFilter(
   environment: ToolExecutionEnvironment,
   root: string,
+  mode: "names" | "content" = "names",
 ): Promise<SearchFilter> {
   const { fs, searchScope: scope } = environment;
   const paths = fs.paths;
@@ -84,6 +85,14 @@ export async function searchFilter(
         throw new Error("Excluded search root");
       excludeNames.push(PROJECT_CONFIG_DIR);
     }
+    if (
+      mode === "content" &&
+      (environment.platform ??
+        (fs.id === "local" ? process.platform : undefined)) === "linux"
+    ) {
+      if (under("/proc", root)) excludeNames.push("environ");
+      else if (under(root, "/proc")) excluded.add("/proc");
+    }
     for (const [tree] of resources.trees)
       if (under(root, tree) && pathKey(tree, paths) !== pathKey(root, paths))
         excluded.add(tree);
@@ -96,10 +105,12 @@ export async function searchFilter(
       restricted = true;
       break;
     } catch (error) {
-      if (
-        !(error instanceof Error && "code" in error && error.code === "ENOENT")
-      )
-        throw error;
+      // We can still prune a known exclusion even when stat is forbidden.
+      if (!(error instanceof Error && "code" in error)) throw error;
+      if (error.code === "ENOENT") continue;
+      if (error.code !== "EACCES" && error.code !== "EPERM") throw error;
+      restricted = true;
+      break;
     }
   }
   const filter: SearchFilter = {
@@ -132,10 +143,17 @@ export async function searchFilter(
     const ignoreProduct = (reason: string): boolean =>
       !!environment.expectedReadIdentity &&
       ["ohbaby-config", "ohbaby-data", "session-data"].includes(reason);
+    const trustedProduct = isTrustedProductPath(resources, root);
     const blockedRoot =
       !allowSensitive &&
       resources.trees.some(
-        ([tree, reason]) => under(tree, root) && !ignoreProduct(reason),
+        ([tree, reason]) =>
+          under(tree, root) &&
+          !ignoreProduct(reason) &&
+          !(
+            trustedProduct &&
+            ["ohbaby-config", "ohbaby-data", "session-data"].includes(reason)
+          ),
       );
     remoteRules.set(filter, {
       root,

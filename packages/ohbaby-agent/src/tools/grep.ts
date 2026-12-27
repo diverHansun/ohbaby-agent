@@ -172,7 +172,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             throw new Error("Excluded search file");
         }
         const filter = stats.isDirectory()
-          ? await searchFilter(environment, resolvedPath)
+          ? await searchFilter(environment, resolvedPath, "content")
           : undefined;
         if (filter && !environment.search.supportsFilter)
           throw new Error("Target cannot enforce search scope");
@@ -198,6 +198,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             : pathFor(environment.fs.paths).dirname(resolvedPath),
           target: resolvedPath,
           fileOnly: stats.isFile(),
+          identity: environment.approvedRead?.identity,
           pattern,
           include,
           signal: context.signal,
@@ -256,11 +257,22 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
               : undefined;
           },
         });
-        const scanComplete = !result.stopReason && result.binaryFileCount === 0;
+        const scanComplete =
+          !result.partial && !result.stopReason && result.binaryFileCount === 0;
         const notices: string[] = [];
         if (result.restricted)
           notices.push(
             "Restricted search scope. Sensitive files or excluded paths were skipped.",
+          );
+        else if (
+          (!matches.length || environment.searchScope) &&
+          environment.fs.id === "local" &&
+          filter?.excludeNames.length
+        )
+          notices.push("Search scope excludes protected names.");
+        if (result.partial)
+          notices.push(
+            "Search incomplete: some descendants could not be accessed.",
           );
         if (result.stopReason) {
           const reason =
@@ -296,6 +308,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           metadata: {
             count,
             ...(mode === "files" ? {} : { matchCount }),
+            restricted: !!result.restricted,
             scanComplete,
             displayLimited: display.limited || Boolean(result.stopReason),
             truncated: !scanComplete || display.limited,

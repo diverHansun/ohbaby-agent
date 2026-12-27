@@ -1,3 +1,4 @@
+import { excludedFileNames } from "../../sandbox/denylist.js";
 import type { RemoteBinding } from "./environment.js";
 import { posix, win32 } from "node:path";
 import { z } from "zod";
@@ -32,12 +33,14 @@ const result = z.object({
     .enum(["match-limit", "output-limit", "record-limit", "stdout-limit"])
     .optional(),
   restricted: z.boolean().optional(),
+  partial: z.boolean().optional(),
   binaryFileCount: count,
 });
 
 export function remoteSearch(
   client: Pick<ExecClient, "request" | "protocolError"> & {
-    readonly info: Pick<ExecClient["info"], "platform">;
+    readonly info: Pick<ExecClient["info"], "platform"> &
+      Partial<Pick<ExecClient["info"], "capabilities">>;
   },
   binding: RemoteBinding,
 ): WorkspaceSearch {
@@ -51,6 +54,23 @@ export function remoteSearch(
     if (!path.isAbsolute(input.cwd))
       throw new ExecError("EINVAL", "Expected an absolute search directory");
     const target = grep ? path.resolve(input.cwd, input.target) : input.cwd;
+    const access = binding.read;
+    const identity = client.info.capabilities?.includes("fs.readIdentity");
+    const allowPartial =
+      !(grep && input.fileOnly) &&
+      client.info.capabilities?.includes("search.partial");
+    if (
+      access &&
+      (access === "metadata" ||
+        access.path !== target ||
+        (access.kind === "file") !== !!(grep && input.fileOnly))
+    )
+      throw new ExecError("EACCES", "Unapproved search");
+    if (access?.external && !identity)
+      throw new ExecError(
+        "READ_IDENTITY_UNSUPPORTED",
+        "External search identity unavailable",
+      );
     const filter =
       input.filter && remoteSearchRules(input.filter, binding.fsId, target);
     if (!filter && (input.filter || !grep || !input.fileOnly)) {
@@ -81,6 +101,7 @@ export function remoteSearch(
     let stop: SearchStopReason | undefined;
     let binaryFileCount = 0;
     let restricted = filter?.restricted;
+    const scan = { partial: false };
     function parse<T>(schema: z.ZodType<T>, data: unknown): T {
       const parsed = schema.safeParse(data);
       if (!parsed.success) client.protocolError("Malformed search result");
@@ -103,7 +124,11 @@ export function remoteSearch(
       if (data.binaryFileCount !== undefined)
         binaryFileCount = parse(count, data.binaryFileCount);
       if (data.restricted !== undefined)
-        restricted = parse(z.boolean(), data.restricted);
+        restricted = parse(z.boolean(), data.restricted) || restricted;
+      if (data.partial !== undefined) {
+        if (!allowPartial) client.protocolError("Unnegotiated partial search");
+        scan.partial = parse(z.boolean(), data.partial) || scan.partial;
+      }
       if (!grep && kind === "paths") {
         for (const relative of parse(paths, data.paths)) {
           if (
@@ -136,9 +161,14 @@ export function remoteSearch(
       const value = await client.request(
         grep ? "search.grep" : "search.glob",
         {
-          root: binding.rootFor?.(target) ?? binding.root,
+          root: access?.path ?? binding.rootFor?.(target) ?? binding.root,
+          ...(identity && access && { expectedDeviceInode: access.identity }),
+          ...(allowPartial && { allowPartial: true }),
           target,
-          filter,
+          filter:
+            identity && filter && !filter.allowSensitive
+              ? { ...filter, excludedFileNames }
+              : filter,
           ...params,
         },
         {
@@ -153,8 +183,16 @@ export function remoteSearch(
         },
       );
       const outcome = parse(result, value);
+      if (
+        !!allowPartial !== (outcome.partial !== undefined) ||
+        (scan.partial && !outcome.partial)
+      )
+        client.protocolError("Inconsistent partial search receipt");
+      binding.check?.();
+      input.signal.throwIfAborted();
       return {
         ...outcome,
+        restricted: outcome.restricted === true || restricted === true,
         processExited: true,
         stopReason: stop ?? outcome.stopReason,
       };
@@ -163,15 +201,20 @@ export function remoteSearch(
       // Preserve the host's cutoff without masking transport or I/O failures.
       if (
         stop &&
+        !input.signal.aborted &&
+        !binding.revoked?.aborted &&
+        !binding.disconnected?.aborted &&
         error instanceof ExecError &&
         error.sent &&
         (error.code === "CANCELLED" || error.code === "LIMIT_EXCEEDED")
       ) {
+        binding.check?.();
         return {
           processExited: true,
           stopReason: stop,
           binaryFileCount,
           restricted,
+          partial: scan.partial,
         };
       }
       throw error;
