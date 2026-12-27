@@ -2426,6 +2426,12 @@ it.skipIf(process.platform === "win32")(
       vi.stubEnv("PATH", "/usr/bin:/bin");
       await run("system");
       expect(launch).toHaveBeenCalledOnce();
+      vi.stubEnv("PATH", bin);
+      await h.execute("absent", "bash", {
+        workspace: "host",
+        command: "free -h",
+      });
+      expect(launch).toHaveBeenCalledTimes(2);
       expect(ask).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllEnvs();
@@ -2433,14 +2439,14 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "S3 checks device-only PATH entries before trusting a simple query",
-  async () => {
+it.skipIf(process.platform === "win32").each(["", "/usr/local/bin:"])(
+  "S3 checks device-only PATH entries before trusting a simple query (prefix %s)",
+  async (prefix) => {
     const bin = join(root, "bin");
     await mkdir(bin);
     await writeFile(join(bin, "ls"), "# fake", { mode: 0o755 });
     try {
-      vi.stubEnv("PATH", bin + ":/usr/bin:/bin");
+      vi.stubEnv("PATH", prefix + bin + ":/usr/bin:/bin");
       client = await pipes.connect();
     } finally {
       vi.unstubAllEnvs();

@@ -9,6 +9,7 @@ import type {
 
 // Never start an extra login shell or run the candidate to find it. SSH must
 // use its own search path and file metadata, with no host fallback.
+// Null means every candidate was absent. Undefined means the lookup was inconclusive.
 export async function resolveProgram(
   files: NonNullable<SandboxShellAnalysisPreflightInput["files"]>,
   index: number,
@@ -16,7 +17,7 @@ export async function resolveProgram(
   cwd: string,
   search?: string,
   executable?: SandboxShellAnalysisPreflightInput["executable"],
-): Promise<ShellProgram | undefined> {
+): Promise<ShellProgram | null | undefined> {
   const p = pathFor(files.paths);
   if (files.paths.platform === "win32" || !program) return;
   const direct = program.includes("/");
@@ -56,5 +57,5 @@ export async function resolveProgram(
       return;
     }
   }
-  return;
+  return null;
 }

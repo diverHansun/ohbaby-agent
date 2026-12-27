@@ -215,7 +215,7 @@ export async function preflightSandboxShellAnalysis(
           classifyResources(resources, program.candidate, program.path).length
         )
           reasons.add("Sensitive executable path.");
-      } else if (needsProgram)
+      } else if (needsProgram || (knownOverride && program === undefined))
         reasons.add("Program identity could not be confirmed.");
     }
 
