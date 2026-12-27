@@ -15,7 +15,7 @@ import { verifiedToolResultsRoot } from "./tool-results-read.js";
 import { preflightSandboxCommand } from "./preflight.js";
 import { sensitiveResources, classifyResources } from "./denylist.js";
 import { inspectBoundary, recheckBoundary } from "./facts.js";
-import { searchFilter } from "./search.js";
+import { remoteSearchRules, searchFilter } from "./search.js";
 import type { GitReader } from "./git.js";
 it("B4 classifies original and resolved target by device metadata without reading bytes", async () => {
   const files = {
@@ -574,6 +574,103 @@ it("S2 keeps a known inaccessible exclusion but stops on an unresolved credentia
   ).rejects.toBe(denied);
 });
 
+it.each([
+  ["/home/.ssh", "/home/.aws"],
+  ["/home/.aws", "/home/.ssh"],
+])(
+  "P1 keeps declared alias order and failure when %s answers before %s",
+  async (first, second) => {
+    async function load(fail: boolean): Promise<{
+      hits: string[];
+      peak: number;
+    }> {
+      let answered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        answered = resolve;
+      });
+      let active = 0;
+      let peak = 0;
+      const resources = await sensitiveResources({
+        id: "ssh",
+        paths: { home: "/home", platform: "posix", caseSensitive: true },
+        sensitiveLocations: () => ({}),
+        async targetPath(value) {
+          peak = Math.max(peak, ++active);
+          await (value === second ? gate : Promise.resolve());
+          active--;
+          if (value === first) setImmediate(answered);
+          if (value !== first && value !== second) return value;
+          if (fail) throw Object.assign(new Error(value), { code: "EIO" });
+          return "/shared";
+        },
+      });
+      return {
+        hits: classifyResources(resources, "/shared/key", "/shared/key").map(
+          (hit) => hit.reason,
+        ),
+        peak,
+      };
+    }
+    expect(await load(false)).toEqual({
+      hits: ["ssh-key-dir", "aws-credentials"],
+      peak: 4,
+    });
+    await expect(load(true)).rejects.toThrow("/home/.ssh");
+  },
+);
+
+it("P1 builds the sensitive table only for a search that filters with it", async () => {
+  const failed = Object.assign(new Error("alias query failed"), {
+    code: "EIO",
+  });
+  const missing = Object.assign(new Error(), { code: "ENOENT" });
+  const queried: string[] = [];
+  const search = (allowSensitive: boolean): ReturnType<typeof searchFilter> => {
+    queried.length = 0;
+    return searchFilter(
+      createTestEnvironment({
+        workdir: "/x",
+        platform: "linux",
+        fs: {
+          ...localFiles,
+          id: "ssh",
+          paths: { home: "/home", platform: "posix", caseSensitive: true },
+          sensitiveLocations: () => ({}),
+          targetPath(value) {
+            queried.push(value);
+            return value === "/home/.ssh"
+              ? Promise.reject(failed)
+              : Promise.resolve(value === "/x/link" ? "/x/deny" : value);
+          },
+          realpath: (value) => Promise.resolve(value),
+          stat: () => Promise.reject(missing),
+        },
+        searchScope: {
+          fsId: "ssh",
+          root: "/x",
+          exclude: ["/x/link"],
+          allowSensitive,
+        },
+      }),
+      "/x",
+      "content",
+    );
+  };
+  await expect(search(false)).rejects.toBe(failed);
+  const filter = await search(true);
+  expect(queried).toEqual(["/x/link"]);
+  expect(remoteSearchRules(filter, "ssh", "/x")).toEqual({
+    restricted: false,
+    caseSensitive: true,
+    allowSensitive: true,
+    excludeTrees: ["/x/link", "/x/deny"],
+    excludeNames: [],
+    excludeFiles: [],
+  });
+  expect(await filter.allowFile("/x/.env")).toBe(true);
+  expect(await filter.allowFile("/x/deny/file")).toBe(false);
+});
+
 it.each(
   ["list", "glob", "grep"].flatMap((tool) =>
     [true, false].map((restore) => ({ tool, restore })),
@@ -661,17 +758,15 @@ it.each(["constraint", "os", undefined])(
         sensitiveLocations: () => ({}),
         targetPath: (path) =>
           path === credential ? Promise.reject(denied) : Promise.resolve(path),
-        stat: vi
-          .fn()
-          .mockImplementation((path: string) =>
-            path === credential
-              ? Promise.reject(denied)
-              : Promise.resolve({
-                  isFile: () => true,
-                  isDirectory: () => false,
-                  version: ["1", "2", "0", "0", "0"],
-                }),
-          ),
+        stat: vi.fn().mockImplementation((path: string) =>
+          path === credential
+            ? Promise.reject(denied)
+            : Promise.resolve({
+                isFile: () => true,
+                isDirectory: () => false,
+                version: ["1", "2", "0", "0", "0"],
+              }),
+        ),
       },
     });
     if (origin === "os") {

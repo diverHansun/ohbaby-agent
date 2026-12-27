@@ -102,11 +102,7 @@ export async function sensitiveResources(
     p = pathFor(paths);
   const trees: [string, DenylistReason][] = [];
   const files = new Map<string, DenylistReason>();
-  const add = async (
-    value: string,
-    reason: DenylistReason,
-    tree = false,
-  ): Promise<void> => {
+  const resolve = async (value: string): Promise<Set<string>> => {
     const names = new Set([value]);
     try {
       names.add(await fs.targetPath(value));
@@ -148,10 +144,24 @@ export async function sensitiveResources(
           throw error;
       }
     }
+    return names;
+  };
+  const merge = (
+    names: ReadonlySet<string>,
+    reason: DenylistReason,
+    tree: boolean,
+  ): void => {
     for (const name of names) {
       if (tree) trees.push([name, reason]);
       else files.set(pathKey(name, paths), reason);
     }
+  };
+  const add = async (
+    value: string,
+    reason: DenylistReason,
+    tree = false,
+  ): Promise<void> => {
+    merge(await resolve(value), reason, tree);
   };
   if (locations.config) await add(locations.config, "ohbaby-config", true);
   if (locations.data) await add(locations.data, "ohbaby-data", true);
@@ -193,8 +203,14 @@ export async function sensitiveResources(
     files.set(pathKey(value, paths), "credential");
     if (fs.sensitiveLocations) aliases.push([value, "credential", false]);
   }
-  for (let i = 0; i < aliases.length; i += 4)
-    await Promise.all(aliases.slice(i, i + 4).map((args) => add(...args)));
+  for (let i = 0; i < aliases.length; i += 4) {
+    const group = aliases.slice(i, i + 4);
+    const pending = group.map(([value]) => resolve(value));
+    // Reply order must not decide the order of hits or which failure is reported.
+    await Promise.allSettled(pending);
+    for (const [j, [, reason, tree]] of group.entries())
+      merge(await pending[j], reason, tree);
+  }
   for (const value of locations.credentials ?? [])
     await add(value, "credential");
   return { paths, roots, trees, files };

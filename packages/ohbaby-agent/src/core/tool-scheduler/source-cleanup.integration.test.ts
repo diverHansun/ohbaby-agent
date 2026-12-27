@@ -109,6 +109,17 @@ function fixture(store?: InMemoryShellJobStore): {
       ],
     }),
   });
+  add("planned", {
+    plan: () => [
+      {
+        kind: "file",
+        path: "/tmp/c3-planned-file",
+        scope: "file",
+        mode: "read",
+      },
+    ],
+    resolve: () => ({ resources: [] }),
+  });
   add("control", { capacity: "control" });
   const execute = (
     toolName: string,
@@ -388,12 +399,14 @@ describe("C3 source cleanup admission", () => {
         error: { type: "ExecutionError" },
       });
       expect((await f.execute("file")).status).toBe("error");
+      expect((await f.execute("planned")).status).toBe("error");
       expect((await f.execute("unknown", "later")).status).toBe("error");
       expect(
         f.facts.filter(
           (fact) =>
-            ["waiting", "file", "later"].includes(fact.owner.callId) &&
-            fact.phase === "started",
+            ["waiting", "file", "planned", "later"].includes(
+              fact.owner.callId,
+            ) && fact.phase === "started",
         ),
       ).toHaveLength(0);
       const replacement = fixture();
