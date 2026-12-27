@@ -12,7 +12,7 @@ export interface RemoteBinding {
   readonly scratch?: string;
   readonly read?: "metadata" | ReadTarget;
   /** Only the Shell admission path can supply a separately approved cwd. */
-  readonly shell?: boolean;
+  readonly handoffShell?: () => void;
   /** Choose only between the authorized workspace and this turn's scratch. */
   readonly rootFor?: (path: string) => string;
   readonly ensureScratch?: () => Promise<string>;

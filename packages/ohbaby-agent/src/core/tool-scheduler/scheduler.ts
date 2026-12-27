@@ -850,9 +850,13 @@ export function createToolScheduler(
       }
       throw error;
     }
-    // Remote adapters own cancellation after dispatch. A selected host directory
-    // has no transport, so keep its grant listener through local execution.
-    if (environment?.fs.id !== "local") prepared.target?.handoff();
+    // A Shell reservation can still go back to approval. Transfer its
+    // cancellation listener only when the process actually dispatches.
+    if (
+      environment?.fs.id !== "local" &&
+      !trustedToolAdmission(tool)?.prepareShell
+    )
+      prepared.target?.handoff();
     takeOwnership();
     const cleanup = runCleanup.begin(owner.runId);
     let timedOut = false;

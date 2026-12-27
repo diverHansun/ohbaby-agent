@@ -3,6 +3,7 @@ import { resolveToolPath } from "../utils/path-canonicalize.js";
 import { consumeShell, preflightShellCommand } from "../permission/shell.js";
 import {
   currentRoots,
+  grantsCurrent,
   assertSupportedTargets,
   inspectBoundary,
   recheckBoundary,
@@ -501,12 +502,21 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
                 cwd: binding.cwd,
                 env,
               };
-              if (
-                environment?.workspace &&
-                environment.fs.id !== "local" &&
-                !environment.containsTrustedPath?.(binding.cwd)
-              )
-                return environment.process.spawn(input, binding.cwd);
+              if (environment?.workspace && environment.fs.id !== "local")
+                return environment.process.spawn(input, {
+                  externalCwd: environment.containsTrustedPath?.(binding.cwd)
+                    ? undefined
+                    : binding.cwd,
+                  check: () => {
+                    if (
+                      !binding.facts ||
+                      !grantsCurrent(environment, binding.facts)
+                    )
+                      throw new Error(
+                        "Shell workspace grant changed before dispatch",
+                      );
+                  },
+                });
               return (environment ?? localExecution).process.spawn(input);
             },
             contextScopeId: context.contextScopeId,

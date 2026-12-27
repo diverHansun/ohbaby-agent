@@ -124,6 +124,29 @@ export function authorizationDependencies(
   }
   return [...keys].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
+function dependenciesFor(
+  env: ToolExecutionEnvironment,
+  operations: BoundaryFacts["operations"],
+  programs: BoundaryFacts["programs"],
+): NonNullable<BoundaryFacts["grants"]> {
+  return authorizationDependencies(env, [
+    ...operations.flatMap((op) => [op.cwd, op.realpath]),
+    ...(programs ?? []).map((p) => p.path),
+  ]);
+}
+
+/** No I/O between this check and dispatch, including a delayed transport write. */
+export function grantsCurrent(
+  env: ToolExecutionEnvironment,
+  facts: BoundaryFacts,
+): boolean {
+  return (
+    !facts.grants ||
+    JSON.stringify(facts.grants) ===
+      JSON.stringify(dependenciesFor(env, facts.operations, facts.programs))
+  );
+}
+
 async function stat(
   env: ToolExecutionEnvironment,
   path: string,
@@ -268,10 +291,7 @@ export async function inspectBoundary(
     fsId: fs.id,
     cwd: workdir,
     scopeKey,
-    grants: authorizationDependencies(env, [
-      ...operations.flatMap((op) => [op.cwd, op.realpath]),
-      ...(shell?.programs ?? []).map((p) => p.path),
-    ]),
+    grants: dependenciesFor(env, operations, shell?.programs),
     operations,
     programs: shell?.programs,
     shellPath: shell?.shellPath,

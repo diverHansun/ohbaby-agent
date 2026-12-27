@@ -1,6 +1,6 @@
 import type { ShellExecutionBinding } from "../shell/execution.js";
 import type { ToolExecutionEnvironment } from "../execution/types.js";
-import type { BoundaryReview } from "../sandbox/facts.js";
+import { grantsCurrent, type BoundaryReview } from "../sandbox/facts.js";
 import type { PolicyResult } from "./evaluator.js";
 import path from "node:path";
 import {
@@ -217,7 +217,10 @@ export function authorizeShell(
     commandPrefix: Object.freeze([...binding.commandPrefix]),
     review: async (): Promise<BoundaryReview> => {
       const checked = await review();
-      const valid = policy.current() && policy.covers(checked);
+      const valid =
+        policy.current() &&
+        policy.covers(checked) &&
+        grantsCurrent(environment, checked.current);
       if (valid && policy.commitGrant) {
         signal.throwIfAborted();
         environment.assertCurrent?.();

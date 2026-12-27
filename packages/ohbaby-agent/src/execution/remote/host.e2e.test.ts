@@ -860,12 +860,14 @@ it.skipIf(process.platform === "win32")(
       list: () => selected,
     });
     manager.state.setLevel("full-access");
-    // Only a fixed PATH probe is separate from the two original shell launches.
+    // Verify fixed PATH and executable probes separately from the two original launches.
+    const executableChecks: unknown[] = [];
     const launched: unknown[] = [];
     const probes: unknown[] = [];
     fault = (op, params, options): ReturnType<ExecClient["request"]> => {
       if (params.file === "/usr/bin/printenv") probes.push(params.args);
-      else launched.push(params.args);
+      else if (params.file === "/bin/test") executableChecks.push(params.args);
+      else launched.push([params.file, params.args]);
       return original(op, params, options);
     };
     const failed = await execute("status", "bash", {
@@ -887,9 +889,14 @@ it.skipIf(process.platform === "win32")(
     });
     expect(piped.output).toContain("ohbaby_missing_s1_command");
     for (const args of probes) expect(args).toEqual(["PATH"]);
+    for (const args of executableChecks)
+      expect(args).toEqual(["-x", expect.stringMatching(/^\/.*\/head$/u)]);
     expect(launched).toEqual([
-      ["-lc", "printf 'device permission denied' >&2; exit 1"],
-      ["-lc", "ohbaby_missing_s1_command | head"],
+      [
+        client.info.shellPath,
+        ["-lc", "printf 'device permission denied' >&2; exit 1"],
+      ],
+      [client.info.shellPath, ["-lc", "ohbaby_missing_s1_command | head"]],
     ]);
   },
 );
@@ -3286,6 +3293,7 @@ it
       "cat note.txt | wc -l > ../x/count",
       "cd ../x && pwd > report",
       "cat ../x/.env",
+      "cat /proc/self/environ",
       "cat linked",
       "grep -rl item ../x",
       "ls -R ../x",
@@ -3365,4 +3373,149 @@ it.skipIf(process.platform === "win32")(
     expect(ask).toHaveBeenCalledOnce();
   },
   30000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 scopes a remembered script to the additional SSH grant and checks it at dispatch",
+  async () => {
+    await connectShellDevice();
+    const x = join(pipes.root, "w2");
+    await mkdir(x);
+    await writeFile(join(x, "task.sh"), "# fixture");
+    const second = new AbortController();
+    selected.push({
+      ...selected[1],
+      root: x,
+      id: "w2",
+      revoked: second.signal,
+    });
+    const { manager, registry, execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    const launches = vi.fn();
+    const start = vi
+      .spyOn(registry, "start")
+      .mockImplementation(async (input) => {
+        await input.beforeSpawn?.();
+        launches();
+        throw new Error("Intercepted before launch");
+      });
+    const run = (id: string): ReturnType<typeof execute> =>
+      execute(id, "bash", { cwd: x, command: "./task.sh" });
+    const first = run("one");
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    const ask = manager.listPending()[0];
+    expect(ask.metadata.rememberable).toBe(true);
+    manager.respond("host", ask.id, { type: "always" });
+    await first;
+    selected.reverse();
+    await run("reordered");
+    expect(launches).toHaveBeenCalledTimes(2);
+    start.mockRestore();
+    const sent = vi.fn();
+    const original = client.request.bind(client);
+    const queued = vi.fn();
+    vi.spyOn(client, "request").mockImplementation(
+      async (op, params, options) => {
+        if (op !== "exec" || params.file !== client.info.shellPath)
+          return original(op, params, options);
+        queued();
+        second.abort();
+        selected = selected.filter((t) => t.id !== "w2");
+        options?.check?.();
+        sent();
+        throw new Error("Intercepted before sending");
+      },
+    );
+    expect((await run("queued")).status).not.toBe("success");
+    expect(queued).toHaveBeenCalledOnce();
+    expect(sent).not.toHaveBeenCalled();
+    const pi = selected.find((t) => t.id === "pi");
+    if (!pi) throw new Error("missing starting workspace");
+    selected.push({
+      ...pi,
+      root: x,
+      id: "w2",
+      revoked: new AbortController().signal,
+    });
+    const readded = run("readded");
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    manager.respond("host", manager.listPending()[0].id, { type: "reject" });
+    expect((await readded).status).toBe("rejected");
+    expect(queued).toHaveBeenCalledOnce();
+  },
+  15000,
+);
+it.skipIf(process.platform === "win32")(
+  "S3 cancels a second pending approval when the SSH start is revoked",
+  async () => {
+    await connectShellDevice();
+    const file = join(root, "task.sh");
+    await writeFile(file, "# initial");
+    const { manager, registry, execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    const launch = vi.fn();
+    vi.spyOn(registry, "start").mockImplementation(async (input) => {
+      await writeFile(file, "# changed during reservation");
+      await input.beforeSpawn?.();
+      launch();
+      throw new Error("Intercepted before spawn");
+    });
+    const remember = vi.spyOn(manager.state, "rememberGrant");
+    const pending = execute("revocation", "bash", { command: "./task.sh" });
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    const prior = manager.listPending()[0];
+    manager.respond("host", prior.id, { type: "always" });
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    expect(manager.listPending()[0].id).not.toBe(prior.id);
+    grant.abort();
+    try {
+      await expect.poll(() => manager.listPending()).toHaveLength(0);
+    } finally {
+      for (const request of manager.listPending())
+        manager.respond("host", request.id, { type: "reject" });
+      await pending;
+    }
+    expect(launch).not.toHaveBeenCalled();
+    expect(remember).not.toHaveBeenCalled();
+  },
+  15000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 checks same-device program roots without granting writes to a second directory",
+  async () => {
+    const w2 = join(pipes.root, "w2"),
+      bin = join(w2, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "ls"), "# fixture", { mode: 0o755 });
+    selected.push({
+      ...selected[1],
+      root: w2,
+      id: "w2",
+      revoked: new AbortController().signal,
+    });
+    await connectShellDevice(bin + ":/usr/bin:/bin");
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const { execute, registry } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => selected },
+      { permission: { ask } },
+    );
+    const launch = vi
+      .spyOn(registry, "start")
+      .mockRejectedValue(new Error("intercepted"));
+    for (const command of ["ls -la", "pwd > ../w2/out"]) {
+      const result = await execute(command, "bash", { command });
+      expect(result.status, result.error?.message).toBe("rejected");
+    }
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(launch).not.toHaveBeenCalled();
+    await expect(stat(join(w2, "out"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
 );

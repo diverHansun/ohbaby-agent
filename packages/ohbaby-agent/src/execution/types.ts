@@ -267,7 +267,10 @@ export interface WorkspaceProcess {
   readonly searchPath?: () => Promise<string | undefined>;
   readonly readGit?: import("../sandbox/git.js").GitReader;
   /** Only a consumed Shell approval may supply a one-call external starting directory. */
-  spawn(input: PreparedCommand, approvedCwd?: string): ProcessHandle;
+  spawn(
+    input: PreparedCommand,
+    approval?: { readonly externalCwd?: string; check(): void },
+  ): ProcessHandle;
 }
 
 /** Issued by the host for a verified device and account. One lease per call. */

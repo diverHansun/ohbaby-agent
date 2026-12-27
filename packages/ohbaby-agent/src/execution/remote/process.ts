@@ -25,7 +25,7 @@ type Client = Pick<ExecClient, "request"> & {
 
 type Binding = Pick<
   RemoteBinding,
-  "root" | "rootFor" | "revoked" | "check" | "shell"
+  "root" | "rootFor" | "revoked" | "check" | "handoffShell"
 >;
 
 export function remoteProcess(
@@ -104,7 +104,7 @@ export function remoteProcess(
       // This command has already passed gitMetadataCommand's restricted argv check.
       const result = await readMetadata(
         client,
-        binding.shell
+        binding.handoffShell
           ? { ...binding, root: command.cwd, rootFor: undefined }
           : binding,
         command,
@@ -116,17 +116,29 @@ export function remoteProcess(
         result.stderr,
       );
     },
-    spawn: (input, approvedCwd): ProcessHandle => {
-      if (approvedCwd === undefined) return spawn(client, binding, input);
+    spawn: (input, approval): ProcessHandle => {
+      if (!binding.handoffShell) return spawn(client, binding, input);
       if (
-        !binding.shell ||
+        !approval ||
         input.file !== client.info.shellPath ||
-        approvedCwd !== input.cwd
+        (approval.externalCwd !== undefined &&
+          approval.externalCwd !== input.cwd)
       )
         throw new Error("Approved Shell directory changed");
+      binding.handoffShell();
       return spawn(
         client,
-        { ...binding, root: approvedCwd, rootFor: undefined },
+        {
+          ...binding,
+          ...(approval.externalCwd && {
+            root: approval.externalCwd,
+            rootFor: undefined,
+          }),
+          check: () => {
+            binding.check?.();
+            approval.check();
+          },
+        },
         input,
       );
     },

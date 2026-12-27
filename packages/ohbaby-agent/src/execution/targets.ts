@@ -179,7 +179,12 @@ export class TargetBinding {
           root,
           scratch,
           read: mode ? "metadata" : undefined,
-          shell: mode === "shell",
+          handoffShell:
+            mode === "shell"
+              ? (): void => {
+                  this.handoff();
+                }
+              : undefined,
           rootFor,
           ensureScratch: ownerId
             ? (): Promise<string> =>
