@@ -1,6 +1,7 @@
 import * as outputGuard from "../../core/tool-scheduler/output-guard.js";
 import * as sessionStorage from "../../services/session-storage.js";
 import * as images from "../../services/prepare-image.js";
+import { execFileSync } from "node:child_process";
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import type { ReminderContext } from "../../services/reminder/index.js";
 import {
@@ -3157,6 +3158,19 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+// Exercise ordinary lookups without pnpm's relative PATH or runner Git overrides.
+async function connectShellDevice(search = "/usr/bin:/bin"): Promise<void> {
+  try {
+    vi.stubEnv("PATH", search);
+    for (const key of Object.keys(process.env))
+      if (key.startsWith("GIT_")) vi.stubEnv(key, undefined);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    client = await pipes.connect();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
 it.skipIf(process.platform === "win32").each(["", "/usr/local/bin:"])(
   "S3 checks device-only PATH entries before trusting a simple query (prefix %s)",
   async (prefix) => {
@@ -3188,4 +3202,167 @@ it.skipIf(process.platform === "win32").each(["", "/usr/local/bin:"])(
     expect(launch).not.toHaveBeenCalled();
     expect(ask).toHaveBeenCalledTimes(2);
   },
+);
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review", "full-access"] as const)(
+  "S3 binds only an approved SSH start to its canonical directory in %s",
+  async (level) => {
+    await connectShellDevice();
+    const x = join(pipes.root, "x");
+    await mkdir(x);
+    await writeFile(join(x, "plain"), "outside\n");
+    await symlink(x, join(root, "link"));
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const review = vi.fn(() => Promise.resolve(false));
+    const h = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask }, review, policyLevel: level },
+    );
+    const observed = vi.spyOn(client, "request");
+    const lastExec = (): unknown =>
+      observed.mock.calls.filter(([op]) => op === "exec").at(-1)?.[1];
+    let call = 0;
+    const run = async (command: string, cwd?: string): Promise<string> => {
+      const r = await h.execute(String(++call), "bash", {
+        command,
+        ...(cwd && { cwd }),
+      });
+      expect(r.status, command + " " + String(r.error?.message)).toBe(
+        "success",
+      );
+      return r.output ?? "";
+    };
+    for (const cwd of [x, "link"]) {
+      expect(await run("pwd", cwd)).toContain(x);
+      expect(lastExec()).toMatchObject({
+        root: x,
+        cwd: x,
+        file: client.info.shellPath,
+      });
+    }
+    expect(await run("cd ../x && ls -la")).toContain("plain");
+    expect(lastExec()).toMatchObject({ root, cwd: root });
+    expect(await run("cat ../x/plain | wc -l")).toMatch(/\n\s*1\s*$/u);
+    expect(await run("cat plain", x)).toContain("outside");
+    expect(await run("df -h /")).toContain("/");
+    expect(await run("pwd")).toContain(root);
+    expect(lastExec()).toMatchObject({ root, cwd: root });
+    expect(ask).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    expect(
+      observed.mock.calls.filter(
+        ([op]) => op === "fs.read" || op === "fs.writeAtomic",
+      ),
+    ).toHaveLength(0);
+    expect(selected[1].root).toBe(root);
+  },
+  30000,
+);
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review"] as const)(
+  "S3 only queries metadata until approval for SSH output and sensitive targets in %s",
+  async (level) => {
+    await connectShellDevice();
+    const x = join(pipes.root, "x");
+    await mkdir(x);
+    for (const name of ["plain", ".env", "task.sh", "package.json"])
+      await writeFile(join(x, name), "fixture");
+    await symlink(join(x, ".env"), join(root, "linked"));
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const review = vi.fn(() => Promise.resolve(false));
+    const h = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask }, review, policyLevel: level },
+    );
+    const observed = vi.spyOn(client, "request");
+    let count = 0;
+    for (const command of [
+      "cat note.txt | wc -l > ../x/count",
+      "cd ../x && pwd > report",
+      "cat ../x/.env",
+      "cat linked",
+      "grep -rl item ../x",
+      "ls -R ../x",
+      "./../x/task.sh",
+      "sh ../x/task.sh",
+      "pnpm test",
+      "git status",
+    ]) {
+      const result = await h.execute(command, "bash", { command });
+      expect(result.status, command + " " + String(result.error?.message)).toBe(
+        "rejected",
+      );
+      expect(ask.mock.calls.length + review.mock.calls.length).toBe(++count);
+    }
+    for (const [op, args] of observed.mock.calls) {
+      if (op === "exec")
+        expect(["/usr/bin/printenv", "/bin/test"]).toContain(args.file);
+      else expect(["fs.path", "fs.stat"]).toContain(op);
+    }
+    await expect(stat(join(x, "count"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const preview = await h.execute("write", "write", {
+      file_path: join(x, "count"),
+      content: "no",
+      dry_run: true,
+    });
+    expect(preview.status).not.toBe("success");
+    expect(observed.mock.calls.some(([op]) => op === "fs.writeAtomic")).toBe(
+      false,
+    );
+  },
+  30000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 runs explicit Git queries and a concurrent Read over the same SSH binding",
+  async () => {
+    await connectShellDevice();
+    const x = join(pipes.root, "x");
+    execFileSync("/usr/bin/git", ["init", "-q", x]);
+    await writeFile(join(x, "tracked.txt"), "fixture");
+    await symlink(x, join(root, "link"));
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const h = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask } },
+    );
+    const observed = vi.spyOn(client, "request");
+    const [first, second, read] = await Promise.all([
+      h.execute("cwd", "bash", { cwd: x, command: "/usr/bin/git status" }),
+      h.execute("link", "bash", { command: "cd link && /usr/bin/git status" }),
+      h.execute("read", "read", note),
+    ]);
+    for (const result of [first, second]) {
+      expect(result.status, result.error?.message).toBe("success");
+      expect(result.output).toContain("tracked.txt");
+    }
+    expect(read.output).toBe("1: pi");
+    expect(ask).not.toHaveBeenCalled();
+    const metadata = observed.mock.calls.filter(
+      ([op, args]) => op === "exec" && args.file === "/usr/bin/git",
+    );
+    expect(metadata.length).toBeGreaterThan(1);
+    for (const [, params] of metadata) {
+      expect(params).toMatchObject({ root: x, cwd: x });
+      expect(params.args).not.toContain("status");
+    }
+    expect(observed.mock.calls.filter(([op]) => op === "fs.read")).toHaveLength(
+      1,
+    );
+    expect(
+      (await h.execute("bare", "bash", { cwd: x, command: "git status" }))
+        .status,
+    ).toBe("rejected");
+    expect(ask).toHaveBeenCalledOnce();
+  },
+  30000,
 );

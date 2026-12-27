@@ -23,7 +23,10 @@ type Client = Pick<ExecClient, "request"> & {
   readonly info: Pick<ExecClient["info"], "shellPath">;
 };
 
-type Binding = Pick<RemoteBinding, "root" | "rootFor" | "revoked" | "check">;
+type Binding = Pick<
+  RemoteBinding,
+  "root" | "rootFor" | "revoked" | "check" | "shell"
+>;
 
 export function remoteProcess(
   client: Client,
@@ -98,7 +101,14 @@ export function remoteProcess(
             throw new Error("Unverified Git environment");
         }
       }
-      const result = await readMetadata(client, binding, command);
+      // This command has already passed gitMetadataCommand's restricted argv check.
+      const result = await readMetadata(
+        client,
+        binding.shell
+          ? { ...binding, root: command.cwd, rootFor: undefined }
+          : binding,
+        command,
+      );
       return gitMetadataResult(
         query,
         result.code,
@@ -106,7 +116,20 @@ export function remoteProcess(
         result.stderr,
       );
     },
-    spawn: (input) => spawn(client, binding, input),
+    spawn: (input, approvedCwd): ProcessHandle => {
+      if (approvedCwd === undefined) return spawn(client, binding, input);
+      if (
+        !binding.shell ||
+        input.file !== client.info.shellPath ||
+        approvedCwd !== input.cwd
+      )
+        throw new Error("Approved Shell directory changed");
+      return spawn(
+        client,
+        { ...binding, root: approvedCwd, rootFor: undefined },
+        input,
+      );
+    },
   };
 }
 

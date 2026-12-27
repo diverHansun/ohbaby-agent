@@ -110,6 +110,7 @@ export async function preflightSandboxShellAnalysis(
   const reasons = new Set(input.shellAnalysis.incompleteReasons);
   const p = pathFor(files.paths);
   const programs: ShellProgram[] = [];
+  const programRoots = [...trustedRoots, ...(input.programRoots ?? [])];
   const inherited = files.id === "local" ? process.env.PATH : undefined;
   const builtin = (name: string): boolean =>
     ["pwd", "cd", "echo", "printf", "exit"].includes(name);
@@ -177,7 +178,7 @@ export async function preflightSandboxShellAnalysis(
         "The login shell may select a different program. Approval applies only to this run.",
       );
     const inWorkspace = (file: string): boolean =>
-      trustedRoots.some((root) => containsOrEqualPath(root, file, files.paths));
+      programRoots.some((root) => containsOrEqualPath(root, file, files.paths));
     const knownOverride =
       !token.includes("/") &&
       !builtin(token) &&
@@ -227,7 +228,8 @@ export async function preflightSandboxShellAnalysis(
         // A failed lookup can hide a later symlink into the workspace.
         (program === undefined &&
           (knownOverride ||
-            (files.id === "local" && files.paths.platform === "posix")))
+            (files.paths.platform === "posix" &&
+              (files.id === "local" || !!input.searchPath))))
       )
         reasons.add("Program identity could not be confirmed.");
     }

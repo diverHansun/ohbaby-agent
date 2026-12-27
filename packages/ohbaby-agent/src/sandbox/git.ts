@@ -220,6 +220,8 @@ export async function inspectGit(
   let refs: string[] = [];
   const localPaths: string[] = [];
   if (complete) {
+    // Git starts in the physical directory even after a logical cd via a symlink.
+    cwd = await files.targetPath(cwd);
     const [root] = await query("rev-parse", "--show-toplevel");
     if (root && pathFor(files.paths).isAbsolute(root))
       repository = await files.targetPath(root);

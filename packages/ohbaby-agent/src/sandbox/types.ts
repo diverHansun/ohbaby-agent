@@ -96,6 +96,8 @@ export interface SandboxPreflightInput {
 export interface SandboxShellAnalysisPreflightInput {
   readonly shellPath?: string;
   readonly requestedCwd?: string;
+  /** Also detect same-device program shadows outside this invocation's write roots. */
+  readonly programRoots?: readonly string[];
   readonly executable?: (path: string) => Promise<boolean>;
   readonly searchPath?: () => Promise<string | undefined>;
   readonly explicitRoots?: boolean;

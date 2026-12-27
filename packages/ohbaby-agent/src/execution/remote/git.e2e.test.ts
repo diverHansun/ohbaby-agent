@@ -32,8 +32,7 @@ it.skipIf(process.platform === "win32")(
       const caps = remoteExecution(client, {
         fsId: "device",
         root: remote,
-        // A separate read-only fixture for system program metadata. The Git cwd stays in the temporary repo.
-        rootFor: (file) => (file === "/usr/bin/git" ? "/usr/bin" : remote),
+        read: "metadata",
       });
       const device = createTestEnvironment({ ...caps, workdir: remote });
       const host = createTestEnvironment({ workdir: local });
@@ -98,7 +97,7 @@ it.skipIf(process.platform === "win32")(
         ...remoteExecution(overridden, {
           fsId: "other",
           root: remote,
-          rootFor: (file) => (file === "/usr/bin/git" ? "/usr/bin" : remote),
+          read: "metadata",
         }),
         workdir: remote,
       });
@@ -121,12 +120,14 @@ it.skipIf(process.platform === "win32")(
       for (const count of [2, 4]) {
         const [repositories, page] = await Promise.all([
           Promise.all(Array.from({ length: count }, rootQuery)),
-          device.fs.readPage({
-            filePath: config,
-            offset: 1,
-            limit: 2,
-            signal: new AbortController().signal,
-          }),
+          remoteExecution(client, { fsId: "device", root: remote }).fs.readPage(
+            {
+              filePath: config,
+              offset: 1,
+              limit: 2,
+              signal: new AbortController().signal,
+            },
+          ),
         ]);
         expect(repositories).toEqual(
           Array.from({ length: count }, () => [remote]),
@@ -284,7 +285,7 @@ it.skipIf(process.platform === "win32").each(["local", "remote"])(
           ? remoteExecution(await pipe.connect(), {
               fsId: "device",
               root,
-              rootFor: (file) => (file === "/usr/bin/git" ? "/usr/bin" : root),
+              read: "metadata",
             })
           : {};
       const h = createToolHost(root, { list: () => [] });

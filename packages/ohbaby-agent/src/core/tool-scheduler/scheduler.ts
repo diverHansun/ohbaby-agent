@@ -1796,9 +1796,11 @@ export function createToolScheduler(
           environment = await waitForAbortable(
             () =>
               binding.acquire(
-                !!admission.fileAccess &&
-                  admission.fileAccess !== "write" &&
-                  request.params.verify_write === undefined,
+                admission.prepareShell
+                  ? "shell"
+                  : !!admission.fileAccess &&
+                      admission.fileAccess !== "write" &&
+                      request.params.verify_write === undefined,
               ),
             controller.signal,
           );

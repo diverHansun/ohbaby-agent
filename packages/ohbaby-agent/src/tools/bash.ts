@@ -183,6 +183,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         workdir: commandContext.cwd,
         sessionRoots: roots,
         explicitRoots: !!environment?.workspaces || requestedCwd !== undefined,
+        programRoots: environment?.directoryGrants?.().map((g) => g.path),
         trustedRoots: roots
           ?.filter((r) => isShellTrustedRootKind(r.kind))
           .map((r) => r.path),
@@ -494,12 +495,19 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             reportCleanupError: context.reportCleanupError,
             spawn: () => {
               environment?.assertCurrent?.();
-              return (environment ?? localExecution).process.spawn({
+              const input = {
                 file: spawnFile,
                 args: spawnArgs,
                 cwd: binding.cwd,
                 env,
-              });
+              };
+              if (
+                environment?.workspace &&
+                environment.fs.id !== "local" &&
+                !environment.containsTrustedPath?.(binding.cwd)
+              )
+                return environment.process.spawn(input, binding.cwd);
+              return (environment ?? localExecution).process.spawn(input);
             },
             contextScopeId: context.contextScopeId,
             metadata: {

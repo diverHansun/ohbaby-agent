@@ -129,7 +129,11 @@ export class TargetBinding {
     }
   }
 
-  async acquire(readOnly = false): Promise<ToolExecutionEnvironment> {
+  async acquire(
+    mode: boolean | "shell" = false,
+  ): Promise<ToolExecutionEnvironment> {
+    // Shell needs device metadata for planning, never a file-content grant.
+    const readOnly = mode === true;
     const {
       host,
       target,
@@ -174,7 +178,8 @@ export class TargetBinding {
           disconnected: target.disconnected,
           root,
           scratch,
-          read: readOnly ? "metadata" : undefined,
+          read: mode ? "metadata" : undefined,
+          shell: mode === "shell",
           rootFor,
           ensureScratch: ownerId
             ? (): Promise<string> =>
@@ -241,7 +246,7 @@ export class TargetBinding {
       fs,
       process: capabilities.process,
       search: capabilities.search,
-      bindRead: capabilities.bindRead,
+      bindRead: readOnly ? capabilities.bindRead : undefined,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
       directoryGrants: () =>
