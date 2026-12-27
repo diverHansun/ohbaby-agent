@@ -1,4 +1,7 @@
-import type { ToolExecutionEnvironment } from "../execution/types.js";
+import type {
+  ReadTarget,
+  ToolExecutionEnvironment,
+} from "../execution/types.js";
 import { pathKey, resolveToolPath } from "../utils/path-canonicalize.js";
 import {
   inspectBoundary,
@@ -97,6 +100,50 @@ export async function reviewFileAccess(
   return review;
 }
 
+// Local rg takes a directory name. Reject a replaced root before publishing
+// its results. The remote adapter additionally pins an opened directory.
+function localDirectory(
+  env: ToolExecutionEnvironment,
+  target: ReadTarget,
+): Pick<ToolExecutionEnvironment, "fs" | "search"> {
+  async function verify(path: string): Promise<string> {
+    env.assertCurrent?.();
+    if (path !== target.path) throw new Error("Unapproved directory");
+    if (target.kind !== "directory")
+      throw new Error("The approved path is not a directory.");
+    const info = await env.fs.stat(path, { noFollow: true });
+    if (
+      !info.isDirectory() ||
+      info.version[0] !== target.identity.dev ||
+      info.version[1] !== target.identity.ino
+    )
+      throw new Error("Approved directory changed");
+    return info.version[4];
+  }
+  async function run<T>(path: string, action: () => Promise<T>): Promise<T> {
+    // Renaming a directory away and back can preserve its inode but change
+    // ctime. This supplements the identity check, not a pinned traversal.
+    const changedAt = await verify(path);
+    const value = await action();
+    if ((await verify(path)) !== changedAt)
+      throw new Error(
+        "The directory changed during the scan. Retry the operation.",
+      );
+    return value;
+  }
+  return {
+    fs: {
+      ...env.fs,
+      readdir: (path, limit) => run(path, () => env.fs.readdir(path, limit)),
+    },
+    search: {
+      ...env.search,
+      glob: (input) => run(input.cwd, () => env.search.glob(input)),
+      grep: (input) => run(input.target, () => env.search.grep(input)),
+    },
+  };
+}
+
 export function authorizedFiles(
   env: ToolExecutionEnvironment,
   access: FileAccess,
@@ -116,8 +163,27 @@ export function authorizedFiles(
   };
   const resolve = (p: string): string =>
     resolveToolPath(env.workdir, p, fs.paths);
+  const approvedRead: ReadTarget | undefined =
+    op.operation !== "write" &&
+    op.identity &&
+    (op.type === "file" || op.type === "directory")
+      ? {
+          path: op.realpath,
+          kind: op.type,
+          identity: { dev: op.identity[0], ino: op.identity[1] },
+          external:
+            !env.containsTrustedPath?.(op.lexical) ||
+            !env.containsTrustedPath(op.realpath, op.lexical),
+        }
+      : undefined;
   return {
     ...env,
+    bindRead: undefined,
+    approvedRead,
+    ...(approvedRead &&
+      (fs.id === "local" && access.directory
+        ? localDirectory(env, approvedRead)
+        : env.bindRead?.(approvedRead))),
     ...(op.operation === "write" && env.workspace && fs.id !== "local"
       ? {
           approvedWrite: {

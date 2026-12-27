@@ -112,12 +112,15 @@ export async function prepareToolOutputDirectory(
 export async function writeToolOutput(input: {
   readonly environment?: Pick<
     ToolExecutionEnvironment,
-    "trustedRoots" | "outputRoot"
+    "trustedRoots" | "outputRoot" | "approvedRead" | "assertCurrent"
   >;
   readonly callId: string;
   readonly text: string;
 }): Promise<OutputFileSnapshot> {
-  const directory = await prepareToolOutputDirectory(input.environment);
+  const { environment } = input;
+  if (environment?.approvedRead) environment.assertCurrent?.();
+  const directory = await prepareToolOutputDirectory(environment);
+  if (environment?.approvedRead) environment.assertCurrent?.();
   if (!directory) return { status: "unavailable" };
   const stem =
     input.callId.replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 128) || "call";

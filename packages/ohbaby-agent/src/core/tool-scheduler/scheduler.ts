@@ -1421,6 +1421,9 @@ export function createToolScheduler(
             throw new AdmissionChangedError();
         },
       );
+      // A read can spend time decoding media or formatting a result after
+      // the remote receipt. The original grant must still cover delivery.
+      if (environment?.approvedRead) environment.assertCurrent?.();
       // The operation won the race. Keep its bounded result even if a stop
       // arrived before this continuation, without starting a new spill.
       const bounded = await guardToolOutput(
@@ -1437,6 +1440,7 @@ export function createToolScheduler(
             isToolResultsRead(prepared.permissionContext.file),
         },
       );
+      if (environment?.approvedRead) environment.assertCurrent?.();
       const stopped = isStopped(call, controller);
       const result = {
         ...bounded,
@@ -1790,7 +1794,12 @@ export function createToolScheduler(
           const binding = new TargetBinding(host, workspace, controller);
           target = binding;
           environment = await waitForAbortable(
-            () => binding.acquire(),
+            () =>
+              binding.acquire(
+                !!admission.fileAccess &&
+                  admission.fileAccess !== "write" &&
+                  request.params.verify_write === undefined,
+              ),
             controller.signal,
           );
         } else if (host && admission.pathParam) selected?.(host.fs.id);

@@ -1,4 +1,4 @@
-import type { ExecutionCapabilities } from "../types.js";
+import type { ExecutionCapabilities, ReadTarget } from "../types.js";
 import { ExecError, type ExecClient } from "./client.js";
 import { remoteFiles } from "./files.js";
 import { remoteProcess } from "./process.js";
@@ -9,6 +9,8 @@ export interface RemoteBinding {
   readonly workspace?: string;
   readonly workspaceGrant?: string;
   readonly root: string;
+  readonly scratch?: string;
+  readonly read?: "metadata" | ReadTarget;
   /** Choose only between the authorized workspace and this turn's scratch. */
   readonly rootFor?: (path: string) => string;
   readonly ensureScratch?: () => Promise<string>;
@@ -22,32 +24,18 @@ export interface RemoteBinding {
 // The caller owns the lease and combines these capabilities with its boundary.
 export function remoteExecution(
   client: ExecClient,
-  {
-    root,
-    rootFor,
-    ensureScratch,
-    fsId,
-    workspace,
-    workspaceGrant,
-    revoked,
-    disconnected,
-    check,
-    retain,
-  }: RemoteBinding,
+  binding: RemoteBinding,
 ): ExecutionCapabilities {
-  const binding = {
-    root,
-    rootFor,
-    ensureScratch,
-    fsId,
-    workspace,
-    workspaceGrant,
-    revoked,
-    disconnected,
-    check,
-  };
+  const { root, fsId, retain, check, revoked } = binding;
   return {
     fs: remoteFiles(client, binding),
+    bindRead:
+      binding.read === "metadata"
+        ? (read): Pick<ExecutionCapabilities, "fs" | "search"> => ({
+            fs: remoteFiles(client, { ...binding, read }),
+            search: remoteSearch(client, { ...binding, read }),
+          })
+        : undefined,
     process: remoteProcess(client, binding),
     search: remoteSearch(client, binding),
     workspaces: () => [{ fsId, path: root }],

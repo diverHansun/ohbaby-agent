@@ -284,3 +284,80 @@ it("sends exact bytes and approval version, retaining commit warnings and ambigu
   ).rejects.toBe(lost);
   expect(f.request).toHaveBeenCalledTimes(2);
 });
+
+it("S2 sends exact decimal identities and rejects a mismatched receipt", async () => {
+  const f = new Fixture();
+  const exact = { dev: "12345678901234567890", ino: "9007199254740993" };
+  f.reply("x", 0, undefined, {
+    version: [exact.dev, exact.ino, ...version(1).slice(2)],
+  });
+  await f.files.readPage({ ...input, expectedDeviceInode: exact });
+  expect(f.request.mock.calls[0][1]).toMatchObject({
+    noFollow: true,
+    expectedDeviceInode: exact,
+  });
+  f.reply("x", 0, undefined, {
+    version: [exact.dev, "9007199254740992", ...version(1).slice(2)],
+  });
+  await expect(
+    f.files.readPage({ ...input, expectedDeviceInode: exact }),
+  ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+});
+
+it("S2 limits Windows metadata to local drives and keeps an approved file distinct from write roots", async () => {
+  const fixture = new Fixture();
+  const client = {
+    ...fixture.client,
+    info: {
+      platform: "win32" as const,
+      home: "C:\\Users\\test",
+      caseSensitive: false,
+    },
+  };
+  const base = { ...binding, root: "C:\\w1", read: "metadata" as const };
+  const path = "D:\\images\\foo.txt";
+  const fs = remoteFiles(client, base);
+  fixture.request.mockResolvedValueOnce({ path });
+  expect(await fs.targetPath(path)).toBe(path);
+  expect(fixture.request.mock.calls[0][1].root).toBe("D:\\");
+  await expect(fs.realpath("\\\\host\\share\\file")).rejects.toMatchObject({
+    code: "EINVAL",
+  });
+  await expect(fs.readPage({ ...input, filePath: path })).rejects.toMatchObject(
+    { code: "EACCES" },
+  );
+  await expect(fs.mkdir(path)).rejects.toMatchObject({ code: "EACCES" });
+  expect(fixture.request).toHaveBeenCalledOnce();
+  fixture.request.mockResolvedValueOnce({ path: "C:\\other" });
+  await expect(fs.realpath(path)).rejects.toMatchObject({ code: "EINVAL" });
+  const read = {
+    path,
+    kind: "file" as const,
+    identity: { dev: "1", ino: "42" },
+    external: true,
+  };
+  const approved = remoteFiles(client, { ...base, read });
+  fixture.reply("x");
+  await approved.readBounded({
+    filePath: path,
+    expectedDeviceInode: read.identity,
+    noFollow: true,
+    label: "image",
+    limit: 10,
+  });
+  expect(fixture.request.mock.calls.at(-1)?.[1]).toMatchObject({
+    root: path,
+    path,
+    noFollow: true,
+    expectedDeviceInode: read.identity,
+  });
+  await expect(approved.mkdir(path)).rejects.toMatchObject({ code: "EACCES" });
+  const directory = remoteFiles(client, {
+    ...base,
+    read: { ...read, kind: "directory" },
+  });
+  await expect(directory.readdir(path)).rejects.toMatchObject({
+    code: "READ_IDENTITY_UNSUPPORTED",
+  });
+  expect(fixture.request).toHaveBeenCalledTimes(3);
+});

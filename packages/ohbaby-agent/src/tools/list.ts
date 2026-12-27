@@ -89,20 +89,27 @@ export function createListTool(options: FileReadOptions = {}): Tool {
           lines.push(`... (${String(visible.length - limit)} more entries)`);
         }
 
+        const restricted =
+          filter.restricted || allowed.length !== entries.length;
         const acquired = lines.length
           ? lines.join("\n")
-          : "Directory is empty.";
+          : entries.skipped || entries.length || restricted
+            ? "No visible entries."
+            : "Directory is empty.";
         return persistDisplayedOutput({
           context,
           content: acquired,
           notice:
-            filter.restricted || allowed.length !== entries.length
-              ? "\nRestricted search scope."
-              : "",
+            (restricted ? "\nRestricted search scope." : "") +
+            (entries.skipped
+              ? "\nListing incomplete: some entries could not be represented."
+              : ""),
           metadata: (displayLimited) => ({
             count: Math.min(visible.length, limit),
+            restricted,
+            scanComplete: !entries.skipped,
             truncated,
-            displayLimited,
+            displayLimited: displayLimited || truncated,
           }),
         });
       },

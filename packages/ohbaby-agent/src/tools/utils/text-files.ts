@@ -282,7 +282,10 @@ export function decodeUtf8(buffer: Buffer): string {
 
 export interface FileOpenOptions {
   readonly noFollow?: boolean;
-  readonly expectedDeviceInode?: { readonly dev: number; readonly ino: number };
+  readonly expectedDeviceInode?: {
+    readonly dev: number | string;
+    readonly ino: number | string;
+  };
 }
 
 export function regularReadFlags(noFollow = false): number {
@@ -301,7 +304,7 @@ export function assertOpenedIdentity(
     expected &&
     (stats.dev !== BigInt(expected.dev) || stats.ino !== BigInt(expected.ino))
   )
-    throw new Error("Session output file changed before it could be opened");
+    throw new Error("File changed before it could be opened");
 }
 
 async function openRegularFile(
