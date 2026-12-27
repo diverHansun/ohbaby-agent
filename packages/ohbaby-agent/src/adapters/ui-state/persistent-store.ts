@@ -116,6 +116,7 @@ function toolResultPart(part: ToolPart): UiMessagePart | undefined {
       ...(outcome.error === undefined ? {} : { error: outcome.error }),
       output,
       outputAvailable: part.state.output !== undefined,
+      ...(outcome.hasErrorSummary ? { hasErrorSummary: true } : {}),
       sshCode: projectSshCode(part.state.metadata),
       details: projectToolResultDetails(
         part.tool,

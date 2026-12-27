@@ -42,6 +42,7 @@ async function conversation(
   options: {
     fill?: number;
     output?: number;
+    replyWords?: number;
     officialResponses?: boolean;
     respond?: (
       request: InterfaceProviderRequest,
@@ -114,7 +115,7 @@ async function conversation(
           },
         );
         expect(estimated + request.maxTokens).toBeLessThanOrEqual(window);
-        let text = "word".repeat(2500);
+        let text = "word".repeat(options.replyWords ?? 2500);
         if (request.purpose === "context-summary") {
           const prompt = request.messages.at(-1)?.content;
           const target = Number(
@@ -374,7 +375,8 @@ it("fits a full-target summary across repeated 32K compactions", async () => {
 });
 
 it("keeps a 20K tool result verbatim without omitting older history at the 128K trigger", async () => {
-  const f = await conversation(128000);
+  // Leave about 1K tokens of headroom for tool schemas and working directory names.
+  const f = await conversation(128000, false, { replyWords: 2460 });
   for (let turn = 1; turn <= 33; turn++)
     expect(await f.send()).toMatchObject({ status: "succeeded" });
   expect(f.checkpoints).toEqual([]);

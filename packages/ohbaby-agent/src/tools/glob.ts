@@ -38,7 +38,7 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
           path: {
             ...FILE_PATH_SCHEMA,
             description:
-              "Search directory (default: workspace root; absolute, ~/, or relative; external may ask approval).",
+              "Search directory (absolute, ~/, or relative). Defaults to cwd.",
           },
           pattern: {
             description: "Relative ripgrep glob (no leading / or ..).",
@@ -127,7 +127,7 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
             truncated: !scanComplete,
             restricted,
             scanComplete,
-            displayLimited: displayLimited || !!scan.stopReason,
+            displayLimited,
             stopReason: scan.stopReason,
           }),
         });

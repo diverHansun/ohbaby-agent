@@ -37,7 +37,7 @@ export function createListTool(options: FileReadOptions = {}): Tool {
           path: {
             ...FILE_PATH_SCHEMA,
             description:
-              "Directory to list (default: workspace root; absolute, ~/, or relative; external may ask approval).",
+              "Directory to list (absolute, ~/, or relative). Defaults to cwd.",
           },
         },
         type: "object",

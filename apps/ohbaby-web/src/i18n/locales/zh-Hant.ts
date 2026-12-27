@@ -2,13 +2,13 @@ import type { Dictionary } from "./en.js";
 
 export const zhHant = {
   "approval.always": "此工作階段一律允許",
-  "approval.askHint": "執行命令或編輯檔案前先詢問",
-  "approval.autoHint": "由 AI 審核操作，不再逐次詢問你",
+  "approval.askHint": "執行專案指令碼或修改工作區外的檔案前，由你核准。",
+  "approval.autoHint": "專案指令碼和工作區外的修改由 AI 審核。",
   "approval.collapse": "收合核准請求",
   "approval.current": "權限：{level}",
   "approval.enable": "啟用完整存取？",
   "approval.expand": "展開核准請求",
-  "approval.fullHint": "不必詢問即可執行命令和編輯檔案",
+  "approval.fullHint": "不必核准即可執行指令碼、修改工作區外的檔案。",
   "approval.heading": "目前對話的權限",
   "approval.later": "暫不啟用",
   "approval.main": "主要 Agent",
@@ -32,7 +32,7 @@ export const zhHant = {
   "approval.update": "更新背景服務後即可使用自動審核",
   "approval.useFull": "使用完整存取",
   "approval.warning":
-    "啟用後，Agent 執行後續操作時不再要求確認，可以執行命令、存取網路或修改工作區檔案。你可以隨時切回「要求核准」。",
+    "Agent 可直接執行命令、存取網路，還能修改工作區外的檔案。系統權限和 Shell 強制限制仍然有效。你可以隨時切回「要求核准」。",
 
   "client.already": "命令已在等待處理",
   "client.approvalSync": "核准狀態未同步",
@@ -344,6 +344,8 @@ export const zhHant = {
   "conversation.cutoff": "回答遭截斷",
   "conversation.cutoffText": "回答遭截斷，沒有可見文字",
   "conversation.cutoffTools": "回答遭截斷，未執行工具呼叫",
+  "conversation.partialScan": "掃描未完成",
+  "conversation.outputTruncated": "輸出已截斷",
   "conversation.denied": "自動審核已拒絕此操作",
   "conversation.edit": "編輯訊息",
   "conversation.ended": "已結束",
@@ -1223,5 +1225,7 @@ export const zhHant = {
   "workspace.opening": "正在開啟…",
   "workspace.primary": "主要工作區",
   "workspace.remove": "移除 {name}",
+  "workspace.scope":
+    "Agent 可讀取這個帳號在裝置上有權查看的一般檔案。主工作區是預設起點，所有選取的資料夾內都可直接進行一般修改。",
   "workspace.search": "搜尋工作區",
 } satisfies Dictionary;

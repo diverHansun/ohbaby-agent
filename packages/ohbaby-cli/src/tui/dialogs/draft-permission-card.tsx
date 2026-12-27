@@ -19,6 +19,8 @@ export function DraftPermissionCard({
           kind: "confirm",
           subject: "permission",
           title: "Allow full access for this chat?",
+          message:
+            "Commands and scripts can run without approval and change files outside workspaces. System permissions and Shell restrictions still apply.",
         }}
         client={{
           respondInteraction: (_id, response) => {

@@ -1,3 +1,5 @@
+import { toUiPermissionRequest } from "../../adapters/app-events/permission-projection.js";
+import type { ReviewHook } from "../../permission/evaluator.js";
 import * as outputGuard from "../../core/tool-scheduler/output-guard.js";
 import * as sessionStorage from "../../services/session-storage.js";
 import * as images from "../../services/prepare-image.js";
@@ -3348,6 +3350,27 @@ it.each(["host", "pi"])(
       expect(initial.metadata.summary).toContain(
         "Always allow covers this project task",
       );
+      const request = toUiPermissionRequest({ info: initial });
+      expect(request.command).toBe(task);
+      expect(request.description.split("\n")[0]).toBe(task);
+      expect(request.description.split("Always allow")).toHaveLength(2);
+      expect(request.choices.map((c) => c.id)).toContain("allow_always");
+      const review = vi.fn<ReviewHook>(() => Promise.resolve(false));
+      const ai = createToolHost(
+        host,
+        { list: () => selected },
+        { review, policyLevel: "auto-review" },
+      );
+      expect(
+        (await ai.execute("review-task", "bash", { workspace, command: task }))
+          .status,
+      ).toBe("rejected");
+      const reviewed = review.mock.calls[0][0];
+      expect(reviewed.summary).toBe(
+        request.description.split("\nAlways allow")[0],
+      );
+      expect(JSON.stringify(reviewed.operation)).not.toContain("Always allow");
+      expect(ai.manager.listPending()).toHaveLength(0);
       await writeFile(manifest, '{"scripts":{"test":"while waiting"}}');
       manager.respond("host", initial.id, { type: "always" });
       const next = await pending();
@@ -3617,6 +3640,7 @@ it
     let count = 0;
     for (const command of [
       "cat note.txt | wc -l > ../x/count",
+      "cat note.txt | wc -l > ../x/plain",
       "cd ../x && pwd > report",
       "cat ../x/.env",
       "cat /proc/self/environ",
@@ -3634,6 +3658,13 @@ it
       );
       expect(ask.mock.calls.length + review.mock.calls.length).toBe(++count);
     }
+    const approvals = level === "default" ? ask.mock.calls : review.mock.calls;
+    expect(JSON.stringify(approvals[0])).toContain(
+      "write " + join(x, "count") + " (new)",
+    );
+    expect(JSON.stringify(approvals[1])).toContain(
+      "write " + join(x, "plain") + " (existing)",
+    );
     for (const [op, args] of observed.mock.calls) {
       if (op === "exec")
         expect(["/usr/bin/printenv", "/bin/test"]).toContain(args.file);

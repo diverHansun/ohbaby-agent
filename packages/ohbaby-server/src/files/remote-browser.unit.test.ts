@@ -88,4 +88,19 @@ it("uses remote drive paths without per-entry stats, validates preview versions 
   ).rejects.toMatchObject({ code: "INVALID_FILE_PATH" });
   expect(request).toHaveBeenCalledTimes(3);
   expect(release).toHaveBeenCalledTimes(4);
+  const denied = {
+    code: "FILE_ACCESS_DENIED",
+    status: 403,
+    message: "File access denied",
+  };
+  request
+    .mockRejectedValueOnce({ code: "EACCES", message: "private path" })
+    .mockRejectedValueOnce({ code: "EACCES", message: "private path" });
+  await expect(
+    listRemote(input, "workspace", folder, "private", "gen"),
+  ).rejects.toMatchObject(denied);
+  await expect(
+    previewRemote(input, "workspace", folder, "private/a.txt"),
+  ).rejects.toMatchObject(denied);
+  expect(release).toHaveBeenCalledTimes(6);
 });

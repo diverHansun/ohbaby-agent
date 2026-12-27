@@ -68,6 +68,42 @@ describe("saved tool facts presentation", () => {
       ),
     ).toContain("needle src · 3 matches");
   });
+  it.each([false, true])(
+    "keeps write and edit receipts next to the preview (expanded %s)",
+    (expanded) => {
+      const warning = "File committed. Could not record the result.";
+      const diff = "@@ -1,1 +1,1 @@\n-old\n+new";
+      const created = text(
+        display(
+          "write",
+          { file_path: "dir/new.ts", content: "source" },
+          {
+            output:
+              "Wrote 6 bytes to dir/new.ts.\nParent directories created.\n" +
+              warning,
+            details: { kind: "mutation", created: true, diff },
+          },
+          expanded,
+        ),
+      );
+      expect(created).toContain("Parent directories created.");
+      expect(created).toContain(warning);
+      expect(created).toContain("source");
+      const edited = text(
+        display(
+          "edit",
+          { file_path: "dir/new.ts" },
+          {
+            output: "Replacements: 1\n" + diff + "\n" + warning,
+            details: { kind: "mutation", diff },
+          },
+          expanded,
+        ),
+      );
+      expect(edited).toContain(warning);
+      expect(edited.match(/old/gu)).toHaveLength(1);
+    },
+  );
   it("shows new file source only when created fact and success confirm it", () => {
     const input = {
       file_path: "new.ts",
@@ -517,3 +553,25 @@ it.each([false, true])(
     });
   },
 );
+
+it("marks unconfirmed cleanup separately from a known exit", () => {
+  const rendered = text(
+    display(
+      "bash",
+      { command: "fixture" },
+      {
+        output: "kept",
+        error: "failed",
+        details: {
+          kind: "bash",
+          status: "failed",
+          exitCode: 1,
+          cleanup: "unconfirmed",
+        },
+      },
+    ),
+  );
+  expect(rendered).toContain("kept");
+  expect(rendered).toContain("exit 1");
+  expect(rendered).toContain("Cleanup unconfirmed");
+});

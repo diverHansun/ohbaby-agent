@@ -643,7 +643,8 @@ async function handlePermissionLevelSelection(
     const confirmation = await context.requestInteraction({
       kind: "select-one",
       subject: "permission",
-      prompt: "Enable full access for this chat?",
+      prompt:
+        "Enable full access for this chat? Commands and scripts can run without approval and change files outside workspaces. System permissions and Shell restrictions still apply.",
       options: [
         { id: "cancel", label: "Not now" },
         { id: "full-access", label: "Use full access" },

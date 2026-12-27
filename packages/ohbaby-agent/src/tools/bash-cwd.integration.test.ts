@@ -134,7 +134,8 @@ describe.skipIf(process.platform === "win32")("Bash per-call directory", () => {
     expect(review).toHaveBeenCalledOnce();
     const input = review.mock.calls[0][0];
     expect(input.operation.at(-1)?.content).toContain(JSON.stringify(other));
-    expect(input.summary).toContain("cwd: " + other);
+    expect(input.summary).toContain("Local working directory: ");
+    expect(input.summary.split("cwd: " + other)).toHaveLength(2);
     expect(spawn.mock.calls[0][0].cwd).toBe(other);
   });
 

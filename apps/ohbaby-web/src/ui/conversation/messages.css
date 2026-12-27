@@ -303,6 +303,11 @@
 
 /* An Auto-review denial while collapsed: one short red line under the
    title, aligned with the tool name. Reviewing itself shows nothing. */
+.ohb-tool-limits {
+  color: var(--text-muted);
+}
+
+.ohb-tool-limits,
 .ohb-tool-denied {
   font-size: 12.5px;
   line-height: 18px;

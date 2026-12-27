@@ -285,6 +285,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
   const routingDescription = [
     "Use bash for builds, tests, git, package managers, scripts, pipelines (| grep, | tail, wc -l), binary/non-UTF-8 files, explicit shell requests or gaps in dedicated tools.",
     "For files prefer read (line numbers, pagination), list, glob, grep and write/edit. Shell reads also provide editing context. Parallelize independent lookups with dedicated tools. Use && for dependencies.",
+    "Script review includes test/build tasks and Git hooks.",
     "When the main process exits, the tool tries to stop managed child processes. Verify service availability.",
   ].join("\n");
   const localSshNote =
@@ -325,7 +326,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           cwd: {
             type: "string",
             description:
-              "Working directory for this call only. Relative paths start at the current working directory. Use an absolute path to run in another workspace.",
+              "Starting directory for this call only. Does not grant write access.",
           },
           description: {
             type: "string",

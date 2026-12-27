@@ -78,3 +78,44 @@ it("does not classify an unknown shell result as successful", () => {
     projectToolUiOutcome({ status: "success", metadata: { status: "lost" } }),
   ).toEqual({ status: "failed", error: "lost" });
 });
+
+it("only folds a host diagnostic whose original first line survived delivery", () => {
+  const summary = "Access was denied.";
+  const metadata = { uiToolSource: "builtin", __hostErrorSummary: summary };
+  const input = {
+    status: "error",
+    metadata,
+    error: summary + "\nWorkspace w1 · Read · EACCES",
+  };
+  for (const error of [input.error, summary + "\n[truncated]"]) {
+    expect(projectToolUiOutcome({ ...input, error })).toEqual({
+      status: "failed",
+      error,
+      hasErrorSummary: true,
+    });
+  }
+  for (const changed of [
+    { status: "cancelled" },
+    { status: "aborted" },
+    { metadata: undefined },
+    {
+      metadata: {
+        ...metadata,
+        uiToolSource: "external",
+        hasErrorSummary: true,
+      },
+    },
+    { metadata: { ...metadata, error: input.error }, error: undefined },
+    { error: "Access was den…" },
+    { error: "\nprivate", metadata: { ...metadata, __hostErrorSummary: "" } },
+    { error: " " + input.error },
+    { error: "Cancelled" },
+    {
+      metadata: { ...metadata, __hostErrorSummary: "exit code 1", exitCode: 1 },
+      error: "",
+    },
+  ])
+    expect(projectToolUiOutcome({ ...input, ...changed })).not.toHaveProperty(
+      "hasErrorSummary",
+    );
+});

@@ -673,3 +673,86 @@ it("localizes tool status but preserves detail headings and runtime data", () =>
     initializeLanguage();
   }
 });
+
+it.each([true, false])(
+  "keeps a trusted diagnostic on its own card (paired %s)",
+  (paired) => {
+    const result: UiToolResult = {
+      callId: "call_bash",
+      error: "Access was denied.\nWorkspace w1 · Write · EACCES",
+      hasErrorSummary: true,
+      output: "Write r1 unconfirmed. Do not replay.",
+    };
+    const app = mountCard(toolCall({ status: "failed" }), result);
+    if (!paired)
+      act(() => {
+        app.root.render(<OrphanToolResultCard result={result} />);
+      });
+    const { container } = app;
+    expect(container.textContent).toContain("Access was denied.");
+    expect(container.textContent).not.toContain("EACCES");
+    if (paired) expect(container.textContent).toContain("sleep 10");
+    act(() => {
+      container.querySelector("button")?.click();
+    });
+    expect(container.textContent).toContain(result.error);
+    expect(container.textContent).toContain(result.output);
+    expect(container.textContent.split("Access was denied.")).toHaveLength(2);
+  },
+);
+
+it("separates incomplete searches from output limits, including empty results and snapshots", () => {
+  initializeLanguage();
+  const app = mountCard(toolCall({ status: "completed", name: "grep" }), {
+    callId: "call_bash",
+    output: "Sensitive files excluded.",
+    details: {
+      kind: "search",
+      unit: "matches",
+      count: 0,
+      scanComplete: false,
+      displayLimited: true,
+    },
+  });
+  expect(app.container.textContent).toContain("Partial scan");
+  expect(app.container.textContent).toContain("Output truncated");
+  act(() => {
+    app.container.querySelector("button")?.click();
+  });
+  expect(app.container.textContent).toContain("Sensitive files excluded.");
+  renderCard(app.root, toolCall({ status: "completed", name: "read" }), {
+    callId: "call_bash",
+    output: "Read again for a new sample.",
+    details: { kind: "read", hasMore: true },
+  });
+  expect(app.container.textContent).not.toContain("Partial scan");
+  expect(app.container.textContent).toContain("Output truncated");
+  expect(app.container.textContent).toContain("new sample");
+});
+
+it("shows the actual Bash exit and cleanup next to retained output", () => {
+  const { container } = mountCard(toolCall({ status: "failed" }), {
+    callId: "call_bash",
+    output: "kept",
+    error: "failed",
+    details: {
+      kind: "bash",
+      jobId: "job-a",
+      status: "failed",
+      exitCode: 1,
+      cleanup: "unconfirmed",
+    },
+  });
+  expect(container.textContent).toContain("may still be running");
+  act(() => {
+    container.querySelector("button")?.click();
+  });
+  expect(container.querySelector(".ohb-tool-output")?.textContent).toContain(
+    "kept",
+  );
+  const execution = container.querySelector(
+    ".ohb-tool-details pre",
+  )?.textContent;
+  expect(execution).toContain('"exitCode": 1');
+  expect(execution).toContain('"jobId": "job-a"');
+});

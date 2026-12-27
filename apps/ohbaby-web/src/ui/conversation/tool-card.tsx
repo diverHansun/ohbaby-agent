@@ -99,6 +99,7 @@ export interface ToolCardPlacement {
   readonly className?: string;
   readonly hidden?: boolean;
   readonly memberKey?: string;
+  readonly sshPromptCallId?: string;
   readonly onOpenChange?: (open: boolean) => void;
 }
 
@@ -139,7 +140,7 @@ export function ToolCard(props: {
       }}
       placement={props.placement}
       open={open}
-      output={props.result === undefined ? undefined : resultBody(props.result)}
+      result={props.result}
       summary={toolSummary(props.call.input)}
       name={props.call.name}
       title={
@@ -186,12 +187,41 @@ export function OrphanToolResultCard(props: {
       }}
       placement={props.placement}
       open={open}
-      output={resultBody(props.result)}
+      result={props.result}
       summary={t("conversation.result")}
       name=""
       title={t("conversation.toolResult")}
     />
   );
+}
+
+export function shellCleanupUnknown(
+  name: string | undefined,
+  result?: UiToolResult,
+  execution?: UiToolExecution,
+): boolean {
+  const shell = result?.details?.kind === "bash" ? result.details : undefined;
+  return (
+    (shell !== undefined || name === "bash") &&
+    (shell?.cleanup ?? result?.execution?.cleanup ?? execution?.cleanup) ===
+      "unconfirmed"
+  );
+}
+
+export function toolLimits(
+  results: readonly (UiToolResult | undefined)[],
+  t: ReturnType<typeof useI18n>["t"],
+): string {
+  const details = results.map((r) => r?.details);
+  return [
+    details.some((d) => d?.kind === "search" && d.scanComplete === false) &&
+      t("conversation.partialScan"),
+    details.some((d) =>
+      d?.kind === "search" ? d.displayLimited : d?.kind === "read" && d.hasMore,
+    ) && t("conversation.outputTruncated"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function ToolPanel(props: {
@@ -202,7 +232,7 @@ function ToolPanel(props: {
   readonly input?: string;
   readonly onToggle: () => void;
   readonly open: boolean;
-  readonly output?: string;
+  readonly result?: UiToolResult;
   readonly placement?: ToolCardPlacement;
   readonly summary: string;
   /** The tool's own name, for its icon and for anyone who needs it. */
@@ -210,6 +240,20 @@ function ToolPanel(props: {
   readonly title: string;
 }): ReactElement {
   const { t } = useI18n();
+  const { result } = props;
+  const limits = toolLimits([result], t);
+  const shell = result?.details?.kind === "bash" ? result.details : undefined;
+  const cleanup = shell?.cleanup ?? props.execution?.cleanup;
+  const execution = shell
+    ? { ...props.execution, ...shell, cleanup }
+    : props.execution;
+  const reason =
+    props.execution?.review?.status === "denied"
+      ? (props.execution.review.reason ?? t("conversation.denied"))
+      : result?.hasErrorSummary &&
+          result.callId !== props.placement?.sshPromptCallId
+        ? result.error?.split("\n", 1)[0]
+        : undefined;
   const Icon = props.abnormal ? TriangleAlert : toolIcon(props.name);
   return (
     <div
@@ -238,19 +282,21 @@ function ToolPanel(props: {
           size={14}
         />
       </button>
-      {/* Auto-review stays silent while reviewing; only a denial earns a line. */}
-      {!props.open && props.execution?.review?.status === "denied" ? (
-        <div className="ohb-tool-denied" title={props.execution.review.reason}>
-          {props.execution.review.reason ?? t("conversation.denied")}
+      {!props.open && reason ? (
+        <div className="ohb-tool-denied" title={reason}>
+          {reason}
         </div>
       ) : null}
-      {props.open &&
-      (props.input !== undefined || props.output !== undefined) ? (
+      {limits ? <div className="ohb-tool-limits">{limits}</div> : null}
+      {shellCleanupUnknown(props.name, result, props.execution) ? (
+        <div className="ohb-tool-denied">{t("panel.tasks.cleanupUnknown")}</div>
+      ) : null}
+      {props.open && (props.input !== undefined || result !== undefined) ? (
         <div className="ohb-tool-details">
-          {props.execution ? (
+          {execution ? (
             <section>
               <span>Execution</span>
-              <pre>{JSON.stringify(props.execution, null, 2)}</pre>
+              <pre>{JSON.stringify(execution, null, 2)}</pre>
             </section>
           ) : null}
           {props.input !== undefined ? (
@@ -259,10 +305,10 @@ function ToolPanel(props: {
               <pre>{props.input}</pre>
             </section>
           ) : null}
-          {props.output !== undefined ? (
+          {result !== undefined ? (
             <section className="ohb-tool-output">
               <span>Output</span>
-              <pre>{props.output}</pre>
+              <pre>{resultBody(result)}</pre>
             </section>
           ) : null}
         </div>

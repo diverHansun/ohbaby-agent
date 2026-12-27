@@ -47,17 +47,19 @@ function ShellCommand(props: { readonly command: string }): ReactElement {
 
 /**
  * The backend's summary of what a command touches (repository, remote, refs,
- * paths outside the workspace), without its first line when that only
+ * paths outside the workspace), without its prefix when that only
  * repeats the command or its `bash(...)` pattern.
  */
 function commandTargets(
   command: string,
   description: string,
 ): string | undefined {
-  const [first = "", ...rest] = description.split("\n");
-  const lines =
-    first === command || first === `bash(${command})` ? rest : [first, ...rest];
-  return lines.join("\n").trim() || undefined;
+  for (const prefix of [command, `bash(${command})`]) {
+    if (description === prefix) return undefined;
+    if (description.startsWith(prefix + "\n"))
+      return description.slice(prefix.length).trim() || undefined;
+  }
+  return description.trim() || undefined;
 }
 
 /**

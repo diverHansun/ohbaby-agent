@@ -14,6 +14,7 @@ export interface ToolUiOutcomeInput {
 }
 
 export interface ToolUiOutcome {
+  readonly hasErrorSummary?: true;
   readonly error?: string;
   readonly status: UiToolCall["status"];
 }
@@ -39,9 +40,18 @@ export function projectToolUiOutcome(input: ToolUiOutcomeInput): ToolUiOutcome {
     return { status: "completed" };
   }
 
+  // A fallback (including an identical metadata.error) has no host attestation.
+  const error = nonEmpty(input.error);
+  const verified =
+    input.status === "error" &&
+    error &&
+    input.metadata?.uiToolSource === "builtin" &&
+    input.metadata.__hostErrorSummary === input.error?.split("\n", 1)[0] &&
+    input.metadata.__hostErrorSummary === error.split("\n", 1)[0];
   return {
+    ...(verified ? { hasErrorSummary: true } : {}),
     error:
-      nonEmpty(input.error) ??
+      error ??
       nonEmpty(stringField(input.metadata, "error")) ??
       metadataStatusSummary(metadataStatus) ??
       (exitCode !== undefined && exitCode !== 0

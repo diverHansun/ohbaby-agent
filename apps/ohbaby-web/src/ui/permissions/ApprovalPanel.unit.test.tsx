@@ -401,6 +401,12 @@ it("shows the backend's target summary under a command, without repeating it", (
       "git push",
       "/work/app https://github.com/acme/app.git refs/heads/dev",
     ]);
+    const command = "cd app &&\npnpm test";
+    const scope =
+      "Workspace w1 (lab) /work\nwrite /work/report\nAlways allow covers this project task for this session, even if its script changes.";
+    expect(
+      render({ ...request, command, description: command + "\n" + scope }),
+    ).toEqual([command, scope]);
     // A summary that only repeats the command adds nothing.
     expect(render({ ...push("main"), description: "git push" })).toEqual([
       "git push",

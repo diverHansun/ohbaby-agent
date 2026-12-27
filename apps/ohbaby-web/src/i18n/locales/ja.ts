@@ -2,13 +2,16 @@ import type { Dictionary } from "./en.js";
 
 export const ja = {
   "approval.always": "このセッションで常に許可",
-  "approval.askHint": "コマンドの実行やファイルの編集前に確認する",
-  "approval.autoHint": "ユーザーへの確認の代わりに AI が操作を審査",
+  "approval.askHint":
+    "プロジェクトのスクリプト実行とワークスペース外の変更をあなたが承認します。",
+  "approval.autoHint":
+    "プロジェクトのスクリプト実行とワークスペース外の変更を AI が審査します。",
   "approval.collapse": "承認リクエストを折りたたむ",
   "approval.current": "権限：{level}",
   "approval.enable": "フルアクセスを有効にしますか？",
   "approval.expand": "承認リクエストを展開",
-  "approval.fullHint": "確認せずにコマンドを実行し、ファイルを編集",
+  "approval.fullHint":
+    "スクリプトの実行やワークスペース外の変更に承認は不要です。",
   "approval.heading": "このチャットの権限",
   "approval.later": "今はしない",
   "approval.main": "メイン Agent",
@@ -32,7 +35,7 @@ export const ja = {
   "approval.update": "自動審査を使うにはデーモンを更新してください",
   "approval.useFull": "フルアクセスを使う",
   "approval.warning":
-    "有効にすると、Agent は以降の操作で確認を求めずに、コマンドの実行、ネットワークへのアクセス、ワークスペース内のファイルの変更ができるようになります。いつでも「承認を求める」に戻せます。",
+    "確認なしでコマンドの実行、ネットワークへのアクセス、ワークスペース外のファイルの変更が可能になります。システムの権限と Shell の強制制限は引き続き適用されます。いつでも手動承認に戻せます。",
 
   "client.already": "コマンドはすでに保留中です",
   "client.approvalSync": "承認が同期されていません",
@@ -364,6 +367,8 @@ export const ja = {
   "conversation.cutoff": "回答が途中で切れました",
   "conversation.cutoffText": "回答が途中で切れ、表示できるテキストがありません",
   "conversation.cutoffTools": "回答が途中で切れ、ツールは実行されませんでした",
+  "conversation.partialScan": "スキャン未完了",
+  "conversation.outputTruncated": "出力は一部のみ表示",
   "conversation.denied": "自動審査でこの操作が拒否されました",
   "conversation.edit": "メッセージを編集",
   "conversation.ended": "終了",
@@ -1326,5 +1331,7 @@ export const ja = {
   "workspace.opening": "開いています…",
   "workspace.primary": "メイン",
   "workspace.remove": "{name} を削除",
+  "workspace.scope":
+    "このアカウントで読み取れる端末上の通常ファイルを参照できます。メインのワークスペースが開始位置です。選択したすべてのフォルダー内では通常の編集に承認は不要です。",
   "workspace.search": "ワークスペースを検索",
 } satisfies Dictionary;

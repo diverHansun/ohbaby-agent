@@ -26,7 +26,11 @@ import { mdToAnsi } from "../../render/markdown.js";
 import { visibleWidth, wrapAnsi } from "../../render/wrap.js";
 import type { TuiReasoningViewState } from "../../store/snapshot.js";
 import { useTheme, type Theme } from "../../theme/index.js";
-import { renderToolLabelParts, renderToolPart } from "./parts/tool-part.js";
+import {
+  renderToolLabelParts,
+  renderToolPart,
+  toolError,
+} from "./parts/tool-part.js";
 
 import { renderToolDisplay } from "./parts/tool-display.js";
 import { renderToolGroup } from "./parts/tool-group.js";
@@ -494,6 +498,7 @@ function renderPairedMessagePart(
 
   if (part.part.type === "tool-result") {
     const result = part.part.result;
+    const error = toolError(result, toolsExpanded);
     const body = result.output === "" ? [] : wrapAnsi(result.output, partWidth);
     const shown =
       toolsExpanded || body.length <= 5
@@ -507,7 +512,7 @@ function renderPairedMessagePart(
           ];
     return {
       text: [
-        ...(result.error ? wrapAnsi(`failed: ${result.error}`, partWidth) : []),
+        ...(error ? wrapAnsi(`failed: ${error}`, partWidth) : []),
         ...shown,
         ...(result.outputAvailable === false && !result.error
           ? wrapAnsi("Output unavailable", partWidth)

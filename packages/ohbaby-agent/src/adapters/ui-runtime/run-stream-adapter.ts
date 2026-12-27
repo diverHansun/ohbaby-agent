@@ -182,6 +182,7 @@ function appendToolResult(input: {
           error: outcome.error,
           output: input.result.output ?? "",
           outputAvailable: input.result.output !== undefined,
+          ...(outcome.hasErrorSummary ? { hasErrorSummary: true } : {}),
           sshCode: projectSshCode(input.result.metadata),
           details: projectToolResultDetails(
             call?.type === "tool-call" ? call.call.name : undefined,

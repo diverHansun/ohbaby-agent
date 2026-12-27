@@ -89,6 +89,7 @@ it("routes persistent-session reads through the executor, pinning only this turn
   const denialId = crypto.randomUUID();
   const writeId = crypto.randomUUID();
   const live = new Set<string>();
+  const summaries = new Set<boolean | undefined>();
   const writeOutputs = new Set<string>();
   const sessionId = "remote_test_session";
   let resume!: () => void;
@@ -171,7 +172,10 @@ it("routes persistent-session reads through the executor, pinning only this turn
       for (const part of event.messages?.flatMap((message) => message.parts) ??
         []) {
         if (part.type !== "tool-result") continue;
-        if (part.result.callId === denialId) live.add(part.result.error ?? "");
+        if (part.result.callId === denialId) {
+          live.add(part.result.error ?? "");
+          summaries.add(part.result.hasErrorSummary);
+        }
         if (part.result.callId === writeId)
           writeOutputs.add(part.result.output);
       }
@@ -331,8 +335,11 @@ it("routes persistent-session reads through the executor, pinning only this turn
     expect(reason).toContain("The remote account cannot access");
     expect(reason).toContain("Workspace w2 · Read · EACCES");
     expect(live).toEqual(new Set([reason]));
+    expect(summaries).toEqual(new Set([true]));
+    expect(part.result.hasErrorSummary).toBe(true);
     const model = requests[5]?.messages.filter((m) => m.role === "tool").at(-1);
     expect(model).toMatchObject({ callId: denialId, isError: true });
+    expect(JSON.stringify(model)).not.toContain("hasErrorSummary");
     expect(JSON.stringify(model)).toContain("Workspace w2 · Read · EACCES");
     expect(JSON.stringify({ model, history })).not.toMatch(
       /SECRET|__hostErrorSummary/,
@@ -363,6 +370,10 @@ it("routes persistent-session reads through the executor, pinning only this turn
     expect(written).toHaveLength(1);
     const saved = written?.[0];
     if (saved?.type !== "tool-result") throw new Error("Missing write result");
+    expect(saved.result).toMatchObject({
+      hasErrorSummary: true,
+      outputAvailable: true,
+    });
     expect(saved.result.output).toContain(row.id);
     expect(saved.result.output).toContain("workspace=w1");
     expect(saved.result.output).toContain("file_path=" + row.path);
@@ -432,6 +443,9 @@ it("isolates a legacy paused binding, requires explicit restoration, and never f
     const [active] = B.manager.listPending();
     expect(active.metadata.summary).toContain("Workspace w1 (lab)");
     expect(active.metadata.summary).not.toContain("ssh:");
+    expect(active.metadata.summary).toContain(
+      join(path, ".env") + " from .env",
+    );
     // Simulate loading an older paused binding without exposing a pause API.
     const legacy = { ...remoteWorkspace, disconnected: true, accessVersion: 1 };
     getDatabase()

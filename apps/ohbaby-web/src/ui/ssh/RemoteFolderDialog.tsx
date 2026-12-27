@@ -228,6 +228,7 @@ export function RemoteFolderDialog(props: {
         ) : null}
         {listing && !step ? (
           <>
+            <p>{t("workspace.scope")}</p>
             <nav aria-label={t("ssh.path")} className="ohb-remote-crumbs">
               {remoteCrumbs(listing.directory, listing.home).map(
                 (crumb, index) => (

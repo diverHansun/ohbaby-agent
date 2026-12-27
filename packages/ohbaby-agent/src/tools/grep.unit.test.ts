@@ -260,6 +260,7 @@ describe("grep file tool", () => {
     expect(result.metadata).toMatchObject({
       count: 1,
       scanComplete: false,
+      displayLimited: false,
       stopReason: "match-limit",
     });
     expect(result.output).toContain("Search incomplete");
@@ -282,6 +283,7 @@ describe("grep file tool", () => {
     expect(result.output).toContain("Search incomplete");
     expect(result.metadata).toMatchObject({
       scanComplete: false,
+      displayLimited: true,
       stopReason: "output-limit",
     });
   });

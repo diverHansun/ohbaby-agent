@@ -396,6 +396,9 @@ describe("choosing a folder on a device", () => {
         onClose={vi.fn()}
       />,
     );
+    expect(document.body.textContent).toContain(
+      "ordinary files across the device",
+    );
     type("input[type=text]", "~/private");
     await click("Go to path");
     expect(ssh.sent.at(-1)).toEqual({

@@ -2,14 +2,16 @@ import type { Dictionary } from "./en.js";
 
 export const es = {
   "approval.always": "Permitir durante esta sesión",
-  "approval.askHint": "Preguntar antes de ejecutar comandos o editar archivos",
+  "approval.askHint":
+    "Tú apruebas los scripts del proyecto y los cambios fuera de los espacios de trabajo.",
   "approval.autoHint":
-    "Dejar que la IA revise las acciones en vez de preguntarte",
+    "La IA revisa los scripts del proyecto y los cambios fuera de los espacios de trabajo.",
   "approval.collapse": "Contraer solicitud",
   "approval.current": "Permisos: {level}",
   "approval.enable": "¿Activar el acceso completo?",
   "approval.expand": "Ampliar solicitud",
-  "approval.fullHint": "Ejecutar comandos y editar archivos sin preguntar",
+  "approval.fullHint":
+    "Permitir scripts y cambios fuera de los espacios de trabajo sin preguntar.",
   "approval.heading": "Permisos de este chat",
   "approval.later": "Ahora no",
   "approval.main": "Agent principal",
@@ -33,7 +35,7 @@ export const es = {
   "approval.update": "Actualiza el servicio para usar la revisión automática",
   "approval.useFull": "Usar acceso completo",
   "approval.warning":
-    "Al activarlo, el Agent podrá ejecutar comandos, acceder a la red o modificar archivos del espacio de trabajo sin pedir confirmación en las siguientes acciones. Puedes volver a «Solicitar aprobación» en cualquier momento.",
+    "El agente puede ejecutar comandos, usar la red y modificar archivos incluso fuera de los espacios de trabajo sin preguntar. Siguen vigentes los permisos del sistema y las restricciones de Shell. Puedes volver a la aprobación manual cuando quieras.",
 
   "client.already": "El comando ya está pendiente",
   "client.approvalSync": "Las aprobaciones no están sincronizadas",
@@ -375,6 +377,8 @@ export const es = {
   "conversation.cutoffText": "respuesta truncada, sin texto visible",
   "conversation.cutoffTools":
     "respuesta truncada, no se ejecutaron las herramientas",
+  "conversation.partialScan": "Búsqueda incompleta",
+  "conversation.outputTruncated": "Salida truncada",
   "conversation.denied": "La revisión automática rechazó esta acción",
   "conversation.edit": "Editar mensaje",
   "conversation.ended": "finalizado",
@@ -1352,5 +1356,7 @@ export const es = {
   "workspace.opening": "Abriendo…",
   "workspace.primary": "Principal",
   "workspace.remove": "Quitar {name}",
+  "workspace.scope":
+    "Se pueden leer los archivos normales a los que tenga acceso esta cuenta en el dispositivo. El espacio principal define la carpeta inicial. Los cambios habituales se permiten en todas las carpetas seleccionadas.",
   "workspace.search": "Buscar espacios de trabajo",
 } satisfies Dictionary;

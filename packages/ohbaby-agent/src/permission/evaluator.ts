@@ -422,9 +422,6 @@ export function decideTool(
       : undefined;
   const display = command && redactGit(command);
   const parts = [
-    display && shellAnalysis?.workdir && shellAnalysis.workdir !== facts?.cwd
-      ? display + "\ncwd: " + redactGit(shellAnalysis.workdir)
-      : display,
     ...targets.map((o) =>
       [
         o.operation === "search" &&
@@ -437,9 +434,12 @@ export function decideTool(
               : "replace"
             : o.operation,
         redactGit(o.realpath),
+        ...(shellAnalysis && o.operation === "write"
+          ? [o.type === "missing" ? "(new)" : "(existing)"]
+          : []),
         ...(o.lexical !== o.realpath ? ["via", redactGit(o.lexical)] : []),
         ...(!shellAnalysis &&
-        o.operation === "write" &&
+        o.original !== o.realpath &&
         o.original !== o.lexical
           ? ["from", redactGit(o.original)]
           : []),
@@ -631,62 +631,54 @@ export function decideTool(
     return commandApproval
       ? base
       : ask(
-          "Confirm " + (parts[1 + missing[0]] ?? toolName),
+          command
+            ? "Confirm this command"
+            : "Allow this change outside the selected workspaces?",
           key ? {} : { rememberable: false },
         );
   };
   const decision = decide();
-  const summary =
-    parts
-      .filter(
-        (part, index) =>
-          part &&
-          (index === 0 ||
-            index > targets.length ||
-            basis[index - 1] === "approval" ||
-            (!!shellAnalysis &&
-              (targets[index - 1]?.operation === "execute" ||
-                targets[index - 1]?.operation === "write" ||
-                facts?.complete === false)) ||
-            input.explicitApproval === true ||
-            input.expandedSearch),
-      )
-      .join("\n") || toolName;
+  // Keep the displayed command first so clients can render it separately.
+  const summary = [display];
+  if (env?.workspace) {
+    summary.push(
+      "Workspace " +
+        env.workspace +
+        " (" +
+        (env.deviceLabel ?? env.fs.id) +
+        ") " +
+        redactGit(env.workdir),
+    );
+  } else if (facts && env?.fs.id === "local") {
+    summary.push("Local working directory: " + redactGit(env.workdir));
+  }
+  if (command && env?.workspace && env.platform) {
+    summary.push(
+      "Shell: " +
+        (env.process.shellPath ?? "unavailable") +
+        " (" +
+        env.platform +
+        ")",
+      "cwd: " + redactGit(shellAnalysis?.workdir ?? env.workdir),
+      ...Object.entries(env.commandEnv ?? {}).map(
+        ([key, value]) =>
+          "env " +
+          key +
+          (value === undefined
+            ? " (unset)"
+            : value === ""
+              ? " (empty)"
+              : " (set)"),
+      ),
+    );
+  } else if (shellAnalysis?.workdir && shellAnalysis.workdir !== facts?.cwd) {
+    summary.push("cwd: " + redactGit(shellAnalysis.workdir));
+  }
   const snapshot = JSON.stringify(rules);
   return {
     decision,
     basis,
-    summary: env?.workspace
-      ? [
-          "Workspace " +
-            env.workspace +
-            " (" +
-            (env.deviceLabel ?? env.fs.id) +
-            ") " +
-            redactGit(env.workdir),
-          ...(command && env.platform
-            ? [
-                "Shell: " +
-                  (env.process.shellPath ?? "unavailable") +
-                  " (" +
-                  env.platform +
-                  ")",
-                "cwd: " + redactGit(shellAnalysis?.workdir ?? env.workdir),
-                ...Object.entries(env.commandEnv ?? {}).map(
-                  ([key, value]) =>
-                    "env " +
-                    key +
-                    (value === undefined
-                      ? " (unset)"
-                      : value === ""
-                        ? " (empty)"
-                        : " (set)"),
-                ),
-              ]
-            : []),
-          summary,
-        ].join("\n")
-      : summary,
+    summary: [...summary, ...parts].filter(Boolean).join("\n") || toolName,
     grantKey: key,
     useGrant: (): void => {
       matched = !!key && store.hasGrant(rootSessionId, key);

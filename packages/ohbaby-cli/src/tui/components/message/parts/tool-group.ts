@@ -6,6 +6,7 @@ import {
 } from "../../../store/transcript-layout.js";
 import type { Theme } from "../../../theme/index.js";
 import type { RenderedTextSegment } from "../message-row.js";
+import { toolLimits } from "./tool-display.js";
 import { toolMarker, type ToolMarker } from "./tool-marker.js";
 
 export interface GroupedTool {
@@ -85,6 +86,7 @@ export function renderToolGroup(
       (result?.execution ?? call.execution)?.outcome === "cancelled",
   ).length;
   const failed = stopped.length - cancelled;
+  const limits = toolLimits(tools.map((tool) => tool.result));
   return {
     marker: open
       ? openMarker(tools, theme)
@@ -114,6 +116,9 @@ export function renderToolGroup(
                 text: `${String(cancelled)} cancelled`,
               },
             ]
+          : []),
+        ...(limits
+          ? [{ color: theme.text.dim, separator: " · ", text: limits }]
           : []),
       ],
       width,

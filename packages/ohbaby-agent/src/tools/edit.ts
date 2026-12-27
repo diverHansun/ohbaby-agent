@@ -41,7 +41,10 @@ export function createEditTool(versions = new FileVersions()): Tool {
       parametersJsonSchema: {
         additionalProperties: false,
         properties: {
-          dry_run: { type: "boolean" },
+          dry_run: {
+            type: "boolean",
+            description: "Read-only preview. Saving needs write access.",
+          },
           file_path: FILE_PATH_SCHEMA,
           new_string: {
             description: "Replacement text.",

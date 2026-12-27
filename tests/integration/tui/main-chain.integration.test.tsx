@@ -294,8 +294,11 @@ describe("TUI main chain with real in-process backend", () => {
     app.stdin.write("3");
     await waitForFrame(app, (frame) => frame.includes("> 3. Full access"));
     app.stdin.write("\r");
-    await waitForFrame(app, (frame) =>
-      frame.includes("Allow full access for this chat?"),
+    await waitForFrame(
+      app,
+      (frame) =>
+        frame.includes("Allow full access for this chat?") &&
+        frame.includes("outside workspaces"),
     );
     app.stdin.write("\r");
     const frame = await waitForFrame(app, (nextFrame) =>

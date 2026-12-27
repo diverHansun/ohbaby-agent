@@ -258,6 +258,10 @@ it.runIf(unix && !!release)(
 
       // A missing local upgrade must still allow the verified installed copy.
       const installed = await record();
+      const uploads = (): number =>
+        fixture.calls.filter((call) => call.includes("cat >&3")).length;
+      const before = uploads();
+      expect(before).toBeGreaterThan(0);
       await writeFile(
         join(root, "bin/manifest.json"),
         JSON.stringify({ version: "999.0.0", targets: [native] }),
@@ -266,6 +270,15 @@ it.runIf(unix && !!release)(
       const fallback = await prepareExecutor(endpoint, signal, noop, root);
       try {
         expect(fallback.client.info.executorVersion).toBe(pkg.version);
+        expect(uploads()).toBe(before);
+        expect(fallback.client.info.capabilities).toContain("fs.stat");
+        await expect(
+          fallback.client.request("fs.stat", {
+            root,
+            path: join(root, "bin/manifest.json"),
+            noFollow: false,
+          }),
+        ).resolves.toMatchObject({ kind: "file" });
         expect(fallback.warnings).toContain(
           "Upgrade failed. Using verified executor " + pkg.version + ".",
         );

@@ -231,6 +231,8 @@ export type UiToolResultDetails =
     };
 
 export interface UiToolResult {
+  /** The host verified the first line of error for collapsed display. */
+  readonly hasErrorSummary?: true;
   readonly sshCode?: "DISCONNECTED" | "PASSWORD_REQUIRED" | "PASSWORD_REJECTED";
   readonly details?: UiToolResultDetails;
   /** Absent in legacy results; false means the source did not save output. */
