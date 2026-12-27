@@ -9,7 +9,13 @@ const snapshotReasons = {
 
 export class SnapshotError extends ExecError {
   constructor(code: keyof typeof snapshotReasons, sent = false) {
-    super(code, snapshotReasons[code], sent);
+    super(
+      code,
+      code === "UNSUPPORTED" && sent
+        ? "This target does not support snapshots."
+        : snapshotReasons[code],
+      sent,
+    );
   }
 }
 

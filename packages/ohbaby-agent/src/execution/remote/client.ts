@@ -465,7 +465,9 @@ export class ExecClient {
       // static file's editable version conflict.
       error =
         p.op === "fs.readSnapshot" &&
-        (msg.code === "TIMEOUT" || msg.code === "VERSION_CONFLICT")
+        (msg.code === "TIMEOUT" ||
+          msg.code === "VERSION_CONFLICT" ||
+          msg.code === "UNSUPPORTED")
           ? new SnapshotError(msg.code, true)
           : new ExecError(
               msg.code,
