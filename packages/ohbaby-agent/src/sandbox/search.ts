@@ -66,11 +66,23 @@ export async function searchFilter(
     containsOrEqualPath(parent, value, paths);
   if (scope && (scope.fsId !== fs.id || !under(scope.root, root)))
     throw new Error("Search outside authorized range");
-  const resources = await sensitiveResources(fs, currentRoots(environment));
   const excluded = new Set(scope?.exclude ?? []);
   for (const value of [...excluded]) excluded.add(await fs.targetPath(value));
   if ([...excluded].some((value) => under(value, root)))
     throw new Error("Excluded search root");
+  // Permission to see sensitive names does not make virtual files safe to scan.
+  if (
+    mode === "content" &&
+    (environment.platform ??
+      (fs.id === "local" ? process.platform : undefined)) === "linux"
+  ) {
+    for (const tree of ["/proc", "/sys"]) {
+      if (under(tree, root))
+        throw new Error("Grep cannot search Linux system files.");
+      if (under(root, tree)) excluded.add(tree);
+    }
+  }
+  const resources = await sensitiveResources(fs, currentRoots(environment));
   const excludeNames: string[] = [];
   if (!scope?.allowSensitive) {
     if (
@@ -84,14 +96,6 @@ export async function searchFilter(
       )
         throw new Error("Excluded search root");
       excludeNames.push(PROJECT_CONFIG_DIR);
-    }
-    if (
-      mode === "content" &&
-      (environment.platform ??
-        (fs.id === "local" ? process.platform : undefined)) === "linux"
-    ) {
-      if (under("/proc", root)) excludeNames.push("environ");
-      else if (under(root, "/proc")) excluded.add("/proc");
     }
     for (const [tree] of resources.trees)
       if (under(root, tree) && pathKey(tree, paths) !== pathKey(root, paths))

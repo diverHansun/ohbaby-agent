@@ -1,4 +1,5 @@
 import type { Tool } from "../core/tool-scheduler/index.js";
+import { isLinuxSystemPath } from "../execution/snapshot.js";
 import { imageLimitsFor, prepareImage } from "../services/prepare-image.js";
 import { writeSessionMedia } from "../services/session-media.js";
 import { requireEnvironment } from "./utils/context.js";
@@ -28,6 +29,14 @@ export function createViewImageTool(options: FileReadOptions = {}): Tool {
         const path = await environment.resolvePathForExisting(
           getStringParam(params, "file_path"),
         );
+        if (
+          isLinuxSystemPath(
+            environment.platform ??
+              (environment.fs.id === "local" ? process.platform : ""),
+            path,
+          )
+        )
+          throw new Error("ViewImage cannot read Linux system files.");
         const identity =
           environment.expectedReadIdentity?.(path) ??
           environment.approvedRead?.identity;
