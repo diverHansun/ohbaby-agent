@@ -89,6 +89,22 @@ it.skipIf(process.platform === "win32")(
       expect(
         (await probe("git status")).policy("default").decision,
       ).toMatchObject({ type: "ask", rememberable: false });
+      // Only the executor inherits this helper setting, never the host.
+      vi.stubEnv("GIT_EXTERNAL_DIFF", helper);
+      const overridden = await pipe.connect();
+      vi.stubEnv("GIT_EXTERNAL_DIFF", undefined);
+      const other = createTestEnvironment({
+        ...remoteExecution(overridden, {
+          fsId: "other",
+          root: remote,
+          rootFor: (file) => (file === "/usr/bin/git" ? "/usr/bin" : remote),
+        }),
+        workdir: remote,
+      });
+      expect(
+        (await probe("/usr/bin/git diff --stat", other)).policy("default")
+          .decision,
+      ).toMatchObject({ type: "ask", rememberable: false });
       const clean = await probe("/usr/bin/git status");
       for (const cmd of [
         "/usr/bin/git status",

@@ -330,7 +330,8 @@ function commandPolicy(
         ? args.slice(0, args.indexOf("--"))
         : args;
       const patch =
-        flags.some((a) => a === "-p" || a === "--patch") ||
+        (["log", "diff"].includes(op) &&
+          flags.some((a) => ["-p", "--patch", "-u", "-c"].includes(a))) ||
         (op === "diff" &&
           !flags.some((a) =>
             ["--stat", "--name-only", "--name-status"].includes(a),

@@ -9,6 +9,7 @@ import {
 } from "../shell/git-args.js";
 import { pathFor, type PathQueries } from "../utils/path-canonicalize.js";
 export interface GitQuery {
+  readonly operation?: string;
   readonly program: string;
   readonly cwd: string;
   readonly globals: readonly string[];
@@ -197,7 +198,14 @@ export async function inspectGit(
   const query = async (...args: string[]): Promise<readonly string[]> => {
     if (!program || !read || failed) return [];
     try {
-      return await read({ cwd, program, globals, args, env: overrides });
+      return await read({
+        cwd,
+        program,
+        globals,
+        args,
+        env: overrides,
+        operation,
+      });
     } catch {
       failed = true;
       return [];

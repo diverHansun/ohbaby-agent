@@ -56,11 +56,36 @@ export function remoteProcess(
       return undefined;
     },
     readGit: async (query): Promise<readonly string[]> => {
-      const result = await readMetadata(
-        client,
-        binding,
-        gitMetadataCommand(query),
-      );
+      const command = gitMetadataCommand(query);
+      // The executor inherits its own environment. Look only for overrides
+      // that the restricted probe would mask or that could launch a helper.
+      // BSD printenv accepts just one name. Never return values in the facts.
+      if (query.args[1] === "--show-toplevel") {
+        const keys = [
+          "GIT_CONFIG_COUNT",
+          "GIT_CONFIG_PARAMETERS",
+          "GIT_EXEC_PATH",
+          "GIT_CONFIG",
+        ];
+        if (["diff", "log", "show", "commit"].includes(query.operation ?? ""))
+          keys.push("GIT_EXTERNAL_DIFF");
+        if (query.operation === "push")
+          keys.push("GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS");
+        const absent = await Promise.all(
+          keys.map(async (key): Promise<boolean> => {
+            const r = await readMetadata(client, binding, {
+              cwd: binding.root,
+              file: "/usr/bin/printenv",
+              args: [key],
+              env: {},
+            });
+            return r.code === 1 && !r.stderr && !r.stdout;
+          }),
+        );
+        if (!absent.every(Boolean))
+          throw new Error("Unverified Git environment");
+      }
+      const result = await readMetadata(client, binding, command);
       return gitMetadataResult(
         query,
         result.code,

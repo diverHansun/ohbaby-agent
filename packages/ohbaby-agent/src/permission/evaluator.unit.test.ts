@@ -646,3 +646,18 @@ it.each([
   expect(policy.decision.type).toBe("ask");
   expect(policy.summary).toMatch(/write .*report/u);
 });
+
+it("S3 considers only relevant inherited program overrides for simple queries", async () => {
+  try {
+    vi.stubEnv("ENVIRONMENT", "test");
+    vi.stubEnv("NODE_OPTIONS", "fixture");
+    expect((await bashPolicy("ls -l")).decision.type).toBe("allow");
+    vi.stubEnv("ENV", "fixture");
+    expect((await bashPolicy("ls -l")).decision).toMatchObject({
+      type: "ask",
+      rememberable: false,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

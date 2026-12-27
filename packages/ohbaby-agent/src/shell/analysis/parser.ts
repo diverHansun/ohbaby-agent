@@ -342,7 +342,8 @@ export async function analyzeShellCommand(
             if (
               !last &&
               (node.parent?.type === "pipeline" ||
-                node.parent?.type === "redirected_statement")
+                (node.parent?.type === "redirected_statement" &&
+                  node.parent.parent?.type === "pipeline"))
             )
               nested.pipelineId = undefined;
             else nested.pipelineId = context.pipelineId;

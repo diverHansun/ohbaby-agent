@@ -113,11 +113,19 @@ export async function preflightSandboxShellAnalysis(
   let search = input.env?.PATH ?? inherited;
   const knownEnv =
     files.id === "local" ? { ...process.env, ...input.env } : (input.env ?? {});
-  const overridden = Object.keys(knownEnv).some((key) =>
-    /^(?:BASH_ENV|ENV|ZDOTDIR|BASH_FUNC_|LD_|DYLD_|NODE_OPTIONS|PYTHONPATH|RUBYOPT|PERL5OPT|CDPATH)/u.test(
-      key,
-    ),
-  );
+  const overridden = Object.keys(knownEnv).some((key) => {
+    if (/^(?:(?:BASH_ENV|ENV|ZDOTDIR)$|BASH_FUNC_|LD_|DYLD_)/u.test(key))
+      return true;
+    if (key === "CDPATH") return commands.some((c) => c.cdTarget);
+    if (!["NODE_OPTIONS", "PYTHONPATH", "RUBYOPT", "PERL5OPT"].includes(key))
+      return false;
+    return commands.some(
+      (c) =>
+        c.interpreter ||
+        c.executedScript ||
+        ["npm", "pnpm", "yarn", "bun"].includes(c.root),
+    );
+  });
   if (
     overridden ||
     search?.split(p.delimiter).some((dir) => !p.isAbsolute(dir))
