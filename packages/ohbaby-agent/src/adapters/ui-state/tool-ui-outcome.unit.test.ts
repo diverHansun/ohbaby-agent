@@ -107,6 +107,7 @@ it("only folds a host diagnostic whose original first line survived delivery", (
     },
     { metadata: { ...metadata, error: input.error }, error: undefined },
     { error: "Access was den…" },
+    { error: "\nprivate", metadata: { ...metadata, __hostErrorSummary: "" } },
     { error: " " + input.error },
     { error: "Cancelled" },
     {

@@ -46,7 +46,8 @@ export function projectToolUiOutcome(input: ToolUiOutcomeInput): ToolUiOutcome {
     input.status === "error" &&
     error &&
     input.metadata?.uiToolSource === "builtin" &&
-    input.metadata.__hostErrorSummary === input.error?.split("\n", 1)[0];
+    input.metadata.__hostErrorSummary === input.error?.split("\n", 1)[0] &&
+    input.metadata.__hostErrorSummary === error.split("\n", 1)[0];
   return {
     ...(verified ? { hasErrorSummary: true } : {}),
     error:

@@ -4532,3 +4532,28 @@ describe("permission ownership at tool admission", () => {
     },
   );
 });
+
+it("keeps a short write receipt when the error exceeds the output budget", async () => {
+  const output =
+    "Parent directories created. Outcome unknown. Do not replay. verify_write=r1";
+  const bounded = await guardToolOutput(
+    "write",
+    {
+      callId: "receipt",
+      status: "error",
+      error: {
+        type: "ExecutionError",
+        message: "Access was denied.\n" + "x".repeat(70000),
+      },
+      output,
+      metadata: { outcomeUnknown: true, remoteWriteId: "r1" },
+    },
+    undefined,
+    { spillExempt: true },
+  );
+  expect(bounded.output).toBe(output);
+  expect(toolResultBaseContent(bounded)).toContain("verify_write=r1");
+  expect(Buffer.byteLength(toolResultBaseContent(bounded))).toBeLessThanOrEqual(
+    32768,
+  );
+});

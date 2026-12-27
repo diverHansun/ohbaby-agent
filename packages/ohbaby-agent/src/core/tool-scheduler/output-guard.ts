@@ -105,7 +105,14 @@ export async function guardToolOutput(
     if (!result.error) return { ...result, output: preview, metadata };
     const bounded = {
       ...result,
-      output: undefined,
+      // A failed write can carry its only verification receipt in output.
+      output:
+        result.output === undefined
+          ? undefined
+          : truncateHeadTailSafe(result.output, {
+              maxUnits: Infinity,
+              maxBytes,
+            }).text,
       metadata,
       error: { type: result.error.type, message: preview },
     };

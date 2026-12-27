@@ -812,3 +812,37 @@ it.each([true, false])(
     t.store.dispose();
   },
 );
+
+it("clears a remote preview on access denial and keeps the workspace connected", async () => {
+  const t = setup(true);
+  t.store.setVisible(true);
+  t.scopes[0]?.resolve(t.scope("g1", "/repo"));
+  await flush();
+  const ref = { root: "workspace", path: "file.txt" } as const;
+  t.store.retainPreviews([ref], ref);
+  t.store.loadPreview(ref.root, ref.path);
+  t.reads[0].answer.resolve({
+    kind: "text",
+    path: ref.path,
+    text: "old",
+    size: 3,
+    modifiedAt: 0,
+    fileGeneration: "g1",
+  });
+  await flush();
+  expect(t.store.preview(ref.root, ref.path)?.content).toMatchObject({
+    text: "old",
+  });
+  t.store.refreshVisible();
+  t.store.loadDirectory(ref.root, "private");
+  t.reads[1].answer.reject(daemonError(403, "FILE_ACCESS_DENIED"));
+  t.lists[0].answer.reject(daemonError(403, "FILE_ACCESS_DENIED"));
+  await flush();
+  expect(t.store.preview(ref.root, ref.path)).toEqual({
+    loading: false,
+    error: "denied",
+  });
+  expect(t.store.directory(ref.root, "private")?.error).toBe("denied");
+  expect(t.store.scope.status).toBe("ready");
+  t.store.dispose();
+});

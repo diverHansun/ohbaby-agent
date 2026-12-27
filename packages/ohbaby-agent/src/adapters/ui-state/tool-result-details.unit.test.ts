@@ -137,3 +137,28 @@ it("projects lost jobs and their stop and cleanup facts", () => {
     cleanup: "unconfirmed",
   });
 });
+
+it.each(["list", "grep"])(
+  "keeps scan and display limits for %s without inventing a match count",
+  (name) => {
+    const details = projectToolResultDetails(
+      name,
+      {
+        uiToolSource: "builtin",
+        count: 2,
+        scanComplete: false,
+        displayLimited: true,
+      },
+      "success",
+    );
+    expect(details).toMatchObject({
+      kind: "search",
+      unit: "files",
+      scanComplete: false,
+      displayLimited: true,
+    });
+    expect(details?.kind === "search" && details.count).toBe(
+      name === "grep" ? 2 : undefined,
+    );
+  },
+);

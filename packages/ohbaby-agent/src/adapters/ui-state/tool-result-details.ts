@@ -54,14 +54,18 @@ export function projectToolResultDetails(
       shownLineCount: integer("shownLineCount"),
       hasMore: bool("hasMore"),
     };
-  if (name === "glob" || name === "grep")
+  if (name === "glob" || name === "grep" || name === "list") {
+    const matches = name === "grep" && metadata.matchCount !== undefined;
     return {
       kind: "search",
-      unit: name === "glob" ? "files" : "matches",
-      count: integer(name === "glob" ? "count" : "matchCount"),
+      unit: matches ? "matches" : "files",
+      // Directory listings include folders. Do not label their total as files.
+      count:
+        name === "list" ? undefined : integer(matches ? "matchCount" : "count"),
       scanComplete: bool("scanComplete"),
       displayLimited: bool("displayLimited"),
     };
+  }
   if (name === "bash") {
     const shellStatus = text("status", 32);
     const knownStatus =

@@ -542,28 +542,36 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
       expect(await readdir(join(x, "moved"))).toEqual([]);
     });
 
-    it("keeps a local commit if cancellation arrives during history recording", async () => {
-      const stop = new AbortController();
-      const { scheduler, request } = createToolHost(w1, targets, {
-        fileHistory: {
-          prepare: () =>
-            Promise.resolve({
-              commit: (): Promise<void> => {
-                stop.abort();
-                return Promise.resolve();
-              },
-              discard: vi.fn(),
-            }),
-        },
-      });
-      const result = await scheduler.execute({
-        ...request("late", "write", { file_path: "note", content: "written" }),
-        signal: stop.signal,
-      });
-      expect(result.output).toContain("File committed");
-      expect(result.output).not.toContain("not committed");
-      expect(await readFile(join(w1, "note"), "utf8")).toBe("written");
-    });
+    it.each(["cancel", "revoke"])(
+      "keeps a local commit if %s arrives during history recording",
+      async (phase) => {
+        const stop = new AbortController();
+        if (phase === "revoke")
+          selected[0] = { ...selected[0], revoked: stop.signal };
+        const { scheduler, request } = createToolHost(w1, targets, {
+          fileHistory: {
+            prepare: () =>
+              Promise.resolve({
+                commit: (): Promise<void> => {
+                  stop.abort();
+                  return Promise.resolve();
+                },
+                discard: vi.fn(),
+              }),
+          },
+        });
+        const result = await scheduler.execute({
+          ...request("late", "write", {
+            file_path: "note",
+            content: "written",
+          }),
+          signal: phase === "cancel" ? stop.signal : undefined,
+        });
+        expect(result.output).toContain("File committed");
+        expect(result.output).not.toContain("not committed");
+        expect(await readFile(join(w1, "note"), "utf8")).toBe("written");
+      },
+    );
 
     it.each(["mkdir", "rename"])(
       "retains local facts without a workspace ID when cancellation races %s",

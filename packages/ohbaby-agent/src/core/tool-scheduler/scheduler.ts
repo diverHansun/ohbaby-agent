@@ -763,6 +763,8 @@ export function createToolScheduler(
     knownResult?: ToolCallResult,
     facts?: Pick<ToolCallResult, "output" | "metadata">,
   ): ToolCallResult {
+    const retained =
+      facts ?? (knownResult && cancelledAfterToolReturn(knownResult));
     const reason: unknown = controllers.get(identity(call))?.signal.reason;
     if (reason instanceof TargetRevoked) {
       transition(call, "error");
@@ -778,12 +780,15 @@ export function createToolScheduler(
                 call.toolName +
                 " stopped before execution. Check the selected workspace.",
             )
-          : { error: createError("ExecutionError", reason.message) },
+          : {
+              ...retained,
+              error: createError("ExecutionError", reason.message),
+            },
       );
     }
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
-      ...(facts ?? (knownResult && cancelledAfterToolReturn(knownResult))),
+      ...retained,
       error: createError("CancelledError", message),
     });
   }
