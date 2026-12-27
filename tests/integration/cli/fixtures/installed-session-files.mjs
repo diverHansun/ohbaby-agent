@@ -101,7 +101,7 @@ async function startDaemon(env) {
     stream.on("data", (v) => {
       output += v;
     });
-  const { port, authToken, pidToken } = await until(async () => {
+  const { port, authToken, pidToken, pid } = await until(async () => {
     try {
       const state = JSON.parse(
         await readFile(join(home, "server/daemon-state.json"), "utf8"),
@@ -134,7 +134,8 @@ async function startDaemon(env) {
     assert.ok(response.ok, url + " " + response.status + " " + text);
     return JSON.parse(text);
   };
-  return { origin, auth, authToken, pidToken, request };
+  assert.ok(Number.isInteger(pid) && pid > 0, "invalid daemon PID");
+  return { origin, auth, authToken, pidToken, pid, request };
 }
 
 async function stopDaemon(service) {
@@ -143,7 +144,7 @@ async function stopDaemon(service) {
   if (service) {
     // This isolated fixture owns both open PTYs. Confirm their shutdown and
     // wait for the same daemon's cleanup, not just the foreground CLI exit.
-    const { request, pidToken } = service;
+    const { request, pidToken, pid } = service;
     const { confirmation } = await request("/api/service/status", undefined, {
       pidToken,
     });
@@ -155,19 +156,39 @@ async function stopDaemon(service) {
     const [code] = await exited;
     assert.equal(code, 0, "foreground command did not exit cleanly: " + output);
     daemon = undefined;
-    await until(async () => {
-      const report = await readFile(
-        join(home, "server/daemon-shutdown.json"),
-        "utf8",
-      ).catch(() => undefined);
-      if (!report) return false;
-      const { pidToken: stopped, cleanup } = JSON.parse(report);
-      if (stopped !== pidToken) return false;
-      assert.equal(cleanup.status, "confirmed");
-      return !(await readFile(join(home, "server/daemon.pid"), "utf8").catch(
-        () => undefined,
-      ));
-    }, "daemon cleanup");
+    await until(
+      async () => {
+        const report = await readFile(
+          join(home, "server/daemon-shutdown.json"),
+          "utf8",
+        ).catch(() => undefined);
+        if (!report) return false;
+        const {
+          pid: stoppedPid,
+          pidToken: stopped,
+          cleanup,
+        } = JSON.parse(report);
+        if (stopped !== pidToken) return false;
+        assert.equal(stoppedPid, pid);
+        assert.equal(cleanup.status, "confirmed");
+        if (
+          await readFile(join(home, "server/daemon.pid"), "utf8").catch(
+            () => undefined,
+          )
+        )
+          return false;
+        // The report and PID lock are finalized before the detached daemon
+        // exits. Windows can still hold its working directory until then.
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+          return true;
+        }
+      },
+      "daemon cleanup and process exit (PID " + pid + ")",
+    );
   } else {
     daemon.kill("SIGTERM");
     await exited;
