@@ -122,6 +122,7 @@ const PATH_OPTIONS = new Set(["-path", "-literalpath"]);
 const URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 export interface ShellPathFacts {
   readonly copy?: CopyTarget;
+  readonly scriptWrites?: readonly string[];
   readonly gitWrites?: readonly string[];
   readonly gitPathCandidates?: readonly string[];
   readonly incompleteGit?: boolean;
@@ -215,6 +216,21 @@ export function extractShellPathFacts(
       ? command.tokens[0]
       : undefined;
   const scripted = execution.executedScript ?? directScript;
+  const scriptWrites = new Set<string>();
+  if (scripted || ["pnpm", "npm", "bun", "yarn"].includes(root)) {
+    for (let i = execution.scriptTokenIndex ?? 0; i < args.length; i++) {
+      const option =
+        /^(?:-o|--(?:out|output|output-dir|outputFile|cache-dir))(?:=(.+))?$/u.exec(
+          args[i],
+        );
+      if (!option) continue;
+      const value = option.at(1) ?? args[++i];
+      if (value && value !== "-") {
+        add(value);
+        scriptWrites.add(value);
+      }
+    }
+  }
   const gitWrites = new Set<string>();
   const gitPathCandidates = new Set<string>();
   let incompleteGit = false;
@@ -420,6 +436,7 @@ export function extractShellPathFacts(
     }
   }
   return {
+    ...(scriptWrites.size ? { scriptWrites: [...scriptWrites] } : {}),
     ...(root === "git" ? { gitWrites: [...gitWrites], incompleteGit } : {}),
     ...(gitPathCandidates.size
       ? { gitPathCandidates: [...gitPathCandidates] }

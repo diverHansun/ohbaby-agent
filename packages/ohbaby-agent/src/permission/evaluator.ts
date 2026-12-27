@@ -326,6 +326,43 @@ function commandPolicy(
           ))
       )
         return ask("Unverified repository or target", { rememberable: false });
+      const flags = args.includes("--")
+        ? args.slice(0, args.indexOf("--"))
+        : args;
+      const patch =
+        flags.some((a) => a === "-p" || a === "--patch") ||
+        (op === "diff" &&
+          !flags.some((a) =>
+            ["--stat", "--name-only", "--name-status"].includes(a),
+          ));
+      if (patch) {
+        const paths = args.includes("--")
+          ? args.slice(args.indexOf("--") + 1)
+          : [];
+        if (
+          tokens.includes("-C") ||
+          !paths.length ||
+          !paths.every((path) =>
+            facts.operations.some(
+              (o) =>
+                o.operation === "read" &&
+                o.original === path &&
+                o.lexical ===
+                  resolveAnalyzedPath(
+                    command,
+                    path,
+                    analysis.workdir ?? environment.workdir,
+                    analysis.shellKind,
+                    environment.fs.paths,
+                  ) &&
+                o.type === "file",
+            ),
+          )
+        )
+          return ask("Git may show file contents beyond the verified paths", {
+            rememberable: false,
+          });
+      }
       if (op === "push") {
         if (!automatic || !git.configured || !git.refs.length)
           return ask("Confirm Git push", { rememberable: false });

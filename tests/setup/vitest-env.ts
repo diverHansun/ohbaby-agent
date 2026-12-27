@@ -28,3 +28,13 @@ if (process.env.PATH)
   process.env.PATH = process.env.PATH.split(path.delimiter)
     .map((dir) => (dir === "./node_modules/.bin" ? path.resolve(dir) : dir))
     .join(path.delimiter);
+
+// Fixture repositories must not inherit injected configuration from the runner.
+for (const name of Object.keys(process.env)) {
+  if (
+    /^GIT_(?:CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)|PAGER|EXTERNAL_DIFF)$/u.test(
+      name,
+    )
+  )
+    delete process.env[name];
+}

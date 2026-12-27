@@ -371,10 +371,11 @@ describe("permission evaluator", () => {
 async function bashPolicy(
   command: string,
   deletion = false,
+  kind: "bash" | "zsh" = "bash",
 ): Promise<PolicyResult> {
   const store = createPermissionState({ bus: createBus() });
   const environment = createHostLocalEnvironment();
-  const shellAnalysis = await analyzeShellCommand(command, "bash");
+  const shellAnalysis = await analyzeShellCommand(command, kind);
   const shell = await preflightSandboxShellAnalysis({
     shellAnalysis,
     workdir: environment.workdir,
@@ -563,6 +564,7 @@ it.each([
   "cat a | wc -l",
   "cd ../x && ls -la",
   "ls 2>&1 | wc -l > count",
+  "cat a | head -n 5 | tail -n 2",
   "cat <a | wc -l",
   "wc -l <&0",
 ])("S3 allows a fully described query: %s", async (command) => {
@@ -622,3 +624,21 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+it.each(["cp a =tool", "tee =tool", "ls =tool"])(
+  "S3 treats zsh command path expansion in %s as dynamic",
+  async (command) => {
+    const policy = await bashPolicy(command, false, "zsh");
+    expect(policy.decision).toMatchObject({ type: "ask", rememberable: false });
+    expect(policy.grantKey).toBeUndefined();
+  },
+);
+it.each([
+  "node task.js --output ../report",
+  "./task.sh --output-dir=../report",
+  "pnpm test -- --outputFile=../report",
+])("S3 identifies explicit outputs in %s", async (command) => {
+  const policy = await bashPolicy(command);
+  expect(policy.decision.type).toBe("ask");
+  expect(policy.summary).toMatch(/write .*report/u);
+});

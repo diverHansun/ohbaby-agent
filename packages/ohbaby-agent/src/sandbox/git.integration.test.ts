@@ -109,7 +109,7 @@ it.each([
   "log HEAD@{1}",
 ])("does not create file operations for revisions in git %s", async (args) => {
   const { decision, facts } = await gitPolicy("git " + args);
-  expect(decision.type).toBe("allow");
+  expect(decision.type).toBe(args.startsWith("diff") ? "ask" : "allow");
   expect(facts.operations.map((op) => op.original)).toEqual([workdir]);
 });
 it("keeps explicit paths, existing paths and sensitive aliases after Git -C", async () => {
@@ -414,6 +414,9 @@ it("never replays unsafe environment or configuration during discovery", async (
 it.each([
   "git show HEAD:.env",
   "git show unknown",
+  "git diff",
+  "git diff -- .",
+  "git log -p",
   "git diff --ext-diff",
   "git log --show-signature",
   "git commit",
@@ -454,5 +457,34 @@ it("only queries the trusted Git program and treats metadata errors as unknown",
     expect(git).not.toHaveBeenCalled();
   } finally {
     await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it("S3 does not exclude Git external execution when inherited settings or a submodule are present", async () => {
+  const pathToRepo = await fs.mkdtemp(path.join(os.tmpdir(), "git-submodule-"));
+  try {
+    const query = (): ReturnType<typeof preflightSandboxCommand> =>
+      preflightSandboxCommand({
+        command: "git status",
+        workdir: pathToRepo,
+        shellKind: "bash",
+        readGit: ({ args }) =>
+          Promise.resolve(
+            args[0] === "config"
+              ? []
+              : args[1] === "--show-toplevel"
+                ? [pathToRepo]
+                : [path.join(pathToRepo, "hooks")],
+          ),
+      });
+    expect((await query()).completeness).toBe("complete");
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    expect((await query()).completeness).toBe("incomplete");
+    vi.unstubAllEnvs();
+    await fs.writeFile(path.join(pathToRepo, ".gitmodules"), "[submodule]");
+    expect((await query()).completeness).toBe("incomplete");
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(pathToRepo, { recursive: true, force: true });
   }
 });

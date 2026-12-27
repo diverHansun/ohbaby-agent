@@ -217,6 +217,25 @@ export async function inspectGit(
       repository = await files.targetPath(root);
     else complete = false;
     if (repository) {
+      // An initialized submodule may have its own helpers. Do not walk
+      // nested repositories or run their configuration during admission.
+      if (["status", "diff", "add", "commit", "push"].includes(operation)) {
+        try {
+          await files.stat(
+            pathFor(files.paths).join(repository, ".gitmodules"),
+          );
+          complete = false;
+        } catch (error) {
+          if (
+            !(
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "ENOENT"
+            )
+          )
+            complete = false;
+        }
+      }
       const pattern = externalConfig(operation);
       if (pattern)
         settings = await query("config", "-z", "--get-regexp", pattern);
@@ -307,7 +326,7 @@ export async function inspectGit(
         configured =
           urls.length > 0 &&
           !globals.includes("-c") &&
-          !Object.keys(overrides).length;
+          !Object.keys(command.gitEnvironment ?? {}).length;
         if (!urls.length) urls = [remote];
         const mirrorKey = `remote.${remote}.mirror`;
         const [mirror] = await query("config", "--bool", "--get", mirrorKey);

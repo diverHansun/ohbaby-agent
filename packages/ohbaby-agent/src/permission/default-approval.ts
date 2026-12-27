@@ -64,10 +64,10 @@ export function isDefaultApprovalCommand(
     case "head":
     case "tail":
       return (
-        args.length === 3 &&
+        ((args.length === 3 && hasPath) ||
+          (args.length === 2 && command.pipelineId !== undefined)) &&
         args[0] === "-n" &&
-        /^\d+$/u.test(args[1]) &&
-        hasPath
+        /^\d+$/u.test(args[1])
       );
     case "wc":
       return (

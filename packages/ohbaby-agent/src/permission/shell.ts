@@ -103,12 +103,13 @@ export async function preflightShellCommand(
   const pipelines = new Set<number>();
   for (const command of analysis.commands) {
     assertPolicy(command, analysis.shellKind, rules);
-    if (command.pipelineId !== undefined && DOWNLOADS.has(command.root))
+    const name = path.win32.basename(command.root);
+    if (command.pipelineId !== undefined && DOWNLOADS.has(name))
       pipelines.add(command.pipelineId);
     if (
       command.pipelineId !== undefined &&
       pipelines.has(command.pipelineId) &&
-      SHELLS.has(command.root)
+      SHELLS.has(name)
     )
       reject(
         "Command pipes downloaded content into a shell; use a reviewed file and explicit execution instead.",

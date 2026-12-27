@@ -166,17 +166,16 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     const environment = context.environment;
     const refresh = (): ReturnType<typeof preflightSandboxShellAnalysis> => {
       const roots = environment ? currentRoots(environment) : undefined;
+      const delta = environment?.commandEnv;
       return preflightSandboxShellAnalysis({
         shellPath,
         requestedCwd,
         executable: environment?.process.executable,
         searchPath: environment?.process.searchPath,
         readGit: (environment ?? localExecution).process.readGit,
-        env: environment?.commandEnv
+        env: delta
           ? Object.fromEntries(
-              Object.entries(environment.commandEnv).filter(
-                (x): x is [string, string] => x[1] !== undefined,
-              ),
+              Object.entries(delta).map(([key, value]) => [key, value ?? ""]),
             )
           : commandContext.env,
         files: environment?.fs,

@@ -253,7 +253,16 @@ export class TargetBinding {
         .trustedRoots?.()
         .find((r) => r.kind === "session-storage")?.path,
       disconnected: target.disconnected,
-      commandEnv: local ? undefined : Object.freeze({ ...target.env }),
+      // Resolve the live delta of this grant at each admission check. A
+      // replacement directory must never supply values to an older lease.
+      get commandEnv(): ExecutionTarget["env"] {
+        if (local) return;
+        const current = host.targets
+          ?.list()
+          .find((t) => t.id === id && t.revoked === revoked);
+        if (!current) throw new TargetRevoked("Workspace changed: " + id);
+        return Object.freeze({ ...current.env });
+      },
       platform: lease?.client.info.platform,
       scopeKey: host.scopeKey,
       workdir: root,

@@ -2337,15 +2337,83 @@ it.each(["host", "pi"])(
         manager.respond("host", request.id, { type: "reject" });
         await changed;
       }
+      const alt = join(dir, "alt");
+      await mkdir(alt);
+      await writeFile(join(alt, "pnpm"), "# other", { mode: 0o755 });
+      const changePath = (path: string): void => {
+        if (workspace === "host") vi.stubEnv("PATH", path);
+        else
+          selected = selected.map((t) =>
+            t.id === workspace
+              ? { ...t, env: { PATH: path, MARK: "not used for lookup" } }
+              : t,
+          );
+      };
+      changePath(bin);
+      await run();
+      expect(launch).toHaveBeenCalledTimes(4);
+      const otherSession = execute(
+        String(++serial),
+        "bash",
+        { workspace, command: "pnpm test" },
+        "other",
+      );
+      manager.respond("other", (await pending()).id, { type: "reject" });
+      await otherSession;
+      changePath(alt);
+      const moved = run();
+      const old = await pending();
+      expect(old.metadata.summary).toContain(join(alt, "pnpm"));
+      changePath(dir);
+      manager.respond("host", old.id, { type: "always" });
+      const unverified = await pending();
+      expect(unverified.id).not.toBe(old.id);
+      expect(unverified.metadata.rememberable).toBe(false);
+      expect(unverified.metadata.summary).not.toContain("Always allow");
+      manager.respond("host", unverified.id, { type: "reject" });
+      await moved;
+      expect(remember).toHaveBeenCalledOnce();
+      changePath(bin);
       await rename(program, program + ".previous");
       await writeFile(program, "# replacement program", { mode: 0o755 });
       const replaced = run();
       manager.respond("host", (await pending()).id, { type: "reject" });
       await replaced;
-      expect(launch).toHaveBeenCalledTimes(3);
+      expect(launch).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllEnvs();
     }
   },
   15000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 reviews known workspace programs found on the inherited PATH",
+  async () => {
+    const bin = join(host, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "ls"), "# fake", { mode: 0o755 });
+    vi.stubEnv("PATH", bin + ":/usr/bin:/bin");
+    try {
+      const ask = vi.fn(() => Promise.resolve("reject" as const));
+      const h = createToolHost(
+        host,
+        { list: () => selected },
+        { permission: { ask } },
+      );
+      const launch = vi
+        .spyOn(h.registry, "start")
+        .mockRejectedValue(new Error("intercepted"));
+      const run = (id: string): ReturnType<typeof h.execute> =>
+        h.execute(id, "bash", { workspace: "host", command: "ls -l" });
+      expect((await run("project")).status).toBe("rejected");
+      expect(launch).not.toHaveBeenCalled();
+      vi.stubEnv("PATH", "/usr/bin:/bin");
+      await run("system");
+      expect(launch).toHaveBeenCalledOnce();
+      expect(ask).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
 );

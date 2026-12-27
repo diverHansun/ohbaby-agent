@@ -10,7 +10,7 @@ import {
 } from "../shell/index.js";
 import { resolveAnalyzedPath } from "../shell/preflight.js";
 import { isSessionSystemPath } from "./trusted-roots.js";
-import { classifySandboxPath } from "./boundary.js";
+import { classifySandboxPath, containsOrEqualPath } from "./boundary.js";
 import {
   classifyDenylistedPath,
   classifyResources,
@@ -111,7 +111,9 @@ export async function preflightSandboxShellAnalysis(
   const programs: ShellProgram[] = [];
   const inherited = files.id === "local" ? process.env.PATH : undefined;
   let search = input.env?.PATH ?? inherited;
-  const overridden = Object.keys(input.env ?? {}).some((key) =>
+  const knownEnv =
+    files.id === "local" ? { ...process.env, ...input.env } : (input.env ?? {});
+  const overridden = Object.keys(knownEnv).some((key) =>
     /^(?:BASH_ENV|ENV|ZDOTDIR|BASH_FUNC_|LD_|DYLD_|NODE_OPTIONS|PYTHONPATH|RUBYOPT|PERL5OPT|CDPATH)/u.test(
       key,
     ),
@@ -144,6 +146,13 @@ export async function preflightSandboxShellAnalysis(
     const needsProgram =
       manager || command.root === "git" || !!command.interpreter;
     const token = command.tokens[0];
+    const builtin = ["pwd", "cd", "echo", "printf"].includes(token);
+    const inWorkspace = (file: string): boolean =>
+      trustedRoots.some((root) => containsOrEqualPath(root, file, files.paths));
+    const knownOverride =
+      !token.includes("/") &&
+      !builtin &&
+      search?.split(p.delimiter).some(inWorkspace);
     if (["source", "."].includes(token))
       reasons.add("Shell loads a script into the current environment.");
     if (input.env?.PATH !== undefined && !needsProgram && !token.includes("/"))
@@ -153,9 +162,8 @@ export async function preflightSandboxShellAnalysis(
       !overridden &&
       !command.hasDynamic &&
       (needsProgram ||
-        (combined &&
-          !command.executedScript &&
-          !["cd", "pwd", "echo", "printf"].includes(token)))
+        knownOverride ||
+        (combined && !command.executedScript && !builtin))
     ) {
       if (search === undefined && !token.includes("/") && needsProgram)
         search = await input.searchPath?.();
@@ -169,6 +177,13 @@ export async function preflightSandboxShellAnalysis(
       );
       if (program) {
         programs.push(program);
+        if (
+          !needsProgram &&
+          (inWorkspace(program.candidate) || inWorkspace(program.path))
+        ) {
+          facts.push({ operation: "execute", original: program.candidate });
+          reasons.add("Command name resolves to a workspace program.");
+        }
         if (
           classifyResources(resources, program.candidate, program.path).length
         )
@@ -204,7 +219,14 @@ export async function preflightSandboxShellAnalysis(
         cwd ?? input.workdir,
         files,
         input.readGit,
-        input.env,
+        Object.fromEntries(
+          Object.entries(knownEnv).filter(
+            (pair): pair is [string, string] =>
+              pair[1] !== undefined &&
+              /^(?:HOME$|XDG_CONFIG_HOME$|GIT_)/u.test(pair[0]) &&
+              pair[0] !== "GIT_TERMINAL_PROMPT",
+          ),
+        ),
         trusted ? program.path : undefined,
       );
       git.push(target);

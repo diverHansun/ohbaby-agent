@@ -16,6 +16,10 @@ it.skipIf(process.platform === "win32")(
   "S3 queries only the target Git and invalidates pending approvals when hooks or config change",
   async () => {
     const pipe = await PipeFixture.create();
+    for (const key of Object.keys(process.env))
+      if (key.startsWith("GIT_")) vi.stubEnv(key, undefined);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
     try {
       const client = await pipe.connect();
       const requests = vi.spyOn(client, "request");
@@ -85,7 +89,7 @@ it.skipIf(process.platform === "win32")(
       const clean = await probe("git status");
       for (const cmd of [
         "git status",
-        "git diff",
+        "git diff --stat",
         "git add note",
         "git commit -m ok",
       ]) {
@@ -108,7 +112,7 @@ it.skipIf(process.platform === "win32")(
       ]) {
         await writeFile(included, settings);
         const { policy } = await probe(
-          settings.startsWith("[diff") ? "git diff" : "git status",
+          settings.startsWith("[diff") ? "git diff --stat" : "git status",
         );
         for (const level of ["default", "auto-review"] as const)
           expect(policy(level).decision).toMatchObject({
@@ -155,6 +159,7 @@ it.skipIf(process.platform === "win32")(
       }
       await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
+      vi.unstubAllEnvs();
       await pipe.close();
     }
   },

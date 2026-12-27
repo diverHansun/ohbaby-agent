@@ -338,7 +338,13 @@ export async function analyzeShellCommand(
           const steps = namedChildren(node);
           for (const [i, child] of steps.entries()) {
             const last = i === steps.length - 1;
-            nested.pipelineId = last ? context.pipelineId : undefined;
+            if (
+              !last &&
+              (node.parent?.type === "pipeline" ||
+                node.parent?.type === "redirected_statement")
+            )
+              nested.pipelineId = undefined;
+            else nested.pipelineId = context.pipelineId;
             walk(child, nested, last ? redirects : []);
           }
           context.lastDirectoryChange = nested.lastDirectoryChange;
@@ -447,7 +453,9 @@ export async function analyzeShellCommand(
             }
           }
           const dynamic =
-            hasDynamic(node) || values.some((value) => value === undefined);
+            hasDynamic(node) ||
+            values.some((value) => value === undefined) ||
+            (shellKind === "zsh" && nodes.some((n) => n.text.startsWith("=")));
           if (dynamic)
             reasons.add("Command or argument uses dynamic expansion.");
 
@@ -466,13 +474,14 @@ export async function analyzeShellCommand(
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;
           if (effective.cwdUnknown)
             reasons.add("Wrapper changes the execution cwd.");
-          const { gitWrites, copy, ...facts } = extractShellPathFacts(
-            {
-              root,
-              tokens: safe.tokens,
-            },
-            powershell,
-          );
+          const { gitWrites, scriptWrites, copy, ...facts } =
+            extractShellPathFacts(
+              {
+                root,
+                tokens: safe.tokens,
+              },
+              powershell,
+            );
           if (root === "cp" && !copy)
             reasons.add("Copy options or targets cannot be determined.");
           const paths = [...facts.pathArgs];
@@ -487,7 +496,8 @@ export async function analyzeShellCommand(
             operation:
               original === facts.executedScript
                 ? "execute"
-                : gitWrites?.includes(original) ||
+                : scriptWrites?.includes(original) ||
+                    gitWrites?.includes(original) ||
                     facts.downloadTargets?.includes(original) ||
                     [
                       "tee",
@@ -509,6 +519,14 @@ export async function analyzeShellCommand(
                   ? "write"
                   : "read",
           }));
+          if (
+            facts.executedScript &&
+            scriptWrites?.includes(facts.executedScript)
+          )
+            operations.push({
+              original: facts.executedScript,
+              operation: "write",
+            });
           const query = systemQueryName(effective.tokens[0]);
           if (query)
             operations.push({
