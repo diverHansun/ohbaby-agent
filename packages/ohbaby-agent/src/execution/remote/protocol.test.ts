@@ -165,3 +165,76 @@ it("keeps the workspace available without using an ambiguous scratch root", () =
   }
   expect(() => validateHello({ ...info, ohbabyHome: 123 }, target)).toThrow();
 });
+
+describe("fs.readSnapshot receipts", () => {
+  const receipt = {
+    startByte: 0,
+    sizeBytes: 6,
+    scannedBytes: 6,
+    stopReason: "eof",
+  };
+  function temperature(): ResponseState {
+    const state = new ResponseState("fs.readSnapshot", undefined);
+    state.event("fileChunk", { offset: 0, base64: "NDUw" });
+    state.event("fileChunk", { offset: 3, base64: "MDAK" });
+    return state;
+  }
+  it("does not use a static version to validate six dynamic bytes", () => {
+    temperature().result(receipt);
+    const empty = new ResponseState("fs.readSnapshot", undefined);
+    empty.result({ ...receipt, sizeBytes: 0, scannedBytes: 0 });
+    const partial = new ResponseState("fs.readSnapshot", undefined);
+    partial.event("fileChunk", { offset: 10, base64: "YQo=" });
+    partial.result({
+      startByte: 10,
+      sizeBytes: 2,
+      scannedBytes: 20,
+      stopReason: "lineLimit",
+    });
+    expect(() => {
+      new ResponseState("fs.read", "lines").result(receipt);
+    }).toThrow();
+  });
+  it.each([
+    { startByte: 1 },
+    { sizeBytes: 5 },
+    { scannedBytes: 5 },
+    { scannedBytes: 7 },
+    { scannedBytes: 1.1 },
+    { scannedBytes: 64 * 1024 * 1024 + 1, stopReason: "byteLimit" },
+    { stopReason: "lineLimit" },
+    { stopReason: "byteLimit" },
+    { stopReason: "cancelled" },
+    { version: ["0", "1", "6", "2", "3"] },
+    { eof: true },
+    { cursor: "a" },
+  ])("rejects inconsistent snapshot receipt %#", (change) => {
+    expect(() => {
+      temperature().result({ ...receipt, ...change });
+    }).toThrow();
+  });
+  it.each([
+    { offset: -1, base64: "YQ==" },
+    { offset: 64 * 1024 * 1024, base64: "YQ==" },
+    { offset: 0, base64: "" },
+    { offset: 0, base64: "YQ" },
+    { offset: 0, base64: Buffer.alloc(50 * 1024 + 1).toString("base64") },
+  ])("rejects invalid chunk %# before delivery", (data) => {
+    expect(() => {
+      new ResponseState("fs.readSnapshot", undefined).event("fileChunk", data);
+    }).toThrow();
+  });
+  it("rejects gaps, duplicates and empty truncation", () => {
+    for (const offset of [5, 7])
+      expect(() => {
+        temperature().event("fileChunk", { offset, base64: "YQ==" });
+      }).toThrow();
+    expect(() => {
+      new ResponseState("fs.readSnapshot", undefined).result({
+        ...receipt,
+        sizeBytes: 0,
+        stopReason: "lineLimit",
+      });
+    }).toThrow();
+  });
+});

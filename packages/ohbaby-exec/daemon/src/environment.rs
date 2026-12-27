@@ -54,6 +54,8 @@ pub fn hello(ohbaby_home: Option<&std::path::Path>) -> Value {
         "search.grep",
         "search.glob",
     ];
+    #[cfg(target_os = "linux")]
+    caps.push("fs.readSnapshot");
     if shell.is_some() {
         caps.push("exec");
     }

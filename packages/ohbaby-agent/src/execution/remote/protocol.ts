@@ -1,5 +1,9 @@
 import { posix, win32 } from "node:path";
 import { z } from "zod";
+import {
+  MAX_READ_OUTPUT_BYTES,
+  MAX_READ_SCAN_BYTES,
+} from "../../tools/utils/read-limits.js";
 
 export type Fields = Record<string, unknown>;
 export const SEND_BYTES = 64 * 1024;
@@ -182,6 +186,14 @@ const read = z.object({
   eof: z.boolean(),
   skippedLineEnding: z.enum(["LF", "CRLF", "mixed"]).optional(),
 });
+export const snapshotReceipt = z
+  .object({
+    startByte: size.max(MAX_READ_SCAN_BYTES),
+    sizeBytes: size.max(MAX_READ_OUTPUT_BYTES),
+    scannedBytes: size.max(MAX_READ_SCAN_BYTES),
+    stopReason: z.enum(["eof", "lineLimit", "byteLimit"]),
+  })
+  .strict();
 const written = z.object({
   version,
   sizeBytes: size,
@@ -234,11 +246,17 @@ export class ResponseState {
         check(name === "entries");
         this.count += entries.parse(data.entries).length;
         break;
+      case "fs.readSnapshot":
       case "fs.read":
         check(name === "fileChunk");
         this.start ??= size.parse(data.offset);
         check(data.offset === this.start + this.count);
         this.count += binary(data.base64);
+        if (this.op === "fs.readSnapshot")
+          check(
+            this.count <= MAX_READ_OUTPUT_BYTES &&
+              this.start + this.count <= MAX_READ_SCAN_BYTES,
+          );
         break;
       case "search.grep":
         check(name === "matches" || name === "fileCounts");
@@ -269,6 +287,25 @@ export class ResponseState {
         kind.parse(value.kind);
         version.parse(value.version);
         break;
+      case "fs.readSnapshot": {
+        const { startByte, sizeBytes, scannedBytes, stopReason } =
+          snapshotReceipt.parse(value);
+        const end = startByte + sizeBytes;
+        check(this.start === undefined || this.start === startByte);
+        check(this.count === sizeBytes && end <= scannedBytes);
+        if (stopReason === "eof") check(end === scannedBytes);
+        else {
+          check(sizeBytes > 0);
+          // At the scan ceiling there may be no room for an EOF probe.
+          if (stopReason === "lineLimit") check(end < scannedBytes);
+          else
+            check(
+              scannedBytes === MAX_READ_SCAN_BYTES ||
+                (end < scannedBytes && sizeBytes >= MAX_READ_OUTPUT_BYTES - 3),
+            );
+        }
+        break;
+      }
       case "fs.read": {
         const result = read.parse(value);
         check(this.start === undefined || this.start === result.startByte);

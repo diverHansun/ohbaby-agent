@@ -12,8 +12,8 @@ use std::{
     path::PathBuf,
 };
 
-const CHUNK: usize = 32 * 1024;
-const MAX_SCAN: u64 = 64 * 1024 * 1024;
+pub(crate) const CHUNK: usize = 32 * 1024;
+pub(crate) const MAX_SCAN: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -35,9 +35,9 @@ struct Input {
 }
 
 #[derive(Deserialize)]
-struct Identity {
-    dev: String,
-    ino: String,
+pub(crate) struct Identity {
+    pub dev: String,
+    pub ino: String,
 }
 
 fn conflict() -> Error {
@@ -129,9 +129,21 @@ impl Input {
     }
 }
 
+pub(crate) fn check_sample(bytes: &[u8]) -> Result<()> {
+    let sample = &bytes[..bytes.len().min(4096)];
+    let controls = sample
+        .iter()
+        .filter(|&&b| b < 7 || (15..32).contains(&b))
+        .count();
+    if controls * 10 > sample.len() * 3 {
+        return Err(Error::new("BINARY_FILE", "Binary file"));
+    }
+    Ok(())
+}
+
 // Return a complete prefix; at most one partial code point or CR is carried
 // into the next read. A page boundary never splits a UTF-8 character or CRLF.
-fn text_prefix(bytes: &[u8], eof: bool) -> Result<usize> {
+pub(crate) fn text_prefix(bytes: &[u8], eof: bool) -> Result<usize> {
     if bytes.contains(&0) {
         return Err(Error::new("BINARY_FILE", "Unexpected NUL in text"));
     }
@@ -192,14 +204,7 @@ pub fn run(ctx: &Request, params: Value) -> Result<Value> {
         let bytes = &block[..len];
         if pos == 0 && (lines || preview) {
             bom = bytes.starts_with(&[0xef, 0xbb, 0xbf]);
-            let sample = &bytes[..len.min(4096)];
-            let controls = sample
-                .iter()
-                .filter(|&&b| b < 7 || (15..32).contains(&b))
-                .count();
-            if controls * 10 > sample.len() * 3 {
-                return Err(Error::new("BINARY_FILE", "Binary file"));
-            }
+            check_sample(bytes)?;
         }
         let end = if lines || preview {
             text_prefix(bytes, pos + len as u64 == size)?

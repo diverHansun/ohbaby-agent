@@ -725,3 +725,64 @@ describe("ExecClient after a host pause", () => {
     await expect(opened).rejects.toMatchObject({ code: "TIMEOUT" });
   });
 });
+
+describe("snapshot cancellation", () => {
+  it.each(["signal", "revoked"] as const)(
+    "stops a dispatched read on %s but drains and checks late replies",
+    async (key) => {
+      const peer = fakePeer();
+      const client = await peer.start({
+        capabilities: ["fs.readSnapshot", "fs.path"],
+      });
+      const controller = new AbortController();
+      const onEvent = vi.fn();
+      const pending = client.request(
+        "fs.readSnapshot",
+        {},
+        { [key]: controller.signal, onEvent },
+      );
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({
+        code: "CANCELLED",
+        sent: true,
+      });
+      await setImmediate();
+      expect(peer.frames.filter((f) => f.type === "cancel")).toEqual([
+        { type: "cancel", id: 2 },
+      ]);
+      const other = client.request("fs.path", path);
+      peer.result(3, { path: path.path });
+      await expect(other).resolves.toEqual({ path: path.path });
+      peer.event(2, "fileChunk", { offset: 0, base64: "YQ==" });
+      peer.result(2, {
+        startByte: 0,
+        scannedBytes: 1,
+        sizeBytes: 1,
+        stopReason: "eof",
+      });
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(client.revoked.aborted).toBe(false);
+      await client.close();
+    },
+  );
+  it("still treats a late gap as a protocol error", async () => {
+    const peer = fakePeer();
+    const client = await peer.start({
+      capabilities: ["fs.readSnapshot", "fs.path"],
+    });
+    const controller = new AbortController();
+    const pending = client.request(
+      "fs.readSnapshot",
+      {},
+      { signal: controller.signal },
+    );
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "CANCELLED" });
+    await setImmediate();
+    const other = client.request("fs.path", path);
+    peer.event(2, "fileChunk", { offset: 0, base64: "YQ==" });
+    peer.event(2, "fileChunk", { offset: 2, base64: "YQ==" });
+    await expect(other).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
+    await client.closed;
+  });
+});

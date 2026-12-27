@@ -171,3 +171,69 @@ fn full_queue_still_accepts_a_cancel_and_releases_the_slot() {
     assert!(peer.0.wait().unwrap().success());
     assert_eq!(root.read_dir().unwrap().count(), 0);
 }
+
+#[test]
+fn snapshot_is_linux_only_and_never_replaces_static_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().canonicalize().unwrap().join("cpuinfo");
+    std::fs::write(&file, b"").unwrap();
+    let mut peer = Peer::open();
+    let hello = peer.hello(1);
+    let caps = hello["value"]["capabilities"].as_array().unwrap();
+    assert_eq!(
+        caps.contains(&json!("fs.readSnapshot")),
+        cfg!(target_os = "linux")
+    );
+    peer.send(
+        json!({"type":"request","id":2,"op":"fs.readSnapshot","params":{
+            "root":file,"path":file,"expectedDeviceInode":{"dev":"1","ino":"2"},
+            "startLine":1,"lineLimit":5
+        }}),
+    );
+    assert_eq!(peer.receive()["code"], "UNSUPPORTED");
+    peer.send(json!({"type":"request","id":3,"op":"fs.read","params":{
+        "root":file,"path":file,"mode":"lines","startLine":1,"lineLimit":5,"byteLimit":51200
+    }}));
+    let empty = peer.receive();
+    assert_eq!(empty["id"], 3);
+    assert_eq!(empty["value"]["sizeBytes"], 0);
+    assert_eq!(empty["value"]["eof"], true);
+    assert_eq!(empty["value"]["version"][2], "0");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn snapshot_checks_identity_and_real_cpu_lines_on_one_channel() {
+    use std::os::unix::fs::MetadataExt;
+    let file = "/proc/cpuinfo";
+    let meta = std::fs::metadata(file).unwrap();
+    let mut params = json!({"root":file,"path":file,"startLine":1,"lineLimit":1,
+        "expectedDeviceInode":{"dev":meta.dev().to_string(),"ino":"0"}});
+    let mut peer = Peer::open();
+    peer.hello(1);
+    peer.send(json!({"type":"request","id":2,"op":"fs.readSnapshot","params":params}));
+    assert_eq!(peer.receive()["code"], "VERSION_CONFLICT");
+    params["expectedDeviceInode"]["ino"] = json!(meta.ino().to_string());
+    params["cursor"] = json!("old");
+    peer.send(json!({"type":"request","id":3,"op":"fs.readSnapshot","params":params}));
+    assert_eq!(peer.receive()["code"], "EINVAL");
+    params.as_object_mut().unwrap().remove("cursor");
+    peer.send(json!({"type":"request","id":4,"op":"fs.readSnapshot","params":params}));
+    let chunk = peer.receive();
+    assert_eq!(chunk["id"], 4);
+    assert_eq!(chunk["kind"], "fileChunk");
+    let bytes = STANDARD
+        .decode(chunk["data"]["base64"].as_str().unwrap())
+        .unwrap();
+    assert!(!bytes.is_empty());
+    let direct = std::fs::read_to_string(file).unwrap();
+    assert_eq!(
+        String::from_utf8(bytes.clone()).unwrap().split(':').next(),
+        direct.split(':').next()
+    );
+    let receipt = peer.receive();
+    assert_eq!(receipt["id"], 4);
+    assert_eq!(receipt["value"]["sizeBytes"], bytes.len());
+    assert_eq!(receipt["value"]["stopReason"], "lineLimit");
+    assert!(receipt["value"].get("version").is_none());
+}

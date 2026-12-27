@@ -24,8 +24,8 @@ static WORKERS: Semaphore = Semaphore::const_new(WORKER_COUNT as usize);
 
 #[derive(Clone)]
 pub struct Request {
-    id: u64,
-    out: Output,
+    pub(crate) id: u64,
+    pub(crate) out: Output,
     stop: watch::Sender<Option<Error>>,
     pub(crate) written: Arc<AtomicU64>,
 }
@@ -43,6 +43,11 @@ impl Request {
             },
             rx,
         )
+    }
+
+    #[cfg(all(unix, test))]
+    pub fn cancel_for_test(&self) {
+        self.stop.send_replace(Some(Error::cancelled()));
     }
 
     pub fn check(&self) -> Result<()> {
@@ -202,6 +207,13 @@ impl Dispatcher {
                             }
                             Err(e) => Err(e),
                             _ if !params.is_object() => Err(Error::invalid()),
+                            #[cfg(target_os = "linux")]
+                            Ok(_) if op == "fs.readSnapshot" => {
+                                match crate::snapshot::run(&ctx, params).await {
+                                    Ok(()) => return id, // Includes the terminal frame.
+                                    Err(error) => Err(error),
+                                }
+                            }
                             Ok(chunks) => ctx.run(op, params, chunks).await,
                         };
                         // A malformed upload wakes the waiting worker as a cancellation.

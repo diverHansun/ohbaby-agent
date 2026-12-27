@@ -228,7 +228,8 @@ export class ExecClient {
         this.cancel(entry);
       };
       const revoke = (): void => {
-        if (entry.frame || entry.upload) this.cancel(entry);
+        if (entry.frame || entry.upload || op === "fs.readSnapshot")
+          this.cancel(entry);
       };
       const entry: Pending = {
         id,
@@ -271,6 +272,14 @@ export class ExecClient {
           new ExecError("CANCELLED", "Request cancelled before dispatch"),
       );
     } else {
+      if (p.op === "fs.readSnapshot") {
+        // Release the caller immediately. Keep validating this ID until the
+        // peer sends its one terminal frame, even after a local deadline.
+        p.options.onEvent = undefined;
+        p.reject(
+          error ?? new ExecError("CANCELLED", "Snapshot cancelled", true),
+        );
+      }
       this.cancels.add(p.id);
       this.pump();
     }
@@ -512,7 +521,8 @@ export class ExecClient {
 
   private revoke(reason: ExecError): void {
     for (const p of [...this.pending.values()]) {
-      if (p.frame || p.upload) this.cancel(p, reason);
+      if (p.frame || p.upload || p.op === "fs.readSnapshot")
+        this.cancel(p, reason);
     }
     this.binding.abort(reason);
   }

@@ -7,6 +7,8 @@ mod process;
 mod protocol;
 mod read_file;
 mod search;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod snapshot;
 mod upload;
 mod write;
 use dispatch::Request;
@@ -21,6 +23,11 @@ const SHUTDOWN: Duration = Duration::from_secs(3);
 type Output = mpsc::Sender<Vec<u8>>;
 
 fn main() -> io::Result<()> {
+    // The parent must own the actual reader, not a supervisor process.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read-snapshot")) {
+        return snapshot::worker();
+    }
     install::run(execute)
 }
 

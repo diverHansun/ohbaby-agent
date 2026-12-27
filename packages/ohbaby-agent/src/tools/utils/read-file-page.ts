@@ -16,8 +16,8 @@ import {
   TEXT_FILE_SAMPLE_BYTES,
 } from "./text-files.js";
 
-export const MAX_READ_OUTPUT_BYTES = 50 * 1024;
-export const MAX_READ_SCAN_BYTES = 64 * 1024 * 1024;
+import { MAX_READ_OUTPUT_BYTES, MAX_READ_SCAN_BYTES } from "./read-limits.js";
+export { MAX_READ_OUTPUT_BYTES, MAX_READ_SCAN_BYTES };
 const CHUNK_BYTES = 16 * 1024;
 const CURSOR_MAX_BYTES = 2048;
 // A fixed reserve bounds the complete output, including the opaque cursor and hints.
