@@ -205,7 +205,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
                         Err(e) => return Err(e.into()),
                     }
                     if paths::existing(root, &current)? != current {
-                        return Err(Error::new("EACCES", "Directory changed"));
+                        return Err(Error::constraint("Directory changed"));
                     }
                 }
             } else {

@@ -440,6 +440,7 @@ export class ExecClient {
         msg.path,
         msg.syscall,
         msg.protocol,
+        msg.origin,
       );
     } else if (p.id === 1) {
       this.hello = validateHello(msg.value, this.options);

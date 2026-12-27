@@ -98,7 +98,7 @@ pub async fn run(ctx: Request, params: Value) -> Result<Value> {
     let mut cmd = ctx.blocking(move || exec.command()).await?;
     ctx.check()?;
     let (mut child, mut group) =
-        platform::spawn(&mut cmd).map_err(|err| Error::new("SPAWN_ERROR", err.to_string()))?;
+        platform::spawn(&mut cmd).map_err(|err| Error::os("SPAWN_ERROR", err))?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let (start_cleanup, deadline) = watch::channel(false);

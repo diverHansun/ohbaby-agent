@@ -404,7 +404,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
     // Filters describe the resolved target. Do not follow a replacement
     // symlink to another subtree, even one inside the same workspace.
     if paths::normalized(&canonical) != paths::normalized(&search.target) {
-        return Err(Error::new("EACCES", "Search target changed"));
+        return Err(Error::constraint("Search target changed"));
     }
     if search.before > 20
         || search.after > 20
@@ -460,7 +460,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
             .as_ref()
             .is_some_and(|f| f.excluded(&search.target, true, true))
         {
-            return Err(Error::new("EACCES", "Excluded search target"));
+            return Err(Error::constraint("Excluded search target"));
         }
         grep_file(
             &search,
@@ -475,7 +475,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         }
         let filter = search.filter.take().ok_or_else(Error::invalid)?;
         if filter.excluded(&search.target, false, grep) {
-            return Err(Error::new("EACCES", "Excluded search root"));
+            return Err(Error::constraint("Excluded search root"));
         }
         let entries = walker(&search, grep, filter, restricted)
             .map_err(|_| Error::new("EINVAL", "Invalid search glob"))?;
@@ -491,7 +491,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
                 .strip_prefix(&search.target)
                 .map_err(|_| Error::invalid())?;
             if entry.path().canonicalize()? != canonical.join(rel) {
-                return Err(Error::new("EACCES", "Search path changed"));
+                return Err(Error::constraint("Search path changed"));
             }
             if let Some(matcher) = &matcher {
                 grep_file(&search, entry.path(), matcher, &mut searcher, &mut batch)?;

@@ -15,6 +15,7 @@ export class ExecError extends Error {
     readonly path?: string,
     readonly syscall?: string,
     readonly protocol?: number,
+    readonly origin?: "os" | "constraint",
   ) {
     super(message);
     this.name = "ExecError";
@@ -36,6 +37,7 @@ const reply = z.discriminatedUnion("type", [
     path: z.string().optional(),
     syscall: z.string().optional(),
     protocol: id.optional(),
+    origin: z.enum(["os", "constraint"]).optional().catch(undefined),
   }),
 ]);
 export type Reply = z.infer<typeof reply>;

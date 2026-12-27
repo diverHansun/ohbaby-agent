@@ -23,7 +23,7 @@ pub fn existing(root: &Path, path: &Path) -> Result<PathBuf> {
 
 pub fn within(root: &Path, path: PathBuf) -> Result<PathBuf> {
     if !path.starts_with(root) {
-        return Err(Error::new("EACCES", "Path outside the allowed root"));
+        return Err(Error::constraint("Path outside the allowed root"));
     }
     Ok(path)
 }
@@ -81,7 +81,7 @@ pub fn canonical_root(root: &Path) -> Result<PathBuf> {
     let canonical = root.canonicalize()?;
     // Bindings carry a canonical root. Never silently follow a replaced root.
     if normalized(root) != normalized(&canonical) {
-        return Err(Error::new("EACCES", "Workspace root changed"));
+        return Err(Error::constraint("Workspace root changed"));
     }
     Ok(canonical)
 }

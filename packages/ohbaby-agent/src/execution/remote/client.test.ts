@@ -322,6 +322,35 @@ describe("ExecClient cancellation and writes", () => {
     await client.closed;
   });
 
+  it("accepts old and future error origins without losing the request or channel", async () => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    let id = 2;
+    for (const origin of ["os", "constraint", undefined, "future", 1]) {
+      const failed = client.request("fs.path", path);
+      await setImmediate();
+      peer.send({
+        type: "error",
+        id: id++,
+        code: "EACCES",
+        message: "denied",
+        origin,
+      });
+      await expect(failed).rejects.toMatchObject({
+        code: "EACCES",
+        sent: true,
+        outcomeUnknown: false,
+        origin: origin === "os" || origin === "constraint" ? origin : undefined,
+      });
+    }
+    const next = client.request("fs.path", path);
+    await setImmediate();
+    peer.result(id, { path: path.path });
+    await expect(next).resolves.toEqual({ path: path.path });
+    peer.end();
+    await client.closed;
+  });
+
   it("isolates a throwing observer and preserves remote error fields", async () => {
     const peer = fakePeer();
     const client = await peer.start();
