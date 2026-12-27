@@ -443,6 +443,9 @@ it("isolates a legacy paused binding, requires explicit restoration, and never f
     const [active] = B.manager.listPending();
     expect(active.metadata.summary).toContain("Workspace w1 (lab)");
     expect(active.metadata.summary).not.toContain("ssh:");
+    expect(active.metadata.summary).toContain(
+      join(path, ".env") + " from .env",
+    );
     // Simulate loading an older paused binding without exposing a pause API.
     const legacy = { ...remoteWorkspace, disconnected: true, accessVersion: 1 };
     getDatabase()

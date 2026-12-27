@@ -1,3 +1,5 @@
+import { toUiPermissionRequest } from "../../adapters/app-events/permission-projection.js";
+import type { ReviewHook } from "../../permission/evaluator.js";
 import * as outputGuard from "../../core/tool-scheduler/output-guard.js";
 import * as sessionStorage from "../../services/session-storage.js";
 import * as images from "../../services/prepare-image.js";
@@ -3287,6 +3289,27 @@ it.each(["host", "pi"])(
       expect(initial.metadata.summary).toContain(
         "Always allow covers this project task",
       );
+      const request = toUiPermissionRequest({ info: initial });
+      expect(request.command).toBe(task);
+      expect(request.description.split("\n")[0]).toBe(task);
+      expect(request.description.split("Always allow")).toHaveLength(2);
+      expect(request.choices.map((c) => c.id)).toContain("allow_always");
+      const review = vi.fn<ReviewHook>(() => Promise.resolve(false));
+      const ai = createToolHost(
+        host,
+        { list: () => selected },
+        { review, policyLevel: "auto-review" },
+      );
+      expect(
+        (await ai.execute("review-task", "bash", { workspace, command: task }))
+          .status,
+      ).toBe("rejected");
+      const reviewed = review.mock.calls[0][0];
+      expect(reviewed.summary).toBe(
+        request.description.split("\nAlways allow")[0],
+      );
+      expect(JSON.stringify(reviewed.operation)).not.toContain("Always allow");
+      expect(ai.manager.listPending()).toHaveLength(0);
       await writeFile(manifest, '{"scripts":{"test":"while waiting"}}');
       manager.respond("host", initial.id, { type: "always" });
       const next = await pending();
