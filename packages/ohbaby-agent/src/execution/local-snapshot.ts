@@ -32,7 +32,7 @@ function readerError(code: unknown): Error {
       new Error("Access to the snapshot reader was denied."),
       { code: "EACCES" },
     );
-  if (code === "EAGAIN")
+  if (code === "EAGAIN" || code === "ETXTBSY")
     return Object.assign(new Error("The snapshot reader is busy."), {
       code: "BUSY",
     });
@@ -53,6 +53,13 @@ async function executable(signal: AbortSignal): Promise<string> {
     const file = join(release.root, target.path);
     const bytes = await readFile(file, { signal });
     if (createHash("sha256").update(bytes).digest("hex") !== target.sha256)
+      throw unsupported();
+    // execvp can send unrecognized text to a shell. Require an ELF image
+    // or an explicit interpreter, in addition to the bundle's checksum.
+    if (
+      !(bytes.length >= 64 && bytes.toString("latin1", 0, 4) === "\x7fELF") &&
+      bytes.toString("latin1", 0, 2) !== "#!"
+    )
       throw unsupported();
     return file;
   } catch (error) {
@@ -146,6 +153,14 @@ export async function readLocalSnapshot(
   try {
     return await snapshotPage(input, identity, localReader, invalid);
   } catch (error) {
+    // Some spawn failures (e.g. ETXTBSY) throw before the callback.
+    if (
+      error instanceof Error &&
+      "syscall" in error &&
+      error.syscall === "spawn" &&
+      "code" in error
+    )
+      throw readerError(error.code);
     // Keep a local system error local. The scheduler reserves ExecError for SSH.
     if (error instanceof ExecError)
       throw Object.assign(new Error(error.message), { code: error.code });

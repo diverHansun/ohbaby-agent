@@ -1,3 +1,4 @@
+import { remoteFailure } from "./diagnostics.js";
 import { readRemoteSnapshot } from "../snapshot.js";
 import { PassThrough, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -968,5 +969,53 @@ it.each(["signal", "check"] as const)(
     await expect(read).rejects.toMatchObject({ code: "CANCELLED", sent: true });
     expect(reason.sent).toBe(false);
     await client.close();
+  },
+);
+
+it.each(["revoked", "heartbeat", "worker"] as const)(
+  "distinguishes snapshot cancellation and timeout sources on %s",
+  async (cause) => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const peer = fakePeer();
+    const client = await peer.start({
+      capabilities: ["fs.readSnapshot"],
+      heartbeatMs: 100,
+    });
+    const revoked = new AbortController();
+    const error = readRemoteSnapshot(
+      client,
+      {
+        filePath: "/proc/cpuinfo",
+        offset: 1,
+        limit: 1,
+        signal: new AbortController().signal,
+      },
+      { dev: "1", ino: "2" },
+      { revoked: revoked.signal },
+    ).catch((e: unknown) => e);
+    if (cause === "revoked") revoked.abort();
+    else if (cause === "heartbeat") await vi.advanceTimersByTimeAsync(301);
+    else
+      peer.send({
+        type: "error",
+        id: 2,
+        code: "TIMEOUT",
+        message: "untrusted",
+      });
+    const failure = await error;
+    peer.end();
+    await client.closed;
+    expect(failure).toMatchObject({
+      code: cause === "revoked" ? "CANCELLED" : "TIMEOUT",
+      sent: true,
+    });
+    const wording = {
+      revoked: "request was cancelled",
+      heartbeat: "executor stopped responding",
+      worker: "snapshot read timed out",
+    };
+    expect(remoteFailure(failure, "w", "read", "execution")).toContain(
+      wording[cause],
+    );
   },
 );

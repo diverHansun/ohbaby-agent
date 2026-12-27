@@ -1,3 +1,4 @@
+import { SnapshotError } from "./diagnostics.js";
 import type { RemoteWriteProgress } from "../types.js";
 import { uptime } from "node:os";
 import type { Readable, Writable } from "node:stream";
@@ -460,16 +461,21 @@ export class ExecClient {
       ) {
         this.protocolError("Invalid protocol mismatch");
       }
-      error = new ExecError(
-        msg.code,
-        msg.message,
-        true,
-        false,
-        msg.path,
-        msg.syscall,
-        msg.protocol,
-        msg.origin,
-      );
+      // Only a peer's snapshot timeout is specific to that read. A lost
+      // heartbeat ends the channel and retains its own diagnostic.
+      error =
+        p.op === "fs.readSnapshot" && msg.code === "TIMEOUT"
+          ? new SnapshotError("TIMEOUT", true)
+          : new ExecError(
+              msg.code,
+              msg.message,
+              true,
+              false,
+              msg.path,
+              msg.syscall,
+              msg.protocol,
+              msg.origin,
+            );
     } else if (p.id === 1) {
       this.hello = validateHello(msg.value, this.options);
       this.lastSent = this.lastReceived;

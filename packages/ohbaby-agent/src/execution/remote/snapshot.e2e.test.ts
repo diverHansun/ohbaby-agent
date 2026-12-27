@@ -1,6 +1,6 @@
 import { encodeFrame } from "./protocol.js";
 import { createHash } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { open, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { readLocalSnapshot } from "../local-snapshot.js";
@@ -242,6 +242,30 @@ it.runIf(process.platform === "linux")(
       await expect(sample).rejects.toMatchObject({ code });
       if (code === "EIO") await expect(sample).rejects.not.toThrow("Upgrade");
       else await expect(sample).rejects.toThrow("Upgrade");
+    }
+  },
+);
+
+it.runIf(process.platform === "linux").each(["invalid", "busy"] as const)(
+  "reports a bundled worker that is %s without running fallback code",
+  async (state) => {
+    pipes = await PipeFixture.create();
+    const file = join(pipes.root, "reader");
+    await writeFile(
+      file,
+      state === "busy" ? "#!/usr/bin/env node\n" : "invalid-image\n",
+      { mode: 0o755 },
+    );
+    await useBinary(file);
+    const held = state === "busy" ? await open(file, "r+") : undefined;
+    try {
+      await expect(
+        readLocalSnapshot(input, { dev: "1", ino: "2" }),
+      ).rejects.toMatchObject({
+        code: state === "busy" ? "BUSY" : "UNSUPPORTED",
+      });
+    } finally {
+      await held?.close();
     }
   },
 );

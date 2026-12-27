@@ -237,13 +237,21 @@ export async function readRemoteSnapshot(
   } catch (error) {
     // Closing the channel or retiring a binding can abort several requests
     // with the same reason, even after receipt. Never mutate that reason.
+    if (
+      signal.aborted &&
+      signal.reason === error &&
+      error instanceof Error &&
+      error.name === "AbortError"
+    )
+      throw new ExecError("CANCELLED", "Snapshot cancelled", dispatch.sent);
     if (error instanceof ExecError) {
-      if (error.code === "TIMEOUT")
+      if (error instanceof SnapshotError && error.code === "TIMEOUT")
         throw new SnapshotError("TIMEOUT", dispatch.sent || error.sent);
       if (
         dispatch.sent &&
         !error.sent &&
-        (error.code === "DISCONNECTED" ||
+        (error.code === "TIMEOUT" ||
+          error.code === "DISCONNECTED" ||
           error.code === "CANCELLED" ||
           error.code === "PROTOCOL_ERROR")
       )
